@@ -286,10 +286,10 @@ sources:
   - path: packages/core/src/system/types.ts
     sha: 711fb0a5f9b49bfe43f2891c5830f7eb0957b176
     lines: 1-85
-  - path: packages/dev-worker/src/makeWranglerConfig.ts
+  - path: packages/cli/src/makeWranglerConfig.ts
     sha: dc27b36c63b58fca8035bb03af559c98807a28b5
     lines: 1-407
-  - path: packages/production-worker/src/SystemWorker.ts
+  - path: packages/system-worker/src/SystemWorker.ts
     sha: 72bde3ec983ff6628b82d1a035ab407f31614354
     lines: 1-75
   - path: packages/sdk/src/browser/index.ts
@@ -1227,7 +1227,7 @@ entrypoint, config alias, compatibility settings, static DO bindings, SQLite
 exports, optional native observability, environment, and production version metadata.
 Project configuration exposes `systemId` and optional portable `telemetry`; it has no Wrangler overrides.
 
-- [`makeWranglerConfig.ts`](../../packages/dev-worker/src/makeWranglerConfig.ts) — produces the common backend configuration.
+- [`makeWranglerConfig.ts`](../../packages/cli/src/makeWranglerConfig.ts) — produces the common backend configuration.
 - [`ZerospinConfigSchema.ts:13-59`](../../packages/core/src/system/ZerospinConfigSchema.ts#L13-L59) — validates the explicit system ID and live System.
 
 Application OTLP and Cloudflare-native observability are separate deployment
@@ -1239,7 +1239,7 @@ Omitted integrations perform no hosted delivery while local Effect capture remai
 
 - [`makeConfig.ts:92-110`](../../packages/core/src/system/make/makeConfig.ts#L92-L110) — accepts deployment telemetry beside the authored System and identity.
 - [`TelemetryConfigSchema.ts:37-73`](../../packages/core/src/system/TelemetryConfigSchema.ts#L37-L73) — declares independent optional OTLP and native Cloudflare sections with explicit sampling and header binding names.
-- [`makeWranglerConfig.ts:79-104`](../../packages/dev-worker/src/makeWranglerConfig.ts#L79-L104) — maps each configured native signal to Wrangler observability and disables omitted signals.
+- [`makeWranglerConfig.ts:79-104`](../../packages/cli/src/makeWranglerConfig.ts#L79-L104) — maps each configured native signal to Wrangler observability and disables omitted signals.
 
 Native observability is shared Worker configuration. Staging a candidate at zero
 traffic still invokes `versions deploy`, which synchronizes those non-versioned
@@ -2441,7 +2441,7 @@ declared executable and owns the Durable Objects for that release.
 
 - [`openDevelopmentWorkspace.ts:72-113`](../../packages/cli/src/dev/openDevelopmentWorkspace.ts#L72-L113) — assembles deployed Agent and release bindings for the local session.
 - [`makeSystemWorkerEntrypoint.ts`](../../packages/cli/src/deploy/utils/makeSystemWorkerEntrypoint.ts) — configures the serving snapshot in development and deployment.
-- [`SystemWorker.ts:32-38`](../../packages/production-worker/src/SystemWorker.ts#L32-L38) — exposes the bootstrap GatewayApi while the CLI prepares the public System.
+- [`SystemWorker.ts:32-38`](../../packages/system-worker/src/SystemWorker.ts#L32-L38) — exposes the bootstrap GatewayApi while the CLI prepares the public System.
 - [`ISystemApi.ts:1-4`](../../packages/core/src/systemApi/ISystemApi.ts#L1-L4) — exposes one typed administrative interface for HTTP and native acquisition.
 - [`getSystemApi.ts:12-18`](../../packages/core/src/utils/getSystemApi/getSystemApi.ts#L12-L18) — selects the secret-key HTTP capability before constructing the typed interface.
 - [`makeSystemApi.ts:34-87`](../../packages/core/src/utils/getSystemApi/makeSystemApi.ts#L34-L87) — prepares a service selection, validates its compiler/layout evidence and maps rows inside the concrete typed method.
@@ -2671,7 +2671,7 @@ SystemWorker owns GatewayApi, SystemRepo, and the root Chains. The executable
 loads the deployment-bound SystemSpec and checks its hash before serving
 GatewayApi.
 
-- [`SystemWorker.ts`](../../packages/production-worker/src/SystemWorker.ts) — routes ticket upgrades to SystemRepo and serves the GatewayApi.
+- [`SystemWorker.ts`](../../packages/system-worker/src/SystemWorker.ts) — routes ticket upgrades to SystemRepo and serves the GatewayApi.
 - [`workerConfiguration.ts`](../../packages/system-worker/src/workerConfiguration/workerConfiguration.ts) — checks the immutable per-version snapshot and supplies the framework Effect runtime.
 
 AggregateReleaseWorker and ServiceReleaseWorker each own the addressed
@@ -2689,7 +2689,7 @@ evaluated history from the exact owner release. Local development runs these
 roles with deployed ownership and local bindings.
 
 - [`AgentWorker.ts`](../../packages/agent-worker/src/AgentWorker.ts) — exports the projection and Agent Node Durable Objects together.
-- [`makeWranglerConfig.ts`](../../packages/dev-worker/src/makeWranglerConfig.ts) — generates the local and self-hosted namespace bindings.
+- [`makeWranglerConfig.ts`](../../packages/cli/src/makeWranglerConfig.ts) — generates the local and self-hosted namespace bindings.
 
 ## Seeds
 

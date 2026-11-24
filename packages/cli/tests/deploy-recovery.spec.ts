@@ -15,7 +15,6 @@ import {
   getOwnerReleaseBindingName,
   getOwnerReleaseWorkerName,
 } from '@zerospin/core/system/ownerReleaseDeployment';
-import { makeWranglerConfig } from '@zerospin/dev-worker/makeWranglerConfig';
 import { makeZerospinError } from '@zerospin/error';
 import { primitives } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
@@ -48,6 +47,7 @@ import * as staging from '../dist/deploy/utils/stageSystemWorkerUpdate.js';
 import { systemTrafficRecord } from '../dist/deploy/utils/systemTrafficRecord.js';
 import { uploadInitialSystemWorker } from '../dist/deploy/utils/uploadInitialSystemWorker.js';
 import { verifyServingSystem } from '../dist/deploy/utils/verifyServingSystem.js';
+import { makeWranglerConfig } from '../src/makeWranglerConfig.js';
 
 const systemApi = vi.hoisted(() => ({
   preflightDeployment: vi.fn(),

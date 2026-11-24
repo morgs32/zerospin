@@ -9,12 +9,6 @@ import {
   OWNER_RELEASE_BINDING_PREFIX,
 } from '@zerospin/core/system/ownerReleaseDeployment';
 import {
-  configureAgentPlacement,
-  getApplicationResourceBindingNames,
-  makeAgentWranglerConfig,
-  makeWranglerConfig,
-} from '@zerospin/dev-worker/makeWranglerConfig';
-import {
   isZerospinError,
   makeZerospinError,
   prettyUnknownFailure,
@@ -27,6 +21,12 @@ import {
   prepareOwnerReleaseWranglerConfig,
   readPredecessorRelease,
 } from '../deploy/utils/writeOwnerReleaseEntrypoint.js';
+import {
+  configureAgentPlacement,
+  getApplicationResourceBindingNames,
+  makeAgentWranglerConfig,
+  makeWranglerConfig,
+} from '../makeWranglerConfig.js';
 
 import type { IDevelopmentOptions } from './devFn.js';
 import type { loadDevelopmentProject } from './loadDevelopmentProject.js';
@@ -44,8 +44,7 @@ async function prepareDevelopmentWorkers(
 ) {
   const { cwd, config, systemSpec, ownerReleases } = project;
   const configModulePath = path.join(cwd, 'zerospin.config.ts');
-  const frameworkMain =
-    require.resolve('@zerospin/production-worker/SystemWorker');
+  const frameworkMain = require.resolve('@zerospin/system-worker/SystemWorker');
   const main = path.join(directory, 'SystemWorker.mjs');
   const base = makeWranglerConfig({
     config,

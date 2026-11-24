@@ -6,7 +6,6 @@ import * as NodeFileSystem from '@effect/platform-node-shared/NodeFileSystem';
 import * as NodePath from '@effect/platform-node-shared/NodePath';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
-import { makeWranglerConfig } from '@zerospin/dev-worker/makeWranglerConfig';
 import {
   isZerospinError,
   makeZerospinError,
@@ -18,6 +17,7 @@ import * as Effect from 'effect/Effect';
 import * as Layer from 'effect/Layer';
 import * as Schema from 'effect/Schema';
 
+import { makeWranglerConfig } from '../../makeWranglerConfig.js';
 import { GeneratedProductionKeys } from '../GeneratedProductionKeys.js';
 import { loadZerospinProject } from '../loadZerospinConfigFn.js';
 
@@ -68,8 +68,7 @@ export const loadDeploymentProject = makeFn('loadDeploymentProject')(
         const wranglerPackage = require.resolve('wrangler/package.json', {
           paths: [cwd],
         });
-        const main =
-          require.resolve('@zerospin/production-worker/SystemWorker');
+        const main = require.resolve('@zerospin/system-worker/SystemWorker');
         const configModulePath = path.resolve(cwd, 'zerospin.config.ts');
         return {
           cwd,

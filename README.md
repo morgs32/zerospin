@@ -24,8 +24,6 @@ flowchart TD
     corePkg["@zerospin/core"]
     browserPkg["@zerospin/browser"]
     systemWorkerPkg["@zerospin/system-worker"]
-    devWorkerPkg["@zerospin/dev-worker"]
-    productionWorkerPkg["@zerospin/production-worker"]
     ownerReleaseWorkerPkg["@zerospin/owner-release-worker"]
     agentWorkerPkg["@zerospin/agent-worker"]
     loggerPkg["@zerospin/logger"]
@@ -39,23 +37,15 @@ flowchart TD
 
   shopping["examples/shopping"]
 
-  shopping --> devWorkerPkg
+  shopping --> cliPkg
   shopping --> reactPkg
 
   cliPkg --> corePkg
   cliPkg --> errorPkg
   corePkg --> errorPkg
-  cliPkg --> devWorkerPkg
-  cliPkg --> productionWorkerPkg
+  cliPkg --> systemWorkerPkg
   cliPkg --> ownerReleaseWorkerPkg
   cliPkg --> agentWorkerPkg
-  devWorkerPkg --> corePkg
-  devWorkerPkg --> systemWorkerPkg
-  devWorkerPkg --> ownerReleaseWorkerPkg
-  devWorkerPkg --> agentWorkerPkg
-  productionWorkerPkg --> corePkg
-  productionWorkerPkg --> systemWorkerPkg
-  productionWorkerPkg --> agentWorkerPkg
   ownerReleaseWorkerPkg --> systemWorkerPkg
   agentWorkerPkg --> systemWorkerPkg
   systemWorkerPkg --> corePkg
@@ -77,7 +67,7 @@ flowchart TD
   and register that session's definition.
   Standalone tabs stage synchronously; the worker owns authoritative IndexedDB
   SQLite and publishes committed command outcomes.
-- `@zerospin/production-worker/SystemWorker` supplies a common executable for
+- `@zerospin/system-worker/SystemWorker` supplies a common executable for
   every self-hosted System. Its deployed version receives the exact SystemSpec
   and release bindings. It hosts the gateway, `SystemRepo`, and the Aggregate
   and Service root Chains.
@@ -106,8 +96,7 @@ resolves the alias to the application's module.
   TypeScript runtime exports for Worker bundling. Core also retains intentional
   TypeScript source exports. Installed consumers use the released outputs;
   Zerospin owns their builds.
-- `@zerospin/dev-worker`, `@zerospin/production-worker`,
-  `@zerospin/owner-release-worker` and `@zerospin/agent-worker` expose compiled
+- `@zerospin/owner-release-worker` and `@zerospin/agent-worker` expose compiled
   Worker entrypoints under `dist/*`. The CLI resolves those modules for
   Wrangler. Nx builds the entrypoints before consumers run.
 - Our `build` / `lib` task wiring already handles dependency ordering, so dependent package build/lib tasks run first before consumers.

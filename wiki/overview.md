@@ -11,8 +11,8 @@ or Service release Worker owns its materialization, evaluated history, and
 Actor projections and sockets. `AgentWorker` owns the Agent Node Repos, the
 versioned Agent projections and their sockets.
 
-- [Stable SystemWorker](../packages/production-worker/src/SystemWorker.ts)
-- [Release Durable Object bindings](../packages/dev-worker/src/makeWranglerConfig.ts)
+- [Stable SystemWorker](../packages/system-worker/src/SystemWorker.ts)
+- [Release Durable Object bindings](../packages/cli/src/makeWranglerConfig.ts)
 - [AgentWorker entrypoint](../packages/agent-worker/src/AgentWorker.ts)
 
 ## Runtime topology

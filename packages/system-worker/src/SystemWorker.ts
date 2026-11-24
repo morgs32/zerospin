@@ -1,33 +1,28 @@
 /* eslint-disable perfectionist/sort-exports */
 import { VERIFY_OWNER_RELEASE_BINDING_PATH } from '@zerospin/core/system/ownerReleaseDeployment';
-import {
-  BootstrapGatewayApi,
-  GatewayApi,
-} from '@zerospin/system-worker/GatewayApi/GatewayApi';
 import { newWorkersRpcResponse } from 'capnweb';
 import { env, WorkerEntrypoint } from 'cloudflare:workers';
 
+import { BootstrapGatewayApi, GatewayApi } from './GatewayApi/GatewayApi.js';
 import { verifyOwnerReleaseBinding } from './verifyOwnerReleaseBinding.js';
 
-if (
-  env.ZEROSPIN_SECRET_KEY.length === 0 ||
-  env.ZEROSPIN_PUBLISHABLE_KEY.length === 0
-) {
+if (!env.ZEROSPIN_SECRET_KEY || !env.ZEROSPIN_PUBLISHABLE_KEY) {
   throw new Error(
     'SystemWorker requires non-empty ZEROSPIN_SECRET_KEY and ZEROSPIN_PUBLISHABLE_KEY',
   );
 }
 
-export { AggregateChain } from '@zerospin/system-worker/AggregateChain/AggregateChain';
-export { ServiceChain } from '@zerospin/system-worker/ServiceChain/ServiceChain';
-export { SystemRepo } from '@zerospin/system-worker/SystemRepo/SystemRepo';
-export { configureServingSystemSpec } from '@zerospin/system-worker/workerConfiguration/workerConfiguration';
+export { AggregateChain } from './AggregateChain/AggregateChain.js';
+export { ServiceChain } from './ServiceChain/ServiceChain.js';
+export { SystemRepo } from './SystemRepo/SystemRepo.js';
+export { configureServingSystemSpec } from './workerConfiguration/workerConfiguration.js';
 
 // oxlint-disable-next-line import/no-default-export -- Cloudflare Worker entrypoints are default exports.
 export default class SystemWorker extends WorkerEntrypoint {
   override async fetch(request: Request): Promise<Response> {
     const versionHeader = 'X-Zerospin-Worker-Version';
-    const versionId = env.ZEROSPIN_VERSION_METADATA.id;
+    const versionId = env.ZEROSPIN_VERSION_METADATA?.id;
+    if (!versionId) throw new Error('SystemWorker requires version metadata');
     const url = new URL(request.url);
     if (env.ZEROSPIN_DEPLOYMENT_BOOTSTRAP === true) {
       const response = await newWorkersRpcResponse(

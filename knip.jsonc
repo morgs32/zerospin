@@ -72,17 +72,11 @@
     "packages/cli": {
       "entry": ["src/cli.tsx", "src/commands/**/*.tsx", "src/commands/**/*.ts"],
     },
-    "packages/dev-worker": {
-      "entry": ["src/DevWorker.ts", "src/emptySeeds.ts"],
-    },
     "packages/agent-worker": {
       "entry": ["src/*.ts"],
     },
     "packages/owner-release-worker": {
       "entry": ["src/*.ts"],
-    },
-    "packages/production-worker": {
-      "entry": ["src/emptySeeds.ts"],
     },
     "packages/devtools": {
       "entry": [

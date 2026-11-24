@@ -11,11 +11,9 @@
           "projects": [
             "@zerospin/agent-worker",
             "@zerospin/core",
-            "@zerospin/dev-worker",
             "@zerospin/error",
             "@zerospin/logger",
             "@zerospin/owner-release-worker",
-            "@zerospin/production-worker",
             "@zerospin/shapes",
             "@zerospin/studio",
             "@zerospin/system-worker"

@@ -4,14 +4,15 @@ import {
   OwnerReleaseSchema,
   type IOwnerRelease,
 } from '@zerospin/core/system/ownerReleaseDeployment';
-import { checkSecretApiKey } from '@zerospin/system-worker/GatewayApi/getSystemApi/checkSecretApiKey/checkSecretApiKey';
-import {
-  getPinnedOwnerRelease,
-  listPinnedOwnerReleases,
-} from '@zerospin/system-worker/workerConfiguration/workerConfiguration';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
+
+import { checkSecretApiKey } from './GatewayApi/getSystemApi/checkSecretApiKey/checkSecretApiKey.js';
+import {
+  getPinnedOwnerRelease,
+  listPinnedOwnerReleases,
+} from './workerConfiguration/workerConfiguration.js';
 
 const decodeRelease = Schema.decodeUnknownSync(OwnerReleaseSchema);
 const decodeIdentity = Schema.decodeUnknownSync(OwnerReleaseIdentitySchema);

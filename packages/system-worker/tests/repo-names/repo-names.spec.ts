@@ -7,6 +7,12 @@ import { describe, expect, it } from '@effect/vitest';
 import { RoutePattern } from '@remix-run/route-pattern';
 import Seed from '@zerospin/cli/dist/commands/seed.js';
 import type { ILoadConfigResults } from '@zerospin/cli/dist/deploy/loadConfigFn.js';
+import {
+  configureAgentPlacement,
+  makeAgentWranglerConfig,
+  makeOwnerReleaseWranglerConfig,
+  makeWranglerConfig,
+} from '@zerospin/cli/dist/makeWranglerConfig.js';
 import { seedFn } from '@zerospin/cli/dist/seed/seedFn.js';
 import { makeAgentCommandRef } from '@zerospin/core/agent/makeAgentCommandRef';
 import { makeServiceAgentRelease } from '@zerospin/core/agent/makeServiceAgentRelease';
@@ -46,12 +52,6 @@ import type { ISystemApiRpc } from '@zerospin/core/systemApi/ISystemApiRpc';
 import { ServiceQuerySchema } from '@zerospin/core/systemApi/ServiceQuerySchema';
 import type { IApi } from '@zerospin/core/utils/getApi/getApi';
 import { makeSystemApi } from '@zerospin/core/utils/getSystemApi/makeSystemApi';
-import {
-  configureAgentPlacement,
-  makeAgentWranglerConfig,
-  makeOwnerReleaseWranglerConfig,
-  makeWranglerConfig,
-} from '@zerospin/dev-worker/makeWranglerConfig';
 import { encodeError, makeZerospinError } from '@zerospin/error';
 import { primitives } from '@zerospin/shapes';
 import { sql } from 'drizzle-orm';

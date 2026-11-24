@@ -17,7 +17,6 @@ import {
   type IOwnerReleaseIdentity,
 } from '@zerospin/core/system/ownerReleaseDeployment';
 import type { ISystemSpec } from '@zerospin/core/system/types';
-import { getOwnerReleaseDurableObjectClassNames } from '@zerospin/dev-worker/makeWranglerConfig';
 import type {
   IAggregateVersionRepoInstance,
   IServiceVersionRepoInstance,
@@ -30,6 +29,7 @@ import {
   makeOwnerReleaseEntrypoint,
   readPredecessorRelease,
 } from './packages/cli/src/deploy/utils/writeOwnerReleaseEntrypoint.ts';
+import { getOwnerReleaseDurableObjectClassNames } from './packages/cli/src/makeWranglerConfig.ts';
 
 declare global {
   namespace Cloudflare {
@@ -49,7 +49,7 @@ const specPaths = globSync(
   'packages/system-worker/tests/**/*.workerd.spec.ts',
 ).toSorted();
 
-const systemWorker = './packages/production-worker/src/SystemWorker.ts';
+const systemWorker = './packages/system-worker/src/SystemWorker.ts';
 const agentMain = './packages/agent-worker/src/AgentWorker.ts';
 const aggregateOwnerMain =
   './packages/owner-release-worker/src/AggregateReleaseWorker.ts';
@@ -708,7 +708,7 @@ function workerdProject(specPath: string, name: string) {
         },
         {
           // The runner and Workerd assertions share the same class prototypes.
-          find: /^@zerospin\/(agent-worker|dev-worker|owner-release-worker)\/(.*)$/,
+          find: /^@zerospin\/(agent-worker|owner-release-worker)\/(.*)$/,
           replacement: fileURLToPath(
             new URL('./packages/$1/src/$2.ts', import.meta.url),
           ),

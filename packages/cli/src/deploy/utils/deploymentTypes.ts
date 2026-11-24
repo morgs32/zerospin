@@ -1,6 +1,6 @@
 import type { ISystemConfig, ISystemSpec } from '@zerospin/core/system/types';
-import type { makeWranglerConfig } from '@zerospin/dev-worker/makeWranglerConfig';
 
+import type { makeWranglerConfig } from '../../makeWranglerConfig.js';
 import type { ILoadedOwnerRelease } from '../loadOwnerReleaseSources.js';
 
 export interface IDeploymentProject {

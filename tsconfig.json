@@ -29,12 +29,6 @@
       "path": "./packages/studio"
     },
     {
-      "path": "./packages/dev-worker"
-    },
-    {
-      "path": "./packages/production-worker"
-    },
-    {
       "path": "./packages/live-query"
     },
     {

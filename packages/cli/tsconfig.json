@@ -54,13 +54,7 @@
       "path": "../shapes"
     },
     {
-      "path": "../production-worker"
-    },
-    {
       "path": "../error"
-    },
-    {
-      "path": "../dev-worker"
     },
     {
       "path": "../core"

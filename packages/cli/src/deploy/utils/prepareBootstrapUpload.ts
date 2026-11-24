@@ -1,11 +1,12 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import { configureAgentPlacement } from '@zerospin/dev-worker/makeWranglerConfig';
 import { makeZerospinError, prettyUnknownFailure } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
+
+import { configureAgentPlacement } from '../../makeWranglerConfig.js';
 
 import type { IWranglerDeploymentWorkspace } from './deploymentTypes.js';
 import { runWranglerCommand } from './runWranglerCommand.js';

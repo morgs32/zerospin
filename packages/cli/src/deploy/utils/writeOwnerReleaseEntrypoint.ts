@@ -6,13 +6,13 @@ import {
   type IOwnerRelease,
 } from '@zerospin/core/system/ownerReleaseDeployment';
 import type { ISystemConfig, ISystemSpec } from '@zerospin/core/system/types';
+import type { IOwnerReleaseWorkerConfig } from '@zerospin/owner-release-worker/AggregateReleaseWorker';
+
 import {
   getOwnerReleaseDurableObjectClassNames,
   makeOwnerReleaseWranglerConfig,
   type makeWranglerConfig,
-} from '@zerospin/dev-worker/makeWranglerConfig';
-import type { IOwnerReleaseWorkerConfig } from '@zerospin/owner-release-worker/AggregateReleaseWorker';
-
+} from '../../makeWranglerConfig.js';
 import type {
   ILoadedOwnerRelease,
   IOwnerReleaseSource,

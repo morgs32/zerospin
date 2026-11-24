@@ -352,7 +352,7 @@ but is intentionally absent from `IAggregateSessionSnapshot`,
 API origin or local storage namespace rather than carrying the deployment ID as
 application state.
 
-- [`makeWranglerConfig.ts`](../packages/dev-worker/src/makeWranglerConfig.ts) — embeds the configured system ID as the Worker binding.
+- [`makeWranglerConfig.ts`](../packages/cli/src/makeWranglerConfig.ts) — embeds the configured system ID as the Worker binding.
 - [`SystemRepo.ts`](../packages/system-worker/src/SystemRepo/SystemRepo.ts) — addresses the singleton SystemRepo by the decoded configured system id.
 - [`AggregateChain.ts`](../packages/system-worker/src/AggregateChain/AggregateChain.ts) — includes `systemId` in aggregate-chain instance identity and configures its migratable framework schema.
 - [`types.ts`](../packages/core/src/aggregateSession/types.ts), [`types.ts`](../packages/core/src/serviceSession/types.ts) — define aggregate and service session snapshots and session state without `systemId`.
@@ -385,7 +385,7 @@ and its deferred work. SystemRepo, input Chains, version Repos/Chains and select
 Actor/Agent Repos/Chains have distinct ownership and retention responsibilities.
 
 - [`RepoTypeSchema.ts`](../packages/core/src/system/RepoTypeSchema.ts) — enumerates the supported concrete Repo kinds.
-- [`makeWranglerConfig.ts`](../packages/dev-worker/src/makeWranglerConfig.ts) — assigns Repo namespaces to their owning Workers.
+- [`makeWranglerConfig.ts`](../packages/cli/src/makeWranglerConfig.ts) — assigns Repo namespaces to their owning Workers.
 
 ## SystemRepo
 

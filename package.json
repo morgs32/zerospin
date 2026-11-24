@@ -34,7 +34,6 @@
     "@zerospin/browser": "workspace:*",
     "@zerospin/cli": "workspace:*",
     "@zerospin/core": "workspace:*",
-    "@zerospin/dev-worker": "workspace:*",
     "@zerospin/error": "workspace:*",
     "@zerospin/react": "workspace:*",
     "@zerospin/sdk": "workspace:*",
@@ -95,11 +94,11 @@
         "{workspaceRoot}/packages/error/tests/**/*.ts",
         "{workspaceRoot}/packages/browser/tests/**/*.ts",
         "{workspaceRoot}/packages/cli/tests/**/*.ts",
+        "{workspaceRoot}/packages/cli/src/makeWranglerConfig.ts",
         "{workspaceRoot}/packages/cli/tests/fixtures/same-release/*.mjs",
         "{workspaceRoot}/packages/react/tests/**/*",
         "{workspaceRoot}/packages/system-worker/tests/**/*.ts",
         "{workspaceRoot}/packages/system-worker/src/**/*.ts",
-        "{workspaceRoot}/packages/production-worker/src/**/*.ts",
         "{workspaceRoot}/examples/tic-tac-toe/src/**/*.ts",
         "{workspaceRoot}/examples/tic-tac-toe/tests/**/*.ts",
         "{workspaceRoot}/examples/tic-tac-toe/package.json",
@@ -115,7 +114,6 @@
         "{workspaceRoot}/pnpm-lock.yaml",
         "{workspaceRoot}/tsconfig.base.json",
         "{workspaceRoot}/packages/agent-worker/src/**/*.ts",
-        "{workspaceRoot}/packages/dev-worker/src/**/*.ts",
         "{workspaceRoot}/packages/owner-release-worker/src/**/*.ts"
       ]
     },
@@ -129,7 +127,6 @@
             "projects": [
               "@zerospin/browser",
               "@zerospin/cli",
-              "@zerospin/dev-worker",
               "@zerospin/react",
               "@zerospin/sdk",
               "@zerospin/system-worker"

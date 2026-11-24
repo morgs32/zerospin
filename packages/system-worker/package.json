@@ -10,6 +10,10 @@
   "type": "module",
   "sideEffects": false,
   "exports": {
+    "./SystemWorker": {
+      "types": "./dist/SystemWorker.d.ts",
+      "default": "./src/SystemWorker.ts"
+    },
     "./SystemRepo/SystemRepo": {
       "types": "./dist/SystemRepo/SystemRepo.d.ts",
       "workerd": "./src/SystemRepo/SystemRepo.ts",

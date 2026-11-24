@@ -10,7 +10,7 @@ A Workerd behavior folder owns its `system.ts`, which exports `system` and a
 default `makeConfig` result. Compose its Aggregate releases, Service releases,
 Actors and Agents explicitly from the declarations required by that behavior.
 The Workerd configuration wires the same roles used by deploy. The
-[System Worker](../../production-worker/src/SystemWorker.ts) owns the catalog and
+[System Worker](../../system-worker/src/SystemWorker.ts) owns the catalog and
 stable Chains. Each Aggregate or Service release Worker owns its versioned Repos,
 Chains, Archives, and Actor projections. The
 [Agent Worker](../../agent-worker/src/AgentWorker.ts) owns Agent state and selected

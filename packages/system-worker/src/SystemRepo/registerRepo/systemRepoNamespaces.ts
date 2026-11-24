@@ -32,6 +32,7 @@ declare global {
           options?: DurableObjectNamespaceGetDurableObjectOptions,
         ): Pick<
           SystemRepo,
+          | 'fetch'
           | 'initialize'
           | 'preflightDeployment'
           | 'registerSystemSpec'

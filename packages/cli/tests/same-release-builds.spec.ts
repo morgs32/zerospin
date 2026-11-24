@@ -129,7 +129,7 @@ it('compares the registered Node export with the declaration loaded by each pack
       import * as Effect from 'effect/Effect';
       import * as Layer from 'effect/Layer';
       import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
-      import { makeWranglerConfig } from '@zerospin/dev-worker/makeWranglerConfig';
+      import { makeWranglerConfig } from ${JSON.stringify(new URL('../dist/makeWranglerConfig.js', import.meta.url).href)};
       import { loadZerospinProject } from ${JSON.stringify(new URL('../dist/deploy/loadZerospinConfigFn.js', import.meta.url).href)};
       import { prepareOwnerReleaseWranglerConfig } from ${JSON.stringify(new URL('../dist/deploy/utils/writeOwnerReleaseEntrypoint.js', import.meta.url).href)};
       const { config, ownerReleases } = await Effect.runPromise(
