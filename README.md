@@ -250,15 +250,6 @@ NPM_CONFIG_USERCONFIG="$PWD/tmp/local-registry/publish.npmrc" pnpm nx release pu
 NPM_CONFIG_USERCONFIG="$PWD/tmp/local-registry/publish.npmrc" pnpm nx release publish --groups zerospin --registry http://127.0.0.1:4873/
 ```
 
-`@zerospin/machine@14.0.0` provides the Effect-native state-machine runtime.
-Install it from the running registry with
-`pnpm add @zerospin/machine@14.0.0 effect@4.0.2 --registry http://127.0.0.1:4873/`.
-Import its declarations through `@zerospin/machine/makeState`, `/makeMachine`,
-and `/makeActor`; see [the package README](packages/machine/README.md).
-Publish only this package with
-`node scripts/publish-machine.mjs`,
-using the same local authentication configuration shown above.
-
 The local registry accepts new publications under `@zerospin/*` and serves
 previously published `system-worker` versions locally. Other dependencies
 proxy to npm. Published versions are retained:

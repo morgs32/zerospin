@@ -82,8 +82,7 @@
           "@zerospin/studio",
           "@zerospin/system-diagrams",
           "@zerospin/system-worker",
-          "@zerospin/zod",
-          "@zerospin/machine"
+          "@zerospin/zod"
         ],
         "projectsRelationship": "fixed",
         "changelog": false
