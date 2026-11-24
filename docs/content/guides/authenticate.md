@@ -30,6 +30,47 @@ authentication: {
 
 Actor selections use the derived ID; actor write guards recheck ownership against authoritative data. Authentication identifies the caller, while selections and guards decide what that caller may read and change. See [Actors and authorization](/handbook/actors-and-authorization).
 
+## Replace placeholder authentication for a shared collection
+
+Suppose Alice and Ben share a family slide collection. Both use the same
+`aggregateId` and sign in with separate accounts. A placeholder that returns
+`{ aggregateId, userId: credentials.token }` lets the browser choose both values.
+`credentialsSchema` checks the shape of the token. The actor still needs to
+verify who presented it and whether that person belongs to this collection.
+
+For a small, fixed family collection, the application can keep a read-only
+membership list in its server code. The strings below stand for the collection
+ID and the two accounts’ verified provider subject IDs. The membership check
+runs inside the Aggregate actor’s `authentication.authenticate` callback,
+after token verification and before it returns claims.
+
+```ts
+const collectionMembers = new Map<string, ReadonlySet<string>>([
+  ['family-slides', new Set(['user_alice', 'user_ben'])],
+]);
+
+// In the collection's Aggregate actor release:
+authentication: {
+  credentialsSchema: clerkCredentialsSchema,
+  authenticate: ({ aggregateId, credentials }) =>
+    verifyClerkIdentity(credentials).pipe(
+      Effect.flatMap(userId =>
+        collectionMembers.get(aggregateId)?.has(userId)
+          ? Effect.succeed({ aggregateId, userId })
+          : Effect.fail(sdk.makeZerospinError('collection-access-denied')),
+      ),
+    ),
+},
+```
+
+When Ben requests `family-slides`, the verifier returns `user_ben` and the
+membership check succeeds. The Gateway returns an authenticated actor on which
+Ben can call `openSession`. If another signed-in user requests the same
+collection, their token verifies, but their subject is absent from the set.
+`authenticate` fails with `collection-access-denied`. The caller receives no
+authenticated actor handle and cannot open a session to read slides or submit
+edits through that request. An unknown collection ID produces the same failure.
+
 ## Request a fresh token when the session needs credentials
 
 Shopping's authenticated route owns the following callback:
