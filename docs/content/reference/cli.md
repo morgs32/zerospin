@@ -137,6 +137,19 @@ The file exports a named `seeds` function of type `ISeedProgram` from
 `@zerospin/sdk`. It receives the typed `ISystemApi` and returns
 `Effect.Effect<void, unknown, never>`. See [Shopping's seeds](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/seeds.ts) for the complete working module.
 
+For a local seed, start `zerospin dev` and set these values in the project’s
+`.env.local`. Replace the placeholder with the configured URL of your local
+Zerospin backend.
+
+```dotenv
+ZEROSPIN_API_URL=<local-backend-url>
+ZEROSPIN_SECRET_KEY=sk_dev
+```
+
+`zerospin dev` configures the backend with the fixed secret key `sk_dev`.
+The seed CLI runs in a separate process and reads `.env.local`, then `.env`,
+from its working directory. Run it from the project root.
+
 ```sh
 pnpm exec zerospin seed ./src/zerospin/seeds.ts
 ```

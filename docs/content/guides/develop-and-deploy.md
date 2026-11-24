@@ -126,6 +126,8 @@ Wait for accepted System and successful initialization before using it. A Worker
 | `ZEROSPIN_SECRET_KEY`                                    | Backend deployment/tooling/trusted app server only              |
 | `CLERK_JWT_KEY`, `CLERK_AUTHORIZED_PARTIES`              | Shopping backend/app worker verification only                   |
 
+For local development, `zerospin dev` uses the publishable key `pk_dev` and the secret key `sk_dev`. Use `pk_dev` in the browser and `sk_dev` for trusted local calls. Use the deployment’s own keys for hosted environments. See [Run a named seed program](../reference/cli.md#run-a-named-seed-program) for local seed configuration.
+
 Next applications must supply their own browser-public environment wiring; `import.meta.env` is the Vite example's mechanism. Do not expose secret-key or provider values using a browser-public prefix.
 
 ## Deploy the backend, then connect the frontend
