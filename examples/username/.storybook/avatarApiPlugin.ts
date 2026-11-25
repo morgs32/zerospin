@@ -1,0 +1,58 @@
+import { Readable } from 'node:stream';
+import { fileURLToPath } from 'node:url';
+
+import type { Plugin } from 'vite';
+import { getPlatformProxy } from 'wrangler';
+
+import type { IAvatarEnvironment } from '../src/avatarApi';
+
+export function avatarApiPlugin(): Plugin {
+  return {
+    name: 'username-avatar-api',
+    configureServer(server) {
+      const openBindings = () =>
+        getPlatformProxy<IAvatarEnvironment>({
+          configPath: fileURLToPath(
+            new URL('../wrangler.jsonc', import.meta.url),
+          ),
+        });
+      let bindings: ReturnType<typeof openBindings> | undefined;
+      server.httpServer?.once('close', () => {
+        void bindings?.then(proxy => proxy.dispose());
+      });
+      server.middlewares.use(async (req, res, next) => {
+        if (!req.url?.startsWith('/avatar/')) return next();
+        try {
+          bindings ??= openBindings().catch(error => {
+            bindings = undefined;
+            throw error;
+          });
+          const { env } = await bindings;
+          const { default: api } =
+            await server.ssrLoadModule('/src/avatarApi.ts');
+          const headers = new Headers();
+          for (let i = 0; i < req.rawHeaders.length; i += 2)
+            headers.append(req.rawHeaders[i], req.rawHeaders[i + 1]);
+          const init = {
+            method: req.method,
+            headers,
+            body: req.method === 'PUT' ? Readable.toWeb(req) : undefined,
+            duplex: 'half',
+          } as const;
+          const request = new Request(
+            new URL(req.url, 'https://username.zerospin.localhost'),
+            init,
+          );
+          const response: Response = await api.fetch(request, env);
+          res.writeHead(response.status, Object.fromEntries(response.headers));
+          if (response.body)
+            for await (const chunk of Readable.fromWeb(response.body))
+              res.write(chunk);
+          res.end();
+        } catch (error) {
+          next(error);
+        }
+      });
+    },
+  };
+}

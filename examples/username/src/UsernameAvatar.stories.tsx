@@ -1,0 +1,143 @@
+import { useState } from 'react';
+
+import { Button } from '@base-ui/react/button';
+import { Input } from '@base-ui/react/input';
+import type { Meta, StoryObj } from '@storybook/react-vite';
+import {
+  SessionProvider,
+  SessionReady,
+  useConnectedAggregateSession,
+  useSession,
+  useLiveQuery,
+} from '@zerospin/react';
+import * as sdk from '@zerospin/sdk/browser';
+import * as Effect from 'effect/Effect';
+import * as Layer from 'effect/Layer';
+import * as Redacted from 'effect/Redacted';
+import * as Schema from 'effect/Schema';
+
+import sharedWorkerUrl from './avatar.worker?sharedworker&url';
+import { avatarSession } from './avatarSession';
+import { avatarId } from './avatarV1';
+import { avatarDemoAggregateId, userId } from './userId';
+import './username.css';
+
+function Profile() {
+  const session = useSession(avatarSession);
+  const { data: user } = useLiveQuery({
+    session,
+    query: db => db.query.user.findFirst({ where: { id: { eq: userId } } }),
+  });
+  const { data: avatar } = useLiveQuery({
+    session,
+    query: db => db.query.avatar.findFirst({ where: { id: { eq: avatarId } } }),
+  });
+  const [upload, setUpload] = useState<{ file: File; id: string } | null>(null);
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  async function savePhoto() {
+    if (!upload || busy) return;
+    setBusy(true);
+    try {
+      const result = await fetch('/avatar/' + upload.id, {
+        method: 'PUT',
+        body: upload.file,
+      });
+      if (!result.ok)
+        throw new Error((await result.text()) || 'Upload failed.');
+      setMessage('Photo saved.');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Upload failed.');
+    } finally {
+      setBusy(false);
+    }
+  }
+  if (!user) return <p role="status">Opening profile…</p>;
+  return (
+    <main className="username-page">
+      {avatar && (
+        <img
+          width="96"
+          height="96"
+          alt="Current avatar"
+          src={'/avatar/' + avatar.assetId}
+        />
+      )}
+      {user.username && <h1>Hello {user.username}</h1>}
+      <form
+        onSubmit={event => {
+          event.preventDefault();
+          const name = new FormData(event.currentTarget).get('username');
+          if (typeof name === 'string')
+            sdk.stageAggregateSessionCommand({
+              session,
+              contractName: 'updateUsername',
+              payload: { username: name.trim() || null },
+            });
+        }}
+      >
+        <label>
+          Username <Input name="username" defaultValue={user.username ?? ''} />
+        </label>
+        <Button type="submit">Save</Button>
+      </form>
+      <label>
+        Avatar photo{' '}
+        <input
+          type="file"
+          disabled={busy}
+          accept="image/jpeg,image/png,image/webp"
+          onChange={event => {
+            const file = event.currentTarget.files?.[0];
+            setUpload(file ? { file, id: 'ast_' + crypto.randomUUID() } : null);
+            setMessage('');
+          }}
+        />
+      </label>
+      <Button disabled={!upload || busy} onClick={savePhoto}>
+        {busy ? 'Uploading…' : 'Upload photo'}
+      </Button>
+      <p role="status">{message}</p>
+    </main>
+  );
+}
+const layer = Layer.mergeAll(
+  Layer.succeed(
+    sdk.ZerospinApiUrl,
+    new URL('/username-system', location.origin).href,
+  ),
+  Layer.succeed(sdk.PublishableKey, Redacted.make('pk_dev')),
+);
+const credentialsSchema = Schema.Struct({});
+function AvatarStory() {
+  const session = useConnectedAggregateSession(avatarSession, {
+    sharedWorkerUrl,
+    aggregateId: avatarDemoAggregateId,
+    expectedClaims: { aggregateId: avatarDemoAggregateId },
+    credentialsSchema,
+    getCredentials: () => Effect.succeed({}),
+    layer,
+  });
+  return (
+    <SessionProvider session={session}>
+      <SessionReady
+        definition={avatarSession}
+        renderError={(error, retry) => (
+          <>
+            <p role="alert">{error.message}</p>
+            <Button onClick={retry}>Retry opening session</Button>
+          </>
+        )}
+        fallback={<p>Opening username session…</p>}
+      >
+        <Profile />
+      </SessionReady>
+    </SessionProvider>
+  );
+}
+const meta = {
+  title: 'Username/Avatar',
+  component: AvatarStory,
+} satisfies Meta<typeof AvatarStory>;
+export default meta;
+export const Connected: StoryObj<typeof meta> = {};

@@ -538,6 +538,9 @@ importers:
       '@types/react-dom':
         specifier: ^19.2.3
         version: 19.2.3(@types/react@19.2.17)
+      '@zerospin/cli':
+        specifier: workspace:*
+        version: link:../../packages/cli
       react:
         specifier: 19.2.7
         version: 19.2.7
@@ -550,6 +553,9 @@ importers:
       vite:
         specifier: ^8.0.11
         version: 8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)
+      wrangler:
+        specifier: 4.152.0
+        version: 4.152.0(@types/node@25.9.4)
 
   packages/agent-worker:
     dependencies:

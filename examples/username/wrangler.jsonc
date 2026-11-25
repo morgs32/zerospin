@@ -1,0 +1,8 @@
+{
+  "name": "username-avatar-api",
+  "main": "src/avatarApi.ts",
+  "compatibility_date": "2026-09-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "vars": { "USERNAME_SYSTEM_URL": "http://127.0.0.1:12041" },
+  "r2_buckets": [{ "binding": "AVATARS", "bucket_name": "username-avatars" }],
+}

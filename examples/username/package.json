@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "zerospin:dev": "zerospin dev --port 12041",
     "storybook": "PORTLESS_PORT=443 PORTLESS_HTTPS=1 PORTLESS_WILDCARD=1 portless username.zerospin pnpm run storybook:app",
     "storybook:app": "storybook dev --host 127.0.0.1 --port $PORT --no-open --exact-port",
     "build-storybook": "storybook build --output-dir dist/storybook",
@@ -22,6 +23,8 @@
     "@base-ui/react": "^1.9.0",
     "@fontsource-variable/inter": "^5.3.0",
     "@storybook/react-vite": "10.6.1",
+    "@zerospin/cli": "workspace:*",
+    "wrangler": "4.152.0",
     "@types/node": "^25.9.4",
     "@types/react": "^19.2.17",
     "@types/react-dom": "^19.2.3",
