@@ -7,14 +7,18 @@ updated: 2026-11-25
 
 ## Media Library (design)
 
-Media Library is an optional Zerospin module for uploading media. Installing it
-makes uploads reachable at the System API URL the app already provides through
-`ZerospinApiUrl`. An Actor release grants upload access by declaring
-`capabilities: [mediaLibrary.capabilities.upload]`. In the username example,
-the app-authored picker calls `mediaLibrary.upload({ session, file })`. The
-upload handler checks the grant on the authenticated session’s exact Actor
-release, takes the `aggregateId` from that session, and returns a ready
-`assetId`. Media Library exposes a handle for checking an asset’s readiness
+Media Library is an optional Zerospin module for uploading media. The System
+imports `mediaLibrary` from `@zerospin/media-library/server` and installs it
+with `modules: [mediaLibrary]`. Uploads use the System API URL provided through
+`ZerospinApiUrl`. An Actor release uses the same import to declare
+`capabilities: [mediaLibrary.capabilities.upload]`. This grant is a plain
+declaration. The upload handler owns the R2 binding.
+
+In the username example, the app-authored picker imports `upload` from
+`@zerospin/media-library/browser` and calls `upload({ session, file })`. The
+handler checks the grant on the authenticated session’s exact Actor release,
+takes the `aggregateId` from that session, and returns a ready `assetId`.
+Media Library exposes a handle for checking an asset’s readiness
 and ownership. The app author defines eligibility for each use. In username,
 `user@2.setAvatar` may select any ready image belonging to that User Aggregate,
 including an image from an earlier upload.
