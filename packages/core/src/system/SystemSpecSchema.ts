@@ -560,6 +560,12 @@ function validateReferences(spec: typeof bodySchema.Type) {
       ) {
         failure ??= `Service ${ownerName}@${release.version} must name a registered earlier release of the same Service as its predecessor`;
       }
+      if (
+        release.branchFrom !== undefined &&
+        !isEqual(release.models, owner.releases[release.branchFrom]?.models)
+      ) {
+        failure ??= `Service ${ownerName}@${release.version} must bind the same model names and versions as its branchFrom predecessor`;
+      }
     });
     failure ??= validateOwner(owner, ownerName);
   });
