@@ -1,9 +1,15 @@
 ---
 title: Glossary
-updated: 2026-11-23
+updated: 2026-11-25
 ---
 
 # Glossary
+
+## Media Library (design)
+
+Media Library is an optional Zerospin module for uploading media. Installing it
+makes uploads reachable at the System API URL the app already provides through
+`ZerospinApiUrl`. The app author owns the picker UI.
 
 ## Service contract extension
 
