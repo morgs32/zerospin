@@ -73,7 +73,9 @@ For each Aggregate release after the first, declare `branchFrom` or
 `services: { marketplace: { releases: { 1: serviceRelease } } }`.
 A later Service release names `branchFrom` or `rebuildFrom`. A Service using
 `branchFrom` must bind exactly the same model names and versions as its
-predecessor. Use `rebuildFrom` to change those bindings. Registry keys must
+predecessor. It inherits that release’s current resources and evaluated history
+through the same checkpoint, then evaluates subsequent admitted commands with
+its own contracts. Use `rebuildFrom` to change the model bindings. Registry keys must
 match release names and versions.
 [Owner Chain reuse and handoff](/handbook/versioning-and-deployment#reuse-the-owner-chain-across-releases)
 

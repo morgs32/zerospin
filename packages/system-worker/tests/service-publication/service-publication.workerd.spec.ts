@@ -13,6 +13,8 @@ import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import { afterEach, expect, it, vi } from 'vitest';
 
+import { getServiceVersionChain } from '../../src/ownerOperations/releaseRepoNamespaces.ts';
+import { ServiceChain } from '../../src/ServiceChain/ServiceChain.ts';
 import { ServiceVersionArchive } from '../../src/ServiceVersionArchive/ServiceVersionArchive.ts';
 import { ServiceVersionChain } from '../../src/ServiceVersionChain/ServiceVersionChain.ts';
 import { getServiceVersionRepo } from '../../src/ServiceVersionRepo/getServiceVersionRepo.ts';
@@ -271,11 +273,53 @@ it('restores the branch predecessor through enrollment and evaluates the next co
     ).toBe('Success');
     await evictDurableObject(source);
     expect((await source.awaitStartup()).result._tag).toBe('Success');
-    const child = await Effect.runPromise(
-      getServiceVersionRepo({
-        key: { systemId, serviceName, serviceVersion: 2 },
-      }),
-    );
+    const acknowledge = ServiceChain.prototype.acknowledgeServiceBranch;
+    let lostAcknowledgement = false;
+    vi.spyOn(
+      ServiceChain.prototype,
+      'acknowledgeServiceBranch',
+    ).mockImplementation(async function (this: ServiceChain, props) {
+      const reply = await acknowledge.call(this, props);
+      if (!lostAcknowledgement && reply.result._tag === 'Success') {
+        lostAcknowledgement = true;
+        throw new Error('Lost branch acknowledgement after durable commit');
+      }
+      return reply;
+    });
+    const openChild = () =>
+      Effect.runPromise(
+        getServiceVersionRepo({
+          key: { systemId, serviceName, serviceVersion: 2 },
+        }),
+      );
+    await expect
+      .poll(
+        async () => {
+          const child = await openChild();
+          try {
+            return (await child.awaitStartup()).result._tag;
+          } catch (error) {
+            return String(error);
+          }
+        },
+        { timeout: 5000 },
+      )
+      .toBe('Success');
+    const child = await openChild();
+    expect(lostAcknowledgement).toBe(true);
+    expect((await child.readPage(null, 1)).result).toMatchObject({
+      _tag: 'Success',
+      success: {
+        rows: [
+          {
+            modelName: 'reservation',
+            resourceId: 'rsv_branch_1',
+            deleted: false,
+          },
+        ],
+        checkpoint: { caughtUpThrough: 1 },
+      },
+    });
     expect(
       (await child.awaitCommandResult({ serviceIndex: 1 })).result,
     ).toMatchObject({
@@ -290,6 +334,70 @@ it('restores the branch predecessor through enrollment and evaluates the next co
       success: {
         outcome: { result: { _tag: 'Success', success: 'evaluated-by-v2' } },
       },
+    });
+    const history = await Effect.runPromise(
+      getServiceVersionChain({
+        key: { systemId, serviceName, serviceVersion: 2 },
+      }),
+    );
+    await expect
+      .poll(async () => (await history.getInputCheckpoint()).result)
+      .toMatchObject({
+        _tag: 'Success',
+        success: { serviceIndex: 2 },
+      });
+    const { result } = await history.getEvaluatedCommandPage({
+      afterIndex: 0,
+      maxIndex: 2,
+    });
+    if (result._tag !== 'Success') expect.fail(JSON.stringify(result));
+    const [inherited] = result.success.rows;
+    if (!inherited) expect.fail('Missing predecessor command');
+    expect(result.success.rows.map(row => row.serviceIndex)).toEqual([1]);
+    expect(result.success.lastIndex).toBe(2);
+    expect(
+      (
+        await source.readPredecessorHistoryPage({
+          serviceVersion: 2,
+          afterIndex: 1,
+          maxIndex: 2,
+        })
+      ).result,
+    ).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'service-branch-history-page-out-of-range' },
+    });
+    const subscriberProgress = async () => {
+      const { result }: IRpcEnvelope<IRepoTableData> =
+        await source.getRepoTableRows({
+          tableName: 'replaySubscribers',
+        });
+      if (result._tag !== 'Success') expect.fail(JSON.stringify(result));
+      return result.success.rows.find(row => row.serviceVersion === 2)
+        ?.acknowledgedServiceIndex;
+    };
+    await expect.poll(subscriberProgress).toBe(2);
+    expect(
+      (
+        await source.acknowledgeServiceBranch({
+          serviceVersion: 2,
+          caughtUpThrough: 1,
+        })
+      ).result._tag,
+    ).toBe('Success');
+    expect(await subscriberProgress()).toBe(2);
+    // Retry the adopted checkpoint after V2 has published a later command.
+    expect(
+      (
+        await history.initializeBranchHistory({
+          caughtUpThrough: 1,
+          dispositionChainHash: inherited.dispositionChainHash,
+        })
+      ).result._tag,
+    ).toBe('Success');
+    expect((await history.getInputCheckpoint()).result).toMatchObject({
+      _tag: 'Success',
+      success: { serviceIndex: 2 },
     });
   } finally {
     select(current);

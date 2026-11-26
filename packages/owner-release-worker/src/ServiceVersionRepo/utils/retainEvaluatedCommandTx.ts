@@ -27,6 +27,28 @@ export const retainEvaluatedCommandTx = makeFn(
   tx.insert(serviceVersionRepoDbConfig.schema.serviceVersionChainOutbox)
     .values(row)
     .run();
+  // Model references use NO ACTION. Each changed resource has an explicit command operation.
+  const { resourceChanges } = serviceVersionRepoDbConfig.schema;
+  for (const operation of command.operations) {
+    if (
+      operation.operationName === 'external' ||
+      operation.operationName === 'command'
+    ) {
+      continue;
+    }
+    const { modelName, resourceId } = operation;
+    const change = {
+      lastIndex: command.serviceIndex,
+      deleted: operation.operationName === 'delete',
+    };
+    tx.insert(resourceChanges)
+      .values({ modelName, resourceId, ...change })
+      .onConflictDoUpdate({
+        target: [resourceChanges.modelName, resourceChanges.resourceId],
+        set: change,
+      })
+      .run();
+  }
   const materializationHead = {
     singletonId: 1,
     serviceIndex: command.serviceIndex,

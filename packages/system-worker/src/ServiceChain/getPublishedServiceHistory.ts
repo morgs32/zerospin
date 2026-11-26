@@ -1,6 +1,6 @@
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { makeZerospinError } from '@zerospin/error';
-import { asc, gte } from 'drizzle-orm';
+import { and, asc, eq, gte } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 
 import { ServiceVersionChains } from '../repoServices/ServiceVersionChains.js';
@@ -19,7 +19,12 @@ export const getPublishedServiceHistory = Effect.fn(
   const publisher = props.db
     .select({ serviceVersion: replaySubscribers.serviceVersion })
     .from(replaySubscribers)
-    .where(gte(replaySubscribers.acknowledgedServiceIndex, props.throughIndex))
+    .where(
+      and(
+        eq(replaySubscribers.listed, true),
+        gte(replaySubscribers.acknowledgedServiceIndex, props.throughIndex),
+      ),
+    )
     .orderBy(asc(replaySubscribers.serviceVersion))
     .get();
   if (publisher === undefined) {

@@ -72,6 +72,7 @@ export interface ISystemApiRpc extends RpcTarget {
       {
         versionId: string | null;
         bootstrap: boolean;
+        supportsServiceBranchPaging: true;
         acceptedOwnerReleases: readonly IOwnerReleaseIdentity[];
       },
       IZerospinErrorJson

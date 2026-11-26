@@ -9,6 +9,15 @@ export const serviceVersionChainDbConfig = makeDbConfig({
       name: 'commands',
       shape: evaluatedServiceCommandShape,
     }),
+    branchPoint: makeTable({
+      name: 'branchPoint',
+      shape: {
+        singletonId: primitives.integer({ primaryKey: true }),
+        predecessorVersion: primitives.integer(),
+        caughtUpThrough: primitives.integer(),
+        dispositionChainHash: primitives.text(),
+      },
+    }),
     historyHead: makeTable({
       name: 'historyHead',
       shape: {

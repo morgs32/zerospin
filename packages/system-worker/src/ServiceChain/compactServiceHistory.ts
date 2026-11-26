@@ -4,39 +4,33 @@ import { eq, lte } from 'drizzle-orm';
 import { serviceChainDbConfig } from './serviceChainDbConfig.js';
 
 /** Delete the finalized prefix covered by every owed release and one publication. */
-export function compactServiceHistory(
-  tx: ITx,
-  listedServiceVersions: readonly number[],
-) {
+export function compactServiceHistory(tx: ITx) {
   const { commands, finalizedPosition, replaySubscribers } =
     serviceChainDbConfig.schema;
   const progress = tx.select().from(finalizedPosition).get();
   if (progress === undefined) return;
-  const coveredThroughByVersion = new Map<number, number>();
-  let publishedThroughIndex = 0;
-  for (const subscriber of tx.select().from(replaySubscribers).all()) {
-    coveredThroughByVersion.set(
-      subscriber.serviceVersion,
-      Math.max(
-        subscriber.initializationThroughIndex,
-        subscriber.acknowledgedServiceIndex,
-      ),
+  const listed = tx
+    .select()
+    .from(replaySubscribers)
+    .where(eq(replaySubscribers.listed, true))
+    .all();
+  let coveredThrough = progress.lastIndex;
+  let publishedThrough = 0;
+  for (const subscriber of listed) {
+    coveredThrough = Math.min(
+      coveredThrough,
+      subscriber.pendingBranchFloor ??
+        Math.max(
+          subscriber.initializationThroughIndex,
+          subscriber.acknowledgedServiceIndex,
+        ),
     );
-    publishedThroughIndex = Math.max(
-      publishedThroughIndex,
+    publishedThrough = Math.max(
+      publishedThrough,
       subscriber.acknowledgedServiceIndex,
     );
   }
-  let compactedThroughIndex = Math.min(
-    progress.lastIndex,
-    publishedThroughIndex,
-  );
-  for (const version of listedServiceVersions) {
-    compactedThroughIndex = Math.min(
-      compactedThroughIndex,
-      coveredThroughByVersion.get(version) ?? 0,
-    );
-  }
+  const compactedThroughIndex = Math.min(coveredThrough, publishedThrough);
   if (compactedThroughIndex <= progress.compactedThroughIndex) return;
   tx.update(finalizedPosition)
     .set({ compactedThroughIndex })

@@ -158,15 +158,36 @@ export class ReservationReplay extends WorkerEntrypoint {
         });
       }
 
-      async readServiceBranchCommand(serviceIndex) {
-        if (
-          !Number.isSafeInteger(serviceIndex) ||
-          serviceIndex < 1 ||
-          serviceIndex > replayBoundary
-        ) {
-          throw new Error('Command outside release replay boundary');
+      async beginServiceBranch() {
+        if (!writable)
+          throw new Error('Branch enrollment requires a writable release');
+        return chain.beginServiceBranch({ serviceVersion });
+      }
+
+      async readServiceBranchPage(cursor) {
+        if (!writable)
+          throw new Error('Branch import requires a writable release');
+        return chain.readServiceBranchPage({ serviceVersion, cursor });
+      }
+
+      async acknowledgeServiceBranch(caughtUpThrough) {
+        if (!writable)
+          throw new Error('Branch acknowledgement requires a writable release');
+        return chain.acknowledgeServiceBranch({
+          serviceVersion,
+          caughtUpThrough,
+        });
+      }
+
+      async readPredecessorHistoryPage(afterIndex, maxIndex) {
+        if (!Number.isSafeInteger(maxIndex) || maxIndex > replayBoundary) {
+          throw new Error('Page outside release replay boundary');
         }
-        return chain.readServiceBranchCommand({ serviceVersion, serviceIndex });
+        return chain.readPredecessorHistoryPage({
+          serviceVersion,
+          afterIndex,
+          maxIndex,
+        });
       }
 
       async readReplayPage(afterIndex, maxIndex) {

@@ -1,13 +1,25 @@
+import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
+import { provisionDb } from '@zerospin/core/drizzle/provisionDb/provisionDb';
+import { defineModel } from '@zerospin/core/models/defineModel';
+import { makeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
+import { modelRef } from '@zerospin/core/models/modelRef';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
-import { ServiceVersionRepo } from '@zerospin/owner-release-worker/VersionRepos';
-import { makeDrizzleSchemaFromTable } from '@zerospin/shapes';
 import {
+  importBranchPage,
+  readBranchImport,
+} from '@zerospin/owner-release-worker/ServiceVersionRepo/branchImport';
+import { readPage } from '@zerospin/owner-release-worker/ServiceVersionRepo/readPage';
+import { ServiceVersionRepo } from '@zerospin/owner-release-worker/VersionRepos';
+import { makeDrizzleSchemaFromTable, primitives } from '@zerospin/shapes';
+import {
+  evictDurableObject,
   reset,
   runDurableObjectAlarm,
   runInDurableObject,
 } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { sql } from 'drizzle-orm';
+import * as Effect from 'effect/Effect';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { ServiceVersionChain } from '../../src/ServiceVersionChain/ServiceVersionChain.ts';
@@ -309,5 +321,149 @@ it('retains noop and failure outcomes without model changes', async () => {
   ).toMatchObject({
     _tag: 'Failure',
     failure: { code: 'service-command-identity-mismatch' },
+  });
+});
+
+it('resumes a split command page and installs its final resource identities and references', async () => {
+  const repo = env.MATERIALIZATION_TEST_REPO.getByName(
+    'svr_sys_servicePublication/reservations/1',
+  );
+  const item = defineModel({ name: 'item', abbreviation: 'itm' });
+  const models = {
+    reservation,
+    item: makeModelVersion(item, {
+      version: 1,
+      attributes: {
+        label: primitives.text({ unique: true }),
+        parentId: modelRef({
+          model: item,
+          relation: 'parent',
+          inverse: 'children',
+          nullable: true,
+        }),
+      },
+      indexes: [],
+    }),
+  };
+  const {
+    definition,
+    schema: { item: items },
+  } = makeResourceDbConfig({ models });
+  const id = (n: number): `itm_${string}` =>
+    `itm_${String(n).padStart(2, '0')}`;
+  const live = (n: number, lastIndex = 90, label = String(n)) => ({
+    lastIndex,
+    modelName: 'item',
+    resourceId: id(n),
+    deleted: false as const,
+    resource: JSON.stringify({
+      id: id(n),
+      modelName: 'item',
+      version: 1,
+      createdAt: new Date(0),
+      updatedAt: new Date(0),
+      label,
+      parentId: n === 0 ? id(64) : null,
+    }),
+  });
+  const first = {
+    rows: Array.from({ length: 64 }, (_, i) => live(i)),
+    checkpoint: null,
+  };
+  await runInDurableObject(repo, ({ db }) =>
+    importBranchPage(db, models, null, first),
+  );
+  await evictDurableObject(repo);
+  await runInDurableObject(repo, async ({ db, schema }, state) => {
+    const { cursor } = readBranchImport(db);
+    expect(cursor).toEqual({
+      lastIndex: 90,
+      modelName: 'item',
+      resourceId: id(63),
+    });
+    await Effect.runPromise(provisionDb({ db, definition }));
+    // The missing parent is on the second page. A copied child's new label
+    // reuses a unique value released by a deletion, and command 105 touched no rows.
+    const final = {
+      rows: [
+        live(64),
+        live(65),
+        {
+          modelName: 'reservation',
+          resourceId: 'rsv_one',
+          lastIndex: 93,
+          deleted: false as const,
+          resource: JSON.stringify({
+            modelName: 'reservation',
+            version: 1,
+            id: 'rsv_one',
+            expiresAt: 0,
+            createdAt: new Date(0),
+            updatedAt: new Date(0),
+          }),
+        },
+        { ...live(1, 101), deleted: true as const, resource: null },
+        live(0, 103, '1'),
+        { ...live(99, 104), deleted: true as const, resource: null },
+      ],
+      checkpoint: {
+        caughtUpThrough: 105,
+        dispositionChainHash: 'a'.repeat(64),
+      },
+    };
+    importBranchPage(db, models, cursor, final);
+    importBranchPage(db, models, cursor, final);
+    expect(readBranchImport(db).checkpoint).toEqual(final.checkpoint);
+    const installed = db.select().from(items).all();
+    expect(installed).toHaveLength(65);
+    expect(installed.find(row => row.id === id(0))).toMatchObject({
+      label: '1',
+      parentId: id(64),
+    });
+    expect(installed.find(row => row.id === id(1))).toBeUndefined();
+    expect(db.select().from(schema.serviceVersionChainOutbox).all()).toEqual(
+      [],
+    );
+    const release = { ...system.services.reservations.releases[1], models };
+    expect(readPage(db, release, null, 105).checkpoint).toBeNull();
+    const queries = vi.spyOn(state.storage.sql, 'exec');
+    const tail = readPage(
+      db,
+      release,
+      { lastIndex: 90, modelName: 'item', resourceId: id(63) },
+      105,
+    );
+    expect(tail.rows.map(row => [row.resourceId, row.deleted])).toEqual([
+      [id(64), false],
+      [id(65), false],
+      ['rsv_one', false],
+      [id(1), true],
+      [id(0), false],
+      [id(99), true],
+    ]);
+    expect(tail.checkpoint).toEqual(final.checkpoint);
+    expect(queries).toHaveBeenCalledTimes(3);
+    queries.mockClear();
+    const markers = readPage(
+      db,
+      release,
+      { lastIndex: 103, modelName: 'item', resourceId: id(0) },
+      105,
+    );
+    expect(markers.rows).toMatchObject([
+      { resourceId: id(99), deleted: true, resource: null },
+    ]);
+    expect(queries).toHaveBeenCalledTimes(1);
+    queries.mockClear();
+    expect(
+      readPage(
+        db,
+        release,
+        { lastIndex: 104, modelName: 'item', resourceId: id(99) },
+        105,
+      ),
+    ).toEqual({ rows: [], checkpoint: final.checkpoint });
+    expect(queries).toHaveBeenCalledTimes(1);
+    queries.mockRestore();
   });
 });

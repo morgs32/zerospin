@@ -22,6 +22,7 @@ export const preflightAcceptedSystemSpec = Effect.fn(
   db: IDb<typeof systemRepoDbConfig>;
   candidate: () => ISystemSpec;
   hasVersionBoundAgentStorage: boolean;
+  hasServiceBranchStorage: boolean;
 }) {
   const { db, candidate } = props;
   const columns = db.all<{ name: string }>(
@@ -59,6 +60,19 @@ export const preflightAcceptedSystemSpec = Effect.fn(
       return yield* makeZerospinError({
         code: 'system-spec-invalid',
         message: `Retained SystemSpec ${row.hash} hash does not match its content`,
+      });
+    }
+    // A retained Service release can still create materialization and Chain
+    // storage until deployment finishes. The catalog layout must attest all
+    // such releases before a candidate can serve calls.
+    if (
+      !props.hasServiceBranchStorage &&
+      Object.keys(snapshot.spec.services).length > 0
+    ) {
+      return yield* makeZerospinError({
+        code: 'service-branch-storage-reset-required',
+        message:
+          'The retained Service catalog predates pageable resources. The affected Service storage requires a hard cutover.',
       });
     }
     // A previously accepted Agent can still open an installation during rollout.

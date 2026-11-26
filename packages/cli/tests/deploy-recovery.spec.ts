@@ -653,7 +653,16 @@ it('recognizes the promoted SystemWorker while owner pin acceptance is pending',
       Effect.succeed({
         versionId,
         bootstrap: false,
+        supportsServiceBranchPaging: true,
         acceptedOwnerReleases: [],
+      }),
+    )
+    .mockReturnValueOnce(
+      Effect.succeed({
+        versionId,
+        bootstrap: false,
+        supportsServiceBranchPaging: true,
+        acceptedOwnerReleases: [pin],
       }),
     )
     .mockReturnValueOnce(
@@ -673,6 +682,12 @@ it('recognizes the promoted SystemWorker while owner pin acceptance is pending',
       expect(
         yield* verifyServingSystem(workspace, deployment, intent),
       ).toMatchObject({ acceptedOwnerReleases: [pin] });
+      const refused = yield* verifyServingSystem(
+        workspace,
+        deployment,
+        intent,
+      ).pipe(Effect.flip);
+      expect(refused.code).toBe('zerospin-deployment-preflight-rejected');
     }),
   );
 });
@@ -765,6 +780,7 @@ it.each(['ready', 'stale version', 'wrong owner'])(
         return {
           versionId: servingVersion,
           bootstrap: false,
+          supportsServiceBranchPaging: true,
           acceptedOwnerReleases: [],
         };
       }),

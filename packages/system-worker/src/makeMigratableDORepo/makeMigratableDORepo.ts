@@ -9,7 +9,7 @@ import {
 
 import {
   initializeMigratableSchema,
-  preflightAgentMigration,
+  preflightRepoStorage,
 } from './initializeMigratableSchema.js';
 import type { IMigratableDORepoConfig } from './types.js';
 
@@ -41,9 +41,12 @@ export function makeMigratableDORepo<
     activation =>
       initializeMigratableSchema({ ...activation, ...migrationConfig }),
     props.repoType === 'AggregateAgentNodeRepo' ||
-      props.repoType === 'ServiceAgentNodeRepo'
+      props.repoType === 'ServiceAgentNodeRepo' ||
+      props.repoType === 'ServiceVersionChain' ||
+      props.repoType === 'ServiceVersionRepo' ||
+      props.repoType === 'ServiceChain'
       ? activation =>
-          preflightAgentMigration({ ...activation, ...migrationConfig })
+          preflightRepoStorage({ ...activation, ...migrationConfig })
       : undefined,
   );
   return Object.assign(Repo, { migratableDORepoConfig });

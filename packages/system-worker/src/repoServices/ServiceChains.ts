@@ -23,7 +23,9 @@ export class ServiceChains extends Context.Service<
         | 'registerNode'
         | 'getServiceCommand'
         | 'prepareServiceReplayInput'
-        | 'readServiceBranchCommand'
+        | 'beginServiceBranch'
+        | 'acknowledgeServiceBranch'
+        | 'readServiceBranchPage'
       > & {
         readonly replayCommandsFanout: PromiseLike<
           Disposable &

@@ -51,6 +51,7 @@ import {
   type ISessionAdmission,
 } from '../../src/SystemRepo/sessionWebSocketTickets/SessionAdmissionSchema.ts';
 import {
+  SERVICE_BRANCH_STORAGE_KEY,
   AGENT_INSTALLATION_STORAGE_KEY,
   ARCHIVE_BACKED_AGGREGATE_HISTORY_KEY,
   ORDINARY_CONTINUATION_STORAGE_KEY,
@@ -467,48 +468,53 @@ it('dispatches the PartyServer Actor alarm once after schema and activation', as
   });
 });
 
-it('refuses a pre-adoption catalog before accepting a SystemSpec even with no AVC registrations', async () => {
-  vi.spyOn(console, 'error').mockImplementation(() => {});
-  const systemId = 'sys_servicePublication';
-  const api = new SystemApi(systemId);
-  const repo = exports.SystemRepo.getByName(systemId);
-  const request: Parameters<SystemApi['acceptSystemSpec']>[0] = {
-    args: [],
-    traceContext: null,
-  };
-  expect((await api.acceptSystemSpec(request)).result._tag).toBe('Success');
+it.each([
+  [
+    ARCHIVE_BACKED_AGGREGATE_HISTORY_KEY,
+    'aggregate-history-storage-incompatible',
+  ],
+  [SERVICE_BRANCH_STORAGE_KEY, 'service-branch-storage-reset-required'],
+])(
+  'refuses a pre-adoption catalog lacking %s before accepting a SystemSpec even with no child registrations',
+  async (storageKey, code) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const systemId = 'sys_servicePublication';
+    const api = new SystemApi(systemId);
+    const repo = exports.SystemRepo.getByName(systemId);
+    const request: Parameters<SystemApi['acceptSystemSpec']>[0] = {
+      args: [],
+      traceContext: null,
+    };
+    expect((await api.acceptSystemSpec(request)).result._tag).toBe('Success');
 
-  await runInDurableObject(repo, (_repo, state) => {
-    const { storage } = state;
-    expect(storage.sql.exec('SELECT * FROM repos').toArray()).toEqual([]);
-    const catalog = storage.sql
-      .exec('SELECT * FROM acceptedSystemSpecs')
-      .toArray();
-    const ledger = storage.sql
-      .exec('SELECT * FROM applied_migrations')
-      .toArray();
-    storage.kv.delete(ARCHIVE_BACKED_AGGREGATE_HISTORY_KEY);
+    await runInDurableObject(repo, (_repo, state) => {
+      const { storage } = state;
+      expect(storage.sql.exec('SELECT * FROM repos').toArray()).toEqual([]);
+      const catalog = storage.sql
+        .exec('SELECT * FROM acceptedSystemSpecs')
+        .toArray();
+      const ledger = storage.sql
+        .exec('SELECT * FROM applied_migrations')
+        .toArray();
+      storage.kv.delete(storageKey);
 
-    expect(() => new SystemRepo(state, env)).toThrow(
-      'aggregate-history-storage-incompatible',
-    );
-    expect(
-      storage.sql.exec('SELECT * FROM acceptedSystemSpecs').toArray(),
-    ).toEqual(catalog);
-    expect(
-      storage.sql.exec('SELECT * FROM applied_migrations').toArray(),
-    ).toEqual(ledger);
-    expect(
-      storage.kv.get(ARCHIVE_BACKED_AGGREGATE_HISTORY_KEY),
-    ).toBeUndefined();
-  });
+      expect(() => new SystemRepo(state, env)).toThrow(code);
+      expect(
+        storage.sql.exec('SELECT * FROM acceptedSystemSpecs').toArray(),
+      ).toEqual(catalog);
+      expect(
+        storage.sql.exec('SELECT * FROM applied_migrations').toArray(),
+      ).toEqual(ledger);
+      expect(storage.kv.get(storageKey)).toBeUndefined();
+    });
 
-  await evictDurableObject(repo);
-  expect((await api.acceptSystemSpec(request)).result).toMatchObject({
-    _tag: 'Failure',
-    failure: { code: 'aggregate-history-storage-incompatible' },
-  });
-});
+    await evictDurableObject(repo);
+    expect((await api.acceptSystemSpec(request)).result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code },
+    });
+  },
+);
 
 it('accepts a retained catalog without Agents before establishing the Agent storage format', async () => {
   const repo = exports.SystemRepo.getByName('sys_servicePublication');
@@ -728,6 +734,7 @@ it('attests the serving runtime for the authenticated System and rejects a diffe
     success: {
       versionId: env.ZEROSPIN_VERSION_METADATA?.id ?? null,
       bootstrap: false,
+      supportsServiceBranchPaging: true,
       acceptedOwnerReleases: [],
     },
   });

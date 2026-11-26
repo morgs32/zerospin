@@ -1,5 +1,4 @@
 import { CommandOutcomeSchema } from '@zerospin/core/contracts/CommandOutcomeSchema';
-import { EncodedAgentServiceCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { FailedContinuationPayloadSchema } from '@zerospin/core/contracts/ContinuationPayloadSchema';
 import { ExternalOutcomeSchema } from '@zerospin/core/contracts/ExternalOutcomeSchema';
 import { RecordedCommandSchema } from '@zerospin/core/contracts/RecordedCommandSchema';
@@ -10,7 +9,7 @@ import * as Schema from 'effect/Schema';
 
 import { agentNodeProducerDbConfig } from '../agentNodeProducer/agentNodeProducerDbConfig.js';
 
-export const serviceChainBaseline = makeDbConfig({
+export const serviceChainDbConfig = makeDbConfig({
   tables: {
     admissionPosition: makeTable({
       name: 'admissionPosition',
@@ -149,28 +148,10 @@ export const serviceChainBaseline = makeDbConfig({
         serviceVersion: primitives.integer({ primaryKey: true }),
         acknowledgedServiceIndex: primitives.integer(),
         initializationThroughIndex: primitives.integer(),
+        pendingBranchFloor: primitives.integer({ nullable: true }),
+        listed: primitives.boolean(),
       },
     }),
-  },
-});
-
-export const serviceChainWithSerializedReceipts = makeDbConfig({
-  tables: {
-    ...serviceChainBaseline.tables,
-    agentCommandReceipts: makeTable({
-      name: 'agentCommandReceipts',
-      shape: {
-        commandId: primitives.text({ primaryKey: true }),
-        command: primitives.json({ schema: EncodedAgentServiceCommandSchema }),
-        serviceIndex: primitives.integer(),
-      },
-    }),
-  },
-});
-
-export const serviceChainDbConfig = makeDbConfig({
-  tables: {
-    ...serviceChainBaseline.tables,
     agentCommandReceipts: makeTable({
       name: 'agentCommandReceipts',
       shape: {

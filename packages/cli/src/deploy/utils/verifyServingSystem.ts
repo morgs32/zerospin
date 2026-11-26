@@ -71,6 +71,23 @@ export const verifyServingSystem = Effect.fn('verifyServingSystem')(function* (
           }),
         ),
       );
+      if (preflight.supportsServiceBranchPaging !== true) {
+        // This call runs on the incumbent before any candidate owner is
+        // published. A previously accepted Service may still open its storage.
+        const hasServicePins = acceptedOwnerReleases.some(
+          pin => 'serviceName' in pin.release,
+        );
+        if (
+          hasServicePins ||
+          Object.keys((yield* api.makeSystemSpec()).services).length > 0
+        ) {
+          return yield* makeZerospinError({
+            code: 'service-branch-storage-reset-required',
+            message:
+              'The serving Service catalog predates pageable resources. Reset the affected Service storage before deployment.',
+          });
+        }
+      }
       return { url, preflight, acceptedOwnerReleases };
     },
   ).pipe(

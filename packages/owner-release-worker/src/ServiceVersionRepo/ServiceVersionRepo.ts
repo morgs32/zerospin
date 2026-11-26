@@ -1,7 +1,10 @@
 import type { IReadQuery } from '@zerospin/core/models/reads/ReadQuerySchema';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
+import { System } from '@zerospin/core/system/System';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import {
+  ensureZerospinError,
+  makeZerospinError,
   mapParseError,
   type IErrorJson,
   type IZerospinError,
@@ -40,6 +43,7 @@ import {
   type IEvaluatedServiceCommand,
 } from '@zerospin/system-worker/ServiceVersionChain/evaluatedServiceCommand';
 import type {
+  IServiceResourceCursor,
   IServiceOriginalCommandReceiver,
   IServiceVersionRepo,
 } from '@zerospin/system-worker/ServiceVersionRepo/types';
@@ -55,6 +59,8 @@ import { awaitCommandResult } from './awaitCommandResult/awaitCommandResult.js';
 import { catchupMaterialization } from './catchupMaterialization/catchupMaterialization.js';
 import { executeCommandRows } from './executeCommand/executeCommandRows.js';
 import { executeServiceQuery } from './executeServiceQuery/executeServiceQuery.js';
+import { initializeServiceBranch } from './initializeServiceBranch.js';
+import { readPage } from './readPage.js';
 import { readServiceMaterializationHead } from './readServiceMaterializationHead.js';
 import { replayCommands } from './replayCommands/replayCommands.js';
 import { replayCommandsFanoutSubscriber } from './replayCommandsFanoutSubscriber/replayCommandsFanoutSubscriber.js';
@@ -112,7 +118,8 @@ export class ServiceVersionRepo
   readonly #execution = Semaphore.makeUnsafe(1);
 
   override onRepoStartup() {
-    return catchupMaterialization({ repo: this, key: this.key }).pipe(
+    return initializeServiceBranch(this.db, this.ctx.storage, this.key).pipe(
+      Effect.andThen(catchupMaterialization({ repo: this, key: this.key })),
       Effect.ensuring(this.#serviceVersionChainOutbox.wake().pipe(Effect.exit)),
     );
   }
@@ -308,6 +315,28 @@ export class ServiceVersionRepo
         }),
         effect => makeWorkerRpcEnvelope(effect),
       ),
+    );
+  }
+
+  async readPage(
+    cursor: IServiceResourceCursor | null,
+    minimumServiceIndex: number,
+  ) {
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      Effect.gen({ self: this }, function* () {
+        const system = yield* System;
+        const release =
+          system.services[this.key.serviceName]?.releases[
+            this.key.serviceVersion
+          ];
+        if (!release)
+          return yield* makeZerospinError('service-version-unsupported');
+        return yield* Effect.try({
+          try: () => readPage(this.db, release, cursor, minimumServiceIndex),
+          catch: error =>
+            ensureZerospinError({ code: 'service-branch-page-failed', error }),
+        });
+      }).pipe(effect => makeWorkerRpcEnvelope(effect)),
     );
   }
 

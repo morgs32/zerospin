@@ -109,6 +109,17 @@ export const acceptSystemSpec = rpcMethod({
       if (agentInstallationStorage !== true) {
         return yield* agentStorageRequired();
       }
+      if (Object.keys(spec.services).length > 0) {
+        const pageableStorage = yield* Effect.tryPromise({
+          try: () => systemRepo.hasPageableServiceStorage(),
+          catch: () =>
+            makeZerospinError('service-branch-storage-reset-required'),
+        });
+        if (!pageableStorage)
+          return yield* makeZerospinError(
+            'service-branch-storage-reset-required',
+          );
+      }
       const envelope = yield* Effect.tryPromise({
         try: () =>
           systemRepo.registerSystemSpec({
@@ -131,6 +142,7 @@ export const acceptSystemSpec = rpcMethod({
         const code = failure.slice(0, separator);
         if (
           code !== 'system-spec-invalid' &&
+          code !== 'service-branch-storage-reset-required' &&
           code !== 'system-spec-version-mismatch' &&
           code !== 'recorded-command-storage-reset-required' &&
           code !== 'aggregate-history-storage-incompatible' &&

@@ -79,6 +79,7 @@ export const ARCHIVE_BACKED_AGGREGATE_HISTORY_KEY =
   'archive-backed-aggregate-history';
 export const AGENT_INSTALLATION_STORAGE_KEY =
   'agent-version-bound-installation-storage';
+export const SERVICE_BRANCH_STORAGE_KEY = 'service-branch-resource-paging';
 export const ORDINARY_CONTINUATION_STORAGE_KEY =
   'ordinary-continuation-command-history';
 
@@ -173,6 +174,8 @@ const SystemRepoBase: ReturnType<
         preflightAcceptedSystemSpec({
           db,
           candidate: readExecutingSystemSpec,
+          hasServiceBranchStorage:
+            storage.kv.get(SERVICE_BRANCH_STORAGE_KEY) === true,
           hasVersionBoundAgentStorage:
             storage.kv.get(AGENT_INSTALLATION_STORAGE_KEY) === true,
         }),
@@ -222,6 +225,9 @@ export class SystemRepo extends SystemRepoBase {
     IAnyError | IZerospinErrorJson
   > {
     return Effect.sync(() => {
+      if (this.ctx.storage.kv.get(SERVICE_BRANCH_STORAGE_KEY) !== true) {
+        this.ctx.storage.kv.put(SERVICE_BRANCH_STORAGE_KEY, true);
+      }
       if (this.ctx.storage.kv.get(AGENT_INSTALLATION_STORAGE_KEY) !== true) {
         this.ctx.storage.kv.put(AGENT_INSTALLATION_STORAGE_KEY, true);
       }
@@ -499,6 +505,7 @@ export class SystemRepo extends SystemRepoBase {
         return yield* preflightAcceptedSystemSpec({
           db,
           candidate: () => spec,
+          hasServiceBranchStorage: kv.get(SERVICE_BRANCH_STORAGE_KEY) === true,
           hasVersionBoundAgentStorage: true,
         });
       }).pipe(makeWorkerRpcEnvelope),
@@ -508,6 +515,14 @@ export class SystemRepo extends SystemRepoBase {
   /** Read the accepted spec before admission tries to activate any dependent Repos. */
   async hasAcceptedSystemSpec(hash: string): Promise<boolean> {
     return hasAcceptedSystemSpec(this.db, hash);
+  }
+
+  /** A bootstrap can attest empty storage without activating the catalog. */
+  async hasPageableServiceStorage(): Promise<boolean> {
+    return (
+      this.ctx.storage.kv.get(SERVICE_BRANCH_STORAGE_KEY) === true ||
+      !hasRetainedCatalogRows(this.db)
+    );
   }
 
   /** Attest the serving catalog before a staged Worker accepts its SystemSpec. */

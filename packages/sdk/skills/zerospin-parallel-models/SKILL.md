@@ -21,7 +21,10 @@ sources:
 
 **After seed, all data in Zerospin's parallel models must be created or changed
 only by command execution or command replay.** This applies to creates, updates,
-deletes, and moves.
+deletes, and moves. A Service `branchFrom` initializes its models from the
+declared predecessor's command-derived resources and adopts its evaluated history
+through the same inclusive checkpoint. Both releases bind identical model names
+and versions. The child evaluates subsequent admitted commands under its own release.
 
 **An admitted session command originally executes on its addressed owner
 release.** Bind the session to the exact registered release, Actor and contract
@@ -48,8 +51,7 @@ data through commands. Parallel aggregate releases consume the same retained
 command history. A release's first evaluation runs its own registered guards and
 programs against its own model state. Reconstructing a release with retained
 immutable output replays its recorded model operations at the retained timestamp
-and republishes that exact complete output without evaluating again. They are not
-populated by querying and copying another release's model. Missing original
+and republishes that exact complete output without evaluating again. Missing original
 release output fails recovery rather than inventing replacement identities.
 
 Authentication, admission, queries, render effects, external requests, and

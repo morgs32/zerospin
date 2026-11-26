@@ -751,7 +751,7 @@ types; the release-value convention applies to aggregate and service registries.
 
 ## replay subscriber and acknowledged position
 
-A replay subscriber is one receiving release of an `AggregateChain` or `ServiceChain`. Its acknowledgement records the inclusive contiguous position confirmed to the Chain. A release may be ahead after partial page commitment or a lost acknowledgement. An Aggregate subscriber also has a deployment watermark that identifies which positions it receives from its predecessor. Authored release membership governs enrollment and dispatch. An omitted release retains its dormant cursor.
+A replay subscriber is one receiving release of an `AggregateChain` or `ServiceChain`. Its acknowledgement records the inclusive contiguous position confirmed to the Chain. A release may be ahead after partial page commitment or a lost acknowledgement. A Service branch subscriber pins the uncompacted suffix until it acknowledges the checkpoint imported from its declared predecessor. Its first suffix command has `serviceIndex = caughtUpThrough + 1`. An Aggregate subscriber also has a deployment watermark that identifies which positions it receives from its predecessor. Authored release membership governs enrollment and dispatch. An omitted release retains its dormant cursor.
 
 - [`aggregateChainDbConfig.ts`](../packages/system-worker/src/AggregateChain/aggregateChainDbConfig.ts) — declares the two-column replay enrollment.
 - [`serviceChainDbConfig.ts`](../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts) — declares receiving service releases and their acknowledged positions.

@@ -7,6 +7,7 @@ import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
 import { provideReleaseLayer } from '@zerospin/core/execution/provideReleaseLayer';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import {
+  ensureZerospinError,
   makeZerospinError,
   mapParseError,
   type IErrorJson,
@@ -15,8 +16,9 @@ import {
 } from '@zerospin/error';
 import { type IRpcEnvelope } from '@zerospin/logger';
 import { DurableObject, RpcTarget } from 'cloudflare:workers';
-import { asc, eq } from 'drizzle-orm';
+import { asc, eq, isNull } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
+import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
 
 import { readActiveProducerPosition } from '../agentNodeProducer/agentNodeProducerPosition.js';
@@ -66,6 +68,8 @@ import type { IEvaluatedServiceCommand } from '../ServiceVersionChain/evaluatedS
 import { getServiceVersionRepo } from '../ServiceVersionRepo/getServiceVersionRepo.js';
 import { serviceVersionRepoNameUtils } from '../ServiceVersionRepo/serviceVersionRepoName.js';
 import type {
+  IServiceResourceCursor,
+  IServiceResourcePage,
   IServiceOriginalCommandReceiver,
   IServiceOriginalCommandSubscriber,
   IServiceVersionRepo,
@@ -77,6 +81,7 @@ import {
   runWorkerPromise,
 } from '../workerConfiguration/workerConfiguration.js';
 
+import { acknowledgeServiceBranch } from './acknowledgeServiceBranch.js';
 import { admitCommandContinuation } from './admitCommandContinuation.js';
 import { admitDirectSystemServiceCommandTx } from './admitDirectSystemServiceCommandTx.js';
 import {
@@ -129,6 +134,44 @@ export class ServiceChain
 {
   readonly #getOriginalCommandReceiver;
 
+  async readServiceBranchPage(props: {
+    serviceVersion: number;
+    cursor: IServiceResourceCursor | null;
+  }): Promise<IRpcEnvelope<IServiceResourcePage, IZerospinErrorJson>> {
+    return runWorkerPromise(
+      Effect.gen({ self: this }, function* () {
+        if (!Schema.is(VersionSchema)(props.serviceVersion)) {
+          return yield* makeZerospinError('service-input-cursor-invalid');
+        }
+        const spec = yield* getSystemSpec(this.key.systemId);
+        const predecessor =
+          spec.services[this.key.serviceName]?.releases[props.serviceVersion]
+            ?.branchFrom;
+        if (predecessor === undefined)
+          return yield* makeZerospinError('service-branch-predecessor-missing');
+        const { replaySubscribers } = this.schema;
+        const subscriber = this.db
+          .select()
+          .from(replaySubscribers)
+          .where(eq(replaySubscribers.serviceVersion, props.serviceVersion))
+          .get();
+        const minimumServiceIndex = subscriber?.pendingBranchFloor;
+        if (minimumServiceIndex == null)
+          return yield* makeZerospinError('service-branch-import-not-pending');
+        const compactedThrough =
+          this.db.select().from(this.schema.finalizedPosition).get()
+            ?.compactedThroughIndex ?? 0;
+        const readFloor = Math.max(minimumServiceIndex, compactedThrough);
+        const repo = yield* getServiceVersionRepo({
+          key: { ...this.key, serviceVersion: predecessor },
+        });
+        return yield* Effect.promise(() =>
+          repo.readPage(props.cursor, readFloor),
+        ).pipe(Effect.flatMap(readRpcEnvelope));
+      }).pipe(effect => makeWorkerRpcEnvelope(effect)),
+    );
+  }
+
   async prepareServiceReplayInput(request: IServiceReplayRequest) {
     return runWorkerPromise(
       makeWorkerRpcEnvelope(
@@ -167,6 +210,36 @@ export class ServiceChain
       (bindingName, key) => env[bindingName]?.getServiceVersionRepo(key),
       key => env.ZEROSPIN_HOSTED_SERVICE_DISPATCH?.getServiceVersionRepo(key),
     );
+    this.recoveryRegistry.register(
+      'initializeServiceBranches',
+      Effect.gen({ self: this }, function* () {
+        const pending = yield* enrollRegisteredServiceReleases(
+          this.db,
+          this.key,
+        );
+        if (pending.length === 0) {
+          yield* this.recoveryRegistry.release('initializeServiceBranches');
+          return;
+        }
+        yield* this.recoveryRegistry.hold('initializeServiceBranches');
+        // Opening the child lets its startup resume the resource import. Child
+        // RPCs can enter this Chain while the alarm awaits startup.
+        const outcomes = yield* Effect.forEach(
+          pending,
+          ({ serviceVersion }) =>
+            getServiceVersionRepo({
+              key: { ...this.key, serviceVersion },
+            }).pipe(
+              Effect.flatMap(repo => Effect.promise(() => repo.awaitStartup())),
+              Effect.flatMap(readRpcEnvelope),
+              Effect.exit,
+            ),
+          { concurrency: 'unbounded' },
+        );
+        const failed = outcomes.find(Exit.isFailure);
+        if (failed) return yield* Effect.failCause(failed.cause);
+      }),
+    );
   }
 
   readonly #replayCommandsFanout: IFanoutQueue<
@@ -193,14 +266,11 @@ export class ServiceChain
       this.schema.replaySubscribers.acknowledgedServiceIndex,
     subscriberPrefixColumn:
       this.schema.replaySubscribers.initializationThroughIndex,
-    acknowledge: tx =>
-      compactServiceHistory(
-        tx,
-        Object.values(
-          readExecutingSystemSpec().services[this.key.serviceName]?.releases ??
-            {},
-        ).map(release => release.version),
-      ),
+    subscribersWhere: [
+      eq(this.schema.replaySubscribers.listed, true),
+      isNull(this.schema.replaySubscribers.pendingBranchFloor),
+    ],
+    acknowledge: compactServiceHistory,
     subscriberIdentityFromKey: key =>
       Effect.gen({ self: this }, function* () {
         if (this.env.ZEROSPIN_HOSTED_SERVICE_DISPATCH) {
@@ -312,6 +382,7 @@ export class ServiceChain
     afterAcknowledge: () =>
       Effect.gen({ self: this }, function* () {
         if (this.env.ZEROSPIN_HOSTED_SERVICE_DISPATCH) {
+          yield* this.recoveryRegistry.hold('initializeServiceBranches');
           yield* enrollRegisteredServiceReleases(this.db, this.key);
         }
         yield* this.#replayCommandsFanout.producerLease;
@@ -791,65 +862,74 @@ export class ServiceChain
     );
   }
 
-  /** Read the branch predecessor only within the enrolled initialization prefix. */
-  async readServiceBranchCommand(props: {
+  /** Protect every available admitted command after the durable compaction floor. */
+  async beginServiceBranch(props: {
     serviceVersion: number;
-    serviceIndex: number;
-  }): Promise<
-    IRpcEnvelope<IEvaluatedServiceCommand | null, IZerospinErrorJson>
-  > {
+  }): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
-        const { serviceIndex, serviceVersion } =
+        const { serviceVersion } = yield* Schema.decodeUnknownEffect(
+          Schema.Struct({ serviceVersion: VersionSchema }),
+        )(props, { onExcessProperty: 'error' }).pipe(
+          mapParseError({
+            code: 'service-input-cursor-invalid',
+            prefix: 'Invalid Service branch',
+          }),
+        );
+        // A hosted catalog can add a release while this Chain remains active.
+        yield* this.recoveryRegistry.hold('initializeServiceBranches');
+        yield* enrollRegisteredServiceReleases(
+          this.db,
+          this.key,
+          serviceVersion,
+        );
+      }).pipe(effect => makeWorkerRpcEnvelope(effect)),
+    );
+  }
+
+  /** The child has durably imported and published its inherited prefix. */
+  async acknowledgeServiceBranch(props: {
+    serviceVersion: number;
+    caughtUpThrough: number;
+  }): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
+    return runWorkerPromise(
+      Effect.gen({ self: this }, function* () {
+        const { serviceVersion, caughtUpThrough } =
           yield* Schema.decodeUnknownEffect(
             Schema.Struct({
               serviceVersion: VersionSchema,
-              serviceIndex: VersionSchema,
+              caughtUpThrough: Schema.Number.check(
+                Schema.isInt(),
+                Schema.isGreaterThanOrEqualTo(0),
+              ),
             }),
           )(props, { onExcessProperty: 'error' }).pipe(
             mapParseError({
               code: 'service-input-cursor-invalid',
-              prefix: 'Invalid Service branch command position',
+              prefix: 'Invalid Service branch checkpoint',
             }),
           );
-        const subscriber = this.db
-          .select()
-          .from(this.schema.replaySubscribers)
-          .where(
-            eq(this.schema.replaySubscribers.serviceVersion, serviceVersion),
-          )
-          .get();
-        if (subscriber === undefined) {
-          return yield* makeZerospinError({
-            code: 'service-replay-enrollment-missing',
-            extra: { retryable: true },
-          });
-        }
-        if (serviceIndex > subscriber.initializationThroughIndex) return null;
         const spec = yield* getSystemSpec(this.key.systemId);
-        const predecessor =
-          spec.services[this.key.serviceName]?.releases[serviceVersion]
-            ?.branchFrom;
-        if (predecessor === undefined) return null;
-        const history = yield* getServiceVersionChain({
-          key: {
-            ...this.key,
-            serviceVersion: predecessor,
-          },
+        const releases = spec.services[this.key.serviceName]?.releases ?? {};
+        if (releases[serviceVersion]?.branchFrom === undefined)
+          return yield* makeZerospinError('service-branch-predecessor-missing');
+        yield* this.#replayCommandsFanout.producerLease;
+        yield* Effect.try({
+          try: () =>
+            this.db.transaction(tx =>
+              acknowledgeServiceBranch(tx, {
+                serviceVersion,
+                caughtUpThrough,
+              }),
+            ),
+          catch: error =>
+            ensureZerospinError({
+              code: 'service-branch-acknowledgement-failed',
+              error,
+            }),
         });
-        const published = yield* Effect.promise(() =>
-          history.getEvaluatedCommand({
-            serviceIndex,
-          }),
-        ).pipe(Effect.flatMap(readRpcEnvelope));
-        if (published === null) {
-          return yield* makeZerospinError({
-            code: 'service-predecessor-history-missing',
-            extra: { retryable: true },
-          });
-        }
-        return published;
-      }).pipe(effect => makeWorkerRpcEnvelope(effect)),
+        yield* this.#replayCommandsFanout.wake();
+      }).pipe(Effect.scoped, effect => makeWorkerRpcEnvelope(effect)),
     );
   }
 
@@ -885,5 +965,83 @@ export class ServiceChain
 
   override onAlarm(): Promise<void> {
     return runWorkerPromise(runWorkerInvocation(this.recoveryRegistry.run()));
+  }
+  async readPredecessorHistoryPage(props: {
+    serviceVersion: number;
+    afterIndex: number;
+    maxIndex: number;
+  }): Promise<
+    IRpcEnvelope<
+      {
+        rows: readonly IEvaluatedServiceCommand[];
+        lastIndex: number;
+      },
+      IZerospinErrorJson
+    >
+  > {
+    return runWorkerPromise(
+      Effect.gen({ self: this }, function* () {
+        const { serviceVersion, afterIndex, maxIndex } =
+          yield* Schema.decodeUnknownEffect(
+            Schema.Struct({
+              serviceVersion: VersionSchema,
+              afterIndex: Schema.Number.check(
+                Schema.isInt(),
+                Schema.isGreaterThanOrEqualTo(0),
+              ),
+              maxIndex: Schema.Number.check(
+                Schema.isInt(),
+                Schema.isGreaterThanOrEqualTo(0),
+              ),
+            }),
+          )(props, { onExcessProperty: 'error' }).pipe(
+            mapParseError({
+              code: 'service-input-cursor-invalid',
+              prefix: 'Invalid inherited Service history page',
+            }),
+          );
+        const spec = yield* getSystemSpec(this.key.systemId, {
+          serviceName: this.key.serviceName,
+          serviceVersion,
+        });
+        const predecessorVersion =
+          spec.services[this.key.serviceName]?.releases[serviceVersion]
+            ?.branchFrom;
+        if (
+          predecessorVersion === undefined ||
+          predecessorVersion >= serviceVersion
+        ) {
+          return yield* makeZerospinError('service-branch-predecessor-invalid');
+        }
+        const { replaySubscribers, admissionPosition } = this.schema;
+        const subscriber = this.db
+          .select()
+          .from(replaySubscribers)
+          .where(eq(replaySubscribers.serviceVersion, serviceVersion))
+          .get();
+        if (subscriber === undefined) {
+          return yield* makeZerospinError('service-replay-enrollment-missing');
+        }
+        const throughIndex =
+          subscriber.pendingBranchFloor === null
+            ? subscriber.initializationThroughIndex
+            : (this.db.select().from(admissionPosition).get()?.lastIndex ?? 0);
+        if (afterIndex > maxIndex || maxIndex > throughIndex) {
+          return yield* makeZerospinError(
+            'service-branch-history-page-out-of-range',
+          );
+        }
+        const history = yield* getServiceVersionChain({
+          key: { ...this.key, serviceVersion: predecessorVersion },
+        });
+        const page = yield* Effect.promise(() =>
+          history.getEvaluatedCommandPage({ afterIndex, maxIndex }),
+        ).pipe(Effect.flatMap(readRpcEnvelope));
+        return {
+          rows: page.rows,
+          lastIndex: Math.min(page.lastIndex, throughIndex),
+        };
+      }).pipe(effect => makeWorkerRpcEnvelope(effect)),
+    );
   }
 }

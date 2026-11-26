@@ -18,6 +18,7 @@ export class SystemRepos extends Context.Service<
         | 'registerSystemSpec'
         | 'hasAcceptedSystemSpec'
         | 'getExecutingWorkerVersion'
+        | 'hasPageableServiceStorage'
         | 'hasArchiveBackedAggregateHistory'
         | 'hasVersionBoundAgentInstallationStorage'
         | 'getSelectedAggregateAgentInstallations'

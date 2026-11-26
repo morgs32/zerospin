@@ -111,9 +111,9 @@ const readMigrationSource = Effect.fn('MigratableDORepo.readSource')(function* <
   };
 });
 
-/** Refuse unsupported Agent storage before its registration can change the System catalog. */
-export const preflightAgentMigration = Effect.fn(
-  'MigratableDORepo.preflightAgentMigration',
+/** Refuse unsupported storage before its registration can change the System catalog. */
+export const preflightRepoStorage = Effect.fn(
+  'MigratableDORepo.preflightRepoStorage',
 )(function* <CONFIG extends IDbConfig>(props: IMigrationActivation<CONFIG>) {
   const { installed } = yield* readMigrationSource(props);
   if (
@@ -122,8 +122,7 @@ export const preflightAgentMigration = Effect.fn(
   ) {
     return yield* makeZerospinError({
       code: 'migratable-do-repo-storage-reset-required',
-      message:
-        'Agent Node has retained key-value data but no compatible schema',
+      message: 'The Repo has retained key-value data but no compatible schema',
     });
   }
   if (
@@ -132,7 +131,7 @@ export const preflightAgentMigration = Effect.fn(
   ) {
     return yield* makeZerospinError({
       code: 'migratable-do-repo-migrations-invalid',
-      message: 'Agent Node migration must declare the supported source tables',
+      message: 'The Repo migration must declare the supported source tables',
     });
   }
 });

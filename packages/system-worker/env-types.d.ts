@@ -42,10 +42,26 @@ declare namespace Cloudflare {
           ): ReturnType<
             import('./src/ServiceChain/ServiceChain.js').ServiceChain['prepareServiceReplayInput']
           >;
-          readServiceBranchCommand(
-            serviceIndex: number,
+          beginServiceBranch(): ReturnType<
+            import('./src/ServiceChain/ServiceChain.js').ServiceChain['beginServiceBranch']
+          >;
+          readServiceBranchPage(
+            cursor:
+              | import('./src/ServiceVersionRepo/types.js').IServiceResourceCursor
+              | null,
           ): ReturnType<
-            import('./src/ServiceChain/ServiceChain.js').ServiceChain['readServiceBranchCommand']
+            import('./src/ServiceChain/ServiceChain.js').ServiceChain['readServiceBranchPage']
+          >;
+          acknowledgeServiceBranch(
+            caughtUpThrough: number,
+          ): ReturnType<
+            import('./src/ServiceChain/ServiceChain.js').ServiceChain['acknowledgeServiceBranch']
+          >;
+          readPredecessorHistoryPage(
+            afterIndex: number,
+            maxIndex: number,
+          ): ReturnType<
+            import('./src/ServiceChain/ServiceChain.js').ServiceChain['readPredecessorHistoryPage']
           >;
           readReplayPage(
             afterIndex: number,

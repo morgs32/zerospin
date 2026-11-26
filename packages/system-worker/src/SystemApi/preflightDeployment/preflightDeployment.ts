@@ -57,9 +57,16 @@ export const preflightDeployment = rpcMethod({
         }),
     });
     const acceptedOwnerReleases = yield* readRpcEnvelope(preflight);
+    const pageableStorage = yield* Effect.tryPromise({
+      try: () => repo.hasPageableServiceStorage(),
+      catch: () => makeZerospinError('service-branch-storage-reset-required'),
+    });
+    if (!pageableStorage)
+      return yield* makeZerospinError('service-branch-storage-reset-required');
     return {
       versionId: env.ZEROSPIN_VERSION_METADATA?.id ?? null,
       bootstrap: env.ZEROSPIN_DEPLOYMENT_BOOTSTRAP === true,
+      supportsServiceBranchPaging: true as const,
       acceptedOwnerReleases,
     };
   },

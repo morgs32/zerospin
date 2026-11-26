@@ -40,7 +40,10 @@ originally executes on its addressed owner release. Each release materializes
 its own models from the shared command history and can record a different replay
 outcome. Each Aggregate release after the first reads its initialization prefix
 from its declared predecessor and receives later commands from AggregateChain.
-A Service release declares its predecessor. ServiceChain retains admitted commands until publication-backed compaction.
+A Service release declares its predecessor. A Service `branchFrom` release initializes
+its models by paging the declared predecessor’s command-derived resources and
+inherits its evaluated history through the same checkpoint. Subsequent changes
+follow ordinary command execution or replay. ServiceChain retains admitted commands until publication-backed compaction.
 Authored queries, authentication, external requests, and helpers must not
 directly populate, backfill, synchronize, or repair model rows.
 See the central [parallel-models skill](packages/sdk/skills/zerospin-parallel-models/SKILL.md).

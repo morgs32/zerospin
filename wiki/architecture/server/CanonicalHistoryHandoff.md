@@ -180,9 +180,15 @@ sequenceDiagram
 5. ServiceChain advances the acknowledgement and deletes the covered finalized prefix in one transaction. Every listed release must cover the prefix through its initialization boundary or acknowledgement, and at least one acknowledgement must prove publication through it.
    - [`compactServiceHistory.ts`](../../../packages/system-worker/src/ServiceChain/compactServiceHistory.ts) — computes the common boundary, records it and deletes local command rows through it.
 
-A child Service release pulls finalized commands through its enrollment position. For `branchFrom`, `ServiceChain.readServiceBranchCommand` reads the declared predecessor’s evaluated command. For `rebuildFrom`, the child evaluates the admitted command with its own release. After the enrollment position both evaluate new commands on the child.
+### Service resource branch initialization
 
-- [`replayCommand.ts`](../../../packages/owner-release-worker/src/ServiceVersionRepo/replayCommands/replayCommand.ts) — restores the predecessor’s evaluated command within the branch prefix and uses ordinary replay after it.
+1. `ServiceChain` enrolls each `branchFrom` release and pins the admitted command suffix after the current compaction floor. Its replay fanout holds delivery to that release until initialization completes. The predecessor must have materialized through the floor before it serves the first page.
+2. The predecessor's `ServiceVersionRepo` commits a change index keyed by model name and resource ID alongside resource mutations, its materialization head and its existing publication outbox. A deletion keeps the identity and last index. Recreation replaces the marker. A command with zero model operations still advances the head.
+3. The child requests pages in `(lastIndex, modelName, resourceId)` order. The predecessor seeks the composite index, then fetches the live resource IDs with one query per model in the same read transaction. It emits encoded rows and deletion markers in cursor order. A page with 50 reservations, 10 users and four deletion markers requires three SQL reads. Each child transaction stages those resources together with its cursor. A later mutation moves an identity beyond the cursor so the child sees its latest value.
+4. The final predecessor read returns the inclusive materialization checkpoint, even on an empty page. The child installs its staged model rows and checkpoint together. Staging permits model references and uniqueness constraints to span pages.
+5. The child's `ServiceVersionChain` verifies the predecessor's published checkpoint and adopts the immutable prefix. Reads within that prefix resolve against the predecessor. The child acknowledges the branch point to `ServiceChain` and evaluates the suffix from `caughtUpThrough + 1`. Repeating initialization after an acknowledgement loss preserves both the branch point and subsequent subscriber progress.
+
+`rebuildFrom` evaluates the admitted commands under the child release. Service branches require matching model names and versions.
 
 ## Publication proof and configuration changes
 

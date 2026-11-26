@@ -15,6 +15,7 @@ import * as Schema from 'effect/Schema';
 import * as Semaphore from 'effect/Semaphore';
 import { isEqual } from 'es-toolkit';
 
+import { bindRepoNamespace } from '../makeDORepo/bindRepoNamespace.js';
 import {
   makeFanoutQueue,
   type IFanoutDelivery,
@@ -32,32 +33,39 @@ import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
 } from '../runWorkerInvocation/runWorkerInvocation.js';
+import { serviceChainNameUtils } from '../ServiceChain/serviceChainName.js';
 import { genesisDispositionChainHash } from '../serviceDispositionChainHash/serviceDispositionChainHash.js';
 import {
   authoredReleaseRepoRuntime,
   requireAuthoredWorkerConfig,
 } from '../workerConfiguration/workerConfiguration.js';
 
+import { adoptBranchCheckpoint } from './adoptBranchCheckpoint.js';
 import { appendEvaluatedCommandsTx } from './appendEvaluatedCommandsTx.js';
 import {
   EvaluatedServiceCommandSchema,
   type IEvaluatedServiceCommand,
   type IServiceCommandCheckpoint,
 } from './evaluatedServiceCommand.js';
-import {
-  decodeServiceHistoryCommand,
-  readServiceCommandPage,
-} from './readServiceCommandPage.js';
+import { readServiceCommandPage } from './readServiceCommandPage.js';
 import { serviceVersionChainDbConfig } from './serviceVersionChainDbConfig.js';
 import { serviceVersionChainName } from './serviceVersionChainName.js';
 import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
+
+const getServiceChain = bindRepoNamespace(
+  serviceChainNameUtils,
+  'SERVICE_CHAIN',
+);
 
 const migratableDORepoConfig = makeMigratableDORepoConfig({
   migrations: [],
   ...serviceVersionChainName,
   dbConfig: serviceVersionChainDbConfig,
 });
-const { commands } = serviceVersionChainDbConfig.schema;
+type IServiceHistoryPage = {
+  rows: readonly IEvaluatedServiceCommand[];
+  lastIndex: number;
+};
 type IServiceHistoryError = IZerospinError | IZerospinErrorJson;
 const readTip = (db: IDb) =>
   db
@@ -312,16 +320,14 @@ export class ServiceVersionChain extends makeMigratableDORepo(
       serviceVersion: VersionSchema,
     }),
     readPage: page => {
-      if (page.maxIndex === 0) {
-        return Effect.succeed({ rows: [], lastIndex: readTip(this.db) });
+      const lastIndex = readTip(this.db);
+      if (page.afterIndex >= Math.min(page.maxIndex ?? lastIndex, lastIndex)) {
+        return Effect.succeed({ rows: [], lastIndex });
       }
       const range = this.#archiveRange(page.afterIndex + 1);
       return this.#readPage({
         ...page,
-        maxIndex: Math.min(
-          page.maxIndex ?? readTip(this.db),
-          range.lastServiceIndex,
-        ),
+        maxIndex: Math.min(page.maxIndex ?? lastIndex, range.lastServiceIndex),
       });
     },
     acknowledge: (tx, _identity, throughIndex) => {
@@ -360,10 +366,15 @@ export class ServiceVersionChain extends makeMigratableDORepo(
           })
           .onConflictDoNothing()
           .run();
-        tx.insert(this.schema.archives)
-          .values({ firstServiceIndex: 1 })
-          .onConflictDoNothing()
-          .run();
+        const release =
+          requireAuthoredWorkerConfig().system.services[this.key.serviceName]
+            ?.releases[this.key.serviceVersion];
+        if (release?.branchFrom === undefined) {
+          tx.insert(this.schema.archives)
+            .values({ firstServiceIndex: 1 })
+            .onConflictDoNothing()
+            .run();
+        }
         tx.insert(this.schema.archiveFanoutSubscribers)
           .values({ singletonId: 1, acknowledgedServiceIndex: 0 })
           .onConflictDoNothing()
@@ -483,38 +494,126 @@ export class ServiceVersionChain extends makeMigratableDORepo(
     });
   }
 
-  #readEvaluatedCommand(
-    serviceIndex: number,
-  ): Effect.Effect<IEvaluatedServiceCommand | null, IServiceHistoryError> {
+  #readPredecessorPage(
+    afterIndex: number,
+    maxIndex: number,
+  ): Effect.Effect<IServiceHistoryPage, IServiceHistoryError> {
     return Effect.gen({ self: this }, function* () {
-      if (serviceIndex > readTip(this.db)) return null;
-      const stored = this.db
-        .select()
-        .from(commands)
-        .where(eq(commands.serviceIndex, serviceIndex))
-        .get();
-      if (stored !== undefined) {
-        return decodeServiceHistoryCommand(serviceVersionChainDbConfig, stored);
-      }
-      if (serviceIndex > this.#archivedThrough()) {
-        return yield* makeZerospinError(
-          'service-version-archive-history-missing',
+      const issuer = this.env.ZEROSPIN_HOSTED_RELEASE_RPC;
+      if (issuer !== undefined) {
+        return yield* Effect.promise(async () => {
+          using rpc = await issuer.getReleaseRpc();
+          return await rpc.readPredecessorHistoryPage(afterIndex, maxIndex);
+        }).pipe(
+          Effect.flatMap(
+            readRpcEnvelope<IServiceHistoryPage, IZerospinErrorJson>,
+          ),
         );
       }
-      const range = this.#archiveRange(serviceIndex);
-      const archive = yield* getServiceVersionArchive({
-        key: { ...this.key, firstServiceIndex: range.firstServiceIndex },
-      });
-      const command = yield* Effect.promise(() =>
-        archive.getEvaluatedCommand({ serviceIndex }),
+      const chain = yield* getServiceChain({ key: this.key });
+      return yield* Effect.promise(() =>
+        chain.readPredecessorHistoryPage({
+          serviceVersion: this.key.serviceVersion,
+          afterIndex,
+          maxIndex,
+        }),
       ).pipe(Effect.flatMap(readRpcEnvelope));
-      if (command === null || command.serviceIndex !== serviceIndex) {
-        return yield* makeZerospinError(
-          'service-version-archive-history-missing',
-        );
-      }
-      return command;
     });
+  }
+
+  /** Adopt the materialized prefix only when its immutable published checkpoint is readable. */
+  async initializeBranchHistory(props: {
+    caughtUpThrough: number;
+    dispositionChainHash: string;
+  }): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      Effect.gen({ self: this }, function* () {
+        const { caughtUpThrough, dispositionChainHash } =
+          yield* Schema.decodeUnknownEffect(
+            Schema.Struct({
+              caughtUpThrough: Schema.Number.check(
+                Schema.isInt(),
+                Schema.isGreaterThanOrEqualTo(0),
+              ),
+              dispositionChainHash: Schema.String.check(
+                Schema.isPattern(/^[a-f0-9]{64}$/u),
+              ),
+            }),
+          )(props, { onExcessProperty: 'error' }).pipe(
+            mapParseError({
+              code: 'service-branch-checkpoint-invalid',
+              prefix: 'Invalid Service branch checkpoint',
+            }),
+          );
+        const predecessorVersion =
+          requireAuthoredWorkerConfig().system.services[this.key.serviceName]
+            ?.releases[this.key.serviceVersion]?.branchFrom?.version;
+        if (
+          predecessorVersion === undefined ||
+          predecessorVersion >= this.key.serviceVersion
+        ) {
+          return yield* makeZerospinError('service-branch-predecessor-invalid');
+        }
+        const stored = this.db.select().from(this.schema.branchPoint).get();
+        if (stored !== undefined) {
+          if (
+            stored.predecessorVersion !== predecessorVersion ||
+            stored.caughtUpThrough !== caughtUpThrough ||
+            stored.dispositionChainHash !== dispositionChainHash
+          ) {
+            return yield* makeZerospinError(
+              'service-branch-checkpoint-mismatch',
+            );
+          }
+          return;
+        }
+        if (readTip(this.db) !== 0) {
+          return yield* makeZerospinError('service-branch-checkpoint-mismatch');
+        }
+        let commandId: string | null = null;
+        let expectedHash = genesisDispositionChainHash();
+        if (caughtUpThrough > 0) {
+          const page = yield* this.#readPredecessorPage(
+            caughtUpThrough - 1,
+            caughtUpThrough,
+          );
+          const command = page.rows[0];
+          if (command?.serviceIndex !== caughtUpThrough) {
+            return yield* makeZerospinError({
+              code: 'service-predecessor-history-missing',
+              extra: { retryable: true },
+            });
+          }
+          expectedHash = command.dispositionChainHash;
+          commandId = command.id;
+        }
+        if (dispositionChainHash !== expectedHash) {
+          return yield* makeZerospinError('service-branch-checkpoint-mismatch');
+        }
+        yield* this.#actorVersionRepoFanout.producerLease;
+        yield* this.#agentVersionRepoFanout.producerLease;
+        if (this.env.ZEROSPIN_SERVICE_AGENT_NOTIFY && caughtUpThrough > 0) {
+          yield* this.recoveryRegistry.hold('hosted-service-agent');
+        }
+        adoptBranchCheckpoint(this.db, {
+          predecessorVersion,
+          caughtUpThrough,
+          dispositionChainHash,
+          commandId,
+        });
+        yield* this.#actorVersionRepoFanout.wake();
+        yield* this.#agentVersionRepoFanout.wake();
+      }).pipe(this.#appendSemaphore.withPermits(1), Effect.scoped, effect =>
+        makeWorkerRpcEnvelope(effect),
+      ),
+    );
+  }
+
+  #readEvaluatedCommand(serviceIndex: number) {
+    return this.#readPage({
+      afterIndex: serviceIndex - 1,
+      maxIndex: serviceIndex,
+    }).pipe(Effect.map(page => page.rows[0]?.row ?? null));
   }
 
   #readPage(page: { afterIndex: number; maxIndex?: number }): Effect.Effect<
@@ -528,6 +627,21 @@ export class ServiceVersionChain extends makeMigratableDORepo(
       const lastIndex = readTip(this.db);
       const maxIndex = Math.min(lastIndex, page.maxIndex ?? lastIndex);
       if (page.afterIndex >= maxIndex) return { rows: [], lastIndex };
+      const branch = this.db.select().from(this.schema.branchPoint).get();
+      if (branch && page.afterIndex < branch.caughtUpThrough) {
+        const { rows } = yield* this.#readPredecessorPage(
+          page.afterIndex,
+          Math.min(maxIndex, branch.caughtUpThrough),
+        );
+        if (rows[0]?.serviceIndex !== page.afterIndex + 1)
+          return yield* makeZerospinError(
+            'service-predecessor-history-missing',
+          );
+        return {
+          rows: rows.map(row => ({ row, index: row.serviceIndex })),
+          lastIndex,
+        };
+      }
       const archivedThrough = this.#archivedThrough();
       if (page.afterIndex < archivedThrough) {
         const range = this.#archiveRange(page.afterIndex + 1);
@@ -606,6 +720,18 @@ export class ServiceVersionChain extends makeMigratableDORepo(
         yield* this.#agentVersionRepoFanout.producerLease;
         yield* this.#archiveFanout.producerLease;
         yield* Effect.gen({ self: this }, function* () {
+          const serviceRelease =
+            requireAuthoredWorkerConfig().system.services[this.key.serviceName]
+              ?.releases[this.key.serviceVersion];
+          if (
+            serviceRelease?.branchFrom &&
+            !this.db.select().from(this.schema.branchPoint).get()
+          ) {
+            return yield* makeZerospinError({
+              code: 'service-branch-history-uninitialized',
+              extra: { retryable: true },
+            });
+          }
           const tip = readTip(this.db);
           for (const command of commands) {
             if (command.serviceIndex > tip) break;
@@ -626,10 +752,7 @@ export class ServiceVersionChain extends makeMigratableDORepo(
           }
           yield* appendEvaluatedCommandsTx(this.db, {
             commands: commands.filter(command => command.serviceIndex > tip),
-            serviceRelease:
-              requireAuthoredWorkerConfig().system.services[
-                this.key.serviceName
-              ]?.releases[this.key.serviceVersion],
+            serviceRelease,
           });
         }).pipe(
           this.#appendSemaphore.withPermits(1),
@@ -649,7 +772,7 @@ export class ServiceVersionChain extends makeMigratableDORepo(
   async getEvaluatedCommandPage(props: {
     afterIndex: number;
     maxIndex?: number;
-  }) {
+  }): Promise<IRpcEnvelope<IServiceHistoryPage, IZerospinErrorJson>> {
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {
         const page = yield* Schema.decodeUnknownEffect(

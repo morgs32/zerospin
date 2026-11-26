@@ -29,8 +29,31 @@ export interface IServiceOriginalCommandReceiver {
   readonly executeCommandSubscriber: IServiceOriginalCommandSubscriber;
 }
 
+export type IServiceResourceCursor = {
+  lastIndex: number;
+  modelName: string;
+  resourceId: string;
+};
+
+export type IServiceBranchCheckpoint = {
+  caughtUpThrough: number;
+  dispositionChainHash: string;
+};
+
+export type IServiceResourceRow = IServiceResourceCursor &
+  ({ deleted: true; resource: null } | { deleted: false; resource: string });
+
+export type IServiceResourcePage = {
+  rows: readonly IServiceResourceRow[];
+  checkpoint: IServiceBranchCheckpoint | null;
+};
+
 /** Shared native RPC surface of the Service release's materialization. */
 export interface IServiceVersionRepo {
+  readPage(
+    cursor: IServiceResourceCursor | null,
+    minimumServiceIndex: number,
+  ): Promise<IRpcEnvelope<IServiceResourcePage, IZerospinErrorJson>>;
   replayCommandsFanoutSubscriber(sourceKey: {
     systemId: string;
     serviceName: string;
