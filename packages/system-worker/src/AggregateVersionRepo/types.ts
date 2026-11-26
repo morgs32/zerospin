@@ -14,6 +14,10 @@ import type { RpcTarget } from 'cloudflare:workers';
 import type { IAdmittedAggregateCommand } from '../AggregateChain/types.js';
 import type { IEvaluatedAggregateCommand } from '../AggregateVersionChain/evaluatedAggregateCommand.js';
 import type { IFanoutDelivery } from '../makeFanoutQueue/makeFanoutQueue.js';
+import type {
+  IResourceBranchCursor,
+  IResourceBranchPage,
+} from '../resourceBranch/resourceBranch.js';
 
 export type IAggregateOriginalCommandSubscriber = RpcTarget & {
   receive(
@@ -25,6 +29,10 @@ export type IAggregateOriginalCommandSubscriber = RpcTarget & {
 
 /** Native RPC surface of the Aggregate release's materialization. */
 export interface IAggregateVersionRepo {
+  readPage(
+    cursor: IResourceBranchCursor | null,
+    aggregateIndex: number,
+  ): Promise<IRpcEnvelope<IResourceBranchPage, IZerospinErrorJson>>;
   readonly finalizeCommandSubscriber: IAggregateOriginalCommandSubscriber;
   replayCommandsFanoutSubscriber(sourceKey: {
     systemId: string;

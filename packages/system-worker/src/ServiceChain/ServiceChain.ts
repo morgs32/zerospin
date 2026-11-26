@@ -46,8 +46,8 @@ import {
 } from '../makeOutboxQueue/makeOutboxQueue.js';
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { checkAdmissionGrant } from '../ownerOperations/admissionGrant.js';
-import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
 import { bindReleaseRepo } from '../ownerOperations/bindReleaseRepoNamespace.js';
+import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
 import {
   CommandContinuationResponseSchema,
   ExternalContinuationResponseSchema,
@@ -56,6 +56,10 @@ import { getServiceVersionChain } from '../ownerOperations/releaseRepoNamespaces
 import { runOwnerOperation } from '../ownerOperations/runOwnerOperation.js';
 import { validateReleaseAdmission } from '../ownerOperations/validateReleaseAdmission.js';
 import { ServiceVersionChains } from '../repoServices/ServiceVersionChains.js';
+import type {
+  IResourceBranchCursor,
+  IResourceBranchPage,
+} from '../resourceBranch/resourceBranch.js';
 import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
@@ -68,8 +72,6 @@ import type { IEvaluatedServiceCommand } from '../ServiceVersionChain/evaluatedS
 import { getServiceVersionRepo } from '../ServiceVersionRepo/getServiceVersionRepo.js';
 import { serviceVersionRepoNameUtils } from '../ServiceVersionRepo/serviceVersionRepoName.js';
 import type {
-  IServiceResourceCursor,
-  IServiceResourcePage,
   IServiceOriginalCommandReceiver,
   IServiceOriginalCommandSubscriber,
   IServiceVersionRepo,
@@ -136,8 +138,8 @@ export class ServiceChain
 
   async readServiceBranchPage(props: {
     serviceVersion: number;
-    cursor: IServiceResourceCursor | null;
-  }): Promise<IRpcEnvelope<IServiceResourcePage, IZerospinErrorJson>> {
+    cursor: IResourceBranchCursor | null;
+  }): Promise<IRpcEnvelope<IResourceBranchPage, IZerospinErrorJson>> {
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         if (!Schema.is(VersionSchema)(props.serviceVersion)) {

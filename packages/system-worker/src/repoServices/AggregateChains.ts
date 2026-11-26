@@ -24,6 +24,8 @@ export class AggregateChains extends Context.Service<
         | 'getAggregateCommand'
         | 'prepareAggregatePredecessor'
         | 'catchupAggregatePredecessor'
+        | 'readAggregateBranchPage'
+        | 'acknowledgeAggregateBranch'
       > & {
         readonly replayCommandsFanout: PromiseLike<
           Disposable &

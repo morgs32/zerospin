@@ -9,7 +9,6 @@ import { eq } from 'drizzle-orm';
 import type { Effect } from 'effect';
 
 import { aggregateChainDbConfig } from '../aggregateChainDbConfig.js';
-import { readPendingAggregateCommand } from '../readPendingAggregateCommand.js';
 
 /** Progress the retained earliest incomplete original until the captured prefix is finalized. */
 export const executeCommandsThrough = makeFn(
@@ -17,6 +16,9 @@ export const executeCommandsThrough = makeFn(
 )(function* (props: {
   db: IDb;
   aggregateIndex?: number | undefined;
+  initializeBranchesBefore: (
+    index: number,
+  ) => Effect.Effect<void, IZerospinError | IZerospinErrorJson>;
   finalizeCommandOutbox: {
     drain(
       throughIndex?: number,
@@ -40,9 +42,16 @@ export const executeCommandsThrough = makeFn(
   if (throughIndex > admittedTip) {
     return yield* makeZerospinError('aggregate-execution-index-unavailable');
   }
+  if (throughIndex > progress.finalizedThroughIndex) {
+    yield* props.initializeBranchesBefore(throughIndex);
+  }
+  // Even an empty drain recovers original-delivery completion hooks.
   yield* finalizeCommandOutbox.drain(throughIndex);
-  const pending = readPendingAggregateCommand(db, throughIndex);
-  if (pending !== undefined) {
+  const finalized = db
+    .select()
+    .from(aggregateChainDbConfig.schema.commandProgress)
+    .get()!;
+  if (finalized.finalizedThroughIndex < throughIndex) {
     return yield* makeZerospinError('aggregate-original-outcome-pending');
   }
 });

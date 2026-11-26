@@ -2,23 +2,23 @@ import type { IDb, ITx } from '@zerospin/core/drizzle/types';
 import type { IAnyModels } from '@zerospin/core/models/types';
 import { makeEncodedRowFromResource } from '@zerospin/core/Node/resourceEnvelope';
 import { makeZerospinError } from '@zerospin/error';
-import type {
-  IServiceBranchCheckpoint,
-  IServiceResourceCursor,
-  IServiceResourcePage,
-} from '@zerospin/system-worker/ServiceVersionRepo/types';
-import { isNotNull, sql } from 'drizzle-orm';
+import { getColumnTable, isNotNull, sql } from 'drizzle-orm';
+import type { AnySQLiteColumn } from 'drizzle-orm/sqlite-core';
 import { isEqual, mapValues } from 'es-toolkit';
 
-import { serviceVersionRepoDbConfig } from './serviceVersionRepoDbConfig.js';
+import {
+  resourceBranchDbConfig,
+  type IResourceBranchCheckpoint,
+  type IResourceBranchCursor,
+  type IResourceBranchPage,
+} from './resourceBranch.js';
 
-const { branchImport, resourceChanges, materializationHead } =
-  serviceVersionRepoDbConfig.schema;
+const { branchImport, resourceChanges } = resourceBranchDbConfig.schema;
 
 export function readBranchImport(db: IDb): {
   acknowledged: boolean;
-  cursor: IServiceResourceCursor | null;
-  checkpoint: IServiceBranchCheckpoint | null;
+  cursor: IResourceBranchCursor | null;
+  checkpoint: IResourceBranchCheckpoint | null;
 } {
   const row = db.select().from(branchImport).get();
   if (row === undefined) {
@@ -48,8 +48,9 @@ export function readBranchImport(db: IDb): {
 export function importBranchPage(
   db: IDb,
   models: IAnyModels,
-  expectedCursor: IServiceResourceCursor | null,
-  page: IServiceResourcePage,
+  expectedCursor: IResourceBranchCursor | null,
+  page: IResourceBranchPage,
+  indexColumn: AnySQLiteColumn<{ data: number }>,
 ) {
   db.transaction(tx => {
     const progress = readBranchImport(tx);
@@ -61,7 +62,9 @@ export function importBranchPage(
     }
     stageResourceChanges(tx, models, page.rows);
     const checkpoint = page.checkpoint;
-    if (checkpoint !== null) installBranchResources(tx, models, checkpoint);
+    if (checkpoint !== null) {
+      installBranchResources(tx, models, checkpoint, indexColumn);
+    }
     const last = page.rows.at(-1) ?? expectedCursor;
     const state = {
       lastIndex: last?.lastIndex ?? null,
@@ -80,12 +83,12 @@ export function importBranchPage(
 function stageResourceChanges(
   tx: ITx,
   models: IAnyModels,
-  rows: IServiceResourcePage['rows'],
+  rows: IResourceBranchPage['rows'],
 ) {
   for (const row of rows) {
     const { modelName, resourceId, lastIndex, deleted } = row;
     const model = models[modelName];
-    if (!model) throw makeZerospinError('service-branch-model-missing');
+    if (!model) throw makeZerospinError('branch-model-missing');
     let pendingResource = null;
     if (!row.deleted) {
       const encoded = makeEncodedRowFromResource(
@@ -93,7 +96,7 @@ function stageResourceChanges(
         model,
       );
       if (encoded.id !== resourceId) {
-        throw makeZerospinError('service-branch-resource-invalid');
+        throw makeZerospinError('branch-resource-invalid');
       }
       // Store the SQLite column values for one set-based install per model.
       pendingResource = JSON.stringify(
@@ -116,7 +119,8 @@ function stageResourceChanges(
 function installBranchResources(
   tx: ITx,
   models: IAnyModels,
-  checkpoint: IServiceBranchCheckpoint,
+  checkpoint: IResourceBranchCheckpoint,
+  indexColumn: AnySQLiteColumn<{ data: number }>,
 ) {
   tx.run(sql`PRAGMA defer_foreign_keys = ON`);
   for (const model of Object.values(models)) {
@@ -134,11 +138,7 @@ function installBranchResources(
     .set({ pendingResource: null })
     .where(isNotNull(resourceChanges.pendingResource))
     .run();
-  tx.insert(materializationHead)
-    .values({
-      singletonId: 1,
-      serviceIndex: checkpoint.caughtUpThrough,
-      dispositionChainHash: checkpoint.dispositionChainHash,
-    })
-    .run();
+  tx.run(sql`INSERT INTO ${getColumnTable(indexColumn)}
+    (singletonId, ${sql.identifier(indexColumn.name)}, dispositionChainHash)
+    VALUES (1, ${checkpoint.caughtUpThrough}, ${checkpoint.dispositionChainHash})`);
 }

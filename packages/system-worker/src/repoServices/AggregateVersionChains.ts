@@ -11,6 +11,7 @@ export class AggregateVersionChains extends Context.Service<
     }): Effect.Effect<
       Pick<
         AggregateVersionChain,
+        | 'initializeBranchHistory'
         | 'getEvaluatedCommand'
         | 'getEvaluatedCommandPage'
         | 'appendEvaluatedCommands'

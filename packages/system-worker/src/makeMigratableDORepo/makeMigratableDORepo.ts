@@ -40,7 +40,10 @@ export function makeMigratableDORepo<
     migratableDORepoConfig,
     activation =>
       initializeMigratableSchema({ ...activation, ...migrationConfig }),
-    props.repoType === 'AggregateAgentNodeRepo' ||
+    props.repoType === 'AggregateChain' ||
+      props.repoType === 'AggregateVersionRepo' ||
+      props.repoType === 'AggregateVersionChain' ||
+      props.repoType === 'AggregateAgentNodeRepo' ||
       props.repoType === 'ServiceAgentNodeRepo' ||
       props.repoType === 'ServiceVersionChain' ||
       props.repoType === 'ServiceVersionRepo' ||

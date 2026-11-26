@@ -69,7 +69,10 @@ export const system = makeSystem({
 ```
 
 For each Aggregate release after the first, declare `branchFrom` or
-`rebuildFrom` and keep the named predecessor registered. Add a Service through
+`rebuildFrom` and keep the named predecessor registered. An Aggregate branch
+pages resources from that predecessor at the instance's enrollment watermark.
+It inherits evaluated history through the same inclusive position. Use
+`rebuildFrom` when the Aggregate changes model names or versions. Add a Service through
 `services: { marketplace: { releases: { 1: serviceRelease } } }`.
 A later Service release names `branchFrom` or `rebuildFrom`. A Service using
 `branchFrom` must bind exactly the same model names and versions as its

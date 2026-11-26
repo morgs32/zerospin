@@ -9,7 +9,7 @@ import { savedPositionV1 } from './savedPositionV1';
 export const gameReleaseV2 = makeAggregateRelease(gameReleaseV1.definition, {
   version: 2,
   layer: deterministicComputerMove,
-  branchFrom: gameReleaseV1,
+  rebuildFrom: gameReleaseV1,
   models: { game, savedPosition: savedPositionV1 },
   actors: { human: humanV2 },
   guards: gameReleaseV1.guards,

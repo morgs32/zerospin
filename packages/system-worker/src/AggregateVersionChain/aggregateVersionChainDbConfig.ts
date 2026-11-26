@@ -3,6 +3,15 @@ import { makeTable, primitives } from '@zerospin/shapes';
 
 export const aggregateVersionChainDbConfig = makeDbConfig({
   tables: {
+    branchPoint: makeTable({
+      name: 'branchPoint',
+      shape: {
+        singletonId: primitives.integer({ primaryKey: true }),
+        predecessorVersion: primitives.integer(),
+        caughtUpThrough: primitives.integer(),
+        dispositionChainHash: primitives.text(),
+      },
+    }),
     historyHead: makeTable({
       name: 'historyHead',
       shape: {

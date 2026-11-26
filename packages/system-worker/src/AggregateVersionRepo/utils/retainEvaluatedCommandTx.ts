@@ -5,6 +5,7 @@ import {
   encodeAggregateCommandProvenance,
   type IEvaluatedAggregateCommand,
 } from '../../AggregateVersionChain/evaluatedAggregateCommand.js';
+import { recordResourceChanges } from '../../resourceBranch/resourceBranch.js';
 import { aggregateVersionRepoDbConfig } from '../aggregateVersionRepoDbConfig.js';
 
 import type { readAggregateCommandTx } from './readAggregateCommandTx.js';
@@ -28,6 +29,7 @@ export const retainEvaluatedCommandTx = makeFn(
   tx.insert(aggregateVersionRepoDbConfig.schema.aggregateVersionChainOutbox)
     .values(row)
     .run();
+  recordResourceChanges(tx, command.aggregateIndex, command.operations);
   const materializationHead = {
     singletonId: 1,
     aggregateIndex: command.aggregateIndex,

@@ -21,7 +21,7 @@ sources:
 
 **After seed, all data in Zerospin's parallel models must be created or changed
 only by command execution or command replay.** This applies to creates, updates,
-deletes, and moves. A Service `branchFrom` initializes its models from the
+deletes, and moves. An Aggregate or Service `branchFrom` initializes its models from the
 declared predecessor's command-derived resources and adopts its evaluated history
 through the same inclusive checkpoint. Both releases bind identical model names
 and versions. The child evaluates subsequent admitted commands under its own release.

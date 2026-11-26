@@ -183,6 +183,14 @@ export const accountV6 = makeAggregateRelease(accountV1.definition, {
   contracts: { recordSentCounter },
 });
 
+export const accountV7 = makeAggregateRelease(accountV1.definition, {
+  version: 7,
+  branchFrom: accountV2,
+  models: accountV2.models,
+  actors: {},
+  system: {},
+});
+
 export const system = makeSystem({
   name: 'servicePublication',
 
@@ -195,6 +203,7 @@ export const system = makeSystem({
         4: accountV4,
         5: accountV5,
         6: accountV6,
+        7: accountV7,
       },
     },
   },

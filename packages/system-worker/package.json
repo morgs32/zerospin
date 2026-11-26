@@ -295,6 +295,30 @@
       "import": "./src/AggregateVersionChain/evaluatedAggregateCommand.ts",
       "default": "./src/AggregateVersionChain/evaluatedAggregateCommand.ts"
     },
+    "./resourceBranch/resourceBranch": {
+      "types": "./dist/resourceBranch/resourceBranch.d.ts",
+      "workerd": "./src/resourceBranch/resourceBranch.ts",
+      "import": "./src/resourceBranch/resourceBranch.ts",
+      "default": "./src/resourceBranch/resourceBranch.ts"
+    },
+    "./resourceBranch/readResourceBranchPage": {
+      "types": "./dist/resourceBranch/readResourceBranchPage.d.ts",
+      "workerd": "./src/resourceBranch/readResourceBranchPage.ts",
+      "import": "./src/resourceBranch/readResourceBranchPage.ts",
+      "default": "./src/resourceBranch/readResourceBranchPage.ts"
+    },
+    "./resourceBranch/importBranchPage": {
+      "types": "./dist/resourceBranch/importBranchPage.d.ts",
+      "workerd": "./src/resourceBranch/importBranchPage.ts",
+      "import": "./src/resourceBranch/importBranchPage.ts",
+      "default": "./src/resourceBranch/importBranchPage.ts"
+    },
+    "./aggregateDispositionChainHash/aggregateDispositionChainHash": {
+      "types": "./dist/aggregateDispositionChainHash/aggregateDispositionChainHash.d.ts",
+      "workerd": "./src/aggregateDispositionChainHash/aggregateDispositionChainHash.ts",
+      "import": "./src/aggregateDispositionChainHash/aggregateDispositionChainHash.ts",
+      "default": "./src/aggregateDispositionChainHash/aggregateDispositionChainHash.ts"
+    },
     "./AggregateVersionRepo/aggregateVersionRepoDbConfig": {
       "types": "./dist/AggregateVersionRepo/aggregateVersionRepoDbConfig.d.ts",
       "workerd": "./src/AggregateVersionRepo/aggregateVersionRepoDbConfig.ts",

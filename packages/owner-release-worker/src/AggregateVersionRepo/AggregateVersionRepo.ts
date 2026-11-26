@@ -5,6 +5,8 @@ import { OWNER_RELEASE_BINDING_PREFIX } from '@zerospin/core/system/ownerRelease
 import { getByKeyOrThrow } from '@zerospin/core/utils/getByKeyOrThrow';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import {
+  ensureZerospinError,
+  makeZerospinError,
   mapParseError,
   type IErrorJson,
   type IZerospinError,
@@ -42,10 +44,11 @@ import {
 } from '@zerospin/system-worker/makeOutboxSubscriber/makeOutboxSubscriber';
 import { makeRecoveryRegistry } from '@zerospin/system-worker/makeRecoveryRegistry/makeRecoveryRegistry';
 import { getAggregateVersionChain } from '@zerospin/system-worker/ownerOperations/releaseRepoNamespaces';
-import '@zerospin/system-worker/SystemRepo/registerRepo/systemRepoNamespaces';
 import { AggregateChains } from '@zerospin/system-worker/repoServices/AggregateChains';
 import { AggregateVersionChains } from '@zerospin/system-worker/repoServices/AggregateVersionChains';
+import '@zerospin/system-worker/SystemRepo/registerRepo/systemRepoNamespaces';
 import { AggregateVersionRepos } from '@zerospin/system-worker/repoServices/AggregateVersionRepos';
+import type { IResourceBranchCursor } from '@zerospin/system-worker/resourceBranch/resourceBranch';
 import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
@@ -67,6 +70,7 @@ import { catchupMaterialization } from './catchupMaterialization/catchupMaterial
 import { executeAggregateQuery } from './executeAggregateQuery/executeAggregateQuery.js';
 import { finalizeCommandRows } from './finalizeCommand/finalizeCommandRows.js';
 import { initializeAggregatePredecessor } from './initializeAggregatePredecessor.js';
+import { readPage } from './readPage.js';
 import type { replayCommand } from './replayCommands/replayCommand.js';
 import { replayCommands } from './replayCommands/replayCommands.js';
 import { replayCommandsFanoutSubscriber } from './replayCommandsFanoutSubscriber/replayCommandsFanoutSubscriber.js';
@@ -303,8 +307,11 @@ export class AggregateVersionRepo
         aggregateRelease?.branchFrom !== undefined ||
         aggregateRelease?.rebuildFrom !== undefined
       ) {
-        yield* this.#aggregateVersionChainOutbox.producerLease;
+        if (aggregateRelease.rebuildFrom !== undefined) {
+          yield* this.#aggregateVersionChainOutbox.producerLease;
+        }
         yield* initializeAggregatePredecessor({
+          storage: this.ctx.storage,
           db: this.db,
           key: this.key,
           aggregateRelease,
@@ -387,6 +394,28 @@ export class AggregateVersionRepo
         }),
         effect => makeWorkerRpcEnvelope(effect),
       ),
+    );
+  }
+
+  async readPage(cursor: IResourceBranchCursor | null, aggregateIndex: number) {
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      Effect.gen({ self: this }, function* () {
+        const release =
+          requireAuthoredWorkerConfig().system.aggregates[
+            this.key.aggregateName
+          ]?.releases[this.key.aggregateVersion];
+        if (!release) {
+          return yield* makeZerospinError('aggregate-version-unsupported');
+        }
+        return yield* Effect.try({
+          try: () => readPage(this.db, release, cursor, aggregateIndex),
+          catch: error =>
+            ensureZerospinError({
+              code: 'aggregate-branch-page-failed',
+              error,
+            }),
+        });
+      }).pipe(effect => makeWorkerRpcEnvelope(effect)),
     );
   }
 

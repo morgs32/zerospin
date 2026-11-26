@@ -108,6 +108,19 @@ export function validateReleaseRegistries(system: ISystem): void {
             `Aggregate ${aggregateName}@${aggregateVersion} must name a registered earlier release of the same Aggregate as its predecessor`,
           );
         }
+        const branchRelease =
+          branchFrom && aggregateRegistry.releases[branchFrom.version];
+        if (
+          branchRelease !== undefined &&
+          !isEqual(
+            mapValues(aggregateRelease.models, model => model.version),
+            mapValues(branchRelease.models, model => model.version),
+          )
+        ) {
+          throw new Error(
+            `Aggregate ${aggregateName}@${aggregateVersion} must bind the same model names and versions as its branchFrom predecessor`,
+          );
+        }
       },
     );
   });

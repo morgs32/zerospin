@@ -537,6 +537,12 @@ function validateReferences(spec: typeof bodySchema.Type) {
       ) {
         failure ??= `Aggregate ${ownerName}@${release.version} must name a registered earlier release of the same Aggregate as its predecessor`;
       }
+      if (
+        release.branchFrom !== undefined &&
+        !isEqual(release.models, owner.releases[release.branchFrom]?.models)
+      ) {
+        failure ??= `Aggregate ${ownerName}@${release.version} must bind the same model names and versions as its branchFrom predecessor`;
+      }
     });
   });
   mapValues(spec.services, (owner, ownerName) => {

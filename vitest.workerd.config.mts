@@ -162,7 +162,7 @@ const aggregateHistoryRelease = aggregateRelease(
 );
 const aggregateTimeRelease = (version: number) =>
   aggregateRelease('account', version, 'system.ts', 'accountV' + version);
-const aggregateTimeReleases = [1, 2, 3, 4, 5, 6].map(aggregateTimeRelease);
+const aggregateTimeReleases = [1, 2, 3, 4, 5, 6, 7].map(aggregateTimeRelease);
 
 const queryRelease = serviceRelease(
   'reservations',
@@ -613,7 +613,7 @@ const isolateTestPatterns: Readonly<Record<string, RegExp | undefined>> = {
   'aggregate-time':
     /pins simultaneous branches|finishes an original addressed/u,
   'aggregate-time-v2':
-    /recovers interrupted branch publication|freezes Aggregate adapters/u,
+    /recovers interrupted branch publication|freezes Aggregate adapters|publishes an inherited Aggregate checkpoint|resumes a partially imported Aggregate branch|bounds Aggregate resource pages/u,
   'aggregate-time-v3': /applies a server extension/u,
   'aggregate-time-v4':
     /replays an originating extension|replays only extensions/u,
@@ -1358,7 +1358,7 @@ function aggregateTimeRootFixture() {
       }
 
       async enrollAggregateTimeReleases() {
-        await runWorkerPromise(this.onDOActivation());
+        await runWorkerPromise(this.onRepoStartup());
       }
     }
   `;
@@ -1789,8 +1789,8 @@ async function bundleTestWorker(
                     import * as Effect from 'effect/Effect';
                     import { AggregateVersionRepo as ReleaseRepo } from 'pinned-owner';
                     export class AggregateVersionRepo extends ReleaseRepo {
-                      onDOActivation() {
-                        const activation = super.onDOActivation();
+                      onRepoStartup() {
+                        const activation = super.onRepoStartup();
                         if (this.key.aggregateId !== 'acc_drain') return activation;
                         return Effect.promise(async () => {
                           const gate = 'aggregate-time/pause-predecessor';

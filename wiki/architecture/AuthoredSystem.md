@@ -1404,9 +1404,9 @@ instance, it saves the same admitted position for all of them. Each release read
 its prefix through that position from its named predecessor. `AggregateChain`
 delivers subsequent finalized commands and keeps them until the releases that
 depend on its delivery have acknowledged. Durable publication backs reads of
-the compacted prefix. A branch applies the predecessor’s retained output. A rebuild replays the predecessor’s commands with AggregateChain identity checks.
+the compacted prefix. A branch imports the predecessor’s resources at the fixed watermark and inherits its evaluated history. A rebuild replays the predecessor’s commands with AggregateChain identity checks.
 
-- [`initializeAggregatePredecessor.ts:73-93`](../../packages/owner-release-worker/src/AggregateVersionRepo/initializeAggregatePredecessor.ts#L73-L93) — applies each retained branch command or marks the rebuild page as predecessor input for replay.
+- [`initializeAggregatePredecessor.ts:73-93`](../../packages/owner-release-worker/src/AggregateVersionRepo/initializeAggregatePredecessor.ts#L73-L93) — initializes branches from resources and passes predecessor command pages to rebuild replay.
 - [`validateReleaseRegistries.ts:26-71`](../../packages/core/src/system/make/makeSystem/validateReleaseRegistries.ts#L26-L71) — requires the exact registered earlier Aggregate predecessor.
 - [`onRepoStartup.ts:26-55`](../../packages/system-worker/src/AggregateChain/onRepoStartup/onRepoStartup.ts#L26-L55) — captures the admitted position in the enrollment transaction and preserves prior enrollment records on conflict.
 - [`compactAggregateHistory.ts:23-53`](../../packages/system-worker/src/AggregateChain/compactAggregateHistory.ts#L23-L53) — bounds deletion by finalized progress, durable publication, and release delivery obligations.

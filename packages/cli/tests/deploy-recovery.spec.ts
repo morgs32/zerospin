@@ -648,11 +648,13 @@ it('recognizes the promoted SystemWorker while owner pin acceptance is pending',
     Effect.succeed('https://owner.example'),
   );
   vi.mocked(runWranglerCommand).mockReturnValue(wranglerJson(deployment));
+  systemApi.makeSystemSpec.mockReturnValue(Effect.succeed(project.systemSpec));
   preflightDeployment
     .mockReturnValueOnce(
       Effect.succeed({
         versionId,
         bootstrap: false,
+        supportsAggregateBranchPaging: true,
         supportsServiceBranchPaging: true,
         acceptedOwnerReleases: [],
       }),
@@ -661,6 +663,7 @@ it('recognizes the promoted SystemWorker while owner pin acceptance is pending',
       Effect.succeed({
         versionId,
         bootstrap: false,
+        supportsAggregateBranchPaging: true,
         supportsServiceBranchPaging: true,
         acceptedOwnerReleases: [pin],
       }),
@@ -670,6 +673,16 @@ it('recognizes the promoted SystemWorker while owner pin acceptance is pending',
         versionId,
         bootstrap: false,
         acceptedOwnerReleases: [pin],
+      }),
+    )
+    .mockReturnValueOnce(
+      Effect.succeed({
+        versionId,
+        bootstrap: false,
+        supportsServiceBranchPaging: true,
+        acceptedOwnerReleases: [
+          { ...pin, release: { aggregateName: 'user', aggregateVersion: 1 } },
+        ],
       }),
     );
 
@@ -688,6 +701,17 @@ it('recognizes the promoted SystemWorker while owner pin acceptance is pending',
         intent,
       ).pipe(Effect.flip);
       expect(refused.code).toBe('zerospin-deployment-preflight-rejected');
+      const aggregateRefusal = yield* verifyServingSystem(
+        workspace,
+        deployment,
+        intent,
+      ).pipe(Effect.flip);
+      expect(aggregateRefusal.code).toBe(
+        'zerospin-deployment-preflight-rejected',
+      );
+      expect(JSON.stringify(aggregateRefusal.cause)).toContain(
+        'aggregate-branch-storage-reset-required',
+      );
     }),
   );
 });
@@ -780,6 +804,7 @@ it.each(['ready', 'stale version', 'wrong owner'])(
         return {
           versionId: servingVersion,
           bootstrap: false,
+          supportsAggregateBranchPaging: true,
           supportsServiceBranchPaging: true,
           acceptedOwnerReleases: [],
         };

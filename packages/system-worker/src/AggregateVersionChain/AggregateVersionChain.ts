@@ -27,7 +27,9 @@ import {
   getAggregateActorVersionRepo,
   getAggregateAgentVersionRepo,
   getAggregateVersionArchive,
+  getAggregateVersionChain,
 } from '../ownerOperations/releaseRepoNamespaces.js';
+import type { IResourceBranchCheckpoint } from '../resourceBranch/resourceBranch.js';
 import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
@@ -43,6 +45,7 @@ import {
   EvaluatedAggregateCommandSchema,
   type IEvaluatedAggregateCommand,
 } from './evaluatedAggregateCommand.js';
+import { initializeBranchHistory } from './initializeBranchHistory/initializeBranchHistory.js';
 import { validateEvaluatedCommandPublication } from './validateEvaluatedCommandPublication.js';
 import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
 
@@ -279,21 +282,29 @@ export class AggregateVersionChain extends makeMigratableDORepo(
     });
   }
 
-  #readCommand(
-    aggregateIndex: number,
-  ): Effect.Effect<IEvaluatedAggregateCommand | null, IAggregateHistoryError> {
+  #readCommand(aggregateIndex: number) {
+    return this.#readPage({
+      afterIndex: aggregateIndex - 1,
+      maxIndex: aggregateIndex,
+    }).pipe(Effect.map(page => page.rows[0]?.row ?? null));
+  }
+
+  #readPredecessorPage(
+    predecessorVersion: number,
+    afterIndex: number,
+    maxIndex: number,
+  ): Effect.Effect<
+    readonly IEvaluatedAggregateCommand[],
+    IAggregateHistoryError
+  > {
     return Effect.gen({ self: this }, function* () {
-      const head = this.#readHead()?.aggregateIndex ?? 0;
-      if (aggregateIndex > head) return null;
-      const range = this.#archiveRange(aggregateIndex);
-      const archive = yield* this.#archiveRepo(range.firstAggregateIndex);
-      const command = yield* Effect.promise(() =>
-        archive.getEvaluatedCommand({ aggregateIndex }),
+      const predecessor = yield* getAggregateVersionChain({
+        key: { ...this.key, aggregateVersion: predecessorVersion },
+      });
+      const page = yield* Effect.promise(() =>
+        predecessor.getEvaluatedCommandPage({ afterIndex, maxIndex }),
       ).pipe(Effect.flatMap(readRpcEnvelope));
-      if (command === null || command.aggregateIndex !== aggregateIndex) {
-        return yield* makeZerospinError('aggregate-history-missing');
-      }
-      return command;
+      return page.rows;
     });
   }
 
@@ -308,20 +319,30 @@ export class AggregateVersionChain extends makeMigratableDORepo(
       const lastIndex = this.#readHead()?.aggregateIndex ?? 0;
       const maximum = Math.min(lastIndex, page.maxIndex ?? lastIndex);
       if (page.afterIndex >= maximum) return { rows: [], lastIndex };
-      const range = this.#archiveRange(page.afterIndex + 1);
-      const archive = yield* this.#archiveRepo(range.firstAggregateIndex);
-      const maxIndex = Math.min(maximum, range.lastAggregateIndex);
-      const result = yield* Effect.promise(() =>
-        archive.getPage({
-          afterIndex: page.afterIndex,
+      const branch = this.db.select().from(this.schema.branchPoint).get();
+      let maxIndex = maximum;
+      let rows: readonly IEvaluatedAggregateCommand[];
+      if (branch !== undefined && page.afterIndex < branch.caughtUpThrough) {
+        maxIndex = Math.min(maxIndex, branch.caughtUpThrough);
+        rows = yield* this.#readPredecessorPage(
+          branch.predecessorVersion,
+          page.afterIndex,
           maxIndex,
-        }),
-      ).pipe(Effect.flatMap(readRpcEnvelope));
+        );
+      } else {
+        const range = this.#archiveRange(page.afterIndex + 1);
+        const archive = yield* this.#archiveRepo(range.firstAggregateIndex);
+        maxIndex = Math.min(maxIndex, range.lastAggregateIndex);
+        const result = yield* Effect.promise(() =>
+          archive.getPage({ afterIndex: page.afterIndex, maxIndex }),
+        ).pipe(Effect.flatMap(readRpcEnvelope));
+        rows = result.rows;
+      }
       let expected = page.afterIndex + 1;
-      if (result.rows.length === 0) {
+      if (rows.length === 0) {
         return yield* makeZerospinError('aggregate-history-missing');
       }
-      for (const command of result.rows) {
+      for (const command of rows) {
         if (
           command.aggregateIndex !== expected++ ||
           command.aggregateIndex > maxIndex
@@ -330,7 +351,7 @@ export class AggregateVersionChain extends makeMigratableDORepo(
         }
       }
       return {
-        rows: result.rows.map(row => ({ row, index: row.aggregateIndex })),
+        rows: rows.map(row => ({ row, index: row.aggregateIndex })),
         lastIndex,
       };
     });
@@ -404,7 +425,8 @@ export class AggregateVersionChain extends makeMigratableDORepo(
   override onRepoStartup() {
     return Effect.gen({ self: this }, function* () {
       this.db.transaction(tx => {
-        tx.insert(historyHead)
+        const createdHead = tx
+          .insert(historyHead)
           .values({
             singletonId: 1,
             aggregateIndex: 0,
@@ -412,7 +434,9 @@ export class AggregateVersionChain extends makeMigratableDORepo(
             dispositionChainHash: genesisDispositionChainHash(),
           })
           .onConflictDoNothing()
-          .run();
+          .returning({ singletonId: historyHead.singletonId })
+          .get();
+        if (createdHead === undefined) return;
         tx.insert(archives)
           .values({ firstAggregateIndex: 1 })
           .onConflictDoNothing()
@@ -421,6 +445,22 @@ export class AggregateVersionChain extends makeMigratableDORepo(
       yield* this.recoveryRegistry.hold(this.#actorVersionChainFanout.name);
       yield* this.recoveryRegistry.hold(this.#agentVersionChainFanout.name);
     });
+  }
+
+  async initializeBranchHistory(
+    checkpoint: IResourceBranchCheckpoint,
+  ): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      initializeBranchHistory({
+        db: this.db,
+        key: this.key,
+        checkpoint,
+        actorFanout: this.#actorVersionChainFanout,
+        agentFanout: this.#agentVersionChainFanout,
+      }).pipe(Effect.scoped, this.#append.withPermits(1), effect =>
+        makeWorkerRpcEnvelope(effect),
+      ),
+    );
   }
 
   async appendEvaluatedCommands(props: {
@@ -449,6 +489,19 @@ export class AggregateVersionChain extends makeMigratableDORepo(
         ) {
           return yield* makeZerospinError('aggregate-command-owner-mismatch');
         }
+        const aggregateRelease =
+          requireAuthoredWorkerConfig().system.aggregates[
+            this.key.aggregateName
+          ]?.releases[this.key.aggregateVersion];
+        if (
+          aggregateRelease?.branchFrom &&
+          !this.db.select().from(this.schema.branchPoint).get()
+        ) {
+          return yield* makeZerospinError({
+            code: 'aggregate-branch-history-uninitialized',
+            extra: { retryable: true },
+          });
+        }
         yield* this.#actorVersionChainFanout.producerLease;
         yield* this.#agentVersionChainFanout.producerLease;
         const head = this.#readHead()?.aggregateIndex ?? 0;
@@ -475,10 +528,7 @@ export class AggregateVersionChain extends makeMigratableDORepo(
         yield* validateEvaluatedCommandPublication({
           commands: fresh,
           publishedThrough: head,
-          aggregateRelease:
-            requireAuthoredWorkerConfig().system.aggregates[
-              this.key.aggregateName
-            ]?.releases[this.key.aggregateVersion],
+          aggregateRelease,
         });
         yield* this.#appendToArchives(fresh);
         const published = this.db.transaction(tx =>

@@ -34,6 +34,7 @@ import {
 import type { IDevelopmentOptions } from './devFn.js';
 import type { loadDevelopmentProject } from './loadDevelopmentProject.js';
 import { openDevelopmentStorage } from './openDevelopmentStorage.js';
+import { preflightDevelopmentAggregateBranches } from './preflightDevelopmentAggregateBranches.js';
 import { readDevelopmentOwnerPins } from './readDevelopmentOwnerPins.js';
 
 const require = createRequire(import.meta.url);
@@ -281,6 +282,23 @@ export const openDevelopmentWorkspace = Effect.fn('openDevelopmentWorkspace')(
             : 'zerospin-dev-history-open-failed',
           message: `Failed to open local System storage at ${storageRoot}.`,
           cause: prettyUnknownFailure(cause),
+        }),
+    });
+    yield* Effect.tryPromise({
+      try: () =>
+        preflightDevelopmentAggregateBranches(
+          persistPath,
+          prepared.workers.system.name,
+          project.systemSpec,
+          run,
+        ),
+      catch: cause =>
+        makeZerospinError({
+          code: 'zerospin-dev-aggregate-branch-preflight-failed',
+          message:
+            cause instanceof Error
+              ? cause.message
+              : prettyUnknownFailure(cause),
         }),
     });
 

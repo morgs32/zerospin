@@ -250,12 +250,12 @@ it('requires a predecessor on later Aggregate releases at both configuration bou
   const definition = defineAggregate({ name: 'lineage' });
   const first = makeAggregateRelease(definition, {
     version: 2,
-    models: {},
+    models: { folder: folderV1 },
     actors: {},
   });
   const disconnected = makeAggregateRelease(definition, {
     version: 3,
-    models: {},
+    models: { folder: folderV1 },
     actors: {},
   });
   expect(() =>
@@ -270,7 +270,7 @@ it('requires a predecessor on later Aggregate releases at both configuration bou
   const second = makeAggregateRelease(definition, {
     version: 3,
     branchFrom: first,
-    models: {},
+    models: { folder: folderV1 },
     actors: {},
   });
   const spec = makeSystemSpec({
@@ -282,6 +282,26 @@ it('requires a predecessor on later Aggregate releases at both configuration bou
     }),
   });
   expect(Schema.is(SystemSpecSchema)(spec)).toBe(true);
+  const incompatible = makeAggregateRelease(definition, {
+    version: 3,
+    branchFrom: first,
+    models: {},
+    actors: {},
+  });
+  expect(() =>
+    makeSystem({
+      name: 'lineage',
+      aggregates: { lineage: { releases: { 2: first, 3: incompatible } } },
+    }),
+  ).toThrow('must bind the same model names and versions');
+  const changedBindings = structuredClone(spec);
+  Reflect.deleteProperty(
+    changedBindings.aggregates.lineage!.releases[3]!.models,
+    'folder',
+  );
+  expect(() =>
+    Schema.decodeUnknownSync(SystemSpecSchema)(changedBindings),
+  ).toThrow('must bind the same model names and versions');
   Reflect.deleteProperty(spec.aggregates.lineage!.releases[3]!, 'branchFrom');
   expect(() => Schema.decodeUnknownSync(SystemSpecSchema)(spec)).toThrow(
     'Aggregate lineage@3 must name a predecessor',

@@ -109,6 +109,23 @@ export const acceptSystemSpec = rpcMethod({
       if (agentInstallationStorage !== true) {
         return yield* agentStorageRequired();
       }
+      if (Object.keys(spec.aggregates).length > 0) {
+        const pageableStorage = yield* Effect.tryPromise({
+          try: () => systemRepo.hasPageableAggregateStorage(),
+          catch: error =>
+            error instanceof Error &&
+            error.message.includes(SYSTEM_REPO_PREFLIGHT_PREFIX)
+              ? error
+              : makeZerospinError(
+                  'zerospin-deployment-system-repo-unavailable',
+                ),
+        });
+        if (!pageableStorage) {
+          return yield* makeZerospinError(
+            'aggregate-branch-storage-reset-required',
+          );
+        }
+      }
       if (Object.keys(spec.services).length > 0) {
         const pageableStorage = yield* Effect.tryPromise({
           try: () => systemRepo.hasPageableServiceStorage(),
@@ -142,6 +159,7 @@ export const acceptSystemSpec = rpcMethod({
         const code = failure.slice(0, separator);
         if (
           code !== 'system-spec-invalid' &&
+          code !== 'aggregate-branch-storage-reset-required' &&
           code !== 'service-branch-storage-reset-required' &&
           code !== 'system-spec-version-mismatch' &&
           code !== 'recorded-command-storage-reset-required' &&

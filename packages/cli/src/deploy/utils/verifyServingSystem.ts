@@ -71,21 +71,30 @@ export const verifyServingSystem = Effect.fn('verifyServingSystem')(function* (
           }),
         ),
       );
-      if (preflight.supportsServiceBranchPaging !== true) {
-        // This call runs on the incumbent before any candidate owner is
-        // published. A previously accepted Service may still open its storage.
-        const hasServicePins = acceptedOwnerReleases.some(
-          pin => 'serviceName' in pin.release,
-        );
+      // An incumbent without a paging capability can still open storage for
+      // a currently listed or previously accepted release of that family.
+      if (
+        preflight.supportsServiceBranchPaging !== true ||
+        preflight.supportsAggregateBranchPaging !== true
+      ) {
+        const serving = yield* api.makeSystemSpec();
         if (
-          hasServicePins ||
-          Object.keys((yield* api.makeSystemSpec()).services).length > 0
+          preflight.supportsServiceBranchPaging !== true &&
+          (Object.keys(serving.services).length > 0 ||
+            acceptedOwnerReleases.some(pin => 'serviceName' in pin.release))
         ) {
-          return yield* makeZerospinError({
-            code: 'service-branch-storage-reset-required',
-            message:
-              'The serving Service catalog predates pageable resources. Reset the affected Service storage before deployment.',
-          });
+          return yield* makeZerospinError(
+            'service-branch-storage-reset-required',
+          );
+        }
+        if (
+          preflight.supportsAggregateBranchPaging !== true &&
+          (Object.keys(serving.aggregates).length > 0 ||
+            acceptedOwnerReleases.some(pin => 'aggregateName' in pin.release))
+        ) {
+          return yield* makeZerospinError(
+            'aggregate-branch-storage-reset-required',
+          );
         }
       }
       return { url, preflight, acceptedOwnerReleases };

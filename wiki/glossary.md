@@ -667,12 +667,12 @@ An Aggregate release that inherits the evaluated state of an explicitly named
 earlier release at a fixed branch point in the Aggregate's command history. The
 new release begins its own evaluations after that position.
 
-The proposed release declaration names the earlier release with `branchFrom`.
+The release declaration names the earlier release with `branchFrom`.
 After the branch point, each configured release continues to receive finalized
 commands for that Aggregate. Removing a release from the System configuration
 ends ordinary replay. The removed release finishes commands already admitted
-to it, including any replay needed to reach their preceding positions. A child
-reads its fixed prefix from history its predecessor has already published.
+to it, including any replay needed to reach their preceding positions. A branch pages its predecessor's resources at that fixed position and
+serves inherited evaluated commands from the predecessor's published history.
 
 ## aggregate release branch point
 

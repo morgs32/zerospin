@@ -131,11 +131,13 @@ each new child release. Releases enrolled together get the same position.
 The first release begins at zero. Enrollment is durable and retries reuse the
 saved watermark, including zero.
 
-The child reads the named predecessor's published history through the saved
-watermark. A branch restores those evaluations. A rebuild evaluates the
-admitted inputs with its own release. The child may need to wait for the
-predecessor to complete the prefix. It publishes its own complete prefix
-before receiving commands beyond the watermark from `AggregateChain`.
+Under [MOR-523](https://linear.app/morganatwork/issue/MOR-523), a branch with
+identical model bindings pages its predecessor’s resources at the saved
+watermark. Its AggregateVersionChain verifies the predecessor’s published
+`dispositionChainHash` and records the inherited prefix. A rebuild reads the
+predecessor’s evaluated command pages, evaluates the admitted inputs with its
+own release and publishes its own evaluations. Both receive commands beyond
+the watermark from `AggregateChain`.
 
 Suppose `AggregateChain` has admitted 10 and finalized 8 when it enrolls V2
 (`branchFrom` V1) and V3 (`rebuildFrom` V2). Both save 10. V2 inherits 1–10

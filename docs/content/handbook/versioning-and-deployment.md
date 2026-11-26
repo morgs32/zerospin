@@ -17,7 +17,8 @@ When `AggregateChain` first enrolls an Aggregate release for an instance, it
 records how far it has admitted commands. If it has admitted through 10, the
 release gets positions 1–10 from its named predecessor and receives positions
 11 onward from `AggregateChain`. With `branchFrom`, it inherits the
-predecessor's evaluations through 10. With `rebuildFrom`, it evaluates those
+predecessor's command-derived resources and evaluated history through 10.
+Both releases must bind the same model names and versions. Later originals can be admitted while the branch imports, and execute after it acknowledges that checkpoint. With `rebuildFrom`, it evaluates those
 inputs itself. If the predecessor has published only through 8, the new release
 waits for positions 9–10 to publish. Releases enrolled together for the same
 instance use the same admitted position.

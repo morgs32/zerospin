@@ -31,6 +31,7 @@ import { makeRecoveryRegistry } from '@zerospin/system-worker/makeRecoveryRegist
 import { getServiceVersionChain } from '@zerospin/system-worker/ownerOperations/releaseRepoNamespaces';
 import { ServiceChains } from '@zerospin/system-worker/repoServices/ServiceChains';
 import { ServiceVersionChains } from '@zerospin/system-worker/repoServices/ServiceVersionChains';
+import type { IResourceBranchCursor } from '@zerospin/system-worker/resourceBranch/resourceBranch';
 import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
@@ -43,7 +44,6 @@ import {
   type IEvaluatedServiceCommand,
 } from '@zerospin/system-worker/ServiceVersionChain/evaluatedServiceCommand';
 import type {
-  IServiceResourceCursor,
   IServiceOriginalCommandReceiver,
   IServiceVersionRepo,
 } from '@zerospin/system-worker/ServiceVersionRepo/types';
@@ -319,7 +319,7 @@ export class ServiceVersionRepo
   }
 
   async readPage(
-    cursor: IServiceResourceCursor | null,
+    cursor: IResourceBranchCursor | null,
     minimumServiceIndex: number,
   ) {
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(

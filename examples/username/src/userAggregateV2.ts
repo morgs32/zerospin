@@ -10,7 +10,7 @@ import { userV1 } from './userV1';
 
 export const userAggregateV2 = makeAggregateRelease(userAggregate, {
   version: 2,
-  branchFrom: userAggregateV1,
+  rebuildFrom: userAggregateV1,
   models: { user: userV1, avatar: avatarV1 },
   system: {
     setAvatar: setAvatarV1,

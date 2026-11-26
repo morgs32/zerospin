@@ -139,6 +139,7 @@ it('initializes AggregateChain with one progress table and no legacy history tab
     expect(db.select().from(schema.commandProgress).all()).toEqual([
       {
         singleton: 1,
+        aggregateName: 'account',
         admittedThroughIndex: 0,
         finalizedThroughIndex: 0,
         compactedThroughIndex: 0,
@@ -151,6 +152,7 @@ it('initializes AggregateChain with one progress table and no legacy history tab
         .map(column => column.name),
     ).toEqual([
       'singleton',
+      'aggregateName',
       'admittedThroughIndex',
       'finalizedThroughIndex',
       'compactedThroughIndex',
@@ -341,11 +343,14 @@ it('compacts Aggregate commands only after acknowledged VersionChain publication
       replay: {
         aggregateVersion: 1,
         initializationThroughIndex: 0,
+        branchFrom: null,
+        rebuildFrom: null,
         acknowledgedAggregateIndex: 1,
       },
       progress: [
         {
           singleton: 1,
+          aggregateName: 'account',
           admittedThroughIndex: 1,
           finalizedThroughIndex: 1,
           compactedThroughIndex: 1,
@@ -389,6 +394,7 @@ it('compacts Aggregate commands only after acknowledged VersionChain publication
   expect(await rows('commandProgress')).toEqual([
     {
       singleton: 1,
+      aggregateName: 'account',
       admittedThroughIndex: 1,
       finalizedThroughIndex: 1,
       compactedThroughIndex: 1,

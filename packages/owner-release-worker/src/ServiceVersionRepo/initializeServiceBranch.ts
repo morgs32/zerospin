@@ -3,12 +3,15 @@ import { System } from '@zerospin/core/system/System';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { bindRepoNamespace } from '@zerospin/system-worker/makeDORepo/bindRepoNamespace';
 import { getServiceVersionChain } from '@zerospin/system-worker/ownerOperations/releaseRepoNamespaces';
+import {
+  importBranchPage,
+  readBranchImport,
+} from '@zerospin/system-worker/resourceBranch/importBranchPage';
+import type { IResourceBranchCursor } from '@zerospin/system-worker/resourceBranch/resourceBranch';
 import { serviceChainNameUtils } from '@zerospin/system-worker/ServiceChain/serviceChainName';
-import type { IServiceResourceCursor } from '@zerospin/system-worker/ServiceVersionRepo/types';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 
-import { importBranchPage, readBranchImport } from './branchImport.js';
 import { serviceVersionRepoDbConfig } from './serviceVersionRepoDbConfig.js';
 
 const getServiceChain = bindRepoNamespace(
@@ -32,7 +35,7 @@ const openBranch = Effect.fn('ServiceVersionRepo.openBranch')(function* (key: {
   const { serviceVersion } = key;
   return {
     beginServiceBranch: () => chain.beginServiceBranch({ serviceVersion }),
-    readServiceBranchPage: (cursor: IServiceResourceCursor | null) =>
+    readServiceBranchPage: (cursor: IResourceBranchCursor | null) =>
       chain.readServiceBranchPage({ serviceVersion, cursor }),
     acknowledgeServiceBranch: (caughtUpThrough: number) =>
       chain.acknowledgeServiceBranch({ serviceVersion, caughtUpThrough }),
@@ -65,7 +68,13 @@ export const initializeServiceBranch = Effect.fn(
     const page = yield* Effect.promise(() =>
       branch.readServiceBranchPage(cursor),
     ).pipe(Effect.flatMap(readRpcEnvelope));
-    importBranchPage(db, release.models, cursor, page);
+    importBranchPage(
+      db,
+      release.models,
+      cursor,
+      page,
+      serviceVersionRepoDbConfig.schema.materializationHead.serviceIndex,
+    );
     // A failed startup can reset the input gate. Confirm each page before the next RPC.
     yield* Effect.promise(() => storage.sync());
     progress = readBranchImport(db);

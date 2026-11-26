@@ -51,6 +51,7 @@ import {
   type ISessionAdmission,
 } from '../../src/SystemRepo/sessionWebSocketTickets/SessionAdmissionSchema.ts';
 import {
+  AGGREGATE_BRANCH_STORAGE_KEY,
   SERVICE_BRANCH_STORAGE_KEY,
   AGENT_INSTALLATION_STORAGE_KEY,
   ARCHIVE_BACKED_AGGREGATE_HISTORY_KEY,
@@ -473,6 +474,7 @@ it.each([
     ARCHIVE_BACKED_AGGREGATE_HISTORY_KEY,
     'aggregate-history-storage-incompatible',
   ],
+  [AGGREGATE_BRANCH_STORAGE_KEY, 'aggregate-branch-storage-reset-required'],
   [SERVICE_BRANCH_STORAGE_KEY, 'service-branch-storage-reset-required'],
 ])(
   'refuses a pre-adoption catalog lacking %s before accepting a SystemSpec even with no child registrations',
@@ -515,6 +517,23 @@ it.each([
     });
   },
 );
+
+it('attests an unmarked Service-only catalog without changing its Aggregate storage marker', async () => {
+  const repo = exports.SystemRepo.getByName('sys_servicePublication');
+  const spec = makeSystemSpec({
+    system: makeSystem({
+      name: system.name,
+      services: system.services,
+      aggregates: {},
+    }),
+  });
+  expect((await repo.registerSystemSpec({ spec })).result._tag).toBe('Success');
+  await runInDurableObject(repo, async (instance, { storage }) => {
+    storage.kv.delete(AGGREGATE_BRANCH_STORAGE_KEY);
+    expect(await instance.hasPageableAggregateStorage()).toBe(true);
+    expect(storage.kv.get(AGGREGATE_BRANCH_STORAGE_KEY)).toBeUndefined();
+  });
+});
 
 it('accepts a retained catalog without Agents before establishing the Agent storage format', async () => {
   const repo = exports.SystemRepo.getByName('sys_servicePublication');
@@ -734,6 +753,7 @@ it('attests the serving runtime for the authenticated System and rejects a diffe
     success: {
       versionId: env.ZEROSPIN_VERSION_METADATA?.id ?? null,
       bootstrap: false,
+      supportsAggregateBranchPaging: true,
       supportsServiceBranchPaging: true,
       acceptedOwnerReleases: [],
     },

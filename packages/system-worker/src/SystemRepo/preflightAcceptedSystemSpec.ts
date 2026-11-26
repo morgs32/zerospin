@@ -22,6 +22,7 @@ export const preflightAcceptedSystemSpec = Effect.fn(
   db: IDb<typeof systemRepoDbConfig>;
   candidate: () => ISystemSpec;
   hasVersionBoundAgentStorage: boolean;
+  hasAggregateBranchStorage: boolean;
   hasServiceBranchStorage: boolean;
 }) {
   const { db, candidate } = props;
@@ -60,6 +61,16 @@ export const preflightAcceptedSystemSpec = Effect.fn(
       return yield* makeZerospinError({
         code: 'system-spec-invalid',
         message: `Retained SystemSpec ${row.hash} hash does not match its content`,
+      });
+    }
+    if (
+      !props.hasAggregateBranchStorage &&
+      Object.keys(snapshot.spec.aggregates).length > 0
+    ) {
+      return yield* makeZerospinError({
+        code: 'aggregate-branch-storage-reset-required',
+        message:
+          'The retained Aggregate catalog predates pageable branch resources.',
       });
     }
     // A retained Service release can still create materialization and Chain

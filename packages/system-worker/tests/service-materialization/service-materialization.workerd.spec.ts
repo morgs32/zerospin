@@ -4,10 +4,6 @@ import { defineModel } from '@zerospin/core/models/defineModel';
 import { makeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
 import { modelRef } from '@zerospin/core/models/modelRef';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
-import {
-  importBranchPage,
-  readBranchImport,
-} from '@zerospin/owner-release-worker/ServiceVersionRepo/branchImport';
 import { readPage } from '@zerospin/owner-release-worker/ServiceVersionRepo/readPage';
 import { ServiceVersionRepo } from '@zerospin/owner-release-worker/VersionRepos';
 import { makeDrizzleSchemaFromTable, primitives } from '@zerospin/shapes';
@@ -22,6 +18,10 @@ import { sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import {
+  importBranchPage,
+  readBranchImport,
+} from '../../src/resourceBranch/importBranchPage.ts';
 import { ServiceVersionChain } from '../../src/ServiceVersionChain/ServiceVersionChain.ts';
 import {
   reservationWorkEvaluations,
@@ -370,8 +370,14 @@ it('resumes a split command page and installs its final resource identities and 
     rows: Array.from({ length: 64 }, (_, i) => live(i)),
     checkpoint: null,
   };
-  await runInDurableObject(repo, ({ db }) =>
-    importBranchPage(db, models, null, first),
+  await runInDurableObject(repo, ({ db, schema }) =>
+    importBranchPage(
+      db,
+      models,
+      null,
+      first,
+      schema.materializationHead.serviceIndex,
+    ),
   );
   await evictDurableObject(repo);
   await runInDurableObject(repo, async ({ db, schema }, state) => {
@@ -411,8 +417,20 @@ it('resumes a split command page and installs its final resource identities and 
         dispositionChainHash: 'a'.repeat(64),
       },
     };
-    importBranchPage(db, models, cursor, final);
-    importBranchPage(db, models, cursor, final);
+    importBranchPage(
+      db,
+      models,
+      cursor,
+      final,
+      schema.materializationHead.serviceIndex,
+    );
+    importBranchPage(
+      db,
+      models,
+      cursor,
+      final,
+      schema.materializationHead.serviceIndex,
+    );
     expect(readBranchImport(db).checkpoint).toEqual(final.checkpoint);
     const installed = db.select().from(items).all();
     expect(installed).toHaveLength(65);

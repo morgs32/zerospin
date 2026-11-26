@@ -9,6 +9,10 @@ import type { IRpcEnvelope } from '@zerospin/logger';
 import type { RpcTarget } from 'cloudflare:workers';
 
 import type { IFanoutDelivery } from '../makeFanoutQueue/makeFanoutQueue.js';
+import type {
+  IResourceBranchCursor,
+  IResourceBranchPage,
+} from '../resourceBranch/resourceBranch.js';
 import type { IServiceCommandOccurrence } from '../ServiceChain/types.js';
 import type { IEvaluatedServiceCommand } from '../ServiceVersionChain/evaluatedServiceCommand.js';
 
@@ -29,31 +33,12 @@ export interface IServiceOriginalCommandReceiver {
   readonly executeCommandSubscriber: IServiceOriginalCommandSubscriber;
 }
 
-export type IServiceResourceCursor = {
-  lastIndex: number;
-  modelName: string;
-  resourceId: string;
-};
-
-export type IServiceBranchCheckpoint = {
-  caughtUpThrough: number;
-  dispositionChainHash: string;
-};
-
-export type IServiceResourceRow = IServiceResourceCursor &
-  ({ deleted: true; resource: null } | { deleted: false; resource: string });
-
-export type IServiceResourcePage = {
-  rows: readonly IServiceResourceRow[];
-  checkpoint: IServiceBranchCheckpoint | null;
-};
-
 /** Shared native RPC surface of the Service release's materialization. */
 export interface IServiceVersionRepo {
   readPage(
-    cursor: IServiceResourceCursor | null,
+    cursor: IResourceBranchCursor | null,
     minimumServiceIndex: number,
-  ): Promise<IRpcEnvelope<IServiceResourcePage, IZerospinErrorJson>>;
+  ): Promise<IRpcEnvelope<IResourceBranchPage, IZerospinErrorJson>>;
   replayCommandsFanoutSubscriber(sourceKey: {
     systemId: string;
     serviceName: string;

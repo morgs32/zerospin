@@ -330,6 +330,7 @@ export function createNativeSystem(system: ISystem) {
         tx.insert(commandProgress)
           .values({
             singleton: 1,
+            aggregateName,
             admittedThroughIndex: 0,
             finalizedThroughIndex: 0,
             compactedThroughIndex: 0,

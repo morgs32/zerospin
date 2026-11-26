@@ -2,6 +2,7 @@ import type { EncodedSystemAggregateCommandSchema } from '@zerospin/core/contrac
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import type { ISystemSpec } from '@zerospin/core/system/types';
 import { initializeAggregatePredecessor } from '@zerospin/owner-release-worker/AggregateVersionRepo/initializeAggregatePredecessor';
+import { readPage as readAggregatePage } from '@zerospin/owner-release-worker/AggregateVersionRepo/readPage';
 import { AggregateVersionRepo } from '@zerospin/owner-release-worker/VersionRepos';
 import { evictDurableObject, reset, runInDurableObject } from 'cloudflare:test';
 import { env, type DurableObject } from 'cloudflare:workers';
@@ -12,7 +13,6 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { appendAggregateCommand } from '../../src/AggregateChain/admitAggregateCommands/appendAggregateCommand.ts';
 import { AggregateChain } from '../../src/AggregateChain/AggregateChain.ts';
-import { recordOriginalCommandOutcomeTx } from '../../src/AggregateChain/recordOriginalCommandOutcomeTx.ts';
 import type { IAdmittedAggregateCommand } from '../../src/AggregateChain/types.ts';
 import {
   advanceDispositionChainHash,
@@ -26,6 +26,11 @@ import { getAggregateVersionChain } from '../../src/ownerOperations/releaseRepoN
 import { AggregateChains } from '../../src/repoServices/AggregateChains.ts';
 import { AggregateVersionChains } from '../../src/repoServices/AggregateVersionChains.ts';
 import {
+  importBranchPage,
+  readBranchImport,
+} from '../../src/resourceBranch/importBranchPage.ts';
+import type { IResourceBranchCursor } from '../../src/resourceBranch/resourceBranch.ts';
+import {
   configureServingSystemSpec,
   listPinnedOwnerReleases,
 } from '../../src/workerConfiguration/workerConfiguration.ts';
@@ -34,7 +39,7 @@ import {
   aggregateEvaluationTimes,
   resetEvaluationTimes,
 } from './observeTimeV2.ts';
-import config, { codecCounts, system } from './system.ts';
+import config, { accountV2, codecCounts, system } from './system.ts';
 
 interface IAggregateTimeFixtureChain extends DurableObject {
   stageAggregateTimePrefix(
@@ -140,172 +145,110 @@ it('pins simultaneous branches and rebuilds to the admitted head at enrollment',
   const source = env.AGGREGATE_CHAIN.getByName(
     'ac_sys_servicePublication/acc_branch/account',
   );
-  const predecessor = await aggregateHistory('acc_branch', 1);
-  const childHistory = await aggregateHistory('acc_branch', 2);
-  let previousDispositionChainHash = genesisDispositionChainHash();
-  const commands = Array.from({ length: 12 }, (_, index) => {
-    const aggregateIndex = index + 1;
-    const input = {
-      id: `cmd_branch_${aggregateIndex}` as const,
-      commandName: 'observeTime',
-      contractVersion: 1,
-      payload: '{}',
-      aggregateId: 'acc_branch',
-      aggregateName: 'account',
-      aggregateVersion: 1,
-      kind: 'system' as const,
-    };
-    const outcome = {
-      result: { _tag: 'Success' as const, success: aggregateIndex },
-      finalizedAt: new Date(1_000 + aggregateIndex),
-    };
-    const dispositionChainHash = advanceDispositionChainHash({
-      previousDispositionChainHash,
-      aggregateIndex,
-      commandId: input.id,
-      outcome,
-    });
-    previousDispositionChainHash = dispositionChainHash;
-    return {
-      input,
-      evaluated: {
-        ...input,
-        aggregateIndex,
-        outcome,
-        dispositionChainHash,
-        operations: [],
-      },
-    };
-  });
-  const [publishedPrefix, pendingPrefix, suffix] = [
-    commands.slice(0, 8),
-    commands.slice(8, 10),
-    commands.slice(10),
-  ];
-  // Stage the admitted head ahead of the finalized and published heads.
-  await runInDurableObject(source, ({ db, key }) => {
-    for (const { input } of [...publishedPrefix, ...pendingPrefix]) {
-      db.transaction(tx =>
-        config.managedRuntime.runSync(appendAggregateCommand(tx, input)),
-      );
-    }
-    for (const { evaluated } of publishedPrefix) {
-      recordOriginalCommandOutcomeTx(
-        db,
-        [evaluated.aggregateIndex],
-        [evaluated],
-        key,
-      );
-    }
+  const command = (commandName: string) => ({
+    kind: 'system' as const,
+    aggregateName: 'account',
+    aggregateVersion: 1,
+    aggregateId: 'acc_branch',
+    commandName,
+    contractVersion: 1,
+    payload: '{}',
   });
   expect(
     (
-      await predecessor.appendEvaluatedCommands({
-        commands: publishedPrefix.map(command => command.evaluated),
+      await source.admitDirectSystemCommand({
+        command: command('reserveBatch'),
       })
     ).result._tag,
   ).toBe('Success');
-
+  expect((await source.executeCommandsThrough(1)).result._tag).toBe('Success');
+  const predecessor = await aggregateHistory('acc_branch', 1);
+  const parent = await aggregateRepo('acc_branch', 1);
+  async function readReservations(repo: typeof parent, index: number) {
+    const first = (await repo.readPage(null, index)).result;
+    if (first._tag === 'Failure') expect.fail(JSON.stringify(first));
+    expect(first.success.checkpoint).toBeNull();
+    expect(first.success.rows).toHaveLength(64);
+    const { lastIndex, modelName, resourceId } = first.success.rows[63]!;
+    const last = (
+      await repo.readPage({ lastIndex, modelName, resourceId }, index)
+    ).result;
+    if (last._tag === 'Failure') expect.fail(JSON.stringify(last));
+    expect(last.success.checkpoint?.caughtUpThrough).toBe(index);
+    expect(last.success.rows).toHaveLength(1);
+    return [...first.success.rows, ...last.success.rows];
+  }
+  const resources = await readReservations(parent, 1);
   await acceptAccountReleases(1, 2, 3);
   await evictDurableObject(source);
-  const expectWatermarks = async () => {
-    const [branch, rebuild] = await Promise.all([
-      source.prepareAggregatePredecessor({ aggregateVersion: 2 }),
-      source.prepareAggregatePredecessor({ aggregateVersion: 3 }),
-    ]);
-    expect(branch.result).toEqual({
-      _tag: 'Success',
-      success: { aggregateVersion: 1, aggregateIndex: 10 },
-    });
-    expect(rebuild.result).toEqual({
-      _tag: 'Success',
-      success: { aggregateVersion: 2, aggregateIndex: 10 },
-    });
-  };
-  await expectWatermarks();
-  await runInDurableObject(source, ({ db, key }) => {
-    for (const { evaluated } of pendingPrefix) {
-      recordOriginalCommandOutcomeTx(
-        db,
-        [evaluated.aggregateIndex],
-        [evaluated],
-        key,
-      );
-    }
+  expect(
+    (await source.prepareAggregatePredecessor({ aggregateVersion: 2 })).result,
+  ).toMatchObject({
+    success: { aggregateVersion: 1, aggregateIndex: 1 },
   });
   expect(
-    (
-      await predecessor.appendEvaluatedCommands({
-        commands: pendingPrefix.map(command => command.evaluated),
-      })
-    ).result._tag,
-  ).toBe('Success');
-  await runInDurableObject(source, instance =>
-    config.managedRuntime.runPromise(instance.replayCommandsFanout.drain()),
-  );
-  expect(
-    await runInDurableObject(source, ({ db, schema }) =>
-      db.select().from(schema.commands).all(),
-    ),
-  ).toEqual([]);
-  expect(
-    (await childHistory.getEvaluatedCommandPage({ afterIndex: 0 })).result,
-  ).toEqual({ _tag: 'Success', success: { rows: [], lastIndex: 0 } });
+    (await source.prepareAggregatePredecessor({ aggregateVersion: 3 })).result,
+  ).toMatchObject({
+    success: { aggregateVersion: 2, aggregateIndex: 1 },
+  });
 
-  await runInDurableObject(source, ({ db, key }) => {
-    for (const { input, evaluated } of suffix) {
-      db.transaction(tx =>
-        config.managedRuntime.runSync(appendAggregateCommand(tx, input)),
-      );
-      recordOriginalCommandOutcomeTx(
-        db,
-        [evaluated.aggregateIndex],
-        [evaluated],
-        key,
-      );
-    }
-  });
   expect(
-    (
-      await predecessor.appendEvaluatedCommands({
-        commands: suffix.map(command => command.evaluated),
-      })
-    ).result._tag,
+    (await source.admitDirectSystemCommand({ command: command('observeTime') }))
+      .result._tag,
   ).toBe('Success');
-  await evictDurableObject(source);
-  await expectWatermarks();
-  // Starting V3 first must obtain the prefix from V2, even when V2 is cold.
   const rebuild = await aggregateRepo('acc_branch', 3);
   expect((await rebuild.awaitStartup()).result._tag).toBe('Success');
+  expect((await source.executeCommandsThrough(2)).result._tag).toBe('Success');
+  const child = await aggregateRepo('acc_branch', 2);
+  using subscriber = await child.replayCommandsFanoutSubscriber(
+    aggregateKey('acc_branch', 2),
+  );
+  expect((await subscriber.catchup(2)).result._tag).toBe('Success');
+  expect(await readReservations(child, 2)).toEqual(resources);
+  const history = await aggregateHistory('acc_branch', 2);
   expect(
-    (await childHistory.getEvaluatedCommandPage({ afterIndex: 9 })).result,
+    (await history.getEvaluatedCommand({ aggregateIndex: 1 })).result,
+  ).toEqual(
+    (await predecessor.getEvaluatedCommand({ aggregateIndex: 1 })).result,
+  );
+  expect(
+    (await history.getEvaluatedCommand({ aggregateIndex: 2 })).result,
   ).toMatchObject({
-    _tag: 'Success',
     success: {
-      lastIndex: 12,
-      rows: [
-        { aggregateIndex: 10, outcome: commands.at(9)?.evaluated.outcome },
-        { aggregateIndex: 11, outcome: { result: { success: 1_011 } } },
-        { aggregateIndex: 12, outcome: { result: { success: 1_012 } } },
-      ],
+      commandName: 'observeTime',
+      outcome: { result: { _tag: 'Success' } },
     },
   });
-  const rebuildHistory = await aggregateHistory('acc_branch', 3);
   expect(
-    (await rebuildHistory.getEvaluatedCommand({ aggregateIndex: 10 })).result,
+    (
+      await (
+        await aggregateHistory('acc_branch', 3)
+      ).getEvaluatedCommand({ aggregateIndex: 1 })
+    ).result,
   ).toMatchObject({
-    _tag: 'Success',
     success: {
-      id: 'cmd_branch_10',
+      commandName: 'reserveBatch',
       outcome: {
         result: {
           _tag: 'Failure',
           failure: { code: 'aggregate-contract-unsupported' },
         },
-        finalizedAt: new Date(1_010),
       },
     },
   });
+  // The system runner routes through V7 to V2's own suffix and V1's inherited prefix.
+  await acceptAccountReleases(1, 2, 3, 7);
+  await evictDurableObject(source);
+  const nested = await aggregateRepo('acc_branch', 7);
+  expect((await nested.awaitStartup()).result._tag).toBe('Success');
+  expect(await readReservations(nested, 2)).toEqual(resources);
+  const nestedHistory = await aggregateHistory('acc_branch', 7);
+  for (const afterIndex of [0, 1]) {
+    const request = { afterIndex, maxIndex: 2 };
+    expect(
+      (await nestedHistory.getEvaluatedCommandPage(request)).result,
+    ).toEqual((await history.getEvaluatedCommandPage(request)).result);
+  }
 });
 
 it('recovers interrupted branch publication after finalizing the admitted prefix', async () => {
@@ -342,51 +285,59 @@ it('recovers interrupted branch publication after finalizing the admitted prefix
     _tag: 'Success',
     success: { aggregateVersion: 1, aggregateIndex: 1 },
   });
-  const initialize = (
-    publishThrough: (index: number) => Effect.Effect<void, Error>,
-  ) =>
-    runInDurableObject(child, ({ db, key }) =>
-      config.managedRuntime.runPromise(
-        initializeAggregatePredecessor({
-          db,
-          key,
-          aggregateRelease: system.aggregates.account.releases[2],
-          execution: Semaphore.makeUnsafe(1),
-          prepareReplayPayload: undefined,
-          publishThrough,
-        }).pipe(
-          Effect.provideService(AggregateChains, {
-            getRepo: acquisition => AggregateChain.getRepo(acquisition),
-          }),
-          Effect.provideService(AggregateVersionChains, {
-            getRepo: getAggregateVersionChain,
-          }),
-        ),
-      ),
-    );
   const activation = vi
     .spyOn(AggregateVersionRepo.prototype, 'onRepoStartup')
     .mockReturnValueOnce(Effect.void);
   try {
     await expect(
-      initialize(() => Effect.fail(new Error('Publication interrupted'))),
-    ).rejects.toThrow('Publication interrupted');
-    expect(
-      await runInDurableObject(child, ({ db, schema }) =>
-        db
-          .select({
-            aggregateIndex: schema.aggregateVersionChainOutbox.aggregateIndex,
-          })
-          .from(schema.aggregateVersionChainOutbox)
-          .all(),
+      runInDurableObject(child, ({ db, key }, { storage }) =>
+        config.managedRuntime.runPromise(
+          initializeAggregatePredecessor({
+            db,
+            storage,
+            key,
+            aggregateRelease: system.aggregates.account.releases[2],
+            execution: Semaphore.makeUnsafe(1),
+            prepareReplayPayload: undefined,
+            publishThrough: () => Effect.die('Unexpected branch publication'),
+          }).pipe(
+            Effect.provideService(AggregateChains, {
+              getRepo: acquisition =>
+                AggregateChain.getRepo(acquisition).pipe(
+                  Effect.map(repo => {
+                    const acknowledge = async (
+                      props: Parameters<
+                        AggregateChain['acknowledgeAggregateBranch']
+                      >[0],
+                    ) => {
+                      const result =
+                        await repo.acknowledgeAggregateBranch(props);
+                      if (result.result._tag === 'Failure') return result;
+                      throw new Error('Lost branch acknowledgement');
+                    };
+                    return new Proxy(repo, {
+                      get(original, property) {
+                        if (property === 'acknowledgeAggregateBranch') {
+                          return acknowledge;
+                        }
+                        return Reflect.get(original, property);
+                      },
+                    });
+                  }),
+                ),
+            }),
+            Effect.provideService(AggregateVersionChains, {
+              getRepo: getAggregateVersionChain,
+            }),
+          ),
+        ),
       ),
-    ).toEqual([{ aggregateIndex: 1 }]);
+    ).rejects.toThrow('Lost branch acknowledgement');
     expect(
-      (await childHistory.getEvaluatedCommandPage({ afterIndex: 0 })).result,
-    ).toEqual({ _tag: 'Success', success: { rows: [], lastIndex: 0 } });
-    const resumePublication = vi.fn((_index: number) => Effect.void);
-    await initialize(resumePublication);
-    expect(resumePublication).toHaveBeenCalledExactlyOnceWith(1);
+      (await childHistory.getEvaluatedCommand({ aggregateIndex: 1 })).result,
+    ).toMatchObject({
+      success: { id: input.id },
+    });
   } finally {
     activation.mockRestore();
   }
@@ -895,3 +846,190 @@ it.each(['original', 'replay'] as const)(
     });
   },
 );
+
+it('publishes an inherited Aggregate checkpoint once and serves it to both fanouts after eviction', async () => {
+  await acceptAccountReleases(1, 2);
+  const aggregateId = 'acc_inherit';
+  const predecessor = await aggregateHistory(aggregateId, 1);
+  const child = await aggregateHistory(aggregateId, 2);
+  const id = 'cmd_inherit';
+  const outcome = {
+    result: { _tag: 'Success' as const, success: 1 },
+    finalizedAt: new Date(1234),
+  };
+  const checkpoint = {
+    caughtUpThrough: 1,
+    dispositionChainHash: advanceDispositionChainHash({
+      previousDispositionChainHash: genesisDispositionChainHash(),
+      aggregateIndex: 1,
+      commandId: id,
+      outcome,
+    }),
+  };
+  const command = {
+    id,
+    aggregateName: 'account',
+    aggregateId,
+    aggregateIndex: 1,
+    aggregateVersion: 1,
+    kind: 'system' as const,
+    commandName: 'observeTime',
+    contractVersion: 1,
+    payload: '{}',
+    dispositionChainHash: checkpoint.dispositionChainHash,
+    outcome,
+    operations: [],
+  } as const;
+  expect(
+    (await child.appendEvaluatedCommands({ commands: [command] })).result,
+  ).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'aggregate-branch-history-uninitialized' },
+  });
+  expect(
+    (await predecessor.appendEvaluatedCommands({ commands: [command] })).result
+      ._tag,
+  ).toBe('Success');
+  expect(
+    (
+      await child.initializeBranchHistory({
+        ...checkpoint,
+        dispositionChainHash: genesisDispositionChainHash(),
+      })
+    ).result,
+  ).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'aggregate-branch-checkpoint-mismatch' },
+  });
+  expect((await child.initializeBranchHistory(checkpoint)).result._tag).toBe(
+    'Success',
+  );
+  await evictDurableObject(child);
+  expect((await child.initializeBranchHistory(checkpoint)).result._tag).toBe(
+    'Success',
+  );
+  using actor = await child.actorVersionChainFanout;
+  using agent = await child.agentVersionChainFanout;
+  const expected = {
+    _tag: 'Success',
+    success: { rows: [command], lastIndex: 1 },
+  };
+  expect((await actor.getPage({ afterIndex: 0 })).result).toEqual(expected);
+  expect((await agent.getPage({ afterIndex: 0 })).result).toEqual(expected);
+  expect(
+    await runInDurableObject(child, ({ db, schema }) =>
+      db.select().from(schema.archives).all(),
+    ),
+  ).toEqual([{ firstAggregateIndex: 2 }]);
+});
+
+it('resumes a partially imported Aggregate branch after eviction', async () => {
+  const aggregateId = 'acc_page_resume';
+  await acceptAccountReleases(1);
+  const source = env.AGGREGATE_CHAIN.getByName(
+    'ac_sys_servicePublication/acc_page_resume/account',
+  );
+  expect(
+    (
+      await source.admitDirectSystemCommand({
+        command: {
+          kind: 'system',
+          aggregateId,
+          aggregateName: 'account',
+          aggregateVersion: 1,
+          commandName: 'reserveBatch',
+          contractVersion: 1,
+          payload: '{}',
+        },
+      })
+    ).result._tag,
+  ).toBe('Success');
+  expect((await source.executeCommandsThrough(1)).result._tag).toBe('Success');
+  const parent = await aggregateRepo(aggregateId, 1);
+  const first = (await parent.readPage(null, 1)).result;
+  if (first._tag === 'Failure') expect.fail(JSON.stringify(first));
+  expect(first.success.checkpoint).toBeNull();
+  expect(first.success.rows).toHaveLength(64);
+
+  const child = env.AGGREGATE_VERSION_REPO.getByName(
+    'avr_sys_servicePublication/acc_page_resume/account/2',
+  );
+  await acceptAccountReleases(1, 2);
+  const startup = vi
+    .spyOn(AggregateVersionRepo.prototype, 'onRepoStartup')
+    .mockReturnValueOnce(Effect.void);
+  try {
+    await env.AGGREGATE_TIME_CHAIN.getByName(
+      'ac_sys_servicePublication/acc_page_resume/account',
+    ).enrollAggregateTimeReleases();
+    // Interrupt after the first real predecessor page and cursor have committed.
+    await runInDurableObject(child, ({ db, schema }) => {
+      importBranchPage(
+        db,
+        accountV2.models,
+        null,
+        first.success,
+        schema.materializationHead.aggregateIndex,
+      );
+      const last = first.success.rows.at(-1)!;
+      expect(readBranchImport(db)).toMatchObject({
+        cursor: { resourceId: last.resourceId },
+        checkpoint: null,
+        acknowledged: false,
+      });
+    });
+  } finally {
+    startup.mockRestore();
+  }
+  await evictDurableObject(child);
+  expect((await child.awaitStartup()).result._tag).toBe('Success');
+  await runInDurableObject(child, ({ db }) => {
+    expect(
+      db.select().from(accountV2.models.reservation.drizzleSchema).all(),
+    ).toHaveLength(65);
+    expect(readBranchImport(db)).toMatchObject({
+      acknowledged: true,
+      checkpoint: { caughtUpThrough: 1 },
+    });
+  });
+});
+
+it('bounds Aggregate resource pages in serialized bytes and advances past an oversized row', async () => {
+  await acceptAccountReleases(1, 2);
+  const repo = env.AGGREGATE_VERSION_REPO.getByName(
+    'avr_sys_servicePublication/acc_page_size/account/2',
+  );
+  await runInDurableObject(repo, ({ db, schema }) => {
+    const read = (cursor: IResourceBranchCursor | null) =>
+      readAggregatePage(db, accountV2, cursor, 0);
+    const marker = (resourceId: string) => ({
+      modelName: 'reservation',
+      resourceId,
+      lastIndex: 0,
+      deleted: true,
+    });
+    const first = marker('a' + '"'.repeat(300_000));
+    const second = marker('b' + '"'.repeat(300_000));
+    db.insert(schema.resourceChanges).values([first, second]).run();
+    const page = read(null);
+    expect(page.rows.map(row => row.resourceId)).toEqual([first.resourceId]);
+    expect(page.checkpoint).toBeNull();
+    expect(
+      new TextEncoder().encode(JSON.stringify(page)).byteLength,
+    ).toBeLessThanOrEqual(1_048_576);
+    expect(read(first).rows.map(row => row.resourceId)).toEqual([
+      second.resourceId,
+    ]);
+    const oversized = marker('z' + '"'.repeat(524_288));
+    const tail = marker('zz');
+    db.insert(schema.resourceChanges).values([oversized, tail]).run();
+    const singleton = read(second);
+    expect(singleton.rows.map(row => row.resourceId)).toEqual([
+      oversized.resourceId,
+    ]);
+    expect(singleton.checkpoint).toBeNull();
+    const final = read(oversized);
+    expect(final.rows.map(row => row.resourceId)).toEqual([tail.resourceId]);
+    expect(final.checkpoint?.caughtUpThrough).toBe(0);
+  });
+});

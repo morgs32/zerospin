@@ -15,6 +15,7 @@ export const aggregateChainDbConfig = makeDbConfig({
       name: 'commandProgress',
       shape: {
         singleton: primitives.integer({ primaryKey: true }),
+        aggregateName: primitives.text(),
         admittedThroughIndex: primitives.integer(),
         finalizedThroughIndex: primitives.integer(),
         compactedThroughIndex: primitives.integer(),
@@ -141,6 +142,8 @@ export const aggregateChainDbConfig = makeDbConfig({
       shape: {
         aggregateVersion: primitives.integer({ primaryKey: true }),
         initializationThroughIndex: primitives.integer(),
+        branchFrom: primitives.integer({ nullable: true }),
+        rebuildFrom: primitives.integer({ nullable: true }),
         acknowledgedAggregateIndex: primitives.integer(),
       },
     }),

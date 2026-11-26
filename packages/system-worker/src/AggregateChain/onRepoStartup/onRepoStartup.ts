@@ -21,6 +21,7 @@ export const onRepoStartup = Effect.fn('AggregateChain.onRepoStartup')(
     );
     yield* recoveryRegistry.hold('finalizeCommandOutbox');
     yield* recoveryRegistry.hold('replayCommandsFanout');
+    yield* recoveryRegistry.hold('initializeAggregateBranches');
     yield* Effect.try({
       try: () =>
         db.transaction(tx => {
@@ -29,6 +30,7 @@ export const onRepoStartup = Effect.fn('AggregateChain.onRepoStartup')(
           tx.insert(commandProgress)
             .values({
               singleton: 1,
+              aggregateName: key.aggregateName,
               admittedThroughIndex: 0,
               finalizedThroughIndex: 0,
               compactedThroughIndex: 0,
@@ -44,6 +46,8 @@ export const onRepoStartup = Effect.fn('AggregateChain.onRepoStartup')(
               .values({
                 aggregateVersion: release.version,
                 acknowledgedAggregateIndex: 0,
+                branchFrom: release.branchFrom ?? null,
+                rebuildFrom: release.rebuildFrom ?? null,
                 initializationThroughIndex:
                   release.branchFrom === undefined &&
                   release.rebuildFrom === undefined

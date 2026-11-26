@@ -47,7 +47,7 @@ declare namespace Cloudflare {
           >;
           readServiceBranchPage(
             cursor:
-              | import('./src/ServiceVersionRepo/types.js').IServiceResourceCursor
+              | import('./src/resourceBranch/resourceBranch.js').IResourceBranchCursor
               | null,
           ): ReturnType<
             import('./src/ServiceChain/ServiceChain.js').ServiceChain['readServiceBranchPage']

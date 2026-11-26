@@ -79,6 +79,7 @@ export const ARCHIVE_BACKED_AGGREGATE_HISTORY_KEY =
   'archive-backed-aggregate-history';
 export const AGENT_INSTALLATION_STORAGE_KEY =
   'agent-version-bound-installation-storage';
+export const AGGREGATE_BRANCH_STORAGE_KEY = 'aggregate-branch-resource-paging';
 export const SERVICE_BRANCH_STORAGE_KEY = 'service-branch-resource-paging';
 export const ORDINARY_CONTINUATION_STORAGE_KEY =
   'ordinary-continuation-command-history';
@@ -108,6 +109,25 @@ function hasRetainedCatalogRows(
   return tables.some(
     ({ name }) =>
       db.all(sql`SELECT 1 FROM ${sql.identifier(name)} LIMIT 1`).length > 0,
+  );
+}
+
+function hasPageableAggregateStorage(
+  db: Parameters<typeof preflightAcceptedSystemSpec>[0]['db'],
+  marked: boolean,
+) {
+  if (marked || !hasRetainedCatalogRows(db)) return true;
+  // An unmarked catalog is safe only when its retained declarations and
+  // registrations both prove it has never owned affected Aggregate storage.
+  const { acceptedSystemSpecs, repos } = systemRepoDbConfig.schema;
+  return (
+    db.get(sql`SELECT 1 FROM ${repos} WHERE repoType IN
+        ('AggregateChain', 'AggregateVersionChain', 'AggregateVersionRepo') LIMIT 1`) ===
+      undefined &&
+    db.get(sql`SELECT 1 FROM ${acceptedSystemSpecs}
+        WHERE json_type(spec, '$.aggregates') IS NOT 'object'
+           OR EXISTS (SELECT 1 FROM json_each(spec, '$.aggregates'))
+        LIMIT 1`) === undefined
   );
 }
 
@@ -170,10 +190,22 @@ const SystemRepoBase: ReturnType<
   preflight: ({ db, storage }) =>
     preflightRecordedCommandStorage({ db, storage }).pipe(
       Effect.andThen(preflightAggregateHistoryStorage({ db, storage })),
+      Effect.andThen(() =>
+        hasPageableAggregateStorage(
+          db,
+          storage.kv.get(AGGREGATE_BRANCH_STORAGE_KEY) === true,
+        )
+          ? Effect.void
+          : Effect.fail(
+              makeZerospinError('aggregate-branch-storage-reset-required'),
+            ),
+      ),
       Effect.andThen(
         preflightAcceptedSystemSpec({
           db,
           candidate: readExecutingSystemSpec,
+          hasAggregateBranchStorage:
+            storage.kv.get(AGGREGATE_BRANCH_STORAGE_KEY) === true,
           hasServiceBranchStorage:
             storage.kv.get(SERVICE_BRANCH_STORAGE_KEY) === true,
           hasVersionBoundAgentStorage:
@@ -225,6 +257,9 @@ export class SystemRepo extends SystemRepoBase {
     IAnyError | IZerospinErrorJson
   > {
     return Effect.sync(() => {
+      if (this.ctx.storage.kv.get(AGGREGATE_BRANCH_STORAGE_KEY) !== true) {
+        this.ctx.storage.kv.put(AGGREGATE_BRANCH_STORAGE_KEY, true);
+      }
       if (this.ctx.storage.kv.get(SERVICE_BRANCH_STORAGE_KEY) !== true) {
         this.ctx.storage.kv.put(SERVICE_BRANCH_STORAGE_KEY, true);
       }
@@ -505,6 +540,8 @@ export class SystemRepo extends SystemRepoBase {
         return yield* preflightAcceptedSystemSpec({
           db,
           candidate: () => spec,
+          hasAggregateBranchStorage:
+            kv.get(AGGREGATE_BRANCH_STORAGE_KEY) === true,
           hasServiceBranchStorage: kv.get(SERVICE_BRANCH_STORAGE_KEY) === true,
           hasVersionBoundAgentStorage: true,
         });
@@ -515,6 +552,13 @@ export class SystemRepo extends SystemRepoBase {
   /** Read the accepted spec before admission tries to activate any dependent Repos. */
   async hasAcceptedSystemSpec(hash: string): Promise<boolean> {
     return hasAcceptedSystemSpec(this.db, hash);
+  }
+
+  async hasPageableAggregateStorage(): Promise<boolean> {
+    return hasPageableAggregateStorage(
+      this.db,
+      this.ctx.storage.kv.get(AGGREGATE_BRANCH_STORAGE_KEY) === true,
+    );
   }
 
   /** A bootstrap can attest empty storage without activating the catalog. */

@@ -26,4 +26,4 @@ From `examples/username`, run `pnpm zerospin:dev` and wait for the SystemSpec to
 
 Save a username, choose a PNG, JPEG or WebP photo up to 5 MiB, and select **Upload photo**. Reload to see the saved profile. Selecting another file starts a new upload. Retrying the same selection reuses its asset ID.
 
-The avatar API reserves metadata through the Assets Service, writes the bytes to local R2, and marks the asset ready. Only then does it execute `setAvatar` on `user@2`. This release branches from `user@1` and owns one current avatar reference per Aggregate alongside the existing username row. Reads check the selected asset and its owner before streaming it. Replacing an avatar retains the previous object.
+The avatar API reserves metadata through the Assets Service, writes the bytes to local R2, and marks the asset ready. Only then does it execute `setAvatar` on `user@2`. This release rebuilds from `user@1` command history and owns one current avatar reference per Aggregate alongside the existing username row. Reads check the selected asset and its owner before streaming it. Replacing an avatar retains the previous object.

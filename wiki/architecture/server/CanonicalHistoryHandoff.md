@@ -130,7 +130,15 @@ sequenceDiagram
   AggregateVersionRepo->>AggregateChain: source.prepareAggregatePredecessor(...)
   AggregateChain-->>AggregateVersionRepo: named predecessor version and saved watermark
   AggregateVersionRepo->>AggregateChain: source.catchupAggregatePredecessor(...)
-  AggregateVersionRepo->>Predecessor: history.getEvaluatedCommandPage(...)
+  alt branchFrom
+    AggregateVersionRepo->>AggregateChain: readAggregateBranchPage(...)
+    AggregateVersionRepo->>AggregateVersionRepo: commit resource page and cursor
+    AggregateVersionRepo->>Predecessor: verify published checkpoint via child AggregateVersionChain
+    AggregateVersionRepo->>AggregateChain: acknowledgeAggregateBranch(...)
+  else rebuildFrom
+    AggregateVersionRepo->>Predecessor: history.getEvaluatedCommandPage(...)
+    AggregateVersionRepo->>AggregateVersionRepo: replayCommands(...)
+  end
   Fanout->>AggregateVersionRepo: repo.replayCommandsFanoutSubscriber(...)
   AggregateVersionRepo-->>Fanout: suffix replay and publication acknowledgement
   Fanout->>Fanout: storage.acknowledge(...)
@@ -138,20 +146,13 @@ sequenceDiagram
 
 ## Annotated workflow steps
 
-1. The child asks `AggregateChain` for its saved deployment watermark.
-   - [`initializeAggregatePredecessor.ts:38-50`](../../../packages/owner-release-worker/src/AggregateVersionRepo/initializeAggregatePredecessor.ts#L38-L50) — begins initialization with the child's saved point and resumes pending publication before reading more history.
-2. `AggregateChain` returns the named predecessor and the admitted position captured at enrollment.
-   - [`AggregateChain.ts:638-685`](../../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L638-L685) — resolves the authored predecessor and reads its child's `initializationThroughIndex`.
-3. `AggregateChain` wakes original delivery when needed, waits for finalization through the watermark, then brings the named predecessor through that position.
-   - [`AggregateChain.ts:689-761`](../../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L689-L761) — bounds original finalization and predecessor catch-up to the stored position.
-4. The child reads the named predecessor through that inclusive bound, restores or evaluates the prefix, and publishes its own history.
-   - [`initializeAggregatePredecessor.ts:52-96`](../../../packages/owner-release-worker/src/AggregateVersionRepo/initializeAggregatePredecessor.ts#L52-L96) — bounds the page reads, restores branch evaluations, and evaluates rebuild inputs.
-5. The source queue opens the receiving capability for commands after the saved watermark.
-   - [`makeFanoutQueueStorage.ts:158-180`](../../../packages/system-worker/src/makeFanoutQueue/makeFanoutQueueStorage.ts#L158-L180) — schedules delivery after the greater of the initialization position and the acknowledged position.
-6. `AggregateVersionRepo` acknowledges suffix replay after its VersionChain publication completes.
-   - [`AggregateVersionRepo.ts:286-319`](../../../packages/owner-release-worker/src/AggregateVersionRepo/AggregateVersionRepo.ts#L286-L319) — drains publication through the last replayed position before returning success.
-7. The queue advances the actual replay acknowledgement and `AggregateChain` compacts in the same transaction.
-   - [`compactAggregateHistory.ts:8-53`](../../../packages/system-worker/src/AggregateChain/compactAggregateHistory.ts#L8-L53) — bounds deletion by finalization, the releases owed each command, and actual publication coverage.
+1. `AggregateChain.onRepoStartup` records the predecessor and the instance's admitted position in each new release's replay subscriber row. For a nonzero branch, original execution stops at that index. Admission can continue up to its normal backlog limit. The recovery alarm opens the pending child even when it has no session. [Enrollment](../../../packages/system-worker/src/AggregateChain/onRepoStartup/onRepoStartup.ts) · [Original delivery](../../../packages/system-worker/src/AggregateChain/readDeliverableAggregateCommand.ts)
+2. `AggregateVersionRepo` reads the saved watermark and asks `AggregateChain.catchupAggregatePredecessor` to finish original execution and predecessor publication through it. Genesis needs no predecessor resources and can be installed on first access. [Predecessor initialization](../../../packages/owner-release-worker/src/AggregateVersionRepo/initializeAggregatePredecessor.ts)
+3. For `branchFrom`, the child calls `readAggregateBranchPage`. The predecessor seeks past the cursor on its change index and loads each represented model in a batch. The child stages each page with its cursor, then installs the model rows and materialization head in the final transaction. [Resource paging](../../../packages/system-worker/src/resourceBranch/readResourceBranchPage.ts) · [Transactional import](../../../packages/system-worker/src/resourceBranch/importBranchPage.ts)
+4. `AggregateVersionChain.initializeBranchHistory` verifies the predecessor's published hash and commits its inherited prefix and first local archive position. The child then calls `acknowledgeAggregateBranch` to release original delivery. A retry preserves any later subscriber progress. [History adoption](../../../packages/system-worker/src/AggregateVersionChain/initializeBranchHistory/initializeBranchHistory.ts) · [Acknowledgement](../../../packages/system-worker/src/AggregateChain/acknowledgeAggregateBranch/acknowledgeAggregateBranch.ts)
+5. For `rebuildFrom`, the child reads the predecessor's evaluated command pages through the saved watermark, runs `replayCommands` against its own models and publishes each page. Both release kinds receive subsequent finalized commands through `AggregateChain.replayCommandsFanout`. [Rebuild initialization](../../../packages/owner-release-worker/src/AggregateVersionRepo/initializeAggregatePredecessor.ts) · [Compaction](../../../packages/system-worker/src/AggregateChain/compactAggregateHistory.ts)
+
+Aggregate and Service resource pages contain up to 64 rows and budget 1 MiB of UTF-8 JSON, including deletion markers, escaped resource values and the checkpoint. A single larger row travels alone so the importer can advance its cursor. The encoded staging row must fit the deployed Durable Object SQLite row limit, and the RPC value must fit the 32 MiB serialized message limit. [Cloudflare SQLite storage limits](https://developers.cloudflare.com/durable-objects/platform/limits/#sql-storage-limits) · [Workers RPC limitations](https://developers.cloudflare.com/workers/runtime-apis/rpc/#limitations)
 
 ## Service publication and compaction
 

@@ -8,7 +8,7 @@ import { observeTimeV2 } from './observeTimeV2.ts';
 export const accountV2 = makeAggregateRelease(accountAggregate, {
   version: 2,
   branchFrom: accountV1,
-  models: {},
+  models: accountV1.models,
   actors: {},
   system: { observeTime: observeTimeV2 },
   external: {},
