@@ -14,8 +14,10 @@ makes uploads reachable at the System API URL the app already provides through
 the app-authored picker calls `mediaLibrary.upload({ session, file })`. The
 upload handler checks the grant on the authenticated session’s exact Actor
 release, takes the `aggregateId` from that session, and returns a ready
-`assetId`. The User Aggregate selects the avatar through a separate
-`user@2.setAvatar` command.
+`assetId`. Media Library exposes a handle for checking an asset’s readiness
+and ownership. The app author defines eligibility for each use. In username,
+`user@2.setAvatar` may select any ready image belonging to that User Aggregate,
+including an image from an earlier upload.
 
 ## Service contract extension
 
