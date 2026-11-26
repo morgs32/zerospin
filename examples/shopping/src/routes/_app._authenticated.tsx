@@ -119,33 +119,14 @@ function ZerospinSessions(props: { userId: string; children: ReactNode }) {
   return (
     <SessionProvider session={shopper}>
       <SessionProvider session={catalog}>
-        <SessionReady
-          definition={shopperSessionDefinition}
-          renderError={renderSessionError}
-        >
-          <SessionReady
-            definition={catalogSessionDefinition}
-            renderError={renderSessionError}
-          >
-            <PromotionObservationProvider
-              getCredentials={getCredentials}
-              renderError={renderSessionError}
-            >
+        <SessionReady definition={shopperSessionDefinition}>
+          <SessionReady definition={catalogSessionDefinition}>
+            <PromotionObservationProvider getCredentials={getCredentials}>
               {children}
             </PromotionObservationProvider>
           </SessionReady>
         </SessionReady>
       </SessionProvider>
     </SessionProvider>
-  );
-}
-
-function renderSessionError(error: unknown) {
-  return (
-    <section role="alert">
-      <h1>404</h1>
-      <p>This session is unavailable.</p>
-      <pre>{error instanceof Error ? error.message : String(error)}</pre>
-    </section>
   );
 }

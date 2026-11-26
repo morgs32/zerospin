@@ -44,14 +44,6 @@ export function GameView(props: {
       <SessionReady
         definition={gameSessionDefinition}
         fallback={<p>Connecting to the game…</p>}
-        renderError={(error, retry) => (
-          <section role="alert">
-            <p>{error.message}</p>
-            <button type="button" onClick={retry}>
-              Retry
-            </button>
-          </section>
-        )}
       >
         <Board gameId={gameId} />
       </SessionReady>
@@ -68,9 +60,7 @@ the concrete supplied layer services.
 
 The hook returns without suspending, opens resources after commit, and releases
 its generation on disable, replacement or unmount. `SessionProvider` always renders
-its children. `SessionReady` gates only database-dependent content, owns local
-Suspense and terminal errors, and withdraws readers if readiness is lost. Its
-`renderError(error, retry)` is required; fallback defaults to null.
+its children. `SessionReady` gates only database-dependent content, uses Suspense while loading and withdraws readers if readiness is lost. Its loading fallback defaults to null. The gate throws terminal errors to the nearest app error boundary.
 
 Update identity through options rather than keying the page. A resolver returning
 `null`, `undefined`, `false` or `''` disables the account session while the public
@@ -116,7 +106,7 @@ Inside the island, use `useLiveQuery` for selected local rows and the standalone
 Pass the managed hook's third `{ onFailure }` argument to display changed
 nonterminal command and possible-loss recovery notices. The framework installs
 that observer before initialization; it stays active through loading and recovery.
-Terminal presentation belongs to `SessionReady`'s required `renderError(error, retry)`.
+Terminal presentation belongs to the nearest app error boundary.
 Account changes update hook options; they never await persistence or delivery.
 See [Write commands](/guides/write-commands) and [Authentication](/guides/authenticate).
 

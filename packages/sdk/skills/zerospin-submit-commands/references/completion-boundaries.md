@@ -108,12 +108,10 @@ The lifecycle statuses are `idle`, `initializing`, `ready`, `disposed` and
 capability synchronously and its Promise establishes completed cleanup. Ordinary
 reinitialization waits for cleanup and preserves the latest nonterminal failure.
 
-Query, render, startup, persistence, authentication, protocol and unexpected
+Query, startup, persistence, authentication, protocol and unexpected
 connection failures stop the session. The common reporter fences execution and
 publishes `status: 'failed'`, a normalized `IZerospinError` and `initialized: null`
-atomically. Managed React hooks own acquisition, retry and release. `SessionReady`
-contains the owning reader boundary and presents terminal errors through required
-`renderError(error, retry)` without replacing public provider children.
+atomically. Managed React hooks own acquisition and release. `SessionReady` reports its own render-time query failure once and throws the recorded terminal error to the nearest app error boundary.
 The first terminal error survives cleanup; subsequent execution and initialization
 reject with it. A failed instance requires a fresh owner. Explicit offline
 transport recovery remains available.

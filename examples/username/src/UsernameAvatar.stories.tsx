@@ -122,12 +122,6 @@ function AvatarStory() {
     <SessionProvider session={session}>
       <SessionReady
         definition={avatarSession}
-        renderError={(error, retry) => (
-          <>
-            <p role="alert">{error.message}</p>
-            <Button onClick={retry}>Retry opening session</Button>
-          </>
-        )}
         fallback={<p>Opening username session…</p>}
       >
         <Profile />

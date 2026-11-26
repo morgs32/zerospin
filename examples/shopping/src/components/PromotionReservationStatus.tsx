@@ -23,7 +23,6 @@ type IPromotionObservationInputs = {
     typeof clerkCredentialsSchema.Type,
     IZerospinError
   >;
-  renderError(error: IZerospinError, retry: () => void): ReactNode;
 };
 
 const PromotionObservation = createContext<IPromotionObservationInputs | null>(
@@ -70,7 +69,6 @@ export function PromotionReservationStatus(
               Opening reservation observation…
             </p>
           }
-          renderError={inputs.renderError}
         >
           <ObservedReservationStatus {...props} />
         </SessionReady>

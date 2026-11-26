@@ -78,14 +78,6 @@ function GuestWorkspace() {
       <SessionReady
         definition={guestGameSessionDefinition}
         fallback={<p>Opening the local draft…</p>}
-        renderError={(error, retry) => (
-          <section role="alert">
-            <p>{error.message}</p>
-            <button type="button" onClick={retry}>
-              Retry
-            </button>
-          </section>
-        )}
       >
         <GuestEditor />
       </SessionReady>

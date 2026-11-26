@@ -34,7 +34,5 @@ export function useConnectedAggregateSession<
           getCredentials: () => readLatest().getCredentials(),
         }),
       ),
-    initialize: (session, retry) =>
-      session.initialize(retry ? { retryConnection: true } : undefined),
   });
 }

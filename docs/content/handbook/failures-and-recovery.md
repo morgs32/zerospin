@@ -11,17 +11,16 @@ whose completion is unknown. Expected refusals retain their result envelopes;
 reported errors also update the existing session store. `failure` is the latest
 reported `IZerospinError` or null. Lifecycle `status` decides whether the instance
 remains usable. Managed React hooks own construction and generation replacement.
-`SessionReady` contains the dependent reader boundary and requires
-`renderError(error, retry)` for local terminal UI. Public provider children remain mounted.
+`SessionReady` throws the recorded terminal error to the nearest application error boundary.
 
-| Report or result       | Meaning                                                                                 | Application response                                     |
-| ---------------------- | --------------------------------------------------------------------------------------- | -------------------------------------------------------- |
-| Staging `Failure`      | Local validation or evaluation refused the command                                      | Explain the refusal and permit corrected input           |
-| Admission refusal      | The command did not enter its authoritative command chain                               | Show the recognized refusal; inspect capability/identity |
-| Execution refusal      | An admitted command failed authoritative evaluation                                     | Show the recognized refusal and read reconciled state    |
-| Recovery-origin report | Connected recovery restored usability but local work may be unconfirmed                 | Notify through the existing failure subscription         |
-| Session-origin report  | Query, render, authentication or unrecovered startup/persistence/protocol defect failed | Render `renderError`; Retry constructs a fresh owner     |
-| Missing query row      | The query succeeded without a matching row                                              | Present the ordinary empty state                         |
+| Report or result       | Meaning                                                                         | Application response                                     |
+| ---------------------- | ------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| Staging `Failure`      | Local validation or evaluation refused the command                              | Explain the refusal and permit corrected input           |
+| Admission refusal      | The command did not enter its authoritative command chain                       | Show the recognized refusal; inspect capability/identity |
+| Execution refusal      | An admitted command failed authoritative evaluation                             | Show the recognized refusal and read reconciled state    |
+| Recovery-origin report | Connected recovery restored usability but local work may be unconfirmed         | Notify through the existing failure subscription         |
+| Session-origin report  | Query, authentication or unrecovered startup/persistence/protocol defect failed | Show the application error boundary                      |
+| Missing query row      | The query succeeded without a matching row                                      | Present the ordinary empty state                         |
 
 Recognized command and recovery reports preserve lifecycle status and readiness.
 Their store occurrences preserve error fields, with fresh references even for
@@ -45,10 +44,7 @@ undefined remain distinguishable failures. Diagnostic database hooks retain
 local error/recovery behavior without a terminal reporter. Foreign owned query
 errors propagate through nested boundaries to the correct owner.
 
-`renderError` receives an `IZerospinError`, preserving existing Zerospin fields
-and normalizing foreign values to `session-failed` with diagnostic cause. Its
-`retry` callback waits for cleanup, then constructs a fresh session and resets
-the owning error boundaries. Repeated or stale callbacks cannot overlap owners.
+After the report commits, `SessionReady` throws the recorded `IZerospinError` during render. The nearest app error boundary can offer **Reload page** by calling `window.location.reload()`. Reload starts ordinary initialization and can encounter the same failure.
 An application-authored 404 presentation changes neither the error's status nor
 the document HTTP response.
 
@@ -124,9 +120,7 @@ the loading gate so an existing toast handler can receive a startup notice. Ever
 recovery attempt is recorded in diagnostics; no new recovery UI is required.
 
 The cycle attempts preservation and at most one fresh-producer fallback. Failed
-recovery becomes terminal through existing `renderError(error, retry)` handling.
-Retry constructs a fresh owner and allows another bounded cycle; reloading also
-starts a new attempt. Ordinary reconnects and successful recovery do not replenish
+recovery publishes the terminal error that `SessionReady` throws. Reloading the page starts a new attempt. Ordinary reconnects and successful recovery do not replenish
 the allowance. Concurrent attachments join a recovery already in progress.
 
 Framework error codes retain their stable identity and gain explanatory default
@@ -201,7 +195,7 @@ useEffect(
 Mount the observer for the whole session-owner lifetime, including initialization
 and recovery; gate only readers and command UI on readiness. The effect owns
 unsubscribe. It does not replay the current failure when mounted; terminal
-presentation belongs to `renderError`. One throwing store observer is
+presentation belongs to the nearest app error boundary. One throwing store observer is
 logged without blocking other observers or terminal disposal. Choose either the
 form's direct result handling or this subscription for staging-refusal messages
 to avoid duplication; retain presentation for later admission/execution refusals.

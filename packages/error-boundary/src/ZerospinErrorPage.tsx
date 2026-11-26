@@ -6,14 +6,11 @@ import { ErrorPage } from './ErrorPage.js';
 export function ZerospinErrorPage(props: {
   error: unknown;
   onRetry: () => void;
+  retryLabel?: string;
   defaultDetailsOpen?: boolean;
 }) {
-  const { error, onRetry, defaultDetailsOpen = false } = props;
+  const { error, ...pageProps } = props;
   return (
-    <ErrorPage
-      diagnostic={getErrorDiagnostic({ error })}
-      onRetry={onRetry}
-      defaultDetailsOpen={defaultDetailsOpen}
-    />
+    <ErrorPage diagnostic={getErrorDiagnostic({ error })} {...pageProps} />
   );
 }

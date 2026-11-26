@@ -36,14 +36,6 @@ function UsernameStory() {
       <SessionReady
         definition={usernameStorySessionDefinition}
         fallback={<p role="status">Opening username session…</p>}
-        renderError={(error, retry) => (
-          <>
-            <p role="alert">{error.message}</p>
-            <Button type="button" onClick={retry}>
-              Retry opening session
-            </Button>
-          </>
-        )}
       >
         <UsernameSetup />
         {failure === null ? null : <p role="alert">{failure}</p>}

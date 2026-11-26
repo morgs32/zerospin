@@ -19,14 +19,12 @@ export function useManagedSession<
   definition: SESSION['sessionDefinition'];
   options: ISessionOptions<INPUTS>;
   makeSession(inputs: INPUTS, readLatest: () => INPUTS): SESSION;
-  initialize(session: SESSION, retry: boolean): Promise<void>;
   observers: ISessionObservers | undefined;
 }): IManagedSession<SESSION> {
   const {
     definition,
     options: suppliedOptions,
     makeSession,
-    initialize,
     observers,
   } = props;
   const options =
@@ -51,7 +49,6 @@ export function useManagedSession<
       definition,
       inputs,
       makeSession,
-      initialize,
       ...(observers === undefined ? {} : { observers }),
     });
   });
@@ -63,7 +60,6 @@ export function useManagedSession<
         isEnabled: inputs !== null,
         isReady: false,
         error: null,
-        retry: () => {},
         session: null,
         [sessionAttempt]: {
           session: null,

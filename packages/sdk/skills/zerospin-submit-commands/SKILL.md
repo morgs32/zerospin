@@ -58,7 +58,7 @@ apply its model-data invariant throughout this task.
    Other hosts subscribe to changed nonnull `session.store.failure` occurrences
    with `status !== 'failed'` and release that subscription with their lifetime.
    Avoid toasting the same returned staging refusal separately. Terminal React
-   errors belong to `SessionReady`'s required `renderError(error, retry)`. Observe
+   errors reach the nearest app error boundary through `SessionReady`. Observe
    provider evidence and domain completion through live queries; those outcomes
    belong to a later continuation. Never wait for persistence, delivery or original
    execution before navigation, cleanup or account changes. Use existing checks

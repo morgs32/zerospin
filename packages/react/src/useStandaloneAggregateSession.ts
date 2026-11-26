@@ -31,6 +31,5 @@ export function useStandaloneAggregateSession<
       makeStandaloneAggregateSession<D, L, P>(
         Object.assign({ definition }, inputs),
       ),
-    initialize: session => session.initialize(),
   });
 }

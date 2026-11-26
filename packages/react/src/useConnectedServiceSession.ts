@@ -44,7 +44,5 @@ export function useConnectedServiceSession<
               }),
         }),
       ),
-    initialize: (session, retry) =>
-      session.initialize(retry ? { retryConnection: true } : undefined),
   });
 }

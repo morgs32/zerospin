@@ -489,7 +489,7 @@ or failed cleanup prevents the queued lifetime from starting.
 - [`SessionLifetime.ts:153-156`](../../../packages/browser/src/sessionLifecycle/SessionLifetime.ts#L153-L156) — explicit disposal rejects pending initialization and returns `closed.promise`.
 - [`makeSessionLifecycle.ts:136-169`](../../../packages/browser/src/makeSessionLifecycle.ts#L136-L169) — waits for successful prior closure and rechecks the queued request and terminal state before replacement.
 
-Store subscriptions observe fresh occurrences without replaying old failures. Notification listeners require nonnull failure, reference inequality with `previous.failure` and status other than failed, and dispose their subscription with the owner. Keep them mounted through initialization and recovery so startup recovery notices reach existing handlers. Observer exceptions are isolated so later listeners/cleanup continue; React owners render terminal failure through their required `renderError` boundary.
+Store subscriptions observe fresh occurrences without replaying old failures. Notification listeners require nonnull failure, reference inequality with `previous.failure` and status other than failed, and dispose their subscription with the owner. Keep them mounted through initialization and recovery so startup recovery notices reach existing handlers. Observer exceptions are isolated so later listeners/cleanup continue; `SessionReady` throws the recorded terminal error to the nearest app error boundary.
 
 - [`isolateSessionStoreObservers.ts:4-16`](../../../packages/core/src/sessionFailure/isolateSessionStoreObservers.ts#L4-L16) — logs each observer's exception inside its own subscription callback.
 
@@ -633,11 +633,11 @@ Replay completes before replacement projections become usable.
 
 A new session lifetime sends internal `newSessionAttempt` on its first attachment.
 The SharedWorker handles it on request receipt, joining an in-flight recovery
-without replenishing its allowance after waiting. Reload or explicit Retry can
+without replenishing its allowance after waiting. Reload can
 therefore rearm recovery even while another tab retains the runtime. Ordinary
 focus/online/resume reconnects and recovery success do not rearm it. Exhausted
 recovery publishes the terminal failure through existing handling; the failed
-facade stays failed and `renderError(error, retry)` constructs another owner.
+facade stays failed. An app-authored **Reload page** action starts normal initialization.
 `retryConnection` retains its separate closed/timed-out transport meaning.
 
 Successful preservation emits no user notice. A fallback that may lose or leave

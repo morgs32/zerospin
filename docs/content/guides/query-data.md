@@ -46,9 +46,7 @@ the bound `modelName` and `version`.
 `findFirstOrThrow` accepts the same options as `findFirst`, but missing data
 throws `No row found for <model>` and terminates a session live query. Prefer
 `findFirst` when absence is an ordinary empty state. An initialized empty view is different from an initialization failure. Mount this component inside `SessionReady definition={gameSessionDefinition}`.
-Its fallback handles loading; required `renderError(error, retry)` handles terminal
-query and runtime failures locally. Ordinary UI render exceptions reach the
-enclosing React error boundary. Other public content remains mounted.
+Its fallback handles loading. A failed query terminates its owning session, and the gate throws the recorded error to the nearest app error boundary. Ordinary UI exceptions reach that boundary unchanged.
 The query hook returns `{ data, updatedAt }` and has no `error` field. Committed
 reread failures report session origin and fence execution before React rerenders.
 

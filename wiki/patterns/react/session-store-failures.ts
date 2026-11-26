@@ -15,12 +15,11 @@ import type { StoreApi } from 'zustand/vanilla';
  * Managed React hooks accept { onFailure } as their third argument so observers
  * are installed before initialization and remain active through recovery. SessionReady
  * handles render-time query errors for its own session. Ordinary rendering
- * exceptions propagate to an enclosing UI error boundary. Its required renderError receives the normalized
- * IZerospinError and retry callback. Retry owns disposal and replaces the generation instead of reviving
- * the failed facade or clearing its first pinned error.
+ * exceptions propagate to an enclosing UI error boundary. SessionReady throws the recorded terminal error during render.
+ * The app error boundary can offer Reload page with window.location.reload().
  * Errors outside session execution need explicit session-origin reporting.
  *
- * @bad Render a refusal/recovery toast from renderError instead of subscribing to changes.
+ * @bad Emit a refusal/recovery toast from the terminal error boundary.
  * @bad Mount the notification observer only after the session becomes ready.
  * @bad Mirror lifecycle/failure state or create another notification channel.
  */

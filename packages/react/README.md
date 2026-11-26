@@ -40,13 +40,7 @@ function HumanWorkspace({ humanId, children }: IWorkspaceProps) {
   return (
     <SessionProvider session={session}>
       <Header />
-      <SessionReady
-        definition={humanSessionDefinition}
-        fallback={<Loading />}
-        renderError={(error, retry) => (
-          <SessionError error={error} onRetry={retry} />
-        )}
-      >
+      <SessionReady definition={humanSessionDefinition} fallback={<Loading />}>
         {children}
       </SessionReady>
     </SessionProvider>
@@ -62,7 +56,7 @@ function Editor() {
 The example's application imports and presentation modules are supplied by the host. There is no separate UI declaration module.
 `SessionProvider` publishes the managed handle without acquiring another lifetime
 or gating its children. Public content stays mounted while initialization,
-identity replacement, recovery or retry changes the session. Nest providers for
+identity replacement or recovery changes the session. Nest providers for
 different definitions; the nearest provider for a definition supplies its readers.
 
 Options may also be a resolver: `() => accountId && ({ ...accountOptions })`.
@@ -74,27 +68,20 @@ replaces the internal session without keying the application subtree.
 Keep layers and definitions stable and import definitions directly from their
 owning modules.
 
-The handle exposes `isEnabled`, `isReady`, `error`, `retry`, and `session`.
+The handle exposes `isEnabled`, `isReady`, `error`, and `session`.
 `session` is nonnull only while ready and retains the constructor's supplied
 Effect layer service types. `useSession(definition)` derives its execution services
 from the declaration; use the precise handle's ready `session` for additional
-application-layer services. `useSessionState(definition)` observes readiness,
-error and retry without requiring readiness. `useSession(definition)` is the
+application-layer services. `useSessionState(definition)` observes readiness and the recorded error without requiring readiness. `useSession(definition)` is the
 ready-only typed reader used inside `SessionReady`; hooks and state readers do
 not suspend. `isReady` can return to false during recovery. A ready service may
 still refuse writes with `service-session-not-current`.
 
 `SessionReady` gates only its dependent children. Its optional `fallback` defaults
-to null. A disabled session renders no ready content or fallback. Required
-`renderError(error, retry)` owns terminal presentation and must
-not read the failed session. Owned query errors terminate that session. Foreign
-query errors propagate to their matching readiness boundary. Ordinary UI render
-exceptions propagate to an enclosing React error boundary.
-Retry and identity replacement fence stale work, own cleanup, and create a fresh
-facade. The application never waits for persistence, delivery, Node retention,
+to null. A disabled session renders no ready content or fallback. It throws the recorded terminal error during render. The nearest app error boundary can offer a **Reload page** button that calls `window.location.reload()`. Reload starts normal initialization and can encounter the same failure.
+
+A render-time query failure passes through foreign gates. The matching gate commits its catch and calls `session.reportFailure({ origin: 'session', error: cause })` once. On the next render it throws the recorded error. Ordinary component exceptions reach the app boundary unchanged. Identity replacement fences stale work, releases the old session, and creates a fresh facade. The application never waits for persistence, delivery, Node retention,
 synchronization or canonical execution before navigation or account changes.
-Standalone retry reopens retained storage without resetting it; mock retry
-recreates seeds; connected retry preserves framework recovery rules.
 
 Standalone options may opt into `discardUnrestorable: true` for an explicitly
 disposable local document. Its worker then performs at most one destructive
@@ -144,11 +131,7 @@ function Story() {
   });
   return (
     <SessionProvider session={session}>
-      <SessionReady
-        definition={humanSessionDefinition}
-        fallback={<Loading />}
-        renderError={renderSessionError}
-      >
+      <SessionReady definition={humanSessionDefinition} fallback={<Loading />}>
         <Editor />
       </SessionReady>
     </SessionProvider>
@@ -242,12 +225,12 @@ useEffect(
 `failure: IZerospinError | null` holds the latest reported error. Every occurrence
 has a fresh error reference, including repeated equal messages. One classifier
 uses `session.reportFailure({ origin: 'command', error })` for recognized command
-refusals and `{ origin: 'session', error }` for terminal query, render, startup and
+refusals and `{ origin: 'session', error }` for terminal query, startup and
 unexpected infrastructure failures. Errors outside session execution require
 explicit reporting. The first terminal error remains pinned through cleanup;
 subscribers are isolated so one throwing callback cannot block the others.
 The subscription above handles new refusals without replaying an old failure on
-remount. Terminal presentation belongs to `renderError`.
+remount. Terminal presentation belongs to the nearest app error boundary.
 
 The same store exposes `status`: `idle` before initialization, `initializing`
 during acquisition, `ready` with a usable `initialized` capability, `disposed`

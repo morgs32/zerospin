@@ -55,14 +55,6 @@ function ListSession(props: {
       <SessionReady
         definition={listStorySessionDefinition}
         fallback={<p role="status">Opening list…</p>}
-        renderError={(error, retry) => (
-          <>
-            <p role="alert">{error.message}</p>
-            <Button type="button" onClick={retry}>
-              Retry opening list
-            </Button>
-          </>
-        )}
       >
         <ListEditor clearFailure={() => setFailure(null)} />
         {failure === null ? null : <p role="alert">{failure}</p>}

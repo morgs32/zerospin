@@ -25,9 +25,6 @@ export function makeManagedSession<
   let construct:
     | ((inputs: INPUTS, readLatest: () => INPUTS) => SESSION)
     | undefined;
-  let initialize:
-    | ((session: SESSION, retry: boolean) => Promise<void>)
-    | undefined;
   let active: {
     session: SESSION;
     updateInputs(inputs: INPUTS): void;
@@ -59,7 +56,6 @@ export function makeManagedSession<
     isReady: false,
     error: null,
     session: null,
-    retry: () => {},
     [sessionAttempt]: { session: null, generation, clearAuthentication },
   };
   const publish = (next: IManagedSession<SESSION>) => {
@@ -82,28 +78,17 @@ export function makeManagedSession<
       closing = Promise.resolve();
     }
   };
-  const replace = (retry: boolean) => {
+  const replace = () => {
     const attempt = ++nextAttempt;
     generation = attempt;
     detach();
     const enabled = inputs !== null;
-    const retryAttempt = () => {
-      if (
-        !authenticationCleared &&
-        mounted &&
-        generation === attempt &&
-        snapshot.error !== null
-      ) {
-        replace(true);
-      }
-    };
     publish({
       definition,
       isEnabled: enabled,
       isReady: false,
       error: null,
       session: null,
-      retry: retryAttempt,
       [sessionAttempt]: {
         session: null,
         generation: attempt,
@@ -117,8 +102,7 @@ export function makeManagedSession<
         authenticationCleared ||
         generation !== attempt ||
         inputs === null ||
-        construct === undefined ||
-        initialize === undefined
+        construct === undefined
       ) {
         return;
       }
@@ -156,7 +140,6 @@ export function makeManagedSession<
               isReady,
               error,
               session: isReady ? session : null,
-              retry: retryAttempt,
               [sessionAttempt]: {
                 session,
                 generation: attempt,
@@ -179,7 +162,7 @@ export function makeManagedSession<
         owner.unsubscribe = session.store.subscribe(observe);
         observe();
         if (session.store.getState().status !== 'failed') {
-          void initialize(session, retry).catch(error => {
+          void session.initialize().catch(error => {
             if (mounted && generation === attempt && active === owner) {
               session.reportFailure({ origin: 'session', error });
             }
@@ -233,19 +216,16 @@ export function makeManagedSession<
       definition: SESSION['sessionDefinition'];
       inputs: INPUTS | null;
       makeSession(inputs: INPUTS, readLatest: () => INPUTS): SESSION;
-      initialize(session: SESSION, retry: boolean): Promise<void>;
       observers?: ISessionObservers;
     }) {
       const {
         definition: nextDefinition,
         inputs: nextInputs,
         makeSession,
-        initialize: initializeSession,
         observers: nextObservers,
       } = props;
       observers = nextObservers;
       construct = makeSession;
-      initialize = initializeSession;
       const next =
         nextInputs === null
           ? null
@@ -264,7 +244,7 @@ export function makeManagedSession<
       definition = nextDefinition;
       selection = next;
       authenticationCleared = false;
-      replace(false);
+      replace();
     },
   };
 }

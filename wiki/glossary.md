@@ -1340,9 +1340,8 @@ the session. Changing fixed identity/options replaces only the internal generati
 credential callbacks refresh without restarting that identity.
 `SessionProvider session={handle}` always renders its public children.
 `SessionReady definition={definition}` gates only dependent readers and commands,
-using an optional fallback and required `renderError(error, retry)` for terminal
-failures. `useSession(definition)` selects the ready session;
-`useSessionState(definition)` reads availability and retry without readiness.
+using an optional loading fallback. It throws the recorded terminal error to the nearest app error boundary. `useSession(definition)` selects the ready session;
+`useSessionState(definition)` reads availability and the recorded error without readiness.
 Hook `{ onFailure }` observers receive changed nonterminal occurrences, including
 startup/recovery notices, without an application-owned subscription or waiter.
 
@@ -1498,15 +1497,12 @@ preservation stays quiet; possible local-work loss produces a nonterminal
 `origin: 'recovery'` occurrence through the same store. Recognized command refusals
 and absent query rows do not terminate a session; explicit browser offline state
 retains transport recovery. Managed React hooks capture construction failures and
-own generation retry/release. `SessionReady` handles render-time query errors
-owned by its bound session and renders the required `renderError(error, retry)`
-for terminal failures. Ordinary UI render exceptions propagate to an enclosing
+release replaced sessions. The matching `SessionReady` commits its catch of a render-time query failure and reports the original cause once. On the following render, it throws the recorded terminal error. Ordinary UI render exceptions propagate to an enclosing
 React error boundary. Foreign query errors propagate toward their owning
-`SessionReady`. Normalization preserves existing Zerospin fields. The 404
-presentation preserves the original status.
+`SessionReady`. Normalization preserves existing Zerospin fields. The nearest app error boundary chooses the fallback.
 
 - [`makeSessionFailureReporter.ts`](../packages/core/src/sessionFailure/makeSessionFailureReporter.ts) — first terminal occurrence, fencing and atomic publication.
-- [`makeManagedSession.ts`](../packages/react/src/managedSession/makeManagedSession.ts), [`SessionReady.tsx`](../packages/react/src/SessionReady.tsx) — managed construction/replacement and owner-aware terminal presentation local to dependent readers.
+- [`makeManagedSession.ts`](../packages/react/src/managedSession/makeManagedSession.ts), [`SessionReady.tsx`](../packages/react/src/SessionReady.tsx) — managed construction/replacement and query failure reporting and propagation to the app boundary.
 
 ## sessionKey
 

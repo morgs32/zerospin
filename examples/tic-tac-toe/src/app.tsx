@@ -40,15 +40,6 @@ export function App() {
         <SessionReady
           definition={gameSessionDefinition}
           fallback={<p>Connecting…</p>}
-          renderError={error => (
-            <section role="alert">
-              <h1>404</h1>
-              <p>This session is unavailable.</p>
-              <pre>
-                {error instanceof Error ? error.message : String(error)}
-              </pre>
-            </section>
-          )}
         >
           <Board />
         </SessionReady>

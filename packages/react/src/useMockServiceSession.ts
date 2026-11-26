@@ -28,6 +28,5 @@ export function useMockServiceSession<
     observers,
     makeSession: inputs =>
       makeMockServiceSession<D, L>(Object.assign({ definition }, inputs)),
-    initialize: session => session.initialize(),
   });
 }

@@ -201,5 +201,5 @@ React uses the corresponding concrete `use*Session(definition, optionsOrResolver
 hook with these same host/instance inputs, omitting `definition` from options.
 The returned handle is published through `SessionProvider`. `SessionReady` gates
 readers and commands; `useSession(definition)` reads the ready facade. The hook
-owns generation replacement, disabled inputs, retry and release; no application
+owns generation replacement, disabled inputs and release; no application
 persistence or transport waiter is part of this interface.

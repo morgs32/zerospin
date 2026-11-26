@@ -11,10 +11,9 @@ A pure session definition holds executable declarations; constructors receive ap
 In React, call a concrete managed hook such as
 `useConnectedAggregateSession(gameSessionDefinition, options)`. Publish its
 non-suspending handle through `SessionProvider`, then gate dependent readers and
-commands with `SessionReady definition={gameSessionDefinition}` and required
-`renderError(error, retry)`. `useSession(gameSessionDefinition)` reads the ready
+commands with `SessionReady definition={gameSessionDefinition}`. `useSession(gameSessionDefinition)` reads the ready
 session; `useSessionState(gameSessionDefinition)` observes availability outside
-the gate. Hooks start after commit and own disable, replacement, retry and disposal.
+the gate. Hooks start after commit and own disable, replacement and disposal.
 Identity changes update hook options without remounting the provider's public
 children. Mock hooks use the same definition and consumers with local claims/seeds.
 
@@ -139,7 +138,7 @@ first preserves readable original commands and their producer identity, then may
 replace an unrecoverable namespace with a fresh producer. Destructive work needs
 a fresh authenticated snapshot and live reset acknowledgements. Recovery withdraws
 readiness until the baseline and replay are usable; possible local-work loss is a
-nonterminal failure-store notice. Reload or Retry starts a new attempt; ordinary
+nonterminal failure-store notice. Reloading the page starts a new attempt; ordinary
 reconnects do not. See
 [connected session recovery](/handbook/failures-and-recovery#connected-session-recovery).
 
@@ -160,8 +159,7 @@ successful cleanup; failed cleanup prohibits reinitialization. Lazy runtime acqu
 For React ownership, pass `{ onFailure }` as the managed hook's third argument.
 The observer receives changed nonterminal failures before initialization and through
 recovery. Non-React owners subscribe with `session.store.subscribe` and release
-that subscription with their lifetime. Terminal React presentation belongs to
-`SessionReady`'s required `renderError(error, retry)`. Its query boundary handles errors
+that subscription with their lifetime. Terminal React presentation belongs to the nearest app error boundary. The query boundary in `SessionReady` handles errors
 owned by that session. Ordinary UI render exceptions reach the enclosing React
 error boundary. Session-owned failures outside session execution need explicit
 `session.reportFailure({ origin: 'session', error })`. Explicit browser offline

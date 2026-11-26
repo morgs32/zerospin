@@ -198,14 +198,6 @@ function GameOwner() {
       <SessionReady
         definition={gameSessionDefinition}
         fallback={<p>Connecting…</p>}
-        renderError={(error, retry) => (
-          <section role="alert">
-            <p>{error.message}</p>
-            <button type="button" onClick={retry}>
-              Retry
-            </button>
-          </section>
-        )}
       >
         <Board />
       </SessionReady>

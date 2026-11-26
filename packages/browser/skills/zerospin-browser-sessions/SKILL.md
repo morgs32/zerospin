@@ -176,11 +176,7 @@ optionsOrResolver)`, publish its handle through `SessionProvider`, and gate only
    report publishes a fresh error occurrence, and the first terminal occurrence
    remains pinned. A scoped store subscription can notify on changed failure
    references with `status !== 'failed'`; release it with the host lifetime.
-   React `SessionReady` owns local construction/query/render error presentation
-   through required `renderError(error, retry)`. Managed hook `{ onFailure }`
-   observers receive changed nonterminal occurrences before initialization. Wire
-   retry directly so framework ownership releases the failed generation and
-   constructs a fresh one.
+   React `SessionReady` throws recorded terminal errors to the nearest app error boundary. Managed hook `{ onFailure }` observers subscribe before initialization and receive new nonterminal occurrences.
 6. Connected Aggregate and Service sessions accept
    `diagnostics: import.meta.env.DEV` alongside the other host inputs for optional
    startup spans and phase logs in DevTools and the tab console. Aggregate

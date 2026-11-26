@@ -135,6 +135,7 @@ function makeFakeSession(inputs: IFakeInputs) {
       store.setState({ status: 'ready', initialized: {} });
       startup.resolve();
     },
+    failStartup: startup.reject,
     readCredentials: inputs.getCredentials,
   };
 }
@@ -173,6 +174,25 @@ function PublicShell() {
   );
 }
 
+class UiBoundary extends Component<{
+  children: ReactNode;
+  onCatch?(error: unknown): void;
+}> {
+  override state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  override componentDidCatch(error: unknown) {
+    this.props.onCatch?.(error);
+  }
+
+  override render() {
+    return this.state.failed ? <p>App fallback</p> : this.props.children;
+  }
+}
+
 function AccountApp({
   accountId,
   token = 'first',
@@ -203,9 +223,6 @@ function AccountApp({
       <SessionReady
         definition={accountDefinition}
         fallback={<p>Opening account</p>}
-        renderError={(error, retry) => (
-          <button onClick={retry}>{error.message}</button>
-        )}
       >
         <Reader />
       </SessionReady>
@@ -353,10 +370,8 @@ it('observes only the authoritative result of the exact staged command', async (
 describe('managed React sessions', () => {
   it('clears outside readiness and retains failed revocations for retry', async () => {
     const clearResults: Promise<void>[] = [];
-    let retry = () => {};
     function SignOut() {
       const clear = useClearSessionAuthentication(accountDefinition);
-      retry = useSessionState(accountDefinition).retry;
       return (
         <button onClick={() => clearResults.push(clear())}>Sign out</button>
       );
@@ -406,7 +421,6 @@ describe('managed React sessions', () => {
     await act(async () => button.click());
     await expect(clearResults.at(-1)).resolves.toBeUndefined();
     expect(account.clearAuthentication).toHaveBeenCalledTimes(2);
-    await act(async () => retry());
     expect(sessions).toHaveLength(1);
   });
 
@@ -460,7 +474,7 @@ describe('managed React sessions', () => {
     expect(second.clearAuthentication).toHaveBeenCalledOnce();
   });
 
-  it('preserves the public shell through activation, failure and retry, observing startup notices', async () => {
+  it('keeps the session usable after observing a startup recovery notice', async () => {
     const onFailure = vi.fn();
     await act(async () =>
       root.render(<AccountApp accountId={null} onFailure={onFailure} />),
@@ -485,29 +499,30 @@ describe('managed React sessions', () => {
     startupNotice = undefined;
     await act(async () => first.ready());
     expect(readSession).toBe(first);
-    await act(async () =>
-      first.reportFailure({
-        origin: 'session',
-        error: new Error('Broken account'),
-      }),
-    );
-    expect(container.querySelector('output')?.textContent).toBe('opening');
-    const retry = [...container.querySelectorAll('button')].find(
-      button => button !== shell,
-    );
-    if (!retry) throw new Error('Missing retry.');
-    await act(async () => {
-      retry.click();
-      retry.click();
-    });
-    expect(sessions).toHaveLength(2);
-    expect(first.dispose).toHaveBeenCalledTimes(1);
-    const replacement = latestSession();
-    await act(async () => replacement.ready());
-    expect(readSession).toBe(replacement);
     expect(container.querySelector('#public-counter')).toBe(shell);
     expect(shell.textContent).toBe('1');
     expect(onFailure).toHaveBeenCalledTimes(1);
+  });
+
+  it('throws the recorded startup failure to the app boundary once', async () => {
+    const onFailure = vi.fn();
+    const caught = vi.fn();
+    await act(async () =>
+      root.render(
+        <UiBoundary onCatch={caught}>
+          <AccountApp accountId="a" onFailure={onFailure} />
+        </UiBoundary>,
+      ),
+    );
+    expect(container.textContent).toContain('Opening account');
+    const account = latestSession();
+    await act(async () => account.failStartup(new Error('Startup failed')));
+    expect(container.textContent).toBe('App fallback');
+    expect(caught).toHaveBeenCalledOnce();
+    expect(caught.mock.calls[0]?.[0]).toBe(account.store.getState().failure);
+    expect(onFailure).not.toHaveBeenCalled();
+    expect(sessions).toHaveLength(1);
+    expect(account.initialize).toHaveBeenCalledOnce();
   });
 
   it.each(['render', 'query'] as const)(
@@ -515,26 +530,6 @@ describe('managed React sessions', () => {
     async kind => {
       const failure = new Error('Planner exception');
       const caught = vi.fn();
-      class UiBoundary extends Component<{ children: ReactNode }> {
-        override state = { failed: false };
-
-        static getDerivedStateFromError() {
-          return { failed: true };
-        }
-
-        override componentDidCatch(error: unknown) {
-          caught(error);
-        }
-
-        override render() {
-          return this.state.failed ? (
-            <p>Planner fallback</p>
-          ) : (
-            this.props.children
-          );
-        }
-      }
-
       function BrokenQuery() {
         const session = useSession(accountDefinition);
         useLiveQuery({
@@ -561,17 +556,9 @@ describe('managed React sessions', () => {
           <SessionProvider session={account}>
             <SessionProvider session={guest}>
               <AccountState />
-              <UiBoundary>
-                <SessionReady
-                  definition={accountDefinition}
-                  renderError={(_error, retry) => (
-                    <button onClick={retry}>Retry account</button>
-                  )}
-                >
-                  <SessionReady
-                    definition={guestDefinition}
-                    renderError={() => <p>Guest failed</p>}
-                  >
+              <UiBoundary onCatch={caught}>
+                <SessionReady definition={accountDefinition}>
+                  <SessionReady definition={guestDefinition}>
                     {kind === 'query' ? <BrokenQuery /> : <BrokenRender />}
                   </SessionReady>
                 </SessionReady>
@@ -599,20 +586,20 @@ describe('managed React sessions', () => {
         expect(caught).toHaveBeenCalledExactlyOnceWith(failure);
         expect(account.reportFailure).not.toHaveBeenCalled();
         expect(account.store.getState().status).toBe('ready');
-        expect(container.textContent).toBe('readyPlanner fallback');
+        expect(container.textContent).toBe('readyApp fallback');
         expect(sessions).toHaveLength(2);
       } else {
-        expect(caught).not.toHaveBeenCalled();
         expect(account.reportFailure).toHaveBeenCalledExactlyOnceWith({
           origin: 'session',
           error: failure,
         });
         expect(account.store.getState().status).toBe('failed');
-        const retry = container.querySelector('button');
-        expect(retry?.textContent).toBe('Retry account');
-        await act(async () => retry?.click());
-        expect(sessions).toHaveLength(3);
-        expect(latestSession().sessionDefinition).toBe(accountDefinition);
+        expect(caught).toHaveBeenCalledOnce();
+        expect(caught.mock.calls[0]?.[0]).toBe(
+          account.store.getState().failure,
+        );
+        expect(container.textContent).toBe('openingApp fallback');
+        expect(sessions).toHaveLength(2);
         expect(guest.dispose).not.toHaveBeenCalled();
       }
     },
@@ -631,7 +618,6 @@ describe('managed React sessions', () => {
             <SessionReady
               definition={accountDefinition}
               fallback={<p>Inactive account</p>}
-              renderError={() => <p>Failure</p>}
             >
               <Reader />
             </SessionReady>
@@ -722,17 +708,17 @@ describe('managed React sessions', () => {
             <SessionReady
               definition={guestDefinition}
               fallback={<p>Opening guest</p>}
-              renderError={() => <p>Guest failed</p>}
             >
               <PublicShell />
             </SessionReady>
-            <SessionReady
-              definition={accountDefinition}
-              fallback={<p>Opening account</p>}
-              renderError={() => <p>Account failed</p>}
-            >
-              {broken ? <BrokenReader /> : <Reader />}
-            </SessionReady>
+            <UiBoundary>
+              <SessionReady
+                definition={accountDefinition}
+                fallback={<p>Opening account</p>}
+              >
+                {broken ? <BrokenReader /> : <Reader />}
+              </SessionReady>
+            </UiBoundary>
           </SessionProvider>
         </SessionProvider>
       );
@@ -748,7 +734,7 @@ describe('managed React sessions', () => {
     const shell = container.querySelector('#public-counter');
     expect(readSession).toBe(account);
     await act(async () => root.render(<MockApp broken />));
-    expect(container.textContent).toContain('Account failed');
+    expect(container.textContent).toContain('App fallback');
     expect(container.querySelector('#public-counter')).toBe(shell);
     expect(account.reportFailure).toHaveBeenCalledExactlyOnceWith({
       origin: 'session',

@@ -31,12 +31,11 @@ Load `@zerospin/sdk#zerospin-parallel-models` first. Model edits after seed use 
    gates or replaces its children. Keep public shells outside readiness gates;
    nest providers for coexisting definitions, including guest and account sessions.
 4. Gate database readers and command controls with `<SessionReady
-definition={definition} fallback={...} renderError={(error, retry) => ...}>`.
-   `renderError` is required; fallback defaults to null. Error views must not read
-   the failed session. Use `useSession(definition)` inside ready content, then
+definition={definition} fallback={...}>`.
+   The loading fallback defaults to null. The gate throws terminal errors to the nearest app error boundary. Use `useSession(definition)` inside ready content, then
    ordinary useLiveQuery, command functions and useClaims. `useSessionState(definition)`
-   reads isEnabled/isReady/error/retry outside the gate without suspension.
-5. The handle exposes isEnabled, isReady, error, retry and a ready-only session.
+   reads isEnabled/isReady/error outside the gate without suspension.
+5. The handle exposes isEnabled, isReady, error and a ready-only session.
    Readiness can withdraw during recovery. Service readiness does not guarantee
    currency for writes. Use `useClearSessionAuthentication(definition)` anywhere
    inside its provider, including outside `SessionReady`, and await its action
@@ -61,13 +60,12 @@ definition={definition} fallback={...} renderError={(error, retry) => ...}>`.
 6. Changes to fixed identity, definition, layer, host inputs, claims, seeds or
    backup path replace only the internal session generation. Do not key the app
    or public page to replace an account. Credential acquisition delegates to the
-   latest committed callback. Disabling, unmount and retry fence old generations
+   latest committed callback. Disabling, unmount and identity replacement fence old generations
    and release interrupted startup. No application persistence/delivery waiters.
 7. Pass `{ onFailure: error => notify(error.message) }` as the optional third hook
    argument for changed nonterminal failures, including startup/recovery notices.
    It observes before initialization and through recovery; successful preservation
-   stays silent. Terminal errors belong to SessionReady. Wire retry directly;
-   framework ownership prevents overlapping/stale attempts and owns release.
+   stays silent. The app error boundary can offer **Reload page** using `window.location.reload()`.
 8. Query errors terminate the owning session; foreign session errors propagate to
    the matching boundary. `useLiveQuery` keys contain changing query values.
    Mock hooks use the same definition and consumers with decoded claims and complete

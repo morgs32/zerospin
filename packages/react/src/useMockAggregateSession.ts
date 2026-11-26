@@ -28,6 +28,5 @@ export function useMockAggregateSession<
     observers,
     makeSession: inputs =>
       makeMockAggregateSession<D, L>(Object.assign({ definition }, inputs)),
-    initialize: session => session.initialize(),
   });
 }

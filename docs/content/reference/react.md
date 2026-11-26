@@ -69,13 +69,7 @@ function GameWorkspace({ aggregateId, children }: IWorkspaceProps) {
   return (
     <SessionProvider session={session}>
       <Header />
-      <SessionReady
-        definition={gameSessionDefinition}
-        fallback={<Loading />}
-        renderError={(error, retry) => (
-          <SessionError error={error} onRetry={retry} />
-        )}
-      >
+      <SessionReady definition={gameSessionDefinition} fallback={<Loading />}>
         {children}
       </SessionReady>
     </SessionProvider>
@@ -91,7 +85,7 @@ function Editor() {
 The example's application imports and presentation modules are supplied by the host. There is no separate UI declaration module.
 `SessionProvider` publishes the managed handle without acquiring another lifetime
 or gating its children. Public content stays mounted while initialization,
-identity replacement, recovery or retry changes the session. Nest providers for
+identity replacement or recovery changes the session. Nest providers for
 different definitions; the nearest provider for a definition supplies its readers.
 
 Options may also be a resolver: `() => accountId && ({ ...accountOptions })`.
@@ -103,28 +97,21 @@ replaces the internal session without keying the application subtree.
 Keep layers and definitions stable and import definitions directly from their
 owning modules.
 
-The handle exposes `isEnabled`, `isReady`, `error`, `retry`, and `session`.
+The handle exposes `isEnabled`, `isReady`, `error`, and `session`.
 `session` is nonnull only while ready and retains the constructor's supplied
 Effect layer service types. `useSession(definition)` derives its execution services
 from the declaration; use the precise handle's ready `session` for additional
-application-layer services. `useSessionState(definition)` observes readiness,
-error and retry without requiring readiness. `useSession(definition)` is the
+application-layer services. `useSessionState(definition)` observes readiness and the recorded error without requiring readiness. `useSession(definition)` is the
 ready-only typed reader used inside `SessionReady`; hooks and state readers do
 not suspend. `isReady` can return to false during recovery. A ready service may
 still refuse writes with `service-session-not-current`.
 
 `SessionReady` gates only its dependent children. Its optional `fallback` defaults
-to null. A disabled session renders no ready content or fallback. Required
-`renderError(error, retry)` owns terminal presentation and must
-not read the failed session. Owned query errors terminate that session. Foreign
-query errors propagate to their matching readiness boundary. Ordinary UI render
-exceptions propagate to an enclosing React error boundary.
-Retry and identity replacement fence stale work, own cleanup, and create a fresh
-facade. Managed acquisition and cleanup need no application-owned persistence,
+to null. A disabled session renders no ready content or fallback. It throws the recorded terminal error during render. The nearest app error boundary can offer a **Reload page** button that calls `window.location.reload()`. Reload starts normal initialization and can encounter the same failure.
+
+A render-time query failure passes through foreign gates. The matching gate commits its catch and calls `session.reportFailure({ origin: 'session', error: cause })` once. On the next render it throws the recorded error. Ordinary component exceptions reach the app boundary unchanged. Identity replacement fences stale work, releases the old session, and creates a fresh facade. Managed acquisition and cleanup need no application-owned persistence,
 delivery, Node-retention or canonical-execution waiters. Explicit authentication
 revocation uses the sign-out action below before the identity provider signs out.
-Standalone retry reopens retained storage without resetting it; mock retry
-recreates seeds; connected retry preserves framework recovery rules.
 
 Pass `{ onFailure }` as the hook's third argument to receive new nonterminal
 failure occurrences, including startup/recovery notices. Observation begins
@@ -170,11 +157,7 @@ function Story() {
   });
   return (
     <SessionProvider session={session}>
-      <SessionReady
-        definition={gameSessionDefinition}
-        fallback={<Loading />}
-        renderError={renderSessionError}
-      >
+      <SessionReady definition={gameSessionDefinition} fallback={<Loading />}>
         <Editor />
       </SessionReady>
     </SessionProvider>

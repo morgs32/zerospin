@@ -46,6 +46,7 @@ function ShoppingErrorPage({ error }: { error: unknown }) {
   return (
     <ZerospinErrorPage
       error={error}
+      retryLabel="Reload page"
       onRetry={() => window.location.reload()}
       defaultDetailsOpen={import.meta.env.DEV}
     />

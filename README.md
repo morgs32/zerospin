@@ -152,8 +152,8 @@ Connected browser sessions use `makeConnectedAggregateSession` and
 page and its worker entrypoint, and register it with `makeSharedWorker`. Supply
 the application layer, credentials schema where applicable, and the bundler
 SharedWorker URL as `sharedWorkerUrl` directly to the concrete constructor or React
-initializer. Host configuration stays separate from the domain definition. React
-initializers require `renderError` for terminal session failures. Actors expose
+initializer. Host configuration stays separate from the domain definition. In React,
+`SessionReady` throws terminal session failures to the nearest app error boundary. Actors expose
 public models through `exposedModels`.
 
 #### Earlier cutovers (26.0.2 context)

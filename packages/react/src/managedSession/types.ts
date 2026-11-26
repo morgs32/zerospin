@@ -1,4 +1,3 @@
-import type { IBrowserSessionInitializeOptions } from '@zerospin/browser/browserSession/types';
 import type { IAggregateSessionDefinition } from '@zerospin/core/aggregateSession/types';
 import type { IServiceSessionDefinition } from '@zerospin/core/serviceSession/types';
 import type {
@@ -22,7 +21,6 @@ export type ISessionState = {
   readonly isEnabled: boolean;
   readonly isReady: boolean;
   readonly error: IZerospinError | null;
-  readonly retry: () => void;
 };
 export type IManagedFacade = {
   readonly sessionDefinition: ISessionDefinition;
@@ -31,7 +29,7 @@ export type IManagedFacade = {
     subscribe(listener: () => void): () => void;
     getState(): ISessionLifecycleState & { initialized: object | null };
   };
-  initialize(options?: IBrowserSessionInitializeOptions): Promise<void>;
+  initialize(): Promise<void>;
   dispose(): Promise<void>;
   clearAuthentication?(): Promise<void>;
 };

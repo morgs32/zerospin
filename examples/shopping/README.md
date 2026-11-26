@@ -8,6 +8,8 @@ Shopping serves at <https://shopping.zerospin.localhost/>.
 | Catalog   | `src/zerospin/catalog.worker.ts`   | `catalogSessionDefinition`   |
 | Promotion | `src/zerospin/promotion.worker.ts` | `promotionSessionDefinition` |
 
+The [Shopping app route](src/routes/_app.tsx) displays terminal session failures from its readiness gates. Its **Reload page** button calls `window.location.reload()` to start normal initialization again.
+
 ## Development
 
 ```sh

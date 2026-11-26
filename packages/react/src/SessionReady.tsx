@@ -2,8 +2,6 @@
 
 import { Component, Suspense, type ReactNode } from 'react';
 
-import { ensureZerospinError, type IZerospinError } from '@zerospin/error';
-
 import {
   sessionAttempt,
   type IManagedFacade,
@@ -15,8 +13,6 @@ import { SessionQueryError } from './SessionQueryError.js';
 type IReadyBoundaryProps = {
   session: IManagedFacade;
   children: ReactNode;
-  retry(): void;
-  renderError(error: IZerospinError, retry: () => void): ReactNode;
 };
 type IReadyBoundaryState = {
   failure: { error: unknown } | null;
@@ -54,32 +50,27 @@ class ReadyBoundary extends Component<
     ) {
       throw error;
     }
-    return this.props.renderError(
-      ensureZerospinError({ code: 'session-failed', error: error.error }),
-      this.props.retry,
-    );
+    // Commit the matching catch so componentDidCatch can publish the terminal failure.
+    return null;
   }
 }
 
-/** Limit loading, errors and retry remounts to readers of one exact session declaration. */
+/** Gate readers on the readiness of their exact session declaration. */
 export function SessionReady(props: {
   definition: ISessionDefinition;
   children: ReactNode;
   fallback?: ReactNode;
-  renderError(error: IZerospinError, retry: () => void): ReactNode;
 }) {
   const handle = useSessionBinding(props.definition);
   if (!handle.isEnabled) return null;
   if (handle.error !== null) {
-    return props.renderError(handle.error, handle.retry);
+    throw handle.error;
   }
   if (!handle.isReady || handle.session === null) return props.fallback ?? null;
   return (
     <ReadyBoundary
       key={handle[sessionAttempt].generation}
       session={handle.session}
-      retry={handle.retry}
-      renderError={props.renderError}
     >
       <Suspense fallback={props.fallback ?? null}>{props.children}</Suspense>
     </ReadyBoundary>

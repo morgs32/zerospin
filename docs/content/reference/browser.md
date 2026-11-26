@@ -57,7 +57,7 @@ Standalone sessions use the Aggregate helpers. Agent browser Sessions only obser
 
 Successful staging returns `sessionId`, `sessionIndex`, immutable input and `stagingOutcome`. It has no canonical `id`. Background handoff records the Node's allocation; the Session keeps its optimistic overlay until a covering Node view installs. Treat canonical command IDs as opaque strings.
 
-Validation success is a rehearsal against the present projection. It neither reserves a resource nor proves the server will admit/execute the later command. Expected validation failures remain silent; staging refusals return recognized failures and update `store.failure` without stopping the session. Unexpected defects report terminal session failures and can escape by throwing even from a synchronous validation or aggregate staging call. The browser owner retains the error and blocks execution; React replaces the session content through `renderError(error, retry)`. This is separate from a declared `Failure` result.
+Validation success is a rehearsal against the present projection. It neither reserves a resource nor proves the server will admit/execute the later command. Expected validation failures remain silent; staging refusals return recognized failures and update `store.failure` without stopping the session. Unexpected defects report terminal session failures and can escape by throwing even from a synchronous validation or aggregate staging call. The browser owner retains the error and blocks execution; `SessionReady` throws the recorded error to the nearest app error boundary. This is separate from a declared `Failure` result.
 
 Generate IDs with the actual `model` declaration, not a string `modelName`. ID helpers throw/fail through session execution when readiness is unavailable. Keep a generated ID stable across retry of an intended resource creation.
 
@@ -325,7 +325,7 @@ rejects until another initialization establishes a lifetime; a terminal failure
 requires a new instance. `dispose()` acknowledges local cleanup; it does not prove
 that the shared Node's transport, SQLite or namespace lease has closed.
 
-Connected retry constructs a fresh facade and calls
+A browser app can construct a fresh connected facade and call
 `initialize({ retryConnection: true })`. Only blocked
 `node-subscription-closed` or `node-subscription-timeout` transport attempts are
 eligible after the preceding attempt drains. Retry preserves Node identity,
@@ -360,8 +360,7 @@ Readiness and failure still flow through the ordinary managed handle and
 
 This opt-in does not reset healthy state, generic exceptions, worker/WASM or
 storage access failures, foreign identity, invalid input seeds, or a failed
-attempt's replacement. Ordinary Retry reopens the same partition and can begin
-a new owner lifetime. Existing incompatible SQLite-version recovery remains
+attempt's replacement. A page reload opens the same partition with a new owner. Existing incompatible SQLite-version recovery remains
 framework-owned. Explicit standalone `reset()` remains a deliberate operation
 on a nonfailed facade.
 
@@ -404,7 +403,7 @@ baseline. If that stream is unrecoverable, it may replace only the affected
 namespace with a fresh producer and report possible local-work loss. Fresh
 snapshot validation and live attachment reset acknowledgements precede destructive
 work. Failed authentication, connectivity or snapshot proof preserves storage.
-Reload or explicit Retry starts another attempt; ordinary reconnects do not.
+Reloading the page starts another attempt; ordinary reconnects do not.
 Applications acquire no connected `reset()` API. See
 [recovery behavior](/handbook/failures-and-recovery#connected-session-recovery).
 
@@ -482,7 +481,7 @@ and notify on a new nonnull failure reference when `status !== 'failed'`.
 Mount this observer through initialization and recovery so startup notices are
 observable; gate only session readers and command UI on readiness. Subscription
 does not replay a current failure. Terminal React presentation
-belongs to `SessionReady`'s local boundary and required `renderError(error, retry)`.
+belongs to the nearest app error boundary.
 
 The package's type exports include `IBrowserSession`,
 `IBrowserSessionInitializeOptions`, `IStandaloneSessionInitialization`,

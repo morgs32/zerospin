@@ -10,10 +10,14 @@ import { ZerospinErrorPage } from '@zerospin/error-boundary/ZerospinErrorPage';
 
 export default function ErrorPage(props: {
   error: Error & { digest?: string };
-  retry: () => void;
 }) {
-  const { error, retry } = props;
-  return <ZerospinErrorPage error={error} onRetry={retry} />;
+  return (
+    <ZerospinErrorPage
+      error={props.error}
+      retryLabel="Reload page"
+      onRetry={() => window.location.reload()}
+    />
+  );
 }
 ```
 
