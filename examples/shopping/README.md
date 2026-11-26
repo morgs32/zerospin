@@ -53,12 +53,12 @@ cart models. `user@2` branches from `user@1`, and `user@3` rebuilds from
 `user@2`. The `purchases@1` Agent binds `user@1`, which declares its
 `createTrackingLabel` and `updateTrackingInfo` grants.
 
-1. Set `latestUserRelease` to `1`. In the backend terminal, create a temporary
-   state directory and start the backend. Reuse this directory for every step.
+1. Start with a development history that has no commands for
+   `user_release_demo`. Set `latestUserRelease` to `1` and start the backend
+   from `examples/shopping` using its default storage.
 
    ```sh
-   SHOPPING_STATE_DIR="$(mktemp -d)"
-   pnpm exec zerospin dev --port 12002 --state-dir "$SHOPPING_STATE_DIR"
+   pnpm zerospin:dev
    ```
 
 2. In a second terminal in `examples/shopping`, set `ZEROSPIN_API_URL` to the
@@ -69,9 +69,8 @@ cart models. `user@2` branches from `user@1`, and `user@3` rebuilds from
    ZEROSPIN_API_URL="${ZEROSPIN_API_URL:?Set the local Shopping backend URL}" ZEROSPIN_SECRET_KEY=sk_dev pnpm exec zerospin seed ./src/zerospin/addReleaseCartItem.ts
    ```
 
-3. Stop the backend, set `latestUserRelease` to `2`, and rerun the same
-   `zerospin dev` command with the existing `SHOPPING_STATE_DIR`. Run the seed
-   command once.
+3. Stop the backend, set `latestUserRelease` to `2`, and run
+   `pnpm zerospin:dev` again. Run the seed command once.
 4. Repeat step 3 with `latestUserRelease` set to `3`. The third call addresses `user@3`, which
    evaluates both earlier commands, including the position `user@2` inherited.
 
