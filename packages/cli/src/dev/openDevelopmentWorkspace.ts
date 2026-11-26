@@ -7,12 +7,15 @@ import {
   getOwnerReleaseBindingName,
   getOwnerReleaseWorkerName,
   OWNER_RELEASE_BINDING_PREFIX,
+  type IOwnerReleaseIdentity,
 } from '@zerospin/core/system/ownerReleaseDeployment';
 import {
   isZerospinError,
   makeZerospinError,
   prettyUnknownFailure,
+  type IAnyError,
 } from '@zerospin/error';
+import type * as Deferred from 'effect/Deferred';
 import * as Effect from 'effect/Effect';
 import * as FileSystem from 'effect/FileSystem';
 
@@ -31,6 +34,7 @@ import {
 import type { IDevelopmentOptions } from './devFn.js';
 import type { loadDevelopmentProject } from './loadDevelopmentProject.js';
 import { openDevelopmentStorage } from './openDevelopmentStorage.js';
+import { readDevelopmentOwnerPins } from './readDevelopmentOwnerPins.js';
 
 const require = createRequire(import.meta.url);
 
@@ -68,7 +72,6 @@ async function prepareDevelopmentWorkers(
       binding: getOwnerReleaseBindingName(loaded.release),
       service: getOwnerReleaseWorkerName(stable.name, loaded.release),
     },
-    versionId: randomUUID(),
   }));
   const bindings = owners.map(owner => owner.binding);
   const bindingsByRelease = new Map(
@@ -108,30 +111,23 @@ async function prepareDevelopmentWorkers(
           binding === undefined
             ? releaseConfig.services
             : [...releaseConfig.services, binding],
-        vars: withLocalVersion(releaseConfig.vars, owner.versionId),
       };
     }),
   );
-  await Promise.all([
-    fs.writeFile(main, makeSystemWorkerEntrypoint(frameworkMain), {
-      mode: 0o600,
-    }),
-    fs.writeFile(
-      path.join(directory, 'system-spec.txt'),
-      JSON.stringify({
-        spec: systemSpec,
-        ownerReleases: owners.map(({ release, versionId }) => ({
-          systemId: config.systemId,
-          release,
-          versionId,
-          specHash: systemSpec.hash,
-        })),
-      }),
-      { mode: 0o600 },
-    ),
-  ]);
-  return [
-    {
+  await fs.writeFile(main, makeSystemWorkerEntrypoint(frameworkMain), {
+    mode: 0o600,
+  });
+  const systemVars = {
+    ...stable.vars,
+    ZEROSPIN_SECRET_KEY: 'sk_dev',
+    ZEROSPIN_PUBLISHABLE_KEY: 'pk_dev',
+  };
+  return {
+    bootstrap: {
+      ...stable,
+      vars: { ...systemVars, ZEROSPIN_DEPLOYMENT_BOOTSTRAP: true },
+    },
+    system: {
       ...configureAgentPlacement(stable, 'separate'),
       workers_dev: true,
       preview_urls: false,
@@ -139,30 +135,28 @@ async function prepareDevelopmentWorkers(
         ...bindings,
         { binding: 'ZEROSPIN_AGENT_WORKER', service: agent.name },
       ],
-      vars: withLocalVersion({
-        ...stable.vars,
-        ZEROSPIN_SECRET_KEY: 'sk_dev',
-        ZEROSPIN_PUBLISHABLE_KEY: 'pk_dev',
-      }),
+      vars: systemVars,
     },
-    {
+    agent: {
       ...agent,
       services: [...agent.services, ...bindings],
-      vars: withLocalVersion(agent.vars),
     },
-    ...ownerConfigs,
-  ];
+    owners: ownerConfigs,
+  };
 }
 
-/** Use the same runtime binding shape with IDs scoped to the local session. */
-function withLocalVersion<Vars extends object>(vars: Vars, id = randomUUID()) {
-  return { ...vars, ZEROSPIN_VERSION_METADATA: { id } };
-}
+type IDevelopmentWorkers = Awaited<
+  ReturnType<typeof prepareDevelopmentWorkers>
+>;
+type IDevelopmentWorker =
+  | IDevelopmentWorkers['bootstrap' | 'system' | 'agent']
+  | IDevelopmentWorkers['owners'][number];
 
 export const openDevelopmentWorkspace = Effect.fn('openDevelopmentWorkspace')(
   function* (
     project: IDevelopmentProject,
     { clean, stateDir, sharedR2 }: IDevelopmentOptions,
+    stopped: Deferred.Deferred<void, IAnyError>,
   ) {
     const { cwd, config, wrangler } = project;
     const fileSystem = yield* FileSystem.FileSystem;
@@ -210,12 +204,18 @@ export const openDevelopmentWorkspace = Effect.fn('openDevelopmentWorkspace')(
             : { WRANGLER_REGISTRY_PATH: project.registry }),
         };
         const reserved = new Set([
-          ...workers.flatMap(worker => [
+          ...[
+            workers.bootstrap,
+            workers.system,
+            workers.agent,
+            ...workers.owners,
+          ].flatMap(worker => [
             ...Object.keys(worker.vars),
             ...worker.durable_objects.bindings.map(binding => binding.name),
           ]),
           'ZEROSPIN_AGENT_WORKER',
           'ZEROSPIN_DEV_HISTORY',
+          'ZEROSPIN_VERSION_METADATA',
         ]);
         for (const name of Object.keys(environment)) {
           if (
@@ -284,36 +284,84 @@ export const openDevelopmentWorkspace = Effect.fn('openDevelopmentWorkspace')(
         }),
     });
 
-    const configPaths = yield* Effect.tryPromise({
-      try: () =>
-        Promise.all(
-          prepared.workers.map(async (worker, index) => {
-            const { version_metadata: _platformMetadata, ...local } = worker;
-            const secrets =
-              index === 0 ? prepared.telemetrySecrets : prepared.secrets;
-            const configPath = path.join(run, worker.name + '.json');
-            await fs.writeFile(
-              configPath,
-              JSON.stringify({
-                ...local,
-                vars: {
-                  ...local.vars,
-                  ZEROSPIN_DEV_HISTORY: JSON.stringify(history),
-                },
-                secrets: { required: secrets },
-              }),
-              { mode: 0o600 },
-            );
-            return configPath;
-          }),
-        ),
-      catch: cause =>
-        makeZerospinError({
-          code: 'zerospin-dev-generated-config-write-failed',
-          message: 'Failed to write the local Worker configurations.',
-          cause: prettyUnknownFailure(cause),
+    const { workers, environment, telemetrySecrets, secrets } = prepared;
+    const configWriteFailed = (cause: unknown) =>
+      makeZerospinError({
+        code: 'zerospin-dev-generated-config-write-failed',
+        message: 'Failed to write the local Worker configurations.',
+        cause: prettyUnknownFailure(cause),
+      });
+    const writeSpec = (ownerReleases: readonly IOwnerReleaseIdentity[]) =>
+      fs.writeFile(
+        path.join(run, 'system-spec.txt'),
+        JSON.stringify({ spec: project.systemSpec, ownerReleases }),
+        { mode: 0o600 },
+      );
+    const writeConfig = async (
+      worker: IDevelopmentWorker,
+      required: string[],
+      versionId: string,
+      specHash = project.systemSpec.hash,
+    ) => {
+      const { version_metadata: _platformMetadata, ...local } = worker;
+      const configPath = path.join(run, worker.name + '.json');
+      await fs.writeFile(
+        configPath,
+        JSON.stringify({
+          ...local,
+          vars: {
+            ...local.vars,
+            ZEROSPIN_SYSTEM_SPEC_HASH: specHash,
+            ZEROSPIN_VERSION_METADATA: { id: versionId },
+            ZEROSPIN_DEV_HISTORY: JSON.stringify(history),
+          },
+          secrets: { required },
         }),
+        { mode: 0o600 },
+      );
+      return configPath;
+    };
+    const versionId = randomUUID();
+    const bootstrapPath = yield* Effect.tryPromise({
+      try: async () => {
+        await writeSpec([]);
+        return writeConfig(workers.bootstrap, telemetrySecrets, versionId);
+      },
+      catch: configWriteFailed,
     });
-    return { configPaths, persistPath, environment: prepared.environment };
+    const accepted = yield* readDevelopmentOwnerPins(
+      project,
+      { configPaths: [bootstrapPath], persistPath, environment, versionId },
+      stopped,
+    );
+    const acceptedByRelease = new Map(
+      accepted.map(pin => [getOwnerReleaseBindingName(pin.release), pin]),
+    );
+    const owners = workers.owners.map(worker => {
+      const release = worker.vars.ZEROSPIN_OWNER_RELEASE;
+      const pin = acceptedByRelease.get(
+        getOwnerReleaseBindingName(release),
+      ) ?? {
+        release,
+        systemId: config.systemId,
+        versionId: randomUUID(),
+        specHash: project.systemSpec.hash,
+      };
+      return { worker, pin };
+    });
+    const configPaths = yield* Effect.tryPromise({
+      try: async () => {
+        await writeSpec(owners.map(({ pin }) => pin));
+        return Promise.all([
+          writeConfig(workers.system, telemetrySecrets, randomUUID()),
+          writeConfig(workers.agent, secrets, randomUUID()),
+          ...owners.map(({ worker, pin }) =>
+            writeConfig(worker, secrets, pin.versionId, pin.specHash),
+          ),
+        ]);
+      },
+      catch: configWriteFailed,
+    });
+    return { configPaths, persistPath, environment };
   },
 );

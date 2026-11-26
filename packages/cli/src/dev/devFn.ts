@@ -32,7 +32,11 @@ export const devFn = Effect.fn('devFn')(function* (
   yield* Effect.gen(function* () {
     const project = yield* loadDevelopmentProject(options.port);
     selectedPort = project.port;
-    const workspace = yield* openDevelopmentWorkspace(project, options);
+    const workspace = yield* openDevelopmentWorkspace(
+      project,
+      options,
+      stopped,
+    );
     const apiUrl = yield* openDevelopmentWorker(project, workspace, stopped);
     yield* initializeDevelopmentSystem(apiUrl);
     yield* Effect.never;

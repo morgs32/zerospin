@@ -14,7 +14,12 @@ import * as Option from 'effect/Option';
 import * as Schema from 'effect/Schema';
 
 import type { loadDevelopmentProject } from './loadDevelopmentProject.js';
-import type { openDevelopmentWorkspace } from './openDevelopmentWorkspace.js';
+
+export interface IDevelopmentWorkerWorkspace {
+  configPaths: string[];
+  persistPath: string;
+  environment: NodeJS.ProcessEnv;
+}
 
 const run = promisify(execFile);
 const readReadyMessage = Schema.decodeUnknownOption(
@@ -84,8 +89,9 @@ async function buildDevelopmentWorker({
 export const openDevelopmentWorker = Effect.fn('openDevelopmentWorker')(
   function* (
     project: Effect.Success<ReturnType<typeof loadDevelopmentProject>>,
-    workspace: Effect.Success<ReturnType<typeof openDevelopmentWorkspace>>,
+    workspace: IDevelopmentWorkerWorkspace,
     stopped: Deferred.Deferred<void, IAnyError>,
+    mode: 'serving' | 'bootstrap' = 'serving',
   ) {
     const { cwd, port, wranglerBinPath } = project;
     const { configPaths, environment, persistPath } = workspace;
@@ -130,9 +136,10 @@ export const openDevelopmentWorker = Effect.fn('openDevelopmentWorker')(
               '--ip',
               '127.0.0.1',
               '--port',
-              String(port ?? 0),
+              String(mode === 'bootstrap' ? 0 : (port ?? 0)),
               '--persist-to',
               persistPath,
+              ...(mode === 'bootstrap' ? ['--log-level', 'error'] : []),
               ...configPaths.flatMap(configPath => ['--config', configPath]),
             ],
             {
@@ -167,14 +174,16 @@ export const openDevelopmentWorker = Effect.fn('openDevelopmentWorker')(
           child.on('error', error =>
             Deferred.doneUnsafe(stopped, Effect.fail(failure(error))),
           );
-          child.once('exit', (code, signal) =>
+          child.once('exit', (code, signal) => {
+            // Closing the scoped bootstrap lets startup continue with the serving Workers.
+            if (child.killed) return;
             Deferred.doneUnsafe(
               stopped,
-              code === 0 && reportedReady
+              code === 0 && reportedReady && mode === 'serving'
                 ? Effect.void
                 : Effect.fail(failure(`Wrangler exited: ${signal ?? code}`)),
-            ),
-          );
+            );
+          });
           return { child, closed };
         },
         catch: failure,

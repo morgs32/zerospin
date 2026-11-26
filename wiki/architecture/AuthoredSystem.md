@@ -1,6 +1,6 @@
 ---
 title: Authored System and Worker Topology
-updated: 2026-11-21
+updated: 2026-11-26
 sources:
   - path: packages/cli/src/deploy/utils/makeSystemWorkerEntrypoint.ts
     sha: 2ad202edc88c4c0d65dc3decad9d2769cecc0662
@@ -18,8 +18,8 @@ sources:
     sha: 464b6a19fb8e99e018a436c93d6f7af29cd3e9e8
     lines: 1-58
   - path: packages/system-worker/src/SystemApi/preflightDeployment/preflightDeployment.ts
-    sha: 2089d5b16602384f5dcce65b843814ac8ffddee2
-    lines: 1-69
+    sha: 86b7d2fb36efe6bb772690f787f145ffbdbab03c
+    lines: 1-77
   - path: packages/system-worker/src/GatewayApi/getSystemApi/getSystemApi.ts
     sha: 1f7816b17d34dc679f33e0748fc9dc1b8c1f0f79
     lines: 1-36
@@ -165,8 +165,8 @@ sources:
     sha: 413214358a50dc89f0f0a96b4e75fe0beddbe91e
     lines: 1-43
   - path: packages/cli/src/dev/devFn.ts
-    sha: baa460dd5462fc644aadcc677d81ddc98be96bcd
-    lines: 1-41
+    sha: 1ab11b4adb8995ed332252181d960af1bcf9c769
+    lines: 1-45
   - path: packages/cli/src/seed/seedFn.ts
     sha: ea2a0a22ecea7018b6d251012e4c16be834082f8
     lines: 1-106
@@ -347,11 +347,11 @@ sources:
     sha: bc707836e213752bf36e609d22870b15ec4b8a75
     lines: 1-60
   - path: packages/system-worker/src/SystemApi/acceptSystemSpec/acceptSystemSpec.ts
-    sha: ce602c5e991195bdfad9b49df436a738a164e888
-    lines: 1-139
+    sha: 1f9812e42e301f234fdabd15bda4ffa0b010a68b
+    lines: 1-163
   - path: packages/system-worker/src/SystemRepo/SystemRepo.ts
-    sha: 9713ee2a7201a7a2a0a8c617eaa5e54fe3f09e3e
-    lines: 1-283
+    sha: 0872f4239eb04cf0a05ca0c0990db8d88a592ce9
+    lines: 1-699
   - path: packages/system-worker/src/SystemRepo/registerSystemSpec/registerSystemSpec.ts
     sha: b6417c63016febfa170d77b37e24a1fd4e3ccc0e
     lines: 1-44
@@ -572,11 +572,17 @@ sources:
     sha: e12d31845e0435ab1b82431fb464c3771414eaf4
     lines: 1-241
   - path: packages/cli/src/dev/openDevelopmentWorkspace.ts
-    sha: 8025ca0932efd86ead4d07e4b2a4211fef42fb39
-    lines: 1-321
+    sha: 6028cdf386588b7f67edfcc35b700f9ffdbd9fe3
+    lines: 1-367
+  - path: packages/cli/src/dev/readDevelopmentOwnerPins.ts
+    sha: 6f4149392bdfb9819be83c5fd71885adcb527d08
+    lines: 1-120
+  - path: packages/cli/src/dev/snapshotDevelopmentSystemRepo.ts
+    sha: 46e183f6ba55ce7f81ef176843184b6255b5a465
+    lines: 1-61
   - path: packages/cli/src/dev/openDevelopmentWorker.ts
-    sha: f0f9aeee6e3d7d06daed2b67eab92d3665886428
-    lines: 1-204
+    sha: 4601ed184c370af5aced650531b2c8dbff25ab8b
+    lines: 1-213
   - path: packages/cli/src/dev/initializeDevelopmentSystem.ts
     sha: 7a7ff64069eaed9f0953f889c8409d5aa3796859
     lines: 1-49
@@ -1184,8 +1190,8 @@ sources:
     sha: 8775ec91ccb2c4ec4616ed1c1a4588dc28ae3322
     lines: 10-32
   - path: packages/system-worker/src/SystemRepo/preflightAcceptedSystemSpec.ts
-    sha: d5cc12a73640f68079d9387532f115e4c0d9c26e
-    lines: 20-71
+    sha: 6bde6bbc1fdaff02dd45ac36887a48e544b6c4b5
+    lines: 1-112
   - path: packages/system-worker/src/AggregateActorVersionChain/aggregateActorVersionChainMigratableDORepoConfig.ts
     sha: 7ba6015c936c24c6a993eb7f31d859c07ae11bcc
     lines: 7-12
@@ -2448,69 +2454,85 @@ declared executable and owns the Durable Objects for that release.
 - [`getNativeSystemApi.ts:70-88`](../../packages/system-worker/src/getNativeSystemApi/getNativeSystemApi.ts#L70-L88) — binds an existing trusted System identity to native invocation and returns that same typed interface. Native callers supply a selection rather than transport callbacks or linked-envelope decoding.
 - [`executeServiceQuery.ts`](../../packages/system-worker/src/executeServiceQuery/executeServiceQuery.ts) — resolves the exact requested service release in the trusted System and dispatches a declarative read to its keyed ServiceVersionRepo.
 
-1. The `dev` command parses `--clean` and `--port` and mounts the development step.
-   - [`dev.tsx`](../../packages/cli/src/commands/dev.tsx) — passes both options to `DevStep`.
-2. The development step runs `devFn(...)` under Node services; the Effect loads and validates the project configuration before starting Wrangler.
-   - [`Dev.tsx`](../../packages/cli/src/dev/Dev.tsx) — supplies filesystem, path, and final services.
-   - [`devFn.ts`](../../packages/cli/src/dev/devFn.ts) — obtains `systemId` from the loaded configuration.
-
 ## zerospin dev
 
-One scoped CLI invocation builds the deployed Worker roles in a temporary
-workspace and starts them in one local Workerd session. The serving
-`SystemWorker` receives the generated SystemSpec and uses the same Durable
-Object placement and service bindings as deployment. Each start builds
-from the checkout. Restart to pick up source changes.
+The CLI preflights the candidate SystemSpec against a temporary copy of
+the selected history’s `SystemRepo` storage. It uses the accepted owner
+release pins to configure the serving `SystemWorker` and its Aggregate
+and Service release Workers. The serving processes open the active history.
+
+### Trigger
+
+1. Run `zerospin dev` from the configured project.
+   - [`dev.tsx:8-39`](../../packages/cli/src/commands/dev.tsx#L8-L39) — passes the clean, port, state directory and shared R2 options to `DevStep`.
+2. Start the scoped CLI workflow.
+   - [`Dev.tsx:15-27`](../../packages/cli/src/dev/Dev.tsx#L15-L27) — provides the Node filesystem, path and terminal services to `devFn(options)`.
 
 ```mermaid
 sequenceDiagram
   autonumber
-  participant Operator
   participant devFn
   participant openDevelopmentWorkspace
+  participant readDevelopmentOwnerPins
+  participant snapshotDevelopmentSystemRepo
   participant openDevelopmentWorker
-  participant Wrangler
   participant SystemApi
-  Operator->>devFn: zerospin dev
-  devFn->>devFn: loadDevelopmentProject(...)
+  participant SystemRepo
+  participant initializeDevelopmentSystem
   devFn->>openDevelopmentWorkspace: openDevelopmentWorkspace(...)
-  openDevelopmentWorkspace->>openDevelopmentWorkspace: openDevelopmentStorage(...)
-  devFn->>openDevelopmentWorker: openDevelopmentWorker(...)
-  openDevelopmentWorker->>Wrangler: wrangler deploy --dry-run for each entrypoint
-  openDevelopmentWorker->>Wrangler: wrangler dev --local with all configurations
-  Wrangler-->>openDevelopmentWorker: DEV_SERVER_READY
-  devFn->>SystemApi: systemApi.acceptSystemSpec()
-  devFn->>SystemApi: systemApi.initialize()
-  devFn-->>Operator: Ready
+  openDevelopmentWorkspace->>readDevelopmentOwnerPins: readDevelopmentOwnerPins(...)
+  readDevelopmentOwnerPins->>snapshotDevelopmentSystemRepo: snapshotDevelopmentSystemRepo(...)
+  readDevelopmentOwnerPins->>openDevelopmentWorker: openDevelopmentWorker(...), bootstrap
+  readDevelopmentOwnerPins->>SystemApi: api.preflightDeployment(...)
+  SystemApi->>SystemRepo: repo.preflightDeployment(...)
+  SystemRepo-->>SystemApi: Accepted owner release identities
+  SystemApi-->>readDevelopmentOwnerPins: Bootstrap version ID and catalog preflight result
+  readDevelopmentOwnerPins-->>openDevelopmentWorkspace: Validated pins, bootstrap stopped and snapshot removed
+  openDevelopmentWorkspace-->>devFn: Serving configurations and persistence path
+  devFn->>openDevelopmentWorker: openDevelopmentWorker(...), serving
+  openDevelopmentWorker-->>devFn: Serving API URL
+  devFn->>initializeDevelopmentSystem: initializeDevelopmentSystem(...)
+  initializeDevelopmentSystem->>SystemApi: systemApi.acceptSystemSpec()
+  initializeDevelopmentSystem->>SystemApi: systemApi.initialize()
 ```
 
 ## Annotated workflow steps
 
-1. Run scoped development with clean, port, state directory and shared R2 options.
-   - [`dev.tsx:8-39`](../../packages/cli/src/commands/dev.tsx#L8-L39) — parses dev options and passes them to `DevStep`.
-2. Load authored configuration and the exact owner release sources.
-   - [`loadDevelopmentProject.ts:76-82`](../../packages/cli/src/dev/loadDevelopmentProject.ts#L76-L82) — resolves registered release source files and compiles the SystemSpec.
-3. Generate Worker entrypoints and bindings.
-   - [`openDevelopmentWorkspace.ts:43-156`](../../packages/cli/src/dev/openDevelopmentWorkspace.ts#L43-L156) — uses deployment config builders for the root, Agent and owner release Workers and attaches the serving SystemSpec.
-4. Select a compatible local System history.
-   - [`openDevelopmentStorage.ts:27-38`](../../packages/cli/src/dev/openDevelopmentStorage.ts#L27-L38) — refuses an incompatible layout and directs the operator to a fresh `--state-dir`.
-5. Start the scoped Worker session.
-   - [`devFn.ts:30-39`](../../packages/cli/src/dev/devFn.ts#L30-L39) — races startup and serving against the owned stop signal.
-6. Bundle each Worker from the checkout.
-   - [`openDevelopmentWorker.ts:54-79`](../../packages/cli/src/dev/openDevelopmentWorker.ts#L54-L79) — compiles checkout sources and text modules into the temporary workspace with no upload.
-7. Run all Workers in one local Workerd session.
-   - [`openDevelopmentWorker.ts:124-137`](../../packages/cli/src/dev/openDevelopmentWorker.ts#L124-L137) — passes all generated configs to one local Wrangler process.
-8. Wait for Wrangler's readiness notification.
-   - [`openDevelopmentWorker.ts:148-166`](../../packages/cli/src/dev/openDevelopmentWorker.ts#L148-L166) — resolves the serving API URL from the ready IPC message.
-9. Ask the serving SystemApi to accept the SystemSpec.
-   - [`initializeDevelopmentSystem.ts:15-30`](../../packages/cli/src/dev/initializeDevelopmentSystem.ts#L15-L30) — acquires the local capability with `sk_dev` and verifies acceptance.
-10. Initialize the local System.
-    - [`initializeDevelopmentSystem.ts:31-39`](../../packages/cli/src/dev/initializeDevelopmentSystem.ts#L31-L39) — waits for initialization after acceptance.
-11. Report readiness.
-    - [`initializeDevelopmentSystem.ts:40-48`](../../packages/cli/src/dev/initializeDevelopmentSystem.ts#L40-L48) — displays the local URL after startup succeeds.
-
-The development scope closes Wrangler before removing generated configs
-and bundles. Local System storage persists across compatible restarts.
+1. Load the project and open its development workspace.
+   - [`devFn.ts:30-39`](../../packages/cli/src/dev/devFn.ts#L30-L39) — passes the configured port, project and CLI options into startup.
+2. Open the selected persistence directory and prepare a bootstrap SystemWorker with an empty pin list.
+   - [`openDevelopmentWorkspace.ts:263-276`](../../packages/cli/src/dev/openDevelopmentWorkspace.ts#L263-L276) — opens the System-specific history under the chosen state directory.
+   - [`openDevelopmentWorkspace.ts:324-336`](../../packages/cli/src/dev/openDevelopmentWorkspace.ts#L324-L336) — writes the bootstrap configuration and passes its version ID and persistence path to the catalog reader.
+3. Back up only the SystemRepo object databases into the temporary workspace. This supplies the captured catalog and KV storage markers while leaving the active history's alarm scheduler and application namespaces out of the bootstrap.
+   - [`readDevelopmentOwnerPins.ts:45-60`](../../packages/cli/src/dev/readDevelopmentOwnerPins.ts#L45-L60) — creates the scope-owned temporary directory before populating it, so the bootstrap child closes before the directory is removed.
+   - [`snapshotDevelopmentSystemRepo.ts:10-33`](../../packages/cli/src/dev/snapshotDevelopmentSystemRepo.ts#L10-L33) — requires the configured SystemRepo namespace when an existing SystemRepo directory is present. An uninitialized history supplies an empty catalog.
+   - [`snapshotDevelopmentSystemRepo.ts:34-60`](../../packages/cli/src/dev/snapshotDevelopmentSystemRepo.ts#L34-L60) — excludes the namespace alarm metadata, opens each object database read-only and takes a SQLite online backup under the private persistence path.
+4. Start the bootstrap SystemWorker with the copied catalog.
+   - [`readDevelopmentOwnerPins.ts:61-73`](../../packages/cli/src/dev/readDevelopmentOwnerPins.ts#L61-L73) — passes the backup persistence path and a private Wrangler registry.
+5. Preflight the candidate SystemSpec.
+   - [`readDevelopmentOwnerPins.ts:74-80`](../../packages/cli/src/dev/readDevelopmentOwnerPins.ts#L74-L80) — authenticates the local System API and submits the System ID and candidate.
+6. Read the SystemRepo catalog in the temporary copy.
+   - [`preflightDeployment.ts:32-59`](../../packages/system-worker/src/SystemApi/preflightDeployment/preflightDeployment.ts#L32-L59) — checks the System ID and name before calling the identified SystemRepo.
+7. Return the retained pins, or an empty list for a fresh history.
+   - [`SystemRepo.ts:470-485`](../../packages/system-worker/src/SystemRepo/SystemRepo.ts#L470-L485) — validates the proposed hash and returns an empty list when the catalog is empty.
+   - [`preflightAcceptedSystemSpec.ts:92-111`](../../packages/system-worker/src/SystemRepo/preflightAcceptedSystemSpec.ts#L92-L111) — requires consistent pins across retained snapshots and checks compatibility with the candidate.
+8. Identify the SystemWorker that supplied the catalog result.
+   - [`preflightDeployment.ts:59-71`](../../packages/system-worker/src/SystemApi/preflightDeployment/preflightDeployment.ts#L59-L71) — returns its bootstrap flag, version ID and accepted release identities.
+9. Validate the response, stop the bootstrap process and remove its private persistence directory before serving.
+   - [`readDevelopmentOwnerPins.ts:93-120`](../../packages/cli/src/dev/readDevelopmentOwnerPins.ts#L93-L120) — validates the bootstrap version and System ID before returning the pins from its scope.
+   - [`openDevelopmentWorker.ts:191-198`](../../packages/cli/src/dev/openDevelopmentWorker.ts#L191-L198) — waits for the Wrangler child to close on scope release.
+10. Configure the serving SystemWorker and every declared owner release using the same selected pins.
+   - [`openDevelopmentWorkspace.ts:337-365`](../../packages/cli/src/dev/openDevelopmentWorkspace.ts#L337-L365) — reuses each accepted release’s exact pin. A new release gets a fresh version ID and the candidate SystemSpec hash. Both the SystemWorker snapshot and the owner configuration receive those values.
+11. Start the serving SystemWorker, AgentWorker and owner release Workers.
+    - [`openDevelopmentWorker.ts:130-144`](../../packages/cli/src/dev/openDevelopmentWorker.ts#L130-L144) — passes the serving configurations and active persistence path to Wrangler.
+12. Wait for Wrangler to report the serving API URL.
+    - [`openDevelopmentWorker.ts:155-173`](../../packages/cli/src/dev/openDevelopmentWorker.ts#L155-L173) — resolves the URL from the child's readiness message.
+13. Open the serving System API.
+    - [`initializeDevelopmentSystem.ts:13-17`](../../packages/cli/src/dev/initializeDevelopmentSystem.ts#L13-L17) — requests the local administrative capability from the serving URL.
+14. Accept the generated SystemSpec and its owner pins.
+    - [`acceptSystemSpec.ts:123-131`](../../packages/system-worker/src/SystemApi/acceptSystemSpec/acceptSystemSpec.ts#L123-L131) — passes the serving snapshot and pins to `SystemRepo.registerSystemSpec`.
+15. Initialize the System and report readiness.
+    - [`initializeDevelopmentSystem.ts:31-41`](../../packages/cli/src/dev/initializeDevelopmentSystem.ts#L31-L41) — prints the ready message after initialization succeeds.
 
 ## zerospin deploy
 

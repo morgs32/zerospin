@@ -94,17 +94,23 @@ App Store approval of downloaded System logic has not been established.
 
 ## Local backend
 
-`dev` loads the project and its `ownerReleaseSources`, resolves local
-environment bindings, and builds the Worker executables from the checkout.
-Wrangler runs `SystemWorker`, every registered Aggregate and Service
-release Worker, and `AgentWorker` in one local Workerd session with their
-deployed roles and bindings. `SystemWorker` accepts the generated SystemSpec
-and initializes the System before the CLI reports readiness. Restart to
-build from edited declarations or application Wrangler configuration.
+Use Node.js 24 or newer for local backend development.
+`dev` builds the project’s `SystemWorker`, registered Aggregate and Service
+release Workers, and `AgentWorker` from the checkout. Restart to pick up
+edited declarations or application Wrangler configuration.
+
+To restart and keep your data, run `zerospin dev` again with the same state
+directory and omit `--clean`. Before starting the serving Workers, the CLI checks
+the candidate SystemSpec against a temporary copy of the active history’s
+SystemRepo catalog. Each previously accepted owner release keeps its Worker
+version ID and original SystemSpec hash. Each new owner release receives a
+new version ID. The CLI reports
+readiness after the serving `SystemWorker` accepts the SystemSpec and
+initializes the System.
 
 Port selection uses the explicit `--port` first, then `ZEROSPIN_PORT`; otherwise the development runtime chooses its default. Both configured port forms must be integers from 1 to 65535. `--clean` defaults to false.
 
-Local persistence lives under `.wrangler/zerospin/dev-worker/<encoded-systemId>`. Use `--state-dir <directory>` to change the parent of `<encoded-systemId>`. The project directory supplies `zerospin.config.ts` and development bindings. Ordinary restarts reuse the active development history and its backend storage. An explicit `--clean` publishes a fresh history under `.zerospin-histories`, records the histories it replaces, and retires the previous System-owned backend data. The authenticated local session snapshot identifies the active history so a returning browser can select fresh storage even if its previous Node database is unreadable. A browser with no previously verified history preserves its original storage. Other Systems, browser profiles and app drafts keep their own data.
+Local persistence lives under `.wrangler/zerospin/dev-worker/<encoded-systemId>`. Use `--state-dir <directory>` to change the parent of `<encoded-systemId>`. The project directory supplies `zerospin.config.ts` and development bindings. An explicit `--clean` publishes a fresh history under `.zerospin-histories`, records the histories it replaces, and retires the previous System-owned backend data. The authenticated local session snapshot identifies the active history so a returning browser can select fresh storage even if its previous Node database is unreadable. A browser with no previously verified history preserves its original storage. Other Systems, browser profiles and app drafts keep their own data.
 
 `dev` checks the Worker layout before opening local state. If an earlier
 co-located or split-Worker layout is present, startup refuses the directory,
