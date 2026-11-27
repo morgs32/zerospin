@@ -7,15 +7,20 @@ updated: 2026-11-27
 
 ## Media Library (design)
 
-Media Library is an optional Zerospin module for uploading media. The System
-imports `mediaLibrary` from `@zerospin/media-library/server` and installs it
-with `modules: [mediaLibrary]`. Uploads use the System API URL provided through
-`ZerospinApiUrl`. An Actor release uses the same import to declare
-`capabilities: [mediaLibrary.capabilities.upload]`. This grant is a plain
-declaration. The upload handler owns the R2 binding.
+Media Library is an optional Zerospin module for uploading media. A System
+can install it for two named Services, such as `avatars` and `attachments`.
+In the proposed API, the System imports `makeMediaLibrary` from
+`@zerospin/media-library/server`, constructs each installation with its
+Service definition, and declares `modules: [avatars, attachments]`.
+An Actor release declares an upload grant for each Service it may use.
+For example, `capabilities: [avatars.capabilities.upload]` grants upload
+access to `avatars` alone. The grant is a plain declaration. Uploads use the
+System API URL provided through `ZerospinApiUrl`. The upload handler owns the
+R2 binding for the selected installation.
 
 In the username example, the app-authored picker imports `upload` from
-`@zerospin/media-library/browser` and calls `upload({ session, file })`. The
+`@zerospin/media-library/browser` and calls
+`upload({ session, service: avatarsService, file })`. The
 handler checks the grant on the authenticated session’s exact Actor release,
 takes the `aggregateId` from that session, reserves the asset, writes the bytes
 to R2, and marks the asset ready before returning its `assetId`. The module
@@ -23,7 +28,7 @@ handles upload retries.
 
 Media Library exports its Service definition and a versioned contract that
 returns the asset’s recorded owning Aggregate, readiness, and content type.
-The app author chooses the Service release in `makeCommandOperation` and
+The app author chooses the named Service and release in `makeCommandOperation` and
 writes the continuation that uses those facts. In username, the User Aggregate
 can select any ready image it owns, including one from an earlier upload.
 
