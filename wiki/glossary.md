@@ -24,7 +24,13 @@ An Actor release grants access to the exact upload RPC with
 `ZerospinApiUrl`. The authenticated session’s Actor grant resolves that call
 to `avatars@1`. Its `ServiceReleaseWorker` uses the session’s `aggregateId`,
 reserves the asset, writes the bytes through `env.AVATARS`, and marks the
-asset ready before returning its `assetId`. Media Library handles upload retries.
+asset ready before returning its `assetId`.
+
+`avatars.upload` accepts an optional `assetId`. When omitted, the browser
+generates one ID per call and reuses it for internal retries. A picker can
+generate the ID when the user chooses a file and pass it on each attempt.
+A matching retry then returns the same ready asset even if the earlier
+response was lost. Different bytes under the same ID produce a conflict.
 
 The same `avatars` definition can be a `makeCommandOperation` destination.
 The app author chooses the Service release, calls the library’s versioned
