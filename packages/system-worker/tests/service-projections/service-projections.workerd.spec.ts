@@ -1,7 +1,11 @@
-import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
+import {
+  captureSelections,
+  makeQueryDbVersion,
+} from '@zerospin/core/models/make/makeQueryDbVersion';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import * as shapeIds from '@zerospin/shapes';
 import {
+  evictDurableObject,
   reset,
   runDurableObjectAlarm,
   runInDurableObject,
@@ -20,6 +24,7 @@ import { ServiceActorVersionRepo } from '../../src/ServiceActorVersionRepo/Servi
 import { serviceActorVersionRepoNameUtils } from '../../src/ServiceActorVersionRepo/serviceActorVersionRepoName.ts';
 import { ServiceAgentVersionChain } from '../../src/ServiceAgentVersionChain/ServiceAgentVersionChain.ts';
 import type { ServiceAgentVersionRepo } from '../../src/ServiceAgentVersionRepo/ServiceAgentVersionRepo.ts';
+import { serviceVersionRepoNameUtils } from '../../src/ServiceVersionRepo/serviceVersionRepoName.ts';
 import * as workerConfiguration from '../../src/workerConfiguration/workerConfiguration.ts';
 import {
   recordReservationWorkRequests,
@@ -98,6 +103,7 @@ it.each(['actor', 'agent'] as const)(
     }
     await projection.awaitStartup();
     if (recipient === 'actor') {
+      await runDurableObjectAlarm(projection);
       await runInDurableObject(history, (_, { storage }) =>
         storage.deleteAlarm(),
       );
@@ -197,7 +203,11 @@ it.each(['actor', 'agent'] as const)(
         head: db.select().from(schema.materializationHead).all(),
         outbox: db.select().from(schema.exposedCommandOutbox).all(),
       })),
-    ).toEqual({ resources: [], head: [], outbox: [] });
+    ).toMatchObject({
+      resources: [],
+      head: recipient === 'actor' ? [{ serviceIndex: 0 }] : [],
+      outbox: [],
+    });
 
     await runInDurableObject(projection, ({ db }: IProjection) => {
       db.run(sql`DROP TRIGGER reject_selected_publication`);
@@ -297,6 +307,222 @@ it.each(['actor', 'agent'] as const)(
     });
   },
 );
+
+it('resumes paging across an owner write and publishes untouched rows when membership changes', async () => {
+  const key = {
+    systemId: 'sys_servicePublication',
+    serviceName: 'reservations',
+    serviceVersion: 1,
+    actorName: 'operator',
+    actorVersion: 1,
+    actorPath: '/one',
+  };
+  const source = env.SERVICE_CHAIN.getByName(
+    'sc_sys_servicePublication/reservations',
+  );
+  async function createReservation(
+    serviceIndex: number,
+    reservationId: string,
+  ) {
+    expect(
+      (
+        await source.admitFromServiceChain({
+          source: { systemId: key.systemId, serviceName: key.serviceName },
+          position: { sourceIndex: serviceIndex, operationIndex: 0 },
+          command: {
+            kind: 'system',
+            id: `cmd_import${serviceIndex}`,
+            serviceName: key.serviceName,
+            serviceVersion: 1,
+            commandName: 'createReservation',
+            contractVersion: 1,
+            payload: JSON.stringify({ reservationId, expiresAt: 60_000 }),
+          },
+        })
+      ).result._tag,
+    ).toBe('Success');
+    expect(
+      (await source.executeCommandsThrough(serviceIndex)).result._tag,
+    ).toBe('Success');
+  }
+
+  // An existing reservation becomes visible when the actor's membership row arrives.
+  const operator = system.services.reservations.releases[1].actors.operator;
+  const selection = captureSelections(operator.db, {
+    reservation: operator.db.query.reservation.findMany({
+      where: {
+        RAW: row =>
+          sql`${row.id} <> 'rsv_member' AND EXISTS (SELECT 1 FROM "reservation" WHERE "id" = 'rsv_member')`,
+      },
+    }),
+  }).reservation;
+  vi.spyOn(operator.capturedSelections.reservation, 'all').mockImplementation(
+    selection.all,
+  );
+  await createReservation(1, 'rsv_import');
+  const owner = env.SERVICE_VERSION_REPO.getByName(
+    Effect.runSync(serviceVersionRepoNameUtils.makeName(key)),
+  );
+  await runInDurableObject(owner, instance => {
+    const read = instance.readPage.bind(instance);
+    const prototype: Pick<typeof instance, 'readPage'> =
+      Object.getPrototypeOf(instance);
+    vi.spyOn(prototype, 'readPage').mockImplementationOnce(async cursor => {
+      const page = await read(cursor);
+      if (page.result._tag === 'Failure') return page;
+      expect(page.result.success.rows).toHaveLength(1);
+      return {
+        ...page,
+        result: {
+          ...page.result,
+          success: { ...page.result.success, checkpoint: null },
+        },
+      };
+    });
+  });
+  const actor = env.SERVICE_ACTOR_VERSION_REPO.getByName(
+    Effect.runSync(serviceActorVersionRepoNameUtils.makeName(key)),
+  );
+  await actor.awaitStartup();
+  await runDurableObjectAlarm(actor);
+  expect((await actor.getInitializationStatus()).result).toMatchObject({
+    success: { status: 'initializing' },
+  });
+  expect(
+    await runInDurableObject(actor, ({ db, schema }) => ({
+      staged: db.select().from(schema.resourceChangeIndex).all().length,
+      resources: db.select().from(resources).all().length,
+      cursor: db.select().from(schema.actorEnrollment).get()?.resourceId,
+    })),
+  ).toEqual({ staged: 1, resources: 0, cursor: 'rsv_import' });
+
+  await createReservation(2, 'rsv_duringImport');
+  await evictDurableObject(actor);
+  vi.spyOn(
+    ServiceActorVersionChain.prototype,
+    'notifyReady',
+  ).mockRejectedValueOnce(new Error('Ready acknowledgement lost'));
+  await actor.awaitStartup();
+  await expect(runDurableObjectAlarm(actor)).rejects.toThrow();
+  expect((await actor.getInitializationStatus()).result).toMatchObject({
+    success: { status: 'ready' },
+  });
+  await evictDurableObject(actor);
+  await actor.awaitStartup();
+  await runDurableObjectAlarm(actor);
+  expect(
+    await runInDurableObject(actor, ({ db, schema }) => ({
+      imported: db
+        .select()
+        .from(resources)
+        .all()
+        .map(resource => resource.id)
+        .sort(),
+      staged: db.select().from(schema.resourceChangeIndex).all().length,
+      enrollment: db.select().from(schema.actorEnrollment).get(),
+    })),
+  ).toMatchObject({
+    imported: ['rsv_duringImport', 'rsv_import'],
+    staged: 0,
+    enrollment: { caughtUpThrough: 2, ready: true, notified: true },
+  });
+
+  const history = env.SERVICE_ACTOR_VERSION_CHAIN.getByName(
+    Effect.runSync(serviceActorVersionChainNameUtils.makeName(key)),
+  );
+  expect(
+    (await history.getCheckpoint({ serviceIndex: 2 })).result,
+  ).toMatchObject({ success: { serviceIndex: 2 } });
+  await createReservation(3, 'rsv_member');
+  await expect
+    .poll(async () => {
+      const { result } = await runInDurableObject(history, instance =>
+        instance.getBrowserCommands({
+          afterServiceIndex: 2,
+          models: { reservation: true },
+        }),
+      );
+      if (result._tag === 'Failure') throw new Error(result.failure.code);
+      return result.success.commands.map(({ serviceIndex, delta }) => ({
+        serviceIndex,
+        visible: delta.upserted.map(resource => resource.id).sort(),
+        deleted: delta.deleted,
+      }));
+    })
+    .toEqual([
+      {
+        serviceIndex: 3,
+        visible: ['rsv_duringImport', 'rsv_import'],
+        deleted: [],
+      },
+    ]);
+});
+
+it('reports a conflicting first checkpoint as a terminal initialization failure', async () => {
+  const key = {
+    systemId: 'sys_servicePublication',
+    serviceName: 'reservations',
+    serviceVersion: 1,
+    actorName: 'operator',
+    actorVersion: 1,
+    actorPath: '/one',
+  };
+  const actor = env.SERVICE_ACTOR_VERSION_REPO.getByName(
+    Effect.runSync(serviceActorVersionRepoNameUtils.makeName(key)),
+  );
+  const history = env.SERVICE_ACTOR_VERSION_CHAIN.getByName(
+    Effect.runSync(serviceActorVersionChainNameUtils.makeName(key)),
+  );
+  const prior = { caughtUpThrough: 1, dispositionChainHash: 'a'.repeat(64) };
+  expect((await history.initializeCheckpoint(prior)).result._tag).toBe(
+    'Success',
+  );
+  await actor.awaitStartup();
+  await runDurableObjectAlarm(actor);
+  expect((await actor.getInitializationStatus()).result).toMatchObject({
+    success: { status: 'failed', code: 'actor-initial-checkpoint-conflict' },
+  });
+  expect(
+    (await history.getCheckpoint({ serviceIndex: 1 })).result,
+  ).toMatchObject({
+    success: {
+      serviceIndex: 1,
+      dispositionChainHash: prior.dispositionChainHash,
+    },
+  });
+});
+
+it('reports a SQLite constraint conflict during final install and preserves the existing head', async () => {
+  const actor = env.SERVICE_ACTOR_VERSION_REPO.getByName(
+    Effect.runSync(
+      serviceActorVersionRepoNameUtils.makeName({
+        systemId: 'sys_servicePublication',
+        serviceName: 'reservations',
+        serviceVersion: 1,
+        actorName: 'operator',
+        actorVersion: 1,
+        actorPath: '/one',
+      }),
+    ),
+  );
+  const existing = {
+    singletonId: 1,
+    serviceIndex: 3,
+    dispositionChainHash: 'b'.repeat(64),
+  };
+  await runInDurableObject(actor, ({ db, schema }) => {
+    db.insert(schema.materializationHead).values(existing).run();
+  });
+  await runDurableObjectAlarm(actor);
+  expect((await actor.getInitializationStatus()).result).toMatchObject({
+    success: { status: 'failed', code: 'actor-resource-install-conflict' },
+  });
+  expect(
+    await runInDurableObject(actor, ({ db, schema }) =>
+      db.select().from(schema.materializationHead).all(),
+    ),
+  ).toEqual([existing]);
+});
 
 it('constructs AggregateSessionApi with snapshot access and no administrative Service reads', () => {
   const api = new AggregateSessionApi({

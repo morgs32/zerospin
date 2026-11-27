@@ -3,6 +3,8 @@ import { CommandResolutionSchema } from '@zerospin/core/contracts/CommandResolut
 import { makeDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { makeTable, primitives } from '@zerospin/shapes';
 
+import { actorEnrollmentDbConfig } from '../projection/actorEnrollmentDbConfig.js';
+
 const materializationHead = makeTable({
   name: 'materializationHead',
   shape: {
@@ -15,6 +17,7 @@ const materializationHead = makeTable({
 /** Actor resources, checkpoint and complete pending publication commit together. */
 export const aggregateProjectionDbConfig = makeDbConfig({
   tables: {
+    ...actorEnrollmentDbConfig.tables,
     exposedCommandOutbox: makeTable({
       name: 'exposedCommandOutbox',
       shape: {

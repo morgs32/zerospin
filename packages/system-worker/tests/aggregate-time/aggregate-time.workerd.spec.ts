@@ -1010,7 +1010,7 @@ it('bounds Aggregate resource pages in serialized bytes and advances past an ove
     });
     const first = marker('a' + '"'.repeat(300_000));
     const second = marker('b' + '"'.repeat(300_000));
-    db.insert(schema.resourceChanges).values([first, second]).run();
+    db.insert(schema.resourceChangeIndex).values([first, second]).run();
     const page = read(null);
     expect(page.rows.map(row => row.resourceId)).toEqual([first.resourceId]);
     expect(page.checkpoint).toBeNull();
@@ -1022,7 +1022,7 @@ it('bounds Aggregate resource pages in serialized bytes and advances past an ove
     ]);
     const oversized = marker('z' + '"'.repeat(524_288));
     const tail = marker('zz');
-    db.insert(schema.resourceChanges).values([oversized, tail]).run();
+    db.insert(schema.resourceChangeIndex).values([oversized, tail]).run();
     const singleton = read(second);
     expect(singleton.rows.map(row => row.resourceId)).toEqual([
       oversized.resourceId,

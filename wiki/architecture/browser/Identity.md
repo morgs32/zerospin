@@ -214,9 +214,7 @@ Agent snapshots use the separate `AggregateAgentSessionSnapshotSchema`: their `o
 2. The SharedWorker validates its registered declaration/lock and independently invokes this incoming attachment's admission callback. Backend admission and session authorization retain their existing exact release and Actor gates.
    - [`makeAggregateSharedWorker.ts:146-165`](../../../packages/browser/src/AggregateNode/makeAggregateSharedWorker.ts#L146-L165) — checks declaration/routing scope before discovery and credential acquisition.
    - [`makeServiceSharedWorker.ts:156-175`](../../../packages/browser/src/ServiceNode/makeServiceSharedWorker.ts#L156-L175) — performs the corresponding Service request validation before discovery.
-3. The returned backend session capability captures an authenticated snapshot. The SharedWorker uses its complete verified identity to select a Node, retaining the proof for initial attachment.
-   - [`resolveAggregateNode.ts:61-88`](../../../packages/browser/src/AggregateNode/resolveAggregateNode.ts#L61-L88) — checks selection/claims and retains the verified identity, environment and baseline.
-   - [`resolveServiceNode.ts:50-70`](../../../packages/browser/src/ServiceNode/resolveServiceNode.ts#L50-L70) — retains the corresponding Service snapshot proof and admission value.
+3. The backend session capability issues a ticket with the complete verified claims. The SharedWorker checks them to select the bound Node. On a new connection, the actor Chain signals readiness before a fresh Node requests its snapshot. [Aggregate resolution](../../../packages/browser/src/AggregateNode/resolveAggregateNode.ts) · [Service resolution](../../../packages/browser/src/ServiceNode/resolveServiceNode.ts)
 
 The service sequence shows the release, actor and session gates. Aggregate access
 delegates authorization to its exact AggregateVersionRepo and requests the parallel
@@ -343,13 +341,13 @@ state and a newly invoked credentials provider cannot supply command identity.
 
 ## Connected routing and authenticated storage
 
-A connected `routingKey` selects a SharedWorker host for one exact declaration/backend request; Aggregate routing also includes the requested aggregate ID. This unverified routing fact grants no access to an identity's Node. After its own snapshot proof, each attachment joins an owner keyed by the complete authenticated `sessionKey`. Distinct full claims retain separate SQLite databases, pending commands, synchronization, diagnostics and sign-out state inside that host. Connected database and exclusive-lease names still contain the compiled `sharedWorkerVersion`; this is not cross-build persistence.
+A connected `routingKey` selects a SharedWorker host for one exact declaration/backend request; Aggregate routing also includes the requested aggregate ID. This unverified routing fact grants no access to an identity's Node. After verifying its own ticket claims, each attachment joins an owner keyed by the complete authenticated `sessionKey`. Distinct full claims retain separate SQLite databases, pending commands, synchronization, diagnostics and sign-out state inside that host. Connected database and exclusive-lease names still contain the compiled `sharedWorkerVersion`; this is not cross-build persistence.
 
 - [`sharedWorkerNames.ts:7-27`](../../../packages/browser/src/sharedWorkerNames.ts#L7-L27) — constructs connected host names from routing keys while Standalone keeps its session-key name.
 - [`makeAggregateSharedWorker.ts:166-185`](../../../packages/browser/src/AggregateNode/makeAggregateSharedWorker.ts#L166-L185) — derives the authenticated key, checks revocation and reserves only that identity entry.
 - [`nodeStorageNamespaces.ts:3-8`](../../../packages/browser/src/Node/nodeStorageNamespaces.ts#L3-L8) — constructs version-specific database names from authenticated session keys, independently of host routing.
 
-Normal attachment consumes the host's own verified snapshot instead of asking a registered provider to authenticate again. `makeNodeAuthentication` still races proven providers for future reconnects; that shared provider mechanism cannot establish an incoming attachment's initial authority. Fresh storage installs the baseline once. Retained storage keeps its Node ID, original commands and checkpoint; recovery still requests a producer-specific snapshot when it needs the private completion prefix.
+Each online attachment authenticates with its own provider before joining a Node. `makeNodeAuthentication` still races proven providers for future reconnects; that shared provider mechanism cannot establish an incoming attachment's initial authority. Fresh storage installs the baseline once. Retained storage keeps its Node ID, original commands and checkpoint; recovery still requests a producer-specific snapshot when it needs the private completion prefix.
 
 - [`makeAggregateWorkerRuntime.ts:824-847`](../../../packages/browser/src/AggregateNode/makeAggregateWorkerRuntime.ts#L824-L847) — registers a proved attachment's provider and selects its initial proof unless recovery invalidated it.
 - [`makeServiceWorkerRuntime.ts:719-742`](../../../packages/browser/src/ServiceNode/makeServiceWorkerRuntime.ts#L719-L742) — preserves Service's corresponding reconnect provider and initial-proof distinction.
@@ -365,7 +363,7 @@ and connected SharedWorker hosts observe the change. A mounted facade remains
 bound to its original revision.
 
 For an online attachment, the selected Actor authenticates fresh credentials.
-The browser matches the snapshot's verified `claims.userId` to the selection.
+The browser matches the ticket's verified `claims.userId` to the selection.
 Publishing a verified discovery entry and its request-to-identity reference
 rechecks the captured revision in the same transaction. An Aggregate reference
 also covers the requested Aggregate address. The full verified claims still

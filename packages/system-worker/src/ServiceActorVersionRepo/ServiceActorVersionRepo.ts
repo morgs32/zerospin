@@ -1,10 +1,8 @@
 import type { IServiceSessionSnapshot } from '@zerospin/core/serviceSession/types';
+import { System } from '@zerospin/core/system/System';
+import { getByKeyOrThrow } from '@zerospin/core/utils/getByKeyOrThrow';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
-import {
-  ensureZerospinError,
-  type IZerospinError,
-  type IZerospinErrorJson,
-} from '@zerospin/error';
+import { type IZerospinError, type IZerospinErrorJson } from '@zerospin/error';
 import type { IRpcEnvelope } from '@zerospin/logger';
 import { DurableObject, RpcTarget } from 'cloudflare:workers';
 import * as Cause from 'effect/Cause';
@@ -13,9 +11,17 @@ import * as Exit from 'effect/Exit';
 
 import { makeMigratableDORepo } from '../makeMigratableDORepo/makeMigratableDORepo.js';
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
+import {
+  getServiceActorVersionChain,
+  getServiceVersionChain,
+} from '../ownerOperations/releaseRepoNamespaces.js';
+import {
+  makeActorEnrollment,
+  type IActorInitializationStatus,
+} from '../projection/makeActorEnrollment.js';
 import { receiveProjectionPage } from '../projection/receiveProjectionPage.js';
-import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
 import { ServiceProjectionReposLive } from '../repoServices/ServiceProjectionReposLive.js';
+import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
 import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
@@ -32,6 +38,7 @@ import {
 } from '../serviceProjection/makeExposedCommandOutbox.js';
 import type { IServiceProjectionSubscriber } from '../serviceProjection/types.js';
 import type { ServiceVersionChain } from '../ServiceVersionChain/ServiceVersionChain.js';
+import { getServiceVersionRepo } from '../ServiceVersionRepo/getServiceVersionRepo.js';
 import { authoredReleaseRepoRuntime } from '../workerConfiguration/workerConfiguration.js';
 
 import { serviceActorVersionRepoMigratableDORepoConfig } from './serviceActorVersionRepoMigratableDORepoConfig.js';
@@ -67,6 +74,34 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
       background: promise => this.ctx.waitUntil(promise),
     });
 
+  readonly #enrollment = makeActorEnrollment({
+    db: this.db,
+    recoveryRegistry: this.recoveryRegistry,
+    storage: this.ctx.storage,
+    indexColumn: this.schema.materializationHead.serviceIndex,
+    models: Effect.gen({ self: this }, function* () {
+      const system = yield* System;
+      const release = yield* getByKeyOrThrow({
+        record: system.services[this.key.serviceName]?.releases ?? {},
+        key: this.key.serviceVersion,
+        recordKind: 'service versions',
+      });
+      return release.models;
+    }),
+    actor: this.key,
+    ownerRepo: getServiceVersionRepo({ key: this.key }),
+    actorChain: getServiceActorVersionChain({ key: this.key }),
+    versionChain: getServiceVersionChain({ key: this.key }),
+  });
+
+  getInitializationStatus(): Promise<
+    IRpcEnvelope<IActorInitializationStatus, IZerospinErrorJson>
+  > {
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      makeWorkerRpcEnvelope(Effect.sync(() => this.#enrollment.status())),
+    );
+  }
+
   #materializedIndex() {
     const table = this.schema.materializationHead;
     return this.db.select().from(table).get()?.serviceIndex ?? 0;
@@ -77,20 +112,13 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
     IZerospinError | IZerospinErrorJson
   > {
     return Effect.gen({ self: this }, function* () {
-      yield* this.#exposedCommandOutbox.drain(this.#materializedIndex()).pipe(
-        Effect.mapError(error =>
-          ensureZerospinError({
-            code: 'projection-history-publication-failed',
-            error,
-          }),
-        ),
-      );
+      yield* this.#enrollment.start();
+      if (this.#enrollment.status().status !== 'ready') return;
+      yield* this.#exposedCommandOutbox.drain(this.#materializedIndex());
       yield* Effect.promise(() =>
-        this.actorVersionRepoFanoutSubscriber(this.key).subscribe(),
+        this.actorVersionRepoFanoutSubscriber(this.key).catchup(),
       ).pipe(Effect.flatMap(readRpcEnvelope));
-    }).pipe(
-      Effect.ensuring(this.#exposedCommandOutbox.wake().pipe(Effect.exit)),
-    );
+    });
   }
 
   actorVersionRepoFanoutSubscriber(
@@ -105,11 +133,19 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
         managedRuntime: authoredReleaseRepoRuntime.managedRuntime,
         encodeRpcOutcome: makeWorkerRpcEnvelope,
         receive: ({ rows }) =>
-          receiveProjectionPage({
-            apply: applyEvaluatedCommands({ rows, db: this.db, key: this.key }),
-            outbox: this.#exposedCommandOutbox,
-            currentIndex: () => this.#materializedIndex(),
-          }),
+          this.#enrollment.requireReady().pipe(
+            Effect.andThen(
+              receiveProjectionPage({
+                apply: applyEvaluatedCommands({
+                  rows,
+                  db: this.db,
+                  key: this.key,
+                }),
+                outbox: this.#exposedCommandOutbox,
+                currentIndex: () => this.#materializedIndex(),
+              }),
+            ),
+          ),
       }).pipe(Effect.provide(ServiceProjectionReposLive)),
     );
     if (Exit.isSuccess(exit)) {
@@ -127,14 +163,18 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
     request: IServiceSnapshotRequest,
   ): Promise<IRpcEnvelope<IServiceSessionSnapshot, IZerospinErrorJson>> {
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
-      captureServiceSnapshot({
-        db: this.db,
-        key: this.key,
-        request,
-        publishThrough: serviceIndex =>
-          this.#exposedCommandOutbox.drain(serviceIndex),
-      }).pipe(Effect.provide(ServiceProjectionReposLive), effect =>
-        makeWorkerRpcEnvelope(effect),
+      this.#enrollment.requireReady().pipe(
+        Effect.andThen(
+          captureServiceSnapshot({
+            db: this.db,
+            key: this.key,
+            request,
+            publishThrough: serviceIndex =>
+              this.#exposedCommandOutbox.drain(serviceIndex),
+          }),
+        ),
+        Effect.provide(ServiceProjectionReposLive),
+        effect => makeWorkerRpcEnvelope(effect),
       ),
     );
   }

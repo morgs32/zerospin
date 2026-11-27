@@ -246,20 +246,11 @@ Admission advances admittedThroughPushIndex independently. Public aggregateIndex
 
 - [`NodeCommandCoverage.ts:6-29`](../../../packages/core/src/Node/NodeCommandCoverage.ts#L6-L29) — defines local submission correlation and the all-null/all-known Node allocation.
 
-## Initial snapshot proof and reconnect
+## Actor readiness and reconnect
 
-The connected page opens its known request-scoped host without making a snapshot request. The host authenticates each incoming attachment using its own callback and retains the resulting snapshot proof. The selected identity runtime passes that proof into synchronization, so normal first startup uses one authenticated snapshot followed by the existing ticket request. Aggregate and Service ticket creation reuse the credentials that produced the verified snapshot and bind the ticket to its full claims. Joining an already-live identity still requires the incoming attachment's own proof, but does not require another live socket. Request-count assertions are recorded separately from recovery in [Plan 284](../../archive/plans/284-plan-worker-owned-connected-session-discovery.md); this workflow does not establish a latency benchmark.
+Each online attachment obtains an authenticated ticket with its full claims. The SharedWorker selects the identity's Node and joins its live connection when available. A Node opening a connection presents its ticket, receives `initializing`, and waits for `ready`. The actor Chain registers the connection before it checks the actor Repo's durable readiness. [Aggregate resolution](../../../packages/browser/src/AggregateNode/resolveAggregateNode.ts) · [Service resolution](../../../packages/browser/src/ServiceNode/resolveServiceNode.ts) · [Actor socket](../../../packages/browser/src/Node/openActorSocket.ts)
 
-- [`resolveAggregateNode.ts:61-88`](../../../packages/browser/src/AggregateNode/resolveAggregateNode.ts#L61-L88) — retains the initial snapshot baseline/environment and verified admission after exact selection/claims verification.
-- [`makeAggregateWorkerRuntime.ts:832-844`](../../../packages/browser/src/AggregateNode/makeAggregateWorkerRuntime.ts#L832-L844) — reuses the host-produced proof unless recovery invalidated that initial preparation.
-- [`AggregateNodeSynchronization.ts:313-341`](../../../packages/browser/src/AggregateNode/AggregateNodeSynchronization.ts#L313-L341) — accepts supplied proof, reads retained producer metadata and reuses the verified admission for the Aggregate ticket.
-- [`ServiceNodeSynchronization.ts:273-301`](../../../packages/browser/src/ServiceNode/ServiceNodeSynchronization.ts#L273-L301) — accepts supplied proof and creates the Service ticket from its retained admission value.
-
-Retained Nodes keep their producer ID, pending commands, public checkpoint and `outcomeIndex` when attaching. Reconnect authenticates through proven providers and resumes those retained cursors. Recovery remains separate: it requires a fresh producer-specific snapshot for the private completion prefix and can perform additional verification. A reused `snapshot(null)` cannot replace that recovery proof or overwrite a retained baseline.
-
-- [`makeAggregateWorkerRuntime.ts:892-901`](../../../packages/browser/src/AggregateNode/makeAggregateWorkerRuntime.ts#L892-L901) — installs the initial snapshot only when retained metadata has no Aggregate checkpoint.
-- [`makeAggregateWorkerRuntime.ts:223-252`](../../../packages/browser/src/AggregateNode/makeAggregateWorkerRuntime.ts#L223-L252) — obtains and validates recovery snapshots for an explicit nullable Node ID.
-- [`makeServiceWorkerRuntime.ts:168-196`](../../../packages/browser/src/ServiceNode/makeServiceWorkerRuntime.ts#L168-L196) — retains Service's independent producer-specific recovery snapshot path.
+A fresh Node then fetches and installs its selected snapshot. The synchronization driver sends `resume` on that socket with the installed public and private checkpoints. A returning Node resumes its own durable checkpoints, producer ID, and pending commands. If a retained Node needs to recover missing resources or completion evidence, the runtime fetches a producer-specific snapshot. [Aggregate runtime](../../../packages/browser/src/AggregateNode/makeAggregateWorkerRuntime.ts) · [Service runtime](../../../packages/browser/src/ServiceNode/makeServiceWorkerRuntime.ts)
 
 Sign-out advances the origin's login revision and clears all resume references. Each connected host retires attachments bound to an earlier revision. Published APIs attempt signed-out delivery before detachment with bounded subscriber acknowledgement. The page latches sign-out and does not start new discovery on focus/pageshow; its namespace watcher uses authenticated storage identity rather than the host routing name.
 
@@ -323,7 +314,7 @@ public Agent socket lifecycle has independent verification under Plans 211 and 2
 - [`forwardSessionSocket.ts:99-138`](../../../packages/system-worker/src/SystemRepo/handleFetch/forwardSessionSocket.ts#L99-L138) — derives the Aggregate Actor/Agent Chain key from the retained lock and forwards Actor claims or the separate Agent origin in its family-specific trusted header.
 
 ServiceActorVersionChain stores exact admitted contract/model name selections in
-its three-column `connectionLocks` row and compact `awaiting-resume`, `replaying`
+its three-column `connectionLocks` row and compact `initializing`, `awaiting-resume`, `replaying`
 or `live` attachment state. It resolves those capabilities through its exact bound
 Service release. Attachment claims retain their encoded representation after
 authored-codec validation, so ordinary command authority and historical private
@@ -352,7 +343,12 @@ sequenceDiagram
   synchronization->>systemRepo: new WebSocket(...)
   systemRepo->>systemRepo: consumeSessionWebSocketTicket(...)
   systemRepo->>chain: owner.fetch(...)
-  synchronization->>chain: socket.send(...)
+  chain-->>synchronization: initializing, then ready
+  opt no durable Node checkpoint
+    synchronization->>sessionApi: getSnapshot(...)
+    synchronization->>node: install selected snapshot
+  end
+  synchronization->>chain: resume from installed checkpoint
   chain->>chain: replayServiceSocketCommands(...)
   chain-->>synchronization: tagged bounded commands
   chain-->>synchronization: replay-complete(public index, hash, outcome index)
@@ -363,19 +359,18 @@ sequenceDiagram
 ## Annotated workflow steps
 
 1. Request a ticket through the freshly authorized session capability.
-   - [`ServiceNodeSynchronization.ts:258-279`](../../../packages/browser/src/ServiceNode/ServiceNodeSynchronization.ts#L258-L279) — binds verified admission and obtains its ticket before opening the socket.
+   - [Service attachment](../../../packages/browser/src/ServiceNode/resolveServiceNode.ts) verifies the incoming attachment with its own credentials and obtains its ticket.
 
-2. Issue one canonical service admission only after exact selected-owner registration.
-   - [`createWebSocketTicket.ts:68-127`](../../../packages/system-worker/src/ServiceSessionApi/createWebSocketTicket/createWebSocketTicket.ts#L68-L127) — requires the exact registered Service Actor Chain before issuing its full lock, claims, owner/path and nullable Node admission.
+2. Issue the ticket for the authorized Service release, actor path, claims and session lock. This permits the socket to open the actor Chain on its first use. [Service ticket issuance](../../../packages/system-worker/src/ServiceSessionApi/createWebSocketTicket/createWebSocketTicket.ts)
 
 3. Retain only a random-secret hash with canonical admission and expiry.
    - [`createSessionWebSocketTicket.ts:44-74`](../../../packages/system-worker/src/SystemRepo/sessionWebSocketTickets/createSessionWebSocketTicket.ts#L44-L74) — validates admission before random bytes/hash generation and returns the secret only after ticket retention.
 
 4. Return the ticket through the authorized capability.
-   - [`createWebSocketTicket.ts:127-135`](../../../packages/system-worker/src/ServiceSessionApi/createWebSocketTicket/createWebSocketTicket.ts#L127-L135) — decodes the issuance envelope and returns the ticket Success result.
+   - [Service ticket issuance](../../../packages/system-worker/src/ServiceSessionApi/createWebSocketTicket/createWebSocketTicket.ts) returns the ticket and verified identity to the caller.
 
 5. Open only the matching ticket route.
-   - [`ServiceNodeSynchronization.ts:307-313`](../../../packages/browser/src/ServiceNode/ServiceNodeSynchronization.ts#L307-L313) — constructs the Service WebSocket route with the ticket as its only query parameter.
+   - [Actor socket](../../../packages/browser/src/Node/openActorSocket.ts) opens the family-specific WebSocket route with the ticket as its only query parameter.
    - [`handleFetch.ts:25-51`](../../../packages/system-worker/src/SystemRepo/handleFetch/handleFetch.ts#L25-L51) — rejects invalid method/path, upgrade or ticket query before consumption.
 
 6. Spend the matching-family ticket before decoding or forwarding.
@@ -387,8 +382,8 @@ sequenceDiagram
    - [`forwardSessionSocket.ts:58-89`](../../../packages/system-worker/src/SystemRepo/handleFetch/forwardSessionSocket.ts#L58-L89) — derives the Service Actor Chain key and full trusted headers from the spent admission.
    - [`forwardSessionSocket.ts:139-154`](../../../packages/system-worker/src/SystemRepo/handleFetch/forwardSessionSocket.ts#L139-L154) — calls owner.fetch outside SQL and returns a failure response if forwarding fails.
 
-8. Send the tagged public and private resume checkpoints.
-   - [`ServiceNodeSynchronization.ts:386-399`](../../../packages/browser/src/ServiceNode/ServiceNodeSynchronization.ts#L386-L399) — sends Node identity, outcomeIndex, serviceIndex and dispositionChainHash after socket open.
+8. Wait for actor readiness, install the selected snapshot when the Node has no durable checkpoint, and send the tagged public and private resume checkpoints on the same socket.
+   - [Service synchronization](../../../packages/browser/src/ServiceNode/ServiceNodeSynchronization.ts) sends the Node identity, outcomeIndex, serviceIndex and dispositionChainHash after readiness.
 
 9. Enter replay only from the awaiting-resume phase.
    - [`onMessage.ts:25-56`](../../../packages/system-worker/src/ServiceActorVersionChain/onMessage/onMessage.ts#L25-L56) — revalidates attachment/capabilities and dispatches strict resume only from awaiting-resume.

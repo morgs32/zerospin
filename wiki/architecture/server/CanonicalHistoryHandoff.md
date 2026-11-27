@@ -1,6 +1,6 @@
 ---
 title: Canonical History Handoff
-updated: 2026-11-24
+updated: 2026-11-27
 sources:
   - path: packages/owner-release-worker/src/ServiceVersionRepo/replayCommands/replayCommand.ts
     sha: f316f968dc6f5541684dce8c8cbf1507620e3433
@@ -148,7 +148,7 @@ sequenceDiagram
 
 1. `AggregateChain.onRepoStartup` records the predecessor and the instance's admitted position in each new release's replay subscriber row. For a nonzero branch, original execution stops at that index. Admission can continue up to its normal backlog limit. The recovery alarm opens the pending child even when it has no session. [Enrollment](../../../packages/system-worker/src/AggregateChain/onRepoStartup/onRepoStartup.ts) · [Original delivery](../../../packages/system-worker/src/AggregateChain/readDeliverableAggregateCommand.ts)
 2. `AggregateVersionRepo` reads the saved watermark and asks `AggregateChain.catchupAggregatePredecessor` to finish original execution and predecessor publication through it. Genesis needs no predecessor resources and can be installed on first access. [Predecessor initialization](../../../packages/owner-release-worker/src/AggregateVersionRepo/initializeAggregatePredecessor.ts)
-3. For `branchFrom`, the child calls `readAggregateBranchPage`. The predecessor seeks past the cursor on its change index and loads each represented model in a batch. The child stages each page with its cursor, then installs the model rows and materialization head in the final transaction. [Resource paging](../../../packages/system-worker/src/resourceBranch/readResourceBranchPage.ts) · [Transactional import](../../../packages/system-worker/src/resourceBranch/importBranchPage.ts)
+3. For `branchFrom`, the child calls `readAggregateBranchPage`. The predecessor seeks past the cursor on its change index and loads each represented model in a batch. The child stages each page with its cursor, then installs the model rows and materialization head in the final transaction. [Resource paging](../../../packages/system-worker/src/resourceBranch/readResourceChangePage.ts) · [Transactional import](../../../packages/system-worker/src/resourceBranch/importBranchPage.ts)
 4. `AggregateVersionChain.initializeBranchHistory` verifies the predecessor's published hash and commits its inherited prefix and first local archive position. The child then calls `acknowledgeAggregateBranch` to release original delivery. A retry preserves any later subscriber progress. [History adoption](../../../packages/system-worker/src/AggregateVersionChain/initializeBranchHistory/initializeBranchHistory.ts) · [Acknowledgement](../../../packages/system-worker/src/AggregateChain/acknowledgeAggregateBranch/acknowledgeAggregateBranch.ts)
 5. For `rebuildFrom`, the child reads the predecessor's evaluated command pages through the saved watermark, runs `replayCommands` against its own models and publishes each page. Both release kinds receive subsequent finalized commands through `AggregateChain.replayCommandsFanout`. [Rebuild initialization](../../../packages/owner-release-worker/src/AggregateVersionRepo/initializeAggregatePredecessor.ts) · [Compaction](../../../packages/system-worker/src/AggregateChain/compactAggregateHistory.ts)
 
@@ -190,6 +190,14 @@ sequenceDiagram
 5. The child's `ServiceVersionChain` verifies the predecessor's published checkpoint and adopts the immutable prefix. Reads within that prefix resolve against the predecessor. The child acknowledges the branch point to `ServiceChain` and evaluates the suffix from `caughtUpThrough + 1`. Repeating initialization after an acknowledgement loss preserves both the branch point and subsequent subscriber progress.
 
 `rebuildFrom` evaluates the admitted commands under the child release. Service branches require matching model names and versions.
+
+## First enrollment of an actor projection
+
+1. Activation of `ServiceActorVersionRepo` or `AggregateActorVersionRepo` starts or resumes a bounded import from its own release. Aggregate rows belong to the addressed Aggregate instance. The actor Repo stages all command-derived model rows because a later command can make a previously hidden row visible. It commits each page and cursor together. An owner update moves the changed resource past the cursor and a deletion leaves a marker. Owner execution continues while paging. Sustained writes may keep the actor initializing.
+2. The final page supplies the inclusive index and `dispositionChainHash`. The actor Repo installs the complete model view, then asks its actor Chain to record the first valid snapshot checkpoint. This supplies the starting position for contiguous actor publication and socket resume. Private command outcomes and selected history begin with subsequent evaluated commands.
+3. The version Chain enrolls the actor for evaluated commands strictly after that checkpoint. With an imported `serviceIndex` of 246 and a published head of 245, it inserts 246 as the actor subscriber cursor. When 247 is published, fanout delivers 247. Repeating enrollment preserves any later acknowledgement. Archive enrollment retains its published-head check because Archive acknowledgement can delete retained command rows.
+4. After both acknowledgements, the actor Repo records readiness and notifies its actor Chain. The actor Chain registers the authenticated socket, sends `initializing` and checks the durable status. It sends `ready` to waiting connections when the Repo is ready. Recovery continues independently of the opening tab. A permanent checkpoint conflict surfaces a terminal session error.
+5. After `ready`, a fresh Node fetches and durably installs its selected snapshot, then sends `resume` on the same socket using the installed checkpoint. A returning Node resumes from its durable checkpoint, preserving pending commands and producer progress. A fresh Node can accept application commands after installation and push them once live. An existing Node with a valid durable snapshot can execute locally while offline.
 
 ## Publication proof and configuration changes
 

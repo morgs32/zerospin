@@ -23,14 +23,14 @@ export type IResourceBranchPage = {
 
 export const resourceBranchDbConfig = makeDbConfig({
   tables: {
-    resourceChanges: makeTable({
-      name: 'resourceChanges',
+    resourceChangeIndex: makeTable({
+      name: 'resourceChangeIndex',
       shape: {
         modelName: primitives.text(),
         resourceId: primitives.text(),
         lastIndex: primitives.integer(),
         deleted: primitives.boolean(),
-        // Only populated while importing a branch, before cross-page references resolve.
+        // Staged until the complete resource import can satisfy cross-page references.
         pendingResource: primitives.text({ nullable: true }),
       },
       indexes: [
@@ -74,7 +74,7 @@ export function recordResourceChanges(
   )[],
 ) {
   // Model references use NO ACTION. Each changed resource has an explicit command operation.
-  const { resourceChanges } = resourceBranchDbConfig.schema;
+  const { resourceChangeIndex } = resourceBranchDbConfig.schema;
   for (const operation of operations) {
     if (!('resourceId' in operation)) {
       continue;
@@ -84,10 +84,10 @@ export function recordResourceChanges(
       lastIndex: index,
       deleted: operation.operationName === 'delete',
     };
-    tx.insert(resourceChanges)
+    tx.insert(resourceChangeIndex)
       .values({ modelName, resourceId, ...change })
       .onConflictDoUpdate({
-        target: [resourceChanges.modelName, resourceChanges.resourceId],
+        target: [resourceChangeIndex.modelName, resourceChangeIndex.resourceId],
         set: change,
       })
       .run();

@@ -47,7 +47,7 @@ import * as staging from '../dist/deploy/utils/stageSystemWorkerUpdate.js';
 import { systemTrafficRecord } from '../dist/deploy/utils/systemTrafficRecord.js';
 import { uploadInitialSystemWorker } from '../dist/deploy/utils/uploadInitialSystemWorker.js';
 import { verifyServingSystem } from '../dist/deploy/utils/verifyServingSystem.js';
-import { makeWranglerConfig } from '../src/makeWranglerConfig.js';
+import { makeWranglerConfig } from '../dist/makeWranglerConfig.js';
 
 const systemApi = vi.hoisted(() => ({
   preflightDeployment: vi.fn(),
@@ -655,6 +655,7 @@ it('recognizes the promoted SystemWorker while owner pin acceptance is pending',
         versionId,
         bootstrap: false,
         supportsAggregateBranchPaging: true,
+        supportsActorResourcePaging: true,
         supportsServiceBranchPaging: true,
         acceptedOwnerReleases: [],
       }),
@@ -664,6 +665,7 @@ it('recognizes the promoted SystemWorker while owner pin acceptance is pending',
         versionId,
         bootstrap: false,
         supportsAggregateBranchPaging: true,
+        supportsActorResourcePaging: true,
         supportsServiceBranchPaging: true,
         acceptedOwnerReleases: [pin],
       }),
@@ -683,6 +685,15 @@ it('recognizes the promoted SystemWorker while owner pin acceptance is pending',
         acceptedOwnerReleases: [
           { ...pin, release: { aggregateName: 'user', aggregateVersion: 1 } },
         ],
+      }),
+    )
+    .mockReturnValueOnce(
+      Effect.succeed({
+        versionId,
+        bootstrap: false,
+        supportsServiceBranchPaging: true,
+        supportsAggregateBranchPaging: true,
+        acceptedOwnerReleases: [],
       }),
     );
 
@@ -711,6 +722,15 @@ it('recognizes the promoted SystemWorker while owner pin acceptance is pending',
       );
       expect(JSON.stringify(aggregateRefusal.cause)).toContain(
         'aggregate-branch-storage-reset-required',
+      );
+      const actorRefusal = yield* verifyServingSystem(
+        workspace,
+        deployment,
+        intent,
+      ).pipe(Effect.flip);
+      expect(actorRefusal.code).toBe('zerospin-deployment-preflight-rejected');
+      expect(JSON.stringify(actorRefusal.cause)).toContain(
+        'actor-resource-paging-storage-unverified',
       );
     }),
   );
@@ -805,6 +825,7 @@ it.each(['ready', 'stale version', 'wrong owner'])(
           versionId: servingVersion,
           bootstrap: false,
           supportsAggregateBranchPaging: true,
+          supportsActorResourcePaging: true,
           supportsServiceBranchPaging: true,
           acceptedOwnerReleases: [],
         };

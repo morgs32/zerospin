@@ -204,10 +204,17 @@ sequenceDiagram
     alt browser explicitly offline
         resolveAggregateNode->>aggregateSessionDiscovery: aggregateSessionDiscovery.find(...)
     else online credentials available
-        resolveAggregateNode->>aggregateNodeNetwork: aggregateNodeNetwork(...).snapshot(...)
+        resolveAggregateNode->>aggregateNodeNetwork: aggregateNodeNetwork(...).ticketProgram()
     end
-    resolveAggregateNode-->>makeAggregateSharedWorker: complete identity, revision and optional online snapshot
+    resolveAggregateNode-->>makeAggregateSharedWorker: verified identity, revision and online ticket when available
     makeAggregateSharedWorker->>makeAggregateWorkerRuntime: entry.runtime.attach(...)
+    opt online Node needs a socket
+        makeAggregateWorkerRuntime->>makeAggregateWorkerRuntime: openActorSocket(ticket), await ready
+        opt no durable Node checkpoint
+            makeAggregateWorkerRuntime->>aggregateNodeNetwork: fetch and install selected snapshot
+        end
+        makeAggregateWorkerRuntime->>makeAggregateWorkerRuntime: resume on the same socket
+    end
     AggregateSharedWorkerApi-->>connection: authenticated attachment capability
     connection->>AggregateBrowserSessionApi: attached.subscribe(...)
     connection->>replica: replica.view(...)
@@ -233,15 +240,9 @@ sequenceDiagram
 6. For an explicitly offline binding, read the saved reference for this exact session request and revision.
    - [`resolveAggregateNode.ts:25-81`](../../../packages/browser/src/AggregateNode/resolveAggregateNode.ts#L25-L81) — checks the selected user, finds the remembered identity and preserves aggregate selection.
    - [`resolveServiceNode.ts:25-73`](../../../packages/browser/src/ServiceNode/resolveServiceNode.ts#L25-L73) — finds the eligible Service identity and returns an offline resolution.
-7. While online, obtain only this attachment's credentials and request its authenticated snapshot with no producer ID.
-   - [`resolveAggregateNode.ts:100-160`](../../../packages/browser/src/AggregateNode/resolveAggregateNode.ts#L100-L160) — bounds credential acquisition, checks the requested aggregate ID and verifies snapshot claims.
-   - [`resolveServiceNode.ts:76-128`](../../../packages/browser/src/ServiceNode/resolveServiceNode.ts#L76-L128) — bounds the Service callback and checks verified user identity after the snapshot response.
-8. Return complete identity and revision, including reusable snapshot proof only for the online branch. Classified backend unavailability may instead resolve the remembered identity.
-   - [`resolveAggregateNode.ts:161-172`](../../../packages/browser/src/AggregateNode/resolveAggregateNode.ts#L161-L172) — retains the baseline/environment and producing admission callback in the online resolution.
-   - [`resolveServiceNode.ts:129-140`](../../../packages/browser/src/ServiceNode/resolveServiceNode.ts#L129-L140) — retains Service's verified admission for later ticket reuse.
-9. Join or acquire the authenticated identity's owner and consume the initial proof without another normal snapshot request.
-   - [`makeAggregateSharedWorker.ts:167-230`](../../../packages/browser/src/AggregateNode/makeAggregateSharedWorker.ts#L167-L230) — checks revocation, joins the identity entry, waits for its namespace and passes the resolution into its runtime.
-   - [`makeAggregateWorkerRuntime.ts:828-895`](../../../packages/browser/src/AggregateNode/makeAggregateWorkerRuntime.ts#L828-L895) — uses the initial proof unless recovery invalidated it and installs a baseline only when no checkpoint exists.
+7. The online attachment uses its own credentials to request an authenticated ticket. The SharedWorker checks the returned claims against the selected user and the session binding. [Aggregate resolution](../../../packages/browser/src/AggregateNode/resolveAggregateNode.ts) · [Service resolution](../../../packages/browser/src/ServiceNode/resolveServiceNode.ts)
+8. The ticket identifies the environment and, during local development, the System history. The SharedWorker uses those facts and the login revision to select the identity's storage.
+9. The identity runtime joins its existing live connection or opens the ticket socket and waits for `ready`. A Node with no durable checkpoint installs its selected snapshot. Both families resume on the same socket from the installed checkpoint. [Aggregate runtime](../../../packages/browser/src/AggregateNode/makeAggregateWorkerRuntime.ts) · [Service runtime](../../../packages/browser/src/ServiceNode/makeServiceWorkerRuntime.ts)
 10. Publish only the identity-specific attachment capability after preparation and synchronization.
     - [`makeAggregateSharedWorker.ts:219-246`](../../../packages/browser/src/AggregateNode/makeAggregateSharedWorker.ts#L219-L246) — rechecks revision/lifetime and retains the identity entry through the returned attachment's disposal.
 
@@ -610,7 +611,7 @@ submitted. A retained canonical command identity is never restaged as new work.
 - [`AggregateNode.ts`](../../../packages/core/src/AggregateNode/AggregateNode.ts) and [`ServiceNode.ts`](../../../packages/core/src/ServiceNode/ServiceNode.ts) — validate current retained identity/originals and install preserving or fresh-producer baselines.
 - [`retainAggregateFinalTx.ts`](../../../packages/core/src/AggregateNode/retainAggregateFinalTx.ts) and [`retainServiceFinalTx.ts`](../../../packages/core/src/ServiceNode/retainServiceFinalTx.ts) — retain historical completion evidence without applying an already-covered resource delta again.
 
-During local development, authenticated snapshots carry the System history
+During local development, the authenticated ticket carries the System history
 selected by the CLI. Before opening SQLite, discovery compares that history with
 its independently recorded location. Only an explicit clean linking the two
 histories permits a fresh namespace. Old journals keep their old Node ID. A live

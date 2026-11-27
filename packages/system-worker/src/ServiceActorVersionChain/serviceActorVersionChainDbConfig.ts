@@ -10,6 +10,14 @@ import { ServiceConnectionCapabilitiesSchema } from './connectionCapabilities.js
 /** Immutable selected history and connection admissions; resources belong to ServiceActorVersionRepo. */
 export const serviceActorVersionChainDbConfig = makeDbConfig({
   tables: {
+    initialCheckpoint: makeTable({
+      name: 'initialCheckpoint',
+      shape: {
+        singletonId: primitives.integer({ primaryKey: true }),
+        serviceIndex: primitives.integer(),
+        dispositionChainHash: primitives.text(),
+      },
+    }),
     historyHead: makeTable({
       name: 'historyHead',
       shape: {

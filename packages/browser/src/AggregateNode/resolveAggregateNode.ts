@@ -3,6 +3,7 @@ import type { IAggregateAuthenticationRequest } from '@zerospin/core/identity/ty
 import { makeZerospinError } from '@zerospin/error';
 
 import { awaitConnectionStep } from '../Node/awaitConnectionStep.ts';
+import { BrowserRpc } from '../Node/BrowserRpc.ts';
 import { NodeCredentialsTimeoutError } from '../Node/NodeErrors.ts';
 import { localDevelopmentHistory } from '../Node/selectDevelopmentStorage.ts';
 import { waitForDevelopmentSystem } from '../Node/waitForDevelopmentSystem.ts';
@@ -10,7 +11,6 @@ import { waitForDevelopmentSystem } from '../Node/waitForDevelopmentSystem.ts';
 import { aggregateNodeNetwork } from './aggregateNodeNetwork.ts';
 import type { IAggregateNodeRequest } from './aggregateNodeRequest.ts';
 import { aggregateSessionDiscovery } from './aggregateSessionDiscovery.ts';
-import { makeAggregateNodeBaseline } from './makeAggregateNodeBaseline.ts';
 import { makeAggregateNodeDefinition } from './makeAggregateNodeDefinition.ts';
 import type { IAggregateNodeResolution } from './verifiedAggregateAdmission.ts';
 
@@ -72,21 +72,22 @@ export async function resolveAggregateNode(props: {
   if (admission.aggregateId !== aggregateId) {
     throw makeZerospinError('session-aggregate-selection-mismatch');
   }
-  const snapshot = await waitForDevelopmentSystem(
+  const network = aggregateNodeNetwork(request, admission, boundClaims);
+  const ticket = await waitForDevelopmentSystem(
     request.apiUrl,
     signal,
-    () => aggregateNodeNetwork(request, admission).snapshot(null),
+    () => BrowserRpc.run(network.ticketProgram()),
     { timeoutMs: 10_000 },
   );
-  if (snapshot.aggregateId !== aggregateId) {
+  if (ticket.aggregateId !== aggregateId) {
     throw makeZerospinError('session-aggregate-selection-mismatch');
   }
-  if (snapshot.claims.userId !== userId) {
+  if (ticket.claims.userId !== userId) {
     throw makeZerospinError('node-authentication-identity-mismatch');
   }
-  assertSessionClaims(boundClaims, snapshot.claims);
+  assertSessionClaims(boundClaims, ticket.claims);
   const definition = await awaitConnectionStep(
-    makeAggregateNodeDefinition(request, snapshot.claims, snapshot.aggregateId),
+    makeAggregateNodeDefinition(request, ticket.claims, ticket.aggregateId),
     signal,
   );
   return {
@@ -94,12 +95,12 @@ export async function resolveAggregateNode(props: {
     definition,
     revision,
     online: true,
+    ticket: ticket.ticket,
     verified: {
       identity: definition.identity,
-      environment: snapshot.environment,
-      developmentHistory: localDevelopmentHistory(request.apiUrl, snapshot),
-      snapshot: makeAggregateNodeBaseline(snapshot),
       admission,
+      environment: ticket.environment,
+      developmentHistory: localDevelopmentHistory(request.apiUrl, ticket),
     },
   };
 }

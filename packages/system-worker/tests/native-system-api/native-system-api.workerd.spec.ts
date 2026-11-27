@@ -19,8 +19,14 @@ import {
   type ITelemetryBatch,
 } from '@zerospin/logger';
 import { authorizeAggregateSession } from '@zerospin/owner-release-worker/AggregateVersionRepo/authorizeAggregateSession/authorizeAggregateSession';
-import { reset, runInDurableObject } from 'cloudflare:test';
+import { makeDrizzleSchemaFromTable } from '@zerospin/shapes';
+import {
+  reset,
+  runDurableObjectAlarm,
+  runInDurableObject,
+} from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
+import { inArray } from 'drizzle-orm';
 import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
@@ -38,6 +44,7 @@ import { makeRpcApi, rpcMethod } from '../../src/makeRpcApi/makeRpcApi.ts';
 import { WorkerTelemetryLive } from '../../src/repoServices/WorkerTelemetryLive.ts';
 import { makeWorkerRpcEnvelope } from '../../src/runWorkerInvocation/runWorkerInvocation.ts';
 import { ServiceActorVersionRepo } from '../../src/ServiceActorVersionRepo/ServiceActorVersionRepo.ts';
+import { serviceActorVersionRepoNameUtils } from '../../src/ServiceActorVersionRepo/serviceActorVersionRepoName.ts';
 import { ServiceAgentVersionChain } from '../../src/ServiceAgentVersionChain/ServiceAgentVersionChain.ts';
 import { ServiceApi } from '../../src/ServiceApi/ServiceApi.ts';
 import { SystemApi } from '../../src/SystemApi/SystemApi.ts';
@@ -49,6 +56,7 @@ import type { SystemRepo } from '../../src/SystemRepo/SystemRepo.ts';
 import { WorkerTelemetry } from '../../src/WorkerTelemetry/WorkerTelemetry.ts';
 import { aggregateExpiryV1 as aggregateExpiry1 } from '../declarations/agents/aggregateExpiryV1.ts';
 import { serviceExpiryV1 as serviceExpiry1 } from '../declarations/agents/serviceExpiryV1.ts';
+import { agentReservationV1 } from '../declarations/models/agentReservationV1.ts';
 
 import config, { system } from './system.ts';
 
@@ -634,12 +642,6 @@ it('forwards retained Aggregate and Agent admissions once with only their truste
         sessionName: actorLock.sessionName,
         aggregateSessionLock: actorLock,
       });
-      expect(
-        await session.getSnapshot({
-          args: [{ nodeId: null }],
-          traceContext: null,
-        }),
-      ).toMatchObject({ result: { _tag: 'Success' } });
       const issued = await session.createWebSocketTicket({
         args: [],
         traceContext: null,
@@ -691,6 +693,101 @@ it('forwards retained Aggregate and Agent admissions once with only their truste
     expect((await systemRepo.fetch(new Request(request))).status).toBe(401);
     expect(forwarded).toHaveLength(before + 1);
   }
+});
+
+it('imports an updated Aggregate resource and a deletion after both were staged on an earlier page', async () => {
+  const systemId = 'sys_servicePublication';
+  const key = {
+    systemId,
+    aggregateName: 'account',
+    aggregateVersion: 1,
+    aggregateId: 'acc_import',
+    actorName: 'viewer',
+    actorVersion: 1,
+    actorPath: '/reader',
+  };
+  const systemRepo = env.SYSTEM_REPO.getByName(systemId);
+  expect(
+    (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
+      .result._tag,
+  ).toBe('Success');
+  const source = env.AGGREGATE_CHAIN.getByName(
+    'ac_sys_servicePublication/acc_import/account',
+  );
+  async function changeReservation(
+    reservationId: string,
+    action: 'create' | 'update' | 'delete',
+    expiresAt: number,
+  ) {
+    expect(
+      (
+        await source.admitDirectSystemCommand({
+          command: {
+            kind: 'system',
+            aggregateId: key.aggregateId,
+            aggregateName: key.aggregateName,
+            aggregateVersion: key.aggregateVersion,
+            commandName: 'changeAggregateReservation',
+            contractVersion: 1,
+            payload: JSON.stringify({ reservationId, action, expiresAt }),
+          },
+        })
+      ).result._tag,
+    ).toBe('Success');
+  }
+  for (let index = 1; index <= 65; index++) {
+    await changeReservation(`arv_page${index}`, 'create', 100);
+  }
+  expect((await source.executeCommandsThrough(65)).result._tag).toBe('Success');
+  const actor = env.AGGREGATE_ACTOR_VERSION_REPO.getByName(
+    Effect.runSync(aggregateActorVersionRepoNameUtils.makeName(key)),
+  );
+  await actor.awaitStartup();
+  await runDurableObjectAlarm(actor);
+  const resources = makeDrizzleSchemaFromTable(agentReservationV1.table);
+  const ids: (typeof resources.$inferSelect.id)[] = ['arv_page1', 'arv_page2'];
+  await runInDurableObject(actor, ({ db, schema }) => {
+    const { resourceChangeIndex } = schema;
+    expect(db.select().from(schema.actorEnrollment).get()).toMatchObject({
+      lastIndex: 64,
+    });
+    const staged = db
+      .select()
+      .from(resourceChangeIndex)
+      .where(inArray(resourceChangeIndex.resourceId, ids))
+      .orderBy(resourceChangeIndex.resourceId)
+      .all();
+    expect(
+      staged.map(row => [
+        row.resourceId,
+        JSON.parse(row.pendingResource!).expiresAt,
+      ]),
+    ).toEqual([
+      ['arv_page1', 100],
+      ['arv_page2', 100],
+    ]);
+    expect(db.select().from(resources).all()).toEqual([]);
+  });
+  await changeReservation('arv_page1', 'update', 200);
+  await changeReservation('arv_page2', 'delete', 0);
+  expect((await source.executeCommandsThrough(67)).result._tag).toBe('Success');
+  await runDurableObjectAlarm(actor);
+  expect((await actor.getInitializationStatus()).result).toMatchObject({
+    success: { status: 'ready' },
+  });
+  await runInDurableObject(actor, ({ db, schema }) => {
+    expect(db.select().from(schema.materializationHead).get()).toMatchObject({
+      aggregateIndex: 67,
+    });
+    expect(db.select().from(resources).all()).toHaveLength(64);
+    expect(
+      db
+        .select({ id: resources.id, expiresAt: resources.expiresAt })
+        .from(resources)
+        .where(inArray(resources.id, ids))
+        .all(),
+    ).toEqual([{ id: 'arv_page1', expiresAt: 200 }]);
+  });
 });
 
 it('preserves authenticated Aggregate identity and later authorization when diagnostic delivery fails', async () => {
@@ -808,6 +905,21 @@ it('preserves authenticated Aggregate identity and later authorization when diag
     sessionName: lock.sessionName,
     aggregateSessionLock: lock,
   });
+  const projectionRepo = env.AGGREGATE_ACTOR_VERSION_REPO.getByName(
+    Effect.runSync(
+      aggregateActorVersionRepoNameUtils.makeName({
+        systemId: 'sys_servicePublication',
+        aggregateId: 'acc_admitted',
+        aggregateName: 'account',
+        aggregateVersion: 1,
+        actorName: 'viewer',
+        actorVersion: 1,
+        actorPath: '/reader space',
+      }),
+    ),
+  );
+  await projectionRepo.awaitStartup();
+  await runDurableObjectAlarm(projectionRepo);
   expect(
     await session.getSnapshot({ args: [{ nodeId: null }], traceContext: null }),
   ).toMatchObject({
@@ -1184,6 +1296,20 @@ it('preserves Service authentication-none claims and owner authorization when di
     sessionName: lock.sessionName,
     serviceSessionLock: lock,
   });
+  const projectionRepo = env.SERVICE_ACTOR_VERSION_REPO.getByName(
+    Effect.runSync(
+      serviceActorVersionRepoNameUtils.makeName({
+        systemId: 'sys_servicePublication',
+        serviceName: 'reservations',
+        serviceVersion: 1,
+        actorName: 'operator',
+        actorVersion: 1,
+        actorPath: '/service reader',
+      }),
+    ),
+  );
+  await projectionRepo.awaitStartup();
+  await runDurableObjectAlarm(projectionRepo);
   expect(
     await session.getSnapshot({ args: [{ nodeId: null }], traceContext: null }),
   ).toMatchObject({

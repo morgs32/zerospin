@@ -301,11 +301,11 @@
       "import": "./src/resourceBranch/resourceBranch.ts",
       "default": "./src/resourceBranch/resourceBranch.ts"
     },
-    "./resourceBranch/readResourceBranchPage": {
-      "types": "./dist/resourceBranch/readResourceBranchPage.d.ts",
-      "workerd": "./src/resourceBranch/readResourceBranchPage.ts",
-      "import": "./src/resourceBranch/readResourceBranchPage.ts",
-      "default": "./src/resourceBranch/readResourceBranchPage.ts"
+    "./resourceBranch/readResourceChangePage": {
+      "types": "./dist/resourceBranch/readResourceChangePage.d.ts",
+      "workerd": "./src/resourceBranch/readResourceChangePage.ts",
+      "import": "./src/resourceBranch/readResourceChangePage.ts",
+      "default": "./src/resourceBranch/readResourceChangePage.ts"
     },
     "./resourceBranch/importBranchPage": {
       "types": "./dist/resourceBranch/importBranchPage.d.ts",

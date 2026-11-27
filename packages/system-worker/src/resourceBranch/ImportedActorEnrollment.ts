@@ -1,0 +1,20 @@
+import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
+import * as Schema from 'effect/Schema';
+
+export const ImportedResourceCheckpointSchema = Schema.Struct({
+  caughtUpThrough: Schema.Number.check(
+    Schema.isInt(),
+    Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER - 1 }),
+  ),
+  dispositionChainHash: Schema.String.check(
+    Schema.isPattern(/^[a-f0-9]{64}$/u),
+  ),
+});
+
+/** Exact actor in this release and the checkpoint committed by its resource Repo. */
+export const ImportedActorEnrollment = Schema.Struct({
+  actorName: Schema.NonEmptyString,
+  actorVersion: VersionSchema,
+  actorPath: Schema.String,
+  checkpoint: ImportedResourceCheckpointSchema,
+});

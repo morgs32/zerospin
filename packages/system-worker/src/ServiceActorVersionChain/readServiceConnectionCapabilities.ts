@@ -41,7 +41,7 @@ export function readServiceConnectionCapabilities(props: {
       state.actorName !== key.actorName ||
       state.actorVersion !== key.actorVersion ||
       state.actorPath !== key.actorPath ||
-      (state.phase !== 'awaiting-resume' &&
+      ('nodeId' in state &&
         state.issuedNodeId !== null &&
         state.nodeId !== state.issuedNodeId)
     ) {

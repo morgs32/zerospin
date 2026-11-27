@@ -22,7 +22,7 @@ import {
 import type { IServiceProjectionSubscriber } from '../../src/serviceProjection/types.ts';
 import { ServiceVersionArchive } from '../../src/ServiceVersionArchive/ServiceVersionArchive.ts';
 import type { IEvaluatedServiceCommand } from '../../src/ServiceVersionChain/evaluatedServiceCommand.ts';
-import type { ServiceVersionChain } from '../../src/ServiceVersionChain/ServiceVersionChain.ts';
+import { ServiceVersionChain } from '../../src/ServiceVersionChain/ServiceVersionChain.ts';
 import { reservationV1 as reservation } from '../declarations/models/reservationV1.ts';
 
 import config, { system } from './system.ts';
@@ -40,6 +40,42 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.restoreAllMocks();
   await reset();
+});
+
+it('enrolls an imported actor ahead of publication without advancing Archive retention', async () => {
+  const history = env.SERVICE_VERSION_CHAIN.getByName(
+    'svc_sys_servicePublication/reservations/1',
+  );
+  const enrollment = {
+    actorName: 'operator',
+    actorVersion: 1,
+    actorPath: '/imported',
+    checkpoint: { caughtUpThrough: 246, dispositionChainHash: 'a'.repeat(64) },
+  };
+  expect(
+    (await history.enrollActorFromImportedCheckpoint(enrollment)).result._tag,
+  ).toBe('Success');
+  await runInDurableObject(history, async instance => {
+    const { actorVersionRepoFanoutSubscribers, archiveFanoutSubscribers } =
+      instance.schema;
+    expect(
+      instance.db.select().from(actorVersionRepoFanoutSubscribers).all(),
+    ).toMatchObject([
+      { actorPath: '/imported', acknowledgedServiceIndex: 246 },
+    ]);
+    const result = await instance.archiveFanout.subscribe({
+      ...instance.key,
+      currentIndex: 246,
+    });
+    expect(result.result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'fanout-subscriber-index-invalid' },
+    });
+    expect(
+      instance.db.select().from(archiveFanoutSubscribers).get()
+        ?.acknowledgedServiceIndex,
+    ).toBe(0);
+  });
 });
 
 it('retains history while subscribers acknowledge independently and a committed projection reply is lost', async () => {
@@ -68,8 +104,10 @@ it('retains history while subscribers acknowledge independently and a committed 
       }),
     ),
   );
-  await runInDurableObject(slow, () => undefined);
-  await runInDurableObject(healthy, () => undefined);
+  await slow.getInitializationStatus();
+  await runDurableObjectAlarm(slow);
+  await healthy.getInitializationStatus();
+  await runDurableObjectAlarm(healthy);
   const resources = makeDrizzleSchemaFromTable(reservation.table);
   let fault: 'before commit' | 'after commit' | null = 'before commit';
   const attempts: {
@@ -155,7 +193,12 @@ it('retains history while subscribers acknowledge independently and a committed 
       resources: db.select().from(resources).all(),
       head: db.select().from(schema.materializationHead).all(),
     })),
-  ).toEqual({ resources: [], head: [] });
+  ).toMatchObject({
+    resources: [],
+    head: [
+      { serviceIndex: 0, dispositionChainHash: genesisDispositionChainHash() },
+    ],
+  });
   const committed = await runInDurableObject(healthy, ({ db, schema }) => ({
     resources: db.select().from(resources).all(),
     head: db.select().from(schema.materializationHead).all(),
@@ -346,7 +389,8 @@ it('bounds each drain, closes the enrollment gap and retains recovery while a pr
       }),
     ),
   );
-  await runInDurableObject(slow, () => undefined);
+  await slow.getInitializationStatus();
+  await runDurableObjectAlarm(slow);
   const commands: IEvaluatedServiceCommand[] = [];
   let previousDispositionChainHash = genesisDispositionChainHash();
   for (let serviceIndex = 1; serviceIndex <= 67; serviceIndex++) {
@@ -551,33 +595,46 @@ it('bounds each drain, closes the enrollment gap and retains recovery while a pr
       db.select().from(schema.materializationHead).all(),
     ),
   ).toMatchObject([{ serviceIndex: 66 }]);
-  let appendedDuringEnrollment = false;
-  await runInDurableObject(history, instance => {
-    const queue = instance.actorVersionRepoFanout;
-    const enroll = queue.subscribe;
-    const queuePrototype: Pick<typeof queue, 'subscribe'> =
-      Object.getPrototypeOf(queue);
-    vi.spyOn(queuePrototype, 'subscribe').mockImplementation(
-      async (
-        props: Parameters<
-          ServiceVersionChain['actorVersionRepoFanout']['subscribe']
-        >[0],
-      ) => {
-        if (props.actorPath === '/late' && !appendedDuringEnrollment) {
-          appendedDuringEnrollment = true;
-          expect(
-            (
-              await instance.appendEvaluatedCommands({
-                commands: commands.slice(66),
-              })
-            ).result._tag,
-          ).toBe('Success');
-        }
-        return enroll.call(queue, props);
-      },
+  // This fanout scenario supplies evaluated commands directly. Its imported
+  // page must describe the same no-op prefix as those 66 publications.
+  const owner = env.SERVICE_VERSION_REPO.getByName(
+    'svr_sys_servicePublication/reservations/1',
+  );
+  await runInDurableObject(owner, instance => {
+    const prototype: Pick<typeof instance, 'readPage'> =
+      Object.getPrototypeOf(instance);
+    vi.spyOn(prototype, 'readPage').mockImplementation(() =>
+      config.managedRuntime.runPromise(
+        makeWorkerRpcEnvelope(
+          Effect.succeed({
+            rows: [],
+            checkpoint: {
+              caughtUpThrough: 66,
+              dispositionChainHash: commands[65]!.dispositionChainHash,
+            },
+          }),
+        ),
+      ),
     );
   });
-  await runInDurableObject(late, () => undefined);
+  const enroll =
+    ServiceVersionChain.prototype.enrollActorFromImportedCheckpoint;
+  let appendedDuringEnrollment = false;
+  vi.spyOn(
+    ServiceVersionChain.prototype,
+    'enrollActorFromImportedCheckpoint',
+  ).mockImplementation(async function (this: ServiceVersionChain, props) {
+    if (props.actorPath === '/late' && !appendedDuringEnrollment) {
+      appendedDuringEnrollment = true;
+      expect(
+        (await this.appendEvaluatedCommands({ commands: commands.slice(66) }))
+          .result._tag,
+      ).toBe('Success');
+    }
+    return enroll.call(this, props);
+  });
+  await late.getInitializationStatus();
+  await runDurableObjectAlarm(late);
   await runInDurableObject(history, instance =>
     config.managedRuntime.runPromise(instance.actorVersionRepoFanout.drain()),
   );
@@ -592,6 +649,19 @@ it('bounds each drain, closes the enrollment gap and retains recovery while a pr
       .filter(attempt => attempt.actorPath === '/late')
       .map(attempt => attempt.delivery),
   ).toEqual([{ rows: commands.slice(66), lastIndex: 67 }]);
+  expect(
+    (
+      await history.enrollActorFromImportedCheckpoint({
+        actorName: 'operator',
+        actorPath: '/late',
+        actorVersion: 1,
+        checkpoint: {
+          caughtUpThrough: 66,
+          dispositionChainHash: commands[65]!.dispositionChainHash,
+        },
+      })
+    ).result._tag,
+  ).toBe('Success');
   expect(
     await runInDurableObject(history, ({ db, schema }) =>
       db

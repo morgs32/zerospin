@@ -29,7 +29,7 @@ export const installConnection = Effect.fn(
       .values(row)
       .run();
     // No yield separates SQL insertion from attachment installation.
-    connection.setState(admission);
+    connection.setState({ ...admission, phase: 'initializing' });
   }).pipe(
     Effect.onExit(exit =>
       Exit.isFailure(exit)

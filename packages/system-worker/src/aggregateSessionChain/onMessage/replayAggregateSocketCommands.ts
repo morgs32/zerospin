@@ -114,8 +114,9 @@ export const replayAggregateSocketCommands = makeFn(
         create: false,
       }),
     ).pipe(Effect.flatMap(readRpcEnvelope));
-    if (connection.readyState !== 1 || !isEqual(connection.state, admission))
+    if (connection.readyState !== 1 || !isEqual(connection.state, admission)) {
       return;
+    }
     if (!registered) {
       stateRequired({
         type: 'state-required',
@@ -125,14 +126,20 @@ export const replayAggregateSocketCommands = makeFn(
     }
   }
   let checkpoint: string | undefined;
-  if (resume.aggregateIndex === 0) {
+  if (history !== undefined) {
+    const checkpointAtResume = yield* history
+      .getCheckpoint(resume.aggregateIndex)
+      .pipe(
+        Effect.catch(error =>
+          error.code === 'projection-history-checkpoint-invalid' ||
+          error.code === 'projection-history-checkpoint-missing'
+            ? Effect.succeed(null)
+            : Effect.fail(error),
+        ),
+      );
+    checkpoint = checkpointAtResume?.dispositionChainHash;
+  } else if (resume.aggregateIndex === 0) {
     checkpoint = genesisDispositionChainHash();
-  } else if (
-    history !== undefined &&
-    resume.aggregateIndex <= currentCheckpoint().aggregateIndex
-  ) {
-    checkpoint = (yield* history.getCheckpoint(resume.aggregateIndex))
-      .dispositionChainHash;
   } else {
     checkpoint = db
       .select({ dispositionChainHash: table.dispositionChainHash })

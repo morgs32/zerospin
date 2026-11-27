@@ -1,5 +1,6 @@
 import type { IAggregateSessionLock } from '@zerospin/core/aggregateSession/AggregateSessionLockSchema';
 import type { IDb } from '@zerospin/core/drizzle/types';
+import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import type { Connection } from 'partyserver';
@@ -32,9 +33,14 @@ export const installConnection = Effect.fn(
           connectionId: connection.id,
           ...makeConnectionCapabilities(lock),
         });
+      if (!('claims' in admission)) {
+        return yield* makeZerospinError('actor-capability-mismatch');
+      }
       db.insert(aggregateSessionChainDbConfig.schema.connectionLocks)
         .values(row)
         .run();
+      connection.setState({ ...admission, phase: 'initializing' });
+      return;
     }
     // No yield separates Actor SQL insertion from attachment installation.
     connection.setState(admission);

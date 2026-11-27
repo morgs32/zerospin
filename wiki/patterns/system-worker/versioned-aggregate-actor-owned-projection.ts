@@ -64,7 +64,8 @@
  * AggregateVersionChain. Compare node, session and full Origin before revealing a
  * refusal; redact others.
  *
- * Activation catches up and enrolls the projection subscriber outside SQL. Ordinary
+ * First actor enrollment imports the same release’s resource pages, establishes its first
+ * actor Chain checkpoint, and enrolls evaluated-command delivery after it. Ordinary
  * snapshots read its current committed graph without VersionRepo progress or another
  * forced source-tip replay; they accept no caller-supplied minimum index.
  * Capture selected resources and actual index/hash N together

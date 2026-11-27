@@ -48,6 +48,7 @@ const connectionFailure = nodeRpcErrorFor([
   'node-subscription-timeout',
   'node-subscription-closed',
   'node-subscription-message-invalid',
+  'node-projection-initialization-failed',
   'node-checkpoint-conflict',
   'node-state-required',
   'node-baseline-checkpoint-invalid',
@@ -354,14 +355,21 @@ export class ServiceNodeSynchronization {
       if (registration === 'missing') {
         return yield* makeZerospinError('node-producer-not-registered');
       }
-      const ticket = yield* serviceNodeNetwork(
-        this.request,
-        admission,
-        verified.identity.claims,
-      ).ticketProgram();
-      if (!attempt.active()) return;
+      const socketOrTicket =
+        verified.readySocket?.take() ??
+        verified.ticket ??
+        (yield* serviceNodeNetwork(
+          this.request,
+          admission,
+          verified.identity.claims,
+        ).ticketProgram()).ticket;
+      delete verified.ticket;
+      if (!attempt.active()) {
+        if (typeof socketOrTicket !== 'string') socketOrTicket.close();
+        return;
+      }
       yield* Effect.tryPromise({
-        try: () => this.openSocket(attempt, before, ticket.ticket),
+        try: () => this.openSocket(attempt, before, socketOrTicket),
         catch: connectionFailure,
       });
     });
@@ -379,7 +387,7 @@ export class ServiceNodeSynchronization {
   private async openSocket(
     attempt: ReturnType<typeof makeSocketAttempt>,
     before: Awaited<ReturnType<ServiceNode['snapshot']>>,
-    ticket: string,
+    socketOrTicket: WebSocket | string,
   ) {
     const checkpoint = before.metadata;
     if (!hasServiceNodeCheckpoint(checkpoint)) {
@@ -391,8 +399,11 @@ export class ServiceNodeSynchronization {
     url.pathname = `${url.pathname.replace(/\/$/, '')}/ws-service-session-commands`;
     url.search = '';
     const endpoint = `${url.origin}${url.pathname}`;
-    url.searchParams.set('ticket', ticket);
-    const socket = new WebSocket(url);
+    if (typeof socketOrTicket === 'string') {
+      url.searchParams.set('ticket', socketOrTicket);
+    }
+    const socket =
+      typeof socketOrTicket === 'string' ? new WebSocket(url) : socketOrTicket;
     this.socket = socket;
     attempt.own(() => {
       if (this.socket === socket) this.socket = null;
@@ -459,16 +470,19 @@ export class ServiceNodeSynchronization {
           })().catch(failure => this.node.connectionState('blocked', failure));
         }
       };
-      const timeout = setTimeout(() => {
-        fail(makeZerospinError({ code: 'node-subscription-timeout' }));
-      }, 15000);
+      const onTimeout = () =>
+        fail(makeZerospinError('node-subscription-timeout'));
+      let timeout = setTimeout(onTimeout, 15000);
+      let resumed = false;
       attempt.own(() => {
         clearTimeout(timeout);
         reject(makeZerospinError('node-authentication-cancelled'));
       });
-      listen('open', () => {
-        if (!attempt.active()) return;
-        opened = true;
+      const sendResume = () => {
+        if (resumed || !attempt.active()) return;
+        resumed = true;
+        clearTimeout(timeout);
+        timeout = setTimeout(onTimeout, 15000);
         socket.send(
           JSON.stringify({
             type: 'resume',
@@ -478,7 +492,15 @@ export class ServiceNodeSynchronization {
             dispositionChainHash: checkpoint.dispositionChainHash,
           }),
         );
+      };
+      listen('open', () => {
+        if (!attempt.active()) return;
+        opened = true;
       });
+      if (typeof socketOrTicket !== 'string') {
+        opened = true;
+        sendResume();
+      }
       listen('message', event => {
         void attempt
           .enqueue(async () => {
@@ -494,6 +516,20 @@ export class ServiceNodeSynchronization {
               const message = Schema.decodeUnknownSync(
                 Schema.fromJsonString(ServiceSocketServerMessageSchema),
               )(event.data, { onExcessProperty: 'error' });
+              if (message.type === 'initializing') {
+                if (!resumed) clearTimeout(timeout);
+                return;
+              }
+              if (message.type === 'ready') {
+                sendResume();
+                return;
+              }
+              if (message.type === 'initialization-failed') {
+                throw makeZerospinError({
+                  code: 'node-projection-initialization-failed',
+                  extra: { code: message.code },
+                });
+              }
               if (message.type === 'commands') {
                 for (const command of message.commands) {
                   await retainCommand(command);

@@ -29,6 +29,8 @@ import {
   getAggregateVersionArchive,
   getAggregateVersionChain,
 } from '../ownerOperations/releaseRepoNamespaces.js';
+import { enrollActorFromImportedCheckpoint } from '../resourceBranch/enrollActorFromImportedCheckpoint/enrollActorFromImportedCheckpoint.js';
+import type { ImportedActorEnrollment } from '../resourceBranch/ImportedActorEnrollment.js';
 import type { IResourceBranchCheckpoint } from '../resourceBranch/resourceBranch.js';
 import {
   makeWorkerRpcEnvelope,
@@ -159,6 +161,25 @@ export class AggregateVersionChain extends makeMigratableDORepo(
     readPage: page => this.#readPage(page),
     getRepo: getAggregateActorVersionRepo,
   });
+
+  /** First enrollment starts at the imported materialization, even ahead of publication. */
+  async enrollActorFromImportedCheckpoint(
+    props: typeof ImportedActorEnrollment.Type,
+  ) {
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      enrollActorFromImportedCheckpoint({
+        enrollment: props,
+        resolveActor: actorName => this.#resolveFanoutActor(actorName),
+        fanout: this.#actorVersionChainFanout,
+        insertSubscriber: (actorName, actorPath, acknowledgedAggregateIndex) =>
+          this.db
+            .insert(this.schema.actorVersionChainFanoutSubscribers)
+            .values({ actorName, actorPath, acknowledgedAggregateIndex })
+            .onConflictDoNothing()
+            .run(),
+      }).pipe(effect => makeWorkerRpcEnvelope(effect)),
+    );
+  }
 
   get actorVersionChainFanout(): IFanoutQueue<
     'actorVersionChainFanout',

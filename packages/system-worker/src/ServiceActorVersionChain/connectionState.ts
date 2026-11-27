@@ -12,6 +12,7 @@ const admission = {
   sessionName: Schema.NonEmptyString,
 };
 export const ServiceConnectionStateSchema = Schema.Union([
+  Schema.Struct({ ...admission, phase: Schema.Literal('initializing') }),
   Schema.Struct({ ...admission, phase: Schema.Literal('awaiting-resume') }),
   Schema.Struct({
     ...admission,

@@ -53,6 +53,7 @@ const connectionFailure = nodeRpcErrorFor([
   'node-subscription-timeout',
   'node-subscription-closed',
   'node-subscription-message-invalid',
+  'node-projection-initialization-failed',
   'node-checkpoint-conflict',
   'node-state-required',
   'node-baseline-checkpoint-invalid',
@@ -399,10 +400,17 @@ export class AggregateNodeSynchronization {
         admission,
         verified.identity.claims,
       ).ticketProgram();
-      const ticket = yield* diagnostics
-        ? ticketProgram.pipe(Effect.withSpan('node.websocket.ticket'))
-        : ticketProgram;
-      if (!attempt.active()) return;
+      const socketOrTicket =
+        verified.readySocket?.take() ??
+        verified.ticket ??
+        (yield* diagnostics
+          ? ticketProgram.pipe(Effect.withSpan('node.websocket.ticket'))
+          : ticketProgram).ticket;
+      delete verified.ticket;
+      if (!attempt.active()) {
+        if (typeof socketOrTicket !== 'string') socketOrTicket.close();
+        return;
+      }
       const span = diagnostics
         ? yield* Effect.currentSpan.pipe(Effect.orDie)
         : undefined;
@@ -412,7 +420,7 @@ export class AggregateNodeSynchronization {
           this.openSocket(
             attempt,
             before,
-            ticket.ticket,
+            socketOrTicket,
             span === undefined
               ? undefined
               : (phase, startedAt, outcome, errorCode) => {
@@ -453,7 +461,7 @@ export class AggregateNodeSynchronization {
   private async openSocket(
     attempt: ReturnType<typeof makeSocketAttempt>,
     before: Awaited<ReturnType<AggregateNode['snapshot']>>,
-    ticket: string,
+    socketOrTicket: WebSocket | string,
     recordStartup?: (
       phase: string,
       startedAt: number,
@@ -471,10 +479,13 @@ export class AggregateNodeSynchronization {
     url.pathname = `${url.pathname.replace(/\/$/, '')}/ws-aggregate-session-commands`;
     url.search = '';
     const endpoint = `${url.origin}${url.pathname}`;
-    url.searchParams.set('ticket', ticket);
+    if (typeof socketOrTicket === 'string') {
+      url.searchParams.set('ticket', socketOrTicket);
+    }
     const socketStartedAt = performance.now();
     let replayStartedAt = socketStartedAt;
-    const socket = new WebSocket(url);
+    const socket =
+      typeof socketOrTicket === 'string' ? new WebSocket(url) : socketOrTicket;
     this.socket = socket;
     attempt.own(() => {
       if (this.socket === socket) this.socket = null;
@@ -555,9 +566,10 @@ export class AggregateNodeSynchronization {
           })().catch(failure => this.node.connectionState('blocked', failure));
         }
       };
-      const timeout = setTimeout(() => {
-        fail(makeZerospinError({ code: 'node-subscription-timeout' }));
-      }, 15000);
+      const onTimeout = () =>
+        fail(makeZerospinError('node-subscription-timeout'));
+      let timeout = setTimeout(onTimeout, 15000);
+      let resumed = false;
       attempt.own(() => {
         clearTimeout(timeout);
         if (!live && !failed) {
@@ -570,11 +582,11 @@ export class AggregateNodeSynchronization {
         }
         reject(makeZerospinError('node-authentication-cancelled'));
       });
-      listen('open', () => {
-        if (!attempt.active()) return;
-        opened = true;
-        recordStartup?.('node.websocket.open', socketStartedAt, 'ready');
-        replayStartedAt = performance.now();
+      const sendResume = () => {
+        if (resumed || !attempt.active()) return;
+        resumed = true;
+        clearTimeout(timeout);
+        timeout = setTimeout(onTimeout, 15000);
         socket.send(
           JSON.stringify({
             type: 'resume',
@@ -584,7 +596,17 @@ export class AggregateNodeSynchronization {
             dispositionChainHash: checkpoint.dispositionChainHash,
           }),
         );
+      };
+      listen('open', () => {
+        if (!attempt.active()) return;
+        opened = true;
+        recordStartup?.('node.websocket.open', socketStartedAt, 'ready');
+        replayStartedAt = performance.now();
       });
+      if (typeof socketOrTicket !== 'string') {
+        opened = true;
+        sendResume();
+      }
       listen('message', event => {
         void attempt
           .enqueue(async () => {
@@ -600,6 +622,20 @@ export class AggregateNodeSynchronization {
               const message = Schema.decodeUnknownSync(
                 Schema.fromJsonString(AggregateSocketServerMessageSchema),
               )(event.data, { onExcessProperty: 'error' });
+              if (message.type === 'initializing') {
+                if (!resumed) clearTimeout(timeout);
+                return;
+              }
+              if (message.type === 'ready') {
+                sendResume();
+                return;
+              }
+              if (message.type === 'initialization-failed') {
+                throw makeZerospinError({
+                  code: 'node-projection-initialization-failed',
+                  extra: { code: message.code },
+                });
+              }
               if (message.type === 'commands') {
                 for (const command of message.commands) {
                   await retainCommand(command);

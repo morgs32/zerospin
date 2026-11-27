@@ -1,4 +1,5 @@
-import type { IDb } from '@zerospin/core/drizzle/types';
+import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
+import type { IDb, ITx } from '@zerospin/core/drizzle/types';
 import { filterServiceBrowserCommand } from '@zerospin/core/serviceSession/filterServiceBrowserCommand';
 import { makeServiceExposedCommand } from '@zerospin/core/serviceSession/makeServiceExposedCommand';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
@@ -21,6 +22,7 @@ import {
   type IFanoutQueue,
 } from '../makeFanoutQueue/makeFanoutQueue.js';
 import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
+import { ImportedResourceCheckpointSchema } from '../resourceBranch/ImportedActorEnrollment.js';
 import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
@@ -45,6 +47,64 @@ import { serviceActorVersionChainDbConfig } from './serviceActorVersionChainDbCo
 import { serviceActorVersionChainName } from './serviceActorVersionChainName.js';
 
 type IServiceActorHistoryError = IZerospinError | IZerospinErrorJson;
+
+/** Commit the first resumable position, the append head and the start of Archive delivery together. */
+const initializeActorCheckpoint = makeTx(
+  'ServiceActorHistory.initializeCheckpoint',
+)(function* (tx: ITx, input: typeof ImportedResourceCheckpointSchema.Type) {
+  const { caughtUpThrough, dispositionChainHash } =
+    yield* Schema.decodeUnknownEffect(ImportedResourceCheckpointSchema)(input, {
+      onExcessProperty: 'error',
+    }).pipe(
+      mapParseError({
+        code: 'actor-initial-checkpoint-conflict',
+        prefix: 'Invalid first actor checkpoint',
+      }),
+    );
+  const { initialCheckpoint, historyHead, archives, archiveFanoutSubscribers } =
+    serviceActorVersionChainDbConfig.schema;
+  const first = tx.select().from(initialCheckpoint).get();
+  if (first !== undefined) {
+    if (
+      first.serviceIndex !== caughtUpThrough ||
+      first.dispositionChainHash !== dispositionChainHash
+    ) {
+      return yield* makeZerospinError('actor-initial-checkpoint-conflict');
+    }
+    return;
+  }
+  // A first checkpoint can only be installed into empty history. Preserve orphaned history for diagnosis.
+  if (
+    (caughtUpThrough === 0 &&
+      dispositionChainHash !== genesisDispositionChainHash()) ||
+    tx.select().from(historyHead).limit(1).get() !== undefined ||
+    tx.select().from(archives).limit(1).get() !== undefined ||
+    tx.select().from(archiveFanoutSubscribers).limit(1).get() !== undefined ||
+    tx
+      .select({
+        index:
+          serviceActorVersionChainDbConfig.schema.exposedCommands.serviceIndex,
+      })
+      .from(serviceActorVersionChainDbConfig.schema.exposedCommands)
+      .limit(1)
+      .get() !== undefined
+  ) {
+    return yield* makeZerospinError('actor-initial-checkpoint-conflict');
+  }
+  const row = {
+    singletonId: 1,
+    serviceIndex: caughtUpThrough,
+    dispositionChainHash,
+  };
+  tx.insert(initialCheckpoint).values(row).run();
+  tx.insert(historyHead).values(row).run();
+  tx.insert(archives)
+    .values({ firstServiceIndex: caughtUpThrough + 1 })
+    .run();
+  tx.insert(archiveFanoutSubscribers)
+    .values({ singletonId: 1, acknowledgedServiceIndex: caughtUpThrough })
+    .run();
+});
 
 /** One logical immutable publication history, with asynchronous physical relocation. */
 export class ServiceActorHistory {
@@ -131,30 +191,17 @@ export class ServiceActorHistory {
     });
   }
 
-  initialize() {
-    return Effect.gen({ self: this }, function* () {
-      const { historyHead, archives, archiveFanoutSubscribers } =
-        serviceActorVersionChainDbConfig.schema;
-      this.props.db.transaction(tx => {
-        tx.insert(historyHead)
-          .values({
-            singletonId: 1,
-            serviceIndex: 0,
-            dispositionChainHash: genesisDispositionChainHash(),
-          })
-          .onConflictDoNothing()
-          .run();
-        tx.insert(archives)
-          .values({ firstServiceIndex: 1 })
-          .onConflictDoNothing()
-          .run();
-        tx.insert(archiveFanoutSubscribers)
-          .values({ singletonId: 1, acknowledgedServiceIndex: 0 })
-          .onConflictDoNothing()
-          .run();
-      });
-      yield* this.archiveFanout.wake();
-    });
+  initializeCheckpoint(
+    checkpoint: typeof ImportedResourceCheckpointSchema.Type,
+  ) {
+    return initializeActorCheckpoint(this.props.db, checkpoint);
+  }
+
+  #firstCheckpoint() {
+    return this.props.db
+      .select()
+      .from(serviceActorVersionChainDbConfig.schema.initialCheckpoint)
+      .get();
   }
 
   readHead() {
@@ -327,6 +374,10 @@ export class ServiceActorHistory {
     IServiceActorHistoryError
   > {
     return Effect.gen({ self: this }, function* () {
+      const first = this.#firstCheckpoint();
+      if (first === undefined || page.afterIndex < first.serviceIndex) {
+        return yield* makeZerospinError('session-replay-cursor-invalid');
+      }
       const captured = this.#capture();
       const maximum = Math.min(
         captured.head.serviceIndex,
@@ -373,16 +424,25 @@ export class ServiceActorHistory {
 
   getCheckpoint(serviceIndex?: number) {
     return Effect.gen({ self: this }, function* () {
+      const first = this.#firstCheckpoint();
+      if (
+        first === undefined ||
+        (serviceIndex !== undefined && serviceIndex < first.serviceIndex)
+      ) {
+        return yield* makeZerospinError(
+          'service-projection-checkpoint-invalid',
+        );
+      }
       if (serviceIndex === undefined) return this.readHead();
       if (!Number.isSafeInteger(serviceIndex) || serviceIndex < 0) {
         return yield* makeZerospinError(
           'service-projection-checkpoint-invalid',
         );
       }
-      if (serviceIndex === 0) {
+      if (serviceIndex === first.serviceIndex) {
         return {
-          serviceIndex: 0,
-          dispositionChainHash: genesisDispositionChainHash(),
+          serviceIndex,
+          dispositionChainHash: first.dispositionChainHash,
         };
       }
       const command = yield* this.readCommand(serviceIndex);
@@ -403,6 +463,14 @@ export class ServiceActorHistory {
     commands: readonly IServiceExposedPublication[];
   }) {
     return Effect.gen({ self: this }, function* () {
+      if (
+        this.props.db
+          .select()
+          .from(serviceActorVersionChainDbConfig.schema.initialCheckpoint)
+          .get() === undefined
+      ) {
+        return yield* makeZerospinError('actor-initial-checkpoint-missing');
+      }
       if (!isEqual(props.sourceKey, this.props.key)) {
         return yield* makeZerospinError('projection-history-source-mismatch');
       }
@@ -463,6 +531,10 @@ export class ServiceActorHistory {
         !Number.isSafeInteger(throughServiceIndex) ||
         throughServiceIndex < 0
       ) {
+        return yield* makeZerospinError('node-recovery-checkpoint-invalid');
+      }
+      const first = this.#firstCheckpoint();
+      if (first === undefined || throughServiceIndex < first.serviceIndex) {
         return yield* makeZerospinError('node-recovery-checkpoint-invalid');
       }
       if (owner.nodeId === null) {

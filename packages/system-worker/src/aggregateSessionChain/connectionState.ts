@@ -15,6 +15,7 @@ const actorAdmission = {
 
 /** Only a resumed live connection can own a pending command admission. */
 export const AggregateActorSessionConnectionStateSchema = Schema.Union([
+  Schema.Struct({ ...actorAdmission, phase: Schema.Literal('initializing') }),
   Schema.Struct({
     ...actorAdmission,
     phase: Schema.Literal('awaiting-resume'),

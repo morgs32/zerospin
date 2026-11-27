@@ -38,7 +38,7 @@ interface IMaterializationHead {
 }
 
 /** The change index, current resources and inclusive checkpoint share one transaction. */
-export function readResourceBranchPage(
+export function readResourceChangePage(
   db: IDb,
   models: IAnyModels,
   cursor: IResourceBranchCursor | null,
@@ -136,25 +136,25 @@ function readChangeIndex(
   cursor: IResourceBranchCursor | null,
   materialization: IMaterializationHead,
 ) {
-  const { resourceChanges, branchImport } = resourceBranchDbConfig.schema;
+  const { resourceChangeIndex, branchImport } = resourceBranchDbConfig.schema;
   const materializationHead = materialization.table;
   const page = tx
     .select({
-      lastIndex: resourceChanges.lastIndex,
-      modelName: resourceChanges.modelName,
-      resourceId: resourceChanges.resourceId,
-      deleted: resourceChanges.deleted,
+      lastIndex: resourceChangeIndex.lastIndex,
+      modelName: resourceChangeIndex.modelName,
+      resourceId: resourceChangeIndex.resourceId,
+      deleted: resourceChangeIndex.deleted,
     })
-    .from(resourceChanges)
+    .from(resourceChangeIndex)
     .where(
       cursor === null
         ? undefined
-        : sql`(${resourceChanges.lastIndex}, ${resourceChanges.modelName}, ${resourceChanges.resourceId}) > (${cursor.lastIndex}, ${cursor.modelName}, ${cursor.resourceId})`,
+        : sql`(${resourceChangeIndex.lastIndex}, ${resourceChangeIndex.modelName}, ${resourceChangeIndex.resourceId}) > (${cursor.lastIndex}, ${cursor.modelName}, ${cursor.resourceId})`,
     )
     .orderBy(
-      asc(resourceChanges.lastIndex),
-      asc(resourceChanges.modelName),
-      asc(resourceChanges.resourceId),
+      asc(resourceChangeIndex.lastIndex),
+      asc(resourceChangeIndex.modelName),
+      asc(resourceChangeIndex.resourceId),
     )
     .limit(65)
     .as('page');

@@ -4,9 +4,9 @@ import { makeZerospinError } from '@zerospin/error';
 import { genesisDispositionChainHash } from '@zerospin/system-worker/aggregateDispositionChainHash/aggregateDispositionChainHash';
 import { aggregateVersionRepoDbConfig } from '@zerospin/system-worker/AggregateVersionRepo/aggregateVersionRepoDbConfig';
 import {
-  readResourceBranchPage,
+  readResourceChangePage,
   resourcePageRequest,
-} from '@zerospin/system-worker/resourceBranch/readResourceBranchPage';
+} from '@zerospin/system-worker/resourceBranch/readResourceChangePage';
 import type { IResourceBranchCursor } from '@zerospin/system-worker/resourceBranch/resourceBranch';
 import * as Schema from 'effect/Schema';
 
@@ -14,13 +14,13 @@ export function readPage(
   db: IDb,
   release: IAnyAggregateRelease,
   cursor: IResourceBranchCursor | null,
-  aggregateIndex: number,
+  aggregateIndex?: number,
 ) {
-  if (!Schema.is(resourcePageRequest)({ cursor, index: aggregateIndex })) {
+  if (!Schema.is(resourcePageRequest)({ cursor, index: aggregateIndex ?? 0 })) {
     throw makeZerospinError('aggregate-branch-cursor-invalid');
   }
   const { materializationHead } = aggregateVersionRepoDbConfig.schema;
-  return readResourceBranchPage(
+  return readResourceChangePage(
     db,
     release.models,
     cursor,
@@ -32,7 +32,7 @@ export function readPage(
     (materializedThrough, branchThrough) => {
       if (
         (release.branchFrom !== undefined && branchThrough === null) ||
-        materializedThrough !== aggregateIndex
+        (aggregateIndex !== undefined && materializedThrough !== aggregateIndex)
       ) {
         throw makeZerospinError({
           code: 'aggregate-branch-predecessor-pending',

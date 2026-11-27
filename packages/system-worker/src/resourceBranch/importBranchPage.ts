@@ -13,7 +13,7 @@ import {
   type IResourceBranchPage,
 } from './resourceBranch.js';
 
-const { branchImport, resourceChanges } = resourceBranchDbConfig.schema;
+const { branchImport, resourceChangeIndex } = resourceBranchDbConfig.schema;
 
 export function readBranchImport(db: IDb): {
   acknowledged: boolean;
@@ -63,7 +63,11 @@ export function importBranchPage(
     stageResourceChanges(tx, models, page.rows);
     const checkpoint = page.checkpoint;
     if (checkpoint !== null) {
-      installBranchResources(tx, models, checkpoint, indexColumn);
+      installStagedResources(tx, models, checkpoint, indexColumn);
+      tx.update(resourceChangeIndex)
+        .set({ pendingResource: null })
+        .where(isNotNull(resourceChangeIndex.pendingResource))
+        .run();
     }
     const last = page.rows.at(-1) ?? expectedCursor;
     const state = {
@@ -80,7 +84,7 @@ export function importBranchPage(
   });
 }
 
-function stageResourceChanges(
+export function stageResourceChanges(
   tx: ITx,
   models: IAnyModels,
   rows: IResourceBranchPage['rows'],
@@ -106,17 +110,17 @@ function stageResourceChanges(
       );
     }
     const change = { lastIndex, deleted, pendingResource };
-    tx.insert(resourceChanges)
+    tx.insert(resourceChangeIndex)
       .values({ modelName, resourceId, ...change })
       .onConflictDoUpdate({
-        target: [resourceChanges.modelName, resourceChanges.resourceId],
+        target: [resourceChangeIndex.modelName, resourceChangeIndex.resourceId],
         set: change,
       })
       .run();
   }
 }
 
-function installBranchResources(
+export function installStagedResources(
   tx: ITx,
   models: IAnyModels,
   checkpoint: IResourceBranchCheckpoint,
@@ -128,16 +132,12 @@ function installBranchResources(
     const names = columns.map(column => sql.identifier(column));
     const values = columns.map(
       column =>
-        sql`json_extract(${resourceChanges.pendingResource}, ${'$.' + JSON.stringify(column)})`,
+        sql`json_extract(${resourceChangeIndex.pendingResource}, ${'$.' + JSON.stringify(column)})`,
     );
     tx.run(sql`INSERT INTO ${model.drizzleSchema} (${sql.join(names, sql`, `)})
-          SELECT ${sql.join(values, sql`, `)} FROM ${resourceChanges}
-          WHERE ${resourceChanges.modelName} = ${model.modelName} AND ${resourceChanges.pendingResource} IS NOT NULL`);
+          SELECT ${sql.join(values, sql`, `)} FROM ${resourceChangeIndex}
+          WHERE ${resourceChangeIndex.modelName} = ${model.modelName} AND ${resourceChangeIndex.pendingResource} IS NOT NULL`);
   }
-  tx.update(resourceChanges)
-    .set({ pendingResource: null })
-    .where(isNotNull(resourceChanges.pendingResource))
-    .run();
   tx.run(sql`INSERT INTO ${getColumnTable(indexColumn)}
     (singletonId, ${sql.identifier(indexColumn.name)}, dispositionChainHash)
     VALUES (1, ${checkpoint.caughtUpThrough}, ${checkpoint.dispositionChainHash})`);

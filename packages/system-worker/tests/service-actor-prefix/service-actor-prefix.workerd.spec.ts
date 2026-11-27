@@ -5,7 +5,12 @@ import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { System } from '@zerospin/core/system/System';
 import { makeDrizzleSchemaFromTable } from '@zerospin/shapes';
-import { evictDurableObject, reset, runInDurableObject } from 'cloudflare:test';
+import {
+  evictDurableObject,
+  reset,
+  runDurableObjectAlarm,
+  runInDurableObject,
+} from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
@@ -78,12 +83,100 @@ beforeEach(async () => {
       .result._tag,
   ).toBe('Success');
   expect((await systemRepo.initialize()).result._tag).toBe('Success');
+  const repo = env.SERVICE_ACTOR_VERSION_REPO.getByName(
+    Effect.runSync(serviceActorVersionRepoNameUtils.makeName(key)),
+  );
+  await repo.awaitStartup();
+  await runDurableObjectAlarm(repo);
+  expect((await repo.getInitializationStatus()).result).toEqual({
+    _tag: 'Success',
+    success: { status: 'ready' },
+  });
 });
 afterEach(async () => {
   for (const socket of sockets) socket.close();
   sockets.length = 0;
   vi.restoreAllMocks();
   await reset();
+});
+
+it('retains the imported first checkpoint across suffix publication, eviction and a repeated initialization', async () => {
+  const importedKey = { ...key, actorPath: '/rsv_imported' };
+  const history = env.SERVICE_ACTOR_VERSION_CHAIN.getByName(
+    Effect.runSync(serviceActorVersionChainNameUtils.makeName(importedKey)),
+  );
+  const checkpoint = {
+    caughtUpThrough: 246,
+    dispositionChainHash: 'a'.repeat(64),
+  };
+  expect((await history.initializeCheckpoint(checkpoint)).result._tag).toBe(
+    'Success',
+  );
+  expect(
+    await history.getBrowserCommands({ afterServiceIndex: 245, models: {} }),
+  ).toMatchObject({
+    result: {
+      _tag: 'Failure',
+      failure: { code: 'session-replay-cursor-invalid' },
+    },
+  });
+  expect((await history.getCheckpoint({ serviceIndex: 0 })).result._tag).toBe(
+    'Failure',
+  );
+  expect(
+    (
+      await history.appendExposedCommands({
+        sourceKey: importedKey,
+        commands: [
+          {
+            serviceIndex: 247,
+            id: 'cmd_imported247',
+            commandName: 'probeCapability',
+            dispositionChainHash: 'b'.repeat(64),
+            delta: { upserted: [], deleted: [] },
+            commandResolution: null,
+          },
+        ],
+      })
+    ).result._tag,
+  ).toBe('Success');
+  await runInDurableObject(history, instance =>
+    Effect.runPromise(instance.archiveFanout.drain()),
+  );
+  await evictDurableObject(history);
+  expect((await history.initializeCheckpoint(checkpoint)).result._tag).toBe(
+    'Success',
+  );
+  expect((await history.getCheckpoint({ serviceIndex: 246 })).result).toEqual({
+    _tag: 'Success',
+    success: {
+      serviceIndex: 246,
+      dispositionChainHash: checkpoint.dispositionChainHash,
+    },
+  });
+  expect((await history.getCheckpoint({ serviceIndex: 247 })).result._tag).toBe(
+    'Success',
+  );
+  expect(
+    (
+      await history.initializeCheckpoint({
+        ...checkpoint,
+        dispositionChainHash: 'c'.repeat(64),
+      })
+    ).result,
+  ).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'actor-initial-checkpoint-conflict' },
+  });
+  await runInDurableObject(history, ({ db, schema }) =>
+    db.delete(schema.initialCheckpoint).run(),
+  );
+  expect((await history.initializeCheckpoint(checkpoint)).result).toMatchObject(
+    {
+      _tag: 'Failure',
+      failure: { code: 'actor-initial-checkpoint-conflict' },
+    },
+  );
 });
 
 it('publishes and proves snapshot N even when N+1 commits during its checkpoint read', async () => {
@@ -562,6 +655,8 @@ it('replays a final tail and private backlog, and rejects an impossible private 
     socket.accept();
     sockets.push(socket);
     joined.push(state);
+    await expect.poll(() => state.frames.at(-1)?.type).toBe('ready');
+    state.frames.length = 0;
     if (index === 0) {
       await runInDurableObject(chain, instance => {
         const connection =
@@ -1118,6 +1213,7 @@ it('keeps cold Actor history and archival recovery available after release remov
   });
   socket.accept();
   sockets.push(socket);
+  await expect.poll(() => frames.at(-1)?.type).toBe('ready');
   const retiredSystem = makeSystem({
     name: system.name,
     aggregates: {},

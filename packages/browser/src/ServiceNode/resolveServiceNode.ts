@@ -3,11 +3,11 @@ import { makeZerospinError } from '@zerospin/error';
 
 import type { ICredentialsAdmission } from '../browserSession/types.ts';
 import { awaitConnectionStep } from '../Node/awaitConnectionStep.ts';
+import { BrowserRpc } from '../Node/BrowserRpc.ts';
 import { NodeCredentialsTimeoutError } from '../Node/NodeErrors.ts';
 import { localDevelopmentHistory } from '../Node/selectDevelopmentStorage.ts';
 import { waitForDevelopmentSystem } from '../Node/waitForDevelopmentSystem.ts';
 
-import { makeServiceNodeBaseline } from './makeServiceNodeBaseline.ts';
 import { makeServiceNodeDefinition } from './makeServiceNodeDefinition.ts';
 import { serviceNodeNetwork } from './serviceNodeNetwork.ts';
 import type { IServiceNodeRequest } from './serviceNodeRequest.ts';
@@ -57,18 +57,19 @@ export async function resolveServiceNode(props: {
   if (!('credentials' in admission)) {
     throw makeZerospinError('session-credentials-invalid');
   }
-  const snapshot = await waitForDevelopmentSystem(
+  const network = serviceNodeNetwork(request, admission, boundClaims);
+  const ticket = await waitForDevelopmentSystem(
     request.apiUrl,
     signal,
-    () => serviceNodeNetwork(request, admission).snapshot(null),
+    () => BrowserRpc.run(network.ticketProgram()),
     { timeoutMs: 10_000 },
   );
-  if (snapshot.claims.userId !== userId) {
+  if (ticket.claims.userId !== userId) {
     throw makeZerospinError('node-authentication-identity-mismatch');
   }
-  assertSessionClaims(boundClaims, snapshot.claims);
+  assertSessionClaims(boundClaims, ticket.claims);
   const definition = await awaitConnectionStep(
-    makeServiceNodeDefinition(request, snapshot.claims),
+    makeServiceNodeDefinition(request, ticket.claims),
     signal,
   );
   return {
@@ -76,12 +77,12 @@ export async function resolveServiceNode(props: {
     definition,
     revision,
     online: true,
+    ticket: ticket.ticket,
     verified: {
       identity: definition.identity,
-      environment: snapshot.environment,
-      developmentHistory: localDevelopmentHistory(request.apiUrl, snapshot),
-      snapshot: makeServiceNodeBaseline(snapshot),
       admission,
+      environment: ticket.environment,
+      developmentHistory: localDevelopmentHistory(request.apiUrl, ticket),
     },
   };
 }

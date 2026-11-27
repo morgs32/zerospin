@@ -3,12 +3,13 @@ import { coreAbbreviations } from '@zerospin/core/utils/coreAbbreviations';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { makeAbbreviationIdSchema } from '@zerospin/shapes';
+import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
+import { readDevelopmentHistory } from '../../developmentHistory.js';
 import { rpcMethod, rpcRequestSchema } from '../../makeRpcApi/makeRpcApi.js';
 import { SystemRepos } from '../../repoServices/SystemRepos.js';
-import { serviceActorVersionChainNameUtils } from '../../ServiceActorVersionChain/serviceActorVersionChainName.js';
 import { Initialized } from '../Initialized.js';
 
 /** Decode the request before executing the authorized session operation. */
@@ -58,52 +59,9 @@ export const createWebSocketTicket = rpcMethod({
         }),
       );
 
-      // use the bound Service release and Actor identity from the full lock
-      const key = {
-        systemId,
-        serviceName,
-        serviceVersion,
-        actorPath,
-        actorName: serviceSessionLock.actorName,
-        actorVersion: serviceSessionLock.actorVersion,
-      };
-      const repoName = yield* serviceActorVersionChainNameUtils.makeName(key);
-
-      // read SystemRepo registrations before issuing a ticket
-      const systemRepos = yield* SystemRepos;
-      const systemRepo = yield* systemRepos.getRepo({
-        key: {
-          systemId,
-        },
+      const systemRepo = yield* (yield* SystemRepos).getRepo({
+        key: { systemId },
       });
-      const projectionRegistrations = yield* Effect.promise(() =>
-        systemRepo.getRepoRegistrations({
-          repoType: 'ServiceActorVersionChain',
-        }),
-      ).pipe(Effect.flatMap(envelope => readRpcEnvelope(envelope)));
-
-      // return service-session-state-required when the exact projection name is absent
-      if (
-        !projectionRegistrations.some(
-          registration => registration.repoName === repoName,
-        )
-      ) {
-        return yield* Effect.fail(
-          makeZerospinError({
-            code: 'service-session-state-required',
-            message:
-              'Service definition state must initialize before a WebSocket ticket can be created',
-            extra: {
-              serviceName,
-              serviceVersion,
-              claims,
-              actorPath,
-              sessionName: serviceSessionLock.sessionName,
-            },
-          }),
-        );
-      }
-
       // retain the full declaration lock and exact Actor Chain admission
       const ticket = yield* Effect.promise(() =>
         systemRepo.createSessionWebSocketTicket({
@@ -120,7 +78,13 @@ export const createWebSocketTicket = rpcMethod({
       ).pipe(Effect.flatMap(envelope => readRpcEnvelope(envelope)));
 
       // supply the ticket for the subsequent WebSocket upgrade
-      return { ticket };
+      const developmentHistory = readDevelopmentHistory(systemId);
+      return {
+        ticket,
+        claims,
+        environment: env.ZEROSPIN_ENVIRONMENT,
+        ...(developmentHistory === undefined ? {} : { developmentHistory }),
+      };
     });
   },
   {

@@ -4,7 +4,6 @@ import type { IDb } from '@zerospin/core/drizzle/types';
 import { System } from '@zerospin/core/system/System';
 import { eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
-import * as Result from 'effect/Result';
 import * as Schema from 'effect/Schema';
 import { mapValues } from 'es-toolkit';
 
@@ -29,16 +28,15 @@ export const readAggregateConnectionCapabilities = Effect.fn(
   admission: unknown;
 }) {
   const { db, key, connectionId, admission: inputAdmission } = props;
-  const decoded = yield* (
+  const decoded =
     'actorName' in key
-      ? Schema.decodeUnknownEffect(
+      ? yield* Schema.decodeUnknownEffect(
           Schema.toType(AggregateActorSessionConnectionStateSchema),
-        )(inputAdmission, { onExcessProperty: 'error' })
-      : Schema.decodeUnknownEffect(
+        )(inputAdmission, { onExcessProperty: 'error' }).pipe(Effect.result)
+      : yield* Schema.decodeUnknownEffect(
           Schema.toType(AggregateAgentSessionConnectionStateSchema),
-        )(inputAdmission, { onExcessProperty: 'error' })
-  ).pipe(Effect.result);
-  if (Result.isFailure(decoded)) return null;
+        )(inputAdmission, { onExcessProperty: 'error' }).pipe(Effect.result);
+  if (decoded._tag === 'Failure') return null;
   const admission = decoded.success;
   if (
     admission.aggregateId !== key.aggregateId ||
@@ -51,7 +49,7 @@ export const readAggregateConnectionCapabilities = Effect.fn(
     return yield* Effect.gen(function* () {
       if (
         !('claims' in admission) ||
-        (admission.phase !== 'awaiting-resume' &&
+        ('nodeId' in admission &&
           admission.issuedNodeId !== null &&
           admission.nodeId !== admission.issuedNodeId)
       ) {
@@ -131,8 +129,7 @@ export const readAggregateConnectionCapabilities = Effect.fn(
   if (
     context.sessionName !== admission.sessionName ||
     admission.issuedNodeId === null ||
-    (admission.phase !== 'awaiting-resume' &&
-      admission.nodeId !== admission.issuedNodeId)
+    ('nodeId' in admission && admission.nodeId !== admission.issuedNodeId)
   ) {
     return null;
   }

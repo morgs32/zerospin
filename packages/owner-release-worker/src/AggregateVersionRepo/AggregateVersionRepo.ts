@@ -397,7 +397,10 @@ export class AggregateVersionRepo
     );
   }
 
-  async readPage(cursor: IResourceBranchCursor | null, aggregateIndex: number) {
+  async readPage(
+    cursor: IResourceBranchCursor | null,
+    aggregateIndex?: number,
+  ) {
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {
         const release =

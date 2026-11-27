@@ -31,7 +31,7 @@ export type IAggregateOriginalCommandSubscriber = RpcTarget & {
 export interface IAggregateVersionRepo {
   readPage(
     cursor: IResourceBranchCursor | null,
-    aggregateIndex: number,
+    aggregateIndex?: number,
   ): Promise<IRpcEnvelope<IResourceBranchPage, IZerospinErrorJson>>;
   readonly finalizeCommandSubscriber: IAggregateOriginalCommandSubscriber;
   replayCommandsFanoutSubscriber(sourceKey: {

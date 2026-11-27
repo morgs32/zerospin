@@ -51,11 +51,12 @@ import {
   type ISessionAdmission,
 } from '../../src/SystemRepo/sessionWebSocketTickets/SessionAdmissionSchema.ts';
 import {
-  AGGREGATE_BRANCH_STORAGE_KEY,
-  SERVICE_BRANCH_STORAGE_KEY,
+  ACTOR_RESOURCE_PAGING_STORAGE_KEY,
   AGENT_INSTALLATION_STORAGE_KEY,
+  AGGREGATE_BRANCH_STORAGE_KEY,
   ARCHIVE_BACKED_AGGREGATE_HISTORY_KEY,
   ORDINARY_CONTINUATION_STORAGE_KEY,
+  SERVICE_BRANCH_STORAGE_KEY,
   SystemRepo,
 } from '../../src/SystemRepo/SystemRepo.ts';
 import { systemRepoDbConfig } from '../../src/SystemRepo/systemRepoDbConfig.ts';
@@ -457,6 +458,7 @@ it('dispatches the PartyServer Actor alarm once after schema and activation', as
         repoType: 'ServiceActorVersionChain',
         repoName: chainName,
         tableNames: [
+          'initialCheckpoint',
           'historyHead',
           'archives',
           'archiveFanoutSubscribers',
@@ -476,6 +478,10 @@ it.each([
   ],
   [AGGREGATE_BRANCH_STORAGE_KEY, 'aggregate-branch-storage-reset-required'],
   [SERVICE_BRANCH_STORAGE_KEY, 'service-branch-storage-reset-required'],
+  [
+    ACTOR_RESOURCE_PAGING_STORAGE_KEY,
+    'actor-resource-paging-storage-reset-required',
+  ],
 ])(
   'refuses a pre-adoption catalog lacking %s before accepting a SystemSpec even with no child registrations',
   async (storageKey, code) => {
@@ -755,6 +761,7 @@ it('attests the serving runtime for the authenticated System and rejects a diffe
       bootstrap: false,
       supportsAggregateBranchPaging: true,
       supportsServiceBranchPaging: true,
+      supportsActorResourcePaging: true,
       acceptedOwnerReleases: [],
     },
   });

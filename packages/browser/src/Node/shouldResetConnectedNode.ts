@@ -41,6 +41,7 @@ export function shouldResetConnectedNode(props: {
     'node-storage-runtime-unavailable',
     'node-subscription-timeout',
     'node-subscription-closed',
+    'node-projection-initialization-failed',
     'node-admission-uncertain',
     'node-admission-backlog-full',
     'node-push-blocked',

@@ -1,5 +1,6 @@
 import { makeAggregateExposedCommand } from '@zerospin/core/aggregateSession/aggregateExposedCommandsTable';
-import type { IDb } from '@zerospin/core/drizzle/types';
+import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
+import type { IDb, ITx } from '@zerospin/core/drizzle/types';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import {
   ensureZerospinError,
@@ -30,6 +31,7 @@ import {
   type IFanoutQueue,
 } from '../makeFanoutQueue/makeFanoutQueue.js';
 import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
+import { ImportedResourceCheckpointSchema } from '../resourceBranch/ImportedActorEnrollment.js';
 import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
@@ -72,6 +74,61 @@ class AggregateActorArchiveSubscriber extends RpcTarget {
     return this.deliver(delivery);
   }
 }
+
+/** Commit the first resumable position, the append head and the start of Archive delivery together. */
+const initializeActorCheckpoint = makeTx(
+  'AggregateActorHistory.initializeCheckpoint',
+)(function* (tx: ITx, input: typeof ImportedResourceCheckpointSchema.Type) {
+  const { caughtUpThrough, dispositionChainHash } =
+    yield* Schema.decodeUnknownEffect(ImportedResourceCheckpointSchema)(input, {
+      onExcessProperty: 'error',
+    }).pipe(
+      mapParseError({
+        code: 'actor-initial-checkpoint-conflict',
+        prefix: 'Invalid first actor checkpoint',
+      }),
+    );
+  const { initialCheckpoint, historyHead, archives, archiveFanoutSubscribers } =
+    aggregateSessionChainDbConfig.schema;
+  const first = tx.select().from(initialCheckpoint).get();
+  if (first !== undefined) {
+    if (
+      first.aggregateIndex !== caughtUpThrough ||
+      first.dispositionChainHash !== dispositionChainHash
+    ) {
+      return yield* makeZerospinError('actor-initial-checkpoint-conflict');
+    }
+    return;
+  }
+  // A first checkpoint can only be installed into empty history. Preserve orphaned history for diagnosis.
+  if (
+    (caughtUpThrough === 0 &&
+      dispositionChainHash !== genesisDispositionChainHash()) ||
+    tx.select().from(historyHead).limit(1).get() !== undefined ||
+    tx.select().from(archives).limit(1).get() !== undefined ||
+    tx.select().from(archiveFanoutSubscribers).limit(1).get() !== undefined ||
+    tx
+      .select({ index: exposedCommands.aggregateIndex })
+      .from(exposedCommands)
+      .limit(1)
+      .get() !== undefined
+  ) {
+    return yield* makeZerospinError('actor-initial-checkpoint-conflict');
+  }
+  const row = {
+    singletonId: 1,
+    aggregateIndex: caughtUpThrough,
+    dispositionChainHash,
+  };
+  tx.insert(initialCheckpoint).values(row).run();
+  tx.insert(historyHead).values(row).run();
+  tx.insert(archives)
+    .values({ firstAggregateIndex: caughtUpThrough + 1 })
+    .run();
+  tx.insert(archiveFanoutSubscribers)
+    .values({ singletonId: 1, acknowledgedAggregateIndex: caughtUpThrough })
+    .run();
+});
 
 /** Actor history owns archival and fixed-prefix reads; sockets retain only admission state. */
 export class AggregateActorHistory {
@@ -177,28 +234,17 @@ export class AggregateActorHistory {
     });
   }
 
-  activate() {
-    return Effect.gen({ self: this }, function* () {
-      this.db.transaction(tx => {
-        tx.insert(historyHead)
-          .values({
-            singletonId: 1,
-            aggregateIndex: 0,
-            dispositionChainHash: genesisDispositionChainHash(),
-          })
-          .onConflictDoNothing()
-          .run();
-        tx.insert(archives)
-          .values({ firstAggregateIndex: 1 })
-          .onConflictDoNothing()
-          .run();
-        tx.insert(archiveFanoutSubscribers)
-          .values({ singletonId: 1, acknowledgedAggregateIndex: 0 })
-          .onConflictDoNothing()
-          .run();
-      });
-      yield* this.archiveFanout.wake();
-    });
+  initializeCheckpoint(
+    checkpoint: typeof ImportedResourceCheckpointSchema.Type,
+  ) {
+    return initializeActorCheckpoint(this.db, checkpoint);
+  }
+
+  #firstCheckpoint() {
+    return this.db
+      .select()
+      .from(aggregateSessionChainDbConfig.schema.initialCheckpoint)
+      .get();
   }
 
   readHead() {
@@ -356,15 +402,21 @@ export class AggregateActorHistory {
 
   getCheckpoint(aggregateIndex: number) {
     return Effect.gen({ self: this }, function* () {
+      const first = this.#firstCheckpoint();
+      if (first === undefined || aggregateIndex < first.aggregateIndex) {
+        return yield* makeZerospinError(
+          'projection-history-checkpoint-invalid',
+        );
+      }
       if (!Number.isSafeInteger(aggregateIndex) || aggregateIndex < 0) {
         return yield* makeZerospinError(
           'projection-history-checkpoint-invalid',
         );
       }
-      if (aggregateIndex === 0) {
+      if (aggregateIndex === first.aggregateIndex) {
         return {
-          aggregateIndex: 0,
-          dispositionChainHash: genesisDispositionChainHash(),
+          aggregateIndex,
+          dispositionChainHash: first.dispositionChainHash,
         };
       }
       const command = yield* this.readPublication(aggregateIndex);
@@ -388,6 +440,13 @@ export class AggregateActorHistory {
     IAggregateActorHistoryError
   > {
     return Effect.gen({ self: this }, function* () {
+      const first = this.#firstCheckpoint();
+      if (
+        first === undefined ||
+        (props.afterAggregateIndex ?? 0) < first.aggregateIndex
+      ) {
+        return yield* makeZerospinError('session-replay-cursor-invalid');
+      }
       const { maximum, archivedThrough, ranges, local } = yield* Effect.try({
         try: () => {
           const head = this.readHead().aggregateIndex;
@@ -487,9 +546,11 @@ export class AggregateActorHistory {
     },
   ): Effect.Effect<number, IAggregateActorHistoryError> {
     return Effect.gen({ self: this }, function* () {
+      const first = this.#firstCheckpoint();
       if (
         !Number.isSafeInteger(props.throughAggregateIndex) ||
-        props.throughAggregateIndex < 0
+        first === undefined ||
+        props.throughAggregateIndex < first.aggregateIndex
       ) {
         return yield* makeZerospinError('node-recovery-checkpoint-invalid');
       }
@@ -551,6 +612,14 @@ export class AggregateActorHistory {
     commands: readonly unknown[];
   }) {
     return Effect.gen({ self: this }, function* () {
+      if (
+        this.db
+          .select()
+          .from(aggregateSessionChainDbConfig.schema.initialCheckpoint)
+          .get() === undefined
+      ) {
+        return yield* makeZerospinError('actor-initial-checkpoint-missing');
+      }
       if (!isEqual(props.sourceKey, this.key)) {
         return yield* makeZerospinError('projection-history-source-mismatch');
       }

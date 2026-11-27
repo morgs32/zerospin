@@ -390,7 +390,7 @@ export type IHostBackendObservation = {
   historyReplaced(): boolean;
   raceRegistration(): boolean;
   systemStarting(): boolean;
-  waitForSnapshot(): Promise<void>;
+  waitForTicket(): Promise<void>;
 };
 
 /** Only opt-in disposable plan283 origins use these backend protocol doubles. */
@@ -410,7 +410,7 @@ export function installHostRecoveryTransport(props: {
   const cleans = new Set<string>();
   const stoppedBackends = new Set<string>();
   const startupReplies = new Map<string, number>();
-  const snapshotHolds = new Map<
+  const ticketHolds = new Map<
     string,
     ReturnType<typeof Promise.withResolvers<void>>
   >();
@@ -433,8 +433,8 @@ export function installHostRecoveryTransport(props: {
               'drop-socket',
               'restore-network',
               'replace-history',
-              'hold-snapshots',
-              'release-snapshots',
+              'hold-tickets',
+              'release-tickets',
             ]),
             worker: Schema.Literal(false),
           }),
@@ -458,14 +458,14 @@ export function installHostRecoveryTransport(props: {
         ) {
           Reflect.deleteProperty(navigator, 'onLine');
           globalThis.dispatchEvent(new Event('online'));
-        } else if (control.value.type === 'hold-snapshots') {
-          if (!snapshotHolds.has(label)) {
-            snapshotHolds.set(label, Promise.withResolvers<void>());
+        } else if (control.value.type === 'hold-tickets') {
+          if (!ticketHolds.has(label)) {
+            ticketHolds.set(label, Promise.withResolvers<void>());
           }
-          record(url, { type: 'snapshots-held' });
-        } else if (control.value.type === 'release-snapshots') {
-          snapshotHolds.get(label)?.resolve();
-          snapshotHolds.delete(label);
+          record(url, { type: 'tickets-held' });
+        } else if (control.value.type === 'release-tickets') {
+          ticketHolds.get(label)?.resolve();
+          ticketHolds.delete(label);
         } else if (
           control.value.type === 'replace-history' &&
           label.startsWith('plan283-dev-reset-live-')
@@ -527,8 +527,8 @@ export function installHostRecoveryTransport(props: {
             raceRegistration: () => label.startsWith('plan283-dev-reset-live-'),
             historyReplaced: () =>
               !label.startsWith('plan283-dev-reset-live-') || cleans.has(label),
-            waitForSnapshot: () =>
-              snapshotHolds.get(label)?.promise ?? Promise.resolve(),
+            waitForTicket: () =>
+              ticketHolds.get(label)?.promise ?? Promise.resolve(),
           }),
         )
       : originalFetch(input, init);
@@ -562,6 +562,11 @@ export function installHostRecoveryTransport(props: {
         if (this.readyState !== 0) return;
         this.readyState = 1;
         this.dispatchEvent(new Event('open'));
+        this.dispatchEvent(
+          new MessageEvent('message', {
+            data: JSON.stringify({ type: 'ready' }),
+          }),
+        );
       });
     }
 
@@ -723,7 +728,7 @@ export function installHostRecoveryTransport(props: {
   return () => {
     globalThis.fetch = originalFetch;
     globalThis.WebSocket = OriginalWebSocket;
-    for (const hold of snapshotHolds.values()) hold.resolve();
+    for (const hold of ticketHolds.values()) hold.resolve();
     for (const channel of channels.values()) channel.close();
   };
 }
@@ -882,23 +887,6 @@ export function installAggregateRecoveryBackend(
         type: 'snapshot',
         nodeId: input.args[0].nodeId,
       });
-      await this.observation.waitForSnapshot();
-      if (this.localReset && this.observation.systemStarting()) {
-        return {
-          link: null,
-          result: {
-            _tag: 'Failure' as const,
-            failure: {
-              _tag: 'ZerospinError',
-              code: 'node-development-system-starting',
-              message: 'The local development System is starting.',
-              status: 503,
-              cause: null,
-              extra: null,
-            },
-          },
-        };
-      }
       return {
         link: null,
         result: {
@@ -939,11 +927,45 @@ export function installAggregateRecoveryBackend(
       };
     }
 
-    createWebSocketTicket() {
+    async createWebSocketTicket() {
       this.observation.record({ type: 'ticket' });
+      await this.observation.waitForTicket();
+      if (this.localReset && this.observation.systemStarting()) {
+        return {
+          link: null,
+          result: {
+            _tag: 'Failure' as const,
+            failure: {
+              _tag: 'ZerospinError',
+              code: 'node-development-system-starting',
+              message: 'The local development System is starting.',
+              status: 503,
+              cause: null,
+              extra: null,
+            },
+          },
+        };
+      }
       return {
         link: null,
-        result: { _tag: 'Success', success: { ticket: 'fixture' } },
+        result: {
+          _tag: 'Success',
+          success: {
+            ticket: 'fixture',
+            claims: this.claims,
+            environment: this.environment,
+            ...(this.localReset
+              ? {
+                  developmentHistory: this.observation.historyReplaced()
+                    ? registrationRaced
+                      ? nextCleanHistory
+                      : cleanDevHistory
+                    : previousDevHistory,
+                }
+              : {}),
+            aggregateId: this.claims.aggregateId,
+          },
+        },
       };
     }
   }
@@ -1346,14 +1368,14 @@ export function invalidateHostRecovery(apiUrl: string) {
 }
 
 /** Pause only the disposable origin's authenticated snapshot responses in its real SharedWorker. */
-export function setHostSnapshotsHeld(apiUrl: string, held: boolean) {
+export function setHostTicketsHeld(apiUrl: string, held: boolean) {
   const url = new URL(apiUrl);
   if (!url.hostname.startsWith('plan283-')) {
     throw new Error('Snapshot controls require a disposable backend origin');
   }
   const channel = new BroadcastChannel(`zerospin-plan283:${url.hostname}`);
   channel.postMessage({
-    type: held ? 'hold-snapshots' : 'release-snapshots',
+    type: held ? 'hold-tickets' : 'release-tickets',
     worker: false,
   });
   channel.close();

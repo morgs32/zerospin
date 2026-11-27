@@ -466,23 +466,6 @@ export function installServiceRecoveryBackend(finalize = false) {
         type: 'snapshot',
         nodeId: input.args[0].nodeId,
       });
-      await this.observation.waitForSnapshot();
-      if (this.localReset && this.observation.systemStarting()) {
-        return {
-          link: null,
-          result: {
-            _tag: 'Failure' as const,
-            failure: {
-              _tag: 'ZerospinError',
-              code: 'node-development-system-starting',
-              message: 'The local development System is starting.',
-              status: 503,
-              cause: null,
-              extra: null,
-            },
-          },
-        };
-      }
       return {
         link: null,
         result: {
@@ -522,11 +505,44 @@ export function installServiceRecoveryBackend(finalize = false) {
       };
     }
 
-    createWebSocketTicket() {
+    async createWebSocketTicket() {
       this.observation.record({ type: 'ticket' });
+      await this.observation.waitForTicket();
+      if (this.localReset && this.observation.systemStarting()) {
+        return {
+          link: null,
+          result: {
+            _tag: 'Failure' as const,
+            failure: {
+              _tag: 'ZerospinError',
+              code: 'node-development-system-starting',
+              message: 'The local development System is starting.',
+              status: 503,
+              cause: null,
+              extra: null,
+            },
+          },
+        };
+      }
       return {
         link: null,
-        result: { _tag: 'Success', success: { ticket: 'fixture' } },
+        result: {
+          _tag: 'Success',
+          success: {
+            ticket: 'fixture',
+            claims: this.claims,
+            environment: this.environment,
+            ...(this.localReset
+              ? {
+                  developmentHistory: this.observation.historyReplaced()
+                    ? registrationRaced
+                      ? nextCleanHistory
+                      : cleanDevHistory
+                    : previousDevHistory,
+                }
+              : {}),
+          },
+        },
       };
     }
   }

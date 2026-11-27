@@ -9,6 +9,12 @@ import {
 
 import { makeMigratableDORepo } from '../makeMigratableDORepo/makeMigratableDORepo.js';
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
+import { getServiceActorVersionRepo } from '../ownerOperations/releaseRepoNamespaces.js';
+import type { IActorInitializationStatus } from '../projection/makeActorEnrollment.js';
+import {
+  observeActorInitialization,
+  reportActorInitialization,
+} from '../projection/reportActorInitialization.js';
 import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
@@ -58,10 +64,47 @@ export class ServiceActorVersionChain extends makeMigratableDORepo(
     return this.#history.archiveFanout;
   }
 
+  initializeCheckpoint(
+    checkpoint: Parameters<ServiceActorHistory['initializeCheckpoint']>[0],
+  ) {
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      makeWorkerRpcEnvelope(this.#history.initializeCheckpoint(checkpoint)),
+    );
+  }
+
+  notifyReady() {
+    return this.#notifyWaitingSockets({ status: 'ready' });
+  }
+
+  notifyInitializationFailed(props: { code: string }) {
+    return this.#notifyWaitingSockets({ status: 'failed', code: props.code });
+  }
+
+  #reportInitialization(
+    connection: Connection<IServiceConnectionState>,
+    status: IActorInitializationStatus,
+  ) {
+    reportActorInitialization(connection, status, state =>
+      connection.setState({ ...state, phase: 'awaiting-resume' }),
+    );
+  }
+
+  #notifyWaitingSockets(status: IActorInitializationStatus) {
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      makeWorkerRpcEnvelope(
+        Effect.sync(() => {
+          for (const connection of this.getConnections<IServiceConnectionState>()) {
+            this.#reportInitialization(connection, status);
+          }
+        }),
+      ),
+    );
+  }
+
   override onRepoStartup() {
     return reconcileConnectionLocks(this.db, <T>() =>
       this.getConnections<T>(),
-    ).pipe(Effect.andThen(this.#history.initialize()));
+    ).pipe(Effect.andThen(this.#history.archiveFanout.wake()));
   }
 
   override onAlarm(): Promise<void> {
@@ -171,6 +214,14 @@ export class ServiceActorVersionChain extends makeMigratableDORepo(
           key: this.key,
           db: this.db,
         }).pipe(
+          Effect.andThen(
+            observeActorInitialization({
+              connection,
+              ctx: this.ctx,
+              repo: getServiceActorVersionRepo({ key: this.key }),
+              report: status => this.#reportInitialization(connection, status),
+            }),
+          ),
           Effect.onExit(exit =>
             Exit.isFailure(exit)
               ? Effect.sync(() =>

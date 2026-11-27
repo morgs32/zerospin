@@ -97,7 +97,7 @@ Aggregate, service, and standalone session definitions can compose explicit decl
 
 Concrete aggregate, service and standalone constructors receive a pure session definition, an application layer and a bundler SharedWorker URL as separate props. The application worker registers that same pure session definition with its independent execution layer and SQLite WASM asset. Each connected or standalone constructor requires `sharedWorkerUrl`: the `?sharedworker&url` import.
 
-Connected initialization opens the SharedWorker before authenticated identity discovery. The SharedWorker validates the request against its registered declaration, authenticates each attachment independently, and selects its identity-isolated Node/database from the verified full claims. It reuses that snapshot for initial authentication and fresh-baseline installation; retained Nodes resume their existing producer and checkpoint. Connected routing names the module SharedWorker from the complete declaration/backend request, plus the requested aggregate ID for Aggregate sessions. Its authenticated database identity remains separate from that routing name: connected storage and discovery use the complete `sessionKey`, independently of the compiled SharedWorker version. Executable artifact/version checks remain exact. Standalone keeps its existing authored storage partition.
+Connected initialization opens the SharedWorker before authenticated identity discovery. The SharedWorker validates the request against its registered declaration, authenticates each attachment independently, and selects its Node database using the full claims returned with the WebSocket ticket. A new Node connection waits for actor readiness on that socket. A fresh Node installs its selected snapshot and resumes on the same socket. A retained Node resumes from its existing checkpoint with its producer and pending commands intact. Connected routing names the module SharedWorker from the complete declaration/backend request, plus the requested aggregate ID for Aggregate sessions. Its authenticated database identity remains separate from that routing name: connected storage and discovery use the complete `sessionKey`, independently of the compiled SharedWorker version. Executable artifact/version checks remain exact. Standalone keeps its existing authored storage partition.
 
 Backend API URL and publishable key come from the browser Layer; publishable keys use `Redacted.make(value)`. Secret keys belong on the server.
 
@@ -433,11 +433,11 @@ is enabled. Framework authors edit the current Drizzle tables and append
 
 Discovery uses `zerospin:aggregate:discovery` or `zerospin:service:discovery`.
 The original SQLite file is scoped by the exact authenticated session key.
-On local development endpoints, the authenticated snapshot also identifies the
+On local development endpoints, the authenticated ticket identifies the
 accepted System history. An ordinary restart reuses the same file and producer.
 When `zerospin dev --clean` explicitly replaced a previously verified history,
 discovery selects a separate SQLite namespace before opening the old file. While
-the CLI is starting, the browser retries snapshot authentication until the local
+the CLI is starting, the browser retries ticket issuance until the local
 System accepts its spec. The new producer starts from the fresh authenticated
 baseline. Old files and tab journals remain associated with their original history. Missing proof or a missing
 producer preserves that work and reports the failure.

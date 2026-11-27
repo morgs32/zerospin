@@ -97,6 +97,15 @@ export const verifyServingSystem = Effect.fn('verifyServingSystem')(function* (
           );
         }
       }
+      // An incumbent can omit a retired, locally registered release from both
+      // the serving spec and its owner pins. Only its catalog can attest storage.
+      if (preflight.supportsActorResourcePaging !== true) {
+        return yield* makeZerospinError({
+          code: 'actor-resource-paging-storage-unverified',
+          message:
+            'The serving SystemRepo cannot attest its retained owner and actor storage layout.',
+        });
+      }
       return { url, preflight, acceptedOwnerReleases };
     },
   ).pipe(

@@ -26,6 +26,7 @@ import * as Tracer from 'effect/Tracer';
 
 import { withConnectedUserRevision } from '../connectedUser.ts';
 import { awaitConnectionStep } from '../Node/awaitConnectionStep.ts';
+import { BrowserRpc } from '../Node/BrowserRpc.ts';
 import { closeNodeStorageOwner } from '../Node/closeNodeStorageOwner.ts';
 import { makeNodeAttachment } from '../Node/makeNodeAttachment.ts';
 import { makeNodeAuthentication } from '../Node/makeNodeAuthentication.ts';
@@ -38,6 +39,7 @@ import {
   nodeRpcErrorFor,
   snapshotFailureCodes,
 } from '../Node/nodeRpcErrorFor.ts';
+import { openActorSocket } from '../Node/openActorSocket.ts';
 import type { openWaSqliteNodeStorage } from '../Node/openWaSqliteNodeStorage.ts';
 import {
   isLocalNodeEndpoint,
@@ -307,6 +309,34 @@ export function makeAggregateWorkerRuntime(props: {
         online,
         historyProof,
       );
+      if (
+        input.online &&
+        (owner?.node.status().synchronization !== 'online' ||
+          (selectedStorage?.storageId ?? null) !== openedStorageId)
+      ) {
+        input.verified.readySocket = await openActorSocket(
+          request.apiUrl,
+          'ws-aggregate-session-commands',
+          async () => {
+            const refreshed = await BrowserRpc.run(
+              aggregateNodeNetwork(
+                request,
+                input.verified.admission,
+                claims,
+              ).ticketProgram(),
+            );
+            if (
+              localDevelopmentHistory(request.apiUrl, refreshed)?.id !==
+              historyProof?.id
+            ) {
+              throw makeZerospinError('node-development-history-replaced');
+            }
+            return refreshed.ticket;
+          },
+          signal,
+          input.ticket,
+        );
+      }
       await check();
       if (owner === undefined) {
         openedStorageId = selectedStorage?.storageId ?? null;
@@ -574,10 +604,13 @@ export function makeAggregateWorkerRuntime(props: {
                 if (signal.aborted) {
                   throw makeZerospinError('node-authentication-cancelled');
                 }
-                const snapshot = await aggregateNodeNetwork(
-                  request,
-                  admission,
-                ).snapshot(null);
+                const ticket = await BrowserRpc.run(
+                  aggregateNodeNetwork(
+                    request,
+                    admission,
+                    definition.identity.claims,
+                  ).ticketProgram(),
+                );
                 if (signal.aborted) {
                   throw makeZerospinError({
                     code: 'node-authentication-cancelled',
@@ -585,20 +618,20 @@ export function makeAggregateWorkerRuntime(props: {
                 }
                 const verified = await makeAggregateNodeDefinition(
                   request,
-                  snapshot.claims,
-                  snapshot.aggregateId,
+                  ticket.claims,
+                  ticket.aggregateId,
                 );
                 return {
                   status: 'verified',
                   value: {
                     admission,
                     identity: verified.identity,
-                    snapshot: makeAggregateNodeBaseline(snapshot),
+                    ticket: ticket.ticket,
                     developmentHistory: localDevelopmentHistory(
                       request.apiUrl,
-                      snapshot,
+                      ticket,
                     ),
-                    environment: snapshot.environment,
+                    environment: ticket.environment,
                   },
                 };
               } catch (error) {
@@ -1063,24 +1096,20 @@ export function makeAggregateWorkerRuntime(props: {
                 signal,
               );
               attachedSnapshot = await readAttachedSnapshot();
-            } else if (registration === 'registered' && canCreateRegistration) {
-              const fresh = await readReplacement(admission, signal);
-              if (
-                fresh.developmentHistory?.id !== verified.developmentHistory?.id
-              ) {
-                throw makeZerospinError('node-development-history-mismatch');
-              }
-              verified = { ...verified, snapshot: fresh.baseline };
             }
           }
           if (!hasAggregateNodeCheckpoint(attachedSnapshot.metadata)) {
-            if (verified.snapshot === undefined) {
-              throw makeZerospinError({ code: 'node-baseline-missing' });
+            const fresh = await readReplacement(verified.admission, signal);
+            if (
+              fresh.developmentHistory?.id !== verified.developmentHistory?.id
+            ) {
+              throw makeZerospinError('node-development-history-replaced');
             }
+            const baseline = fresh.baseline;
             const baselineStartedAt = performance.now();
             try {
               await awaitConnectionStep(
-                current.node.initializeBaseline(verified.snapshot),
+                current.node.initializeBaseline(baseline),
                 signal,
               );
               recordStartup?.(
@@ -1426,6 +1455,7 @@ export function makeAggregateWorkerRuntime(props: {
         ),
         Effect.onExit(exit =>
           Effect.sync(() => {
+            if (input.online) input.verified.readySocket?.[Symbol.dispose]();
             attaching -= 1;
             if (Exit.isFailure(exit) && recoveryNotice !== undefined) {
               recoveryNotices.delete(recoveryNotice);

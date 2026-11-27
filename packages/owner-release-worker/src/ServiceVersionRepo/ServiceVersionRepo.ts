@@ -320,7 +320,7 @@ export class ServiceVersionRepo
 
   async readPage(
     cursor: IResourceBranchCursor | null,
-    minimumServiceIndex: number,
+    minimumServiceIndex?: number,
   ) {
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {
@@ -329,8 +329,9 @@ export class ServiceVersionRepo
           system.services[this.key.serviceName]?.releases[
             this.key.serviceVersion
           ];
-        if (!release)
+        if (!release) {
           return yield* makeZerospinError('service-version-unsupported');
+        }
         return yield* Effect.try({
           try: () => readPage(this.db, release, cursor, minimumServiceIndex),
           catch: error =>

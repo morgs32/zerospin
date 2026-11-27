@@ -29,6 +29,8 @@ import {
   getServiceAgentVersionRepo,
   getServiceVersionArchive,
 } from '../ownerOperations/releaseRepoNamespaces.js';
+import { enrollActorFromImportedCheckpoint } from '../resourceBranch/enrollActorFromImportedCheckpoint/enrollActorFromImportedCheckpoint.js';
+import type { ImportedActorEnrollment } from '../resourceBranch/ImportedActorEnrollment.js';
 import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
@@ -212,6 +214,25 @@ export class ServiceVersionChain extends makeMigratableDORepo(
     readPage: page => this.#readPage(page),
     getRepo: getServiceActorVersionRepo,
   });
+
+  /** First enrollment starts at the imported materialization, even ahead of publication. */
+  async enrollActorFromImportedCheckpoint(
+    props: typeof ImportedActorEnrollment.Type,
+  ) {
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      enrollActorFromImportedCheckpoint({
+        enrollment: props,
+        resolveActor: actorName => this.#resolveFanoutActor(actorName),
+        fanout: this.#actorVersionRepoFanout,
+        insertSubscriber: (actorName, actorPath, acknowledgedServiceIndex) =>
+          this.db
+            .insert(this.schema.actorVersionRepoFanoutSubscribers)
+            .values({ actorName, actorPath, acknowledgedServiceIndex })
+            .onConflictDoNothing()
+            .run(),
+      }).pipe(effect => makeWorkerRpcEnvelope(effect)),
+    );
+  }
 
   get actorVersionRepoFanout(): IFanoutQueue<
     'actorVersionRepoFanout',
@@ -633,10 +654,11 @@ export class ServiceVersionChain extends makeMigratableDORepo(
           page.afterIndex,
           Math.min(maxIndex, branch.caughtUpThrough),
         );
-        if (rows[0]?.serviceIndex !== page.afterIndex + 1)
+        if (rows[0]?.serviceIndex !== page.afterIndex + 1) {
           return yield* makeZerospinError(
             'service-predecessor-history-missing',
           );
+        }
         return {
           rows: rows.map(row => ({ row, index: row.serviceIndex })),
           lastIndex,

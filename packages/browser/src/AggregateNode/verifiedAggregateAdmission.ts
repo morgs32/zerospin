@@ -1,5 +1,4 @@
 import type {
-  IAggregateNodeBaseline,
   IAggregateNodeDefinition,
   IAggregateNodeIdentity,
 } from '@zerospin/core/AggregateNode/types';
@@ -8,6 +7,7 @@ import type { IDevelopmentHistory } from '@zerospin/core/Node/DevelopmentHistory
 import type { ISystemEnvironmentId } from '@zerospin/core/system/types';
 
 import type { makeNodeAuthentication } from '../Node/makeNodeAuthentication.ts';
+import type { IReadyActorSocket } from '../Node/openActorSocket.ts';
 
 import type { IAggregateNodeRequest } from './aggregateNodeRequest.ts';
 
@@ -17,14 +17,15 @@ export type IAggregateNodeResolution = {
   definition: IAggregateNodeDefinition;
   revision: number;
 } & (
-  | { online: true; verified: IVerifiedAggregateAdmission }
+  | { online: true; ticket: string; verified: IVerifiedAggregateAdmission }
   | { online: false }
 );
 
 export type IVerifiedAggregateAdmission = {
   developmentHistory?: IDevelopmentHistory | undefined;
+  readySocket?: IReadyActorSocket;
   environment: ISystemEnvironmentId;
-  snapshot?: IAggregateNodeBaseline;
+  ticket?: string;
   admission: IAggregateAuthenticationRequest;
   identity: IAggregateNodeIdentity;
 };

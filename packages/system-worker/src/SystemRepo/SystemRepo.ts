@@ -80,6 +80,7 @@ export const ARCHIVE_BACKED_AGGREGATE_HISTORY_KEY =
 export const AGENT_INSTALLATION_STORAGE_KEY =
   'agent-version-bound-installation-storage';
 export const AGGREGATE_BRANCH_STORAGE_KEY = 'aggregate-branch-resource-paging';
+export const ACTOR_RESOURCE_PAGING_STORAGE_KEY = 'actor-resource-paging';
 export const SERVICE_BRANCH_STORAGE_KEY = 'service-branch-resource-paging';
 export const ORDINARY_CONTINUATION_STORAGE_KEY =
   'ordinary-continuation-command-history';
@@ -128,6 +129,26 @@ function hasPageableAggregateStorage(
         WHERE json_type(spec, '$.aggregates') IS NOT 'object'
            OR EXISTS (SELECT 1 FROM json_each(spec, '$.aggregates'))
         LIMIT 1`) === undefined
+  );
+}
+
+/** Prior owners can create materializations until cutover, even without a current actor registration. */
+function hasActorResourcePagingStorage(
+  db: Parameters<typeof preflightAcceptedSystemSpec>[0]['db'],
+  marked: boolean,
+) {
+  if (marked || !hasRetainedCatalogRows(db)) return true;
+  const { repos, acceptedSystemSpecs } = systemRepoDbConfig.schema;
+  return (
+    db.get(sql`SELECT 1 FROM ${repos} WHERE repoType IN (
+      'ServiceVersionRepo', 'AggregateVersionRepo', 'ServiceVersionChain', 'AggregateVersionChain',
+      'ServiceActorVersionRepo', 'AggregateActorVersionRepo', 'ServiceActorVersionChain', 'AggregateActorVersionChain'
+    ) LIMIT 1`) === undefined &&
+    db.get(sql`SELECT 1 FROM ${acceptedSystemSpecs} WHERE
+      json_type(spec, '$.services') IS NOT 'object' OR json_type(spec, '$.aggregates') IS NOT 'object'
+      OR EXISTS (SELECT 1 FROM json_each(spec, '$.services'))
+      OR EXISTS (SELECT 1 FROM json_each(spec, '$.aggregates')) LIMIT 1`) ===
+      undefined
   );
 }
 
@@ -212,6 +233,16 @@ const SystemRepoBase: ReturnType<
             storage.kv.get(AGENT_INSTALLATION_STORAGE_KEY) === true,
         }),
       ),
+      Effect.andThen(() =>
+        hasActorResourcePagingStorage(
+          db,
+          storage.kv.get(ACTOR_RESOURCE_PAGING_STORAGE_KEY) === true,
+        )
+          ? Effect.void
+          : Effect.fail(
+              makeZerospinError('actor-resource-paging-storage-reset-required'),
+            ),
+      ),
       Effect.asVoid,
       // The native RPC boundary retains the Error message across isolates.
       Effect.catch(error =>
@@ -257,6 +288,9 @@ export class SystemRepo extends SystemRepoBase {
     IAnyError | IZerospinErrorJson
   > {
     return Effect.sync(() => {
+      if (this.ctx.storage.kv.get(ACTOR_RESOURCE_PAGING_STORAGE_KEY) !== true) {
+        this.ctx.storage.kv.put(ACTOR_RESOURCE_PAGING_STORAGE_KEY, true);
+      }
       if (this.ctx.storage.kv.get(AGGREGATE_BRANCH_STORAGE_KEY) !== true) {
         this.ctx.storage.kv.put(AGGREGATE_BRANCH_STORAGE_KEY, true);
       }
@@ -354,8 +388,9 @@ export class SystemRepo extends SystemRepoBase {
     spec: ISystemSpec;
     ownerReleases?: readonly IOwnerReleaseIdentity[];
   }) {
-    if (this.env.ZEROSPIN_DEPLOYMENT_BOOTSTRAP === true)
+    if (this.env.ZEROSPIN_DEPLOYMENT_BOOTSTRAP === true) {
       await this.awaitStartup();
+    }
     const { spec, ownerReleases = [] } = props;
     return runWorkerPromise(
       registerSystemSpec({
@@ -387,8 +422,9 @@ export class SystemRepo extends SystemRepoBase {
           .from(table)
           .where(eq(table.hash, specHash))
           .get();
-        if (row === undefined)
+        if (row === undefined) {
           return yield* makeZerospinError('system-spec-not-accepted');
+        }
         const { spec } =
           yield* systemRepoDbConfig.tables.acceptedSystemSpecs.decodeRow(row);
         const declaration =
@@ -410,10 +446,11 @@ export class SystemRepo extends SystemRepoBase {
         return yield* storage.transactionSync(() => {
           const accepted = storage.kv.get<string>(key) ?? null;
           if (accepted === buildId) return Effect.succeed(buildId);
-          if (accepted !== previousBuildId)
+          if (accepted !== previousBuildId) {
             return Effect.fail(
               makeZerospinError('service-build-acceptance-conflict'),
             );
+          }
           storage.kv.put(key, buildId);
           return Effect.succeed(buildId);
         });
@@ -424,8 +461,9 @@ export class SystemRepo extends SystemRepoBase {
   readAcceptedServiceBuild(props: typeof serviceBuildRelease.Type) {
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
-        if (!Schema.is(serviceBuildRelease)(props))
+        if (!Schema.is(serviceBuildRelease)(props)) {
           return yield* makeZerospinError('service-build-input-invalid');
+        }
         const key = JSON.stringify([
           'acceptedServiceBuild',
           props.serviceName,
@@ -440,8 +478,9 @@ export class SystemRepo extends SystemRepoBase {
   startServiceExecution(props: typeof serviceExecution.Type) {
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
-        if (!Schema.is(serviceExecution)(props))
+        if (!Schema.is(serviceExecution)(props)) {
           return yield* makeZerospinError('service-build-input-invalid');
+        }
         const { serviceName, serviceVersion, serviceIndex } = props;
         const storage = this.ctx.storage;
         const key = JSON.stringify([
@@ -468,8 +507,9 @@ export class SystemRepo extends SystemRepoBase {
               serviceVersion,
             ]),
           );
-          if (buildId === undefined)
+          if (buildId === undefined) {
             return Effect.fail(makeZerospinError('service-build-not-accepted'));
+          }
           storage.kv.put(key, { serviceVersion, buildId });
           return Effect.succeed(buildId);
         });
@@ -481,8 +521,9 @@ export class SystemRepo extends SystemRepoBase {
   getServiceExecutionBuild(props: typeof serviceExecution.Type) {
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
-        if (!Schema.is(serviceExecution)(props))
+        if (!Schema.is(serviceExecution)(props)) {
           return yield* makeZerospinError('service-build-input-invalid');
+        }
         const { serviceName, serviceVersion, serviceIndex } = props;
         const key = JSON.stringify([
           'serviceExecutionBuild',
@@ -494,8 +535,9 @@ export class SystemRepo extends SystemRepoBase {
           buildId: string;
         }>(key);
         if (started === undefined) return null;
-        if (started.serviceVersion !== serviceVersion)
+        if (started.serviceVersion !== serviceVersion) {
           return yield* makeZerospinError('service-execution-release-mismatch');
+        }
         return started.buildId;
       }).pipe(makeWorkerRpcEnvelope),
     );
@@ -537,6 +579,16 @@ export class SystemRepo extends SystemRepoBase {
               'The serving SystemRepo lacks version-bound Agent installation storage.',
           });
         }
+        if (
+          !hasActorResourcePagingStorage(
+            db,
+            kv.get(ACTOR_RESOURCE_PAGING_STORAGE_KEY) === true,
+          )
+        ) {
+          return yield* makeZerospinError(
+            'actor-resource-paging-storage-reset-required',
+          );
+        }
         return yield* preflightAcceptedSystemSpec({
           db,
           candidate: () => spec,
@@ -552,6 +604,13 @@ export class SystemRepo extends SystemRepoBase {
   /** Read the accepted spec before admission tries to activate any dependent Repos. */
   async hasAcceptedSystemSpec(hash: string): Promise<boolean> {
     return hasAcceptedSystemSpec(this.db, hash);
+  }
+
+  async hasActorResourcePagingStorage(): Promise<boolean> {
+    return hasActorResourcePagingStorage(
+      this.db,
+      this.ctx.storage.kv.get(ACTOR_RESOURCE_PAGING_STORAGE_KEY) === true,
+    );
   }
 
   async hasPageableAggregateStorage(): Promise<boolean> {
@@ -579,8 +638,9 @@ export class SystemRepo extends SystemRepoBase {
   /** Attest the serving catalog's ordinary-continuation command history layout. */
   async hasOrdinaryContinuationStorage(): Promise<boolean> {
     // Cloudflare can route candidate acceptance into the serving bootstrap Repo.
-    if (this.env.ZEROSPIN_DEPLOYMENT_BOOTSTRAP === true)
+    if (this.env.ZEROSPIN_DEPLOYMENT_BOOTSTRAP === true) {
       await this.awaitStartup();
+    }
     return this.ctx.storage.kv.get(ORDINARY_CONTINUATION_STORAGE_KEY) === true;
   }
 

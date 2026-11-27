@@ -17,6 +17,7 @@ import * as Exit from 'effect/Exit';
 import type { ICredentialsAdmission } from '../browserSession/types.ts';
 import { withConnectedUserRevision } from '../connectedUser.ts';
 import { awaitConnectionStep } from '../Node/awaitConnectionStep.ts';
+import { BrowserRpc } from '../Node/BrowserRpc.ts';
 import { closeNodeStorageOwner } from '../Node/closeNodeStorageOwner.ts';
 import { makeNodeAttachment } from '../Node/makeNodeAttachment.ts';
 import { makeNodeAuthentication } from '../Node/makeNodeAuthentication.ts';
@@ -29,6 +30,7 @@ import {
   nodeRpcErrorFor,
   snapshotFailureCodes,
 } from '../Node/nodeRpcErrorFor.ts';
+import { openActorSocket } from '../Node/openActorSocket.ts';
 import type { openWaSqliteNodeStorage } from '../Node/openWaSqliteNodeStorage.ts';
 import {
   isLocalNodeEndpoint,
@@ -246,6 +248,34 @@ export function makeServiceWorkerRuntime(props: {
         online,
         historyProof,
       );
+      if (
+        input.online &&
+        (owner?.node.status().synchronization !== 'online' ||
+          (selectedStorage?.storageId ?? null) !== openedStorageId)
+      ) {
+        input.verified.readySocket = await openActorSocket(
+          request.apiUrl,
+          'ws-service-session-commands',
+          async () => {
+            const refreshed = await BrowserRpc.run(
+              serviceNodeNetwork(
+                request,
+                input.verified.admission,
+                claims,
+              ).ticketProgram(),
+            );
+            if (
+              localDevelopmentHistory(request.apiUrl, refreshed)?.id !==
+              historyProof?.id
+            ) {
+              throw makeZerospinError('node-development-history-replaced');
+            }
+            return refreshed.ticket;
+          },
+          signal,
+          input.ticket,
+        );
+      }
       await check();
       if (owner === undefined) {
         openedStorageId = selectedStorage?.storageId ?? null;
@@ -447,10 +477,13 @@ export function makeServiceWorkerRuntime(props: {
                 if (signal.aborted) {
                   throw makeZerospinError('node-authentication-cancelled');
                 }
-                const snapshot = await serviceNodeNetwork(
-                  request,
-                  admission,
-                ).snapshot(null);
+                const ticket = await BrowserRpc.run(
+                  serviceNodeNetwork(
+                    request,
+                    admission,
+                    definition.identity.claims,
+                  ).ticketProgram(),
+                );
                 if (signal.aborted) {
                   throw makeZerospinError({
                     code: 'node-authentication-cancelled',
@@ -458,19 +491,19 @@ export function makeServiceWorkerRuntime(props: {
                 }
                 const verified = await makeServiceNodeDefinition(
                   request,
-                  snapshot.claims,
+                  ticket.claims,
                 );
                 return {
                   status: 'verified',
                   value: {
                     admission,
                     identity: verified.identity,
-                    snapshot: makeServiceNodeBaseline(snapshot),
+                    ticket: ticket.ticket,
                     developmentHistory: localDevelopmentHistory(
                       request.apiUrl,
-                      snapshot,
+                      ticket,
                     ),
-                    environment: snapshot.environment,
+                    environment: ticket.environment,
                   },
                 };
               } catch (error) {
@@ -930,22 +963,18 @@ export function makeServiceWorkerRuntime(props: {
                 signal,
               );
               snapshot = await readAttachedSnapshot();
-            } else if (registration === 'registered' && canCreateRegistration) {
-              const fresh = await readReplacement(verified.admission, signal);
-              if (
-                fresh.developmentHistory?.id !== verified.developmentHistory?.id
-              ) {
-                throw makeZerospinError('node-development-history-mismatch');
-              }
-              verified = { ...verified, snapshot: fresh.baseline };
             }
           }
           if (!hasServiceNodeCheckpoint(snapshot.metadata)) {
-            if (verified.snapshot === undefined) {
-              throw makeZerospinError({ code: 'node-baseline-missing' });
+            const fresh = await readReplacement(verified.admission, signal);
+            if (
+              fresh.developmentHistory?.id !== verified.developmentHistory?.id
+            ) {
+              throw makeZerospinError('node-development-history-replaced');
             }
+            const baseline = fresh.baseline;
             await awaitConnectionStep(
-              current.node.initializeBaseline(verified.snapshot),
+              current.node.initializeBaseline(baseline),
               signal,
             );
           }
@@ -1151,6 +1180,7 @@ export function makeServiceWorkerRuntime(props: {
         ),
         Effect.onExit(exit =>
           Effect.sync(() => {
+            if (input.online) input.verified.readySocket?.[Symbol.dispose]();
             attaching -= 1;
             if (Exit.isFailure(exit) && recoveryNotice !== undefined) {
               recoveryNotices.delete(recoveryNotice);

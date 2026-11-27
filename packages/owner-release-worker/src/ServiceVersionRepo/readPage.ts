@@ -2,9 +2,9 @@ import type { IDb } from '@zerospin/core/drizzle/types';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import { makeZerospinError } from '@zerospin/error';
 import {
-  readResourceBranchPage,
+  readResourceChangePage,
   resourcePageRequest,
-} from '@zerospin/system-worker/resourceBranch/readResourceBranchPage';
+} from '@zerospin/system-worker/resourceBranch/readResourceChangePage';
 import type { IResourceBranchCursor } from '@zerospin/system-worker/resourceBranch/resourceBranch';
 import { genesisDispositionChainHash } from '@zerospin/system-worker/serviceDispositionChainHash/serviceDispositionChainHash';
 import * as Schema from 'effect/Schema';
@@ -15,13 +15,15 @@ export function readPage(
   db: IDb,
   release: IAnyServiceRelease,
   cursor: IResourceBranchCursor | null,
-  minimumServiceIndex: number,
+  minimumServiceIndex?: number,
 ) {
-  if (!Schema.is(resourcePageRequest)({ cursor, index: minimumServiceIndex })) {
+  if (
+    !Schema.is(resourcePageRequest)({ cursor, index: minimumServiceIndex ?? 0 })
+  ) {
     throw makeZerospinError('service-branch-cursor-invalid');
   }
   const { materializationHead } = serviceVersionRepoDbConfig.schema;
-  return readResourceBranchPage(
+  return readResourceChangePage(
     db,
     release.models,
     cursor,
@@ -33,7 +35,7 @@ export function readPage(
     (materializedThrough, branchThrough) => {
       if (
         (release.branchFrom !== undefined && branchThrough === null) ||
-        materializedThrough < minimumServiceIndex
+        materializedThrough < (minimumServiceIndex ?? 0)
       ) {
         throw makeZerospinError({
           code: 'service-branch-predecessor-pending',

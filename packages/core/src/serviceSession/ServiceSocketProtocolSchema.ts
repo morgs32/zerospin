@@ -3,6 +3,7 @@ import { makeAbbreviationIdSchema } from '@zerospin/shapes';
 import * as Schema from 'effect/Schema';
 
 import { EncodedActorServiceCommandSchema } from '../contracts/CommandSchema.ts';
+import { ActorSocketReadinessSchema } from '../Node/ActorSocketReadinessSchema.ts';
 
 import { ServiceExposedCommandSchema } from './ServiceSessionWireSchema.ts';
 export const ServiceNonNegativeIndexSchema = Schema.Number.check(
@@ -77,6 +78,7 @@ export const ServiceSocketServerMessageSchema = Schema.Union([
       'server-failure',
     ]),
   }),
+  ...ActorSocketReadinessSchema.members,
 ]);
 export type IServiceSocketClientMessage =
   typeof ServiceSocketClientMessageSchema.Type;

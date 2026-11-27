@@ -127,15 +127,16 @@ it('keeps Actor names, paths and release versions in separate resource views wit
   ];
   using fanout = await history.actorVersionRepoFanout;
   for (const membership of memberships) {
-    expect(
-      (
-        await fanout.subscribe({
+    const actor = env.SERVICE_ACTOR_VERSION_REPO.getByName(
+      Effect.runSync(
+        serviceActorVersionRepoNameUtils.makeName({
           ...sourceKey,
           ...membership,
-          currentIndex: 0,
-        })
-      ).result._tag,
-    ).toBe('Success');
+        }),
+      ),
+    );
+    await actor.awaitStartup();
+    await runDurableObjectAlarm(actor);
   }
   await runInDurableObject(history, instance =>
     requireAuthoredWorkerConfig().managedRuntime.runPromise(
@@ -226,6 +227,12 @@ it('materializes a separate release view without the prior Actor private resolut
   );
   const parallelActor = env.SERVICE_ACTOR_VERSION_REPO.getByName(parallelName);
   expect((await parallelActor.awaitStartup()).result._tag).toBe('Success');
+  await runDurableObjectAlarm(parallelActor);
+  await runInDurableObject(parallelHistory, instance =>
+    requireAuthoredWorkerConfig().managedRuntime.runPromise(
+      instance.actorVersionRepoFanout.drain(),
+    ),
+  );
   expect(
     await runInDurableObject(parallelActor, ({ db, schema, key }) => ({
       key,
@@ -253,6 +260,12 @@ it('rejects invalid enrollment and receiver keys before changing membership or m
     Effect.runSync(serviceActorVersionRepoNameUtils.makeName(actorKey)),
   );
   expect((await actor.awaitStartup()).result._tag).toBe('Success');
+  await runDurableObjectAlarm(actor);
+  await runInDurableObject(history, instance =>
+    requireAuthoredWorkerConfig().managedRuntime.runPromise(
+      instance.actorVersionRepoFanout.drain(),
+    ),
+  );
   const before = await runInDurableObject(history, ({ db, schema }) =>
     db.select().from(schema.actorVersionRepoFanoutSubscribers).all(),
   );
@@ -314,6 +327,7 @@ it('retains the original subscriber and checkpoint while receiving code or defin
     Effect.runSync(serviceActorVersionRepoNameUtils.makeName(actorKey)),
   );
   expect((await actor.awaitStartup()).result._tag).toBe('Success');
+  await runDurableObjectAlarm(actor);
   const receive =
     ServiceActorVersionRepo.prototype.actorVersionRepoFanoutSubscriber;
   const unavailable = vi
@@ -353,7 +367,7 @@ it('retains the original subscriber and checkpoint while receiving code or defin
       resources: db.select().from(resources).all(),
       head: db.select().from(schema.materializationHead).all(),
     })),
-  ).toEqual({ resources: [], head: [] });
+  ).toMatchObject({ resources: [], head: [{ serviceIndex: 0 }] });
 
   for (const absent of ['actor', 'release'] as const) {
     const config = requireAuthoredWorkerConfig();
@@ -460,10 +474,11 @@ it('starts future release projections without prior release state', async () => 
     Effect.runSync(serviceActorVersionRepoNameUtils.makeName(parallelKey)),
   );
   expect((await parallel.awaitStartup()).result._tag).toBe('Success');
+  await runDurableObjectAlarm(parallel);
   expect(
     await runInDurableObject(parallel, ({ db, schema }) => ({
       resources: db.select().from(resources).all(),
       head: db.select().from(schema.materializationHead).all(),
     })),
-  ).toEqual({ resources: [], head: [] });
+  ).toMatchObject({ resources: [], head: [{ serviceIndex: 0 }] });
 });

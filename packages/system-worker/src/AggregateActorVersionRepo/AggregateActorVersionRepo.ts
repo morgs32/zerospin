@@ -1,10 +1,8 @@
 import type { IAggregateSessionSnapshot } from '@zerospin/core/aggregateSession/types';
+import { System } from '@zerospin/core/system/System';
+import { getByKeyOrThrow } from '@zerospin/core/utils/getByKeyOrThrow';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
-import {
-  ensureZerospinError,
-  type IZerospinError,
-  type IZerospinErrorJson,
-} from '@zerospin/error';
+import { type IZerospinError, type IZerospinErrorJson } from '@zerospin/error';
 import type { IRpcEnvelope } from '@zerospin/logger';
 import { DurableObject, RpcTarget } from 'cloudflare:workers';
 import * as Cause from 'effect/Cause';
@@ -23,8 +21,17 @@ import type {
   IAggregateProjectionSubscriber,
 } from '../aggregateProjection/types.js';
 import type { AggregateVersionChain } from '../AggregateVersionChain/AggregateVersionChain.js';
+import { getAggregateVersionRepo } from '../AggregateVersionRepo/getAggregateVersionRepo.js';
 import { makeMigratableDORepo } from '../makeMigratableDORepo/makeMigratableDORepo.js';
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
+import {
+  getAggregateActorVersionChain,
+  getAggregateVersionChain,
+} from '../ownerOperations/releaseRepoNamespaces.js';
+import {
+  makeActorEnrollment,
+  type IActorInitializationStatus,
+} from '../projection/makeActorEnrollment.js';
 import { receiveProjectionPage } from '../projection/receiveProjectionPage.js';
 import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
 import { AggregateProjectionReposLive } from '../repoServices/AggregateProjectionReposLive.js';
@@ -67,6 +74,34 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
       background: promise => this.ctx.waitUntil(promise),
     });
 
+  readonly #enrollment = makeActorEnrollment({
+    db: this.db,
+    recoveryRegistry: this.recoveryRegistry,
+    storage: this.ctx.storage,
+    indexColumn: this.schema.materializationHead.aggregateIndex,
+    models: Effect.gen({ self: this }, function* () {
+      const system = yield* System;
+      const release = yield* getByKeyOrThrow({
+        record: system.aggregates[this.key.aggregateName]?.releases ?? {},
+        key: this.key.aggregateVersion,
+        recordKind: 'aggregate versions',
+      });
+      return release.models;
+    }),
+    actor: this.key,
+    ownerRepo: getAggregateVersionRepo({ key: this.key }),
+    actorChain: getAggregateActorVersionChain({ key: this.key }),
+    versionChain: getAggregateVersionChain({ key: this.key }),
+  });
+
+  getInitializationStatus(): Promise<
+    IRpcEnvelope<IActorInitializationStatus, IZerospinErrorJson>
+  > {
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      makeWorkerRpcEnvelope(Effect.sync(() => this.#enrollment.status())),
+    );
+  }
+
   #materializedIndex() {
     const table = this.schema.materializationHead;
     return this.db.select().from(table).get()?.aggregateIndex ?? 0;
@@ -77,20 +112,13 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
     IZerospinError | IZerospinErrorJson
   > {
     return Effect.gen({ self: this }, function* () {
-      yield* this.#exposedCommandOutbox.drain(this.#materializedIndex()).pipe(
-        Effect.mapError(error =>
-          ensureZerospinError({
-            code: 'projection-history-publication-failed',
-            error,
-          }),
-        ),
-      );
+      yield* this.#enrollment.start();
+      if (this.#enrollment.status().status !== 'ready') return;
+      yield* this.#exposedCommandOutbox.drain(this.#materializedIndex());
       yield* Effect.promise(() =>
-        this.actorVersionChainFanoutSubscriber(this.key).subscribe(),
+        this.actorVersionChainFanoutSubscriber(this.key).catchup(),
       ).pipe(Effect.flatMap(readRpcEnvelope));
-    }).pipe(
-      Effect.ensuring(this.#exposedCommandOutbox.wake().pipe(Effect.exit)),
-    );
+    });
   }
 
   actorVersionChainFanoutSubscriber(
@@ -105,11 +133,19 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
         managedRuntime: authoredReleaseRepoRuntime.managedRuntime,
         encodeRpcOutcome: makeWorkerRpcEnvelope,
         receive: ({ rows }) =>
-          receiveProjectionPage({
-            apply: applyEvaluatedCommands({ rows, db: this.db, key: this.key }),
-            outbox: this.#exposedCommandOutbox,
-            currentIndex: () => this.#materializedIndex(),
-          }),
+          this.#enrollment.requireReady().pipe(
+            Effect.andThen(
+              receiveProjectionPage({
+                apply: applyEvaluatedCommands({
+                  rows,
+                  db: this.db,
+                  key: this.key,
+                }),
+                outbox: this.#exposedCommandOutbox,
+                currentIndex: () => this.#materializedIndex(),
+              }),
+            ),
+          ),
       }).pipe(Effect.provide(AggregateProjectionReposLive)),
     );
     if (Exit.isSuccess(exit)) {
@@ -127,14 +163,18 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
     requested: IAggregateActorProjectionSnapshotRequest,
   ): Promise<IRpcEnvelope<IAggregateSessionSnapshot, IZerospinErrorJson>> {
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
-      getSnapshot({
-        db: this.db,
-        key: this.key,
-        requested,
-        publishExposedCommandsThrough: aggregateIndex =>
-          this.#exposedCommandOutbox.drain(aggregateIndex),
-      }).pipe(Effect.provide(AggregateProjectionReposLive), effect =>
-        makeWorkerRpcEnvelope(effect),
+      this.#enrollment.requireReady().pipe(
+        Effect.andThen(
+          getSnapshot({
+            db: this.db,
+            key: this.key,
+            requested,
+            publishExposedCommandsThrough: aggregateIndex =>
+              this.#exposedCommandOutbox.drain(aggregateIndex),
+          }),
+        ),
+        Effect.provide(AggregateProjectionReposLive),
+        effect => makeWorkerRpcEnvelope(effect),
       ),
     );
   }

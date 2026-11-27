@@ -12,6 +12,14 @@ const resolution = CommandResolutionSchema.fields;
 /** Actor history atomically retains public commands and optional private resolutions. */
 export const aggregateSessionChainDbConfig = makeDbConfig({
   tables: {
+    initialCheckpoint: makeTable({
+      name: 'initialCheckpoint',
+      shape: {
+        singletonId: primitives.integer({ primaryKey: true }),
+        aggregateIndex: primitives.integer(),
+        dispositionChainHash: primitives.text(),
+      },
+    }),
     historyHead: makeTable({
       name: 'historyHead',
       shape: {

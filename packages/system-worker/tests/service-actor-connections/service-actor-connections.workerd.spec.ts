@@ -8,7 +8,12 @@ import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import type { IRepoTableData } from '@zerospin/core/system/types';
 import type { IRpcEnvelope } from '@zerospin/logger';
 import { makeDrizzleSchemaFromTable } from '@zerospin/shapes';
-import { evictDurableObject, reset, runInDurableObject } from 'cloudflare:test';
+import {
+  evictDurableObject,
+  reset,
+  runDurableObjectAlarm,
+  runInDurableObject,
+} from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { eq, sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
@@ -25,6 +30,7 @@ import { installConnection } from '../../src/ServiceActorVersionChain/installCon
 import { reconcileConnectionLocks } from '../../src/ServiceActorVersionChain/reconcileConnectionLocks.ts';
 import { ServiceActorVersionChain } from '../../src/ServiceActorVersionChain/ServiceActorVersionChain.ts';
 import { serviceActorVersionChainNameUtils } from '../../src/ServiceActorVersionChain/serviceActorVersionChainName.ts';
+import { ServiceActorVersionRepo } from '../../src/ServiceActorVersionRepo/ServiceActorVersionRepo.ts';
 import { serviceActorVersionRepoNameUtils } from '../../src/ServiceActorVersionRepo/serviceActorVersionRepoName.ts';
 import { ServiceApi } from '../../src/ServiceApi/ServiceApi.ts';
 import { genesisDispositionChainHash } from '../../src/serviceDispositionChainHash/serviceDispositionChainHash.ts';
@@ -138,6 +144,15 @@ beforeEach(async () => {
       .result._tag,
   ).toBe('Success');
   expect((await systemRepo.initialize()).result._tag).toBe('Success');
+  const repo = env.SERVICE_ACTOR_VERSION_REPO.getByName(
+    Effect.runSync(serviceActorVersionRepoNameUtils.makeName(key)),
+  );
+  await repo.awaitStartup();
+  await runDurableObjectAlarm(repo);
+  expect((await repo.getInitializationStatus()).result).toEqual({
+    _tag: 'Success',
+    success: { status: 'ready' },
+  });
 });
 afterEach(async () => {
   for (const { socket } of joined) {
@@ -146,6 +161,52 @@ afterEach(async () => {
   joined.length = 0;
   vi.restoreAllMocks();
   await reset();
+});
+
+it('delivers initializing before a pending status read and retries through a fresh socket after transport failure', async () => {
+  const statusRead = Promise.withResolvers<never>();
+  const interrupted = vi
+    .spyOn(ServiceActorVersionRepo.prototype, 'getInitializationStatus')
+    .mockImplementationOnce(() => statusRead.promise);
+  const response = await chain.fetch('https://actor/socket?_pk=waiting', {
+    headers,
+  });
+  const socket = response.webSocket;
+  if (!socket) expect.fail('Expected authenticated actor socket');
+  const state: IJoinedSocket = { id: 'waiting', socket, frames: [] };
+  socket.addEventListener('message', event =>
+    state.frames.push(JSON.parse(String(event.data))),
+  );
+  socket.addEventListener('close', event => {
+    state.closeCode = event.code;
+  });
+  socket.accept();
+  joined.push(state);
+  try {
+    await expect.poll(() => state.frames).toEqual([{ type: 'initializing' }]);
+  } finally {
+    statusRead.reject(new Error('Interrupted actor Repo status read'));
+  }
+  await expect.poll(() => state.closeCode).toBe(1011);
+  interrupted.mockRestore();
+  const reopened = await chain.fetch('https://actor/socket?_pk=reopened', {
+    headers,
+  });
+  const nextSocket = reopened.webSocket;
+  if (!nextSocket) expect.fail('Expected reconnected actor socket');
+  const next: IJoinedSocket = {
+    id: 'reopened',
+    socket: nextSocket,
+    frames: [],
+  };
+  nextSocket.addEventListener('message', event =>
+    next.frames.push(JSON.parse(String(event.data))),
+  );
+  nextSocket.accept();
+  joined.push(next);
+  await expect
+    .poll(() => next.frames)
+    .toEqual([{ type: 'initializing' }, { type: 'ready' }]);
 });
 
 it('rejects a missing local Node at socket resume before replay', async () => {
@@ -167,6 +228,9 @@ it('rejects a missing local Node at socket resume before replay', async () => {
     });
     socket.accept();
     joined.push(state);
+    await expect
+      .poll(() => state.frames.at(-1)?.type, { timeout: 6000 })
+      .toBe('ready');
     socket.send(
       JSON.stringify({
         type: 'resume',
@@ -185,6 +249,126 @@ it('rejects a missing local Node at socket resume before replay', async () => {
   } finally {
     if (previous === undefined) delete env.ZEROSPIN_LOCAL_DEVELOPMENT;
     else env.ZEROSPIN_LOCAL_DEVELOPMENT = previous;
+  }
+});
+
+it('replays a Service command published between ready and resume before the first socket push', async () => {
+  const response = await chain.fetch('https://actor/socket', { headers });
+  const socket = response.webSocket;
+  if (socket === null) expect.fail('Expected a Service Actor socket');
+  const frames: IServiceSocketServerMessage[] = [];
+  socket.addEventListener('message', event => {
+    frames.push(
+      Schema.decodeUnknownSync(
+        Schema.fromJsonString(ServiceSocketServerMessageSchema),
+      )(event.data),
+    );
+  });
+  socket.accept();
+  try {
+    await expect.poll(() => frames.at(-1)?.type).toBe('ready');
+    const repo = env.SERVICE_ACTOR_VERSION_REPO.getByName(
+      Effect.runSync(serviceActorVersionRepoNameUtils.makeName(key)),
+    );
+    const { result } = await runInDurableObject(repo, instance =>
+      instance.getSnapshot({
+        serviceSessionLock: lock,
+        claims,
+        sessionName: 'viewer',
+        nodeId: null,
+      }),
+    );
+    if (result._tag !== 'Success') expect.fail(JSON.stringify(result));
+    const { serviceIndex, dispositionChainHash, resolvedThrough } =
+      result.success;
+    expect(serviceIndex).toBe(0);
+
+    const owner = {
+      serviceName: key.serviceName,
+      serviceVersion: key.serviceVersion,
+    };
+    expect(
+      (
+        await source.admitFromServiceChain({
+          source: { systemId: key.systemId, serviceName: key.serviceName },
+          position: { sourceIndex: 1, operationIndex: 0 },
+          command: {
+            ...owner,
+            kind: 'system',
+            id: 'cmd_concurrent',
+            commandName: 'createReservation',
+            contractVersion: 1,
+            payload: JSON.stringify({
+              reservationId: claims.reservationId,
+              expiresAt: 60_000,
+            }),
+          },
+        })
+      ).result._tag,
+    ).toBe('Success');
+    expect((await source.executeCommandsThrough(1)).result._tag).toBe(
+      'Success',
+    );
+    await expect
+      .poll(async () => (await chain.getCheckpoint()).result)
+      .toMatchObject({ _tag: 'Success', success: { serviceIndex: 1 } });
+    expect(frames.map(frame => frame.type)).toEqual(['initializing', 'ready']);
+    const nodeId = 'node_capability';
+    socket.send(
+      JSON.stringify({
+        type: 'resume',
+        nodeId,
+        serviceIndex,
+        dispositionChainHash,
+        outcomeIndex: resolvedThrough,
+      }),
+    );
+    await expect
+      .poll(() => frames.slice(2))
+      .toMatchObject([
+        {
+          type: 'commands',
+          commands: [
+            {
+              id: 'cmd_concurrent',
+              serviceIndex: 1,
+              delta: { upserted: [{ id: claims.reservationId }] },
+            },
+          ],
+        },
+        { type: 'replay-complete', serviceIndex: 1, outcomeIndex: 0 },
+      ]);
+    const id = makeNodeCommandId(nodeId, 1);
+    socket.send(
+      JSON.stringify({
+        type: 'pushServiceCommand',
+        command: {
+          ...owner,
+          actorName: key.actorName,
+          actorVersion: key.actorVersion,
+          kind: 'actor',
+          claims,
+          sessionName: 'viewer',
+          id,
+          nodeId,
+          pushIndex: 1,
+          commandName: 'probeCapability',
+          contractVersion: 1,
+          payload: '{}',
+        },
+      }),
+    );
+    await expect
+      .poll(() =>
+        frames.find(frame => frame.type === 'serviceCommandAdmission'),
+      )
+      .toEqual({
+        type: 'serviceCommandAdmission',
+        id,
+        pushIndex: 1,
+      });
+  } finally {
+    socket.close();
   }
 });
 
@@ -287,17 +471,65 @@ it('authenticates read-only Service claims before issuing and forwarding one exa
     sessionName: authenticatedLock.sessionName,
     serviceSessionLock: authenticatedLock,
   });
-  expect(
-    await session.createWebSocketTicket({
-      args: [{ serviceVersion: 1 }],
-      traceContext: null,
-    }),
-  ).toMatchObject({
-    result: {
-      _tag: 'Failure',
-      failure: { code: 'service-session-state-required' },
-    },
+  const issued = await session.createWebSocketTicket({
+    args: [{ serviceVersion: 1 }],
+    traceContext: null,
   });
+  if (issued.result._tag !== 'Success') {
+    expect.fail('Expected a session ticket');
+  }
+  const tickets = await readTickets(systemRepo);
+  expect(tickets).toHaveLength(1);
+  expect(
+    JSON.parse(Schema.decodeUnknownSync(Schema.String)(tickets[0]?.admission)),
+  ).toEqual({
+    kind: 'serviceActor',
+    nodeId: null,
+    serviceName: key.serviceName,
+    serviceVersion: 1,
+    actorPath: authenticatedKey.actorPath,
+    claims: authenticatedClaims,
+    serviceSessionLock: authenticatedLock,
+  });
+
+  const request = new Request(
+    `https://system/ws-service-session-commands?ticket=${issued.result.success.ticket}`,
+    {
+      headers: {
+        Upgrade: 'websocket',
+        'x-client-request': 'preserved',
+        'x-zerospin-service-name': 'forged',
+        'x-zerospin-service-version': '2',
+        'x-zerospin-actor-path': '/forged',
+        'x-zerospin-session-name': 'forged',
+        'x-zerospin-claims': JSON.stringify({ role: 'writer' }),
+        'x-zerospin-producer': JSON.stringify('node_forged'),
+        'x-zerospin-service-session-lock': '{}',
+        'x-zerospin-origin': JSON.stringify({ kind: 'system' }),
+        'X-Zerospin-Untrusted': 'removed',
+      },
+    },
+  );
+  const response = await systemRepo.fetch(request);
+  expect(response.status).toBe(101);
+  const socket = response.webSocket;
+  if (socket === null) expect.fail('Expected the authenticated WebSocket');
+  const connection: IJoinedSocket = {
+    id: 'authenticated',
+    socket,
+    frames: [],
+  };
+  socket.addEventListener('message', event => {
+    connection.frames.push(JSON.parse(String(event.data)));
+  });
+  socket.accept();
+  joined.push(connection);
+  const authenticatedRepo = env.SERVICE_ACTOR_VERSION_REPO.getByName(
+    Effect.runSync(serviceActorVersionRepoNameUtils.makeName(authenticatedKey)),
+  );
+  await expect.poll(() => connection.frames[0]?.type).toBe('initializing');
+  await runDurableObjectAlarm(authenticatedRepo);
+  await expect.poll(() => connection.frames.at(-1)?.type).toBe('ready');
   expect(
     await session.getSnapshot({
       args: [{ nodeId: null }],
@@ -415,59 +647,6 @@ it('authenticates read-only Service claims before issuing and forwarding one exa
     if (previousHistory === undefined) delete env.ZEROSPIN_DEV_HISTORY;
     else env.ZEROSPIN_DEV_HISTORY = previousHistory;
   }
-  const issued = await session.createWebSocketTicket({
-    args: [{ serviceVersion: 1 }],
-    traceContext: null,
-  });
-  if (issued.result._tag !== 'Success') {
-    expect.fail('Expected a session ticket');
-  }
-  const tickets = await readTickets(systemRepo);
-  expect(tickets).toHaveLength(1);
-  expect(
-    JSON.parse(Schema.decodeUnknownSync(Schema.String)(tickets[0]?.admission)),
-  ).toEqual({
-    kind: 'serviceActor',
-    nodeId: null,
-    serviceName: key.serviceName,
-    serviceVersion: 1,
-    actorPath: authenticatedKey.actorPath,
-    claims: authenticatedClaims,
-    serviceSessionLock: authenticatedLock,
-  });
-
-  const request = new Request(
-    `https://system/ws-service-session-commands?ticket=${issued.result.success.ticket}`,
-    {
-      headers: {
-        Upgrade: 'websocket',
-        'x-client-request': 'preserved',
-        'x-zerospin-service-name': 'forged',
-        'x-zerospin-service-version': '2',
-        'x-zerospin-actor-path': '/forged',
-        'x-zerospin-session-name': 'forged',
-        'x-zerospin-claims': JSON.stringify({ role: 'writer' }),
-        'x-zerospin-producer': JSON.stringify('node_forged'),
-        'x-zerospin-service-session-lock': '{}',
-        'x-zerospin-origin': JSON.stringify({ kind: 'system' }),
-        'X-Zerospin-Untrusted': 'removed',
-      },
-    },
-  );
-  const response = await systemRepo.fetch(request);
-  expect(response.status).toBe(101);
-  const socket = response.webSocket;
-  if (socket === null) expect.fail('Expected the authenticated WebSocket');
-  const connection: IJoinedSocket = {
-    id: 'authenticated',
-    socket,
-    frames: [],
-  };
-  socket.addEventListener('message', event => {
-    connection.frames.push(JSON.parse(String(event.data)));
-  });
-  socket.accept();
-  joined.push(connection);
   expect(forwarded).toEqual([
     {
       url: 'https://system/ws-service-session-commands',
@@ -823,6 +1002,9 @@ it('retains exact release selections across hibernation and rejects historical c
     });
     socket.accept();
     joined.push(state);
+    await expect
+      .poll(() => state.frames.at(-1)?.type, { timeout: 6000 })
+      .toBe('ready');
     socket.send(
       JSON.stringify({
         type: 'resume',
@@ -1083,6 +1265,9 @@ it('filters real Actor selections and private failures while isolating broadcast
     });
     socket.accept();
     joined.push(state);
+    await expect
+      .poll(() => state.frames.at(-1)?.type, { timeout: 6000 })
+      .toBe('ready');
     socket.send(
       JSON.stringify({
         type: 'resume',
@@ -1137,7 +1322,14 @@ it('filters real Actor selections and private failures while isolating broadcast
   });
   expect((await source.executeCommandsThrough(3)).result._tag).toBe('Success');
   for (const connection of [reader, editor, empty]) {
-    await expect.poll(() => connection.frames.length).toBe(4);
+    await expect
+      .poll(
+        () =>
+          connection.frames
+            .filter(frame => frame.type === 'commands')
+            .flatMap(frame => frame.commands).length,
+      )
+      .toBe(3);
   }
   const readerCommands = reader.frames.flatMap(frame =>
     frame.type === 'commands' ? frame.commands : [],
@@ -1323,8 +1515,13 @@ it('withholds archived replay when retained connection authority disappears duri
   if (socket === null) {
     expect.fail('Expected an Actor WebSocket');
   }
+  const frames: IServiceSocketServerMessage[] = [];
+  socket.addEventListener('message', event =>
+    frames.push(JSON.parse(String(event.data))),
+  );
   socket.accept();
-  joined.push({ id: 'archive_disposal', socket, frames: [] });
+  joined.push({ id: 'archive_disposal', socket, frames });
+  await expect.poll(() => frames.at(-1)?.type).toBe('ready');
   let entered = false;
   const release = Promise.withResolvers<void>();
   const summary = ServiceActorVersionArchive.prototype.getResolutionSummary;
@@ -1415,6 +1612,7 @@ it('preserves hibernating attachments, prunes absent admissions atomically, and 
     });
     socket.accept();
     joined.push(state);
+    await expect.poll(() => state.frames.at(-1)?.type).toBe('ready');
     if (id === 'live') {
       socket.send(
         JSON.stringify({
@@ -1566,8 +1764,13 @@ it('compensates interrupted installation and attempts every teardown action on r
     });
     const socket = response.webSocket;
     if (socket === null) expect.fail('Expected an actual Actor WebSocket');
+    const frames: IServiceSocketServerMessage[] = [];
+    socket.addEventListener('message', event =>
+      frames.push(JSON.parse(String(event.data))),
+    );
     socket.accept();
-    joined.push({ id: mode, socket, frames: [] });
+    joined.push({ id: mode, socket, frames });
+    await expect.poll(() => frames.at(-1)?.type).toBe('ready');
     await runInDurableObject(chain, async instance => {
       const { db, schema } = instance;
       const connection = instance.getConnection<IServiceConnectionState>(mode);

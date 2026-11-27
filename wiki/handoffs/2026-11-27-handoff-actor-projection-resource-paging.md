@@ -1,6 +1,6 @@
 # First-open resource paging for actor projections
 
-**2026-11-27 · Design handoff.** Explore initializing a fresh `ServiceActorVersionRepo` (SAVR) or `AggregateActorVersionRepo` (AAVR) from its own release’s command-derived resources. The actor bootstrap protocol is still open.
+**2026-11-27 · Design handoff.** Explore initializing a fresh `ServiceActorVersionRepo` (SAVR) or `AggregateActorVersionRepo` (AAVR) from its own release’s command-derived resources. The agreed actor bootstrap protocol and verification criteria are tracked in [MOR-528](https://linear.app/morganatwork/issue/MOR-528).
 
 ## Goal
 
@@ -8,7 +8,7 @@ Let a new actor open at a coherent checkpoint without processing every historica
 
 ## What exists
 
-1. [MOR-522](https://linear.app/morganatwork/issue/MOR-522/initialize-service-branches-by-paging-predecessor-resources-from) and [MOR-523](https://linear.app/morganatwork/issue/MOR-523/initialize-aggregate-branches-from-predecessor-resources-at-the) implemented owner-release `branchFrom` resource paging in commits `03e37bb` and `009ac7e`. The `resourceChanges` index supports paging live model rows and deletion markers. The [page reader](../../packages/system-worker/src/resourceBranch/readResourceBranchPage.ts) returns an inclusive final checkpoint. The [Service](../../packages/owner-release-worker/src/ServiceVersionRepo/initializeServiceBranch.ts) and [Aggregate](../../packages/owner-release-worker/src/AggregateVersionRepo/initializeAggregatePredecessor.ts) initializers show how to resume an import. Service and Aggregate have different watermark rules.
+1. [MOR-522](https://linear.app/morganatwork/issue/MOR-522/initialize-service-branches-by-paging-predecessor-resources-from) and [MOR-523](https://linear.app/morganatwork/issue/MOR-523/initialize-aggregate-branches-from-predecessor-resources-at-the) implemented owner-release `branchFrom` resource paging in commits `03e37bb` and `009ac7e`. The `resourceChanges` index supports paging live model rows and deletion markers. The [page reader](../../packages/system-worker/src/resourceBranch/readResourceChangePage.ts) returns an inclusive final checkpoint. The [Service](../../packages/owner-release-worker/src/ServiceVersionRepo/initializeServiceBranch.ts) and [Aggregate](../../packages/owner-release-worker/src/AggregateVersionRepo/initializeAggregatePredecessor.ts) initializers show how to resume an import. Service and Aggregate have different watermark rules.
 2. Fresh [SAVR](../../packages/system-worker/src/ServiceActorVersionRepo/ServiceActorVersionRepo.ts) and [AAVR](../../packages/system-worker/src/AggregateActorVersionRepo/AggregateActorVersionRepo.ts) still call their evaluated-command subscriber’s `subscribe()` from `onRepoStartup()` and start from zero. On the Service path, actor selection can read the release’s full model tables. A selected-only seed could omit a slide that a later membership change makes visible.
 
 ## Proposed flow and open decisions

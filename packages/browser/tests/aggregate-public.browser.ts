@@ -30,7 +30,7 @@ import {
   inspect as inspectAggregateHost,
   installAggregateRecoveryBackend,
   observeHostRecovery,
-  setHostSnapshotsHeld,
+  setHostTicketsHeld,
   sqliteWasmUrl,
   verifyLiveHostClean,
   waitForHostNamespaceWait,
@@ -979,7 +979,7 @@ export async function verifyAggregatePublicDiscovery(
     const total = requests();
     check(
       total.pageSnapshots === 0 &&
-        total.workerSnapshots === 2 &&
+        total.workerSnapshots === 1 &&
         total.tickets === 2 &&
         total.credentialCalls === 2,
       'Aggregate retained startup repeated normal discovery: ' +
@@ -1050,11 +1050,11 @@ export async function verifyAggregateHostIdentityIsolation(
     await Promise.all([first.initialize(), same.initialize()]);
     await observed.waitFor(
       () =>
-        observed.events.filter(event => event.type === 'snapshot').length >= 2,
+        observed.events.filter(event => event.type === 'ticket').length >= 2,
     );
     check(
-      observed.events.filter(event => event.type === 'snapshot').length === 2,
-      'Each same-identity Aggregate attachment did not supply its own snapshot proof',
+      observed.events.filter(event => event.type === 'ticket').length === 2,
+      'Each same-identity Aggregate attachment did not supply its own authenticated ticket',
     );
     const firstId = readReplica(first).state.nodeState?.nodeId;
     check(
@@ -1094,12 +1094,12 @@ export async function verifyAggregateHostIdentityIsolation(
       mismatch && rejected.store.getState().initialized === null,
       'An existing Aggregate provider authorized an unverified mismatching attachment',
     );
-    setHostSnapshotsHeld(prepared.request.apiUrl, true);
+    setHostTicketsHeld(prepared.request.apiUrl, true);
     await observed.waitFor(() =>
-      observed.events.some(event => event.type === 'snapshots-held'),
+      observed.events.some(event => event.type === 'tickets-held'),
     );
     const before = observed.events.filter(
-      event => event.type === 'snapshot',
+      event => event.type === 'ticket',
     ).length;
     lateAttempt = late.initialize().then(
       () => false,
@@ -1111,7 +1111,7 @@ export async function verifyAggregateHostIdentityIsolation(
     );
     await observed.waitFor(
       () =>
-        observed.events.filter(event => event.type === 'snapshot').length ===
+        observed.events.filter(event => event.type === 'ticket').length ===
         before + 2,
     );
     await detached.dispose();
@@ -1120,7 +1120,7 @@ export async function verifyAggregateHostIdentityIsolation(
     if (cleared.userId !== null || cleared.revision <= prepared.revision) {
       throw new Error('Origin-wide sign-out retained its connected user');
     }
-    setHostSnapshotsHeld(prepared.request.apiUrl, false);
+    setHostTicketsHeld(prepared.request.apiUrl, false);
     if (!(await lateAttempt) || !(await detachedAttempt)) {
       throw new Error('Revoked discovery published session readiness');
     }
@@ -1145,7 +1145,7 @@ export async function verifyAggregateHostIdentityIsolation(
       detachedStorageUnopened: true,
     };
   } finally {
-    setHostSnapshotsHeld(prepared.request.apiUrl, false);
+    setHostTicketsHeld(prepared.request.apiUrl, false);
     await Promise.allSettled([
       first.dispose(),
       same.dispose(),

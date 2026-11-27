@@ -3,6 +3,7 @@ import { makeAbbreviationIdSchema } from '@zerospin/shapes';
 import * as Schema from 'effect/Schema';
 
 import { EncodedActorAggregateCommandSchema } from '../contracts/CommandSchema.ts';
+import { ActorSocketReadinessSchema } from '../Node/ActorSocketReadinessSchema.ts';
 
 import { AggregateExposedCommandSchema } from './AggregateActorCommandSchema/AggregateActorCommandSchema.ts';
 
@@ -77,6 +78,7 @@ export const AggregateSocketServerMessageSchema = Schema.Union([
       'server-failure',
     ]),
   }),
+  ...ActorSocketReadinessSchema.members,
 ]);
 
 export type IAggregateSocketClientMessage =

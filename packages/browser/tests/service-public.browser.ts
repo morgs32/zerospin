@@ -22,7 +22,7 @@ import * as Redacted from 'effect/Redacted';
 
 import {
   observeHostRecovery,
-  setHostSnapshotsHeld,
+  setHostTicketsHeld,
   verifyLiveHostClean,
   waitForHostNamespaceWait,
 } from './aggregate-host.browser.ts';
@@ -771,7 +771,7 @@ export async function verifyServicePublicRecovery(
   }
 }
 
-/** Verify Service's single admission callback and snapshot reuse on fresh and retained startup. */
+/** Verify that Service authenticates each attachment and fetches its snapshot only on fresh startup. */
 export async function verifyServicePublicDiscovery(
   prepared: IServiceHostPrepared,
   workerUrl: string,
@@ -853,7 +853,7 @@ export async function verifyServicePublicDiscovery(
     const total = requests();
     if (
       total.pageSnapshots !== 0 ||
-      total.workerSnapshots !== 2 ||
+      total.workerSnapshots !== 1 ||
       total.tickets !== 2 ||
       total.credentialCalls !== 2
     ) {
@@ -912,13 +912,11 @@ export async function verifyServiceHostIdentityIsolation(
     await Promise.all([first.initialize(), same.initialize()]);
     await observed.waitFor(
       () =>
-        observed.events.filter(event => event.type === 'snapshot').length >= 2,
+        observed.events.filter(event => event.type === 'ticket').length >= 2,
     );
-    if (
-      observed.events.filter(event => event.type === 'snapshot').length !== 2
-    ) {
+    if (observed.events.filter(event => event.type === 'ticket').length !== 2) {
       throw new Error(
-        'Each Service attachment did not supply its own snapshot proof',
+        'Each Service attachment did not supply its own authenticated ticket',
       );
     }
     const firstId = readPublicService(first).state.nodeState?.nodeId;
@@ -945,12 +943,12 @@ export async function verifyServiceHostIdentityIsolation(
         'An existing Service provider authenticated a mismatching attachment',
       );
     }
-    setHostSnapshotsHeld(prepared.request.apiUrl, true);
+    setHostTicketsHeld(prepared.request.apiUrl, true);
     await observed.waitFor(() =>
-      observed.events.some(event => event.type === 'snapshots-held'),
+      observed.events.some(event => event.type === 'tickets-held'),
     );
     const before = observed.events.filter(
-      event => event.type === 'snapshot',
+      event => event.type === 'ticket',
     ).length;
     lateAttempt = late.initialize().then(
       () => false,
@@ -962,7 +960,7 @@ export async function verifyServiceHostIdentityIsolation(
     );
     await observed.waitFor(
       () =>
-        observed.events.filter(event => event.type === 'snapshot').length ===
+        observed.events.filter(event => event.type === 'ticket').length ===
         before + 2,
     );
     await detached.dispose();
@@ -971,7 +969,7 @@ export async function verifyServiceHostIdentityIsolation(
     if (cleared.userId !== null || cleared.revision <= prepared.revision) {
       throw new Error('Origin-wide sign-out retained its connected user');
     }
-    setHostSnapshotsHeld(prepared.request.apiUrl, false);
+    setHostTicketsHeld(prepared.request.apiUrl, false);
     if (!(await lateAttempt) || !(await detachedAttempt)) {
       throw new Error('Revoked discovery published session readiness');
     }
@@ -996,7 +994,7 @@ export async function verifyServiceHostIdentityIsolation(
       detachedStorageUnopened: true,
     };
   } finally {
-    setHostSnapshotsHeld(prepared.request.apiUrl, false);
+    setHostTicketsHeld(prepared.request.apiUrl, false);
     await Promise.allSettled([
       first.dispose(),
       same.dispose(),

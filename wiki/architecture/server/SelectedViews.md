@@ -121,11 +121,7 @@ AggregateActorVersionRepo, AggregateAgentVersionRepo, ServiceActorVersionRepo an
 
 ## Trigger
 
-1. Actor projection activation drains existing pending publication through its captured materialization head before catch-up and enrollment. Agent activation retains its existing subscription workflow.
-   - [`AggregateActorVersionRepo.ts:69-96`](../../../packages/system-worker/src/AggregateActorVersionRepo/AggregateActorVersionRepo.ts#L69-L96) — drains already-committed Actor publication before subscribing and wakes recovery on every exit.
-   - [`AggregateAgentVersionRepo.ts:62-75`](../../../packages/system-worker/src/AggregateAgentVersionRepo/AggregateAgentVersionRepo.ts#L62-L75) — keeps the Agent subscription-first workflow and schedules pending publication on exit.
-   - [`ServiceActorVersionRepo.ts:65-94`](../../../packages/system-worker/src/ServiceActorVersionRepo/ServiceActorVersionRepo.ts#L65-L94) — publishes the captured pending Service Actor prefix before catch-up can encounter a full outbox.
-   - [`ServiceAgentVersionRepo.ts:60-73`](../../../packages/system-worker/src/ServiceAgentVersionRepo/ServiceAgentVersionRepo.ts#L60-L73) — binds the Service Agent subscriber rather than Actor identity or private completion.
+1. Actor projection activation resumes first enrollment or pending actor publication. The actor Repo records its first checkpoint and enrolls for the subsequent evaluated commands before it signals readiness. Agent activation continues to subscribe to evaluated-command history. [First actor enrollment](CanonicalHistoryHandoff.md#first-enrollment-of-an-actor-projection)
 
 ```mermaid
 sequenceDiagram
@@ -230,7 +226,7 @@ Aggregate Actor snapshot requests and responses carry `actorName`, `actorVersion
 - [`types.ts:28-46`](../../../packages/system-worker/src/aggregateProjection/types.ts#L28-L46) — declares separate Actor and Agent snapshot requests.
 - [`getSnapshot.ts:41-248`](../../../packages/system-worker/src/aggregateProjection/getSnapshot/getSnapshot.ts#L41-L248) — returns direct Actor fields/private prefix or the separate Agent Origin/public snapshot.
 
-Snapshot procedures read current committed projection state; they do not force VersionRepo execution or source-tip replay. Aggregate snapshots use `readSelectedResourcesAndCheckpoint` to read selected resources and checkpoint N synchronously. Service snapshots use a synchronous read transaction. Pending publication drains through N after the local read, then the Chain verifies exactly N’s retained hash. A newer publication cannot relabel captured resources. Zero is a valid checkpoint. Actor capture additionally reads its entitled private prefix bounded by N; Agent capture returns public resources/checkpoint only.
+Snapshot procedures read current committed projection state; they do not force VersionRepo execution or source-tip replay. Aggregate snapshots use `readSelectedResourcesAndCheckpoint` to read selected resources and checkpoint N synchronously. Service snapshots use a synchronous read transaction. Pending publication drains through N after the local read, then the Chain verifies exactly N’s retained hash. A newer publication cannot relabel captured resources. For Actors the imported position is the first valid checkpoint, including zero when the source was at genesis. Actor capture additionally reads its entitled private prefix bounded by N; Agent capture returns public resources/checkpoint only.
 
 - [`getSnapshot.ts:88-167`](../../../packages/system-worker/src/aggregateProjection/getSnapshot/getSnapshot.ts#L88-L167) — captures Aggregate resources, publishes through the captured position, checks its hash and reads the Actor prefix only through that position.
 - [`getSnapshot.ts:198-248`](../../../packages/system-worker/src/aggregateProjection/getSnapshot/getSnapshot.ts#L198-L248) — Agent capture returns the public snapshot without a private-prefix read.

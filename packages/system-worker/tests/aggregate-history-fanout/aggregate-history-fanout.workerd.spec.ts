@@ -1,5 +1,6 @@
 import { AggregateSocketServerMessageSchema } from '@zerospin/core/aggregateSession/AggregateSocketProtocolSchema';
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
+import { makeNodeCommandId } from '@zerospin/core/contracts/commandIds';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { System } from '@zerospin/core/system/System';
@@ -42,6 +43,20 @@ afterEach(async () => {
   await reset();
 });
 
+async function initializeActorProjection(
+  key: Parameters<typeof aggregateActorVersionRepoNameUtils.makeName>[0],
+) {
+  const repo = env.AGGREGATE_ACTOR_VERSION_REPO.getByName(
+    Effect.runSync(aggregateActorVersionRepoNameUtils.makeName(key)),
+  );
+  await repo.awaitStartup();
+  await runDurableObjectAlarm(repo);
+  expect((await repo.getInitializationStatus()).result).toEqual({
+    _tag: 'Success',
+    success: { status: 'ready' },
+  });
+}
+
 it('rejects a missing local Aggregate Node at socket resume before replay', async () => {
   const previous = env.ZEROSPIN_LOCAL_DEVELOPMENT;
   env.ZEROSPIN_LOCAL_DEVELOPMENT = 'true';
@@ -69,6 +84,8 @@ it('rejects a missing local Aggregate Node at socket resume before replay', asyn
     const history = env.AGGREGATE_ACTOR_VERSION_CHAIN.getByName(
       Effect.runSync(aggregateActorVersionChainNameUtils.makeName(key)),
     );
+
+    await initializeActorProjection(key);
     const actor = system.aggregates.account.releases[1].actors.viewer;
     const response = await history.fetch(
       new Request('https://actor.example/connect', {
@@ -103,6 +120,7 @@ it('rejects a missing local Aggregate Node at socket resume before replay', asyn
       );
     });
     socket.accept();
+    await expect.poll(() => frames.at(-1)?.type).toBe('ready');
     socket.send(
       JSON.stringify({
         type: 'resume',
@@ -122,6 +140,148 @@ it('rejects a missing local Aggregate Node at socket resume before replay', asyn
     if (socket?.readyState === WebSocket.OPEN) socket.close();
     if (previous === undefined) delete env.ZEROSPIN_LOCAL_DEVELOPMENT;
     else env.ZEROSPIN_LOCAL_DEVELOPMENT = previous;
+  }
+});
+
+it('replays an Aggregate command published between ready and resume before the first socket push', async () => {
+  const systemId = 'sys_servicePublication';
+  const systemRepo = env.SYSTEM_REPO.getByName(systemId);
+  expect(
+    (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
+      .result._tag,
+  ).toBe('Success');
+  const owner = {
+    aggregateId: 'acc_replay',
+    aggregateName: 'account',
+    aggregateVersion: 1,
+  };
+  const actor = { actorName: 'viewer', actorVersion: 1 };
+  const key = { ...owner, ...actor, systemId, actorPath: '/one' };
+  const session = {
+    claims: { aggregateId: owner.aggregateId, viewerId: 'one' },
+    sessionName: 'viewer',
+  };
+  const declaration = system.aggregates.account.releases[1].actors.viewer;
+  const lock = makeAggregateSessionLock({
+    ...owner,
+    ...actor,
+    sessionName: session.sessionName,
+    claimsSchema: declaration.identity.claimsSchema,
+    contracts: declaration.contracts,
+    models: declaration.exposedModels,
+    modelNames: [],
+  });
+  await initializeActorProjection(key);
+  const repo = env.AGGREGATE_ACTOR_VERSION_REPO.getByName(
+    Effect.runSync(aggregateActorVersionRepoNameUtils.makeName(key)),
+  );
+  const history = env.AGGREGATE_ACTOR_VERSION_CHAIN.getByName(
+    Effect.runSync(aggregateActorVersionChainNameUtils.makeName(key)),
+  );
+  const response = await history.fetch(
+    new Request('https://actor.example/connect', {
+      headers: {
+        Upgrade: 'websocket',
+        'x-zerospin-producer': JSON.stringify(null),
+        'x-zerospin-claims': JSON.stringify(session.claims),
+        'x-zerospin-aggregate-session-lock': JSON.stringify(lock),
+      },
+    }),
+  );
+  const socket = response.webSocket;
+  if (socket === null) expect.fail('Expected an Aggregate Actor socket');
+  const frames: (typeof AggregateSocketServerMessageSchema.Type)[] = [];
+  socket.addEventListener('message', event => {
+    frames.push(
+      Schema.decodeUnknownSync(
+        Schema.fromJsonString(AggregateSocketServerMessageSchema),
+      )(event.data),
+    );
+  });
+  socket.accept();
+  try {
+    await expect.poll(() => frames.at(-1)?.type).toBe('ready');
+    const { result } = await runInDurableObject(repo, instance =>
+      instance.getSnapshot({ ...owner, ...actor, ...session, nodeId: null }),
+    );
+    if (result._tag !== 'Success') expect.fail(JSON.stringify(result));
+    const { aggregateIndex, dispositionChainHash, resolvedThrough } =
+      result.success;
+    expect(aggregateIndex).toBe(0);
+
+    const source = env.AGGREGATE_CHAIN.getByName(
+      'ac_sys_servicePublication/acc_replay/account',
+    );
+    const command = {
+      ...owner,
+      commandName: 'receiveCommand',
+      contractVersion: 1,
+      payload: '{}',
+    };
+    expect(
+      (
+        await source.admitFromServiceChain({
+          source: { systemId, serviceName: 'dispatcher' },
+          position: { sourceIndex: 1, operationIndex: 0 },
+          command: { ...command, id: 'cmd_concurrent', kind: 'system' },
+        })
+      ).result._tag,
+    ).toBe('Success');
+    expect((await source.executeCommandsThrough(1)).result._tag).toBe(
+      'Success',
+    );
+    await expect
+      .poll(
+        async () =>
+          (await history.getCheckpoint({ aggregateIndex: 1 })).result._tag,
+      )
+      .toBe('Success');
+    expect(frames.map(frame => frame.type)).toEqual(['initializing', 'ready']);
+    const nodeId = 'node_replay';
+    socket.send(
+      JSON.stringify({
+        type: 'resume',
+        nodeId,
+        aggregateIndex,
+        dispositionChainHash,
+        outcomeIndex: resolvedThrough,
+      }),
+    );
+    await expect
+      .poll(() => frames.slice(2))
+      .toMatchObject([
+        {
+          type: 'commands',
+          commands: [{ id: 'cmd_concurrent', aggregateIndex: 1 }],
+        },
+        { type: 'replay-complete', aggregateIndex: 1, outcomeIndex: 0 },
+      ]);
+    const id = makeNodeCommandId(nodeId, 1);
+    socket.send(
+      JSON.stringify({
+        type: 'pushAggregateCommand',
+        command: {
+          ...command,
+          ...actor,
+          ...session,
+          kind: 'actor',
+          id,
+          nodeId,
+          pushIndex: 1,
+        },
+      }),
+    );
+    await expect
+      .poll(() =>
+        frames.find(frame => frame.type === 'aggregateCommandAdmission'),
+      )
+      .toEqual({
+        type: 'aggregateCommandAdmission',
+        id,
+        pushIndex: 1,
+      });
+  } finally {
+    socket.close();
   }
 });
 
@@ -642,6 +802,15 @@ it('retains independent Aggregate actor cursors and never regresses them on enro
       operations: [],
     });
   });
+  const importedActor = {
+    actorName: 'viewer',
+    actorPath: '/one',
+    actorVersion: 1,
+    checkpoint: {
+      caughtUpThrough: 1,
+      dispositionChainHash: commands[0]!.dispositionChainHash,
+    },
+  };
   const enrolled = await runInDurableObject(
     history,
     async (instance, { storage }) => {
@@ -650,10 +819,28 @@ it('retains independent Aggregate actor cursors and never regresses them on enro
         Effect.void,
       );
       expect(
+        (await instance.getEvaluatedCommand({ aggregateIndex: 1 })).result,
+      ).toEqual({ _tag: 'Success', success: null });
+      expect(
+        (await instance.enrollActorFromImportedCheckpoint(importedActor)).result
+          ._tag,
+      ).toBe('Success');
+      expect(
+        instance.db
+          .select()
+          .from(instance.schema.actorVersionChainFanoutSubscribers)
+          .all(),
+      ).toEqual([
+        {
+          actorName: 'viewer',
+          actorPath: '/one',
+          acknowledgedAggregateIndex: 1,
+        },
+      ]);
+      expect(
         (await instance.appendEvaluatedCommands({ commands })).result._tag,
       ).toBe('Success');
       for (const [actorName, actorPath] of [
-        ['viewer', '/one'],
         ['viewer', '/two'],
         ['auditor', '/one'],
       ] as const) {
@@ -712,19 +899,10 @@ it('retains independent Aggregate actor cursors and never regresses them on enro
           instance.schema.actorVersionChainFanoutSubscribers.actorPath,
         )
         .all();
-      for (const currentIndex of [0, 1]) {
-        expect(
-          (
-            await instance.actorVersionChainFanout.subscribe({
-              ...owner,
-              actorName: 'viewer',
-              actorPath: '/one',
-              actorVersion: 1,
-              currentIndex,
-            })
-          ).result._tag,
-        ).toBe('Success');
-      }
+      expect(
+        (await instance.enrollActorFromImportedCheckpoint(importedActor)).result
+          ._tag,
+      ).toBe('Success');
       expect(
         (
           await instance.actorVersionChainFanout.subscribe({
@@ -778,6 +956,15 @@ it('archives Aggregate Actor public/private pairs and recovers both cursors afte
   const history = env.AGGREGATE_ACTOR_VERSION_CHAIN.getByName(
     Effect.runSync(aggregateActorVersionChainNameUtils.makeName(sourceKey)),
   );
+
+  expect(
+    (
+      await history.initializeCheckpoint({
+        caughtUpThrough: 0,
+        dispositionChainHash: genesisDispositionChainHash(),
+      })
+    ).result._tag,
+  ).toBe('Success');
   const archive = env.AGGREGATE_ACTOR_VERSION_ARCHIVE.getByName(
     Effect.runSync(
       aggregateActorVersionArchiveNameUtils.makeName({
@@ -1137,12 +1324,23 @@ it('bounds Aggregate Actor unarchived backlog while accepting exact retries at c
   const history = env.AGGREGATE_ACTOR_VERSION_CHAIN.getByName(
     Effect.runSync(aggregateActorVersionChainNameUtils.makeName(sourceKey)),
   );
+
+  const checkpoint = {
+    caughtUpThrough: 246,
+    dispositionChainHash: 'b'.repeat(64),
+  };
+  expect((await history.initializeCheckpoint(checkpoint)).result._tag).toBe(
+    'Success',
+  );
+  expect((await history.getCheckpoint({ aggregateIndex: 0 })).result._tag).toBe(
+    'Failure',
+  );
   await runInDurableObject(history, instance => {
     vi.spyOn(instance.archiveFanout, 'wake').mockReturnValue(Effect.void);
   });
   const commands = Array.from({ length: 65 }, (_, offset) =>
     Schema.decodeUnknownSync(Schema.toType(AggregateExposedPublicationSchema))({
-      aggregateIndex: offset + 1,
+      aggregateIndex: checkpoint.caughtUpThrough + offset + 1,
       dispositionChainHash: 'a'.repeat(64),
       id: `cmd_actorBacklog_${offset + 1}`,
       commandName: 'receiveCommand',
@@ -1184,19 +1382,54 @@ it('bounds Aggregate Actor unarchived backlog while accepting exact retries at c
     failure: { code: 'exposed-command-archive-backlog-full' },
   });
   expect(
-    (await history.getCheckpoint({ aggregateIndex: 64 })).result._tag,
+    (
+      await history.getCheckpoint({
+        aggregateIndex: checkpoint.caughtUpThrough + 64,
+      })
+    ).result._tag,
   ).toBe('Success');
+  expect((await history.initializeCheckpoint(checkpoint)).result._tag).toBe(
+    'Success',
+  );
+  expect(
+    (
+      await history.getCheckpoint({
+        aggregateIndex: checkpoint.caughtUpThrough,
+      })
+    ).result,
+  ).toEqual({
+    _tag: 'Success',
+    success: {
+      aggregateIndex: checkpoint.caughtUpThrough,
+      dispositionChainHash: checkpoint.dispositionChainHash,
+    },
+  });
   await runInDurableObject(history, ({ db, schema }) =>
     db
       .delete(schema.exposedCommands)
-      .where(eq(schema.exposedCommands.aggregateIndex, 64))
+      .where(
+        eq(
+          schema.exposedCommands.aggregateIndex,
+          checkpoint.caughtUpThrough + 64,
+        ),
+      )
       .run(),
   );
   const browserHistory: Pick<AggregateActorVersionChain, 'getBrowserCommands'> =
     history;
   expect(
-    (await browserHistory.getBrowserCommands({ afterAggregateIndex: 63 }))
+    (await browserHistory.getBrowserCommands({ afterAggregateIndex: 245 }))
       .result,
+  ).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'session-replay-cursor-invalid' },
+  });
+  expect(
+    (
+      await browserHistory.getBrowserCommands({
+        afterAggregateIndex: checkpoint.caughtUpThrough + 63,
+      })
+    ).result,
   ).toMatchObject({
     _tag: 'Failure',
     failure: { code: 'projection-history-command-missing' },
@@ -1204,7 +1437,7 @@ it('bounds Aggregate Actor unarchived backlog while accepting exact retries at c
   expect(
     (
       await browserHistory.getBrowserCommands({
-        afterAggregateIndex: 64,
+        afterAggregateIndex: checkpoint.caughtUpThrough + 64,
         nodeId: 'node_unknown',
         afterPushIndex: 0,
         definition: {
@@ -1218,7 +1451,11 @@ it('bounds Aggregate Actor unarchived backlog while accepting exact retries at c
     ).result,
   ).toMatchObject({
     _tag: 'Success',
-    success: { commands: [], pushThrough: 0, tip: 64 },
+    success: {
+      commands: [],
+      pushThrough: 0,
+      tip: checkpoint.caughtUpThrough + 64,
+    },
   });
 });
 
@@ -1243,6 +1480,8 @@ it('withholds Aggregate private replay when retained capabilities disappear duri
   const history = env.AGGREGATE_ACTOR_VERSION_CHAIN.getByName(
     Effect.runSync(aggregateActorVersionChainNameUtils.makeName(sourceKey)),
   );
+
+  await initializeActorProjection(sourceKey);
   expect(
     (
       await history.appendExposedCommands({
@@ -1317,6 +1556,8 @@ it('withholds Aggregate private replay when retained capabilities disappear duri
     ),
   );
   observer.accept();
+  await expect.poll(() => frames.at(-1)?.type).toBe('ready');
+  frames.length = 0;
   let entered = false;
   const release = Promise.withResolvers<void>();
   let completed = false;
@@ -1407,7 +1648,7 @@ it('bounds real Actor projection publications, including empty deltas, and drain
   const repo = env.AGGREGATE_ACTOR_VERSION_REPO.getByName(
     Effect.runSync(aggregateActorVersionRepoNameUtils.makeName(key)),
   );
-  expect((await repo.awaitStartup()).result._tag).toBe('Success');
+  await initializeActorProjection(key);
   let previousDispositionChainHash = genesisDispositionChainHash();
   const commands = Array.from({ length: 65 }, (_, offset) => {
     const aggregateIndex = offset + 1;
@@ -1571,6 +1812,8 @@ it('keeps cold Actor history available under the actual retired System while ref
   const history = env.AGGREGATE_ACTOR_VERSION_CHAIN.getByName(
     Effect.runSync(aggregateActorVersionChainNameUtils.makeName(key)),
   );
+
+  await initializeActorProjection(key);
   const claims = { aggregateId: key.aggregateId, viewerId: 'one' };
   const publication = Schema.decodeUnknownSync(
     Schema.toType(AggregateExposedPublicationSchema),
@@ -1640,6 +1883,7 @@ it('keeps cold Actor history available under the actual retired System while ref
     retainedClose = event.code;
   });
   retainedSocket.accept();
+  await expect.poll(() => frames.at(-1)?.type).toBe('ready');
   const retiredSystem = makeSystem({
     name: system.name,
     aggregates: {},

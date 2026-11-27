@@ -19,6 +19,7 @@ import {
   NodeStorageOwnerBusyError,
 } from '@zerospin/browser/Node/NodeErrors';
 import { nodeRpcErrorFor } from '@zerospin/browser/Node/nodeRpcErrorFor';
+import { openActorSocket } from '@zerospin/browser/Node/openActorSocket';
 import {
   publicRpcError,
   restoreRpcError,
@@ -220,8 +221,9 @@ describe('Node network errors', () => {
       vi.unstubAllGlobals();
     }
   });
-  it('pushes a queued command and recovers when its checkpoint is rejected', async () => {
+  it('resumes the ready socket at the installed checkpoint, pushes a queued command, and recovers a rejected checkpoint', async () => {
     const sent: unknown[] = [];
+    let resumes = 0;
 
     const hash = '0'.repeat(64);
     class TestSocket extends EventTarget {
@@ -229,18 +231,29 @@ describe('Node network errors', () => {
       static current: TestSocket | undefined;
       readyState = 0;
 
-      constructor(_url: URL) {
+      constructor(url: URL) {
         super();
         TestSocket.current = this;
         queueMicrotask(() => {
+          if (url.searchParams.get('ticket') === 'expired') {
+            this.close();
+            this.dispatchEvent(new Event('close'));
+            return;
+          }
           this.readyState = 1;
           this.dispatchEvent(new Event('open'));
+          this.dispatchEvent(
+            new MessageEvent('message', {
+              data: JSON.stringify({ type: 'initializing' }),
+            }),
+          );
         });
       }
 
       send(data: string) {
         const message = JSON.parse(data);
         if (message.type === 'resume') {
+          resumes += 1;
           queueMicrotask(() =>
             this.dispatchEvent(
               new MessageEvent('message', {
@@ -328,7 +341,38 @@ describe('Node network errors', () => {
     try {
       const open = Reflect.get(driver, 'openSocket');
       if (typeof open !== 'function') throw new Error('Missing socket opener');
-      await Reflect.apply(open, driver, [attempt, snapshot, 'ticket']);
+      const ticket = vi.fn(async () => 'ticket');
+      const opening = openActorSocket(
+        request.apiUrl,
+        'ws-aggregate-session-commands',
+        ticket,
+        attempt.signal,
+        'expired',
+      );
+      await vi.waitFor(() => expect(TestSocket.current?.readyState).toBe(1));
+      const first = TestSocket.current!;
+      expect(sent).toEqual([]);
+      first.dispatchEvent(
+        new MessageEvent('message', {
+          data: JSON.stringify({ type: 'ready' }),
+        }),
+      );
+      using ready = await opening;
+      const resuming = Reflect.apply(open, driver, [
+        attempt,
+        snapshot,
+        ready.take(),
+      ]);
+      // A repeated readiness notification cannot start another resume.
+      first.dispatchEvent(
+        new MessageEvent('message', {
+          data: JSON.stringify({ type: 'ready' }),
+        }),
+      );
+      await resuming;
+      expect(TestSocket.current).toBe(first);
+      expect(ticket).toHaveBeenCalledTimes(1);
+      expect(resumes).toBe(1);
       await vi.waitFor(() =>
         expect(sent).toMatchObject([
           { type: 'pushAggregateCommand', command: { id: 'cmd_submit' } },
@@ -855,6 +899,7 @@ describe('Node network errors', () => {
       'node-storage-owner-busy',
       'node-storage-runtime-unavailable',
       'node-subscription-closed',
+      'node-projection-initialization-failed',
       'node-subscription-timeout',
       'node-storage-identity-mismatch',
       'node-authentication-cancelled',

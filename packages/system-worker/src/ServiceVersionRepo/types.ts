@@ -37,7 +37,7 @@ export interface IServiceOriginalCommandReceiver {
 export interface IServiceVersionRepo {
   readPage(
     cursor: IResourceBranchCursor | null,
-    minimumServiceIndex: number,
+    minimumServiceIndex?: number,
   ): Promise<IRpcEnvelope<IResourceBranchPage, IZerospinErrorJson>>;
   replayCommandsFanoutSubscriber(sourceKey: {
     systemId: string;
