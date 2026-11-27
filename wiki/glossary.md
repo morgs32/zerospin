@@ -7,35 +7,31 @@ updated: 2026-11-27
 
 ## Media Library (design)
 
-Media Library is an optional Zerospin module for uploading media. A System
-can install it for two named Services, such as `avatars` and `attachments`.
-In the proposed API, the System imports `makeMediaLibrary` from
-`@zerospin/media-library/server` and declares `modules: [avatars, attachments]`.
-Each installation names its Service and R2 binding. For example,
-`makeMediaLibrary({ service: avatarsService, bucketBinding: 'AVATARS' })`
-uses the Wrangler `r2_buckets` entry whose `binding` is `AVATARS`. The app
-sets that entry’s physical `bucket_name` per deployment.
-An Actor release declares an upload grant for each Service it may use.
-For example, `capabilities: [avatars.capabilities.upload]` grants upload
-access to `avatars` alone. The grant is a plain declaration. Uploads use the
-System API URL provided through `ZerospinApiUrl`. Each Media Library Service
-release serves its upload RPC on its own `ServiceReleaseWorker`. Zerospin
-dispatches the authorized upload through the internal release binding and places
-the installation’s R2 binding on that Worker.
+A Media Library is a named Zerospin Service for uploading media. An app
+declares `avatars = makeMediaLibrary({ name: 'avatars' })` using
+`@zerospin/media-library/browser`. On the server it imports
+`makeMediaLibraryV1` from `@zerospin/media-library/server` and creates
+`avatarsV1 = makeMediaLibraryV1(avatars, { bucketBinding: 'AVATARS' })`.
+It registers the release in the ordinary `makeSystem` registry with
+`services: { avatars: { releases: { 1: avatarsV1 } } }`. The Wrangler
+`r2_buckets` entry for `AVATARS` supplies the physical bucket name per
+deployment. A separately declared `attachments` Service has its own release,
+binding, and upload grant.
 
-In the username example, the app-authored picker imports `upload` from
-`@zerospin/media-library/browser` and calls
-`upload({ session, service: avatarsService, file })`. The
-handler checks the grant on the authenticated session’s exact Actor release,
-takes the `aggregateId` from that session, reserves the asset, writes the bytes
-to R2, and marks the asset ready before returning its `assetId`. The module
-handles upload retries.
+An Actor release grants access to the exact upload RPC with
+`capabilities: [avatarsV1.rpcs.upload]`. The app-authored picker calls
+`avatars.upload({ session, file })` through the System API URL supplied by
+`ZerospinApiUrl`. The authenticated session’s Actor grant resolves that call
+to `avatars@1`. Its `ServiceReleaseWorker` uses the session’s `aggregateId`,
+reserves the asset, writes the bytes through `env.AVATARS`, and marks the
+asset ready before returning its `assetId`. Media Library handles upload retries.
 
-Media Library exports its Service definition and a versioned contract that
-returns the asset’s recorded owning Aggregate, readiness, and content type.
-The app author chooses the named Service and release in `makeCommandOperation` and
-writes the continuation that uses those facts. In username, the User Aggregate
-can select any ready image it owns, including one from an earlier upload.
+The same `avatars` definition can be a `makeCommandOperation` destination.
+The app author chooses the Service release, calls the library’s versioned
+metadata contract, and writes the continuation. The contract reports the
+asset’s recorded owning Aggregate, readiness, and content type. The username
+author allows the User Aggregate to select any ready image it owns, including
+one from an earlier upload.
 
 ## Service contract extension
 
