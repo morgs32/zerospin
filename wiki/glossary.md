@@ -18,8 +18,10 @@ sets that entry’s physical `bucket_name` per deployment.
 An Actor release declares an upload grant for each Service it may use.
 For example, `capabilities: [avatars.capabilities.upload]` grants upload
 access to `avatars` alone. The grant is a plain declaration. Uploads use the
-System API URL provided through `ZerospinApiUrl`. The upload handler owns the
-R2 binding for the selected installation.
+System API URL provided through `ZerospinApiUrl`. Each Media Library Service
+release serves its upload RPC on its own `ServiceReleaseWorker`. Zerospin
+dispatches the authorized upload through the internal release binding and places
+the installation’s R2 binding on that Worker.
 
 In the username example, the app-authored picker imports `upload` from
 `@zerospin/media-library/browser` and calls
