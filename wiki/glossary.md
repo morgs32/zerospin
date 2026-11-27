@@ -11,7 +11,10 @@ A Media Library is a named Zerospin Service for uploading media. An app
 declares `avatars = makeMediaLibrary({ name: 'avatars' })` using
 `@zerospin/media-library/browser`. On the server it imports
 `makeMediaLibraryV1` from `@zerospin/media-library/server` and creates
-`avatarsV1 = makeMediaLibraryV1(avatars, { bucketBinding: 'AVATARS' })`.
+`avatarsV1` with `bucketBinding: 'AVATARS'`, `maxBytes`, and
+`acceptedContentTypes`. These limits belong to each Service release. For
+example, username’s `avatars@1` checks the 5 MiB limit and accepts PNG, JPEG,
+and WebP after checking the image signature and before reserving the asset.
 It registers the release in the ordinary `makeSystem` registry with
 `services: { avatars: { releases: { 1: avatarsV1 } } }`. The Wrangler
 `r2_buckets` entry for `AVATARS` supplies the physical bucket name per
