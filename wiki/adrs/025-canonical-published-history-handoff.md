@@ -95,7 +95,9 @@ The runtime workflow and exact source citations are in
 ## Aggregate compaction decision, 2026-11-19
 
 `AggregateChain` owes each currently listed release the finalized commands
-after that release's deployment watermark. It keeps each of those commands
+after its branch point or rebuild watermark. While the branch point is
+unknown, the compaction floor at enrollment protects every later command.
+`AggregateChain` keeps each of those commands
 until every listed release owed that position acknowledges replay through it.
 The acknowledgement proves publication in the receiving `AggregateVersionChain`.
 The Chain records acknowledgement, advances the compacted position, and deletes
@@ -104,10 +106,11 @@ acknowledgement covers every deleted position. A retained acknowledgement can
 prove that a VersionChain can serve admitted input and `finalizedAt` after
 compaction. An original execution outcome belongs to the addressed release.
 
-If V1 was the only release before V2 and V3 enroll at watermark 10, V1's
-acknowledgement covers deletion through 10. After 10, all three must
-acknowledge. The existing limit of 64 local commands can pause new admissions
-when a listed release stalls.
+If V2 branches when V1 has compacted through 8, V2 pins compaction at 8.
+Acknowledging a final branch checkpoint of 10 proves inherited publication
+through 10 and releases that pin. V2 then owes ordinary replay from 11.
+The existing limit of 64 local commands can pause new admissions when a listed
+release stalls.
 
 ## Aggregate release predecessors, 2026-11-19
 
@@ -125,26 +128,31 @@ of each instance.
 
 ## Aggregate initialization cutoff, 2026-11-19
 
-When `AggregateChain` first enrolls the new releases of an Aggregate instance,
-it saves its current **admitted** position as the deployment watermark for
-each new child release. Releases enrolled together get the same position.
-The first release begins at zero. Enrollment is durable and retries reuse the
-saved watermark, including zero.
+The original decision fixed every child’s prefix at the admitted position on
+enrollment. The 2026-11-27 amendment keeps that watermark for `rebuildFrom`
+and replaces the `branchFrom` cutoff. [MOR-529](https://linear.app/morganatwork/issue/MOR-529)
 
-Under [MOR-523](https://linear.app/morganatwork/issue/MOR-523), a branch with
-identical model bindings pages its predecessor’s resources at the saved
-watermark. Its AggregateVersionChain verifies the predecessor’s published
-`dispositionChainHash` and records the inherited prefix. A rebuild reads the
-predecessor’s evaluated command pages, evaluates the admitted inputs with its
-own release and publishes its own evaluations. Both receive commands beyond
-the watermark from `AggregateChain`.
+A branch inherits the resources and evaluated history of its named predecessor
+for the same Aggregate instance through the checkpoint on the final resource
+page. Enrollment pins the current compaction floor and holds replay to the
+pending child. Original commands continue executing in order on their addressed
+releases. A command addressed to the child starts original execution after the
+child installs the state required for its preceding position.
 
-Suppose `AggregateChain` has admitted 10 and finalized 8 when it enrolls V2
-(`branchFrom` V1) and V3 (`rebuildFrom` V2). Both save 10. V2 inherits 1–10
-from V1 after V1 publishes them. V3 reads 1–10 from V2 and evaluates them
-with V3's code. Each gets commands 11 onward from `AggregateChain`.
+The branch point depends on import timing. If V1 executes command 247 while V2
+is importing, a final checkpoint of 247 gives V2 V1’s `outcome` for 247.
+With a checkpoint of 246, V2 evaluates 247 itself. Two branches enrolled
+together can therefore inherit different prefixes. A rebuild enrolled at 247
+evaluates its predecessor’s commands through 247 in either case.
 
-Capturing the predecessor's published head at child startup would make the
-prefix depend on when the child first opens and how far the predecessor has
-published by then. The deployment watermark fixes prefix ownership at
-enrollment. Slow predecessor publication delays readiness.
+The child commits the final resources, `caughtUpThrough` and
+`dispositionChainHash` together. Its `AggregateVersionChain` verifies the hash
+against the predecessor’s published evaluation at that position before adopting
+the prefix. Publication lag retries from the saved checkpoint. Acknowledgement
+records the branch point and releases the compaction pin in one
+`AggregateChain` transaction.
+
+Existing `AggregateChain.replaySubscribers` storage must support
+`pendingBranchFloor`. Deployment preflight must establish that the serving
+layout supports this field before candidate activation or durable writes.
+An incompatible layout requires separately authorized empty affected storage.

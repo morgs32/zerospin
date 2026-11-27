@@ -14,9 +14,11 @@ export function readPage(
   db: IDb,
   release: IAnyAggregateRelease,
   cursor: IResourceBranchCursor | null,
-  aggregateIndex?: number,
+  minimumAggregateIndex = 0,
 ) {
-  if (!Schema.is(resourcePageRequest)({ cursor, index: aggregateIndex })) {
+  if (
+    !Schema.is(resourcePageRequest)({ cursor, index: minimumAggregateIndex })
+  ) {
     throw makeZerospinError('aggregate-branch-cursor-invalid');
   }
   const { materializationHead } = aggregateVersionRepoDbConfig.schema;
@@ -32,11 +34,15 @@ export function readPage(
     (materializedThrough, branchThrough) => {
       if (
         (release.branchFrom !== undefined && branchThrough === null) ||
-        (aggregateIndex !== undefined && materializedThrough !== aggregateIndex)
+        materializedThrough < minimumAggregateIndex
       ) {
         throw makeZerospinError({
           code: 'aggregate-branch-predecessor-pending',
-          extra: { aggregateIndex, materializedThrough, retryable: true },
+          extra: {
+            minimumAggregateIndex,
+            materializedThrough,
+            retryable: true,
+          },
         });
       }
     },

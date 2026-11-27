@@ -40,9 +40,12 @@ Release 2 retains its own outcome and operations.
 The AggregateChain identity is the System, Aggregate name, and Aggregate ID.
 The ServiceChain identity is the System and Service name. Each owner release
 has its own VersionRepo and VersionChain and replays shared retained history.
-`AggregateChain` captures its admitted position when it enrolls a release. A
-new Aggregate release uses its declared predecessor through that position and
-replays later finalized commands from `AggregateChain`. `ServiceChain` reads
+For an Aggregate `branchFrom`, the final predecessor resource page determines
+the branch point for that Aggregate instance. A pending branch pins the
+compaction floor while original commands execute on their addressed releases.
+An Aggregate `rebuildFrom` evaluates its predecessor’s commands through the
+admitted position at enrollment. Both receive the subsequent finalized commands
+from `AggregateChain`. `ServiceChain` reads
 its adopted prefix from the prior VersionChain until the selected canonical
 release durably publishes through that prefix.
 

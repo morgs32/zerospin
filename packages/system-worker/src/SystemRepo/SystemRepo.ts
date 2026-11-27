@@ -79,7 +79,8 @@ export const ARCHIVE_BACKED_AGGREGATE_HISTORY_KEY =
   'archive-backed-aggregate-history';
 export const AGENT_INSTALLATION_STORAGE_KEY =
   'agent-version-bound-installation-storage';
-export const AGGREGATE_BRANCH_STORAGE_KEY = 'aggregate-branch-resource-paging';
+export const AGGREGATE_BRANCH_STORAGE_KEY =
+  'aggregate-branch-final-page-checkpoint';
 export const ACTOR_RESOURCE_PAGING_STORAGE_KEY = 'actor-resource-paging';
 export const SERVICE_BRANCH_STORAGE_KEY = 'service-branch-resource-paging';
 export const ORDINARY_CONTINUATION_STORAGE_KEY =
@@ -113,7 +114,7 @@ function hasRetainedCatalogRows(
   );
 }
 
-function hasPageableAggregateStorage(
+function hasAggregateBranchCheckpointStorage(
   db: Parameters<typeof preflightAcceptedSystemSpec>[0]['db'],
   marked: boolean,
 ) {
@@ -212,7 +213,7 @@ const SystemRepoBase: ReturnType<
     preflightRecordedCommandStorage({ db, storage }).pipe(
       Effect.andThen(preflightAggregateHistoryStorage({ db, storage })),
       Effect.andThen(() =>
-        hasPageableAggregateStorage(
+        hasAggregateBranchCheckpointStorage(
           db,
           storage.kv.get(AGGREGATE_BRANCH_STORAGE_KEY) === true,
         )
@@ -613,8 +614,8 @@ export class SystemRepo extends SystemRepoBase {
     );
   }
 
-  async hasPageableAggregateStorage(): Promise<boolean> {
-    return hasPageableAggregateStorage(
+  async hasAggregateBranchCheckpointStorage(): Promise<boolean> {
+    return hasAggregateBranchCheckpointStorage(
       this.db,
       this.ctx.storage.kv.get(AGGREGATE_BRANCH_STORAGE_KEY) === true,
     );

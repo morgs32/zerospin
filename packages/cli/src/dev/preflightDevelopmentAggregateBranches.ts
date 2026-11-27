@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 
+import { isApplicationSchemaObject } from '@zerospin/core/drizzle/provisionDb/validateDbSchema';
 import type { ISystemSpec } from '@zerospin/core/system/types';
 
 function missingFile(error: unknown) {
@@ -92,70 +93,44 @@ async function inspectDatabase<T>(
   return result;
 }
 
-/** A removed local owner Worker cannot finish a branch that still fences original execution. */
+/** Inspect local subscriber storage before starting any candidate Worker. */
 export async function preflightDevelopmentAggregateBranches(
   persistPath: string,
   workerName: string,
   spec: Pick<ISystemSpec, 'aggregates'>,
   scratch: string,
 ) {
-  const objectDirectory = path.join(persistPath, 'v3', 'do');
-  const catalogs = await localObjectFiles(
-    path.join(objectDirectory, workerName + '-SystemRepo'),
-  );
-  let removesBranch = false;
-  for (const file of catalogs) {
-    removesBranch = await inspectDatabase(file, scratch, db => {
-      if (
-        !db
-          .prepare(
-            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'acceptedSystemSpecs'",
-          )
-          .get()
-      ) {
-        return false;
-      }
-      const branches = db
-        .prepare(`
-        SELECT DISTINCT a.key AS aggregateName, r.key AS aggregateVersion
-        FROM acceptedSystemSpecs, json_each(spec, '$.aggregates') a, json_each(a.value, '$.releases') r
-        WHERE json_type(r.value, '$.branchFrom') = 'integer'
-      `)
-        .iterate();
-      for (const branch of branches) {
-        if (
-          !spec.aggregates[String(branch.aggregateName)]?.releases[
-            Number(branch.aggregateVersion)
-          ]
-        ) {
-          return true;
-        }
-      }
-      return false;
-    });
-    if (removesBranch) break;
-  }
-  if (!removesBranch) return;
-
   const chains = await localObjectFiles(
-    path.join(objectDirectory, workerName + '-AggregateChain'),
+    path.join(persistPath, 'v3', 'do', workerName + '-AggregateChain'),
   );
   for (const file of chains) {
     await inspectDatabase(file, scratch, db => {
-      // Older fixed schemas are checked by normal storage preflight.
-      if (
-        !db
+      const floor = db
+        .prepare(`
+        SELECT 1 FROM pragma_table_info('replaySubscribers')
+        WHERE name = 'pendingBranchFloor' AND upper(type) = 'INTEGER' AND "notnull" = 0
+      `)
+        .get();
+      if (floor === undefined) {
+        const objects = db
           .prepare(
-            "SELECT 1 FROM pragma_table_info('replaySubscribers') WHERE name = 'branchFrom'",
+            "SELECT name, type FROM sqlite_schema WHERE type IN ('table', 'view', 'trigger')",
           )
-          .get()
-      ) {
+          .all();
+        const hasApplicationSchema = objects.some(({ name, type }) =>
+          isApplicationSchemaObject({ name: String(name), type: String(type) }),
+        );
+        if (hasApplicationSchema) {
+          throw new Error(
+            `AggregateChain at ${file} requires a nullable INTEGER pendingBranchFloor in replaySubscribers.`,
+          );
+        }
         return;
       }
       const pending = db
         .prepare(`
-        SELECT aggregateVersion, initializationThroughIndex FROM replaySubscribers
-        WHERE branchFrom IS NOT NULL AND acknowledgedAggregateIndex < initializationThroughIndex
+        SELECT aggregateVersion, pendingBranchFloor FROM replaySubscribers
+        WHERE pendingBranchFloor IS NOT NULL
       `)
         .all();
       if (pending.length === 0) return;
@@ -174,7 +149,7 @@ export async function preflightDevelopmentAggregateBranches(
           ]
         ) {
           throw new Error(
-            `AggregateChain ${path.basename(file, '.sqlite')} still needs ${aggregateName}@${branch.aggregateVersion} to finish branchFrom through aggregateIndex ${branch.initializationThroughIndex}. Keep this release in the local SystemSpec until AggregateChain acknowledges the import.`,
+            `AggregateChain ${path.basename(file, '.sqlite')} still needs ${aggregateName}@${branch.aggregateVersion} to finish its branch import from compaction floor ${branch.pendingBranchFloor}. Keep this release in the local SystemSpec until AggregateChain acknowledges the import.`,
           );
         }
       }

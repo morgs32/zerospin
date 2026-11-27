@@ -505,6 +505,9 @@ it.each([
         .exec('SELECT * FROM applied_migrations')
         .toArray();
       storage.kv.delete(storageKey);
+      if (storageKey === AGGREGATE_BRANCH_STORAGE_KEY) {
+        storage.kv.put('aggregate-branch-resource-paging', true);
+      }
 
       expect(() => new SystemRepo(state, env)).toThrow(code);
       expect(
@@ -536,7 +539,7 @@ it('attests an unmarked Service-only catalog without changing its Aggregate stor
   expect((await repo.registerSystemSpec({ spec })).result._tag).toBe('Success');
   await runInDurableObject(repo, async (instance, { storage }) => {
     storage.kv.delete(AGGREGATE_BRANCH_STORAGE_KEY);
-    expect(await instance.hasPageableAggregateStorage()).toBe(true);
+    expect(await instance.hasAggregateBranchCheckpointStorage()).toBe(true);
     expect(storage.kv.get(AGGREGATE_BRANCH_STORAGE_KEY)).toBeUndefined();
   });
 });
@@ -759,7 +762,7 @@ it('attests the serving runtime for the authenticated System and rejects a diffe
     success: {
       versionId: env.ZEROSPIN_VERSION_METADATA?.id ?? null,
       bootstrap: false,
-      supportsAggregateBranchPaging: true,
+      supportsAggregateBranchCheckpoints: true,
       supportsServiceBranchPaging: true,
       supportsActorResourcePaging: true,
       acceptedOwnerReleases: [],

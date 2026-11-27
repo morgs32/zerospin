@@ -1,13 +1,11 @@
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { ensureZerospinError, makeZerospinError } from '@zerospin/error';
-import { and, eq } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 
 import type { AggregateChain } from '../AggregateChain.js';
 import { aggregateChainDbConfig } from '../aggregateChainDbConfig.js';
 import { compactAggregateHistory } from '../compactAggregateHistory.js';
-import { readAggregatePredecessor } from '../readAggregatePredecessor.js';
-import { pendingAggregateBranch } from '../readDeliverableAggregateCommand.js';
 
 export const acknowledgeAggregateBranch = Effect.fn(
   'AggregateChain.acknowledgeAggregateBranch',
@@ -16,35 +14,61 @@ export const acknowledgeAggregateBranch = Effect.fn(
   aggregateVersion: number;
   caughtUpThrough: number;
   listedAggregateVersions: readonly number[];
-  finalizeCommandOutbox: Pick<
-    AggregateChain['finalizeCommandOutbox'],
+  replayCommandsFanout: Pick<
+    AggregateChain['replayCommandsFanout'],
     'producerLease' | 'wake'
   >;
 }) {
-  const point = yield* readAggregatePredecessor(props.db, props);
-  if (
-    point.subscriber.branchFrom === null ||
-    props.caughtUpThrough !== point.aggregateIndex
-  ) {
-    return yield* makeZerospinError('aggregate-branch-checkpoint-mismatch');
-  }
-  yield* props.finalizeCommandOutbox.producerLease;
+  const {
+    db,
+    aggregateVersion,
+    caughtUpThrough,
+    listedAggregateVersions,
+    replayCommandsFanout,
+  } = props;
+  yield* replayCommandsFanout.producerLease;
   yield* Effect.try({
     try: () =>
-      props.db.transaction(tx => {
-        const { replaySubscribers } = aggregateChainDbConfig.schema;
+      db.transaction(tx => {
+        const { commandProgress, replaySubscribers } =
+          aggregateChainDbConfig.schema;
+        const versionMatches = eq(
+          replaySubscribers.aggregateVersion,
+          aggregateVersion,
+        );
+        const subscriber = tx
+          .select()
+          .from(replaySubscribers)
+          .where(versionMatches)
+          .get();
+        if (!subscriber || subscriber.branchFrom === null) {
+          throw makeZerospinError('aggregate-branch-predecessor-invalid');
+        }
+        if (subscriber.pendingBranchFloor === null) {
+          if (caughtUpThrough !== subscriber.initializationThroughIndex) {
+            throw makeZerospinError('aggregate-branch-checkpoint-mismatch');
+          }
+          return;
+        }
+        const progress = tx.select().from(commandProgress).get();
+        if (progress === undefined) {
+          throw makeZerospinError('aggregate-command-progress-missing');
+        }
+        if (
+          caughtUpThrough < subscriber.pendingBranchFloor ||
+          caughtUpThrough > progress.admittedThroughIndex
+        ) {
+          throw makeZerospinError('aggregate-branch-checkpoint-out-of-range');
+        }
         tx.update(replaySubscribers)
           .set({
-            acknowledgedAggregateIndex: point.aggregateIndex,
+            pendingBranchFloor: null,
+            initializationThroughIndex: caughtUpThrough,
+            acknowledgedAggregateIndex: caughtUpThrough,
           })
-          .where(
-            and(
-              eq(replaySubscribers.aggregateVersion, props.aggregateVersion),
-              pendingAggregateBranch(),
-            ),
-          )
+          .where(versionMatches)
           .run();
-        compactAggregateHistory(tx, props.listedAggregateVersions);
+        compactAggregateHistory(tx, listedAggregateVersions);
       }),
     catch: error =>
       ensureZerospinError({
@@ -52,5 +76,5 @@ export const acknowledgeAggregateBranch = Effect.fn(
         error,
       }),
   });
-  yield* props.finalizeCommandOutbox.wake();
+  yield* replayCommandsFanout.wake();
 }, Effect.scoped);

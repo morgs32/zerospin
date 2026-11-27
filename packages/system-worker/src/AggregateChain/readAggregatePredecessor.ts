@@ -7,7 +7,7 @@ import * as Schema from 'effect/Schema';
 
 import { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
 
-/** Read the immutable release and index captured together at enrollment. */
+/** Read the predecessor and inclusive replay watermark captured for a rebuild at enrollment. */
 export const readAggregatePredecessor = Effect.fn(
   'AggregateChain.readAggregatePredecessor',
 )(function* (db: IDb, props: { aggregateVersion: number }) {
@@ -28,12 +28,11 @@ export const readAggregatePredecessor = Effect.fn(
   if (subscriber === undefined) {
     return yield* makeZerospinError('aggregate-predecessor-watermark-missing');
   }
-  const predecessor = subscriber.branchFrom ?? subscriber.rebuildFrom;
+  const predecessor = subscriber.rebuildFrom;
   if (predecessor === null) {
     return yield* makeZerospinError('aggregate-predecessor-unavailable');
   }
   return {
-    subscriber,
     aggregateVersion: predecessor,
     aggregateIndex: subscriber.initializationThroughIndex,
   };

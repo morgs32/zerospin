@@ -70,7 +70,7 @@ export const preflightAcceptedSystemSpec = Effect.fn(
       return yield* makeZerospinError({
         code: 'aggregate-branch-storage-reset-required',
         message:
-          'The retained Aggregate catalog predates pageable branch resources.',
+          'The retained Aggregate catalog predates final-page branch checkpoints and compaction pins.',
       });
     }
     // A retained Service release can still create materialization and Chain

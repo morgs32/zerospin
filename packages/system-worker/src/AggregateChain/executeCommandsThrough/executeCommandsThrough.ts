@@ -16,9 +16,6 @@ export const executeCommandsThrough = makeFn(
 )(function* (props: {
   db: IDb;
   aggregateIndex?: number | undefined;
-  initializeBranchesBefore: (
-    index: number,
-  ) => Effect.Effect<void, IZerospinError | IZerospinErrorJson>;
   finalizeCommandOutbox: {
     drain(
       throughIndex?: number,
@@ -41,9 +38,6 @@ export const executeCommandsThrough = makeFn(
   }
   if (throughIndex > admittedTip) {
     return yield* makeZerospinError('aggregate-execution-index-unavailable');
-  }
-  if (throughIndex > progress.finalizedThroughIndex) {
-    yield* props.initializeBranchesBefore(throughIndex);
   }
   // Even an empty drain recovers original-delivery completion hooks.
   yield* finalizeCommandOutbox.drain(throughIndex);

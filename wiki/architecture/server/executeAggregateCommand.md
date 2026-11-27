@@ -1,6 +1,6 @@
 ---
 title: Aggregate Command Execution
-updated: 2026-11-19
+updated: 2026-11-27
 sources:
   - path: packages/system-worker/src/AggregateVersionRepo/readAggregateMaterializationHead.ts
     sha: 88098a7318aeb053b66d3e8a3a170011fd1069c6
@@ -75,11 +75,11 @@ sources:
     sha: 1d88a6f82c5b13ea85492cd7b951f84b4f61c060
     lines: 1-349
   - path: packages/system-worker/src/AggregateChain/AggregateChain.ts
-    sha: b138d393008908e74ab949c9d92b6b3770a3ee42
-    lines: 1-625
+    sha: 2a75c0d711bfbf447ec436150c1c3b80dcf32cbb
+    lines: 1-1007
   - path: packages/owner-release-worker/src/AggregateVersionRepo/AggregateVersionRepo.ts
-    sha: 90817a285da6fe2e80bc7fdfe9136cd16f9655bf
-    lines: 1-395
+    sha: ac122cda355a2583006bddfac4a28b85e0b70e4e
+    lines: 1-487
   - path: packages/owner-release-worker/src/AggregateVersionRepo/awaitCommandResult/awaitCommandResult.ts
     sha: 4fb1a513f60426684576b52d2a89080f9cba8c4b
     lines: 1-43
@@ -111,8 +111,8 @@ sources:
     sha: 5e87f55267ea1d301aae3c60249083b77707be82
     lines: 1-572
   - path: packages/system-worker/src/AggregateChain/compactAggregateHistory.ts
-    sha: 9d203ded826484272ba110e074fc096b760866e6
-    lines: 1-55
+    sha: 4fc64c51928b70761d84443ec20e2f0fc6b3e562
+    lines: 1-61
   - path: packages/system-worker/src/AggregateChain/readAggregateCommand.ts
     sha: c2a8585536d2bffc02f68ae59e08513c29150359
     lines: 20-57
@@ -132,7 +132,7 @@ returns this same full admitted `IEvaluatedAggregateCommand` to AggregateChain; 
 ## Trigger
 
 1. AggregateChain selects the oldest admitted command with null commands.outcome.
-   - [`AggregateChain.ts:227-244`](../../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L227-L244) — selects the retained aggregateVersion and acquires its finalizeCommandSubscriber capability.
+   - [`AggregateChain.ts:365-375`](../../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L365-L375) — selects the retained aggregateVersion and acquires its finalizeCommandSubscriber capability.
 
 ```mermaid
 sequenceDiagram
@@ -160,7 +160,7 @@ sequenceDiagram
 ## Annotated workflow steps
 
 1. Deliver one admitted original through the bound receiving capability.
-   - [`AggregateChain.ts:227-244`](../../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L227-L244) — routes the selected pending original by its immutable release.
+   - [`AggregateChain.ts:365-375`](../../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L365-L375) — routes the selected pending original by its immutable release.
 2. Check committed progress before declaration lookup; fresh execution catches up predecessors and rechecks under its permit.
    - [`finalizeCommand.ts:1-109`](../../../packages/owner-release-worker/src/AggregateVersionRepo/finalizeCommand/finalizeCommand.ts#L1-L109) — validates owner/input, reads the checkpoint and keeps recovery RPCs outside the execution permit.
 3. A duplicate whose local publication is deleted requests its exact VersionChain history evaluated command.
@@ -194,8 +194,10 @@ command identity is recovered from admitted commands and complete evaluated comm
 
 `AggregateChain` keeps each finalized command until the listed releases that
 receive that position from `AggregateChain` have acknowledged it and at least one
-`AggregateVersionChain` proves durable publication. A release obtains positions
-through its enrollment watermark from its named predecessor. Acknowledgement
+`AggregateVersionChain` proves durable publication. A pending branch pins
+compaction at the floor saved at enrollment. Its predecessor supplies evaluated
+history through the checkpoint on its final resource page. A rebuild evaluates
+the predecessor’s commands through its fixed enrollment watermark. Acknowledgement
 and advancement of `commandProgress.compactedThroughIndex` commit together with
 local deletion.
 

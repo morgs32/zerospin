@@ -24,7 +24,7 @@ import {
 import { type IRpcEnvelope } from '@zerospin/logger';
 import { deserialize, serialize } from 'capnweb';
 import { DurableObject, RpcTarget } from 'cloudflare:workers';
-import { and, asc, eq, lt } from 'drizzle-orm';
+import { asc, eq, isNotNull, isNull } from 'drizzle-orm';
 import * as Deferred from 'effect/Deferred';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
@@ -41,7 +41,6 @@ import {
   dispatchAggregateReplayAdapter,
   type ICallAggregateReplaySourceAdapter,
 } from '../aggregateReplayAdapter/dispatchAggregateReplayAdapter.js';
-import type { AggregateVersionChain } from '../AggregateVersionChain/AggregateVersionChain.js';
 import type { IEvaluatedAggregateCommand } from '../AggregateVersionChain/evaluatedAggregateCommand.js';
 import type { aggregateVersionRepoNameUtils } from '../AggregateVersionRepo/aggregateVersionRepoName.js';
 import { getAggregateVersionRepo } from '../AggregateVersionRepo/getAggregateVersionRepo.js';
@@ -54,8 +53,8 @@ import { admitRecordedCommandFromAggregateChain } from '../commandOperations/adm
 import { makeCommandDeliveryQueue } from '../commandOperations/makeCommandDeliveryQueue.js';
 import { makeExternalOperationQueue } from '../externalOperations/makeExternalOperationQueue.js';
 import {
-  runExternalContinuation,
   requestExternalObservation,
+  runExternalContinuation,
 } from '../externalOperations/runExternalOperation.js';
 import {
   makeFanoutQueue,
@@ -77,6 +76,7 @@ import { runOwnerOperation } from '../ownerOperations/runOwnerOperation.js';
 import { validateReleaseAdmission } from '../ownerOperations/validateReleaseAdmission.js';
 import { AggregateVersionChains } from '../repoServices/AggregateVersionChains.js';
 import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
+import { resourcePageRequest } from '../resourceBranch/readResourceChangePage.js';
 import type {
   IResourceBranchCursor,
   IResourceBranchPage,
@@ -111,10 +111,7 @@ import { readAdmittedAggregateCommand } from './readAdmittedAggregateCommand.js'
 import { readAggregateBranchPage } from './readAggregateBranchPage/readAggregateBranchPage.js';
 import { readAggregateCommand } from './readAggregateCommand.js';
 import { readAggregatePredecessor } from './readAggregatePredecessor.js';
-import {
-  pendingAggregateBranch,
-  readDeliverableAggregateCommand,
-} from './readDeliverableAggregateCommand.js';
+import { readDeliverableAggregateCommand } from './readDeliverableAggregateCommand.js';
 import { readReplayPage } from './readReplayPage.js';
 import { recordExternalOutcomeAndAdmitCommandTx } from './recordExternalOutcomeAndAdmitCommandTx.js';
 import { recordOriginalCommandOutcomeTx } from './recordOriginalCommandOutcomeTx.js';
@@ -152,7 +149,7 @@ export class AggregateChain
     super(ctx, workerEnv);
     this.recoveryRegistry.register(
       'initializeAggregateBranches',
-      Effect.suspend(() => this.#initializeBranchesBefore()),
+      this.#initializeBranches,
     );
     this.recoveryRegistry.register(
       'initializeAgentNodes',
@@ -160,38 +157,29 @@ export class AggregateChain
     );
   }
 
-  /** A branch can be idle while its checkpoint holds the predecessor at a fixed index. */
-  readonly #initializeBranchesBefore = (throughIndex?: number) =>
-    Effect.gen({ self: this }, function* () {
-      const { replaySubscribers } = this.schema;
-      const pending = this.db
-        .select()
-        .from(replaySubscribers)
-        .where(
-          and(
-            pendingAggregateBranch(),
-            throughIndex === undefined
-              ? undefined
-              : lt(replaySubscribers.initializationThroughIndex, throughIndex),
-          ),
-        )
-        .orderBy(
-          asc(replaySubscribers.initializationThroughIndex),
-          asc(replaySubscribers.aggregateVersion),
-        )
-        .all();
-      for (const { aggregateVersion } of pending) {
-        const child = yield* getAggregateVersionRepo({
+  /** Finish every durable import, including pins owned by a release removed from ordinary fanout. */
+  readonly #initializeBranches = Effect.gen({ self: this }, function* () {
+    const { replaySubscribers } = this.schema;
+    const pending = this.db
+      .select({ aggregateVersion: replaySubscribers.aggregateVersion })
+      .from(replaySubscribers)
+      .where(isNotNull(replaySubscribers.pendingBranchFloor))
+      .all();
+    const outcomes = yield* Effect.forEach(
+      pending,
+      ({ aggregateVersion }) =>
+        getAggregateVersionRepo({
           key: { ...this.key, aggregateVersion },
-        });
-        yield* Effect.promise(() => child.awaitStartup()).pipe(
+        }).pipe(
+          Effect.flatMap(child => Effect.promise(() => child.awaitStartup())),
           Effect.flatMap(readRpcEnvelope),
-        );
-      }
-      if (throughIndex === undefined) {
-        yield* this.recoveryRegistry.release('initializeAggregateBranches');
-      }
-    });
+          Effect.exit,
+        ),
+      { concurrency: 'unbounded' },
+    );
+    yield* Exit.asVoidAll(outcomes);
+    yield* this.recoveryRegistry.release('initializeAggregateBranches');
+  });
 
   protected readonly callAggregateReplaySourceAdapter: ICallAggregateReplaySourceAdapter =
     async (request, signal) => {
@@ -252,7 +240,7 @@ export class AggregateChain
    * WHO: replaySubscribers whose aggregate release is currently authored.
    * LOG: the contiguous finalized command prefix in aggregateIndex order.
    * DELIVER: VAR subscriber.receive(delivery); acknowledgement follows its durable commit.
-   * ENROLL: Activation fixes each child's predecessor prefix before admitting more commands.
+   * ENROLL: Activation pins each branch's compaction floor and fixes each rebuild's replay watermark.
    */
   readonly #replayCommandsFanout: IFanoutQueue<
     'replayCommandsFanout',
@@ -290,6 +278,9 @@ export class AggregateChain
       this.schema.replaySubscribers.acknowledgedAggregateIndex,
     subscriberPrefixColumn:
       this.schema.replaySubscribers.initializationThroughIndex,
+    subscribersWhere: [
+      isNull(this.schema.replaySubscribers.pendingBranchFloor),
+    ],
     subscriberIdentityFromKey: key =>
       Effect.succeed({ aggregateVersion: key.aggregateVersion }),
     subscriberKeyFromIdentity: identity =>
@@ -575,7 +566,7 @@ export class AggregateChain
     );
   }
 
-  /** Return the named predecessor and the watermark saved at enrollment. */
+  /** Return the rebuild predecessor and the watermark saved at enrollment. */
   async prepareAggregatePredecessor(props: {
     aggregateVersion: number;
   }): Promise<
@@ -585,39 +576,67 @@ export class AggregateChain
     >
   > {
     return runWorkerPromise(
-      readAggregatePredecessor(this.db, props).pipe(
-        Effect.map(({ aggregateVersion, aggregateIndex }) => ({
-          aggregateVersion,
-          aggregateIndex,
-        })),
-        makeWorkerRpcEnvelope,
-      ),
+      readAggregatePredecessor(this.db, props).pipe(makeWorkerRpcEnvelope),
     );
   }
 
-  /** Read the predecessor materialization while this branch holds the original-delivery fence. */
+  /** Read one resource page from the declared predecessor at or beyond the pinned floor. */
   async readAggregateBranchPage(props: {
     aggregateVersion: number;
     cursor: IResourceBranchCursor | null;
   }): Promise<IRpcEnvelope<IResourceBranchPage, IZerospinErrorJson>> {
     return runWorkerPromise(
-      readAggregateBranchPage({ ...props, db: this.db, key: this.key }).pipe(
-        makeWorkerRpcEnvelope,
-      ),
+      Effect.gen({ self: this }, function* () {
+        const { aggregateVersion, cursor } = yield* Schema.decodeUnknownEffect(
+          Schema.Struct({
+            aggregateVersion: VersionSchema,
+            cursor: resourcePageRequest.fields.cursor,
+          }),
+        )(props).pipe(
+          mapParseError({
+            code: 'aggregate-branch-cursor-invalid',
+            prefix: 'Invalid Aggregate branch page request',
+          }),
+        );
+        return yield* readAggregateBranchPage({
+          aggregateVersion,
+          cursor,
+          db: this.db,
+          key: this.key,
+        });
+      }).pipe(makeWorkerRpcEnvelope),
     );
   }
 
-  /** Release original delivery once both resources and evaluated history can serve the inherited prefix. */
+  /** Start suffix replay once both resources and evaluated history can serve the inherited prefix. */
   async acknowledgeAggregateBranch(props: {
     aggregateVersion: number;
     caughtUpThrough: number;
   }): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
     return runWorkerPromise(
-      acknowledgeAggregateBranch({
-        ...props,
-        db: this.db,
-        listedAggregateVersions: this.#replayAggregateVersions,
-        finalizeCommandOutbox: this.#finalizeCommandOutbox,
+      Effect.gen({ self: this }, function* () {
+        const { aggregateVersion, caughtUpThrough } =
+          yield* Schema.decodeUnknownEffect(
+            Schema.Struct({
+              aggregateVersion: VersionSchema,
+              caughtUpThrough: Schema.Number.check(
+                Schema.isInt(),
+                Schema.isGreaterThanOrEqualTo(0),
+              ),
+            }),
+          )(props).pipe(
+            mapParseError({
+              code: 'aggregate-branch-checkpoint-invalid',
+              prefix: 'Invalid Aggregate branch checkpoint',
+            }),
+          );
+        return yield* acknowledgeAggregateBranch({
+          aggregateVersion,
+          caughtUpThrough,
+          db: this.db,
+          listedAggregateVersions: this.#replayAggregateVersions,
+          replayCommandsFanout: this.#replayCommandsFanout,
+        });
       }).pipe(makeWorkerRpcEnvelope),
     );
   }
@@ -732,8 +751,6 @@ export class AggregateChain
       executeCommandsThrough({
         db: this.db,
         aggregateIndex,
-        initializeBranchesBefore: index =>
-          this.#initializeBranchesBefore(index),
         finalizeCommandOutbox: this.#finalizeCommandOutbox,
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
     );

@@ -70,9 +70,13 @@ export const system = makeSystem({
 
 For each Aggregate release after the first, declare `branchFrom` or
 `rebuildFrom` and keep the named predecessor registered. An Aggregate branch
-pages resources from that predecessor at the instance's enrollment watermark.
-It inherits evaluated history through the same inclusive position. Use
-`rebuildFrom` when the Aggregate changes model names or versions. Add a Service through
+must bind the same model names and versions as its predecessor. For each
+Aggregate instance, the final predecessor resource page determines the branch
+point. If V1 executes command 247 during import, a checkpoint of 247 gives V2
+V1’s `outcome` for that command. With a checkpoint of 246, V2 evaluates 247
+itself. Use `rebuildFrom` when the Aggregate changes model names or versions.
+The rebuild evaluates the predecessor’s commands through the admitted position
+at enrollment. Add a Service through
 `services: { marketplace: { releases: { 1: serviceRelease } } }`.
 A later Service release names `branchFrom` or `rebuildFrom`. A Service using
 `branchFrom` must bind exactly the same model names and versions as its

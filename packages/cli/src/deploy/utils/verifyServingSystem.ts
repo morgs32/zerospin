@@ -1,6 +1,9 @@
 import { OwnerReleaseIdentitySchema } from '@zerospin/core/system/ownerReleaseDeployment';
+import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
+import type { ISystemId } from '@zerospin/core/system/types';
+import type { ISystemApiRpc } from '@zerospin/core/systemApi/ISystemApiRpc';
 import type { ISystemGatewayRpc } from '@zerospin/core/systemApi/ISystemGatewayRpc';
-import { getApi } from '@zerospin/core/utils/getApi/getApi';
+import { getApi, type IApi } from '@zerospin/core/utils/getApi/getApi';
 import { makeZerospinError, prettyUnknownFailure } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
@@ -71,29 +74,14 @@ export const verifyServingSystem = Effect.fn('verifyServingSystem')(function* (
           }),
         ),
       );
-      // An incumbent without a paging capability can still open storage for
-      // a currently listed or previously accepted release of that family.
-      if (
-        preflight.supportsServiceBranchPaging !== true ||
-        preflight.supportsAggregateBranchPaging !== true
-      ) {
+      if (preflight.supportsServiceBranchPaging !== true) {
         const serving = yield* api.makeSystemSpec();
         if (
-          preflight.supportsServiceBranchPaging !== true &&
-          (Object.keys(serving.services).length > 0 ||
-            acceptedOwnerReleases.some(pin => 'serviceName' in pin.release))
+          Object.keys(serving.services).length > 0 ||
+          acceptedOwnerReleases.some(pin => 'serviceName' in pin.release)
         ) {
           return yield* makeZerospinError(
             'service-branch-storage-reset-required',
-          );
-        }
-        if (
-          preflight.supportsAggregateBranchPaging !== true &&
-          (Object.keys(serving.aggregates).length > 0 ||
-            acceptedOwnerReleases.some(pin => 'aggregateName' in pin.release))
-        ) {
-          return yield* makeZerospinError(
-            'aggregate-branch-storage-reset-required',
           );
         }
       }
@@ -105,6 +93,12 @@ export const verifyServingSystem = Effect.fn('verifyServingSystem')(function* (
           message:
             'The serving SystemRepo cannot attest its retained owner and actor storage layout.',
         });
+      }
+      if (preflight.supportsAggregateBranchCheckpoints !== true) {
+        yield* verifyAggregateStorageAbsent(
+          api,
+          project.generatedConfig.vars.ZEROSPIN_SYSTEM_ID,
+        );
       }
       return { url, preflight, acceptedOwnerReleases };
     },
@@ -147,3 +141,38 @@ export const verifyServingSystem = Effect.fn('verifyServingSystem')(function* (
     acceptedOwnerReleases,
   };
 });
+
+/** An incumbent without a layout attestation can still prove it has no affected storage. */
+const verifyAggregateStorageAbsent = Effect.fn('verifyAggregateStorageAbsent')(
+  function* (api: IApi<ISystemApiRpc>, systemId: ISystemId) {
+    const incompatible = () =>
+      makeZerospinError({
+        code: 'aggregate-branch-storage-unverified',
+        message:
+          'The serving SystemRepo cannot attest compaction pins for its AggregateChain replay subscribers.',
+      });
+    const serving = yield* api.makeSystemSpec();
+    if (Object.keys(serving.aggregates).length > 0) {
+      return yield* incompatible();
+    }
+    const catalog = yield* api.getRepoTableRows({
+      repoType: 'SystemRepo',
+      repoName: systemId,
+      tableName: 'acceptedSystemSpecs',
+    });
+    for (const row of catalog.rows) {
+      const spec = yield* Schema.decodeUnknownEffect(
+        Schema.fromJsonString(SystemSpecSchema),
+      )(row.spec).pipe(Effect.mapError(incompatible));
+      if (Object.keys(spec.aggregates).length > 0) return yield* incompatible();
+    }
+    for (const repoType of [
+      'AggregateChain',
+      'AggregateVersionRepo',
+      'AggregateVersionChain',
+    ] as const) {
+      const registrations = yield* api.getRepoRegistrations({ repoType });
+      if (registrations.length > 0) return yield* incompatible();
+    }
+  },
+);

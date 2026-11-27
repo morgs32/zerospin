@@ -611,7 +611,7 @@ const isolateTestPatterns: Readonly<Record<string, RegExp | undefined>> = {
   'aggregate-history-fanout-root':
     /initializes AggregateChain with one progress table/u,
   'aggregate-time':
-    /pins simultaneous branches|finishes an original addressed/u,
+    /initializes simultaneous branches|finishes an original addressed/u,
   'aggregate-time-v2':
     /recovers interrupted branch publication|freezes Aggregate adapters|publishes an inherited Aggregate checkpoint|resumes a partially imported Aggregate branch|bounds Aggregate resource pages/u,
   'aggregate-time-v3': /applies a server extension/u,
@@ -1072,11 +1072,6 @@ async function makeFixturePlacement(
                 : {}),
               ...(project === 'service-replay'
                 ? { observeServiceReplayFrom: owner.sourcePath }
-                : {}),
-              ...(project === 'aggregate-time' &&
-              'aggregateVersion' in owner.release &&
-              owner.release.aggregateVersion === 1
-                ? { pauseAggregateTimePredecessor: true }
                 : {}),
             },
           ),
@@ -1765,7 +1760,6 @@ async function bundleTestWorker(
     pauseServiceOriginals?: boolean;
     manualServiceProjection?: boolean;
     observeServiceReplayFrom?: string;
-    pauseAggregateTimePredecessor?: boolean;
     gateDestinationOutcome?: boolean;
   },
 ): Promise<string> {
@@ -1773,8 +1767,7 @@ async function bundleTestWorker(
     options?.withOwnerFaults ||
     options?.manualServiceProjection ||
     options?.gateDestinationOutcome ||
-    options?.observeServiceReplayFrom !== undefined ||
-    options?.pauseAggregateTimePredecessor;
+    options?.observeServiceReplayFrom !== undefined;
   const { outputFiles } = await build({
     ...(wrapOwner
       ? {
@@ -1783,30 +1776,6 @@ async function bundleTestWorker(
               import { env, RpcTarget } from 'cloudflare:workers';
               import OwnerReleaseWorker from 'pinned-owner';
               export * from 'pinned-owner';
-              ${
-                options?.pauseAggregateTimePredecessor
-                  ? `
-                    import * as Effect from 'effect/Effect';
-                    import { AggregateVersionRepo as ReleaseRepo } from 'pinned-owner';
-                    export class AggregateVersionRepo extends ReleaseRepo {
-                      onRepoStartup() {
-                        const activation = super.onRepoStartup();
-                        if (this.key.aggregateId !== 'acc_drain') return activation;
-                        return Effect.promise(async () => {
-                          const gate = 'aggregate-time/pause-predecessor';
-                          if (!(await env.BUCKET.head(gate))) return;
-                          await env.BUCKET.put('aggregate-time/predecessor-entered', '');
-                          const deadline = Date.now() + 15_000;
-                          while (await env.BUCKET.head(gate)) {
-                            if (Date.now() >= deadline) throw new Error('Predecessor activation gate timed out');
-                            await new Promise(resolve => setTimeout(resolve, 10));
-                          }
-                        }).pipe(Effect.andThen(activation));
-                      }
-                    }
-                  `
-                  : ''
-              }
               ${
                 options?.pauseServicePublication
                   ? `

@@ -682,30 +682,29 @@ predecessor stays listed for as long as the referencing release is listed.
 
 ## aggregate release branch
 
-An Aggregate release that inherits the evaluated state of an explicitly named
-earlier release at a fixed branch point in the Aggregate's command history. The
-new release begins its own evaluations after that position.
+An Aggregate release that inherits its named predecessor’s resources and
+evaluated history through the same inclusive branch point for each Aggregate
+instance. The new release begins its own evaluations at the next position.
 
 The release declaration names the earlier release with `branchFrom`.
 After the branch point, each configured release continues to receive finalized
 commands for that Aggregate. Removing a release from the System configuration
 ends ordinary replay. The removed release finishes commands already admitted
-to it, including any replay needed to reach their preceding positions. A branch pages its predecessor's resources at that fixed position and
-serves inherited evaluated commands from the predecessor's published history.
+to it, including any replay needed to reach their preceding positions.
 
 ## aggregate release branch point
 
-The child release's deployment watermark for a particular Aggregate instance. A
-branch inherits its predecessor's evaluations through that position and
-evaluates subsequent commands itself. A rebuild uses the same cutoff to read
-its predecessor's admitted commands.
+The inclusive `aggregateIndex` on the final resource page from the named
+predecessor for one Aggregate instance. Its `dispositionChainHash` identifies
+the evaluated history inherited through that position. Branches enrolled
+together can have different branch points.
 
 ## Aggregate deployment watermark
 
 The admitted position of an Aggregate instance when `AggregateChain` first
-enrolls a child release. Releases enrolled together get the same watermark.
-The child reads its named predecessor through that fixed position and receives
-later commands from `AggregateChain`.
+enrolls a `rebuildFrom` release. The rebuild evaluates its predecessor’s
+commands through that fixed position and receives later finalized commands
+from `AggregateChain`.
 
 ## aggregate release rebuild
 
@@ -770,9 +769,9 @@ types; the release-value convention applies to aggregate and service registries.
 
 ## replay subscriber and acknowledged position
 
-A replay subscriber is one receiving release of an `AggregateChain` or `ServiceChain`. Its acknowledgement records the inclusive contiguous position confirmed to the Chain. A release may be ahead after partial page commitment or a lost acknowledgement. A Service branch subscriber pins the uncompacted suffix until it acknowledges the checkpoint imported from its declared predecessor. Its first suffix command has `serviceIndex = caughtUpThrough + 1`. An Aggregate subscriber also has a deployment watermark that identifies which positions it receives from its predecessor. Authored release membership governs enrollment and dispatch. An omitted release retains its dormant cursor.
+A replay subscriber is one receiving release of an `AggregateChain` or `ServiceChain`. Its acknowledgement records the inclusive contiguous position confirmed to the Chain. A release may be ahead after partial page commitment or a lost acknowledgement. An Aggregate or Service branch subscriber pins the uncompacted suffix until it acknowledges the checkpoint on its predecessor’s final resource page. The first suffix command has `aggregateIndex = caughtUpThrough + 1` or `serviceIndex = caughtUpThrough + 1`. Authored release membership governs enrollment and dispatch. An omitted release retains its dormant cursor.
 
-- [`aggregateChainDbConfig.ts`](../packages/system-worker/src/AggregateChain/aggregateChainDbConfig.ts) — declares the two-column replay enrollment.
+- [`aggregateChainDbConfig.ts`](../packages/system-worker/src/AggregateChain/aggregateChainDbConfig.ts) — records Aggregate release enrollment, pending branch compaction floors and acknowledged positions.
 - [`serviceChainDbConfig.ts`](../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts) — declares receiving service releases and their acknowledged positions.
 - [`makeFanoutQueueStorage.ts`](../packages/system-worker/src/makeFanoutQueue/makeFanoutQueueStorage.ts) — selects available recipients and advances confirmed progress monotonically.
 

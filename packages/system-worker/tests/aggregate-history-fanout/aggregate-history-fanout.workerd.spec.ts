@@ -503,6 +503,7 @@ it('compacts Aggregate commands only after acknowledged VersionChain publication
       replay: {
         aggregateVersion: 1,
         initializationThroughIndex: 0,
+        pendingBranchFloor: null,
         branchFrom: null,
         rebuildFrom: null,
         acknowledgedAggregateIndex: 1,

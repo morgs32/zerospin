@@ -43,7 +43,7 @@ declare global {
           | 'getExecutingWorkerVersion'
           | 'hasAcceptedSystemSpec'
           | 'getAcceptedSystemSpec'
-          | 'hasPageableAggregateStorage'
+          | 'hasAggregateBranchCheckpointStorage'
           | 'hasPageableServiceStorage'
           | 'hasActorResourcePagingStorage'
           | 'hasArchiveBackedAggregateHistory'

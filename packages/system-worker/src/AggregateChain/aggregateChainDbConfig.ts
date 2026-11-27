@@ -142,6 +142,7 @@ export const aggregateChainDbConfig = makeDbConfig({
       shape: {
         aggregateVersion: primitives.integer({ primaryKey: true }),
         initializationThroughIndex: primitives.integer(),
+        pendingBranchFloor: primitives.integer({ nullable: true }),
         branchFrom: primitives.integer({ nullable: true }),
         rebuildFrom: primitives.integer({ nullable: true }),
         acknowledgedAggregateIndex: primitives.integer(),

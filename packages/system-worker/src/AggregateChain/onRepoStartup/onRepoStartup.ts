@@ -7,7 +7,7 @@ import { readExecutingSystemSpec } from '../../workerConfiguration/workerConfigu
 import { aggregateChainDbConfig } from '../aggregateChainDbConfig.js';
 import { compactAggregateHistory } from '../compactAggregateHistory.js';
 
-/** Give each newly listed child the same admitted prefix at enrollment. */
+/** Reserve the retained suffix for each new branch and fix the prefix for each rebuild. */
 export const onRepoStartup = Effect.fn('AggregateChain.onRepoStartup')(
   function* (props: {
     db: IDb;
@@ -37,7 +37,7 @@ export const onRepoStartup = Effect.fn('AggregateChain.onRepoStartup')(
             })
             .onConflictDoNothing()
             .run();
-          const { admittedThroughIndex } = tx
+          const { admittedThroughIndex, compactedThroughIndex } = tx
             .select()
             .from(commandProgress)
             .get()!;
@@ -49,10 +49,11 @@ export const onRepoStartup = Effect.fn('AggregateChain.onRepoStartup')(
                 branchFrom: release.branchFrom ?? null,
                 rebuildFrom: release.rebuildFrom ?? null,
                 initializationThroughIndex:
-                  release.branchFrom === undefined &&
-                  release.rebuildFrom === undefined
-                    ? 0
-                    : admittedThroughIndex,
+                  release.rebuildFrom === undefined ? 0 : admittedThroughIndex,
+                pendingBranchFloor:
+                  release.branchFrom === undefined
+                    ? null
+                    : compactedThroughIndex,
               })
               .onConflictDoNothing()
               .run();

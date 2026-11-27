@@ -19,16 +19,25 @@ export function compactAggregateHistory(
   if (progress === undefined) {
     throw makeZerospinError('aggregate-command-progress-missing');
   }
-  const replayThroughByVersion = new Map<number, number>();
+  const replayThroughByVersion = new Map<number, number>(
+    listedAggregateVersions.map(version => [version, 0]),
+  );
   let publishedThroughIndex = 0;
   for (const subscriber of tx.select().from(replaySubscribers).all()) {
-    replayThroughByVersion.set(
-      subscriber.aggregateVersion,
-      Math.max(
-        subscriber.initializationThroughIndex,
-        subscriber.acknowledgedAggregateIndex,
-      ),
-    );
+    if (subscriber.pendingBranchFloor !== null) {
+      replayThroughByVersion.set(
+        subscriber.aggregateVersion,
+        subscriber.pendingBranchFloor,
+      );
+    } else if (replayThroughByVersion.has(subscriber.aggregateVersion)) {
+      replayThroughByVersion.set(
+        subscriber.aggregateVersion,
+        Math.max(
+          subscriber.initializationThroughIndex,
+          subscriber.acknowledgedAggregateIndex,
+        ),
+      );
+    }
     publishedThroughIndex = Math.max(
       publishedThroughIndex,
       subscriber.acknowledgedAggregateIndex,
@@ -38,11 +47,8 @@ export function compactAggregateHistory(
     progress.finalizedThroughIndex,
     publishedThroughIndex,
   );
-  for (const version of listedAggregateVersions) {
-    compactedThroughIndex = Math.min(
-      compactedThroughIndex,
-      replayThroughByVersion.get(version) ?? 0,
-    );
+  for (const replayThrough of replayThroughByVersion.values()) {
+    compactedThroughIndex = Math.min(compactedThroughIndex, replayThrough);
   }
   if (compactedThroughIndex <= progress.compactedThroughIndex) return;
   tx.update(commandProgress)

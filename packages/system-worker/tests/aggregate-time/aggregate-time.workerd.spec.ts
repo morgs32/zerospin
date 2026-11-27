@@ -1,14 +1,12 @@
 import type { EncodedSystemAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import type { ISystemSpec } from '@zerospin/core/system/types';
-import { initializeAggregatePredecessor } from '@zerospin/owner-release-worker/AggregateVersionRepo/initializeAggregatePredecessor';
 import { readPage as readAggregatePage } from '@zerospin/owner-release-worker/AggregateVersionRepo/readPage';
 import { AggregateVersionRepo } from '@zerospin/owner-release-worker/VersionRepos';
 import { evictDurableObject, reset, runInDurableObject } from 'cloudflare:test';
 import { env, type DurableObject } from 'cloudflare:workers';
 import * as Clock from 'effect/Clock';
 import * as Effect from 'effect/Effect';
-import * as Semaphore from 'effect/Semaphore';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { appendAggregateCommand } from '../../src/AggregateChain/admitAggregateCommands/appendAggregateCommand.ts';
@@ -23,8 +21,6 @@ import { aggregateVersionRepoDbConfig } from '../../src/AggregateVersionRepo/agg
 import { getAggregateVersionRepo } from '../../src/AggregateVersionRepo/getAggregateVersionRepo.ts';
 import { materializeCommandTx } from '../../src/AggregateVersionRepo/materializeCommandTx.ts';
 import { getAggregateVersionChain } from '../../src/ownerOperations/releaseRepoNamespaces.ts';
-import { AggregateChains } from '../../src/repoServices/AggregateChains.ts';
-import { AggregateVersionChains } from '../../src/repoServices/AggregateVersionChains.ts';
 import {
   importBranchPage,
   readBranchImport,
@@ -85,6 +81,15 @@ const aggregateRepo = (aggregateId: string, aggregateVersion: number) =>
     }),
   );
 
+async function chainRows(
+  source: Pick<AggregateChain, 'getRepoTableRows'>,
+  tableName: string,
+) {
+  const { result } = await source.getRepoTableRows({ tableName });
+  if (result._tag === 'Failure') expect.fail(JSON.stringify(result));
+  return result.success.rows;
+}
+
 async function selectFixtureSpec(spec: ISystemSpec) {
   const remote = env.AGGREGATE_TIME_SYSTEM;
   if (remote !== undefined) {
@@ -140,7 +145,7 @@ afterEach(async () => {
   }
 });
 
-it('pins simultaneous branches and rebuilds to the admitted head at enrollment', async () => {
+it('initializes simultaneous branches at independent checkpoints and rebuilds at enrollment', async () => {
   await acceptAccountReleases(1);
   const source = env.AGGREGATE_CHAIN.getByName(
     'ac_sys_servicePublication/acc_branch/account',
@@ -165,27 +170,27 @@ it('pins simultaneous branches and rebuilds to the admitted head at enrollment',
   const predecessor = await aggregateHistory('acc_branch', 1);
   const parent = await aggregateRepo('acc_branch', 1);
   async function readReservations(repo: typeof parent, index: number) {
-    const first = (await repo.readPage(null, index)).result;
+    const first = (await repo.readPage(null, 0)).result;
     if (first._tag === 'Failure') expect.fail(JSON.stringify(first));
     expect(first.success.checkpoint).toBeNull();
     expect(first.success.rows).toHaveLength(64);
     const { lastIndex, modelName, resourceId } = first.success.rows[63]!;
-    const last = (
-      await repo.readPage({ lastIndex, modelName, resourceId }, index)
-    ).result;
+    const last = (await repo.readPage({ lastIndex, modelName, resourceId }, 0))
+      .result;
     if (last._tag === 'Failure') expect.fail(JSON.stringify(last));
     expect(last.success.checkpoint?.caughtUpThrough).toBe(index);
     expect(last.success.rows).toHaveLength(1);
     return [...first.success.rows, ...last.success.rows];
   }
   const resources = await readReservations(parent, 1);
-  await acceptAccountReleases(1, 2, 3);
+  // Drive branch recovery after V2 publishes command 2 so V7 inherits both commands.
+  using alarm = vi
+    .spyOn(AggregateChain.prototype, 'onAlarm')
+    .mockResolvedValue(undefined);
+  await acceptAccountReleases(1, 2, 3, 7);
   await evictDurableObject(source);
-  expect(
-    (await source.prepareAggregatePredecessor({ aggregateVersion: 2 })).result,
-  ).toMatchObject({
-    success: { aggregateVersion: 1, aggregateIndex: 1 },
-  });
+  const child = await aggregateRepo('acc_branch', 2);
+  expect((await child.awaitStartup()).result._tag).toBe('Success');
   expect(
     (await source.prepareAggregatePredecessor({ aggregateVersion: 3 })).result,
   ).toMatchObject({
@@ -199,7 +204,6 @@ it('pins simultaneous branches and rebuilds to the admitted head at enrollment',
   const rebuild = await aggregateRepo('acc_branch', 3);
   expect((await rebuild.awaitStartup()).result._tag).toBe('Success');
   expect((await source.executeCommandsThrough(2)).result._tag).toBe('Success');
-  const child = await aggregateRepo('acc_branch', 2);
   using subscriber = await child.replayCommandsFanoutSubscriber(
     aggregateKey('acc_branch', 2),
   );
@@ -236,12 +240,28 @@ it('pins simultaneous branches and rebuilds to the admitted head at enrollment',
       },
     },
   });
+  alarm.mockRestore();
+  await source.onAlarm();
   // The system runner routes through V7 to V2's own suffix and V1's inherited prefix.
-  await acceptAccountReleases(1, 2, 3, 7);
-  await evictDurableObject(source);
   const nested = await aggregateRepo('acc_branch', 7);
   expect((await nested.awaitStartup()).result._tag).toBe('Success');
   expect(await readReservations(nested, 2)).toEqual(resources);
+  expect(await chainRows(source, 'replaySubscribers')).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        aggregateVersion: 2,
+        initializationThroughIndex: 1,
+      }),
+      expect.objectContaining({
+        aggregateVersion: 3,
+        initializationThroughIndex: 1,
+      }),
+      expect.objectContaining({
+        aggregateVersion: 7,
+        initializationThroughIndex: 2,
+      }),
+    ]),
+  );
   const nestedHistory = await aggregateHistory('acc_branch', 7);
   for (const afterIndex of [0, 1]) {
     const request = { afterIndex, maxIndex: 2 };
@@ -251,7 +271,7 @@ it('pins simultaneous branches and rebuilds to the admitted head at enrollment',
   }
 });
 
-it('recovers interrupted branch publication after finalizing the admitted prefix', async () => {
+it('recovers interrupted branch publication with an empty predecessor and a retained replay suffix', async () => {
   await acceptAccountReleases(1);
   const source = env.AGGREGATE_CHAIN.getByName(
     'ac_sys_servicePublication/acc_pending/account',
@@ -265,7 +285,7 @@ it('recovers interrupted branch publication after finalizing the admitted prefix
   );
   const input = {
     id: 'cmd_branch_pending' as const,
-    commandName: 'observeTime',
+    commandName: 'reserveBatch',
     contractVersion: 1,
     payload: '{}',
     aggregateId: 'acc_pending',
@@ -278,69 +298,68 @@ it('recovers interrupted branch publication after finalizing the admitted prefix
   );
   await fixtureChain.stageAggregateTimePrefix(input);
   await acceptAccountReleases(1, 2);
+  await evictDurableObject(fixtureChain);
   await fixtureChain.enrollAggregateTimeReleases();
-  expect(
-    (await source.prepareAggregatePredecessor({ aggregateVersion: 2 })).result,
-  ).toEqual({
-    _tag: 'Success',
-    success: { aggregateVersion: 1, aggregateIndex: 1 },
+  expect(await chainRows(source, 'commandProgress')).toMatchObject([
+    {
+      admittedThroughIndex: 1,
+      finalizedThroughIndex: 0,
+      compactedThroughIndex: 0,
+    },
+  ]);
+  const page = (
+    await source.readAggregateBranchPage({ aggregateVersion: 2, cursor: null })
+  ).result;
+  if (page._tag === 'Failure' || page.success.checkpoint === null) {
+    expect.fail(JSON.stringify(page));
+  }
+  expect(page.success).toEqual({
+    rows: [],
+    checkpoint: {
+      caughtUpThrough: 0,
+      dispositionChainHash: genesisDispositionChainHash(),
+    },
   });
   const activation = vi
     .spyOn(AggregateVersionRepo.prototype, 'onRepoStartup')
     .mockReturnValueOnce(Effect.void);
   try {
-    await expect(
-      runInDurableObject(child, ({ db, key }, { storage }) =>
-        config.managedRuntime.runPromise(
-          initializeAggregatePredecessor({
-            db,
-            storage,
-            key,
-            aggregateRelease: system.aggregates.account.releases[2],
-            execution: Semaphore.makeUnsafe(1),
-            prepareReplayPayload: undefined,
-            publishThrough: () => Effect.die('Unexpected branch publication'),
-          }).pipe(
-            Effect.provideService(AggregateChains, {
-              getRepo: acquisition =>
-                AggregateChain.getRepo(acquisition).pipe(
-                  Effect.map(repo => {
-                    const acknowledge = async (
-                      props: Parameters<
-                        AggregateChain['acknowledgeAggregateBranch']
-                      >[0],
-                    ) => {
-                      const result =
-                        await repo.acknowledgeAggregateBranch(props);
-                      if (result.result._tag === 'Failure') return result;
-                      throw new Error('Lost branch acknowledgement');
-                    };
-                    return new Proxy(repo, {
-                      get(original, property) {
-                        if (property === 'acknowledgeAggregateBranch') {
-                          return acknowledge;
-                        }
-                        return Reflect.get(original, property);
-                      },
-                    });
-                  }),
-                ),
-            }),
-            Effect.provideService(AggregateVersionChains, {
-              getRepo: getAggregateVersionChain,
-            }),
-          ),
-        ),
+    await runInDurableObject(child, ({ db, schema }) =>
+      importBranchPage(
+        db,
+        accountV2.models,
+        null,
+        page.success,
+        schema.materializationHead.aggregateIndex,
       ),
-    ).rejects.toThrow('Lost branch acknowledgement');
-    expect(
-      (await childHistory.getEvaluatedCommand({ aggregateIndex: 1 })).result,
-    ).toMatchObject({
-      success: { id: input.id },
-    });
+    );
   } finally {
     activation.mockRestore();
   }
+  // V1 publishes the admitted suffix while V2 still holds the compaction floor.
+  expect((await source.executeCommandsThrough(1)).result._tag).toBe('Success');
+  await expect
+    .poll(() => chainRows(source, 'replaySubscribers'))
+    .toMatchObject([
+      { aggregateVersion: 1, acknowledgedAggregateIndex: 1 },
+      {
+        aggregateVersion: 2,
+        pendingBranchFloor: 0,
+        acknowledgedAggregateIndex: 0,
+      },
+    ]);
+  expect(await chainRows(source, 'commands')).toMatchObject([
+    { aggregateIndex: 1 },
+  ]);
+  expect(
+    (await childHistory.initializeBranchHistory(page.success.checkpoint)).result
+      ._tag,
+  ).toBe('Success');
+  const ack = { aggregateVersion: 2, caughtUpThrough: 0 };
+  expect((await source.acknowledgeAggregateBranch(ack)).result._tag).toBe(
+    'Success',
+  );
+  // Lose the acknowledgement after AggregateChain commits it and before V2 records it.
   await evictDurableObject(child);
   expect((await child.awaitStartup()).result._tag).toBe('Success');
   const original = (
@@ -348,17 +367,38 @@ it('recovers interrupted branch publication after finalizing the admitted prefix
   ).result;
   expect(original).toMatchObject({
     _tag: 'Success',
-    success: { id: input.id, outcome: { finalizedAt: expect.any(Date) } },
+    success: { id: input.id, outcome: { result: { _tag: 'Success' } } },
   });
+  using subscriber = await child.replayCommandsFanoutSubscriber(
+    aggregateKey('acc_pending', 2),
+  );
+  expect((await subscriber.catchup(1)).result._tag).toBe('Success');
+  await source.onAlarm();
   expect(
     (await childHistory.getEvaluatedCommand({ aggregateIndex: 1 })).result,
-  ).toEqual(original);
-  expect(
-    (await source.getAggregateCommand({ aggregateIndex: 1 })).result,
   ).toMatchObject({
-    _tag: 'Success',
-    success: { outcome: { finalizedAt: expect.any(Date) } },
+    success: {
+      id: input.id,
+      outcome: {
+        result: {
+          _tag: 'Failure',
+          failure: { code: 'aggregate-contract-unsupported' },
+        },
+      },
+    },
   });
+  expect((await source.acknowledgeAggregateBranch(ack)).result._tag).toBe(
+    'Success',
+  );
+  expect(await chainRows(source, 'replaySubscribers')).toMatchObject([
+    { aggregateVersion: 1, acknowledgedAggregateIndex: 1 },
+    {
+      aggregateVersion: 2,
+      pendingBranchFloor: null,
+      acknowledgedAggregateIndex: 1,
+    },
+  ]);
+  expect(await chainRows(source, 'commands')).toEqual([]);
 });
 
 it('finishes an original addressed to a release waiting for its predecessor prefix', async () => {
@@ -366,7 +406,6 @@ it('finishes an original addressed to a release waiting for its predecessor pref
   const source = env.AGGREGATE_CHAIN.getByName(
     'ac_sys_servicePublication/acc_drain/account',
   );
-  const child = await aggregateRepo('acc_drain', 2);
   const admit = (aggregateVersion: 1 | 2) =>
     runInDurableObject(source, async ({ db }, { storage }) => {
       db.transaction(tx =>
@@ -374,7 +413,7 @@ it('finishes an original addressed to a release waiting for its predecessor pref
           appendAggregateCommand(tx, {
             id: `cmd_drain_${aggregateVersion}`,
             commandName: 'observeTime',
-            contractVersion: 1,
+            contractVersion: aggregateVersion,
             payload: '{}',
             aggregateId: 'acc_drain',
             aggregateName: 'account',
@@ -386,47 +425,44 @@ it('finishes an original addressed to a release waiting for its predecessor pref
       await storage.deleteAlarm();
     });
   await admit(1);
+  expect((await source.executeCommandsThrough(1)).result._tag).toBe('Success');
+  await admit(2);
   await acceptAccountReleases(1, 2);
   await evictDurableObject(source);
 
-  const pausePredecessor = 'aggregate-time/pause-predecessor';
-  const predecessorEntered = 'aggregate-time/predecessor-entered';
-  await env.BUCKET.put(pausePredecessor, '');
-  let childRequestedPrefix = false;
-  const catchup = AggregateChain.prototype.catchupAggregatePredecessor;
+  const pages: number[] = [];
+  const readPage = AggregateChain.prototype.readAggregateBranchPage;
   const mark = vi
-    .spyOn(AggregateChain.prototype, 'catchupAggregatePredecessor')
-    .mockImplementation(function (this: AggregateChain, props) {
-      const pending = catchup.call(this, props);
-      childRequestedPrefix = true;
-      return pending;
+    .spyOn(AggregateChain.prototype, 'readAggregateBranchPage')
+    .mockImplementation(async function (this: AggregateChain, props) {
+      const page = await readPage.call(this, props);
+      if (
+        page.result._tag === 'Success' &&
+        page.result.success.checkpoint !== null
+      ) {
+        const command = await this.getAggregateCommand({ aggregateIndex: 2 });
+        expect(command.result).toMatchObject({
+          success: { id: 'cmd_drain_2', outcome: null },
+        });
+        pages.push(page.result.success.checkpoint.caughtUpThrough);
+      }
+      return page;
     });
   try {
-    await admit(2);
-    const drained = source.executeCommandsThrough();
-    void drained.catch(() => undefined);
-    await expect
-      .poll(async () => (await env.BUCKET.head(predecessorEntered)) !== null)
-      .toBe(true);
-    const readyAndDrained = Promise.all([child.awaitStartup(), drained]);
-    void readyAndDrained.catch(() => undefined);
-    await expect.poll(() => childRequestedPrefix).toBe(true);
-    await env.BUCKET.delete(pausePredecessor);
-
-    const [ready, completed] = await readyAndDrained;
-    expect(ready.result._tag).toBe('Success');
-    expect(completed.result._tag).toBe('Success');
+    expect((await source.executeCommandsThrough(2)).result._tag).toBe(
+      'Success',
+    );
+    expect(pages).toEqual([1]);
     expect(
       (await source.getAggregateCommand({ aggregateIndex: 2 })).result,
     ).toMatchObject({
-      _tag: 'Success',
       success: {
         id: 'cmd_drain_2',
-        outcome: { finalizedAt: expect.any(Date) },
+        aggregateVersion: 2,
+        outcome: { result: { _tag: 'Success' }, finalizedAt: expect.any(Date) },
       },
     });
   } finally {
-    await env.BUCKET.delete(pausePredecessor);
     mark.mockRestore();
   }
 });
@@ -887,6 +923,14 @@ it('publishes an inherited Aggregate checkpoint once and serves it to both fanou
     failure: { code: 'aggregate-branch-history-uninitialized' },
   });
   expect(
+    (await child.initializeBranchHistory(checkpoint)).result,
+  ).toMatchObject({
+    failure: {
+      code: 'aggregate-predecessor-history-missing',
+      extra: { retryable: true },
+    },
+  });
+  expect(
     (await predecessor.appendEvaluatedCommands({ commands: [command] })).result
       ._tag,
   ).toBe('Success');
@@ -929,39 +973,44 @@ it('resumes a partially imported Aggregate branch after eviction', async () => {
   const source = env.AGGREGATE_CHAIN.getByName(
     'ac_sys_servicePublication/acc_page_resume/account',
   );
-  expect(
-    (
-      await source.admitDirectSystemCommand({
-        command: {
-          kind: 'system',
-          aggregateId,
-          aggregateName: 'account',
-          aggregateVersion: 1,
-          commandName: 'reserveBatch',
-          contractVersion: 1,
-          payload: '{}',
-        },
-      })
-    ).result._tag,
-  ).toBe('Success');
-  expect((await source.executeCommandsThrough(1)).result._tag).toBe('Success');
-  const parent = await aggregateRepo(aggregateId, 1);
-  const first = (await parent.readPage(null, 1)).result;
-  if (first._tag === 'Failure') expect.fail(JSON.stringify(first));
-  expect(first.success.checkpoint).toBeNull();
-  expect(first.success.rows).toHaveLength(64);
-
+  const fixtureChain = env.AGGREGATE_TIME_CHAIN.getByName(
+    'ac_sys_servicePublication/acc_page_resume/account',
+  );
+  const command = {
+    kind: 'system' as const,
+    aggregateId,
+    aggregateName: 'account',
+    aggregateVersion: 1,
+    commandName: 'reserveBatch',
+    contractVersion: 1,
+    payload: '{}',
+  };
+  await fixtureChain.stageAggregateTimePrefix({
+    ...command,
+    id: 'cmd_page_resume_batch',
+  });
+  await acceptAccountReleases(1, 2);
+  await evictDurableObject(fixtureChain);
+  await fixtureChain.enrollAggregateTimeReleases();
   const child = env.AGGREGATE_VERSION_REPO.getByName(
     'avr_sys_servicePublication/acc_page_resume/account/2',
   );
-  await acceptAccountReleases(1, 2);
   const startup = vi
     .spyOn(AggregateVersionRepo.prototype, 'onRepoStartup')
     .mockReturnValueOnce(Effect.void);
   try {
-    await env.AGGREGATE_TIME_CHAIN.getByName(
-      'ac_sys_servicePublication/acc_page_resume/account',
-    ).enrollAggregateTimeReleases();
+    expect((await source.executeCommandsThrough(1)).result._tag).toBe(
+      'Success',
+    );
+    const first = (
+      await source.readAggregateBranchPage({
+        aggregateVersion: 2,
+        cursor: null,
+      })
+    ).result;
+    if (first._tag === 'Failure') expect.fail(JSON.stringify(first));
+    expect(first.success.checkpoint).toBeNull();
+    expect(first.success.rows).toHaveLength(64);
     // Interrupt after the first real predecessor page and cursor have committed.
     await runInDurableObject(child, ({ db, schema }) => {
       importBranchPage(
@@ -978,6 +1027,16 @@ it('resumes a partially imported Aggregate branch after eviction', async () => {
         acknowledged: false,
       });
     });
+    expect(
+      (
+        await source.admitDirectSystemCommand({
+          command: { ...command, commandName: 'observeTime' },
+        })
+      ).result._tag,
+    ).toBe('Success');
+    expect((await source.executeCommandsThrough(2)).result._tag).toBe(
+      'Success',
+    );
   } finally {
     startup.mockRestore();
   }
@@ -989,9 +1048,17 @@ it('resumes a partially imported Aggregate branch after eviction', async () => {
     ).toHaveLength(65);
     expect(readBranchImport(db)).toMatchObject({
       acknowledged: true,
-      checkpoint: { caughtUpThrough: 1 },
+      checkpoint: { caughtUpThrough: 2 },
     });
   });
+  const predecessor = await aggregateHistory(aggregateId, 1);
+  const successor = await aggregateHistory(aggregateId, 2);
+  const atFinalPage = { aggregateIndex: 2 };
+  const original = (await predecessor.getEvaluatedCommand(atFinalPage)).result;
+  expect(original).toMatchObject({ success: { commandName: 'observeTime' } });
+  expect((await successor.getEvaluatedCommand(atFinalPage)).result).toEqual(
+    original,
+  );
 });
 
 it('bounds Aggregate resource pages in serialized bytes and advances past an oversized row', async () => {

@@ -39,10 +39,11 @@ only by command execution or command replay. An admitted session command
 originally executes on its addressed owner release. Each release materializes
 its own models from the shared command history and can record a different replay
 outcome. An Aggregate `branchFrom` pages the declared predecessor’s command-derived
-resources at the instance's enrollment watermark and inherits evaluated history
-through that position. Both releases bind the same model names and versions.
-An Aggregate `rebuildFrom` evaluates its predecessor’s commands through the
-watermark. Both receive later commands from AggregateChain.
+resources for the same Aggregate instance and inherits evaluated history through
+the inclusive checkpoint on the final resource page. Both releases bind the same
+model names and versions. An Aggregate `rebuildFrom` evaluates its predecessor’s
+commands through the admitted position at enrollment. Both receive later commands
+from AggregateChain.
 A Service release declares its predecessor. A Service `branchFrom` release initializes
 its models by paging the declared predecessor’s command-derived resources and
 inherits its evaluated history through the same checkpoint. Subsequent changes

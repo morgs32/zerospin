@@ -18,8 +18,8 @@ sources:
     sha: 3d39e8d294ba27a905cf029a18db3ea003df7057
     lines: 1-101
   - path: packages/system-worker/src/AggregateChain/AggregateChain.ts
-    sha: e3be6a3db18883b650dbfa98b6f5dd8ac3397e79
-    lines: 1-1021
+    sha: 2a75c0d711bfbf447ec436150c1c3b80dcf32cbb
+    lines: 1-1007
   - path: packages/system-worker/src/ServiceChain/ServiceChain.ts
     sha: ceab16e7e444aabd641c230377c698950b606b90
     lines: 1-889
@@ -39,11 +39,11 @@ sources:
     sha: 10dbb9657ace5e9f2a0590ddcadff203ea4cbd7c
     lines: 1-238
   - path: packages/system-worker/src/AggregateChain/compactAggregateHistory.ts
-    sha: 9d203ded826484272ba110e074fc096b760866e6
-    lines: 1-55
+    sha: 4fc64c51928b70761d84443ec20e2f0fc6b3e562
+    lines: 1-61
   - path: packages/owner-release-worker/src/AggregateVersionRepo/AggregateVersionRepo.ts
-    sha: 352bbfda0262d653d2d326bcdc4f25381c699a3c
-    lines: 1-491
+    sha: ac122cda355a2583006bddfac4a28b85e0b70e4e
+    lines: 1-487
   - path: packages/system-worker/src/ServiceChain/readServiceCommand.ts
     sha: 414a07edf9cdd2ebe81dd10eb3f11c2216de67a6
     lines: 1-60
@@ -99,58 +99,107 @@ sources:
     sha: 4fee50b7aa46276217d460cecd846fa23dfa7caa
     lines: 1-60
   - path: packages/system-worker/src/AggregateChain/onRepoStartup/onRepoStartup.ts
-    sha: 5e4b8456f692d5628e31643873127e16edbd1f8f
-    lines: 1-68
+    sha: 7d859a315b11f8b15eb3d65ed5d98b5854b49387
+    lines: 1-73
   - path: packages/owner-release-worker/src/AggregateVersionRepo/initializeAggregatePredecessor.ts
-    sha: a859ea571834157d5bd70f5ca24e7883fc6fa2cf
-    lines: 1-103
+    sha: 773e85f81543c5d58fa4713120713c88cffe33ac
+    lines: 1-158
+  - path: packages/system-worker/src/AggregateChain/readAggregateBranchPage/readAggregateBranchPage.ts
+    sha: 1db741813a3fa792d0fe0781acc6cc83970b8df5
+    lines: 1-39
+  - path: packages/system-worker/src/AggregateChain/acknowledgeAggregateBranch/acknowledgeAggregateBranch.ts
+    sha: b1c6ecda68e6d8c990db0884366496dfe35e1f63
+    lines: 1-80
+  - path: packages/system-worker/src/AggregateChain/executeCommandsThrough/executeCommandsThrough.ts
+    sha: 1bf34283378af756485581fc7c07f6e641f0d274
+    lines: 1-51
+  - path: packages/system-worker/src/AggregateVersionChain/initializeBranchHistory/initializeBranchHistory.ts
+    sha: 2342f0b6bd8810399b4fbb75ab6c2914e0b5178f
+    lines: 1-139
+  - path: packages/system-worker/src/resourceBranch/readResourceChangePage.ts
+    sha: cc8238d0d7c74b3281a91060f906ff4181808e51
+    lines: 1-190
+  - path: packages/system-worker/src/resourceBranch/importBranchPage.ts
+    sha: 5c87b5f00d95801ac962073c541794181d7df0c2
+    lines: 1-144
 ---
 
 `AggregateChain` and `ServiceChain` retain their local admitted-command suffixes.
-Aggregate release enrollment fixes the predecessor prefix and the start of ongoing
-replay. Service release enrollment records the same boundary. ServiceChain compacts finalized commands after release coverage and publication are durable.
+Each Chain pins compaction while a branch pages its predecessor. The final
+resource page determines the branch point. Each Chain fixes a rebuild’s
+watermark at enrollment and compacts finalized commands once release coverage
+and publication are durable.
 
 ## Trigger
 
 1. `makeSystem` validates Aggregate and Service predecessors.
    - [`validateReleaseRegistries.ts:21-74`](../../../packages/core/src/system/make/makeSystem/validateReleaseRegistries.ts#L21-L74) — requires a registered earlier predecessor for each child release of either owner.
 2. `AggregateChain` enrolls newly listed releases when it activates for the deployment.
-   - [`onRepoStartup.ts:18-56`](../../../packages/system-worker/src/AggregateChain/onRepoStartup/onRepoStartup.ts#L18-L56) — captures the admitted position and inserts new replay subscribers in one transaction.
+   - [`onRepoStartup.ts:40-59`](../../../packages/system-worker/src/AggregateChain/onRepoStartup/onRepoStartup.ts#L40-L59) — saves the current compaction floor for a branch and the admitted position for a rebuild.
 3. `ServiceChain` enrolls each listed Service release.
-   - [`onRepoStartup.ts:15-42`](../../../packages/system-worker/src/ServiceChain/onRepoStartup/onRepoStartup.ts#L15-L42) — saves the current admitted position for each new release with a predecessor.
+   - [`onRepoStartup.ts:51-69`](../../../packages/system-worker/src/ServiceChain/onRepoStartup/onRepoStartup.ts#L51-L69) — stores the Service branch floor or rebuild watermark with the new subscriber.
 
 ## Aggregate predecessor and replay
 
 ```mermaid
 sequenceDiagram
-  participant AggregateChain
-  participant AggregateVersionRepo
-  participant Predecessor as Predecessor AggregateVersionChain
-  participant Fanout as replayCommandsFanout
-  AggregateVersionRepo->>AggregateChain: source.prepareAggregatePredecessor(...)
-  AggregateChain-->>AggregateVersionRepo: named predecessor version and saved watermark
-  AggregateVersionRepo->>AggregateChain: source.catchupAggregatePredecessor(...)
+  participant Child as Child AggregateVersionRepo
+  participant Chain as AggregateChain
+  participant Parent as Predecessor AggregateVersionRepo
+  participant History as Child AggregateVersionChain
+  participant Previous as Predecessor AggregateVersionChain
   alt branchFrom
-    AggregateVersionRepo->>AggregateChain: readAggregateBranchPage(...)
-    AggregateVersionRepo->>AggregateVersionRepo: commit resource page and cursor
-    AggregateVersionRepo->>Predecessor: verify published checkpoint via child AggregateVersionChain
-    AggregateVersionRepo->>AggregateChain: acknowledgeAggregateBranch(...)
+    loop Until the final resource page
+      Child->>Chain: readAggregateBranchPage(version, cursor)
+      Chain->>Parent: readPage(cursor, pendingBranchFloor)
+      Child->>Child: importBranchPage(page) and storage.sync()
+    end
+    Child->>History: initializeBranchHistory(checkpoint)
+    opt caughtUpThrough > 0
+      History->>Previous: getEvaluatedCommand(caughtUpThrough)
+    end
+    Child->>Chain: acknowledgeAggregateBranch(version, caughtUpThrough)
   else rebuildFrom
-    AggregateVersionRepo->>Predecessor: history.getEvaluatedCommandPage(...)
-    AggregateVersionRepo->>AggregateVersionRepo: replayCommands(...)
+    Child->>Chain: prepareAggregatePredecessor(version)
+    opt Rebuild still owes positions through the watermark
+      Child->>Chain: catchupAggregatePredecessor(version)
+      Child->>Previous: getEvaluatedCommandPage(afterIndex, maxIndex)
+      Child->>Child: replayCommands(rows) and publishThrough(lastIndex)
+    end
   end
-  Fanout->>AggregateVersionRepo: repo.replayCommandsFanoutSubscriber(...)
-  AggregateVersionRepo-->>Fanout: suffix replay and publication acknowledgement
-  Fanout->>Fanout: storage.acknowledge(...)
 ```
 
 ## Annotated workflow steps
 
-1. `AggregateChain.onRepoStartup` records the predecessor and the instance's admitted position in each new release's replay subscriber row. For a nonzero branch, original execution stops at that index. Admission can continue up to its normal backlog limit. The recovery alarm opens the pending child even when it has no session. [Enrollment](../../../packages/system-worker/src/AggregateChain/onRepoStartup/onRepoStartup.ts) · [Original delivery](../../../packages/system-worker/src/AggregateChain/readDeliverableAggregateCommand.ts)
-2. `AggregateVersionRepo` reads the saved watermark and asks `AggregateChain.catchupAggregatePredecessor` to finish original execution and predecessor publication through it. Genesis needs no predecessor resources and can be installed on first access. [Predecessor initialization](../../../packages/owner-release-worker/src/AggregateVersionRepo/initializeAggregatePredecessor.ts)
-3. For `branchFrom`, the child calls `readAggregateBranchPage`. The predecessor seeks past the cursor on its change index and loads each represented model in a batch. The child stages each page with its cursor, then installs the model rows and materialization head in the final transaction. [Resource paging](../../../packages/system-worker/src/resourceBranch/readResourceChangePage.ts) · [Transactional import](../../../packages/system-worker/src/resourceBranch/importBranchPage.ts)
-4. `AggregateVersionChain.initializeBranchHistory` verifies the predecessor's published hash and commits its inherited prefix and first local archive position. The child then calls `acknowledgeAggregateBranch` to release original delivery. A retry preserves any later subscriber progress. [History adoption](../../../packages/system-worker/src/AggregateVersionChain/initializeBranchHistory/initializeBranchHistory.ts) · [Acknowledgement](../../../packages/system-worker/src/AggregateChain/acknowledgeAggregateBranch/acknowledgeAggregateBranch.ts)
-5. For `rebuildFrom`, the child reads the predecessor's evaluated command pages through the saved watermark, runs `replayCommands` against its own models and publishes each page. Both release kinds receive subsequent finalized commands through `AggregateChain.replayCommandsFanout`. [Rebuild initialization](../../../packages/owner-release-worker/src/AggregateVersionRepo/initializeAggregatePredecessor.ts) · [Compaction](../../../packages/system-worker/src/AggregateChain/compactAggregateHistory.ts)
+1. The child starts or resumes paging the named predecessor for the same `aggregateId`, including when the floor is zero.
+   - [`initializeAggregatePredecessor.ts:126-135`](../../../packages/owner-release-worker/src/AggregateVersionRepo/initializeAggregatePredecessor.ts#L126-L135) — requests pages from the saved cursor until it finds a committed checkpoint.
+2. `AggregateChain` passes the pinned compaction floor to the predecessor. Each page reads current resources, deletion markers and the materialization head in one transaction.
+   - [`readAggregateBranchPage.ts:25-38`](../../../packages/system-worker/src/AggregateChain/readAggregateBranchPage/readAggregateBranchPage.ts#L25-L38) — resolves the declared predecessor and passes the pending branch floor.
+   - [`readResourceChangePage.ts:49-102`](../../../packages/system-worker/src/resourceBranch/readResourceChangePage.ts#L49-L102) — returns the inclusive checkpoint when the page reaches the end of the change index.
+3. The child stages each page with its cursor. The final transaction installs the resources, `caughtUpThrough` and `dispositionChainHash`. A restart resumes from the last committed page.
+   - [`importBranchPage.ts:55-84`](../../../packages/system-worker/src/resourceBranch/importBranchPage.ts#L55-L84) — stages the changes and records the final head with the cursor inside the transaction.
+4. The child asks its own `AggregateVersionChain` to adopt the checkpoint. A repeated call with the same stored branch point succeeds.
+   - [`initializeBranchHistory.ts:53-64`](../../../packages/system-worker/src/AggregateVersionChain/initializeBranchHistory/initializeBranchHistory.ts#L53-L64) — checks a previously stored branch point before starting adoption.
+5. For a positive checkpoint, the child’s `AggregateVersionChain` verifies the predecessor’s published `dispositionChainHash` at that exact position. Genesis uses the known genesis hash. If publication lags, startup retries from the committed final page.
+   - [`initializeBranchHistory.ts:71-101`](../../../packages/system-worker/src/AggregateVersionChain/initializeBranchHistory/initializeBranchHistory.ts#L71-L101) — reads the predecessor’s evaluated command, checks the hash and adopts the verified checkpoint.
+6. `AggregateChain` records the acknowledged position and releases the pin in one transaction. Replay to the child begins at `caughtUpThrough + 1`. Repeating the acknowledgement preserves later replay progress.
+   - [`acknowledgeAggregateBranch.ts:47-80`](../../../packages/system-worker/src/AggregateChain/acknowledgeAggregateBranch/acknowledgeAggregateBranch.ts#L47-L80) — checks for a repeated acknowledgement, commits the branch point and wakes replay.
+7. A rebuild reads its declared predecessor and fixed enrollment watermark. It republishes any locally materialized prefix left by an interrupted startup.
+   - [`initializeAggregatePredecessor.ts:58-69`](../../../packages/owner-release-worker/src/AggregateVersionRepo/initializeAggregatePredecessor.ts#L58-L69) — requests the fixed position and drains publication through the existing local head.
+8. If the rebuild still needs commands, it asks `AggregateChain` to catch the predecessor’s publication up through the watermark.
+   - [`initializeAggregatePredecessor.ts:69-78`](../../../packages/owner-release-worker/src/AggregateVersionRepo/initializeAggregatePredecessor.ts#L69-L78) — calls predecessor catch-up before acquiring the history reader.
+9. The child reads bounded evaluated command pages from the predecessor’s `AggregateVersionChain`.
+   - [`initializeAggregatePredecessor.ts:79-91`](../../../packages/owner-release-worker/src/AggregateVersionRepo/initializeAggregatePredecessor.ts#L79-L91) — passes the deployment watermark as `maxIndex`.
+10. The rebuild evaluates those admitted commands with its own release and publishes each page before advancing.
+    - [`initializeAggregatePredecessor.ts:93-103`](../../../packages/owner-release-worker/src/AggregateVersionRepo/initializeAggregatePredecessor.ts#L93-L103) — executes replay and drains its output through the last index of the page.
+
+`AggregateChain` continues original execution in index order during import.
+A command addressed to the child can wait for its startup while the child
+reads the predecessor’s earlier state. The recovery alarm also opens pending
+branches independently of client traffic.
+
+- [`executeCommandsThrough.ts:39-51`](../../../packages/system-worker/src/AggregateChain/executeCommandsThrough/executeCommandsThrough.ts#L39-L51) — drains original delivery through the requested admitted position.
+- [`AggregateChain.ts:161-181`](../../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L161-L181) — opens each branch that still holds a compaction pin, including a release removed from ordinary replay.
 
 Aggregate and Service resource pages contain up to 64 rows and budget 1 MiB of UTF-8 JSON, including deletion markers, escaped resource values and the checkpoint. A single larger row travels alone so the importer can advance its cursor. The encoded staging row must fit the deployed Durable Object SQLite row limit, and the RPC value must fit the 32 MiB serialized message limit. [Cloudflare SQLite storage limits](https://developers.cloudflare.com/durable-objects/platform/limits/#sql-storage-limits) · [Workers RPC limitations](https://developers.cloudflare.com/workers/runtime-apis/rpc/#limitations)
 
@@ -205,8 +254,9 @@ sequenceDiagram
 `AggregateVersionChain` with an actual replay acknowledgement that covers the
 requested position. The read preserves the admitted input and `finalizedAt`.
 Each evaluating release owns its own outcome. Direct execution asks its
-addressed `AggregateVersionRepo` for the result. The named predecessor provides
-initialization history through the deployment watermark.
+addressed `AggregateVersionRepo` for the result. The named predecessor supplies the branch’s
+inherited history through its final page checkpoint or the rebuild’s inputs
+through its deployment watermark.
 
 - [`readAggregateCommand.ts:24-55`](../../../packages/system-worker/src/AggregateChain/readAggregateCommand.ts#L24-L55) — resolves a compacted position through a VersionChain with durable acknowledgement coverage and reads newer positions locally.
 - [`executeDirectSystemAggregateCommand.ts:37-50`](../../../packages/system-worker/src/executeDirectSystemAggregateCommand/executeDirectSystemAggregateCommand.ts#L37-L50) — awaits the addressed AggregateVersionRepo's evaluated result.

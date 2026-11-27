@@ -399,7 +399,7 @@ export class AggregateVersionRepo
 
   async readPage(
     cursor: IResourceBranchCursor | null,
-    aggregateIndex?: number,
+    minimumAggregateIndex?: number,
   ) {
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {
@@ -411,7 +411,7 @@ export class AggregateVersionRepo
           return yield* makeZerospinError('aggregate-version-unsupported');
         }
         return yield* Effect.try({
-          try: () => readPage(this.db, release, cursor, aggregateIndex),
+          try: () => readPage(this.db, release, cursor, minimumAggregateIndex),
           catch: error =>
             ensureZerospinError({
               code: 'aggregate-branch-page-failed',

@@ -3,7 +3,6 @@ import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused'
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError } from '@zerospin/error';
-import { genesisDispositionChainHash } from '@zerospin/system-worker/aggregateDispositionChainHash/aggregateDispositionChainHash';
 import { aggregateVersionRepoDbConfig } from '@zerospin/system-worker/AggregateVersionRepo/aggregateVersionRepoDbConfig';
 import { readAggregateMaterializationHead } from '@zerospin/system-worker/AggregateVersionRepo/readAggregateMaterializationHead';
 import { AggregateChains } from '@zerospin/system-worker/repoServices/AggregateChains';
@@ -17,7 +16,7 @@ import * as Effect from 'effect/Effect';
 import type { replayCommand } from './replayCommands/replayCommand.js';
 import { replayCommands } from './replayCommands/replayCommands.js';
 
-/** Initialize through the fixed predecessor prefix before opening the Repo. */
+/** Install the branch's resource checkpoint or rebuild through its enrollment watermark. */
 export const initializeAggregatePredecessor = Effect.fn(
   'AggregateVersionRepo.initializeAggregatePredecessor',
 )(
@@ -46,11 +45,6 @@ export const initializeAggregatePredecessor = Effect.fn(
         : readBranchImport(db);
     if (branchProgress?.acknowledged) return;
     const source = yield* (yield* AggregateChains).getRepo({ key });
-    const point = yield* Effect.promise(() =>
-      source.prepareAggregatePredecessor({
-        aggregateVersion: key.aggregateVersion,
-      }),
-    ).pipe(Effect.flatMap(readRpcEnvelope));
     if (branchProgress !== undefined) {
       return yield* importAggregateBranch({
         db,
@@ -58,10 +52,14 @@ export const initializeAggregatePredecessor = Effect.fn(
         storage: props.storage,
         key,
         release: aggregateRelease,
-        aggregateIndex: point.aggregateIndex,
         source,
       });
     }
+    const point = yield* Effect.promise(() =>
+      source.prepareAggregatePredecessor({
+        aggregateVersion: key.aggregateVersion,
+      }),
+    ).pipe(Effect.flatMap(readRpcEnvelope));
     let afterIndex = readAggregateMaterializationHead(db).aggregateIndex;
     // An interrupted activation can leave a materialized but unpublished prefix.
     const materializedPrefix = Math.min(afterIndex, point.aggregateIndex);
@@ -120,44 +118,20 @@ const importAggregateBranch = Effect.fn(
   key: Parameters<typeof replayCommand>[0]['key'];
   release: IAnyAggregateRelease;
   progress: ReturnType<typeof readBranchImport>;
-  aggregateIndex: number;
   source: Effect.Success<ReturnType<AggregateChains['Service']['getRepo']>>;
 }) {
-  const { db, storage, key, release, aggregateIndex, source } = props;
+  const { db, storage, key, release, source } = props;
   const { branchImport, materializationHead } =
     aggregateVersionRepoDbConfig.schema;
   let { progress } = props;
-  if (progress.checkpoint === null && aggregateIndex > 0) {
-    yield* Effect.promise(() =>
-      source.catchupAggregatePredecessor({
-        aggregateVersion: key.aggregateVersion,
-      }),
-    ).pipe(Effect.flatMap(readRpcEnvelope));
-  }
   while (progress.checkpoint === null) {
     const { cursor } = progress;
-    // The command-derived view before command 1 is always empty.
-    const page =
-      aggregateIndex === 0
-        ? {
-            rows: [],
-            checkpoint: {
-              caughtUpThrough: 0,
-              dispositionChainHash: genesisDispositionChainHash(),
-            },
-          }
-        : yield* Effect.promise(() =>
-            source.readAggregateBranchPage({
-              aggregateVersion: key.aggregateVersion,
-              cursor,
-            }),
-          ).pipe(Effect.flatMap(readRpcEnvelope));
-    if (
-      page.checkpoint !== null &&
-      page.checkpoint.caughtUpThrough !== aggregateIndex
-    ) {
-      return yield* makeZerospinError('aggregate-branch-checkpoint-mismatch');
-    }
+    const page = yield* Effect.promise(() =>
+      source.readAggregateBranchPage({
+        aggregateVersion: key.aggregateVersion,
+        cursor,
+      }),
+    ).pipe(Effect.flatMap(readRpcEnvelope));
     importBranchPage(
       db,
       release.models,

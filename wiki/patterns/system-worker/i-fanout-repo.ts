@@ -31,10 +31,11 @@
  * availableSubscriberIdentities applies the owner's authored release membership consistently
  * to enrollment and selection, retaining unavailable releases' rows and cursors.
  * Activation holds recovery before atomically inserting missing authored releases
- * with zero acknowledged progress. AggregateChain also records
- * initializationThroughIndex from its admitted head for each newly listed child.
- * Use that position as the floor for delivery and keep it separate from
- * publication acknowledgement. Preserve retained rows on activation.
+ * with zero acknowledged progress. AggregateChain pins pendingBranchFloor to
+ * its compaction floor for a branch and holds replay to that release. Branch
+ * acknowledgement sets initializationThroughIndex to the verified final-page
+ * checkpoint and releases the pin. A rebuild gets initializationThroughIndex
+ * from the admitted head at enrollment. Preserve retained rows on activation.
  * The recovery registry schedules wake-ups and does not determine code availability.
  *
  * AggregateVersionChain commands and ServiceVersionChain commands own immutable

@@ -110,8 +110,8 @@ export const acceptSystemSpec = rpcMethod({
         return yield* agentStorageRequired();
       }
       if (Object.keys(spec.aggregates).length > 0) {
-        const pageableStorage = yield* Effect.tryPromise({
-          try: () => systemRepo.hasPageableAggregateStorage(),
+        const branchCheckpointStorage = yield* Effect.tryPromise({
+          try: () => systemRepo.hasAggregateBranchCheckpointStorage(),
           catch: error =>
             error instanceof Error &&
             error.message.includes(SYSTEM_REPO_PREFLIGHT_PREFIX)
@@ -120,7 +120,7 @@ export const acceptSystemSpec = rpcMethod({
                   'zerospin-deployment-system-repo-unavailable',
                 ),
         });
-        if (!pageableStorage) {
+        if (!branchCheckpointStorage) {
           return yield* makeZerospinError(
             'aggregate-branch-storage-reset-required',
           );

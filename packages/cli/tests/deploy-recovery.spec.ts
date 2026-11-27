@@ -51,6 +51,8 @@ import { makeWranglerConfig } from '../dist/makeWranglerConfig.js';
 
 const systemApi = vi.hoisted(() => ({
   preflightDeployment: vi.fn(),
+  getRepoTableRows: vi.fn(),
+  getRepoRegistrations: vi.fn(),
   makeSystemSpec: vi.fn(),
   acceptSystemSpec: vi.fn(),
   getExecutingWorkerVersion: vi.fn(),
@@ -649,12 +651,26 @@ it('recognizes the promoted SystemWorker while owner pin acceptance is pending',
   );
   vi.mocked(runWranglerCommand).mockReturnValue(wranglerJson(deployment));
   systemApi.makeSystemSpec.mockReturnValue(Effect.succeed(project.systemSpec));
+  systemApi.getRepoTableRows.mockReturnValue(
+    Effect.succeed({ rows: [{ spec: JSON.stringify(project.systemSpec) }] }),
+  );
+  systemApi.getRepoRegistrations
+    .mockReturnValueOnce(Effect.succeed([{ repoName: 'retired-aggregate' }]))
+    .mockReturnValue(Effect.succeed([]));
+  const pagingIncumbent = {
+    versionId,
+    bootstrap: false,
+    supportsServiceBranchPaging: true,
+    supportsActorResourcePaging: true,
+    supportsAggregateBranchPaging: true,
+    acceptedOwnerReleases: [],
+  };
   preflightDeployment
     .mockReturnValueOnce(
       Effect.succeed({
         versionId,
         bootstrap: false,
-        supportsAggregateBranchPaging: true,
+        supportsAggregateBranchCheckpoints: true,
         supportsActorResourcePaging: true,
         supportsServiceBranchPaging: true,
         acceptedOwnerReleases: [],
@@ -664,7 +680,7 @@ it('recognizes the promoted SystemWorker while owner pin acceptance is pending',
       Effect.succeed({
         versionId,
         bootstrap: false,
-        supportsAggregateBranchPaging: true,
+        supportsAggregateBranchCheckpoints: true,
         supportsActorResourcePaging: true,
         supportsServiceBranchPaging: true,
         acceptedOwnerReleases: [pin],
@@ -677,22 +693,14 @@ it('recognizes the promoted SystemWorker while owner pin acceptance is pending',
         acceptedOwnerReleases: [pin],
       }),
     )
+    .mockReturnValueOnce(Effect.succeed(pagingIncumbent))
+    .mockReturnValueOnce(Effect.succeed(pagingIncumbent))
     .mockReturnValueOnce(
       Effect.succeed({
         versionId,
         bootstrap: false,
         supportsServiceBranchPaging: true,
-        acceptedOwnerReleases: [
-          { ...pin, release: { aggregateName: 'user', aggregateVersion: 1 } },
-        ],
-      }),
-    )
-    .mockReturnValueOnce(
-      Effect.succeed({
-        versionId,
-        bootstrap: false,
-        supportsServiceBranchPaging: true,
-        supportsAggregateBranchPaging: true,
+        supportsAggregateBranchCheckpoints: true,
         acceptedOwnerReleases: [],
       }),
     );
@@ -721,8 +729,11 @@ it('recognizes the promoted SystemWorker while owner pin acceptance is pending',
         'zerospin-deployment-preflight-rejected',
       );
       expect(JSON.stringify(aggregateRefusal.cause)).toContain(
-        'aggregate-branch-storage-reset-required',
+        'aggregate-branch-storage-unverified',
       );
+      expect(
+        yield* verifyServingSystem(workspace, deployment, intent),
+      ).toMatchObject({ versionId, acceptedOwnerReleases: [] });
       const actorRefusal = yield* verifyServingSystem(
         workspace,
         deployment,
@@ -824,7 +835,7 @@ it.each(['ready', 'stale version', 'wrong owner'])(
         return {
           versionId: servingVersion,
           bootstrap: false,
-          supportsAggregateBranchPaging: true,
+          supportsAggregateBranchCheckpoints: true,
           supportsActorResourcePaging: true,
           supportsServiceBranchPaging: true,
           acceptedOwnerReleases: [],
