@@ -1,6 +1,6 @@
 ---
 title: Glossary
-updated: 2026-11-25
+updated: 2026-11-27
 ---
 
 # Glossary
@@ -1780,6 +1780,18 @@ Connected Aggregate and Service definitions wrap the same pure session definitio
 - [`ServiceNode.ts`](../packages/core/src/ServiceNode/ServiceNode.ts)
 - [`makeSharedWorker.ts`](../packages/browser/src/makeSharedWorker.ts)
 - [Connected session recovery](./architecture/browser/bootstrapBrowserSession.md#connected-session-recovery) — defines authenticated recovery, preserving repair, bounded fallback and attachment coordination.
+
+## Connected user (design)
+
+A connected user is the person an app selects for its connected browser sessions.
+The app supplies its stable `userId`. Each Actor authenticates the supplied
+credentials and determines the claims for its own session. The app chooses the
+Aggregate address separately.
+
+Shopping shares one saved connected user across its tabs. When Shopping chooses
+offline use, only previously verified sessions referenced by that saved user can
+reopen. Closing all tabs preserves the selection. Switching users or explicitly
+signing out clears the previous user's resume references.
 
 ## SharedWorker host, owner and client
 
