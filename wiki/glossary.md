@@ -17,11 +17,15 @@ declaration. The upload handler owns the R2 binding.
 In the username example, the app-authored picker imports `upload` from
 `@zerospin/media-library/browser` and calls `upload({ session, file })`. The
 handler checks the grant on the authenticated session’s exact Actor release,
-takes the `aggregateId` from that session, and returns a ready `assetId`.
-Media Library exposes a handle for checking an asset’s readiness
-and ownership. The app author defines eligibility for each use. In username,
-`user@2.setAvatar` may select any ready image belonging to that User Aggregate,
-including an image from an earlier upload.
+takes the `aggregateId` from that session, reserves the asset, writes the bytes
+to R2, and marks the asset ready before returning its `assetId`. The module
+handles upload retries.
+
+Media Library exports its Service definition and a versioned contract that
+returns the asset’s recorded owning Aggregate, readiness, and content type.
+The app author chooses the Service release in `makeCommandOperation` and
+writes the continuation that uses those facts. In username, the User Aggregate
+can select any ready image it owns, including one from an earlier upload.
 
 ## Service contract extension
 
