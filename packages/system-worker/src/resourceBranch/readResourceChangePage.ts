@@ -25,7 +25,7 @@ export const resourcePageRequest = Schema.Struct({
       resourceId: Schema.NonEmptyString,
     }),
   ),
-  index: position,
+  index: Schema.UndefinedOr(position),
 });
 
 interface IMaterializationHead {

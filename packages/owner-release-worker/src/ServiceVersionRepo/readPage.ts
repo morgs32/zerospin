@@ -15,11 +15,9 @@ export function readPage(
   db: IDb,
   release: IAnyServiceRelease,
   cursor: IResourceBranchCursor | null,
-  minimumServiceIndex?: number,
+  minimumServiceIndex = 0,
 ) {
-  if (
-    !Schema.is(resourcePageRequest)({ cursor, index: minimumServiceIndex ?? 0 })
-  ) {
+  if (!Schema.is(resourcePageRequest)({ cursor, index: minimumServiceIndex })) {
     throw makeZerospinError('service-branch-cursor-invalid');
   }
   const { materializationHead } = serviceVersionRepoDbConfig.schema;
@@ -35,7 +33,7 @@ export function readPage(
     (materializedThrough, branchThrough) => {
       if (
         (release.branchFrom !== undefined && branchThrough === null) ||
-        materializedThrough < (minimumServiceIndex ?? 0)
+        materializedThrough < minimumServiceIndex
       ) {
         throw makeZerospinError({
           code: 'service-branch-predecessor-pending',

@@ -16,7 +16,7 @@ export function readPage(
   cursor: IResourceBranchCursor | null,
   aggregateIndex?: number,
 ) {
-  if (!Schema.is(resourcePageRequest)({ cursor, index: aggregateIndex ?? 0 })) {
+  if (!Schema.is(resourcePageRequest)({ cursor, index: aggregateIndex })) {
     throw makeZerospinError('aggregate-branch-cursor-invalid');
   }
   const { materializationHead } = aggregateVersionRepoDbConfig.schema;
