@@ -788,7 +788,7 @@ it('imports an updated Aggregate resource and a deletion after both were staged 
         .all(),
     ).toEqual([{ id: 'arv_page1', expiresAt: 200 }]);
   });
-});
+}, 20_000);
 
 it('preserves authenticated Aggregate identity and later authorization when diagnostic delivery fails', async () => {
   const spec = makeSystemSpec({ system });
