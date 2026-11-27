@@ -10,8 +10,11 @@ updated: 2026-11-27
 Media Library is an optional Zerospin module for uploading media. A System
 can install it for two named Services, such as `avatars` and `attachments`.
 In the proposed API, the System imports `makeMediaLibrary` from
-`@zerospin/media-library/server`, constructs each installation with its
-Service definition, and declares `modules: [avatars, attachments]`.
+`@zerospin/media-library/server` and declares `modules: [avatars, attachments]`.
+Each installation names its Service and R2 binding. For example,
+`makeMediaLibrary({ service: avatarsService, bucketBinding: 'AVATARS' })`
+uses the Wrangler `r2_buckets` entry whose `binding` is `AVATARS`. The app
+sets that entry’s physical `bucket_name` per deployment.
 An Actor release declares an upload grant for each Service it may use.
 For example, `capabilities: [avatars.capabilities.upload]` grants upload
 access to `avatars` alone. The grant is a plain declaration. Uploads use the
