@@ -18,10 +18,8 @@ import {
   SessionReady,
   useConnectedAggregateSession,
 } from '@zerospin/react';
-import { Effect } from 'effect';
 import workerUrl from './game.node.worker?sharedworker&url';
 import { applicationLayer } from './applicationLayer';
-import { credentialsSchema } from './gameV1';
 import { gameSessionDefinition } from './gameSessionDefinition';
 import { Board } from './Board';
 
@@ -32,11 +30,8 @@ export function GameView(props: {
   const { aggregateId, gameId } = props;
   const session = useConnectedAggregateSession(gameSessionDefinition, {
     sharedWorkerUrl: workerUrl,
-    credentialsSchema,
     layer: applicationLayer,
     aggregateId,
-    expectedClaims: { aggregateId, instanceId: gameId },
-    getCredentials: () => Effect.succeed({ instanceId: gameId }),
   });
   return (
     <SessionProvider session={session}>
@@ -53,8 +48,7 @@ export function GameView(props: {
 ```
 
 `Board` uses `useSession(gameSessionDefinition)` plus the query/staging logic in
-[the first-feature guide](/guides/build-first-feature). The anonymous credential
-scheme is suitable only for that demo. Connected layers provide API configuration
+[the first-feature guide](/guides/build-first-feature). Mount this view under a `ConnectedUserProvider` that supplies the verified guest account and its token callback. Connected layers provide API configuration
 and the definition's required Effect services. The handle's ready session retains
 the concrete supplied layer services.
 
@@ -62,7 +56,7 @@ The hook returns without suspending, opens resources after commit, and releases
 its generation on disable, replacement or unmount. `SessionProvider` always renders
 its children. `SessionReady` gates only database-dependent content, uses Suspense while loading and withdraws readers if readiness is lost. Its loading fallback defaults to null. The gate throws terminal errors to the nearest app error boundary.
 
-Update identity through options rather than keying the page. A resolver returning
+Declare the selected account on `ConnectedUserProvider` and the selected Aggregate address on the Aggregate hook. A resolver returning
 `null`, `undefined`, `false` or `''` disables the account session while the public
 shell and any independent guest session remain mounted. Refreshing `getCredentials`
 uses the latest committed callback. Authentication, readiness and guest/account
@@ -89,7 +83,7 @@ export const GameClient = dynamic(() => import('./GameIsland'), {
 });
 ```
 
-`GameIsland` is the default-exported component in your app that establishes the anonymous ID and renders `GameView`. Keep `ssr: false` in a Client Component, following [Next's client-only loading guidance](https://nextjs.org/docs/app/guides/lazy-loading#skipping-ssr). The server page imports `GameClient` and renders it; no session is initialized on the server.
+`GameIsland` is the default-exported component in your app that opens the guest account and renders `GameView`. Keep `ssr: false` in a Client Component, following [Next's client-only loading guidance](https://nextjs.org/docs/app/guides/lazy-loading#skipping-ssr). The server page imports `GameClient` and renders it; no session is initialized on the server.
 
 ## Bundle the application worker and WASM assets
 
@@ -101,7 +95,7 @@ Standalone hooks still receive their own SharedWorker URL and entry because the 
 
 ## Read, submit, and clean up
 
-Inside the island, use `useLiveQuery` for selected local rows and the standalone staging helpers for commands. Let the managed hook release its session on disable, replacement and unmount. For a non-React host, `makeConnectedAggregateSession({ definition, layer, sharedWorkerUrl, credentialsSchema, ...inputs })` creates the instance; explicitly await `initialize()` and eventually `dispose()`.
+Inside the island, use `useLiveQuery` for selected local rows and the standalone staging helpers for commands. Let the managed hook release its session on disable, replacement and unmount. For a non-React host, `makeConnectedAggregateSession({ definition, layer, sharedWorkerUrl, connectedUser, ...inputs })` creates the instance; explicitly await `initialize()` and eventually `dispose()`.
 
 Pass the managed hook's third `{ onFailure }` argument to display changed
 nonterminal command and possible-loss recovery notices. The framework installs

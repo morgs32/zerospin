@@ -1,4 +1,4 @@
-import { ensureZerospinError, makeZerospinError } from '@zerospin/error';
+import { ensureZerospinError } from '@zerospin/error';
 
 import { captureSessionInputs, sessionInputsEqual } from './sessionInputs.js';
 import {
@@ -22,33 +22,12 @@ export function makeManagedSession<
   let inputs: INPUTS | null = null;
   let selection: object | null = null;
   let observers: ISessionObservers | undefined;
-  let construct:
-    | ((inputs: INPUTS, readLatest: () => INPUTS) => SESSION)
-    | undefined;
+  let construct: ((inputs: INPUTS) => SESSION) | undefined;
   let active: {
     session: SESSION;
-    updateInputs(inputs: INPUTS): void;
     unsubscribe(): void;
   } | null = null;
   let closing: Promise<void> | undefined;
-  let authenticationCleared = false;
-  let authenticationSupported: boolean | undefined;
-  const authenticationClearers = new Set<() => Promise<void>>();
-  const clearAuthentication = async () => {
-    authenticationCleared = true;
-    if (
-      authenticationSupported === false &&
-      authenticationClearers.size === 0
-    ) {
-      throw makeZerospinError('standalone-authentication-unsupported');
-    }
-    await Promise.all(
-      [...authenticationClearers].map(async clear => {
-        await clear();
-        authenticationClearers.delete(clear);
-      }),
-    );
-  };
   const listeners = new Set<() => void>();
   let snapshot: IManagedSession<SESSION> = {
     definition,
@@ -56,7 +35,7 @@ export function makeManagedSession<
     isReady: false,
     error: null,
     session: null,
-    [sessionAttempt]: { session: null, generation, clearAuthentication },
+    [sessionAttempt]: { session: null, generation },
   };
   const publish = (next: IManagedSession<SESSION>) => {
     snapshot = next;
@@ -92,33 +71,22 @@ export function makeManagedSession<
       [sessionAttempt]: {
         session: null,
         generation: attempt,
-        clearAuthentication,
       },
     });
     if (!enabled) return;
     const start = () => {
       if (
         !mounted ||
-        authenticationCleared ||
         generation !== attempt ||
         inputs === null ||
         construct === undefined
       ) {
         return;
       }
-      let latest = inputs;
       try {
-        const session = construct(inputs, () => latest);
-        authenticationSupported =
-          typeof session.clearAuthentication === 'function';
-        if (session.clearAuthentication !== undefined) {
-          authenticationClearers.add(session.clearAuthentication.bind(session));
-        }
+        const session = construct(inputs);
         const owner = {
           session,
-          updateInputs: (value: INPUTS) => {
-            latest = value;
-          },
           unsubscribe: () => {},
         };
         active = owner;
@@ -143,7 +111,6 @@ export function makeManagedSession<
               [sessionAttempt]: {
                 session,
                 generation: attempt,
-                clearAuthentication,
               },
             });
           }
@@ -215,7 +182,7 @@ export function makeManagedSession<
     commit(props: {
       definition: SESSION['sessionDefinition'];
       inputs: INPUTS | null;
-      makeSession(inputs: INPUTS, readLatest: () => INPUTS): SESSION;
+      makeSession(inputs: INPUTS): SESSION;
       observers?: ISessionObservers;
     }) {
       const {
@@ -236,14 +203,10 @@ export function makeManagedSession<
       const changed =
         definition !== nextDefinition || !sessionInputsEqual(selection, next);
       inputs = nextInputs;
-      if (committed && !changed) {
-        if (active !== null && inputs !== null) active.updateInputs(inputs);
-        return;
-      }
+      if (committed && !changed) return;
       committed = true;
       definition = nextDefinition;
       selection = next;
-      authenticationCleared = false;
       replace();
     },
   };

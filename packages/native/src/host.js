@@ -361,6 +361,10 @@ import { mapValues } from 'es-toolkit';
       return this.parts.protocol;
     }
 
+    get hostname() {
+      return this.parts.hostname;
+    }
+
     set protocol(value) {
       this.parts.protocol = value;
     }

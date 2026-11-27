@@ -14,9 +14,9 @@ The canonical database uses `makeQueryDbVersion({ models })`, `makeActorIdentity
 
 ## Authenticate credentials on the server
 
-Credentials are the input to authentication; claims are the output. Shopping receives Clerk credentials and verifies them before deriving `clerkUserId`. It does not accept a user ID supplied by a browser as proof of identity.
+Credentials are the input to authentication; claims are the output. Shopping receives Clerk credentials and verifies them before deriving `userId`. It does not accept a user ID supplied by a browser as proof of identity.
 
-An authenticated browser session provides `getCredentials: () => Effect<Credentials>`. The callback can obtain a fresh token on each request. `expectedClaims` expresses the identity the UI expects; it cannot grant that identity. Aggregate inputs also provide the fixed `aggregateId`.
+The app selects a user through the connected-user provider and supplies a fresh-credentials callback. The Actor returns verified claims containing `userId`. Aggregate inputs also supply the independently selected `aggregateId`.
 
 At the Gateway, the browser calls the selected Aggregate Actor in two steps:
 
@@ -32,9 +32,9 @@ const session = await authenticatedActor.openSession({
 
 Opening the session checks the session definition against the running Aggregate release and invokes the authored Actor's `authorize` policy. The returned session handle can read the shopper's snapshot.
 
-Tic Tac Toe's credentials contain only an instance ID for its demonstration identity. That is appropriate for the sample game's access model and is not a production account authentication recipe. Follow [the authentication guide](/guides/authenticate) and [Shopping's verifier](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/verifyClerkIdentity.ts) for an authenticated application.
+Tic-Tac-Toe authenticates a guest token and restricts the requested game to its creator. A new game has a fresh address and the same guest user.
 
-An unauthenticated service explicitly declares `authentication: 'none'` and initializes with `claims`. Treat those claims as public selection inputs, never as verified account authority. Standalone sessions use local claims and have no server admission.
+Connected browser Actors require credential verification. Standalone sessions use local claims.
 
 ## Selections define the projection
 
@@ -62,7 +62,7 @@ Use three distinct checks:
 2. An actor's authorization and command rules restrict what the verified identity may do.
 3. Aggregate release guards enforce the owner policy against authoritative state.
 
-Shopping verifies that `aggregateId` equals the authenticated Clerk subject. Personal cart and purchase commands then execute only within that user aggregate. Checking a browser-hidden row, a disabled button, or `expectedClaims` cannot replace those rules.
+Shopping verifies that `aggregateId` equals the authenticated Clerk subject. Personal cart and purchase commands then execute only within that user aggregate.
 
 Declare scoped error schemas at their actual use sites: `ContractError` for contract failures, `ActorError` for actor policy, and `AggregateError` for aggregate policy. The runtime transports public failure data and recognizes it with the matching contract codecs; see [failures and recovery](/handbook/failures-and-recovery).
 

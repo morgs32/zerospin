@@ -11,7 +11,7 @@ export function peerSpikeRelay(): IPlugin {
   let relay: Awaited<ReturnType<typeof createLibp2p>> | undefined;
   return {
     name: 'peer-spike-relay',
-    apply: 'serve',
+    apply: (_config, env) => env.command === 'serve' && !env.isPreview,
     async config() {
       relay = await createLibp2p({
         addresses: { listen: ['/ip4/127.0.0.1/tcp/0/ws'] },

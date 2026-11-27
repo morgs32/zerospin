@@ -66,6 +66,7 @@ export const createAggregateSessionWebSocketTicketForAuthentication = makeFn(
   aggregateName: string;
   aggregateVersion: number;
   sessionName: string;
+  boundClaims?: Readonly<Record<string, unknown>> | undefined;
   aggregateSessionLock: IAggregateSessionLock;
   authentication: IAggregateAuthenticationRequest;
 }) {
@@ -76,6 +77,7 @@ export const createAggregateSessionWebSocketTicketForAuthentication = makeFn(
     aggregateName,
     aggregateVersion,
     sessionName,
+    boundClaims,
     aggregateSessionLock,
     authentication: request,
   } = props;
@@ -97,6 +99,7 @@ export const createAggregateSessionWebSocketTicketForAuthentication = makeFn(
       .openSession({
         sessionName,
         aggregateSessionLock,
+        ...(boundClaims === undefined ? {} : { expectedClaims: boundClaims }),
       }),
   );
   return yield* sessionApi.createWebSocketTicket();

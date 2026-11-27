@@ -17,13 +17,13 @@ export const catalogActorV1 = sdk.makeServiceActorRelease(
     exposedModels: db.models,
     identity: sdk.makeActorIdentity({
       claims: userClaims,
-      actorPath: RoutePattern.parse('/:clerkUserId'),
+      actorPath: RoutePattern.parse('/:userId'),
     }),
     authentication: {
       credentialsSchema: clerkCredentialsSchema,
       authenticate: ({ credentials }) =>
         verifyClerkIdentity(credentials).pipe(
-          Effect.map(clerkUserId => ({ clerkUserId })),
+          Effect.map(userId => ({ userId })),
         ),
     },
     contracts: {

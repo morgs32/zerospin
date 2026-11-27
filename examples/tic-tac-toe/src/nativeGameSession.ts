@@ -59,6 +59,28 @@ export async function initialize(input: unknown) {
       const promise = makeNativeSession({
         sessionDefinition,
         configuration,
+        getCredentials: async () => {
+          const { guestCookie } = configuration.credentials;
+          if (typeof guestCookie !== 'string') {
+            throw new Error('Guest credential missing.');
+          }
+          const response = await fetch(
+            'https://tic-tac-toe.zerospin.localhost/api/guest',
+            {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Cookie: '__Host-game-guest=' + guestCookie,
+              },
+              body: JSON.stringify({ userId: configuration.claims.userId }),
+            },
+          );
+          if (!response.ok) throw new Error('Unable to renew the game token.');
+          const { token } = Schema.decodeUnknownSync(
+            Schema.Struct({ token: Schema.NonEmptyString }),
+          )(await response.json());
+          return { token };
+        },
         changed: publish,
         signal: controller.signal,
       });

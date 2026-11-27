@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "zerospin:dev": "zerospin dev --port 12041",
+    "zerospin:dev": "node ../../scripts/prepare-example-signing-key.mjs && zerospin dev --port 12041",
     "storybook": "PORTLESS_PORT=443 PORTLESS_HTTPS=1 PORTLESS_WILDCARD=1 portless username.zerospin pnpm run storybook:app",
     "storybook:app": "storybook dev --host 127.0.0.1 --port $PORT --no-open --exact-port",
     "build-storybook": "storybook build --output-dir dist/storybook",
@@ -17,21 +17,22 @@
     "@zerospin/error": "workspace:*",
     "@zerospin/react": "workspace:*",
     "@zerospin/sdk": "workspace:*",
-    "effect": "4.0.2"
+    "effect": "4.0.2",
+    "jose": "6.2.3"
   },
   "devDependencies": {
     "@base-ui/react": "^1.9.0",
     "@fontsource-variable/inter": "^5.3.0",
     "@storybook/react-vite": "10.6.1",
-    "@zerospin/cli": "workspace:*",
-    "wrangler": "4.152.0",
     "@types/node": "^25.9.4",
     "@types/react": "^19.2.17",
     "@types/react-dom": "^19.2.3",
+    "@zerospin/cli": "workspace:*",
     "react": "19.2.7",
     "react-dom": "19.2.7",
     "storybook": "10.6.1",
-    "vite": "^8.0.11"
+    "vite": "^8.0.11",
+    "wrangler": "4.152.0"
   },
   "nx": {
     "targets": {

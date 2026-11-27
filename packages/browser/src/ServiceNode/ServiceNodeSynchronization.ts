@@ -73,6 +73,7 @@ type IConnectionError =
   | ITicketError
   | IFrameworkError;
 const pushFailure = nodeRpcErrorFor([
+  'node-authentication-cancelled',
   'node-offline',
   'node-admission-uncertain',
   'node-signed-out',
@@ -120,6 +121,7 @@ export class ServiceNodeSynchronization {
     >,
     readonly request: IServiceNodeRequest,
     readonly authentication: IServiceNodeAuthentication,
+    readonly sendForCurrentUser: (send: () => void) => Promise<void>,
     readonly recover?: (failure: unknown, nodeId?: string) => Promise<boolean>,
     readonly checkHistory?: (
       verified: IVerifiedServiceAdmission,
@@ -337,7 +339,11 @@ export class ServiceNodeSynchronization {
       const registration = yield* Effect.tryPromise({
         try: () =>
           attempt.wait(
-            serviceNodeNetwork(this.request, admission).register(
+            serviceNodeNetwork(
+              this.request,
+              admission,
+              verified.identity.claims,
+            ).register(
               before.metadata.nodeId,
               false,
               verified.developmentHistory?.id,
@@ -351,6 +357,7 @@ export class ServiceNodeSynchronization {
       const ticket = yield* serviceNodeNetwork(
         this.request,
         admission,
+        verified.identity.claims,
       ).ticketProgram();
       if (!attempt.active()) return;
       yield* Effect.tryPromise({
@@ -502,6 +509,7 @@ export class ServiceNodeSynchronization {
                     serviceNodeNetwork(
                       this.request,
                       verified.admission,
+                      verified.identity.claims,
                     ).register(
                       before.metadata.nodeId,
                       false,
@@ -550,6 +558,7 @@ export class ServiceNodeSynchronization {
                     serviceNodeNetwork(
                       this.request,
                       verified.admission,
+                      verified.identity.claims,
                     ).register(
                       before.metadata.nodeId,
                       false,
@@ -785,26 +794,39 @@ export class ServiceNodeSynchronization {
                       reject(error);
                     },
                   };
-                  socket.send(
-                    JSON.stringify({
-                      type: 'pushServiceCommand',
-                      command: {
-                        id,
-                        commandName,
-                        payload,
-                        contractVersion,
-                        serviceName: command.serviceName,
-                        serviceVersion: this.request.serviceVersion,
-                        kind: 'actor',
-                        actorName,
-                        actorVersion,
-                        claims,
-                        sessionName,
-                        nodeId,
-                        pushIndex,
-                      },
-                    }),
-                  );
+                  void this.sendForCurrentUser(() => {
+                    if (
+                      this.stopped ||
+                      this.socket !== socket ||
+                      signal.aborted
+                    ) {
+                      throw makeZerospinError('node-signed-out');
+                    }
+                    socket.send(
+                      JSON.stringify({
+                        type: 'pushServiceCommand',
+                        command: {
+                          id,
+                          commandName,
+                          payload,
+                          contractVersion,
+                          serviceName: command.serviceName,
+                          serviceVersion: this.request.serviceVersion,
+                          kind: 'actor',
+                          actorName,
+                          actorVersion,
+                          claims,
+                          sessionName,
+                          nodeId,
+                          pushIndex,
+                        },
+                      }),
+                    );
+                  }).catch(error => {
+                    clearTimeout(timeout);
+                    if (this.pending?.command === command) this.pending = null;
+                    reject(error);
+                  });
                 });
                 if (manual) {
                   return { status: 'pushed' as const };

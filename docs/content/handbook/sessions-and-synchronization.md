@@ -126,9 +126,9 @@ The SharedWorker hosts AggregateNode or ServiceNode shared by the complete sessi
 
 ## Retain identity for the whole lifetime
 
-Authenticated instances supply a credential callback; refresh its implementation when tokens rotate. An identity or owner change requires a new instance. Update managed React hook options with the aggregate/resource and account identity; the hook revokes the old capability and replaces its internal generation without keying public UI.
+Pass the stable user ID and credential callback to the connected-user provider. Aggregate sessions also supply their resource address. A new address replaces that session. A new selected user retires their predecessor’s sessions across the origin.
 
-`dispose()` revokes readiness synchronously before completing asynchronous cleanup. Do not retain a session from an unmounted owner and keep calling it. `clearAuthentication()` is available on authenticated aggregate/service facades and revokes their authentication; it does not retarget them to a different account.
+`dispose()` releases the facade. To clear the saved user and revoke every offline resume reference for the origin, call `clearConnectedUser()`.
 
 A standalone session has local claims, backup identity, and optional seeded resources. Its `reset()` clears its standalone state and fences the earlier Node incarnation, including pending journal recovery. It has no server admission or server-confirmed execution. Aggregate and Service Agent sessions observe a registered Agent release without staging or scheduling behavior; see [Studio and agents](/guides/studio).
 

@@ -6,18 +6,13 @@ import type {
   ISessionId,
 } from '@zerospin/core/aggregateSession/types';
 import { assertSessionClaims } from '@zerospin/core/identity/assertSessionClaims';
-import type { ISessionInitialization } from '@zerospin/core/identity/types';
 import { PublishableKey } from '@zerospin/core/services/PublishableKey';
 import { ZerospinApiUrl } from '@zerospin/core/services/ZerospinApiUrl';
 import type { IAggregateSessionReplayRequirements } from '@zerospin/core/sessionExecution/requirements';
 import { coreAbbreviations } from '@zerospin/core/utils/coreAbbreviations';
 import { encodeRpcOutcome } from '@zerospin/core/utils/encodeRpcOutcome';
 import { zerospinDevtoolsStore } from '@zerospin/devtools/zerospinDevtoolsStore';
-import {
-  ensureZerospinError,
-  makeZerospinError,
-  type IAnyError,
-} from '@zerospin/error';
+import { makeZerospinError, type IAnyError } from '@zerospin/error';
 import { readSpanTraceContext, TelemetryBatchSchema } from '@zerospin/logger';
 import { makeIdFromAbbreviation } from '@zerospin/shapes';
 import * as Cause from 'effect/Cause';
@@ -27,11 +22,14 @@ import * as Layer from 'effect/Layer';
 import * as Redacted from 'effect/Redacted';
 import * as Schema from 'effect/Schema';
 
-import { aggregateSessionDiscovery } from './AggregateNode/aggregateSessionDiscovery.ts';
 import { makeConnectedAggregateConnection } from './AggregateNode/makeConnectedAggregateConnection.ts';
 import { applicationLayer as getApplicationLayer } from './browserSession/applicationLayer.ts';
-import { makeCredentialsAdmissionProvider } from './browserSession/makeCredentialsAdmissionProvider';
 import type { IBrowserSessionInitializeOptions } from './browserSession/types.ts';
+import {
+  readConnectedUser,
+  subscribeConnectedUser,
+  type IConnectedUserBinding,
+} from './connectedUser.ts';
 import { makeSessionLifecycle } from './makeSessionLifecycle';
 import { openAggregateSessionReplica } from './sessionReplica/openAggregateSessionReplica.ts';
 import type { ISessionRuntimeServices } from './sessionRuntime.ts';
@@ -39,10 +37,9 @@ import type { ISessionRuntimeServices } from './sessionRuntime.ts';
 export type IConnectedAggregateSessionInputs<
   D extends IAggregateSessionDefinition,
   L extends Layer.Layer<never, IAnyError, never>,
-  C extends Schema.Codec<unknown, unknown>,
 > = {
   sharedWorkerUrl: string;
-  credentialsSchema: C;
+  connectedUser: IConnectedUserBinding;
   layer: L &
     Layer.Layer<
       | PublishableKey
@@ -56,32 +53,26 @@ export type IConnectedAggregateSessionInputs<
     >;
   aggregateId: string;
   diagnostics?: boolean;
-} & ISessionInitialization<D['claimsSchema'], C>;
+};
 
 /** Construct a cold connected aggregate; the pure declaration stays separate from host wiring. */
 export function makeConnectedAggregateSession<
   const D extends IAggregateSessionDefinition,
   L extends Layer.Layer<never, IAnyError, never>,
-  const C extends Schema.Codec<unknown, unknown>,
 >(
-  props: { definition: D } & IConnectedAggregateSessionInputs<D, L, C>,
+  props: { definition: D } & IConnectedAggregateSessionInputs<D, L>,
 ): IAggregateSession<D, ISessionRuntimeServices | Layer.Success<L>> & {
   readonly systemName: D['systemName'];
   readonly claimsSchema: D['claimsSchema'];
-  readonly credentialsSchema: C;
   initialize(options?: IBrowserSessionInitializeOptions): Promise<void>;
   dispose(): Promise<void>;
-  clearAuthentication(): Promise<void>;
 } {
   const {
     definition,
     layer: suppliedLayer,
     sharedWorkerUrl,
-    credentialsSchema,
+    connectedUser,
     aggregateId: requestedAggregateId,
-    claims,
-    getCredentials,
-    expectedClaims,
     diagnostics = false,
   } = props;
   const aggregateId = Schema.decodeUnknownSync(Schema.String)(
@@ -89,12 +80,11 @@ export function makeConnectedAggregateSession<
   );
   const { claimsSchema, systemName } = definition;
   if (
-    !Schema.isSchema(credentialsSchema) ||
     suppliedLayer === undefined ||
     !Schema.is(Schema.NonEmptyString)(sharedWorkerUrl)
   ) {
     throw new Error(
-      'Connected aggregate sessions require valid credentials, a layer and a SharedWorker URL',
+      'Connected aggregate sessions require a layer and a SharedWorker URL',
     );
   }
   const layer = getApplicationLayer(suppliedLayer);
@@ -115,35 +105,21 @@ export function makeConnectedAggregateSession<
     infrastructure: Layer.empty,
     onDispose: () => coreSession.release(),
   });
-  let clearConnectionAuthentication: (() => Promise<void>) | undefined;
-  let authenticationCleared = false;
-  let clearingAuthentication: Promise<void> | undefined;
-  const admission = makeCredentialsAdmissionProvider({
-    claimsSchema,
-    credentialsSchema,
-    initialization: {
-      ...(claims === undefined ? {} : { claims }),
-      ...(getCredentials === undefined ? {} : { getCredentials }),
-      ...(expectedClaims === undefined ? {} : { expectedClaims }),
-    },
-  });
+  let unsubscribe: (() => void) | undefined;
   let authenticatedClaims: Readonly<Record<string, unknown>> | undefined;
-  let authenticationHost:
-    | { apiUrl: string; publishableKey: string }
-    | undefined;
-  if (
-    admission.claims !== undefined &&
-    admission.claims.aggregateId !== aggregateId
-  ) {
-    throw makeZerospinError('session-aggregate-selection-mismatch');
-  }
   let registeredSessionId: ISessionId | null = null;
   const initialize = (
     options?: IBrowserSessionInitializeOptions,
   ): Promise<void> => {
-    if (authenticationCleared) {
-      return Promise.reject(makeZerospinError('node-signed-out'));
-    }
+    unsubscribe ??= subscribeConnectedUser(() => {
+      void readConnectedUser()
+        .then(async selection => {
+          if (selection.revision > connectedUser.revision) await dispose();
+        })
+        .catch(error =>
+          coreSession.reportFailure({ origin: 'session', error }),
+        );
+    });
     return lifecycle.initialize(({ execution, signal }) =>
       Effect.gen(function* () {
         const sessionId = yield* makeIdFromAbbreviation({
@@ -171,10 +147,6 @@ export function makeConnectedAggregateSession<
           const span = diagnostics ? yield* Effect.currentSpan : null;
           const apiUrl = yield* ZerospinApiUrl;
           const publishableKey = Redacted.value(yield* PublishableKey);
-          authenticationHost = { apiUrl, publishableKey };
-          if (authenticationCleared) {
-            return yield* makeZerospinError('node-signed-out');
-          }
           const startupDiagnostics: Parameters<
             typeof makeConnectedAggregateConnection
           >[0]['diagnostics'] =
@@ -224,24 +196,24 @@ export function makeConnectedAggregateSession<
           const connection = makeConnectedAggregateConnection({
             signal,
             aggregateId,
+            userId: connectedUser.userId,
+            revision: connectedUser.revision,
+            offline: connectedUser.getCredentials === undefined,
             getAdmission: () =>
               execution.runPromise(
-                Effect.suspend(() =>
-                  authenticationCleared
-                    ? makeZerospinError('node-signed-out')
-                    : admission.getAdmission(),
+                Effect.suspend(
+                  () =>
+                    connectedUser.getCredentials?.() ??
+                    Effect.fail(
+                      makeZerospinError('node-credentials-unavailable'),
+                    ),
                 ).pipe(
-                  Effect.tap(() =>
-                    authenticationCleared
-                      ? makeZerospinError('node-signed-out')
-                      : Effect.void,
-                  ),
-                  Effect.map(request => ({ ...request, aggregateId })),
+                  Effect.map(credentials => ({ aggregateId, credentials })),
                   encodeRpcOutcome,
                 ),
               ),
             sharedWorkerUrl,
-            expectedClaims: authenticatedClaims ?? admission.claims,
+            boundClaims: authenticatedClaims,
             retryConnection: options?.retryConnection,
             onProtocolFailure: error => {
               if (!signal.aborted) {
@@ -259,15 +231,13 @@ export function makeConnectedAggregateSession<
               lock: makeAggregateSessionSpec(definition).aggregateSessionLock,
             },
           });
-          clearConnectionAuthentication = () =>
-            Effect.runPromise(connection.clearAuthentication);
           const replica = yield* openAggregateSessionReplica({
             session: coreSession,
             sessionId,
             execution,
             reportFailure: coreSession.reportFailure,
             signal,
-            expectedClaims: authenticatedClaims ?? admission.claims,
+            boundClaims: authenticatedClaims,
             onAuthenticatedClaims: claims => {
               if (claims.aggregateId !== aggregateId) {
                 throw makeZerospinError('session-aggregate-selection-mismatch');
@@ -331,6 +301,8 @@ export function makeConnectedAggregateSession<
     );
   };
   const dispose = (): Promise<void> => {
+    unsubscribe?.();
+    unsubscribe = undefined;
     if (registeredSessionId !== null) {
       zerospinDevtoolsStore
         .getState()
@@ -339,77 +311,10 @@ export function makeConnectedAggregateSession<
     }
     return lifecycle.dispose();
   };
-  const clearAuthentication = (): Promise<void> => {
-    authenticationCleared = true;
-    if (clearingAuthentication !== undefined) return clearingAuthentication;
-    clearingAuthentication = (async () => {
-      let failure: { error: unknown } | undefined;
-      try {
-        await clearConnectionAuthentication?.();
-      } catch (error) {
-        failure ??= { error };
-      }
-      try {
-        await dispose();
-      } catch (error) {
-        failure ??= { error };
-      }
-      try {
-        const knownClaims = authenticatedClaims ?? admission.claims;
-        if (knownClaims === undefined) {
-          throw makeZerospinError({
-            code: 'session-authentication-identity-unavailable',
-            message:
-              'Provide expectedClaims to clear authentication before a session has authenticated.',
-          });
-        }
-        // Discovery revocation outlives execution and keeps its captured host identity.
-        const host = (authenticationHost ??= await Effect.runPromise(
-          Effect.gen(function* () {
-            return {
-              apiUrl: yield* ZerospinApiUrl,
-              publishableKey: Redacted.value(yield* PublishableKey),
-            };
-          }).pipe(Effect.provide(suppliedLayer)),
-        ));
-        await aggregateSessionDiscovery.update(
-          {
-            ...host,
-            systemName,
-            aggregateName: definition.aggregateName,
-            aggregateVersion: definition.aggregateVersion,
-            sessionName: definition.sessionName,
-            lock: makeAggregateSessionSpec(definition).aggregateSessionLock,
-          },
-          knownClaims,
-          aggregateId,
-          0,
-          false,
-        );
-      } catch (error) {
-        failure ??= {
-          error: ensureZerospinError({
-            code: 'node-discovery-incomplete',
-            error,
-          }),
-        };
-      }
-      if (failure !== undefined) {
-        throw failure.error;
-      }
-    })().finally(() => {
-      clearingAuthentication = undefined;
-    });
-    return clearingAuthentication;
-  };
-
-  // Browser methods extend the stable core session shared with DevTools.
   return Object.assign(coreSession, {
     systemName,
     claimsSchema,
-    credentialsSchema,
     initialize,
     dispose,
-    clearAuthentication,
   });
 }

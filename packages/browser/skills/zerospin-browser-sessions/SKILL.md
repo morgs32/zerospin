@@ -47,11 +47,10 @@ apply its model-data invariant throughout this task.
    execution layer. Keep host-only imports out of that graph.
 2. Construct each independent owner with
    the concrete constructor with `{ definition, layer, ...hostAndInstanceInputs }`. Construction is cold. Aggregate selection, claims,
-   expected claims, seed resources and backup path remain fixed. Create another
-   instance to change identity. Connected `getCredentials` returns an Effect
-   that acquires fresh credentials; `expectedClaims` asserts server admission
-   identity, without authenticating it. First authenticated full claims remain
-   fixed even across disposal/reinitialization.
+   seed resources and backup path remain fixed. Connected sessions take a
+   selected-user binding with user ID, revision and optional credential callback.
+   An online snapshot must verify that user ID. Offline mode resolves only an
+   eligible resume reference at the current revision.
    Connected browser storage and discovery use the complete authenticated
    `sessionKey` independently of the compiled runtime hash. Executable routing
    and artifact checks remain versioned. First adoption of this migration-aware
@@ -62,15 +61,12 @@ apply its model-data invariant throughout this task.
    Changed locked model, contract or claims-schema facts select fresh storage;
    the same scope, path and lock reopen their retained partition. Incidental
    claims values outside the path and runtime/build identity do not split it.
-3. When the browser explicitly reports offline, connected Aggregate/Service
-   sessions may reopen one eligible previously verified identity using the exact
-   authored definition and expected full claims, without requesting online
-   credentials. Existing local models and staging remain available; no partition
-   is created offline. A credential deadline may also reopen that same eligible
-   local identity without declaring the backend unreachable. Local sign-out
-   invalidates eligibility. Synchronization
-   acquires fresh credentials and server proof after reconnection before sending
-   pending commands; offline access never grants backend authority.
+3. A connected Aggregate or Service opens offline only when the app supplies
+   an offline connected-user binding. Resolve the saved user's exact session
+   reference and check its revision before exposing local data. Missing
+   references fail that session. Credential failures on an online binding
+   report the requesting session's error. Before sending pending commands,
+   synchronization requires fresh proof matching the full Node identity.
 
    After a whole local-development System reset, connected browsers verify the
    retained Node's producer registration before delivery. A missing registration
@@ -160,10 +156,8 @@ optionsOrResolver)`, publish its handle through `SessionProvider`, and gate only
    transport, Node retention or background delivery.
    Initialization failures preserve their original error after cleanup. Reinitializing
    the same facade retains identity and waits for prior shutdown. For deliberate
-   connected sign-out, await `clearAuthentication()` before signing out the
-   identity provider. Clearing retires the facade and revokes its exact remembered
-   identity even before readiness or after failure/disposal. Credential sessions
-   need complete `expectedClaims` to revoke before their first authentication.
+   connected sign-out, await `clearConnectedUser()` before signing out the
+   identity provider. Clearing invalidates all origin-wide resume references.
 5. Read lifecycle and errors from the same `session.store`: `status` is `idle`,
    `initializing`, `ready`, `disposed` or `failed`; `failure` is the latest
    reported `IZerospinError` or null. Lazy runtime acquisition alone stays idle.

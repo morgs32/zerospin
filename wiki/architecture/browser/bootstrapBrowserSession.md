@@ -222,20 +222,20 @@ sequenceDiagram
 2. Validate artifact/version readiness independently of authenticated storage ownership.
    - [`makeConnectedAggregateConnection.ts:324-344`](../../../packages/browser/src/AggregateNode/makeConnectedAggregateConnection.ts#L324-L344) — checks the executable artifact and compiled version, then ends the handshake deadline before attachment.
    - [`makeAggregateSharedWorker.ts:262-266`](../../../packages/browser/src/AggregateNode/makeAggregateSharedWorker.ts#L262-L266) — returns build identity without acquiring a Node database lease.
-3. Send unverified request/selection inputs, optional expected claims and the page's admission and tab-journal callbacks.
-   - [`makeConnectedAggregateConnection.ts:350-390`](../../../packages/browser/src/AggregateNode/makeConnectedAggregateConnection.ts#L350-L390) — constructs the request attachment without page-verified claims, discovery revision or online status.
+3. Send unverified request/selection inputs, selected user ID, revision, offline mode and the page's admission and tab-journal callbacks.
+   - [`makeConnectedAggregateConnection.ts:350-390`](../../../packages/browser/src/AggregateNode/makeConnectedAggregateConnection.ts#L350-L390) — constructs the request attachment with the connected-user binding.
 4. Delegate this port's attachment under its cancellation lifetime.
    - [`AggregateSharedWorkerApi.ts:63-85`](../../../packages/browser/src/AggregateNode/AggregateSharedWorkerApi.ts#L63-L85) — decodes attachment input and supplies the port lifetime to its attachment procedure.
    - [`attach.ts:82-92`](../../../packages/browser/src/AggregateNode/attach/attach.ts#L82-L92) — invokes the retained host with that attachment's credential callback and cancellation signal.
 5. Check the exact declaration, lock and routing key before reading the discovery revision or asking for credentials.
    - [`makeAggregateSharedWorker.ts:148-161`](../../../packages/browser/src/AggregateNode/makeAggregateSharedWorker.ts#L148-L161) — validates the registered request, rejects routing mismatch and starts host-owned discovery.
    - [`makeServiceSharedWorker.ts:165-178`](../../../packages/browser/src/ServiceNode/makeServiceSharedWorker.ts#L165-L178) — performs the explicit Service declaration/routing checks and discovery call.
-6. When the browser is explicitly offline, resolve one eligible previously verified identity using exact expected claims; do not request online credentials.
-   - [`resolveAggregateNode.ts:25-81`](../../../packages/browser/src/AggregateNode/resolveAggregateNode.ts#L25-L81) — validates expected claims, finds the remembered identity and preserves aggregate selection.
+6. For an explicitly offline binding, read the saved reference for this exact session request and revision.
+   - [`resolveAggregateNode.ts:25-81`](../../../packages/browser/src/AggregateNode/resolveAggregateNode.ts#L25-L81) — checks the selected user, finds the remembered identity and preserves aggregate selection.
    - [`resolveServiceNode.ts:25-73`](../../../packages/browser/src/ServiceNode/resolveServiceNode.ts#L25-L73) — finds the eligible Service identity and returns an offline resolution.
 7. While online, obtain only this attachment's credentials and request its authenticated snapshot with no producer ID.
    - [`resolveAggregateNode.ts:100-160`](../../../packages/browser/src/AggregateNode/resolveAggregateNode.ts#L100-L160) — bounds credential acquisition, checks the requested aggregate ID and verifies snapshot claims.
-   - [`resolveServiceNode.ts:76-128`](../../../packages/browser/src/ServiceNode/resolveServiceNode.ts#L76-L128) — bounds the Service callback and checks expected claims after the snapshot response.
+   - [`resolveServiceNode.ts:76-128`](../../../packages/browser/src/ServiceNode/resolveServiceNode.ts#L76-L128) — bounds the Service callback and checks verified user identity after the snapshot response.
 8. Return complete identity and revision, including reusable snapshot proof only for the online branch. Classified backend unavailability may instead resolve the remembered identity.
    - [`resolveAggregateNode.ts:161-172`](../../../packages/browser/src/AggregateNode/resolveAggregateNode.ts#L161-L172) — retains the baseline/environment and producing admission callback in the online resolution.
    - [`resolveServiceNode.ts:129-140`](../../../packages/browser/src/ServiceNode/resolveServiceNode.ts#L129-L140) — retains Service's verified admission for later ticket reuse.
@@ -414,7 +414,7 @@ For connected sessions, the last pending or published reference to an authentica
 - [`makeWorkerConnections.ts:81-120`](../../../packages/browser/src/Node/makeWorkerConnections.ts#L81-L120) — removes raw clients and starts connection-group closure on the last departure.
 - [`closeNodeStorageOwner.ts:12-29`](../../../packages/browser/src/Node/closeNodeStorageOwner.ts#L12-L29) — attempts prerequisite cleanup phases and releases namespace ownership only after their success.
 
-Connected host names contain the compiled executable version and request `routingKey`; their database and exclusive-lease namespaces use the complete authenticated `sessionKey` independently of that executable version. Sign-out closes the matching identity's acquisition gate before awaits, invalidates its discovery eligibility, attempts signed-out delivery to live subscribers with a one-second bound, then revokes attachments and drains that owner. Revision rechecks reject snapshots started before invalidation. A signed-out facade cannot use focus/pageshow to rediscover its identity; new attachments authenticate separately.
+Connected host names contain the compiled executable version and request `routingKey`; their database and exclusive-lease namespaces use the complete authenticated `sessionKey` independently of that executable version. Switch or sign-out changes the origin's selected user and revision and clears resume references atomically. Connected hosts retire the old revision and drain its attachments. Revision rechecks reject snapshots started before invalidation. A signed-out facade cannot use focus/pageshow to rediscover its identity; new attachments authenticate separately.
 
 - [`nodeStorageNamespaces.ts:2-6`](../../../packages/browser/src/Node/nodeStorageNamespaces.ts#L2-L6) — constructs stable connected database and lease namespaces from the authenticated key.
 - [`makeAggregateWorkerRuntime.ts:1015-1029`](../../../packages/browser/src/AggregateNode/makeAggregateWorkerRuntime.ts#L1015-L1029) — runs identity-gated revocation, invalidates eligibility and notifies published attachments before detachment.

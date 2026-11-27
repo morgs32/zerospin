@@ -37,3 +37,12 @@ export type {
   IAgentSessionFactory,
   IAgentSessionFactories,
 } from './agentNodeBrowser/agentSessionFactories.ts';
+export {
+  clearConnectedUser,
+  readConnectedUser,
+  selectConnectedUser,
+  subscribeConnectedUser,
+  type IConnectedUserAuth,
+  type IConnectedUserBinding,
+  type IConnectedUserSelection,
+} from './connectedUser.ts';

@@ -55,9 +55,9 @@ Open [the local board](http://localhost:3020). The API listens on port **3006**,
 1. Choose **Start game**. `createGame` creates one game row in the local projection.
 2. Choose an empty square. `playX` predicts X's move synchronously and changes the displayed turn to O.
 3. Wait for O. Authoritative execution schedules `playExternalOMove`; the backend chooses a square and publishes the resulting row back to the session.
-4. Finish the game. A completed game schedules no additional computer move. Choose **New game** to create a fresh anonymous identity.
+4. Finish the game. A completed game schedules no additional computer move. Choose **New game** to open a fresh game as the same guest.
 
-The example stores its anonymous identity in localStorage. Anyone who knows that identity can play its human turn; this is a learning example, not an account authentication recipe. The backend opponent is retained work and can finish after the tab closes. Reopening the same game catches up with that work.
+The backend verifies a guest credential and permits the creating guest to open their game. The backend opponent can finish its move after the tab closes. Reopening the game catches up with that work.
 
 ## Find the application pieces
 

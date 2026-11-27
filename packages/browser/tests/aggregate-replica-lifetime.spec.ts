@@ -1,5 +1,7 @@
 import { describe, expect, it } from '@effect/vitest';
+import { makeSessionFailureObserver } from '@zerospin/browser/Node/makeSessionFailureObserver';
 import { makeAggregatePendingReader } from '@zerospin/browser/sessionReplica/makeAggregatePendingReader';
+import { makeAggregateReplicaReceiver } from '@zerospin/browser/sessionReplica/makeAggregateReplicaReceiver';
 import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
 import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
 import type { IAggregateNodeSnapshot } from '@zerospin/core/AggregateNode/AggregateNode';
@@ -34,8 +36,6 @@ import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
 
 import { openTestDb } from '../../../tests/support/openTestDb.ts';
-import { makeSessionFailureObserver } from '../src/Node/makeSessionFailureObserver.ts';
-import { makeAggregateReplicaReceiver } from '../src/sessionReplica/makeAggregateReplicaReceiver.ts';
 
 const counterV1 = makeModelVersion(
   defineModel({ name: 'counter', abbreviation: 'cnt' }),
@@ -236,7 +236,7 @@ function openFixture() {
       originatingCommands,
       observer,
       current,
-      expectedClaims: admittedClaims,
+      boundClaims: admittedClaims,
       onAuthenticatedClaims: claims => {
         authenticated.push(structuredClone(claims));
         claimsHook(claims);
@@ -277,7 +277,7 @@ describe('Aggregate browser replica claims, notifications and lifetimes', () => 
     Effect.gen(function* () {
       const fixture = yield* openFixture();
       const initial = initialView();
-      yield* Effect.promise(() => fixture.receiver.view(initial));
+      yield* Effect.sync(() => fixture.receiver.view(initial));
       fixture.originatingCommands.set('cmd_rejected', 'increment');
       const failure = yield* encodeError(
         makeZerospinError('node-push-blocked'),
@@ -306,7 +306,7 @@ describe('Aggregate browser replica claims, notifications and lifetimes', () => 
         const fixture = yield* openFixture();
         const { receiver, session, replica, execution } = fixture;
         const initial = initialView();
-        yield* Effect.promise(() => receiver.view(initial));
+        yield* Effect.sync(() => receiver.view(initial));
         const initialized = session.store.getState().initialized;
         if (initialized === null) throw new Error('Expected ready replica');
         const staged = execution.runSync(
@@ -327,8 +327,8 @@ describe('Aggregate browser replica claims, notifications and lifetimes', () => 
           .all();
         yield* Effect.promise(() => receiver.reset({ preservePending: true }));
         expect(session.store.getState().initialized).toBeNull();
-        yield* Effect.promise(() => receiver.view(initial));
-        yield* Effect.promise(() => receiver.attachmentReady());
+        yield* Effect.sync(() => receiver.view(initial));
+        yield* Effect.sync(() => receiver.attachmentReady());
         expect(
           replica.db.select().from(replica.dbConfig.schema.commands).all(),
         ).toEqual(originals);
@@ -354,7 +354,7 @@ describe('Aggregate browser replica claims, notifications and lifetimes', () => 
         const initial = initialView();
         const beforeClaims = readStorage();
         const beforeStore = session.store.getState();
-        const mismatch = yield* Effect.tryPromise({
+        const mismatch = yield* Effect.try({
           try: () =>
             receiver.view({
               ...initial,
@@ -386,7 +386,7 @@ describe('Aggregate browser replica claims, notifications and lifetimes', () => 
           Object.assign(claims, { memberId: 'observer-mutation' });
           return undefined;
         });
-        yield* Effect.promise(() => receiver.view(initial));
+        yield* Effect.sync(() => receiver.view(initial));
         expect(initial.identity.claims).toEqual(admittedClaims);
         expect(session.store.getState().initialized?.claims).toEqual(
           admittedClaims,
@@ -396,7 +396,7 @@ describe('Aggregate browser replica claims, notifications and lifetimes', () => 
         const beforeIdentity = readStorage();
         const boundStore = session.store.getState();
         const outboxBeforeIdentity = [...fixture.outboxEvents];
-        const conflict = yield* Effect.tryPromise({
+        const conflict = yield* Effect.try({
           try: () =>
             receiver.view({
               ...initial,
@@ -511,7 +511,7 @@ describe('Aggregate browser replica claims, notifications and lifetimes', () => 
             nodeState: { outcomeIndex: 1 },
           });
         });
-        yield* Effect.promise(() => receiver.view(finalized));
+        yield* Effect.sync(() => receiver.view(finalized));
         expect(fixture.reports).toHaveLength(1);
         expect(fixture.reports[0]).toMatchObject({
           origin: 'command',
@@ -520,7 +520,7 @@ describe('Aggregate browser replica claims, notifications and lifetimes', () => 
         expect(fixture.originatingCommands.has(commandId)).toBe(false);
         expect(session.store.getState().status).toBe('ready');
         const settled = readStorage();
-        yield* Effect.promise(() => receiver.view(finalized));
+        yield* Effect.sync(() => receiver.view(finalized));
         expect(readStorage()).toEqual(settled);
         expect(fixture.reports).toHaveLength(1);
         yield* receiver.retainCoordinates([
@@ -532,7 +532,7 @@ describe('Aggregate browser replica claims, notifications and lifetimes', () => 
             pushIndex: 1,
           },
         ]);
-        yield* Effect.promise(() => receiver.view(finalized));
+        yield* Effect.sync(() => receiver.view(finalized));
         expect(fixture.originatingCommands.size).toBe(0);
         expect(fixture.reports).toHaveLength(1);
 
@@ -554,7 +554,7 @@ describe('Aggregate browser replica claims, notifications and lifetimes', () => 
             encodeCommand({ contract: increment, command: inherited }),
           ),
         );
-        yield* Effect.promise(() =>
+        yield* Effect.sync(() =>
           receiver.view({
             ...finalized,
             nodeIndex: 4,
@@ -597,7 +597,7 @@ describe('Aggregate browser replica claims, notifications and lifetimes', () => 
         ).toMatchObject({ aggregateIndex: 2, inverseOperations: null });
 
         yield* Effect.promise(() => receiver.reset());
-        yield* Effect.promise(() =>
+        yield* Effect.sync(() =>
           receiver.view({
             ...initial,
             metadata: { ...initial.metadata, nodeId: 'node_replacement' },
@@ -605,7 +605,7 @@ describe('Aggregate browser replica claims, notifications and lifetimes', () => 
           }),
         );
         expect(session.store.getState().initialized).toBeNull();
-        yield* Effect.promise(() => receiver.attachmentReady());
+        yield* Effect.sync(() => receiver.attachmentReady());
         expect(session.store.getState().initialized).not.toBeNull();
         expect(session.store.getState()).toMatchObject({
           status: 'ready',
@@ -626,7 +626,7 @@ describe('Aggregate browser replica claims, notifications and lifetimes', () => 
         const fixture = yield* openFixture();
         const { receiver, session, replica, execution, readStorage } = fixture;
         const initial = initialView();
-        yield* Effect.promise(() => receiver.view(initial));
+        yield* Effect.sync(() => receiver.view(initial));
         const initialized = session.store.getState().initialized;
         if (initialized === null) {
           throw new Error('Expected initialized Aggregate replica');
@@ -653,7 +653,7 @@ describe('Aggregate browser replica claims, notifications and lifetimes', () => 
         const beforeRetirement = readStorage();
         const beforeStore = session.store.getState();
         const beforeOutbox = [...fixture.outboxEvents];
-        yield* Effect.promise(() =>
+        yield* Effect.sync(() =>
           receiver.view({
             ...initial,
             nodeIndex: 1,
@@ -701,14 +701,14 @@ describe('Aggregate browser replica claims, notifications and lifetimes', () => 
           originatingCommands: replacementCommands,
           observer: replacementObserver,
           current: () => !replacementController.signal.aborted,
-          expectedClaims: admittedClaims,
+          boundClaims: admittedClaims,
         });
         const replacementView: IAggregateNodeSnapshot = {
           ...initialView(7),
           identity: { ...initial.identity, definitionHash: 'replacement' },
           metadata: { ...initial.metadata, nodeId: 'node_replacement' },
         };
-        yield* Effect.promise(() => replacement.view(replacementView));
+        yield* Effect.sync(() => replacement.view(replacementView));
         expect(
           replica.db.select().from(counterV1.drizzleSchema).get(),
         ).toMatchObject({ amount: 8 });
@@ -717,7 +717,7 @@ describe('Aggregate browser replica claims, notifications and lifetimes', () => 
         const authenticatedBeforeStale = [...fixture.authenticated];
         const newEventsBeforeStale = [...replacementEvents];
         yield* Effect.promise(() => receiver.reset());
-        yield* Effect.promise(() =>
+        yield* Effect.sync(() =>
           receiver.view({
             ...initial,
             nodeIndex: 2,
@@ -739,7 +739,7 @@ describe('Aggregate browser replica claims, notifications and lifetimes', () => 
             pushIndex: 1,
           },
         ]);
-        yield* Effect.promise(() => receiver.attachmentReady());
+        yield* Effect.sync(() => receiver.attachmentReady());
         expect(readStorage()).toEqual(replacedStorage);
         expect(session.store.getState()).toBe(replacedStore);
         expect(fixture.authenticated).toEqual(authenticatedBeforeStale);

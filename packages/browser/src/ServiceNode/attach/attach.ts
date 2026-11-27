@@ -1,4 +1,3 @@
-import type { IAdmissionRequest } from '@zerospin/core/identity/types';
 import {
   isZerospinError,
   makeZerospinError,
@@ -9,6 +8,7 @@ import { makeFn } from '@zerospin/logger';
 import { RpcStub } from 'capnweb';
 import * as Effect from 'effect/Effect';
 
+import type { ICredentialsAdmission } from '../../browserSession/types.ts';
 import type { IServiceNodeUpgradeJournal } from '../recoverServiceTabJournal.ts';
 import type { IServiceBrowserSessionApi } from '../ServiceBrowserSessionApi.ts';
 import type {
@@ -18,7 +18,7 @@ import type {
 
 type IAttachProps = {
   attachment: typeof ServiceAttachmentSchema.Type;
-  admission: RpcStub<() => Promise<IAdmissionRequest>>;
+  admission: RpcStub<() => Promise<ICredentialsAdmission>>;
   journalBootstrap?: RpcStub<IServiceNodeUpgradeJournal> | undefined;
   recoveryNotice?:
     | RpcStub<(error: IZerospinErrorJson) => Promise<void>>

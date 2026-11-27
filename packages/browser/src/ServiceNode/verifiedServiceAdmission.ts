@@ -1,4 +1,3 @@
-import type { IAdmissionRequest } from '@zerospin/core/identity/types';
 import type { IDevelopmentHistory } from '@zerospin/core/Node/DevelopmentHistorySchema';
 import type {
   IServiceNodeBaseline,
@@ -7,6 +6,7 @@ import type {
 } from '@zerospin/core/ServiceNode/types';
 import type { ISystemEnvironmentId } from '@zerospin/core/system/types';
 
+import type { ICredentialsAdmission } from '../browserSession/types.ts';
 import type { makeNodeAuthentication } from '../Node/makeNodeAuthentication.ts';
 
 import type { IServiceNodeRequest } from './serviceNodeRequest.ts';
@@ -15,7 +15,7 @@ export type IVerifiedServiceAdmission = {
   developmentHistory?: IDevelopmentHistory | undefined;
   environment: ISystemEnvironmentId;
   snapshot?: IServiceNodeBaseline;
-  admission: IAdmissionRequest;
+  admission: ICredentialsAdmission;
   identity: IServiceNodeIdentity;
 };
 export type IServiceNodeResolution = {
@@ -25,8 +25,7 @@ export type IServiceNodeResolution = {
 } & ({ online: true; verified: IVerifiedServiceAdmission } | { online: false });
 export type IServiceNodeAuthentication = ReturnType<
   typeof makeNodeAuthentication<
-    IAdmissionRequest,
-    IVerifiedServiceAdmission,
+    ICredentialsAdmission,
     IVerifiedServiceAdmission
   >
 >;

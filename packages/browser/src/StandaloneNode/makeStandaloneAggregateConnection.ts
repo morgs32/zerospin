@@ -212,14 +212,16 @@ export function makeStandaloneAggregateConnection(props: {
           throw error;
         }
         nodeId = snapshot.metadata.nodeId;
-        await replica.view(snapshot).catch(error => {
+        try {
+          replica.view(snapshot);
+        } catch (error) {
           if (isCurrent()) {
             startup.fail({ reason: 'exception', error });
             onProtocolFailure(error);
             ready.reject(error);
           }
           throw error;
-        });
+        }
       },
       state: async received => {
         if (isCurrent() && received.nodeId === nodeId) {

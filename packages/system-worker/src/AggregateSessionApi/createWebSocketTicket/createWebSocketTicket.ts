@@ -8,7 +8,6 @@ import * as Schema from 'effect/Schema';
 import { aggregateActorVersionChainNameUtils } from '../../AggregateActorVersionChain/aggregateActorVersionChainName.js';
 import { rpcMethod, rpcRequestSchema } from '../../makeRpcApi/makeRpcApi.js';
 import { SystemRepos } from '../../repoServices/SystemRepos.js';
-import { readExecutingSystemSpec } from '../../workerConfiguration/workerConfiguration.js';
 import { Initialized } from '../Initialized.js';
 
 /** Decode the request before executing the authorized session operation. */
@@ -24,15 +23,6 @@ export const createWebSocketTicket = rpcMethod({
 })(
   function* (_args) {
     const authResults = yield* Initialized;
-    const system = readExecutingSystemSpec();
-    if (
-      !Object.hasOwn(
-        system.aggregates[authResults.aggregateName]?.releases ?? {},
-        authResults.aggregateVersion,
-      )
-    ) {
-      return yield* makeZerospinError('aggregate-version-unavailable');
-    }
     return yield* Effect.gen(function* () {
       const {
         aggregateSessionLock,

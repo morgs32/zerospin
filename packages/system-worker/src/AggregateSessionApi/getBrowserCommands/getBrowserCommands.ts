@@ -6,7 +6,6 @@ import * as Schema from 'effect/Schema';
 
 import { rpcMethod, rpcRequestSchema } from '../../makeRpcApi/makeRpcApi.js';
 import { AggregateActorVersionChains } from '../../repoServices/AggregateActorVersionChains.js';
-import { readExecutingSystemSpec } from '../../workerConfiguration/workerConfiguration.js';
 import { Initialized } from '../Initialized.js';
 
 /** Decode the request before executing the authorized session operation. */
@@ -42,15 +41,6 @@ export const getBrowserCommands = rpcMethod({
         message:
           'The requested version is not available through this capability',
       });
-    }
-    const system = readExecutingSystemSpec();
-    if (
-      !Object.hasOwn(
-        system.aggregates[authResults.aggregateName]?.releases ?? {},
-        authResults.aggregateVersion,
-      )
-    ) {
-      return yield* makeZerospinError('aggregate-version-unavailable');
     }
     const chains = yield* AggregateActorVersionChains;
     const chain = yield* chains.getRepo({

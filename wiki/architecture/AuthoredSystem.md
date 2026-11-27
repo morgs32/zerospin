@@ -2935,14 +2935,11 @@ exact registered model objects. Omitted filters expose no rows.
 Actor update helpers inherit omitted fields and merge authored selections by key. Aggregates retain canonical models,
 database registration and shared guards; actor releases own contracts.
 
-Aggregate sessions receive browser-safe `claimsSchema` and `credentialsSchema` and
-capture `{ aggregateId, getCredentials, expectedClaims? }` in `makeConnectedAggregateSession` and call `initialize()` without arguments. Every application aggregate actor declares
-`authentication: { credentialsSchema, authenticate }`; every admission validates credentials,
-invokes the callback, and validates the returned claims before granting access. Claims mean
-server-accepted actor context. Public callbacks explicitly accept public inputs without proving
-ownership; verified callbacks determine which fields are verified identity. Expected claims are
-only a local comparison expectation. Service policies and actor-free administrative sessions
-retain their existing admission behavior.
+Connected browser session definitions carry the Actor claims schema. An Aggregate
+session opens with an explicit `aggregateId` and a selected-user binding.
+The Actor validates credentials with its authored codec and returns complete
+claims including `userId`. Session admission compares that verified user to
+the origin's selection. The full returned claims still bind the session.
 
 `authenticateAggregate` and `admitService` directly resolve the requested release and exact Actor version before authenticating claims. `authenticateAggregateClaims` strictly validates the policy and credentials, invokes the authored authentication callback with the requested aggregate ID, validates full returned claims and requires the same aggregate ID. `authenticateServiceClaims` preserves the Service policy: `none` requires supplied claims; an authenticated Actor requires validated credentials and the authored callback. Both helpers validate and encode complete claims. `makeActorSelection` then validates only the Actor path fields and proves a lossless canonical path round trip.
 

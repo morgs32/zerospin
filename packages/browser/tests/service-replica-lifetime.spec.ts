@@ -247,7 +247,7 @@ function openReceiver(
       originatingCommands,
       observer,
       current,
-      expectedClaims: claims,
+      boundClaims: claims,
       onAuthenticatedClaims,
     });
     const readStorage = () => ({
@@ -295,7 +295,7 @@ describe('Service browser admitted claims, notifications and replica lifetime', 
           () => true,
           () => {},
         );
-        yield* Effect.promise(() => owned.receiver.view(initial));
+        yield* Effect.sync(() => owned.receiver.view(initial));
         const staged = owned.lifecycle.runSync(
           stageServiceSessionCommandTx({
             sessionId: 'sesn_replica',
@@ -318,8 +318,8 @@ describe('Service browser admitted claims, notifications and replica lifetime', 
           owned.receiver.reset({ preservePending: true }),
         );
         expect(owned.session.store.getState().initialized).toBeNull();
-        yield* Effect.promise(() => owned.receiver.view(initial));
-        yield* Effect.promise(() => owned.receiver.attachmentReady());
+        yield* Effect.sync(() => owned.receiver.view(initial));
+        yield* Effect.sync(() => owned.receiver.attachmentReady());
         expect(
           replica.db.select().from(replica.dbConfig.schema.commands).all(),
         ).toEqual(originals);
@@ -353,7 +353,7 @@ describe('Service browser admitted claims, notifications and replica lifetime', 
         );
         const beforeClaims = owned.readStorage();
         const beforeState = owned.readDomainState();
-        const mismatch = yield* Effect.tryPromise({
+        const mismatch = yield* Effect.try({
           try: () =>
             owned.receiver.view({
               ...initial,
@@ -376,7 +376,7 @@ describe('Service browser admitted claims, notifications and replica lifetime', 
         expect(authenticated).toEqual([]);
         expect(owned.reports).toEqual([]);
 
-        yield* Effect.promise(() => owned.receiver.view(initial));
+        yield* Effect.sync(() => owned.receiver.view(initial));
         expect(owned.session.store.getState()).toMatchObject({
           status: 'ready',
           initialized: { claims, encodedClaims: claims, serviceIndex: 0 },
@@ -385,7 +385,7 @@ describe('Service browser admitted claims, notifications and replica lifetime', 
         expect(owned.receiver.getEncodedClaims()).toEqual(claims);
         const beforeIdentity = owned.readStorage();
         const identityState = owned.readDomainState();
-        const changedIdentity = yield* Effect.tryPromise({
+        const changedIdentity = yield* Effect.try({
           try: () =>
             owned.receiver.view({
               ...initial,
@@ -461,7 +461,7 @@ describe('Service browser admitted claims, notifications and replica lifetime', 
             },
           ],
         };
-        yield* Effect.promise(() => owned.receiver.view(final));
+        yield* Effect.sync(() => owned.receiver.view(final));
         const settled = replica.db
           .select()
           .from(replica.dbConfig.schema.commands)
@@ -494,7 +494,7 @@ describe('Service browser admitted claims, notifications and replica lifetime', 
           initialized: { serviceIndex: 1 },
         });
         expect(owned.originatingCommands.size).toBe(0);
-        yield* Effect.promise(() => owned.receiver.view(final));
+        yield* Effect.sync(() => owned.receiver.view(final));
         expect(owned.reports).toHaveLength(1);
         yield* owned.receiver.retainCoordinates([
           {
@@ -505,7 +505,7 @@ describe('Service browser admitted claims, notifications and replica lifetime', 
             pushIndex: 1,
           },
         ]);
-        yield* Effect.promise(() => owned.receiver.view(final));
+        yield* Effect.sync(() => owned.receiver.view(final));
         expect(owned.originatingCommands.size).toBe(0);
         expect(owned.reports).toHaveLength(1);
         const pending = yield* stageServiceSessionCommandTx({
@@ -528,12 +528,12 @@ describe('Service browser admitted claims, notifications and replica lifetime', 
           () => true,
           () => {},
         );
-        yield* Effect.promise(() => replacement.receiver.view(final));
+        yield* Effect.sync(() => replacement.receiver.view(final));
         const replacementStorage = replacement.readStorage();
         const replacementState = replacement.readDomainState();
         const oldOutbox = { ...owned.outbox };
         const oldMap = [...owned.originatingCommands];
-        yield* Effect.promise(() =>
+        yield* Effect.sync(() =>
           owned.receiver.view({
             ...final,
             metadata: {
@@ -560,7 +560,7 @@ describe('Service browser admitted claims, notifications and replica lifetime', 
             pushIndex: 2,
           },
         ]);
-        yield* Effect.promise(() => owned.receiver.attachmentReady());
+        yield* Effect.sync(() => owned.receiver.attachmentReady());
         expect(replacement.readStorage()).toEqual(replacementStorage);
         expect(replacement.readDomainState()).toEqual(replacementState);
         expect(owned.outbox).toEqual(oldOutbox);
@@ -587,7 +587,7 @@ describe('Service browser admitted claims, notifications and replica lifetime', 
         );
         const before = owned.readStorage();
         const state = owned.readDomainState();
-        yield* Effect.promise(() => owned.receiver.view(initial));
+        yield* Effect.sync(() => owned.receiver.view(initial));
         expect(observed).toEqual([claims]);
         expect(owned.readStorage()).toEqual(before);
         expect(owned.readDomainState()).toEqual(state);

@@ -13,6 +13,7 @@ render or on the server.
 ```tsx
 import type { ReactNode } from 'react';
 import {
+  ConnectedUserProvider,
   SessionProvider,
   SessionReady,
   useConnectedAggregateSession,
@@ -25,15 +26,23 @@ interface IWorkspaceProps {
   children: ReactNode;
 }
 
+function ConnectedWorkspace({ userId }: { userId: string }) {
+  return (
+    <ConnectedUserProvider auth={{ userId, getCredentials }}>
+      <HumanWorkspace humanId={userId}>
+        <Editor />
+      </HumanWorkspace>
+    </ConnectedUserProvider>
+  );
+}
+
 function HumanWorkspace({ humanId, children }: IWorkspaceProps) {
   const session = useConnectedAggregateSession(
     humanSessionDefinition,
     {
       sharedWorkerUrl: humanWorkerUrl,
-      credentialsSchema: humanCredentials,
       layer: applicationLayer,
       aggregateId: humanId,
-      getCredentials,
     },
     { onFailure: error => toast.error(error.message) },
   );
@@ -67,6 +76,13 @@ replaces the internal session without keying the application subtree.
 `getCredentials` reads the latest committed callback without replacing identity.
 Keep layers and definitions stable and import definitions directly from their
 owning modules.
+
+A fresh authenticated provider mount selects the app's user across tabs. Switching
+`auth.userId` retires the previous sessions. The provider waits for the committed
+selection before mounting children. Omit `auth` to resolve the saved user offline.
+`useConnectedUser()` returns `{ userId }` or `null` after the lookup.
+`clearConnectedUser()` clears all offline resume references for the origin.
+Each Actor verifies credentials and returns its own claims with a matching `userId`.
 
 The handle exposes `isEnabled`, `isReady`, `error`, and `session`.
 `session` is nonnull only while ready and retains the constructor's supplied

@@ -17,7 +17,10 @@ import { ready } from './ready/ready.ts';
 import type { IAggregateNodeUpgradeJournal } from './recoverAggregateTabJournal.ts';
 export const AggregateAttachmentSchema = Schema.Struct({
   request: AggregateNodeRequestSchema,
-  expectedClaims: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+  userId: Schema.NonEmptyString,
+  revision: Schema.Number,
+  offline: Schema.Boolean,
+  boundClaims: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
   aggregateId: Schema.String,
   retryConnection: Schema.optional(Schema.Literal(true)),
   newSessionAttempt: Schema.optional(Schema.Literal(true)),

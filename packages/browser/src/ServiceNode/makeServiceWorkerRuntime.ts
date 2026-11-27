@@ -1,5 +1,4 @@
 import type { ISqliteClient } from '@zerospin/core/drizzle/types';
-import type { IAdmissionRequest } from '@zerospin/core/identity/types';
 import { makeEncodedRowFromResource } from '@zerospin/core/Node/resourceEnvelope';
 import { sessionKey } from '@zerospin/core/Node/sessionKey';
 import { hasServiceNodeCheckpoint } from '@zerospin/core/ServiceNode/hasServiceNodeCheckpoint';
@@ -15,6 +14,8 @@ import {
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 
+import type { ICredentialsAdmission } from '../browserSession/types.ts';
+import { withConnectedUserRevision } from '../connectedUser.ts';
 import { awaitConnectionStep } from '../Node/awaitConnectionStep.ts';
 import { closeNodeStorageOwner } from '../Node/closeNodeStorageOwner.ts';
 import { makeNodeAttachment } from '../Node/makeNodeAttachment.ts';
@@ -82,7 +83,6 @@ export function makeServiceWorkerRuntime(props: {
   openMemory?: () => Promise<ISqliteClient>;
   execution: INodeExecution<IServiceSessionDefinition>;
   ownership: Promise<void>;
-  onClearAuthentication(operation: () => Promise<void>): Promise<void>;
   openStorage(props: {
     create: boolean;
     recreate?: boolean;
@@ -94,7 +94,6 @@ export function makeServiceWorkerRuntime(props: {
   const {
     sessionKey: storageSessionKey,
     ownership,
-    onClearAuthentication,
     openStorage,
     execution: inputExecution,
     openMemory,
@@ -115,7 +114,6 @@ export function makeServiceWorkerRuntime(props: {
   const lifetime = new AbortController();
   const cleanupFailures: unknown[] = [];
   const preparing = new Set<Promise<unknown>>();
-  let activeRevision = 0;
   let openedStorageId: string | null = null;
   let recoveryAttempted = false;
   let attaching = 0;
@@ -141,6 +139,7 @@ export function makeServiceWorkerRuntime(props: {
         .catch(() => undefined);
     }
   };
+  let onlineAttachments = 0;
   const attachments = new Map<object, () => void>();
   const publishedApis = new Set<ServiceBrowserSessionApi>();
   const native = {
@@ -149,7 +148,7 @@ export function makeServiceWorkerRuntime(props: {
         retryConnection?: true | undefined;
         newSessionAttempt?: true | undefined;
       },
-      getAdmission: () => Promise<IAdmissionRequest>,
+      getAdmission: () => Promise<ICredentialsAdmission>,
       signal: AbortSignal,
       journalBootstrap?: IServiceNodeUpgradeJournal,
     ) {
@@ -187,7 +186,7 @@ export function makeServiceWorkerRuntime(props: {
       if (recovery !== undefined) await awaitConnectionStep(recovery, signal);
       assertCurrent();
       const readReplacement = async (
-        admission: IAdmissionRequest,
+        admission: ICredentialsAdmission,
         recoverySignal: AbortSignal,
         nodeId: string | null = null,
       ) => {
@@ -420,8 +419,7 @@ export function makeServiceWorkerRuntime(props: {
           }
           assertCurrent();
           const authentication = makeNodeAuthentication<
-            IAdmissionRequest,
-            IVerifiedServiceAdmission,
+            ICredentialsAdmission,
             IVerifiedServiceAdmission
           >({
             identity: definition.identity,
@@ -431,7 +429,7 @@ export function makeServiceWorkerRuntime(props: {
                 await Promise.race([
                   serviceSessionDiscovery.check(
                     storageSessionKey,
-                    activeRevision,
+                    revision,
                     false,
                   ),
                   new Promise<never>((_, reject) => {
@@ -479,7 +477,6 @@ export function makeServiceWorkerRuntime(props: {
                 return { status: 'failed', error };
               }
             },
-            bind: value => value,
           });
           const recoverConnectedNode = async (
             failure: unknown,
@@ -489,7 +486,9 @@ export function makeServiceWorkerRuntime(props: {
               (failure.code === 'node-producer-not-registered' ||
                 failure.code === 'node-development-history-replaced' ||
                 failure.code === 'node-development-registration-stale');
-            if (recoveringSynchronization) return false;
+            if (recoveringSynchronization || onlineAttachments === 0) {
+              return false;
+            }
             if (recovery !== undefined) return recovery;
             if (
               !shouldResetConnectedNode({
@@ -500,13 +499,13 @@ export function makeServiceWorkerRuntime(props: {
               return false;
             }
             recoveryAttempted = true;
-            const revision = generation;
+            const recoveryGeneration = generation;
             const assertRecovering = () => {
               if (
                 closing ||
                 lifetime.signal.aborted ||
-                revision !== generation ||
-                attachments.size === 0 ||
+                recoveryGeneration !== generation ||
+                onlineAttachments === 0 ||
                 owner?.node !== node
               ) {
                 throw makeZerospinError('node-authentication-cancelled');
@@ -524,7 +523,7 @@ export function makeServiceWorkerRuntime(props: {
               await awaitConnectionStep(
                 serviceSessionDiscovery.check(
                   storageSessionKey,
-                  activeRevision,
+                  revision,
                   false,
                 ),
                 lifetime.signal,
@@ -543,7 +542,7 @@ export function makeServiceWorkerRuntime(props: {
               const admission = authenticated.admission;
               const selected = await serviceSessionDiscovery.resolveDatabase(
                 storageSessionKey,
-                activeRevision,
+                revision,
                 true,
                 authenticated.developmentHistory,
               );
@@ -610,8 +609,8 @@ export function makeServiceWorkerRuntime(props: {
                     identity,
                     () =>
                       !closing &&
-                      revision === generation &&
-                      attachments.size > 0,
+                      recoveryGeneration === generation &&
+                      onlineAttachments > 0,
                   );
                   await synchronization.enable();
                   recoveringSynchronization = true;
@@ -704,7 +703,7 @@ export function makeServiceWorkerRuntime(props: {
           ) => {
             const selected = await serviceSessionDiscovery.resolveDatabase(
               storageSessionKey,
-              activeRevision,
+              revision,
               true,
               verified.developmentHistory,
             );
@@ -717,6 +716,7 @@ export function makeServiceWorkerRuntime(props: {
               node,
               request,
               authentication,
+              send => withConnectedUserRevision(revision, send),
               recoverConnectedNode,
               checkSynchronizationHistory,
             );
@@ -787,7 +787,9 @@ export function makeServiceWorkerRuntime(props: {
         }
       };
       let prepared = false;
+      if (online) onlineAttachments += 1;
       const attachment = makeNodeAttachment({
+        checkSelection: check,
         isCurrent: () =>
           owner === current &&
           !closing &&
@@ -795,7 +797,8 @@ export function makeServiceWorkerRuntime(props: {
           started === generation,
         onDetach: () => {
           attachments.delete(attachment);
-          if (attachments.size === 0) {
+          if (online) onlineAttachments -= 1;
+          if (onlineAttachments === 0) {
             void current.synchronization.stop().catch(() => undefined);
           }
         },
@@ -815,16 +818,17 @@ export function makeServiceWorkerRuntime(props: {
       try {
         await check();
         // Old attachments stay revoked after logout, even if another tab signs back in.
-        attachment.own(
-          current.authentication.register(attachment, async () => {
-            if (closing || signal.aborted || started !== generation) {
-              throw makeZerospinError({ code: 'node-signed-out' });
-            }
-            return getAdmission();
-          }),
-        );
+        if (online) {
+          attachment.own(
+            current.authentication.register(attachment, async () => {
+              if (closing || signal.aborted || started !== generation) {
+                throw makeZerospinError({ code: 'node-signed-out' });
+              }
+              return getAdmission();
+            }),
+          );
+        }
         attachments.set(attachment, detach);
-        activeRevision = revision;
         let verified: IVerifiedServiceAdmission | undefined;
         if (online) {
           await awaitConnectionStep(
@@ -905,7 +909,7 @@ export function makeServiceWorkerRuntime(props: {
               snapshot.nodeIndex === 0 &&
               snapshot.pushIndex === 0;
             const registration = await awaitConnectionStep(
-              serviceNodeNetwork(request, verified.admission).register(
+              serviceNodeNetwork(request, verified.admission, claims).register(
                 snapshot.metadata.nodeId,
                 canCreateRegistration,
                 verified.developmentHistory?.id,
@@ -946,11 +950,8 @@ export function makeServiceWorkerRuntime(props: {
             );
           }
           await check();
-        } else {
-          await awaitConnectionStep(
-            current.authentication.resume(definition.identity),
-            signal,
-          );
+        } else if (onlineAttachments === 0) {
+          await awaitConnectionStep(current.synchronization.stop(), signal);
         }
         await check();
         if (recovery !== undefined) {
@@ -973,7 +974,7 @@ export function makeServiceWorkerRuntime(props: {
           });
         }
         assertCurrent();
-        await current.synchronization.enable();
+        if (online) await current.synchronization.enable();
         assertCurrent();
         const synchronize = Effect.gen(function* () {
           let admission = verified;
@@ -1008,8 +1009,6 @@ export function makeServiceWorkerRuntime(props: {
                 );
               }),
             );
-          } else if (!online) {
-            void current.synchronization.resume().catch(() => undefined);
           }
         });
         const publish = async () => {
@@ -1018,11 +1017,10 @@ export function makeServiceWorkerRuntime(props: {
           }
           await check();
           if (online) {
-            await serviceSessionDiscovery.update(
+            await serviceSessionDiscovery.remember(
               request,
               claims,
               revision,
-              true,
               verified?.developmentHistory ?? historyProof,
             );
           }
@@ -1034,22 +1032,6 @@ export function makeServiceWorkerRuntime(props: {
           const api = new ServiceBrowserSessionApi(
             current.node,
             current.synchronization,
-            () =>
-              onClearAuthentication(async () => {
-                generation += 1;
-                await current.synchronization.stop();
-                await serviceSessionDiscovery.update(
-                  request,
-                  claims,
-                  revision,
-                  false,
-                );
-                await current.node.clearAuthentication();
-                await Promise.allSettled(
-                  [...publishedApis].map(api => api.notifySignedOut()),
-                );
-                for (const detach of attachments.values()) detach();
-              }),
             attachment,
           );
           publishedApis.add(api);
@@ -1070,7 +1052,7 @@ export function makeServiceWorkerRuntime(props: {
         retryConnection?: true | undefined;
         newSessionAttempt?: true | undefined;
       },
-      getAdmission: () => Promise<IAdmissionRequest>,
+      getAdmission: () => Promise<ICredentialsAdmission>,
       recoveryNotice?: (error: IZerospinErrorJson) => Promise<void>,
       signal?: AbortSignal,
       journalBootstrap?: IServiceNodeUpgradeJournal,
@@ -1176,6 +1158,17 @@ export function makeServiceWorkerRuntime(props: {
           }),
         ),
       );
+    },
+    async retireUser() {
+      const current = owner;
+      if (!current) return;
+      generation += 1;
+      await current.synchronization.stop();
+      await current.node.clearAuthentication();
+      await Promise.allSettled(
+        [...publishedApis].map(api => api.notifySignedOut()),
+      );
+      for (const detach of attachments.values()) detach();
     },
     close(): Promise<void> {
       if (closed !== undefined) return closed;

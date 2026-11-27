@@ -5,7 +5,7 @@ export const ClerkUserIdSchema = Schema.String.check(
 ).pipe(Schema.brand('ClerkUserId'));
 export type IClerkUserId = typeof ClerkUserIdSchema.Type;
 export const clerkCredentialsSchema = Schema.Struct({ token: Schema.String });
-export const userClaims = Schema.Struct({ clerkUserId: ClerkUserIdSchema });
+export const userClaims = Schema.Struct({ userId: ClerkUserIdSchema });
 export const userAggregateClaims = Schema.Struct({
   ...userClaims.fields,
   aggregateId: ClerkUserIdSchema,

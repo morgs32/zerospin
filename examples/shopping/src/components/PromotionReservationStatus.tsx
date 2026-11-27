@@ -1,44 +1,20 @@
-import { createContext, useContext, type ReactNode } from 'react';
-
 import type { IInferModelRow } from '@zerospin/core/models/types';
-import { makeZerospinError, type IZerospinError } from '@zerospin/error';
 import {
-  useSession,
   SessionProvider,
   SessionReady,
   useConnectedServiceSession,
   useLiveQuery,
+  useSession,
 } from '@zerospin/react';
-import type { Effect } from 'effect';
+import { toast } from 'sonner';
+
+import { OfflineBoundary } from './OfflineBoundary';
 
 import type { purchaseV1 } from '@/zerospin/aggregates/user/models/purchase/PurchaseV1';
 import { applicationLayer } from '@/zerospin/applicationLayer';
-import { clerkCredentialsSchema } from '@/zerospin/claims';
 import promotionWorkerUrl from '@/zerospin/promotion.worker?sharedworker&url';
 import { promotionSessionDefinition } from '@/zerospin/promotionSessionDefinition';
 import type { promotionReservationV1 } from '@/zerospin/services/promotion/models/promotionReservation/PromotionReservationV1';
-
-type IPromotionObservationInputs = {
-  getCredentials(): Effect.Effect<
-    typeof clerkCredentialsSchema.Type,
-    IZerospinError
-  >;
-};
-
-const PromotionObservation = createContext<IPromotionObservationInputs | null>(
-  null,
-);
-
-export function PromotionObservationProvider(
-  props: IPromotionObservationInputs & { children: ReactNode },
-) {
-  const { children, ...inputs } = props;
-  return (
-    <PromotionObservation.Provider value={inputs}>
-      {children}
-    </PromotionObservation.Provider>
-  );
-}
 
 interface IPromotionReservationStatusProps {
   reservationId: IInferModelRow<typeof promotionReservationV1>['id'];
@@ -48,30 +24,33 @@ interface IPromotionReservationStatusProps {
 export function PromotionReservationStatus(
   props: IPromotionReservationStatusProps,
 ) {
-  const inputs = useContext(PromotionObservation);
-  if (inputs === null) {
-    throw makeZerospinError('promotion-observation-provider-missing');
-  }
-
-  const session = useConnectedServiceSession(promotionSessionDefinition, {
-    sharedWorkerUrl: promotionWorkerUrl,
-    credentialsSchema: clerkCredentialsSchema,
-    layer: applicationLayer,
-    getCredentials: inputs.getCredentials,
-  });
+  const session = useConnectedServiceSession(
+    promotionSessionDefinition,
+    {
+      sharedWorkerUrl: promotionWorkerUrl,
+      layer: applicationLayer,
+    },
+    { onFailure: error => toast.error(error.message) },
+  );
   return (
     <SessionProvider session={session}>
       <div className="space-y-1 text-sm">
-        <SessionReady
-          definition={promotionSessionDefinition}
-          fallback={
-            <p className="text-muted-foreground">
-              Opening reservation observation…
-            </p>
+        <OfflineBoundary
+          unavailable={
+            <output>Reservation status isn’t available offline.</output>
           }
         >
-          <ObservedReservationStatus {...props} />
-        </SessionReady>
+          <SessionReady
+            definition={promotionSessionDefinition}
+            fallback={
+              <p className="text-muted-foreground">
+                Opening reservation observation…
+              </p>
+            }
+          >
+            <ObservedReservationStatus {...props} />
+          </SessionReady>
+        </OfflineBoundary>
       </div>
     </SessionProvider>
   );
@@ -89,9 +68,9 @@ function ObservedReservationStatus(props: IPromotionReservationStatusProps) {
 
   if (!reservation) {
     return (
-      <p className="text-muted-foreground" role="status">
+      <output className="text-muted-foreground">
         No reservation decision observed.
-      </p>
+      </output>
     );
   }
 

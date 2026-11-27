@@ -3,6 +3,7 @@ import { getSystemApi } from '@zerospin/core/utils/getSystemApi/getSystemApi';
 import { makeQueryDbVersion, ZerospinApiUrl } from '@zerospin/sdk';
 import * as Effect from 'effect/Effect';
 import * as Redacted from 'effect/Redacted';
+import { SignJWT, importPKCS8 } from 'jose';
 
 import { assetsV1 } from './assets/assetsV1';
 import { assetV1 } from './assets/AssetV1';
@@ -18,6 +19,7 @@ interface IObjectMetadata {
 }
 export interface IAvatarEnvironment {
   USERNAME_SYSTEM_URL: string;
+  AVATAR_SIGNING_KEY?: string;
   AVATARS: {
     put(
       key: string,
@@ -46,6 +48,22 @@ const hex = (bytes: ArrayBuffer) =>
 
 async function handle(request: Request, env: IAvatarEnvironment) {
   const path = new URL(request.url).pathname;
+  if (path === '/avatar/session' && request.method === 'POST') {
+    if (!env.AVATAR_SIGNING_KEY) return new Response(null, { status: 503 });
+    const key = await importPKCS8(env.AVATAR_SIGNING_KEY, 'ES256');
+    const token = await new SignJWT({})
+      .setProtectedHeader({ alg: 'ES256' })
+      .setIssuer('username-storybook')
+      .setAudience('avatar-story')
+      .setSubject(userId)
+      .setIssuedAt()
+      .setExpirationTime('10m')
+      .sign(key);
+    return Response.json(
+      { token },
+      { headers: { 'Cache-Control': 'no-store' } },
+    );
+  }
   const suffix =
     /^\/avatar\/ast_([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(
       path,

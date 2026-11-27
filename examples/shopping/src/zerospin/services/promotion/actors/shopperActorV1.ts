@@ -11,7 +11,7 @@ const db = sdk.makeQueryDbVersion({
 });
 const identity = sdk.makeActorIdentity({
   claims: userClaims,
-  actorPath: RoutePattern.parse('/:clerkUserId'),
+  actorPath: RoutePattern.parse('/:userId'),
 });
 
 export const shopperActorV1 = sdk.makeServiceActorRelease(
@@ -25,13 +25,13 @@ export const shopperActorV1 = sdk.makeServiceActorRelease(
       credentialsSchema: clerkCredentialsSchema,
       authenticate: ({ credentials }) =>
         verifyClerkIdentity(credentials).pipe(
-          Effect.map(clerkUserId => ({ clerkUserId })),
+          Effect.map(userId => ({ userId })),
         ),
     },
     contracts: {},
     selections: {
       promotionReservation: db.query.promotionReservation.findMany({
-        where: { aggregateId: { eq: identity.sql.placeholder('clerkUserId') } },
+        where: { aggregateId: { eq: identity.sql.placeholder('userId') } },
       }),
     },
   },

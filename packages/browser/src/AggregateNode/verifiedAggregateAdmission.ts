@@ -25,13 +25,12 @@ export type IVerifiedAggregateAdmission = {
   developmentHistory?: IDevelopmentHistory | undefined;
   environment: ISystemEnvironmentId;
   snapshot?: IAggregateNodeBaseline;
-  getAdmission(): Promise<IAggregateAuthenticationRequest>;
+  admission: IAggregateAuthenticationRequest;
   identity: IAggregateNodeIdentity;
 };
 export type IAggregateNodeAuthentication = ReturnType<
   typeof makeNodeAuthentication<
     IAggregateAuthenticationRequest,
-    Omit<IVerifiedAggregateAdmission, 'getAdmission'>,
     IVerifiedAggregateAdmission
   >
 >;

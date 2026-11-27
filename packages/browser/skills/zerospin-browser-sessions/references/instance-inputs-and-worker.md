@@ -4,13 +4,13 @@ This reference applies when constructing a new session family or supplying its
 SharedWorker entrypoint. The pure definition retains domain declarations. Constructors receive host wiring,
 application layers, identity and seed inputs separately.
 
-| Constructor                      | Inputs beside the pure `definition`                                                                            |
-| -------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `makeConnectedAggregateSession`  | `sharedWorkerUrl`, `credentialsSchema`, `layer`, `aggregateId`, `getCredentials`, optional `expectedClaims`    |
-| `makeConnectedServiceSession`    | `sharedWorkerUrl`, `layer`; `credentialsSchema`/`getCredentials`/optional `expectedClaims`, otherwise `claims` |
-| `makeStandaloneAggregateSession` | `sharedWorkerUrl`, `claims`, `backupPath`, optional `resources`, and `layer` when required                     |
-| `makeMockAggregateSession`       | `claims`, optional `resources`, and `layer` when required; no transport                                        |
-| `makeMockServiceSession`         | `claims`, optional `resources`, and `layer` when required; no transport                                        |
+| Constructor                      | Inputs beside the pure `definition`                                                        |
+| -------------------------------- | ------------------------------------------------------------------------------------------ |
+| `makeConnectedAggregateSession`  | `sharedWorkerUrl`, `layer`, `aggregateId`, `connectedUser`                                 |
+| `makeConnectedServiceSession`    | `sharedWorkerUrl`, `layer`, `connectedUser`                                                |
+| `makeStandaloneAggregateSession` | `sharedWorkerUrl`, `claims`, `backupPath`, optional `resources`, and `layer` when required |
+| `makeMockAggregateSession`       | `claims`, optional `resources`, and `layer` when required; no transport                    |
+| `makeMockServiceSession`         | `claims`, optional `resources`, and `layer` when required; no transport                    |
 
 Agent constructors instead take their independent `agentRelease`, bootstrap
 capability and application layer. `makeAggregateAgentSession` also requires
@@ -131,15 +131,16 @@ import { makeConnectedAggregateSession } from '@zerospin/browser/makeConnectedAg
 import nodeWorkerUrl from './node.worker?sharedworker&url';
 import { shopperSessionDefinition } from './shopperSessionDefinition';
 import { applicationLayer } from './applicationLayer';
-import { credentialsSchema } from './claims';
+import { selectConnectedUser } from '@zerospin/browser/connectedUser';
+
+const { revision } = await selectConnectedUser(userId);
 
 const shopper = makeConnectedAggregateSession({
   definition: shopperSessionDefinition,
-  credentialsSchema,
   layer: applicationLayer,
   sharedWorkerUrl: nodeWorkerUrl,
   aggregateId: shopperId,
-  getCredentials,
+  connectedUser: { userId, revision, getCredentials },
 });
 await shopper.initialize();
 // Dispose with the owning scope; do not export a live module-level facade.
@@ -186,14 +187,8 @@ a generic raw TypeScript asset URL is insufficient. Keep worker/WASM assets from
 the same installed browser package. Aggregate agent sessions instead use their
 supplied `bootstrap`.
 
-For connected sign-out, `clearAuthentication()` clears retained Node authentication
-and discovery state and detaches that worker's attachments. It is broader than
-closing one view. Ordinary view replacement calls `dispose()`.
-
-Source basis: `packages/browser/src/index.ts`,
-`browserSession/types.ts`, `browserSession/makeCredentialsAdmissionProvider.ts`,
-`browserSession/makeServiceAdmissionProvider.ts`, `makeSharedWorker.ts`,
-`AggregateNode/makeAggregateWorkerRuntime.ts`, and the Tic Tac Toe worker example.
+For connected sign-out, await `clearConnectedUser()`. It clears the origin's
+saved user and resume references. Ordinary view replacement calls `dispose()`.
 
 ## Managed React ownership
 

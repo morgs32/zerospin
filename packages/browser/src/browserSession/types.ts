@@ -42,3 +42,5 @@ export type IBrowserSession<
 };
 
 export type IBrowserSessionInitializeOptions = { retryConnection?: true };
+
+export type ICredentialsAdmission = { credentials: unknown };

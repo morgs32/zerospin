@@ -7,7 +7,6 @@ import * as Schema from 'effect/Schema';
 
 import { rpcMethod, rpcRequestSchema } from '../../makeRpcApi/makeRpcApi.js';
 import { ServiceActorVersionChains } from '../../repoServices/ServiceActorVersionChains.js';
-import { readExecutingSystemSpec } from '../../workerConfiguration/workerConfiguration.js';
 import { Initialized } from '../Initialized.js';
 
 /** Decode the request before executing the authorized session operation. */
@@ -40,14 +39,7 @@ export const getBrowserCommands = rpcMethod({
   function* (args) {
     const [{ serviceVersion, afterServiceIndex }] = args;
     const authResults = yield* Initialized;
-    const system = readExecutingSystemSpec();
-    if (
-      !Object.hasOwn(
-        system.services[authResults.serviceName]?.releases ?? {},
-        authResults.serviceVersion,
-      ) ||
-      serviceVersion !== authResults.serviceVersion
-    ) {
+    if (serviceVersion !== authResults.serviceVersion) {
       return yield* makeZerospinError({
         code: 'service-version-unavailable',
         message:

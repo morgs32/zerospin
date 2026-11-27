@@ -6,9 +6,9 @@ order: 7
 
 ## Prerequisites
 
-You need an identity provider, a backend actor that verifies its credentials, and a browser session bound to that actor. This guide follows Shopping's real Clerk integration. Tic Tac Toe's anonymous localStorage identity is deliberately simpler and must not be reused for account authorization.
+You need an identity provider, a backend actor that verifies its credentials, and a browser session bound to that actor. This guide follows Shopping's real Clerk integration.
 
-Shopping uses `clerkCredentialsSchema = Schema.Struct({ token: Schema.String })` and verified claims `{ clerkUserId }`. Its user aggregate actor also has `aggregateId`, which must match the verified Clerk subject.
+Shopping uses `clerkCredentialsSchema = Schema.Struct({ token: Schema.String })` and verified claims `{ userId }`. Its user aggregate actor also has `aggregateId`, which must match the verified Clerk subject.
 
 ## Verify on the backend
 
@@ -21,7 +21,7 @@ authentication: {
   credentialsSchema: clerkCredentialsSchema,
   authenticate: ({ credentials }) =>
     verifyClerkIdentity(credentials).pipe(
-      Effect.map(clerkUserId => ({ clerkUserId })),
+      Effect.map(userId => ({ userId })),
     ),
 },
 ```
@@ -73,81 +73,36 @@ edits through that request. An unknown collection ID produces the same failure.
 
 ## Request a fresh token when the session needs credentials
 
-Shopping's authenticated route owns the following callback:
+Pass `auth={{ userId, getCredentials }}` to `ConnectedUserProvider`. Capture the
+same identity-provider session for both its stable user ID and token callback.
+A credential error reaches the requesting session's failure handler. It leaves
+the saved user intact.
 
-```ts title="_app._authenticated.tsx — credential callback"
-import { makeZerospinError } from '@zerospin/error';
-import { Effect } from 'effect';
+## Opening a private route
 
-// getToken is returned by Clerk's useAuth() in the mounted route.
-const getCredentials = () =>
-  Effect.tryPromise({
-    try: () => getToken(),
-    catch: () => makeZerospinError('clerk-session-unavailable'),
-  }).pipe(
-    Effect.flatMap(token =>
-      token === null
-        ? Effect.fail(makeZerospinError('clerk-session-unavailable'))
-        : Effect.succeed({ token }),
-    ),
-  );
-```
+Shopping owns its neutral shell and connectivity policy. While online, wait
+for Clerk to settle before mounting the provider. Show sign-in when Clerk
+confirms there is no session. For an explicitly offline visit, serve a cached
+unpersonalized shell and mount the provider with `auth` omitted.
 
-`tryPromise` turns the provider Promise into an Effect with an explicit failure. `flatMap` lets the null-token branch fail and the valid-token branch produce the credential object. Do not capture one token once and reuse it indefinitely.
+`useConnectedUser()` returns the selected user or `null` after discovery.
+Shopping supplies the selected `userId` as its personal cart's `aggregateId`.
+Catalog and Promotion need no address. Each session's verified snapshot
+determines its claims and offline eligibility. Put `SessionReady` and the app's
+error boundary around the part of the route that actually needs that session.
 
-Pass this callback into each authenticated managed hook. The hook forwards the latest committed callback, so token refresh for the same identity does not require a new release or live instance.
+## Switching accounts and removing offline access
 
-## Redirect signed-out page requests before loading React
+An authenticated mount or a change of user ID selects the user across this
+origin. Zerospin clears the previous user's references before opening sessions
+for the new selection. An unchanged prop in a stale tab cannot reverse the
+switch. Refreshing a token for the selected user preserves their sessions.
 
-If the frontend can authenticate the document request, redirect before serving
-the private page. Shopping's [Start entry](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/start.ts)
-runs Clerk's request middleware, which verifies the session and handles Clerk's
-handshake. The [authenticated layout](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/routes/_app._authenticated.tsx)
-uses TanStack Start's server-side `beforeLoad` to call `auth()`. It redirects to
-`/signin` with the original same-origin path and query when there is no signed-in
-user. Sign-in and sign-up routes sit outside that layout. Supply Clerk's
-publishable key and server-only secret to the frontend runtime.
-
-Shopping uses `createIsomorphicFn().server(...)` for the check, which runs on
-initial document requests without adding an authentication request to browser
-navigation. Data-only SSR runs the route check while leaving the workspace UI
-browser-rendered. Keep browser session-change handling and the actor's credential
-verification in place. A valid Clerk session lets the user enter the frontend.
-Zerospin verifies credentials and owns actor admission, selections, and writes.
-
-On a static SPA, a hosting request handler must check Clerk before the shell is
-returned. If a service worker serves cached HTML first, that navigation bypasses
-the server. An offline-capable app can fetch the document online, cache immutable
-assets, and use an unpersonalized shell when the network is unavailable.
-
-## Replace the session when identity changes
-
-The [authenticated route](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/routes/_app._authenticated.tsx)
-observes Clerk's browser state and redirects if the active session ends. Its shopper and
-catalog managed hooks share a fresh-credentials callback, publish both handles
-through `SessionProvider`, and gate readers with `SessionReady`. Changed identity
-updates hook options and replaces only the session generation; do not key the
-public application subtree. Nonterminal failure observers are installed before
-initialization through the hooks' third `{ onFailure }` argument.
-
-If your app selects an aggregate or workspace, include that selection in the hook
-options. A resolver returning an inactive value disables the session. A refreshed
-credential callback changes without replacing the bound account/resource.
-
-`expectedClaims` can bind known claims during construction. The backend still verifies credentials; expected claims are an identity assertion, not authority granted by the browser.
-
-## Clear authentication on sign-out
-
-For React-owned sessions, update the external identity and let the options become
-inactive on sign-out. The managed hook fences the previous session and owns its
-release. Do not gate sign-out, navigation or account changes on browser storage,
-Node retention, transport or background delivery. Retained data is not an
-authentication grant and is not automatically erased by disposal.
-
-For manually owned browser sessions, explicit authentication revocation and
-resource disposal remain responsibilities of that non-React owner; see
-[the browser reference](/reference/browser#session-instance). Additional
-browser-origin data-retention policy belongs to the application.
+Call `await clearConnectedUser()` from `@zerospin/browser/connectedUser` to
+clear the selection and all its resume references. Online, also sign out of the
+identity provider. Offline, Shopping labels this action **Remove offline
+access**. A later authenticated online mount can select the same user again.
+Closing a tab preserves offline eligibility.
 
 ## Check the boundary
 

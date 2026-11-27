@@ -37,18 +37,12 @@ definition={definition} fallback={...}>`.
    reads isEnabled/isReady/error outside the gate without suspension.
 5. The handle exposes isEnabled, isReady, error and a ready-only session.
    Readiness can withdraw during recovery. Service readiness does not guarantee
-   currency for writes. Use `useClearSessionAuthentication(definition)` anywhere
-   inside its provider, including outside `SessionReady`, and await its action
-   before the identity provider signs out. It revokes remembered offline
-   eligibility for the owner's current and retired connected identities without
-   deleting saved models. A never-enabled owner has nothing to revoke; failure
-   and disabling do not discard an existing identity's clear capability.
-   Clearing fences retries for that identity until the fixed inputs change.
-   Connected credential sessions need complete `expectedClaims` to clear before
-   first authentication. Disposal alone does not revoke eligibility. Surface
-   revocation failures instead of claiming sign-out completed.
-   Authentication and selected design ownership remain
-   application concepts; do not treat session loading as signed out.
+   currency for writes. A connected hook takes its user binding from
+   `ConnectedUserProvider`. Pass `auth={{ userId, getCredentials }}` for
+   online use. Omit `auth` to open verified sessions offline. The app owns
+   its loading shell and places it outside the provider. Call
+   `clearConnectedUser()` to remove all offline references for the origin.
+   `useConnectedUser()` returns `{ userId }` or `null` after the lookup.
 
    Standalone options may set `discardUnrestorable: true` for disposable local data.
    The worker owns one bounded destructive restoration for recognized retained-data

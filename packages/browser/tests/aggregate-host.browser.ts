@@ -3,6 +3,7 @@ import { makeAggregateSharedWorkerRoutingKey } from '@zerospin/browser/Aggregate
 import { aggregateSessionDiscovery } from '@zerospin/browser/AggregateNode/aggregateSessionDiscovery';
 import type { AggregateSharedWorkerApi } from '@zerospin/browser/AggregateNode/AggregateSharedWorkerApi';
 import { makeAggregateNodeDefinition } from '@zerospin/browser/AggregateNode/makeAggregateNodeDefinition';
+import { selectConnectedUser } from '@zerospin/browser/connectedUser';
 import { makeStandaloneAggregateSession } from '@zerospin/browser/makeStandaloneAggregateSession';
 import { acquireWorkerPort } from '@zerospin/browser/Node/acquireWorkerPort';
 import { assertWorkerArtifact } from '@zerospin/browser/Node/assertWorkerArtifact';
@@ -88,6 +89,7 @@ export const definition = makeAggregateSessionDefinition({
   sessionName: 'counter',
   claimsSchema: Schema.Struct({
     aggregateId: Schema.String,
+    userId: Schema.String,
     memberId: Schema.String,
   }),
   models,
@@ -113,7 +115,8 @@ export async function prepare(
   apiUrl = 'https://plan234-host.invalid',
 ) {
   const aggregateId = `host-${runId}`;
-  const claims = { aggregateId, memberId: runId };
+  const claims = { aggregateId, userId: runId, memberId: runId };
+  const { revision } = await selectConnectedUser(claims.userId);
   const request = {
     apiUrl,
     publishableKey: 'pub_host',
@@ -178,12 +181,11 @@ export async function prepare(
     });
     await node.setPushPaused(true);
     nodeId = (await node.snapshot()).metadata.nodeId;
-    await aggregateSessionDiscovery.update(
+    await aggregateSessionDiscovery.remember(
       request,
       claims,
       aggregateId,
-      0,
-      true,
+      revision,
     );
   } finally {
     await closeNodeStorageOwner({
@@ -202,7 +204,14 @@ export async function prepare(
     namespace,
     hostName,
     nodeId,
-    attachment: { request, aggregateId, expectedClaims: claims },
+    revision,
+    attachment: {
+      request,
+      aggregateId,
+      userId: claims.userId,
+      revision,
+      offline: true,
+    },
   };
 }
 
@@ -1143,12 +1152,11 @@ export async function prepareAggregateRecovery(
       await storage.db.run(sql`PRAGMA user_version = 2147483646`);
     }
     if (mode === 'reset' || mode === 'live-reset') {
-      await aggregateSessionDiscovery.update(
+      await aggregateSessionDiscovery.remember(
         prepared.request,
         prepared.claims,
         prepared.aggregateId,
-        await aggregateSessionDiscovery.revision(),
-        true,
+        prepared.revision,
         previousDevHistory,
       );
     }

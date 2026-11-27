@@ -202,8 +202,10 @@ final class JavaScriptExecutor: NSObject, @unchecked Sendable, URLSessionWebSock
         let parts = URLComponents(url: url, resolvingAgainstBaseURL: true),
         let scheme = parts.scheme, let host = parts.host
       else { throw HostError.message("Invalid URL") }
+      let hostname = host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host
       return [
-        "protocol": scheme + ":", "host": host + (parts.port.map { ":\($0)" } ?? ""),
+        "protocol": scheme + ":", "hostname": hostname,
+        "host": hostname + (parts.port.map { ":\($0)" } ?? ""),
         "pathname": parts.percentEncodedPath.isEmpty ? "/" : parts.percentEncodedPath,
         "search": parts.percentEncodedQuery.map { "?" + $0 } ?? "",
         "hash": parts.percentEncodedFragment.map { "#" + $0 } ?? "",

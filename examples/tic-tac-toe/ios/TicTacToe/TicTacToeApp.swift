@@ -42,26 +42,52 @@ struct Snapshot: Decodable {
 }
 
 @Observable @MainActor final class GameController {
-  let session: Session
+  private(set) var session: Session
   var busy = false
   var error: String?
-  private var tokens: [String]
+  private var tokens: [String] = []
+  private var userId: String?
+  private let directory: URL
+  private let guestURL = URL(string: "https://tic-tac-toe.zerospin.localhost/api/guest")!
   private let bundle: URL
   init() {
-    let directory = URL.applicationSupportDirectory.appendingPathComponent(
+    directory = URL.applicationSupportDirectory.appendingPathComponent(
       "Zerospin", isDirectory: true)
     session = Session(storageDirectory: directory)
     bundle = Bundle.main.url(forResource: "tic-tac-toe", withExtension: "js")!
-    tokens = UserDefaults.standard.stringArray(forKey: "gameIdentities") ?? []
+    userId = UserDefaults.standard.string(forKey: "gameGuestUserId")
+  }
+  private static func token() -> String { UUID().uuidString.lowercased() }
+  private func save() {
+    guard let userId else { return }
+    UserDefaults.standard.set(tokens, forKey: "games:" + userId)
+  }
+  private func selectGuest(newGuest: Bool) async throws {
+    if userId == nil || newGuest {
+      var request = URLRequest(url: guestURL)
+      request.httpMethod = "POST"
+      request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+      request.httpBody = try JSONSerialization.data(withJSONObject: ["userId": NSNull(), "newGuest": newGuest])
+      let (data, response) = try await URLSession.shared.data(for: request)
+      guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+        throw URLError(.userAuthenticationRequired)
+      }
+      struct Guest: Decodable { let userId: String }
+      let selected = try JSONDecoder().decode(Guest.self, from: data).userId
+      if newGuest {
+        await session.dispose()
+        session = Session(storageDirectory: directory)
+      }
+      userId = selected
+      UserDefaults.standard.set(selected, forKey: "gameGuestUserId")
+    }
+    guard let userId else { throw URLError(.userAuthenticationRequired) }
+    tokens = UserDefaults.standard.stringArray(forKey: "games:" + userId) ?? []
     if tokens.isEmpty {
       tokens = [Self.token()]
       save()
     }
   }
-  private static func token() -> String {
-    UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
-  }
-  private func save() { UserDefaults.standard.set(tokens, forKey: "gameIdentities") }
   var snapshot: Snapshot? {
     try? JSONDecoder().decode(Snapshot.self, from: Data(session.snapshotJSON.utf8))
   }
@@ -82,19 +108,24 @@ struct Snapshot: Decodable {
     }
   }
   private func initialize(_ token: String) async throws {
+    guard let guestId = userId, let cookie = HTTPCookieStorage.shared.cookies(for: guestURL)?
+      .first(where: { $0.name == "__Host-game-guest" })?.value
+    else { throw URLError(.userAuthenticationRequired) }
+    let gameAddress = guestId + "." + token
     let config: [String: Any] = [
       "apiUrl": Bundle.main.object(forInfoDictionaryKey: "ZerospinAPIURL") as? String
         ?? "http://localhost:12003",
       "publishableKey": Bundle.main.object(forInfoDictionaryKey: "ZerospinPublishableKey")
-        as? String ?? "pk_local", "aggregateId": "acct_\(token)",
-      "claims": ["aggregateId": "acct_\(token)", "instanceId": "gam_\(token)"],
-      "credentials": ["instanceId": "gam_\(token)"],
+        as? String ?? "pk_local", "aggregateId": gameAddress,
+      "claims": ["aggregateId": gameAddress, "instanceId": "gam_\(token)", "userId": guestId],
+      "credentials": ["guestCookie": cookie],
     ]
     let json = String(data: try JSONSerialization.data(withJSONObject: config), encoding: .utf8)!
     try await session.initialize(bundleURL: bundle, configurationJSON: json)
   }
-  func restore() async {
+  func restore(newGuest: Bool = false) async {
     await perform {
+      try await self.selectGuest(newGuest: newGuest)
       // Reopen every retained owner so prior-game work resumes after relaunch.
       for token in self.tokens { try await self.initialize(token) }
     }
@@ -183,6 +214,10 @@ struct Snapshot: Decodable {
         {
           Text(error).foregroundStyle(.red).font(.footnote)
           Button("Retry connection") { Task { await controller.restore() } }
+          Text("A new guest starts with an empty board. Existing games stay with the current guest.")
+            .font(.footnote)
+          Button("Start as a new guest") { Task { await controller.restore(newGuest: true) } }
+
         }
         if let connection = controller.snapshot?.node.synchronization {
           Text(connection).font(.caption).foregroundStyle(.secondary)

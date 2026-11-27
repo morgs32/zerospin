@@ -38,10 +38,10 @@ export type IServiceNodeUpgradeJournal = {
 /** The initializing page strictly snapshots only its verified identity and producer. */
 export function makeServiceNodeUpgradeJournal(props: {
   request: IServiceNodeRequest;
-  expectedClaims: Readonly<Record<string, unknown>> | undefined;
+  boundClaims: Readonly<Record<string, unknown>> | undefined;
   isCurrent(): boolean;
 }): RpcStub<IServiceNodeUpgradeJournal> {
-  const { request, expectedClaims, isCurrent } = props;
+  const { request, boundClaims, isCurrent } = props;
   const retiredProducers = new Set<string>();
   let selected:
     | {
@@ -68,7 +68,7 @@ export function makeServiceNodeUpgradeJournal(props: {
           request,
           read.claims,
         );
-        assertSessionClaims(expectedClaims, definition.identity.claims);
+        assertSessionClaims(boundClaims, definition.identity.claims);
         const identityKey = await sessionKey(definition.identity);
         check();
         if (

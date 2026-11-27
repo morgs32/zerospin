@@ -1,4 +1,3 @@
-import type { IAdmissionRequest } from '@zerospin/core/identity/types';
 import type { IServiceSessionLock } from '@zerospin/core/serviceSession/ServiceSessionLockSchema';
 import { decodeRpcOutcome } from '@zerospin/core/utils/decodeRpcOutcome';
 import { getApi } from '@zerospin/core/utils/getApi/getApi';
@@ -11,10 +10,15 @@ import { makeFn } from '@zerospin/logger';
 import type { GatewayApi } from '@zerospin/system-worker/GatewayApi/GatewayApi';
 import * as Effect from 'effect/Effect';
 
+import type { ICredentialsAdmission } from './browserSession/types.ts';
+
 export const createServiceSessionWebSocketTicket = makeFn(
   'createServiceSessionWebSocketTicket',
 )(function* <
-  ADMISSION extends IResult<IAdmissionRequest, IAnyError | IZerospinErrorJson>,
+  ADMISSION extends IResult<
+    ICredentialsAdmission,
+    IAnyError | IZerospinErrorJson
+  >,
 >(props: {
   apiUrl: string;
   publishableKey: string;
@@ -60,8 +64,9 @@ export const createServiceSessionWebSocketTicketForAdmission = makeFn(
   serviceName: string;
   serviceVersion: number;
   sessionName: string;
+  boundClaims?: Readonly<Record<string, unknown>> | undefined;
   serviceSessionLock: IServiceSessionLock;
-  admission: IAdmissionRequest;
+  admission: ICredentialsAdmission;
 }) {
   const {
     apiUrl,
@@ -70,6 +75,7 @@ export const createServiceSessionWebSocketTicketForAdmission = makeFn(
     serviceName,
     serviceVersion,
     sessionName,
+    boundClaims,
     serviceSessionLock,
     admission: request,
   } = props;
@@ -82,13 +88,14 @@ export const createServiceSessionWebSocketTicketForAdmission = makeFn(
         version: serviceVersion,
       })
       .admit({
-        ...request,
+        credentials: request.credentials,
         actorName: serviceSessionLock.actorName,
         actorVersion: serviceSessionLock.actorVersion,
       })
       .authorize({
         sessionName,
         serviceSessionLock,
+        ...(boundClaims === undefined ? {} : { expectedClaims: boundClaims }),
       }),
   );
   return yield* sessionApi.createWebSocketTicket({

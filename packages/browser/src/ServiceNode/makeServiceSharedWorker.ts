@@ -1,8 +1,13 @@
-import type { IAdmissionRequest } from '@zerospin/core/identity/types';
 import { sessionKey } from '@zerospin/core/Node/sessionKey';
 import type { IServiceSessionDefinition } from '@zerospin/core/serviceSession/types';
 import { makeZerospinError, type IZerospinErrorJson } from '@zerospin/error';
 
+import type { ICredentialsAdmission } from '../browserSession/types.ts';
+import {
+  assertSelectedRevision,
+  readConnectedUser,
+  subscribeConnectedUser,
+} from '../connectedUser.ts';
 import { attachToDevelopmentHistory } from '../Node/attachToDevelopmentHistory.ts';
 import { awaitConnectionStep } from '../Node/awaitConnectionStep.ts';
 import { BrowserRpc } from '../Node/BrowserRpc.ts';
@@ -31,6 +36,7 @@ import {
 
 type IServiceIdentityOwner = {
   key: string;
+  revision: number;
   namespace: ReturnType<typeof makeNodeNamespaceLease>;
   runtime: ReturnType<typeof makeServiceWorkerRuntime>;
   lifetime: AbortController;
@@ -86,7 +92,7 @@ export function makeServiceSharedWorker(props: {
     if (entry.references === 0) void retire(entry).catch(() => undefined);
   };
 
-  const acquire = (key: string) => {
+  const acquire = (key: string, revision: number) => {
     const namespaceName = makeServiceNodeNamespace(key);
     const namespace = makeNodeNamespaceLease(namespaceName);
     let entry: IServiceIdentityOwner;
@@ -96,7 +102,6 @@ export function makeServiceSharedWorker(props: {
         sessionKey: key,
         execution,
         ownership: namespace.ready,
-        onClearAuthentication: operation => retire(entry, operation),
         openStorage: ({
           create,
           recreate,
@@ -121,6 +126,7 @@ export function makeServiceSharedWorker(props: {
     }
     entry = {
       key,
+      revision,
       namespace,
       runtime,
       references: 0,
@@ -165,7 +171,7 @@ export function makeServiceSharedWorker(props: {
 
     async function attach(
       input: typeof ServiceAttachmentSchema.Type,
-      getAdmission: () => Promise<IAdmissionRequest>,
+      getAdmission: () => Promise<ICredentialsAdmission>,
       signal: AbortSignal,
       recoveryNotice?: (error: IZerospinErrorJson) => Promise<void>,
       journalBootstrap?: IServiceNodeUpgradeJournal,
@@ -179,13 +185,14 @@ export function makeServiceSharedWorker(props: {
       ) {
         throw makeZerospinError('node-attachment-identity-mismatch');
       }
-      const revision = await awaitConnectionStep(
-        serviceSessionDiscovery.revision(),
-        signal,
-      );
+      const { revision } = input;
+      const selection = await awaitConnectionStep(readConnectedUser(), signal);
+      assertSelectedRevision(selection, revision);
+      if (selection.userId !== input.userId) {
+        throw makeZerospinError('node-authentication-identity-mismatch');
+      }
       const resolved = await resolveServiceNode({
-        request: input.request,
-        expectedClaims: input.expectedClaims,
+        ...input,
         getAdmission,
         revision,
         signal,
@@ -201,12 +208,18 @@ export function makeServiceSharedWorker(props: {
           signal,
         );
         const prior = identities.get(key);
+        if (prior && prior.revision !== revision) {
+          await awaitConnectionStep(
+            retire(prior, prior.runtime.retireUser),
+            signal,
+          );
+        }
         if (prior?.closing !== undefined) {
           await awaitConnectionStep(prior.closing, signal);
           continue;
         }
         if (signal.aborted) throw makeZerospinError('node-tab-detached');
-        entry = prior ?? acquire(key);
+        entry = prior ?? acquire(key, revision);
         entry.references += 1;
         break;
       }
@@ -260,7 +273,7 @@ export function makeServiceSharedWorker(props: {
           reauthenticate: () =>
             resolveServiceNode({
               ...input,
-              expectedClaims: resolved.definition.identity.claims,
+              boundClaims: resolved.definition.identity.claims,
               getAdmission,
               revision,
               signal,
@@ -300,5 +313,19 @@ export function makeServiceSharedWorker(props: {
       },
     };
   });
-  return connections.close;
+  const unsubscribe = subscribeConnectedUser(() => {
+    void readConnectedUser()
+      .then(selection =>
+        Promise.all(
+          [...identities.values()]
+            .filter(entry => entry.revision < selection.revision)
+            .map(entry => retire(entry, entry.runtime.retireUser)),
+        ),
+      )
+      .catch(() => undefined);
+  });
+  return () => {
+    unsubscribe();
+    return connections.close();
+  };
 }

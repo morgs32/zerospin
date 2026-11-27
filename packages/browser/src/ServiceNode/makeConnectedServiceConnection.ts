@@ -1,5 +1,4 @@
 import { assertSessionClaims } from '@zerospin/core/identity/assertSessionClaims';
-import type { IAdmissionRequest } from '@zerospin/core/identity/types';
 import { encodeNodeFailure } from '@zerospin/core/Node/encodeNodeFailure';
 import { sessionKey } from '@zerospin/core/Node/sessionKey';
 import type {
@@ -20,6 +19,8 @@ import * as Schema from 'effect/Schema';
 import type * as Scope from 'effect/Scope';
 import { isEqual } from 'es-toolkit';
 
+import type { ICredentialsAdmission } from '../browserSession/types.ts';
+import { withConnectedUserRevision } from '../connectedUser.ts';
 import { acquireWorkerPort } from '../Node/acquireWorkerPort.ts';
 import { admissionValue } from '../Node/admissionValue.ts';
 import { assertWorkerArtifact } from '../Node/assertWorkerArtifact.ts';
@@ -62,31 +63,35 @@ export function makeConnectedServiceConnection(props: {
       }
     | undefined;
   onProtocolFailure(error: unknown): void;
+  userId: string;
+  revision: number;
+  offline: boolean;
   sharedWorkerUrl: string;
   request: IServiceNodeRequest;
   getAdmission(): Promise<
-    IResult<IAdmissionRequest, IAnyError | IZerospinErrorJson>
+    IResult<ICredentialsAdmission, IAnyError | IZerospinErrorJson>
   >;
-  expectedClaims?: Readonly<Record<string, unknown>> | undefined;
+  boundClaims?: Readonly<Record<string, unknown>> | undefined;
 }): IServiceReplicaConnection & {
   start(replica: IServiceReplica): Effect.Effect<void, IAnyError, Scope.Scope>;
-  clearAuthentication: Effect.Effect<void, IAnyError>;
 } {
   const {
     signal,
     retryConnection,
     diagnostics,
     onProtocolFailure,
+    userId,
+    revision,
+    offline,
     sharedWorkerUrl,
     request,
     getAdmission,
-    expectedClaims,
+    boundClaims,
   } = props;
   let replica: IServiceReplica;
   let disposed = false;
   let signedOut = false;
   let namespaceLost = false;
-  let clearingAuthentication = false;
   let retryFirstAttachment = retryConnection;
   let firstSessionAttempt: true | undefined = true;
   let firstStart: Promise<void> | null = null;
@@ -109,10 +114,10 @@ export function makeConnectedServiceConnection(props: {
   let opening: Promise<void> | null = null;
   let lifetime: AbortController | null = null;
   let selectedKey: string | undefined;
-  let boundClaims = expectedClaims;
+  let verifiedClaims = boundClaims;
   let lastState: IServiceNodeSnapshot['state'] | null = null;
   let removeListeners = () => {};
-  let admission: RpcStub<() => Promise<IAdmissionRequest>>;
+  let admission: RpcStub<() => Promise<ICredentialsAdmission>>;
 
   const closeConnection = (retainWorkerLease = false) => {
     attachmentAvailable = false;
@@ -210,7 +215,6 @@ export function makeConnectedServiceConnection(props: {
       let minimumDeliveryGeneration = 0;
       const lost = (event?: unknown) => {
         if (disposed || generation !== current || broken || retired) return;
-        if (clearingAuthentication) return;
         if (signedOut) {
           closeConnection();
           return;
@@ -248,7 +252,6 @@ export function makeConnectedServiceConnection(props: {
           generation !== current ||
           broken ||
           retired ||
-          clearingAuthentication ||
           signal.aborted
         ) {
           return;
@@ -295,13 +298,7 @@ export function makeConnectedServiceConnection(props: {
       // The ready worker owns authentication and socket deadlines during attachment.
       clearTimeout(startupTimeout);
       recoveryCallback = new RpcStub(async (error: IZerospinErrorJson) => {
-        if (
-          disposed ||
-          signedOut ||
-          generation !== current ||
-          broken ||
-          clearingAuthentication
-        ) {
+        if (disposed || signedOut || generation !== current || broken) {
           return;
         }
         if (error.code === 'node-development-history-replaced') {
@@ -313,12 +310,7 @@ export function makeConnectedServiceConnection(props: {
           nodeGeneration += 1;
           ready.resolve();
           await replica.reset({ preservePending: false });
-          if (
-            disposed ||
-            signedOut ||
-            clearingAuthentication ||
-            generation !== retiredGeneration
-          ) {
+          if (disposed || signedOut || generation !== retiredGeneration) {
             return;
           }
           opening = null;
@@ -329,7 +321,7 @@ export function makeConnectedServiceConnection(props: {
       });
       journalBootstrap = makeServiceNodeUpgradeJournal({
         request,
-        expectedClaims,
+        boundClaims,
         isCurrent: () =>
           !disposed &&
           !signedOut &&
@@ -342,10 +334,13 @@ export function makeConnectedServiceConnection(props: {
         connection
           .attach(
             {
+              userId,
+              revision,
+              offline,
               request,
-              ...(boundClaims === undefined
+              ...(verifiedClaims === undefined
                 ? {}
-                : { expectedClaims: boundClaims }),
+                : { boundClaims: verifiedClaims }),
               retryConnection: retryAttachment,
               newSessionAttempt,
             },
@@ -394,81 +389,78 @@ export function makeConnectedServiceConnection(props: {
             if (!isEqual(snapshot.identity, definition.identity)) {
               throw makeZerospinError('node-authentication-identity-mismatch');
             }
-            assertSessionClaims(expectedClaims, snapshot.identity.claims);
-            const key = await sessionKey(definition.identity);
-            if (
-              disposed ||
-              signedOut ||
-              generation !== current ||
-              broken ||
-              receivedEpoch !== deliveryEpoch ||
-              deliveryGeneration < minimumDeliveryGeneration
-            ) {
-              return;
-            }
-            if (selectedKey !== undefined && selectedKey !== key) {
+            assertSessionClaims(boundClaims, snapshot.identity.claims);
+            if (snapshot.identity.claims.userId !== userId) {
               throw makeZerospinError('node-authentication-identity-mismatch');
             }
-            selectedKey = key;
-            boundClaims = definition.identity.claims;
-            if (lifetime === null) {
-              lifetime = new AbortController();
-              void navigator.locks
-                .request(
-                  `${makeServiceNodeNamespace(key)}:lifetime`,
-                  { mode: 'shared', signal: lifetime.signal },
-                  () => {
-                    namespaceLost = true;
-                    if (
-                      !disposed &&
-                      !signedOut &&
-                      generation === current &&
-                      !broken &&
-                      !retired &&
-                      !clearingAuthentication &&
-                      !signal.aborted
-                    ) {
-                      startup.fail({ reason: 'namespace-lost' });
-                    }
-                    lost();
-                  },
-                )
-                .catch(() => undefined);
-            }
-            if (
-              !replacementAnnounced &&
-              nodeEpoch !== undefined &&
-              nodeEpoch !== snapshot.metadata.nodeId
-            ) {
-              const error = makeZerospinError('node-epoch-changed');
-              startup.fail({ reason: 'exception', error });
-              onProtocolFailure(error);
-              throw error;
-            }
-            nodeEpoch = snapshot.metadata.nodeId;
-            await replica.view(snapshot);
-            if (
-              disposed ||
-              signedOut ||
-              generation !== current ||
-              broken ||
-              receivedEpoch !== deliveryEpoch
-            ) {
-              return;
-            }
-            replacementAnnounced = false;
-            lastState = snapshot.state;
-            replica.state(snapshot.state);
-            if (
-              awaitingReplacementReady &&
-              snapshot.state.synchronization === 'online' &&
-              !snapshot.state.blockedWork
-            ) {
-              awaitingReplacementReady = false;
-              attachmentAvailable = true;
-              await replica.attachmentReady();
-            }
-            ready.resolve();
+            const key = await sessionKey(definition.identity);
+            await withConnectedUserRevision(revision, () => {
+              if (
+                disposed ||
+                signedOut ||
+                generation !== current ||
+                broken ||
+                receivedEpoch !== deliveryEpoch ||
+                deliveryGeneration < minimumDeliveryGeneration
+              ) {
+                return;
+              }
+              if (selectedKey !== undefined && selectedKey !== key) {
+                throw makeZerospinError(
+                  'node-authentication-identity-mismatch',
+                );
+              }
+              selectedKey = key;
+              verifiedClaims = definition.identity.claims;
+              if (lifetime === null) {
+                lifetime = new AbortController();
+                void navigator.locks
+                  .request(
+                    `${makeServiceNodeNamespace(key)}:lifetime`,
+                    { mode: 'shared', signal: lifetime.signal },
+                    () => {
+                      namespaceLost = true;
+                      if (
+                        !disposed &&
+                        !signedOut &&
+                        generation === current &&
+                        !broken &&
+                        !retired &&
+                        !signal.aborted
+                      ) {
+                        startup.fail({ reason: 'namespace-lost' });
+                      }
+                      lost();
+                    },
+                  )
+                  .catch(() => undefined);
+              }
+              if (
+                !replacementAnnounced &&
+                nodeEpoch !== undefined &&
+                nodeEpoch !== snapshot.metadata.nodeId
+              ) {
+                const error = makeZerospinError('node-epoch-changed');
+                startup.fail({ reason: 'exception', error });
+                onProtocolFailure(error);
+                throw error;
+              }
+              nodeEpoch = snapshot.metadata.nodeId;
+              replica.view(snapshot);
+              replacementAnnounced = false;
+              lastState = snapshot.state;
+              replica.state(snapshot.state);
+              if (
+                awaitingReplacementReady &&
+                snapshot.state.synchronization === 'online' &&
+                !snapshot.state.blockedWork
+              ) {
+                awaitingReplacementReady = false;
+                attachmentAvailable = true;
+                replica.attachmentReady();
+              }
+              ready.resolve();
+            });
           } catch (error) {
             if (receivedEpoch !== deliveryEpoch) return;
             if (
@@ -477,7 +469,6 @@ export function makeConnectedServiceConnection(props: {
               generation === current &&
               !broken &&
               !retired &&
-              !clearingAuthentication &&
               !signal.aborted
             ) {
               startup.fail({ reason: 'exception', error });
@@ -502,34 +493,37 @@ export function makeConnectedServiceConnection(props: {
             replica.state(received);
             return;
           }
-          if (broken || signedOut) return;
-          if (deliveryGeneration < minimumDeliveryGeneration) return;
-          if (
-            !replacementAnnounced &&
-            nodeEpoch !== undefined &&
-            received.nodeId !== nodeEpoch
-          ) {
-            return;
-          }
-          if (
-            replacementAnnounced &&
-            received.failure === null &&
-            received.authentication !== 'signed-out'
-          ) {
-            return;
-          }
-          lastState = received;
-          replica.state(received);
-          if (
-            awaitingReplacementReady &&
-            !replacementAnnounced &&
-            received.synchronization === 'online' &&
-            !received.blockedWork
-          ) {
-            awaitingReplacementReady = false;
-            attachmentAvailable = true;
-            await replica.attachmentReady();
-          }
+          await withConnectedUserRevision(revision, () => {
+            if (
+              disposed ||
+              signedOut ||
+              generation !== current ||
+              broken ||
+              deliveryGeneration < minimumDeliveryGeneration
+            ) {
+              return;
+            }
+            if (
+              !replacementAnnounced &&
+              nodeEpoch !== undefined &&
+              received.nodeId !== nodeEpoch
+            ) {
+              return;
+            }
+            if (replacementAnnounced && received.failure === null) return;
+            lastState = received;
+            replica.state(received);
+            if (
+              awaitingReplacementReady &&
+              !replacementAnnounced &&
+              received.synchronization === 'online' &&
+              !received.blockedWork
+            ) {
+              awaitingReplacementReady = false;
+              attachmentAvailable = true;
+              replica.attachmentReady();
+            }
+          });
         },
       });
       callback = receive;
@@ -542,10 +536,18 @@ export function makeConnectedServiceConnection(props: {
       await awaitConnectionStep(ready.promise, signal);
       if (disposed || signedOut || generation !== current || broken) return;
       clearTimeout(startupTimeout);
-      if (!awaitingReplacementReady) {
-        attachmentAvailable = true;
-        await replica.attachmentReady();
-      }
+      await withConnectedUserRevision(revision, () => {
+        if (
+          !awaitingReplacementReady &&
+          !disposed &&
+          !signedOut &&
+          generation === current &&
+          !broken
+        ) {
+          attachmentAvailable = true;
+          replica.attachmentReady();
+        }
+      });
       startup.complete('replica.delivery');
       startup.step('connection.active');
     })().then(
@@ -562,8 +564,7 @@ export function makeConnectedServiceConnection(props: {
     opening = work;
     void work
       .catch(error => {
-        if (disposed || generation !== current || clearingAuthentication)
-          return;
+        if (disposed || generation !== current) return;
         try {
           closeConnection();
         } catch {
@@ -580,7 +581,11 @@ export function makeConnectedServiceConnection(props: {
           namespaceLost = true;
         }
         if (code === 'node-synchronization-blocked') {
-          if (lastState !== null) replica.state(lastState);
+          void withConnectedUserRevision(revision, () => {
+            if (!disposed && generation === current && lastState !== null) {
+              replica.state(lastState);
+            }
+          }).catch(() => undefined);
           return;
         }
         if (
@@ -655,7 +660,11 @@ export function makeConnectedServiceConnection(props: {
     }
     if (!disposed && document.visibilityState !== 'hidden') {
       void (
-        node === null ? open() : node.resume().catch(restoreRpcError)
+        node === null
+          ? open()
+          : offline
+            ? Promise.resolve()
+            : node.resume().catch(restoreRpcError)
       ).catch(error => {
         const code =
           error instanceof Error && 'code' in error ? error.code : null;
@@ -761,11 +770,11 @@ export function makeConnectedServiceConnection(props: {
         }
         replica = receiving;
         yield* Effect.addFinalizer(() => Effect.promise(dispose));
-        admission = new RpcStub<() => Promise<IAdmissionRequest>>(async () =>
-          admissionValue(await getAdmission()),
+        admission = new RpcStub<() => Promise<ICredentialsAdmission>>(
+          async () => admissionValue(await getAdmission()),
         );
         signal.addEventListener('abort', abort, { once: true });
-        window.addEventListener('online', resume);
+        if (!offline) window.addEventListener('online', resume);
         window.addEventListener('pageshow', resume);
         window.addEventListener('focus', resume);
         document.addEventListener('visibilitychange', resume);
@@ -780,36 +789,6 @@ export function makeConnectedServiceConnection(props: {
         });
         yield* awaitReady;
       }),
-    clearAuthentication: Effect.tryPromise({
-      try: async () => {
-        const attached = node;
-        signedOut = true;
-        clearingAuthentication = true;
-        attachmentAvailable = false;
-        // Aborting startup closes the port used by an attached session.
-        if (attached === null) openingController?.abort();
-        if (lastState !== null) {
-          lastState = {
-            ...lastState,
-            authentication: 'signed-out',
-            synchronization: 'offline',
-            blockedWork: true,
-          };
-          replica.state(lastState);
-        }
-        try {
-          await attached?.clearAuthentication().catch(restoreRpcError);
-        } finally {
-          openingController?.abort();
-          clearingAuthentication = false;
-          closeConnection();
-        }
-      },
-      catch: cause => {
-        if (isZerospinError(cause)) return cause;
-        throw cause;
-      },
-    }),
   };
   return connection;
 }

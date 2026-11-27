@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as PeerSpikeRouteImport } from './routes/peer-spike'
+import { Route as ApiGuestRouteImport } from './routes/api.guest'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -22,31 +23,40 @@ const PeerSpikeRoute = PeerSpikeRouteImport.update({
   path: '/peer-spike',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiGuestRoute = ApiGuestRouteImport.update({
+  id: '/api/guest',
+  path: '/api/guest',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/peer-spike': typeof PeerSpikeRoute
+  '/api/guest': typeof ApiGuestRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/peer-spike': typeof PeerSpikeRoute
+  '/api/guest': typeof ApiGuestRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/peer-spike': typeof PeerSpikeRoute
+  '/api/guest': typeof ApiGuestRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/peer-spike'
+  fullPaths: '/' | '/peer-spike' | '/api/guest'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/peer-spike'
-  id: '__root__' | '/' | '/peer-spike'
+  to: '/' | '/peer-spike' | '/api/guest'
+  id: '__root__' | '/' | '/peer-spike' | '/api/guest'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   PeerSpikeRoute: typeof PeerSpikeRoute
+  ApiGuestRoute: typeof ApiGuestRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -65,12 +75,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PeerSpikeRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/guest': {
+      id: '/api/guest'
+      path: '/api/guest'
+      fullPath: '/api/guest'
+      preLoaderRoute: typeof ApiGuestRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   PeerSpikeRoute: PeerSpikeRoute,
+  ApiGuestRoute: ApiGuestRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

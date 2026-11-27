@@ -461,6 +461,9 @@ importers:
       es-toolkit:
         specifier: ^1.52.0
         version: 1.52.0
+      jose:
+        specifier: 6.2.3
+        version: 6.2.3
       libp2p:
         specifier: ^3.5.1
         version: 3.5.1
@@ -519,6 +522,9 @@ importers:
       effect:
         specifier: 4.0.2
         version: 4.0.2
+      jose:
+        specifier: 6.2.3
+        version: 6.2.3
     devDependencies:
       '@base-ui/react':
         specifier: ^1.9.0

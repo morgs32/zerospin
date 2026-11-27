@@ -1,54 +1,171 @@
-import { useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 
+import { makeZerospinError } from '@zerospin/error';
 import {
-  useSession,
+  ConnectedUserProvider,
   SessionProvider,
   SessionReady,
   useConnectedAggregateSession,
+  useConnectedUser,
   useLiveQuery,
+  useSession,
 } from '@zerospin/react';
 import * as sdk from '@zerospin/sdk/browser';
 import * as Effect from 'effect/Effect';
+import { decodeJwt } from 'jose';
 
 import { applicationLayer } from './applicationLayer';
 import workerUrl from './game.node.worker?sharedworker&url';
 import { gameSessionDefinition } from './gameSessionDefinition';
-import { credentialsSchema } from './gameV1';
 import { game, outcome, turn } from './gameV1';
+import { GuestRecovery } from './GuestRecovery';
+import { GuestCredentialUnavailable, requestGuest } from './requestGuest';
 import { savedPositionV2 } from './savedPositionV2';
 
-const stored = localStorage.getItem('tic-tac-toe-game');
-const token = stored ?? crypto.randomUUID();
-localStorage.setItem('tic-tac-toe-game', token);
-const id = sdk.prefixId(game, token);
-const claims = { aggregateId: token, instanceId: id };
+const observeConnection = (notify: () => void) => {
+  window.addEventListener('offline', notify);
+  window.addEventListener('online', notify);
+  return () => {
+    window.removeEventListener('offline', notify);
+    window.removeEventListener('online', notify);
+  };
+};
 export function App() {
-  const session = useConnectedAggregateSession(gameSessionDefinition, {
-    sharedWorkerUrl: workerUrl,
-    credentialsSchema,
-    layer: applicationLayer,
-    aggregateId: claims.aggregateId,
-    expectedClaims: claims,
-    getCredentials: () => Effect.succeed({ instanceId: id }),
+  const online = useSyncExternalStore(
+    observeConnection,
+    () => navigator.onLine,
+    () => undefined,
+  );
+  if (online === undefined) return <p>Connecting…</p>;
+  if (!online) {
+    return (
+      <ConnectedUserProvider>
+        <SelectedGame />
+      </ConnectedUserProvider>
+    );
+  }
+  return <OnlineGame />;
+}
+
+function gameGuestAuth(userId: string, initialToken?: string) {
+  const expiresAt = initialToken
+    ? (decodeJwt(initialToken).exp ?? 0) * 1000
+    : 0;
+  return {
+    userId,
+    getCredentials: () =>
+      Effect.tryPromise({
+        try: async () => {
+          const token = Date.now() < expiresAt ? initialToken : undefined;
+          initialToken = undefined;
+          return { token: token ?? (await requestGuest(userId)).token };
+        },
+        catch: error =>
+          makeZerospinError(
+            error instanceof GuestCredentialUnavailable
+              ? 'game-guest-credential-missing'
+              : 'game-guest-unavailable',
+          ),
+      }),
+  };
+}
+
+function OnlineGame() {
+  const [auth, setAuth] = useState(() => {
+    const userId = localStorage.getItem('tic-tac-toe-guest');
+    return userId ? gameGuestAuth(userId) : undefined;
   });
+  const [error, setError] = useState(false);
+  useEffect(() => {
+    function selectSavedGuest(event: StorageEvent) {
+      if (event.key !== 'tic-tac-toe-guest') return;
+      const userId = localStorage.getItem('tic-tac-toe-guest');
+      setError(false);
+      setAuth(userId ? gameGuestAuth(userId) : undefined);
+    }
+    window.addEventListener('storage', selectSavedGuest);
+    return () => window.removeEventListener('storage', selectSavedGuest);
+  }, []);
+  useEffect(() => {
+    if (auth) return;
+    let mounted = true;
+    void navigator.locks
+      .request('tic-tac-toe-guest', async () => {
+        if (!mounted) return;
+        const existing = localStorage.getItem('tic-tac-toe-guest');
+        if (existing) {
+          setAuth(gameGuestAuth(existing));
+          return;
+        }
+        const guest = await requestGuest(null);
+        localStorage.setItem('tic-tac-toe-guest', guest.userId);
+        if (mounted) setAuth(gameGuestAuth(guest.userId, guest.token));
+      })
+      .catch(() => {
+        if (mounted) setError(true);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [auth]);
+  if (error) return <GuestRecovery />;
+  if (!auth) return <p>Connecting…</p>;
+  return (
+    <ConnectedUserProvider auth={auth}>
+      <SelectedGame />
+    </ConnectedUserProvider>
+  );
+}
+
+function SelectedGame() {
+  const guest = useConnectedUser();
+  if (!guest) return <p>Connect online to start a game.</p>;
+  return <GameSession key={guest.userId} userId={guest.userId} />;
+}
+
+function GameSession({ userId }: { userId: string }) {
+  const [gameId] = useState(() => {
+    const key = 'tic-tac-toe-game:' + userId;
+    const value = localStorage.getItem(key) ?? crypto.randomUUID();
+    localStorage.setItem(key, value);
+    return value;
+  });
+  const [failure, setFailure] = useState<Error>();
+  const session = useConnectedAggregateSession(
+    gameSessionDefinition,
+    {
+      sharedWorkerUrl: workerUrl,
+      layer: applicationLayer,
+      aggregateId: userId + '.' + gameId,
+    },
+    { onFailure: setFailure },
+  );
+  if (
+    failure &&
+    'code' in failure &&
+    failure.code === 'game-guest-credential-missing'
+  ) {
+    return <GuestRecovery />;
+  }
   return (
     <SessionProvider session={session}>
       <main>
         <p className="eyebrow">ZEROSPIN · BACKEND OPPONENT</p>
         <h1>Tic-Tac-Toe</h1>
         <p>You play X. Your opponent plays O, even with this tab closed.</p>
+        {failure && <p role="alert">{failure.message}</p>}
         <SessionReady
           definition={gameSessionDefinition}
           fallback={<p>Connecting…</p>}
         >
-          <Board />
+          <Board id={sdk.prefixId(game, gameId)} userId={userId} />
         </SessionReady>
       </main>
     </SessionProvider>
   );
 }
 
-function Board() {
+function Board({ id, userId }: { id: `gam_${string}`; userId: string }) {
   const gameSession = useSession(gameSessionDefinition);
   const { data: current } = useLiveQuery({
     session: gameSession,
@@ -138,7 +255,7 @@ function Board() {
         </button>
         <button
           onClick={() => {
-            localStorage.removeItem('tic-tac-toe-game');
+            localStorage.removeItem('tic-tac-toe-game:' + userId);
             window.location.reload();
           }}
         >

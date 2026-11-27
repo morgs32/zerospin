@@ -10,6 +10,12 @@ Shopping serves at <https://shopping.zerospin.localhost/>.
 
 The [Shopping app route](src/routes/_app.tsx) displays terminal session failures from its readiness gates. Its **Reload page** button calls `window.location.reload()` to start normal initialization again.
 
+## Offline Shopping
+
+The production client installs a service worker that caches its neutral navigation shell, built route modules, session workers, and SQLite WASM. While the browser reports online, the app waits for Clerk before opening private views. Offline, the cart, catalog, and promotion status each open from that user's own previously verified session. **Remove offline access** clears those references across Shopping tabs. The next online visit can select the active Clerk account again.
+
+Build the client and server with `pnpm --dir examples/shopping exec vite build` from the workspace root. The generated `dist/client/shopping-offline.js` contains the cache manifest for that build. The development server uses live modules.
+
 ## Development
 
 ```sh

@@ -1,19 +1,9 @@
 import { assertSessionClaims } from '@zerospin/core/identity/assertSessionClaims';
 import type { IAggregateAuthenticationRequest } from '@zerospin/core/identity/types';
-import {
-  isZerospinError,
-  makeZerospinError,
-  prettyUnknownFailure,
-} from '@zerospin/error';
-import * as Schema from 'effect/Schema';
+import { makeZerospinError } from '@zerospin/error';
 
 import { awaitConnectionStep } from '../Node/awaitConnectionStep.ts';
-import { isBrowserOffline } from '../Node/isBrowserOffline.ts';
-import {
-  NodeBackendTimeoutError,
-  NodeBackendUnreachableError,
-  NodeCredentialsTimeoutError,
-} from '../Node/NodeErrors.ts';
+import { NodeCredentialsTimeoutError } from '../Node/NodeErrors.ts';
 import { localDevelopmentHistory } from '../Node/selectDevelopmentStorage.ts';
 import { waitForDevelopmentSystem } from '../Node/waitForDevelopmentSystem.ts';
 
@@ -24,85 +14,40 @@ import { makeAggregateNodeBaseline } from './makeAggregateNodeBaseline.ts';
 import { makeAggregateNodeDefinition } from './makeAggregateNodeDefinition.ts';
 import type { IAggregateNodeResolution } from './verifiedAggregateAdmission.ts';
 
-async function resolveRememberedAggregateNode(props: {
-  request: IAggregateNodeRequest;
-  aggregateId: string;
-  expectedClaims: Readonly<Record<string, unknown>> | undefined;
-  revision: number;
-  signal: AbortSignal;
-  backendFailure?: unknown;
-}): Promise<IAggregateNodeResolution> {
-  const {
-    request,
-    aggregateId,
-    expectedClaims,
-    revision,
-    signal,
-    backendFailure,
-  } = props;
-  if (expectedClaims === undefined) {
-    throw makeZerospinError({ code: 'node-offline-claims-required' });
-  }
-  const remembered = await awaitConnectionStep(
-    aggregateSessionDiscovery
-      .find(request, expectedClaims)
-      .catch(discoveryError => {
-        if (
-          backendFailure === undefined ||
-          !isZerospinError(discoveryError) ||
-          discoveryError.code !== 'node-offline-identity-missing'
-        ) {
-          throw discoveryError;
-        }
-        throw makeZerospinError({
-          code: discoveryError.code,
-          message: discoveryError.message,
-          status: discoveryError.status,
-          extra: discoveryError.extra,
-          cause: prettyUnknownFailure(backendFailure),
-        });
-      }),
-    signal,
-  );
-  if (remembered.aggregateId !== aggregateId) {
-    throw makeZerospinError('session-aggregate-selection-mismatch');
-  }
-  return {
-    definition: await makeAggregateNodeDefinition(
-      request,
-      remembered.claims,
-      remembered.aggregateId,
-    ),
-    request,
-    revision,
-    online: false,
-  };
-}
-
 export async function resolveAggregateNode(props: {
   request: IAggregateNodeRequest;
   aggregateId: string;
   getAdmission(): Promise<IAggregateAuthenticationRequest>;
-  expectedClaims?: Readonly<Record<string, unknown>> | undefined;
+  boundClaims?: Readonly<Record<string, unknown>> | undefined;
   revision: number;
+  userId: string;
+  offline: boolean;
   signal: AbortSignal;
 }): Promise<IAggregateNodeResolution> {
   const {
     request,
     aggregateId,
     getAdmission,
-    expectedClaims,
+    boundClaims,
+    userId,
     revision,
     signal,
   } = props;
-  if (isBrowserOffline()) {
-    return resolveRememberedAggregateNode({
-      request,
-      aggregateId,
-      expectedClaims,
-      revision,
+  if (props.offline) {
+    const entry = await awaitConnectionStep(
+      aggregateSessionDiscovery.find(request, aggregateId, revision),
       signal,
-    });
+    );
+    if (entry.claims.userId !== userId) {
+      throw makeZerospinError('node-authentication-identity-mismatch');
+    }
+    assertSessionClaims(boundClaims, entry.claims);
+    const definition = await makeAggregateNodeDefinition(
+      request,
+      entry.claims,
+      aggregateId,
+    );
+    return { request, definition, revision, online: false };
   }
   // Provider errors are not evidence that the server is unreachable.
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -120,72 +65,41 @@ export async function resolveAggregateNode(props: {
       }),
     ]).finally(() => clearTimeout(timer)),
     signal,
-  ).catch(error => {
-    if (
-      signal.aborted ||
-      (!isBrowserOffline() &&
-        !Schema.is(Schema.toType(NodeCredentialsTimeoutError))(error))
-    ) {
-      throw error;
-    }
-    return undefined;
-  });
-  if (admission === undefined) {
-    return resolveRememberedAggregateNode({
-      request,
-      aggregateId,
-      expectedClaims,
-      revision,
-      signal,
-    });
+  );
+  if (!('credentials' in admission)) {
+    throw makeZerospinError('session-credentials-invalid');
   }
   if (admission.aggregateId !== aggregateId) {
     throw makeZerospinError('session-aggregate-selection-mismatch');
   }
-  try {
-    const snapshot = await waitForDevelopmentSystem(
-      request.apiUrl,
-      signal,
-      () => aggregateNodeNetwork(request, admission).snapshot(null),
-      { timeoutMs: 10_000 },
-    );
-    if (snapshot.aggregateId !== aggregateId) {
-      throw makeZerospinError('session-aggregate-selection-mismatch');
-    }
-    assertSessionClaims(expectedClaims, snapshot.claims);
-    const definition = await awaitConnectionStep(
-      makeAggregateNodeDefinition(
-        request,
-        snapshot.claims,
-        snapshot.aggregateId,
-      ),
-      signal,
-    );
-    return {
-      request,
-      definition,
-      revision,
-      online: true,
-      verified: {
-        identity: definition.identity,
-        environment: snapshot.environment,
-        developmentHistory: localDevelopmentHistory(request.apiUrl, snapshot),
-        snapshot: makeAggregateNodeBaseline(snapshot),
-        getAdmission: () => awaitConnectionStep(getAdmission(), signal),
-      },
-    };
-  } catch (error) {
-    const unavailable =
-      Schema.is(Schema.toType(NodeBackendTimeoutError))(error) ||
-      Schema.is(Schema.toType(NodeBackendUnreachableError))(error);
-    if (!unavailable) throw error;
-    return resolveRememberedAggregateNode({
-      request,
-      aggregateId,
-      expectedClaims,
-      revision,
-      signal,
-      backendFailure: error,
-    });
+  const snapshot = await waitForDevelopmentSystem(
+    request.apiUrl,
+    signal,
+    () => aggregateNodeNetwork(request, admission).snapshot(null),
+    { timeoutMs: 10_000 },
+  );
+  if (snapshot.aggregateId !== aggregateId) {
+    throw makeZerospinError('session-aggregate-selection-mismatch');
   }
+  if (snapshot.claims.userId !== userId) {
+    throw makeZerospinError('node-authentication-identity-mismatch');
+  }
+  assertSessionClaims(boundClaims, snapshot.claims);
+  const definition = await awaitConnectionStep(
+    makeAggregateNodeDefinition(request, snapshot.claims, snapshot.aggregateId),
+    signal,
+  );
+  return {
+    request,
+    definition,
+    revision,
+    online: true,
+    verified: {
+      identity: definition.identity,
+      environment: snapshot.environment,
+      developmentHistory: localDevelopmentHistory(request.apiUrl, snapshot),
+      snapshot: makeAggregateNodeBaseline(snapshot),
+      admission,
+    },
+  };
 }

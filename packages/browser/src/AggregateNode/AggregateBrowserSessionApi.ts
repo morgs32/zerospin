@@ -19,7 +19,6 @@ import { nodeRpcErrorFor } from '../Node/nodeRpcErrorFor.ts';
 import { makeOutboxSubscriber } from '../outbox/makeOutboxSubscriber.ts';
 
 import type { AggregateNodeSynchronization } from './AggregateNodeSynchronization.ts';
-import { clearAuthentication } from './clearAuthentication/clearAuthentication.ts';
 import { dispose } from './dispose/dispose.ts';
 import { pushNow } from './pushNow/pushNow.ts';
 import { receiveCommandRows } from './receiveCommandRows.ts';
@@ -37,7 +36,6 @@ export class AggregateBrowserSessionApi extends RpcTarget {
     AggregateNodeSynchronization,
     'push' | 'resume' | 'pushProgram' | 'resumeProgram'
   >;
-  #clear: () => Promise<void>;
   #deliveryGeneration = 0;
   #signOutNotification:
     | ((state: IAggregateNodeState) => Promise<void>)
@@ -52,13 +50,11 @@ export class AggregateBrowserSessionApi extends RpcTarget {
       AggregateNodeSynchronization,
       'push' | 'resume' | 'pushProgram' | 'resumeProgram'
     >,
-    clear: () => Promise<void>,
     attachment: ReturnType<typeof makeNodeAttachment>,
   ) {
     super();
     this.#node = node;
     this.#synchronization = synchronization;
-    this.#clear = clear;
     this.#attachment = attachment;
     attachment.own(() => this.#subscription.dispose());
   }
@@ -68,6 +64,7 @@ export class AggregateBrowserSessionApi extends RpcTarget {
   }
 
   async snapshot(input: unknown = {}) {
+    await this.#attachment.checkSelection();
     return BrowserRpc.run(
       snapshot({ input, node: this.#node, check: () => this.#check() }),
     );
@@ -89,6 +86,7 @@ export class AggregateBrowserSessionApi extends RpcTarget {
       schema: AggregateNodeCommandSchema,
       check,
       receive: async rows => {
+        await this.#attachment.checkSelection();
         this.#interests.add(rows);
         const receipts = await receiveCommandRows({
           rows,
@@ -107,6 +105,7 @@ export class AggregateBrowserSessionApi extends RpcTarget {
     input: unknown,
     sink: RpcStub<Required<Parameters<AggregateNode['subscribe']>[1]>>,
   ) {
+    await this.#attachment.checkSelection();
     return BrowserRpc.run(
       Effect.try({
         try: () => {
@@ -140,6 +139,7 @@ export class AggregateBrowserSessionApi extends RpcTarget {
   }
 
   async pushNow() {
+    await this.#attachment.checkSelection();
     return BrowserRpc.run(
       pushNow({
         synchronization: this.#synchronization,
@@ -149,6 +149,7 @@ export class AggregateBrowserSessionApi extends RpcTarget {
   }
 
   async resume() {
+    await this.#attachment.checkSelection();
     return BrowserRpc.run(
       resume({
         synchronization: this.#synchronization,
@@ -157,16 +158,8 @@ export class AggregateBrowserSessionApi extends RpcTarget {
     );
   }
 
-  async clearAuthentication() {
-    return BrowserRpc.run(
-      clearAuthentication({
-        check: () => this.#check(),
-        clear: () => this.#clear(),
-      }),
-    );
-  }
-
   async setPushPaused(input: unknown) {
+    await this.#attachment.checkSelection();
     return BrowserRpc.run(
       Effect.try({
         try: () => {
@@ -239,7 +232,6 @@ export type IAggregateBrowserSessionApi = Pick<
   | 'subscribe'
   | 'pushNow'
   | 'resume'
-  | 'clearAuthentication'
   | 'setPushPaused'
   | 'dispose'
 >;

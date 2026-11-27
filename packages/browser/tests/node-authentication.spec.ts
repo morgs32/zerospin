@@ -1,161 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it } from '@effect/vitest';
-import { makeConnectedAggregateSession } from '@zerospin/browser/makeConnectedAggregateSession';
-import { makeConnectedServiceSession } from '@zerospin/browser/makeConnectedServiceSession';
 import { makeNodeAuthentication } from '@zerospin/browser/Node/makeNodeAuthentication';
 import {
   NodeBackendTimeoutError,
   NodePreparationTimeoutError,
 } from '@zerospin/browser/Node/NodeErrors';
-import { PublishableKey } from '@zerospin/core/services/PublishableKey';
-import { ZerospinApiUrl } from '@zerospin/core/services/ZerospinApiUrl';
-import { makeServiceSessionDefinition } from '@zerospin/core/serviceSession/make/makeServiceSessionDefinition';
-import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
 import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
-import * as Layer from 'effect/Layer';
-import * as Redacted from 'effect/Redacted';
-import * as Schema from 'effect/Schema';
 import { vi } from 'vitest';
-
-const revocations = vi.hoisted(() => ({
-  aggregate: vi.fn(),
-  service: vi.fn(),
-}));
-vi.mock('@zerospin/browser/AggregateNode/aggregateSessionDiscovery', () => ({
-  aggregateSessionDiscovery: { update: revocations.aggregate },
-}));
-vi.mock('@zerospin/browser/ServiceNode/serviceSessionDiscovery', () => ({
-  serviceSessionDiscovery: { update: revocations.service },
-}));
-vi.mock('@zerospin/browser/sessionReplica/openServiceSessionReplica', () => ({
-  openServiceSessionReplica: () =>
-    Effect.fail(
-      makeZerospinError({
-        code: 'service-replica-unavailable',
-        message: 'Service replica unavailable',
-      }),
-    ),
-}));
 
 vi.mock('@zerospin/core/Node/sessionKey', () => ({
   sessionKey: async (identity: unknown) => JSON.stringify(identity),
 }));
-
-describe('connected facade authentication clearing', () => {
-  it.effect(
-    'revokes exact remembered identities after failure and disposal without reopening sessions',
-    () =>
-      Effect.promise(async () => {
-        let hostAcquisitions = 0;
-        const layer = Layer.mergeAll(
-          Layer.succeed(PublishableKey, Redacted.make('pk_test')),
-          Layer.sync(
-            ZerospinApiUrl,
-            () => `https://authentication-${++hostAcquisitions}.invalid`,
-          ),
-        );
-        const aggregateDefinition = makeAggregateSessionDefinition({
-          systemName: 'signout',
-          sessionName: 'account',
-          aggregateName: 'account',
-          aggregateVersion: 1,
-          actorName: 'web',
-          actorVersion: 1,
-          claimsSchema: Schema.Struct({
-            aggregateId: Schema.String,
-            clerkUserId: Schema.String,
-          }),
-          models: {},
-          contracts: {},
-        });
-        const serviceDefinition = makeServiceSessionDefinition({
-          systemName: 'signout',
-          sessionName: 'verification',
-          serviceName: 'verification',
-          serviceVersion: 1,
-          actorName: 'web',
-          actorVersion: 1,
-          claimsSchema: Schema.Struct({ clerkUserId: Schema.String }),
-          models: {},
-          contracts: {},
-        });
-        const getCredentials = vi.fn(() => Effect.succeed({ token: 'token' }));
-        const aggregate = makeConnectedAggregateSession({
-          definition: aggregateDefinition,
-          layer,
-          sharedWorkerUrl: '/account.worker.js',
-          aggregateId: 'account-a',
-          credentialsSchema: Schema.Struct({ token: Schema.String }),
-          expectedClaims: { aggregateId: 'account-a', clerkUserId: 'owner-a' },
-          getCredentials,
-        });
-        const service = makeConnectedServiceSession({
-          definition: serviceDefinition,
-          layer,
-          sharedWorkerUrl: '/verification.worker.js',
-          credentialsSchema: Schema.Struct({ token: Schema.String }),
-          expectedClaims: { clerkUserId: 'owner-a' },
-          getCredentials,
-        });
-        const failure = makeZerospinError({
-          code: 'session-failed',
-          message: 'Initialization failed',
-        });
-        aggregate.reportFailure({ origin: 'session', error: failure });
-        await expect(service.initialize()).rejects.toMatchObject({
-          code: 'service-replica-unavailable',
-        });
-        await aggregate.dispose();
-        await service.dispose();
-        revocations.aggregate.mockRejectedValueOnce(
-          new Error('Discovery unavailable'),
-        );
-        await expect(aggregate.clearAuthentication()).rejects.toMatchObject({
-          code: 'node-discovery-incomplete',
-        });
-        await aggregate.clearAuthentication();
-        revocations.service.mockRejectedValueOnce(
-          new Error('Discovery unavailable'),
-        );
-        await expect(service.clearAuthentication()).rejects.toMatchObject({
-          code: 'node-discovery-incomplete',
-        });
-        await service.clearAuthentication();
-        expect(revocations.aggregate).toHaveBeenCalledWith(
-          expect.objectContaining({
-            apiUrl: 'https://authentication-2.invalid',
-            systemName: 'signout',
-            aggregateName: 'account',
-            sessionName: 'account',
-          }),
-          { aggregateId: 'account-a', clerkUserId: 'owner-a' },
-          'account-a',
-          0,
-          false,
-        );
-        expect(revocations.service).toHaveBeenCalledWith(
-          expect.objectContaining({
-            apiUrl: 'https://authentication-1.invalid',
-            systemName: 'signout',
-            serviceName: 'verification',
-            sessionName: 'verification',
-          }),
-          { clerkUserId: 'owner-a' },
-          0,
-          false,
-        );
-        expect(aggregate.store.getState().failure).toMatchObject({
-          code: failure.code,
-          message: failure.message,
-        });
-        expect(service.store.getState().failure).toMatchObject({
-          code: 'service-replica-unavailable',
-        });
-        expect(hostAcquisitions).toBe(2);
-        expect(getCredentials).not.toHaveBeenCalled();
-      }),
-  );
-});
 
 describe('Node authentication deadlines', () => {
   beforeEach(() => vi.useFakeTimers());
@@ -172,7 +27,6 @@ describe('Node authentication deadlines', () => {
       const authentication = makeNodeAuthentication({
         identity: 'account',
         verify,
-        bind: value => value,
       });
       authentication.register({}, getAdmission);
       const first = authentication.authenticate();
@@ -217,7 +71,6 @@ describe('Node authentication deadlines', () => {
               10000,
             );
           }),
-        bind: value => value,
       });
       authentication.register({}, () => new Promise<string>(() => undefined));
       authentication.register({}, async () => 'credentials');
@@ -251,7 +104,6 @@ describe('Node authentication deadlines', () => {
               admission === 'account' ? 6000 : 0,
             );
           }),
-        bind: value => value,
       });
       authentication.register({}, () => new Promise<string>(() => undefined));
       authentication.register({}, async () => 'wrong-account');
@@ -279,7 +131,6 @@ describe('Node authentication deadlines', () => {
         const authentication = makeNodeAuthentication({
           identity: 'account',
           verify,
-          bind: value => value,
         });
         const detach = authentication.register({}, () => credentials.promise);
         const detached = authentication.authenticate().catch(error => error);

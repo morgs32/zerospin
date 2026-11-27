@@ -13,6 +13,7 @@ import type { IAggregateNodeRequest } from './aggregateNodeRequest.ts';
 export const aggregateNodeNetwork = (
   request: IAggregateNodeRequest,
   authentication: IAggregateAuthenticationRequest,
+  boundClaims?: Readonly<Record<string, unknown>>,
 ) => {
   const common = {
     ...request,
@@ -53,6 +54,9 @@ export const aggregateNodeNetwork = (
                 .openSession({
                   sessionName: request.sessionName,
                   aggregateSessionLock: request.lock,
+                  ...(boundClaims === undefined
+                    ? {}
+                    : { expectedClaims: boundClaims }),
                 }),
           );
           return yield* sessionApi.registerNode({
@@ -106,6 +110,7 @@ export const aggregateNodeNetwork = (
           ...request,
           authentication,
           aggregateSessionLock: request.lock,
+          boundClaims,
         }),
         { endpoint: request.apiUrl, operation: 'createWebSocketTicket' },
       ),

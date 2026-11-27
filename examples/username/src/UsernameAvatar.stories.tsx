@@ -3,7 +3,9 @@ import { useState } from 'react';
 import { Button } from '@base-ui/react/button';
 import { Input } from '@base-ui/react/input';
 import type { Meta, StoryObj } from '@storybook/react-vite';
+import { makeZerospinError } from '@zerospin/error';
 import {
+  ConnectedUserProvider,
   SessionProvider,
   SessionReady,
   useConnectedAggregateSession,
@@ -108,14 +110,29 @@ const layer = Layer.mergeAll(
   ),
   Layer.succeed(sdk.PublishableKey, Redacted.make('pk_dev')),
 );
-const credentialsSchema = Schema.Struct({});
+const getCredentials = () =>
+  Effect.tryPromise({
+    try: async () => {
+      const response = await fetch('/avatar/session', { method: 'POST' });
+      if (!response.ok) throw new Error('Unable to open the demo profile.');
+      return Schema.decodeUnknownSync(Schema.Struct({ token: Schema.String }))(
+        await response.json(),
+      );
+    },
+    catch: () => makeZerospinError('avatar-story-credentials-unavailable'),
+  });
 function AvatarStory() {
+  return (
+    <ConnectedUserProvider auth={{ userId, getCredentials }}>
+      <AvatarSession />
+    </ConnectedUserProvider>
+  );
+}
+
+function AvatarSession() {
   const session = useConnectedAggregateSession(avatarSession, {
     sharedWorkerUrl,
     aggregateId: avatarDemoAggregateId,
-    expectedClaims: { aggregateId: avatarDemoAggregateId },
-    credentialsSchema,
-    getCredentials: () => Effect.succeed({}),
     layer,
   });
   return (

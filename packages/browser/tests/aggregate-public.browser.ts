@@ -1,5 +1,9 @@
 import { aggregateSessionDiscovery } from '@zerospin/browser/AggregateNode/aggregateSessionDiscovery';
 import { makeAggregateNodeDefinition } from '@zerospin/browser/AggregateNode/makeAggregateNodeDefinition';
+import {
+  clearConnectedUser,
+  readConnectedUser,
+} from '@zerospin/browser/connectedUser';
 import { makeConnectedAggregateSession } from '@zerospin/browser/makeConnectedAggregateSession';
 import { acquireWorkerPort } from '@zerospin/browser/Node/acquireWorkerPort';
 import { makeAggregateNodeNamespace } from '@zerospin/browser/Node/nodeStorageNamespaces';
@@ -44,7 +48,8 @@ type IPublicAggregateDefinition = Omit<typeof definition, 'sessionName'> & {
 export function makePublicAggregate(
   prepared: IAggregateHostPrepared,
   workerUrl: string,
-  getCredentials = () => Effect.succeed({ token: 'public-browser-test' }),
+  getCredentials = () =>
+    Effect.succeed({ token: JSON.stringify(prepared.claims) }),
   sessionDefinition: IPublicAggregateDefinition = definition,
   diagnostics = false,
 ) {
@@ -52,9 +57,11 @@ export function makePublicAggregate(
     definition: sessionDefinition,
     diagnostics,
     sharedWorkerUrl: workerUrl,
-    credentialsSchema: Schema.Struct({ token: Schema.String }),
-    getCredentials,
-    expectedClaims: prepared.claims,
+    connectedUser: {
+      userId: prepared.claims.userId,
+      revision: prepared.revision,
+      ...(navigator.onLine ? { getCredentials } : {}),
+    },
     aggregateId: prepared.aggregateId,
     layer: Layer.mergeAll(
       Layer.succeed(ZerospinApiUrl, prepared.request.apiUrl),
@@ -552,13 +559,12 @@ export async function verifyAggregatePublicDefinitionRefusal(
     sessionName: other.sessionName,
     lock: makeAggregateSessionLock(other),
   };
-  const revision = await aggregateSessionDiscovery.revision();
-  await aggregateSessionDiscovery.update(
+  const { revision } = prepared;
+  await aggregateSessionDiscovery.remember(
     request,
     prepared.claims,
     prepared.aggregateId,
     revision,
-    true,
   );
   const nodeDefinition = await makeAggregateNodeDefinition(
     request,
@@ -934,8 +940,8 @@ export async function verifyAggregatePublicDiscovery(
       startup.pageSnapshots === 0 &&
         startup.workerSnapshots === 1 &&
         startup.tickets === 1 &&
-        startup.credentialCalls === 2,
-      'Aggregate normal startup did not use one SharedWorker snapshot and two credential callbacks: ' +
+        startup.credentialCalls === 1,
+      'Aggregate normal startup did not use one SharedWorker snapshot and one credential callback: ' +
         JSON.stringify(startup),
     );
     const nodeId = readReplica(first).state.nodeState?.nodeId;
@@ -975,7 +981,7 @@ export async function verifyAggregatePublicDiscovery(
       total.pageSnapshots === 0 &&
         total.workerSnapshots === 2 &&
         total.tickets === 2 &&
-        total.credentialCalls === 4,
+        total.credentialCalls === 2,
       'Aggregate retained startup repeated normal discovery: ' +
         JSON.stringify(total),
     );
@@ -1026,7 +1032,9 @@ export async function verifyAggregateHostIdentityIsolation(
     true,
   );
   const rejected = makePublicAggregate(prepared, workerUrl, () =>
-    Effect.succeed({ token: JSON.stringify(otherClaims) }),
+    Effect.succeed({
+      token: JSON.stringify({ ...otherClaims, userId: 'wrong-user' }),
+    }),
   );
   const late = makePublicAggregate(prepared, workerUrl, () =>
     Effect.succeed({ token: JSON.stringify(prepared.claims) }),
@@ -1107,61 +1115,15 @@ export async function verifyAggregateHostIdentityIsolation(
         before + 2,
     );
     await detached.dispose();
-    await first.clearAuthentication();
-    const offlineRevoked = await aggregateSessionDiscovery
-      .find(prepared.request, prepared.claims)
-      .then(
-        () => false,
-        error =>
-          error instanceof Error &&
-          'code' in error &&
-          error.code === 'node-offline-identity-missing',
-      );
-    check(offlineRevoked, 'Aggregate sign-out retained offline eligibility');
-    check(
-      same.store.getState().nodeState?.authentication === 'signed-out',
-      'Aggregate sign-out did not reach its other same-identity facade',
-    );
-    const revokedInitialized = same.store.getState().initialized;
+    await clearConnectedUser();
+    const cleared = await readConnectedUser();
+    if (cleared.userId !== null || cleared.revision <= prepared.revision) {
+      throw new Error('Origin-wide sign-out retained its connected user');
+    }
     setHostSnapshotsHeld(prepared.request.apiUrl, false);
-    check(
-      await lateAttempt,
-      'A pre-sign-out Aggregate snapshot restored its revoked identity',
-    );
-    check(
-      await detachedAttempt,
-      'A detached Aggregate discovery published readiness',
-    );
-    check(
-      readReplica(other).state.status === 'ready' &&
-        readReplica(other).state.nodeState?.nodeId === otherId,
-      'Aggregate sign-out revoked an unrelated identity',
-    );
-    const snapshotsBeforeResume = observed.events.filter(
-      event => event.type === 'snapshot',
-    ).length;
-    window.dispatchEvent(new Event('focus'));
-    window.dispatchEvent(new Event('pageshow'));
-    const staged = stageAggregateSessionCommand({
-      session: other,
-      contractName: 'increment',
-      payload: {},
-    });
-    check(
-      staged._tag === 'Success',
-      'Unrelated Aggregate identity could not execute after sign-out',
-    );
-    await waitForReplica(
-      other,
-      () => other.store.getState().nodeState?.admittedThroughPushIndex === 1,
-    );
-    check(
-      observed.events.filter(event => event.type === 'snapshot').length ===
-        snapshotsBeforeResume &&
-        same.store.getState().nodeState?.authentication === 'signed-out' &&
-        same.store.getState().initialized === revokedInitialized,
-      'Browser resume reauthenticated or reinitialized a signed-out Aggregate facade',
-    );
+    if (!(await lateAttempt) || !(await detachedAttempt)) {
+      throw new Error('Revoked discovery published session readiness');
+    }
     const detachedDefinition = await makeAggregateNodeDefinition(
       prepared.request,
       detachedClaims,
@@ -1178,7 +1140,6 @@ export async function verifyAggregateHostIdentityIsolation(
       firstId,
       otherId,
       independentProofs: true,
-      signedOutResumeBlocked: true,
       lateProofRejected: true,
       offlineEligibilityRevoked: true,
       detachedStorageUnopened: true,

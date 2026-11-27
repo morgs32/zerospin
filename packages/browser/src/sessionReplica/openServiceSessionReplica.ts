@@ -52,7 +52,7 @@ export const openServiceSessionReplica = Effect.fn('openServiceSessionReplica')(
     connection: IServiceReplicaConnection;
     reportFailure: ISessionFailureReporter;
     signal: AbortSignal;
-    expectedClaims?: Readonly<Record<string, unknown>> | undefined;
+    boundClaims?: Readonly<Record<string, unknown>> | undefined;
     onAuthenticatedClaims?(claims: Readonly<Record<string, unknown>>): void;
   }): Effect.fn.Return<IServiceReplica, IAnyError, Scope.Scope> {
     const {
@@ -62,7 +62,7 @@ export const openServiceSessionReplica = Effect.fn('openServiceSessionReplica')(
       connection,
       reportFailure,
       signal,
-      expectedClaims,
+      boundClaims,
       onAuthenticatedClaims,
     } = props;
     const replica = yield* openServiceReplica({ session, signal });
@@ -228,7 +228,7 @@ export const openServiceSessionReplica = Effect.fn('openServiceSessionReplica')(
         recoveryWarning,
       },
       current,
-      expectedClaims,
+      boundClaims,
       onAuthenticatedClaims,
     });
     const unsubscribeCommands = db.$client.subscribeToTableChanges(changed => {

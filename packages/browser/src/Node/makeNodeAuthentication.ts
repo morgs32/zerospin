@@ -19,17 +19,15 @@ export type INodeAuthenticationResult<Verified> =
 export function makeNodeAuthentication<
   Admission,
   Verified extends { identity: unknown },
-  Authenticated,
 >(props: {
   identity: unknown;
   verify(
     admission: Admission,
     signal: AbortSignal,
   ): Promise<INodeAuthenticationResult<Verified>>;
-  bind(value: Verified, getAdmission: () => Promise<Admission>): Authenticated;
   timeoutMs?: number;
 }) {
-  const { identity, verify, bind, timeoutMs = 5000 } = props;
+  const { identity, verify, timeoutMs = 5000 } = props;
   type IResult = INodeAuthenticationResult<Verified>;
   const providers = new Map<object, () => Promise<Admission>>();
   const pending = new Map<
@@ -39,12 +37,12 @@ export function makeNodeAuthentication<
   let generation = 0;
   let suspended = false;
   let controller: AbortController | undefined;
-  let attempt: Promise<Authenticated> | undefined;
+  let attempt: Promise<Verified> | undefined;
 
   const runAttempt = async (
     round: AbortController,
     started: number,
-  ): Promise<Authenticated> => {
+  ): Promise<Verified> => {
     const expected = await sessionKey(identity);
     if (round.signal.aborted) {
       throw makeZerospinError('node-authentication-cancelled');
@@ -149,10 +147,9 @@ export function makeNodeAuthentication<
                 return;
               }
               if (matches) {
-                const authenticated = bind(result.value, getAdmission);
                 settled = true;
                 cleanup();
-                resolve(authenticated);
+                resolve(result.value);
                 return;
               }
               rejected = true;
@@ -182,7 +179,7 @@ export function makeNodeAuthentication<
         providers.delete(attachment);
       };
     },
-    authenticate(): Promise<Authenticated> {
+    authenticate(): Promise<Verified> {
       if (suspended) {
         return Promise.reject(makeZerospinError('node-signed-out'));
       }

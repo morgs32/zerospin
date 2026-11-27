@@ -12,7 +12,10 @@ export const avatarSession = makeAggregateSessionDefinition({
   actorName: 'user',
   actorVersion: 2,
   sessionName: 'avatar',
-  claimsSchema: Schema.Struct({ aggregateId: Schema.String }),
+  claimsSchema: Schema.Struct({
+    userId: Schema.String,
+    aggregateId: Schema.String,
+  }),
   models: { user: userV1, avatar: avatarV1 },
   contracts: { updateUsername: updateUsernameV1 },
 });

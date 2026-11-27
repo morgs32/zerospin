@@ -173,7 +173,7 @@ export function makeStandaloneAggregateSession<
           sessionId,
           execution,
           connection,
-          expectedClaims: claims,
+          boundClaims: claims,
           signal,
           reportFailure: session.reportFailure,
         });

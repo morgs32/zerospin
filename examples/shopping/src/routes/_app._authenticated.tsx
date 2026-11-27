@@ -1,107 +1,37 @@
-import type { ReactNode } from 'react';
-
-import { useAuth, useUser } from '@clerk/react';
-import { auth } from '@clerk/tanstack-react-start/server';
-import {
-  createFileRoute,
-  Navigate,
-  Outlet,
-  redirect,
-} from '@tanstack/react-router';
-import { createIsomorphicFn } from '@tanstack/react-start';
-import { makeZerospinError } from '@zerospin/error';
+import { createFileRoute, Outlet } from '@tanstack/react-router';
 import {
   SessionProvider,
-  SessionReady,
   useConnectedAggregateSession,
   useConnectedServiceSession,
+  useConnectedUser,
 } from '@zerospin/react';
-import * as Effect from 'effect/Effect';
-import * as Schema from 'effect/Schema';
 import { toast } from 'sonner';
 
-import { PromotionObservationProvider } from '@/components/PromotionReservationStatus';
-import { RequiredUserProvider } from '@/components/RequiredUser';
-import { signInReturnTo } from '@/signInReturnTo';
 import { applicationLayer } from '@/zerospin/applicationLayer';
 import catalogWorkerUrl from '@/zerospin/catalog.worker?sharedworker&url';
 import { catalogSessionDefinition } from '@/zerospin/catalogSessionDefinition';
-import { ClerkUserIdSchema, clerkCredentialsSchema } from '@/zerospin/claims';
 import shopperWorkerUrl from '@/zerospin/shopper.worker?sharedworker&url';
 import { shopperSessionDefinition } from '@/zerospin/shopperSessionDefinition';
 
-const requireClerkSession = createIsomorphicFn().server(
-  async (href: string) => {
-    const { userId } = await auth();
-    if (userId) return;
-
-    throw redirect({
-      to: '/signin/$',
-      params: { _splat: '' },
-      search: { redirect_url: signInReturnTo(href) },
-      headers: { 'Cache-Control': 'private, no-store' },
-    });
-  },
-);
-
 export const Route = createFileRoute('/_app/_authenticated')({
-  ssr: 'data-only',
-  beforeLoad: ({ location }) => requireClerkSession(location.href),
-  component: AuthenticatedRoute,
+  component: ShoppingRoute,
 });
 
-function AuthenticatedRoute() {
-  const { user, isLoaded } = useUser();
-
-  if (!isLoaded) {
-    return null;
-  }
-
+function ShoppingRoute() {
+  const user = useConnectedUser();
   if (!user) {
-    return (
-      <Navigate
-        to="/signin/$"
-        params={{ _splat: '' }}
-        search={{ redirect_url: undefined }}
-        replace
-      />
-    );
+    return <output>Sign in online to use Shopping on this device.</output>;
   }
-
-  return (
-    <RequiredUserProvider user={user}>
-      <ZerospinSessions userId={user.id}>
-        <Outlet />
-      </ZerospinSessions>
-    </RequiredUserProvider>
-  );
+  return <ShoppingSessions aggregateId={user.userId} />;
 }
 
-function ZerospinSessions(props: { userId: string; children: ReactNode }) {
-  const { userId, children } = props;
-  const clerkUserId = Schema.decodeUnknownSync(ClerkUserIdSchema)(userId);
-  const { getToken } = useAuth();
-  const getCredentials = () =>
-    Effect.tryPromise({
-      try: () => getToken(),
-      catch: () => makeZerospinError('clerk-session-unavailable'),
-    }).pipe(
-      Effect.flatMap(token =>
-        token === null
-          ? Effect.fail(makeZerospinError('clerk-session-unavailable'))
-          : Effect.succeed({ token }),
-      ),
-    );
-
+function ShoppingSessions({ aggregateId }: { aggregateId: string }) {
   const shopper = useConnectedAggregateSession(
     shopperSessionDefinition,
     {
       sharedWorkerUrl: shopperWorkerUrl,
-      credentialsSchema: clerkCredentialsSchema,
       layer: applicationLayer,
-      aggregateId: userId,
-      expectedClaims: { clerkUserId, aggregateId: clerkUserId },
-      getCredentials,
+      aggregateId,
     },
     { onFailure: error => toast.error(error.message) },
   );
@@ -109,23 +39,14 @@ function ZerospinSessions(props: { userId: string; children: ReactNode }) {
     catalogSessionDefinition,
     {
       sharedWorkerUrl: catalogWorkerUrl,
-      credentialsSchema: clerkCredentialsSchema,
       layer: applicationLayer,
-      expectedClaims: { clerkUserId },
-      getCredentials,
     },
     { onFailure: error => toast.error(error.message) },
   );
   return (
     <SessionProvider session={shopper}>
       <SessionProvider session={catalog}>
-        <SessionReady definition={shopperSessionDefinition}>
-          <SessionReady definition={catalogSessionDefinition}>
-            <PromotionObservationProvider getCredentials={getCredentials}>
-              {children}
-            </PromotionObservationProvider>
-          </SessionReady>
-        </SessionReady>
+        <Outlet />
       </SessionProvider>
     </SessionProvider>
   );

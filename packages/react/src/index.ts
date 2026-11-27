@@ -12,7 +12,11 @@ export { useMockServiceSession } from './useMockServiceSession.js';
 export { SessionProvider } from './SessionProvider.js';
 export { SessionReady } from './SessionReady.js';
 export { useSession } from './useSession.js';
-export { useClearSessionAuthentication } from './useClearSessionAuthentication.js';
+export {
+  ConnectedUserProvider,
+  useConnectedUser,
+} from './ConnectedUserProvider.js';
+export { clearConnectedUser } from '@zerospin/browser/connectedUser';
 export { useSessionState } from './useSessionState.js';
 export type {
   IManagedSession,

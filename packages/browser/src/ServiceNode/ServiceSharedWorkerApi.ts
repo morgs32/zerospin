@@ -1,9 +1,9 @@
-import type { IAdmissionRequest } from '@zerospin/core/identity/types';
 import type { IZerospinErrorJson } from '@zerospin/error';
 import { RpcTarget, type RpcStub } from 'capnweb';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
+import type { ICredentialsAdmission } from '../browserSession/types.ts';
 import { BrowserRpc } from '../Node/BrowserRpc.ts';
 
 import { attach } from './attach/attach.ts';
@@ -16,7 +16,10 @@ import type {
 import { ServiceNodeRequestSchema } from './serviceNodeRequest.ts';
 export const ServiceAttachmentSchema = Schema.Struct({
   request: ServiceNodeRequestSchema,
-  expectedClaims: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+  userId: Schema.NonEmptyString,
+  revision: Schema.Number,
+  offline: Schema.Boolean,
+  boundClaims: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
   retryConnection: Schema.optional(Schema.Literal(true)),
   newSessionAttempt: Schema.optional(Schema.Literal(true)),
 });
@@ -25,7 +28,7 @@ export type IServiceSharedWorkerHost = {
   ready(): Promise<{ version: string; artifactUrl: string }>;
   attach(
     attachment: typeof ServiceAttachmentSchema.Type,
-    getAdmission: () => Promise<IAdmissionRequest>,
+    getAdmission: () => Promise<ICredentialsAdmission>,
     signal: AbortSignal,
     recoveryNotice?: (error: IZerospinErrorJson) => Promise<void>,
     journalBootstrap?: IServiceNodeUpgradeJournal,
@@ -51,7 +54,7 @@ export class ServiceSharedWorkerApi extends RpcTarget {
 
   async attach(
     input: unknown,
-    admission: RpcStub<() => Promise<IAdmissionRequest>>,
+    admission: RpcStub<() => Promise<ICredentialsAdmission>>,
     recoveryNotice?: RpcStub<(error: IZerospinErrorJson) => Promise<void>>,
     journalBootstrap?: RpcStub<IServiceNodeUpgradeJournal>,
   ): Promise<RpcStub<IServiceBrowserSessionApi>> {

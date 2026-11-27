@@ -497,7 +497,7 @@ describe('Immutable Node history and gap recovery', () => {
               lock: nodeDefinition.lock,
             },
             aggregateId,
-            expectedClaims: claims,
+            boundClaims: claims,
             isCurrent: () => true,
           });
           yield* Effect.addFinalizer(() =>
@@ -2561,6 +2561,7 @@ describe('Standalone authoritative execution controls', () => {
             pattern: '/games/:aggregateId',
             path: '/games/standalone',
             claims: {
+              userId: 'player',
               aggregateId: 'standalone',
               instanceId: 'gam_retained_final',
             },
@@ -2752,7 +2753,11 @@ describe('Standalone authoritative execution controls', () => {
           sessionName: gameSessionDefinition.sessionName,
           pattern: '/games/:aggregateId',
           path: '/games/standalone',
-          claims: { aggregateId: 'standalone', instanceId: 'gam_attachment_a' },
+          claims: {
+            userId: 'player',
+            aggregateId: 'standalone',
+            instanceId: 'gam_attachment_a',
+          },
           discardUnrestorable: true,
         };
         const sessionKey = yield* Effect.promise(() =>
@@ -2880,7 +2885,11 @@ describe('Standalone authoritative execution controls', () => {
           sessionName: gameSessionDefinition.sessionName,
           pattern: '/games/:aggregateId',
           path: '/games/standalone',
-          claims: { aggregateId: 'standalone', instanceId: 'gam_attachment_a' },
+          claims: {
+            userId: 'player',
+            aggregateId: 'standalone',
+            instanceId: 'gam_attachment_a',
+          },
           discardUnrestorable: true,
         };
         const runtime = makeStandaloneWorkerRuntime({
@@ -2983,7 +2992,11 @@ describe('Standalone authoritative execution controls', () => {
           sessionName: gameSessionDefinition.sessionName,
           pattern: '/games/:aggregateId',
           path: '/games/standalone',
-          claims: { aggregateId: 'standalone', instanceId: 'gam_attachment_a' },
+          claims: {
+            userId: 'player',
+            aggregateId: 'standalone',
+            instanceId: 'gam_attachment_a',
+          },
         };
         const sessionKey = yield* Effect.promise(() =>
           standaloneStorageKey(gameSessionDefinition, request.path),
@@ -3035,7 +3048,11 @@ describe('Standalone authoritative execution controls', () => {
           sessionName: gameSessionDefinition.sessionName,
           pattern: '/games/:aggregateId',
           path: '/games/standalone',
-          claims: { aggregateId: 'standalone', instanceId: 'gam_attachment_a' },
+          claims: {
+            userId: 'player',
+            aggregateId: 'standalone',
+            instanceId: 'gam_attachment_a',
+          },
         };
         const runtime = makeStandaloneWorkerRuntime({
           sessionKey: yield* Effect.promise(() =>
@@ -3100,7 +3117,11 @@ describe('Standalone authoritative execution controls', () => {
           sessionName: gameSessionDefinition.sessionName,
           commandName: 'createGame',
           contractVersion: 1,
-          claims: { aggregateId: 'standalone', instanceId: 'gam_original_b' },
+          claims: {
+            userId: 'player',
+            aggregateId: 'standalone',
+            instanceId: 'gam_original_b',
+          },
           payload: '{"id":"gam_original_b"}',
           stagingOutcome: {
             result: null,

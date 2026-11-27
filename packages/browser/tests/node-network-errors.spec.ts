@@ -65,6 +65,11 @@ import * as Schema from 'effect/Schema';
 import * as TestClock from 'effect/testing/TestClock';
 import { vi } from 'vitest';
 
+vi.mock(import('@zerospin/browser/connectedUser'), async importOriginal => ({
+  ...(await importOriginal()),
+  withConnectedUserRevision: async (_revision, publish) => publish(),
+}));
+
 describe('Node network errors', () => {
   it('propagates reset and registration errors from an ordered push as typed failures', async () => {
     for (const code of [
@@ -85,6 +90,7 @@ describe('Node network errors', () => {
         { clear: () => {} } as unknown as ConstructorParameters<
           typeof AggregateNodeSynchronization
         >[2],
+        async send => send(),
       );
       driver.resumeProgram = () => Effect.void;
       const result = await Effect.runPromiseExit(driver.pushProgram());
@@ -193,7 +199,9 @@ describe('Node network errors', () => {
         aggregateId: 'account',
         credentials: {},
       });
-      const serviceNetwork = serviceNodeNetwork(serviceRequest, { claims: {} });
+      const serviceNetwork = serviceNodeNetwork(serviceRequest, {
+        credentials: {},
+      });
       for (const network of [aggregateNetwork, serviceNetwork]) {
         expect(await network.register('node_test', false)).toBe('missing');
         expect(await network.register('node_test', true)).toBe('registered');
@@ -204,7 +212,7 @@ describe('Node network errors', () => {
       expect(
         await serviceNodeNetwork(
           { ...serviceRequest, apiUrl: 'https://example.invalid' },
-          { claims: {} },
+          { credentials: {} },
         ).register('node_test', true),
       ).toBe('not-local');
       expect(calls).toBe(6);
@@ -312,6 +320,7 @@ describe('Node network errors', () => {
       node,
       request,
       authentication,
+      async send => send(),
       recover,
     );
     driver.resumeProgram = () => Effect.void;
@@ -486,7 +495,7 @@ describe('Node network errors', () => {
     const journal = makeAggregateNodeUpgradeJournal({
       request,
       aggregateId: claims.aggregateId,
-      expectedClaims: claims,
+      boundClaims: claims,
       isCurrent: () => true,
     });
     try {
@@ -1468,7 +1477,7 @@ describe('SharedWorker connection diagnostics', () => {
                 actorName: 'member',
                 actorVersion: 1,
                 sessionName: 'account',
-                claimsSchema: Schema.Struct({}),
+                claimsSchema: Schema.Struct({ userId: Schema.String }),
                 models: {},
                 contracts: {},
               });
@@ -1483,7 +1492,7 @@ describe('SharedWorker connection diagnostics', () => {
               };
               if (reason === 'view-rejected') {
                 const nodeDefinition = yield* Effect.promise(() =>
-                  makeServiceNodeDefinition(request, {}),
+                  makeServiceNodeDefinition(request, { userId: 'member' }),
                 );
                 const snapshot: IServiceNodeSnapshot = {
                   identity: nodeDefinition.identity,
@@ -1561,6 +1570,9 @@ describe('SharedWorker connection diagnostics', () => {
                 signal: controller.signal,
                 sharedWorkerUrl: '/account.worker.js?token=secret',
                 request,
+                userId: 'member',
+                revision: 1,
+                offline: false,
                 getAdmission: () =>
                   Promise.reject(
                     new Error('Admission must not run before bootstrap'),
@@ -1569,7 +1581,7 @@ describe('SharedWorker connection diagnostics', () => {
               });
               const replica: IServiceReplica = {
                 pendingCommands: () => [],
-                view: async () => {
+                view: () => {
                   if (reason === 'view-rejected') throw original;
                 },
                 reset: async () => {},

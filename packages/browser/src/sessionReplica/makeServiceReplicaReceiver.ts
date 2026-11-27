@@ -59,7 +59,7 @@ export const makeServiceReplicaReceiver = Effect.fn(
     | 'recoveryWarning'
   >;
   current(): boolean;
-  expectedClaims?: Readonly<Record<string, unknown>> | undefined;
+  boundClaims?: Readonly<Record<string, unknown>> | undefined;
   onAuthenticatedClaims?:
     | ((claims: Readonly<Record<string, unknown>>) => void)
     | undefined;
@@ -70,7 +70,7 @@ export const makeServiceReplicaReceiver = Effect.fn(
     execution,
     stagedCommandOutbox,
     current,
-    expectedClaims,
+    boundClaims,
     replica,
     observer,
     originatingCommands,
@@ -200,7 +200,7 @@ export const makeServiceReplicaReceiver = Effect.fn(
             }),
       }));
     },
-    view: async snapshot => {
+    view: snapshot => {
       if (!current()) return;
       snapshot = {
         ...snapshot,
@@ -241,7 +241,7 @@ export const makeServiceReplicaReceiver = Effect.fn(
           );
           yield* Effect.try({
             try: () => {
-              assertSessionClaims(expectedClaims, decodedClaims);
+              assertSessionClaims(boundClaims, decodedClaims);
               onAuthenticatedClaims?.(structuredClone(decodedClaims));
             },
             catch: cause => {
@@ -354,7 +354,7 @@ export const makeServiceReplicaReceiver = Effect.fn(
         }),
       );
     },
-    attachmentReady: async () => {
+    attachmentReady: () => {
       if (!current()) return;
       execution.runSync(
         Effect.sync(() => {

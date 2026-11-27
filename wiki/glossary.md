@@ -1412,7 +1412,7 @@ and preserves the latest nonterminal failure. Only a fresh instance starts with
 
 ## Published session claims
 
-Server-accepted actor context exposed after a session publishes readiness. Every aggregate admission supplies the requested aggregate ID and credentials to the selected actor’s authentication callback, validates its complete returned claims, and rejects a mismatched aggregate ID. The callback determines which fields are verified identity and which are accepted public inputs; accepting public inputs does not prove ownership. Optional browser `expectedClaims` are a local comparison expectation, never admission evidence. `useClaims` reads real application aggregate claims from `state.initialized`; service sessions likewise publish claims through their nullable `state.initialized` capability. Aggregate readers receive one detached snapshot per admitted session reference, so progress updates keep that snapshot stable and a new admission refreshes it. Unpublished claims throw `session-not-initialized`. The hook preserves each session's precise claims type.
+Server-accepted actor context exposed after a session publishes readiness. Every aggregate admission supplies the requested aggregate ID and credentials to the selected actor’s authentication callback, validates its complete returned claims, and rejects a mismatched aggregate ID. The callback determines which fields are verified identity and which are accepted public inputs; accepting public inputs does not prove ownership. A connected browser session compares the Actor-verified `claims.userId` with the selected connected user before publishing the session. `useClaims` reads real application aggregate claims from `state.initialized`; service sessions likewise publish claims through their nullable `state.initialized` capability. Aggregate readers receive one detached snapshot per admitted session reference, so progress updates keep that snapshot stable and a new admission refreshes it. Unpublished claims throw `session-not-initialized`. The hook preserves each session's precise claims type.
 
 - [`useClaims.ts`](../packages/react/src/useClaims.ts) — reads the same readiness-gated snapshot in client and server rendering.
 
@@ -1790,17 +1790,19 @@ Connected Aggregate and Service definitions wrap the same pure session definitio
 - [`makeSharedWorker.ts`](../packages/browser/src/makeSharedWorker.ts)
 - [Connected session recovery](./architecture/browser/bootstrapBrowserSession.md#connected-session-recovery) — defines authenticated recovery, preserving repair, bounded fallback and attachment coordination.
 
-## Connected user (design)
+## Connected user
 
 A connected user is the person an app selects for its connected browser sessions.
 The app supplies its stable `userId`. Each Actor authenticates the supplied
 credentials and determines the claims for its own session. The app chooses the
 Aggregate address separately.
 
-Shopping shares one saved connected user across its tabs. When Shopping chooses
+One origin shares a saved connected user across its tabs. When Shopping chooses
 offline use, only previously verified sessions referenced by that saved user can
 reopen. Closing all tabs preserves the selection. Switching users or explicitly
-signing out clears the previous user's resume references.
+signing out clears the previous user's resume references. See the
+[connected browser session workflow](./architecture/browser/Identity.md#offline-resolution-and-recovery)
+and [MOR-527](https://linear.app/morganatwork/issue/MOR-527).
 
 ## SharedWorker host, owner and client
 
@@ -1817,9 +1819,8 @@ A connected host acquires one owner lazily per complete authenticated identity.
 Pending acquisition and published attachments retain that owner; its last
 reference starts cleanup. Same-identity joins wait for closure, while other
 identities proceed independently. Cleanup failure retains that identity's namespace
-exclusion and blocks its reacquisition. Sign-out fences joins before awaiting
-revocation, invalidates offline eligibility, attempts bounded signed-out delivery
-to its published attachments and drains only that owner. Standalone retains one
+exclusion and blocks its reacquisition. An origin-wide clear fences previous login revisions. Connected hosts retire
+those owners and their attached clients. Standalone retains one
 owner per live client group. The host remains reusable. `session.dispose()` establishes the facade's local cleanup without
 acknowledging shared-owner drainage. No visibility expiration, heartbeat or
 storage reset supplies liveness.

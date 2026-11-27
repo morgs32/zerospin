@@ -18,7 +18,7 @@ export function useManagedSession<
 >(props: {
   definition: SESSION['sessionDefinition'];
   options: ISessionOptions<INPUTS>;
-  makeSession(inputs: INPUTS, readLatest: () => INPUTS): SESSION;
+  makeSession(inputs: INPUTS): SESSION;
   observers: ISessionObservers | undefined;
 }): IManagedSession<SESSION> {
   const {
@@ -64,7 +64,6 @@ export function useManagedSession<
         [sessionAttempt]: {
           session: null,
           generation: snapshot[sessionAttempt].generation + 1,
-          clearAuthentication: snapshot[sessionAttempt].clearAuthentication,
         },
       };
 }

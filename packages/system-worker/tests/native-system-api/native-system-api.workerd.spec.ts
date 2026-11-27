@@ -33,7 +33,6 @@ import { AggregateActorVersionRepo } from '../../src/AggregateActorVersionRepo/A
 import { aggregateActorVersionRepoNameUtils } from '../../src/AggregateActorVersionRepo/aggregateActorVersionRepoName.ts';
 import { AggregateAgentVersionChain } from '../../src/AggregateAgentVersionChain/AggregateAgentVersionChain.ts';
 import { AggregateApi } from '../../src/AggregateApi/AggregateApi.ts';
-import { GatewayApi } from '../../src/GatewayApi/GatewayApi.ts';
 import { getNativeSystemApi } from '../../src/getNativeSystemApi/getNativeSystemApi.ts';
 import { makeRpcApi, rpcMethod } from '../../src/makeRpcApi/makeRpcApi.ts';
 import { WorkerTelemetryLive } from '../../src/repoServices/WorkerTelemetryLive.ts';
@@ -827,11 +826,10 @@ it('preserves authenticated Aggregate identity and later authorization when diag
       },
     },
   });
-  const unavailable = await new GatewayApi().aggregate({
-    publishableKey: 'pk_dev',
+  const unavailable = new AggregateApi({
     systemName: system.name,
-    name: 'account',
-    version: 2,
+    aggregateName: 'account',
+    aggregateVersion: 2,
     actorName: 'viewer',
     actorVersion: 1,
   });

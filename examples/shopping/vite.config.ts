@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import tailwindcss from '@tailwindcss/vite';
@@ -15,6 +17,7 @@ export default defineConfig(({ mode, command }) => {
   return {
     plugins: [
       tanstackStart({
+        spa: { enabled: true },
         router: {
           routeFileIgnorePattern:
             command === 'build' ? '^\\[__dev\\]' : undefined,
@@ -22,6 +25,36 @@ export default defineConfig(({ mode, command }) => {
       }),
       react(),
       tailwindcss(),
+      {
+        name: 'shopping-offline-shell',
+        apply: 'build',
+        applyToEnvironment: environment => environment.name === 'client',
+        generateBundle(_options, bundle) {
+          const assetPaths = [
+            '/_shell.html',
+            '/icon.svg',
+            ...Object.keys(bundle)
+              .filter(
+                path => path.startsWith('assets/') && !path.endsWith('.map'),
+              )
+              .sort()
+              .map(path => '/' + path),
+          ];
+          const worker = readFileSync(
+            new URL('./offline-worker.js', import.meta.url),
+            'utf8',
+          );
+          const revision = createHash('sha256')
+            .update(JSON.stringify(assetPaths))
+            .update(worker)
+            .digest('hex');
+          this.emitFile({
+            type: 'asset',
+            fileName: 'shopping-offline.js',
+            source: `${worker}\ninstallShoppingShell(${JSON.stringify('shopping-shell:' + revision)}, ${JSON.stringify(assetPaths)});\n`,
+          });
+        },
+      },
     ],
     optimizeDeps: {
       include: [

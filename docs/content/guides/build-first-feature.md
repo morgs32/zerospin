@@ -38,11 +38,12 @@ export const game = sdk.makeModelVersion(gameModel, {
 export const claimsSchema = Schema.Struct({
   aggregateId: Schema.String,
   instanceId: Schema.String,
+  userId: Schema.String,
 });
-export const credentialsSchema = Schema.Struct({ instanceId: Schema.String });
+export const credentialsSchema = Schema.Struct({ token: Schema.String });
 ```
 
-The `gam_` resource ID identifies the row. The aggregate ID identifies the owner instance; they are different identities. The example prefixes its stored anonymous token with `sdk.prefixId(game, token)` to make the game resource ID. See [Models and IDs](/handbook/models-and-ids).
+The `gam_` resource ID identifies the row. The aggregate ID identifies the owner instance; they are different identities. The game address and resource ID refer to one board. Starting a new game retains the guest user ID. See [Models and IDs](/handbook/models-and-ids).
 
 The board is nine characters: `.` means empty. `outcome()` in the same source file checks the eight winning lines and determines `playing`, a winner, or `draw`.
 
@@ -123,7 +124,7 @@ Use the [full contract](https://github.com/morgs32/zerospin/blob/main/examples/t
 
 ## 4. Give the actor an identity and selected view
 
-`src/humanActorV1.ts` creates a query database containing `game`, then an actor identity whose path is `/:aggregateId/:instanceId`. Its authentication returns claims from the requested aggregate and supplied anonymous game identity. Its selection is:
+`src/humanActorV1.ts` creates a query database containing `game`, then an actor identity whose path is `/:aggregateId/:instanceId`. Its authentication verifies the guest token and checks that the requested game belongs to its subject. Its selection is:
 
 ```ts title="src/humanActorV1.ts — selected game"
 selections: {
@@ -133,7 +134,7 @@ selections: {
 },
 ```
 
-Here `db`, `identity`, and the registered contracts are the named definitions in the [complete actor file](https://github.com/morgs32/zerospin/blob/main/examples/tic-tac-toe/src/humanActorV1.ts). The actor exposes `{ createGame, playX, playExternalOMove }`. An authenticated product should verify a real identity provider instead of trusting an anonymous token; follow [Authentication](/guides/authenticate).
+Here `db`, `identity`, and the registered contracts are the named definitions in the [complete actor file](https://github.com/morgs32/zerospin/blob/main/examples/tic-tac-toe/src/humanActorV1.ts). The actor exposes `{ createGame, playX, playExternalOMove }`. For identity-provider integration, follow [Authentication](/guides/authenticate).
 
 ## 5. Register the owner and System
 
@@ -179,18 +180,14 @@ import {
 import { Effect } from 'effect';
 import workerUrl from './game.node.worker?sharedworker&url';
 import { applicationLayer } from './applicationLayer';
-import { credentialsSchema } from './gameV1';
 import { gameSessionDefinition } from './gameSessionDefinition';
 
-// claims, id and Board are established by this application, as in its full source.
-function GameOwner() {
+// Mount under ConnectedUserProvider after selecting the guest.
+function GameOwner({ aggregateId }: { aggregateId: string }) {
   const session = useConnectedAggregateSession(gameSessionDefinition, {
     sharedWorkerUrl: workerUrl,
-    credentialsSchema,
     layer: applicationLayer,
-    aggregateId: claims.aggregateId,
-    expectedClaims: claims,
-    getCredentials: () => Effect.succeed({ instanceId: id }),
+    aggregateId,
   });
   return (
     <SessionProvider session={session}>

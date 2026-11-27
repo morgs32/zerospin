@@ -2,9 +2,7 @@
 
 Each `user` aggregate stores a single row, `usr_user`. On a hosted release,
 `userActorV1.authorize` reads that row and executes `createUser` when it is
-missing. The hosted session exposes `updateUsername`. Its empty demo
-credentials grant access to the requested aggregate ID, so use a real identity
-provider before exposing it publicly.
+missing. The hosted session exposes `updateUsername`. The connected avatar Actor verifies an expiring signed Storybook credential for the demo user and checks the requested Aggregate address.
 
 ## Storybook
 
@@ -22,7 +20,7 @@ clear the greeting.
 
 ## Connected avatar example
 
-From `examples/username`, run `pnpm zerospin:dev` and wait for the SystemSpec to be accepted. Run the Storybook target above in a second terminal. Its Vite middleware serves the avatar API with a persistent local R2 binding. Open [Username / Avatar / Connected](https://username.zerospin.localhost/?path=/story/username-avatar--connected). All visitors to this local story share the demo user `avatar-demo`. The demo uses local development keys and empty actor credentials.
+From `examples/username`, run `pnpm zerospin:dev` and wait for the SystemSpec to be accepted. Run the Storybook target above in a second terminal. Its Vite middleware serves the avatar API with a persistent local R2 binding. Open [Username / Avatar / Connected](https://username.zerospin.localhost/?path=/story/username-avatar--connected). All visitors to this local story share the demo user `avatar-demo`. Storybook signs credentials for `usr_user` at `POST /avatar/session`. Starting the example’s Zerospin backend prepares the ignored signing key and supplies its public key to the Actor.
 
 Save a username, choose a PNG, JPEG or WebP photo up to 5 MiB, and select **Upload photo**. Reload to see the saved profile. Selecting another file starts a new upload. Retrying the same selection reuses its asset ID.
 

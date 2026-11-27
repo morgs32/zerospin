@@ -75,7 +75,7 @@ export const makeAggregateReplicaReceiver = Effect.fn(
     | 'recoveryWarning'
   >;
   current(): boolean;
-  expectedClaims?: Readonly<Record<string, unknown>> | undefined;
+  boundClaims?: Readonly<Record<string, unknown>> | undefined;
   onAuthenticatedClaims?:
     | ((claims: Readonly<Record<string, unknown>>) => void)
     | undefined;
@@ -86,7 +86,7 @@ export const makeAggregateReplicaReceiver = Effect.fn(
     execution,
     stagedCommandOutbox,
     current,
-    expectedClaims,
+    boundClaims,
     replica,
     observer,
     originatingCommands,
@@ -207,7 +207,7 @@ export const makeAggregateReplicaReceiver = Effect.fn(
             }),
       }));
     },
-    view: async snapshot => {
+    view: snapshot => {
       if (!current()) return;
       snapshot = {
         ...snapshot,
@@ -246,7 +246,7 @@ export const makeAggregateReplicaReceiver = Effect.fn(
           )(identity.claims);
           yield* Effect.try({
             try: () => {
-              assertSessionClaims(expectedClaims, decodedClaims);
+              assertSessionClaims(boundClaims, decodedClaims);
               onAuthenticatedClaims?.(structuredClone(decodedClaims));
             },
             catch: cause => {
@@ -401,7 +401,7 @@ export const makeAggregateReplicaReceiver = Effect.fn(
         }),
       );
     },
-    attachmentReady: async () => {
+    attachmentReady: () => {
       if (!current()) {
         return;
       }

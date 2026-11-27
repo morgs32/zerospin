@@ -2,6 +2,11 @@ import type { IAggregateSessionDefinition } from '@zerospin/core/aggregateSessio
 import { sessionKey } from '@zerospin/core/Node/sessionKey';
 import { makeZerospinError } from '@zerospin/error';
 
+import {
+  assertSelectedRevision,
+  readConnectedUser,
+  subscribeConnectedUser,
+} from '../connectedUser.ts';
 import { attachToDevelopmentHistory } from '../Node/attachToDevelopmentHistory.ts';
 import { awaitConnectionStep } from '../Node/awaitConnectionStep.ts';
 import { BrowserRpc } from '../Node/BrowserRpc.ts';
@@ -28,6 +33,7 @@ import { resolveAggregateNode } from './resolveAggregateNode.ts';
 
 type IAggregateIdentityOwner = {
   key: string;
+  revision: number;
   runtime: ReturnType<typeof makeAggregateWorkerRuntime>;
   namespace: ReturnType<typeof makeNodeNamespaceLease>;
   lifetime: AbortController;
@@ -99,14 +105,13 @@ export function makeAggregateSharedWorker(props: {
     }
   };
 
-  const acquire = (key: string) => {
+  const acquire = (key: string, revision: number) => {
     const namespace = makeNodeNamespaceLease(makeAggregateNodeNamespace(key));
     try {
       const runtime = makeAggregateWorkerRuntime({
         sessionKey: key,
         execution,
         ownership: namespace.ready,
-        onClearAuthentication: operation => retire(entry, operation),
         openStorage: ({
           create,
           recreate,
@@ -126,6 +131,7 @@ export function makeAggregateSharedWorker(props: {
       });
       const entry: IAggregateIdentityOwner = {
         key,
+        revision,
         namespace,
         runtime,
         lifetime: new AbortController(),
@@ -162,10 +168,12 @@ export function makeAggregateSharedWorker(props: {
       ) {
         throw makeZerospinError('node-attachment-identity-mismatch');
       }
-      const revision = await awaitConnectionStep(
-        aggregateSessionDiscovery.revision(),
-        signal,
-      );
+      const { revision } = input;
+      const selection = await awaitConnectionStep(readConnectedUser(), signal);
+      assertSelectedRevision(selection, revision);
+      if (selection.userId !== input.userId) {
+        throw makeZerospinError('node-authentication-identity-mismatch');
+      }
       const resolved = await resolveAggregateNode({
         ...input,
         getAdmission,
@@ -184,11 +192,17 @@ export function makeAggregateSharedWorker(props: {
         );
         const prior = identities.get(key);
         if (prior?.failed) throw prior.failure;
+        if (prior && prior.revision !== revision) {
+          await awaitConnectionStep(
+            retire(prior, prior.runtime.retireUser),
+            signal,
+          );
+        }
         if (prior?.closing !== undefined) {
           await awaitConnectionStep(prior.closing, signal);
           continue;
         }
-        entry = prior ?? acquire(key);
+        entry = prior ?? acquire(key, revision);
         entry.references += 1;
         break;
       }
@@ -246,7 +260,7 @@ export function makeAggregateSharedWorker(props: {
           reauthenticate: () =>
             resolveAggregateNode({
               ...input,
-              expectedClaims: resolved.definition.identity.claims,
+              boundClaims: resolved.definition.identity.claims,
               getAdmission,
               revision,
               signal,
@@ -313,5 +327,19 @@ export function makeAggregateSharedWorker(props: {
       },
     };
   });
-  return connections.close;
+  const unsubscribe = subscribeConnectedUser(() => {
+    void readConnectedUser()
+      .then(selection =>
+        Promise.all(
+          [...identities.values()]
+            .filter(entry => entry.revision < selection.revision)
+            .map(entry => retire(entry, entry.runtime.retireUser)),
+        ),
+      )
+      .catch(() => undefined);
+  });
+  return () => {
+    unsubscribe();
+    return connections.close();
+  };
 }

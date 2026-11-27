@@ -17,7 +17,8 @@ import {
   SessionReady,
   useSession,
   useSessionState,
-  useClearSessionAuthentication,
+  ConnectedUserProvider,
+  useConnectedUser,
   useClaims,
   useLiveQuery,
   loadDevtools,
@@ -59,10 +60,8 @@ function GameWorkspace({ aggregateId, children }: IWorkspaceProps) {
     gameSessionDefinition,
     {
       sharedWorkerUrl: gameWorkerUrl,
-      credentialsSchema: gameCredentials,
       layer: applicationLayer,
-      aggregateId: aggregateId,
-      getCredentials,
+      aggregateId,
     },
     { onFailure: error => toast.error(error.message) },
   );
@@ -119,32 +118,42 @@ before initialization and ends with the owned lifetime. Terminal errors appear
 through `SessionReady`; successful preservation is silent. No subscription should
 be hidden behind a readiness gate merely to display notifications.
 
-## Sign out
+## Connected user
 
-Inside the matching `SessionProvider`, `useClearSessionAuthentication(definition)`
-returns an async action independent of readiness. Await it before signing out of
-the application's identity provider:
+Mount the provider when the application knows how to open its private route:
 
 ```tsx
-// This control may live outside SessionReady, while its provider stays mounted.
-const clearAuthentication = useClearSessionAuthentication(
-  gameSessionDefinition,
+if (isOffline) {
+  return (
+    <ConnectedUserProvider>
+      <Workspace />
+    </ConnectedUserProvider>
+  );
+}
+if (isCheckingAuth) return <PublicShell />;
+if (!user) return <SignIn />;
+return (
+  <ConnectedUserProvider auth={{ userId: user.id, getCredentials }}>
+    <Workspace />
+  </ConnectedUserProvider>
 );
-
-// In the application's Sign out click handler:
-await clearAuthentication();
-await signOut(); // The identity provider's existing action.
 ```
 
-For connected Aggregate/Service sessions, completion means the owned live
-attachments have stopped synchronization and remembered offline eligibility has
-been durably invalidated. Failed or disabled sessions retain this operation for
-their previously owned identities; a never-enabled owner has nothing to revoke.
-Provide complete `expectedClaims` when authentication must be cleared before the
-first successful admission. Saved model data remains on the device. If revocation
-fails, surface that failure and let the user retry; do not claim offline access
-was revoked. Standalone sessions reject this authentication operation. Session
-disposal alone does not revoke remembered authentication.
+The provider gates its children until the selected user is resolved. Inside it,
+`useConnectedUser()` returns `{ userId: string }` or `null`. A completed offline
+lookup returns `null` when nobody is saved. A fresh authenticated mount or a
+change to `auth.userId` selects that user across the origin. The credential
+callback can refresh without changing users. Omit `auth` only when the app
+chooses offline use. Each verified session then opens independently.
+
+## Sign out
+
+Call `await clearConnectedUser()` from `@zerospin/browser/connectedUser` before
+signing out of the application's identity provider. This operation also works
+outside React. It removes the saved user and every resume reference on the
+origin, including those for unmounted sessions. Unmounting the provider
+preserves the selection. Apps can offer the same operation offline as
+**Remove offline access**.
 
 ## Mock sessions
 
@@ -197,7 +206,7 @@ Call the hook inside `SessionReady` after reading its session with `useSession(d
 
 `useClaims(session)` subscribes to admitted aggregate claims or published service claims. It returns the concrete claims type from the session store and updates when that published capability changes. Call it in explicitly readiness-gated UI; an unpublished store throws `session-not-initialized`.
 
-Use claims to display the active account or choose UI behavior. They do not replace authoritative guards. `expectedClaims` is an initialization assertion, whereas `useClaims` reads the admitted/published capability. Read [authentication](/guides/authenticate) before handling identity transitions.
+Use `useClaims` to read the Actor-verified claims of the ready session. Use `useConnectedUser` to select a route before opening its sessions. See [authentication](/guides/authenticate).
 
 ## Command helpers
 

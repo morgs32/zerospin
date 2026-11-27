@@ -1,3 +1,4 @@
+import { selectConnectedUser } from '@zerospin/browser/connectedUser';
 import { acquireWorkerPort } from '@zerospin/browser/Node/acquireWorkerPort';
 import { assertWorkerArtifact } from '@zerospin/browser/Node/assertWorkerArtifact';
 import { closeNodeStorageOwner } from '@zerospin/browser/Node/closeNodeStorageOwner';
@@ -81,6 +82,7 @@ export const serviceHostDefinition = makeServiceSessionDefinition({
   actorVersion: 1,
   sessionName: 'counter',
   claimsSchema: Schema.Struct({
+    userId: Schema.String,
     memberId: Schema.String,
     authorization: Schema.Struct({ role: Schema.String }),
   }),
@@ -94,7 +96,7 @@ export const serviceHostWasmUrl = new URL(
 
 export interface IServiceHostPrepared {
   request: IServiceNodeRequest;
-  claims: { memberId: string; authorization: { role: string } };
+  claims: { userId: string; memberId: string; authorization: { role: string } };
   revision: number;
   sessionKey: string;
   name: string;
@@ -107,7 +109,11 @@ export async function prepareServiceHost(
   uniqueRunId: string,
   apiUrl = 'https://plan234-host.invalid',
 ): Promise<IServiceHostPrepared> {
-  const claims = { memberId: uniqueRunId, authorization: { role: 'member' } };
+  const claims = {
+    userId: uniqueRunId,
+    memberId: uniqueRunId,
+    authorization: { role: 'member' },
+  };
   const request: IServiceNodeRequest = {
     apiUrl,
     publishableKey: 'pub_plan234_host',
@@ -179,8 +185,8 @@ export async function prepareServiceHost(
       namespace,
     });
   }
-  const revision = await serviceSessionDiscovery.revision();
-  await serviceSessionDiscovery.update(request, claims, revision, true);
+  const { revision } = await selectConnectedUser(claims.userId);
+  await serviceSessionDiscovery.remember(request, claims, revision);
   return {
     request,
     claims,
@@ -247,7 +253,9 @@ export async function connectServiceHost(
   workerUrl: string,
   attachmentInput: unknown = {
     request: prepared.request,
-    expectedClaims: prepared.claims,
+    userId: prepared.claims.userId,
+    revision: prepared.revision,
+    offline: true,
   },
 ) {
   const controller = new AbortController();
@@ -262,7 +270,9 @@ export async function connectServiceHost(
   let providerCalls = 0;
   const admission = new RpcStub(() => {
     providerCalls += 1;
-    return Promise.resolve<IAdmissionRequest>({ claims: prepared.claims });
+    return Promise.resolve({
+      credentials: { token: JSON.stringify(prepared.claims) },
+    });
   });
   const api = newMessagePortRpcSession<ServiceSharedWorkerApi>(
     acquired.port,
@@ -704,11 +714,10 @@ export async function prepareServiceRecovery(
       await storage.db.run(sql`PRAGMA user_version = 2147483646`);
     }
     if (mode === 'reset' || mode === 'live-reset') {
-      await serviceSessionDiscovery.update(
+      await serviceSessionDiscovery.remember(
         prepared.request,
         prepared.claims,
-        await serviceSessionDiscovery.revision(),
-        true,
+        prepared.revision,
         previousDevHistory,
       );
     }

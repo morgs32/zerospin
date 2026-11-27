@@ -1,3 +1,5 @@
+import { generateKeyPairSync } from 'node:crypto';
+
 import { describe, expect, it } from '@effect/vitest';
 import { encodePayload } from '@zerospin/core/contracts/encodePayload';
 import { validateAggregateCommand } from '@zerospin/core/contracts/validateAggregateCommand';
@@ -17,6 +19,7 @@ import * as Fiber from 'effect/Fiber';
 import * as Layer from 'effect/Layer';
 import * as Schema from 'effect/Schema';
 import * as TestClock from 'effect/testing/TestClock';
+import { vi } from 'vitest';
 
 import { openTestDb } from '../../../tests/support/openTestDb.ts';
 import { ChooseComputerMove } from '../src/chooseComputerMove.ts';
@@ -24,9 +27,65 @@ import { playX } from '../src/contracts/playXV1.ts';
 import { aggregateRelease } from '../src/gameAggregateReleaseV1.ts';
 import { gameSessionDefinition } from '../src/gameSessionDefinition.ts';
 import { game, outcome, turn } from '../src/gameV1.ts';
+import { authenticateGameGuest } from '../src/guestClaims.ts';
+import { issueGuestToken } from '../src/guestIssuer.server.ts';
+import { decodeGameGuest } from '../src/requestGuest.ts';
 import { system } from '../src/system.ts';
 
 describe('Tic-Tac-Toe board and computer move', () => {
+  it('renews an expired game token for its original guest and keeps other guests out', async () => {
+    const { publicKey, privateKey } = generateKeyPairSync('ec', {
+      namedCurve: 'P-256',
+    });
+    vi.stubEnv(
+      'TIC_TAC_TOE_SIGNING_KEY',
+      privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
+    );
+    try {
+      const publicJwk = publicKey.export({ format: 'jwk' });
+      const request = (userId: string | null, cookie = '', newGuest = false) =>
+        issueGuestToken(
+          new Request('https://tic-tac-toe.zerospin.localhost/api/guest', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Cookie: cookie },
+            body: JSON.stringify({ userId, newGuest }),
+          }),
+        );
+      const first = await request(null);
+      const guest = decodeGameGuest(await first.json());
+      const address = guest.userId + '.' + crypto.randomUUID();
+      const cookie = first.headers.get('set-cookie')!.split(';')[0]!;
+      expect(
+        (await authenticateGameGuest(guest.token, publicJwk, address)).userId,
+      ).toBe(guest.userId);
+      const other = decodeGameGuest(await (await request(null)).json());
+      await expect(
+        authenticateGameGuest(other.token, publicJwk, address),
+      ).rejects.toThrow();
+      vi.setSystemTime(Date.now() + 61 * 60_000);
+      await expect(
+        authenticateGameGuest(guest.token, publicJwk, address),
+      ).rejects.toThrow();
+      const renewed = decodeGameGuest(
+        await (await request(guest.userId, cookie)).json(),
+      );
+      expect(
+        (await authenticateGameGuest(renewed.token, publicJwk, address)).userId,
+      ).toBe(guest.userId);
+      expect((await request(guest.userId)).status).toBe(401);
+      const replacement = decodeGameGuest(
+        await (await request(null, cookie, true)).json(),
+      );
+      expect(replacement.userId).not.toBe(guest.userId);
+      await expect(
+        authenticateGameGuest(replacement.token, publicJwk, address),
+      ).rejects.toThrow();
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('derives alternating turns, all eight winning lines and a draw', () => {
     expect([turn('.........'), turn('X........'), turn('XO.......')]).toEqual([
       'X',
@@ -109,7 +168,11 @@ describe('Tic-Tac-Toe board and computer move', () => {
             instanceId: 'gam_terminal',
           },
         ] as const) {
-          const claims = { aggregateId: 'game_one', instanceId };
+          const claims = {
+            userId: 'player',
+            aggregateId: 'game_one',
+            instanceId,
+          };
           const command = {
             kind: 'actor' as const,
             actorName: 'human',
@@ -171,7 +234,11 @@ describe('Tic-Tac-Toe board and computer move', () => {
           ['gam_one', 'XO.......', 2, 'XOX......', 1],
           ['gam_winning', 'XX.OO....', 2, 'XXXOO....', 0],
         ] as const) {
-          const claims = { aggregateId: 'game_one', instanceId: id };
+          const claims = {
+            userId: 'player',
+            aggregateId: 'game_one',
+            instanceId: id,
+          };
           const evaluated = yield* playX.evaluate({
             command: {
               kind: 'actor',
@@ -248,7 +315,11 @@ describe('Tic-Tac-Toe board and computer move', () => {
           actorName: 'human',
           actorVersion: 1,
           contractVersion: 1,
-          claims: { aggregateId: owner.aggregateId, instanceId: 'gam_one' },
+          claims: {
+            userId: 'player',
+            aggregateId: owner.aggregateId,
+            instanceId: 'gam_one',
+          },
           nodeId: 'node_one',
           sessionName: 'gameSession',
         } as const;
@@ -350,7 +421,11 @@ describe('Tic-Tac-Toe board and computer move', () => {
           actorName: 'human',
           actorVersion: 1,
           contractVersion: 1,
-          claims: { aggregateId: owner.aggregateId, instanceId: 'gam_failure' },
+          claims: {
+            userId: 'player',
+            aggregateId: owner.aggregateId,
+            instanceId: 'gam_failure',
+          },
           nodeId: 'node_failure',
           sessionName: 'gameSession',
         } as const;
@@ -515,7 +590,11 @@ describe('Tic-Tac-Toe board and computer move', () => {
           aggregateName: 'game',
           aggregateVersion: 1,
           aggregateId: 'game_one',
-          claims: { aggregateId: 'game_one', instanceId: 'gam_one' },
+          claims: {
+            userId: 'player',
+            aggregateId: 'game_one',
+            instanceId: 'gam_one',
+          },
           payload: yield* encodePayload(playX, {
             version: 1,
             payload: { id: 'gam_one', board: '.........', square: 0 },
@@ -529,7 +608,11 @@ describe('Tic-Tac-Toe board and computer move', () => {
             definition: gameSessionDefinition,
             command,
             aggregateId: 'game_one',
-            claims: { aggregateId: 'game_one', instanceId: 'gam_one' },
+            claims: {
+              userId: 'player',
+              aggregateId: 'game_one',
+              instanceId: 'gam_one',
+            },
             stagedAt,
           });
         });
@@ -587,7 +670,11 @@ it.effect(
           kind: 'actor',
           actorName: 'human',
           actorVersion: 1,
-          claims: { aggregateId: owner.aggregateId, instanceId },
+          claims: {
+            userId: 'player',
+            aggregateId: owner.aggregateId,
+            instanceId,
+          },
           nodeId: `node_create_${instanceId}`,
           sessionName: 'gameSession',
           pushIndex: 1,
@@ -643,14 +730,22 @@ it.effect(
           .push({
             ...move,
             id: 'cmd_wrong_claims',
-            claims: { aggregateId: owner.aggregateId, instanceId: 'gam_two' },
+            claims: {
+              userId: 'player',
+              aggregateId: owner.aggregateId,
+              instanceId: 'gam_two',
+            },
           })
           .pipe(Effect.flip),
       ).toMatchObject({ code: 'aggregate-guard-failed' });
       yield* harness.push({
         ...move,
         id: 'cmd_own_move',
-        claims: { aggregateId: owner.aggregateId, instanceId: 'gam_one' },
+        claims: {
+          userId: 'player',
+          aggregateId: owner.aggregateId,
+          instanceId: 'gam_one',
+        },
       });
       expect(
         yield* harness.query(owner, db.query.game.findMany({})),

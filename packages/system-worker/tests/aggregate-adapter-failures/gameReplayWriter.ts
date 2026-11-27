@@ -99,7 +99,11 @@ export class GameReplayWriter extends AggregateVersionRepo {
           kind: 'actor',
           actorName: 'human',
           actorVersion: 3,
-          claims: { aggregateId: key.aggregateId, instanceId: 'gam_replay' },
+          claims: {
+            userId: 'player',
+            aggregateId: key.aggregateId,
+            instanceId: 'gam_replay',
+          },
           nodeId: 'node_game_replay',
           sessionName: 'game',
           pushIndex: 5,

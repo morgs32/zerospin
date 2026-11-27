@@ -19,19 +19,19 @@ export type IServiceReplicaConnection = {
 };
 export type IAggregateReplica = {
   pendingCommands(): readonly IAggregateNodeCommand[];
-  view(snapshot: IAggregateNodeSnapshot): Promise<void>;
+  view(snapshot: IAggregateNodeSnapshot): void;
   reset(options?: { preservePending?: boolean }): Promise<void>;
   recoveryWarning(failure: { error: unknown }): void;
   state(state: IAggregateNodeSnapshot['state']): void;
-  attachmentReady(): Promise<void>;
+  attachmentReady(): void;
   connectionFailed(failure: { error: unknown }): void;
 };
 export type IServiceReplica = {
   pendingCommands(): readonly IServiceNodeCommand[];
-  view(snapshot: IServiceNodeSnapshot): Promise<void>;
+  view(snapshot: IServiceNodeSnapshot): void;
   reset(options?: { preservePending?: boolean }): Promise<void>;
   recoveryWarning(failure: { error: unknown }): void;
   state(state: IServiceNodeSnapshot['state']): void;
-  attachmentReady(): Promise<void>;
+  attachmentReady(): void;
   connectionFailed(failure: { error: unknown }): void;
 };

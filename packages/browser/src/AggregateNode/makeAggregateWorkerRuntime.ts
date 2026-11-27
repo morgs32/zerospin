@@ -24,6 +24,7 @@ import * as Exit from 'effect/Exit';
 import * as Logger from 'effect/Logger';
 import * as Tracer from 'effect/Tracer';
 
+import { withConnectedUserRevision } from '../connectedUser.ts';
 import { awaitConnectionStep } from '../Node/awaitConnectionStep.ts';
 import { closeNodeStorageOwner } from '../Node/closeNodeStorageOwner.ts';
 import { makeNodeAttachment } from '../Node/makeNodeAttachment.ts';
@@ -94,7 +95,6 @@ export function makeAggregateWorkerRuntime(props: {
   openMemory?: () => Promise<ISqliteClient>;
   execution: INodeExecution<IAggregateSessionDefinition>;
   ownership: Promise<void>;
-  onClearAuthentication(operation: () => Promise<void>): Promise<void>;
   openStorage(props: {
     create: boolean;
     recreate?: boolean;
@@ -109,7 +109,6 @@ export function makeAggregateWorkerRuntime(props: {
     openStorage,
     execution: inputExecution,
     openMemory,
-    onClearAuthentication,
   } = props;
   let owner:
     | {
@@ -127,7 +126,6 @@ export function makeAggregateWorkerRuntime(props: {
   const lifetime = new AbortController();
   const cleanupFailures: unknown[] = [];
   const preparing = new Set<Promise<unknown>>();
-  let activeRevision = 0;
   let openedStorageId: string | null = null;
   let recoveryAttempted = false;
   let attaching = 0;
@@ -153,6 +151,7 @@ export function makeAggregateWorkerRuntime(props: {
         .catch(() => undefined);
     }
   };
+  let onlineAttachments = 0;
   const attachments = new Map<object, () => void>();
   const publishedAttachments = new Set<AggregateBrowserSessionApi>();
   const observers = new Set<{
@@ -548,7 +547,6 @@ export function makeAggregateWorkerRuntime(props: {
           assertCurrent();
           const authentication = makeNodeAuthentication<
             IAggregateAuthenticationRequest,
-            Omit<IVerifiedAggregateAdmission, 'getAdmission'>,
             IVerifiedAggregateAdmission
           >({
             identity: definition.identity,
@@ -558,7 +556,7 @@ export function makeAggregateWorkerRuntime(props: {
                 await Promise.race([
                   aggregateSessionDiscovery.check(
                     storageSessionKey,
-                    activeRevision,
+                    revision,
                     false,
                   ),
                   new Promise<never>((_, reject) => {
@@ -593,6 +591,7 @@ export function makeAggregateWorkerRuntime(props: {
                 return {
                   status: 'verified',
                   value: {
+                    admission,
                     identity: verified.identity,
                     snapshot: makeAggregateNodeBaseline(snapshot),
                     developmentHistory: localDevelopmentHistory(
@@ -606,7 +605,6 @@ export function makeAggregateWorkerRuntime(props: {
                 return { status: 'failed', error };
               }
             },
-            bind: (value, getAdmission) => ({ ...value, getAdmission }),
           });
           const recoverConnectedNode = async (
             failure: unknown,
@@ -616,7 +614,9 @@ export function makeAggregateWorkerRuntime(props: {
               (failure.code === 'node-producer-not-registered' ||
                 failure.code === 'node-development-history-replaced' ||
                 failure.code === 'node-development-registration-stale');
-            if (recoveringSynchronization) return false;
+            if (recoveringSynchronization || onlineAttachments === 0) {
+              return false;
+            }
             if (recovery !== undefined) return recovery;
             if (
               !shouldResetConnectedNode({
@@ -627,13 +627,13 @@ export function makeAggregateWorkerRuntime(props: {
               return false;
             }
             recoveryAttempted = true;
-            const revision = generation;
+            const recoveryGeneration = generation;
             const assertRecovering = () => {
               if (
                 closing ||
                 lifetime.signal.aborted ||
-                revision !== generation ||
-                attachments.size === 0 ||
+                recoveryGeneration !== generation ||
+                onlineAttachments === 0 ||
                 owner?.node !== node
               ) {
                 throw makeZerospinError('node-authentication-cancelled');
@@ -651,7 +651,7 @@ export function makeAggregateWorkerRuntime(props: {
               await awaitConnectionStep(
                 aggregateSessionDiscovery.check(
                   storageSessionKey,
-                  activeRevision,
+                  revision,
                   false,
                 ),
                 lifetime.signal,
@@ -667,13 +667,10 @@ export function makeAggregateWorkerRuntime(props: {
                 },
                 { verifiedHistoryId: selectedStorage?.id },
               );
-              const admission = await awaitConnectionStep(
-                authenticated.getAdmission(),
-                lifetime.signal,
-              );
+              const { admission } = authenticated;
               const selected = await aggregateSessionDiscovery.resolveDatabase(
                 storageSessionKey,
-                activeRevision,
+                revision,
                 true,
                 authenticated.developmentHistory,
               );
@@ -740,8 +737,8 @@ export function makeAggregateWorkerRuntime(props: {
                     identity,
                     () =>
                       !closing &&
-                      revision === generation &&
-                      attachments.size > 0,
+                      recoveryGeneration === generation &&
+                      onlineAttachments > 0,
                   );
                   await synchronization.enable();
                   recoveringSynchronization = true;
@@ -834,7 +831,7 @@ export function makeAggregateWorkerRuntime(props: {
           ) => {
             const selected = await aggregateSessionDiscovery.resolveDatabase(
               storageSessionKey,
-              activeRevision,
+              revision,
               true,
               verified.developmentHistory,
             );
@@ -847,6 +844,7 @@ export function makeAggregateWorkerRuntime(props: {
               node,
               request,
               authentication,
+              send => withConnectedUserRevision(revision, send),
               recoverConnectedNode,
               {
                 enabled: () => observers.size > 0,
@@ -921,7 +919,9 @@ export function makeAggregateWorkerRuntime(props: {
         }
       };
       let prepared = false;
+      if (online) onlineAttachments += 1;
       const attachment = makeNodeAttachment({
+        checkSelection: check,
         isCurrent: () =>
           owner === current &&
           !closing &&
@@ -929,7 +929,8 @@ export function makeAggregateWorkerRuntime(props: {
           started === generation,
         onDetach: () => {
           attachments.delete(attachment);
-          if (attachments.size === 0) {
+          if (online) onlineAttachments -= 1;
+          if (onlineAttachments === 0) {
             void current.synchronization.stop().catch(() => undefined);
           }
         },
@@ -949,16 +950,17 @@ export function makeAggregateWorkerRuntime(props: {
       try {
         await check();
         // Old attachments stay revoked after logout, even if another tab signs back in.
-        attachment.own(
-          current.authentication.register(attachment, async () => {
-            if (closing || signal.aborted || started !== generation) {
-              throw makeZerospinError({ code: 'node-signed-out' });
-            }
-            return getAdmission();
-          }),
-        );
+        if (online) {
+          attachment.own(
+            current.authentication.register(attachment, async () => {
+              if (closing || signal.aborted || started !== generation) {
+                throw makeZerospinError({ code: 'node-signed-out' });
+              }
+              return getAdmission();
+            }),
+          );
+        }
         attachments.set(attachment, detach);
-        activeRevision = revision;
         let verified: IVerifiedAggregateAdmission | undefined;
         if (input.online) {
           await awaitConnectionStep(
@@ -1038,12 +1040,9 @@ export function makeAggregateWorkerRuntime(props: {
               !hasAggregateNodeCheckpoint(attachedSnapshot.metadata) &&
               attachedSnapshot.nodeIndex === 0 &&
               attachedSnapshot.pushIndex === 0;
-            const admission = await awaitConnectionStep(
-              verified.getAdmission(),
-              signal,
-            );
+            const { admission } = verified;
             const registration = await awaitConnectionStep(
-              aggregateNodeNetwork(request, admission).register(
+              aggregateNodeNetwork(request, admission, claims).register(
                 attachedSnapshot.metadata.nodeId,
                 canCreateRegistration,
                 verified.developmentHistory?.id,
@@ -1104,11 +1103,8 @@ export function makeAggregateWorkerRuntime(props: {
             }
           }
           await check();
-        } else {
-          await awaitConnectionStep(
-            current.authentication.resume(definition.identity),
-            signal,
-          );
+        } else if (onlineAttachments === 0) {
+          await awaitConnectionStep(current.synchronization.stop(), signal);
         }
         await check();
         if (recovery !== undefined) {
@@ -1131,7 +1127,7 @@ export function makeAggregateWorkerRuntime(props: {
           });
         }
         assertCurrent();
-        await current.synchronization.enable();
+        if (online) await current.synchronization.enable();
         assertCurrent();
         const synchronize = Effect.gen(function* () {
           let admission = verified;
@@ -1166,8 +1162,6 @@ export function makeAggregateWorkerRuntime(props: {
                 );
               }),
             );
-          } else if (!online) {
-            void current.synchronization.resume().catch(() => undefined);
           }
         });
         const publish = async () => {
@@ -1176,12 +1170,11 @@ export function makeAggregateWorkerRuntime(props: {
           }
           await check();
           if (online) {
-            await aggregateSessionDiscovery.update(
+            await aggregateSessionDiscovery.remember(
               request,
               claims,
               aggregateId,
               revision,
-              true,
               verified?.developmentHistory ?? historyProof,
             );
           }
@@ -1193,23 +1186,6 @@ export function makeAggregateWorkerRuntime(props: {
           const api = new AggregateBrowserSessionApi(
             current.node,
             current.synchronization,
-            () =>
-              onClearAuthentication(async () => {
-                generation += 1;
-                await current.synchronization.stop();
-                await aggregateSessionDiscovery.update(
-                  request,
-                  claims,
-                  aggregateId,
-                  revision,
-                  false,
-                );
-                await current.node.clearAuthentication();
-                await Promise.allSettled(
-                  [...publishedAttachments].map(api => api.notifySignedOut()),
-                );
-                for (const detach of attachments.values()) detach();
-              }),
             attachment,
           );
           publishedAttachments.add(api);
@@ -1480,6 +1456,17 @@ export function makeAggregateWorkerRuntime(props: {
         Effect.provide(telemetryLayer),
         Effect.provide(quietLogger),
       );
+    },
+    async retireUser() {
+      const current = owner;
+      if (!current) return;
+      generation += 1;
+      await current.synchronization.stop();
+      await current.node.clearAuthentication();
+      await Promise.allSettled(
+        [...publishedAttachments].map(api => api.notifySignedOut()),
+      );
+      for (const detach of attachments.values()) detach();
     },
     close(): Promise<void> {
       if (closed !== undefined) return closed;

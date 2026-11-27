@@ -78,6 +78,7 @@ type IConnectionError =
   | ITicketError
   | IFrameworkError;
 const pushFailure = nodeRpcErrorFor([
+  'node-authentication-cancelled',
   'node-offline',
   'node-admission-uncertain',
   'node-signed-out',
@@ -129,6 +130,7 @@ export class AggregateNodeSynchronization {
     >,
     readonly request: IAggregateNodeRequest,
     readonly authentication: IAggregateNodeAuthentication,
+    readonly sendForCurrentUser: (send: () => void) => Promise<void>,
     readonly recover?: (failure: unknown, nodeId?: string) => Promise<boolean>,
     readonly telemetry?: {
       enabled(): boolean;
@@ -373,14 +375,15 @@ export class AggregateNodeSynchronization {
         catch: connectionFailure,
       });
       this.connectingNodeId = before.metadata.nodeId;
-      const admission = yield* Effect.tryPromise({
-        try: () => attempt.wait(verified.getAdmission()),
-        catch: connectionFailure,
-      });
+      const { admission } = verified;
       const registration = yield* Effect.tryPromise({
         try: () =>
           attempt.wait(
-            aggregateNodeNetwork(this.request, admission).register(
+            aggregateNodeNetwork(
+              this.request,
+              admission,
+              verified.identity.claims,
+            ).register(
               before.metadata.nodeId,
               false,
               verified.developmentHistory?.id,
@@ -394,6 +397,7 @@ export class AggregateNodeSynchronization {
       const ticketProgram = aggregateNodeNetwork(
         this.request,
         admission,
+        verified.identity.claims,
       ).ticketProgram();
       const ticket = yield* diagnostics
         ? ticketProgram.pipe(Effect.withSpan('node.websocket.ticket'))
@@ -607,9 +611,13 @@ export class AggregateNodeSynchronization {
                   const verified = await attempt.wait(
                     this.authentication.authenticate(),
                   );
-                  const admission = await attempt.wait(verified.getAdmission());
+                  const { admission } = verified;
                   const registration = await attempt.wait(
-                    aggregateNodeNetwork(this.request, admission).register(
+                    aggregateNodeNetwork(
+                      this.request,
+                      admission,
+                      verified.identity.claims,
+                    ).register(
                       before.metadata.nodeId,
                       false,
                       verified.developmentHistory?.id,
@@ -653,9 +661,13 @@ export class AggregateNodeSynchronization {
                   const verified = await attempt.wait(
                     this.authentication.authenticate(),
                   );
-                  const admission = await attempt.wait(verified.getAdmission());
+                  const { admission } = verified;
                   const registration = await attempt.wait(
-                    aggregateNodeNetwork(this.request, admission).register(
+                    aggregateNodeNetwork(
+                      this.request,
+                      admission,
+                      verified.identity.claims,
+                    ).register(
                       before.metadata.nodeId,
                       false,
                       verified.developmentHistory?.id,
@@ -911,27 +923,40 @@ export class AggregateNodeSynchronization {
                       reject(error);
                     },
                   };
-                  socket.send(
-                    JSON.stringify({
-                      type: 'pushAggregateCommand',
-                      command: {
-                        id,
-                        nodeId,
-                        pushIndex,
-                        commandName,
-                        payload,
-                        contractVersion,
-                        aggregateId: command.aggregateId,
-                        aggregateName: command.aggregateName,
-                        aggregateVersion,
-                        kind,
-                        actorName,
-                        actorVersion,
-                        claims,
-                        sessionName,
-                      },
-                    }),
-                  );
+                  void this.sendForCurrentUser(() => {
+                    if (
+                      this.stopped ||
+                      this.socket !== socket ||
+                      signal.aborted
+                    ) {
+                      throw makeZerospinError('node-signed-out');
+                    }
+                    socket.send(
+                      JSON.stringify({
+                        type: 'pushAggregateCommand',
+                        command: {
+                          id,
+                          nodeId,
+                          pushIndex,
+                          commandName,
+                          payload,
+                          contractVersion,
+                          aggregateId: command.aggregateId,
+                          aggregateName: command.aggregateName,
+                          aggregateVersion,
+                          kind,
+                          actorName,
+                          actorVersion,
+                          claims,
+                          sessionName,
+                        },
+                      }),
+                    );
+                  }).catch(error => {
+                    clearTimeout(timeout);
+                    if (this.pending?.command === command) this.pending = null;
+                    reject(error);
+                  });
                 });
                 if (manual) {
                   return { status: 'pushed' as const };

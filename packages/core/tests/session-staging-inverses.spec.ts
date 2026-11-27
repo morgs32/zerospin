@@ -1171,14 +1171,18 @@ describe('Session lifetime ownership', () => {
       Effect.promise(async () => {
         const aggregate = makeMockAggregateSession({
           definition: gameSessionDefinition,
-          claims: { aggregateId: 'game-lifetime', instanceId: 'game_lifetime' },
+          claims: {
+            userId: 'player',
+            aggregateId: 'game-lifetime',
+            instanceId: 'game_lifetime',
+          },
         });
         const service = makeMockServiceSession({
           definition: catalogSessionDefinition,
           claims: Schema.decodeUnknownSync(
             catalogSessionDefinition.claimsSchema,
           )({
-            clerkUserId: 'user_lifetime',
+            userId: 'user_lifetime',
           }),
         });
         const disposeNode = vi.fn();

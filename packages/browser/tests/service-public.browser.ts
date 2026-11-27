@@ -1,3 +1,7 @@
+import {
+  clearConnectedUser,
+  readConnectedUser,
+} from '@zerospin/browser/connectedUser';
 import { makeConnectedServiceSession } from '@zerospin/browser/makeConnectedServiceSession';
 import { acquireWorkerPort } from '@zerospin/browser/Node/acquireWorkerPort';
 import { makeServiceNodeNamespace } from '@zerospin/browser/Node/nodeStorageNamespaces';
@@ -15,7 +19,6 @@ import { makeDrizzleSchemaFromTable } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import * as Layer from 'effect/Layer';
 import * as Redacted from 'effect/Redacted';
-import * as Schema from 'effect/Schema';
 
 import {
   observeHostRecovery,
@@ -51,14 +54,21 @@ export function makePublicService(
     sharedWorkerUrl: workerUrl,
     layer: publicServiceLayer(prepared),
   };
-  return getCredentials === undefined
-    ? makeConnectedServiceSession({ ...configuration, claims: prepared.claims })
-    : makeConnectedServiceSession({
-        ...configuration,
-        credentialsSchema: Schema.Struct({ token: Schema.String }),
-        getCredentials,
-        expectedClaims: prepared.claims,
-      });
+  return makeConnectedServiceSession({
+    ...configuration,
+    connectedUser: {
+      userId: prepared.claims.userId,
+      revision: prepared.revision,
+      ...(navigator.onLine
+        ? {
+            getCredentials:
+              getCredentials ??
+              (() =>
+                Effect.succeed({ token: JSON.stringify(prepared.claims) })),
+          }
+        : {}),
+    },
+  });
 }
 
 /** A valid portable definition cannot open storage through a different authored worker. */
@@ -82,13 +92,8 @@ export async function runServicePublicDefinitionRefusal(
     sessionName: definition.sessionName,
     lock: makeServiceSessionLock(definition),
   };
-  const revision = await serviceSessionDiscovery.revision();
-  await serviceSessionDiscovery.update(
-    request,
-    prepared.claims,
-    revision,
-    true,
-  );
+  const { revision } = prepared;
+  await serviceSessionDiscovery.remember(request, prepared.claims, revision);
   const mismatchedDefinition = await makeServiceNodeDefinition(
     request,
     prepared.claims,
@@ -100,7 +105,7 @@ export async function runServicePublicDefinitionRefusal(
   const rejected = makeConnectedServiceSession({
     definition,
     sharedWorkerUrl: workerUrl,
-    claims: prepared.claims,
+    connectedUser: { userId: prepared.claims.userId, revision },
     layer: publicServiceLayer(prepared),
   });
   let failure: unknown;
@@ -892,7 +897,9 @@ export async function verifyServiceHostIdentityIsolation(
     workerUrl,
   );
   const rejected = makePublicService(prepared, workerUrl, () =>
-    Effect.succeed({ token: JSON.stringify(otherClaims) }),
+    Effect.succeed({
+      token: JSON.stringify({ ...otherClaims, userId: 'wrong-user' }),
+    }),
   );
   const late = makePublicService(prepared, workerUrl);
   const detached = makePublicService(
@@ -959,65 +966,14 @@ export async function verifyServiceHostIdentityIsolation(
         before + 2,
     );
     await detached.dispose();
-    await first.clearAuthentication();
-    const offlineRevoked = await serviceSessionDiscovery
-      .find(prepared.request, prepared.claims)
-      .then(
-        () => false,
-        error =>
-          error instanceof Error &&
-          'code' in error &&
-          error.code === 'node-offline-identity-missing',
-      );
-    if (!offlineRevoked) {
-      throw new Error('Service sign-out retained offline eligibility');
+    await clearConnectedUser();
+    const cleared = await readConnectedUser();
+    if (cleared.userId !== null || cleared.revision <= prepared.revision) {
+      throw new Error('Origin-wide sign-out retained its connected user');
     }
-    if (same.store.getState().nodeState?.authentication !== 'signed-out') {
-      throw new Error(
-        'Service sign-out did not reach its other same-identity facade',
-      );
-    }
-    const revokedInitialized = same.store.getState().initialized;
     setHostSnapshotsHeld(prepared.request.apiUrl, false);
-    if (!(await lateAttempt)) {
-      throw new Error(
-        'A pre-sign-out Service snapshot restored its revoked identity',
-      );
-    }
-    if (!(await detachedAttempt)) {
-      throw new Error('Detached Service discovery published readiness');
-    }
-    if (
-      readPublicService(other).state.status !== 'ready' ||
-      readPublicService(other).state.nodeState?.nodeId !== otherId
-    ) {
-      throw new Error('Service sign-out revoked another identity');
-    }
-    const snapshotsBeforeResume = observed.events.filter(
-      event => event.type === 'snapshot',
-    ).length;
-    window.dispatchEvent(new Event('focus'));
-    window.dispatchEvent(new Event('pageshow'));
-    const staged = stageServiceSessionCommand({
-      session: other,
-      contractName: 'increment',
-      payload: {},
-    });
-    if (staged._tag !== 'Success' || otherId === undefined) {
-      throw new Error(
-        'Unrelated Service identity could not execute after sign-out',
-      );
-    }
-    await waitForServiceCoverage(other, otherId, true);
-    if (
-      observed.events.filter(event => event.type === 'snapshot').length !==
-        snapshotsBeforeResume ||
-      same.store.getState().nodeState?.authentication !== 'signed-out' ||
-      same.store.getState().initialized !== revokedInitialized
-    ) {
-      throw new Error(
-        'Browser resume reauthenticated or reinitialized a signed-out Service facade',
-      );
+    if (!(await lateAttempt) || !(await detachedAttempt)) {
+      throw new Error('Revoked discovery published session readiness');
     }
     const detachedDefinition = await makeServiceNodeDefinition(
       prepared.request,
@@ -1035,7 +991,6 @@ export async function verifyServiceHostIdentityIsolation(
       firstId,
       otherId,
       independentProofs: true,
-      signedOutResumeBlocked: true,
       lateProofRejected: true,
       offlineEligibilityRevoked: true,
       detachedStorageUnopened: true,

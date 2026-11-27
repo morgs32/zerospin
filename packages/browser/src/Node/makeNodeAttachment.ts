@@ -4,12 +4,14 @@ import { checkBrowserSessionAccess } from './checkBrowserSessionAccess.ts';
 export function makeNodeAttachment(props: {
   isCurrent(): boolean;
   onDetach(): void;
+  checkSelection(): Promise<void>;
 }) {
   const checkCurrent = props.isCurrent.bind(props);
   const { isCurrent, onDetach } = props;
   let detached = false;
   const releases: (() => void)[] = [];
   return {
+    checkSelection: props.checkSelection,
     isCurrent,
     isDetached: () => detached,
     check: () =>

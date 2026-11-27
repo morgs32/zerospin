@@ -473,6 +473,14 @@ describe('Node storage owner cleanup', () => {
           },
         }));
         vi.doMock(
+          import('@zerospin/browser/connectedUser'),
+          async importOriginal => ({
+            ...(await importOriginal()),
+            readConnectedUser: async () => ({ userId: 'member', revision: 1 }),
+            subscribeConnectedUser: () => () => {},
+          }),
+        );
+        vi.doMock(
           '@zerospin/browser/AggregateNode/aggregateSessionDiscovery',
           () => ({
             aggregateSessionDiscovery: {
@@ -487,14 +495,14 @@ describe('Node storage owner cleanup', () => {
             resolveAggregateNode: async (
               input: Parameters<typeof resolveAggregateNode>[0],
             ): Promise<IAggregateNodeResolution> => {
-              if (input.expectedClaims === undefined) {
+              if (input.boundClaims === undefined) {
                 throw new Error('Claims required by this scenario');
               }
               return {
                 request: input.request,
                 definition: await makeAggregateNodeDefinition(
                   input.request,
-                  input.expectedClaims,
+                  input.boundClaims,
                   input.aggregateId,
                 ),
                 revision: input.revision,
@@ -603,7 +611,10 @@ describe('Node storage owner cleanup', () => {
           const attachment = {
             request,
             aggregateId: 'account',
-            expectedClaims: { aggregateId: 'account', memberId: 'first' },
+            userId: 'member',
+            revision: 1,
+            offline: true,
+            boundClaims: { aggregateId: 'account', memberId: 'first' },
           };
           await expect(api.attach(attachment, provider)).rejects.toBe(rejected);
           await firstClosing.promise;
@@ -616,7 +627,7 @@ describe('Node storage owner cleanup', () => {
           const unrelated = api.attach(
             {
               ...attachment,
-              expectedClaims: { aggregateId: 'account', memberId: 'second' },
+              boundClaims: { aggregateId: 'account', memberId: 'second' },
             },
             provider,
           );
@@ -636,6 +647,7 @@ describe('Node storage owner cleanup', () => {
           await closeGroup();
           provider[Symbol.dispose]();
           for (const modulePath of [
+            '@zerospin/browser/connectedUser',
             '@zerospin/browser/Node/makeWorkerConnections',
             '@zerospin/browser/Node/makeNodeNamespaceLease',
             '@zerospin/browser/AggregateNode/aggregateSessionDiscovery',

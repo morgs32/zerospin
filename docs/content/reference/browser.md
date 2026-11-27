@@ -255,36 +255,37 @@ and the [HTML worker startup algorithm](https://html.spec.whatwg.org/multipage/w
 
 Each concrete constructor creates an independent cold facade:
 
-| Constructor                                           | Inputs beside pure `definition`                                                                                               |
-| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `makeConnectedAggregateSession`                       | `sharedWorkerUrl`, `credentialsSchema`, `layer`, `aggregateId`, `getCredentials`, optional `expectedClaims` and `diagnostics` |
-| `makeConnectedServiceSession`                         | `sharedWorkerUrl`, `layer`, either credentials configuration/callback or `claims`, optional `diagnostics`                     |
-| `makeStandaloneAggregateSession`                      | `sharedWorkerUrl`, `claims`, `backupPath`, optional `resources` and a layer when required                                     |
-| `makeMockAggregateSession` / `makeMockServiceSession` | `claims`, optional `resources` and a layer when required; no transport                                                        |
+| Constructor                                           | Inputs beside pure `definition`                                                           |
+| ----------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `makeConnectedAggregateSession`                       | `sharedWorkerUrl`, `layer`, `aggregateId`, `connectedUser`, optional `diagnostics`        |
+| `makeConnectedServiceSession`                         | `sharedWorkerUrl`, `layer`, `connectedUser`, optional `diagnostics`                       |
+| `makeStandaloneAggregateSession`                      | `sharedWorkerUrl`, `claims`, `backupPath`, optional `resources` and a layer when required |
+| `makeMockAggregateSession` / `makeMockServiceSession` | `claims`, optional `resources` and a layer when required; no transport                    |
 
 Fixed selection, identity, backup path, and seed inputs belong to that instance. A credentials callback should read the latest credentials without changing those fixed inputs.
 
 ```ts
 import { makeConnectedAggregateSession } from '@zerospin/browser';
-import { prefixId } from '@zerospin/sdk/browser';
-import { Effect } from 'effect';
+import {
+  selectConnectedUser,
+  type IConnectedUserAuth,
+} from '@zerospin/browser/connectedUser';
 
 import workerUrl from './game.node.worker?sharedworker&url';
 import { applicationLayer } from './applicationLayer';
-import { credentialsSchema } from './gameV1';
 import { gameSessionDefinition } from './gameSessionDefinition';
-import { game } from './gameV1';
 
-export async function openGameSession(aggregateId: string) {
-  const id = prefixId(game, aggregateId);
+export async function openGameSession(
+  aggregateId: string,
+  auth: IConnectedUserAuth,
+) {
+  const { revision } = await selectConnectedUser(auth.userId);
   const session = makeConnectedAggregateSession({
     definition: gameSessionDefinition,
     sharedWorkerUrl: workerUrl,
-    credentialsSchema,
     layer: applicationLayer,
     aggregateId,
-    expectedClaims: { aggregateId, instanceId: id },
-    getCredentials: () => Effect.succeed({ instanceId: id }),
+    connectedUser: { ...auth, revision },
   });
   try {
     await session.initialize();
@@ -309,11 +310,11 @@ The caller owns the returned session and calls `await session.dispose()` when it
 | `sessionId`                           | Current live session ID or `null` when unavailable                                                                                                           |
 | `sessionDefinition`                   | Captured session definition                                                                                                                                  |
 | `reportFailure(report)`               | Synchronously reports a command refusal, nonterminal recovery notice or terminal session error into the existing store                                       |
-| `clearAuthentication()`               | Retires aggregate/service facades and revokes their exact known identity, including before readiness or after failure/disposal                               |
 | `reset()`                             | Standalone-only; resets its captured local state/backup to the standalone initialization                                                                     |
 
-Credential sessions need complete `expectedClaims` to clear authentication before
-their first successful admission. Disposal alone does not revoke remembered identity.
+To remove offline access, call `await clearConnectedUser()` from
+`@zerospin/browser/connectedUser`. Disposal releases this facade and preserves
+the origin's saved user.
 
 General `runSync` and `runPromise` work lazily acquires application services,
 including before initialization, without publishing readiness. Command staging,

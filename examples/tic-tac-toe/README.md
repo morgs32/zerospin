@@ -2,6 +2,12 @@
 
 Tic-Tac-Toe serves at <https://tic-tac-toe.zerospin.localhost/>.
 
+## Game guests
+
+Start the app and its Zerospin backend with the usual development commands. The backend start script prepares a local ES256 key pair once and supplies the public JWK to the Game Actor. Keep the issuer’s ignored private PEM across restarts. A hosted app server can supply the PEM through `TIC_TAC_TOE_SIGNING_KEY`; its Game Actor needs the matching `EXAMPLE_VERIFICATION_JWK` binding.
+
+The first play establishes a guest using the app's `POST /api/guest` endpoint. A secure, HttpOnly guest cookie lasts 180 days. The browser and iOS app can obtain a one-hour game token for that guest whenever a Game session needs fresh credentials. The Actor verifies the signature, issuer, audience, expiry and subject, and permits only game addresses scoped to that subject. New Game generates a new board address for the same guest.
+
 ## Browser peer spike
 
 The experimental [peer spike](https://tic-tac-toe.zerospin.localhost/peer-spike)
@@ -26,7 +32,7 @@ guards and both application hosts derive the result and next turn from the
 board. A handled computer-request Failure preserves the board and displays its
 message; it schedules no retry. New game starts a separate Game identity.
 
-The browser replaces its stored identity and reloads. The Native application
+The browser replaces its stored game address and reloads. The Native application
 retains prior Game identities and reopens their sessions on relaunch, selecting
 the newest Game for display.
 
@@ -142,6 +148,9 @@ export default makeConfig({
     board === '....X....' ? Effect.never : Effect.succeed(board.indexOf('.'))),
 });
 EOF
+# Start the Tic-Tac-Toe app and its guest issuer at its configured HTTPS origin.
+# The verification owner needs the same public key as the usual owner.
+node --input-type=module -e 'import fs from "node:fs"; import {parseEnv} from "node:util"; const key=parseEnv(fs.readFileSync("examples/tic-tac-toe/.env.local","utf8")).EXAMPLE_VERIFICATION_JWK; if (!key) throw new Error("Missing guest verification key"); fs.writeFileSync(process.argv[1], "EXAMPLE_VERIFICATION_JWK="+key+"\n")' "$ios_verification_dir/.env.local"
 cd "$ios_verification_dir"
 node "$ios_verification_repo/packages/cli/dist/cli.js" dev --port 14613
 ```

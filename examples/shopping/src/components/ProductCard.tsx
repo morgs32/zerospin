@@ -1,14 +1,16 @@
 import type { IInferModelRow } from '@zerospin/core/models/types';
 import {
-  useSession,
   makeAggregateSessionModelId,
+  SessionReady,
   stageAggregateSessionCommand,
   useLiveQuery,
+  useSession,
   validateAggregateSessionCommand,
 } from '@zerospin/react';
 import { ShoppingCart } from 'lucide-react';
 
 import { CartItemQuantityControls } from './CartItemQuantityControls';
+import { OfflineBoundary } from './OfflineBoundary';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -28,16 +30,6 @@ export function ProductCard(props: {
   product: IInferModelRow<typeof productV1>;
 }) {
   const { product } = props;
-  const shopperSession = useSession(shopperSessionDefinition);
-  const { data: cart } = useLiveQuery({
-    session: shopperSession,
-    query: db =>
-      db.query.cart.findFirst({
-        with: { items: true, checkoutPurchase: true },
-      }),
-  });
-  const cartItem = cart?.items.find(item => item.productId === product.id);
-
   return (
     <Card className="flex flex-col gap-0 overflow-hidden border-border/80 bg-card py-0 shadow-sm transition-shadow hover:shadow-md">
       <CardHeader className="p-3 pb-6">
@@ -51,52 +43,74 @@ export function ProductCard(props: {
         <span className="text-right font-mono text-lg font-semibold leading-none tabular-nums">
           ${(product.price / 100).toFixed(2)}
         </span>
-        {cartItem ? (
-          <CartItemQuantityControls
-            quantity={cartItem.quantity}
-            cartItemId={cartItem.id}
-          />
-        ) : (
-          <Button
-            disabled={
-              validateAggregateSessionCommand({
-                session: shopperSession,
-                contractName: 'addToCart',
-                payload: {
-                  newCartId: 'crt_preview',
-                  newCartItemId: 'cit_preview',
-                  product,
-                  quantity: 1,
-                },
-              })._tag === 'Failure'
-            }
-            className="self-end"
-            size="sm"
-            variant="outline"
-            onClick={() => {
-              stageAggregateSessionCommand({
-                session: shopperSession,
-                contractName: 'addToCart',
-                payload: {
-                  newCartId: makeAggregateSessionModelId({
-                    session: shopperSession,
-                    model: cartV1,
-                  }),
-                  newCartItemId: makeAggregateSessionModelId({
-                    session: shopperSession,
-                    model: cartItemV1,
-                  }),
-                  product,
-                  quantity: 1,
-                },
-              });
-            }}
-          >
-            <ShoppingCart className="mr-1.5 h-4 w-4" />
-            Add to cart
-          </Button>
-        )}
+        <OfflineBoundary unavailable={null}>
+          <SessionReady definition={shopperSessionDefinition}>
+            <CartActions product={product} />
+          </SessionReady>
+        </OfflineBoundary>
       </CardFooter>
     </Card>
+  );
+}
+
+function CartActions({
+  product,
+}: {
+  product: IInferModelRow<typeof productV1>;
+}) {
+  const shopperSession = useSession(shopperSessionDefinition);
+  const { data: cart } = useLiveQuery({
+    session: shopperSession,
+    query: db =>
+      db.query.cart.findFirst({
+        with: { items: true, checkoutPurchase: true },
+      }),
+  });
+  const cartItem = cart?.items.find(item => item.productId === product.id);
+
+  return cartItem ? (
+    <CartItemQuantityControls
+      quantity={cartItem.quantity}
+      cartItemId={cartItem.id}
+    />
+  ) : (
+    <Button
+      disabled={
+        validateAggregateSessionCommand({
+          session: shopperSession,
+          contractName: 'addToCart',
+          payload: {
+            newCartId: 'crt_preview',
+            newCartItemId: 'cit_preview',
+            product,
+            quantity: 1,
+          },
+        })._tag === 'Failure'
+      }
+      className="self-end"
+      size="sm"
+      variant="outline"
+      onClick={() => {
+        stageAggregateSessionCommand({
+          session: shopperSession,
+          contractName: 'addToCart',
+          payload: {
+            newCartId: makeAggregateSessionModelId({
+              session: shopperSession,
+              model: cartV1,
+            }),
+            newCartItemId: makeAggregateSessionModelId({
+              session: shopperSession,
+              model: cartItemV1,
+            }),
+            product,
+            quantity: 1,
+          },
+        });
+      }}
+    >
+      <ShoppingCart className="mr-1.5 h-4 w-4" />
+      Add to cart
+    </Button>
   );
 }

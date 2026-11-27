@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 
@@ -43,7 +44,18 @@ export function avatarApiPlugin(): Plugin {
             new URL(req.url, 'https://username.zerospin.localhost'),
             init,
           );
-          const response: Response = await api.fetch(request, env);
+          const response: Response = await api.fetch(
+            request,
+            req.url === '/avatar/session'
+              ? {
+                  ...env,
+                  AVATAR_SIGNING_KEY: await readFile(
+                    new URL('../.example-signing.local.pem', import.meta.url),
+                    'utf8',
+                  ),
+                }
+              : env,
+          );
           res.writeHead(response.status, Object.fromEntries(response.headers));
           if (response.body)
             for await (const chunk of Readable.fromWeb(response.body))

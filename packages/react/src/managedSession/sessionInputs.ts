@@ -17,11 +17,7 @@ function captureValue(value: unknown): unknown {
 /** Credentials refresh independently; semantic configuration changes replace the facade. */
 export function captureSessionInputs(props: object): object {
   return mapValues(
-    omitBy(
-      props,
-      (value: unknown, key: string) =>
-        key === 'getCredentials' || value === undefined,
-    ),
+    omitBy(props, (value: unknown) => value === undefined),
     (value: unknown, key: string) =>
       key === 'definition' || key === 'layer'
         ? value

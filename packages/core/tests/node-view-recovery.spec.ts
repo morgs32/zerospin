@@ -2765,8 +2765,10 @@ describe('Session composition', () => {
       sharedWorkerUrl: 'https://zerospin.test/session.js',
       onProtocolFailure: vi.fn(),
     };
+    const user = { userId: 'player', revision: 1, offline: false };
     const aggregate = makeConnectedAggregateConnection({
       ...common,
+      ...user,
       aggregateId: 'gam_cold',
       getAdmission,
       request: {
@@ -2782,6 +2784,7 @@ describe('Session composition', () => {
     });
     const service = makeConnectedServiceConnection({
       ...common,
+      ...user,
       getAdmission,
       request: {
         apiUrl: 'https://zerospin.test',
@@ -2829,6 +2832,7 @@ describe('Session composition', () => {
           commandName: 'createGame',
           contractVersion: 1,
           claims: {
+            userId: 'player',
             aggregateId: 'gam_composition',
             instanceId: 'gam_composition',
           },

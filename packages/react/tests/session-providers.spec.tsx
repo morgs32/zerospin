@@ -24,11 +24,12 @@ import {
 } from '@zerospin/error';
 import { makeTelemetryCollector, TelemetryCollector } from '@zerospin/logger';
 import {
+  ConnectedUserProvider,
   SessionProvider,
   SessionReady,
   useAggregateCommandOutcome,
-  useClearSessionAuthentication,
   useConnectedAggregateSession,
+  useConnectedUser,
   useLiveQuery,
   useMockAggregateSession,
   useSession,
@@ -81,7 +82,30 @@ const guestDefinition = makeAggregateSessionDefinition({
   models: {},
   contracts: {},
 });
-const credentialsSchema = Schema.Struct({ token: Schema.String });
+const selection = vi.hoisted(() => {
+  let saved: { userId: string | null; revision: number } = {
+    userId: null,
+    revision: 0,
+  };
+  const listeners = new Set<() => void>();
+  const select = async (userId: string | null) => {
+    if (saved.userId !== userId) {
+      saved = { userId, revision: saved.revision + 1 };
+      for (const listener of listeners) listener();
+    }
+    return saved;
+  };
+  return { read: vi.fn(async () => saved), select, listeners };
+});
+vi.mock('@zerospin/browser/connectedUser', () => ({
+  readConnectedUser: selection.read,
+  selectConnectedUser: selection.select,
+  clearConnectedUser: () => selection.select(null),
+  subscribeConnectedUser(listener: () => void) {
+    selection.listeners.add(listener);
+    return () => selection.listeners.delete(listener);
+  },
+}));
 const applicationLayer = Layer.mergeAll(
   Layer.succeed(PublishableKey, Redacted.make('pk_test')),
   Layer.succeed(ZerospinApiUrl, 'https://react-lifetime.invalid'),
@@ -89,7 +113,9 @@ const applicationLayer = Layer.mergeAll(
 
 interface IFakeInputs {
   definition: IAggregateSessionDefinition;
-  getCredentials?: () => Effect.Effect<{ token: string }, unknown>;
+  connectedUser?: {
+    getCredentials?: () => Effect.Effect<unknown, IZerospinError>;
+  };
 }
 type IFakeState = ISessionLifecycleState & { initialized: object | null };
 
@@ -130,13 +156,12 @@ function makeFakeSession(inputs: IFakeInputs) {
     dispose: vi.fn(async () => {
       store.setState({ status: 'disposed', initialized: null });
     }),
-    clearAuthentication: vi.fn(async () => {}),
     ready() {
       store.setState({ status: 'ready', initialized: {} });
       startup.resolve();
     },
     failStartup: startup.reject,
-    readCredentials: inputs.getCredentials,
+    readCredentials: inputs.connectedUser?.getCredentials,
   };
 }
 type IFakeSession = ReturnType<typeof makeFakeSession>;
@@ -202,23 +227,44 @@ function AccountApp({
   token?: string;
   onFailure?: (error: unknown) => void;
 }) {
+  const auth = {
+    userId: accountId ?? 'a',
+    getCredentials: () => Effect.succeed({ token }),
+  };
+  return (
+    <>
+      <PublicShell />
+      <ConnectedUserProvider auth={auth}>
+        <AccountSession
+          accountId={accountId}
+          {...(onFailure ? { onFailure } : {})}
+        />
+      </ConnectedUserProvider>
+    </>
+  );
+}
+
+function AccountSession({
+  accountId,
+  onFailure,
+}: {
+  accountId: string | null;
+  onFailure?: (error: unknown) => void;
+}) {
   const account = useConnectedAggregateSession(
     accountDefinition,
     () =>
       accountId
         ? {
             sharedWorkerUrl: '/account.worker.js',
-            credentialsSchema,
             layer: applicationLayer,
             aggregateId: accountId,
-            getCredentials: () => Effect.succeed({ token }),
           }
         : null,
     onFailure ? { onFailure } : undefined,
   );
   return (
     <SessionProvider session={account}>
-      <PublicShell />
       <AccountState />
       <SessionReady
         definition={accountDefinition}
@@ -368,110 +414,73 @@ it('observes only the authoritative result of the exact staged command', async (
 });
 
 describe('managed React sessions', () => {
-  it('clears outside readiness and retains failed revocations for retry', async () => {
-    const clearResults: Promise<void>[] = [];
-    function SignOut() {
-      const clear = useClearSessionAuthentication(accountDefinition);
-      return (
-        <button onClick={() => clearResults.push(clear())}>Sign out</button>
-      );
+  it('gates a stale tab after a switch and exposes a cleared offline selection as null', async () => {
+    function User() {
+      const user = useConnectedUser();
+      return <p>{user?.userId ?? 'Sign in online'}</p>;
     }
-    function App(props: { accountId: string | null }) {
-      const { accountId } = props;
-      const account = useConnectedAggregateSession(
-        accountDefinition,
-        accountId
-          ? {
-              sharedWorkerUrl: '/account.worker.js',
-              credentialsSchema,
-              layer: applicationLayer,
-              aggregateId: accountId,
-              getCredentials: () => Effect.succeed({ token: 'token' }),
-            }
-          : null,
-      );
-      return (
-        <SessionProvider session={account}>
-          <SignOut />
-        </SessionProvider>
-      );
-    }
-    await act(async () => root.render(<App accountId={null} />));
-    const button = container.querySelector('button');
-    if (button === null) throw new Error('Missing sign-out control.');
-    await act(async () => button.click());
-    await expect(clearResults.at(-1)).resolves.toBeUndefined();
-    expect(sessions).toHaveLength(0);
-
-    await act(async () => root.render(<App accountId="a" />));
-    const account = latestSession();
-    expect(account.store.getState().status).toBe('initializing');
-    const failure = new Error('Discovery unavailable');
-    account.clearAuthentication.mockRejectedValueOnce(failure);
+    const alice = {
+      userId: 'alice',
+      getCredentials: () => Effect.succeed({ token: 'alice' }),
+    };
+    await act(async () =>
+      root.render(
+        <ConnectedUserProvider auth={alice}>
+          <User />
+        </ConnectedUserProvider>,
+      ),
+    );
+    expect(container.textContent).toBe('alice');
     await act(async () => {
-      button.click();
-      await expect(clearResults.at(-1)).rejects.toBe(failure);
+      await selection.select('bob');
     });
     await act(async () =>
-      account.reportFailure({
-        origin: 'session',
-        error: new Error('Startup failed'),
-      }),
+      root.render(
+        <ConnectedUserProvider auth={{ ...alice }}>
+          <User />
+        </ConnectedUserProvider>,
+      ),
     );
-    await act(async () => button.click());
-    await expect(clearResults.at(-1)).resolves.toBeUndefined();
-    expect(account.clearAuthentication).toHaveBeenCalledTimes(2);
-    expect(sessions).toHaveLength(1);
+    expect(container.textContent).toBe('');
+    const saved = await selection.read();
+    const lookup = Promise.withResolvers<typeof saved>();
+    selection.read.mockReturnValueOnce(lookup.promise);
+    await act(async () =>
+      root.render(
+        <ConnectedUserProvider>
+          <User />
+        </ConnectedUserProvider>,
+      ),
+    );
+    expect(container.textContent).toBe('');
+    await act(async () => lookup.resolve(saved));
+    expect(container.textContent).toBe('bob');
+    await act(async () => {
+      await selection.select(null);
+    });
+    expect(container.textContent).toBe('Sign in online');
   });
 
-  it('revokes every retired identity after its provider is disabled', async () => {
-    const clearResults: Promise<void>[] = [];
-    function SignOut() {
-      const clear = useClearSessionAuthentication(accountDefinition);
-      return (
-        <button onClick={() => clearResults.push(clear())}>Sign out</button>
-      );
-    }
-    function App(props: { accountId: string | null }) {
-      const { accountId } = props;
-      const account = useConnectedAggregateSession(
-        accountDefinition,
-        accountId
-          ? {
-              sharedWorkerUrl: '/account.worker.js',
-              credentialsSchema,
-              layer: applicationLayer,
-              aggregateId: accountId,
-              getCredentials: () => Effect.succeed({ token: 'token' }),
-            }
-          : null,
-      );
-      return (
-        <SessionProvider session={account}>
-          <SignOut />
-        </SessionProvider>
-      );
-    }
-    await act(async () => root.render(<App accountId="a" />));
-    const first = latestSession();
-    await act(async () => first.ready());
-    await act(async () => root.render(<App accountId="b" />));
-    const second = latestSession();
+  it('reports a credential failure to the requesting hook and retains its selected user', async () => {
+    const failure = makeZerospinError('guest-credentials-unavailable');
+    const onFailure = vi.fn();
     await act(async () =>
-      second.reportFailure({
-        origin: 'session',
-        error: new Error('Startup failed'),
-      }),
+      root.render(
+        <ConnectedUserProvider
+          auth={{ userId: 'alice', getCredentials: () => Effect.fail(failure) }}
+        >
+          <AccountSession accountId="cart" onFailure={onFailure} />
+        </ConnectedUserProvider>,
+      ),
     );
-    await act(async () => root.render(<App accountId={null} />));
-    const button = container.querySelector('button');
-    if (button === null) throw new Error('Missing sign-out control.');
-    await act(async () => button.click());
-    await expect(clearResults.at(-1)).resolves.toBeUndefined();
-    expect(first.dispose).toHaveBeenCalledOnce();
-    expect(second.dispose).toHaveBeenCalledOnce();
-    expect(first.clearAuthentication).toHaveBeenCalledOnce();
-    expect(second.clearAuthentication).toHaveBeenCalledOnce();
+    const getCredentials = latestSession().readCredentials;
+    if (!getCredentials) throw new Error('Missing credential callback.');
+    expect(await Effect.runPromise(Effect.flip(getCredentials()))).toBe(
+      failure,
+    );
+    expect(onFailure).toHaveBeenCalledExactlyOnceWith(failure);
+    expect((await selection.read()).userId).toBe('alice');
+    expect(sessions).toHaveLength(1);
   });
 
   it('keeps the session usable after observing a startup recovery notice', async () => {
@@ -610,7 +619,7 @@ describe('managed React sessions', () => {
       const outer = useMockAggregateSession(accountDefinition, {
         claims: { aggregateId: 'outer' },
       });
-      const inner = useConnectedAggregateSession(accountDefinition, () => null);
+      const inner = useMockAggregateSession(accountDefinition, () => null);
       return (
         <SessionProvider session={outer}>
           <SessionProvider session={inner}>

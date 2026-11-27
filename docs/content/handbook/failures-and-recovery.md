@@ -64,17 +64,12 @@ backend invocation and the absence of an attached authentication provider.
 Backend diagnostics identify a sanitized endpoint and RPC operation, plus the
 timeout where applicable; they omit credentials and backend causes/stacks.
 
-When the browser explicitly reports offline, a connected session with exact
-expected claims can reopen its eligible previously verified local identity
-without acquiring fresh credentials. Existing local models and staged commands
-remain available; a new partition is never created offline. Synchronization waits
-for online authentication and server proof before sending pending commands.
-Local sign-out invalidates remembered eligibility. An offline device cannot learn
-about remote revocation until it reconnects.
+When the app chooses offline use, each session can reopen the saved user's
+verified local identity for its exact request. `node-offline-identity-missing`
+means that request has no eligible reference. Gate the view that needs it.
+Pending commands can synchronize only after fresh online proof for the same
+identity. Clearing offline access revokes every resume reference on the origin.
 
-If a classified unavailable snapshot request has no eligible remembered identity,
-`node-offline-identity-missing` explains why the session cannot open locally.
-Its cause retains the resolver-visible connection failure's code and message.
 Refreshing credentials cannot silently replace an instance's full claims;
 identity changes require a fresh owner. See
 [the Node failure schemas](https://github.com/morgs32/zerospin/blob/main/packages/browser/src/Node/NodeErrors.ts)

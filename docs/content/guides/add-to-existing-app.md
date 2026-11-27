@@ -76,7 +76,7 @@ The [Tic Tac Toe walkthrough](/guides/build-first-feature) contains the concrete
 
 The feature succeeds when its selected rows appear locally, one valid command updates the UI, the backend finalizes the same command, and reopening the same identity catches up. Test an invalid payload or permission refusal through your existing contract/backend checks. Verify that another identity cannot select or write these rows.
 
-Keep UI ownership tied to account and resource identity. A refreshed token updates the credential callback; switching accounts or aggregates updates hook options and replaces the internal session without remounting public UI. A local prediction is not a successful external purchase, and a command rejection must remain visible.
+Keep UI ownership tied to account and resource identity. A refreshed token updates the credential callback; changing the provider’s user selects that account across the origin, and changing the Aggregate address replaces the addressed session. A local prediction is not a successful external purchase, and a command rejection must remain visible.
 
 Do not migrate old persisted rows through undocumented compatibility paths. During this prerelease hard cutover, fixed-schema changes require empty storage. If you are updating an older sibling integration, migrate its in-scope callers to the current declarations together rather than maintaining two APIs.
 

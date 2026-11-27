@@ -12,7 +12,7 @@ import {
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { ITx } from '@zerospin/core/drizzle/types';
 import { coreAbbreviations } from '@zerospin/core/utils/coreAbbreviations';
-import { makeZerospinError, type IAnyError } from '@zerospin/error';
+import type { IAnyError } from '@zerospin/error';
 import { makeIdFromAbbreviation } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import * as Layer from 'effect/Layer';
@@ -46,7 +46,6 @@ export function makeMockAggregateSession<
   readonly claimsSchema: D['claimsSchema'];
   initialize(): Promise<void>;
   dispose(): Promise<void>;
-  clearAuthentication(): Promise<void>;
 } {
   const {
     definition: sessionDefinition,
@@ -131,7 +130,5 @@ export function makeMockAggregateSession<
     claimsSchema: sessionDefinition.claimsSchema,
     initialize,
     dispose: lifecycle.dispose,
-    clearAuthentication: () =>
-      Promise.reject(makeZerospinError('mock-session-transport-unsupported')),
   });
 }

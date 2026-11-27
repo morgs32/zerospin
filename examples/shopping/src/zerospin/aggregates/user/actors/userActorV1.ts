@@ -36,21 +36,20 @@ export const userActorV1 = sdk.makeAggregateActorRelease(
     },
     identity: sdk.makeActorIdentity({
       claims: userAggregateClaims,
-      actorPath: RoutePattern.parse('/:clerkUserId'),
+      actorPath: RoutePattern.parse('/:userId'),
     }),
     authentication: {
       credentialsSchema: clerkCredentialsSchema,
       authenticate: ({ credentials }) =>
         verifyClerkIdentity(credentials).pipe(
-          Effect.map(clerkUserId => ({
-            clerkUserId,
-            aggregateId: clerkUserId,
+          Effect.map(userId => ({
+            userId,
+            aggregateId: userId,
           })),
         ),
     },
     authorize: ({ claims, aggregateId }) =>
-      claims.aggregateId === claims.clerkUserId &&
-      aggregateId === claims.aggregateId
+      claims.aggregateId === claims.userId && aggregateId === claims.aggregateId
         ? Effect.void
         : Effect.fail(
             sdk.makeZerospinError({

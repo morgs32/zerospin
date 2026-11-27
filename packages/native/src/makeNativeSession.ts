@@ -37,6 +37,7 @@ export async function makeNativeSession(props: {
   sessionDefinition: IAnyAggregateSessionDefinition;
   configuration: IAggregateNativeConfiguration;
   changed(): void;
+  getCredentials?(): Promise<Readonly<Record<string, unknown>>>;
   signal?: AbortSignal;
 }) {
   const { configuration, claims, request } =
@@ -103,6 +104,7 @@ export async function makeNativeSession(props: {
           sessionDefinition,
           claims,
           configuration,
+          getCredentials: props.getCredentials,
           signal,
         });
         const replica = yield* openPersistentAggregateReplica({
@@ -206,7 +208,7 @@ export async function makeNativeSession(props: {
           originatingCommands,
           observer,
           current: active,
-          expectedClaims: claims,
+          boundClaims: claims,
         });
         const publish = () => {
           if (!active()) return;

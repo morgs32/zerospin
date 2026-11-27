@@ -52,7 +52,7 @@ export const openAggregateSessionReplica = Effect.fn(
   connection: IAggregateReplicaConnection;
   reportFailure: ISessionFailureReporter;
   signal: AbortSignal;
-  expectedClaims?: Readonly<Record<string, unknown>> | undefined;
+  boundClaims?: Readonly<Record<string, unknown>> | undefined;
   onAuthenticatedClaims?(claims: Readonly<Record<string, unknown>>): void;
   diagnostics?: { startupId: string } | undefined;
 }): Effect.fn.Return<IAggregateReplica, IAnyError, Scope.Scope> {
@@ -63,7 +63,7 @@ export const openAggregateSessionReplica = Effect.fn(
     connection,
     reportFailure,
     signal,
-    expectedClaims,
+    boundClaims,
     onAuthenticatedClaims,
     diagnostics,
   } = props;
@@ -218,12 +218,13 @@ export const openAggregateSessionReplica = Effect.fn(
       recoveryWarning,
     },
     current,
-    expectedClaims,
+    boundClaims,
     onAuthenticatedClaims,
   });
   const onJournalChanged = (event: StorageEvent) => {
-    if (current() && recovery?.journalChanged(event.key))
+    if (current() && recovery?.journalChanged(event.key)) {
       stagedCommandOutbox.wake();
+    }
   };
   if (typeof globalThis.addEventListener === 'function') {
     globalThis.addEventListener('storage', onJournalChanged);

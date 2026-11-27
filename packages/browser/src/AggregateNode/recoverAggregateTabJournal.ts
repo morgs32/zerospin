@@ -48,10 +48,10 @@ export type IAggregateNodeUpgradeJournal = {
 export function makeAggregateNodeUpgradeJournal(props: {
   request: IAggregateNodeRequest;
   aggregateId: string;
-  expectedClaims: Readonly<Record<string, unknown>> | undefined;
+  boundClaims: Readonly<Record<string, unknown>> | undefined;
   isCurrent(): boolean;
 }): RpcStub<IAggregateNodeUpgradeJournal> {
-  const { request, aggregateId, expectedClaims, isCurrent } = props;
+  const { request, aggregateId, boundClaims, isCurrent } = props;
   const retiredProducers = new Set<string>();
   let selected:
     | {
@@ -80,7 +80,7 @@ export function makeAggregateNodeUpgradeJournal(props: {
           read.claims,
           aggregateId,
         );
-        assertSessionClaims(expectedClaims, definition.identity.claims);
+        assertSessionClaims(boundClaims, definition.identity.claims);
         const identityKey = await sessionKey(definition.identity);
         check();
         if (
@@ -97,8 +97,9 @@ export function makeAggregateNodeUpgradeJournal(props: {
             throw makeZerospinError('node-storage-upgrade-journal-invalid');
           }
           // Registration may discover a successor after the first journal read.
-          if (selected && selected.nodeId !== read.nodeId)
+          if (selected && selected.nodeId !== read.nodeId) {
             retiredProducers.add(selected.nodeId);
+          }
           const journal = makeStagedCommandJournal({
             prefix: 'aggregate',
             identityKey,

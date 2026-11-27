@@ -31,7 +31,6 @@ export type IManagedFacade = {
   };
   initialize(): Promise<void>;
   dispose(): Promise<void>;
-  clearAuthentication?(): Promise<void>;
 };
 
 export const sessionAttempt = Symbol('managedSessionAttempt');
@@ -42,6 +41,5 @@ export type IManagedSession<SESSION extends IManagedFacade = IManagedFacade> =
     readonly [sessionAttempt]: {
       readonly session: SESSION | null;
       readonly generation: number;
-      readonly clearAuthentication: () => Promise<void>;
     };
   };

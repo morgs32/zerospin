@@ -37,6 +37,7 @@
     "tests/**/*.ts",
     "vitest.config.mts",
     "vitest.workerd.config.mts",
-    "examples/shopping/src/cloudflare-workers.d.ts"
+    "examples/shopping/src/cloudflare-workers.d.ts",
+    "examples/tic-tac-toe/src/cloudflare-workers.d.ts"
   ]
 }

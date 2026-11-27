@@ -358,15 +358,27 @@ Normal attachment consumes the host's own verified snapshot instead of asking a 
 
 ## Offline resolution and recovery
 
-Offline resolution requires an explicitly offline browser or classified backend network unavailability, explicit expected full claims, the exact authored definition, and one eligible discovery match. An explicitly offline browser resolves its remembered identity before requesting credentials; losing connectivity during credential acquisition takes the same local branch. Provider errors while apparently online and business refusals do not establish server unavailability. A credential deadline may reopen only the same eligible local identity; it does not classify the backend as unreachable or grant synchronization authority. Remembered identity permits local recovery without creating a new partition; subsequent online synchronization still requires fresh server proof. Sign-out closes only the matching identity's join gate before awaiting cleanup, stops its synchronization and invalidates its discovery eligibility. The runtime clears Node authentication, attempts bounded signed-out delivery to its published capabilities, then detaches them. Unresolved discovery must recheck its original revision after the gate drains and before storage access or publication. Other identities remain usable; retained commands are preserved.
+Connected browser sessions share one selected user per origin. IndexedDB holds
+their stable user ID and a login revision. A switch or clear advances the
+revision and removes every resume reference in the same transaction. Other tabs
+and connected SharedWorker hosts observe the change. A mounted facade remains
+bound to its original revision.
 
-- [`resolveServiceNode.ts:25-73`](../../../packages/browser/src/ServiceNode/resolveServiceNode.ts#L25-L73) — requires exact expected claims and one eligible remembered Service identity; it never creates online authority.
-- [`resolveAggregateNode.ts:25-81`](../../../packages/browser/src/AggregateNode/resolveAggregateNode.ts#L25-L81) — requires the matching Aggregate identity and additionally preserves its selected aggregate ID.
-- [`makeServiceSharedWorker.ts:49-79`](../../../packages/browser/src/ServiceNode/makeServiceSharedWorker.ts#L49-L79) — sets the identity closing gate before revocation and retains it through runtime/storage/lease drainage.
-- [`makeServiceWorkerRuntime.ts:872-885`](../../../packages/browser/src/ServiceNode/makeServiceWorkerRuntime.ts#L872-L885) — advances the generation, invalidates eligibility, clears authentication and notifies subscribers before detachment.
-- [`ServiceBrowserSessionApi.ts:141-153`](../../../packages/browser/src/ServiceNode/ServiceBrowserSessionApi.ts#L141-L153) — bounds each subscriber's signed-out acknowledgement to one second.
+For an online attachment, the selected Actor authenticates fresh credentials.
+The browser matches the snapshot's verified `claims.userId` to the selection.
+Publishing a verified discovery entry and its request-to-identity reference
+rechecks the captured revision in the same transaction. An Aggregate reference
+also covers the requested Aggregate address. The full verified claims still
+identify the Node and its command binding. On an explicit offline open the host
+looks up only that request in the saved user's references and rechecks the
+revision before exposing its session. A new partition requires online proof.
 
-While explicitly offline, AggregateNodeSynchronization and ServiceNodeSynchronization keep local state available, close any old socket, and schedule a later retry without acquiring credentials. Their push loops refuse delivery while offline. Credential deadlines and unavailable providers also keep synchronization nonterminal while fresh authentication cannot complete. On reconnect, the existing authentication and snapshot/ticket checks precede an open command socket; explicit refusals retain their existing rejection behavior.
+- [Selected user and revision](../../../packages/browser/src/connectedUser.ts)
+- [Discovery transactions](../../../packages/browser/src/Node/sessionDiscovery.ts)
+- [Aggregate attachment](../../../packages/browser/src/AggregateNode/resolveAggregateNode.ts)
+- [Service attachment](../../../packages/browser/src/ServiceNode/resolveServiceNode.ts)
+
+An explicitly offline attachment registers no credential provider. When every attachment is offline, the host stops synchronization and keeps the local view available. If a live online attachment loses network connectivity, AggregateNodeSynchronization and ServiceNodeSynchronization close their sockets and can retry when the connection returns. Credential deadlines and unavailable providers also keep synchronization nonterminal while fresh authentication cannot complete. On reconnect, the existing authentication and snapshot/ticket checks precede an open command socket; explicit refusals retain their existing rejection behavior.
 
 - [`AggregateNodeSynchronization.ts:156-161`](../../../packages/browser/src/AggregateNode/AggregateNodeSynchronization.ts#L156-L161) — closes the old socket, publishes offline synchronization and schedules retry without calling a credential provider.
 - [`ServiceNodeSynchronization.ts:142-147`](../../../packages/browser/src/ServiceNode/ServiceNodeSynchronization.ts#L142-L147) — closes the old socket, publishes offline synchronization and schedules retry without calling a credential provider.
@@ -381,7 +393,7 @@ Cold server activation reconstructs selection fields from the canonical partitio
 - [`makeNodeAuthentication.ts:92-132`](../../../packages/browser/src/Node/makeNodeAuthentication.ts#L92-L132) — retains outstanding providers, expires credentials acquisition and refuses late verification.
 - [`makeNodeAuthentication.ts:134-166`](../../../packages/browser/src/Node/makeNodeAuthentication.ts#L134-L166) — compares full verified identity and generation before selecting a successful provider.
 
-Local discovery/snapshot preparation and backend network work have separate ownership. `runNodeNetwork` bounds the snapshot/ticket RPC to ten seconds and reports sanitized endpoint, operation and timeout diagnostics. `NodeErrors` distinguishes credentials timeout, local preparation timeout, backend timeout/unreachable and absence of a usable provider. These typed diagnostics contain no credentials or query values. Classified network unavailability can permit offline resolution with exact expected full claims; an authored rejection or malformed proof cannot.
+Local discovery/snapshot preparation and backend network work have separate ownership. `runNodeNetwork` bounds the snapshot/ticket RPC to ten seconds and reports sanitized endpoint, operation and timeout diagnostics. `NodeErrors` distinguishes credentials timeout, local preparation timeout, backend timeout/unreachable and absence of a usable provider. These typed diagnostics contain no credentials or query values. The app chooses offline mode explicitly. Failed credential acquisition or snapshot verification preserves the selected user.
 
 - [`runNodeNetwork.ts:19-59`](../../../packages/browser/src/Node/runNodeNetwork.ts#L19-L59) — classifies network failures and applies the backend RPC deadline with sanitized endpoint/operation metadata.
 - [`NodeErrors.ts:27-58`](../../../packages/browser/src/Node/NodeErrors.ts#L27-L58) — declares typed public diagnostics for the separate availability failures.

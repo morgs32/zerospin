@@ -8,6 +8,7 @@ import { awaitConnectionStep } from '@zerospin/browser/Node/awaitConnectionStep'
 import { closeNodeStorageOwner } from '@zerospin/browser/Node/closeNodeStorageOwner';
 import { makeNodeAuthentication } from '@zerospin/browser/Node/makeNodeAuthentication';
 import { NodePreparationTimeoutError } from '@zerospin/browser/Node/NodeErrors';
+import { localDevelopmentHistory } from '@zerospin/browser/Node/selectDevelopmentStorage';
 import { AggregateNode } from '@zerospin/core/AggregateNode/AggregateNode';
 import { hasAggregateNodeCheckpoint } from '@zerospin/core/AggregateNode/hasAggregateNodeCheckpoint';
 import { makeAggregateNodeOptimisticView } from '@zerospin/core/AggregateNode/makeAggregateNodeOptimisticView';
@@ -29,6 +30,7 @@ export const openAggregateNativeNodeOwner = Effect.fn(
   request: IAggregateNodeRequest;
   claims: Readonly<Record<string, unknown>>;
   configuration: IAggregateNativeConfiguration;
+  getCredentials?(): Promise<Readonly<Record<string, unknown>>>;
   signal: AbortSignal;
 }) {
   const { sessionDefinition, request, claims, configuration, signal } = props;
@@ -57,11 +59,9 @@ export const openAggregateNativeNodeOwner = Effect.fn(
   yield* Effect.addFinalizer(() => Effect.promise(() => node.close()));
   const authentication = makeNodeAuthentication<
     IAggregateAuthenticationRequest,
-    Omit<IVerifiedAggregateAdmission, 'getAdmission'>,
     IVerifiedAggregateAdmission
   >({
     identity: definition.identity,
-    bind: (verified, getAdmission) => ({ ...verified, getAdmission }),
     verify: async (admission, verifySignal) => {
       try {
         let timer: ReturnType<typeof setTimeout> | undefined;
@@ -98,9 +98,14 @@ export const openAggregateNativeNodeOwner = Effect.fn(
         return {
           status: 'verified',
           value: {
+            admission,
             identity: verified.identity,
             snapshot: makeAggregateNodeBaseline(snapshot),
             environment: snapshot.environment,
+            developmentHistory: localDevelopmentHistory(
+              request.apiUrl,
+              snapshot,
+            ),
           },
         };
       } catch (error) {
@@ -110,13 +115,21 @@ export const openAggregateNativeNodeOwner = Effect.fn(
   });
   const unregister = authentication.register({}, async () => ({
     aggregateId: configuration.aggregateId,
-    credentials: configuration.credentials,
+    credentials: props.getCredentials
+      ? await props.getCredentials()
+      : configuration.credentials,
   }));
   yield* Effect.addFinalizer(() => Effect.sync(unregister));
   const synchronization = new AggregateNodeSynchronization(
     node,
     request,
     authentication,
+    async send => {
+      if (signal.aborted) {
+        throw makeZerospinError('node-authentication-cancelled');
+      }
+      send();
+    },
   );
   let closed: Promise<void> | undefined;
   const close = (): Promise<void> => {
@@ -155,28 +168,37 @@ export const openAggregateNativeNodeOwner = Effect.fn(
       try: () => awaitConnectionStep(authentication.authenticate(), signal),
       catch: error => error,
     });
-    const admission = yield* Effect.tryPromise({
-      try: () => awaitConnectionStep(verified.getAdmission(), signal),
-      catch: error => error,
-    });
-    const network = aggregateNodeNetwork(request, admission);
+    const network = aggregateNodeNetwork(
+      request,
+      verified.admission,
+      verified.identity.claims,
+    );
     const registration = yield* Effect.tryPromise({
       try: () =>
         awaitConnectionStep(
-          network.register(initial.metadata.nodeId, true),
+          network.register(
+            initial.metadata.nodeId,
+            true,
+            verified.developmentHistory?.id,
+          ),
           signal,
         ),
       catch: error => error,
     });
-    const baseline =
-      registration === 'registered'
-        ? makeAggregateNodeBaseline(
-            yield* Effect.tryPromise({
-              try: () => awaitConnectionStep(network.snapshot(null), signal),
-              catch: error => error,
-            }),
-          )
-        : verified.snapshot;
+    let baseline = verified.snapshot;
+    if (registration === 'registered') {
+      const fresh = yield* Effect.tryPromise({
+        try: () => awaitConnectionStep(network.snapshot(null), signal),
+        catch: error => error,
+      });
+      if (
+        localDevelopmentHistory(request.apiUrl, fresh)?.id !==
+        verified.developmentHistory?.id
+      ) {
+        return yield* makeZerospinError('node-development-history-mismatch');
+      }
+      baseline = makeAggregateNodeBaseline(fresh);
+    }
     if (baseline === undefined) {
       return yield* Effect.fail(makeZerospinError('node-baseline-missing'));
     }

@@ -23,6 +23,7 @@ import * as Schema from 'effect/Schema';
 import type * as Scope from 'effect/Scope';
 import { isEqual } from 'es-toolkit';
 
+import { withConnectedUserRevision } from '../connectedUser.ts';
 import { acquireWorkerPort } from '../Node/acquireWorkerPort.ts';
 import { admissionValue } from '../Node/admissionValue.ts';
 import { assertWorkerArtifact } from '../Node/assertWorkerArtifact.ts';
@@ -68,18 +69,20 @@ export function makeConnectedAggregateConnection(props: {
       }
     | undefined;
   onProtocolFailure(error: unknown): void;
+  userId: string;
+  revision: number;
+  offline: boolean;
   sharedWorkerUrl: string;
   request: IAggregateNodeRequest;
   aggregateId: string;
   getAdmission(): Promise<
     IResult<IAggregateAuthenticationRequest, IAnyError | IZerospinErrorJson>
   >;
-  expectedClaims?: Readonly<Record<string, unknown>> | undefined;
+  boundClaims?: Readonly<Record<string, unknown>> | undefined;
 }): IAggregateReplicaConnection & {
   start(
     replica: IAggregateReplica,
   ): Effect.Effect<void, IAnyError, Scope.Scope>;
-  clearAuthentication: Effect.Effect<void, IAnyError>;
   getPushPaused: Effect.Effect<boolean, IAnyError>;
   setPushPaused(input: { pushPaused: boolean }): Effect.Effect<void, IAnyError>;
   pushNow: Effect.Effect<{ status: 'empty' | 'pushed' }, IAnyError>;
@@ -89,17 +92,19 @@ export function makeConnectedAggregateConnection(props: {
     retryConnection,
     diagnostics,
     onProtocolFailure,
+    userId,
+    revision,
+    offline,
     sharedWorkerUrl,
     request,
     aggregateId,
     getAdmission,
-    expectedClaims,
+    boundClaims,
   } = props;
   let replica: IAggregateReplica;
   let disposed = false;
   let signedOut = false;
   let namespaceLost = false;
-  let clearingAuthentication = false;
   let retryFirstAttachment = retryConnection;
   let firstSessionAttempt: true | undefined = true;
   let firstStart: Promise<void> | null = null;
@@ -125,7 +130,7 @@ export function makeConnectedAggregateConnection(props: {
   let opening: Promise<void> | null = null;
   let lifetime: AbortController | null = null;
   let selectedKey: string | undefined;
-  let boundClaims = expectedClaims;
+  let verifiedClaims = boundClaims;
   let lastState: IAggregateNodeSnapshot['state'] | null = null;
   let removeListeners = () => {};
   let admission: RpcStub<() => Promise<IAggregateAuthenticationRequest>>;
@@ -258,7 +263,6 @@ export function makeConnectedAggregateConnection(props: {
       let minimumDeliveryGeneration = 0;
       const lost = (event?: unknown) => {
         if (disposed || generation !== current || broken || retired) return;
-        if (clearingAuthentication) return;
         if (signedOut) {
           closeConnection();
           return;
@@ -296,7 +300,6 @@ export function makeConnectedAggregateConnection(props: {
           generation !== current ||
           broken ||
           retired ||
-          clearingAuthentication ||
           signal.aborted
         ) {
           return;
@@ -366,9 +369,14 @@ export function makeConnectedAggregateConnection(props: {
         });
       }
       const attachment = {
+        userId,
+        revision,
+        offline,
         request,
         aggregateId,
-        ...(boundClaims === undefined ? {} : { expectedClaims: boundClaims }),
+        ...(verifiedClaims === undefined
+          ? {}
+          : { boundClaims: verifiedClaims }),
         retryConnection: retryAttachment,
         newSessionAttempt,
         ...(diagnostics === undefined
@@ -381,13 +389,7 @@ export function makeConnectedAggregateConnection(props: {
             }),
       };
       recoveryCallback = new RpcStub(async (error: IZerospinErrorJson) => {
-        if (
-          disposed ||
-          signedOut ||
-          generation !== current ||
-          broken ||
-          clearingAuthentication
-        ) {
+        if (disposed || signedOut || generation !== current || broken) {
           return;
         }
         if (error.code === 'node-development-history-replaced') {
@@ -399,12 +401,7 @@ export function makeConnectedAggregateConnection(props: {
           nodeGeneration += 1;
           ready.resolve();
           await replica.reset({ preservePending: false });
-          if (
-            disposed ||
-            signedOut ||
-            clearingAuthentication ||
-            generation !== retiredGeneration
-          ) {
+          if (disposed || signedOut || generation !== retiredGeneration) {
             return;
           }
           opening = null;
@@ -416,7 +413,7 @@ export function makeConnectedAggregateConnection(props: {
       journalBootstrap = makeAggregateNodeUpgradeJournal({
         request,
         aggregateId,
-        expectedClaims,
+        boundClaims,
         isCurrent: () =>
           !disposed &&
           !signedOut &&
@@ -484,81 +481,78 @@ export function makeConnectedAggregateConnection(props: {
             if (!isEqual(snapshot.identity, definition.identity)) {
               throw makeZerospinError('node-authentication-identity-mismatch');
             }
-            assertSessionClaims(expectedClaims, snapshot.identity.claims);
-            const key = await sessionKey(definition.identity);
-            if (
-              disposed ||
-              signedOut ||
-              generation !== current ||
-              broken ||
-              receivedEpoch !== deliveryEpoch ||
-              deliveryGeneration < minimumDeliveryGeneration
-            ) {
-              return;
-            }
-            if (selectedKey !== undefined && selectedKey !== key) {
+            assertSessionClaims(boundClaims, snapshot.identity.claims);
+            if (snapshot.identity.claims.userId !== userId) {
               throw makeZerospinError('node-authentication-identity-mismatch');
             }
-            selectedKey = key;
-            boundClaims = definition.identity.claims;
-            if (lifetime === null) {
-              lifetime = new AbortController();
-              void navigator.locks
-                .request(
-                  `${makeAggregateNodeNamespace(key)}:lifetime`,
-                  { mode: 'shared', signal: lifetime.signal },
-                  () => {
-                    namespaceLost = true;
-                    if (
-                      !disposed &&
-                      !signedOut &&
-                      generation === current &&
-                      !broken &&
-                      !retired &&
-                      !clearingAuthentication &&
-                      !signal.aborted
-                    ) {
-                      startup.fail({ reason: 'namespace-lost' });
-                    }
-                    lost();
-                  },
-                )
-                .catch(() => undefined);
-            }
-            if (
-              !replacementAnnounced &&
-              nodeEpoch !== undefined &&
-              nodeEpoch !== snapshot.metadata.nodeId
-            ) {
-              const error = makeZerospinError('node-epoch-changed');
-              startup.fail({ reason: 'exception', error });
-              onProtocolFailure(error);
-              throw error;
-            }
-            nodeEpoch = snapshot.metadata.nodeId;
-            await replica.view(snapshot);
-            if (
-              disposed ||
-              signedOut ||
-              generation !== current ||
-              broken ||
-              receivedEpoch !== deliveryEpoch
-            ) {
-              return;
-            }
-            replacementAnnounced = false;
-            lastState = snapshot.state;
-            replica.state(snapshot.state);
-            if (
-              awaitingReplacementReady &&
-              snapshot.state.synchronization === 'online' &&
-              !snapshot.state.blockedWork
-            ) {
-              awaitingReplacementReady = false;
-              attachmentAvailable = true;
-              await replica.attachmentReady();
-            }
-            ready.resolve();
+            const key = await sessionKey(definition.identity);
+            await withConnectedUserRevision(revision, () => {
+              if (
+                disposed ||
+                signedOut ||
+                generation !== current ||
+                broken ||
+                receivedEpoch !== deliveryEpoch ||
+                deliveryGeneration < minimumDeliveryGeneration
+              ) {
+                return;
+              }
+              if (selectedKey !== undefined && selectedKey !== key) {
+                throw makeZerospinError(
+                  'node-authentication-identity-mismatch',
+                );
+              }
+              selectedKey = key;
+              verifiedClaims = definition.identity.claims;
+              if (lifetime === null) {
+                lifetime = new AbortController();
+                void navigator.locks
+                  .request(
+                    `${makeAggregateNodeNamespace(key)}:lifetime`,
+                    { mode: 'shared', signal: lifetime.signal },
+                    () => {
+                      namespaceLost = true;
+                      if (
+                        !disposed &&
+                        !signedOut &&
+                        generation === current &&
+                        !broken &&
+                        !retired &&
+                        !signal.aborted
+                      ) {
+                        startup.fail({ reason: 'namespace-lost' });
+                      }
+                      lost();
+                    },
+                  )
+                  .catch(() => undefined);
+              }
+              if (
+                !replacementAnnounced &&
+                nodeEpoch !== undefined &&
+                nodeEpoch !== snapshot.metadata.nodeId
+              ) {
+                const error = makeZerospinError('node-epoch-changed');
+                startup.fail({ reason: 'exception', error });
+                onProtocolFailure(error);
+                throw error;
+              }
+              nodeEpoch = snapshot.metadata.nodeId;
+              replica.view(snapshot);
+              replacementAnnounced = false;
+              lastState = snapshot.state;
+              replica.state(snapshot.state);
+              if (
+                awaitingReplacementReady &&
+                snapshot.state.synchronization === 'online' &&
+                !snapshot.state.blockedWork
+              ) {
+                awaitingReplacementReady = false;
+                attachmentAvailable = true;
+                replica.attachmentReady();
+              }
+              ready.resolve();
+            });
           } catch (error) {
             if (receivedEpoch !== deliveryEpoch) return;
             if (
@@ -567,7 +561,6 @@ export function makeConnectedAggregateConnection(props: {
               generation === current &&
               !broken &&
               !retired &&
-              !clearingAuthentication &&
               !signal.aborted
             ) {
               startup.fail({ reason: 'exception', error });
@@ -592,34 +585,37 @@ export function makeConnectedAggregateConnection(props: {
             replica.state(received);
             return;
           }
-          if (broken || signedOut) return;
-          if (deliveryGeneration < minimumDeliveryGeneration) return;
-          if (
-            !replacementAnnounced &&
-            nodeEpoch !== undefined &&
-            received.nodeId !== nodeEpoch
-          ) {
-            return;
-          }
-          if (
-            replacementAnnounced &&
-            received.failure === null &&
-            received.authentication !== 'signed-out'
-          ) {
-            return;
-          }
-          lastState = received;
-          replica.state(received);
-          if (
-            awaitingReplacementReady &&
-            !replacementAnnounced &&
-            received.synchronization === 'online' &&
-            !received.blockedWork
-          ) {
-            awaitingReplacementReady = false;
-            attachmentAvailable = true;
-            await replica.attachmentReady();
-          }
+          await withConnectedUserRevision(revision, () => {
+            if (
+              disposed ||
+              signedOut ||
+              generation !== current ||
+              broken ||
+              deliveryGeneration < minimumDeliveryGeneration
+            ) {
+              return;
+            }
+            if (
+              !replacementAnnounced &&
+              nodeEpoch !== undefined &&
+              received.nodeId !== nodeEpoch
+            ) {
+              return;
+            }
+            if (replacementAnnounced && received.failure === null) return;
+            lastState = received;
+            replica.state(received);
+            if (
+              awaitingReplacementReady &&
+              !replacementAnnounced &&
+              received.synchronization === 'online' &&
+              !received.blockedWork
+            ) {
+              awaitingReplacementReady = false;
+              attachmentAvailable = true;
+              replica.attachmentReady();
+            }
+          });
         },
       });
       callback = receive;
@@ -632,10 +628,18 @@ export function makeConnectedAggregateConnection(props: {
       await awaitConnectionStep(ready.promise, signal);
       if (disposed || signedOut || generation !== current || broken) return;
       clearTimeout(startupTimeout);
-      if (!awaitingReplacementReady) {
-        attachmentAvailable = true;
-        await replica.attachmentReady();
-      }
+      await withConnectedUserRevision(revision, () => {
+        if (
+          !awaitingReplacementReady &&
+          !disposed &&
+          !signedOut &&
+          generation === current &&
+          !broken
+        ) {
+          attachmentAvailable = true;
+          replica.attachmentReady();
+        }
+      });
       startup.complete('replica.delivery');
       startup.step('connection.active');
       diagnostics?.recordPhase(
@@ -672,7 +676,7 @@ export function makeConnectedAggregateConnection(props: {
           );
           phase = '';
         }
-        if (disposed || generation !== current || clearingAuthentication) {
+        if (disposed || generation !== current) {
           return;
         }
         try {
@@ -762,7 +766,11 @@ export function makeConnectedAggregateConnection(props: {
     }
     if (!disposed && document.visibilityState !== 'hidden') {
       void (
-        node === null ? open() : node.resume().catch(restoreRpcError)
+        node === null
+          ? open()
+          : offline
+            ? Promise.resolve()
+            : node.resume().catch(restoreRpcError)
       ).catch(error => {
         const code =
           error instanceof Error && 'code' in error ? error.code : null;
@@ -878,7 +886,7 @@ export function makeConnectedAggregateConnection(props: {
           async () => admissionValue(await getAdmission()),
         );
         signal.addEventListener('abort', abort, { once: true });
-        window.addEventListener('online', resume);
+        if (!offline) window.addEventListener('online', resume);
         window.addEventListener('pageshow', resume);
         window.addEventListener('focus', resume);
         document.addEventListener('visibilitychange', resume);
@@ -940,36 +948,6 @@ export function makeConnectedAggregateConnection(props: {
       }),
     pushNow: Effect.tryPromise({
       try: async () => requireNode().pushNow().catch(restoreRpcError),
-      catch: cause => {
-        if (isZerospinError(cause)) return cause;
-        throw cause;
-      },
-    }),
-    clearAuthentication: Effect.tryPromise({
-      try: async () => {
-        const attached = node;
-        signedOut = true;
-        clearingAuthentication = true;
-        attachmentAvailable = false;
-        // Aborting startup closes the port used by an attached session.
-        if (attached === null) openingController?.abort();
-        if (lastState !== null) {
-          lastState = {
-            ...lastState,
-            authentication: 'signed-out',
-            synchronization: 'offline',
-            blockedWork: true,
-          };
-          replica.state(lastState);
-        }
-        try {
-          await attached?.clearAuthentication().catch(restoreRpcError);
-        } finally {
-          openingController?.abort();
-          clearingAuthentication = false;
-          closeConnection();
-        }
-      },
       catch: cause => {
         if (isZerospinError(cause)) return cause;
         throw cause;

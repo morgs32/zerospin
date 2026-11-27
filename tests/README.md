@@ -77,7 +77,7 @@ and [Service public-session assertions](../packages/browser/tests/service-public
 extend those fixtures through `makeConnectedAggregateSession` and
 `makeConnectedServiceSession`. In a fresh disposable context, load both public
 modules and host modules, then call `prepare` / `prepareServiceHost` with unique
-identities. Keep local Vite JS/WASM asset responses available through the browser
+identities. Prepare and run each family in its own disposable browser context so selecting the next fixture user does not clear the previous references. Keep local Vite JS/WASM asset responses available through the browser
 driver while marking the context offline. Both fixtures use an unreachable
 `.invalid` backend origin; SharedWorker fetches can still reach local assets
 despite the offline navigator state.

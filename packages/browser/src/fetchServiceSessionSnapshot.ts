@@ -1,4 +1,3 @@
-import type { IAdmissionRequest } from '@zerospin/core/identity/types';
 import type { IServiceSessionLock } from '@zerospin/core/serviceSession/ServiceSessionLockSchema';
 import { ServiceSessionSnapshotSchema } from '@zerospin/core/serviceSession/ServiceSessionWireSchema';
 import type { IServiceSessionSnapshot } from '@zerospin/core/serviceSession/types';
@@ -15,6 +14,8 @@ import type { GatewayApi } from '@zerospin/system-worker/GatewayApi/GatewayApi';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
+import type { ICredentialsAdmission } from './browserSession/types.ts';
+
 export const fetchServiceSessionSnapshot = makeFn(
   'fetchServiceSessionSnapshot',
 )(function* (props: {
@@ -22,7 +23,7 @@ export const fetchServiceSessionSnapshot = makeFn(
   publishableKey: string;
   systemName: string;
   getAdmission(): Promise<
-    IResult<IAdmissionRequest, IAnyError | IZerospinErrorJson>
+    IResult<ICredentialsAdmission, IAnyError | IZerospinErrorJson>
   >;
   serviceName: string;
   serviceVersion: number;
@@ -57,7 +58,7 @@ export const fetchServiceSessionSnapshot = makeFn(
         version: serviceVersion,
       })
       .admit({
-        ...request,
+        credentials: request.credentials,
         actorName: serviceSessionLock.actorName,
         actorVersion: serviceSessionLock.actorVersion,
       })

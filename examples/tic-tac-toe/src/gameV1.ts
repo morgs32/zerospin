@@ -14,10 +14,11 @@ export const game = sdk.makeModelVersion(gameModel, {
   indexes: [],
 });
 export const claimsSchema = Schema.Struct({
+  userId: Schema.String,
   aggregateId: Schema.String,
   instanceId: Schema.String,
 });
-export const credentialsSchema = Schema.Struct({ instanceId: Schema.String });
+export const credentialsSchema = Schema.Struct({ token: Schema.String });
 
 export function outcome(board: string): 'playing' | 'X' | 'O' | 'draw' {
   for (const [a, b, c] of [

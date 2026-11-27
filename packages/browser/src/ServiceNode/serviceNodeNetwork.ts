@@ -1,9 +1,9 @@
-import type { IAdmissionRequest } from '@zerospin/core/identity/types';
 import { getApi } from '@zerospin/core/utils/getApi/getApi';
 import { isZerospinError, makeZerospinError } from '@zerospin/error';
 import type { GatewayApi } from '@zerospin/system-worker/GatewayApi/GatewayApi';
 import * as Effect from 'effect/Effect';
 
+import type { ICredentialsAdmission } from '../browserSession/types.ts';
 import { createServiceSessionWebSocketTicketForAdmission } from '../createServiceSessionWebSocketTicket.ts';
 import { fetchServiceSessionSnapshot } from '../fetchServiceSessionSnapshot.ts';
 import { nodeNetworkProgram, runNodeNetwork } from '../Node/runNodeNetwork.ts';
@@ -12,7 +12,8 @@ import { isLocalNodeEndpoint } from '../Node/selectDevelopmentStorage.ts';
 import type { IServiceNodeRequest } from './serviceNodeRequest.ts';
 export const serviceNodeNetwork = (
   request: IServiceNodeRequest,
-  admission: IAdmissionRequest,
+  admission: ICredentialsAdmission,
+  boundClaims?: Readonly<Record<string, unknown>>,
 ) => {
   const common = {
     ...request,
@@ -42,13 +43,16 @@ export const serviceNodeNetwork = (
                   version: request.serviceVersion,
                 })
                 .admit({
-                  ...admission,
+                  credentials: admission.credentials,
                   actorName: request.lock.actorName,
                   actorVersion: request.lock.actorVersion,
                 })
                 .authorize({
                   sessionName: request.sessionName,
                   serviceSessionLock: request.lock,
+                  ...(boundClaims === undefined
+                    ? {}
+                    : { expectedClaims: boundClaims }),
                 }),
           );
           return yield* sessionApi.registerNode({
@@ -101,6 +105,7 @@ export const serviceNodeNetwork = (
           ...request,
           admission,
           serviceSessionLock: request.lock,
+          boundClaims,
         }),
         { endpoint: request.apiUrl, operation: 'createWebSocketTicket' },
       ),
