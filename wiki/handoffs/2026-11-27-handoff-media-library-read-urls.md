@@ -6,7 +6,7 @@
 
 ## Goal
 
-Let an app render a private asset with `<img src={url}>`. The app exposes a first-party URL for private media reads. The URL identifies the asset. The browser sends the viewer’s own cookie on the image GET, and the app author decides whether that viewer may read it.
+Let an app render a private asset with `<img src={url}>`. The app opens its Zerospin session through the same first-party host that serves private images. The URL identifies the asset. The browser sends the viewer’s own cookie on the image GET, and the app author decides whether that viewer may read it.
 
 ## Done
 
@@ -16,8 +16,8 @@ Let an app render a private asset with `<img src={url}>`. The app exposes a firs
 
 ## Remaining
 
-1. Specify how the first-party media endpoint obtains the viewer’s cookie during session setup and how the GET reaches the correct Service release.
-2. Show one concrete username policy, including how it obtains the viewer identity and reads the User Aggregate’s selected avatar.
+1. Show one concrete username policy, including how it obtains the viewer identity and reads the User Aggregate’s selected avatar.
+2. Specify cookie issuance on the shared first-party host and how the GET reaches the correct Service release.
 3. Carry the decisions into the Media Library spec when requested. For eventual verification, use the same copied URL with two viewers who have different access and check the result after avatar replacement.
 
 ## Suggested skills
@@ -34,6 +34,5 @@ Let an app render a private asset with `<img src={url}>`. The app exposes a firs
 
 ## Open decisions
 
-1. Should apps that use private media also route session setup through the first-party media host so its response can set the cookie there?
-2. Which authenticated fields and query capability should `authorizeRead` receive so the author can express profile visibility?
-3. How does the image endpoint receive a cookie for the intended viewer, and how do its scope, expiry, and sign-out behavior follow that viewer’s session?
+1. Which authenticated fields and query capability should `authorizeRead` receive so the author can express profile visibility?
+2. How does the image endpoint receive a cookie for the intended viewer, and how do its scope, expiry, and sign-out behavior follow that viewer’s session?

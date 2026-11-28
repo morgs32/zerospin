@@ -43,7 +43,8 @@ asset’s recorded owning Aggregate, readiness, and content type. The username
 author allows the User Aggregate to select any ready image it owns, including
 one from an earlier upload.
 
-Apps serve private media at a first-party URL that identifies the asset.
+Apps open the Zerospin session and serve private images through the same
+first-party host. Each private media URL identifies an asset.
 When a recipient opens a copied URL, their own cookie authenticates the request
 and the app’s read policy determines whether they may receive the bytes.
 [Private read design](handoffs/2026-11-27-handoff-media-library-read-urls.md)
