@@ -1,6 +1,6 @@
 ---
 title: Glossary
-updated: 2026-11-27
+updated: 2026-11-28
 ---
 
 # Glossary
@@ -26,9 +26,10 @@ An Actor release grants access to the exact upload RPC with
 `capabilities: [avatarsV1.rpcs.upload]`. The app-authored picker calls
 `avatars.upload({ session, file })` through the System API URL supplied by
 `ZerospinApiUrl`. The authenticated session’s Actor grant resolves that call
-to `avatars@1`. Its `ServiceReleaseWorker` uses the session’s `aggregateId`,
-reserves the asset, writes the bytes through `env.AVATARS`, and marks the
-asset ready before returning its `assetId`.
+to `avatars@1`. Its `ServiceReleaseWorker` reserves the asset with
+`uploadedByUserId` from the verified session’s `userId`, writes the bytes
+through `env.AVATARS`, and marks the asset ready before returning its
+`assetId`. The upload produces an unattached asset in that library.
 
 `avatars.upload` accepts an optional `assetId`. When omitted, the browser
 generates one ID per call and reuses it for internal retries. A picker can
@@ -38,10 +39,13 @@ response was lost. Different bytes under the same ID produce a conflict.
 
 The same `avatars` definition can be a `makeCommandOperation` destination.
 The app author chooses the Service release, calls the library’s versioned
-metadata contract, and writes the continuation. The contract reports the
-asset’s recorded owning Aggregate, readiness, and content type. The username
-author allows the User Aggregate to select any ready image it owns, including
-one from an earlier upload.
+metadata contract, and writes the continuation. The contract reports
+`uploadedByUserId`, readiness, and content type. Every assignment, including
+reuse, requires the authenticated caller to match `uploadedByUserId` and
+have permission to change the receiving Aggregate or Service. Its authored
+command records the `assetId` reference in its own model. For example, Alice
+can assign her earlier upload as a workspace logo if she can edit that
+workspace. Bob can view the logo if the app’s read policy permits him.
 
 Apps open the Zerospin session and serve private images through the same
 first-party host. Each private media URL identifies an asset.
