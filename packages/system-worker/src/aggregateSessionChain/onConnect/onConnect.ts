@@ -57,7 +57,11 @@ export const onConnect = Effect.fn('AggregateSessionChain.onConnect')(
         const decodedClaims = yield* Schema.decodeUnknownEffect(
           Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
         )(request.headers.get('x-zerospin-claims')).pipe(Effect.result);
-        if (Result.isFailure(decodedClaims)) {
+        if (
+          Result.isFailure(decodedClaims) ||
+          decodedClaims.success.userId !== key.userId ||
+          decodedClaims.success.aggregateId !== key.aggregateId
+        ) {
           refuse('session-identity-invalid');
           return;
         }

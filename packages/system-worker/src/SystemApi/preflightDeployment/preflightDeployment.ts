@@ -74,18 +74,18 @@ export const preflightDeployment = rpcMethod({
     if (!pageableStorage) {
       return yield* makeZerospinError('service-branch-storage-reset-required');
     }
-    const actorPaging = yield* Effect.tryPromise({
-      try: () => repo.hasActorResourcePagingStorage(),
+    const userBoundStorage = yield* Effect.tryPromise({
+      try: () => repo.hasUserBoundActorStorage(),
       catch: () =>
         makeZerospinError('zerospin-deployment-system-repo-unavailable'),
     });
-    if (!actorPaging) {
+    if (!userBoundStorage) {
       return yield* makeZerospinError(
-        'actor-resource-paging-storage-reset-required',
+        'actor-user-projection-storage-reset-required',
       );
     }
     return {
-      supportsActorResourcePaging: true as const,
+      supportsUserBoundActorStorage: true as const,
       versionId: env.ZEROSPIN_VERSION_METADATA?.id ?? null,
       bootstrap: env.ZEROSPIN_DEPLOYMENT_BOOTSTRAP === true,
       supportsAggregateBranchCheckpoints: true as const,

@@ -87,8 +87,7 @@ it.each([
       system.services.reservations.releases[1].actors.operator;
     const actorProps = {
       db: declaredActor.db,
-      identity: declaredActor.identity,
-      authentication: 'none',
+      authentication: declaredActor.authentication,
       exposedModels: {},
       selections: {},
     } as const;
@@ -155,7 +154,7 @@ it.each([
             actorName: 'operator',
             actorVersion: scenario === 'provenance' ? 99 : 1,
             claims: {
-              viewerId: scenario === 'claims' ? 42 : 'one',
+              userId: scenario === 'claims' ? 42 : 'one',
               department: 'billing',
             },
             nodeId: 'node_replay',

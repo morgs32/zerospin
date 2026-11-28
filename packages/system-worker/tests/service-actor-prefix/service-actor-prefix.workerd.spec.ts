@@ -42,9 +42,9 @@ const key = {
   serviceVersion: 1,
   actorName: 'capabilityViewer',
   actorVersion: 1,
-  actorPath: '/rsv_selected',
+  userId: 'rsv_selected',
 };
-const claims = { reservationId: 'rsv_selected', role: 'reader' };
+const claims = { userId: 'rsv_selected', role: 'reader' };
 const actor = system.services.reservations.releases[1].actors.capabilityViewer;
 const lock = makeServiceSessionLock({
   kind: 'service',
@@ -53,7 +53,7 @@ const lock = makeServiceSessionLock({
   actorName: key.actorName,
   actorVersion: 1,
   sessionName: 'viewer',
-  claimsSchema: actor.identity.claimsSchema,
+  claimsSchema: actor.claimsSchema,
   contracts: { probeCapability: actor.contracts.probeCapability },
   models: { reservation },
   modelNames: ['reservation'],
@@ -62,7 +62,6 @@ const headers = {
   Upgrade: 'websocket',
   'x-zerospin-service-name': key.serviceName,
   'x-zerospin-service-version': '1',
-  'x-zerospin-actor-path': key.actorPath,
   'x-zerospin-session-name': 'viewer',
   'x-zerospin-service-session-lock': JSON.stringify(lock),
   'x-zerospin-claims': JSON.stringify(claims),
@@ -101,7 +100,7 @@ afterEach(async () => {
 });
 
 it('retains the imported first checkpoint across suffix publication, eviction and a repeated initialization', async () => {
-  const importedKey = { ...key, actorPath: '/rsv_imported' };
+  const importedKey = { ...key, userId: 'rsv_imported' };
   const history = env.SERVICE_ACTOR_VERSION_CHAIN.getByName(
     Effect.runSync(serviceActorVersionChainNameUtils.makeName(importedKey)),
   );
@@ -383,7 +382,7 @@ it('publishes and proves snapshot N even when N+1 commits during its checkpoint 
 
 it('proves the full private prefix with structural claims independently of public payload decoding', async () => {
   const claims = {
-    reservationId: 'rsv_selected',
+    userId: 'rsv_selected',
     access: { role: 'reader', regions: ['north', 'south'] },
   };
   const owner = {
@@ -454,7 +453,7 @@ it('proves the full private prefix with structural claims independently of publi
         ...owner,
         claims: {
           access: { regions: ['north', 'south'], role: 'reader' },
-          reservationId: 'rsv_selected',
+          userId: 'rsv_selected',
         },
       },
     }),
@@ -1004,7 +1003,7 @@ it('archives complete private publications through lost replies and rollover whi
   expect(readArchive).not.toHaveBeenCalled();
   expect(
     await chain.appendExposedCommands({
-      sourceKey: { ...key, actorPath: '/another' },
+      sourceKey: { ...key, userId: 'another' },
       commands: publications.slice(0, 1),
     }),
   ).toMatchObject({

@@ -89,7 +89,7 @@ it('registers an Aggregate Node before its first admitted command', async () => 
     sessionName: 'reader',
     actorName: 'viewer',
     actorVersion: 1,
-    claims: { aggregateId: 'acc_registered', viewerId: 'one' },
+    claims: { aggregateId: 'acc_registered', userId: 'one' },
   };
   expect(
     (await chain.registerNode({ ...binding, create: false })).result,
@@ -711,7 +711,7 @@ it('retains a declared Actor failure and leaves an execution defect pending', as
     kind: 'actor' as const,
     actorName: 'failure',
     actorVersion: 1,
-    claims: { aggregateId: 'acc_actor_failure', viewerId: 'one' },
+    claims: { aggregateId: 'acc_actor_failure', userId: 'one' },
     nodeId: 'node_failure',
     sessionName: 'viewer',
     pushIndex: 1,
@@ -1557,7 +1557,7 @@ it('retains Aggregate producer checkpoints independently and rolls back ordered 
       kind: 'actor',
       actorName: 'viewer',
       actorVersion: 1,
-      claims: { aggregateId: key.aggregateId, viewerId: 'one' },
+      claims: { aggregateId: key.aggregateId, userId: 'one' },
       nodeId: 'node_retry',
       sessionName: 'reader',
       pushIndex: 1,

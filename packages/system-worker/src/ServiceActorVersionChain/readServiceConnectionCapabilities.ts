@@ -2,6 +2,7 @@ import { validateContractModels } from '@zerospin/core/declaration/validateActor
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { assertValidModels } from '@zerospin/core/models/assertValidModels';
 import type { IAnyModels } from '@zerospin/core/models/types';
+import { getServiceActorVersion } from '@zerospin/core/serviceActor/getServiceActorVersion';
 import type { ISystem } from '@zerospin/core/system/types';
 import { eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
@@ -10,15 +11,11 @@ import { mapValues } from 'es-toolkit';
 import type { Connection } from 'partyserver';
 
 import {
-  resolveServiceActorView,
-  type IServiceProjectionKey,
-} from '../serviceProjection/resolveServiceActorView.js';
-
-import {
   ServiceConnectionStateSchema,
   type IServiceConnectionState,
 } from './connectionState.js';
 import { serviceActorVersionChainDbConfig } from './serviceActorVersionChainDbConfig.js';
+import type { IServiceProjectionKey } from './serviceActorVersionChainName.js';
 
 /** Recover selected capabilities only from this Chain's exact Service release and admitted identity. */
 export function readServiceConnectionCapabilities(props: {
@@ -40,7 +37,6 @@ export function readServiceConnectionCapabilities(props: {
       state.serviceVersion !== key.serviceVersion ||
       state.actorName !== key.actorName ||
       state.actorVersion !== key.actorVersion ||
-      state.actorPath !== key.actorPath ||
       ('nodeId' in state &&
         state.issuedNodeId !== null &&
         state.nodeId !== state.issuedNodeId)
@@ -72,22 +68,13 @@ export function readServiceConnectionCapabilities(props: {
         ? versions[key.serviceVersion]
         : undefined;
     if (release === undefined) return null;
-    const { actor, encodedIdentity } = Effect.runSync(
-      resolveServiceActorView(release, key),
-    );
+    const actor = getServiceActorVersion({ [release.version]: release }, key);
     Effect.runSync(
-      Schema.decodeUnknownEffect(actor.identity.claimsSchema)(state.claims, {
+      Schema.decodeUnknownEffect(actor.claimsSchema)(state.claims, {
         onExcessProperty: 'error',
       }),
     );
-    if (
-      !Object.values(
-        mapValues(
-          encodedIdentity,
-          (value, field) => state.claims[field] === value,
-        ),
-      ).every(Boolean)
-    ) {
+    if (state.claims.userId !== key.userId) {
       return null;
     }
     const models: IAnyModels = Object.fromEntries(

@@ -12,11 +12,11 @@ import { isEqual } from 'es-toolkit';
 import type { Connection } from 'partyserver';
 
 import { getServiceChain } from '../../ServiceChain/getServiceChain.js';
-import type { IServiceProjectionKey } from '../../serviceProjection/resolveServiceActorView.js';
 import type { IServiceConnectionState } from '../connectionState.js';
 import { disposeConnection } from '../disposeConnection.js';
 import { readServiceConnectionCapabilities } from '../readServiceConnectionCapabilities.js';
 import type { ServiceActorHistory } from '../ServiceActorHistory.js';
+import type { IServiceProjectionKey } from '../serviceActorVersionChainName.js';
 
 /** Fetch immutable replay pages before the synchronous authority/head check and live handoff. */
 export const replayServiceSocketCommands = Effect.fn(

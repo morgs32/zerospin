@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
-import * as SchemaAST from 'effect/SchemaAST';
 import '@zerospin/server-only';
 
 import type { IAssertContractOperationsInModels } from '../../../contracts/assertOperationsUseModels.ts';
@@ -13,10 +12,18 @@ import type {
   IContractRelease,
   IInferContractExecutionRequirements,
 } from '../../../contracts/types.ts';
-import { ActorIdentitySchema } from '../../../declaration/ActorIdentitySchema.ts';
 import { VersionSchema } from '../../../declaration/VersionSchema.ts';
-import { AggregateAuthenticationSchema } from '../../../identity/AggregateAuthenticationSchema.ts';
-import type { IAggregateAuthentication } from '../../../identity/types.ts';
+import {
+  aggregateActorClaimsSchema,
+  assertInheritedActorClaims,
+  completeActorClaims,
+} from '../../../identity/actorClaimsSchema.ts';
+import { AuthenticationPolicySchema } from '../../../identity/AuthenticationPolicySchema.ts';
+import type {
+  IAggregateActorClaimsSchema,
+  IAggregateAuthentication,
+  IClaimsSchema,
+} from '../../../identity/types.ts';
 import { isModel } from '../../../models/make/makeModelVersion.ts';
 import {
   captureSelections,
@@ -33,6 +40,8 @@ import type {
   IAnyAggregateActorRelease,
 } from '../../types.ts';
 
+const allowAggregateSession = () => Effect.void;
+
 class AggregateActorRelease {
   readonly kind = 'aggregate';
 }
@@ -48,8 +57,7 @@ const AggregateActorReleasePropsSchema = Schema.Struct({
   version: VersionSchema,
   db: QueryDbSchema,
   exposedModels: Schema.Record(Schema.String, Schema.declare(isModel)),
-  identity: ActorIdentitySchema,
-  authentication: AggregateAuthenticationSchema,
+  authentication: AuthenticationPolicySchema,
   selections: Schema.Record(
     Schema.String,
     Schema.declare(
@@ -63,7 +71,7 @@ const AggregateActorReleasePropsSchema = Schema.Struct({
       isAggregateContract(input),
     ),
   ),
-  authorize: FunctionSchema,
+  authorize: Schema.optionalKey(FunctionSchema),
 });
 
 type IValidActorContractOperations<
@@ -102,7 +110,7 @@ export type IAggregateActorReleaseProps<
   VERSION extends number,
   DB extends IAnyQueryDbVersion,
   MODELS extends IAnyModels,
-  IDENTITY extends IAnyAggregateActorRelease['identity'],
+  EXTRA extends IClaimsSchema,
   SELECTIONS extends IQuerySelections,
   CONTRACTS extends IAggregateContracts,
   AUTHORIZE_REQUIREMENTS,
@@ -112,23 +120,18 @@ export type IAggregateActorReleaseProps<
   >,
 > = {
   version: VERSION;
-  authentication: IAggregateAuthentication<
-    CREDENTIALS,
-    IDENTITY['claimsSchema']
-  >;
+  authentication: IAggregateAuthentication<CREDENTIALS, EXTRA>;
   db: DB;
   exposedModels: MODELS;
-  identity: IDENTITY &
-    (IDENTITY['claimsSchema']['Type'] extends {
-      readonly aggregateId: string;
-    }
-      ? unknown
-      : never);
   selections: SELECTIONS & IValidQuerySelections<DB['models'], SELECTIONS>;
   contracts: CONTRACTS &
-    IValidActorContracts<CONTRACTS, MODELS, IDENTITY['claimsSchema']['Type']>;
+    IValidActorContracts<
+      CONTRACTS,
+      MODELS,
+      IAggregateActorClaimsSchema<EXTRA>['Type']
+    >;
   authorize?: IAggregateActorAuthorization<
-    IDENTITY['claimsSchema']['Type'],
+    IAggregateActorClaimsSchema<EXTRA>['Type'],
     AUTHORIZE_REQUIREMENTS
   >;
 };
@@ -138,13 +141,17 @@ export type IAggregateActorRelease<
   VERSION extends number,
   DB extends IAnyQueryDbVersion,
   MODELS extends IAnyModels,
-  IDENTITY extends IAnyAggregateActorRelease['identity'],
+  EXTRA extends IClaimsSchema,
   SELECTIONS extends IQuerySelections,
   CONTRACTS extends IAggregateContracts,
   AUTHORIZE_REQUIREMENTS,
+  CREDENTIALS extends Schema.Codec<unknown, unknown> = Schema.Codec<
+    unknown,
+    unknown
+  >,
   AUTHORIZE extends IAnyAggregateActorRelease['authorize'] =
     IAggregateActorAuthorization<
-      IDENTITY['claimsSchema']['Type'],
+      IAggregateActorClaimsSchema<EXTRA>['Type'],
       AUTHORIZE_REQUIREMENTS
     >,
 > = {
@@ -153,16 +160,13 @@ export type IAggregateActorRelease<
   readonly version: VERSION;
   readonly db: DB;
   readonly exposedModels: MODELS;
-  readonly identity: IDENTITY;
-  readonly authentication: IAggregateAuthentication<
-    Schema.Codec<unknown, unknown>,
-    IDENTITY['claimsSchema']
-  >;
+  readonly claimsSchema: IAggregateActorClaimsSchema<EXTRA>;
+  readonly authentication: IAggregateAuthentication<CREDENTIALS, EXTRA>;
   readonly selections: SELECTIONS;
   readonly capturedSelections: ICapturedSelections<
     DB['models'],
     SELECTIONS,
-    IDENTITY['identitySchema']['Type']
+    typeof aggregateActorClaimsSchema.Type
   >;
   readonly contracts: CONTRACTS;
   readonly __contractRequirements?: IInferContractExecutionRequirements<
@@ -178,9 +182,9 @@ export function makeAggregateActorRelease<
   const VERSION extends number,
   const DB extends IAnyQueryDbVersion,
   const MODELS extends IAnyModels,
-  const IDENTITY extends IAnyAggregateActorRelease['identity'],
   const SELECTIONS extends IQuerySelections,
   const CONTRACTS extends IAggregateContracts,
+  const EXTRA extends IClaimsSchema = Schema.Struct<{}>,
   AUTHORIZE_REQUIREMENTS = never,
 >(
   actorDefinition: { name: NAME },
@@ -188,7 +192,7 @@ export function makeAggregateActorRelease<
     VERSION,
     DB,
     MODELS,
-    IDENTITY,
+    EXTRA,
     SELECTIONS,
     CONTRACTS,
     AUTHORIZE_REQUIREMENTS,
@@ -200,131 +204,68 @@ export function makeAggregateActorRelease<
     VERSION,
     DB,
     MODELS,
-    IDENTITY,
+    EXTRA,
     SELECTIONS,
     CONTRACTS,
-    AUTHORIZE_REQUIREMENTS
+    AUTHORIZE_REQUIREMENTS,
+    CREDENTIALS
   >
-> {
-  const { authorize, ...actorFields } = props;
-  return constructAggregateActorRelease<
-    NAME,
-    VERSION,
-    DB,
-    MODELS,
-    IDENTITY,
-    SELECTIONS,
-    CONTRACTS,
-    AUTHORIZE_REQUIREMENTS
-  >(actorDefinition, {
-    ...actorFields,
-    authorize: authorize === undefined ? () => Effect.void : authorize,
-  });
+>;
+export function makeAggregateActorRelease(
+  actorDefinition: { name: string },
+  props: unknown,
+): unknown {
+  return constructAggregateActorRelease(actorDefinition, props);
 }
 
-/** Validate the completed declaration and construct from its typed values. */
-export function constructAggregateActorRelease<
-  const NAME extends string,
-  const VERSION extends number,
-  const DB extends IAnyQueryDbVersion,
-  const MODELS extends IAnyModels,
-  const IDENTITY extends IAnyAggregateActorRelease['identity'],
-  const SELECTIONS extends IQuerySelections,
-  const CONTRACTS extends IAggregateContracts,
-  AUTHORIZE_REQUIREMENTS = never,
-  AUTHORIZE extends IAnyAggregateActorRelease['authorize'] =
-    IAggregateActorAuthorization<
-      IDENTITY['claimsSchema']['Type'],
-      AUTHORIZE_REQUIREMENTS
-    >,
->(
-  actorDefinition: { name: NAME },
-  props: {
-    version: VERSION;
-    db: DB;
-    exposedModels: MODELS;
-    identity: IDENTITY;
-    authentication: IAggregateAuthentication<
-      Schema.Codec<unknown, unknown>,
-      IDENTITY['claimsSchema']
-    >;
-    selections: SELECTIONS;
-    contracts: CONTRACTS;
-    authorize: AUTHORIZE;
-  },
+/** Capture the completed declaration, reusing inherited selections. */
+export function constructAggregateActorRelease(
+  actorDefinition: { name: string },
+  props: unknown,
   previous?: IAnyAggregateActorRelease,
-): IAggregateActorRelease<
-  NAME,
-  VERSION,
-  DB,
-  MODELS,
-  IDENTITY,
-  SELECTIONS,
-  CONTRACTS,
-  AUTHORIZE_REQUIREMENTS,
-  AUTHORIZE
-> {
+) {
+  const { name } = Schema.decodeUnknownSync(
+    Schema.Struct({ name: Schema.NonEmptyString }),
+    { onExcessProperty: 'error' },
+  )(actorDefinition);
   const {
     version,
     db,
     exposedModels,
-    identity: authoredIdentity,
     authentication,
     selections,
     contracts,
     authorize,
-  } = props;
-  for (const contract of Object.values(contracts)) {
-    if (!isAggregateContract(contract)) {
-      throw new Error('Expected a canonical aggregate contract');
-    }
-  }
-  Schema.decodeUnknownSync(Schema.Struct({ name: Schema.NonEmptyString }), {
+  } = Schema.decodeUnknownSync(AggregateActorReleasePropsSchema, {
     onExcessProperty: 'error',
-  })(actorDefinition);
-  // Keep the original bag so strict decoding still rejects excess fields.
-  const decodedProps = Schema.decodeUnknownSync(
-    AggregateActorReleasePropsSchema,
-    {
-      onExcessProperty: 'error',
-    },
-  )(props);
-  const identity = decodedProps.identity;
-  const field = identity.claimsSchema.fields.aggregateId;
-  const ast = field === undefined ? undefined : SchemaAST.toType(field.ast);
+  })(props);
+  const claimsSchema = completeActorClaims(
+    aggregateActorClaimsSchema,
+    authentication.claimsSchema,
+  );
   if (
-    ast === undefined ||
-    ast.context?.isOptional ||
-    !(
-      ast._tag === 'String' ||
-      (ast._tag === 'Literal' && typeof ast.literal === 'string')
-    )
+    previous &&
+    previous.authentication.claimsSchema !== authentication.claimsSchema &&
+    authorize !== allowAggregateSession &&
+    authorize === previous.authorize
   ) {
-    throw new Error(
-      'Actor claimsSchema must contain a required string aggregateId',
-    );
+    assertInheritedActorClaims(previous.claimsSchema, claimsSchema);
   }
-  if (previous !== undefined) {
-    Schema.decodeUnknownSync(AggregateActorReleaseSchema)(previous);
-  }
-  const fields = {
-    name: actorDefinition.name,
+  return Object.assign(new AggregateActorRelease(), {
+    name,
     version,
     db,
-    exposedModels: { ...exposedModels },
-    identity: { ...authoredIdentity },
-    authentication: { ...authentication },
-    selections: { ...selections },
+    exposedModels,
+    authentication,
+    claimsSchema,
+    selections,
     capturedSelections: captureSelections(
       db,
       selections,
-      authoredIdentity.identitySchema,
-      previous?.identity.identitySchema === authoredIdentity.identitySchema
-        ? previous
-        : undefined,
+      aggregateActorClaimsSchema,
+      previous,
     ),
-    contracts: { ...contracts },
-    authorize,
-  };
-  return Object.assign(new AggregateActorRelease(), fields);
+    contracts,
+    authorize: authorize ?? allowAggregateSession,
+  });
 }

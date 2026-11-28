@@ -2,12 +2,14 @@ import type { IServiceSessionLock } from '@zerospin/core/serviceSession/ServiceS
 import type { ISystemId } from '@zerospin/core/system/types';
 import * as Context from 'effect/Context';
 
+import type { IServiceActorSessionAdmission } from '../ownerOperations/validateNativeActorSession.js';
+
 /** Authorized identity retained privately by one session capability. */
 export class Initialized extends Context.Service<
   Initialized,
   {
-    readonly claims: Readonly<Record<string, unknown>>;
-    readonly actorPath: string;
+    readonly claims: IServiceActorSessionAdmission['claims'];
+
     readonly sessionName: string;
     readonly serviceSessionLock: IServiceSessionLock;
     readonly serviceName: string;

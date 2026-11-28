@@ -57,9 +57,10 @@ const resolveHarnessPrincipal = Effect.fn('systemHarness.resolvePrincipal')(
       ) {
         return yield* forbidden();
       }
-      const claims = yield* Schema.decodeUnknownEffect(
-        actor.identity.claimsSchema,
-      )(command.claims, { onExcessProperty: 'error' }).pipe(
+      const claims = yield* Schema.decodeUnknownEffect(actor.claimsSchema)(
+        command.claims,
+        { onExcessProperty: 'error' },
+      ).pipe(
         mapParseError({
           code: 'command-claims-unsupported',
           prefix: 'Invalid harness Actor claims',
@@ -150,19 +151,12 @@ const evaluateAggregate = Effect.fn('evaluateHarnessAggregateCommand')(
       claims,
     });
     const db =
-      actor === undefined || command.kind !== 'actor'
+      actor === undefined || claims === undefined
         ? makeContractReadDb({ db: tx, models: store.release.models })
         : makeActorContractReadDb({
             db: tx,
             actor,
-            identity: yield* Schema.decodeUnknownEffect(
-              actor.identity.identitySchema,
-            )(command.claims).pipe(
-              mapParseError({
-                code: 'command-claims-unsupported',
-                prefix: 'Invalid harness Actor identity',
-              }),
-            ),
+            identity: { userId: claims.userId, aggregateId: store.aggregateId },
           });
     const evaluated = yield* evaluatePreparedContract(invocation, db);
     return {
@@ -214,19 +208,12 @@ const evaluateService = Effect.fn('evaluateHarnessServiceCommand')(function* (
     claims,
   });
   const db =
-    actor === undefined || command.kind !== 'actor'
+    actor === undefined || claims === undefined
       ? makeContractReadDb({ db: tx, models: store.release.models })
       : makeActorContractReadDb({
           db: tx,
           actor,
-          identity: yield* Schema.decodeUnknownEffect(
-            actor.identity.identitySchema,
-          )(command.claims).pipe(
-            mapParseError({
-              code: 'command-claims-unsupported',
-              prefix: 'Invalid harness Actor identity',
-            }),
-          ),
+          identity: { userId: claims.userId },
         });
   const evaluated = yield* evaluatePreparedContract(invocation, db);
   return {

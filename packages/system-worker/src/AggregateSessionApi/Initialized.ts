@@ -3,6 +3,8 @@ import type { IAggregateId } from '@zerospin/core/models/types';
 import type { ISystemId } from '@zerospin/core/system/types';
 import * as Context from 'effect/Context';
 
+import type { IAggregateActorSessionAdmission } from '../ownerOperations/validateNativeActorSession.js';
+
 /** Authorized identity retained privately by one session capability. */
 export class Initialized extends Context.Service<
   Initialized,
@@ -10,10 +12,10 @@ export class Initialized extends Context.Service<
     readonly aggregateId: IAggregateId;
     readonly aggregateName: string;
     aggregateVersion: number;
-    readonly claims: Readonly<Record<string, unknown>>;
+    readonly claims: IAggregateActorSessionAdmission['claims'];
     actorName: string;
     actorVersion: number;
-    readonly actorPath: string;
+
     readonly sessionName: string;
     readonly aggregateSessionLock: IAggregateActorSessionLock;
     readonly systemId: ISystemId;

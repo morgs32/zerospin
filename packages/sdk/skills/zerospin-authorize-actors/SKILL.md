@@ -17,15 +17,8 @@ requires:
 First load `pnpm exec intent load @zerospin/sdk#zerospin-parallel-models` and
 apply its model-data invariant throughout this task.
 
-1. Define backend actors and `makeActorIdentity` through `@zerospin/sdk`.
-   Keep complete claims separate from the string fields selected by `actorPath`.
-   Aggregate claims require `aggregateId`; authentication receives the requested
-   aggregate ID and credentials. Verify credentials and ownership before
-   returning claims. A requested ID or public input is not ownership proof.
-2. Give application aggregate actors an explicit authentication policy. Services
-   may deliberately use `authentication: 'none'` for public caller-supplied claims;
-   those claims provide no authenticated ownership. Keep verification callbacks
-   and provider secrets outside browser imports.
+1. Define connected Actors through `@zerospin/sdk`. Require credentials and verify the user in `authentication.authenticate`. Aggregate Actors also verify the requested Aggregate and return the matching `aggregateId`.
+2. Put additional authenticated fields in `authentication.claimsSchema`. Zerospin supplies the required fields. Keep verification callbacks and provider secrets outside browser imports. Standalone Aggregate sessions accept locally supplied claims.
 3. Declare each actor's `selections` object directly in its version declaration.
    Never extract selection maps into separate files, import or spread shared
    selection maps, or assemble them through selection builders. Keep actor-specific
@@ -34,8 +27,8 @@ apply its model-data invariant throughout this task.
    Keep the actor query database canonical. Declare `exposedModels` separately for
    exposed fields, using valid limited models when hiding attributes. Selections
    use canonical `findMany` queries returning complete rows; no `columns`, `with`
-   or `extras`. Filter rows with `identity.sql.placeholder` for `actorPath`
-   fields. Omitted selections expose no rows. Public contracts require their
+   or `extras`. Bind rows with Drizzle's `sql.placeholder('userId')` and, for Aggregate Actors,
+   `sql.placeholder('aggregateId')`. Each Actor release has one projection per user within its owner. Omitted selections expose no rows. Public contracts require their
    projected read fields to be exposed; a model they mutate must still be fully
    exposed. Expose only intended commands in the actor's contract map.
 4. Use `authorize` for session admission after authentication and exact-lock

@@ -1,6 +1,6 @@
 import { AggregateSessionLockSchema } from '@zerospin/core/aggregateSession/AggregateSessionLockSchema';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
-import { makeZerospinError, mapParseError } from '@zerospin/error';
+import { makeZerospinError } from '@zerospin/error';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Option from 'effect/Option';
@@ -49,11 +49,8 @@ export const openSession = rpcMethod({
   function* (validated) {
     const { sessionName, aggregateSessionLock, expectedClaims } = validated;
     const access = yield* Initialized;
-    const { authenticatedActor } = access;
-    if (
-      expectedClaims !== undefined &&
-      !isEqual(expectedClaims, authenticatedActor.claims)
-    ) {
+    const { claims, actorName, actorVersion } = access;
+    if (expectedClaims !== undefined && !isEqual(expectedClaims, claims)) {
       return yield* makeZerospinError({
         code: 'session-claims-mismatch',
         message: 'Expected claims do not match authenticated session claims',
@@ -61,9 +58,8 @@ export const openSession = rpcMethod({
     }
     if (
       aggregateSessionLock.origin.kind !== 'actor' ||
-      aggregateSessionLock.origin.actorName !== authenticatedActor.actorName ||
-      aggregateSessionLock.origin.actorVersion !==
-        authenticatedActor.actorVersion
+      aggregateSessionLock.origin.actorName !== actorName ||
+      aggregateSessionLock.origin.actorVersion !== actorVersion
     ) {
       return yield* Effect.fail(
         makeZerospinError({
@@ -73,15 +69,7 @@ export const openSession = rpcMethod({
         }),
       );
     }
-    const claims = authenticatedActor.claims;
-    const aggregateId = yield* Schema.decodeUnknownEffect(Schema.String)(
-      claims.aggregateId,
-    ).pipe(
-      mapParseError({
-        code: 'identity-aggregate-id-invalid',
-        prefix: 'Invalid authenticated aggregate ID',
-      }),
-    );
+    const { aggregateId } = claims;
     yield* requireDevelopmentSystemReady();
     const aggregateRepo = yield* (yield* AggregateVersionRepos).getRepo({
       key: {
@@ -105,9 +93,8 @@ export const openSession = rpcMethod({
       aggregateId,
       aggregateName: access.aggregateName,
       claims,
-      actorName: authenticatedActor.actorName,
-      actorVersion: authenticatedActor.actorVersion,
-      actorPath: authenticatedActor.actorPath,
+      actorName,
+      actorVersion,
       aggregateSessionLock: sessionSpec.aggregateSessionLock,
       sessionName,
       systemId: env.ZEROSPIN_SYSTEM_ID,

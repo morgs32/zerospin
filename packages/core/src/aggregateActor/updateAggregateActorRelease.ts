@@ -2,7 +2,12 @@ import type * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import type { IAggregateContracts } from '../contracts/types.ts';
-import type { IAggregateAuthentication } from '../identity/types.ts';
+import type {
+  IAggregateActorClaimsSchema,
+  IAggregateAuthentication,
+  IClaimsSchema,
+  IUpdatedActorClaims,
+} from '../identity/types.ts';
 import type {
   IAnyQueryDbVersion,
   IQuerySelections,
@@ -30,7 +35,6 @@ const ChangesSchema = Schema.Struct({
   version: Schema.Unknown,
   db: Schema.optionalKey(Schema.Unknown),
   exposedModels: Schema.optionalKey(Schema.Unknown),
-  identity: Schema.optionalKey(Schema.Unknown),
   authentication: Schema.optionalKey(Schema.Unknown),
   selections: Schema.optionalKey(Schema.Unknown),
   contracts: Schema.optionalKey(Schema.Unknown),
@@ -50,47 +54,33 @@ export function updateAggregateActorRelease<
   const VERSION extends number,
   const DB extends IAnyQueryDbVersion = PREVIOUS['db'],
   const MODELS extends IAnyModels = PREVIOUS['exposedModels'],
-  const IDENTITY extends IAnyAggregateActorRelease['identity'] =
-    PREVIOUS['identity'],
+  const EXTRA extends IClaimsSchema = Schema.Struct<{}>,
   const SELECTIONS extends IQuerySelections = {},
   const CONTRACTS extends IAggregateContracts = {},
   const AUTHORIZE extends IAnyAggregateActorRelease['authorize'] =
     PREVIOUS['authorize'],
   AUTHORIZE_REQUIREMENTS = never,
-  const CREDENTIALS extends Schema.Codec<unknown, unknown> = Schema.Codec<
-    unknown,
-    unknown
-  >,
+  const CREDENTIALS extends Schema.Codec<unknown, unknown> = never,
 >(
   previous: PREVIOUS,
   changes: {
     version: VERSION;
-    authentication?: IAggregateAuthentication<
-      CREDENTIALS,
-      IDENTITY['claimsSchema']
-    >;
+    authentication?: IAggregateAuthentication<CREDENTIALS, EXTRA>;
     db?: DB;
     exposedModels?: MODELS;
-    identity?: IDENTITY &
-      (IDENTITY['claimsSchema']['Type'] extends {
-        readonly aggregateId: string;
-      }
-        ? unknown
-        : never);
     selections?: SELECTIONS & IValidQuerySelections<DB['models'], SELECTIONS>;
     contracts?: CONTRACTS;
     authorize?: AUTHORIZE &
       IAggregateActorAuthorization<
-        IDENTITY['claimsSchema']['Type'],
+        IAggregateActorClaimsSchema<
+          IUpdatedActorClaims<PREVIOUS, CREDENTIALS, EXTRA>
+        >['Type'],
         AUTHORIZE_REQUIREMENTS
       >;
   } & (ISame<DB, PREVIOUS['db']> extends true ? unknown : { db: DB }) &
     (ISame<MODELS, PREVIOUS['exposedModels']> extends true
       ? unknown
       : { exposedModels: MODELS }) &
-    (ISame<IDENTITY, PREVIOUS['identity']> extends true
-      ? unknown
-      : { identity: IDENTITY }) &
     (ISame<AUTHORIZE, PREVIOUS['authorize']> extends true
       ? unknown
       : { authorize: AUTHORIZE }) &
@@ -103,7 +93,9 @@ export function updateAggregateActorRelease<
     (IMerge<PREVIOUS['contracts'], CONTRACTS> extends IValidActorContracts<
       IMerge<PREVIOUS['contracts'], CONTRACTS>,
       MODELS,
-      IDENTITY['claimsSchema']['Type']
+      IAggregateActorClaimsSchema<
+        IUpdatedActorClaims<PREVIOUS, CREDENTIALS, EXTRA>
+      >['Type']
     >
       ? unknown
       : { contracts: never }),
@@ -112,48 +104,46 @@ export function updateAggregateActorRelease<
   VERSION,
   DB,
   MODELS,
-  IDENTITY,
+  IUpdatedActorClaims<PREVIOUS, CREDENTIALS, EXTRA>,
   IMerge<PREVIOUS['selections'], SELECTIONS>,
   IMerge<PREVIOUS['contracts'], CONTRACTS>,
   IAuthorizeRequirements<AUTHORIZE>,
+  [CREDENTIALS] extends [never]
+    ? PREVIOUS['authentication']['credentialsSchema']
+    : CREDENTIALS,
   AUTHORIZE
-> {
-  Schema.decodeUnknownSync(AggregateActorReleaseSchema)(previous);
-  Schema.decodeUnknownSync(ChangesSchema, { onExcessProperty: 'error' })(
-    changes,
-  );
-  const fields = Object.assign(
+>;
+export function updateAggregateActorRelease(
+  previous: unknown,
+  changes: unknown,
+): unknown {
+  const actor = Schema.decodeUnknownSync(AggregateActorReleaseSchema)(previous);
+  const overrides = Schema.decodeUnknownSync(ChangesSchema, {
+    onExcessProperty: 'error',
+  })(changes);
+  const { selections, contracts, ...fields } = overrides;
+  const mapSchema = Schema.Record(Schema.String, Schema.Unknown);
+  return constructAggregateActorRelease(
+    { name: actor.name },
     {
-      db: previous.db,
-      exposedModels: previous.exposedModels,
-      identity: previous.identity,
-      authentication: previous.authentication,
-      authorize: previous.authorize,
+      db: actor.db,
+      exposedModels: actor.exposedModels,
+      authentication: actor.authentication,
+      authorize: actor.authorize,
+      ...fields,
+      selections: merge(
+        actor.selections,
+        selections === undefined
+          ? undefined
+          : Schema.decodeUnknownSync(mapSchema)(selections),
+      ),
+      contracts: merge(
+        actor.contracts,
+        contracts === undefined
+          ? undefined
+          : Schema.decodeUnknownSync(mapSchema)(contracts),
+      ),
     },
-    changes,
-  );
-  return constructAggregateActorRelease<
-    PREVIOUS['name'],
-    VERSION,
-    DB,
-    MODELS,
-    IDENTITY,
-    IMerge<PREVIOUS['selections'], SELECTIONS>,
-    IMerge<PREVIOUS['contracts'], CONTRACTS>,
-    IAuthorizeRequirements<AUTHORIZE>,
-    AUTHORIZE
-  >(
-    { name: previous.name },
-    {
-      version: changes.version,
-      db: fields.db,
-      exposedModels: fields.exposedModels,
-      identity: fields.identity,
-      authentication: fields.authentication,
-      authorize: fields.authorize,
-      selections: merge(previous.selections, changes.selections),
-      contracts: merge(previous.contracts, changes.contracts),
-    },
-    previous,
+    actor,
   );
 }

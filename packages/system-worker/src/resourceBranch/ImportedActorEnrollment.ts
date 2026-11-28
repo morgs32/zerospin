@@ -15,6 +15,6 @@ export const ImportedResourceCheckpointSchema = Schema.Struct({
 export const ImportedActorEnrollment = Schema.Struct({
   actorName: Schema.NonEmptyString,
   actorVersion: VersionSchema,
-  actorPath: Schema.String,
+  userId: Schema.String,
   checkpoint: ImportedResourceCheckpointSchema,
 });

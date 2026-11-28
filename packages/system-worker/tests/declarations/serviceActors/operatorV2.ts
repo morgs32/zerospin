@@ -15,8 +15,7 @@ export const operatorV2 = makeServiceActorRelease(
     version: 2,
     db: reservationQueries,
     exposedModels: { reservation },
-    identity: operator.identity,
-    authentication: 'none',
+    authentication: operator.authentication,
     contracts: {
       performReservationWork,
       createReservation,

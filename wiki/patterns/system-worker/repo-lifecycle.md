@@ -177,7 +177,7 @@ immutable evaluated commands. AggregateVersionChain routes through the Archive
 directory and publishes its head once the whole page is durable. Actor and Agent
 queues read through that head and advance independent subscriber cursors.
 AggregateVersionRepo retains the pending page until publication acknowledgement.
-AggregateVersionChain actor membership stores exactly actorName, actorPath and
+AggregateVersionChain actor membership stores exactly actorName, userId and
 acknowledgedAggregateIndex, with a unique actor pair. It validates incoming
 actorVersion against the bound immutable Aggregate release and derives that
 version when reconstructing AggregateActorVersionRepo's full key. Agent
@@ -245,7 +245,7 @@ can precede publication. See
 [Version Chain Archives](../../architecture/server/VersionChainArchives.md) and
 [Canonical History Handoff](../../architecture/server/CanonicalHistoryHandoff.md). Preserve distinct outbox
 original-completion hooks, producer leases, receiving transactions and alarm recovery.
-ServiceVersionChain actor membership stores exactly nonnullable actorName, actorPath
+ServiceVersionChain actor membership stores exactly nonnullable actorName, userId
 and acknowledgedServiceIndex, with a unique actor pair. Its exact bound Service
 release supplies actor[actorName].version for receiving-key reconstruction. Keep
 the supplied actorVersion in the complete enrollment key and reject a mismatch
@@ -253,7 +253,7 @@ before reducing identity or mutating membership/progress. The RPC cursor remains
 currentIndex. Missing authored actor code fails delivery while retaining the row
 and acknowledgement for durable alarm retry; do not filter unavailable members or
 delete caught-up rows. Source acknowledgement remains distinct from the receiving
-materialization head and selected Chain publication. Exact source, actor-path and
+materialization head and selected Chain publication. Exact source, userId and
 producer/privacy checks remain at the receiving boundaries.
 Service original finalization returns its complete committed IEvaluatedServiceCommand,
 including full admitted input, canonical id and original serviceVersion,
@@ -316,11 +316,13 @@ traffic, tables, migration history, and accepted rows. Candidate acceptance
 before promotion does not establish this guarantee if contacting the candidate
 can first activate a live Durable Object and write its schema or ledger.
 
-The serving SystemRepo attests the resource paging layout before owner or actor
-storage can open. A retained owner declaration can still activate an affected
-Repo even if its actor has never connected. The CLI rejects an incumbent that
-cannot attest this layout. Its current declarations and deployment pins can
-omit an earlier local release. SystemRepo repeats the check before provisioning its own schema.
+Before deployment, `SystemApi.preflightDeployment` asks `SystemRepo` whether
+Actor projection storage uses verified user IDs. An unmarked catalog qualifies
+only when it has no retained Aggregate or Service declarations or affected
+Repo, Chain, or Archive registrations. A retained owner release can still open
+an Actor projection after preflight. The CLI requires the serving deployment
+to attest this layout. `SystemRepo` repeats the check before provisioning its
+own schema and records the storage marker at the write boundary.
 
 For a SystemSpec format migration, use the raw-byte digest to verify the exact
 source row reviewed for conversion and the exact text copied to provenance.

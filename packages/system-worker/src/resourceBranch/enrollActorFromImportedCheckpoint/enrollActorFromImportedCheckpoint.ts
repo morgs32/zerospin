@@ -13,12 +13,12 @@ export const enrollActorFromImportedCheckpoint = Effect.fn(
   resolveActor(actorName: string): Effect.Effect<{ version: number }, E>;
   insertSubscriber(
     actorName: string,
-    actorPath: string,
+    userId: string,
     acknowledgedIndex: number,
   ): void;
   fanout: Pick<IFanoutQueue, 'wake' | 'producerLease'>;
 }) {
-  const { actorName, actorPath, actorVersion, checkpoint } =
+  const { actorName, userId, actorVersion, checkpoint } =
     yield* Schema.decodeUnknownEffect(ImportedActorEnrollment)(
       props.enrollment,
     ).pipe(
@@ -32,6 +32,6 @@ export const enrollActorFromImportedCheckpoint = Effect.fn(
     return yield* makeZerospinError('actor-version-unsupported');
   }
   yield* props.fanout.producerLease;
-  props.insertSubscriber(actorName, actorPath, checkpoint.caughtUpThrough);
+  props.insertSubscriber(actorName, userId, checkpoint.caughtUpThrough);
   yield* props.fanout.wake();
 }, Effect.scoped);

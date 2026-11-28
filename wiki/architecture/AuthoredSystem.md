@@ -18,8 +18,8 @@ sources:
     sha: 464b6a19fb8e99e018a436c93d6f7af29cd3e9e8
     lines: 1-58
   - path: packages/system-worker/src/SystemApi/preflightDeployment/preflightDeployment.ts
-    sha: 86b7d2fb36efe6bb772690f787f145ffbdbab03c
-    lines: 1-77
+    sha: 4dac603de63e2307f66bd76d18b08ac8e311a603
+    lines: 1-100
   - path: packages/system-worker/src/GatewayApi/getSystemApi/getSystemApi.ts
     sha: 1f7816b17d34dc679f33e0748fc9dc1b8c1f0f79
     lines: 1-36
@@ -27,8 +27,8 @@ sources:
     sha: dd705cb614fc9d1a28c0d9aa85f4e1f737e5a934
     lines: 1-108
   - path: packages/cli/src/deploy/utils/verifyServingSystem.ts
-    sha: e8ee53c8cd51a6d78a5bfff212bbb626e6fc2de3
-    lines: 1-93
+    sha: 1ab07e273cc522250b645ff45cd9059b4d59b293
+    lines: 1-178
   - path: packages/cli/src/deploy/utils/openDeploymentCloudflare.ts
     sha: c7966cfe37c0e28dca991da1d5f5de8d7e571c85
     lines: 1-208
@@ -72,8 +72,8 @@ sources:
     sha: c3c3acd316d0ac02bf885e567ba4009d879b0691
     lines: 1-37
   - path: packages/system-worker/src/aggregateSessionChain/readAggregateConnectionCapabilities.ts
-    sha: 0f14d400296f6a20edd050abd131c999730ec77a
-    lines: 1-138
+    sha: 354dec68077dbf334b91b27fde33b3c94a3b4f36
+    lines: 1-131
   - path: packages/system-worker/src/aggregateSessionChain/readExposedCommands.ts
     sha: a52380a173e6c5d9a3b885477c8b545bae7f2c1f
     lines: 1-69
@@ -87,8 +87,8 @@ sources:
     sha: 6f8d40b1bbeae9dfc6b4877b7fbd02ad0344c607
     lines: 1-20
   - path: packages/system-worker/src/aggregateProjection/applyEvaluatedCommands/applyEvaluatedCommandsTx.ts
-    sha: 77303bf1095e07d3f1b9a0efbef30733b3d0fbcd
-    lines: 37-147
+    sha: 12c58429fe7297535e4953a7267a10ea29a5a741
+    lines: 1-158
   - path: packages/system-worker/src/aggregateProjection/aggregateProjectionDbConfig.ts
     sha: 2f51314497565f3c1c5f91fab23baf6fc6cdac55
     lines: 1-43
@@ -174,14 +174,14 @@ sources:
     sha: 32f95d29797db10d9600353ac0822b4af2795935
     lines: 1-29
   - path: packages/core/src/aggregate/make/makeAggregateRelease.ts
-    sha: 36ba3572e81cc60d922ad20c7c272850e3e271e1
-    lines: 1-267
+    sha: 02e79b8ea08e05f0c1ab83b4560c97efb9e8a674
+    lines: 1-242
   - path: packages/core/src/aggregateActor/getAggregateActorVersion.ts
     sha: 5032ff3f8228a3b9d3e8ce0f75702a7488134232
     lines: 1-33
   - path: packages/core/src/aggregateActor/make/makeAggregateActorRelease/makeAggregateActorRelease.ts
-    sha: 04ed2074719539ade1362f4c36d7ddde2377a32e
-    lines: 1-320
+    sha: 052f8c608f255d3195a1a7b0d2ad6cb18bd6748b
+    lines: 1-259
   - path: packages/core/src/aggregateSession/make/makeAggregateSession.ts
     sha: 89254f19e1e0a7b87a927431b3cc2efd4cba75df
     lines: 1-183
@@ -224,9 +224,9 @@ sources:
   - path: packages/core/src/contracts/validatePayload.ts
     sha: 820c546615a7c1ea6ca58808eaefb8319121f524
     lines: 1-134
-  - path: packages/core/src/identity/make/makeActorIdentity/IdentitySchema/IdentitySchema.ts
-    sha: f98253237803d35f2384eed1840771e60a29dd74
-    lines: 1-123
+  - path: packages/core/src/identity/actorClaimsSchema.ts
+    sha: 5e28c4940d79954c8d6462adad730e1ee22d543b
+    lines: 1-29
   - path: packages/core/src/models/defineModel.ts
     sha: 8330512a0f334365b9afd0f75eb4c921303c7b06
     lines: 1-21
@@ -239,8 +239,8 @@ sources:
     sha: 41e9c5ab18595554a190007626ab88905a60dc5d
     lines: 1-54
   - path: packages/core/src/models/make/makeQueryDbVersion.ts
-    sha: 4e39ced36bbbe8e364c15f4a81f7680ba8483857
-    lines: 1-496
+    sha: 16a95857cf5d2b5eacf91c0381860243a3c8a791
+    lines: 1-787
   - path: packages/core/src/models/make/makeId.ts
     sha: 7ed13984d55a43af22b77f3c6e853de41b4592e5
     lines: 1-11
@@ -257,8 +257,8 @@ sources:
     sha: 47c4a5b4f13a8ceb10bcab41aed7200dfd9f7437
     lines: 1-390
   - path: packages/core/src/serviceActor/make/makeServiceActorRelease.ts
-    sha: a46c5b2ae3f70737106cf0b3987c15c8a640b477
-    lines: 1-211
+    sha: c3fe6f4fc5ea8c19c627ebd513f652fbf3264964
+    lines: 1-219
   - path: packages/core/src/serviceSession/make/makeServiceSessionDefinition.ts
     sha: ee1c6016e85b1c7454e7c79be04ed7682f2cb755
     lines: 1-151
@@ -281,8 +281,8 @@ sources:
     sha: fee680ac70dfc38b8259cd29f9ea4523b9613f06
     lines: 1-140
   - path: packages/core/src/system/make/makeSystemSpec.ts
-    sha: 4c2e04dca604e512498708aaffd63967fa92ce79
-    lines: 1-242
+    sha: a4e2cdba2d40fd8c0db011ca5c9b64bb4c8b90ca
+    lines: 1-244
   - path: packages/core/src/system/types.ts
     sha: 711fb0a5f9b49bfe43f2891c5830f7eb0957b176
     lines: 1-85
@@ -293,11 +293,11 @@ sources:
     sha: 72bde3ec983ff6628b82d1a035ab407f31614354
     lines: 1-75
   - path: packages/sdk/src/browser/index.ts
-    sha: fb93d446083339140ffa4d4b35c1da8217592481
-    lines: 1-103
+    sha: ffc14501800fb5938377b16a51a957b8e14581c0
+    lines: 1-112
   - path: packages/sdk/src/index.ts
-    sha: f279f800e351e05802ec094ac22a7978a19e0e1e
-    lines: 1-139
+    sha: ac6a20ff2d5872079dd0ef3f7fd9141cefcf2de3
+    lines: 1-144
   - path: packages/shapes/src/makeTable.ts
     sha: bdcdc3d957c273060a99c7ad683ca48928d8cb34
     lines: 1-90
@@ -311,17 +311,14 @@ sources:
     sha: f7288ac9cbd7d0cf3e51930e3a384f8f85914076
     lines: 1-52
   - path: packages/system-worker/src/AggregateVersionRepo/authorizeAggregateSession/validateAggregateSessionLock.ts
-    sha: 598325421e0e12e3810a9e00774d0c81d3b6d296
+    sha: b7e19f7c34444975382aa43a8bb676d3d84f3b57
     lines: 1-89
   - path: packages/system-worker/src/AggregateApi/authenticate/authenticateAggregate/authenticateAggregate.ts
-    sha: 28f98d562b567af628ca95eaa458dc8d383a3c22
-    lines: 1-65
+    sha: c15035471505cdd125adf09ec446d854204cc73d
+    lines: 1-49
   - path: packages/system-worker/src/AggregateApi/authenticate/authenticateAggregate/utils/authenticateAggregateClaims.ts
-    sha: 70dfdeb7f037a3376898d683a1e5c51eef06e3aa
-    lines: 1-90
-  - path: packages/system-worker/src/actorAdmission/utils/makeActorSelection.ts
-    sha: adffe6e464c9bba8359731a092b81f0bc23714b5
-    lines: 1-92
+    sha: acfcc5b645a45545e4770f26e766e20454aeed81
+    lines: 1-81
   - path: packages/system-worker/src/AggregateChain/onRepoStartup/onRepoStartup.ts
     sha: 7d859a315b11f8b15eb3d65ed5d98b5854b49387
     lines: 1-73
@@ -332,8 +329,8 @@ sources:
     sha: ee887c5cf59c5058d436eecb0bb651742c9c94f3
     lines: 1-21
   - path: packages/owner-release-worker/src/AggregateVersionRepo/authorizeAggregateSession/authorizeAggregateSession.ts
-    sha: 736e2716510a1f21bdc58641f8e43d62fecaf42d
-    lines: 1-211
+    sha: 0bcb42103a61a2c1f26bac6c1d15f515c3fbfb9a
+    lines: 1-215
   - path: packages/owner-release-worker/src/AggregateVersionRepo/awaitCommandResult/awaitCommandResult.ts
     sha: 7d26bd32b31a274f497231de3d48cc4564e4130b
     lines: 1-43
@@ -347,11 +344,11 @@ sources:
     sha: bc707836e213752bf36e609d22870b15ec4b8a75
     lines: 1-60
   - path: packages/system-worker/src/SystemApi/acceptSystemSpec/acceptSystemSpec.ts
-    sha: 1f9812e42e301f234fdabd15bda4ffa0b010a68b
-    lines: 1-163
+    sha: 3b5a4db822a0f4312b43536d5110b22a84e34e8e
+    lines: 1-203
   - path: packages/system-worker/src/SystemRepo/SystemRepo.ts
-    sha: 0872f4239eb04cf0a05ca0c0990db8d88a592ce9
-    lines: 1-699
+    sha: 944f20db153b0a6b06042ccd8bdc5eb2cc18ae20
+    lines: 1-805
   - path: packages/system-worker/src/SystemRepo/registerSystemSpec/registerSystemSpec.ts
     sha: b6417c63016febfa170d77b37e24a1fd4e3ccc0e
     lines: 1-44
@@ -554,8 +551,8 @@ sources:
     sha: 36c332dbcfd3ebe0f3ccfa991cfd38c01a9544df
     lines: 1-89
   - path: packages/core/src/serviceActor/updateServiceActorRelease.ts
-    sha: 5e37be854e36b534f902559604d2c951278eee9b
-    lines: 1-126
+    sha: a9934abc9830621aa7f6c4e7789eda90b51892ed
+    lines: 1-132
   - path: packages/core/src/system/project/projectSessionFacts.ts
     sha: 1e3f4bb83e2d2505bb8d6e3b16a5b29f7ba6e7d9
     lines: 1-43
@@ -575,8 +572,8 @@ sources:
     sha: 6028cdf386588b7f67edfcc35b700f9ffdbd9fe3
     lines: 1-367
   - path: packages/cli/src/dev/readDevelopmentOwnerPins.ts
-    sha: 6f4149392bdfb9819be83c5fd71885adcb527d08
-    lines: 1-120
+    sha: 7585fdc97e68484bf420dbfcc6f01eac3aed284d
+    lines: 1-127
   - path: packages/cli/src/dev/snapshotDevelopmentSystemRepo.ts
     sha: 46e183f6ba55ce7f81ef176843184b6255b5a465
     lines: 1-61
@@ -586,12 +583,12 @@ sources:
   - path: packages/cli/src/dev/initializeDevelopmentSystem.ts
     sha: 7a7ff64069eaed9f0953f889c8409d5aa3796859
     lines: 1-49
-  - path: packages/system-worker/src/serviceProjection/resolveServiceActorView.ts
-    sha: c9fec637341113fac912b7e312fb6db9e9d76d73
-    lines: 1-76
+  - path: packages/system-worker/src/serviceProjection/readServiceResources.ts
+    sha: 35ca40b649b0a986ad19d80aae50c6b65087d8a5
+    lines: 1-23
   - path: packages/system-worker/src/serviceProjection/applyEvaluatedCommandsTx.ts
-    sha: 9b3c51aee629ee35babf64ea27087d7fcc16abe7
-    lines: 1-102
+    sha: d51f1bda7a1fddfac69db6612e7a6c5281a52b0e
+    lines: 1-67
   - path: packages/shapes/src/runSynchronousExit.ts
     sha: 8ab8a309fd7e8999259ec739d335e0fdc48e185f
     lines: 1-75
@@ -623,7 +620,7 @@ sources:
     sha: abba4d0d456b0bbf930747d37132b5bd928b1472
     lines: 1-107
   - path: packages/system-worker/src/AggregateVersionRepo/utils/evaluateAggregateCommand.ts
-    sha: 042c4c6cb648197e18554e79f3746de7c4fb9c12
+    sha: 48fa676baf543a422082627ace76e63e20661bb4
     lines: 1-61
   - path: packages/core/src/drizzle/withSavepoint.ts
     sha: 75ea18258cd6abcae349f1aadb9deb936d5de94a
@@ -719,14 +716,14 @@ sources:
     sha: 036352f89b159efe43028f2bd1d7824095839450
     lines: 1-20
   - path: packages/system-worker/src/AggregateVersionChain/AggregateVersionChain.ts
-    sha: 5e87f55267ea1d301aae3c60249083b77707be82
-    lines: 1-572
+    sha: 24e368ae0ad9917aef12f4c7d9ac7beb6f8a7dbc
+    lines: 1-649
   - path: packages/system-worker/src/AggregateVersionChain/aggregateVersionChainDbConfig.ts
-    sha: 9f267825c8d9b2c8c38e6f23e1a9ddcebd534e1d
-    lines: 1-52
+    sha: 7fc22679187fcc66bb183f2fdfd3e42a4f8603dd
+    lines: 1-61
   - path: packages/system-worker/src/aggregateProjection/getSnapshot/getSnapshot.ts
-    sha: 7f34606c2beaf270ffe2f92dd8e5fc690b63aef2
-    lines: 41-250
+    sha: bdef83f2e0b96560d8e516a41354fa197520eb8e
+    lines: 1-251
   - path: packages/system-worker/src/AggregateChain/recordOriginalCommandOutcomeTx.ts
     sha: 43750339d5549be00f8225d031b02becffa26eb8
     lines: 1-146
@@ -749,11 +746,11 @@ sources:
     sha: aa3398467f5bf1a6f910bd3c3cfabf6887d8f93d
     lines: 1-105
   - path: packages/system-worker/src/serviceProjection/captureServiceSnapshot.ts
-    sha: 1e9bb21a86dd270e4dd920b4ced4fdbc7e037efe
-    lines: 1-145
+    sha: c4fd975dc49bb1fd2a1888a308b547363f611f13
+    lines: 1-127
   - path: packages/system-worker/src/ServiceVersionChain/serviceVersionChainDbConfig.ts
-    sha: c1c0ce853406cf4888c51f154ca8319d90fc0d18
-    lines: 1-63
+    sha: 2412725a4bd365f8e2c6042a5180560993170ef7
+    lines: 1-72
   - path: packages/system-worker/src/serviceProjection/serviceProjectionDbConfig.ts
     sha: bc91060c5afd72e54aafae9097988c32f1591d13
     lines: 1-32
@@ -784,9 +781,9 @@ sources:
   - path: packages/core/src/aggregateSession/aggregateExposedCommandsTable.ts
     sha: 40fab7078aa97e727f477415242f760f999f459e
     lines: 1-37
-  - path: packages/core/src/declaration/makeActorSpecs.ts
-    sha: aa33a8f98ad1da36110ec9235ec1971759cd2fde
-    lines: 1-95
+  - path: packages/core/src/declaration/makeActorSpec.ts
+    sha: 779a4341ae368e1748ef6f537b27ee1b7802f828
+    lines: 1-42
   - path: packages/browser/src/AggregateAgentNode/openAggregateAgentNode.ts
     sha: 4f57764fba30d3da0de130b4fb50fab8d31ec625
     lines: 1-61
@@ -857,10 +854,10 @@ sources:
     sha: 4daee087d4695ecf0c358d8e75a5063e44af5932
     lines: 1-35
   - path: examples/shopping/src/zerospin/shopperSessionDefinition.ts
-    sha: de73320fe6e6cc4a0cf2b464536a5118fc3902ae
-    lines: 1-37
+    sha: 544ae7dc7c7cd3ce14b1c485a7d1b1d1cf23ac0c
+    lines: 1-38
   - path: examples/shopping/src/zerospin/promotionSessionDefinition.ts
-    sha: a85854b075d5862d3ddd24f85ac8f196fd833e02
+    sha: 1eb0f63e739203e7879870b54fab88b9a7f04da4
     lines: 1-16
   - path: examples/shopping/src/zerospin/agents/reservationsAgentV1.ts
     sha: 06e740847b6126eeb9cf9948f51307adc85ed1d3
@@ -872,8 +869,8 @@ sources:
     sha: 7434ca28b54c64f70c35fb1f7f8d8d5a2ea76391
     lines: 1-27
   - path: examples/shopping/src/zerospin/services/promotion/actors/shopperActorV1.ts
-    sha: 5ced53d05a8a4ae108a3c183fa40c66b5d99efda
-    lines: 1-38
+    sha: 7871701d8a0f23eb9b1d0c5d4b1411653e3c41b4
+    lines: 1-33
   - path: examples/shopping/src/zerospin/aggregates/user/contracts/utils/requestPromotionCommitment.ts
     sha: 6df9bc9df24e0b651db8b8cec01a7fee438a753c
     lines: 1-69
@@ -962,17 +959,17 @@ sources:
     sha: 3f622cd1fcb6193199396b576e351737f1eec958
     lines: 1-28
   - path: packages/system-worker/src/AggregateApi/authenticate/authenticate.ts
-    sha: 8534d7bd018f35982903b5f136781ba41c045036
-    lines: 1-47
+    sha: ecade01acafc796f748e1fcc230d9041046cbbe3
+    lines: 1-48
   - path: packages/system-worker/src/ServiceApi/admit/admit.ts
-    sha: 1aef0ac35cd0e531a1af02ec8458d913fdd25ee6
-    lines: 1-57
+    sha: 40baf555b9303a48bcf81df33fd7ad3f6a21fa3b
+    lines: 1-53
   - path: packages/system-worker/src/ServiceApi/admit/admitService/admitService.ts
-    sha: 6019428250e7951895265708fef165c646caedd9
-    lines: 1-49
+    sha: c5332ac9d87ae30d64e45f94a3adcd2380a6ee8b
+    lines: 1-38
   - path: packages/system-worker/src/ServiceApi/admit/admitService/utils/authenticateServiceClaims.ts
-    sha: 68972aa9d2b50fede549ab67d4fe269de0a38b3f
-    lines: 1-75
+    sha: 4aae7b2463b8ce9294f283a466e0470e48b20976
+    lines: 1-60
   - path: packages/agent-worker/src/ServiceAgentNodeRepo.ts
     sha: 6b4a2b8048790333bf94866e6569039d549b4082
     lines: 1-273
@@ -983,8 +980,8 @@ sources:
     sha: c19213272996d8f07bf79fe53943ddf691f3b8f3
     lines: 1-198
   - path: packages/system-worker/src/ServiceVersionChain/ServiceVersionChain.ts
-    sha: 22cc2385b16e2f4a688fdbfd0ea9fc178906f327
-    lines: 1-722
+    sha: c2fd8d3825e1fc4669de255f2c58c54b82e39c8d
+    lines: 1-901
   - path: packages/browser/src/agentNodeBrowser/agentSessionFactories.ts
     sha: 46968e5ce47bbdefe3bae46cbc6796da3bbae3b2
     lines: 1-21
@@ -1028,11 +1025,11 @@ sources:
     sha: 79a4fc84c099ef7d06b7e4205cdf3df39f00191c
     lines: 1-19
   - path: packages/core/src/system/SystemSpecSchema.ts
-    sha: 716c338b4cac0740702d743810daa4d5acf0b209
-    lines: 1-634
+    sha: 877bea014af6143612b1a5ca29ed1de87a8293f7
+    lines: 1-614
   - path: packages/owner-release-worker/src/ServiceVersionRepo/utils/evaluateServiceCommand.ts
-    sha: 4b4fc7a93d4a14aba6ecd78f37d5644300abb7c3
-    lines: 1-55
+    sha: 05fff1987aa90209a21910d4cd8d344d5285456f
+    lines: 1-53
   - path: packages/core/src/sessionExecution/applyOptimisticOperationsTx.ts
     sha: 3f6cb6481e12d2b6f29661ce64cea3e6015f1282
     lines: 1-48
@@ -1064,8 +1061,8 @@ sources:
     sha: ab97638ca6b8d8f671735d62e781915dfdc9c8ad
     lines: 1-103
   - path: packages/core/src/declaration/ReleaseSpecSchemas.ts
-    sha: a65a69ecbe24de5b4fa7739e7c3229299285ce96
-    lines: 1-70
+    sha: 8efe1e3fc49c9beb346d94a6fdf9b7a24ecae94a
+    lines: 1-88
   - path: packages/core/src/aggregate/AggregateSpecSchema.ts
     sha: b1933e484c2e720e15ca170ae1c8dd70664d9aa4
     lines: 1-16
@@ -1112,8 +1109,8 @@ sources:
     sha: 66357264a99a3451d4e60c84cce370f4210d1f87
     lines: 16-70
   - path: packages/core/src/serviceActor/types.ts
-    sha: a369a85bfac6e0468d356ec28e7f207a2a544099
-    lines: 1-44
+    sha: 1b881d4275ae34a3bdd330e567d4130681600782
+    lines: 1-45
   - path: packages/core/src/contracts/ContractSpecSchema.ts
     sha: cfc6fc022f399feb835f98eeef28f3c9348223c0
     lines: 1-30
@@ -1157,11 +1154,11 @@ sources:
     sha: 755e7107c84953509635121170c905d821c2b453
     lines: 28-46
   - path: packages/system-worker/src/SystemRepo/handleFetch/forwardSessionSocket.ts
-    sha: 43b3bae87c178f6923b91f1b7e245518c3ebd0b0
-    lines: 120-138
+    sha: 3e5701b39c6d30025974118fd4c8d796f4080dd3
+    lines: 1-169
   - path: packages/system-worker/src/aggregateSessionChain/onConnect/onConnect.ts
-    sha: 7bfc3e9b69c8a0d3253a6a3c38f4daf10895e8a1
-    lines: 44-104
+    sha: c51160d690ae99075fd3044342ee934ed8bf558a
+    lines: 1-126
   - path: packages/core/src/declaration/assembleOwnerContracts.ts
     sha: 4fa9a6eedb6aa1dff1a30587be13224322321172
     lines: 1-48
@@ -1446,7 +1443,7 @@ AggregateVersionRepo owns release resources, finalization, a minimal `materializ
 - [`findEvaluatedCommand.ts:41-73`](../../packages/owner-release-worker/src/AggregateVersionRepo/readEvaluatedCommand/findEvaluatedCommand.ts#L41-L73) — loads the evaluated command from AggregateVersionChain or the outbox and checks its index and identity before returning it.
 - [`validateCommandIdentity.ts:28-44`](../../packages/owner-release-worker/src/AggregateVersionRepo/validateCommandIdentity.ts#L28-L44) — uses the supplied admitted command directly and obtains finalized AggregateChain input when only the index is available.
 
-`AggregateVersionChain.actorVersionChainFanoutSubscribers` stores only `actorName`, canonical `actorPath` and monotonic `acknowledgedAggregateIndex`. The actor pair is unique. Before membership/progress changes, AggregateVersionChain validates the complete incoming Repo key's `actorVersion` against its bound immutable Aggregate release; reconstruction derives the version from that release. Complete AggregateActorVersionRepo keys still include `actorVersion`. `makeFanoutQueue` matches the stored pair for enrollment, acknowledgement and exclusion before the delivery limit, preserving independent actor-path progress. The fixed-schema change requires empty affected AggregateVersionChain storage; no reset is authorized or performed and no compatibility migration/fallback exists.
+`AggregateVersionChain.actorVersionChainFanoutSubscribers` stores only `actorName`, verified `userId` and monotonic `acknowledgedAggregateIndex`. The actor pair is unique. Before membership/progress changes, AggregateVersionChain validates the complete incoming Repo key's `actorVersion` against its bound immutable Aggregate release; reconstruction derives the version from that release. Complete AggregateActorVersionRepo keys still include `actorVersion`. `makeFanoutQueue` matches the stored pair for enrollment, acknowledgement and exclusion before the delivery limit, preserving independent progress for each Actor and user. The fixed-schema change requires empty affected AggregateVersionChain storage; no reset is authorized or performed and no compatibility migration/fallback exists.
 
 - [`aggregateVersionChainDbConfig.ts`](../../packages/system-worker/src/AggregateVersionChain/aggregateVersionChainDbConfig.ts) — declares the three nonnullable columns and unique actor pair.
 - [`AggregateVersionChain.ts:119-136`](../../packages/system-worker/src/AggregateVersionChain/AggregateVersionChain.ts#L119-L136) — validates the incoming actor version and derives it from the bound Aggregate release for complete recipient keys.
@@ -1842,7 +1839,7 @@ mutation operations carry `{ modelName, version }`. Actor `exposedModels` stays
 complete and inline within each Actor version so limited views preserve their
 exact fields. Reading a binding never reconstructs executable capability.
 
-- [`makeActorSpecs.ts:40-64`](../../packages/core/src/declaration/makeActorSpecs.ts#L40-L64) — projects Actor grants, inline exposed Models, identity schemas and captured selection definitions.
+- [`makeActorSpec.ts:23-42`](../../packages/core/src/declaration/makeActorSpec.ts#L23-L42) — projects Actor grants, inline exposed Models, credentials and resolved claims schemas and captured selections.
 - [`makeReleaseSpecs.ts:34-102`](../../packages/core/src/declaration/makeReleaseSpecs.ts#L34-L102) — projects owner release and Agent model/Contract maps as numeric version bindings.
 - [`makeSystemSpec.ts:78-197`](../../packages/core/src/system/make/makeSystemSpec.ts#L78-L197) — compiles reachable complete definitions into owner-local registries, preserving release composition.
 - [`SystemSpecSchema.ts:113-375`](../../packages/core/src/system/SystemSpecSchema.ts#L113-L375) — validates immutable registry identities, model references, projections and explicit release grants.
@@ -1855,7 +1852,7 @@ exact fields. Reading a binding never reconstructs executable capability.
 - [`makeTable.ts`](../../packages/shapes/src/makeTable.ts) — captures the scalar shape, validates its local primary key, and constructs its row codec without a database graph.
 - [`compileDescriptor.ts`](../../packages/shapes/src/compileDescriptor.ts) — validates scalar options, key constraints and plain relationship metadata before compiling the value codec.
 - [`bindDatabaseDefinition.ts`](../../packages/core/src/drizzle/definition/bindDatabaseDefinition.ts) — validates logical relationship names against the selected table graph and checks compatible primary keys.
-- [`IdentitySchema.ts`](../../packages/core/src/identity/make/makeActorIdentity/IdentitySchema/IdentitySchema.ts) — validates aggregate and service identity declarations and reversible selection patterns.
+- [`actorClaimsSchema.ts:5-28`](../../packages/core/src/identity/actorClaimsSchema.ts#L5-L28) — composes the required owner-specific fields with additional Actor claims.
 - [`makeModelVersion.ts`](../../packages/core/src/models/make/makeModelVersion.ts) — constructs the Model-owned scalar table and attaches owned descriptors, shapes, indexes, and the table object.
 - [`makeModelVersion.ts`](../../packages/core/src/models/make/makeModelVersion.ts) — builds the serializable model spec.
 
@@ -1917,7 +1914,7 @@ Actor validation checks local contract keys, canonical model ownership and reach
 
 `updateAggregateActorRelease(previous, changes)` inherits omitted declaration fields and merges supplied `contracts` and `selections` by key. Supplied entries replace matching keys; an empty map preserves existing entries. Database, identity, and authorization overrides replace inherited values, and the complete merged declaration receives the same constructor validation.
 
-Authored `selections` are native `actorDb.query.model.findMany(...)` queries. `makeQueryDbVersion({ models })` pins the database graph without opening storage. `makeActorIdentity({ claims, actorPath })` derives identity codecs from the path and exposes typed `sql.placeholder(name)` inputs. The actor captures SQL, serializable bindings, and row mapping once at construction as `actor.capturedSelections`.
+Authored `selections` are complete-row Drizzle queries built with `makeQueryDbVersion({ models })`. Their SQL may bind `userId` and, for Aggregate Actors, `aggregateId`. The owner validates those binding names at capture and supplies the verified address at execution.
 
 Contracts expose checked `evaluate(input)` methods. Their authored guards and programs remain private to construction. Aggregate and service invocation procedures establish concrete input and validate payload and claims. The originating release uses the external response codec and retained observation to build an ordinary continuation before admission. Serialized payload version selection and adaptation stay in the owning workflow. Evaluation scopes reads, runs this implementation's guard, binds named recording methods to a fresh collector, executes its result-only Effect program, validates the complete collected batch and decoded result, and returns `{ operations, result }` without applying anything. Owner and actor guards keep their mandatory authoritative execution responsibilities.
 
@@ -2899,11 +2896,7 @@ version, with no historical-definition arrays.
 
 ## Actor-owned aggregate identity
 
-`defineAggregateActor({ name })` and `makeAggregateActorRelease(identity, props)` author one
-named view. An actor version receives a database definition and actor identity,
-which owns its identity schema, derived selection schema, and path; its required `authentication: { credentialsSchema, authenticate }` validates credentials and returns server-accepted claims on every admission. It also owns session-admission `authorize`, capability
-`selections` containing existing model queries. Services use the separate `defineServiceActor` and
-`makeServiceActorRelease` APIs for the same ownership boundary.
+An Actor release owns a named set of selections and authenticates the user who receives that view. It declares `authentication.credentialsSchema`, an `authenticate` callback and an optional `authentication.claimsSchema` for additional verified fields. Zerospin adds `userId` to every connected Actor and `aggregateId` to each Aggregate Actor. Two restricted views for one user in the same owner require two named Actors.
 
 Aggregate actor authoring can omit `authorize`; construction installs a function returning
 `Effect.void`. Every constructed actor has a callable authorizer, and updates inherit
@@ -2942,16 +2935,14 @@ The Actor validates credentials with its authored codec and returns complete
 claims including `userId`. Session admission compares that verified user to
 the origin's selection. The full returned claims still bind the session.
 
-`authenticateAggregate` and `admitService` directly resolve the requested release and exact Actor version before authenticating claims. `authenticateAggregateClaims` strictly validates the policy and credentials, invokes the authored authentication callback with the requested aggregate ID, validates full returned claims and requires the same aggregate ID. `authenticateServiceClaims` preserves the Service policy: `none` requires supplied claims; an authenticated Actor requires validated credentials and the authored callback. Both helpers validate and encode complete claims. `makeActorSelection` then validates only the Actor path fields and proves a lossless canonical path round trip.
-
-Admission returns complete encoded claims and `actorPath`; Aggregate admission also retains its exact Actor identity. The outer API retains the admitted release/Actor context and constructs the access capability through its existing outcome callback. Session lock validation, resource authorization and command authorization remain owned by their existing capability/Repo boundaries. Authentication failures and authored callback Causes propagate through the existing RPC handling without an audit-write failure taking priority. Named admission spans, local capture and optional source-owned diagnostic export remain; no full-claims telemetry requirement or durable replacement event is introduced.
+Both `authenticateAggregate` and `admitService` resolve the exact owner and Actor releases, validate the submitted credentials, call the authored authenticator once and encode complete verified claims. Aggregate authentication checks that the returned `aggregateId` equals the request. The access capability retains these claims for session authorization. The verified `userId` addresses the Actor projection inside the owner.
 
 ### Trigger
 
 1. `AggregateApi.authenticate` validates the Aggregate authentication request before invoking `authenticateAggregate` with its bound release and Actor identity.
    - [`authenticate.ts:19-46`](../../packages/system-worker/src/AggregateApi/authenticate/authenticate.ts#L19-L46) — retains bound Aggregate/Actor context, delegates admission and constructs the settled access/failure capability.
 2. `ServiceApi.admit` validates the Service request before invoking `admitService` with its bound Service release and requested Actor identity.
-   - [`admit.ts:31-56`](../../packages/system-worker/src/ServiceApi/admit/admit.ts#L31-L56) — preserves claims-versus-credentials input and constructs the capability from the settled admission result.
+   - [`admit.ts:31-56`](../../packages/system-worker/src/ServiceApi/admit/admit.ts#L31-L56) — passes credentials with the Actor version and constructs the capability from the admission result.
 
 ```mermaid
 sequenceDiagram
@@ -2963,82 +2954,61 @@ sequenceDiagram
   participant ServiceApi
   participant admitService
   participant authenticateServiceClaims
-  participant makeActorSelection
   alt Aggregate admission
-    Caller->>AggregateApi: aggregateApi.authenticate(...)
-    AggregateApi->>authenticateAggregate: authenticateAggregate(...)
-    Note over authenticateAggregate: Require exact Aggregate release and Actor version
-    authenticateAggregate->>authenticateAggregateClaims: authenticateAggregateClaims(...)
-    authenticateAggregateClaims-->>authenticateAggregate: validated full claims and encodedClaims
-    authenticateAggregate->>makeActorSelection: makeActorSelection(...)
-    makeActorSelection-->>authenticateAggregate: lossless canonical actorPath
-    authenticateAggregate-->>AggregateApi: encoded claims, Actor identity and actorPath
-    AggregateApi-->>Caller: AggregateAccessApi or original admission failure
+    Caller->>AggregateApi: authenticate({ aggregateId, credentials })
+    AggregateApi->>authenticateAggregate: Dispatch to exact owner release
+    authenticateAggregate->>authenticateAggregateClaims: Authenticate credentials for requested Aggregate
+    authenticateAggregateClaims-->>authenticateAggregate: Complete encoded claims
+    authenticateAggregate-->>AggregateApi: Complete encoded claims
+    AggregateApi-->>Caller: Aggregate access capability
   else Service admission
-    Caller->>ServiceApi: serviceApi.admit(...)
-    ServiceApi->>admitService: admitService(...)
-    Note over admitService: Require exact Service release and Actor version
-    admitService->>authenticateServiceClaims: authenticateServiceClaims(...)
-    authenticateServiceClaims-->>admitService: validated full claims and encodedClaims
-    admitService->>makeActorSelection: makeActorSelection(...)
-    makeActorSelection-->>admitService: lossless canonical actorPath
-    admitService-->>ServiceApi: encoded claims and actorPath
-    ServiceApi-->>Caller: ServiceAccessApi or original admission failure
+    Caller->>ServiceApi: admit({ actorName, actorVersion, credentials })
+    ServiceApi->>admitService: Dispatch to exact owner release
+    admitService->>authenticateServiceClaims: Authenticate credentials
+    authenticateServiceClaims-->>admitService: Complete encoded claims
+    admitService-->>ServiceApi: Complete encoded claims
+    ServiceApi-->>Caller: Service access capability
   end
 ```
 
 ## Annotated workflow steps
 
-1. Submit the Aggregate authentication request.
-   - [`authenticate.ts:1-18`](../../packages/system-worker/src/AggregateApi/authenticate/authenticate.ts#L1-L18) — the schema-backed boundary strictly decodes the request before admission.
-2. Delegate with the bound Aggregate release and Actor identity.
-   - [`authenticateAggregate.ts:30-44`](../../packages/system-worker/src/AggregateApi/authenticate/authenticateAggregate/authenticateAggregate.ts#L30-L44) — rejects an unavailable release or a missing/mismatched Actor version before authentication.
-3. Authenticate claims for the requested aggregate ID.
-   - [`authenticateAggregateClaims.ts:22-63`](../../packages/system-worker/src/AggregateApi/authenticate/authenticateAggregate/utils/authenticateAggregateClaims.ts#L22-L63) — strictly validates policy/credentials and invokes the authored callback through `runAuthoredCallback`.
-4. Recover validated claims and their complete encoded representation.
-   - [`authenticateAggregateClaims.ts:51-89`](../../packages/system-worker/src/AggregateApi/authenticate/authenticateAggregate/utils/authenticateAggregateClaims.ts#L51-L89) — strictly validates returned claims, checks Aggregate-ID equality and encodes the complete claims schema.
-5. Derive the Actor's canonical path from the validated claims.
-   - [`authenticateAggregate.ts:53-57`](../../packages/system-worker/src/AggregateApi/authenticate/authenticateAggregate/authenticateAggregate.ts#L53-L57) — passes the exact Actor identity and decoded claims to `makeActorSelection`.
-6. Return the canonical path after proving it is reversible.
-   - [`makeActorSelection.ts:49-90`](../../packages/system-worker/src/actorAdmission/utils/makeActorSelection.ts#L49-L90) — proves semantic identity equality and canonical path equality after matching.
-7. Return full claims and exact Actor identity to AggregateApi.
-   - [`authenticateAggregate.ts:58-64`](../../packages/system-worker/src/AggregateApi/authenticate/authenticateAggregate/authenticateAggregate.ts#L58-L64) — returns encoded claims, Actor name/version, `actorPath` and System name without an audit prerequisite.
-8. Settle the Aggregate access capability or admission failure.
-   - [`authenticate.ts:34-46`](../../packages/system-worker/src/AggregateApi/authenticate/authenticate.ts#L34-L46) — maps the settled domain result through the existing access/failure capability callbacks.
-9. Submit the Service admission request.
-   - [`admit.ts:10-29`](../../packages/system-worker/src/ServiceApi/admit/admit.ts#L10-L29) — decodes claims/credentials and requested Actor identity before delegation.
-10. Delegate with the bound Service release and exact Actor identity.
-    - [`admitService.ts:21-33`](../../packages/system-worker/src/ServiceApi/admit/admitService/admitService.ts#L21-L33) — rejects an unavailable Service release or unsupported Actor version before authentication.
-11. Apply the Actor's existing Service authentication policy.
-    - [`authenticateServiceClaims.ts:33-57`](../../packages/system-worker/src/ServiceApi/admit/admitService/utils/authenticateServiceClaims.ts#L33-L57) — `none` requires claims; authenticated Actors require strict credentials validation and the authored callback.
-12. Recover validated full claims and their encoding.
-    - [`authenticateServiceClaims.ts:58-74`](../../packages/system-worker/src/ServiceApi/admit/admitService/utils/authenticateServiceClaims.ts#L58-L74) — strictly validates the complete claims schema and encodes it without replacing it with a path selection or hash.
-13. Derive the exact Service Actor path.
-    - [`admitService.ts:39-42`](../../packages/system-worker/src/ServiceApi/admit/admitService/admitService.ts#L39-L42) — passes validated claims and the resolved Actor identity to `makeActorSelection`.
-14. Return the canonical path after its lossless round trip.
-    - [`makeActorSelection.ts:70-90`](../../packages/system-worker/src/actorAdmission/utils/makeActorSelection.ts#L70-L90) — rejects a noncanonical or nonreversible path before returning its canonical value.
-15. Return admitted Service claims and path.
-    - [`admitService.ts:43-47`](../../packages/system-worker/src/ServiceApi/admit/admitService/admitService.ts#L43-L47) — returns full encoded claims, `actorPath` and System name without audit-only hash or returned selection.
-16. Settle the Service access capability or admission failure.
-    - [`admit.ts:44-56`](../../packages/system-worker/src/ServiceApi/admit/admit.ts#L44-L56) — retains the exact Actor/Service context and converts the settled result into its access or failure capability.
+1. Submit credentials and the requested Aggregate ID.
+   - [`authenticate.ts:10-22`](../../packages/system-worker/src/AggregateApi/authenticate/authenticate.ts#L10-L22) validates the request.
+2. Dispatch authentication to the bound Aggregate release and Actor.
+   - [`authenticate.ts:23-38`](../../packages/system-worker/src/AggregateApi/authenticate/authenticate.ts#L23-L38) supplies the release identity to `callActorRelease`.
+3. Resolve the Actor and authenticate for this Aggregate.
+   - [`authenticateAggregate.ts:32-47`](../../packages/system-worker/src/AggregateApi/authenticate/authenticateAggregate/authenticateAggregate.ts#L32-L47) selects the exact Actor version and calls its authentication policy.
+4. Validate all returned claims, compare `aggregateId`, and encode them.
+   - [`authenticateAggregateClaims.ts:39-77`](../../packages/system-worker/src/AggregateApi/authenticate/authenticateAggregate/utils/authenticateAggregateClaims.ts#L39-L77) checks the callback result before returning the encoding.
+5. Return the encoded claims to `AggregateApi.authenticate`.
+   - [`authenticateAggregate.ts:43-47`](../../packages/system-worker/src/AggregateApi/authenticate/authenticateAggregate/authenticateAggregate.ts#L43-L47) returns the admission result.
+6. Return the Aggregate access capability or the authentication failure.
+   - [`authenticate.ts:35-46`](../../packages/system-worker/src/AggregateApi/authenticate/authenticate.ts#L35-L46) constructs the capability.
+7. Submit Service credentials and the Actor name and version.
+   - [`admit.ts:13-23`](../../packages/system-worker/src/ServiceApi/admit/admit.ts#L13-L23) validates the RPC input.
+8. Dispatch to the selected Service release.
+   - [`admit.ts:26-40`](../../packages/system-worker/src/ServiceApi/admit/admit.ts#L26-L40) supplies the selected release to `callActorRelease`.
+9. Authenticate against the exact Service Actor.
+   - [`admitService.ts:20-36`](../../packages/system-worker/src/ServiceApi/admit/admitService/admitService.ts#L20-L36) validates the version before invoking its policy.
+10. Validate the full callback result and encode all claims.
+    - [`authenticateServiceClaims.ts:39-56`](../../packages/system-worker/src/ServiceApi/admit/admitService/utils/authenticateServiceClaims.ts#L39-L56) uses the release's resolved claims schema.
+11. Return the encoded claims to `ServiceApi.admit`.
+    - [`admitService.ts:29-35`](../../packages/system-worker/src/ServiceApi/admit/admitService/admitService.ts#L29-L35) returns the admission result.
+12. Return the Service access capability or the authentication failure.
+    - [`admit.ts:41-52`](../../packages/system-worker/src/ServiceApi/admit/admit.ts#L41-L52) binds the authenticated context to the capability.
 
 [Plan 222](../archive/plans/222-plan-remove-system-log-repo-and-admission-audit.md) and [ADR 017](../adrs/017-admission-without-durable-audit.md) retire begin-before-authentication, unfinished-on-interruption and completion-before-access audit records. Optional diagnostic delivery provides no permanent local admission history. Scoped verification completed on 2026-10-23: public Aggregate/Service admission and authorization, diagnostic failure containment, seventeen-kind configuration generation and representative native/PartyServer registration pass within the 101-test System Worker suite. These local proofs do not establish network RPC transport or deployed activation. Local capture or historical telemetry checks do not establish hosted-provider arrival/indexing, which remains Plan 143 work.
 
-`makeActorIdentity` derives the selection schema and SQL placeholders from the
-identity schema and parsed path. Every path parameter must name a required field
-that decodes and encodes as a string. Other identity fields remain available to
-commands without changing the selection path. Every field that changes the selected
-view must distinguish its path.
+Selection inputs come from the authenticated projection address. Service queries can bind `userId`. Aggregate queries can bind `userId` and the owning `aggregateId`. The complete additional claims remain available to authorization and command execution.
 
 ```ts
-const identity = sdk.makeActorIdentity({
-  schema: claimsSchema,
-  actorPath: RoutePattern.parse('/:userId'),
-});
+import { sql } from 'drizzle-orm';
+
 const db = sdk.makeQueryDbVersion({ models: { user: User, list: List } });
 const selections = {
   list: db.query.list.findMany({
-    where: { user: { id: { eq: identity.sql.placeholder('userId') } } },
+    where: { user: { id: { eq: sql.placeholder('userId') } } },
   }),
 };
 ```
@@ -3046,16 +3016,14 @@ const selections = {
 Selections must return complete root rows. Partial columns, nested materialization,
 computed additions, and `findFirst` are rejected; relationship predicates remain native
 Drizzle predicates. Registering models alone selects no rows. Construction rejects
-foreign database queries and every placeholder outside the derived identity, including
-ordinary Drizzle placeholders. Native Drizzle execution does not infer identity
-requirements; Zerospin supplies decoded identity values at its execution boundary.
+foreign database queries and placeholders outside the supported address fields. Zerospin binds those fields to the captured SQL at execution.
 
 Construction captures compiled SQL, bindings, and Drizzle's row mapper. Each execution
 prepares that captured query on the current resource transaction and returns mapped
 rows synchronously. It never executes on the authoring database or recompiles mutable
 query configuration. Dates, booleans, and JSON retain Drizzle's mappings and encoders.
 
-Actor specs store authored selection definitions, identity references and selected
+Actor specs store authored selection definitions, credentials and full claims schemas, and selected
 Model facts. Runtime SQL, encoders and row mappers are not serialized. SystemRepo
 compares compiled Actor facts by owner namespace/name and Actor name/version inside
 whole-SystemSpec acceptance; enclosing owner Release version is excluded from that
@@ -3068,7 +3036,7 @@ SystemSpec storage cutover described above.
 
 - [`makeAggregateActorRelease.ts`](../../packages/core/src/aggregateActor/make/makeAggregateActorRelease/makeAggregateActorRelease.ts) — validates the view and retains its capability dependencies.
 - [`makeAggregateRelease.ts:182-220`](../../packages/core/src/aggregate/make/makeAggregateRelease.ts#L182-L220) — validates named registrations and exact models.
-- [`makeActorSpecs.ts:40-64`](../../packages/core/src/declaration/makeActorSpecs.ts#L40-L64) — projects numeric Contract grants, inline exposed Models, identity schemas, pattern source and authored selection definitions for the owner-local Actor registry.
+- [`makeActorSpec.ts:23-42`](../../packages/core/src/declaration/makeActorSpec.ts#L23-L42) — projects numeric Contract grants, inline exposed Models, credentials and resolved claims schemas and authored selection definitions for the owner-local Actor registry.
 - [`registerSystemSpecTx.ts:17-46`](../../packages/system-worker/src/SystemRepo/registerSystemSpec/registerSystemSpecTx.ts#L17-L46) — collects owner-local model, Contract, Actor and Agent facts independently of release binding inventories.
 
 Contracts consume domain capability interfaces supplied by `config` execution functions on
@@ -3092,10 +3060,9 @@ authorization retains its query-only capability.
 - [`authorizeAggregateSession.ts:116-190`](../../packages/owner-release-worker/src/AggregateVersionRepo/authorizeAggregateSession/authorizeAggregateSession.ts#L116-L190) — accepts only caller-owned command ID/name/version/payload and stamps the Aggregate-bound System envelope before direct execution.
 - [`types.ts:16-25`](../../packages/core/src/serviceActor/types.ts#L16-L25) — limits Service authorization to claims, session name and query access.
 - [`makeConfig.ts`](../../packages/core/src/system/make/makeConfig.ts) — shared server capability runtime.
-- [`authenticateAggregate.ts`](../../packages/system-worker/src/AggregateApi/authenticate/authenticateAggregate/authenticateAggregate.ts) — exact Aggregate/Actor resolution, authentication and canonical path derivation.
+- [`authenticateAggregate.ts`](../../packages/system-worker/src/AggregateApi/authenticate/authenticateAggregate/authenticateAggregate.ts) — exact Aggregate/Actor resolution, authentication and validation of the requested Aggregate ID.
 - [`admitService.ts`](../../packages/system-worker/src/ServiceApi/admit/admitService/admitService.ts) — exact Service/Actor resolution with the existing Service authentication policy.
 - [`authenticateAggregateClaims.ts`](../../packages/system-worker/src/AggregateApi/authenticate/authenticateAggregate/utils/authenticateAggregateClaims.ts) — strict authentication and complete claims bound to the requested aggregate ID.
-- [`makeActorSelection.ts`](../../packages/system-worker/src/actorAdmission/utils/makeActorSelection.ts) — actor partition field codecs and lossless canonical path checks.
 - [`finalizeCommand.ts:92-108`](../../packages/owner-release-worker/src/AggregateVersionRepo/finalizeCommand/finalizeCommand.ts#L92-L108) — resolves the Aggregate release and materializes the admitted command in original execution mode.
 
 Aggregate sessions bind `actorName` and `actorVersion`, and declare the
@@ -3103,19 +3070,13 @@ matching claims schema. Browser sessions select flat model and ordinary-contract
 server actor modules never enter the browser import graph. Session model
 schemas can include aggregate models needed by contract mutations, while only
 selection filters determine visible server rows. Locks validate exact aggregate
-model definitions and the selected identity declaration. Actor projection keys,
-snapshots, sessions, locks, and tickets include the actor identity, so equal
-path parameters do not join different actors.
+model definitions for the selected Actor. Its release identity and verified user keep separate Actors on distinct projections.
 
 - [`makeAggregateSessionLock.ts:12-37`](../../packages/core/src/aggregateSession/make/makeAggregateSessionLock.ts#L12-L37) — locks actor name/version and claims schema.
 - [`makeSessionLifecycle.ts`](../../packages/browser/src/makeSessionLifecycle.ts) — composes the lazy application runtime with telemetry, session failures, and required infrastructure for each lifetime.
 - [Identity workflow](./browser/Identity.md) — admission, selection partitions, and offline lookup.
 
-This cutover changes fixed command, session metadata, ticket, and authored-spec
-schemas. Affected server storage and browser journals/backups require empty storage;
-there is no compatibility decoder or translation migration. Nothing automatically
-deletes existing state. Drizzle selection verification is recorded in the
-[implementation spec](../archive/specs/004-spec-drizzle-actor-selections.md#implementation-verification).
+Fixed server storage and retained declarations must pass read-only deployment preflight. Connected AggregateNode and ServiceNode storage follow the [offline upgrade policy](../adrs/027-connected-browser-node-storage-upgrades.md). Pending commands keep their original binding and producer progress.
 
 Mutation replay requires the exact registered model name and version. Aggregate and service definitions do not accept mutation adapter registries.
 
@@ -3172,27 +3133,24 @@ Use `defineAggregateActor` / `makeAggregateActorRelease` for aggregates and
 versions in the owner's `actors` registry. The two actor kinds are distinct;
 service actors do not require `aggregateId` or receive aggregate provisioning capabilities.
 
-`updateServiceActorRelease(previous, changes)` creates a validated new declaration with the same name and required version. Omitted database, identity, authentication and authorization inherit. Contracts, guards and selections merge by key: omitted entries inherit, supplied entries replace matching keys, and an empty map preserves existing entries. Other supplied fields replace inherited values. Unknown change keys are rejected. The complete declaration is validated by `makeServiceActorRelease`, which captures the new native bindings and selections; portable Actor facts are compiled later into `actorVersions`. Aggregate Actor updates likewise reach their ordinary constructor. These helpers are server-only and do not migrate storage.
+`updateServiceActorRelease(previous, changes)` creates a validated new declaration with the same name and required version. Omitted database, authentication and authorization inherit. Contracts, guards and selections merge by key: omitted entries inherit, supplied entries replace matching keys, and an empty map preserves existing entries. Other supplied fields replace inherited values. Unknown change keys are rejected. The complete declaration is validated by `makeServiceActorRelease`, which captures the new native bindings and selections; portable Actor facts are compiled later into `actorVersions`. Aggregate Actor updates likewise reach their ordinary constructor. These helpers are server-only and do not migrate storage.
 
-Actors own explicit `exposedModels`, identity, optional authorization, authored resource `selections`, and `capturedSelections`. Their query `db` retains canonical models; exposed attributes must agree with canonical descriptors and codecs. Visible relations require visible destination schemas and selected reference closure. A model without a selection exposes no existing rows.
-Aggregate sessions import claims and required credentials schemas directly. Service sessions retain optional credentials schemas.
-`makeActorIdentity` derives the selection schema from `actorPath` parameters;
-there is no separately authored partition schema. Only this subset parameterizes selection queries.
+Actors own explicit `exposedModels`, authentication, optional authorization, authored resource `selections`, and `capturedSelections`. Their query `db` retains canonical models; exposed attributes must agree with canonical descriptors and codecs. Visible relations require visible destination schemas and selected reference closure. A model without a selection exposes no existing rows.
+Session definitions use the complete claims codec for their Actor release. The SDK exports `aggregateActorClaimsSchema` and `serviceActorClaimsSchema` for connected definitions with just the required fields.
 
 Both session kinds pin `actorName` and `actorVersion` in their locks. Service
 actor projections and chains use `{ systemId, serviceName, serviceVersion, actorName,
-actorVersion, actorPath }`. Sessions sharing this identity share projection and
+actorVersion, userId }`. Sessions sharing this identity share projection and
 history; `sessionName` remains connection/admission metadata. Each connection's
 lock still limits the models delivered to that session.
 
 Service projection replays retained owned operations, evaluates actor selections, and commits
 selected changes with its actor checkpoint atomically. Every service position emits an
 output, including empty selected deltas. Snapshot reads evaluate the same actor view.
-Changing any actor identity field cannot reuse another view's actor projection or browser
-lock key. This is an empty-storage cutover, with no aliases or conversion migration.
+The Actor projection key distinguishes each user within its owner and Actor release. The complete claims continue to bind the browser session and private results.
 
 - [`makeServiceActorRelease.ts`](../../packages/core/src/serviceActor/make/makeServiceActorRelease.ts) — service actor declarations and actor schema constraints.
-- [`resolveServiceActorView.ts`](../../packages/system-worker/src/serviceProjection/resolveServiceActorView.ts) — canonical actor-path decoding for the sole selected service owner.
+- [`readServiceResources.ts`](../../packages/system-worker/src/serviceProjection/readServiceResources.ts) — binds the verified `userId` when reading the Service Actor’s selected rows.
 - [`applyEvaluatedCommandsTx.ts`](../../packages/system-worker/src/serviceProjection/applyEvaluatedCommandsTx.ts) — atomically applies immutable evaluated Service commands, selected changes, projection progress and complete pending selected publication; ServiceActorVersionChain retains separate public exposed commands and optional private resolutions.
 
 Actor publication uses one six-field `exposedCommandOutbox`: parent position,
@@ -3364,7 +3322,7 @@ retain their independent verification ownership.
 
 [Plan 216](../archive/plans/216-plan-service-actor-subscriber-identity.md) replaces
 ServiceVersionChain actor subscriber names with exactly nonnullable actorName,
-actorPath and acknowledgedServiceIndex, unique over the Actor pair. The complete
+userId and acknowledgedServiceIndex, unique over the Actor pair. The complete
 enrollment RPC key retains actorVersion and transport currentIndex. Validate the
 supplied Actor version against this Chain's exact bound Service release before
 extracting the stored pair; wrong versions or source owners cannot mutate
@@ -3382,7 +3340,7 @@ Authentication/browser/provider integration, selected Chain delivery and automat
 activation remain separate. The fixed schema requires empty affected storage;
 no reset or deployment is performed.
 
-- [`serviceVersionChainDbConfig.ts`](../../packages/system-worker/src/ServiceVersionChain/serviceVersionChainDbConfig.ts) — declares actorName, actorPath and acknowledgedServiceIndex with unique actor pair.
+- [`serviceVersionChainDbConfig.ts`](../../packages/system-worker/src/ServiceVersionChain/serviceVersionChainDbConfig.ts) — declares actorName, userId and acknowledgedServiceIndex with unique actor pair.
 - [`ServiceVersionChain.ts:131-149`](../../packages/system-worker/src/ServiceVersionChain/ServiceVersionChain.ts#L131-L149) — validates the complete enrollment version before reducing identity and reconstructs delivery using only the bound Service release.
 
 ## Aggregate Actor snapshots and private recipient context

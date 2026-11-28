@@ -1,7 +1,15 @@
 import type * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
+import type { IValidActorContracts } from '../aggregateActor/make/makeAggregateActorRelease/makeAggregateActorRelease.ts';
 import type { IServiceContracts } from '../contracts/types.ts';
+import { assertInheritedActorClaims } from '../identity/actorClaimsSchema.ts';
+import type {
+  IClaimsSchema,
+  IServiceActorClaimsSchema,
+  IServiceAuthentication,
+  IUpdatedActorClaims,
+} from '../identity/types.ts';
 import type {
   IAnyQueryDbVersion,
   IQuerySelections,
@@ -22,22 +30,19 @@ export function updateServiceActorRelease<
   const VERSION extends number,
   const DB extends IAnyQueryDbVersion = PREVIOUS['db'],
   const MODELS extends IAnyModels = PREVIOUS['exposedModels'],
-  const IDENTITY extends IAnyServiceActorRelease['identity'] =
-    PREVIOUS['identity'],
+  const EXTRA extends IClaimsSchema = Schema.Struct<{}>,
   const SELECTIONS extends IQuerySelections = {},
   const CONTRACTS extends IServiceContracts = {},
   AUTHORIZE_REQUIREMENTS = Effect.Services<
     ReturnType<NonNullable<PREVIOUS['authorize']>>
   >,
-  const CREDENTIALS extends Schema.Codec<unknown, unknown> = Schema.Codec<
-    unknown,
-    unknown
-  >,
+  const CREDENTIALS extends Schema.Codec<unknown, unknown> = never,
   const GUARDS extends Readonly<Record<string, unknown>> = {},
 >(
   previous: PREVIOUS,
   changes: {
     version: VERSION;
+    authentication?: IServiceAuthentication<CREDENTIALS, EXTRA>;
     selections?: SELECTIONS & IValidQuerySelections<DB['models'], SELECTIONS>;
     contracts?: CONTRACTS;
   } & Partial<
@@ -49,25 +54,39 @@ export function updateServiceActorRelease<
           VERSION,
           DB,
           MODELS,
-          IDENTITY,
           IMerge<PREVIOUS['selections'], SELECTIONS>,
+          IUpdatedActorClaims<PREVIOUS, CREDENTIALS, EXTRA>,
           AUTHORIZE_REQUIREMENTS,
-          IMerge<PREVIOUS['contracts'], CONTRACTS>,
+          IMerge<PREVIOUS['contracts'], NoInfer<CONTRACTS>>,
           GUARDS
         >
       >[1],
-      'selections' | 'contracts'
+      'selections' | 'contracts' | 'authentication'
     >
-  >,
+  > &
+    (IMerge<
+      PREVIOUS['contracts'],
+      NoInfer<CONTRACTS>
+    > extends IValidActorContracts<
+      IMerge<PREVIOUS['contracts'], NoInfer<CONTRACTS>>,
+      MODELS,
+      IServiceActorClaimsSchema<
+        IUpdatedActorClaims<PREVIOUS, CREDENTIALS, EXTRA>
+      >['Type']
+    >
+      ? unknown
+      : { contracts: never }),
 ): ReturnType<
   typeof makeServiceActorRelease<
-    CREDENTIALS,
+    [CREDENTIALS] extends [never]
+      ? PREVIOUS['authentication']['credentialsSchema']
+      : CREDENTIALS,
     PREVIOUS['name'],
     VERSION,
     DB,
     MODELS,
-    IDENTITY,
     IMerge<PREVIOUS['selections'], SELECTIONS>,
+    IUpdatedActorClaims<PREVIOUS, CREDENTIALS, EXTRA>,
     AUTHORIZE_REQUIREMENTS,
     IMerge<PREVIOUS['contracts'], CONTRACTS>,
     IMerge<PREVIOUS['guards'], GUARDS>
@@ -83,7 +102,6 @@ export function updateServiceActorRelease(
       version: Schema.Unknown,
       db: Schema.optionalKey(Schema.Unknown),
       exposedModels: Schema.optionalKey(Schema.Unknown),
-      identity: Schema.optionalKey(Schema.Unknown),
       authentication: Schema.optionalKey(Schema.Unknown),
       selections: Schema.optionalKey(Schema.Unknown),
       contracts: Schema.optionalKey(Schema.Unknown),
@@ -92,39 +110,52 @@ export function updateServiceActorRelease(
     }),
     { onExcessProperty: 'error' },
   )(changes);
-  return Reflect.apply(makeServiceActorRelease, undefined, [
-    { name: actor.name },
-    {
-      db: actor.db,
-      exposedModels: actor.exposedModels,
-      identity: actor.identity,
-      authentication: actor.authentication,
-      ...(actor.authorize === undefined ? {} : { authorize: actor.authorize }),
-      ...overrides,
-      contracts: {
-        ...actor.contracts,
-        ...(overrides.contracts === undefined
+  const next = Schema.decodeUnknownSync(ServiceActorReleaseSchema)(
+    Reflect.apply(makeServiceActorRelease, undefined, [
+      { name: actor.name },
+      {
+        db: actor.db,
+        exposedModels: actor.exposedModels,
+        authentication: actor.authentication,
+        ...(actor.authorize === undefined
           ? {}
-          : Schema.decodeUnknownSync(
-              Schema.Record(Schema.String, Schema.Unknown),
-            )(overrides.contracts)),
+          : { authorize: actor.authorize }),
+        ...overrides,
+        contracts: {
+          ...actor.contracts,
+          ...(overrides.contracts === undefined
+            ? {}
+            : Schema.decodeUnknownSync(
+                Schema.Record(Schema.String, Schema.Unknown),
+              )(overrides.contracts)),
+        },
+        guards: {
+          ...actor.guards,
+          ...(overrides.guards === undefined
+            ? {}
+            : Schema.decodeUnknownSync(
+                Schema.Record(Schema.String, Schema.Unknown),
+              )(overrides.guards)),
+        },
+        selections: {
+          ...actor.selections,
+          ...(overrides.selections === undefined
+            ? {}
+            : Schema.decodeUnknownSync(
+                Schema.Record(Schema.String, Schema.Unknown),
+              )(overrides.selections)),
+        },
       },
-      guards: {
-        ...actor.guards,
-        ...(overrides.guards === undefined
-          ? {}
-          : Schema.decodeUnknownSync(
-              Schema.Record(Schema.String, Schema.Unknown),
-            )(overrides.guards)),
-      },
-      selections: {
-        ...actor.selections,
-        ...(overrides.selections === undefined
-          ? {}
-          : Schema.decodeUnknownSync(
-              Schema.Record(Schema.String, Schema.Unknown),
-            )(overrides.selections)),
-      },
-    },
-  ]);
+    ]),
+  );
+  if (
+    actor.authentication.claimsSchema !== next.authentication.claimsSchema &&
+    ((actor.authorize !== undefined && actor.authorize === next.authorize) ||
+      Object.keys(actor.guards).some(
+        name => actor.guards[name] === next.guards[name],
+      ))
+  ) {
+    assertInheritedActorClaims(actor.claimsSchema, next.claimsSchema);
+  }
+  return next;
 }

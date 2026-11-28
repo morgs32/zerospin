@@ -9,20 +9,14 @@ import type { IAnyAggregateRelease } from '../../aggregate/types.ts';
 import { isContractFinalized } from '../../contracts/make/constructContractRelease.ts';
 import { getOperationLeaves } from '../../contracts/operationSchema.ts';
 import type { IContractRelease } from '../../contracts/types.ts';
-import {
-  makeAggregateActorSpec,
-  makeServiceActorSpec,
-} from '../../declaration/makeActorSpecs.ts';
+import { makeActorSpec } from '../../declaration/makeActorSpec.ts';
 import { makeContractSpec } from '../../declaration/makeContractSpec.ts';
 import {
   makeAgentReleaseSpec,
   makeAggregateSpec,
   makeServiceSpec,
 } from '../../declaration/makeReleaseSpecs.ts';
-import type {
-  IAggregateActorSpec,
-  IServiceActorSpec,
-} from '../../declaration/ReleaseSpecSchemas.ts';
+import type { IActorSpec } from '../../declaration/ReleaseSpecSchemas.ts';
 import type { IModel, IModelSpec } from '../../models/types.ts';
 import type { IAnyServiceRelease } from '../../service/types.ts';
 import { hashSystemSpec } from '../hashSystemSpec.ts';
@@ -188,7 +182,7 @@ export function makeSystemSpec(props: { system: ISystem }): ISystemSpec {
       );
       const actorVersions: Record<
         string,
-        Record<number, IAggregateActorSpec>
+        Record<number, IActorSpec>
       > = Object.create(null);
       mapValues(owner.releases, release =>
         mapValues(release.actors, actor =>
@@ -196,7 +190,7 @@ export function makeSystemSpec(props: { system: ISystem }): ISystemSpec {
             actorVersions,
             actor.name,
             actor.version,
-            makeAggregateActorSpec(actor),
+            makeActorSpec(actor),
             'Aggregate Actor',
           ),
         ),
@@ -222,7 +216,7 @@ export function makeSystemSpec(props: { system: ISystem }): ISystemSpec {
       );
       const actorVersions: Record<
         string,
-        Record<number, IServiceActorSpec>
+        Record<number, IActorSpec>
       > = Object.create(null);
       mapValues(owner.releases, release =>
         mapValues(release.actors, actor =>
@@ -230,7 +224,7 @@ export function makeSystemSpec(props: { system: ISystem }): ISystemSpec {
             actorVersions,
             actor.name,
             actor.version,
-            makeServiceActorSpec(actor),
+            makeActorSpec(actor),
             'Service Actor',
           ),
         ),

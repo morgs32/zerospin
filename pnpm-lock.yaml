@@ -274,9 +274,6 @@ importers:
       '@fontsource-variable/geist-mono':
         specifier: ^5.3.0
         version: 5.3.0
-      '@remix-run/route-pattern':
-        specifier: ^0.22.1
-        version: 0.22.1
       '@tanstack/react-router':
         specifier: 1.170.45
         version: 1.170.45(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
@@ -307,6 +304,9 @@ importers:
       clsx:
         specifier: ^2.1.1
         version: 2.1.1
+      drizzle-orm:
+        specifier: 1.0.0-rc.6
+        version: 1.0.0-rc.6(@opentelemetry/api@1.9.1)(@types/sql.js@1.4.11)(effect@4.0.2)(sql.js@1.14.1(patch_hash=8850fb0d506e118ac84fb13bd296a95865f3e3c458f1882dc1db15b64f5d46f4))(zod@4.6.5)
       effect:
         specifier: 4.0.2
         version: 4.0.2
@@ -368,9 +368,6 @@ importers:
       cloudflare:
         specifier: ^6.1.0
         version: 6.1.0
-      drizzle-orm:
-        specifier: 1.0.0-rc.4
-        version: 1.0.0-rc.4(@opentelemetry/api@1.9.1)(@types/sql.js@1.4.11)(effect@4.0.2)(sql.js@1.14.1(patch_hash=8850fb0d506e118ac84fb13bd296a95865f3e3c458f1882dc1db15b64f5d46f4))(zod@4.6.5)
       oxlint:
         specifier: 1.87.0
         version: 1.87.0
@@ -419,9 +416,6 @@ importers:
       '@multiformats/multiaddr':
         specifier: ^13.0.3
         version: 13.0.3
-      '@remix-run/route-pattern':
-        specifier: ^0.22.1
-        version: 0.22.1
       '@simplewebauthn/server':
         specifier: ^14.1.0
         version: 14.1.0
@@ -453,8 +447,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/shapes
       drizzle-orm:
-        specifier: 1.0.0-rc.4
-        version: 1.0.0-rc.4(@opentelemetry/api@1.9.1)(@types/sql.js@1.4.11)(effect@4.0.2)(sql.js@1.14.1(patch_hash=8850fb0d506e118ac84fb13bd296a95865f3e3c458f1882dc1db15b64f5d46f4))(zod@4.6.5)
+        specifier: 1.0.0-rc.6
+        version: 1.0.0-rc.6(@opentelemetry/api@1.9.1)(@types/sql.js@1.4.11)(effect@4.0.2)(sql.js@1.14.1(patch_hash=8850fb0d506e118ac84fb13bd296a95865f3e3c458f1882dc1db15b64f5d46f4))(zod@4.6.5)
       effect:
         specifier: 4.0.2
         version: 4.0.2
@@ -754,9 +748,6 @@ importers:
       '@livestore/wa-sqlite':
         specifier: ^1.0.5
         version: 1.0.5
-      '@remix-run/route-pattern':
-        specifier: ^0.22.1
-        version: 0.22.1
       '@zerospin/error':
         specifier: workspace:*
         version: link:../error

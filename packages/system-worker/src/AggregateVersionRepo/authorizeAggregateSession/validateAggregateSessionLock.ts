@@ -49,7 +49,7 @@ export const validateAggregateSessionLock = Effect.fn(
     aggregateVersion: aggregateRelease.version,
     actorName: actor.name,
     actorVersion: actor.version,
-    claimsSchema: actor.identity.claimsSchema,
+    claimsSchema: actor.claimsSchema,
     sessionName,
     ...selection,
     modelNames: Object.keys(selection.models).toSorted(),

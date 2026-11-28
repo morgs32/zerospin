@@ -48,7 +48,7 @@ it('registers a Service Node before its first admitted command', async () => {
     sessionName: 'operator',
     actorName: 'operator',
     actorVersion: 1,
-    claims: { viewerId: 'one', department: 'billing' },
+    claims: { userId: 'one', department: 'billing' },
   };
   expect(
     (await chain.registerNode({ ...binding, create: false })).result,
@@ -72,7 +72,7 @@ it('registers a Service Node before its first admitted command', async () => {
     (
       await chain.registerNode({
         ...binding,
-        claims: { viewerId: 'two' },
+        claims: { userId: 'two' },
         create: false,
       })
     ).result,
@@ -150,7 +150,7 @@ it('round-trips flat command variants and refuses contradictory envelopes', () =
     kind: 'actor',
     actorName: 'operator',
     actorVersion: 1,
-    claims: { viewerId: 'one' },
+    claims: { userId: 'one' },
     nodeId: 'node_shape',
     sessionName: 'operator',
     pushIndex: 1,
@@ -160,7 +160,7 @@ it('round-trips flat command variants and refuses contradictory envelopes', () =
     kind: 'actor',
     actorName: 'operator',
     actorVersion: 1,
-    claims: { viewerId: 'one' },
+    claims: { userId: 'one' },
   };
   const observation = {
     _tag: 'Success',
@@ -260,7 +260,7 @@ it('binds each Node push once while independent producers survive history prunin
             id: makeNodeCommandId(producer.nodeId, producer.pushIndex),
             actorName: 'operator',
             actorVersion: 1,
-            claims: { viewerId: 'one', department: 'billing' },
+            claims: { userId: 'one', department: 'billing' },
             nodeId: producer.nodeId,
             sessionName: 'operator',
             pushIndex: producer.pushIndex,

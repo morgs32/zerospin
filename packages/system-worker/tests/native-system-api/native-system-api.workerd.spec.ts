@@ -494,7 +494,7 @@ it('forwards retained Aggregate and Agent admissions once with only their truste
       actorName: actor.name,
       actorVersion: actor.version,
       sessionName: 'reader',
-      claimsSchema: actor.identity.claimsSchema,
+      claimsSchema: actor.claimsSchema,
       models: actor.exposedModels,
       modelNames: Object.keys(actor.exposedModels),
       contracts: actor.contracts,
@@ -507,7 +507,7 @@ it('forwards retained Aggregate and Agent admissions once with only their truste
     onExcessProperty: 'error',
   });
   const serviceAgentLock = makeServiceAgentSessionLock(serviceExpiry1);
-  const actorClaims = { aggregateId: 'acc_forwarded', viewerId: 'viewer' };
+  const actorClaims = { aggregateId: 'acc_forwarded', userId: '雪/../viewer' };
   const cases: {
     admission: ISessionAdmission;
     path: string;
@@ -520,7 +520,6 @@ it('forwards retained Aggregate and Agent admissions once with only their truste
         aggregateName: 'account',
         aggregateVersion: 1,
         aggregateId: 'acc_forwarded',
-        actorPath: '/viewer',
         nodeId: null,
         claims: actorClaims,
         aggregateSessionLock: actorLock,
@@ -533,10 +532,10 @@ it('forwards retained Aggregate and Agent admissions once with only their truste
         aggregateId: 'acc_forwarded',
         actorName: 'viewer',
         actorVersion: 1,
-        actorPath: '/viewer',
+        userId: '雪/../viewer',
       },
       headers: {
-        'x-zerospin-claims': JSON.stringify(actorClaims),
+        'x-zerospin-claims': expect.any(String),
         'x-zerospin-producer': 'null',
         'x-zerospin-aggregate-session-lock': JSON.stringify(actorLock),
       },
@@ -636,7 +635,7 @@ it('forwards retained Aggregate and Agent admissions once with only their truste
       });
       const authenticatedActor = await api.authenticate({
         aggregateId: 'acc_forwarded',
-        credentials: { viewerId: 'viewer' },
+        credentials: { userId: '雪/../viewer' },
       });
       const session = await authenticatedActor.openSession({
         sessionName: actorLock.sessionName,
@@ -690,6 +689,11 @@ it('forwards retained Aggregate and Agent admissions once with only their truste
         ),
       ),
     ).toEqual(scenario.headers);
+    if (scenario.admission.kind === 'aggregateActor') {
+      expect(
+        JSON.parse(received.request.headers.get('x-zerospin-claims')!),
+      ).toEqual(actorClaims);
+    }
     expect((await systemRepo.fetch(new Request(request))).status).toBe(401);
     expect(forwarded).toHaveLength(before + 1);
   }
@@ -704,7 +708,7 @@ it('imports an updated Aggregate resource and a deletion after both were staged 
     aggregateId: 'acc_import',
     actorName: 'viewer',
     actorVersion: 1,
-    actorPath: '/reader',
+    userId: 'reader',
   };
   const systemRepo = env.SYSTEM_REPO.getByName(systemId);
   expect(
@@ -814,7 +818,7 @@ it('preserves authenticated Aggregate identity and later authorization when diag
     actorName: 'viewer',
     actorVersion: 1,
     sessionName: 'reader',
-    claimsSchema: actor.identity.claimsSchema,
+    claimsSchema: actor.claimsSchema,
     models: actor.exposedModels,
     modelNames: Object.keys(actor.exposedModels),
     contracts: actor.contracts,
@@ -838,24 +842,23 @@ it('preserves authenticated Aggregate identity and later authorization when diag
         aggregateVersion: 1,
         actorName: 'viewer',
         actorVersion: 1,
-        actorPath: '/reader space',
+        userId: 'reader/../space',
       });
       return originalSnapshot.call(this, props);
     });
   for (const { credentials, code } of [
     {
-      credentials: { viewerId: 'refused' },
+      credentials: { userId: 'refused' },
       code: 'aggregate-authentication-failed',
     },
     {
-      credentials: { viewerId: 'mismatched' },
+      credentials: { userId: 'mismatched' },
       code: 'identity-aggregate-id-mismatch',
     },
     {
-      credentials: { viewerId: 'reader', extra: true },
+      credentials: { userId: 'reader', extra: true },
       code: 'authentication-credentials-invalid',
     },
-    { credentials: { viewerId: '..' }, code: 'identity-selection-invalid' },
   ]) {
     const authenticatedActor = await api.authenticate({
       aggregateId: 'acc_admitted',
@@ -899,7 +902,7 @@ it('preserves authenticated Aggregate identity and later authorization when diag
   expect(snapshotRead).not.toHaveBeenCalled();
   const authenticatedActor = await api.authenticate({
     aggregateId: 'acc_admitted',
-    credentials: { viewerId: 'reader space' },
+    credentials: { userId: 'reader/../space' },
   });
   const session = await authenticatedActor.openSession({
     sessionName: lock.sessionName,
@@ -914,7 +917,7 @@ it('preserves authenticated Aggregate identity and later authorization when diag
         aggregateVersion: 1,
         actorName: 'viewer',
         actorVersion: 1,
-        actorPath: '/reader space',
+        userId: 'reader/../space',
       }),
     ),
   );
@@ -932,7 +935,7 @@ it('preserves authenticated Aggregate identity and later authorization when diag
         sessionName: 'reader',
         actorName: 'viewer',
         actorVersion: 1,
-        claims: { aggregateId: 'acc_admitted', viewerId: 'reader space' },
+        claims: { aggregateId: 'acc_admitted', userId: 'reader/../space' },
         aggregateIndex: 0,
         resources: [],
       },
@@ -947,7 +950,7 @@ it('preserves authenticated Aggregate identity and later authorization when diag
   });
   const unavailableAccess = await unavailable.authenticate({
     aggregateId: 'acc_admitted',
-    credentials: { viewerId: 'reader space' },
+    credentials: { userId: 'reader/../space' },
   });
   const unavailableSession = await unavailableAccess.openSession({
     sessionName: lock.sessionName,
@@ -1020,9 +1023,9 @@ it('preserves authenticated Aggregate identity and later authorization when diag
     aggregateVersion: 1,
     actorName: 'viewer',
     actorVersion: 1,
-    actorPath: '/reader space',
+    userId: 'reader/../space',
   };
-  const claims = { aggregateId: 'acc_admitted', viewerId: 'reader space' };
+  const claims = { aggregateId: 'acc_admitted', userId: 'reader/../space' };
   const request = {
     aggregateId: projectionKey.aggregateId,
     aggregateName: projectionKey.aggregateName,
@@ -1203,7 +1206,6 @@ it('preserves authenticated Aggregate identity and later authorization when diag
       expect.objectContaining({
         name: 'AggregateApi.authenticateAggregateClaims',
       }),
-      expect.objectContaining({ name: 'ActorAdmission.makeActorSelection' }),
       expect.objectContaining({
         name: 'AggregateVersionRepo.authorizeAggregateSession',
       }),
@@ -1211,7 +1213,7 @@ it('preserves authenticated Aggregate identity and later authorization when diag
   );
 });
 
-it('preserves Service authentication-none claims and owner authorization when diagnostic delivery fails', async () => {
+it('authenticates Service credentials and preserves owner authorization when diagnostic delivery fails', async () => {
   const spec = makeSystemSpec({ system });
   expect(
     (
@@ -1229,7 +1231,7 @@ it('preserves Service authentication-none claims and owner authorization when di
     return Effect.die(new Error('Fixture diagnostic delivery unavailable'));
   });
   const actor = system.services.reservations.releases[1].actors.operator;
-  const claims = { viewerId: 'service reader', department: 'finance' };
+  const claims = { userId: 'service reader', department: 'finance' };
   const lock = makeServiceSessionLock({
     kind: 'service',
     serviceName: 'reservations',
@@ -1237,7 +1239,7 @@ it('preserves Service authentication-none claims and owner authorization when di
     actorName: 'operator',
     actorVersion: 1,
     sessionName: 'operator',
-    claimsSchema: actor.identity.claimsSchema,
+    claimsSchema: actor.claimsSchema,
     contracts: actor.contracts,
     models: actor.exposedModels,
     modelNames: Object.keys(actor.exposedModels),
@@ -1257,40 +1259,32 @@ it('preserves Service authentication-none claims and owner authorization when di
         serviceVersion: 1,
         actorName: 'operator',
         actorVersion: 1,
-        actorPath: '/service reader',
+        userId: 'service reader',
       });
       return originalSnapshot.call(this, props);
     });
-  for (const { request, code } of [
-    { request: { credentials: {} }, code: 'admission-claims-required' },
-    {
-      request: { claims: { viewerId: claims.viewerId } },
-      code: 'identity-result-invalid',
+  const malformed = await api.admit({
+    actorName: 'operator',
+    actorVersion: 1,
+    credentials: { passcode: 2468 },
+  });
+  const refused = await malformed.authorize({
+    sessionName: lock.sessionName,
+    serviceSessionLock: lock,
+  });
+  expect(
+    await refused.getSnapshot({ args: [{ nodeId: null }], traceContext: null }),
+  ).toMatchObject({
+    result: {
+      _tag: 'Failure',
+      failure: { code: 'authentication-credentials-invalid' },
     },
-  ]) {
-    const access = await api.admit({
-      actorName: 'operator',
-      actorVersion: 1,
-      ...request,
-    });
-    const refused = await access.authorize({
-      sessionName: lock.sessionName,
-      serviceSessionLock: lock,
-    });
-    expect(
-      await refused.getSnapshot({
-        args: [{ nodeId: null }],
-        traceContext: null,
-      }),
-    ).toMatchObject({
-      result: { _tag: 'Failure', failure: { code } },
-    });
-  }
+  });
   expect(snapshotRead).not.toHaveBeenCalled();
   const access = await api.admit({
     actorName: 'operator',
     actorVersion: 1,
-    claims,
+    credentials: { passcode: '2468' },
   });
   const session = await access.authorize({
     sessionName: lock.sessionName,
@@ -1304,7 +1298,7 @@ it('preserves Service authentication-none claims and owner authorization when di
         serviceVersion: 1,
         actorName: 'operator',
         actorVersion: 1,
-        actorPath: '/service reader',
+        userId: 'service reader',
       }),
     ),
   );
@@ -1356,7 +1350,6 @@ it('preserves Service authentication-none claims and owner authorization when di
       expect.objectContaining({ name: 'ServiceApi.admit', status: 'ok' }),
       expect.objectContaining({ name: 'ServiceApi.admit', status: 'error' }),
       expect.objectContaining({ name: 'ServiceApi.authenticateServiceClaims' }),
-      expect.objectContaining({ name: 'ActorAdmission.makeActorSelection' }),
       expect.objectContaining({
         name: 'ServiceVersionRepo.authorizeServiceSession',
       }),
@@ -1383,7 +1376,6 @@ it('preserves actual authorization command backpressure while normalizing author
         version: 1,
         db: original.actors.viewer.db,
         exposedModels: original.actors.viewer.exposedModels,
-        identity: original.actors.viewer.identity,
         authentication: original.actors.viewer.authentication,
         selections: {},
         contracts: {},
@@ -1433,7 +1425,7 @@ it('preserves actual authorization command backpressure while normalizing author
       actorName: 'viewer',
       actorVersion: 1,
       sessionName: 'reader',
-      claimsSchema: viewer.identity.claimsSchema,
+      claimsSchema: viewer.claimsSchema,
       models: viewer.exposedModels,
       modelNames: Object.keys(viewer.exposedModels),
       contracts: viewer.contracts,
@@ -1448,7 +1440,7 @@ it('preserves actual authorization command backpressure while normalizing author
           ...key,
           db,
           sessionName: 'reader',
-          claims: { aggregateId: key.aggregateId, viewerId: 'one' },
+          claims: { aggregateId: key.aggregateId, userId: 'one' },
           aggregateSessionLock: lock,
           executeDirectSystemAggregateCommand: ({ command }) => {
             expect(command).not.toHaveProperty('id');

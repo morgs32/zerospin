@@ -265,7 +265,7 @@ function describeSelectionBindings(
         !Object.hasOwn(identity.fields, placeholder['name'])
       ) {
         throw new Error(
-          `Selection parameter ${placeholder['name']} is not an declared identity field`,
+          `Selection parameter ${placeholder['name']} is not a declared selection field`,
         );
       }
       return { type: 'identity', name: placeholder['name'] };

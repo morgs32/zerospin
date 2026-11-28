@@ -17,7 +17,7 @@
  * diagnostic persistence. Optional telemetry preserves the domain result.
  * SystemRepo issues one-use tickets for Aggregate/Service Actors and Agents from
  * complete validated authority: exact owner release, full lock, actual claims or
- * Origin, Actor path and Node binding. Session and Service Actor identity come
+ * Origin, projection userId and Node binding. Session and Service Actor identity come
  * from the full lock. Agent Node identity binds public observation and resume;
  * Agent sockets neither submit commands nor recover private outcomes.
  * The matching-family DELETE RETURNING spends a ticket before retained-row

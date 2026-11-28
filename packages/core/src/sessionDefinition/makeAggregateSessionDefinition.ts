@@ -15,6 +15,7 @@ import type {
 } from '../contracts/types.ts';
 import { validateContractModels } from '../declaration/validateActorContracts.ts';
 import { VersionSchema } from '../declaration/VersionSchema.ts';
+import { aggregateActorClaimsSchema } from '../identity/actorClaimsSchema.ts';
 import type { IClaimsSchema } from '../identity/types.ts';
 import { assertValidModels } from '../models/assertValidModels.ts';
 import { Model } from '../models/defineModel.ts';
@@ -62,7 +63,7 @@ type IAggregateSessionDefinitionProps = {
   sessionName: string;
   actorName: string;
   actorVersion: number;
-  claimsSchema: IClaimsSchema;
+  claimsSchema?: IClaimsSchema;
   models: IAnyModels;
   aggregateName: string;
   aggregateVersion: number;
@@ -81,9 +82,29 @@ export function makeAggregateSessionDefinition<
         : ITypeError<'Contract keys must match commandName'>;
     };
   },
-) {
+): IAggregateSessionDefinition<
+  P['systemName'],
+  P['aggregateName'],
+  P['sessionName'],
+  P['contracts'],
+  P['models'],
+  P['aggregateVersion'],
+  'claimsSchema' extends keyof P
+    ?
+        | Extract<P['claimsSchema'], IClaimsSchema>
+        | (undefined extends P['claimsSchema']
+            ? typeof aggregateActorClaimsSchema
+            : never)
+    : typeof aggregateActorClaimsSchema
+> & {
+  readonly actorName: P['actorName'];
+  readonly actorVersion: P['actorVersion'];
+};
+export function makeAggregateSessionDefinition(
+  props: IAggregateSessionDefinitionProps,
+): unknown {
   const {
-    claimsSchema,
+    claimsSchema = aggregateActorClaimsSchema,
     sessionName,
     actorName,
     actorVersion,
@@ -154,18 +175,7 @@ export function makeAggregateSessionDefinition<
     );
   }
   const { claimsSchema: _, ...definition } = decodedProps;
-  const sessionDefinition: IAggregateSessionDefinition<
-    P['systemName'],
-    P['aggregateName'],
-    P['sessionName'],
-    P['contracts'],
-    P['models'],
-    P['aggregateVersion'],
-    P['claimsSchema']
-  > & {
-    readonly actorName: P['actorName'];
-    readonly actorVersion: P['actorVersion'];
-  } = {
+  return Object.freeze({
     ...definition,
     aggregateName,
     aggregateVersion,
@@ -177,6 +187,5 @@ export function makeAggregateSessionDefinition<
     contracts: Object.freeze({ ...contracts }),
     models: Object.freeze({ ...models }),
     modelNames: Object.freeze(Object.keys(models)),
-  };
-  return Object.freeze(sessionDefinition);
+  });
 }

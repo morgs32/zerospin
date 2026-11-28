@@ -3,7 +3,6 @@ import { makeZerospinError, mapParseError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import { makeActorSelection } from '../actorAdmission/utils/makeActorSelection.js';
 import { validateAggregateSessionLock } from '../AggregateVersionRepo/authorizeAggregateSession/validateAggregateSessionLock.js';
 import { validateServiceSessionLock } from '../ServiceAccessApi/authorize/authorizeServiceSession/validateServiceSessionLock/validateServiceSessionLock.js';
 import type { ISessionAdmission } from '../SystemRepo/sessionWebSocketTickets/SessionAdmissionSchema.js';
@@ -31,7 +30,7 @@ const decodeClaims = <A extends Readonly<Record<string, unknown>>>(
     }),
   );
 
-/** Prove the requested session and its canonical Actor path against the release's declarations. */
+/** Prove the requested session and its verified user against the release's declarations. */
 export const validateNativeAggregateActorSession = Effect.fn(
   'validateNativeAggregateActorSession',
 )(function* (admission: IAggregateActorSessionAdmission) {
@@ -47,18 +46,8 @@ export const validateNativeAggregateActorSession = Effect.fn(
     sessionName: aggregateSessionLock.sessionName,
     aggregateSessionLock,
   });
-  const claims = yield* decodeClaims(
-    admission.claims,
-    actor.identity.claimsSchema,
-  );
-  const { actorPath } = yield* makeActorSelection({
-    identity: actor.identity,
-    claims,
-  });
-  if (
-    actorPath !== admission.actorPath ||
-    claims.aggregateId !== admission.aggregateId
-  ) {
+  const claims = yield* decodeClaims(admission.claims, actor.claimsSchema);
+  if (claims.aggregateId !== admission.aggregateId) {
     return yield* makeZerospinError('session-websocket-admission-invalid');
   }
 });
@@ -73,15 +62,5 @@ export const validateNativeServiceActorSession = Effect.fn(
     sessionName: serviceSessionLock.sessionName,
     serviceSessionLock,
   });
-  const claims = yield* decodeClaims(
-    admission.claims,
-    actor.identity.claimsSchema,
-  );
-  const { actorPath } = yield* makeActorSelection({
-    identity: actor.identity,
-    claims,
-  });
-  if (actorPath !== admission.actorPath) {
-    return yield* makeZerospinError('session-websocket-admission-invalid');
-  }
+  yield* decodeClaims(admission.claims, actor.claimsSchema);
 });

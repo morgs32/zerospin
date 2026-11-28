@@ -75,11 +75,11 @@ no Actor claims or authentication callbacks; Studio owns administrative access.
 
 AggregateVersionChain fixes `systemId`, `aggregateId`, `aggregateName` and the
 evaluating `aggregateVersion`. Its `actorVersionChainFanoutSubscribers` table
-stores only `actorName`, `actorPath` and `acknowledgedAggregateIndex`; the actor
+stores only `actorName`, `userId` and `acknowledgedAggregateIndex`; the actor
 pair is unique and all three columns are non-null. Validate incoming actorVersion
 against the bound immutable Aggregate release before storing membership or
 progress. Derive actorVersion from that release to reconstruct the complete
-AggregateActorVersionRepo key with the pair and bound Chain owner. Preserve the canonical authored actor path
+AggregateActorVersionRepo key with the pair and bound Chain owner. Preserve the verified userId
 and full owner-qualified identity at RPC boundaries; do not store a full Repo
 name, opaque packed identity, hash or synthetic ID in this actor table.
 
@@ -110,8 +110,8 @@ membership. This representation introduces no availability or retirement policy.
 
 ServiceVersionChain fixes `systemId`, `serviceName` and the evaluating
 `serviceVersion`. Its `actorVersionRepoFanoutSubscribers` table stores exactly
-nonnullable `actorName`, `actorPath` and `acknowledgedServiceIndex`, unique over
-`(actorName, actorPath)`. The bound Service release fixes one actor version per
+nonnullable `actorName`, `userId` and `acknowledgedServiceIndex`, unique over
+`(actorName, userId)`. The bound Service release fixes one actor version per
 actor name: derive it only from `boundServiceRelease.actor[actorName].version`.
 Use that exact version and this Chain's owner fields to reconstruct the complete
 ServiceActorVersionRepo key; store no version, physical Repo name or packed identity.
@@ -125,7 +125,7 @@ in-flight/failed exclusion. Missing authored code fails reconstruction without
 deleting membership or advancing progress, leaving durable alarm retry armed;
 this binding adds no availability filter or retirement policy.
 
-Canonical actor-path validation and exact source/actor/claims/producer privacy
+Verified userId validation and exact source/actor/claims/producer privacy
 remain with the receiving boundaries. Monotonic source acknowledgement can lag
 ServiceActorVersionRepo's materialization head and does not establish its selected
 publication to ServiceActorVersionChain. Caught-up rows remain enrolled. This

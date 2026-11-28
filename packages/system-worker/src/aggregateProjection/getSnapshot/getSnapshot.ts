@@ -11,7 +11,6 @@ import { env } from 'cloudflare:workers';
 import { eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
-import { mapValues } from 'es-toolkit';
 
 import { genesisDispositionChainHash } from '../../aggregateDispositionChainHash/aggregateDispositionChainHash.js';
 import { AggregateActorVersionChains } from '../../repoServices/AggregateActorVersionChains.js';
@@ -76,12 +75,8 @@ export const getSnapshot = Effect.fn('AggregateProjection.getSnapshot')(
     });
     if (
       !('claims' in requested) ||
-      !Object.values(
-        mapValues(
-          view.encodedIdentity,
-          (value, field) => requested.claims[field] === value,
-        ),
-      ).every(Boolean)
+      requested.claims.userId !== key.userId ||
+      requested.claims.aggregateId !== key.aggregateId
     ) {
       return yield* makeZerospinError('projection-state-identity-mismatch');
     }

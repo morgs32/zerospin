@@ -81,7 +81,7 @@ export const AGENT_INSTALLATION_STORAGE_KEY =
   'agent-version-bound-installation-storage';
 export const AGGREGATE_BRANCH_STORAGE_KEY =
   'aggregate-branch-final-page-checkpoint';
-export const ACTOR_RESOURCE_PAGING_STORAGE_KEY = 'actor-resource-paging';
+export const USER_BOUND_ACTOR_STORAGE_KEY = 'user-bound-actor-projections';
 export const SERVICE_BRANCH_STORAGE_KEY = 'service-branch-resource-paging';
 export const ORDINARY_CONTINUATION_STORAGE_KEY =
   'ordinary-continuation-command-history';
@@ -134,7 +134,7 @@ function hasAggregateBranchCheckpointStorage(
 }
 
 /** Prior owners can create materializations until cutover, even without a current actor registration. */
-function hasActorResourcePagingStorage(
+function hasUserBoundActorStorage(
   db: Parameters<typeof preflightAcceptedSystemSpec>[0]['db'],
   marked: boolean,
 ) {
@@ -143,7 +143,8 @@ function hasActorResourcePagingStorage(
   return (
     db.get(sql`SELECT 1 FROM ${repos} WHERE repoType IN (
       'ServiceVersionRepo', 'AggregateVersionRepo', 'ServiceVersionChain', 'AggregateVersionChain',
-      'ServiceActorVersionRepo', 'AggregateActorVersionRepo', 'ServiceActorVersionChain', 'AggregateActorVersionChain'
+      'ServiceActorVersionRepo', 'AggregateActorVersionRepo', 'ServiceActorVersionChain', 'AggregateActorVersionChain',
+      'ServiceActorVersionArchive', 'AggregateActorVersionArchive'
     ) LIMIT 1`) === undefined &&
     db.get(sql`SELECT 1 FROM ${acceptedSystemSpecs} WHERE
       json_type(spec, '$.services') IS NOT 'object' OR json_type(spec, '$.aggregates') IS NOT 'object'
@@ -222,6 +223,16 @@ const SystemRepoBase: ReturnType<
               makeZerospinError('aggregate-branch-storage-reset-required'),
             ),
       ),
+      Effect.andThen(() =>
+        hasUserBoundActorStorage(
+          db,
+          storage.kv.get(USER_BOUND_ACTOR_STORAGE_KEY) === true,
+        )
+          ? Effect.void
+          : Effect.fail(
+              makeZerospinError('actor-user-projection-storage-reset-required'),
+            ),
+      ),
       Effect.andThen(
         preflightAcceptedSystemSpec({
           db,
@@ -233,16 +244,6 @@ const SystemRepoBase: ReturnType<
           hasVersionBoundAgentStorage:
             storage.kv.get(AGENT_INSTALLATION_STORAGE_KEY) === true,
         }),
-      ),
-      Effect.andThen(() =>
-        hasActorResourcePagingStorage(
-          db,
-          storage.kv.get(ACTOR_RESOURCE_PAGING_STORAGE_KEY) === true,
-        )
-          ? Effect.void
-          : Effect.fail(
-              makeZerospinError('actor-resource-paging-storage-reset-required'),
-            ),
       ),
       Effect.asVoid,
       // The native RPC boundary retains the Error message across isolates.
@@ -289,8 +290,8 @@ export class SystemRepo extends SystemRepoBase {
     IAnyError | IZerospinErrorJson
   > {
     return Effect.sync(() => {
-      if (this.ctx.storage.kv.get(ACTOR_RESOURCE_PAGING_STORAGE_KEY) !== true) {
-        this.ctx.storage.kv.put(ACTOR_RESOURCE_PAGING_STORAGE_KEY, true);
+      if (this.ctx.storage.kv.get(USER_BOUND_ACTOR_STORAGE_KEY) !== true) {
+        this.ctx.storage.kv.put(USER_BOUND_ACTOR_STORAGE_KEY, true);
       }
       if (this.ctx.storage.kv.get(AGGREGATE_BRANCH_STORAGE_KEY) !== true) {
         this.ctx.storage.kv.put(AGGREGATE_BRANCH_STORAGE_KEY, true);
@@ -581,13 +582,13 @@ export class SystemRepo extends SystemRepoBase {
           });
         }
         if (
-          !hasActorResourcePagingStorage(
+          !hasUserBoundActorStorage(
             db,
-            kv.get(ACTOR_RESOURCE_PAGING_STORAGE_KEY) === true,
+            kv.get(USER_BOUND_ACTOR_STORAGE_KEY) === true,
           )
         ) {
           return yield* makeZerospinError(
-            'actor-resource-paging-storage-reset-required',
+            'actor-user-projection-storage-reset-required',
           );
         }
         return yield* preflightAcceptedSystemSpec({
@@ -607,10 +608,10 @@ export class SystemRepo extends SystemRepoBase {
     return hasAcceptedSystemSpec(this.db, hash);
   }
 
-  async hasActorResourcePagingStorage(): Promise<boolean> {
-    return hasActorResourcePagingStorage(
+  async hasUserBoundActorStorage(): Promise<boolean> {
+    return hasUserBoundActorStorage(
       this.db,
-      this.ctx.storage.kv.get(ACTOR_RESOURCE_PAGING_STORAGE_KEY) === true,
+      this.ctx.storage.kv.get(USER_BOUND_ACTOR_STORAGE_KEY) === true,
     );
   }
 

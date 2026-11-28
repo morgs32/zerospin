@@ -3,11 +3,9 @@ import { System } from '@zerospin/core/system/System';
 import { makeZerospinError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
 
-import { makeActorSelection } from '../../../actorAdmission/utils/makeActorSelection.js';
-
 import { authenticateServiceClaims } from './utils/authenticateServiceClaims.js';
 
-/** Authenticate one exact service actor and derive its canonical partition path. */
+/** Authenticate one exact service actor and return its verified user. */
 export const admitService = makeFn('ServiceApi.admitService', { root: true })(
   function* (props: {
     serviceName: string;
@@ -31,19 +29,9 @@ export const admitService = makeFn('ServiceApi.admitService', { root: true })(
     if (actor === undefined || actor.version !== actorVersion) {
       return yield* makeZerospinError('actor-version-unsupported');
     }
-    const { claims, encodedClaims } = yield* authenticateServiceClaims({
+    return yield* authenticateServiceClaims({
       actor,
-      authentication: actor.authentication,
       request,
     });
-    const { actorPath } = yield* makeActorSelection({
-      identity: actor.identity,
-      claims,
-    });
-    return {
-      claims: encodedClaims,
-      actorPath,
-      systemName: system.name,
-    };
   },
 );

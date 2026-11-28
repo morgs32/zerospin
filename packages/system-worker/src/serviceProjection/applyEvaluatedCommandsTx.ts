@@ -1,17 +1,14 @@
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { ITx } from '@zerospin/core/drizzle/types';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
+import { resolveServiceActorVersion } from '@zerospin/core/serviceActor/getServiceActorVersion';
 import * as Effect from 'effect/Effect';
-import { mapValues } from 'es-toolkit';
 
+import type { IServiceProjectionKey } from '../ServiceActorVersionChain/serviceActorVersionChainName.js';
 import type { IEvaluatedServiceCommand } from '../ServiceVersionChain/evaluatedServiceCommand.js';
 
 import { applyServiceProjectionCommandsTx } from './applyServiceProjectionCommandsTx.js';
 import { readServiceResources } from './readServiceResources.js';
-import {
-  resolveServiceActorView,
-  type IServiceProjectionKey,
-} from './resolveServiceActorView.js';
 import { serviceProjectionDbConfig } from './serviceProjectionDbConfig.js';
 
 /** Bind actor selection and private ownership to the shared synchronous Service projection commit. */
@@ -26,13 +23,14 @@ export const applyEvaluatedCommandsTx = makeTx(
   },
 ) {
   const { serviceRelease, key } = props;
-  const { encodedIdentity } = yield* resolveServiceActorView(
-    serviceRelease,
+  const actor = yield* resolveServiceActorVersion(
+    { [serviceRelease.version]: serviceRelease },
     key,
   );
   yield* applyServiceProjectionCommandsTx(tx, {
     ...props,
-    readResources: () => readServiceResources(tx, serviceRelease, key),
+    readResources: () =>
+      readServiceResources(tx, serviceRelease, actor, key.userId),
     publish: (output, command) =>
       Effect.gen(function* () {
         const { kind } = command;
@@ -40,12 +38,7 @@ export const applyEvaluatedCommandsTx = makeTx(
           kind === 'actor' &&
           command.actorName === key.actorName &&
           command.actorVersion === key.actorVersion &&
-          Object.values(
-            mapValues(
-              encodedIdentity,
-              (value, field) => command.claims[field] === value,
-            ),
-          ).every(Boolean);
+          command.claims.userId === key.userId;
         const failure =
           ownsResolution && command.outcome.result._tag === 'Failure'
             ? command.outcome.result.failure

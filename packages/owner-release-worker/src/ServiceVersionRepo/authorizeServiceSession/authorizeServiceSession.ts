@@ -63,7 +63,7 @@ export const authorizeServiceSession = makeFn(
         yield* Effect.context<unknown>();
 
       const decodedClaims = yield* Schema.decodeUnknownEffect(
-        actor.identity.claimsSchema,
+        actor.claimsSchema,
       )(claims, { onExcessProperty: 'error' }).pipe(
         mapParseError({
           code: 'authorization-claims-invalid',

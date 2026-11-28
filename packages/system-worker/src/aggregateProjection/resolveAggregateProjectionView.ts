@@ -6,8 +6,6 @@ import { System } from '@zerospin/core/system/System';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import { resolveActorIdentity } from './resolveActorIdentity/resolveActorIdentity.js';
-
 const aggregateKey = {
   systemId: Schema.NonEmptyString,
   aggregateId: Schema.NonEmptyString,
@@ -19,7 +17,7 @@ export const AggregateProjectionKeySchema = Schema.Union([
     ...aggregateKey,
     actorName: Schema.NonEmptyString,
     actorVersion: VersionSchema,
-    actorPath: Schema.NonEmptyString,
+    userId: Schema.String,
   }),
   Schema.Struct({
     ...aggregateKey,
@@ -49,23 +47,17 @@ export const resolveAggregateProjectionView = Effect.fn(
       sessionName: agent.sessionName,
       selections: agent.selections,
       selectionBindings: {},
-      encodedIdentity: {},
     };
   }
   const actor = yield* resolveAggregateActorVersion(
     { [aggregateRelease.version]: aggregateRelease },
     key,
   );
-  const { selectionBindings, encodedIdentity } = yield* resolveActorIdentity({
-    actor,
-    actorPath: key.actorPath,
-  });
   return {
     kind: 'actor' as const,
     exposedModels: actor.exposedModels,
     requireReferenceClosure: true,
     selections: actor.capturedSelections,
-    selectionBindings,
-    encodedIdentity,
+    selectionBindings: { userId: key.userId, aggregateId: key.aggregateId },
   };
 });

@@ -65,7 +65,7 @@ const original = Schema.decodeUnknownSync(EncodedServiceCommandSchema)({
   kind: 'actor',
   actorName: 'operator',
   actorVersion: 1,
-  claims: { viewerId: 'one', department: 'billing' },
+  claims: { userId: 'one', department: 'billing' },
   nodeId: 'node_external',
   sessionName: 'operator',
   pushIndex: 1,

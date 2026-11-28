@@ -14,11 +14,11 @@ export const aggregateActorVersionArchiveName = {
     aggregateVersion: VersionFromStringSchema,
     actorName: Schema.String,
     actorVersion: VersionFromStringSchema,
-    actorPath: Schema.String,
+    userId: Schema.fromJsonString(Schema.String),
     firstAggregateIndex: VersionFromStringSchema,
   }),
   namePattern: RoutePattern.parse(
-    '/:systemId/:aggregateId/:aggregateName/:aggregateVersion/:actorName/:actorVersion/:actorPath/:firstAggregateIndex',
+    '/:systemId/:aggregateId/:aggregateName/:aggregateVersion/:actorName/:actorVersion/:userId/:firstAggregateIndex',
   ),
 };
 

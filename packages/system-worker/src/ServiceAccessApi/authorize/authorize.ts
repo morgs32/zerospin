@@ -48,11 +48,8 @@ export const authorize = rpcMethod({
   function* (validated) {
     const { sessionName, serviceSessionLock, expectedClaims } = validated;
     const access = yield* Initialized;
-    const { admitted } = access;
-    if (
-      expectedClaims !== undefined &&
-      !isEqual(expectedClaims, admitted.claims)
-    ) {
+    const { claims } = access;
+    if (expectedClaims !== undefined && !isEqual(expectedClaims, claims)) {
       return yield* makeZerospinError({
         code: 'session-claims-mismatch',
         message: 'Expected claims do not match admitted session claims',
@@ -66,7 +63,6 @@ export const authorize = rpcMethod({
         makeZerospinError({ code: 'service-actor-target-mismatch' }),
       );
     }
-    const claims = admitted.claims;
     yield* requireDevelopmentSystemReady();
     const admittedLock = yield* authorizeServiceSession({
       systemId: env.ZEROSPIN_SYSTEM_ID,
@@ -83,7 +79,6 @@ export const authorize = rpcMethod({
       serviceName: access.serviceName,
       systemId: env.ZEROSPIN_SYSTEM_ID,
       claims,
-      actorPath: admitted.actorPath,
     };
   },
   {

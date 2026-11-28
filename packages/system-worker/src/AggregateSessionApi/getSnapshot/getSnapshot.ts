@@ -42,7 +42,7 @@ export const getSnapshot = rpcMethod({
         aggregateName: authResults.aggregateName,
         actorName: authResults.actorName,
         actorVersion: authResults.actorVersion,
-        actorPath: authResults.actorPath,
+        userId: authResults.claims.userId,
       },
     });
     return yield* Effect.promise(() =>

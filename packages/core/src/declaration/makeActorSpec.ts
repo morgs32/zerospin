@@ -1,0 +1,42 @@
+import * as Schema from 'effect/Schema';
+
+import type { IAnyAggregateActorRelease } from '../aggregateActor/types.ts';
+import type { IContractRelease } from '../contracts/types.ts';
+import type { IAnyServiceActorRelease } from '../serviceActor/types.ts';
+import { projectModelSpec } from '../system/project/projectModelSpec.ts';
+import { projectSortedRecord } from '../system/project/projectSortedRecord.ts';
+
+import type { IActorSpec } from './ReleaseSpecSchemas.ts';
+
+type IActorSpecDeclaration = Pick<
+  IAnyAggregateActorRelease | IAnyServiceActorRelease,
+  | 'name'
+  | 'version'
+  | 'contracts'
+  | 'exposedModels'
+  | 'claimsSchema'
+  | 'authentication'
+  | 'capturedSelections'
+>;
+
+export function makeActorSpec(actor: IActorSpecDeclaration): IActorSpec {
+  return {
+    name: actor.name,
+    version: actor.version,
+    contracts: projectSortedRecord(
+      actor.contracts,
+      (contract: IContractRelease) => contract.version,
+    ),
+    exposedModels: projectSortedRecord(actor.exposedModels, projectModelSpec),
+    authentication: {
+      credentialsJsonSchema: Schema.toJsonSchemaDocument(
+        actor.authentication.credentialsSchema,
+      ),
+      claimsJsonSchema: Schema.toJsonSchemaDocument(actor.claimsSchema),
+    },
+    selections: projectSortedRecord(actor.capturedSelections, selection => ({
+      modelName: selection.model.modelName,
+      definition: selection.definition,
+    })),
+  };
+}

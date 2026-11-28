@@ -1,5 +1,4 @@
 import { makeAggregateSessionDefinition } from '@zerospin/browser';
-import * as Schema from 'effect/Schema';
 
 import { avatarV1 } from './avatarV1';
 import { updateUsernameV1 } from './updateUsernameV1';
@@ -12,10 +11,6 @@ export const avatarSession = makeAggregateSessionDefinition({
   actorName: 'user',
   actorVersion: 2,
   sessionName: 'avatar',
-  claimsSchema: Schema.Struct({
-    userId: Schema.String,
-    aggregateId: Schema.String,
-  }),
   models: { user: userV1, avatar: avatarV1 },
   contracts: { updateUsername: updateUsernameV1 },
 });

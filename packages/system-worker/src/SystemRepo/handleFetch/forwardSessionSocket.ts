@@ -8,6 +8,14 @@ import {
 } from '../../ownerOperations/releaseRepoNamespaces.js';
 import type { ISessionAdmission } from '../sessionWebSocketTickets/SessionAdmissionSchema.js';
 
+/** Headers carry bytes; escape UTF-16 code units so every verified claim survives the upgrade. */
+function encodeClaimsHeader(claims: Readonly<Record<string, unknown>>) {
+  return JSON.stringify(claims).replace(
+    /[^\x20-\x7e]/g,
+    char => '\\u' + char.charCodeAt(0).toString(16).padStart(4, '0'),
+  );
+}
+
 /** Derive the sole destination from spent admission, synthesize trusted headers, then forward outside SQL. */
 export const forwardSessionSocket = Effect.fn(
   'SystemRepo.forwardSessionSocket',
@@ -67,7 +75,7 @@ export const forwardSessionSocket = Effect.fn(
                 serviceVersion: admission.serviceVersion,
                 actorName: admission.serviceSessionLock.actorName,
                 actorVersion: admission.serviceSessionLock.actorVersion,
-                actorPath: admission.actorPath,
+                userId: admission.claims.userId,
               },
             });
             headers.set(
@@ -79,8 +87,10 @@ export const forwardSessionSocket = Effect.fn(
               'x-zerospin-service-version',
               String(admission.serviceVersion),
             );
-            headers.set('x-zerospin-actor-path', admission.actorPath);
-            headers.set('x-zerospin-claims', JSON.stringify(admission.claims));
+            headers.set(
+              'x-zerospin-claims',
+              encodeClaimsHeader(admission.claims),
+            );
             headers.set(
               'x-zerospin-session-name',
               admission.serviceSessionLock.sessionName,
@@ -107,7 +117,7 @@ export const forwardSessionSocket = Effect.fn(
                         admission.aggregateSessionLock.origin.actorName,
                       actorVersion:
                         admission.aggregateSessionLock.origin.actorVersion,
-                      actorPath: admission.actorPath,
+                      userId: admission.claims.userId,
                     },
                   })
                 : yield* getAggregateAgentVersionChain({
@@ -122,7 +132,7 @@ export const forwardSessionSocket = Effect.fn(
             if (admission.kind === 'aggregateActor') {
               headers.set(
                 'x-zerospin-claims',
-                JSON.stringify(admission.claims),
+                encodeClaimsHeader(admission.claims),
               );
             } else {
               headers.set(

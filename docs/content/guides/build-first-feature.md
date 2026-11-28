@@ -124,17 +124,17 @@ Use the [full contract](https://github.com/morgs32/zerospin/blob/main/examples/t
 
 ## 4. Give the actor an identity and selected view
 
-`src/humanActorV1.ts` creates a query database containing `game`, then an actor identity whose path is `/:aggregateId/:instanceId`. Its authentication verifies the guest token and checks that the requested game belongs to its subject. Its selection is:
+`src/humanActorV1.ts` creates a query database containing `game`, and declares the additional authenticated `instanceId` claim used by command guards. Its authentication verifies the guest token and checks that the requested game belongs to its subject. The game row ID is derived from the verified Aggregate address. The selection uses that expression:
 
 ```ts title="src/humanActorV1.ts — selected game"
 selections: {
   game: db.query.game.findMany({
-    where: { id: { eq: identity.sql.placeholder('instanceId') } },
+    where: { RAW: (row, { eq }) => eq(row.id, aggregateGameId) },
   }),
 },
 ```
 
-Here `db`, `identity`, and the registered contracts are the named definitions in the [complete actor file](https://github.com/morgs32/zerospin/blob/main/examples/tic-tac-toe/src/humanActorV1.ts). The actor exposes `{ createGame, playX, playExternalOMove }`. For identity-provider integration, follow [Authentication](/guides/authenticate).
+Here `db`, `aggregateGameId`, and the registered contracts are the named definitions in the [complete actor file](https://github.com/morgs32/zerospin/blob/main/examples/tic-tac-toe/src/humanActorV1.ts). The Actor exposes `createGame` and `playX`. For identity-provider integration, follow [Authentication](/guides/authenticate).
 
 ## 5. Register the owner and System
 

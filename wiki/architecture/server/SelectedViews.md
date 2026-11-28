@@ -1,6 +1,6 @@
 ---
 title: Selected resources, history and session delivery
-updated: 2026-11-17
+updated: 2026-11-27
 sources:
   - path: packages/system-worker/src/AggregateActorVersionRepo/AggregateActorVersionRepo.ts
     sha: 6a308aab10934ebbf244d64525c81523a86ac02b
@@ -15,11 +15,11 @@ sources:
     sha: 15f052634d92bad08d4ff136aa310f1478086a5d
     lines: 60-73
   - path: packages/system-worker/src/AggregateVersionChain/AggregateVersionChain.ts
-    sha: c4457de7bf563ead491a264cad5e80012ea97d79
+    sha: 24e368ae0ad9917aef12f4c7d9ac7beb6f8a7dbc
     lines: 115-215
   - path: packages/system-worker/src/aggregateProjection/applyEvaluatedCommands/applyEvaluatedCommandsTx.ts
-    sha: 77303bf1095e07d3f1b9a0efbef30733b3d0fbcd
-    lines: 37-147
+    sha: 12c58429fe7297535e4953a7267a10ea29a5a741
+    lines: 36-142
   - path: packages/system-worker/src/aggregateProjection/makeExposedCommandOutbox.ts
     sha: 9a45098e63c73f603635988e4e05a01147ff8993
     lines: 89-104
@@ -27,11 +27,11 @@ sources:
     sha: 3427de62a9137ae28637611c71dbdf36adb872ba
     lines: 42-89
   - path: packages/system-worker/src/aggregateProjection/resolveAggregateProjectionView.ts
-    sha: d3f54036a43d353fa7bc31e1ce4093a3e5a90c09
-    lines: 13-70
-  - path: packages/system-worker/src/serviceProjection/resolveServiceActorView.ts
-    sha: c9fec637341113fac912b7e312fb6db9e9d76d73
-    lines: 9-71
+    sha: 711c6a1ff6cb4b6297fd37cf4be976bd4ae8742f
+    lines: 11-62
+  - path: packages/system-worker/src/serviceProjection/readServiceResources.ts
+    sha: 35ca40b649b0a986ad19d80aae50c6b65087d8a5
+    lines: 14-20
   - path: packages/system-worker/src/serviceAgentProjection/resolveServiceAgentView.ts
     sha: 8990bc42bb9853dfd4174dab2cb03ad125200637
     lines: 9-36
@@ -39,35 +39,35 @@ sources:
     sha: 717818f7ab4092629f8ede39256a37670b9da93e
     lines: 48-126
   - path: packages/system-worker/src/serviceProjection/applyEvaluatedCommandsTx.ts
-    sha: 9b3c51aee629ee35babf64ea27087d7fcc16abe7
-    lines: 27-102
+    sha: d51f1bda7a1fddfac69db6612e7a6c5281a52b0e
+    lines: 24-67
   - path: packages/system-worker/src/serviceAgentProjection/applyEvaluatedCommands.ts
     sha: 695438853850e80d9414f09e0f52dfee99806462
     lines: 15-45
   - path: packages/system-worker/src/ServiceActorVersionChain/appendExposedCommands.ts
-    sha: 417552f0087212031cf323ee7b0aecf1d8ef5f18
+    sha: 0bb8669df160fe36431f2137a9d3d7979173c3c6
     lines: 55-94
   - path: packages/system-worker/src/ServiceAgentVersionChain/serviceAgentVersionChainDbConfig.ts
     sha: 28b66546dc20d2939e5d3bfec5023d75f82550a0
     lines: 6-13
   - path: packages/system-worker/src/ServiceVersionChain/ServiceVersionChain.ts
-    sha: bb113537ea60275ef660b738b524e8b4edecce31
+    sha: c2fd8d3825e1fc4669de255f2c58c54b82e39c8d
     lines: 120-225
   - path: packages/system-worker/src/aggregateProjection/getSnapshot/getSnapshot.ts
-    sha: 7f34606c2beaf270ffe2f92dd8e5fc690b63aef2
-    lines: 41-250
+    sha: bdef83f2e0b96560d8e516a41354fa197520eb8e
+    lines: 40-245
   - path: packages/system-worker/src/serviceProjection/captureServiceSnapshot.ts
-    sha: 4921bd7981e4c5cc8fcc6f4370bed4be3a785214
-    lines: 95-145
+    sha: c4fd975dc49bb1fd2a1888a308b547363f611f13
+    lines: 72-126
   - path: packages/system-worker/src/serviceAgentProjection/captureServiceAgentSnapshot.ts
     sha: e85eb27584406e24fe88833a2511ec0ee998b001
     lines: 71-105
   - path: packages/system-worker/src/aggregateSessionChain/readAggregateConnectionCapabilities.ts
-    sha: 0f14d400296f6a20edd050abd131c999730ec77a
-    lines: 28-138
+    sha: 354dec68077dbf334b91b27fde33b3c94a3b4f36
+    lines: 27-131
   - path: packages/system-worker/src/ServiceActorVersionChain/readServiceConnectionCapabilities.ts
-    sha: 91c450eeef8e1715f93fbf51dd37af0baaa88bd1
-    lines: 29-133
+    sha: 70f6d52dd6b53613f78c8a916f29382c39b54b00
+    lines: 26-120
   - path: packages/system-worker/src/ServiceAgentVersionChain/connection.ts
     sha: 00f09a6dea2d9ff0c7c50306d2db5a2e901dcec7
     lines: 44-74
@@ -75,7 +75,7 @@ sources:
     sha: 3388e74ac71fb817aa2c3f36589ebc0370d520fc
     lines: 22-79
   - path: packages/system-worker/src/ServiceActorVersionChain/onMessage/admitServiceSocketCommand.ts
-    sha: 4c10a999be0f487d8e2c4893689ada4778211eba
+    sha: 30bb18dd1c38741503284b5224e57c4a8fc14c31
     lines: 19-88
   - path: packages/system-worker/src/aggregateSessionChain/onMessage/replayAggregateSocketCommands.ts
     sha: 6df3bb0da8cebd377e3248869db2070212625734
@@ -93,20 +93,20 @@ sources:
     sha: 755e7107c84953509635121170c905d821c2b453
     lines: 28-46
   - path: packages/system-worker/src/SystemRepo/handleFetch/forwardSessionSocket.ts
-    sha: 43b3bae87c178f6923b91f1b7e245518c3ebd0b0
-    lines: 120-138
+    sha: 3e5701b39c6d30025974118fd4c8d796f4080dd3
+    lines: 130-148
   - path: packages/system-worker/src/aggregateSessionChain/onConnect/onConnect.ts
-    sha: 7bfc3e9b69c8a0d3253a6a3c38f4daf10895e8a1
-    lines: 44-104
+    sha: c51160d690ae99075fd3044342ee934ed8bf558a
+    lines: 44-108
   - path: packages/system-worker/src/aggregateSessionChain/connectionState.ts
     sha: 1d504c5fc6189d7e3e82c181de61cc8ac59fe097
     lines: 10-47
   - path: packages/system-worker/src/AggregateActorVersionChain/AggregateActorHistory.ts
-    sha: 485d9732bc00d5640ac152cc5d3c4f83dafeef63
+    sha: ad7cb96f265aa7fb49000c953dc023563ec2e1d4
     lines: 1-623
   - path: packages/system-worker/src/ServiceActorVersionChain/ServiceActorHistory.ts
-    sha: 539973e120dde48a5a6b2d1d6a5b230e00b66e73
-    lines: 1-630
+    sha: eeb7e2d3dd44210008d2ff82f1f4ff5f9c0488a2
+    lines: 1-632
   - path: packages/system-worker/src/AggregateActorVersionChain/aggregateActorVersionChainMigratableDORepoConfig.ts
     sha: 7ba6015c936c24c6a993eb7f31d859c07ae11bcc
     lines: 7-12
@@ -141,8 +141,8 @@ sequenceDiagram
 1. Deliver complete evaluated commands from immutable release history to the exact projection identity.
    - [`AggregateVersionChain.ts:115-155`](../../../packages/system-worker/src/AggregateVersionChain/AggregateVersionChain.ts#L115-L155) — validates Actor version against the bound release and reconstructs the receiving key from Actor name/path.
 2. Check fresh Actor publication capacity, then commit resources, selected output and checkpoint in one synchronous page transaction.
-   - [`applyEvaluatedCommandsTx.ts:38-105`](../../../packages/system-worker/src/aggregateProjection/applyEvaluatedCommands/applyEvaluatedCommandsTx.ts#L38-L105) — validates each evaluated command, replays new contiguous Actor positions and computes selected output.
-   - [`applyEvaluatedCommandsTx.ts:101-146`](../../../packages/system-worker/src/aggregateProjection/applyEvaluatedCommands/applyEvaluatedCommandsTx.ts#L101-L146) — inserts the selected delta and private resolution, then updates `materializationHead` within the same transaction.
+   - [`applyEvaluatedCommandsTx.ts:37-104`](../../../packages/system-worker/src/aggregateProjection/applyEvaluatedCommands/applyEvaluatedCommandsTx.ts#L37-L104) — validates each evaluated command, replays new contiguous Actor positions and computes selected output.
+   - [`applyEvaluatedCommandsTx.ts:100-141`](../../../packages/system-worker/src/aggregateProjection/applyEvaluatedCommands/applyEvaluatedCommandsTx.ts#L100-L141) — inserts the selected delta and private resolution, then updates `materializationHead` within the same transaction.
 3. Return after projection commitment, independently of selected-history delivery.
    - [`AggregateActorVersionRepo.ts:109-159`](../../../packages/system-worker/src/AggregateActorVersionRepo/AggregateActorVersionRepo.ts#L109-L159) — holds publication recovery around the resource transaction and schedules outgoing delivery on every exit.
 4. Publish the complete frozen message outside SQL to its matching Chain.
@@ -152,20 +152,20 @@ sequenceDiagram
 
 ## Identity, selection and transaction ownership
 
-Aggregate Actor view identity is `{ systemId, aggregateName, aggregateId, aggregateVersion, actorName, actorVersion, actorPath }`. Service Actor identity omits the Aggregate instance and instead binds `{ systemId, serviceName, serviceVersion, actorName, actorVersion, actorPath }`. Session name, full claims and Node producer identify private completion and connections; they do not create another resource owner. Actor path decoding yields SQL `selectionBindings`; its canonical re-encoding yields `encodedIdentity` for partition checks. Neither replaces full encoded claims.
+An Aggregate Actor projection key is `{ systemId, aggregateName, aggregateId, aggregateVersion, actorName, actorVersion, userId }`. A Service Actor projection key is `{ systemId, serviceName, serviceVersion, actorName, actorVersion, userId }`. These addresses supply the SQL bindings when a projection opens or resumes. Session name, full verified claims and Node producer identify private completion and connections inside that projection.
 
-- [`resolveAggregateProjectionView.ts:13-70`](../../../packages/system-worker/src/aggregateProjection/resolveAggregateProjectionView.ts#L13-L70) — declares both Aggregate keys and resolves exact release-selected exposure and captured selections.
-- [`resolveServiceActorView.ts:9-71`](../../../packages/system-worker/src/serviceProjection/resolveServiceActorView.ts#L9-L71) — decodes the route, constructs selection bindings and refuses a noncanonical path.
+- [`resolveAggregateProjectionView.ts:11-62`](../../../packages/system-worker/src/aggregateProjection/resolveAggregateProjectionView.ts#L11-L62) — declares both Aggregate keys and resolves exact release-selected exposure and captured selections.
+- [`readServiceResources.ts:14-20`](../../../packages/system-worker/src/serviceProjection/readServiceResources.ts#L14-L20) — binds the verified userId to the Service Actor’s captured selections.
 
 Agent view identities retain both enclosing owner version and `agentVersion`: Aggregate adds `aggregateId`; Service has no Aggregate instance. Agent selection and readable models come from that exact registered Agent release. Automation selection is separate from declaring an observable Agent.
 
-- [`resolveAggregateProjectionView.ts:24-56`](../../../packages/system-worker/src/aggregateProjection/resolveAggregateProjectionView.ts#L24-L56) — retains `agentVersion` and resolves Agent models/selections independently of Actor claims.
+- [`resolveAggregateProjectionView.ts:22-53`](../../../packages/system-worker/src/aggregateProjection/resolveAggregateProjectionView.ts#L22-L53) — retains `agentVersion` and resolves Agent models/selections independently of Actor claims.
 - [`resolveServiceAgentView.ts:9-36`](../../../packages/system-worker/src/serviceAgentProjection/resolveServiceAgentView.ts#L9-L36) — validates the full Agent key and resolves its exact Service owner.
 
 Each Actor projection stores authored rows plus framework row fields, a singleton checkpoint (`aggregateIndex` or `serviceIndex`, `dispositionChainHash`) and complete pending publication. Full canonical release resources support relational and `where.RAW` selection dependencies that cannot be enumerated safely. Only selected envelopes cross the snapshot/delta boundary. Actor projection validates complete evaluated commands, skips committed positions after validation, preserves sparse authored model-operation indexes and applies model mutations at the parent's `outcome.finalizedAt`. It evaluates no command program and dispatches no outgoing operation. Failure and empty selected deltas still produce one history position.
 
 - [`applyServiceProjectionCommandsTx.ts:48-128`](../../../packages/system-worker/src/serviceProjection/applyServiceProjectionCommandsTx.ts#L48-L126) — validates contiguous Service output/hash, applies model members, computes selected changes and advances the checkpoint in its caller transaction.
-- [`applyEvaluatedCommandsTx.ts:61-102`](../../../packages/system-worker/src/serviceProjection/applyEvaluatedCommandsTx.ts#L61-L102) — binds Service Actor selection and complete private publication to that transaction.
+- [`applyEvaluatedCommandsTx.ts:54-67`](../../../packages/system-worker/src/serviceProjection/applyEvaluatedCommandsTx.ts#L54-L67) — binds Service Actor selection and complete private publication to that transaction.
 - [`applyEvaluatedCommands.ts:15`](../../../packages/system-worker/src/serviceAgentProjection/applyEvaluatedCommands.ts#L15) — replays model operations and queues selected changes with the Service Agent projection checkpoint.
 
 AggregateAgentVersionRepo and ServiceAgentVersionRepo materialize owner history and compute the selected delta for their Agent. Agent Nodes install a selected snapshot and subscribe from its checkpoint.
@@ -186,10 +186,10 @@ page still acknowledges without awaiting its own publication.
 
 Selected Actor public history has five fields: canonical admitted command `id`, command name, selected `delta`, family position and `dispositionChainHash`. Complete admitted input and canonical `outcome: { result: Success | Failure, finalizedAt }` remain in VersionChain history. Actor publication additionally carries nullable `commandResolution: { nodeId, pushIndex, sessionName, claims, failure }`; its retained child contains required Node, push index, session and full original encoded claims plus nullable public failure. Actor name/version come from the bound projection key. `applyEvaluatedCommandsTx` passes this same complete nullable resolution through pending publication, retained history and live broadcast, without rebuilding a nested Actor identity. Public insertion seals that child or its absence. A covered retry cannot add or replace it. Agent history carries the public selected transition and its checkpoint.
 
-- [`applyEvaluatedCommandsTx.ts:107-141`](../../../packages/system-worker/src/aggregateProjection/applyEvaluatedCommands/applyEvaluatedCommandsTx.ts#L107-L141) — constructs and passes one complete nullable resolution without rebuilding Actor identity.
-- [`applyEvaluatedCommandsTx.ts:101-146`](../../../packages/system-worker/src/aggregateProjection/applyEvaluatedCommands/applyEvaluatedCommandsTx.ts#L101-L146) — retains that resolution with selected output and checkpoint in the resource transaction.
+- [`applyEvaluatedCommandsTx.ts:106-136`](../../../packages/system-worker/src/aggregateProjection/applyEvaluatedCommands/applyEvaluatedCommandsTx.ts#L106-L136) — constructs and passes one complete nullable resolution without rebuilding Actor identity.
+- [`applyEvaluatedCommandsTx.ts:100-141`](../../../packages/system-worker/src/aggregateProjection/applyEvaluatedCommands/applyEvaluatedCommandsTx.ts#L100-L141) — retains that resolution with selected output and checkpoint in the resource transaction.
 - [`AggregateActorHistory.ts:547-622`](../../../packages/system-worker/src/AggregateActorVersionChain/AggregateActorHistory.ts#L547-L622) — returns complete newly committed public/private publications for post-commit live broadcast.
-- [`ServiceActorHistory.ts:399-437`](../../../packages/system-worker/src/ServiceActorVersionChain/ServiceActorHistory.ts#L399-L437) — validates Service publication and commits only fresh positions before returning broadcasts.
+- [`ServiceActorHistory.ts:401-439`](../../../packages/system-worker/src/ServiceActorVersionChain/ServiceActorHistory.ts#L401-L439) — validates Service publication and commits only fresh positions before returning broadcasts.
 - [`serviceAgentVersionChainDbConfig.ts:6-13`](../../../packages/system-worker/src/ServiceAgentVersionChain/serviceAgentVersionChainDbConfig.ts#L6-L13) — retains public Agent history and Node delivery acknowledgement only.
 
 A selected Chain publication acknowledgement permits deletion of its projection Repo's pending delivery. Actor Archive acknowledgement separately permits relocating covered local public/private copies while preserving complete logical history. A lost acknowledgement repeats the frozen message rather than recomputing a delta from newer resources. VersionChain subscriber acknowledgement advances only the source subscriber cursor; it may lag a committed projection after a lost reply. Actor subscribers store name/path plus acknowledgement and derive Actor version from the bound release. Agent subscribers retain name/version plus acknowledgement. Catch-up/enrollment and independent retry are detailed in [Delivery and recovery](./DeliveryAndRecovery.md#fanout-catch-up-and-enrollment).
@@ -197,7 +197,7 @@ A selected Chain publication acknowledgement permits deletion of its projection 
 Actor publication acknowledgement proves position coverage, not equality with retry bytes. AAVR/SAVR freezes one immutable publication per contiguous position alongside resource changes; AAVC/SAVC trusts that bound producer and uses its durable logical head for covered retries. Structurally valid changed retries are ignored without insertion, broadcast or an Archive lookup. Physical Archive append still compares complete pairs exactly. Source binding, fixed-shape validation and fresh-position continuity remain required.
 
 - [`AggregateActorHistory.ts:547-622`](../../../packages/system-worker/src/AggregateActorVersionChain/AggregateActorHistory.ts#L547-L622) — acknowledges covered Aggregate positions from the local head while committing only new publications.
-- [`ServiceActorHistory.ts:399-437`](../../../packages/system-worker/src/ServiceActorVersionChain/ServiceActorHistory.ts#L399-L437) — applies the same coverage contract to the complete offered Service range.
+- [`ServiceActorHistory.ts:401-439`](../../../packages/system-worker/src/ServiceActorVersionChain/ServiceActorHistory.ts#L401-L439) — applies the same coverage contract to the complete offered Service range.
 
 - [`AggregateVersionChain.ts:121-145`](../../../packages/system-worker/src/AggregateVersionChain/AggregateVersionChain.ts#L121-L145) — stores Actor name/path and checks release-derived version before membership changes.
 - [`AggregateVersionChain.ts:197-215`](../../../packages/system-worker/src/AggregateVersionChain/AggregateVersionChain.ts#L197-L215) — retains Agent name/version identity and available release bindings.
@@ -217,39 +217,39 @@ Their fixed history schemas initialize independently of current authored declara
 - [`serviceActorVersionChainMigratableDORepoConfig.ts:5-10`](../../../packages/system-worker/src/ServiceActorVersionChain/serviceActorVersionChainMigratableDORepoConfig.ts#L5-L10) — supplies the fixed Service Actor history database independently of the current release registry.
 
 - [`AggregateActorHistory.ts:382-480`](../../../packages/system-worker/src/AggregateActorVersionChain/AggregateActorHistory.ts#L382-L480) — captures local publications before querying immutable Archive ranges and applies row/byte bounds.
-- [`ServiceActorHistory.ts:438-515`](../../../packages/system-worker/src/ServiceActorVersionChain/ServiceActorHistory.ts#L438-L515) — captures local resolution progress before awaiting bounded Archive summaries.
+- [`ServiceActorHistory.ts:440-517`](../../../packages/system-worker/src/ServiceActorVersionChain/ServiceActorHistory.ts#L440-L517) — captures local resolution progress before awaiting bounded Archive summaries.
 
 ## Captured snapshots and private progress
 
 Aggregate Actor snapshot requests and responses carry `actorName`, `actorVersion` and full actual `claims` directly. Aggregate Agent snapshot requests use the separate `IAggregateAgentProjectionSnapshotRequest` with `origin: IAgentOrigin`, and public Agent responses retain that Agent identity. Neither route constructs a combined Actor/Agent session-origin value.
 
 - [`types.ts:28-46`](../../../packages/system-worker/src/aggregateProjection/types.ts#L28-L46) — declares separate Actor and Agent snapshot requests.
-- [`getSnapshot.ts:41-248`](../../../packages/system-worker/src/aggregateProjection/getSnapshot/getSnapshot.ts#L41-L248) — returns direct Actor fields/private prefix or the separate Agent Origin/public snapshot.
+- [`getSnapshot.ts:40-243`](../../../packages/system-worker/src/aggregateProjection/getSnapshot/getSnapshot.ts#L40-L243) — returns direct Actor fields/private prefix or the separate Agent Origin/public snapshot.
 
 Snapshot procedures read current committed projection state; they do not force VersionRepo execution or source-tip replay. Aggregate snapshots use `readSelectedResourcesAndCheckpoint` to read selected resources and checkpoint N synchronously. Service snapshots use a synchronous read transaction. Pending publication drains through N after the local read, then the Chain verifies exactly N’s retained hash. A newer publication cannot relabel captured resources. For Actors the imported position is the first valid checkpoint, including zero when the source was at genesis. Actor capture additionally reads its entitled private prefix bounded by N; Agent capture returns public resources/checkpoint only.
 
-- [`getSnapshot.ts:88-167`](../../../packages/system-worker/src/aggregateProjection/getSnapshot/getSnapshot.ts#L88-L167) — captures Aggregate resources, publishes through the captured position, checks its hash and reads the Actor prefix only through that position.
-- [`getSnapshot.ts:198-248`](../../../packages/system-worker/src/aggregateProjection/getSnapshot/getSnapshot.ts#L198-L248) — Agent capture returns the public snapshot without a private-prefix read.
-- [`captureServiceSnapshot.ts:95-145`](../../../packages/system-worker/src/serviceProjection/captureServiceSnapshot.ts#L95-L145) — captures Service resources under the admitted model selection, verifies exact publication and requests the bounded private prefix.
+- [`getSnapshot.ts:83-162`](../../../packages/system-worker/src/aggregateProjection/getSnapshot/getSnapshot.ts#L83-L162) — captures Aggregate resources, publishes through the captured position, checks its hash and reads the Actor prefix only through that position.
+- [`getSnapshot.ts:193-243`](../../../packages/system-worker/src/aggregateProjection/getSnapshot/getSnapshot.ts#L193-L243) — Agent capture returns the public snapshot without a private-prefix read.
+- [`captureServiceSnapshot.ts:72-126`](../../../packages/system-worker/src/serviceProjection/captureServiceSnapshot.ts#L72-L126) — captures Service resources under the admitted model selection, verifies exact publication and requests the bounded private prefix.
 - [`captureServiceAgentSnapshot.ts:71-105`](../../../packages/system-worker/src/serviceAgentProjection/captureServiceAgentSnapshot.ts#L71-L105) — captures and verifies the Service Agent public snapshot with no private completion.
 
 Aggregate private progress first requires the requested Actor name/version to match the bound projection key, then compares every bounded Node resolution with the exact session and full actual claims and requires consecutive pushes from one. An Agent projection cannot request private Node recovery. Service's scalar reader checks the bound Actor name/version, nonnegative safe cursors and full structural claims/session equality across **all** bounded Node rows, including those before the requested offset. Positive validated pushes satisfy `COUNT(*) = COUNT(DISTINCT pushIndex) = MAX(pushIndex)`. Null Node permits only offset zero; an unknown Node resolves through zero at offset zero; an offset beyond the proved prefix fails. Public payload decoding and selected-model filtering belong to actual replay readers, not this scalar proof.
 
 - [`AggregateActorHistory.ts:481-546`](../../../packages/system-worker/src/AggregateActorVersionChain/AggregateActorHistory.ts#L481-L546) — validates the bound Actor and all local/archived resolution fragments through the captured Aggregate bound.
-- [`ServiceActorHistory.ts:438-515`](../../../packages/system-worker/src/ServiceActorVersionChain/ServiceActorHistory.ts#L438-L515) — validates all bounded Service resolution fragments, historical ownership and contiguous private progress.
+- [`ServiceActorHistory.ts:440-517`](../../../packages/system-worker/src/ServiceActorVersionChain/ServiceActorHistory.ts#L440-L517) — validates all bounded Service resolution fragments, historical ownership and contiguous private progress.
 
 ## Connections, replay and disposal
 
 Actor Chains retain compact `connectionLocks` (`connectionId`, `contractVersions`, `modelNames`) after full lock admission. Aggregate Actor attachments retain full actual claims, Aggregate/session identity, issued/resumed Node and phase; Actor name/version come from the bound projection key. Aggregate Agent attachments use their separate claim-free observer schema, with Agent name/version supplied by the bound key. The declaration lock retains its existing Actor/Agent discriminator; runtime Actor identity does not use an `origin` object. Service attachments retain their explicit authenticated identity. Both Actor capability readers require their exact current release and Actor/path, full claims and available selected models/ordinary contracts. Unavailable declarations fail closed for retained or hibernated sockets without blocking pure history reads. Empty selections grant nothing. Agent capabilities derive from exact registered declarations plus trusted attachment state, without a SQL capability table or browser submission authority.
 
-- [`readAggregateConnectionCapabilities.ts:30-138`](../../../packages/system-worker/src/aggregateSessionChain/readAggregateConnectionCapabilities.ts#L30-L138) — separates retained Actor selections from Agent-derived capabilities and validates observer Node binding.
-- [`readServiceConnectionCapabilities.ts:29-133`](../../../packages/system-worker/src/ServiceActorVersionChain/readServiceConnectionCapabilities.ts#L29-L133) — checks Service identity/claims, selected model closure and exact ordinary contract versions.
+- [`readAggregateConnectionCapabilities.ts:29-131`](../../../packages/system-worker/src/aggregateSessionChain/readAggregateConnectionCapabilities.ts#L29-L131) — separates retained Actor selections from Agent-derived capabilities and validates observer Node binding.
+- [`readServiceConnectionCapabilities.ts:26-120`](../../../packages/system-worker/src/ServiceActorVersionChain/readServiceConnectionCapabilities.ts#L26-L120) — checks Service identity/claims, selected model closure and exact ordinary contract versions.
 - [`connection.ts:44-74`](../../../packages/system-worker/src/ServiceAgentVersionChain/connection.ts#L44-L74) — reconstructs Service Agent capability from exact owner/Agent/session and resumed Node attachment.
 
 `SystemRepo.forwardSessionSocket` forwards the unchanged Aggregate declaration lock and actual Actor `x-zerospin-claims`; Agent forwarding keeps `x-zerospin-origin` for its Agent identity. `onConnect` validates the Actor lock against the bound Actor name/version before retaining claims in its Actor attachment. Runtime capability reads select the separate Actor or Agent schema from the bound projection key.
 
-- [`forwardSessionSocket.ts:120-138`](../../../packages/system-worker/src/SystemRepo/handleFetch/forwardSessionSocket.ts#L120-L138) — sends actual Actor claims separately from the unchanged lock and keeps the separate Agent Origin header.
-- [`onConnect.ts:44-104`](../../../packages/system-worker/src/aggregateSessionChain/onConnect/onConnect.ts#L44-L104) — validates the bound Actor lock or exact Agent Origin/lock and installs only actual Actor claims in the attachment.
+- [`forwardSessionSocket.ts:130-148`](../../../packages/system-worker/src/SystemRepo/handleFetch/forwardSessionSocket.ts#L130-L148) — sends actual Actor claims separately from the unchanged lock and keeps the separate Agent Origin header.
+- [`onConnect.ts:44-108`](../../../packages/system-worker/src/aggregateSessionChain/onConnect/onConnect.ts#L44-L108) — validates the bound Actor lock or exact Agent Origin/lock and installs only actual Actor claims in the attachment.
 - [`connectionState.ts:10-47`](../../../packages/system-worker/src/aggregateSessionChain/connectionState.ts#L10-L47) — keeps Actor claims and claim-free Agent observer phases in separate schemas.
 
 Actor ingress validates unchanged complete command identity, claims, session, Node/push tuple and selected contract version before ordinary admission; it cannot introduce an external command. Public and private replay use independent cursors on retained history. Replay fetches immutable bounded pages asynchronously and revalidates retained authority after awaits. The final logical-head check, checkpoint/private completion and transition to live share one synchronous turn. Live delivery exposes private failure only to the exact entitled Actor/Node/session/full claims; another recipient receives null. A canonical matching command ID settles optimism even when the selected delta is empty or failure is null. The receiving Node workflow is [SessionWebSocket](../browser/SessionWebSocket.md).

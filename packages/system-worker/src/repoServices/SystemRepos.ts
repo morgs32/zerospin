@@ -20,7 +20,7 @@ export class SystemRepos extends Context.Service<
         | 'getExecutingWorkerVersion'
         | 'hasAggregateBranchCheckpointStorage'
         | 'hasPageableServiceStorage'
-        | 'hasActorResourcePagingStorage'
+        | 'hasUserBoundActorStorage'
         | 'hasArchiveBackedAggregateHistory'
         | 'hasVersionBoundAgentInstallationStorage'
         | 'getSelectedAggregateAgentInstallations'

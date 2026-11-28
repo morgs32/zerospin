@@ -1,7 +1,5 @@
-import { RoutePattern } from '@remix-run/route-pattern';
 import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
 import { makeAggregateActorRelease } from '@zerospin/core/aggregateActor/make/makeAggregateActorRelease/makeAggregateActorRelease';
-import { makeActorIdentity } from '@zerospin/core/identity/make/makeActorIdentity/makeActorIdentity';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
@@ -20,40 +18,35 @@ export const userActorV1 = makeAggregateActorRelease(
     version: 1,
     db,
     exposedModels: { user: userV1 },
-    identity: makeActorIdentity({
-      claims: Schema.Struct({
-        userId: Schema.String,
-        aggregateId: Schema.String,
-      }),
-      actorPath: RoutePattern.parse('/:aggregateId'),
-    }),
     authentication: {
       credentialsSchema: Schema.Struct({ token: Schema.String }),
-      authenticate: ({ aggregateId, credentials }) =>
-        Effect.tryPromise({
+      authenticate: Effect.fn('user.authenticate')(function* ({
+        aggregateId,
+        credentials,
+      }) {
+        const key = yield* Effect.tryPromise({
           try: async () => {
             const { env } = await import('cloudflare:workers');
-            const key = await importJWK(
-              JSON.parse(env.EXAMPLE_VERIFICATION_JWK),
-              'ES256',
-            );
-            const { payload } = await jwtVerify(credentials.token, key, {
+            return importJWK(JSON.parse(env.EXAMPLE_VERIFICATION_JWK), 'ES256');
+          },
+          catch: () => makeZerospinError('avatar-verification-key-invalid'),
+        });
+        yield* Effect.tryPromise({
+          try: () =>
+            jwtVerify(credentials.token, key, {
               algorithms: ['ES256'],
               issuer: 'username-storybook',
               audience: 'avatar-story',
               subject: userId,
               requiredClaims: ['sub', 'exp'],
-            });
-            if (
-              aggregateId !== avatarDemoAggregateId ||
-              payload.sub !== userId
-            ) {
-              throw new Error('Invalid demo identity.');
-            }
-            return { userId: payload.sub, aggregateId };
-          },
-          catch: () => makeZerospinError('avatar-story-unauthorized'),
-        }),
+            }),
+          catch: () => makeZerospinError('avatar-token-invalid'),
+        });
+        if (aggregateId !== avatarDemoAggregateId) {
+          return yield* makeZerospinError('avatar-aggregate-mismatch');
+        }
+        return { userId, aggregateId };
+      }),
     },
     authorize: Effect.fn('user.authorize')(function* ({ db, executeCommand }) {
       const user = yield* Effect.sync(() =>

@@ -7,7 +7,6 @@ const admission = {
   serviceVersion: VersionSchema,
   actorName: Schema.NonEmptyString,
   actorVersion: VersionSchema,
-  actorPath: Schema.NonEmptyString,
   claims: Schema.Record(Schema.String, Schema.Unknown),
   sessionName: Schema.NonEmptyString,
 };

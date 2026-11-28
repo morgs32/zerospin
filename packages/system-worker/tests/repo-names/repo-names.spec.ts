@@ -4,7 +4,6 @@ import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from '@effect/vitest';
-import { RoutePattern } from '@remix-run/route-pattern';
 import Seed from '@zerospin/cli/dist/commands/seed.js';
 import type { ILoadConfigResults } from '@zerospin/cli/dist/deploy/loadConfigFn.js';
 import {
@@ -27,7 +26,6 @@ import { upgradeServiceContractRelease } from '@zerospin/core/contracts/make/upg
 import { makeAggregateContractExtension } from '@zerospin/core/contracts/makeAggregateContractExtension';
 import { makeContractSpec } from '@zerospin/core/declaration/makeContractSpec';
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
-import { makeActorIdentity } from '@zerospin/core/identity/make/makeActorIdentity/makeActorIdentity';
 import type { IAggregateAuthentication } from '@zerospin/core/identity/types';
 import { defineModel } from '@zerospin/core/models/defineModel';
 import { makeLimitedModelVersion } from '@zerospin/core/models/make/makeLimitedModelVersion';
@@ -66,9 +64,11 @@ import { expectTypeOf, vi } from 'vitest';
 
 import { receiptsServiceReleaseV1 } from '../../../core/tests/fixtures/receipts/receiptsServiceReleaseV1.ts';
 import { sendExternalReceiptV1 } from '../../../core/tests/fixtures/receipts/sendExternalReceiptV1.ts';
+import { aggregateActorVersionRepoNameUtils } from '../../src/AggregateActorVersionRepo/aggregateActorVersionRepoName.ts';
 import { aggregateAgentNodeRepoMigratableDORepoConfig } from '../../src/AggregateAgentNodeRepo/aggregateAgentNodeRepoMigratableDORepoConfig.ts';
 import { aggregateVersionRepoName } from '../../src/AggregateVersionRepo/aggregateVersionRepoName.ts';
 import { makeRepoNameUtils } from '../../src/makeDORepo/makeRepoNameUtils.ts';
+import { serviceActorVersionRepoNameUtils } from '../../src/ServiceActorVersionRepo/serviceActorVersionRepoName.ts';
 import { serviceAgentNodeRepoMigratableDORepoConfig } from '../../src/ServiceAgentNodeRepo/serviceAgentNodeRepoMigratableDORepoConfig.ts';
 import type { getServiceVersionRepo } from '../../src/ServiceVersionRepo/getServiceVersionRepo.ts';
 import { accountV1 } from '../declarations/aggregates/accountV1.ts';
@@ -504,6 +504,53 @@ describe('Integer revisions', () => {
 });
 
 describe('Actor Release specs', () => {
+  it.effect(
+    'addresses each authenticated user within their owning Actor release',
+    () =>
+      Effect.gen(function* () {
+        const actor = {
+          systemId: 'sys_one',
+          actorName: 'reader',
+          actorVersion: 1,
+        };
+        const aggregate = {
+          ...actor,
+          aggregateName: 'account',
+          aggregateVersion: 1,
+          aggregateId: 'acc_one',
+        };
+        const service = { ...actor, serviceName: 'catalog', serviceVersion: 1 };
+        const names = new Set<string>();
+        for (const userId of ['..', 'a/b', 'a%2Fb']) {
+          const aggregateName =
+            yield* aggregateActorVersionRepoNameUtils.makeName({
+              ...aggregate,
+              userId,
+            });
+          const serviceName = yield* serviceActorVersionRepoNameUtils.makeName({
+            ...service,
+            userId,
+          });
+          expect(
+            yield* aggregateActorVersionRepoNameUtils.parseName(aggregateName),
+          ).toEqual({ ...aggregate, userId });
+          expect(
+            yield* serviceActorVersionRepoNameUtils.parseName(serviceName),
+          ).toEqual({ ...service, userId });
+          names.add(aggregateName);
+          names.add(serviceName);
+        }
+        names.add(
+          yield* aggregateActorVersionRepoNameUtils.makeName({
+            ...aggregate,
+            aggregateId: 'acc_two',
+            userId: 'a/b',
+          }),
+        );
+        expect(names.size).toBe(7);
+      }),
+  );
+
   it('preserves Effect service requirements on extensions and continuations', () => {
     class RequiredService extends Context.Service<
       RequiredService,
@@ -550,7 +597,6 @@ describe('Actor Release specs', () => {
         version: 1,
         db,
         exposedModels: db.models,
-        identity: viewer.identity,
         authentication: viewer.authentication,
         contracts: {},
         selections: {
@@ -607,40 +653,25 @@ describe('Actor Release specs', () => {
         version: 1,
         db,
         exposedModels: db.models,
-        identity: viewer.identity,
         authentication: viewer.authentication,
         contracts: {},
         selections: {
           reservation: db.query.reservation.findMany({
-            where: { id: { eq: viewer.identity.sql.placeholder('viewerId') } },
+            where: { id: { eq: sql.placeholder('userId') } },
           }),
         },
       },
     );
-    const identity = makeActorIdentity({
-      claims: viewer.identity.claimsSchema,
-      actorPath: RoutePattern.parse('/:viewerId'),
-    });
-    const updated = updateAggregateActorRelease(actor, {
-      version: 2,
-      identity,
-    });
-    expect(updated.capturedSelections.reservation).not.toBe(
-      actor.capturedSelections.reservation,
-    );
-    expect(
-      updated.capturedSelections.reservation.bind({ viewerId: 'reader' })
-        .params,
-    ).toEqual(['reader']);
     expect(() =>
       updateAggregateActorRelease(actor, {
         version: 2,
-        identity: makeActorIdentity({
-          claims: viewer.identity.claimsSchema,
-          actorPath: RoutePattern.parse('/'),
-        }),
+        selections: {
+          reservation: db.query.reservation.findMany({
+            where: { id: { eq: sql.placeholder('department') } },
+          }),
+        },
       }),
-    ).toThrow('Undeclared selection identity field viewerId');
+    ).toThrow(/department/);
 
     const otherDb = makeQueryDbVersion({ models: db.models });
     const inherited = updateAggregateActorRelease(actor, {
@@ -690,24 +721,21 @@ describe('Actor Release specs', () => {
       actor.capturedSelections.reservation,
     );
     expect(
-      actor.capturedSelections.reservation.bind({ viewerId: 'reader' }).params,
+      actor.capturedSelections.reservation.bind({ userId: 'reader' }).params,
     ).toEqual(['reader']);
   });
 
   it('keeps native capabilities and compiles portable metadata through makeSystemSpec', () => {
     const viewer = accountV1.actors.viewer;
     const operator = reservationsV1.actors.operator;
-    const credentialsSchema = Schema.Struct({ viewerId: Schema.String });
-    const authentication: IAggregateAuthentication<
-      typeof credentialsSchema,
-      typeof viewer.identity.claimsSchema
-    > = {
+    const credentialsSchema = Schema.Struct({ userId: Schema.String });
+    const authentication = {
       credentialsSchema,
       authenticate: props => {
         const { aggregateId, credentials } = props;
         return Effect.succeed({ aggregateId, ...credentials });
       },
-    };
+    } satisfies IAggregateAuthentication<typeof credentialsSchema>;
     const authorize = () => Effect.void;
     const aggregate = updateAggregateActorRelease(viewer, {
       version: 2,
@@ -727,7 +755,7 @@ describe('Actor Release specs', () => {
     );
     expect(aggregate.authorize).toBe(authorize);
     expect(service.authorize).toBe(operator.authorize);
-    expect(service.identity.claimsSchema).toBe(operator.identity.claimsSchema);
+    expect(service.claimsSchema.fields).toEqual(operator.claimsSchema.fields);
     expect(service.db).toBe(operator.db);
     expect(viewer.version).toBe(1);
     expect(operator.version).toBe(1);
@@ -767,7 +795,7 @@ describe('Actor Release specs', () => {
       expect(aggregateFacts?.authentication).toHaveProperty(
         'credentialsJsonSchema',
       );
-      expect(serviceFacts?.authentication).toBe('none');
+      expect(serviceFacts?.authentication).toHaveProperty('claimsJsonSchema');
       expect(serviceFacts?.contracts.createReservation).toBe(1);
       expect(JSON.parse(JSON.stringify(spec))).toEqual(spec);
       expect(release).not.toHaveProperty('spec');
@@ -790,7 +818,7 @@ describe('Actor Release specs', () => {
         actorName: service.name,
         actorVersion: service.version,
         sessionName: 'operator',
-        claimsSchema: service.identity.claimsSchema,
+        claimsSchema: service.claimsSchema,
         models: service.exposedModels,
         modelNames: Object.keys(service.exposedModels),
         contracts: service.contracts,
@@ -834,11 +862,10 @@ describe('Actor Release specs', () => {
         version: 1,
         db: operator.db,
         exposedModels: operator.exposedModels,
-        identity: operator.identity,
         authentication: {
           credentialsSchema,
           authenticate: () =>
-            Effect.succeed({ viewerId: 'reader', department: 'sales' }),
+            Effect.succeed({ userId: 'reader', department: 'sales' }),
         },
         contracts: operator.contracts,
         selections: operator.selections,
@@ -903,8 +930,7 @@ describe('Complete SystemSpec', () => {
         version: 1,
         db,
         exposedModels: { reservation: visible },
-        identity: reservationsV1.actors.operator.identity,
-        authentication: 'none',
+        authentication: reservationsV1.actors.operator.authentication,
         contracts: { readReservation: read },
         selections: { reservation: db.query.reservation.findMany() },
       },
@@ -1093,8 +1119,10 @@ describe('Complete SystemSpec', () => {
     const reservations = spec.services.reservations;
     const operator = reservations?.actorVersions.operator?.[1];
     expect(viewer?.authentication).toHaveProperty('credentialsJsonSchema');
-    expect(viewer?.identity.pattern).toBe('/:viewerId');
-    expect(operator?.authentication).toBe('none');
+    expect(viewer?.authentication.claimsJsonSchema).toEqual(
+      Schema.toJsonSchemaDocument(accountV1.actors.viewer.claimsSchema),
+    );
+    expect(operator?.authentication).toHaveProperty('credentialsJsonSchema');
     expect(operator?.contracts.createReservation).toBe(1);
     expect(operator?.selections.reservation?.modelName).toBe('reservation');
     expect(reservations?.contractVersions.createReservation?.[1]).toMatchObject(
@@ -1284,11 +1312,10 @@ describe('Complete SystemSpec', () => {
         version: 1,
         db: makeQueryDbVersion({ models: {} }),
         exposedModels: {},
-        identity: makeActorIdentity({
-          claims,
-          actorPath: RoutePattern.parse('/:userId'),
-        }),
-        authentication: 'none',
+        authentication: {
+          credentialsSchema: Schema.Literal('reader'),
+          authenticate: () => Effect.succeed({ userId: 'reader' }),
+        },
         selections: {},
         contracts: { recordReceipt: v2 },
       },

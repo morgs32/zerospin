@@ -575,17 +575,15 @@ export function installServiceRecoveryBackend(finalize = false) {
     }
 
     admit(request: IAdmissionRequest) {
-      const claims =
-        request.claims ??
-        Schema.decodeUnknownSync(
-          Schema.fromJsonString(serviceHostDefinition.claimsSchema),
-        )(
-          Schema.decodeUnknownSync(Schema.Struct({ token: Schema.String }))(
-            request.credentials,
-          ).token,
-        );
+      const claims = Schema.decodeUnknownSync(
+        Schema.fromJsonString(serviceHostDefinition.claimsSchema),
+      )(
+        Schema.decodeUnknownSync(Schema.Struct({ token: Schema.String }))(
+          request.credentials,
+        ).token,
+      );
       return new Admission(
-        Schema.decodeUnknownSync(serviceHostDefinition.claimsSchema)(claims),
+        claims,
         this.environment,
         this.observation,
         this.localReset,

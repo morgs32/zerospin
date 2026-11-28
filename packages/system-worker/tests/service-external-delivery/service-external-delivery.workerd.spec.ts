@@ -597,7 +597,7 @@ const authoredReservationWork = (
     kind: 'actor',
     actorName: 'operator',
     actorVersion: 1,
-    claims: { viewerId: 'one', department: 'billing' },
+    claims: { userId: 'one', department: 'billing' },
     nodeId,
     sessionName: 'operator',
     pushIndex: 1,

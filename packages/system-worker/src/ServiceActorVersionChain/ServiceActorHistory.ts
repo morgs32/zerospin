@@ -35,7 +35,6 @@ import {
 } from '../ServiceActorVersionArchive/serviceActorArchiveStorage.js';
 import { ServiceActorVersionArchive } from '../ServiceActorVersionArchive/ServiceActorVersionArchive.js';
 import { genesisDispositionChainHash } from '../serviceDispositionChainHash/serviceDispositionChainHash.js';
-import type { IServiceProjectionKey } from '../serviceProjection/resolveServiceActorView.js';
 import {
   serviceProjectionDbConfig,
   type IServiceExposedPublication,
@@ -44,7 +43,10 @@ import {
 import { appendExposedCommands } from './appendExposedCommands.js';
 import type { IServiceOutcomeOwner } from './serviceActorOutcomeOwner.js';
 import { serviceActorVersionChainDbConfig } from './serviceActorVersionChainDbConfig.js';
-import { serviceActorVersionChainName } from './serviceActorVersionChainName.js';
+import {
+  serviceActorVersionChainName,
+  type IServiceProjectionKey,
+} from './serviceActorVersionChainName.js';
 
 type IServiceActorHistoryError = IZerospinError | IZerospinErrorJson;
 

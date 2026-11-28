@@ -49,7 +49,7 @@ it('enrolls an imported actor ahead of publication without advancing Archive ret
   const enrollment = {
     actorName: 'operator',
     actorVersion: 1,
-    actorPath: '/imported',
+    userId: 'imported',
     checkpoint: { caughtUpThrough: 246, dispositionChainHash: 'a'.repeat(64) },
   };
   expect(
@@ -60,9 +60,7 @@ it('enrolls an imported actor ahead of publication without advancing Archive ret
       instance.schema;
     expect(
       instance.db.select().from(actorVersionRepoFanoutSubscribers).all(),
-    ).toMatchObject([
-      { actorPath: '/imported', acknowledgedServiceIndex: 246 },
-    ]);
+    ).toMatchObject([{ userId: 'imported', acknowledgedServiceIndex: 246 }]);
     const result = await instance.archiveFanout.subscribe({
       ...instance.key,
       currentIndex: 246,
@@ -92,7 +90,7 @@ it('retains history while subscribers acknowledge independently and a committed 
     Effect.runSync(
       serviceActorVersionRepoNameUtils.makeName({
         ...actor,
-        actorPath: '/slow',
+        userId: 'slow',
       }),
     ),
   );
@@ -100,7 +98,7 @@ it('retains history while subscribers acknowledge independently and a committed 
     Effect.runSync(
       serviceActorVersionRepoNameUtils.makeName({
         ...actor,
-        actorPath: '/healthy',
+        userId: 'healthy',
       }),
     ),
   );
@@ -111,7 +109,7 @@ it('retains history while subscribers acknowledge independently and a committed 
   const resources = makeDrizzleSchemaFromTable(reservation.table);
   let fault: 'before commit' | 'after commit' | null = 'before commit';
   const attempts: {
-    actorPath: string;
+    userId: string;
     delivery: Parameters<IServiceProjectionSubscriber['receive']>[0];
   }[] = [];
   const subscribe =
@@ -122,18 +120,18 @@ it('retains history while subscribers acknowledge independently and a committed 
   ).mockImplementation(function (this: ServiceActorVersionRepo, sourceKey) {
     const subscriber = subscribe.call(this, sourceKey);
     const receive = subscriber.receive;
-    const actorPath = this.key.actorPath;
+    const userId = this.key.userId;
     const subscriberPrototype: Pick<IServiceProjectionSubscriber, 'receive'> =
       Object.getPrototypeOf(subscriber);
     vi.spyOn(subscriberPrototype, 'receive').mockImplementation(
       async (delivery: Parameters<typeof receive>[0]) => {
-        attempts.push({ actorPath, delivery });
-        if (actorPath === '/slow' && fault === 'before commit') {
+        attempts.push({ userId, delivery });
+        if (userId === 'slow' && fault === 'before commit') {
           throw new Error('Projection unavailable before commit');
         }
         const reply = await receive.call(subscriber, delivery);
         if (
-          actorPath === '/slow' &&
+          userId === 'slow' &&
           fault === 'after commit' &&
           reply.result._tag === 'Success'
         ) {
@@ -212,16 +210,16 @@ it('retains history while subscribers acknowledge independently and a committed 
       db
         .select()
         .from(schema.actorVersionRepoFanoutSubscribers)
-        .orderBy(schema.actorVersionRepoFanoutSubscribers.actorPath)
+        .orderBy(schema.actorVersionRepoFanoutSubscribers.userId)
         .all(),
     ),
   ).toEqual([
     {
       actorName: 'operator',
-      actorPath: '/healthy',
+      userId: 'healthy',
       acknowledgedServiceIndex: 1,
     },
-    { actorName: 'operator', actorPath: '/slow', acknowledgedServiceIndex: 0 },
+    { actorName: 'operator', userId: 'slow', acknowledgedServiceIndex: 0 },
   ]);
   await runInDurableObject(history, instance =>
     config.managedRuntime.runPromise(instance.archiveFanout.drain()),
@@ -254,7 +252,7 @@ it('retains history while subscribers acknowledge independently and a committed 
       cursors: db
         .select()
         .from(schema.actorVersionRepoFanoutSubscribers)
-        .orderBy(schema.actorVersionRepoFanoutSubscribers.actorPath)
+        .orderBy(schema.actorVersionRepoFanoutSubscribers.userId)
         .all(),
       alarm: await storage.getAlarm(),
     })),
@@ -263,10 +261,10 @@ it('retains history while subscribers acknowledge independently and a committed 
     alarm: expect.any(Number),
   });
   const slowAttempts = attempts.filter(
-    attempt => attempt.actorPath === '/slow',
+    attempt => attempt.userId === 'slow',
   ).length;
   const healthyAttempts = attempts.filter(
-    attempt => attempt.actorPath === '/healthy',
+    attempt => attempt.userId === 'healthy',
   ).length;
   await evictDurableObject(history);
   history = env.SERVICE_VERSION_CHAIN.getByName(
@@ -277,7 +275,7 @@ it('retains history while subscribers acknowledge independently and a committed 
       db
         .select()
         .from(schema.actorVersionRepoFanoutSubscribers)
-        .orderBy(schema.actorVersionRepoFanoutSubscribers.actorPath)
+        .orderBy(schema.actorVersionRepoFanoutSubscribers.userId)
         .all(),
     ),
   ).toMatchObject([
@@ -292,7 +290,7 @@ it('retains history while subscribers acknowledge independently and a committed 
         db
           .select()
           .from(schema.actorVersionRepoFanoutSubscribers)
-          .orderBy(schema.actorVersionRepoFanoutSubscribers.actorPath)
+          .orderBy(schema.actorVersionRepoFanoutSubscribers.userId)
           .all(),
       ),
     )
@@ -301,11 +299,11 @@ it('retains history while subscribers acknowledge independently and a committed 
       { acknowledgedServiceIndex: 1 },
     ]);
   expect(
-    attempts.filter(attempt => attempt.actorPath === '/slow').length,
+    attempts.filter(attempt => attempt.userId === 'slow').length,
   ).toBeGreaterThan(slowAttempts);
-  expect(
-    attempts.filter(attempt => attempt.actorPath === '/healthy'),
-  ).toHaveLength(healthyAttempts);
+  expect(attempts.filter(attempt => attempt.userId === 'healthy')).toHaveLength(
+    healthyAttempts,
+  );
   expect(attempts.map(attempt => attempt.delivery)).toEqual(
     attempts.map(() => ({ rows: [command], lastIndex: 1 })),
   );
@@ -320,7 +318,7 @@ it('retains history while subscribers acknowledge independently and a committed 
       await runInDurableObject(history, instance =>
         instance.actorVersionRepoFanout.subscribe({
           ...actor,
-          actorPath: '/slow',
+          userId: 'slow',
           currentIndex: 0,
         }),
       )
@@ -331,7 +329,7 @@ it('retains history while subscribers acknowledge independently and a committed 
       db
         .select()
         .from(schema.actorVersionRepoFanoutSubscribers)
-        .orderBy(schema.actorVersionRepoFanoutSubscribers.actorPath)
+        .orderBy(schema.actorVersionRepoFanoutSubscribers.userId)
         .all(),
     ),
   ).toMatchObject([
@@ -377,7 +375,7 @@ it('bounds each drain, closes the enrollment gap and retains recovery while a pr
     Effect.runSync(
       serviceActorVersionRepoNameUtils.makeName({
         ...actor,
-        actorPath: '/slow',
+        userId: 'slow',
       }),
     ),
   );
@@ -385,7 +383,7 @@ it('bounds each drain, closes the enrollment gap and retains recovery while a pr
     Effect.runSync(
       serviceActorVersionRepoNameUtils.makeName({
         ...actor,
-        actorPath: '/late',
+        userId: 'late',
       }),
     ),
   );
@@ -461,7 +459,7 @@ it('bounds each drain, closes the enrollment gap and retains recovery while a pr
     return reply;
   });
   const attempts: {
-    actorPath: string;
+    userId: string;
     delivery: Parameters<IServiceProjectionSubscriber['receive']>[0];
   }[] = [];
   let releaseReply: (() => void) | undefined;
@@ -473,17 +471,14 @@ it('bounds each drain, closes the enrollment gap and retains recovery while a pr
   ).mockImplementation(function (this: ServiceActorVersionRepo, sourceKey) {
     const subscriber = subscribe.call(this, sourceKey);
     const receive = subscriber.receive;
-    const actorPath = this.key.actorPath;
+    const userId = this.key.userId;
     const subscriberPrototype: Pick<IServiceProjectionSubscriber, 'receive'> =
       Object.getPrototypeOf(subscriber);
     vi.spyOn(subscriberPrototype, 'receive').mockImplementation(
       async (delivery: Parameters<typeof receive>[0]) => {
-        attempts.push({ actorPath, delivery });
+        attempts.push({ userId, delivery });
         const reply = await receive.call(subscriber, delivery);
-        if (
-          actorPath === '/slow' &&
-          delivery.rows.at(-1)?.serviceIndex === 64
-        ) {
+        if (userId === 'slow' && delivery.rows.at(-1)?.serviceIndex === 64) {
           await new Promise<void>(resolve => {
             releaseReply = resolve;
           });
@@ -548,7 +543,7 @@ it('bounds each drain, closes the enrollment gap and retains recovery while a pr
       await runInDurableObject(history, instance =>
         instance.actorVersionRepoFanout.subscribe({
           ...actor,
-          actorPath: '/slow',
+          userId: 'slow',
           currentIndex: 64,
         }),
       )
@@ -624,7 +619,7 @@ it('bounds each drain, closes the enrollment gap and retains recovery while a pr
     ServiceVersionChain.prototype,
     'enrollActorFromImportedCheckpoint',
   ).mockImplementation(async function (this: ServiceVersionChain, props) {
-    if (props.actorPath === '/late' && !appendedDuringEnrollment) {
+    if (props.userId === 'late' && !appendedDuringEnrollment) {
       appendedDuringEnrollment = true;
       expect(
         (await this.appendEvaluatedCommands({ commands: commands.slice(66) }))
@@ -646,14 +641,14 @@ it('bounds each drain, closes the enrollment gap and retains recovery while a pr
   ).toMatchObject([{ serviceIndex: 67 }]);
   expect(
     attempts
-      .filter(attempt => attempt.actorPath === '/late')
+      .filter(attempt => attempt.userId === 'late')
       .map(attempt => attempt.delivery),
   ).toEqual([{ rows: commands.slice(66), lastIndex: 67 }]);
   expect(
     (
       await history.enrollActorFromImportedCheckpoint({
         actorName: 'operator',
-        actorPath: '/late',
+        userId: 'late',
         actorVersion: 1,
         checkpoint: {
           caughtUpThrough: 66,
@@ -667,12 +662,12 @@ it('bounds each drain, closes the enrollment gap and retains recovery while a pr
       db
         .select()
         .from(schema.actorVersionRepoFanoutSubscribers)
-        .orderBy(schema.actorVersionRepoFanoutSubscribers.actorPath)
+        .orderBy(schema.actorVersionRepoFanoutSubscribers.userId)
         .all(),
     ),
   ).toMatchObject([
-    { actorPath: '/late', acknowledgedServiceIndex: 67 },
-    { actorPath: '/slow', acknowledgedServiceIndex: 67 },
+    { userId: 'late', acknowledgedServiceIndex: 67 },
+    { userId: 'slow', acknowledgedServiceIndex: 67 },
   ]);
   await runInDurableObject(history, instance =>
     config.managedRuntime.runPromise(instance.archiveFanout.drain()),

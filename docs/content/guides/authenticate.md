@@ -8,7 +8,7 @@ order: 7
 
 You need an identity provider, a backend actor that verifies its credentials, and a browser session bound to that actor. This guide follows Shopping's real Clerk integration.
 
-Shopping uses `clerkCredentialsSchema = Schema.Struct({ token: Schema.String })` and verified claims `{ userId }`. Its user aggregate actor also has `aggregateId`, which must match the verified Clerk subject.
+Shopping uses `clerkCredentialsSchema = Schema.Struct({ token: Schema.String })` and verified claims `{ userId }`. Its user Aggregate Actor returns the requested `aggregateId` after verifying the subject owns it. Zerospin provides both required fields in the Aggregate Actor claims schema. Declare only additional fields in `authentication.claimsSchema`.
 
 ## Verify on the backend
 

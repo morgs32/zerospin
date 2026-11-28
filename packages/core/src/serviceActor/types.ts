@@ -4,8 +4,11 @@ import type { Effect } from 'effect';
 import type { IAnyOwnerGuard } from '../contracts/ownerGuards.ts';
 import type { IServiceContracts } from '../contracts/types.ts';
 import type { IDb } from '../drizzle/types.ts';
-import type { IActorIdentity } from '../identity/make/makeActorIdentity/makeActorIdentity.ts';
-import type { IServiceAuthentication } from '../identity/types.ts';
+import type {
+  IClaimsSchema,
+  IServiceActorClaimsSchema,
+  IServiceAuthentication,
+} from '../identity/types.ts';
 import type {
   IAnyQueryDbVersion,
   IQuerySelections,
@@ -33,7 +36,7 @@ export type IAnyServiceActorRelease = {
   readonly exposedModels: IAnyModels;
   readonly selections: IQuerySelections;
   readonly capturedSelections: IServiceQuerySelections;
-  readonly identity: IActorIdentity;
+  readonly claimsSchema: IServiceActorClaimsSchema<IClaimsSchema>;
   readonly authentication: IServiceAuthentication;
   readonly authorize?: {
     bivarianceHack(props: unknown): Effect.Effect<void, IAnyError, unknown>;

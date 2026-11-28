@@ -47,7 +47,7 @@ export type IAggregateRelease<
     readonly [K in keyof ACTORS]?: IOwnerGuards<
       ACTORS[K]['contracts'],
       MODELS,
-      ACTORS[K]['identity']['claimsSchema']['Type'],
+      ACTORS[K]['claimsSchema']['Type'],
       'aggregate',
       GUARD_REQUIREMENTS
     >;

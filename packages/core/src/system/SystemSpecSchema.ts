@@ -6,10 +6,7 @@ import { AgentReleaseSpecSchema } from '../agent/AgentReleaseSpecSchema.ts';
 import { AggregateSpecSchema } from '../aggregate/AggregateSpecSchema.ts';
 import { ContractSpecSchema } from '../contracts/ContractSpecSchema.ts';
 import { normalizeReadField } from '../contracts/readProjection.ts';
-import {
-  AggregateActorSpecSchema,
-  ServiceActorSpecSchema,
-} from '../declaration/ReleaseSpecSchemas.ts';
+import { ActorSpecSchema } from '../declaration/ReleaseSpecSchemas.ts';
 import { VersionSchema } from '../declaration/VersionSchema.ts';
 import { ModelSpecSchema } from '../models/ModelSpecSchema.ts';
 import { ServiceSpecSchema } from '../service/ServiceSpecSchema.ts';
@@ -34,7 +31,7 @@ const aggregateOwner = Schema.Struct({
   contractVersions,
   actorVersions: Schema.Record(
     Schema.String,
-    Schema.Record(Schema.String, AggregateActorSpecSchema),
+    Schema.Record(Schema.String, ActorSpecSchema),
   ),
   agentVersions,
 });
@@ -44,7 +41,7 @@ const serviceOwner = Schema.Struct({
   contractVersions,
   actorVersions: Schema.Record(
     Schema.String,
-    Schema.Record(Schema.String, ServiceActorSpecSchema),
+    Schema.Record(Schema.String, ActorSpecSchema),
   ),
   agentVersions,
 });
@@ -78,9 +75,7 @@ const bodySchema = Schema.Struct(systemSpecFields);
 type IOwner = typeof aggregateOwner.Type | typeof serviceOwner.Type;
 type IRelease = typeof AggregateSpecSchema.Type | typeof ServiceSpecSchema.Type;
 type IContract = typeof ContractSpecSchema.Type;
-type IActor =
-  | typeof AggregateActorSpecSchema.Type
-  | typeof ServiceActorSpecSchema.Type;
+type IActor = typeof ActorSpecSchema.Type;
 
 /** Limited Actor projections retain their canonical identity and selected descriptors. */
 function validProjection(

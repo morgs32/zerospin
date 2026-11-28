@@ -29,6 +29,7 @@ import { gameSessionDefinition } from '../src/gameSessionDefinition.ts';
 import { game, outcome, turn } from '../src/gameV1.ts';
 import { authenticateGameGuest } from '../src/guestClaims.ts';
 import { issueGuestToken } from '../src/guestIssuer.server.ts';
+import { humanV3 } from '../src/humanActorV3.ts';
 import { decodeGameGuest } from '../src/requestGuest.ts';
 import { system } from '../src/system.ts';
 
@@ -170,7 +171,7 @@ describe('Tic-Tac-Toe board and computer move', () => {
         ] as const) {
           const claims = {
             userId: 'player',
-            aggregateId: 'game_one',
+            aggregateId: 'player.one',
             instanceId,
           };
           const command = {
@@ -236,7 +237,7 @@ describe('Tic-Tac-Toe board and computer move', () => {
         ] as const) {
           const claims = {
             userId: 'player',
-            aggregateId: 'game_one',
+            aggregateId: 'player.one',
             instanceId: id,
           };
           const evaluated = yield* playX.evaluate({
@@ -248,7 +249,7 @@ describe('Tic-Tac-Toe board and computer move', () => {
               sessionId: 'sesn_test',
               aggregateName: 'game',
               aggregateVersion: 1,
-              aggregateId: 'game_one',
+              aggregateId: 'player.one',
               commandName: playX.commandName,
               contractVersion: playX.version,
               payload: { id, board, square },
@@ -305,7 +306,7 @@ describe('Tic-Tac-Toe board and computer move', () => {
               }),
             ),
         });
-        const owner = { release: aggregateRelease, aggregateId: 'game_one' };
+        const owner = { release: aggregateRelease, aggregateId: 'player.one' };
         const queries = makeQueryDbVersion({ models: aggregateRelease.models });
         const command = {
           aggregateName: 'game',
@@ -410,7 +411,7 @@ describe('Tic-Tac-Toe board and computer move', () => {
         });
         const owner = {
           release: aggregateRelease,
-          aggregateId: 'game_failure',
+          aggregateId: 'player.failure',
         };
         const queries = makeQueryDbVersion({ models: aggregateRelease.models });
         const command = {
@@ -485,7 +486,7 @@ describe('Tic-Tac-Toe board and computer move', () => {
         const store = {
           kind: 'aggregate',
           release: aggregateRelease,
-          aggregateId: 'game_one',
+          aggregateId: 'player.one',
           db,
         } as const;
         const command = {
@@ -589,10 +590,10 @@ describe('Tic-Tac-Toe board and computer move', () => {
           sessionId: 'sesn_test' as const,
           aggregateName: 'game',
           aggregateVersion: 1,
-          aggregateId: 'game_one',
+          aggregateId: 'player.one',
           claims: {
             userId: 'player',
-            aggregateId: 'game_one',
+            aggregateId: 'player.one',
             instanceId: 'gam_one',
           },
           payload: yield* encodePayload(playX, {
@@ -607,10 +608,10 @@ describe('Tic-Tac-Toe board and computer move', () => {
             tx,
             definition: gameSessionDefinition,
             command,
-            aggregateId: 'game_one',
+            aggregateId: 'player.one',
             claims: {
               userId: 'player',
-              aggregateId: 'game_one',
+              aggregateId: 'player.one',
               instanceId: 'gam_one',
             },
             stagedAt,
@@ -649,12 +650,49 @@ describe('Tic-Tac-Toe board and computer move', () => {
   );
 });
 
+it.effect('selects the addressed game and its saved positions', () =>
+  Effect.gen(function* () {
+    const { db, config } = yield* openTestDb(humanV3.db.models);
+    const stamp = new Date('2026-10-27T12:00:00Z');
+    for (const suffix of ['one', 'two'] as const) {
+      const gameId = `gam_${suffix}` as const;
+      db.insert(config.schema.game)
+        .values({
+          id: gameId,
+          createdAt: stamp,
+          updatedAt: stamp,
+          board: '.........',
+          computerMoveFailure: null,
+        })
+        .run();
+      db.insert(config.schema.savedPosition)
+        .values({
+          id: `pos_${suffix}`,
+          gameId,
+          createdAt: stamp,
+          updatedAt: stamp,
+          content: JSON.stringify({ board: '.........', turn: 'X' }),
+        })
+        .run();
+    }
+    const bindings = { userId: 'player', aggregateId: 'player.two' };
+    expect(
+      humanV3.capturedSelections.game.all(db, bindings).map(row => row.id),
+    ).toEqual(['gam_two']);
+    expect(
+      humanV3.capturedSelections.savedPosition
+        .all(db, bindings)
+        .map(row => row.id),
+    ).toEqual(['pos_two']);
+  }),
+);
+
 it.effect(
   'keeps Actor-selected reads and owner guards while refusing absent System and Agent grants',
   () =>
     Effect.gen(function* () {
       const harness = yield* makeSystemHarness({ system });
-      const owner = { release: aggregateRelease, aggregateId: 'game_shared' };
+      const owner = { release: aggregateRelease, aggregateId: 'player.one' };
       const db = makeQueryDbVersion({ models: aggregateRelease.models });
       const command = {
         aggregateName: aggregateRelease.name,
@@ -662,32 +700,23 @@ it.effect(
         aggregateId: owner.aggregateId,
         contractVersion: 1,
       } as const;
-      for (const instanceId of ['gam_one', 'gam_two'] as const) {
-        yield* harness.push({
-          ...command,
-          id: `cmd_create_${instanceId}`,
-          commandName: 'createGame',
-          kind: 'actor',
-          actorName: 'human',
-          actorVersion: 1,
-          claims: {
-            userId: 'player',
-            aggregateId: owner.aggregateId,
-            instanceId,
-          },
-          nodeId: `node_create_${instanceId}`,
-          sessionName: 'gameSession',
-          pushIndex: 1,
-          payload: { id: instanceId },
-        });
-      }
-      // createGame's unqualified read cannot see the other Actor selection.
-      expect(
-        yield* harness.query(owner, db.query.game.findMany({})),
-      ).toMatchObject([
-        { id: 'gam_one', board: '.........' },
-        { id: 'gam_two', board: '.........' },
-      ]);
+      yield* harness.push({
+        ...command,
+        id: 'cmd_create_one',
+        commandName: 'createGame',
+        kind: 'actor',
+        actorName: 'human',
+        actorVersion: 1,
+        claims: {
+          userId: 'player',
+          aggregateId: owner.aggregateId,
+          instanceId: 'gam_one',
+        },
+        nodeId: 'node_create_one',
+        sessionName: 'gameSession',
+        pushIndex: 1,
+        payload: { id: 'gam_one' },
+      });
       const wrongSystem = yield* harness
         .push({
           ...command,
@@ -749,9 +778,6 @@ it.effect(
       });
       expect(
         yield* harness.query(owner, db.query.game.findMany({})),
-      ).toMatchObject([
-        { id: 'gam_one', board: 'X........' },
-        { id: 'gam_two', board: '.........' },
-      ]);
+      ).toMatchObject([{ id: 'gam_one', board: 'X........' }]);
     }).pipe(Effect.provide(NanoIdFactory)),
 );

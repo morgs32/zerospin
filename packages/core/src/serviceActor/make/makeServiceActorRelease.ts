@@ -1,9 +1,10 @@
 import * as Schema from 'effect/Schema';
 import { mapValues } from 'es-toolkit';
 
-import type { IValidActorContracts } from '../../aggregateActor/make/makeAggregateActorRelease/makeAggregateActorRelease.ts';
+import { assertClaimsRequirements } from '../../aggregateActor/make/makeAggregateActorRelease/assertClaimsRequirements/assertClaimsRequirements.ts';
 import '@zerospin/server-only';
 
+import type { IValidActorContracts } from '../../aggregateActor/make/makeAggregateActorRelease/makeAggregateActorRelease.ts';
 import { isServiceContract } from '../../contracts/make/constructContractRelease.ts';
 import {
   OwnerGuardsSchema,
@@ -11,10 +12,17 @@ import {
   type IOwnerGuards,
 } from '../../contracts/ownerGuards.ts';
 import type { IServiceContracts } from '../../contracts/types.ts';
-import { ActorIdentitySchema } from '../../declaration/ActorIdentitySchema.ts';
 import { VersionSchema } from '../../declaration/VersionSchema.ts';
+import {
+  completeActorClaims,
+  serviceActorClaimsSchema,
+} from '../../identity/actorClaimsSchema.ts';
 import { AuthenticationPolicySchema } from '../../identity/AuthenticationPolicySchema.ts';
-import type { IServiceAuthentication } from '../../identity/types.ts';
+import type {
+  IClaimsSchema,
+  IServiceActorClaimsSchema,
+  IServiceAuthentication,
+} from '../../identity/types.ts';
 import { isModel } from '../../models/make/makeModelVersion.ts';
 import {
   captureSelections,
@@ -45,7 +53,6 @@ const ServiceActorReleasePropsSchema = Schema.Struct({
   version: VersionSchema,
   db: QueryDbSchema,
   exposedModels: Schema.Record(Schema.String, Schema.declare(isModel)),
-  identity: ActorIdentitySchema,
   authentication: AuthenticationPolicySchema,
   contracts: Schema.optionalKey(
     Schema.Record(
@@ -70,7 +77,7 @@ export type IServiceActorRelease<
   VERSION extends number,
   DB extends IAnyQueryDbVersion,
   MODELS extends IAnyModels,
-  IDENTITY extends IAnyServiceActorRelease['identity'],
+  EXTRA extends IClaimsSchema,
   SELECTIONS extends IQuerySelections,
   CONTRACTS extends IServiceContracts,
   AUTHORIZE_REQUIREMENTS,
@@ -89,19 +96,16 @@ export type IServiceActorRelease<
   readonly version: VERSION;
   readonly db: DB;
   readonly exposedModels: MODELS;
-  readonly identity: IDENTITY;
-  readonly authentication: IServiceAuthentication<
-    CREDENTIALS,
-    IDENTITY['claimsSchema']
-  >;
+  readonly claimsSchema: IServiceActorClaimsSchema<EXTRA>;
+  readonly authentication: IServiceAuthentication<CREDENTIALS, EXTRA>;
   readonly selections: SELECTIONS;
   readonly capturedSelections: ICapturedSelections<
     DB['models'],
     SELECTIONS,
-    IDENTITY['identitySchema']['Type']
+    typeof serviceActorClaimsSchema.Type
   >;
   readonly authorize?: IServiceActorAuthorization<
-    IDENTITY['claimsSchema']['Type'],
+    IServiceActorClaimsSchema<EXTRA>['Type'],
     AUTHORIZE_REQUIREMENTS
   >;
   readonly __authorizeRequirements?: AUTHORIZE_REQUIREMENTS;
@@ -113,8 +117,8 @@ export function makeServiceActorRelease<
   const VERSION extends number,
   const DB extends IAnyQueryDbVersion,
   const MODELS extends IAnyModels,
-  const IDENTITY extends IAnyServiceActorRelease['identity'],
   const SELECTIONS extends IQuerySelections,
+  const EXTRA extends IClaimsSchema = Schema.Struct<{}>,
   AUTHORIZE_REQUIREMENTS = never,
   const CONTRACTS extends IServiceContracts = {},
   const GUARDS extends Readonly<Record<string, unknown>> = {},
@@ -126,25 +130,25 @@ export function makeServiceActorRelease<
     version: VERSION;
     db: DB;
     exposedModels: MODELS;
-    identity: IDENTITY;
-    authentication: IServiceAuthentication<
-      CREDENTIALS,
-      IDENTITY['claimsSchema']
-    >;
+    authentication: IServiceAuthentication<CREDENTIALS, EXTRA>;
     contracts?: CONTRACTS &
-      IValidActorContracts<CONTRACTS, MODELS, IDENTITY['claimsSchema']['Type']>;
+      IValidActorContracts<
+        CONTRACTS,
+        MODELS,
+        IServiceActorClaimsSchema<EXTRA>['Type']
+      >;
     guards?: GUARDS &
       IOwnerGuards<
         CONTRACTS,
         DB['models'],
-        IDENTITY['claimsSchema']['Type'],
+        IServiceActorClaimsSchema<EXTRA>['Type'],
         'actor',
         unknown
       > &
       Record<Exclude<keyof GUARDS, keyof CONTRACTS>, never>;
     selections: SELECTIONS & IValidQuerySelections<DB['models'], SELECTIONS>;
     authorize?: IServiceActorAuthorization<
-      IDENTITY['claimsSchema']['Type'],
+      IServiceActorClaimsSchema<EXTRA>['Type'],
       AUTHORIZE_REQUIREMENTS
     >;
   },
@@ -154,7 +158,7 @@ export function makeServiceActorRelease<
     VERSION,
     DB,
     MODELS,
-    IDENTITY,
+    EXTRA,
     SELECTIONS,
     CONTRACTS,
     AUTHORIZE_REQUIREMENTS,
@@ -189,24 +193,30 @@ export function makeServiceActorRelease(
       onExcessProperty: 'error',
     },
   )(props);
-  const identity = decodedProps.identity;
+  const { authentication } = decodedProps;
+  const claimsSchema = completeActorClaims(
+    serviceActorClaimsSchema,
+    authentication.claimsSchema,
+  );
+  for (const contract of Object.values(decodedProps.contracts ?? {})) {
+    if (contract.claims !== undefined) {
+      assertClaimsRequirements(claimsSchema, contract.claims);
+    }
+  }
   const fields = {
     name,
     version: decodedProps.version,
     db: decodedProps.db,
     exposedModels: { ...decodedProps.exposedModels },
-    identity: { ...identity },
-    authentication:
-      typeof decodedProps.authentication === 'string'
-        ? decodedProps.authentication
-        : { ...decodedProps.authentication },
+    authentication,
+    claimsSchema,
     contracts: { ...decodedProps.contracts },
     guards: { ...decodedProps.guards },
     selections: { ...decodedProps.selections },
     capturedSelections: captureSelections(
       decodedProps.db,
       decodedProps.selections,
-      identity.identitySchema,
+      serviceActorClaimsSchema,
     ),
     ...(decodedProps.authorize === undefined
       ? {}

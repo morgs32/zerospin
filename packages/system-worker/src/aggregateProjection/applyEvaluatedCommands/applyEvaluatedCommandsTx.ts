@@ -7,7 +7,6 @@ import { readSelectedResources } from '@zerospin/core/models/reads/readSelectedR
 import { makeZerospinError } from '@zerospin/error';
 import { eq, sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
-import { mapValues } from 'es-toolkit';
 
 import {
   advanceDispositionChainHash,
@@ -38,7 +37,7 @@ export const applyEvaluatedCommandsTx = makeTx(
 ) {
   const { rows, aggregateRelease, key } = props;
   const view = yield* resolveAggregateProjectionView({ key, aggregateRelease });
-  const { selectionBindings, encodedIdentity } = view;
+  const { selectionBindings } = view;
   tx.run(sql.raw('PRAGMA defer_foreign_keys = ON;'));
   const { schema, tables } = aggregateProjectionDbConfig;
   const head = tx
@@ -118,12 +117,8 @@ export const applyEvaluatedCommandsTx = makeTx(
         evaluatedCommand.kind === 'actor' &&
         evaluatedCommand.actorName === key.actorName &&
         evaluatedCommand.actorVersion === key.actorVersion &&
-        Object.values(
-          mapValues(
-            encodedIdentity,
-            (value, field) => evaluatedCommand.claims[field] === value,
-          ),
-        ).every(Boolean)
+        evaluatedCommand.claims.userId === key.userId &&
+        evaluatedCommand.claims.aggregateId === key.aggregateId
           ? {
               nodeId: evaluatedCommand.nodeId,
               pushIndex: evaluatedCommand.pushIndex,

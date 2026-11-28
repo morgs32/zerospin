@@ -45,7 +45,7 @@ declare global {
           | 'getAcceptedSystemSpec'
           | 'hasAggregateBranchCheckpointStorage'
           | 'hasPageableServiceStorage'
-          | 'hasActorResourcePagingStorage'
+          | 'hasUserBoundActorStorage'
           | 'hasArchiveBackedAggregateHistory'
           | 'hasVersionBoundAgentInstallationStorage'
           | 'getSelectedAggregateAgentInstallations'

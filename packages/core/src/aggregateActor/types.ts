@@ -4,8 +4,11 @@ import type { Effect } from 'effect';
 import type { ICommandOutcome } from '../contracts/CommandOutcomeSchema.ts';
 import type { IAggregateContracts, ICommand } from '../contracts/types.ts';
 import type { IDb } from '../drizzle/types.ts';
-import type { IActorIdentity } from '../identity/make/makeActorIdentity/makeActorIdentity.ts';
-import type { IAggregateAuthentication } from '../identity/types.ts';
+import type {
+  IAggregateActorClaimsSchema,
+  IAggregateAuthentication,
+  IClaimsSchema,
+} from '../identity/types.ts';
 import type {
   IAnyQueryDbVersion,
   IQuerySelections,
@@ -40,7 +43,7 @@ export type IAnyAggregateActorRelease = {
   readonly capturedSelections: IAggregateQuerySelections;
   readonly contracts: IAggregateContracts;
   readonly __contractRequirements?: unknown;
-  readonly identity: IActorIdentity;
+  readonly claimsSchema: IAggregateActorClaimsSchema<IClaimsSchema>;
   readonly authentication: IAggregateAuthentication;
   readonly authorize: {
     bivarianceHack(props: unknown): Effect.Effect<void, IAnyError, unknown>;

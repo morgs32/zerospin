@@ -87,11 +87,11 @@ export const verifyServingSystem = Effect.fn('verifyServingSystem')(function* (
       }
       // An incumbent can omit a retired, locally registered release from both
       // the serving spec and its owner pins. Only its catalog can attest storage.
-      if (preflight.supportsActorResourcePaging !== true) {
+      if (preflight.supportsUserBoundActorStorage !== true) {
         return yield* makeZerospinError({
-          code: 'actor-resource-paging-storage-unverified',
+          code: 'actor-user-projection-storage-unverified',
           message:
-            'The serving SystemRepo cannot attest its retained owner and actor storage layout.',
+            'The serving SystemRepo cannot verify that its retained Actor projections use authenticated user IDs.',
         });
       }
       if (preflight.supportsAggregateBranchCheckpoints !== true) {

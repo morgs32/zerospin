@@ -1,6 +1,6 @@
 ---
 title: Session Claims and Admission
-updated: 2026-11-03
+updated: 2026-11-27
 sources:
   - path: packages/browser/src/fetchAggregateSessionSnapshot.ts
     sha: 77b3dcb50d19adec02d41ee08d614eea6c84cec3
@@ -9,44 +9,41 @@ sources:
     sha: efd2ef8eabd49029510e497b98826484e97846c8
     lines: 50-66
   - path: packages/system-worker/src/AggregateApi/authenticate/authenticate.ts
-    sha: 8534d7bd018f35982903b5f136781ba41c045036
-    lines: 1-47
+    sha: ecade01acafc796f748e1fcc230d9041046cbbe3
+    lines: 1-41
   - path: packages/system-worker/src/ServiceApi/admit/admit.ts
-    sha: 1aef0ac35cd0e531a1af02ec8458d913fdd25ee6
-    lines: 31-55
+    sha: 40baf555b9303a48bcf81df33fd7ad3f6a21fa3b
+    lines: 24-44
   - path: packages/system-worker/src/AggregateApi/authenticate/authenticateAggregate/authenticateAggregate.ts
-    sha: 28f98d562b567af628ca95eaa458dc8d383a3c22
-    lines: 30-63
+    sha: 48e91c0ab718f969624b71d6e5e1c26ec02af950
+    lines: 27-47
   - path: packages/system-worker/src/AggregateApi/authenticate/authenticateAggregate/utils/authenticateAggregateClaims.ts
-    sha: 70dfdeb7f037a3376898d683a1e5c51eef06e3aa
-    lines: 65-89
-  - path: packages/system-worker/src/actorAdmission/utils/makeActorSelection.ts
-    sha: adffe6e464c9bba8359731a092b81f0bc23714b5
-    lines: 1-92
+    sha: 471f4be2572b959928cc8b2de4896c6d480ecff4
+    lines: 61-77
   - path: packages/system-worker/src/ServiceApi/admit/admitService/admitService.ts
-    sha: 6019428250e7951895265708fef165c646caedd9
-    lines: 21-46
+    sha: ac8b15ece9e03084c9fec51297005bf09616f9b6
+    lines: 19-35
   - path: packages/system-worker/src/AggregateAccessApi/openSession/openSession.ts
-    sha: ecfabe67bf6459d2fc00f5ae554381d7bb2b6706
-    lines: 1-113
+    sha: 66cebea25b6358bc4db8d271ac189f98a2a3831b
+    lines: 1-100
   - path: packages/owner-release-worker/src/AggregateVersionRepo/authorizeAggregateSession/authorizeAggregateSession.ts
-    sha: 8463578372366ccb397042cbd087a0ab762f0b4c
+    sha: 0bcb42103a61a2c1f26bac6c1d15f515c3fbfb9a
     lines: 1-183
   - path: packages/system-worker/src/AggregateVersionRepo/authorizeAggregateSession/validateAggregateSessionLock.ts
-    sha: 8df0ea64cc911bb026f9356f0aecdea6651996bc
+    sha: b7e19f7c34444975382aa43a8bb676d3d84f3b57
     lines: 33-59
   - path: packages/system-worker/src/ServiceAccessApi/authorize/authorize.ts
-    sha: 89cb5c1b7986cc1cbf6883abcf923ea7093a508a
-    lines: 41-74
+    sha: 3b6327f6b184e169cfc715504bc602707ea637ba
+    lines: 41-70
   - path: packages/system-worker/src/AggregateSessionApi/getSnapshot/getSnapshot.ts
-    sha: 15160c7b9513719b3ee0ce0576b99d63053e536c
+    sha: 1d08cbb63455f43a1100d0aa4c7cbd485399dc88
     lines: 1-88
   - path: packages/system-worker/src/ServiceSessionApi/getSnapshot/getSnapshot.ts
-    sha: 9a42c55f8133378ec5f7de8d69866674bb58df6b
+    sha: 9f101e195437697fd3bf4ec05e9c723d330d481e
     lines: 29-59
-  - path: packages/core/src/identity/make/makeActorIdentity/makeActorIdentity.ts
-    sha: b92d8d78da4263719c27659af25717a9e3cd9c61
-    lines: 1-83
+  - path: packages/core/src/identity/actorClaimsSchema.ts
+    sha: a29006b8646691da4c6eff920fe9e6b9dca08d83
+    lines: 7-28
   - path: packages/browser/src/AggregateNode/makeAggregateNodeDefinition.ts
     sha: a2ee7730072a2b630fef91dcf9212be8313e4b8c
     lines: 1-32
@@ -81,8 +78,8 @@ sources:
     sha: 3a8e961db5694000b9dfd503ff057f9a2cab69d4
     lines: 120-157
   - path: packages/system-worker/src/ServiceApi/admit/admitService/utils/authenticateServiceClaims.ts
-    sha: 68972aa9d2b50fede549ab67d4fe269de0a38b3f
-    lines: 33-74
+    sha: 7bc306fd0f7acd2d08b73900cf239e1d2c1edbd0
+    lines: 30-56
   - path: packages/browser/src/AggregateNode/makeAggregateWorkerRuntime.ts
     sha: 1be24dfd3a5319077c098a40e19e84898466c1dc
     lines: 223-847
@@ -93,14 +90,14 @@ sources:
     sha: 21873b84b9efc9e23160a0ea534017fd8b406c6e
     lines: 39-68
   - path: packages/system-worker/src/ServiceAccessApi/authorize/authorizeServiceSession/validateServiceSessionLock/validateServiceSessionLock.ts
-    sha: 811d5740a0ce00be61ef64504a019b0fb6326160
+    sha: c81157ba71749d25f6ed270c5df33015a1373cab
     lines: 52-75
   - path: packages/system-worker/src/serviceProjection/captureServiceSnapshot.ts
-    sha: 1e9bb21a86dd270e4dd920b4ced4fdbc7e037efe
-    lines: 59-141
-  - path: packages/system-worker/src/serviceProjection/resolveServiceActorView.ts
-    sha: c9fec637341113fac912b7e312fb6db9e9d76d73
-    lines: 25-65
+    sha: c4fd975dc49bb1fd2a1888a308b547363f611f13
+    lines: 48-122
+  - path: packages/system-worker/src/serviceProjection/readServiceResources.ts
+    sha: 35ca40b649b0a986ad19d80aae50c6b65087d8a5
+    lines: 14-20
   - path: packages/system-worker/src/sessionLockValidation/requireSupportedSessionLock.ts
     sha: 29fcaaf1817c9d5d3f14fea16c2379cf041c539f
     lines: 39-49
@@ -132,8 +129,8 @@ sources:
     sha: 94b2bb5c9c4fdbcae58fc037f32372d91c0b1946
     lines: 30-40
   - path: packages/system-worker/src/aggregateProjection/getSnapshot/getSnapshot.ts
-    sha: 9f622ddb92bd58dbc8385372adeb88d4f2ca1f29
-    lines: 46-95
+    sha: bdef83f2e0b96560d8e516a41354fa197520eb8e
+    lines: 45-90
   - path: packages/core/src/aggregateSession/makeInitializedAggregateSession.ts
     sha: 7d00a946796aa6fde3a8ad39ecf55b7505c19657
     lines: 16-30
@@ -171,16 +168,16 @@ sources:
 
 # Session claims and admission
 
-Claims are the full admitted object. Retained provenance and wire identity preserve encoded claims; contract and selection execution use decoded values. Actor identity is the subset selected by `actorPath`; it identifies a partition within its owner scope. Actor resolvers keep decoded `selectionBindings` for SQL and canonical `encodedIdentity` for private ownership checks. Extra claims can preserve that partition while changing browser identity. Credentials belong to fresh authentication requests; snapshots, commands, tickets and durable Node identity retain admitted claims.
+A connected Actor authenticates a user and returns complete claims. Aggregate claims include the verified `userId` and requested `aggregateId`. Service claims include `userId`. The projection belongs to that user within the owner and exact Actor release. Additional claims can distinguish commands, authorization and private results for sessions that share the projection.
 
-Aggregate actors declare credentials authentication. Admission validates the requested aggregate ID and credentials, authenticates, validates returned claims, and requires their aggregate ID to match. Service actors select direct claims or credentials authentication through their authored policy. Both paths directly resolve exact release/Actor, retain complete encoded claims and derive a reversible canonical Actor path before returning access. No durable audit write gates admission. Actor authorization is a separate owner-local state decision; refusal withholds the session capability.
+AggregateApi and ServiceApi accept credentials for the selected Actor release. Each Actor authenticates once and Zerospin validates its full result. Aggregate authentication also compares the returned Aggregate ID with the request. Session authorization runs separately before issuing the session capability. Connected session definitions use the framework’s base claims schema by default. A session can declare a complete claims schema when it consumes additional claims. Standalone Aggregate sessions declare their own local claims when those differ from the connected defaults.
 
-- [`authenticateAggregate.ts:30-63`](../../../packages/system-worker/src/AggregateApi/authenticate/authenticateAggregate/authenticateAggregate.ts#L30-L63) — resolves exact Aggregate/Actor, authenticates claims and returns their full encoding with canonical path.
-- [`admitService.ts:21-46`](../../../packages/system-worker/src/ServiceApi/admit/admitService/admitService.ts#L21-L46) — resolves exact Service/Actor and directly composes authentication, full claims and canonical path.
-- [`authenticateAggregateClaims.ts:65-89`](../../../packages/system-worker/src/AggregateApi/authenticate/authenticateAggregate/utils/authenticateAggregateClaims.ts#L65-L89) — requires claims to match the requested Aggregate ID before encoding all claims.
-- [`authenticateServiceClaims.ts:33-74`](../../../packages/system-worker/src/ServiceApi/admit/admitService/utils/authenticateServiceClaims.ts#L33-L74) — preserves direct-claims versus credentials policy and strictly validates/encodes the full result.
+- [`authenticateAggregate.ts:27-47`](../../../packages/system-worker/src/AggregateApi/authenticate/authenticateAggregate/authenticateAggregate.ts#L27-L47) — resolves the exact Actor and retains complete encoded claims.
+- [`admitService.ts:19-35`](../../../packages/system-worker/src/ServiceApi/admit/admitService/admitService.ts#L19-L35) — authenticates the selected Service Actor and returns full encoded claims.
+- [`authenticateAggregateClaims.ts:61-77`](../../../packages/system-worker/src/AggregateApi/authenticate/authenticateAggregate/utils/authenticateAggregateClaims.ts#L61-L77) — requires claims to match the requested Aggregate ID before encoding all claims.
+- [`authenticateServiceClaims.ts:30-56`](../../../packages/system-worker/src/ServiceApi/admit/admitService/utils/authenticateServiceClaims.ts#L30-L56) — authenticates credentials and encodes the strictly validated callback result.
 
-[ADR 017](../../adrs/017-admission-without-durable-audit.md) retires the former audit gate without treating optional diagnostics as equivalent durable history. [Plan 222](../../archive/plans/222-plan-remove-system-log-repo-and-admission-audit.md) records scoped verification completed on 2026-10-23: actual public Aggregate/Service admission, authorization and snapshots preserve complete claims and canonical paths while diagnostic delivery defects. The public wire error omits authored Cause detail, which remains in local capture. These Workerd invocations do not establish network RPC transport. Hosted-provider and browser lifecycle proof retain their separate scope.
+[ADR 017](../../adrs/017-admission-without-durable-audit.md) retires the former audit gate without treating optional diagnostics as equivalent durable history. [Plan 222](../../archive/plans/222-plan-remove-system-log-repo-and-admission-audit.md) records scoped verification completed on 2026-10-23: actual public Aggregate/Service admission, authorization and snapshots preserve complete claims and verified userIds while diagnostic delivery defects. The public wire error omits authored Cause detail, which remains in local capture. These Workerd invocations do not establish network RPC transport. Hosted-provider and browser lifecycle proof retain their separate scope.
 
 Session locks contain the session name, exact Actor or Agent name/version, and selected model and ordinary contract names/versions. Owner coordinates travel beside the lock. Locks contain no schema shapes, indexes or claims codecs; the addressed owner release resolves the selected native declarations before comparison. Aggregate mapped bindings lock the public original, and external commands remain server-owned. Authors must advance declaration versions when changing shape or behavior: reusing the same identities no longer produces a different lock merely because the schema changed.
 
@@ -193,7 +190,7 @@ Session locks contain the session name, exact Actor or Agent name/version, and s
 Aggregate Actor snapshots expose flat `actorName`, `actorVersion` and full encoded `claims`. `aggregateNodeNetwork` checks the response Actor release against the requested lock; Node authentication uses those actual claims. Requests between the session API and projection/history Repos carry flat caller Actor fields so each receiving Repo can compare them with its bound key before reading resources or private completion history. Local completion comparisons then use full claims, session name and Node ID within that validated Actor projection. The initialized Actor session reads Actor name/version from its immutable definition and retains decoded `claims` and detached `encodedClaims` separately. Actor snapshots and Actor execution do not retain an origin object. The declaration-shaped `aggregateSessionLock.origin` still identifies the selected Actor or Agent declaration; it does not carry runtime Actor claims.
 
 - [`aggregateNodeNetwork.ts:30-40`](../../../packages/browser/src/AggregateNode/aggregateNodeNetwork.ts#L30-L40) — compares flat snapshot Actor name/version and session/aggregate release with the requested lock.
-- [`getSnapshot.ts:46-95`](../../../packages/system-worker/src/aggregateProjection/getSnapshot/getSnapshot.ts#L46-L95) — rejects mismatched caller Actor/aggregate identity and claims outside the bound projection before capture.
+- [`getSnapshot.ts:45-90`](../../../packages/system-worker/src/aggregateProjection/getSnapshot/getSnapshot.ts#L45-L90) — rejects mismatched caller Actor/aggregate identity and claims outside the bound projection before capture.
 - [`AggregateActorCommandSchema.ts:40-53`](../../../packages/core/src/aggregateSession/AggregateActorCommandSchema/AggregateActorCommandSchema.ts#L40-L53) — defines Actor snapshots with required flat Actor name/version, actual encoded claims and private resolution prefix.
 
 Aggregate Agent snapshots retain their Agent origin and public checkpoint while omitting Actor name/version, actual claims and private resolution progress.
@@ -259,17 +256,17 @@ sequenceDiagram
 1. Select the exact service release through the gateway.
    - [`fetchServiceSessionSnapshot.ts:50-57`](../../../packages/browser/src/fetchServiceSessionSnapshot.ts#L50-L57) — The gateway binding includes publishable key, system, service name and exact version.
 
-2. Submit the policy request with the lock’s actor identity.
+2. Submit credentials with the lock’s Actor name and version.
    - [`fetchServiceSessionSnapshot.ts:58-62`](../../../packages/browser/src/fetchServiceSessionSnapshot.ts#L58-L62) — Admission adds exact actorName and actorVersion to the provider request.
 
 3. Return an access capability only after admitted claims are established.
-   - [`admit.ts:31-55`](../../../packages/system-worker/src/ServiceApi/admit/admit.ts#L31-L55) — admitService resolves admission before onSuccess constructs ServiceAccessApi with retained owner/actor binding.
+   - [`admit.ts:24-44`](../../../packages/system-worker/src/ServiceApi/admit/admit.ts#L24-L44) — admitService resolves admission before onSuccess constructs ServiceAccessApi with retained owner/actor binding.
 
 4. Authorize the named session and its complete lock.
    - [`fetchServiceSessionSnapshot.ts:63-66`](../../../packages/browser/src/fetchServiceSessionSnapshot.ts#L63-L66) — The access capability receives sessionName and serviceSessionLock.
 
 5. Bind authorization to the admitted actor and full claims.
-   - [`authorize.ts:41-60`](../../../packages/system-worker/src/ServiceAccessApi/authorize/authorize.ts#L41-L60) — Lock actor mismatch refuses access; the domain procedure receives admitted claims and exact owner release.
+   - [`authorize.ts:41-57`](../../../packages/system-worker/src/ServiceAccessApi/authorize/authorize.ts#L41-L57) — Lock actor mismatch refuses access; the domain procedure receives admitted claims and exact owner release.
 
 6. Select canonical declarations and validate the whole lock.
    - [`authorizeServiceSession.ts:39-45`](../../../packages/system-worker/src/ServiceAccessApi/authorize/authorizeServiceSession/authorizeServiceSession.ts#L39-L45) — The supported-lock procedure runs before owner-local authorization.
@@ -287,24 +284,24 @@ sequenceDiagram
     - [`authorizeServiceSession.ts:63-68`](../../../packages/system-worker/src/ServiceAccessApi/authorize/authorizeServiceSession/authorizeServiceSession.ts#L63-L68) — The domain return carries canonical lock and spec with the full claims.
 
 11. Construct the authorized session capability.
-    - [`authorize.ts:61-74`](../../../packages/system-worker/src/ServiceAccessApi/authorize/authorize.ts#L61-L74) — The retained capability state includes system/owner release, actor path, session, claims and checked lock.
+    - [`authorize.ts:58-70`](../../../packages/system-worker/src/ServiceAccessApi/authorize/authorize.ts#L58-L70) — The capability retains the owner release, session, full verified claims and checked lock.
 
 12. Request its authenticated snapshot.
     - [`fetchServiceSessionSnapshot.ts:68`](../../../packages/browser/src/fetchServiceSessionSnapshot.ts#L68) — Snapshot requests include nullable Node identity for private-prefix capture.
 
 13. Delegate snapshot capture to the sole selected owner.
-    - [`getSnapshot.ts:29-47`](../../../packages/system-worker/src/ServiceSessionApi/getSnapshot/getSnapshot.ts#L29-L47) — The key includes actor name/version/path; view.getSnapshot receives the admitted lock, full claims, session and Node.
+    - [`getSnapshot.ts:29-47`](../../../packages/system-worker/src/ServiceSessionApi/getSnapshot/getSnapshot.ts#L29-L47) — The key includes Actor name/version and verified userId; view.getSnapshot receives the admitted lock, full claims, session and Node.
 
 14. Return the current committed graph and actual checkpoint together.
-    - [`captureServiceSnapshot.ts:83-141`](../../../packages/system-worker/src/serviceProjection/captureServiceSnapshot.ts#L83-L141) — captures local selected resources/checkpoint N, publishes through N, verifies the separate Chain's exact index/hash and recovers private completion through N while preserving encoded claims without progress RPCs.
+    - [`captureServiceSnapshot.ts:60-122`](../../../packages/system-worker/src/serviceProjection/captureServiceSnapshot.ts#L60-L122) — captures local selected resources/checkpoint N, publishes through N, verifies the separate Chain's exact index/hash and recovers private completion through N while preserving encoded claims without progress RPCs.
 
 15. Decode the owner snapshot at the RPC boundary.
     - [`getSnapshot.ts:48-59`](../../../packages/system-worker/src/ServiceSessionApi/getSnapshot/getSnapshot.ts#L48-L59) — Schema.toType validates the native snapshot once and the public method returns its Success envelope.
 
 ## Complete identity and lock acceptance
 
-- [`resolveServiceActorView.ts:25-65`](../../../packages/system-worker/src/serviceProjection/resolveServiceActorView.ts#L25-L65) — Actor-path decoding supplies decoded query bindings; re-encoding supplies canonical private partition fields.
-- [`captureServiceSnapshot.ts:59-85`](../../../packages/system-worker/src/serviceProjection/captureServiceSnapshot.ts#L59-L85) — compares encoded identity fields and validates the full claims codec while preserving original encoded claims.
+- [`readServiceResources.ts:14-20`](../../../packages/system-worker/src/serviceProjection/readServiceResources.ts#L14-L20) — binds the verified userId to the Service Actor’s captured selections.
+- [`captureServiceSnapshot.ts:48-62`](../../../packages/system-worker/src/serviceProjection/captureServiceSnapshot.ts#L48-L62) — checks the bound userId and validates the original full encoded claims.
 
 `requireSupportedSessionLock` makes one whole-lock structural comparison. Only after it fails does a diagnostic walk identify the first differing field. Model/contract availability selection remains a separate step: unsupported names or versions cannot masquerade as a changed definition. Service selection accepts current public declarations from the exact actor; aggregate selection preserves its explicit historical contract availability rules.
 
@@ -312,7 +309,7 @@ sequenceDiagram
 
 - [`validateAggregateSessionLock.ts:79-88`](../../../packages/system-worker/src/AggregateVersionRepo/authorizeAggregateSession/validateAggregateSessionLock.ts#L79-L88) — retains canonical session fields and the validated Actor lock origin in the returned session spec.
 
-A live browser instance retains a detached copy of its first verified full claims across disposal and reinitialization. Later proof must match before capability publication. Changed full claims require a new instance, even if actorPath still selects the same partition. The complete owner, actor, session, lock and claims participate in Node identity; credentials and incidental compiled Worker versions do not replace that identity.
+A live browser instance retains a detached copy of its first verified full claims across disposal and reinitialization. Later proof must match before capability publication. Changed full claims require a new instance, even when both sessions share the same user projection. The complete owner, actor, session, lock and claims participate in Node identity; credentials and incidental compiled Worker versions do not replace that identity.
 
 The Service tab replica derives service, Actor and session names from its bound
 release, and command claims from its frozen full admitted identity. Its command
@@ -381,7 +378,7 @@ An explicitly offline attachment registers no credential provider. When every at
 - [`AggregateNodeSynchronization.ts:156-161`](../../../packages/browser/src/AggregateNode/AggregateNodeSynchronization.ts#L156-L161) — closes the old socket, publishes offline synchronization and schedules retry without calling a credential provider.
 - [`ServiceNodeSynchronization.ts:142-147`](../../../packages/browser/src/ServiceNode/ServiceNodeSynchronization.ts#L142-L147) — closes the old socket, publishes offline synchronization and schedules retry without calling a credential provider.
 
-Cold server activation reconstructs selection fields from the canonical partition path. Full claims remain retained completion/authorization identity. Fixed schema changes require empty server and browser storage. See [session WebSocket](./SessionWebSocket.md) for tickets, replay and connection phases.
+Cold activation binds selections from the projection’s immutable owner and user address. Server deployment preflight checks fixed storage before activation. Connected Node upgrades preserve queued commands under their existing binding, as specified in [ADR 027](../../adrs/027-connected-browser-node-storage-upgrades.md). [Session WebSocket](./SessionWebSocket.md) covers ticket use and private replay.
 
 ## Authentication deadlines and publication fences
 

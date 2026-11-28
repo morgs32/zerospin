@@ -35,7 +35,6 @@ const failureActor = makeAggregateActorRelease(
     version: 1,
     db: viewerV1.db,
     exposedModels: {},
-    identity: viewerV1.identity,
     authentication: viewerV1.authentication,
     selections: {},
     contracts: { failActorCommand },

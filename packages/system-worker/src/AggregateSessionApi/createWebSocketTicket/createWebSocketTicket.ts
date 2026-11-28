@@ -31,7 +31,6 @@ export const createWebSocketTicket = rpcMethod({
         aggregateName,
         aggregateVersion,
         claims,
-        actorPath,
 
         systemId: configuredSystemId,
       } = authResults;
@@ -53,7 +52,6 @@ export const createWebSocketTicket = rpcMethod({
         systemRepo.createSessionWebSocketTicket({
           admission: {
             kind: 'aggregateActor',
-            actorPath,
             aggregateVersion,
             aggregateId,
             aggregateName,

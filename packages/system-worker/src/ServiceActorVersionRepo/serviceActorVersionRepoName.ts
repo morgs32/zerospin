@@ -14,10 +14,10 @@ export const serviceActorVersionRepoName = {
     serviceVersion: VersionFromStringSchema,
     actorName: Schema.String,
     actorVersion: VersionFromStringSchema,
-    actorPath: Schema.String,
+    userId: Schema.fromJsonString(Schema.String),
   }),
   namePattern: RoutePattern.parse(
-    '/:systemId/:serviceName/:serviceVersion/:actorName/:actorVersion/:actorPath',
+    '/:systemId/:serviceName/:serviceVersion/:actorName/:actorVersion/:userId',
   ),
 };
 

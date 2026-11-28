@@ -1,6 +1,4 @@
-import { RoutePattern } from '@remix-run/route-pattern';
 import { makeAggregateActorRelease } from '@zerospin/core/aggregateActor/make/makeAggregateActorRelease/makeAggregateActorRelease';
-import { makeActorIdentity } from '@zerospin/core/identity/make/makeActorIdentity/makeActorIdentity';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
@@ -18,26 +16,17 @@ export const viewerV1 = makeAggregateActorRelease(
     version: 1,
     db: accountQueries,
     exposedModels: { agentReservation: agentReservationV1 },
-    identity: makeActorIdentity({
-      claims: Schema.Struct({
-        aggregateId: Schema.String,
-        viewerId: Schema.String,
-      }),
-      actorPath: RoutePattern.parse('/:viewerId'),
-    }),
     authentication: {
-      credentialsSchema: Schema.Struct({ viewerId: Schema.String }),
+      credentialsSchema: Schema.Struct({ userId: Schema.String }),
       authenticate: ({ aggregateId, credentials }) => {
-        if (credentials.viewerId === 'refused') {
+        if (credentials.userId === 'refused') {
           return Effect.fail(
             makeZerospinError('fixture-aggregate-authentication-refused'),
           );
         }
         return Effect.succeed({
           aggregateId:
-            credentials.viewerId === 'mismatched'
-              ? 'acc_different'
-              : aggregateId,
+            credentials.userId === 'mismatched' ? 'acc_different' : aggregateId,
           ...credentials,
         });
       },

@@ -61,9 +61,10 @@ export const validateNativeAggregateAdmission = Effect.fn(
     if (actor?.version !== command.actorVersion) {
       return yield* makeZerospinError('aggregate-chain-command-invalid');
     }
-    const claims = yield* Schema.decodeUnknownEffect(
-      actor.identity.claimsSchema,
-    )(command.claims, { onExcessProperty: 'error' }).pipe(
+    const claims = yield* Schema.decodeUnknownEffect(actor.claimsSchema)(
+      command.claims,
+      { onExcessProperty: 'error' },
+    ).pipe(
       mapParseError({
         code: 'command-claims-unsupported',
         prefix: 'Invalid Actor admission claims',
@@ -95,9 +96,10 @@ export const validateNativeServiceAdmission = Effect.fn(
     if (actor?.version !== command.actorVersion) {
       return yield* makeZerospinError('admission-contract-not-found');
     }
-    const claims = yield* Schema.decodeUnknownEffect(
-      actor.identity.claimsSchema,
-    )(command.claims, { onExcessProperty: 'error' }).pipe(
+    const claims = yield* Schema.decodeUnknownEffect(actor.claimsSchema)(
+      command.claims,
+      { onExcessProperty: 'error' },
+    ).pipe(
       mapParseError({
         code: 'service-command-claims-invalid',
         prefix: 'Invalid Actor admission claims',

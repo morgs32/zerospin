@@ -44,7 +44,6 @@ export const createWebSocketTicket = rpcMethod({
         serviceSessionLock,
         serviceName,
         claims,
-        actorPath,
 
         systemId: configuredSystemId,
       } = authResults;
@@ -71,7 +70,6 @@ export const createWebSocketTicket = rpcMethod({
             serviceName,
             serviceVersion,
             claims,
-            actorPath,
             serviceSessionLock,
           },
         }),

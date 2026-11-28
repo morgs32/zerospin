@@ -1,6 +1,6 @@
 ---
 title: Browser Session Startup and SharedWorker Synchronization
-updated: 2026-11-01
+updated: 2026-11-27
 sources:
   - path: packages/system-worker/src/ServiceAgentVersionChain/socketDelivery.ts
     sha: 03a942e476145fd6276367346d296c26250f1139
@@ -12,8 +12,8 @@ sources:
     sha: 00f09a6dea2d9ff0c7c50306d2db5a2e901dcec7
     lines: 1-130
   - path: packages/system-worker/src/aggregateSessionChain/readAggregateConnectionCapabilities.ts
-    sha: 0f14d400296f6a20edd050abd131c999730ec77a
-    lines: 27-138
+    sha: 354dec68077dbf334b91b27fde33b3c94a3b4f36
+    lines: 26-131
   - path: packages/browser/src/AggregateNode/makeConnectedAggregateConnection.ts
     sha: 9049c7037ae67f3d6a197116593dde0c70f807a0
     lines: 397-409
@@ -33,8 +33,8 @@ sources:
     sha: e2b62c64a0d0f536c4fc2176786c2f8a5b3b887e
     lines: 1-103
   - path: packages/system-worker/src/AggregateSessionApi/createWebSocketTicket/createWebSocketTicket.ts
-    sha: 3d55a65a70062f555d22a37943befbc1656a21d7
-    lines: 1-134
+    sha: 9ae8cca1a855ffa914142606862f6eb531408087
+    lines: 1-80
   - path: packages/core/src/aggregateSession/AggregateSocketProtocolSchema.ts
     sha: 71f7188ebe98c0ebb10ff0920747c109ae24e4ec
     lines: 1-84
@@ -87,8 +87,8 @@ sources:
     sha: 405e6cd86d36f50924be18df44e0175efd9831a2
     lines: 25-71
   - path: packages/system-worker/src/aggregateSessionChain/onConnect/onConnect.ts
-    sha: 7bfc3e9b69c8a0d3253a6a3c38f4daf10895e8a1
-    lines: 43-64
+    sha: c51160d690ae99075fd3044342ee934ed8bf558a
+    lines: 43-68
   - path: packages/browser/src/AggregateNode/AggregateSharedWorkerApi.ts
     sha: 566ebd38dba11d7c0cc52cdfb120b51c514951e1
     lines: 1-76
@@ -108,17 +108,17 @@ sources:
     sha: 55e0f0acb53a372c6c0992bc75669b9271b559df
     lines: 1-313
   - path: packages/system-worker/src/ServiceSessionApi/createWebSocketTicket/createWebSocketTicket.ts
-    sha: 3c1e48083ba135f38b004184b8b1a0e0e45944f2
-    lines: 68-135
+    sha: 24c73389875922686cb91dbad90292dc6ede53e3
+    lines: 67-92
   - path: packages/system-worker/src/SystemRepo/systemRepoDbConfig.ts
     sha: 4fee50b7aa46276217d460cecd846fa23dfa7caa
     lines: 19-27
   - path: packages/system-worker/src/SystemRepo/sessionWebSocketTickets/SessionAdmissionSchema.ts
-    sha: c21ba678d74796e97cd77a2c78f2538fb4c1d8a6
-    lines: 12-63
+    sha: 9b23957e36ffac920ad6a94ddaeb118cc6fd90a1
+    lines: 16-69
   - path: packages/system-worker/src/SystemRepo/sessionWebSocketTickets/validateSessionAdmission.ts
-    sha: 7d3254f8174e50df89f47123e8ea2be11efdcb02
-    lines: 15-87
+    sha: 4f9de69d6b9138dc9a96d1f2359883501d7626c7
+    lines: 19-83
   - path: packages/system-worker/src/SystemRepo/sessionWebSocketTickets/createSessionWebSocketTicket.ts
     sha: f01b78403fe33105392706c796ef4b6eb233ebf3
     lines: 20-74
@@ -126,13 +126,13 @@ sources:
     sha: 8200df5e15d370246ac3edf5522dea32ce2f44b1
     lines: 30-59
   - path: packages/system-worker/src/SystemRepo/handleFetch/forwardSessionSocket.ts
-    sha: 43b3bae87c178f6923b91f1b7e245518c3ebd0b0
-    lines: 17-154
+    sha: 3e5701b39c6d30025974118fd4c8d796f4080dd3
+    lines: 25-164
   - path: packages/system-worker/src/ServiceActorVersionChain/onMessage/onMessage.ts
-    sha: d950f5ba3838b2ae6d76d972dd212dc8dab4a01b
+    sha: 447d561a8c0bb56cb92dd53c4e9b2cae3dd4862d
     lines: 25-56
   - path: packages/system-worker/src/ServiceActorVersionChain/onMessage/replayServiceSocketCommands.ts
-    sha: c35161a56e48ef1c6067342184130b7224c21928
+    sha: 4bef3fbc0092c915143eec193e190afd7bb80c09
     lines: 100-200
   - path: packages/system-worker/src/SystemApi/openAggregateAgentSession/resolveRegisteredAggregateAgentSelection.ts
     sha: 24c4e78bff36d1eb7a88953fb355ef6ae907710e
@@ -280,18 +280,18 @@ nullable at ticket issuance, before Node resume, while admitted Actor commands
 still require their complete producer tuple.
 
 - [`systemRepoDbConfig.ts:19-27`](../../../packages/system-worker/src/SystemRepo/systemRepoDbConfig.ts#L19-L27) — declares the four required ticket fields and unique hash.
-- [`SessionAdmissionSchema.ts:12-24`](../../../packages/system-worker/src/SystemRepo/sessionWebSocketTickets/SessionAdmissionSchema.ts#L12-L24) — specializes the Aggregate lock to one exact Actor or Agent identity branch.
-- [`SessionAdmissionSchema.ts:27-63`](../../../packages/system-worker/src/SystemRepo/sessionWebSocketTickets/SessionAdmissionSchema.ts#L27-L63) — defines four exact admission branches, derives principal identity from the selected lock and retains actual Actor claims once.
+- [`SessionAdmissionSchema.ts:16-28`](../../../packages/system-worker/src/SystemRepo/sessionWebSocketTickets/SessionAdmissionSchema.ts#L16-L28) — specializes the Aggregate lock to one exact Actor or Agent identity branch.
+- [`SessionAdmissionSchema.ts:31-69`](../../../packages/system-worker/src/SystemRepo/sessionWebSocketTickets/SessionAdmissionSchema.ts#L31-L69) — defines four exact admission branches, derives principal identity from the selected lock and retains actual Actor claims once.
 
 `createSessionWebSocketTicket` accepts an `ISessionAdmission` tuple, strictly
-decodes it and validates the full authored lock, claims and canonical Actor path
+decodes it and validates the full authored lock, claims and verified userId
 before generating the secret or its hash. Expiry cleanup and insertion share
 one synchronous transaction. Ticket issuance validates already bound authority;
 credential authentication belongs to the upstream Actor admission capability.
 
-- [`validateSessionAdmission.ts:19-47`](../../../packages/system-worker/src/SystemRepo/sessionWebSocketTickets/validateSessionAdmission.ts#L19-L47) — resolves an exact Agent release, requires exact enclosing release membership and compares the full authored session lock before ticket generation.
+- [`validateSessionAdmission.ts:19-52`](../../../packages/system-worker/src/SystemRepo/sessionWebSocketTickets/validateSessionAdmission.ts#L19-L52) — resolves an exact Agent release, requires exact enclosing release membership and compares the full authored session lock before ticket generation.
 - [`validateServiceAgentSessionLock.ts:9-48`](../../../packages/system-worker/src/serviceAgent/validateServiceAgentSessionLock.ts#L9-L48) — checks exact Service release membership, Agent version, session and full lock.
-- [`validateSessionAdmission.ts:15-87`](../../../packages/system-worker/src/SystemRepo/sessionWebSocketTickets/validateSessionAdmission.ts#L15-L87) — validates Actor locks, claims and canonical path/instance agreement separately.
+- [`validateSessionAdmission.ts:53-83`](../../../packages/system-worker/src/SystemRepo/sessionWebSocketTickets/validateSessionAdmission.ts#L53-L83) — checks the Actor release binding and asks the owning Aggregate or Service release to validate the Actor session.
 - [`createSessionWebSocketTicket.ts:20-74`](../../../packages/system-worker/src/SystemRepo/sessionWebSocketTickets/createSessionWebSocketTicket.ts#L20-L74) — accepts typed admission, strictly decodes it before random generation and retains only the secret hash after atomic expiry cleanup/insertion.
 
 Route-family matching spends exactly one row before retained-admission decoding
@@ -309,9 +309,9 @@ and real provider integration retain separate verification ownership. Current
 public Agent socket lifecycle has independent verification under Plans 211 and 212.
 
 - [`consumeSessionWebSocketTicket.ts:30-59`](../../../packages/system-worker/src/SystemRepo/sessionWebSocketTickets/consumeSessionWebSocketTicket.ts#L30-L59) — filters DELETE RETURNING by hash/family, then decodes the spent row and checks its family and deadline.
-- [`forwardSessionSocket.ts:17-25`](../../../packages/system-worker/src/SystemRepo/handleFetch/forwardSessionSocket.ts#L17-L25) — removes the complete query and every incoming trusted-prefix header.
-- [`forwardSessionSocket.ts:27-46`](../../../packages/system-worker/src/SystemRepo/handleFetch/forwardSessionSocket.ts#L27-L46) — derives the Service Agent Chain key and trusted Origin header from the retained Agent lock and exact Service release.
-- [`forwardSessionSocket.ts:99-138`](../../../packages/system-worker/src/SystemRepo/handleFetch/forwardSessionSocket.ts#L99-L138) — derives the Aggregate Actor/Agent Chain key from the retained lock and forwards Actor claims or the separate Agent origin in its family-specific trusted header.
+- [`forwardSessionSocket.ts:25-33`](../../../packages/system-worker/src/SystemRepo/handleFetch/forwardSessionSocket.ts#L25-L33) — removes the complete query and every incoming trusted-prefix header.
+- [`forwardSessionSocket.ts:35-54`](../../../packages/system-worker/src/SystemRepo/handleFetch/forwardSessionSocket.ts#L35-L54) — derives the Service Agent Chain key and trusted Origin header from the retained Agent lock and exact Service release.
+- [`forwardSessionSocket.ts:109-148`](../../../packages/system-worker/src/SystemRepo/handleFetch/forwardSessionSocket.ts#L109-L148) — derives the Aggregate Actor/Agent Chain key from the retained lock and forwards Actor claims or the separate Agent origin in its family-specific trusted header.
 
 ServiceActorVersionChain stores exact admitted contract/model name selections in
 its three-column `connectionLocks` row and compact `initializing`, `awaiting-resume`, `replaying`
@@ -361,7 +361,7 @@ sequenceDiagram
 1. Request a ticket through the freshly authorized session capability.
    - [Service attachment](../../../packages/browser/src/ServiceNode/resolveServiceNode.ts) verifies the incoming attachment with its own credentials and obtains its ticket.
 
-2. Issue the ticket for the authorized Service release, actor path, claims and session lock. This permits the socket to open the actor Chain on its first use. [Service ticket issuance](../../../packages/system-worker/src/ServiceSessionApi/createWebSocketTicket/createWebSocketTicket.ts)
+2. Issue the ticket for the authorized Service release, projection userId, claims and session lock. This permits the socket to open the actor Chain on its first use. [Service ticket issuance](../../../packages/system-worker/src/ServiceSessionApi/createWebSocketTicket/createWebSocketTicket.ts)
 
 3. Retain only a random-secret hash with canonical admission and expiry.
    - [`createSessionWebSocketTicket.ts:44-74`](../../../packages/system-worker/src/SystemRepo/sessionWebSocketTickets/createSessionWebSocketTicket.ts#L44-L74) — validates admission before random bytes/hash generation and returns the secret only after ticket retention.
@@ -378,9 +378,9 @@ sequenceDiagram
    - [`consumeSessionWebSocketTicket.ts:30-59`](../../../packages/system-worker/src/SystemRepo/sessionWebSocketTickets/consumeSessionWebSocketTicket.ts#L30-L59) — deletes one matching row before validating its retained admission, family and expiry.
 
 7. Forward trusted admission to its exact selected owner.
-   - [`forwardSessionSocket.ts:17-25`](../../../packages/system-worker/src/SystemRepo/handleFetch/forwardSessionSocket.ts#L17-L25) — strips the credential query and caller trusted-prefix headers.
-   - [`forwardSessionSocket.ts:58-89`](../../../packages/system-worker/src/SystemRepo/handleFetch/forwardSessionSocket.ts#L58-L89) — derives the Service Actor Chain key and full trusted headers from the spent admission.
-   - [`forwardSessionSocket.ts:139-154`](../../../packages/system-worker/src/SystemRepo/handleFetch/forwardSessionSocket.ts#L139-L154) — calls owner.fetch outside SQL and returns a failure response if forwarding fails.
+   - [`forwardSessionSocket.ts:25-33`](../../../packages/system-worker/src/SystemRepo/handleFetch/forwardSessionSocket.ts#L25-L33) — strips the credential query and caller trusted-prefix headers.
+   - [`forwardSessionSocket.ts:66-99`](../../../packages/system-worker/src/SystemRepo/handleFetch/forwardSessionSocket.ts#L66-L99) — derives the Service Actor Chain key and full trusted headers from the spent admission.
+   - [`forwardSessionSocket.ts:149-164`](../../../packages/system-worker/src/SystemRepo/handleFetch/forwardSessionSocket.ts#L149-L164) — calls owner.fetch outside SQL and returns a failure response if forwarding fails.
 
 8. Wait for actor readiness, install the selected snapshot when the Node has no durable checkpoint, and send the tagged public and private resume checkpoints on the same socket.
    - [Service synchronization](../../../packages/browser/src/ServiceNode/ServiceNodeSynchronization.ts) sends the Node identity, outcomeIndex, serviceIndex and dispositionChainHash after readiness.
@@ -405,7 +405,7 @@ Commands are accepted only in live phase. A synchronous claim permits one ordina
 
 The Aggregate Actor protocol uses its bound Actor projection key and full admitted connection claims, with an Aggregate cursor, independent private prefix and hash-completion proof. Actor socket forwarding carries the selected lock and `x-zerospin-claims`; the receiving Chain validates lock Actor name/version against its bound key. Agent observation uses public selected-history checkpoints.
 
-- [`onConnect.ts:43-64`](../../../packages/system-worker/src/aggregateSessionChain/onConnect/onConnect.ts#L43-L64) — checks the selected lock against the bound Actor key and decodes the trusted claims header.
+- [`onConnect.ts:43-68`](../../../packages/system-worker/src/aggregateSessionChain/onConnect/onConnect.ts#L43-L68) — checks the selected lock against the bound Actor key and decodes the trusted claims header.
 - [`admitAggregateSessionCommand.ts:34-51`](../../../packages/system-worker/src/aggregateSessionChain/onMessage/admitAggregateSessionCommand.ts#L34-L51) — binds the submitted command to the Actor key, full connection claims, session and Node before admission.
 
 Actor connection state stores full admitted `claims` under its bound Actor projection key. Agent connection state carries the separate public observer binding, without Actor claims or a runtime origin union. `readAggregateConnectionCapabilities` selects the correct state schema from the bound projection key before any message handling. Private Node replay validates caller Actor name/version against that key before comparing full claims, session name and Node ID; Agent replay cannot request Actor private completion.
@@ -419,7 +419,7 @@ SystemRepo's existing admission validation remains responsible for newly forward
 connections.
 
 - [`connectionState.ts:5-54`](../../../packages/system-worker/src/aggregateSessionChain/connectionState.ts#L5-L54) — defines separate Actor and Agent attachment state schemas, retaining actual claims only for Actor connections.
-- [`readAggregateConnectionCapabilities.ts:27-138`](../../../packages/system-worker/src/aggregateSessionChain/readAggregateConnectionCapabilities.ts#L27-L138) — selects the attachment schema and checks current Actor declaration/identity authority before using retained selections.
+- [`readAggregateConnectionCapabilities.ts:26-131`](../../../packages/system-worker/src/aggregateSessionChain/readAggregateConnectionCapabilities.ts#L26-L131) — selects the attachment schema and checks current Actor declaration/identity authority before using retained selections.
 - [`getBrowserCommands.ts:95-110`](../../../packages/system-worker/src/aggregateSessionChain/getBrowserCommands/getBrowserCommands.ts#L95-L110) — rejects mismatched Actor caller fields and forbids private Node recovery through an Agent projection.
 
 Arrays, untagged fallback messages, old cursor fields and external responses on ordinary push are rejected.

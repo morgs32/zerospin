@@ -88,7 +88,7 @@ AgentWorker receives evaluated history across a Worker binding. An Agent
 release can change its selection while keeping the same owner release bound
 and its Worker bundle pinned.
 
-[Actor selection metadata](../../packages/core/src/declaration/makeActorSpecs.ts)
+[Actor selection metadata](../../packages/core/src/declaration/makeActorSpec.ts)
 · [Aggregate projection transaction](../../packages/system-worker/src/aggregateProjection/applyEvaluatedCommands/applyEvaluatedCommandsTx.ts)
 · [Release bindings](../../packages/cli/src/deploy/utils/prepareOwnerReleaseBindings.ts)
 · [Compacted Service history reads](../../packages/system-worker/src/ServiceChain/readReplayCommandsPage.ts)

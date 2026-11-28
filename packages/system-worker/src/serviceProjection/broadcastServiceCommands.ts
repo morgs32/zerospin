@@ -8,8 +8,7 @@ import type { appendExposedCommands } from '../ServiceActorVersionChain/appendEx
 import type { IServiceConnectionState } from '../ServiceActorVersionChain/connectionState.js';
 import { disposeConnection } from '../ServiceActorVersionChain/disposeConnection.js';
 import { readServiceConnectionCapabilities } from '../ServiceActorVersionChain/readServiceConnectionCapabilities.js';
-
-import type { IServiceProjectionKey } from './resolveServiceActorView.js';
+import type { IServiceProjectionKey } from '../ServiceActorVersionChain/serviceActorVersionChainName.js';
 
 /** Isolate every bound-capability read, socket send and disposal from durable append acknowledgement. */
 export const broadcastServiceCommands = Effect.fn(

@@ -6,11 +6,40 @@ import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as TestClock from 'effect/testing/TestClock';
 
+import { openTestDb } from '../../../tests/support/openTestDb.ts';
 import { userAggregateReleaseV1 } from '../src/zerospin/aggregates/user/userAggregateReleaseV1.ts';
+import { shopperActorV1 } from '../src/zerospin/services/promotion/actors/shopperActorV1.ts';
 import { promotionServiceReleaseV1 } from '../src/zerospin/services/promotion/promotionServiceReleaseV1.ts';
 import { system } from '../src/zerospin/system.ts';
 
 describe('Shopping promotion reservations', () => {
+  it.effect('shows each shopper their own reservations', () =>
+    Effect.gen(function* () {
+      const { db, config } = yield* openTestDb(shopperActorV1.db.models);
+      const stamp = new Date('2026-10-27T12:00:00Z');
+      for (const user of ['one', 'two'] as const) {
+        db.insert(config.schema.promotionReservation)
+          .values({
+            id: `prv_${user}`,
+            aggregateId: `user_${user}`,
+            cartId: `crt_${user}`,
+            status: 'reserved',
+            createdAt: stamp,
+            updatedAt: stamp,
+            purchaseId: null,
+            expiresAt: null,
+          })
+          .run();
+      }
+      const reservations =
+        shopperActorV1.capturedSelections.promotionReservation;
+      for (const user of ['one', 'two']) {
+        const rows = reservations.all(db, { userId: `user_${user}` });
+        expect(rows.map(row => row.id)).toEqual([`prv_${user}`]);
+      }
+    }),
+  );
+
   it.effect(
     'keeps a cancelled reservation retired when reserve and commit arrive later',
     () =>

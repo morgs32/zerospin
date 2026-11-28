@@ -33,6 +33,10 @@ export type {
   IServiceCommand,
   IInferFailure,
 } from '@zerospin/core/contracts/types';
+export {
+  aggregateActorClaimsSchema,
+  serviceActorClaimsSchema,
+} from '@zerospin/core/identity/actorClaimsSchema';
 export type { IDb, IResourceDbConfig } from '@zerospin/core/drizzle/types';
 export { makeGuard } from '@zerospin/core/guards/make/makeGuard';
 export { defineModel } from '@zerospin/core/models/defineModel';

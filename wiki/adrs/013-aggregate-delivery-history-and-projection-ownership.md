@@ -24,6 +24,8 @@
 **Partial supersession:** [ADR 014](014-synchronous-original-finalization.md) replaces only the split original-dispatch/original-outcome protocol. The remaining ownership, publication/fanout, projection, privacy and external-work decisions below continue to govern.
 **Supersedes:** [ADR 007](./007-canonical-results-and-selected-chain-ownership.md) for Aggregate execution-history and selected-view physical ownership. Its immutable catalogue, identity, privacy and browser lifetime guarantees remain governing; [ADR 015](015-service-delivery-history-and-projection-ownership.md) now governs Service ownership.
 
+**Connected Actor projections.** Each Actor release owns one projection per verified `userId` in its owner. The fanout subscriber key uses `actorName` and `userId` within the bound version Chain. Additional authenticated claims bind sessions and private results. [MOR-530](https://linear.app/morganatwork/issue/MOR-530)
+
 ## Decision
 
 AggregateChain owns admitted input and original outcome. AggregateVersionRepo
@@ -70,7 +72,7 @@ independent Archive acknowledgement follow ADR 024; projection progress does not
 establish archival durability.
 
 `actorVersionChainFanoutSubscribers` stores exactly three non-null columns:
-`actorName`, `actorPath`, `acknowledgedAggregateIndex`, with composite uniqueness
+`actorName`, `userId`, `acknowledgedAggregateIndex`, with composite uniqueness
 over the actor pair. AggregateVersionChain validates requested `actorVersion`
 against its bound immutable Aggregate release before extracting the stored pair.
 Complete AggregateActorVersionRepo keys retain `actorVersion`, derived from that
@@ -83,7 +85,7 @@ no compatibility migration or fallback exists. Agent identity is unchanged.
 unique `agentName` and `acknowledgedAggregateIndex`. The bound
 AggregateVersionChain owner reconstructs AggregateAgentVersionRepo's complete key
 from Agent name plus its owner release. This table
-stores no complete physical name, packed replacement identity or actor path.
+stores no complete physical name, packed replacement identity or projection userId.
 Individual agent session `nodeId` values do not define separate projections.
 
 The shared queue binds named identity columns and Effect conversions between

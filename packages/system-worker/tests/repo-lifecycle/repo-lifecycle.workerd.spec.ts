@@ -1,6 +1,4 @@
-import { RoutePattern } from '@remix-run/route-pattern';
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
-import { makeActorIdentity } from '@zerospin/core/identity/make/makeActorIdentity/makeActorIdentity';
 import { defineModel } from '@zerospin/core/models/defineModel';
 import { makeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
@@ -51,13 +49,13 @@ import {
   type ISessionAdmission,
 } from '../../src/SystemRepo/sessionWebSocketTickets/SessionAdmissionSchema.ts';
 import {
-  ACTOR_RESOURCE_PAGING_STORAGE_KEY,
   AGENT_INSTALLATION_STORAGE_KEY,
   AGGREGATE_BRANCH_STORAGE_KEY,
   ARCHIVE_BACKED_AGGREGATE_HISTORY_KEY,
   ORDINARY_CONTINUATION_STORAGE_KEY,
   SERVICE_BRANCH_STORAGE_KEY,
   SystemRepo,
+  USER_BOUND_ACTOR_STORAGE_KEY,
 } from '../../src/SystemRepo/SystemRepo.ts';
 import { systemRepoDbConfig } from '../../src/SystemRepo/systemRepoDbConfig.ts';
 import { reservationV1 } from '../declarations/models/reservationV1.ts';
@@ -236,8 +234,7 @@ const aggregateActorAdmission: Extract<
   aggregateName: 'account',
   aggregateVersion: 1,
   nodeId: null,
-  actorPath: '/one',
-  claims: { aggregateId: 'acc_ticket', viewerId: 'one' },
+  claims: { aggregateId: 'acc_ticket', userId: 'one' },
   aggregateSessionLock: Schema.decodeUnknownSync(
     SessionAdmissionSchema.members[0].fields.aggregateSessionLock,
   )(
@@ -247,7 +244,7 @@ const aggregateActorAdmission: Extract<
       actorName: 'viewer',
       actorVersion: 1,
       sessionName: 'viewer',
-      claimsSchema: aggregateViewer.identity.claimsSchema,
+      claimsSchema: aggregateViewer.claimsSchema,
       models: aggregateViewer.exposedModels,
       modelNames: Object.keys(aggregateViewer.exposedModels),
       contracts: aggregateViewer.contracts,
@@ -279,8 +276,7 @@ const serviceActorAdmission: Extract<
   serviceName: 'reservations',
   serviceVersion: 1,
   nodeId: null,
-  actorPath: '/one',
-  claims: { viewerId: 'one', department: 'tickets' },
+  claims: { userId: 'one', department: 'tickets' },
   serviceSessionLock: makeServiceSessionLock({
     kind: 'service',
     serviceName: 'reservations',
@@ -288,7 +284,7 @@ const serviceActorAdmission: Extract<
     actorName: 'operator',
     actorVersion: 1,
     sessionName: 'operator',
-    claimsSchema: serviceOperator.identity.claimsSchema,
+    claimsSchema: serviceOperator.claimsSchema,
     contracts: serviceOperator.contracts,
     models: serviceOperator.exposedModels,
     modelNames: Object.keys(serviceOperator.exposedModels),
@@ -433,7 +429,7 @@ it('dispatches the PartyServer Actor alarm once after schema and activation', as
       serviceVersion: 1,
       actorName: 'operator',
       actorVersion: 1,
-      actorPath: '/lifecycle',
+      userId: 'lifecycle',
     }),
   );
   const chain = env.SERVICE_ACTOR_VERSION_CHAIN.getByName(chainName);
@@ -479,8 +475,8 @@ it.each([
   [AGGREGATE_BRANCH_STORAGE_KEY, 'aggregate-branch-storage-reset-required'],
   [SERVICE_BRANCH_STORAGE_KEY, 'service-branch-storage-reset-required'],
   [
-    ACTOR_RESOURCE_PAGING_STORAGE_KEY,
-    'actor-resource-paging-storage-reset-required',
+    USER_BOUND_ACTOR_STORAGE_KEY,
+    'actor-user-projection-storage-reset-required',
   ],
 ])(
   'refuses a pre-adoption catalog lacking %s before accepting a SystemSpec even with no child registrations',
@@ -764,7 +760,7 @@ it('attests the serving runtime for the authenticated System and rejects a diffe
       bootstrap: false,
       supportsAggregateBranchCheckpoints: true,
       supportsServiceBranchPaging: true,
-      supportsActorResourcePaging: true,
+      supportsUserBoundActorStorage: true,
       acceptedOwnerReleases: [],
     },
   });
@@ -839,63 +835,84 @@ it('inspects a fresh bootstrap without provisioning it before acceptance', async
   });
 });
 
-it('rejects a retained 901 Actor RAW selection during serving preflight without writes', async () => {
-  const repo = exports.SystemRepo.getByName('sys_servicePublication');
-  const candidate = JSON.parse(JSON.stringify(makeSystemSpec({ system })));
-  const db = makeQueryDbVersion({ models: { reservation: reservationV1 } });
-  const definition = db.query.reservation
-    .findMany({
-      where: { RAW: row => sql`${row.id} IS NOT NULL` },
-    })
-    .captureOwnSource().definition;
-  candidate.services.reservations.actorVersions.operator[1].selections.reservation.definition =
-    definition;
-  candidate.hash = hashSystemSpec(candidate);
-  const retained = JSON.parse(JSON.stringify(candidate));
-  retained.services.reservations.actorVersions.operator[1].selections.reservation.definition =
-    JSON.parse(
-      JSON.stringify(definition, (_key, part) => {
-        if (!Array.isArray(part)) return part;
-        if (part[0] === 'sql-selection-v2') return part[1];
-        if (part[0] === 'scoped-column') return ['column', part[2], part[3]];
-        if (part[0] === 'scoped-table') return ['table', part[2]];
-        return part;
-      }),
-    );
-  retained.hash = hashSystemSpec(retained);
-  expect(retained.hash).not.toBe(candidate.hash);
+it.each(['changed RAW selection', 'route-based Actor declaration'])(
+  'rejects a retained %s during serving preflight without writes',
+  async format => {
+    const repo = exports.SystemRepo.getByName('sys_servicePublication');
+    const candidate = JSON.parse(JSON.stringify(makeSystemSpec({ system })));
+    const db = makeQueryDbVersion({ models: { reservation: reservationV1 } });
+    const definition = db.query.reservation
+      .findMany({
+        where: { RAW: row => sql`${row.id} IS NOT NULL` },
+      })
+      .captureOwnSource().definition;
+    candidate.services.reservations.actorVersions.operator[1].selections.reservation.definition =
+      definition;
+    candidate.hash = hashSystemSpec(candidate);
+    const retained = JSON.parse(JSON.stringify(candidate));
+    const operator = retained.services.reservations.actorVersions.operator[1];
+    if (format === 'route-based Actor declaration') {
+      operator.identity = {
+        pattern: '/:userId',
+        claimsJsonSchema: operator.authentication.claimsJsonSchema,
+        identityJsonSchema: Schema.toJsonSchemaDocument(
+          Schema.Struct({ userId: Schema.String }),
+        ),
+      };
+      operator.authentication = {
+        credentialsJsonSchema: operator.authentication.credentialsJsonSchema,
+      };
+    } else {
+      operator.selections.reservation.definition = JSON.parse(
+        JSON.stringify(definition, (_key, part) => {
+          if (!Array.isArray(part)) return part;
+          if (part[0] === 'sql-selection-v2') return part[1];
+          if (part[0] === 'scoped-column') return ['column', part[2], part[3]];
+          if (part[0] === 'scoped-table') return ['table', part[2]];
+          return part;
+        }),
+      );
+    }
+    retained.hash = hashSystemSpec(retained);
+    expect(retained.hash).not.toBe(candidate.hash);
 
-  await runInDurableObject(repo, async (systemRepo, { storage }) => {
-    storage.sql.exec(
-      'INSERT INTO acceptedSystemSpecs (hash, spec, ownerReleases) VALUES (?, ?, ?)',
-      retained.hash,
-      JSON.stringify(retained),
-      '[]',
-    );
-    const catalog = storage.sql
-      .exec('SELECT * FROM acceptedSystemSpecs')
-      .toArray();
-    const ledger = storage.sql
-      .exec('SELECT * FROM applied_migrations')
-      .toArray();
-    const registrations = storage.sql.exec('SELECT * FROM repos').toArray();
-    expect(
-      (await systemRepo.preflightDeployment(candidate)).result,
-    ).toMatchObject({
-      _tag: 'Failure',
-      failure: { code: 'system-spec-version-mismatch' },
+    await runInDurableObject(repo, async (systemRepo, { storage }) => {
+      storage.sql.exec(
+        'INSERT INTO acceptedSystemSpecs (hash, spec, ownerReleases) VALUES (?, ?, ?)',
+        retained.hash,
+        JSON.stringify(retained),
+        '[]',
+      );
+      const catalog = storage.sql
+        .exec('SELECT * FROM acceptedSystemSpecs')
+        .toArray();
+      const ledger = storage.sql
+        .exec('SELECT * FROM applied_migrations')
+        .toArray();
+      const registrations = storage.sql.exec('SELECT * FROM repos').toArray();
+      expect(
+        (await systemRepo.preflightDeployment(candidate)).result,
+      ).toMatchObject({
+        _tag: 'Failure',
+        failure: {
+          code:
+            format === 'route-based Actor declaration'
+              ? 'system-spec-invalid'
+              : 'system-spec-version-mismatch',
+        },
+      });
+      expect(
+        storage.sql.exec('SELECT * FROM acceptedSystemSpecs').toArray(),
+      ).toEqual(catalog);
+      expect(
+        storage.sql.exec('SELECT * FROM applied_migrations').toArray(),
+      ).toEqual(ledger);
+      expect(storage.sql.exec('SELECT * FROM repos').toArray()).toEqual(
+        registrations,
+      );
     });
-    expect(
-      storage.sql.exec('SELECT * FROM acceptedSystemSpecs').toArray(),
-    ).toEqual(catalog);
-    expect(
-      storage.sql.exec('SELECT * FROM applied_migrations').toArray(),
-    ).toEqual(ledger);
-    expect(storage.sql.exec('SELECT * FROM repos').toArray()).toEqual(
-      registrations,
-    );
-  });
-});
+  },
+);
 
 it('publishes a compatible Service build and preserves started execution across eviction', async () => {
   const repo = exports.SystemRepo.getByName(config.systemId);
@@ -1123,11 +1140,11 @@ it('accepts and rereads normalized metadata whose repeated Actor bodies would ex
       version: 1,
       db: queries,
       exposedModels: { largeNote: note },
-      identity: makeActorIdentity({
-        claims: Schema.Struct({ viewerId: largeText }),
-        actorPath: RoutePattern.parse('/:viewerId'),
-      }),
-      authentication: 'none',
+      authentication: {
+        credentialsSchema: Schema.Literal('viewer'),
+        claimsSchema: Schema.Struct({ note: largeText }),
+        authenticate: () => Effect.succeed({ userId: 'viewer', note: 'large' }),
+      },
       selections: { largeNote: queries.query.largeNote.findMany({}) },
     },
   );
@@ -1425,7 +1442,10 @@ it('compares historical model, contract, Actor and release-binding facts against
             ...owner.actorVersions.operator,
             [actorVersion]: {
               ...actor,
-              identity: { ...actor.identity, pattern: '/changed/:viewerId' },
+              authentication: {
+                ...actor.authentication,
+                claimsJsonSchema: { type: 'string' },
+              },
             },
           },
         },
@@ -1830,11 +1850,14 @@ it('issues hash-only tickets for four authored admission kinds and validates bef
       code: 'session-websocket-admission-invalid',
     },
     {
-      admission: { ...serviceActorAdmission, claims: { viewerId: 'one' } },
+      admission: { ...serviceActorAdmission, claims: { userId: 'one' } },
       code: 'session-websocket-admission-invalid',
     },
     {
-      admission: { ...serviceActorAdmission, actorPath: '/different' },
+      admission: {
+        ...serviceActorAdmission,
+        claims: { department: 'tickets' },
+      },
       code: 'session-websocket-admission-invalid',
     },
     {

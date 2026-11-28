@@ -11,6 +11,8 @@ import type {
 } from '../../contracts/types.ts';
 import { validateContractModels } from '../../declaration/validateActorContracts.ts';
 import { VersionSchema } from '../../declaration/VersionSchema.ts';
+import { serviceActorClaimsSchema } from '../../identity/actorClaimsSchema.ts';
+import type { IClaimsSchema } from '../../identity/types.ts';
 import { assertValidModels } from '../../models/assertValidModels.ts';
 import { Model } from '../../models/defineModel.ts';
 import { isModel } from '../../models/make/makeModelVersion.ts';
@@ -36,7 +38,7 @@ export const ServiceSessionPropsSchema = Schema.Struct({
   systemName: Schema.String,
   actorName: Schema.String,
   actorVersion: VersionSchema,
-  claimsSchema: ClaimsSchema,
+  claimsSchema: Schema.optionalKey(ClaimsSchema),
   serviceName: Schema.String,
   serviceVersion: VersionSchema,
   sessionName: Schema.String,
@@ -62,9 +64,7 @@ export function makeServiceSessionDefinition<
   const SERVICE_VERSION extends number,
   const DEFINITION_NAME extends string,
   const MODELS extends IAnyModels,
-  const CLAIMS extends Schema.Struct<
-    Readonly<Record<string, Schema.Codec<unknown, unknown>>>
-  >,
+  const CLAIMS extends IClaimsSchema = typeof serviceActorClaimsSchema,
   const CONTRACTS extends IServiceContracts = {},
 >(
   props: {
@@ -74,13 +74,16 @@ export function makeServiceSessionDefinition<
     serviceName: SERVICE_NAME;
     serviceVersion: SERVICE_VERSION;
     sessionName: DEFINITION_NAME;
-    claimsSchema: CLAIMS;
+    claimsSchema?: CLAIMS;
     contracts?: CONTRACTS;
     models: MODELS &
       IAssertValidModels<NoInfer<MODELS>> & {
         [K in keyof MODELS]: MODELS[K];
       };
-  } & (keyof CONTRACTS extends never ? unknown : { contracts: CONTRACTS }),
+  } & (keyof CONTRACTS extends never ? unknown : { contracts: CONTRACTS }) &
+    (typeof serviceActorClaimsSchema extends CLAIMS
+      ? unknown
+      : { claimsSchema: CLAIMS }),
 ): Readonly<
   Omit<
     IServiceSessionDefinition<
@@ -117,7 +120,7 @@ export function makeServiceSessionDefinition(props: unknown): unknown {
     serviceName,
     serviceVersion,
     sessionName,
-    claimsSchema,
+    claimsSchema = serviceActorClaimsSchema,
     contracts = {},
     models: authoredModels,
   } = decodedProps;

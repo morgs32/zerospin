@@ -7,8 +7,8 @@ import { isEqual } from 'es-toolkit';
 import type { Connection } from 'partyserver';
 
 import { getServiceChain } from '../../ServiceChain/getServiceChain.js';
-import type { IServiceProjectionKey } from '../../serviceProjection/resolveServiceActorView.js';
 import type { IServiceConnectionState } from '../connectionState.js';
+import type { IServiceProjectionKey } from '../serviceActorVersionChainName.js';
 
 /** Claim before admission suspension, validate its complete admitted command, and release on every exit. */
 export const admitServiceSocketCommand = Effect.fn(

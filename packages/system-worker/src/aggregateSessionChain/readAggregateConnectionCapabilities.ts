@@ -7,7 +7,6 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { mapValues } from 'es-toolkit';
 
-import { resolveActorIdentity } from '../aggregateProjection/resolveActorIdentity/resolveActorIdentity.js';
 import type { IAggregateProjectionKey } from '../aggregateProjection/resolveAggregateProjectionView.js';
 
 import { aggregateSessionChainDbConfig } from './aggregateSessionChainDbConfig.js';
@@ -69,20 +68,15 @@ export const readAggregateConnectionCapabilities = Effect.fn(
         { [key.aggregateVersion]: release },
         key,
       );
-      const { encodedIdentity } = yield* resolveActorIdentity({
-        actor,
-        actorPath: key.actorPath,
-      });
       const claims = yield* Schema.decodeUnknownEffect(
         Schema.Record(Schema.String, Schema.Unknown),
       )(admission.claims);
-      yield* Schema.decodeUnknownEffect(actor.identity.claimsSchema)(claims, {
+      yield* Schema.decodeUnknownEffect(actor.claimsSchema)(claims, {
         onExcessProperty: 'error',
       });
       if (
-        !Object.values(
-          mapValues(encodedIdentity, (value, field) => claims[field] === value),
-        ).every(Boolean)
+        claims.userId !== key.userId ||
+        claims.aggregateId !== key.aggregateId
       ) {
         return null;
       }

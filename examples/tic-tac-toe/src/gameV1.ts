@@ -13,10 +13,10 @@ export const game = sdk.makeModelVersion(gameModel, {
   },
   indexes: [],
 });
+export const gameClaimsSchema = Schema.Struct({ instanceId: Schema.String });
 export const claimsSchema = Schema.Struct({
-  userId: Schema.String,
-  aggregateId: Schema.String,
-  instanceId: Schema.String,
+  ...sdk.aggregateActorClaimsSchema.fields,
+  ...gameClaimsSchema.fields,
 });
 export const credentialsSchema = Schema.Struct({ token: Schema.String });
 

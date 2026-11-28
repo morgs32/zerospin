@@ -13,16 +13,14 @@ const jsonSchema = Schema.Unknown.check(
   Schema.makeFilter(Schema.is(Schema.Json)),
 );
 
-const identitySchema = Schema.Struct({
-  claimsJsonSchema: jsonSchema,
-  identityJsonSchema: jsonSchema,
-  pattern: Schema.String,
-});
-const actorSpecFields = {
+export const ActorSpecSchema = Schema.Struct({
   contracts: Schema.Record(Schema.String, VersionSchema),
   name: Schema.String,
   version: VersionSchema,
-  identity: identitySchema,
+  authentication: Schema.Struct({
+    credentialsJsonSchema: jsonSchema,
+    claimsJsonSchema: jsonSchema,
+  }),
   exposedModels: Schema.Record(Schema.String, ModelSpecSchema),
   selections: Schema.Record(
     Schema.String,
@@ -31,24 +29,8 @@ const actorSpecFields = {
       definition: SelectionDefinitionSchema,
     }),
   ),
-};
-
-export const AggregateActorSpecSchema = Schema.Struct({
-  ...actorSpecFields,
-  authentication: Schema.Struct({
-    credentialsJsonSchema: jsonSchema,
-  }),
 });
-export type IAggregateActorSpec = typeof AggregateActorSpecSchema.Type;
-
-export const ServiceActorSpecSchema = Schema.Struct({
-  ...actorSpecFields,
-  authentication: Schema.Union([
-    Schema.Literal('none'),
-    Schema.Struct({ credentialsJsonSchema: jsonSchema }),
-  ]),
-});
-export type IServiceActorSpec = typeof ServiceActorSpecSchema.Type;
+export type IActorSpec = typeof ActorSpecSchema.Type;
 
 export const AgentReleaseSpecFields = {
   name: Schema.String,
@@ -93,7 +75,7 @@ export const ReleaseSpecSchema = Schema.Union([
     aggregate: AggregateSpecSchema,
     extensionCommandOperations: Schema.Record(Schema.String, commandBindings),
     ...releaseFacts,
-    actors: Schema.Record(Schema.String, AggregateActorSpecSchema),
+    actors: Schema.Record(Schema.String, ActorSpecSchema),
   }),
   Schema.Struct({
     service: ServiceSpecSchema,
@@ -101,6 +83,6 @@ export const ReleaseSpecSchema = Schema.Union([
       Schema.Record(Schema.String, commandBindings),
     ),
     ...releaseFacts,
-    actors: Schema.Record(Schema.String, ServiceActorSpecSchema),
+    actors: Schema.Record(Schema.String, ActorSpecSchema),
   }),
 ]);

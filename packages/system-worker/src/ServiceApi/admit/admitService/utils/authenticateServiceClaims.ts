@@ -1,25 +1,22 @@
 import { runAuthoredCallback } from '@zerospin/core/execution/runAuthoredCallback';
 import { AuthenticationPolicySchema } from '@zerospin/core/identity/AuthenticationPolicySchema';
-import type {
-  IAdmissionRequest,
-  IServiceAuthentication,
-} from '@zerospin/core/identity/types';
+import type { IAdmissionRequest } from '@zerospin/core/identity/types';
 import type { IAnyServiceActorRelease } from '@zerospin/core/serviceActor/types';
 import { NanoIdFactory } from '@zerospin/core/utils/NanoIdFactory';
-import { makeZerospinError, mapParseError } from '@zerospin/error';
+import { mapParseError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-/** Validate the policy, authenticate once, and retain complete typed and encoded claims. */
+/** Validate the policy, authenticate once, and return the encoded authenticated claims. */
 export const authenticateServiceClaims = makeFn(
   'ServiceApi.authenticateServiceClaims',
 )(function* (props: {
-  actor: Pick<IAnyServiceActorRelease, 'identity'>;
-  authentication: IServiceAuthentication;
+  actor: Pick<IAnyServiceActorRelease, 'claimsSchema' | 'authentication'>;
   request: IAdmissionRequest;
 }) {
-  const { actor, authentication, request } = props;
+  const { actor, request } = props;
+  const { authentication } = actor;
   yield* Schema.decodeUnknownEffect(AuthenticationPolicySchema)(
     authentication,
     {
@@ -31,46 +28,30 @@ export const authenticateServiceClaims = makeFn(
       prefix: 'Invalid actor authentication policy',
     }),
   );
-  const returned = yield* Effect.gen(function* () {
-    if (authentication === 'none') {
-      if (!('claims' in request)) {
-        return yield* makeZerospinError('admission-claims-required');
-      }
-      return request.claims;
-    }
-    if (!('credentials' in request)) {
-      return yield* makeZerospinError('admission-credentials-required');
-    }
-    const credentials = yield* Schema.decodeUnknownEffect(
-      Schema.toType(authentication.credentialsSchema),
-    )(request.credentials, { onExcessProperty: 'error' }).pipe(
-      mapParseError({
-        code: 'authentication-credentials-invalid',
-        prefix: 'Invalid authentication credentials',
-      }),
-    );
-    return yield* runAuthoredCallback({
-      code: 'service-authentication-failed',
-      program: Effect.suspend(() =>
-        authentication.authenticate({ credentials }),
-      ),
-    }).pipe(Effect.provide(NanoIdFactory));
-  });
+  const credentials = yield* Schema.decodeUnknownEffect(
+    authentication.credentialsSchema,
+  )(request.credentials, { onExcessProperty: 'error' }).pipe(
+    mapParseError({
+      code: 'authentication-credentials-invalid',
+      prefix: 'Invalid authentication credentials',
+    }),
+  );
+  const returned = yield* runAuthoredCallback({
+    code: 'service-authentication-failed',
+    program: Effect.suspend(() => authentication.authenticate({ credentials })),
+  }).pipe(Effect.provide(NanoIdFactory));
   const claims = yield* Schema.decodeUnknownEffect(
-    Schema.toType(actor.identity.claimsSchema),
+    Schema.toType(actor.claimsSchema),
   )(returned, { onExcessProperty: 'error' }).pipe(
     mapParseError({
       code: 'identity-result-invalid',
       prefix: 'Invalid identity result',
     }),
   );
-  const encodedClaims = yield* Schema.encodeEffect(actor.identity.claimsSchema)(
-    claims,
-  ).pipe(
+  return yield* Schema.encodeEffect(actor.claimsSchema)(claims).pipe(
     mapParseError({
       code: 'identity-result-invalid',
       prefix: 'Claims could not be encoded',
     }),
   );
-  return { claims, encodedClaims };
 });

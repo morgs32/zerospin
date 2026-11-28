@@ -637,10 +637,10 @@ it('replays saved Game positions through the newer writer without changing histo
     ).result._tag,
   ).toBe('Success');
   const original = env.AGGREGATE_VERSION_REPO.getByName(
-    'avr_sys_servicePublication/game_replay/game/2',
+    'avr_sys_servicePublication/player.replay/game/2',
   );
   const parallel = env.GAME_REPLAY_WRITER.getByName(
-    'avr_sys_servicePublication/game_replay/game/3',
+    'avr_sys_servicePublication/player.replay/game/3',
   );
   await runInDurableObject(original, () => undefined);
   expect((await parallel.awaitStartup()).result._tag).toBe('Success');
@@ -962,7 +962,7 @@ it('saves finished Games with no next turn and refuses unavailable or differentl
     ).result._tag,
   ).toBe('Success');
   const repo = env.AGGREGATE_VERSION_REPO.getByName(
-    'avr_sys_servicePublication/game_finished/game/3',
+    'avr_sys_servicePublication/player.finished/game/3',
   );
   await runInDurableObject(repo, instance =>
     config.managedRuntime.runPromise(
@@ -1208,7 +1208,6 @@ it.each([
     const declaredActor = system.aggregates.account.releases[1].actors.viewer;
     const actorProps = {
       db: declaredActor.db,
-      identity: declaredActor.identity,
       authentication: declaredActor.authentication,
       exposedModels: {},
       selections: {},
@@ -1280,7 +1279,7 @@ it.each([
             actorVersion: scenario === 'provenance' ? 99 : 1,
             claims: {
               aggregateId: 'acc_replay',
-              viewerId: scenario === 'claims' ? 42 : 'one',
+              userId: scenario === 'claims' ? 42 : 'one',
             },
             nodeId: 'node_replay',
             sessionName: 'viewer',
@@ -1808,7 +1807,7 @@ describe('Aggregate external operation outbox', () => {
     kind: 'actor',
     actorName: 'viewer',
     actorVersion: 1,
-    claims: { aggregateId: 'acc_external', viewerId: 'one' },
+    claims: { aggregateId: 'acc_external', userId: 'one' },
     nodeId: 'node_aggregate_external',
     sessionName: 'viewer',
     pushIndex: 1,

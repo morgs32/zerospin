@@ -162,7 +162,7 @@ export class ServiceVersionChain extends makeMigratableDORepo(
       serviceVersion: number;
       actorName: string;
       actorVersion: number;
-      actorPath: string;
+      userId: string;
     },
     IEvaluatedServiceCommand,
     IServiceHistoryError
@@ -180,11 +180,11 @@ export class ServiceVersionChain extends makeMigratableDORepo(
     subscriberTable: this.schema.actorVersionRepoFanoutSubscribers,
     subscriberIdentityColumns: {
       actorName: this.schema.actorVersionRepoFanoutSubscribers.actorName,
-      actorPath: this.schema.actorVersionRepoFanoutSubscribers.actorPath,
+      userId: this.schema.actorVersionRepoFanoutSubscribers.userId,
     },
     subscriberIndexColumn:
       this.schema.actorVersionRepoFanoutSubscribers.acknowledgedServiceIndex,
-    subscriberIdentityFromKey: ({ actorName, actorVersion, actorPath }) =>
+    subscriberIdentityFromKey: ({ actorName, actorVersion, userId }) =>
       Effect.gen({ self: this }, function* () {
         const actor = yield* this.#resolveFanoutActor(actorName);
         if (actor.version !== actorVersion) {
@@ -193,7 +193,7 @@ export class ServiceVersionChain extends makeMigratableDORepo(
             message: `Unsupported actor ${actorName}@${actorVersion} in ${this.key.serviceName}@${this.key.serviceVersion}`,
           });
         }
-        return { actorName, actorPath };
+        return { actorName, userId };
       }),
     subscriberKeyFromIdentity: identity =>
       this.#resolveFanoutActor(identity.actorName).pipe(
@@ -209,7 +209,7 @@ export class ServiceVersionChain extends makeMigratableDORepo(
       serviceVersion: VersionSchema,
       actorName: Schema.String,
       actorVersion: VersionSchema,
-      actorPath: Schema.String,
+      userId: Schema.String,
     }),
     readPage: page => this.#readPage(page),
     getRepo: getServiceActorVersionRepo,
@@ -224,10 +224,10 @@ export class ServiceVersionChain extends makeMigratableDORepo(
         enrollment: props,
         resolveActor: actorName => this.#resolveFanoutActor(actorName),
         fanout: this.#actorVersionRepoFanout,
-        insertSubscriber: (actorName, actorPath, acknowledgedServiceIndex) =>
+        insertSubscriber: (actorName, userId, acknowledgedServiceIndex) =>
           this.db
             .insert(this.schema.actorVersionRepoFanoutSubscribers)
-            .values({ actorName, actorPath, acknowledgedServiceIndex })
+            .values({ actorName, userId, acknowledgedServiceIndex })
             .onConflictDoNothing()
             .run(),
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
@@ -242,7 +242,7 @@ export class ServiceVersionChain extends makeMigratableDORepo(
       serviceVersion: number;
       actorName: string;
       actorVersion: number;
-      actorPath: string;
+      userId: string;
     },
     IEvaluatedServiceCommand,
     IServiceHistoryError

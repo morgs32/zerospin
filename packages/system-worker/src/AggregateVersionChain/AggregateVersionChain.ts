@@ -108,7 +108,7 @@ export class AggregateVersionChain extends makeMigratableDORepo(
       aggregateVersion: number;
       actorName: string;
       actorVersion: number;
-      actorPath: string;
+      userId: string;
     },
     IEvaluatedAggregateCommand,
     IAggregateHistoryError
@@ -126,11 +126,11 @@ export class AggregateVersionChain extends makeMigratableDORepo(
     subscriberTable: this.schema.actorVersionChainFanoutSubscribers,
     subscriberIdentityColumns: {
       actorName: this.schema.actorVersionChainFanoutSubscribers.actorName,
-      actorPath: this.schema.actorVersionChainFanoutSubscribers.actorPath,
+      userId: this.schema.actorVersionChainFanoutSubscribers.userId,
     },
     subscriberIndexColumn:
       this.schema.actorVersionChainFanoutSubscribers.acknowledgedAggregateIndex,
-    subscriberIdentityFromKey: ({ actorName, actorVersion, actorPath }) =>
+    subscriberIdentityFromKey: ({ actorName, actorVersion, userId }) =>
       Effect.gen({ self: this }, function* () {
         const actor = yield* this.#resolveFanoutActor(actorName);
         if (actor.version !== actorVersion) {
@@ -139,7 +139,7 @@ export class AggregateVersionChain extends makeMigratableDORepo(
             message: `Unsupported actor ${actorName}@${actorVersion} in ${this.key.aggregateName}@${this.key.aggregateVersion}`,
           });
         }
-        return { actorName, actorPath };
+        return { actorName, userId };
       }),
     subscriberKeyFromIdentity: identity =>
       this.#resolveFanoutActor(identity.actorName).pipe(
@@ -156,7 +156,7 @@ export class AggregateVersionChain extends makeMigratableDORepo(
       aggregateVersion: VersionSchema,
       actorName: Schema.String,
       actorVersion: VersionSchema,
-      actorPath: Schema.String,
+      userId: Schema.String,
     }),
     readPage: page => this.#readPage(page),
     getRepo: getAggregateActorVersionRepo,
@@ -171,10 +171,10 @@ export class AggregateVersionChain extends makeMigratableDORepo(
         enrollment: props,
         resolveActor: actorName => this.#resolveFanoutActor(actorName),
         fanout: this.#actorVersionChainFanout,
-        insertSubscriber: (actorName, actorPath, acknowledgedAggregateIndex) =>
+        insertSubscriber: (actorName, userId, acknowledgedAggregateIndex) =>
           this.db
             .insert(this.schema.actorVersionChainFanoutSubscribers)
-            .values({ actorName, actorPath, acknowledgedAggregateIndex })
+            .values({ actorName, userId, acknowledgedAggregateIndex })
             .onConflictDoNothing()
             .run(),
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
@@ -190,7 +190,7 @@ export class AggregateVersionChain extends makeMigratableDORepo(
       aggregateVersion: number;
       actorName: string;
       actorVersion: number;
-      actorPath: string;
+      userId: string;
     },
     IEvaluatedAggregateCommand,
     IAggregateHistoryError

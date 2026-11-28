@@ -1,5 +1,4 @@
 import { describe, expect, it } from '@effect/vitest';
-import { RoutePattern } from '@remix-run/route-pattern';
 import { makeAgentCommandRef } from '@zerospin/core/agent/makeAgentCommandRef';
 import { makeServiceAgentRelease } from '@zerospin/core/agent/makeServiceAgentRelease';
 import { makeAgentViewMaterialization } from '@zerospin/core/agent/materializeAgentView';
@@ -26,7 +25,6 @@ import { makeReleaseSpec } from '@zerospin/core/declaration/makeReleaseSpec';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import { provisionDb } from '@zerospin/core/drizzle/provisionDb/provisionDb';
 import { makeGuard } from '@zerospin/core/guards/make/makeGuard';
-import { makeActorIdentity } from '@zerospin/core/identity/make/makeActorIdentity/makeActorIdentity';
 import { defineModel } from '@zerospin/core/models/defineModel';
 import { encodeRowAsResource } from '@zerospin/core/models/encodeRowAsResource';
 import { getGraph } from '@zerospin/core/models/getGraph';
@@ -52,6 +50,7 @@ import {
 import { defineService } from '@zerospin/core/service/defineService';
 import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
 import { makeServiceActorRelease } from '@zerospin/core/serviceActor/make/makeServiceActorRelease';
+import { updateServiceActorRelease } from '@zerospin/core/serviceActor/updateServiceActorRelease';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemHarness } from '@zerospin/core/testing/systemHarness/makeSystemHarness';
 import { CuidFactory, primitives } from '@zerospin/shapes';
@@ -1549,6 +1548,65 @@ describe('Model rows, resource envelopes and query boundaries', () => {
     expect(JSON.stringify(selected.definition)).not.toContain('Other');
   });
 
+  it('limits Service selection inputs to userId even when authentication returns more claims', () => {
+    const db = makeQueryDbVersion({ models: { folder: folderV1 } });
+    const authentication = {
+      credentialsSchema: Schema.String,
+      claimsSchema: Schema.Struct({ department: Schema.String }),
+      authenticate: () =>
+        Effect.succeed({ userId: 'reader', department: 'books' }),
+    };
+    const release = (name: string) =>
+      makeServiceActorRelease(
+        { name: 'reader' },
+        {
+          version: 1,
+          db,
+          exposedModels: db.models,
+          authentication,
+          authorize: () => Effect.void,
+          selections: {
+            folder: db.query.folder.findMany({
+              where: { id: { eq: sql.placeholder(name) } },
+            }),
+          },
+        },
+      );
+    const actor = release('userId');
+    expect(
+      Schema.is(actor.claimsSchema)({ userId: 'reader', department: 'books' }),
+    ).toBe(true);
+    expect(Schema.is(actor.claimsSchema)({ department: 'books' })).toBe(false);
+    expect(() => release('department')).toThrow(/selection|Selection/);
+    const authenticationWithoutDepartment = {
+      credentialsSchema: Schema.String,
+      authenticate: () => Effect.succeed({ userId: 'reader' }),
+    };
+    expect(() =>
+      updateServiceActorRelease(actor, {
+        version: 2,
+        authentication: authenticationWithoutDepartment,
+      }),
+    ).toThrow(/Inherited Actor policy.*department/);
+    const extended = updateServiceActorRelease(actor, {
+      version: 2,
+      authentication: {
+        ...authentication,
+        claimsSchema: Schema.Struct({
+          ...authentication.claimsSchema.fields,
+          team: Schema.String,
+        }),
+        authenticate: () =>
+          Effect.succeed({
+            userId: 'reader',
+            department: 'books',
+            team: 'library',
+          }),
+      },
+    });
+    expect(extended.authorize).toBe(actor.authorize);
+  });
+
   it.effect(
     'keeps Actor row selection and partial field exposure in projected reads',
     () =>
@@ -1556,10 +1614,6 @@ describe('Model rows, resource envelopes and query boundaries', () => {
         const { db } = yield* openGraph();
         const queryDb = makeQueryDbVersion({
           models: { folder: folderV1, entry: entryV1 },
-        });
-        const identity = makeActorIdentity({
-          claims: Schema.Struct({ folderId: Schema.String }),
-          actorPath: RoutePattern.parse('/:folderId'),
         });
         const visibleEntry = makeLimitedModelVersion(
           { name: 'entry', abbreviation: 'ent' },
@@ -1578,16 +1632,18 @@ describe('Model rows, resource envelopes and query boundaries', () => {
             version: 1,
             db: queryDb,
             exposedModels: { folder: folderV1, entry: visibleEntry },
-            identity,
-            authentication: 'none',
+            authentication: {
+              credentialsSchema: Schema.Struct({ token: Schema.String }),
+              authenticate: () => Effect.succeed({ userId: folderRow.id }),
+            },
             contracts: {},
             selections: {
               folder: queryDb.query.folder.findMany({
-                where: { id: { eq: identity.sql.placeholder('folderId') } },
+                where: { id: { eq: sql.placeholder('userId') } },
               }),
               entry: queryDb.query.entry.findMany({
                 where: {
-                  folderId: { eq: identity.sql.placeholder('folderId') },
+                  folderId: { eq: sql.placeholder('userId') },
                 },
               }),
             },
@@ -1608,7 +1664,7 @@ describe('Model rows, resource envelopes and query boundaries', () => {
           makeActorContractReadDb({
             db,
             actor,
-            identity: { folderId: folderRow.id },
+            identity: { userId: folderRow.id },
           }),
           models,
         );
@@ -1626,7 +1682,7 @@ describe('Model rows, resource envelopes and query boundaries', () => {
           makeActorContractReadDb({
             db,
             actor,
-            identity: { folderId: 'fld_hidden' },
+            identity: { userId: 'fld_hidden' },
           }),
           models,
         );

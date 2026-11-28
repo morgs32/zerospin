@@ -1,10 +1,7 @@
 import type { IAnyAggregateActorRelease } from '@zerospin/core/aggregateActor/types';
 import { runAuthoredCallback } from '@zerospin/core/execution/runAuthoredCallback';
-import { AggregateAuthenticationSchema } from '@zerospin/core/identity/AggregateAuthenticationSchema';
-import type {
-  IAggregateAuthentication,
-  IAggregateAuthenticationRequest,
-} from '@zerospin/core/identity/types';
+import { AuthenticationPolicySchema } from '@zerospin/core/identity/AuthenticationPolicySchema';
+import type { IAggregateAuthenticationRequest } from '@zerospin/core/identity/types';
 import { NanoIdFactory } from '@zerospin/core/utils/NanoIdFactory';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
@@ -14,14 +11,14 @@ import * as Schema from 'effect/Schema';
 export const authenticateAggregateClaims = Effect.fn(
   'AggregateApi.authenticateAggregateClaims',
 )(function* (props: {
-  actor: Pick<IAnyAggregateActorRelease, 'identity'>;
-  authentication: IAggregateAuthentication;
+  actor: Pick<IAnyAggregateActorRelease, 'claimsSchema' | 'authentication'>;
   request: IAggregateAuthenticationRequest;
 }) {
-  const { actor, authentication, request } = props;
+  const { actor, request } = props;
+  const { authentication } = actor;
 
   // 1 — validate the authored policy and incoming credentials
-  yield* Schema.decodeUnknownEffect(AggregateAuthenticationSchema)(
+  yield* Schema.decodeUnknownEffect(AuthenticationPolicySchema)(
     authentication,
     { onExcessProperty: 'error' },
   ).pipe(
@@ -31,7 +28,7 @@ export const authenticateAggregateClaims = Effect.fn(
     }),
   );
   const credentials = yield* Schema.decodeUnknownEffect(
-    Schema.toType(authentication.credentialsSchema),
+    authentication.credentialsSchema,
   )(request.credentials, { onExcessProperty: 'error' }).pipe(
     mapParseError({
       code: 'authentication-credentials-invalid',
@@ -50,10 +47,9 @@ export const authenticateAggregateClaims = Effect.fn(
     ),
   }).pipe(
     Effect.flatMap(value =>
-      Schema.decodeUnknownEffect(Schema.toType(actor.identity.claimsSchema))(
-        value,
-        { onExcessProperty: 'error' },
-      ).pipe(
+      Schema.decodeUnknownEffect(Schema.toType(actor.claimsSchema))(value, {
+        onExcessProperty: 'error',
+      }).pipe(
         mapParseError({
           code: 'identity-result-invalid',
           prefix: 'Invalid identity result',
@@ -64,12 +60,6 @@ export const authenticateAggregateClaims = Effect.fn(
   );
 
   // 3 — require a valid aggregate ID matching the caller's explicit selection
-  yield* Schema.decodeUnknownEffect(Schema.String)(claims.aggregateId).pipe(
-    mapParseError({
-      code: 'identity-aggregate-id-invalid',
-      prefix: 'Claims must supply an aggregate ID',
-    }),
-  );
   if (claims.aggregateId !== request.aggregateId) {
     return yield* makeZerospinError({
       code: 'identity-aggregate-id-mismatch',
@@ -79,13 +69,10 @@ export const authenticateAggregateClaims = Effect.fn(
   }
 
   // 4 — retain encoded full claims for the authentication result
-  const encodedClaims = yield* Schema.encodeEffect(actor.identity.claimsSchema)(
-    claims,
-  ).pipe(
+  return yield* Schema.encodeEffect(actor.claimsSchema)(claims).pipe(
     mapParseError({
       code: 'identity-result-invalid',
       prefix: 'Claims could not be encoded',
     }),
   );
-  return { claims, encodedClaims };
 });

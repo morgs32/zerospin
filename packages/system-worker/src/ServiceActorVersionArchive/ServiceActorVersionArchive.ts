@@ -20,8 +20,10 @@ import {
   runWorkerInvocation,
 } from '../runWorkerInvocation/runWorkerInvocation.js';
 import type { IServiceOutcomeOwner } from '../ServiceActorVersionChain/serviceActorOutcomeOwner.js';
-import { serviceActorVersionChainName } from '../ServiceActorVersionChain/serviceActorVersionChainName.js';
-import type { IServiceProjectionKey } from '../serviceProjection/resolveServiceActorView.js';
+import {
+  serviceActorVersionChainName,
+  type IServiceProjectionKey,
+} from '../ServiceActorVersionChain/serviceActorVersionChainName.js';
 import {
   serviceProjectionDbConfig,
   type IServiceExposedPublication,

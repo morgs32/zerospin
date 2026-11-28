@@ -56,9 +56,9 @@
  * socket failure cannot undo history or projection progress. Source fanout confirms
  * projection commit independently of later selected-history publication.
  *
- * Retain private commandResolution only for the exact Actor path and
- * complete producer tuple. Use decoded selectionBindings for resource queries and
- * canonical encodedIdentity for encoded provenance. Actor resolutions preserve full
+ * Retain private commandResolution only for the exact projection userId and
+ * complete producer tuple. Bind SQL from the projection’s userId and aggregateId.
+ * Actor resolutions preserve full
  * original encoded claims and recover locally from commandResolutions. Require contiguous pushes
  * within the captured parent-position bound; never derive private recovery from
  * AggregateVersionChain. Compare node, session and full Origin before revealing a

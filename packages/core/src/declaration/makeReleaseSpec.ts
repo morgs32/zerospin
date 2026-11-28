@@ -5,10 +5,7 @@ import type { IAnyServiceRelease } from '../service/types.ts';
 import { projectModelAndContractVersions } from '../system/make/makeSystemSpec.ts';
 import { projectSortedRecord } from '../system/project/projectSortedRecord.ts';
 
-import {
-  makeAggregateActorSpec,
-  makeServiceActorSpec,
-} from './makeActorSpecs.ts';
+import { makeActorSpec } from './makeActorSpec.ts';
 import { makeContractSpec } from './makeContractSpec.ts';
 import { makeAggregateSpec, makeServiceSpec } from './makeReleaseSpecs.ts';
 import type { ReleaseSpecSchema } from './ReleaseSpecSchemas.ts';
@@ -41,7 +38,7 @@ export function makeReleaseSpec(
       ),
       contracts,
       models,
-      actors: projectSortedRecord(release.actors, makeAggregateActorSpec),
+      actors: projectSortedRecord(release.actors, makeActorSpec),
     };
   }
   return {
@@ -56,6 +53,6 @@ export function makeReleaseSpec(
       : {}),
     contracts,
     models,
-    actors: projectSortedRecord(release.actors, makeServiceActorSpec),
+    actors: projectSortedRecord(release.actors, makeActorSpec),
   };
 }

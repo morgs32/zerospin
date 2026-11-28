@@ -5,11 +5,11 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import type { Connection, WSMessage } from 'partyserver';
 
-import type { IServiceProjectionKey } from '../../serviceProjection/resolveServiceActorView.js';
 import type { IServiceConnectionState } from '../connectionState.js';
 import { disposeConnection } from '../disposeConnection.js';
 import { readServiceConnectionCapabilities } from '../readServiceConnectionCapabilities.js';
 import type { ServiceActorHistory } from '../ServiceActorHistory.js';
+import type { IServiceProjectionKey } from '../serviceActorVersionChainName.js';
 
 import { admitServiceSocketCommand } from './admitServiceSocketCommand.js';
 import { replayServiceSocketCommands } from './replayServiceSocketCommands.js';

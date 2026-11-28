@@ -12,18 +12,11 @@ import { admitService } from './admitService/admitService.js';
 /** Validate input before admission; construct the capability after optional telemetry delivery. */
 export const admit = rpcMethod({
   name: 'ServiceApi.admit',
-  schema: Schema.Union([
-    Schema.Struct({
-      claims: Schema.Unknown,
-      actorName: Schema.String,
-      actorVersion: VersionSchema,
-    }),
-    Schema.Struct({
-      credentials: Schema.Unknown,
-      actorName: Schema.String,
-      actorVersion: VersionSchema,
-    }),
-  ]),
+  schema: Schema.Struct({
+    credentials: Schema.Unknown,
+    actorName: Schema.String,
+    actorVersion: VersionSchema,
+  }),
   parseError: {
     code: 'service-identity-arguments-invalid',
     prefix: 'Invalid service identity arguments',
@@ -31,30 +24,26 @@ export const admit = rpcMethod({
 })(
   function* (request) {
     const { actorName, actorVersion } = request;
-    const { systemName, serviceName, serviceVersion } = yield* Initialized;
+    const { serviceName, serviceVersion } = yield* Initialized;
     const props = {
       serviceName,
       serviceVersion,
-      request:
-        'claims' in request
-          ? { claims: request.claims }
-          : { credentials: request.credentials },
+      request: { credentials: request.credentials },
       actorName,
       actorVersion,
     };
-    const admitted = yield* callActorRelease({
+    const claims = yield* callActorRelease({
       release: { serviceName, serviceVersion },
       local: admitService(props),
       remote: (worker, systemId) =>
         worker.authenticateServiceActor(systemId, props),
     });
     return {
-      systemName,
       serviceName,
       serviceVersion,
       actorName,
       actorVersion,
-      admitted,
+      claims,
     };
   },
   {

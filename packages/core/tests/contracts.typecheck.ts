@@ -1,5 +1,4 @@
 import { expectTypeOf } from '@effect/vitest';
-import { RoutePattern } from '@remix-run/route-pattern';
 /** Compile only: accepted example calls and intentional misuse never execute. */
 import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
 import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
@@ -27,7 +26,6 @@ import type {
   IAggregateCommand,
   IServiceCommand,
 } from '@zerospin/core/contracts/types';
-import { makeActorIdentity } from '@zerospin/core/identity/make/makeActorIdentity/makeActorIdentity';
 import { upgradeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { modelId } from '@zerospin/core/models/modelId';
@@ -119,11 +117,14 @@ export function inheritedServiceActorGuardExamples() {
       version: 1,
       db: makeQueryDbVersion({ models: {} }),
       exposedModels: {},
-      identity: makeActorIdentity({
-        claims: Schema.Struct({}),
-        actorPath: RoutePattern.parse('/reader'),
-      }),
-      authentication: 'none',
+      authentication: {
+        credentialsSchema: Schema.Struct({ token: Schema.String }),
+        claimsSchema: Schema.Struct({ department: Schema.String }),
+        authenticate: ({ credentials }) => {
+          expectTypeOf(credentials.token).toEqualTypeOf<string>();
+          return Effect.succeed({ userId: 'reader', department: 'books' });
+        },
+      },
       contracts: { read },
       selections: {},
       guards: {
@@ -134,10 +135,39 @@ export function inheritedServiceActorGuardExamples() {
       },
     },
   );
+  expectTypeOf<typeof actor.claimsSchema.Type>().toEqualTypeOf<{
+    readonly userId: string;
+    readonly department: string;
+  }>();
+  const serviceWithoutUser = () => Effect.succeed({ department: 'books' });
+  // @ts-expect-error Every connected Service Actor authenticates a user.
+  const missingUser: typeof actor.authentication.authenticate =
+    serviceWithoutUser;
+  const aggregateWithoutOwner = () => Effect.succeed({ userId: 'reader' });
+  // @ts-expect-error Aggregate authentication also returns the requested aggregateId.
+  const missingAggregate: typeof userAggregateReleaseV1.actors.user.authentication.authenticate =
+    aggregateWithoutOwner;
+  void [missingUser, missingAggregate];
   const reader = updateServiceActorRelease(actor, {
     version: 2,
     authorize: () => Effect.void,
   });
+  expectTypeOf<typeof reader.claimsSchema.Type>().toEqualTypeOf<
+    typeof actor.claimsSchema.Type
+  >();
+  const changedLogin = updateServiceActorRelease(reader, {
+    version: 3,
+    guards: { read: () => Effect.void },
+    authorize: () => Effect.void,
+    authentication: {
+      credentialsSchema: Schema.String,
+      authenticate: ({ credentials }) =>
+        Effect.succeed({ userId: credentials }),
+    },
+  });
+  expectTypeOf<typeof changedLogin.claimsSchema.Type>().toEqualTypeOf<{
+    readonly userId: string;
+  }>();
   const service = defineService({ name: 'library' });
   const releaseProps = { version: 2, models: {}, actors: { reader } };
   // @ts-expect-error An inherited guard still needs its service on the release Layer.
@@ -893,10 +923,18 @@ export function compatibleAggregateCommandSessionExamples(
     actorName: 'user',
     actorVersion: 1,
     sessionName: 'user',
-    claimsSchema: Schema.Struct({}),
     models: userAggregateReleaseV1.models,
     contracts: { updateText, updateImage, updateSite },
   });
+  expectTypeOf<typeof definition.claimsSchema.Type>().toEqualTypeOf<{
+    readonly userId: string;
+    readonly aggregateId: string;
+  }>();
+  expectTypeOf<
+    typeof catalogSessionDefinition.claimsSchema.Type
+  >().toEqualTypeOf<{
+    readonly userId: string;
+  }>();
   function verify(host: IAggregateSession<typeof definition>) {
     const session: IAggregateCommandSession<{
       updateText: typeof updateText;

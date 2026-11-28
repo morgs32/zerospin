@@ -122,7 +122,7 @@ export function makeAggregateRelease<
       readonly [K in keyof NoInfer<ACTORS>]?: IOwnerGuards<
         NoInfer<ACTORS[K]['contracts']>,
         NoInfer<MODELS>,
-        NoInfer<ACTORS[K]['identity']['claimsSchema']['Type']>,
+        NoInfer<ACTORS[K]['claimsSchema']['Type']>,
         'aggregate',
         GUARD_REQUIREMENTS
       >;

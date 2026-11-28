@@ -78,9 +78,9 @@ it('rejects a missing local Aggregate Node at socket resume before replay', asyn
       aggregateVersion: 1,
       actorName: 'viewer',
       actorVersion: 1,
-      actorPath: '/one',
+      userId: 'one',
     };
-    const claims = { aggregateId: key.aggregateId, viewerId: 'one' };
+    const claims = { aggregateId: key.aggregateId, userId: 'one' };
     const history = env.AGGREGATE_ACTOR_VERSION_CHAIN.getByName(
       Effect.runSync(aggregateActorVersionChainNameUtils.makeName(key)),
     );
@@ -100,7 +100,7 @@ it('rejects a missing local Aggregate Node at socket resume before replay', asyn
               actorName: 'viewer',
               actorVersion: 1,
               sessionName: 'viewer',
-              claimsSchema: actor.identity.claimsSchema,
+              claimsSchema: actor.claimsSchema,
               contracts: actor.contracts,
               models: actor.exposedModels,
               modelNames: [],
@@ -156,9 +156,9 @@ it('replays an Aggregate command published between ready and resume before the f
     aggregateVersion: 1,
   };
   const actor = { actorName: 'viewer', actorVersion: 1 };
-  const key = { ...owner, ...actor, systemId, actorPath: '/one' };
+  const key = { ...owner, ...actor, systemId, userId: 'one' };
   const session = {
-    claims: { aggregateId: owner.aggregateId, viewerId: 'one' },
+    claims: { aggregateId: owner.aggregateId, userId: 'one' },
     sessionName: 'viewer',
   };
   const declaration = system.aggregates.account.releases[1].actors.viewer;
@@ -166,7 +166,7 @@ it('replays an Aggregate command published between ready and resume before the f
     ...owner,
     ...actor,
     sessionName: session.sessionName,
-    claimsSchema: declaration.identity.claimsSchema,
+    claimsSchema: declaration.claimsSchema,
     contracts: declaration.contracts,
     models: declaration.exposedModels,
     modelNames: [],
@@ -805,7 +805,7 @@ it('retains independent Aggregate actor cursors and never regresses them on enro
   });
   const importedActor = {
     actorName: 'viewer',
-    actorPath: '/one',
+    userId: 'one',
     actorVersion: 1,
     checkpoint: {
       caughtUpThrough: 1,
@@ -834,23 +834,23 @@ it('retains independent Aggregate actor cursors and never regresses them on enro
       ).toEqual([
         {
           actorName: 'viewer',
-          actorPath: '/one',
+          userId: 'one',
           acknowledgedAggregateIndex: 1,
         },
       ]);
       expect(
         (await instance.appendEvaluatedCommands({ commands })).result._tag,
       ).toBe('Success');
-      for (const [actorName, actorPath] of [
-        ['viewer', '/two'],
-        ['auditor', '/one'],
+      for (const [actorName, userId] of [
+        ['viewer', 'two'],
+        ['auditor', 'one'],
       ] as const) {
         expect(
           (
             await instance.actorVersionChainFanout.subscribe({
               ...owner,
               actorName,
-              actorPath,
+              userId,
               actorVersion: 1,
               currentIndex: 0,
             })
@@ -862,7 +862,7 @@ it('retains independent Aggregate actor cursors and never regresses them on enro
           await instance.actorVersionChainFanout.subscribe({
             ...owner,
             actorName: 'viewer',
-            actorPath: '/one',
+            userId: 'one',
             actorVersion: 1,
             currentIndex: 2,
           })
@@ -874,15 +874,15 @@ it('retains independent Aggregate actor cursors and never regresses them on enro
         .from(instance.schema.actorVersionChainFanoutSubscribers)
         .orderBy(
           instance.schema.actorVersionChainFanoutSubscribers.actorName,
-          instance.schema.actorVersionChainFanoutSubscribers.actorPath,
+          instance.schema.actorVersionChainFanoutSubscribers.userId,
         )
         .all();
     },
   );
   expect(enrolled).toEqual([
-    { actorName: 'auditor', actorPath: '/one', acknowledgedAggregateIndex: 0 },
-    { actorName: 'viewer', actorPath: '/one', acknowledgedAggregateIndex: 2 },
-    { actorName: 'viewer', actorPath: '/two', acknowledgedAggregateIndex: 0 },
+    { actorName: 'auditor', userId: 'one', acknowledgedAggregateIndex: 0 },
+    { actorName: 'viewer', userId: 'one', acknowledgedAggregateIndex: 2 },
+    { actorName: 'viewer', userId: 'two', acknowledgedAggregateIndex: 0 },
   ]);
 
   await evictDurableObject(history);
@@ -897,7 +897,7 @@ it('retains independent Aggregate actor cursors and never regresses them on enro
         .from(instance.schema.actorVersionChainFanoutSubscribers)
         .orderBy(
           instance.schema.actorVersionChainFanoutSubscribers.actorName,
-          instance.schema.actorVersionChainFanoutSubscribers.actorPath,
+          instance.schema.actorVersionChainFanoutSubscribers.userId,
         )
         .all();
       expect(
@@ -909,7 +909,7 @@ it('retains independent Aggregate actor cursors and never regresses them on enro
           await instance.actorVersionChainFanout.subscribe({
             ...owner,
             actorName: 'auditor',
-            actorPath: '/one',
+            userId: 'one',
             actorVersion: 1,
             currentIndex: 3,
           })
@@ -923,7 +923,7 @@ it('retains independent Aggregate actor cursors and never regresses them on enro
           .from(instance.schema.actorVersionChainFanoutSubscribers)
           .orderBy(
             instance.schema.actorVersionChainFanoutSubscribers.actorName,
-            instance.schema.actorVersionChainFanoutSubscribers.actorPath,
+            instance.schema.actorVersionChainFanoutSubscribers.userId,
           )
           .all(),
       };
@@ -931,9 +931,9 @@ it('retains independent Aggregate actor cursors and never regresses them on enro
   );
   expect(reconstructed.before).toEqual(enrolled);
   expect(reconstructed.after).toEqual([
-    { actorName: 'auditor', actorPath: '/one', acknowledgedAggregateIndex: 3 },
-    { actorName: 'viewer', actorPath: '/one', acknowledgedAggregateIndex: 2 },
-    { actorName: 'viewer', actorPath: '/two', acknowledgedAggregateIndex: 0 },
+    { actorName: 'auditor', userId: 'one', acknowledgedAggregateIndex: 3 },
+    { actorName: 'viewer', userId: 'one', acknowledgedAggregateIndex: 2 },
+    { actorName: 'viewer', userId: 'two', acknowledgedAggregateIndex: 0 },
   ]);
 });
 
@@ -952,7 +952,7 @@ it('archives Aggregate Actor public/private pairs and recovers both cursors afte
     aggregateVersion: 1,
     actorName: 'viewer',
     actorVersion: 1,
-    actorPath: '/one',
+    userId: 'one',
   };
   const history = env.AGGREGATE_ACTOR_VERSION_CHAIN.getByName(
     Effect.runSync(aggregateActorVersionChainNameUtils.makeName(sourceKey)),
@@ -976,7 +976,7 @@ it('archives Aggregate Actor public/private pairs and recovers both cursors afte
   );
   const claims = {
     aggregateId: sourceKey.aggregateId,
-    viewerId: 'one',
+    userId: 'one',
     authorization: { role: 'reader' },
   };
   const commands = [1, 2, 3].map(aggregateIndex =>
@@ -1320,7 +1320,7 @@ it('bounds Aggregate Actor unarchived backlog while accepting exact retries at c
     aggregateVersion: 1,
     actorName: 'viewer',
     actorVersion: 1,
-    actorPath: '/one',
+    userId: 'one',
   };
   const history = env.AGGREGATE_ACTOR_VERSION_CHAIN.getByName(
     Effect.runSync(aggregateActorVersionChainNameUtils.makeName(sourceKey)),
@@ -1446,7 +1446,7 @@ it('bounds Aggregate Actor unarchived backlog while accepting exact retries at c
           modelNames: [],
           actorName: 'viewer',
           actorVersion: 1,
-          claims: { aggregateId: sourceKey.aggregateId, viewerId: 'one' },
+          claims: { aggregateId: sourceKey.aggregateId, userId: 'one' },
         },
       })
     ).result,
@@ -1475,9 +1475,9 @@ it('withholds Aggregate private replay when retained capabilities disappear duri
     aggregateVersion: 1,
     actorName: 'viewer',
     actorVersion: 1,
-    actorPath: '/one',
+    userId: 'one',
   };
-  const claims = { aggregateId: sourceKey.aggregateId, viewerId: 'one' };
+  const claims = { aggregateId: sourceKey.aggregateId, userId: 'one' };
   const history = env.AGGREGATE_ACTOR_VERSION_CHAIN.getByName(
     Effect.runSync(aggregateActorVersionChainNameUtils.makeName(sourceKey)),
   );
@@ -1537,7 +1537,7 @@ it('withholds Aggregate private replay when retained capabilities disappear duri
             actorName: 'viewer',
             actorVersion: 1,
             sessionName: 'viewer',
-            claimsSchema: actor.identity.claimsSchema,
+            claimsSchema: actor.claimsSchema,
             contracts: actor.contracts,
             models: actor.exposedModels,
             modelNames: [],
@@ -1641,7 +1641,7 @@ it('bounds real Actor projection publications, including empty deltas, and drain
     aggregateVersion: 1,
     actorName: 'viewer',
     actorVersion: 1,
-    actorPath: '/one',
+    userId: 'one',
   };
   const source = env.AGGREGATE_VERSION_CHAIN.getByName(
     'avc_sys_servicePublication/acc_actorPending/account/1',
@@ -1687,7 +1687,7 @@ it('bounds real Actor projection publications, including empty deltas, and drain
     aggregateName: key.aggregateName,
     actorName: key.actorName,
     actorVersion: key.actorVersion,
-    claims: { aggregateId: key.aggregateId, viewerId: 'one' },
+    claims: { aggregateId: key.aggregateId, userId: 'one' },
     sessionName: 'viewer',
     nodeId: null,
   };
@@ -1808,14 +1808,14 @@ it('keeps cold Actor history available under the actual retired System while ref
     aggregateVersion: 1,
     actorName: 'viewer',
     actorVersion: 1,
-    actorPath: '/one',
+    userId: 'one',
   };
   const history = env.AGGREGATE_ACTOR_VERSION_CHAIN.getByName(
     Effect.runSync(aggregateActorVersionChainNameUtils.makeName(key)),
   );
 
   await initializeActorProjection(key);
-  const claims = { aggregateId: key.aggregateId, viewerId: 'one' };
+  const claims = { aggregateId: key.aggregateId, userId: 'one' };
   const publication = Schema.decodeUnknownSync(
     Schema.toType(AggregateExposedPublicationSchema),
   )({
@@ -1855,7 +1855,7 @@ it('keeps cold Actor history available under the actual retired System while ref
         actorName: 'viewer',
         actorVersion: 1,
         sessionName: 'viewer',
-        claimsSchema: actor.identity.claimsSchema,
+        claimsSchema: actor.claimsSchema,
         contracts: actor.contracts,
         models: actor.exposedModels,
         modelNames: [],

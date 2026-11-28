@@ -1,5 +1,9 @@
 import { AggregateSessionLockSchema } from '@zerospin/core/aggregateSession/AggregateSessionLockSchema';
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
+import {
+  aggregateActorClaimsSchema,
+  serviceActorClaimsSchema,
+} from '@zerospin/core/identity/actorClaimsSchema';
 import { ServiceAgentSessionLockSchema } from '@zerospin/core/serviceAgentSession/ServiceAgentSessionLockSchema';
 import { ServiceSessionLockSchema } from '@zerospin/core/serviceSession/ServiceSessionLockSchema';
 import * as Schema from 'effect/Schema';
@@ -29,8 +33,9 @@ export const SessionAdmissionSchema = Schema.Union([
     ...aggregateFields,
     kind: Schema.Literal('aggregateActor'),
     nodeId: Schema.NullOr(Schema.NonEmptyString),
-    actorPath: Schema.NonEmptyString,
-    claims: Schema.Record(Schema.String, Schema.Unknown),
+    claims: Schema.StructWithRest(aggregateActorClaimsSchema, [
+      Schema.Record(Schema.String, Schema.Unknown),
+    ]),
     aggregateSessionLock: aggregateActorSessionLockSchema,
   }),
   Schema.Struct({
@@ -51,8 +56,9 @@ export const SessionAdmissionSchema = Schema.Union([
     nodeId: Schema.NullOr(Schema.NonEmptyString),
     serviceName: Schema.NonEmptyString,
     serviceVersion: VersionSchema,
-    actorPath: Schema.NonEmptyString,
-    claims: Schema.Record(Schema.String, Schema.Unknown),
+    claims: Schema.StructWithRest(serviceActorClaimsSchema, [
+      Schema.Record(Schema.String, Schema.Unknown),
+    ]),
     serviceSessionLock: Schema.Struct({
       ...ServiceSessionLockSchema.fields,
       sessionName: Schema.NonEmptyString,

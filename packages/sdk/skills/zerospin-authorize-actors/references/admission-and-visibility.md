@@ -6,10 +6,7 @@ checks, or admission-time aggregate provisioning.
 ## Identity and visibility
 
 For a tenant-scoped service, verify the credential's subject and tenant membership
-before returning complete claims. Put only stable projection fields, such as
-`tenantId` and `userId`, in `actorPath`; additional authenticated claims remain
-available to policy. Selection placeholders may use only those path fields.
-Use a row predicate tied to the verified tenant/user, and validate related-row
+before returning complete claims. Declare additional claims for policy and commands. The Service Actor selection can bind only verified `userId`. Use a row predicate tied to the user or their membership in the selected models, and validate related-row
 predicates as well. An unfiltered `findMany({})` deliberately selects every row.
 
 Read privacy has two independent parts. `selections` choose rows from the
@@ -72,7 +69,7 @@ to it.
 
 Source basis:
 `packages/core/src/identity/types.ts`,
-`packages/core/src/identity/make/makeActorIdentity/makeActorIdentity.ts`,
+`packages/core/src/identity/actorClaimsSchema.ts`,
 `packages/core/src/declaration/validateModelVisibility.ts`,
 `packages/core/src/models/make/makeQueryDbVersion.ts`,
 `packages/core/src/contracts/validateAggregateCommand.ts`,

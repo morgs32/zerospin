@@ -21,7 +21,7 @@ export const useAggregateActorVersionChain = Effect.fn(
     aggregateVersion: 1,
     actorName: 'user',
     actorVersion: 1,
-    actorPath: '/user_owner',
+    userId: 'user_owner',
   };
   const name = yield* aggregateActorVersionChainNameUtils.makeName(key);
   const repo = yield* AggregateActorVersionChain.getRepo({
@@ -37,7 +37,7 @@ type IAggregateActorVersionChainKey = {
   aggregateVersion: number;
   actorName: string;
   actorVersion: number;
-  actorPath: string;
+  userId: string;
 };
 
 declare const AggregateActorVersionChain: {

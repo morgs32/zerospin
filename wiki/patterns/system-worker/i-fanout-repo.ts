@@ -9,7 +9,7 @@
  * exact receiver key and nonnullable currentIndex, never utility objects or custom
  * wire bags.
  * Use one structured identity binding for every owner. AggregateVersionChain actor
- * membership stores actorName and actorPath, unique together, with
+ * membership stores actorName and userId, unique together, with
  * acknowledgedAggregateIndex. Validate the incoming actorVersion against the bound
  * immutable Aggregate release before extracting that pair; derive actorVersion
  * from that release to reconstruct the complete AggregateActorVersionRepo key. Agent membership stores unique agentName with acknowledgedAggregateIndex;
@@ -17,14 +17,14 @@
  * AggregateAgentVersionRepo's full key. Neither table stores a full or packed replacement ID.
  * Agent Chains have one fixed Node Repo recipient and one acknowledgement row;
  * derive the recipient from Chain identity without repeated subscriber identity.
- * ServiceVersionChain actor membership stores exactly actorName, actorPath and
+ * ServiceVersionChain actor membership stores exactly actorName, userId and
  * acknowledgedServiceIndex, unique over the actor pair. Derive actorVersion from
  * boundServiceRelease.actor[actorName].version when reconstructing its complete
  * ServiceActorVersionRepo key. Keep actorVersion in the complete incoming key and
  * reject a mismatch before extracting the stored pair or changing membership/progress.
  * Missing bound actor code fails delivery, preserving the row and acknowledgement
  * for alarm retry; do not add availability filtering or deletion. Receiving
- * canonical actor-path, exact source and producer/privacy checks remain intact.
+ * verified userId, exact source and producer/privacy checks remain intact.
  * AggregateChain and ServiceChain bind one-field aggregateVersion or serviceVersion
  * identities with acknowledgedAggregateIndex or acknowledgedServiceIndex.
  * Other owners bind their existing physical-name column as one identity field.

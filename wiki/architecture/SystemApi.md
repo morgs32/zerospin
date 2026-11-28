@@ -1,18 +1,18 @@
 ---
 title: System API
-updated: 2026-11-03
+updated: 2026-11-27
 sources:
   - path: packages/core/src/utils/getSystemApi/getSystemApi.ts
     sha: 79a4fc84c099ef7d06b7e4205cdf3df39f00191c
     lines: 1-19
   - path: packages/core/src/models/make/makeQueryDbVersion.ts
-    sha: 06c91df8ffcf7d26500caf0af1db3e5c200d9a80
+    sha: 16a95857cf5d2b5eacf91c0381860243a3c8a791
     lines: 1-490
   - path: packages/core/src/models/reads/compileReadQuery.ts
     sha: ea584a13782ce78d31bf464ba2a7a42738d06b60
     lines: 1-431
   - path: packages/core/src/systemApi/ISystemApiRpc.ts
-    sha: b16dc1956e62c72d0eff32b501305466f1dbbd1f
+    sha: 106fd33c385d960187b493282aa932ea3ece2b1e
     lines: 1-93
   - path: packages/core/src/systemApi/ISystemGatewayRpc.ts
     sha: ee42383c9a7189e077c84302398aa3b05f2abf20
@@ -30,7 +30,7 @@ sources:
     sha: 0bce6c742635d507ce44d045ed0179d2818f1621
     lines: 1-36
   - path: packages/system-worker/src/SystemApi/acceptSystemSpec/acceptSystemSpec.ts
-    sha: 6c369e4074f26f1f6c7be97542ac29939fc588b7
+    sha: 3b5a4db822a0f4312b43536d5110b22a84e34e8e
     lines: 1-35
   - path: packages/system-worker/src/SystemRepo/registerSystemSpec/registerSystemSpec.ts
     sha: b6417c63016febfa170d77b37e24a1fd4e3ccc0e
@@ -87,8 +87,8 @@ sources:
     sha: 35450896db39aed6f311962647a94e9b3896c578
     lines: 1-81
   - path: packages/core/src/aggregateActor/types.ts
-    sha: 8bb1f48c21ca3d0d9499b66bc79d325de6df1472
-    lines: 1-49
+    sha: 88ceef269444907695622323c8b4c54fb339bdff
+    lines: 1-52
   - path: packages/core/src/contracts/CommandOutcomeSchema.ts
     sha: e6c7d66d7a6e54748326887c7c515a9aa70edd7c
     lines: 1-18
@@ -123,32 +123,29 @@ sources:
     sha: 9eb84346067b64b1f5f1e21d7f9c71bbeb4b3189
     lines: 1-27
   - path: packages/core/src/system/SystemSpecSchema.ts
-    sha: 6bc86af8dce3175c2478182c99f0c29527a53684
-    lines: 1-421
+    sha: 877bea014af6143612b1a5ca29ed1de87a8293f7
+    lines: 1-416
   - path: packages/system-worker/src/SystemRepo/systemRepoDbConfig.ts
     sha: 4fee50b7aa46276217d460cecd846fa23dfa7caa
     lines: 1-60
   - path: packages/system-worker/src/AggregateApi/authenticate/authenticate.ts
-    sha: 8534d7bd018f35982903b5f136781ba41c045036
-    lines: 1-47
+    sha: ecade01acafc796f748e1fcc230d9041046cbbe3
+    lines: 1-41
   - path: packages/system-worker/src/ServiceApi/admit/admit.ts
-    sha: 1aef0ac35cd0e531a1af02ec8458d913fdd25ee6
-    lines: 1-57
+    sha: 40baf555b9303a48bcf81df33fd7ad3f6a21fa3b
+    lines: 1-46
   - path: packages/system-worker/src/AggregateApi/authenticate/authenticateAggregate/authenticateAggregate.ts
-    sha: 0c5822b049ba952ae67326cec528f7191ca2526c
-    lines: 1-64
+    sha: 48e91c0ab718f969624b71d6e5e1c26ec02af950
+    lines: 1-47
   - path: packages/system-worker/src/ServiceApi/admit/admitService/admitService.ts
-    sha: 3aa75090f069cbf55af79daaa32ee08c12e21ad9
-    lines: 1-48
+    sha: ac8b15ece9e03084c9fec51297005bf09616f9b6
+    lines: 1-36
   - path: packages/system-worker/src/AggregateApi/authenticate/authenticateAggregate/utils/authenticateAggregateClaims.ts
-    sha: 70dfdeb7f037a3376898d683a1e5c51eef06e3aa
-    lines: 1-90
+    sha: 471f4be2572b959928cc8b2de4896c6d480ecff4
+    lines: 1-77
   - path: packages/system-worker/src/ServiceApi/admit/admitService/utils/authenticateServiceClaims.ts
-    sha: 68972aa9d2b50fede549ab67d4fe269de0a38b3f
-    lines: 1-75
-  - path: packages/system-worker/src/actorAdmission/utils/makeActorSelection.ts
-    sha: adffe6e464c9bba8359731a092b81f0bc23714b5
-    lines: 1-92
+    sha: 7bc306fd0f7acd2d08b73900cf239e1d2c1edbd0
+    lines: 1-56
   - path: packages/system-worker/src/SystemApi/getRepoTableRows/utils/resolveRegisteredRepo.ts
     sha: 03f664ff7a81403f30c931365b093ce13f35fe0e
     lines: 1-175
@@ -174,8 +171,8 @@ sources:
     sha: ab97638ca6b8d8f671735d62e781915dfdc9c8ad
     lines: 1-103
   - path: packages/core/src/system/make/makeSystemSpec.ts
-    sha: eae3d1b6d3fd5514bc690deccd02a03b7d2b0c90
-    lines: 1-202
+    sha: a4e2cdba2d40fd8c0db011ca5c9b64bb4c8b90ca
+    lines: 1-196
   - path: packages/core/src/service/ServiceSpecSchema.ts
     sha: d67d639550fc49929c24eb980820db4855d51a19
     lines: 1-16
@@ -219,14 +216,14 @@ sources:
     sha: 4a95aa36ef8ad91274f8ace0c45c325aa300d843
     lines: 1-169
   - path: packages/system-worker/src/SystemRepo/sessionWebSocketTickets/SessionAdmissionSchema.ts
-    sha: c21ba678d74796e97cd77a2c78f2538fb4c1d8a6
-    lines: 28-68
+    sha: 9b23957e36ffac920ad6a94ddaeb118cc6fd90a1
+    lines: 32-74
   - path: packages/system-worker/src/SystemRepo/handleFetch/forwardSessionSocket.ts
-    sha: 43b3bae87c178f6923b91f1b7e245518c3ebd0b0
-    lines: 17-144
+    sha: 3e5701b39c6d30025974118fd4c8d796f4080dd3
+    lines: 25-154
   - path: packages/core/src/testing/systemHarness/executeHarnessCommand.ts
-    sha: c2ea1b8631310693c72548693dec60eb9062a65a
-    lines: 1-273
+    sha: 9eb111ca6c51600c81d8b11cab4f326ffb24b678
+    lines: 1-260
   - path: packages/core/src/utils/getSystemApi/prepareSystemAggregateCommand.ts
     sha: b602c21df6d34976153aa6fa009417022d2d6987
     lines: 1-75
@@ -246,11 +243,11 @@ sources:
     sha: bfcb0eb61d11e79b30389722c0faf594f70ae83e
     lines: 1-43
   - path: packages/core/src/system/make/makeSystem/validateDeclarationMetadata.ts
-    sha: 52a514411dda45a3fc6d9b0523701459af002522
+    sha: dc5a3978bd9e97ba9ad1ca40e240e9805d21f5d4
     lines: 25-55
-  - path: packages/core/src/declaration/makeActorSpecs.ts
-    sha: aa33a8f98ad1da36110ec9235ec1971759cd2fde
-    lines: 1-95
+  - path: packages/core/src/declaration/makeActorSpec.ts
+    sha: 779a4341ae368e1748ef6f537b27ee1b7802f828
+    lines: 19-37
 ---
 
 # System API
@@ -298,9 +295,9 @@ identity, independently of actor selection filters.
    - [`ISystemApi.ts:1-4`](../../packages/core/src/systemApi/ISystemApi.ts#L1-L4) — derives the shared administrative type from that constructor.
 3. The in-process harness exposes the same typed System-only Service command/read subset. Its separate `push` entrypoint accepts complete Actor/Agent inputs, validates their exact grants and claims, and uses Actor-selected reads and Actor guard context for Actor execution.
    - [`makeSystemHarness.ts:134-173`](../../packages/core/src/testing/systemHarness/makeSystemHarness.ts#L141-L180) — resolves the registered service, calls local `executeQuerySelection` and encodes failures without a wire round trip.
-   - [`executeHarnessCommand.ts:34-98`](../../packages/core/src/testing/systemHarness/executeHarnessCommand.ts#L34-L98) — validates exact principal grants and decodes captured Actor claims.
-   - [`executeHarnessCommand.ts:129-154`](../../packages/core/src/testing/systemHarness/executeHarnessCommand.ts#L129-L154) — supplies Aggregate Actor guard context and evaluates through Actor-selected reads.
-   - [`executeHarnessCommand.ts:189-215`](../../packages/core/src/testing/systemHarness/executeHarnessCommand.ts#L189-L215) — supplies the corresponding Service Actor guard context and selected read database.
+   - [`executeHarnessCommand.ts:34-99`](../../packages/core/src/testing/systemHarness/executeHarnessCommand.ts#L34-L99) — validates exact principal grants and decodes captured Actor claims.
+   - [`executeHarnessCommand.ts:130-155`](../../packages/core/src/testing/systemHarness/executeHarnessCommand.ts#L130-L155) — supplies Aggregate Actor guard context and evaluates through Actor-selected reads.
+   - [`executeHarnessCommand.ts:183-209`](../../packages/core/src/testing/systemHarness/executeHarnessCommand.ts#L183-L209) — supplies the corresponding Service Actor guard context and selected read database.
 
 The native service read below shows the public typed method and the private
 linked invocation. HTTP acquisition uses the same typed methods with `getApi`'s
@@ -433,12 +430,12 @@ callback bodies and executable codec transformations remain outside that identit
 Native declaration APIs, operation execution and browser session locks are unchanged.
 
 - [`makeSystem.ts:102-123`](../../packages/core/src/system/make/makeSystem/makeSystem.ts#L102-L123) — validates declarations and composition before finalizing reachable Contract lineages.
-- [`makeSystemSpec.ts:29-134`](../../packages/core/src/system/make/makeSystemSpec.ts#L29-L134) — rejects conflicting owner-local facts and gathers models, Agents and reachable Contract versions.
-- [`makeSystemSpec.ts:138-201`](../../packages/core/src/system/make/makeSystemSpec.ts#L138-L201) — retains canonical selections and all release bindings beside owner-local registries, then attaches the hash.
+- [`makeSystemSpec.ts:23-128`](../../packages/core/src/system/make/makeSystemSpec.ts#L23-L128) — rejects conflicting owner-local facts and gathers models, Agents and reachable Contract versions.
+- [`makeSystemSpec.ts:132-195`](../../packages/core/src/system/make/makeSystemSpec.ts#L132-L195) — retains canonical selections and all release bindings beside owner-local registries, then attaches the hash.
 - [`makeReleaseSpecs.ts:34-102`](../../packages/core/src/declaration/makeReleaseSpecs.ts#L34-L102) — projects release and Agent maps as exact numeric bindings.
 - [`makeContractSpec.ts:10-42`](../../packages/core/src/declaration/makeContractSpec.ts#L10-L42) — projects Contract schema facts, version-bound reads and operation metadata.
-- [`makeActorSpecs.ts:40-64`](../../packages/core/src/declaration/makeActorSpecs.ts#L40-L64) — retains complete exposed-model projections and authored selection facts inside each Actor version.
-- [`SystemSpecSchema.ts:113-375`](../../packages/core/src/system/SystemSpecSchema.ts#L113-L375) — validates registry identity and owner-bound references, projections and grants.
+- [`makeActorSpec.ts:19-37`](../../packages/core/src/declaration/makeActorSpec.ts#L19-L37) — retains complete exposed-model projections and authored selection facts inside each Actor version.
+- [`SystemSpecSchema.ts:108-370`](../../packages/core/src/system/SystemSpecSchema.ts#L108-L370) — validates registry identity and owner-bound references, projections and grants.
 - [`hashSystemSpec.ts:41-46`](../../packages/core/src/system/hashSystemSpec.ts#L41-L46) — canonically hashes typed portable content excluding its hash field.
 - [`registerSystemSpec.ts:14-44`](../../packages/system-worker/src/SystemRepo/registerSystemSpec/registerSystemSpec.ts#L14-L44) — decodes supplied metadata before verifying its hash and entering acceptance.
 
@@ -543,7 +540,7 @@ Direct aggregate and service execution return the original `ICommandOutcome` ret
 - [`executeAggregateCommand.ts:54-78`](../../packages/system-worker/src/AggregateChain/executeAggregateCommand/executeAggregateCommand.ts#L54-L78) — decodes the retained original outcome immediately or after awaiting its original AggregateVersionRepo.
 - [`executeDirectServiceCommand.ts:39-65`](../../packages/system-worker/src/executeDirectServiceCommand/executeDirectServiceCommand.ts#L33-L59) — reads ServiceChain history and decodes the retained outcome immediately or after awaiting its original ServiceVersionRepo.
 - [`ISystemApiRpc.ts:34-43`](../../packages/core/src/systemApi/ISystemApiRpc.ts#L34-L43) — declares `ICommandOutcome` as both public execution methods’ linked success value.
-- [`types.ts:27-29`](../../packages/core/src/aggregateActor/types.ts#L27-L29) — gives aggregate authorization’s `executeCommand` the same direct outcome return type.
+- [`types.ts:30-32`](../../packages/core/src/aggregateActor/types.ts#L30-L32) — gives aggregate authorization’s `executeCommand` the same direct outcome return type.
 - [`makeSystemApi.ts:89-120`](../../packages/core/src/utils/getSystemApi/makeSystemApi.ts#L89-L120) — captures prepared Aggregate/Service envelopes before transport and forwards their outcomes without a result projection.
 - [`getNativeSystemApi.ts:90-97`](../../packages/system-worker/src/getNativeSystemApi/getNativeSystemApi.ts#L90-L97) — binds both native execution methods through the shared linked invocation.
 - [`CommandOutcomeSchema.ts:5-16`](../../packages/core/src/contracts/CommandOutcomeSchema.ts#L5-L16) — keeps first finalization time beside the encoded command result or public command failure.
@@ -562,10 +559,10 @@ Configured, sampled framework failures can carry `extra.backendTrace = { traceId
 - [`ErrorPage.tsx:276-280`](../../packages/error-boundary/src/ErrorPage.tsx#L276-L280) — displays the present trace and span identifiers without constructing a navigation URL.
 - [`SystemApi.ts:23-39`](../../packages/system-worker/src/SystemApi/SystemApi.ts#L23-L39) — exposes authored administration and registered Repo inspection without a backend-error retrieval method.
 
-AggregateApi and ServiceApi perform admission directly through exact release/Actor resolution, authentication, full claims validation and canonical Actor path validation. The permanent local admission audit guarantee is retired under [ADR 017](../adrs/017-admission-without-durable-audit.md); optional, sampled telemetry provides diagnostics without an equivalent audit-retention guarantee.
+AggregateApi and ServiceApi perform admission directly through exact release/Actor resolution, credential verification and validation of the complete claims, including the userId. The permanent local admission audit guarantee is retired under [ADR 017](../adrs/017-admission-without-durable-audit.md); optional, sampled telemetry provides diagnostics without an equivalent audit-retention guarantee.
 
-- [`authenticateAggregate.ts:30-63`](../../packages/system-worker/src/AggregateApi/authenticate/authenticateAggregate/authenticateAggregate.ts#L30-L63) — resolves exact Aggregate/Actor, authenticates full claims and returns canonical `actorPath` without an audit call.
-- [`admitService.ts:21-46`](../../packages/system-worker/src/ServiceApi/admit/admitService/admitService.ts#L21-L46) — resolves exact Service/Actor, applies its policy and retains full encoded claims plus canonical `actorPath`.
+- [`authenticateAggregate.ts:27-47`](../../packages/system-worker/src/AggregateApi/authenticate/authenticateAggregate/authenticateAggregate.ts#L27-L47) — resolves exact Aggregate/Actor, authenticates full claims and returns verified `userId` without an audit call.
+- [`admitService.ts:19-35`](../../packages/system-worker/src/ServiceApi/admit/admitService/admitService.ts#L19-L35) — resolves exact Service/Actor, applies its policy and retains full encoded claims including the verified `userId`.
 
 [Plan 222](../archive/plans/222-plan-remove-system-log-repo-and-admission-audit.md) records the removal of the audit owner and its consumers. Authentication, claims validation, session/resource authorization and existing optional telemetry handling remain. Scoped verification completed on 2026-10-23: all 101 System Worker tests pass, including actual seventeen-kind dev/production configuration generation and representative native/PartyServer automatic registration. Public Aggregate/Service admission and later authorization preserve original results despite diagnostic delivery defects. This proves no deployed activation or exhaustive activation of every kind. Plan 143 retains its separate hosted-provider arrival/indexing obligation, and no provider delivery is inferred from local capture or source reconciliation.
 
@@ -614,14 +611,14 @@ Selection/acquisition failures use `rpc-selection-failed`; malformed linked enve
 
 ## Single-use session tickets
 
-SystemRepo retains a ticket's hash, route family, exact four-branch admission and thirty-second expiry. Actor admission retains complete claims/path and its declaration lock; Agent admission requires a nonempty observer Node and exact Agent lock/version. Issuance validates the admission and its own executing accepted SystemSpec before generating the secret. Expiry cleanup/insertion share one synchronous transaction. A matching route atomically deletes and returns the row **before** retained decoding or expiry checks; wrong-family requests cannot spend it. Invalid retained data, expiry, forwarding failure or socket upgrade failure do not restore spent credentials.
+SystemRepo retains a ticket's hash, route family, exact four-branch admission and thirty-second expiry. Actor admission retains complete claims with verified userId and its declaration lock; Agent admission requires a nonempty observer Node and exact Agent lock/version. Issuance validates the admission and its own executing accepted SystemSpec before generating the secret. Expiry cleanup/insertion share one synchronous transaction. A matching route atomically deletes and returns the row **before** retained decoding or expiry checks; wrong-family requests cannot spend it. Invalid retained data, expiry, forwarding failure or socket upgrade failure do not restore spent credentials.
 
-- [`SessionAdmissionSchema.ts:28-68`](../../packages/system-worker/src/SystemRepo/sessionWebSocketTickets/SessionAdmissionSchema.ts#L28-L68) — declares exact Aggregate/Service Actor/Agent admission branches.
+- [`SessionAdmissionSchema.ts:32-74`](../../packages/system-worker/src/SystemRepo/sessionWebSocketTickets/SessionAdmissionSchema.ts#L32-L74) — declares exact Aggregate/Service Actor/Agent admission branches.
 - [`createSessionWebSocketTicket.ts:20-75`](../../packages/system-worker/src/SystemRepo/sessionWebSocketTickets/createSessionWebSocketTicket.ts#L20-L75) — commits expiry cleanup and hash retention only after strict admission/accepted-hash validation.
 - [`consumeSessionWebSocketTicket.ts:30-60`](../../packages/system-worker/src/SystemRepo/sessionWebSocketTickets/consumeSessionWebSocketTicket.ts#L30-L60) — spends only the matching family before validating the returned row and deadline.
 
 Forwarding derives only the retained exact owner, strips ticket parameters and caller-supplied internal headers, and synthesizes trusted admission headers. Aggregate Actor forwarding retains the unchanged declaration lock and sends actual `claims` through `x-zerospin-claims`; `onConnect` validates that lock against its bound Actor key. Aggregate Agent forwarding separately retains its `AgentOriginSchema` identity in `x-zerospin-origin`. There is no runtime Actor Origin value or combined session-origin union. Spending proves credential consumption, independently of socket installation, command admission, execution commit or `outcome` retention. Later issuance reclaims expired unused tickets; no ticket alarm is needed. [SelectedViews](./server/SelectedViews.md#connections-replay-and-disposal) owns receiving connection authority/replay/disposal, and [RepoLifecycle](./server/RepoLifecycle.md) owns registration and activation.
 
-- [`forwardSessionSocket.ts:17-144`](../../packages/system-worker/src/SystemRepo/handleFetch/forwardSessionSocket.ts#L17-L144) — derives each exact Chain from spent admission and replaces untrusted routing/authority headers.
+- [`forwardSessionSocket.ts:25-154`](../../packages/system-worker/src/SystemRepo/handleFetch/forwardSessionSocket.ts#L25-L154) — derives each exact Chain from spent admission and replaces untrusted routing/authority headers.
 
 The [pre-consolidation SystemRepo report](https://github.com/morgs32/zerospin/blob/79c1824b1a0353f770211851c0bfe1cc54d0ba46/packages/system-worker/src/SystemRepo/README.md#session-websocket-tickets) preserves dated Plan 221 issue/spend/forwarding evidence and the limits on branches whose finite responses proved routing rather than socket lifecycle. The [pre-consolidation utils explanation](https://github.com/morgs32/zerospin/blob/79c1824b1a0353f770211851c0bfe1cc54d0ba46/packages/core/src/utils/README.md) preserves the earlier API/diagnostic context; its retired Studio trace-route statement is not current API documentation.

@@ -74,9 +74,9 @@ pre-release storage.
 | ServiceChain               | `{ systemId, serviceName }`                                                                      |
 | AggregateVersionRepo       | `{ systemId, aggregateId, aggregateName, aggregateVersion }`                                     |
 | ServiceVersionRepo         | `{ systemId, serviceName, serviceVersion }`                                                      |
-| AggregateActorVersionChain | `{ systemId, aggregateId, aggregateName, aggregateVersion, actorName, actorVersion, actorPath }` |
+| AggregateActorVersionChain | `{ systemId, aggregateId, aggregateName, aggregateVersion, actorName, actorVersion, userId }` |
 | AggregateAgentVersionChain | `{ systemId, aggregateId, aggregateName, aggregateVersion, agentName, agentVersion }`            |
-| ServiceActorVersionChain   | `{ systemId, serviceName, serviceVersion, actorName, actorVersion, actorPath }`                  |
+| ServiceActorVersionChain   | `{ systemId, serviceName, serviceVersion, actorName, actorVersion, userId }`                  |
 | SystemRepo                 | `{ systemId }`                                                                                   |
 
 - [`types.ts`](../packages/core/src/system/types.ts) — defines the current Repo kinds and registration shape without schema targets.

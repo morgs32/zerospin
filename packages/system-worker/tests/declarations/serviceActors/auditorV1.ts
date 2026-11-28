@@ -13,8 +13,7 @@ export const auditorV1 = makeServiceActorRelease(
     version: 1,
     db: reservationQueries,
     exposedModels: { reservation },
-    identity: operator.identity,
-    authentication: 'none',
+    authentication: operator.authentication,
     contracts: {},
     selections: {
       reservation: reservationQueries.query.reservation.findMany({}),

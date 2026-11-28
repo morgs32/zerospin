@@ -52,7 +52,7 @@ export const getBrowserCommands = rpcMethod({
         systemId: authResults.systemId,
         serviceName: authResults.serviceName,
         serviceVersion,
-        actorPath: authResults.actorPath,
+        userId: authResults.claims.userId,
         actorName: authResults.serviceSessionLock.actorName,
         actorVersion: authResults.serviceSessionLock.actorVersion,
       },

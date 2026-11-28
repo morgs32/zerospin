@@ -66,7 +66,7 @@ it.each(['actor', 'agent'] as const)(
       ...owner,
       actorName: 'operator',
       actorVersion: 1,
-      actorPath: '/one',
+      userId: 'one',
     };
     const projection =
       recipient === 'actor'
@@ -315,7 +315,7 @@ it('resumes paging across an owner write and publishes untouched rows when membe
     serviceVersion: 1,
     actorName: 'operator',
     actorVersion: 1,
-    actorPath: '/one',
+    userId: 'one',
   };
   const source = env.SERVICE_CHAIN.getByName(
     'sc_sys_servicePublication/reservations',
@@ -465,7 +465,7 @@ it('reports a conflicting first checkpoint as a terminal initialization failure'
     serviceVersion: 1,
     actorName: 'operator',
     actorVersion: 1,
-    actorPath: '/one',
+    userId: 'one',
   };
   const actor = env.SERVICE_ACTOR_VERSION_REPO.getByName(
     Effect.runSync(serviceActorVersionRepoNameUtils.makeName(key)),
@@ -501,7 +501,7 @@ it('reports a SQLite constraint conflict during final install and preserves the 
         serviceVersion: 1,
         actorName: 'operator',
         actorVersion: 1,
-        actorPath: '/one',
+        userId: 'one',
       }),
     ),
   );
@@ -532,8 +532,7 @@ it('constructs AggregateSessionApi with snapshot access and no administrative Se
     aggregateId: 'acc_session',
     actorName: 'viewer',
     actorVersion: 1,
-    actorPath: '/one',
-    claims: { aggregateId: 'acc_session', viewerId: 'one' },
+    claims: { aggregateId: 'acc_session', userId: 'one' },
     sessionName: 'reader',
     aggregateSessionLock: {
       sessionName: 'reader',

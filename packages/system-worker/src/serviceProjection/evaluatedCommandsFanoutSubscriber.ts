@@ -10,10 +10,10 @@ import type { IFanoutDelivery } from '../makeFanoutQueue/makeFanoutQueue.js';
 import { makeFanoutSubscriber } from '../makeFanoutSubscriber/makeFanoutSubscriber.js';
 import { ServiceVersionChains } from '../repoServices/ServiceVersionChains.js';
 import type { IWorkerRpcEncoder } from '../runWorkerInvocation/runWorkerInvocation.js';
+import type { IServiceProjectionKey } from '../ServiceActorVersionChain/serviceActorVersionChainName.js';
 import type { IEvaluatedServiceCommand } from '../ServiceVersionChain/evaluatedServiceCommand.js';
 import type { ServiceVersionChain } from '../ServiceVersionChain/ServiceVersionChain.js';
 
-import type { IServiceProjectionKey } from './resolveServiceActorView.js';
 import { serviceProjectionDbConfig } from './serviceProjectionDbConfig.js';
 
 const methodName = 'ServiceProjection.evaluatedCommandsFanoutSubscriber';

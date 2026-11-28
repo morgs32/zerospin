@@ -10,7 +10,7 @@ An actor release describes authentication, identity, selected resources, and exp
 
 An actor declaration supplies `exposedModels` separately from its canonical `db` and row `selections`. Use `makeLimitedModelVersion` for only public top-level attributes, sharing descriptors with the complete server model and retaining model identity/version. Public references bind visible destination schemas; indexes use visible columns. A model without a selection exposes no existing rows. Actor releases govern visibility changes.
 
-The canonical database uses `makeQueryDbVersion({ models })`, `makeActorIdentity({ claims, actorPath })`, and either `makeAggregateActorRelease` or `makeServiceActorRelease`. The `actorPath` is a parsed `RoutePattern` over identity fields. Its SQL placeholders let selections bind to verified claims without assembling SQL strings.
+Each connected Actor release has one projection per verified `userId` within its owning Aggregate instance or Service release. Declare a second Actor when the same user needs a differently restricted view. Write selections against `makeQueryDbVersion({ models })` and bind the projection's `userId` with Drizzle's `sql.placeholder('userId')`. An Aggregate Actor can also bind its owning `aggregateId`.
 
 ## Authenticate credentials on the server
 
@@ -80,11 +80,7 @@ is allowed. Each map grants only its own invocation path: an Actor grant alone
 cannot authorize Agent or System execution. Changing an unrelated owner
 `system` or `external` grant does not change the Actor's selected session lock.
 
-The full claims object governs authenticated capability and private failure
-disclosure; the
-`actorPath` subset supplies selection identity, not a replacement claims codec.
-Aggregate identity includes the Aggregate instance; Service identity includes
-its exact Service release and Actor/session binding.
+The full claims object binds the authenticated session and private results. Each Actor can declare additional fields in `authentication.claimsSchema` for authorization and commands. Additional claims never partition the projection.
 
 Constructors validate declarations and capture selections eagerly. Callbacks and
 caller-owned codecs retain their identity. `makeSystem` validates declaration
@@ -96,12 +92,11 @@ Service updates also merge guards by key. Each update constructs a distinct
 release. These are declaration operations and open no runtime or transaction.
 
 Aggregate Actor updates inherit fixed captured selections. An entry reuses its
-predecessor's capture when its key, query object, query database and Actor
-`identitySchema` are unchanged, including when the same query object is supplied
+predecessor's capture when its key, query object and query database are unchanged, including when the same query object is supplied
 explicitly. Contract-only updates therefore do not compile selection SQL again.
 Mutating the original query options or a callback's closed-over values does not
 redefine an inherited selection: supply a new `db.query.model.findMany(...)`
-query to change it. Replacing the query database or identity schema recaptures all
+query to change it. Replacing the query database recaptures all
 entries and rejects queries incompatible with that context. Standalone Actor
 construction captures the supplied queries afresh; Service Actor updates still
 capture their completed selections afresh.

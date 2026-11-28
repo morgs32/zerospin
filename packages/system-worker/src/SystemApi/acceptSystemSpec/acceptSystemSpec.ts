@@ -142,19 +142,19 @@ export const acceptSystemSpec = rpcMethod({
         Object.keys(spec.services).length ||
         Object.keys(spec.aggregates).length
       ) {
-        const actorPaging = yield* Effect.tryPromise({
-          try: () => systemRepo.hasActorResourcePagingStorage(),
+        const userBoundStorage = yield* Effect.tryPromise({
+          try: () => systemRepo.hasUserBoundActorStorage(),
           catch: error =>
             error instanceof Error &&
-            error.message.includes('hasActorResourcePagingStorage')
+            error.message.includes('hasUserBoundActorStorage')
               ? makeZerospinError(
-                  'actor-resource-paging-storage-reset-required',
+                  'actor-user-projection-storage-reset-required',
                 )
               : error,
         });
-        if (!actorPaging) {
+        if (!userBoundStorage) {
           return yield* makeZerospinError(
-            'actor-resource-paging-storage-reset-required',
+            'actor-user-projection-storage-reset-required',
           );
         }
       }
@@ -182,7 +182,7 @@ export const acceptSystemSpec = rpcMethod({
           code !== 'system-spec-invalid' &&
           code !== 'aggregate-branch-storage-reset-required' &&
           code !== 'service-branch-storage-reset-required' &&
-          code !== 'actor-resource-paging-storage-reset-required' &&
+          code !== 'actor-user-projection-storage-reset-required' &&
           code !== 'system-spec-version-mismatch' &&
           code !== 'recorded-command-storage-reset-required' &&
           code !== 'aggregate-history-storage-incompatible' &&

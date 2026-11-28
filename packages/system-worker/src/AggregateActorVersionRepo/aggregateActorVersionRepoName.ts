@@ -15,10 +15,10 @@ export const aggregateActorVersionRepoName = {
     aggregateVersion: VersionFromStringSchema,
     actorName: Schema.String,
     actorVersion: VersionFromStringSchema,
-    actorPath: Schema.String,
+    userId: Schema.fromJsonString(Schema.String),
   }),
   namePattern: RoutePattern.parse(
-    '/:systemId/:aggregateId/:aggregateName/:aggregateVersion/:actorName/:actorVersion/:actorPath',
+    '/:systemId/:aggregateId/:aggregateName/:aggregateVersion/:actorName/:actorVersion/:userId',
   ),
 };
 

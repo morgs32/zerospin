@@ -10,11 +10,9 @@ import { cartV1 } from './aggregates/user/models/cart/CartV1';
 import { cartItemV1 } from './aggregates/user/models/cartItem/CartItemV1';
 import { purchaseV1 } from './aggregates/user/models/purchase/PurchaseV1';
 import { purchaseItemV1 } from './aggregates/user/models/purchaseItem/PurchaseItemV1';
-import { userAggregateClaims } from './claims';
 import { latestUserRelease } from './userReleaseSelection';
 
 export const shopperSessionDefinition = makeAggregateSessionDefinition({
-  claimsSchema: userAggregateClaims,
   actorName: 'user',
   actorVersion: 1,
   aggregateName: 'user',

@@ -5,7 +5,6 @@ import { encodeContractResult } from '@zerospin/core/contracts/resultCodec';
 import { validateServiceCommand } from '@zerospin/core/contracts/validateServiceCommand';
 import { makeFn } from '@zerospin/logger';
 import type * as Effect from 'effect/Effect';
-import * as Schema from 'effect/Schema';
 
 import type { readServiceOccurrenceTx } from './readServiceOccurrenceTx.js';
 import type { resolveServiceExecution } from './resolveServiceExecution.js';
@@ -38,14 +37,12 @@ export const evaluateServiceCommand = makeFn(
       ? executionRelease.actors[command.actorName]
       : undefined;
   const actorDb =
-    visibleActor === undefined
+    visibleActor === undefined || command.kind !== 'actor'
       ? undefined
       : makeActorContractReadDb({
           db: tx,
           actor: visibleActor,
-          identity: Schema.decodeUnknownSync(
-            visibleActor.identity.identitySchema,
-          )(command.kind === 'actor' ? command.claims : undefined),
+          identity: { userId: command.claims.userId },
         });
   const evaluated = yield* evaluatePreparedContract(
     invocation,

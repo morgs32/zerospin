@@ -177,7 +177,7 @@ export class AggregateActorHistory {
         aggregateVersion: Schema.Number,
         actorName: Schema.String,
         actorVersion: Schema.Number,
-        actorPath: Schema.String,
+        userId: Schema.String,
         singletonId: Schema.Number,
       }),
       readPage: page =>

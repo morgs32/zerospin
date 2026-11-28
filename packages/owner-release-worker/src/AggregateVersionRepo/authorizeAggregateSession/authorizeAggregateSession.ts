@@ -80,7 +80,7 @@ export const authorizeAggregateSession = Effect.fn(
   });
 
   // 2 — claims validation applies even to the default authorizer
-  const claims = yield* Schema.decodeUnknownEffect(actor.identity.claimsSchema)(
+  const claims = yield* Schema.decodeUnknownEffect(actor.claimsSchema)(
     suppliedClaims,
     { onExcessProperty: 'error' },
   ).pipe(

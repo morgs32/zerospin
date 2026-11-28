@@ -59,9 +59,9 @@ const key = {
   serviceVersion: 1,
   actorName: 'capabilityViewer',
   actorVersion: 1,
-  actorPath: '/rsv_selected',
+  userId: 'rsv_selected',
 };
-const claims = { reservationId: 'rsv_selected', role: 'reader' };
+const claims = { userId: 'rsv_selected', role: 'reader' };
 const locks = ([1, 2] as const).map(version => {
   const actor =
     system.services.reservations.releases[version].actors.capabilityViewer;
@@ -72,7 +72,7 @@ const locks = ([1, 2] as const).map(version => {
     actorName: key.actorName,
     actorVersion: version,
     sessionName: 'viewer',
-    claimsSchema: actor.identity.claimsSchema,
+    claimsSchema: actor.claimsSchema,
     contracts: { probeCapability: actor.contracts.probeCapability },
     models: { reservation },
     modelNames: ['reservation'],
@@ -87,7 +87,7 @@ const historicalLock = makeServiceSessionLock({
   actorVersion: 2,
   sessionName: 'viewer',
   claimsSchema:
-    system.services.reservations.releases[2].actors.capabilityViewer.identity
+    system.services.reservations.releases[2].actors.capabilityViewer
       .claimsSchema,
   contracts: {
     probeCapability:
@@ -101,7 +101,6 @@ const headers = {
   Upgrade: 'websocket',
   'x-zerospin-service-name': key.serviceName,
   'x-zerospin-service-version': '1',
-  'x-zerospin-actor-path': key.actorPath,
   'x-zerospin-session-name': 'viewer',
   'x-zerospin-service-session-lock': JSON.stringify(lock),
   'x-zerospin-claims': JSON.stringify(claims),
@@ -299,7 +298,7 @@ it('replays a Service command published between ready and resume before the firs
             commandName: 'createReservation',
             contractVersion: 1,
             payload: JSON.stringify({
-              reservationId: claims.reservationId,
+              reservationId: claims.userId,
               expiresAt: 60_000,
             }),
           },
@@ -332,7 +331,7 @@ it('replays a Service command published between ready and resume before the firs
             {
               id: 'cmd_concurrent',
               serviceIndex: 1,
-              delta: { upserted: [{ id: claims.reservationId }] },
+              delta: { upserted: [{ id: claims.userId }] },
             },
           ],
         },
@@ -381,10 +380,10 @@ it('authenticates read-only Service claims before issuing and forwarding one exa
   const authenticatedKey = {
     ...key,
     actorName: 'authenticatedViewer',
-    actorPath: '/rsv_authenticated',
+    userId: 'rsv_authenticated',
   };
   const authenticatedClaims = {
-    reservationId: 'rsv_authenticated',
+    userId: 'rsv_authenticated',
     role: 'reader',
   };
   const authenticatedLock = makeServiceSessionLock({
@@ -394,7 +393,7 @@ it('authenticates read-only Service claims before issuing and forwarding one exa
     actorName: authenticatedKey.actorName,
     actorVersion: 1,
     sessionName: 'authenticated',
-    claimsSchema: actor.identity.claimsSchema,
+    claimsSchema: actor.claimsSchema,
     contracts: {},
     models: { reservation },
     modelNames: ['reservation'],
@@ -438,14 +437,17 @@ it('authenticates read-only Service claims before issuing and forwarding one exa
     },
     {
       request: { claims: authenticatedClaims },
-      code: 'admission-credentials-required',
+      code: 'service-identity-arguments-invalid',
     },
   ]) {
-    const access = await api.admit({
-      actorName: authenticatedKey.actorName,
-      actorVersion: 1,
-      ...attempt.request,
-    });
+    // Exercise the RPC decoder with the same untyped values a remote caller can send.
+    const access = await Reflect.apply(api.admit, api, [
+      {
+        actorName: authenticatedKey.actorName,
+        actorVersion: 1,
+        ...attempt.request,
+      },
+    ]);
     const session = await access.authorize({
       sessionName: authenticatedLock.sessionName,
       serviceSessionLock: authenticatedLock,
@@ -487,7 +489,6 @@ it('authenticates read-only Service claims before issuing and forwarding one exa
     nodeId: null,
     serviceName: key.serviceName,
     serviceVersion: 1,
-    actorPath: authenticatedKey.actorPath,
     claims: authenticatedClaims,
     serviceSessionLock: authenticatedLock,
   });
@@ -500,7 +501,6 @@ it('authenticates read-only Service claims before issuing and forwarding one exa
         'x-client-request': 'preserved',
         'x-zerospin-service-name': 'forged',
         'x-zerospin-service-version': '2',
-        'x-zerospin-actor-path': '/forged',
         'x-zerospin-session-name': 'forged',
         'x-zerospin-claims': JSON.stringify({ role: 'writer' }),
         'x-zerospin-producer': JSON.stringify('node_forged'),
@@ -655,7 +655,6 @@ it('authenticates read-only Service claims before issuing and forwarding one exa
         'x-client-request': 'preserved',
         'x-zerospin-service-name': key.serviceName,
         'x-zerospin-service-version': '1',
-        'x-zerospin-actor-path': authenticatedKey.actorPath,
         'x-zerospin-session-name': authenticatedLock.sessionName,
         'x-zerospin-claims': JSON.stringify(authenticatedClaims),
         'x-zerospin-producer': 'null',
@@ -686,7 +685,6 @@ it('authenticates read-only Service claims before issuing and forwarding one exa
       serviceVersion: 1,
       actorName: authenticatedKey.actorName,
       actorVersion: 1,
-      actorPath: authenticatedKey.actorPath,
       sessionName: authenticatedLock.sessionName,
       claims: authenticatedClaims,
     },
@@ -717,7 +715,6 @@ it('preserves tickets before route admission and burns them before failed downst
     nodeId: null,
     serviceName: key.serviceName,
     serviceVersion: 1,
-    actorPath: key.actorPath,
     claims,
     serviceSessionLock: lock,
   };
@@ -856,7 +853,7 @@ it('retains exact release selections across hibernation and rejects historical c
       headers: {
         'x-zerospin-claims': JSON.stringify({
           ...claims,
-          reservationId: 'rsv_other',
+          userId: 'rsv_other',
         }),
       },
       installation: false,
@@ -1294,7 +1291,10 @@ it('filters real Actor selections and private failures while isolating broadcast
     if (connection === undefined || connection.state === null) {
       expect.fail('Expected a live connection');
     }
-    connection.setState({ ...connection.state, actorPath: '/two' });
+    connection.setState({
+      ...connection.state,
+      claims: { ...connection.state.claims, userId: 'two' },
+    });
   });
   const commands = [1, 2, 3].map(index => ({
     id: makeNodeCommandId('node_capability', index),

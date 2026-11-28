@@ -3,10 +3,10 @@ import { System } from '@zerospin/core/system/System';
 import { getByKeyOrThrow } from '@zerospin/core/utils/getByKeyOrThrow';
 import * as Effect from 'effect/Effect';
 
+import type { IServiceProjectionKey } from '../ServiceActorVersionChain/serviceActorVersionChainName.js';
 import type { IEvaluatedServiceCommand } from '../ServiceVersionChain/evaluatedServiceCommand.js';
 
 import { applyEvaluatedCommandsTx } from './applyEvaluatedCommandsTx.js';
-import type { IServiceProjectionKey } from './resolveServiceActorView.js';
 
 /** Resolve the receiving release before one synchronous projection page commit. */
 export const applyEvaluatedCommands = Effect.fn(

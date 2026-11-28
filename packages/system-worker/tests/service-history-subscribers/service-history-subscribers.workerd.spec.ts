@@ -19,7 +19,6 @@ import {
   advanceDispositionChainHash,
   genesisDispositionChainHash,
 } from '../../src/serviceDispositionChainHash/serviceDispositionChainHash.ts';
-import { resolveServiceActorView } from '../../src/serviceProjection/resolveServiceActorView.ts';
 import { EvaluatedServiceCommandSchema } from '../../src/ServiceVersionChain/evaluatedServiceCommand.ts';
 import { requireAuthoredWorkerConfig } from '../../src/workerConfiguration/workerConfiguration.ts';
 import { reservationV1 as reservation } from '../declarations/models/reservationV1.ts';
@@ -35,7 +34,7 @@ const actorKey = {
   ...sourceKey,
   actorName: 'operator',
   actorVersion: 1,
-  actorPath: '/one',
+  userId: 'one',
 };
 const outcome = {
   result: { _tag: 'Success', success: null },
@@ -57,7 +56,7 @@ const command = Schema.decodeUnknownSync(
   kind: 'actor',
   actorName: 'operator',
   actorVersion: 1,
-  claims: { viewerId: 'one', department: 'billing' },
+  claims: { userId: 'one', department: 'billing' },
   nodeId: 'node_actor_binding',
   sessionName: 'operator',
   pushIndex: 1,
@@ -109,7 +108,7 @@ afterEach(async () => {
   await reset();
 });
 
-it('keeps Actor names, paths and release versions in separate resource views with private resolutions only for their owner', async () => {
+it('keeps Actor names, users and release versions in separate resource views with private resolutions only for their owner', async () => {
   if (!Schema.is(ActorCommandSchema)(command)) {
     expect.fail('Expected the concrete Node Actor command');
   }
@@ -121,9 +120,9 @@ it('keeps Actor names, paths and release versions in separate resource views wit
       ._tag,
   ).toBe('Success');
   const memberships = [
-    { actorName: 'operator', actorVersion: 1, actorPath: '/one' },
-    { actorName: 'operator', actorVersion: 1, actorPath: '/two' },
-    { actorName: 'auditor', actorVersion: 1, actorPath: '/one' },
+    { actorName: 'operator', actorVersion: 1, userId: 'one' },
+    { actorName: 'operator', actorVersion: 1, userId: 'two' },
+    { actorName: 'auditor', actorVersion: 1, userId: 'one' },
   ];
   using fanout = await history.actorVersionRepoFanout;
   for (const membership of memberships) {
@@ -149,14 +148,14 @@ it('keeps Actor names, paths and release versions in separate resource views wit
       .from(schema.actorVersionRepoFanoutSubscribers)
       .orderBy(
         schema.actorVersionRepoFanoutSubscribers.actorName,
-        schema.actorVersionRepoFanoutSubscribers.actorPath,
+        schema.actorVersionRepoFanoutSubscribers.userId,
       )
       .all(),
   );
   expect(subscribers).toEqual([
-    { actorName: 'auditor', actorPath: '/one', acknowledgedServiceIndex: 1 },
-    { actorName: 'operator', actorPath: '/one', acknowledgedServiceIndex: 1 },
-    { actorName: 'operator', actorPath: '/two', acknowledgedServiceIndex: 1 },
+    { actorName: 'auditor', userId: 'one', acknowledgedServiceIndex: 1 },
+    { actorName: 'operator', userId: 'one', acknowledgedServiceIndex: 1 },
+    { actorName: 'operator', userId: 'two', acknowledgedServiceIndex: 1 },
   ]);
   if (command.kind !== 'actor') expect.fail('Expected the Actor command');
   const names = new Set<string>();
@@ -181,12 +180,12 @@ it('keeps Actor names, paths and release versions in separate resource views wit
     expect(
       JSON.parse(projected.outbox[0]?.commandResolution ?? 'null'),
     ).toEqual(
-      membership.actorName === 'operator' && membership.actorPath === '/one'
+      membership.actorName === 'operator' && membership.userId === 'one'
         ? {
             nodeId: command.nodeId,
             sessionName: command.sessionName,
             pushIndex: command.pushIndex,
-            claims: { viewerId: 'one', department: 'billing' },
+            claims: { userId: 'one', department: 'billing' },
             failure: null,
           }
         : null,
@@ -207,7 +206,7 @@ it('keeps Actor names, paths and release versions in separate resource views wit
         .from(schema.actorVersionRepoFanoutSubscribers)
         .orderBy(
           schema.actorVersionRepoFanoutSubscribers.actorName,
-          schema.actorVersionRepoFanoutSubscribers.actorPath,
+          schema.actorVersionRepoFanoutSubscribers.userId,
         )
         .all(),
     ),
@@ -289,21 +288,13 @@ it('rejects invalid enrollment and receiver keys before changing membership or m
         .result,
     ).toMatchObject({ _tag: 'Failure', failure: { code } });
   }
-  await runInDurableObject(actor, async instance => {
+  await runInDurableObject(actor, instance => {
     expect(() =>
       instance.actorVersionRepoFanoutSubscriber({
         ...sourceKey,
         serviceVersion: 2,
       }),
     ).toThrow('Service source does not match the bound service projection');
-    expect(
-      await requireAuthoredWorkerConfig().managedRuntime.runPromise(
-        resolveServiceActorView(system.services.reservations.releases[1], {
-          ...actorKey,
-          actorPath: 'one',
-        }).pipe(Effect.flip),
-      ),
-    ).toMatchObject({ code: 'actor-path-noncanonical' });
   });
   expect(
     await runInDurableObject(history, ({ db, schema }) =>
@@ -360,7 +351,7 @@ it('retains the original subscriber and checkpoint while receiving code or defin
       .all(),
   }));
   expect(retained.subscribers).toEqual([
-    { actorName: 'operator', actorPath: '/one', acknowledgedServiceIndex: 0 },
+    { actorName: 'operator', userId: 'one', acknowledgedServiceIndex: 0 },
   ]);
   expect(
     await runInDurableObject(actor, ({ db, schema }) => ({
@@ -464,7 +455,7 @@ it('retains the original subscriber and checkpoint while receiving code or defin
   ).toEqual({
     commands: retained.commands,
     subscribers: [
-      { actorName: 'operator', actorPath: '/one', acknowledgedServiceIndex: 1 },
+      { actorName: 'operator', userId: 'one', acknowledgedServiceIndex: 1 },
     ],
   });
 });

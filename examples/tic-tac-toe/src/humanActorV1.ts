@@ -1,23 +1,24 @@
-import { RoutePattern } from '@remix-run/route-pattern';
 import { makeAggregateActorRelease } from '@zerospin/core/aggregateActor/make/makeAggregateActorRelease/makeAggregateActorRelease';
-import { makeActorIdentity } from '@zerospin/core/identity/make/makeActorIdentity/makeActorIdentity';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { makeZerospinError } from '@zerospin/error';
+import { sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 
 import { createGame } from './contracts/createGameV1';
 import { playX } from './contracts/playXV1';
-import { claimsSchema, credentialsSchema, game } from './gameV1';
+import { gameClaimsSchema, credentialsSchema, game } from './gameV1';
 import { authenticateGameGuest } from './guestClaims';
 
 const db = makeQueryDbVersion({ models: { game } });
-const path = RoutePattern.parse('/:aggregateId/:instanceId');
-const identity = makeActorIdentity({ claims: claimsSchema, actorPath: path });
+// The verified Aggregate address is <guest UUID>.<game UUID>.
+export const aggregateGameId = sql<string>`'gam_' || substr(${sql.placeholder('aggregateId')}, instr(${sql.placeholder('aggregateId')}, '.') + 1)`;
+
 export const human = makeAggregateActorRelease(
   { name: 'human' },
   {
     authentication: {
       credentialsSchema,
+      claimsSchema: gameClaimsSchema,
       authenticate: ({ aggregateId, credentials }) =>
         Effect.tryPromise({
           try: async () => {
@@ -34,10 +35,9 @@ export const human = makeAggregateActorRelease(
     version: 1,
     db,
     exposedModels: db.models,
-    identity,
     selections: {
       game: db.query.game.findMany({
-        where: { id: { eq: identity.sql.placeholder('instanceId') } },
+        where: { RAW: (row, { eq }) => eq(row.id, aggregateGameId) },
       }),
     },
     contracts: { createGame, playX },

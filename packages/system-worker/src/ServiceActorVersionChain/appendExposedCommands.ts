@@ -7,7 +7,6 @@ import { eq, sql } from 'drizzle-orm';
 import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
-import type { IServiceProjectionKey } from '../serviceProjection/resolveServiceActorView.js';
 import { serviceExposedCommandsTable } from '../serviceProjection/serviceExposedCommandsTable.js';
 import {
   serviceProjectionDbConfig,
@@ -15,6 +14,7 @@ import {
 } from '../serviceProjection/serviceProjectionDbConfig.js';
 
 import { serviceActorVersionChainDbConfig } from './serviceActorVersionChainDbConfig.js';
+import type { IServiceProjectionKey } from './serviceActorVersionChainName.js';
 
 /** Public insertion seals its private resolution or its absence before acknowledging the complete publication. */
 export const appendExposedCommands = makeTx(

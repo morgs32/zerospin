@@ -3,8 +3,8 @@
  * placeholder to a variable. Apply this to application code, framework code,
  * tests, and fixtures, even when the same placeholder is used more than once.
  *
- * @bad const instance = identity.sql.placeholder('instanceId');
+ * @bad const instance = sql.placeholder('userId');
  */
 const checkout = db.query.checkout.findMany({
-  where: { id: { eq: identity.sql.placeholder('instanceId') } },
+  where: { userId: { eq: sql.placeholder('userId') } },
 });

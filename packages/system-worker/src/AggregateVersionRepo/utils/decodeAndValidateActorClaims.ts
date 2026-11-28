@@ -12,7 +12,7 @@ export const decodeAndValidateActorClaims = makeFn(
   actor: IAnyAggregateActorRelease | undefined,
 ) {
   if (actor === undefined || command.kind !== 'actor') return undefined;
-  const claims = yield* Schema.decodeUnknownEffect(actor.identity.claimsSchema)(
+  const claims = yield* Schema.decodeUnknownEffect(actor.claimsSchema)(
     command.claims,
     { onExcessProperty: 'error' },
   ).pipe(

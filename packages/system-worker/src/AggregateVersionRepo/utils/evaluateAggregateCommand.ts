@@ -5,7 +5,6 @@ import { encodeContractResult } from '@zerospin/core/contracts/resultCodec';
 import { validateAggregateCommand } from '@zerospin/core/contracts/validateAggregateCommand';
 import { makeFn } from '@zerospin/logger';
 import type * as Effect from 'effect/Effect';
-import * as Schema from 'effect/Schema';
 
 import type { readAggregateCommandTx } from './readAggregateCommandTx.js';
 import type { resolveAggregateExecution } from './resolveAggregateExecution.js';
@@ -43,14 +42,15 @@ export const evaluateAggregateCommand = makeFn(
       ? undefined
       : executionAggregateRelease.actors[actorName];
   const actorDb =
-    visibleActor === undefined
+    visibleActor === undefined || command.kind !== 'actor'
       ? undefined
       : makeActorContractReadDb({
           db: tx,
           actor: visibleActor,
-          identity: Schema.decodeUnknownSync(
-            visibleActor.identity.identitySchema,
-          )(command.kind === 'actor' ? command.claims : undefined),
+          identity: {
+            userId: command.claims.userId,
+            aggregateId: command.aggregateId,
+          },
         });
   const evaluated = yield* evaluatePreparedContract(
     invocation,

@@ -36,6 +36,8 @@ unchanged. Current public-history/observer verification is reconciled under
 [212](../archive/plans/212-plan-agent-derived-connection-capabilities.md), reusing the bounded
 Plan 249/257 results; all 107 scoped System Worker tests across 25 files pass on 2026-10-23. Six new cases prove frozen publication retries after post-commit reply loss/reconstruction, immutable public history and real observer resume/hibernation/live/error cleanup. Trusted forwarded headers establish local observer transport, not authenticated opening or provider/deployed behavior.
 
+**Connected Actor projections.** Each Actor release owns one projection per verified `userId` in its owner. The fanout subscriber key uses `actorName` and `userId` within the bound version Chain. Additional authenticated claims bind sessions and private results. [MOR-530](https://linear.app/morganatwork/issue/MOR-530)
+
 ## Decision
 
 ServiceChain retains admitted input and the first original `outcome` in
@@ -55,8 +57,8 @@ permits covered local copies to be pruned under ADR 024. Retained commands cover
 catch-up/enrollment interval. Producer leases, fixed-tip pages, monotonic enrollment
 and acknowledgement, exact receiving identity/privacy and alarm recovery remain.
 
-`actorVersionRepoFanoutSubscribers` stores exactly required `actorName`, `actorPath`
-and `acknowledgedServiceIndex`, with unique `(actorName, actorPath)`. The bound
+`actorVersionRepoFanoutSubscribers` stores exactly required `actorName`, `userId`
+and `acknowledgedServiceIndex`, with unique `(actorName, userId)`. The bound
 Service release maps each actor name to one exact actor version. Keep `actorVersion`
 in the complete incoming queue key and compare it against that declaration before
 extracting the stored pair or upserting progress. Delivery reconstructs the full
@@ -66,7 +68,7 @@ Missing release/actor code fails while membership/progress remain for alarm retr
 it does not authorize filtering, retirement, deletion or replacement routing.
 The RPC cursor remains `currentIndex`; SQL names source acknowledgement explicitly.
 Monotonic transactions and receipt-before-acknowledgement remain intact. Canonical
-actor-path and full-claims privacy checks retain their receiving boundary.
+userId and full-claims privacy checks retain their receiving boundary.
 
 `agentVersionRepoFanoutSubscribers` independently retains unique `agentName`
 and `acknowledgedServiceIndex`. Enrollment and delivery resolve only that exact registered Service Agent
@@ -162,7 +164,7 @@ across the acknowledgement boundary.
 ServiceActorVersionRepo owns the complete release resource graph needed by
 relational selections, selected-delta computation, `materializationHead` and complete
 pending `exposedCommandOutbox` messages for one exact service release, actor
-name/version and actor path. Its page transaction applies validated operations,
+name/version and projection userId. Its page transaction applies validated operations,
 computes selected entry/exit deltas and commits resources, progress and publication
 together. It never evaluates authored command programs. The pending row contains
 exactly `serviceIndex`, `dispositionChainHash`, canonical admitted `id`,
@@ -263,11 +265,11 @@ including exact declarations, claims codec, model versions and selected relation
 closure. The row stores no full lock or duplicate session identity.
 
 SystemRepo's ticket admission retains the complete ServiceSessionLock, exact
-Service owner, Actor path and actual claims. Actor name/version and session name
+Service owner, projection userId and actual claims. Actor name/version and session name
 appear only in that lock and supply owner routing and trusted forwarding headers
 directly. Ticket-local validation requires nonempty session/Actor names and a
 valid Actor declaration version without changing shared core lock schemas. Service
-Actor `nodeId` remains nullable. Full declaration/claims/path validation remains
+Actor `nodeId` remains nullable. Full declaration, userId and claims validation remains
 mandatory. Matching-family atomic single-use deletion precedes retained-row decoding,
 expiry checks and forwarding, leaving the credential consumed on later failure
 under ADR 008.
@@ -296,7 +298,7 @@ producer progress or private prefix. Disposal fences readers before cleanup.
 
 One synchronous capability read serves messages and live broadcast. It validates
 attachment identity against the exact bound Service release, actor name/version
-and canonical actor path, preserves issued/resumed Node binding, and resolves the
+and verified userId, preserves issued/resumed Node binding, and resolves the
 selected ordinary public contracts and exposed models only through that bound
 release. Unavailable, external or malformed selections fail closed; never use
 latest/global declarations, default-to-all selection or a reconstructed submitted
@@ -380,10 +382,10 @@ storage and introduces no replacement state, compatibility path or automatic res
 Other Service, Aggregate and Agent physical storage stays unchanged by this amendment.
 Plan 215's scoped Workerd verification completed on 2026-10-22. A failed or lost
 projection reply leaves source acknowledgement behind committed receiver state,
-while a healthy actor path advances; reconstruction and native alarm retry preserve
+while a healthy user projection advances; reconstruction and native alarm retry preserve
 that state and retained commands. The bounded-page/enrollment cases prove finite
 drains, the catch-up/enrollment handoff and producer-lease alarm protection. This
-uses trusted fixture source/Actor paths and explicit activation controls; private
+uses trusted fixture source/Actor projections and explicit activation controls; private
 authentication/filtering, browser behavior, selected Chain delivery, automatic
 activation and provider integration remain outside the proof. Plans 218/221
 and the other Service amendments retain their independent obligations.
@@ -395,7 +397,7 @@ Empty affected ServiceVersionChain storage is required; no compatibility columns
 migration, fallback or automatic reset is introduced. Other Service, Aggregate and
 Agent physical storage remains unchanged. Plan 216's scoped Workerd verification
 completed on 2026-10-22. Wrong versions and source owners cannot mutate membership;
-exact Actor name/version/path controls pending private resolution, preserving full
+exact Actor name/version and userId controls pending private resolution, preserving full
 claims. Missing bound code retains the original row, cursor, history and alarm
 until that exact binding returns. The fixture bypasses SystemRepo accepted-definition
 checks, so unavailable-code recovery is not accepted production redeployment proof.

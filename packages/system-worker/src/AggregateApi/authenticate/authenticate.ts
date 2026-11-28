@@ -18,13 +18,8 @@ export const authenticate = rpcMethod({
   },
 })(
   function* (request) {
-    const {
-      systemName,
-      aggregateName,
-      aggregateVersion,
-      actorName,
-      actorVersion,
-    } = yield* Initialized;
+    const { aggregateName, aggregateVersion, actorName, actorVersion } =
+      yield* Initialized;
     const props = {
       aggregateName,
       aggregateVersion,
@@ -32,19 +27,18 @@ export const authenticate = rpcMethod({
       actorVersion,
       request,
     };
-    const authenticatedActor = yield* callActorRelease({
+    const claims = yield* callActorRelease({
       release: { aggregateName, aggregateVersion },
       local: authenticateAggregate(props),
       remote: (worker, systemId) =>
         worker.authenticateAggregateActor(systemId, props),
     });
     return {
-      systemName,
       aggregateName,
       aggregateVersion,
       actorName,
       actorVersion,
-      authenticatedActor,
+      claims,
     };
   },
   {

@@ -626,7 +626,7 @@ const isolateTestPatterns: Readonly<Record<string, RegExp | undefined>> = {
     /forwards retained Aggregate and Agent admissions/u,
   'native-system-api-aggregate':
     /forwards retained Aggregate and Agent admissions|imports an updated Aggregate resource|preserves authenticated Aggregate identity|preserves actual authorization command backpressure/u,
-  'native-system-api-service': /preserves Service authentication-none claims/u,
+  'native-system-api-service': /authenticates Service credentials/u,
   'repo-lifecycle':
     /^(?!.*(?:AggregateVersionRepo construction failure|PartyServer Actor alarm)).*$/u,
   'repo-lifecycle-aggregate': /AggregateVersionRepo construction failure/,

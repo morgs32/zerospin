@@ -90,6 +90,13 @@ export const readDevelopmentOwnerPins = Effect.fn('readDevelopmentOwnerPins')(
             ),
         }),
       );
+    if (response.supportsUserBoundActorStorage !== true) {
+      return yield* makeZerospinError({
+        code: 'actor-user-projection-storage-unverified',
+        message:
+          'The local SystemRepo could not verify its retained Actor projection layout.',
+      });
+    }
     const preflight = yield* Schema.decodeUnknownEffect(
       Schema.Struct({
         bootstrap: Schema.Literal(true),

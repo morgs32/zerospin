@@ -36,7 +36,7 @@ Actor name/version. Retain actual Actor claims or canonical Origin and exact
 owner release context. No outer session/Service Actor copy or physical Chain
 name is stored. Agent Origin contains kind/name, without an Agent version.
 Ticket-local schemas require nonempty session and Service Actor names and valid
-declaration versions. Full authored-lock agreement, claims and Actor path remain
+declaration versions. Full authored-lock agreement, claims and projection userId remain
 issuance requirements; issuance is not another credentials authentication.
 
 Both Agent branches require nonempty observer `nodeId` before secret generation,

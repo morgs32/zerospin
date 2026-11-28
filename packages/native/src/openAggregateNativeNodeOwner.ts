@@ -59,7 +59,9 @@ export const openAggregateNativeNodeOwner = Effect.fn(
   yield* Effect.addFinalizer(() => Effect.promise(() => node.close()));
   const authentication = makeNodeAuthentication<
     IAggregateAuthenticationRequest,
-    IVerifiedAggregateAdmission
+    IVerifiedAggregateAdmission & {
+      snapshot: ReturnType<typeof makeAggregateNodeBaseline>;
+    }
   >({
     identity: definition.identity,
     verify: async (admission, verifySignal) => {
@@ -198,9 +200,6 @@ export const openAggregateNativeNodeOwner = Effect.fn(
         return yield* makeZerospinError('node-development-history-mismatch');
       }
       baseline = makeAggregateNodeBaseline(fresh);
-    }
-    if (baseline === undefined) {
-      return yield* Effect.fail(makeZerospinError('node-baseline-missing'));
     }
     if (signal.aborted) return yield* Effect.interrupt;
     yield* Effect.promise(() => node.initializeBaseline(baseline));

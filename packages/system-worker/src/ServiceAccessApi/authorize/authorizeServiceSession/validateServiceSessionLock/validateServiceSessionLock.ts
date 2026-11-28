@@ -66,7 +66,7 @@ export const validateServiceSessionLock = Effect.fn(
     sessionName,
     actorName: actor.name,
     actorVersion: actor.version,
-    claimsSchema: actor.identity.claimsSchema,
+    claimsSchema: actor.claimsSchema,
     ...selection,
     modelNames: Object.keys(selection.models).toSorted(),
   });

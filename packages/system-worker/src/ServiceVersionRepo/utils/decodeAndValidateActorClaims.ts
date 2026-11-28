@@ -12,10 +12,9 @@ export const decodeAndValidateActorClaims = makeFn(
   actor: IAnyServiceActorRelease | undefined,
 ) {
   if (actor === undefined || command.kind !== 'actor') return undefined;
-  return yield* Schema.decodeUnknownEffect(actor.identity.claimsSchema)(
-    command.claims,
-    { onExcessProperty: 'error' },
-  ).pipe(
+  return yield* Schema.decodeUnknownEffect(actor.claimsSchema)(command.claims, {
+    onExcessProperty: 'error',
+  }).pipe(
     mapParseError({
       code: 'service-command-claims-invalid',
       prefix: 'Invalid retained actor Origin',

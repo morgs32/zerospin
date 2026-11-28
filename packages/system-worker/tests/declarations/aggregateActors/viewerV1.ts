@@ -1,6 +1,4 @@
-import { RoutePattern } from '@remix-run/route-pattern';
 import { makeAggregateActorRelease } from '@zerospin/core/aggregateActor/make/makeAggregateActorRelease/makeAggregateActorRelease';
-import { makeActorIdentity } from '@zerospin/core/identity/make/makeActorIdentity/makeActorIdentity';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
@@ -15,15 +13,8 @@ export const viewerV1 = makeAggregateActorRelease(
     version: 1,
     db: accountQueries,
     exposedModels: {},
-    identity: makeActorIdentity({
-      claims: Schema.Struct({
-        aggregateId: Schema.String,
-        viewerId: Schema.String,
-      }),
-      actorPath: RoutePattern.parse('/:viewerId'),
-    }),
     authentication: {
-      credentialsSchema: Schema.Struct({ viewerId: Schema.String }),
+      credentialsSchema: Schema.Struct({ userId: Schema.String }),
       authenticate: ({ aggregateId, credentials }) =>
         Effect.succeed({ aggregateId, ...credentials }),
     },

@@ -11,7 +11,6 @@ export const accountAuditorV1 = makeAggregateActorRelease(
     version: 1,
     db: accountQueries,
     exposedModels: {},
-    identity: viewer.identity,
     authentication: viewer.authentication,
     selections: {},
     contracts: {},

@@ -1,8 +1,7 @@
-import { RoutePattern } from '@remix-run/route-pattern';
 import * as sdk from '@zerospin/sdk';
 import * as Effect from 'effect/Effect';
 
-import { clerkCredentialsSchema, userAggregateClaims } from '../../../claims';
+import { clerkCredentialsSchema } from '../../../claims';
 import { verifyClerkIdentity } from '../../../verifyClerkIdentity';
 import { addToCartV1 } from '../contracts/addToCartV1';
 import { applyPromotionV1 } from '../contracts/applyPromotionV1';
@@ -34,10 +33,6 @@ export const userActorV1 = sdk.makeAggregateActorRelease(
       purchase: purchaseV1,
       purchaseItem: purchaseItemV1,
     },
-    identity: sdk.makeActorIdentity({
-      claims: userAggregateClaims,
-      actorPath: RoutePattern.parse('/:userId'),
-    }),
     authentication: {
       credentialsSchema: clerkCredentialsSchema,
       authenticate: ({ credentials }) =>

@@ -492,7 +492,7 @@ locks keep their separate selected-version format. Portable facts never
 reconstruct executable capability or authority.
 
 - [`makeReleaseSpecs.ts`](../packages/core/src/declaration/makeReleaseSpecs.ts) — projects owner and Agent version bindings.
-- [`makeActorSpecs.ts`](../packages/core/src/declaration/makeActorSpecs.ts) — projects Actor facts with inline exposed-model projections.
+- [`makeActorSpec.ts`](../packages/core/src/declaration/makeActorSpec.ts) — projects Actor facts with inline exposed-model projections.
 - [`projectSessionFacts.ts`](../packages/core/src/system/project/projectSessionFacts.ts) — selects singular contract facts for a session lock.
 
 ## SystemSpec
@@ -629,10 +629,10 @@ CLI success means the program completed, not that later external work finished.
 ## AggregateSessionApi
 
 The authenticated aggregate session capability binds `{ systemId, aggregateId,
-aggregateName, aggregateVersion, claims, actorName, actorVersion, actorPath, sessionName,
+aggregateName, aggregateVersion, claims, actorName, actorVersion, sessionName,
 aggregateSessionLock }`. Worker configuration supplies `systemId`; gateway
 selection supplies the aggregate name/version; admission supplies full claims,
-`aggregateId`, actor name/version, and the canonical derived `actorPath`.
+`aggregateId` and Actor name/version. The verified `claims.userId` selects the projection.
 The Access API retains that context and constructs the capability from the
 checked session spec returned after the actor authorizer succeeds. That
 backend authorizer can execute owner-catalog commands through system authority
@@ -643,20 +643,18 @@ and returns AC admission acknowledgements on that same socket. `getSnapshot({ no
 `IAggregateSessionSnapshot` and node reconciliation watermark; `getBrowserCommands`
 supplies retained browser command rows without resubmitting bound owner fields. The capability has no remote service-query method; browser data comes from actor-selected materialization.
 
-- [`onMessage.ts`](../packages/system-worker/src/aggregateSessionChain/onMessage/onMessage.ts) — validates connection-bound input, directly admits ordinary commands and verifies the immutable receipt.
+- [`onMessage.ts`](../packages/system-worker/src/aggregateSessionChain/onMessage/onMessage.ts) — validates connection-bound input, directly admits ordinary commands and verifies the admitted command identity.
 - [`AggregateAccessApi.openSession`](../packages/system-worker/src/AggregateAccessApi/openSession/openSession.ts) — constructs the session capability from retained admission context and the checked session spec.
 
 ## ServiceSessionApi
 
 The independently disposable read-only child capability binds `{ systemId,
-serviceName, serviceVersion, claims, actorPath, sessionName,
+serviceName, serviceVersion, claims, sessionName,
 serviceSessionLock }`. Worker configuration supplies `systemId`; gateway
 selection supplies service name/version. ServiceApi.admit retains full encoded
-claims and the canonical derived `actorPath`; ServiceAccessApi.authorize supplies
+claims including the verified `userId`. ServiceAccessApi.authorize supplies
 `sessionName` and the full lock, including exact Actor name/version. Admission
-authenticates configured credentials or validates claims under an authored
-authentication-none policy; neither admission nor authorization depends on durable
-diagnostic writes. It serves `IServiceSessionSnapshot`, filtered `IServiceExposedCommand` history
+validates credentials and invokes the Actor release’s authenticator. Session authorization uses those verified claims. It serves `IServiceSessionSnapshot`, filtered `IServiceExposedCommand` history
 through `getBrowserCommands({ afterServiceIndex })`, and WebSocket tickets.
 The authenticated service socket admits ordinary service commands independently
 of this snapshot/history capability.
@@ -779,7 +777,7 @@ A replay subscriber is one receiving release of an `AggregateChain` or `ServiceC
 ## actor fanout subscriber and acknowledged Aggregate position
 
 One enrolled AggregateActorVersionRepo within a bound AggregateVersionChain.
-`actorVersionChainFanoutSubscribers` contains exactly `actorName`, `actorPath`
+`actorVersionChainFanoutSubscribers` contains exactly `actorName`, `userId`
 and nonnullable `acknowledgedAggregateIndex`, with composite uniqueness over the
 actor pair. Enrollment validates incoming actorVersion against the bound immutable
 Aggregate release; reconstruction derives that version from the same release. AggregateVersionChain's bound `systemId`,
@@ -824,7 +822,7 @@ selection. Subscriber acknowledgements remain independent; history is retained.
 
 One enrolled ServiceActorVersionRepo within a bound ServiceVersionChain.
 `actorVersionRepoFanoutSubscribers` contains exactly nonnullable `actorName`,
-`actorPath` and `acknowledgedServiceIndex`, unique over the actor pair. The bound
+`userId` and `acknowledgedServiceIndex`, unique over the actor pair. The bound
 `systemId`, `serviceName` and evaluating `serviceVersion` supply the source owner;
 that exact Service release's `actor[actorName].version` supplies the receiving
 actor version. The complete enrollment key still carries `actorVersion`; it must
@@ -840,7 +838,7 @@ and does not establish ServiceActorVersionChain publication. The queue RPC keeps
 commands, and caught-up rows remain members. Delivery reconstructs the complete
 Repo key from the stored pair and the same bound release. Missing authored code
 fails delivery without deleting membership or advancing progress; durable alarms
-retry it without an availability filter or retirement policy. Canonical actor-path
+retry it without an availability filter or retirement policy. Verified userId
 and exact source/producer/privacy checks remain at the receiving boundaries.
 
 - [`serviceVersionChainDbConfig.ts`](../packages/system-worker/src/ServiceVersionChain/serviceVersionChainDbConfig.ts) — declares the three-column Service actor membership and unique actor pair.
@@ -1247,9 +1245,13 @@ without private completion cursors or command-producer progress.
 - [`connection.ts`](../packages/system-worker/src/ServiceAgentVersionChain/connection.ts) — validates Service Agent admission/attachments and fences disposal without SQL capability storage.
 - [`reconcileConnectionLocks.ts`](../packages/system-worker/src/aggregateSessionChain/reconcileConnectionLocks.ts) — prunes Actor connection rows only after enumerating surviving sockets.
 
+## Actor projection identity
+
+A connected Actor release materializes one projection for each verified `userId` within its owning Aggregate instance or Service release. Distinct access views for one user are distinct named Actors. The session retains the full verified claims for authorization and private results. Standalone Aggregate sessions take locally supplied claims.
+
 ## actor selection
 
-A complete-row Drizzle `findMany()` query owned by an actor release. Its captured SQL and serializable parameter bindings are locked with the actor's selected model declarations. Named inputs come only from the identity fields derived from the actor path; command-only claims are excluded. Registering a model does not select its rows.
+A complete-row Drizzle `findMany()` query owned by an actor release. Its captured SQL and serializable parameter bindings are locked with the actor's selected model declarations. Both Actor families can bind the verified `userId`; Aggregate Actors can also bind the owning `aggregateId`. Additional claims belong to authorization and command execution. Registering a model does not select its rows.
 
 An Aggregate Actor release inherits an unchanged selection as the predecessor's
 fixed captured declaration. Later changes to the original caller-owned query
@@ -1257,7 +1259,7 @@ options do not redefine that inherited selection; a changed selection must be
 declared explicitly in the derived release.
 
 - [`makeQueryDbVersion.ts`](../packages/core/src/models/make/makeQueryDbVersion.ts) — builds queries without storage and captures execution on the current transaction.
-- [`makeActorIdentity.ts`](../packages/core/src/identity/make/makeActorIdentity/makeActorIdentity.ts) — derives identity codecs and typed placeholder names from the identity schema and path.
+- [`actorClaimsSchema.ts`](../packages/core/src/identity/actorClaimsSchema.ts) — defines the required fields and combines them with the release’s declared extra claims.
 
 ## guard
 
@@ -2406,7 +2408,7 @@ Compact applicable final evidence for a covered own command: canonical id, comma
 
 ## Aggregate Actor session identity
 
-The bound Actor name/version and full authenticated claims used for one Aggregate session. Initialized sessions obtain Actor name/version from their session definition; actual encoded claims remain separate. Actor snapshots expose flat `actorName`, `actorVersion` and `claims`. Cross-Repo requests validate those flat Actor fields against the receiving projection key. Socket attachments retain actual claims after the forwarded selected lock is checked against that key. Private completion ownership also requires the same session and Node, and compares full claims rather than only the Actor-path partition fields. Agent-only snapshots retain their separate Agent identity shape.
+The bound Actor name/version and full authenticated claims used for one Aggregate session. Initialized sessions obtain Actor name/version from their session definition; actual encoded claims remain separate. Actor snapshots expose flat `actorName`, `actorVersion` and `claims`. Cross-Repo requests validate those flat Actor fields against the receiving projection key. Socket attachments retain actual claims after the forwarded selected lock is checked against that key. Private completion ownership also requires the same session and Node, and compares full claims rather than only the verified projection address. Agent-only snapshots retain their separate Agent identity shape.
 
 ## Actor and Agent declaration scope
 

@@ -16,7 +16,6 @@ export const userActorV2 = makeAggregateActorRelease(
     version: 2,
     db,
     exposedModels: { user: userV1, avatar: avatarV1 },
-    identity: userActorV1.identity,
     authentication: userActorV1.authentication,
     authorize: userActorV1.authorize,
     contracts: { updateUsername: updateUsernameV1 },
