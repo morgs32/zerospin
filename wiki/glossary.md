@@ -8,10 +8,11 @@ updated: 2026-11-27
 ## Media Library (design)
 
 A Media Library is a named Zerospin Service for uploading media. An app
-declares `avatars = makeMediaLibrary({ name: 'avatars' })` using
+declares `avatars = defineMediaLibrary({ name: 'avatars' })` using
 `@zerospin/media-library/browser`. On the server it imports
 `makeMediaLibraryV1` from `@zerospin/media-library/server` and creates
-`avatarsV1` with `bucketBinding: 'AVATARS'`, `maxBytes`, and
+`avatarsV1 = makeMediaLibraryV1(avatars, uploadConfig)` with
+`bucketBinding: 'AVATARS'`, `maxBytes`, and
 `acceptedContentTypes`. These limits belong to each Service release. For
 example, username’s `avatars@1` checks the 5 MiB limit and accepts PNG, JPEG,
 and WebP after checking the image signature and before reserving the asset.
