@@ -13,10 +13,11 @@ Design the self-hosted deployment flow for a System with two Agents. Each Agent 
 2. The [Cloud design](../../../cloud/README.md#review-cloud-and-self-hosted-deployment-together) records the standing instruction to pause and review each divergence. The Cloud bundle contains one compiled module per Agent.
 3. Today's self-hosted CLI calls `prepareAgentWorker` to prepare one shared AgentWorker. Its `makeAgentWranglerConfig` derives one script name from the System Worker name, aliases the project configuration, and installs the Agent Durable Object bindings. The refactor is still at the design stage.
 4. Compare the candidate Agent selections with the System Instance's currently accepted SystemSpec. Stage added and replaced Agents, process removals and leave unchanged Agents alone. A retry resumes pending activation even when the specs already match. The [source review](../research/self-hosted-agent-worker-deployment.md) traces the catalog, Cloudflare version IDs, local CLI recovery record and Node initialization.
+5. Morgan authorized a hard cutover for the affected self-hosted System Instance and environment. During execution, verify the Cloudflare account, scripts, namespaces and related deployment records, reset the affected state to an empty baseline, and initialize the per-Agent layout. Remove the shared AgentWorker path and switch its callers. This one-time reset is separate from ordinary redeploy and activation recovery.
 
 ## Remaining
 
-1. Settle whether the first cutover must preserve populated namespaces in existing System Instances.
+1. Resolve how the self-hosted CLI obtains a stable System Instance ID.
 2. Sketch the calls that build each Agent module and route existing callers to it, including retained owner releases and Nodes processing removal. Compare the proposed flow with Cloud at each divergence.
 
 ## Suggested skills
@@ -35,4 +36,3 @@ Design the self-hosted deployment flow for a System with two Agents. Each Agent 
 ## Open decisions
 
 1. Morgan proposed `instanceId:abc123@systemName:shopping@aggregateName:user@agentName:purchases` for the logical name, with `serviceName` for a Service Agent. The name is stable across release replacement. The source of the self-hosted Instance ID and the physical Cloudflare script-name encoding remain open.
-2. What should happen to state currently owned by the shared AgentWorker at cutover? Storage resets require explicit authorization.
