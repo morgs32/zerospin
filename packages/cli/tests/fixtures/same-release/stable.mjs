@@ -159,20 +159,23 @@ export class ReservationReplay extends WorkerEntrypoint {
       }
 
       async beginServiceBranch() {
-        if (!writable)
+        if (!writable) {
           throw new Error('Branch enrollment requires a writable release');
+        }
         return chain.beginServiceBranch({ serviceVersion });
       }
 
       async readServiceBranchPage(cursor) {
-        if (!writable)
+        if (!writable) {
           throw new Error('Branch import requires a writable release');
+        }
         return chain.readServiceBranchPage({ serviceVersion, cursor });
       }
 
       async acknowledgeServiceBranch(caughtUpThrough) {
-        if (!writable)
+        if (!writable) {
           throw new Error('Branch acknowledgement requires a writable release');
+        }
         return chain.acknowledgeServiceBranch({
           serviceVersion,
           caughtUpThrough,

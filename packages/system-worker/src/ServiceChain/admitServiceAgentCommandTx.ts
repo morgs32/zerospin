@@ -13,7 +13,7 @@ import { checkAdmissionGrant } from '../ownerOperations/admissionGrant.js';
 import { readExecutingSystemSpec } from '../workerConfiguration/workerConfiguration.js';
 
 import { appendServiceCommand } from './appendServiceCommand.js';
-import { serviceChainDbConfig } from './serviceChainDbConfig.js';
+import { type serviceChainDbConfig } from './serviceChainDbConfig.js';
 
 /** Fence every admission and duplicate acknowledgement to its active installation. */
 export const admitServiceAgentCommandTx = makeTx(

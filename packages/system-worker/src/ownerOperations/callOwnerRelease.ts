@@ -53,8 +53,9 @@ export const callOwnerRelease = Effect.fn('callOwnerRelease')(function* <
   const result = yield* Effect.tryPromise({
     try: async signal => {
       const headers = new Headers();
-      if (props.executionBuildId !== undefined)
+      if (props.executionBuildId !== undefined) {
         headers.set('X-Zerospin-Execution-Build', props.executionBuildId);
+      }
       if (hosted && 'serviceName' in release) {
         headers.set('X-Zerospin-Service-Name', release.serviceName);
         headers.set(
@@ -74,8 +75,9 @@ export const callOwnerRelease = Effect.fn('callOwnerRelease')(function* <
           headers,
         },
       );
-      if (!result.ok)
+      if (!result.ok) {
         throw new Error('Owner operation returned ' + result.status);
+      }
       return deserialize(await result.text());
     },
     catch: cause =>

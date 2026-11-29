@@ -21,8 +21,9 @@ export function acknowledgeServiceBranch(
     .from(replaySubscribers)
     .where(versionMatches)
     .get();
-  if (subscriber?.listed !== true)
+  if (subscriber?.listed !== true) {
     throw makeZerospinError('service-replay-enrollment-missing');
+  }
   if (subscriber.pendingBranchFloor === null) {
     if (subscriber.initializationThroughIndex !== caughtUpThrough) {
       throw makeZerospinError('service-branch-checkpoint-mismatch');

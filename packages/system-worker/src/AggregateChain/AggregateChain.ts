@@ -1,9 +1,9 @@
 import { buildCommandContinuation } from '@zerospin/core/contracts/buildCommandContinuation';
 import {
   DirectSystemAggregateCommandSchema,
-  type EncodedActorAggregateCommandSchema,
   EncodedAgentAggregateCommandSchema,
   EncodedSystemAggregateCommandSchema,
+  type EncodedActorAggregateCommandSchema,
 } from '@zerospin/core/contracts/CommandSchema';
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
 import { provideReleaseLayer } from '@zerospin/core/execution/provideReleaseLayer';

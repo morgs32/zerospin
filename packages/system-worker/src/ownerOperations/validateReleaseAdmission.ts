@@ -129,8 +129,9 @@ export const validateReleaseAdmission = Effect.fn('validateReleaseAdmission')(
             serviceVersion: command.serviceVersion,
           })
         : undefined;
-    if (registered && !aggregate)
+    if (registered && !aggregate) {
       yield* checkAdmissionGrant(command, registered);
+    }
     const validate = aggregate
       ? release &&
         (() =>
@@ -151,9 +152,11 @@ export const validateReleaseAdmission = Effect.fn('validateReleaseAdmission')(
           'command-admission-release-unavailable',
         );
       }
-      if (aggregate)
+      if (aggregate) {
         yield* validateNativeAggregateAdmission(command, local.system);
-      else yield* validateNativeServiceAdmission(command, local.system);
+      } else {
+        yield* validateNativeServiceAdmission(command, local.system);
+      }
       return undefined;
     }
     const result = yield* Effect.tryPromise({
