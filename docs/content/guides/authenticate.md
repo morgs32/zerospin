@@ -14,21 +14,46 @@ Shopping uses `clerkCredentialsSchema = Schema.Struct({ token: Schema.String })`
 
 Configure **server-only** `CLERK_JWT_KEY` with your instance's PEM verification key and `CLERK_AUTHORIZED_PARTIES` with its allowed session origins. The [verification module](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/verifyClerkIdentity.ts) calls Clerk's `verifyToken`, checks the origin allowlist, and decodes the verified `sub` into a nonempty branded Clerk user ID.
 
-The shopper actor derives claims from that verified value:
+Shopping’s `shopper@1` Service Actor declares the login verifier it trusts and the reservation rows the verified viewer may read.
 
-```ts title="shopperActorV1.ts — authentication"
-authentication: {
-  credentialsSchema: clerkCredentialsSchema,
-  authenticate: ({ credentials }) =>
-    verifyClerkIdentity(credentials).pipe(
-      Effect.map(userId => ({ userId })),
-    ),
+```ts title="shopperActorV1.ts — release fields"
+authentication: shoppingLogin,
+selections: {
+  promotionReservation: db.query.promotionReservation.findMany({
+    where: { aggregateId: { eq: sql.placeholder('userId') } },
+  }),
 },
 ```
 
-`Effect.map` transforms the successful verified value. It cannot make an unverified browser-supplied user ID trustworthy. Keep the verification module and worker bindings out of the browser graph.
+The app-authored `shoppingLogin.authenticate` returns `{ userId }` from the verified token subject. Keep the verifier and its keys in the backend. See [Actors and authorization](/handbook/actors-and-authorization).
 
-Actor selections use the derived ID; actor write guards recheck ownership against authoritative data. Authentication identifies the caller, while selections and guards decide what that caller may read and change. See [Actors and authorization](/handbook/actors-and-authorization).
+## Read a reservation from a copied link
+
+Shopping renders an ordinary link and an iframe with the same first-party URL, `/reservations/<reservationId>/status`. Each GET uses the credentials sent by the viewer opening that URL. The person copying the link supplies only the reservation ID.
+
+In Shopping’s request handler, `clerk.authenticateRequest(request, { acceptsToken: 'session_token' })` processes the incoming request. Shopping forwards Clerk’s handshake response when needed. For a signed-out document request it saves the validated relative path in the sign-in URL. After sign-in, a full document navigation runs the GET again. A signed-out iframe receives 401.
+
+Once Shopping obtains the token with `state.toAuth()?.getToken()`, it addresses the exact Service and Actor releases in one RPC batch:
+
+```ts title="Inside the Shopping GET handler’s Effect"
+const actor = yield* getApi<GatewayApi>(apiUrl)(api =>
+  api.service({
+    publishableKey,
+    systemName: 'shopping',
+    name: 'promotion',
+    version: 1,
+  }).admit({
+    actorName: 'shopper',
+    actorVersion: 1,
+    credentials: { token },
+  }),
+);
+const row = yield* actor.readResource({ modelName: 'promotionReservation', id });
+```
+
+Here `apiUrl` and `publishableKey` are Shopping’s configured Zerospin endpoint and publishable key. Admission invokes the verifier declared by `shopper@1`. `readResource` uses the admitted `claims.userId` to evaluate the Actor selection against current committed rows in `ServiceVersionRepo`. The prototype loads the selected rows before matching the requested model and ID. A missing or invisible row yields `null`.
+
+Shopping returns the visible row’s status as plain text, 404 for `null`, and 503 for a failed RPC. The response uses `Cache-Control: private, no-store`. The flow uses Clerk’s existing cookies and requires no prior Shopping Actor session. See the [complete GET handler](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/readReservationStatus.ts).
 
 ## Replace placeholder authentication for a shared collection
 
