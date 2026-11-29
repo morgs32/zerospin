@@ -165,8 +165,7 @@ const sendDigestV1 = {
 const mentorV1 = {
   name: 'mentor',
   version: 1,
-  identity: { claimsJsonSchema: {}, identityJsonSchema: {}, pattern: '/:id' },
-  authentication: { credentialsJsonSchema: {} },
+  authentication: { credentialsJsonSchema: {}, claimsJsonSchema: {} },
   exposedModels: {
     roster: {
       modelName: 'roster',
