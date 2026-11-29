@@ -1,0 +1,11 @@
+[tool.towncrier]
+name = "Zerospin"
+directory = "release-notes"
+filename = "CHANGELOG.md"
+template = "release-notes/template.md"
+title_format = "## {version}"
+all_bullets = false
+ignore = []
+
+# Treat the .md extension itself as the single fragment type.
+[tool.towncrier.fragment.md]

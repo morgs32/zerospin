@@ -88,27 +88,20 @@
         "changelog": false
       }
     },
-    "versionPlans": true,
     "version": {
       "currentVersionResolver": "disk",
       "preserveLocalDependencyProtocols": true,
-      "adjustSemverBumpsForZeroMajorVersion": false
+      "adjustSemverBumpsForZeroMajorVersion": false,
+      "git": {
+        "commit": false,
+        "tag": false,
+        "push": false,
+        "stageChanges": false
+      }
     },
     "changelog": {
-      "workspaceChangelog": {
-        "createRelease": false,
-        "renderOptions": {
-          "commitReferences": false
-        }
-      },
-      "projectChangelogs": false,
-      "automaticFromRef": true
-    },
-    "git": {
-      "commit": false,
-      "tag": false,
-      "push": false,
-      "stageChanges": false
+      "workspaceChangelog": false,
+      "projectChangelogs": false
     }
   }
 }

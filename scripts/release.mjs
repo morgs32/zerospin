@@ -1,55 +1,18 @@
-import { existsSync, readdirSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
 
-import { releaseChangelog, releaseVersion } from 'nx/release';
+import { isAlphaVersion } from './validate-release.mjs';
 
-const args = process.argv.slice(2);
-const flags = new Set(['--dry-run', '--first-release']);
-const specifiers = args.filter(arg => !flags.has(arg));
-if (specifiers.length > 1 || specifiers.some(arg => arg.startsWith('-'))) {
-  throw new Error(
-    'Usage: pnpm release [version] [--dry-run] [--first-release]',
-  );
+const [version] = process.argv.slice(2);
+if (process.argv.length !== 3 || !isAlphaVersion(version)) {
+  throw new Error('Usage: pnpm release <X.Y.Z-alpha.N>');
 }
-const planDirectory = fileURLToPath(
-  new URL('../.nx/version-plans/', import.meta.url),
+
+// Check the maintainer's Towncrier installation before changing manifests.
+const options = { stdio: 'inherit' };
+execFileSync('towncrier', ['--version'], options);
+execFileSync(
+  'pnpm',
+  ['nx', 'release', 'version', version, '--groups', 'zerospin'],
+  options,
 );
-const plans = existsSync(planDirectory) ? readdirSync(planDirectory) : [];
-if (specifiers.length > 0 && plans.length > 0) {
-  throw new Error('Apply pending version plans without an explicit version.');
-}
-if (specifiers.length === 0 && plans.length === 0) {
-  console.log('No pending version plans.');
-  process.exit(0);
-}
-
-const options = {
-  groups: ['zerospin'],
-  dryRun: args.includes('--dry-run'),
-  firstRelease: args.includes('--first-release'),
-  stageChanges: false,
-  gitCommit: false,
-  gitTag: false,
-  gitPush: false,
-};
-const result = await releaseVersion({
-  ...options,
-  specifier: specifiers[0],
-  deleteVersionPlans: false,
-});
-const versions = new Set(
-  Object.values(result.projectsVersionData)
-    .map(project => project.newVersion)
-    .filter(Boolean),
-);
-if (versions.size > 1) throw new Error('The zerospin release must stay fixed.');
-if (versions.size === 1) {
-  await releaseChangelog({
-    ...options,
-    version: [...versions][0],
-    versionData: result.projectsVersionData,
-    releaseGraph: result.releaseGraph,
-    createRelease: false,
-    deleteVersionPlans: true,
-  });
-}
+execFileSync('towncrier', ['build', '--version', version, '--yes'], options);

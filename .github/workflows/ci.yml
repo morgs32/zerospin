@@ -13,71 +13,48 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  required-ci:
-    name: Required CI
+  revisions:
     runs-on: ubuntu-latest
-    environment: ${{ github.event_name == 'push' && 'nx-cloud-main' || 'nx-cloud-pr' }}
-    timeout-minutes: 60
-    env:
-      CI: true
-      NX_CLOUD_ACCESS_TOKEN: ${{ secrets.NX_CLOUD_ACCESS_TOKEN }}
-      NX_CLOUD_CONTINUOUS_ASSIGNMENT: true
-      NX_NO_CLOUD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'true' || 'false' }}
+    outputs:
+      commits: ${{ steps.select.outputs.commits }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        if: github.event_name == 'push'
         with:
           fetch-depth: 0
           filter: tree:0
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v6
-        with:
-          version: 11.1.1
-          run_install: false
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: 24.14.1
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Add workspace tools to PATH
-        run: echo "$GITHUB_WORKSPACE/node_modules/.bin" >> "$GITHUB_PATH"
-
-      - name: Require Nx Cloud access token
-        if: env.NX_NO_CLOUD != 'true'
+      - name: Select revisions to test
+        id: select
+        env:
+          BEFORE: ${{ github.event.before }}
         run: |
-          if [ -z "$NX_CLOUD_ACCESS_TOKEN" ]; then
-            echo "::error::Configure the read-only repository and main-only read-write NX_CLOUD_ACCESS_TOKEN secrets before running trusted CI."
-            exit 1
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            node scripts/release-commits.mjs "$BEFORE" "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          else
+            echo "commits=[\"$GITHUB_SHA\"]" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Check formatting
-        run: pnpm format:check
+  check-commit:
+    needs: revisions
+    strategy:
+      fail-fast: false
+      matrix:
+        commit: ${{ fromJSON(needs.revisions.outputs.commits) }}
+    uses: ./.github/workflows/ci-commit.yml
+    with:
+      commit: ${{ matrix.commit }}
 
-      - name: Start Nx Workers
-        if: env.NX_NO_CLOUD != 'true'
-        run: nx-cloud start-workers --config .nx/pipelines/ci.yaml
-
-      - name: Lint
-        run: nx run-many -t lint --all
-
-      - name: Typecheck
-        run: nx run-many -t ts --all --nxBail
-
-      - name: Build libraries and applications
-        run: nx run-many -t lib build --all
-
-      - name: Validate published skills
-        run: pnpm skills:check
-
-      - name: Validate pending version plans
-        run: pnpm release --dry-run
+  # Preserve the required branch-protection check for PRs.
+  required-ci:
+    name: Required CI
+    if: always() && github.event_name == 'pull_request'
+    needs: [revisions, check-commit]
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          RESULT: ${{ needs.check-commit.result }}
+        run: test "$RESULT" = success

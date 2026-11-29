@@ -1,0 +1,67 @@
+name: Publish npm alpha
+
+on:
+  workflow_call:
+    inputs:
+      commit:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  REGISTRY: https://registry.npmjs.org/
+
+jobs:
+  stage-and-verify:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: npm-alpha
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - uses: ./.github/actions/release-tools
+        with:
+          registry-url: ${{ env.REGISTRY }}
+      - uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
+          name: alpha-${{ inputs.commit }}
+          path: ${{ runner.temp }}/alpha
+      - name: Stage original tarballs
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: node scripts/publish-alpha.mjs stage "$RUNNER_TEMP/alpha" "$REGISTRY"
+      - name: Install and start the SDK and CLI
+        run: node scripts/publish-alpha.mjs verify "$RUNNER_TEMP/alpha" "$REGISTRY"
+
+  promote:
+    needs: stage-and-verify
+    runs-on: ubuntu-latest
+    environment: npm-alpha
+    concurrency:
+      group: zerospin-public-npm-alpha
+      queue: max
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - uses: ./.github/actions/release-tools
+        with:
+          registry-url: ${{ env.REGISTRY }}
+      - uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
+          name: alpha-${{ inputs.commit }}
+          path: ${{ runner.temp }}/alpha
+      - name: Advance and confirm alpha tags
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: node scripts/publish-alpha.mjs promote "$RUNNER_TEMP/alpha" "$REGISTRY"

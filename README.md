@@ -106,15 +106,50 @@ resolves the alias to the application's module.
 
 ### Public npm prereleases
 
-Nx Release versions the `zerospin` release group together. From the commit
-containing the prerelease version, publish the group to npm with the `alpha`
-dist-tag. The registry override selects public npm.
+The SDK, CLI and the other members of the fixed `zerospin` group in
+`nx.json` share one exact `X.Y.Z-alpha.N` version. Ordinary changes can land
+on `main` between releases. Every PR checks group versions and follows the
+SDK and CLI's runtime, optional and peer dependencies through the workspace.
+
+Contributors can add a plain Markdown file such as
+`release-notes/cli-sign-in.md`. Its body is the release note. When consumers
+must change code, configuration or a CLI command, reviewers ask for one
+sentence describing the action. Notes are optional during alpha.
+
+When ready to release, install Towncrier once and choose the exact version.
 
 ```bash
-pnpm nx run-many -t lib -p '@zerospin/*'
-pnpm nx release publish --groups zerospin --registry https://registry.npmjs.org/ --tag alpha --access public --dry-run
-pnpm nx release publish --groups zerospin --registry https://registry.npmjs.org/ --tag alpha --access public
+uv tool install towncrier==26.9.0
+pnpm release 1.0.0-alpha.12
 ```
+
+Run the command at the workspace root, replacing the example alpha with the
+intended version. Nx updates every group member. Towncrier writes the
+authored notes to the workspace `CHANGELOG.md` and consumes them. With no notes it writes just the version
+heading. Review the manifests and staged changelog and fragment deletions,
+then commit them together.
+
+On a push to `main`, GitHub Actions tests each commit that introduces a
+group version and retains that commit's tarballs and SHA-512 integrities
+in the CI run. After required CI passes, it uploads the exact tarballs under
+a temporary tag. In an empty project it installs the exact SDK and CLI from
+public npm, imports `makeSystem` and runs the installed `zerospin --help`.
+Successful verification enables the serialized promotion job. npm updates
+one package at a time. The job reads all `alpha` tags before changing any
+and confirms them afterward. Ordinary pushes run CI without publishing.
+
+Configure the GitHub Actions environment `npm-alpha` for the `main` branch
+with an `NPM_TOKEN` secret authorized to publish and manage dist-tags for
+the group. Only the upload and promotion steps receive this credential.
+
+For an interrupted upload or promotion, rerun failed jobs in the original CI
+run. Matching tarballs are skipped, missing versions are uploaded, and a newer
+`alpha` on any member prevents an older run from moving tags backward. An
+integrity conflict or loss of the original tarballs requires a fresh group
+version. A failed consumer check leaves the previous tags in place. For live
+acceptance, record the passing run, exact package versions, startup checks
+and tag readback on [MOR-531](https://linear.app/morganatwork/issue/MOR-531)
+when the next intended alpha is published.
 
 ### Local package releases
 
@@ -223,32 +258,26 @@ another port when that one is occupied. Releases persist across restarts in
 on its locked versions. Verdaccio is pinned to `6.3.2` because newer package
 exports prevent the installed Nx executor from resolving its executable.
 
-Record the bump and release notes alongside a change, then preview and generate
-the release metadata:
+To exercise publication locally, use a clean checkout of the prepared
+version commit. Build the group and keep the resulting tarballs for retries.
+The local npm configuration supplies the marker accepted by Verdaccio.
 
 ```bash
-pnpm nx release plan patch --groups zerospin --message "Describe the change"
-pnpm release --dry-run
-pnpm release
-```
-
-Use `minor` or `major` for the corresponding semantic version change. Version
-plans live in the tracked `.nx/version-plans/` directory and are consumed after
-changelog generation. `pnpm release` uses Nx's version/changelog APIs without
-staging, committing, tagging, pushing, or publishing. Perform Git operations
-separately after reviewing the changes. Source `workspace:*` references stay
-intact; pnpm packing writes the concrete versions consumers install.
-
-For local publication, supply the nonsecret marker used by Nx's Verdaccio
-integration through an ignored, project-local configuration file. This satisfies
-pnpm's login check without changing the home or global npm configuration:
-
-```bash
+pnpm nx run-many -t lib -p "$(node -p "require('./nx.json').release.groups.zerospin.projects.join(',')")"
+artifacts="$(mktemp -d)"
+registry=http://127.0.0.1:4873/
 mkdir -p tmp/local-registry
 printf '//127.0.0.1:4873/:_authToken=secretVerdaccioToken\n' > tmp/local-registry/publish.npmrc
-NPM_CONFIG_USERCONFIG="$PWD/tmp/local-registry/publish.npmrc" pnpm nx release publish --groups zerospin --registry http://127.0.0.1:4873/ --dry-run
-NPM_CONFIG_USERCONFIG="$PWD/tmp/local-registry/publish.npmrc" pnpm nx release publish --groups zerospin --registry http://127.0.0.1:4873/
+export NPM_CONFIG_USERCONFIG="$PWD/tmp/local-registry/publish.npmrc"
+node scripts/publish-alpha.mjs pack "$artifacts"
+node scripts/publish-alpha.mjs stage "$artifacts" "$registry"
+node scripts/publish-alpha.mjs verify "$artifacts" "$registry"
+node scripts/publish-alpha.mjs promote "$artifacts" "$registry"
 ```
+
+Run local promotions one at a time, after successful verification. Inspect
+the registry address printed by Nx and use it for both the token and
+`registry` if it selected another port.
 
 The local registry accepts new publications under `@zerospin/*` and serves
 previously published `system-worker` versions locally. Other dependencies
