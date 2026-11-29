@@ -379,6 +379,7 @@ export class SystemRepo extends SystemRepoBase {
     recoveryRegistry: this.recoveryRegistry,
     systemId: this.key.systemId,
     db: this.db,
+    kv: this.ctx.storage.kv,
   }).pipe(
     Effect.provideService(ServiceChains, { getRepo: ServiceChain.getRepo }),
     Effect.provideService(ServiceVersionRepos, {
@@ -396,6 +397,7 @@ export class SystemRepo extends SystemRepoBase {
           initialize({
             systemId: this.key.systemId,
             db: this.db,
+            kv: this.ctx.storage.kv,
             recoveryRegistry: this.recoveryRegistry,
           }),
         ),
@@ -592,7 +594,9 @@ export class SystemRepo extends SystemRepoBase {
               'The candidate SystemSpec hash does not match its content.',
           });
         }
-        if (!hasRetainedCatalogRows(db)) return [];
+        if (!hasRetainedCatalogRows(db)) {
+          return { acceptedOwnerReleases: [], incumbentSystemSpec: null };
+        }
 
         const { kv } = ctx.storage;
         if (kv.get(ORDINARY_CONTINUATION_STORAGE_KEY) !== true) {
@@ -743,11 +747,13 @@ export class SystemRepo extends SystemRepoBase {
 
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
-        // A Node opening after the deployment scan must match its own serving release.
+        // A Node can retain an earlier accepted package across unrelated deployments.
+        // Its executing selection must match this SystemWorker and the current catalog.
         if (
           registration.repoType === 'AggregateAgentNodeRepo' ||
           registration.repoType === 'ServiceAgentNodeRepo'
         ) {
+          const serving = readExecutingSystemSpec();
           const installation =
             registration.repoType === 'AggregateAgentNodeRepo'
               ? yield* aggregateAgentNodeRepoMigratableDORepoConfig.nameUtils
@@ -755,9 +761,8 @@ export class SystemRepo extends SystemRepoBase {
                   .pipe(
                     Effect.map(
                       ({ aggregateName, agentName }) =>
-                        readExecutingSystemSpec().aggregateAgents[
-                          aggregateName
-                        ]?.[agentName] ?? null,
+                        serving.aggregateAgents[aggregateName]?.[agentName] ??
+                        null,
                     ),
                   )
               : yield* serviceAgentNodeRepoMigratableDORepoConfig.nameUtils
@@ -765,14 +770,11 @@ export class SystemRepo extends SystemRepoBase {
                   .pipe(
                     Effect.map(
                       ({ serviceName, agentName }) =>
-                        readExecutingSystemSpec().serviceAgents[serviceName]?.[
-                          agentName
-                        ] ?? null,
+                        serving.serviceAgents[serviceName]?.[agentName] ?? null,
                     ),
                   );
           if (
-            systemSpecHash !== readCurrentSystemSpecHash(this.db) ||
-            systemSpecHash !== readExecutingSystemSpec().hash ||
+            serving.hash !== readCurrentSystemSpecHash(this.db) ||
             !isEqual(props.agentInstallation, installation)
           ) {
             return yield* makeZerospinError('agent-node-deployment-pending');

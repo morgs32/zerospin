@@ -6,10 +6,7 @@ import {
   SYSTEM_WORKER_STORAGE_LAYOUT,
   type IOwnerRelease,
 } from '@zerospin/core/system/ownerReleaseDeployment';
-import type {
-  ISystemConfig,
-  ISystemEnvironmentId,
-} from '@zerospin/core/system/types';
+import type { ISystemConfig } from '@zerospin/core/system/types';
 import { sha256 } from '@zerospin/core/utils/sha256';
 import { makeZerospinError } from '@zerospin/error';
 
@@ -77,9 +74,8 @@ function validateApplicationWranglerConfig(
   }
 }
 
-const agentBindings = [
+export const aggregateAgentBindings = [
   { name: 'AGGREGATE_AGENT_NODE_REPO', class_name: 'AggregateAgentNodeRepo' },
-  { name: 'SERVICE_AGENT_NODE_REPO', class_name: 'ServiceAgentNodeRepo' },
   {
     name: 'AGGREGATE_AGENT_VERSION_REPO',
     class_name: 'AggregateAgentVersionRepo',
@@ -88,14 +84,21 @@ const agentBindings = [
     name: 'AGGREGATE_AGENT_VERSION_CHAIN',
     class_name: 'AggregateAgentVersionChain',
   },
+];
+export const serviceAgentBindings = [
+  { name: 'SERVICE_AGENT_NODE_REPO', class_name: 'ServiceAgentNodeRepo' },
   { name: 'SERVICE_AGENT_VERSION_REPO', class_name: 'ServiceAgentVersionRepo' },
   {
     name: 'SERVICE_AGENT_VERSION_CHAIN',
     class_name: 'ServiceAgentVersionChain',
   },
 ];
+export const developmentAgentBindings = [
+  ...aggregateAgentBindings,
+  ...serviceAgentBindings,
+];
 
-export function getAgentWorkerName(systemWorkerName: string) {
+export function getDevelopmentAgentWorkerName(systemWorkerName: string) {
   const suffix = '-agents';
   if (systemWorkerName.length + suffix.length <= 63) {
     return systemWorkerName + suffix;
@@ -105,15 +108,22 @@ export function getAgentWorkerName(systemWorkerName: string) {
 }
 
 /** Framework-owned backend configuration used by the CLI. */
-export function makeWranglerConfig(props: {
-  config: ISystemConfig;
-  main: string;
-  configModulePath: string;
-  environment: ISystemEnvironmentId;
-}) {
+export function makeWranglerConfig(
+  props: {
+    config: ISystemConfig;
+    main: string;
+    configModulePath: string;
+  } & (
+    | { environment: 'dev' }
+    | { environment: 'production'; instanceId?: string }
+  ),
+) {
   const { config, main, configModulePath, environment } = props;
-  const name = `${config.system.name}-zerospin`;
-  if (!/^[a-z][a-z0-9_-]*$/.test(name) || name.length > 63) {
+  const name =
+    props.environment === 'production' && props.instanceId !== undefined
+      ? `${props.instanceId}--${config.system.name}-zerospin`
+      : `${config.system.name}-zerospin`;
+  if (!/^[a-z0-9][a-z0-9_-]*$/.test(name) || name.length > 63) {
     throw makeZerospinError({
       code: 'zerospin-worker-name-invalid',
       message: `System name ${JSON.stringify(config.system.name)} produces an invalid Worker name: ${name}.`,
@@ -121,7 +131,7 @@ export function makeWranglerConfig(props: {
   }
   const frameworkBindings = [
     { name: 'SYSTEM_REPO', class_name: 'SystemRepo' },
-    ...agentBindings,
+    ...developmentAgentBindings,
     { name: 'AGGREGATE_VERSION_REPO', class_name: 'AggregateVersionRepo' },
     { name: 'AGGREGATE_VERSION_CHAIN', class_name: 'AggregateVersionChain' },
     {
@@ -178,6 +188,7 @@ export function makeWranglerConfig(props: {
     'ZEROSPIN_STORAGE_LAYOUT',
     'ZEROSPIN_TELEMETRY',
     'ZEROSPIN_AGENT_WORKER',
+    'ZEROSPIN_AGENT_PROJECTION_DELIVERY',
     'ZEROSPIN_VERSION_METADATA',
     'ZEROSPIN_DEPLOYMENT_BOOTSTRAP',
     'ZEROSPIN_OWNER_RELEASE',
@@ -320,7 +331,19 @@ export function makeOwnerReleaseWranglerConfig(props: {
   return {
     ...stable,
     ...application,
-    services: Array.isArray(application?.services) ? application.services : [],
+    services: [
+      ...(Array.isArray(application?.services) ? application.services : []),
+      ...(stable.vars.ZEROSPIN_ENVIRONMENT === 'dev'
+        ? []
+        : [
+            {
+              binding: 'ZEROSPIN_AGENT_PROJECTION_DELIVERY',
+              service: stable.name,
+              entrypoint: 'AgentProjectionDelivery',
+              props: { systemId: stable.vars.ZEROSPIN_SYSTEM_ID, ...release },
+            },
+          ]),
+    ],
     name: getOwnerReleaseWorkerName(stable.name, release),
     main,
     alias: undefined,
@@ -338,9 +361,12 @@ export function makeOwnerReleaseWranglerConfig(props: {
       bindings: [
         ...local,
         ...rootBindings,
-        ...agentBindings.map(binding => ({
+        ...(stable.vars.ZEROSPIN_ENVIRONMENT === 'dev'
+          ? developmentAgentBindings
+          : []
+        ).map(binding => ({
           ...binding,
-          script_name: getAgentWorkerName(stable.name),
+          script_name: getDevelopmentAgentWorkerName(stable.name),
         })),
       ],
     },
@@ -348,24 +374,20 @@ export function makeOwnerReleaseWranglerConfig(props: {
   };
 }
 
-/** The serving SystemWorker reaches the separate Agent namespaces without owning them. */
-export function configureAgentPlacement<
+/** Local development hosts all Agent namespaces on its Miniflare AgentWorker. */
+export function configureDevelopmentAgentPlacement<
   CONFIG extends ReturnType<typeof makeWranglerConfig>,
->(stable: CONFIG, placement: 'separate' | 'bootstrap') {
-  const bindings = stable.durable_objects.bindings;
+>(stable: CONFIG) {
   return {
     ...stable,
     durable_objects: {
-      bindings:
-        placement === 'bootstrap'
-          ? bindings
-          : [
-              ...bindings,
-              ...agentBindings.map(binding => ({
-                ...binding,
-                script_name: getAgentWorkerName(stable.name),
-              })),
-            ],
+      bindings: [
+        ...stable.durable_objects.bindings,
+        ...developmentAgentBindings.map(binding => ({
+          ...binding,
+          script_name: getDevelopmentAgentWorkerName(stable.name),
+        })),
+      ],
     },
   };
 }
@@ -374,15 +396,18 @@ export function configureAgentPlacement<
 export function makeAgentWranglerConfig(props: {
   stable: ReturnType<typeof makeWranglerConfig>;
   main: string;
+  name: string;
+  localBindings: typeof aggregateAgentBindings;
   configModulePath: string;
   application: ISystemConfig['wrangler'];
 }) {
   const { stable, main, configModulePath, application } = props;
+  const { localBindings } = props;
   return {
     ...stable,
     ...application,
     services: Array.isArray(application?.services) ? application.services : [],
-    name: getAgentWorkerName(stable.name),
+    name: props.name,
     main,
     alias: { config: path.resolve(configModulePath) },
     workers_dev: false,
@@ -395,7 +420,7 @@ export function makeAgentWranglerConfig(props: {
     },
     durable_objects: {
       bindings: [
-        ...agentBindings,
+        ...localBindings,
         ...stable.durable_objects.bindings
           .filter(binding =>
             ['SYSTEM_REPO', 'AGGREGATE_CHAIN', 'SERVICE_CHAIN'].includes(
@@ -405,6 +430,6 @@ export function makeAgentWranglerConfig(props: {
           .map(binding => ({ ...binding, script_name: stable.name })),
       ],
     },
-    exports: sqliteExports(agentBindings),
+    exports: sqliteExports(localBindings),
   };
 }

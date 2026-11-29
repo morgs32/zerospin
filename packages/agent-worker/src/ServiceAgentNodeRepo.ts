@@ -1,3 +1,4 @@
+import { getSelectedAgentRelease } from '@zerospin/core/agent/getAgentRelease';
 import type {
   IEncodedCommand,
   IServiceCommand,
@@ -66,9 +67,9 @@ export class ServiceAgentNodeRepo extends makeMigratableDORepo(
   readonly wakeRegistry = makeWakeRegistry<unknown>({
     storage: this.ctx.storage,
   });
-  readonly #registry =
-    config.system.serviceAgents[this.key.serviceName]?.[this.key.agentName];
-  readonly #agentRelease = this.#registry?.releases[this.#registry.active];
+  readonly #agentRelease = getSelectedAgentRelease(
+    config.system.serviceAgents[this.key.serviceName]?.[this.key.agentName],
+  );
   readonly #release =
     this.#agentRelease === undefined
       ? undefined

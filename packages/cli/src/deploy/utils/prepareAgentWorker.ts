@@ -2,6 +2,10 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import {
+  getAgentNamespaceBindingName,
+  getOwnerReleaseBindingName,
+} from '@zerospin/core/system/ownerReleaseDeployment';
+import {
   makeZerospinError,
   prettyUnknownFailure,
   type IAnyError,
@@ -10,12 +14,14 @@ import { makeFn } from '@zerospin/logger';
 import * as Effect from 'effect/Effect';
 
 import {
-  configureAgentPlacement,
+  aggregateAgentBindings,
   makeAgentWranglerConfig,
+  serviceAgentBindings,
 } from '../../makeWranglerConfig.js';
 
 import { activateWorkerVersion } from './activateWorkerVersion.js';
 import type { IWranglerDeploymentWorkspace } from './deploymentTypes.js';
+import type { IDeploymentAgent } from './planAgentWorkers.js';
 import { readWorkerDeployment } from './readWorkerDeployment.js';
 import {
   readWorkerVersionBindings,
@@ -23,15 +29,16 @@ import {
 } from './readWorkerVersionBindings.js';
 import { publishWranglerWorkerVersion } from './runWranglerCommand.js';
 import { hasServingWorkerVersion } from './stageSystemWorkerUpdate.js';
+import { writeAgentWorkerEntrypoint } from './writeAgentWorkerEntrypoint.js';
 
-interface INamespace {
+export interface INamespace {
   name: string;
   class_name: string;
   script_name?: string;
   namespaceId?: string;
 }
 
-function requireNamespace(
+export function requireNamespace(
   bindings: readonly IWorkerVersionBinding[],
   expected: INamespace,
   workerName: string,
@@ -64,40 +71,90 @@ function requireNamespace(
   return Effect.succeed({ ...expected, namespaceId: binding.namespace_id });
 }
 
+/** Copy the serving namespace IDs for an unchanged Agent without opening or staging its script. */
+export const retainAgentPlacement = Effect.fn('retainAgentPlacement')(
+  function* (
+    stableName: string,
+    agent: IDeploymentAgent,
+    scriptName: string,
+    serving: readonly IWorkerVersionBinding[],
+  ) {
+    const aggregate = 'aggregateName' in agent;
+    const owner = aggregate ? agent.aggregateName : agent.serviceName;
+    const local = aggregate ? aggregateAgentBindings : serviceAgentBindings;
+    const bindings = local.map(({ name, class_name }) => ({
+      name: getAgentNamespaceBindingName(name, owner, agent.agentName),
+      class_name,
+      script_name: scriptName,
+    }));
+    const namespaces = yield* Effect.forEach(bindings, binding =>
+      requireNamespace(serving, binding, stableName),
+    );
+    return {
+      bindings,
+      namespaces,
+    };
+  },
+);
+
 /** Fresh Systems get an Agent Worker. Redeploys prove the placement and IDs before writing. */
 export const prepareAgentWorker = makeFn('prepareAgentWorker')(function* (
   workspace: IWranglerDeploymentWorkspace,
   servingBindings: readonly IWorkerVersionBinding[],
-  bootstrap: boolean,
+  plan: { agent: IDeploymentAgent; scriptName: string; added: boolean },
 ) {
-  const { generatedConfig, agentWorkerMain } = workspace.project;
+  const { generatedConfig } = workspace.project;
+  const main = yield* Effect.tryPromise({
+    try: () => writeAgentWorkerEntrypoint(workspace, plan.agent),
+    catch: cause =>
+      makeZerospinError({
+        code: 'zerospin-wrangler-temp-files-write-failed',
+        message: `Could not prepare ${plan.scriptName}.`,
+        cause: prettyUnknownFailure(cause),
+      }),
+  });
+  const ownerName =
+    'aggregateName' in plan.agent
+      ? plan.agent.aggregateName
+      : plan.agent.serviceName;
+  const stableBindingName = (localName: string) =>
+    getAgentNamespaceBindingName(localName, ownerName, plan.agent.agentName);
   const stableName = generatedConfig.name;
   const agent = makeAgentWranglerConfig({
     stable: generatedConfig,
-    main: agentWorkerMain,
-    configModulePath: workspace.project.configModulePath,
+    main,
+    configModulePath: main + '.config.js',
+    name: plan.scriptName,
+    localBindings:
+      'aggregateName' in plan.agent
+        ? aggregateAgentBindings
+        : serviceAgentBindings,
     application: workspace.project.applicationBindings,
   });
   const bindings: readonly INamespace[] = agent.durable_objects.bindings;
   const local = bindings.filter(binding => binding.script_name === undefined);
   const remote = bindings.filter(binding => binding.script_name !== undefined);
   const existing = servingBindings.filter(binding =>
-    local.some(({ name }) => name === binding.name),
+    local.some(({ name }) => stableBindingName(name) === binding.name),
   );
-  const freshPlacement = bootstrap && existing.length === 0;
+  const freshPlacement = plan.added && existing.length === 0;
   const original = freshPlacement
     ? []
     : yield* Effect.forEach(local, binding =>
         requireNamespace(
           servingBindings,
-          { ...binding, script_name: agent.name },
+          {
+            ...binding,
+            name: stableBindingName(binding.name),
+            script_name: agent.name,
+          },
           stableName,
         ),
       );
   const dependencies = yield* Effect.forEach(remote, binding =>
     requireNamespace(servingBindings, binding, stableName),
   );
-  const configPath = path.join(workspace.directory, 'agent-worker.json');
+  const configPath = path.join(workspace.directory, agent.name + '.json');
   yield* Effect.tryPromise({
     try: () => fs.writeFile(configPath, JSON.stringify(agent), { mode: 0o600 }),
     catch: cause =>
@@ -152,7 +209,9 @@ export const prepareAgentWorker = makeFn('prepareAgentWorker')(function* (
   // Stable's remote binding and AgentWorker's local binding must identify the
   // same namespace. Retain the ID on both sides of all later rollouts.
   const expected = local.map(binding => {
-    const incumbent = original.find(original => original.name === binding.name);
+    const incumbent = original.find(
+      original => original.name === stableBindingName(binding.name),
+    );
     return incumbent === undefined
       ? binding
       : { ...binding, namespaceId: incumbent.namespaceId };
@@ -202,13 +261,28 @@ export const prepareAgentWorker = makeFn('prepareAgentWorker')(function* (
     }[],
     recovery?: { versionId: string; priorDeploymentId: string },
   ) {
+    const exactOwners = new Set<string>(
+      workspace.project.agentReleases.flatMap(({ release }) => {
+        if (release.agentName !== plan.agent.agentName) return [];
+        const matches =
+          'aggregateName' in plan.agent
+            ? 'aggregateName' in release &&
+              release.aggregateName === plan.agent.aggregateName
+            : 'serviceName' in release &&
+              release.serviceName === plan.agent.serviceName;
+        return matches ? [getOwnerReleaseBindingName(release)] : [];
+      }),
+    );
     yield* Effect.tryPromise({
       try: () =>
         fs.writeFile(
           configPath,
           JSON.stringify({
             ...agent,
-            services: [...(agent.services ?? []), ...services],
+            services: [
+              ...(agent.services ?? []),
+              ...services.filter(service => exactOwners.has(service.binding)),
+            ],
           }),
           { mode: 0o600 },
         ),
@@ -253,35 +327,37 @@ export const prepareAgentWorker = makeFn('prepareAgentWorker')(function* (
       );
     });
 
+    const remoteNamespaces = namespaces.map(
+      ({ name, class_name, namespaceId }) => ({
+        name: stableBindingName(name),
+        class_name,
+        script_name: agent.name,
+        namespaceId,
+      }),
+    );
     return {
-      versionId,
-      priorDeploymentId,
-      stableConfig: configureAgentPlacement(generatedConfig, 'separate'),
-      service: { binding: 'ZEROSPIN_AGENT_WORKER', service: agent.name },
-      verifyStableBindings: (bindings: readonly IWorkerVersionBinding[]) =>
-        Effect.gen(function* () {
-          const service = bindings.find(
-            binding => binding.name === 'ZEROSPIN_AGENT_WORKER',
-          );
-          if (service?.type !== 'service' || service.service !== agent.name) {
-            return yield* makeZerospinError({
-              code: 'zerospin-agent-worker-binding-unverified',
-              message: 'The candidate does not bind the System AgentWorker.',
-            });
-          }
-          yield* Effect.forEach(
-            [
-              ...dependencies,
-              ...namespaces.map(binding => ({
-                ...binding,
-                script_name: agent.name,
-              })),
-            ],
-            binding => requireNamespace(bindings, binding, stableName),
-            { discard: true },
-          );
-        }),
+      preparation: {
+        agent: plan.agent,
+        scriptName: plan.scriptName,
+        versionId,
+        priorDeploymentId,
+      },
+      bindings: remoteNamespaces.map(({ name, class_name, script_name }) => ({
+        name,
+        class_name,
+        script_name,
+      })),
+      namespaces: remoteNamespaces,
       activate: activate(),
+      verifyServing: Effect.gen(function* () {
+        const { deployment } = yield* readWorkerDeployment(agentWorkspace);
+        if (!hasServingWorkerVersion(deployment, versionId)) {
+          return yield* makeZerospinError({
+            code: 'zerospin-agent-worker-deployment-changed',
+            message: `AgentWorker ${agent.name} no longer serves the staged version ${versionId} after initialization.`,
+          });
+        }
+      }),
     };
   });
   return { provision, stage };

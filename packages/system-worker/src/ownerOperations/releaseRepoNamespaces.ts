@@ -1,3 +1,4 @@
+import { getAgentNamespaceBindingName } from '@zerospin/core/system/ownerReleaseDeployment';
 import { env } from 'cloudflare:workers';
 
 import { aggregateActorVersionArchiveNameUtils } from '../AggregateActorVersionArchive/aggregateActorVersionArchiveName.js';
@@ -51,11 +52,27 @@ export const getAggregateActorVersionArchive = bindReleaseRepoNamespace(
 export const getAggregateAgentVersionRepo = bindRepoNamespace(
   aggregateAgentVersionRepoNameUtils,
   'AGGREGATE_AGENT_VERSION_REPO',
+  key =>
+    env[
+      getAgentNamespaceBindingName(
+        'AGGREGATE_AGENT_VERSION_REPO',
+        key.aggregateName,
+        key.agentName,
+      )
+    ],
 );
 
 export const getAggregateAgentVersionChain = bindRepoNamespace(
   aggregateAgentVersionChainNameUtils,
   'AGGREGATE_AGENT_VERSION_CHAIN',
+  key =>
+    env[
+      getAgentNamespaceBindingName(
+        'AGGREGATE_AGENT_VERSION_CHAIN',
+        key.aggregateName,
+        key.agentName,
+      )
+    ],
 );
 
 export const getServiceVersionChain = bindReleaseRepoNamespace(
@@ -93,9 +110,25 @@ export const getServiceActorVersionArchive = bindReleaseRepoNamespace(
 export const getServiceAgentVersionRepo = bindRepoNamespace(
   serviceAgentVersionRepoNameUtils,
   'SERVICE_AGENT_VERSION_REPO',
+  key =>
+    env[
+      getAgentNamespaceBindingName(
+        'SERVICE_AGENT_VERSION_REPO',
+        key.serviceName,
+        key.agentName,
+      )
+    ],
 );
 
 export const getServiceAgentVersionChain = bindRepoNamespace(
   serviceAgentVersionChainNameUtils,
   'SERVICE_AGENT_VERSION_CHAIN',
+  key =>
+    env[
+      getAgentNamespaceBindingName(
+        'SERVICE_AGENT_VERSION_CHAIN',
+        key.serviceName,
+        key.agentName,
+      )
+    ],
 );

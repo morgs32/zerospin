@@ -18,10 +18,12 @@ For direct CLI calls, run the project-installed executable from the backend proj
 
 Authenticate Wrangler on the laptop you will deploy from. Set
 `CLOUDFLARE_ACCOUNT_ID` when the credentials can access multiple accounts.
-Use the exact authored `name` from `makeSystem`. For example, the System
-`shopping` uses the Worker name `shopping-zerospin`. The first verified deploy
-establishes the System's identity in that account. Use the same account, name,
-`systemId` and production keys when you redeploy.
+Set `ZEROSPIN_INSTANCE_ID` in each deployment environment. Keep that ID stable
+for redeploys and assign a different ID to each Instance. Shopping staging uses
+`abc123`, so its SystemWorker is `abc123--shopping-zerospin`. The CLI derives
+owner release script names and local deployment records from that name.
+Keep the account, Instance ID, authored System name, `systemId` and keys
+together in the environment’s deployment configuration.
 
 ## Define the project configuration
 
@@ -131,10 +133,10 @@ directory on your laptop:
 pnpm exec zerospin deploy
 ```
 
-Shopping exposes the same command as an Nx task:
+For Shopping staging, load the account, keys and Instance ID from the deployment environment. For example, if these values are kept in the project’s private `.env.staging.local` file:
 
 ```sh
-pnpm nx run shopping:deploy:zerospin
+(set -a && . ./.env.staging.local && pnpm exec zerospin deploy)
 ```
 
 The deployment loader reads `.env.local`, then `.env`, for `ZEROSPIN_PUBLISHABLE_KEY` and `ZEROSPIN_SECRET_KEY`. If they are missing, it returns newly generated production keys and the environment-file path. Save those values securely in that project and rerun; generation alone is not deployment success.
@@ -146,15 +148,13 @@ verifies the existing Worker and starts from its serving deployment.
 
 The CLI checks the candidate declarations and namespace bindings against
 retained state before publishing. It uploads missing owner releases and
-prepares the Agent Worker. Compatible redeploys reuse the root Chain, SystemRepo,
-and Agent Node namespaces. The CLI checks the candidate at 0% traffic using
-its exact Worker version, the expected SystemSpec, and the exact versions of
-its bound owner releases.
+prepares each added, replaced or removed Agent independently. Compatible redeploys reuse the root Chain, SystemRepo,
+and Agent Node namespaces. The CLI stages the SystemWorker candidate at 0% while the incumbent continues serving.
 
-After SystemRepo accepts the candidate definitions, the CLI rechecks the
-staged deployment ID and traffic split and promotes the candidate to 100%.
-It verifies the executing SystemRepo version, finishes Agent Worker activation,
-and calls `SystemApi.initialize()`. The CLI opens ingress after initialization
+The CLI verifies the staged deployment and promotes the SystemWorker to 100%.
+It verifies the promoted version and owner bindings, then calls
+`SystemApi.acceptSystemSpec`. After SystemRepo executes that version, the CLI
+activates each staged AgentWorker and calls `SystemApi.initialize()`. The CLI opens ingress after initialization
 on the first deploy and reports **Live**.
 
 If the initial upload response is lost, rerun from the same project and

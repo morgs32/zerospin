@@ -15,6 +15,7 @@ import * as Schema from 'effect/Schema';
 import * as Semaphore from 'effect/Semaphore';
 import { isEqual } from 'es-toolkit';
 
+import { AggregateAgentProjectionKeySchema } from '../AggregateAgentVersionRepo/aggregateAgentVersionRepoName.js';
 import { genesisDispositionChainHash } from '../aggregateDispositionChainHash/aggregateDispositionChainHash.js';
 import {
   makeFanoutQueue,
@@ -232,16 +233,18 @@ export class AggregateVersionChain extends makeMigratableDORepo(
       Effect.succeed({ agentName, agentVersion }),
     subscriberKeyFromIdentity: identity =>
       Effect.succeed({ ...this.key, ...identity }),
-    subscriberKeySchema: Schema.Struct({
-      systemId: Schema.String,
-      aggregateId: Schema.String,
-      aggregateName: Schema.String,
-      aggregateVersion: VersionSchema,
-      agentName: Schema.String,
-      agentVersion: VersionSchema,
-    }),
+    subscriberKeySchema: AggregateAgentProjectionKeySchema,
     readPage: page => this.#readPage(page),
     getRepo: getAggregateAgentVersionRepo,
+    ...(this.env.ZEROSPIN_AGENT_PROJECTION_DELIVERY
+      ? {
+          deliverPage: (key, page) =>
+            this.env.ZEROSPIN_AGENT_PROJECTION_DELIVERY!.receiveAggregate(
+              key,
+              page,
+            ),
+        }
+      : {}),
   });
 
   get agentVersionChainFanout(): IFanoutQueue<

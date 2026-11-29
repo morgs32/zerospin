@@ -985,10 +985,16 @@ async function makeFixturePlacement(
           ? {}
           : bindNamespaces(agentNamespaces, agentName)),
       },
-      serviceBindings:
-        predecessorBinding === undefined || predecessorName === undefined
+      serviceBindings: {
+        ...(predecessorBinding === undefined || predecessorName === undefined
           ? {}
-          : { [predecessorBinding]: predecessorName },
+          : { [predecessorBinding]: predecessorName }),
+        ZEROSPIN_AGENT_PROJECTION_DELIVERY: {
+          name: systemName,
+          entrypoint: 'AgentProjectionDelivery',
+          props: { systemId: system.systemId, ...owner.release },
+        },
+      },
       r2Buckets:
         pauseServiceOriginals || externalDelivery
           ? ['BUCKET', 'PINNED_PROVIDER']
@@ -1117,6 +1123,7 @@ async function makeFixturePlacement(
     {
       contents: [
         setupServingSystem,
+        `export { AgentProjectionDelivery } from ${JSON.stringify(resolve(systemWorker))};`,
         project === 'aggregate-time-v2'
           ? aggregateTimeRootFixture()
           : `export { default } from ${JSON.stringify(resolve(systemWorker))};`,

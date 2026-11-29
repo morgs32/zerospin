@@ -66,7 +66,7 @@ Build the workspace CLI with `pnpm nx run @zerospin/cli:lib`, then switch to
 selects the latest registered `user` release. The shopper session and the cart
 command below address that release. All three releases use the same
 cart models. `user@2` branches from `user@1`, and `user@3` rebuilds from
-`user@2`. The `purchases@1` Agent binds `user@1`, which declares its
+`user@2`. The selected `purchases@2` and observer release `purchases@1` bind `user@1`, which declares their
 `createTrackingLabel` and `updateTrackingInfo` grants.
 
 1. Start with a development history that has no commands for

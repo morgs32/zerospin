@@ -349,7 +349,11 @@ function requireSystemNamespaces(
           }),
         );
       }
-      return Effect.succeed({ name, namespaceId: binding.namespace_id });
+      return Effect.succeed({
+        name,
+        class_name: className,
+        namespaceId: binding.namespace_id,
+      });
     },
   );
 }
@@ -506,49 +510,12 @@ export const prepareOwnerReleaseBindings = makeFn(
     return pins;
   });
 
-  const verifyCandidateBindings = Effect.fn('verifyCandidateBindings')(
-    function* (candidateBindings: readonly IWorkerVersionBinding[]) {
-      const candidateNamespaces = yield* requireSystemNamespaces(
-        candidateBindings,
-        workerName,
-      );
-      for (const original of originalNamespaces) {
-        const candidate = candidateNamespaces.find(
-          namespace => namespace.name === original.name,
-        );
-        if (candidate?.namespaceId !== original.namespaceId) {
-          return yield* makeZerospinError({
-            code: 'zerospin-chain-namespace-changed',
-            message: `The stable candidate changes the Durable Object namespace for ${original.name}.`,
-          });
-        }
-      }
-      for (const expected of releaseBindings.values()) {
-        const actual = candidateBindings.find(
-          binding => binding.name === expected.binding,
-        );
-        if (
-          actual?.type !== 'service' ||
-          actual.service !== expected.service ||
-          (actual.environment ?? 'production') !==
-            (expected.environment ?? 'production') ||
-          (actual.entrypoint ?? 'default') !==
-            (expected.entrypoint ?? 'default')
-        ) {
-          return yield* makeZerospinError({
-            code: 'zerospin-owner-release-binding-changed',
-            message: `The stable candidate does not bind "${expected.binding}" to owner Worker ${expected.service}.`,
-          });
-        }
-      }
-    },
-  );
   return {
     publishOwnerReleases,
     incumbentBindingNames: originalBindings
       .filter(binding => binding.name.startsWith(OWNER_RELEASE_BINDING_PREFIX))
       .map(binding => binding.name),
     services: [...releaseBindings.values()],
-    verifyCandidateBindings,
+    namespaces: originalNamespaces,
   };
 });

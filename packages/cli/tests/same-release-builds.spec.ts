@@ -140,7 +140,7 @@ it('compares the registered Node export with the declaration loaded by each pack
         loadZerospinProject({ cwd: process.cwd(), resolveReleaseSources: true }).pipe(Effect.provide(Layer.mergeAll(NodeFileSystem.layer, NodePath.layer))),
       );
       const systemSpec = makeSystemSpec({ system: config.system });
-      const stable = makeWranglerConfig({ config, configModulePath: ${JSON.stringify(configPath)}, main: 'stable.js', environment: 'production' });
+      const stable = makeWranglerConfig({ config, configModulePath: ${JSON.stringify(configPath)}, main: 'stable.js', environment: 'production', instanceId: 'test' });
       stable.vars.ZEROSPIN_SYSTEM_SPEC_HASH = systemSpec.hash;
       const workers = await Promise.all(ownerReleases.map(async loaded => ({
         loaded,

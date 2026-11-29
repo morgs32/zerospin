@@ -8,7 +8,7 @@ export function makeSystemWorkerEntrypoint(frameworkMain: string) {
     `import { configureServingSystemSpec, SYSTEM_WORKER_STORAGE_LAYOUT } from ${entrypoint};`,
     `if (SYSTEM_WORKER_STORAGE_LAYOUT !== ${JSON.stringify(SYSTEM_WORKER_STORAGE_LAYOUT)}) throw new Error("SystemWorker storage layout differs from the CLI");`,
     'configureServingSystemSpec(systemSpec);',
-    `export { default, AggregateChain, ServiceChain, SystemRepo } from ${entrypoint};`,
+    `export { default, AgentProjectionDelivery, AggregateChain, ServiceChain, SystemRepo } from ${entrypoint};`,
     '',
   ].join('\n');
 }

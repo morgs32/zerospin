@@ -1,3 +1,4 @@
+import { getSelectedAgentRelease } from '@zerospin/core/agent/getAgentRelease';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { RpcTarget } from 'cloudflare:workers';
 import config from 'config';
@@ -50,7 +51,7 @@ export class AggregateAgentVersionChain extends makeMigratableDORepo(
         config.system.aggregateAgents[this.key.aggregateName]?.[
           this.key.agentName
         ];
-      const agent = registry?.releases[registry.active];
+      const agent = getSelectedAgentRelease(registry);
       return (
         agent?.aggregateVersion === this.key.aggregateVersion &&
         agent.agentVersion === this.key.agentVersion

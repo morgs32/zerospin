@@ -25,8 +25,10 @@ import {
   readPredecessorRelease,
 } from '../deploy/utils/writeOwnerReleaseEntrypoint.js';
 import {
-  configureAgentPlacement,
+  configureDevelopmentAgentPlacement,
+  developmentAgentBindings,
   getApplicationResourceBindingNames,
+  getDevelopmentAgentWorkerName,
   makeAgentWranglerConfig,
   makeWranglerConfig,
 } from '../makeWranglerConfig.js';
@@ -79,6 +81,8 @@ async function prepareDevelopmentWorkers(
     bindings.map(binding => [binding.binding, binding]),
   );
   const agent = makeAgentWranglerConfig({
+    name: getDevelopmentAgentWorkerName(stable.name),
+    localBindings: developmentAgentBindings,
     stable,
     main: require.resolve('@zerospin/agent-worker/AgentWorker'),
     configModulePath,
@@ -129,7 +133,7 @@ async function prepareDevelopmentWorkers(
       vars: { ...systemVars, ZEROSPIN_DEPLOYMENT_BOOTSTRAP: true },
     },
     system: {
-      ...configureAgentPlacement(stable, 'separate'),
+      ...configureDevelopmentAgentPlacement(stable),
       workers_dev: true,
       preview_urls: false,
       services: [

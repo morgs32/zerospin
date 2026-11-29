@@ -1,19 +1,28 @@
 import { RoutePattern } from '@remix-run/route-pattern';
-import { VersionFromStringSchema } from '@zerospin/core/declaration/VersionSchema';
+import {
+  VersionFromStringSchema,
+  VersionSchema,
+} from '@zerospin/core/declaration/VersionSchema';
 import * as Schema from 'effect/Schema';
 
 import { makeRepoNameUtils } from '../makeDORepo/makeRepoNameUtils.js';
 import { systemWorkerAbbreviations } from '../systemWorkerAbbreviations.js';
 
+export const AggregateAgentProjectionKeySchema = Schema.Struct({
+  systemId: Schema.NonEmptyString,
+  aggregateId: Schema.NonEmptyString,
+  aggregateName: Schema.NonEmptyString,
+  aggregateVersion: VersionSchema,
+  agentName: Schema.NonEmptyString,
+  agentVersion: VersionSchema,
+});
+
 /** Physical AggregateAgentVersionRepo identity shared by lookup and inspection. */
 export const aggregateAgentVersionRepoName = {
   abbreviation: systemWorkerAbbreviations.aggregateAgentVersionRepo,
   keyCodec: Schema.Struct({
-    systemId: Schema.String,
-    aggregateId: Schema.String,
-    aggregateName: Schema.String,
+    ...AggregateAgentProjectionKeySchema.fields,
     aggregateVersion: VersionFromStringSchema,
-    agentName: Schema.String,
     agentVersion: VersionFromStringSchema,
   }),
   namePattern: RoutePattern.parse(

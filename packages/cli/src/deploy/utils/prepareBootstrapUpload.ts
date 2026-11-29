@@ -6,8 +6,6 @@ import { makeFn } from '@zerospin/logger';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import { configureAgentPlacement } from '../../makeWranglerConfig.js';
-
 import type { IWranglerDeploymentWorkspace } from './deploymentTypes.js';
 import { runWranglerCommand } from './runWranglerCommand.js';
 
@@ -24,10 +22,7 @@ export const prepareBootstrapUpload = makeFn('prepareBootstrapUpload')(
     const { runId } = workspace;
     const configPath = path.join(workspace.directory, 'bootstrap.json');
     const outfile = path.join(workspace.directory, 'bootstrap.multipart');
-    const config = configureAgentPlacement(
-      workspace.project.generatedConfig,
-      'bootstrap',
-    );
+    const config = workspace.project.generatedConfig;
     yield* Effect.tryPromise({
       try: () =>
         Promise.all([

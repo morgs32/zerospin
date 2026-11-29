@@ -1,3 +1,4 @@
+import { getSelectedAgentRelease } from '@zerospin/core/agent/getAgentRelease';
 import type {
   IAggregateCommand,
   IEncodedCommand,
@@ -65,9 +66,9 @@ export class AggregateAgentNodeRepo extends makeMigratableDORepo(
   readonly wakeRegistry = makeWakeRegistry<unknown>({
     storage: this.ctx.storage,
   });
-  readonly #registry =
-    config.system.aggregateAgents[this.key.aggregateName]?.[this.key.agentName];
-  readonly #agentRelease = this.#registry?.releases[this.#registry.active];
+  readonly #agentRelease = getSelectedAgentRelease(
+    config.system.aggregateAgents[this.key.aggregateName]?.[this.key.agentName],
+  );
   readonly #release =
     this.#agentRelease === undefined
       ? undefined

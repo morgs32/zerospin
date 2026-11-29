@@ -1,5 +1,5 @@
 import { configureAuthoredWorker } from '@zerospin/system-worker/workerConfiguration/workerConfiguration';
-import { WorkerEntrypoint } from 'cloudflare:workers';
+import { env, WorkerEntrypoint } from 'cloudflare:workers';
 import config from 'config';
 
 export {
@@ -21,4 +21,4 @@ export default class AgentWorker extends WorkerEntrypoint {
   }
 }
 
-configureAuthoredWorker(config);
+configureAuthoredWorker(config, env.ZEROSPIN_SYSTEM_SPEC_HASH);

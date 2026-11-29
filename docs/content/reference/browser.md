@@ -105,6 +105,8 @@ An Agent release is its own session definition. It binds one exact owner name
 and version and declares its view, ordinary contract grants and callbacks.
 Register it with `makeSystem({ aggregateAgents, serviceAgents })`, for example
 `serviceAgents: { promotion: { reservations: { releases: { 1: reservationsAgentV1 }, active: 1 } } }`.
+Omit `active` to stop the Agent Node's automation while keeping the declared
+releases available to exact-version observer sessions.
 The owner's `canonical` history selection remains independent. Agent grants use
 the Agent's own identity and require owner-declared claims-free ordinary contracts.
 

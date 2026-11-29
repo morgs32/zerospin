@@ -7,7 +7,19 @@ import type { IRepoNameUtils } from './makeRepoNameUtils.js';
 export function bindRepoNamespace<
   KEY,
   BINDING extends keyof Cloudflare.IDORepoNamespaces,
->(nameUtils: IRepoNameUtils<KEY>, namespaceBinding: BINDING) {
+>(
+  nameUtils: IRepoNameUtils<KEY>,
+  namespaceBinding: BINDING,
+  resolvePlacement?: (
+    key: KEY,
+  ) =>
+    | {
+        getByName(
+          name: string,
+        ): ReturnType<Cloudflare.IDORepoNamespaces[BINDING]['getByName']>;
+      }
+    | undefined,
+) {
   return Effect.fn('DORepo.getRepo')(function* (props: { key: KEY }) {
     const name = yield* nameUtils.makeName(props.key);
     const namespaces: {
@@ -17,6 +29,8 @@ export function bindRepoNamespace<
         ): ReturnType<Cloudflare.IDORepoNamespaces[K]['getByName']>;
       };
     } = env;
-    return namespaces[namespaceBinding].getByName(name);
+    const placement =
+      resolvePlacement?.(props.key) ?? namespaces[namespaceBinding];
+    return placement.getByName(name);
   });
 }

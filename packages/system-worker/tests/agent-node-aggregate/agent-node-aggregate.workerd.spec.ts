@@ -8,6 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { AggregateAgentVersionChain } from '../../src/AggregateAgentVersionChain/AggregateAgentVersionChain.ts';
 import { aggregateAgentVersionChainNameUtils } from '../../src/AggregateAgentVersionChain/aggregateAgentVersionChainName.ts';
+import { AggregateAgentVersionRepo } from '../../src/AggregateAgentVersionRepo/AggregateAgentVersionRepo.ts';
 import { aggregateAgentVersionRepoNameUtils } from '../../src/AggregateAgentVersionRepo/aggregateAgentVersionRepoName.ts';
 import type { AggregateChain } from '../../src/AggregateChain/AggregateChain.ts';
 import {
@@ -163,6 +164,102 @@ async function alarm() {
     ),
   );
 }
+
+it('keeps delivering to both declared observers after deselecting the replacement producer', async () => {
+  const projection = (agentVersion: number) =>
+    env.AGGREGATE_AGENT_VERSION_REPO.getByName(
+      Effect.runSync(
+        aggregateAgentVersionRepoNameUtils.makeName({
+          ...ownerKey,
+          agentName: 'aggregateExpiry',
+          agentVersion,
+        }),
+      ),
+    );
+  const v1 = projection(1);
+  expect((await v1.awaitStartup()).result._tag).toBe('Success');
+  await change('arv_1', now + 1000);
+  Reflect.set(system.aggregateAgents.agentAccount.aggregateExpiry, 'active', 2);
+  const catalog = env.AGENT_TEST_SYSTEM_REPO.getByName(ownerKey.systemId);
+  expect(
+    (await catalog.acceptFixtureSystemSpec(makeSystemSpec({ system }))).result
+      ._tag,
+  ).toBe('Success');
+  const v2 = projection(2);
+  expect((await v2.awaitStartup()).result._tag).toBe('Success');
+  const chain = await Effect.runPromise(
+    getAggregateVersionChain({ key: ownerKey }),
+  );
+  const cursors = async () => {
+    const { result } = await chain.getRepoTableRows({
+      tableName: 'agentVersionChainFanoutSubscribers',
+    });
+    if (result._tag === 'Failure') throw new Error(result.failure.message);
+    return result.success.rows
+      .map(row => [row.agentVersion, row.acknowledgedAggregateIndex])
+      .sort();
+  };
+  await expect.poll(cursors).toEqual([
+    [1, 1],
+    [2, 1],
+  ]);
+
+  Reflect.deleteProperty(
+    system.aggregateAgents.agentAccount.aggregateExpiry,
+    'active',
+  );
+  expect(
+    (await catalog.acceptFixtureSystemSpec(makeSystemSpec({ system }))).result
+      ._tag,
+  ).toBe('Success');
+
+  // Lose v1's reply after its receiving Repo committed the page.
+  const subscribe =
+    AggregateAgentVersionRepo.prototype.agentVersionChainFanoutSubscriber;
+  let loseReply = true;
+  vi.spyOn(
+    AggregateAgentVersionRepo.prototype,
+    'agentVersionChainFanoutSubscriber',
+  ).mockImplementation(function (this: AggregateAgentVersionRepo, sourceKey) {
+    const receiver = subscribe.call(this, sourceKey);
+    if (this.key.agentVersion === 1 && loseReply) {
+      const prototype: Pick<typeof receiver, 'receive'> =
+        Object.getPrototypeOf(receiver);
+      const receive = receiver.receive;
+      vi.spyOn(prototype, 'receive').mockImplementation(async page => {
+        const reply = await receive.call(receiver, page);
+        if (loseReply) throw new Error('Lost v1 projection reply');
+        return reply;
+      });
+    }
+    return receiver;
+  });
+  await change('arv_1', now + 2000, 'update');
+  await expect
+    .poll(() =>
+      Promise.all(
+        [v1, v2].map(repo =>
+          runInDurableObject(
+            repo,
+            ({ db, schema }) =>
+              db.select().from(schema.materializationHead).get()
+                ?.aggregateIndex,
+          ),
+        ),
+      ),
+    )
+    .toEqual([2, 2]);
+  await expect.poll(cursors).toEqual([
+    [1, 1],
+    [2, 2],
+  ]);
+  loseReply = false;
+  await chain.onAlarm();
+  await expect.poll(cursors).toEqual([
+    [1, 2],
+    [2, 2],
+  ]);
+});
 
 it('initializes existing rows, replaces keyed deadlines, and stages under its own Agent identity', async () => {
   await change('arv_1', now + 1000);

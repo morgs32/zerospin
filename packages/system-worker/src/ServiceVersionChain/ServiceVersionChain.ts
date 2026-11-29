@@ -35,6 +35,7 @@ import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
 } from '../runWorkerInvocation/runWorkerInvocation.js';
+import { ServiceAgentProjectionKeySchema } from '../ServiceAgentVersionRepo/serviceAgentVersionRepoName.js';
 import { serviceChainNameUtils } from '../ServiceChain/serviceChainName.js';
 import { genesisDispositionChainHash } from '../serviceDispositionChainHash/serviceDispositionChainHash.js';
 import {
@@ -283,15 +284,18 @@ export class ServiceVersionChain extends makeMigratableDORepo(
       Effect.succeed({ agentName, agentVersion }),
     subscriberKeyFromIdentity: identity =>
       Effect.succeed({ ...this.key, ...identity }),
-    subscriberKeySchema: Schema.Struct({
-      systemId: Schema.String,
-      serviceName: Schema.String,
-      serviceVersion: VersionSchema,
-      agentName: Schema.String,
-      agentVersion: VersionSchema,
-    }),
+    subscriberKeySchema: ServiceAgentProjectionKeySchema,
     readPage: page => this.#readPage(page),
     getRepo: getServiceAgentVersionRepo,
+    ...(this.env.ZEROSPIN_AGENT_PROJECTION_DELIVERY
+      ? {
+          deliverPage: (key, page) =>
+            this.env.ZEROSPIN_AGENT_PROJECTION_DELIVERY!.receiveService(
+              key,
+              page,
+            ),
+        }
+      : {}),
   });
 
   get agentVersionRepoFanout(): IFanoutQueue<

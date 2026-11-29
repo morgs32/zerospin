@@ -16,6 +16,7 @@ import { bootstrapRecord } from './utils/bootstrapRecord.js';
 import { loadDeploymentProject } from './utils/loadDeploymentProject.js';
 import { openDeploymentCloudflare } from './utils/openDeploymentCloudflare.js';
 import { openWranglerDeploymentWorkspace } from './utils/openWranglerDeploymentWorkspace.js';
+import { agentWorkerName } from './utils/planAgentWorkers.js';
 import { prepareAgentWorker } from './utils/prepareAgentWorker.js';
 import { prepareSystemWorkerCandidate } from './utils/prepareSystemWorkerCandidate.js';
 import { promoteSystemWorkerUpdate } from './utils/promoteSystemWorkerUpdate.js';
@@ -48,7 +49,7 @@ export const deployWranglerFn = makeFn('deployWranglerFn')(
     if (
       !/^[a-z][a-z0-9-]*$/.test(systemName) ||
       workerName.length > 63 ||
-      workerName !== systemName + '-zerospin'
+      workerName !== `${project.instanceId}--${systemName}-zerospin`
     ) {
       return yield* makeZerospinError({
         code: 'zerospin-worker-name-invalid',
@@ -179,7 +180,7 @@ export const deployWranglerFn = makeFn('deployWranglerFn')(
         );
         progress('Preflight passed', 'Retained SystemSpec is compatible.');
 
-        const { candidate, promotion, agent, ownerPins, owners } =
+        const { candidate, promotion, agents, namespaces, ownerPins } =
           yield* Effect.gen(function* () {
             if (priorTraffic?.phase === 'promote') {
               const preparation = priorTraffic.preparation;
@@ -198,25 +199,41 @@ export const deployWranglerFn = makeFn('deployWranglerFn')(
                 workspace,
                 serving.versionId,
               );
-              const agentWorker = yield* prepareAgentWorker(
-                workspace,
-                bindings,
-                false,
-              );
-              const agent = yield* agentWorker.stage(
-                yield* agentWorker.provision,
-                [],
-                {
-                  versionId: preparation.agentVersionId,
-                  priorDeploymentId: preparation.agentPriorDeploymentId,
-                },
+              const agents = yield* Effect.forEach(preparation.agents, saved =>
+                Effect.gen(function* () {
+                  if (
+                    saved.scriptName !==
+                    agentWorkerName(
+                      project.instanceId,
+                      project.systemSpec.systemName,
+                      saved.agent,
+                    )
+                  ) {
+                    return yield* makeZerospinError(
+                      'zerospin-system-traffic-record-invalid',
+                    );
+                  }
+                  const worker = yield* prepareAgentWorker(
+                    workspace,
+                    bindings,
+                    {
+                      ...saved,
+                      added: false,
+                    },
+                  );
+                  return yield* worker.stage(
+                    yield* worker.provision,
+                    [],
+                    saved,
+                  );
+                }),
               );
               return {
                 candidate: { workerName, versionId: serving.versionId },
                 promotion: serving.deployment,
-                agent,
+                agents,
+                namespaces: preparation.namespaces,
                 ownerPins: preparation.ownerReleases,
-                owners: undefined,
               };
             }
             const prepared = yield* prepareSystemWorkerCandidate(
@@ -235,8 +252,8 @@ export const deployWranglerFn = makeFn('deployWranglerFn')(
               {
                 specHash: project.systemSpec.hash,
                 ownerReleases: prepared.ownerPins,
-                agentVersionId: prepared.agent.versionId,
-                agentPriorDeploymentId: prepared.agent.priorDeploymentId,
+                namespaces: prepared.namespaces,
+                agents: prepared.agents.map(agent => agent.preparation),
               },
             );
             promotedVersion = candidate.versionId;
@@ -254,8 +271,7 @@ export const deployWranglerFn = makeFn('deployWranglerFn')(
           workspace,
           candidate,
           ownerPins,
-          agent,
-          owners,
+          namespaces,
         );
         yield* systemApi.acceptSystemSpec({
           expectedVersionId: candidate.versionId,
@@ -265,7 +281,9 @@ export const deployWranglerFn = makeFn('deployWranglerFn')(
           'SystemRepo accepted version ' + candidate.versionId + '.',
         );
         yield* awaitSystemRepoVersion(systemApi, candidate);
-        yield* agent.activate;
+        yield* Effect.forEach(agents, agent => agent.activate, {
+          discard: true,
+        });
         yield* systemApi
           .initialize({ expectedVersionId: candidate.versionId })
           .pipe(
@@ -293,6 +311,9 @@ export const deployWranglerFn = makeFn('deployWranglerFn')(
               ' during initialization.',
           });
         }
+        yield* Effect.forEach(agents, agent => agent.verifyServing, {
+          discard: true,
+        });
         if (firstDeploy) {
           yield* runWranglerCommand(workspace, ['triggers', 'deploy'], {
             writesCloudflare: true,

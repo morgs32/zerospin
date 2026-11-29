@@ -25,6 +25,26 @@ import type { SystemRepo } from '../SystemRepo.js';
 /** Namespace names stay explicit so deriving the base never inspects its subclasses. */
 declare global {
   namespace Cloudflare {
+    interface Env {
+      [name: `AGGREGATE_AGENT_NODE_REPO__${string}`]:
+        | IDORepoNamespaces['AGGREGATE_AGENT_NODE_REPO']
+        | undefined;
+      [name: `AGGREGATE_AGENT_VERSION_REPO__${string}`]:
+        | IDORepoNamespaces['AGGREGATE_AGENT_VERSION_REPO']
+        | undefined;
+      [name: `AGGREGATE_AGENT_VERSION_CHAIN__${string}`]:
+        | IDORepoNamespaces['AGGREGATE_AGENT_VERSION_CHAIN']
+        | undefined;
+      [name: `SERVICE_AGENT_NODE_REPO__${string}`]:
+        | IDORepoNamespaces['SERVICE_AGENT_NODE_REPO']
+        | undefined;
+      [name: `SERVICE_AGENT_VERSION_REPO__${string}`]:
+        | IDORepoNamespaces['SERVICE_AGENT_VERSION_REPO']
+        | undefined;
+      [name: `SERVICE_AGENT_VERSION_CHAIN__${string}`]:
+        | IDORepoNamespaces['SERVICE_AGENT_VERSION_CHAIN']
+        | undefined;
+    }
     interface IDORepoNamespaces {
       SYSTEM_REPO: {
         getByName(

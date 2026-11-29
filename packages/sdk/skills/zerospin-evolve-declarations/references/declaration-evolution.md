@@ -267,7 +267,7 @@ Source basis: current framework source; `packages/core/src/models/make/makeModel
 
 An Agent release binds one exact owner name/version and serves as its own session
 definition. Register it in `aggregateAgents[aggregateName][agentName]` or
-`serviceAgents[serviceName][agentName]` with `{ releases, active }`. Replacing an
+`serviceAgents[serviceName][agentName]` with a `releases` registry and an optional `active` version. Omit `active` to stop automation while keeping declared releases observable. Replacing an
 Agent does not require a new owner composition. The owner declares every granted
 contract; a permission-neutral `contracts` registry adds no System grant.
 

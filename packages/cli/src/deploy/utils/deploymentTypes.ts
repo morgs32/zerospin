@@ -8,6 +8,7 @@ import type {
 
 export interface IDeploymentProject {
   cwd: string;
+  instanceId: string;
   wranglerBinPath: string;
   generatedConfig: ReturnType<typeof makeWranglerConfig>;
   configModulePath: string;

@@ -7,7 +7,7 @@ import { describe, expect, it } from '@effect/vitest';
 import Seed from '@zerospin/cli/dist/commands/seed.js';
 import type { ILoadConfigResults } from '@zerospin/cli/dist/deploy/loadConfigFn.js';
 import {
-  configureAgentPlacement,
+  aggregateAgentBindings,
   makeAgentWranglerConfig,
   makeOwnerReleaseWranglerConfig,
   makeWranglerConfig,
@@ -203,7 +203,9 @@ it('places Repo namespaces on the configured System, owner and Agent Workers', a
         config,
         main: `./${environment}-worker.ts`,
         configModulePath: './zerospin.config.ts',
-        environment,
+        ...(environment === 'production'
+          ? { environment, instanceId: 'test' }
+          : { environment }),
       });
       const expectedBindings =
         environment === 'production'
@@ -247,14 +249,14 @@ it('places Repo namespaces on the configured System, owner and Agent Workers', a
       if (environment === 'production') {
         const agent = makeAgentWranglerConfig({
           stable: generated,
-          main: './agent-worker.ts',
-          configModulePath: './zerospin.config.ts',
+          name: 'test--bindings--aggregate--account--purchases',
+          localBindings: aggregateAgentBindings,
+          main: './purchases.js',
+          configModulePath: './purchases.config.js',
           application: undefined,
         });
-        const separate = configureAgentPlacement(generated, 'separate');
-        const bootstrap = configureAgentPlacement(generated, 'bootstrap');
         const agentNamespaces = bindings.filter(binding =>
-          binding.name.includes('_AGENT_'),
+          binding.name.startsWith('AGGREGATE_AGENT_'),
         );
         const roots = generated.durable_objects.bindings.filter(binding =>
           ['SYSTEM_REPO', 'AGGREGATE_CHAIN', 'SERVICE_CHAIN'].includes(
@@ -262,7 +264,9 @@ it('places Repo namespaces on the configured System, owner and Agent Workers', a
           ),
         );
         expect(generated.alias).toBeUndefined();
-        expect(agent.name).toBe('bindings-zerospin-agents');
+        expect(agent.name).toBe(
+          'test--bindings--aggregate--account--purchases',
+        );
         expect(agent.durable_objects.bindings).toEqual(
           expect.arrayContaining([
             ...agentNamespaces,
@@ -272,22 +276,9 @@ it('places Repo namespaces on the configured System, owner and Agent Workers', a
             })),
           ]),
         );
-        expect(separate.durable_objects.bindings).toEqual(
-          expect.arrayContaining([
-            ...bootstrap.durable_objects.bindings,
-            ...agentNamespaces.map(binding => ({
-              ...binding,
-              script_name: agent.name,
-            })),
-          ]),
-        );
-        expect(bootstrap.durable_objects.bindings).toEqual(
-          generated.durable_objects.bindings,
-        );
         expect(Object.keys(agent.exports).sort()).toEqual(
           agentNamespaces.map(binding => binding.class_name).sort(),
         );
-        expect(separate.exports).toEqual(bootstrap.exports);
         for (const { release, family } of [
           {
             release: { aggregateName: 'account', aggregateVersion: 1 },
@@ -311,7 +302,7 @@ it('places Repo namespaces on the configured System, owner and Agent Workers', a
               binding.name.includes('_VERSION_'),
           );
           expect(owner.durable_objects.bindings).toHaveLength(
-            owned.length + roots.length + agentNamespaces.length,
+            owned.length + roots.length,
           );
           expect(owner.durable_objects.bindings).toEqual(
             expect.arrayContaining([
@@ -320,15 +311,17 @@ it('places Repo namespaces on the configured System, owner and Agent Workers', a
                 ...binding,
                 script_name: generated.name,
               })),
-              ...agentNamespaces.map(binding => ({
-                ...binding,
-                script_name: agent.name,
-              })),
             ]),
           );
           expect(Object.keys(owner.exports).sort()).toEqual(
             owned.map(binding => binding.class_name).sort(),
           );
+          expect(owner.services).toContainEqual({
+            binding: 'ZEROSPIN_AGENT_PROJECTION_DELIVERY',
+            service: generated.name,
+            entrypoint: 'AgentProjectionDelivery',
+            props: { systemId: 'sys_bindings', ...release },
+          });
           expect(owner.vars.ZEROSPIN_OWNER_RELEASE).toEqual(release);
           expect(owner).not.toHaveProperty('alias.config');
         }
@@ -359,7 +352,11 @@ it('adds application Wrangler bindings without replacing framework configuration
     ...wrangler,
     vars: { ...wrangler.vars, ZEROSPIN_ENVIRONMENT: 'dev' },
   });
-  const stable = makeWranglerConfig({ ...props, environment: 'production' });
+  const stable = makeWranglerConfig({
+    ...props,
+    environment: 'production',
+    instanceId: 'test',
+  });
   expect(stable).not.toHaveProperty('r2_buckets');
   expect(stable).not.toHaveProperty('send_email');
   expect(stable.vars).not.toHaveProperty('FROM');
@@ -396,6 +393,7 @@ it('adds application Wrangler bindings without replacing framework configuration
         wrangler: { ...wrangler, send_email: [{ name: 'BUCKET' }] },
       },
       environment: 'production',
+      instanceId: 'test',
     }),
   ).toThrow(/binding "BUCKET"/);
 });
@@ -414,6 +412,7 @@ it('rejects routing settings in application Wrangler configuration', () => {
         main: 'worker.ts',
         configModulePath: 'zerospin.config.ts',
         environment: 'production',
+        instanceId: 'test',
       }),
     ).toThrow(`System Wrangler configuration cannot set "${field}".`);
   }

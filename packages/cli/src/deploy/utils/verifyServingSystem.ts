@@ -57,8 +57,8 @@ export const verifyServingSystem = Effect.fn('verifyServingSystem')(function* (
         '.',
     });
   }
-  const { url, preflight, acceptedOwnerReleases } = yield* Effect.gen(
-    function* () {
+  const { url, preflight, acceptedOwnerReleases, incumbentSystemSpec } =
+    yield* Effect.gen(function* () {
       const url = yield* openRemoteWorkerBinding(workspace, {
         service: workerName,
       });
@@ -113,23 +113,33 @@ export const verifyServingSystem = Effect.fn('verifyServingSystem')(function* (
           project.generatedConfig.vars.ZEROSPIN_SYSTEM_ID,
         );
       }
-      return { url, preflight, acceptedOwnerReleases };
-    },
-  ).pipe(
-    Effect.mapError(cause =>
-      makeZerospinError({
-        code: 'zerospin-deployment-preflight-rejected',
-        message:
-          workerName +
-          ' deployment ' +
-          deployment.id +
-          ' version ' +
-          versionId +
-          ' did not verify System identity or retained compatibility.',
-        cause: prettyUnknownFailure(cause),
-      }),
-    ),
-  );
+      const incumbentSystemSpec = yield* Schema.decodeUnknownEffect(
+        Schema.NullOr(SystemSpecSchema),
+      )(preflight.incumbentSystemSpec).pipe(
+        Effect.mapError(() =>
+          makeZerospinError({
+            code: 'zerospin-deployment-preflight-rejected',
+            message:
+              'The serving SystemRepo did not attest its current SystemSpec.',
+          }),
+        ),
+      );
+      return { url, preflight, acceptedOwnerReleases, incumbentSystemSpec };
+    }).pipe(
+      Effect.mapError(cause =>
+        makeZerospinError({
+          code: 'zerospin-deployment-preflight-rejected',
+          message:
+            workerName +
+            ' deployment ' +
+            deployment.id +
+            ' version ' +
+            versionId +
+            ' did not verify System identity or retained compatibility.',
+          cause: prettyUnknownFailure(cause),
+        }),
+      ),
+    );
   const current = (yield* readWorkerDeployment(workspace)).deployment;
   if (preflight.versionId !== versionId || current?.id !== deployment.id) {
     return yield* makeZerospinError({
@@ -151,6 +161,7 @@ export const verifyServingSystem = Effect.fn('verifyServingSystem')(function* (
     url,
     versionId,
     bootstrap: preflight.bootstrap,
+    incumbentSystemSpec,
     acceptedOwnerReleases,
   };
 });

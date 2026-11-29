@@ -1,6 +1,30 @@
 import { makeZerospinError } from '@zerospin/error';
+import { mapValues } from 'es-toolkit';
 
-import type { ISystem } from '../system/types.ts';
+import type { IAgentRegistry, ISystem } from '../system/types.ts';
+
+export function getSelectedAgentRelease<RELEASE>(
+  registry: IAgentRegistry<RELEASE> | undefined,
+) {
+  return registry?.active === undefined
+    ? undefined
+    : registry.releases[registry.active];
+}
+
+export function getSelectedAgentReleases<RELEASE>(
+  registries: Readonly<Record<string, IAgentRegistry<RELEASE>>>,
+) {
+  const selected: Record<string, RELEASE> = Object.create(null);
+  mapValues(registries, (registry, agentName) => {
+    if (registry.active === undefined) return;
+    const agent = registry.releases[registry.active];
+    if (agent === undefined) {
+      throw new Error('Selected Agent release is not registered');
+    }
+    selected[agentName] = agent;
+  });
+  return selected;
+}
 
 export function getAggregateAgentRelease(
   system: Pick<ISystem, 'aggregateAgents'>,

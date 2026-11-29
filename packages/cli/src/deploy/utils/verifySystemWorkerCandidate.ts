@@ -1,6 +1,7 @@
 import { hashSystemSpec } from '@zerospin/core/system/hashSystemSpec';
 import {
   getOwnerReleaseBindingName,
+  getOwnerReleaseWorkerName,
   type IOwnerReleaseIdentity,
 } from '@zerospin/core/system/ownerReleaseDeployment';
 import { makeZerospinError } from '@zerospin/error';
@@ -15,8 +16,9 @@ import {
   listOwnerReleasePins,
   openCandidateSystemApi,
 } from './openCandidateSystemApi.js';
-import type { prepareSystemWorkerCandidate } from './prepareSystemWorkerCandidate.js';
+import { requireNamespace } from './prepareAgentWorker.js';
 import { readWorkerVersionBindings } from './readWorkerVersionBindings.js';
+import type { INamespaceAttestation } from './systemTrafficRecord.js';
 
 export const verifySystemWorkerCandidate = Effect.fn(
   'verifySystemWorkerCandidate',
@@ -24,19 +26,35 @@ export const verifySystemWorkerCandidate = Effect.fn(
   workspace: IWranglerDeploymentWorkspace,
   candidate: Pick<ICandidateDeployment, 'workerName' | 'versionId'>,
   ownerPins: readonly IOwnerReleaseIdentity[],
-  agent: Effect.Success<
-    ReturnType<typeof prepareSystemWorkerCandidate>
-  >['agent'],
-  owners?: Effect.Success<
-    ReturnType<typeof prepareSystemWorkerCandidate>
-  >['owners'],
+  namespaces: readonly INamespaceAttestation[],
 ) {
   const candidateBindings = yield* readWorkerVersionBindings(
     workspace,
     candidate.versionId,
   );
-  if (owners) yield* owners.verifyCandidateBindings(candidateBindings);
-  yield* agent.verifyStableBindings(candidateBindings);
+  for (const { release } of ownerPins) {
+    const binding = candidateBindings.find(
+      entry => entry.name === getOwnerReleaseBindingName(release),
+    );
+    const service = getOwnerReleaseWorkerName(candidate.workerName, release);
+    if (
+      binding?.type !== 'service' ||
+      binding.service !== service ||
+      (binding.environment ?? 'production') !== 'production' ||
+      (binding.entrypoint ?? 'default') !== 'default'
+    ) {
+      return yield* makeZerospinError({
+        code: 'zerospin-owner-release-binding-changed',
+        message: `The promoted SystemWorker does not bind the expected owner Worker ${service}.`,
+      });
+    }
+  }
+  yield* Effect.forEach(
+    namespaces,
+    namespace =>
+      requireNamespace(candidateBindings, namespace, candidate.workerName),
+    { discard: true },
+  );
   const { systemApi, url, readOwnerReleaseBinding } =
     yield* openCandidateSystemApi(workspace, candidate);
   const preflight = yield* systemApi.preflightDeployment({

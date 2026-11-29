@@ -41,17 +41,17 @@ completion and does not count submitted commands.
 
 Run `zerospin deploy` from the backend project on your laptop with your
 Cloudflare credentials. Run one deploy at a time. The CLI derives the
-System Worker name from the authored System name in the selected account
+SystemWorker name from the environment’s stable `ZEROSPIN_INSTANCE_ID` and authored System name
 and verifies the serving Worker's identity. On the first deploy, it uploads
 an ingress-closed System Worker after Cloudflare confirms that the Worker is
 absent.
 
 The CLI checks retained declarations and namespace bindings before publishing
 release Workers. It stages the candidate at 0%, verifies the exact Worker
-versions and bindings, and asks the candidate to accept its SystemSpec. It
-rechecks the staged deployment immediately before promoting the candidate.
+deployment and promotes the candidate. It verifies the serving version and
+owner bindings before asking SystemRepo to accept its SystemSpec.
 
-A fresh self-hosted System gives `AgentWorker` the Agent Node namespaces.
+Each Agent receives an independently deployed AgentWorker with its own Node and projection namespaces.
 Redeploys keep the serving placement and namespace IDs. After promotion the
 CLI verifies the executing SystemRepo version, finishes AgentWorker activation,
 and initializes the System. The first deploy opens ingress after initialization.

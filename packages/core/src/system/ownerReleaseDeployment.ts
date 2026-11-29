@@ -65,3 +65,13 @@ export function getOwnerReleaseWorkerName(
   const suffix = '-release-' + digest.slice(0, 24);
   return stableWorkerName.slice(0, 63 - suffix.length) + suffix;
 }
+
+/** The class binding identifies the family; owner and Agent names identify its placement. */
+export function getAgentNamespaceBindingName<BINDING extends string>(
+  namespace: BINDING,
+  ownerName: string,
+  agentName: string,
+) {
+  const digest = sha256(JSON.stringify([ownerName, agentName]));
+  return `${namespace}__${digest.toUpperCase()}` as const;
+}

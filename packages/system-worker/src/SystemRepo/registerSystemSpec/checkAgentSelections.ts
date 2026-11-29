@@ -76,7 +76,7 @@ export const checkAgentSelections = Effect.fn(
       message: 'The retained catalog does not identify its current SystemSpec.',
     });
   }
-  if (incumbent?.hash === candidate.hash) return;
+  if (incumbent?.hash === candidate.hash) return incumbent;
   yield* checkSelections(
     candidate.aggregateAgents,
     incumbent?.aggregateAgents,
@@ -87,4 +87,5 @@ export const checkAgentSelections = Effect.fn(
     incumbent?.serviceAgents,
     retained.map(spec => spec.serviceAgents),
   );
+  return incumbent;
 });

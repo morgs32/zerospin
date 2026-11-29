@@ -3,7 +3,6 @@ import type {
   IDbConfig,
   IDbConfigSchema,
 } from '@zerospin/core/drizzle/types';
-import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import type {
   IRepoTableData,
   IRepoType,
@@ -34,6 +33,7 @@ import type {
 } from '../runWorkerInvocation/runWorkerInvocation.js';
 import { registerRepoWithSystem } from '../SystemRepo/registerRepo/registerRepoWithSystem.js';
 import { validateRepoSystemId } from '../SystemRepo/registerRepo/validateRepoSystemId.js';
+import { getAuthoredSystemSpecHash } from '../workerConfiguration/workerConfiguration.js';
 
 import { awaitStartup } from './awaitStartup/awaitStartup.js';
 import { bindRepoNamespace } from './bindRepoNamespace.js';
@@ -301,7 +301,7 @@ export function makeDORepo<
               systemSpecHash:
                 'getSystemSpecHash' in props
                   ? props.getSystemSpecHash()
-                  : makeSystemSpec({ system: props.system }).hash,
+                  : getAuthoredSystemSpecHash(props.system),
               ...(agentInstallation === undefined ? {} : { agentInstallation }),
             });
           }

@@ -25,7 +25,9 @@ export const preflightAcceptedSystemSpec = Effect.fn(
   const columns = db.all<{ name: string }>(
     sql`PRAGMA table_info(acceptedSystemSpecs)`,
   );
-  if (columns.length === 0) return [];
+  if (columns.length === 0) {
+    return { acceptedOwnerReleases: [], incumbentSystemSpec: null };
+  }
   if (!columns.some(column => column.name === 'ownerReleases')) {
     return yield* makeZerospinError({
       code: 'system-spec-invalid',
@@ -75,11 +77,15 @@ export const preflightAcceptedSystemSpec = Effect.fn(
         message: 'The retained catalog predates the current SystemSpec hash.',
       });
     }
-    yield* checkAgentSelections(
+    const incumbent = yield* checkAgentSelections(
       incoming,
       retained,
       readCurrentSystemSpecHash(db),
     );
+    return {
+      acceptedOwnerReleases: [...acceptedPins.values()],
+      incumbentSystemSpec: incumbent ?? null,
+    };
   }
-  return [...acceptedPins.values()];
+  return { acceptedOwnerReleases: [], incumbentSystemSpec: null };
 });

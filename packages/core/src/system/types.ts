@@ -42,7 +42,7 @@ export type ISystemId = IInferIdFromAbbreviation<'sys'>;
 export type ISystemSpec = typeof SystemSpecSchema.Type;
 export type IAgentRegistry<RELEASE> = Readonly<{
   releases: Readonly<Record<number, RELEASE>>;
-  active: number;
+  active?: number;
 }>;
 export type IAggregateAgents = Readonly<
   Record<

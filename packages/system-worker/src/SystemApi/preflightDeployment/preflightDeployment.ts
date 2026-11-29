@@ -56,7 +56,7 @@ export const preflightDeployment = rpcMethod({
             'The serving SystemRepo could not read its retained catalog.',
         }),
     });
-    const acceptedOwnerReleases = yield* readRpcEnvelope(preflight);
+    const catalog = yield* readRpcEnvelope(preflight);
     const branchCheckpointStorage = yield* Effect.tryPromise({
       try: () => repo.hasAggregateBranchCheckpointStorage(),
       catch: () =>
@@ -101,7 +101,7 @@ export const preflightDeployment = rpcMethod({
       bootstrap: env.ZEROSPIN_DEPLOYMENT_BOOTSTRAP === true,
       supportsAggregateBranchCheckpoints: true as const,
       supportsServiceBranchPaging: true as const,
-      acceptedOwnerReleases,
+      ...catalog,
     };
   },
   {

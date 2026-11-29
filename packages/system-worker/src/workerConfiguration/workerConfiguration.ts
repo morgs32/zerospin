@@ -7,7 +7,11 @@ import {
   type IOwnerReleaseIdentity,
 } from '@zerospin/core/system/ownerReleaseDeployment';
 import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
-import type { ISystemConfig, ISystemSpec } from '@zerospin/core/system/types';
+import type {
+  ISystem,
+  ISystemConfig,
+  ISystemSpec,
+} from '@zerospin/core/system/types';
 import { NanoIdFactory } from '@zerospin/core/utils/NanoIdFactory';
 import { UlidMonotonicFactory } from '@zerospin/core/utils/UlidMonotonicFactory';
 import { env } from 'cloudflare:workers';
@@ -53,6 +57,13 @@ export function requireAuthoredWorkerConfig(): ISystemConfig {
     throw new Error('Worker does not have an authored release');
   }
   return authoredConfig;
+}
+
+/** Independently built modules register with their deployment's complete accepted hash. */
+export function getAuthoredSystemSpecHash(system: ISystem) {
+  return authoredConfig?.system === system && registrationSpecHash !== undefined
+    ? registrationSpecHash
+    : makeSystemSpec({ system }).hash;
 }
 
 /** Physical release namespaces resolve the configured release after module evaluation. */

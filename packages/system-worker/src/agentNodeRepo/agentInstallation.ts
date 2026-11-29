@@ -27,7 +27,7 @@ function resolveSelectedInstallation<A, B>(
   registry: IAgentRegistry<A> | undefined,
   installation: (agent: A) => B,
 ): Effect.Effect<B | null, IZerospinError<'agent-owner-unavailable'>> {
-  if (registry === undefined) return Effect.succeed(null);
+  if (registry?.active === undefined) return Effect.succeed(null);
   const agent = registry.releases[registry.active];
   if (agent === undefined) {
     return Effect.fail(makeZerospinError('agent-owner-unavailable'));

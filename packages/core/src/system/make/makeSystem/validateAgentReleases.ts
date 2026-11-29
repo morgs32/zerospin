@@ -60,7 +60,10 @@ export type ICheckedAgentGrants<
 export function validateAgentReleases(system: ISystem): void {
   mapValues(system.aggregateAgents, (agents, aggregateName) =>
     mapValues(agents, (registry, agentName) => {
-      if (registry.releases[registry.active] === undefined) {
+      if (
+        registry.active !== undefined &&
+        registry.releases[registry.active] === undefined
+      ) {
         throw new Error('Selected Aggregate Agent is not registered');
       }
       mapValues(registry.releases, (agent, version) => {
@@ -84,7 +87,10 @@ export function validateAgentReleases(system: ISystem): void {
   );
   mapValues(system.serviceAgents, (agents, serviceName) =>
     mapValues(agents, (registry, agentName) => {
-      if (registry.releases[registry.active] === undefined) {
+      if (
+        registry.active !== undefined &&
+        registry.releases[registry.active] === undefined
+      ) {
         throw new Error('Selected Service Agent is not registered');
       }
       mapValues(registry.releases, (agent, version) => {

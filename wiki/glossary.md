@@ -1964,7 +1964,7 @@ in owner-scoped `agentVersions`; executable functions remain native declarations
 ## Agent Node selection
 
 `system.aggregateAgents[aggregateName][agentName]` or
-`system.serviceAgents[serviceName][agentName]` contains `{ releases, active }`.
+`system.serviceAgents[serviceName][agentName]` contains `releases` and an optional `active` version. Omitting `active` stops automation while keeping the declared releases observable.
 The active Agent carries its exact owner binding. Observable projections remain
 independent of automation selection. Deleting the declaration stops callbacks and abandons pending command deliveries.
 Registration retires a removed or replaced version permanently. Selecting the same

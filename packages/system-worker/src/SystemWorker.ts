@@ -13,6 +13,7 @@ if (!env.ZEROSPIN_SECRET_KEY || !env.ZEROSPIN_PUBLISHABLE_KEY) {
   );
 }
 
+export { AgentProjectionDelivery } from './AgentProjectionDelivery.js';
 export { AggregateChain } from './AggregateChain/AggregateChain.js';
 export { ServiceChain } from './ServiceChain/ServiceChain.js';
 export { SystemRepo } from './SystemRepo/SystemRepo.js';

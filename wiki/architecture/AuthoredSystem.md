@@ -844,9 +844,9 @@ sources:
   - path: packages/system-worker/src/makeOutboxSubscriber/makeOutboxSubscriber.ts
     sha: 16cd1a8e9668c87879dcf7770ab6ca3fd67c23b9
     lines: 1-87
-  - path: examples/shopping/src/zerospin/agents/purchasesAgentV1.ts
-    sha: 8f63312235c3fccc09191c4db4c81a8fcb65259b
-    lines: 1-34
+  - path: examples/shopping/src/zerospin/agents/purchasesAgent.ts
+    sha: c72f83f7fa608618cfccbd8da45daa61ffed25a5
+    lines: 1-43
   - path: examples/shopping/src/zerospin/system.ts
     sha: 6a247d78db5df8f75acf22c37c5e9373a0ef83a5
     lines: 1-23
@@ -2915,7 +2915,7 @@ without an application Actor.
 - [`userAggregateReleaseV1.ts:15-35`](../../examples/shopping/src/zerospin/aggregates/user/userAggregateReleaseV1.ts#L15-L35) — registers ordinary programs directly beside commitment/quotation/payment external commands and binds `userActorV1`.
 - [`shopperSessionDefinition.ts`](../../examples/shopping/src/zerospin/shopperSessionDefinition.ts) — selects User and actor `1` for the shopper Session.
 - [`promotionServiceReleaseV1.ts:13-27`](../../examples/shopping/src/zerospin/services/promotion/promotionServiceReleaseV1.ts#L13-L27) — registers the current reservation lifecycle and administrative release contract at revision `1`.
-- [`purchasesAgentV1.ts:16-34`](../../examples/shopping/src/zerospin/agents/purchasesAgentV1.ts#L16-L34) — declares Purchases Agent release `1` behaviors and capabilities.
+- [`purchasesAgent.ts`](../../examples/shopping/src/zerospin/agents/purchasesAgent.ts) — declares purchases@1 and purchases@2 against user@1.
 
 Aggregate versions expose their named definitions through `actors`. Each actor
 version declares `exposedModels` separately from its canonical query `db`, authored

@@ -17,6 +17,7 @@ import { initializeAgentNodes } from './initializeAgentNodes.js';
 export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
   function* (props: {
     systemId: string;
+    kv: DurableObjectStorage['kv'];
     db: IDb<typeof systemRepoDbConfig>;
     recoveryRegistry: Pick<IRecoveryRegistry, 'release'>;
     retryFailed?: boolean;
@@ -70,6 +71,7 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
 /** Explicit RPC initialization acquires the same recovery hold as scheduled recovery. */
 export const initialize = makeFn('SystemRepo.initialize')(function* (props: {
   systemId: string;
+  kv: DurableObjectStorage['kv'];
   db: IDb<typeof systemRepoDbConfig>;
   recoveryRegistry: Pick<IRecoveryRegistry, 'hold' | 'release'>;
 }) {

@@ -715,6 +715,10 @@ it.each([
 it('attests the serving runtime for the authenticated System and rejects a different ID', async () => {
   const api = new SystemApi(config.systemId);
   const systemSpec = makeSystemSpec({ system });
+  const repo = env.SYSTEM_REPO.getByName(config.systemId);
+  expect(
+    (await repo.registerSystemSpec({ spec: systemSpec })).result._tag,
+  ).toBe('Success');
   expect(
     (
       await api.preflightDeployment({
@@ -732,6 +736,7 @@ it('attests the serving runtime for the authenticated System and rejects a diffe
       supportsAgentVersionAdmission: true,
       supportsUserBoundActorStorage: true,
       acceptedOwnerReleases: [],
+      incumbentSystemSpec: systemSpec,
     },
   });
   expect(
@@ -1013,7 +1018,7 @@ it('freezes exact owner Worker pins at SystemSpec acceptance', async () => {
   await evictDurableObject(repo);
   expect((await repo.preflightDeployment(spec)).result).toEqual({
     _tag: 'Success',
-    success: [pin],
+    success: { acceptedOwnerReleases: [pin], incumbentSystemSpec: spec },
   });
   expect(
     (
@@ -1028,7 +1033,7 @@ it('freezes exact owner Worker pins at SystemSpec acceptance', async () => {
   });
   expect((await repo.preflightDeployment(spec)).result).toEqual({
     _tag: 'Success',
-    success: [pin],
+    success: { acceptedOwnerReleases: [pin], incumbentSystemSpec: spec },
   });
 });
 

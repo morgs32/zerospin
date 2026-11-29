@@ -17,7 +17,7 @@ const SystemPropsSchema = Schema.Struct({
         Schema.String,
         Schema.Struct({
           releases: Schema.Record(Schema.String, AggregateAgentReleaseSchema),
-          active: VersionSchema,
+          active: Schema.optionalKey(VersionSchema),
         }),
       ),
     ),
@@ -29,7 +29,7 @@ const SystemPropsSchema = Schema.Struct({
         Schema.String,
         Schema.Struct({
           releases: Schema.Record(Schema.String, ServiceAgentReleaseSchema),
-          active: VersionSchema,
+          active: Schema.optionalKey(VersionSchema),
         }),
       ),
     ),

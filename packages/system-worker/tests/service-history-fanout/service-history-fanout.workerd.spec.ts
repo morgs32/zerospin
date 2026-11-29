@@ -42,6 +42,31 @@ afterEach(async () => {
   await reset();
 });
 
+it('reports withdrawal from the current catalog only for the bound owner release', async () => {
+  const owner = {
+    systemId: 'sys_servicePublication',
+    serviceName: 'reservations',
+    serviceVersion: 1,
+  };
+  const route = env.ZEROSPIN_AGENT_PROJECTION_DELIVERY;
+  if (!route) expect.fail('Missing private projection delivery binding');
+  const key = { ...owner, agentName: 'expired', agentVersion: 1 };
+  const page = { rows: [], lastIndex: 0 };
+  await expect(route.receiveService(key, page)).resolves.toBe('withdrawn');
+  const missingVersion = { ...key };
+  Reflect.deleteProperty(missingVersion, 'agentVersion');
+  await expect(
+    async () => await route.receiveService(missingVersion, page),
+  ).rejects.toThrow('SchemaError');
+  await expect(
+    async () => await route.receiveService(key, { ...page, lastIndex: -1 }),
+  ).rejects.toThrow('SchemaError');
+  await expect(
+    (async () =>
+      await route.receiveService({ ...key, serviceVersion: 2 }, page))(),
+  ).rejects.toThrow('bound release');
+});
+
 it('enrolls an imported actor ahead of publication without advancing Archive retention', async () => {
   const history = env.SERVICE_VERSION_CHAIN.getByName(
     'svc_sys_servicePublication/reservations/1',
@@ -173,10 +198,34 @@ it('retains history while subscribers acknowledge independently and a committed 
       },
     ],
   };
+  await runInDurableObject(history, async (instance, { storage }) => {
+    const enrollment = await instance.agentVersionRepoFanout.subscribe({
+      ...key,
+      agentName: 'expired',
+      agentVersion: 1,
+      currentIndex: 0,
+    });
+    expect(enrollment.result._tag).toBe('Success');
+    storage.sql
+      .exec(`CREATE TRIGGER reject_withdrawn_ack BEFORE UPDATE ON agentVersionRepoFanoutSubscribers
+      BEGIN SELECT RAISE(ABORT, 'withdrew before delivery'); END`);
+  });
   expect(
     (await history.appendEvaluatedCommands({ commands: [command] })).result
       ._tag,
   ).toBe('Success');
+  await runInDurableObject(history, async (instance, { storage }) => {
+    await config.managedRuntime.runPromise(
+      instance.agentVersionRepoFanout.drain(),
+    );
+    storage.sql.exec('DROP TRIGGER reject_withdrawn_ack');
+    expect(
+      instance.db
+        .select()
+        .from(instance.schema.agentVersionRepoFanoutSubscribers)
+        .all(),
+    ).toEqual([]);
+  });
   expect(
     Exit.isFailure(
       await runInDurableObject(history, instance =>

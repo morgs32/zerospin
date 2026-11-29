@@ -55,7 +55,7 @@ Follow [Render system diagrams](/guides/system-diagrams) to import
 the application's server component or existing data-loading path.
 
 Register independent Agent releases in `aggregateAgents` or `serviceAgents`,
-scoped by owner and Agent name, with `{ releases, active }`. Each release binds
+scoped by owner and Agent name, with a `releases` registry and an optional `active` version. Omit `active` to stop automation while keeping declared releases observable. Each release binds
 one exact owner name/version and serves as its own session definition. Studio
 displays these declarations without opening browser Agent sessions.
 See [Shopping's registration](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/system.ts).

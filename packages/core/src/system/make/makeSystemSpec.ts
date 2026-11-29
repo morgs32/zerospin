@@ -1,6 +1,7 @@
 import { isEqual, mapValues } from 'es-toolkit';
 
 import type { IAgentReleaseSpec } from '../../agent/AgentReleaseSpecSchema.ts';
+import { getSelectedAgentReleases } from '../../agent/getAgentRelease.ts';
 import type {
   IAggregateAgentRelease,
   IServiceAgentRelease,
@@ -160,15 +161,15 @@ export function makeSystemSpec(props: { system: ISystem }): ISystemSpec {
   const body = {
     systemName: system.name,
     aggregateAgents: projectSortedRecord(system.aggregateAgents, nodes =>
-      projectSortedRecord(nodes, registry => ({
-        agentVersion: registry.active,
-        aggregateVersion: registry.releases[registry.active]!.aggregateVersion,
+      projectSortedRecord(getSelectedAgentReleases(nodes), agent => ({
+        agentVersion: agent.agentVersion,
+        aggregateVersion: agent.aggregateVersion,
       })),
     ),
     serviceAgents: projectSortedRecord(system.serviceAgents, nodes =>
-      projectSortedRecord(nodes, registry => ({
-        agentVersion: registry.active,
-        serviceVersion: registry.releases[registry.active]!.serviceVersion,
+      projectSortedRecord(getSelectedAgentReleases(nodes), agent => ({
+        agentVersion: agent.agentVersion,
+        serviceVersion: agent.serviceVersion,
       })),
     ),
     aggregates: projectSortedRecord(system.aggregates, (owner, name) => {

@@ -14,6 +14,31 @@ import type {
   IWranglerDeploymentWorkspace,
 } from './deploymentTypes.js';
 
+const AgentPreparation = Schema.Struct({
+  agent: Schema.Union([
+    Schema.Struct({
+      aggregateName: Schema.NonEmptyString,
+      agentName: Schema.NonEmptyString,
+    }),
+    Schema.Struct({
+      serviceName: Schema.NonEmptyString,
+      agentName: Schema.NonEmptyString,
+    }),
+  ]),
+  scriptName: Schema.NonEmptyString,
+  versionId: Schema.NonEmptyString,
+  priorDeploymentId: Schema.NonEmptyString,
+});
+
+const NamespaceAttestation = Schema.Struct({
+  name: Schema.NonEmptyString,
+  class_name: Schema.NonEmptyString,
+  script_name: Schema.optionalKey(Schema.NonEmptyString),
+  namespaceId: Schema.NonEmptyString,
+});
+
+export type INamespaceAttestation = typeof NamespaceAttestation.Type;
+
 export interface ISystemTrafficIntent {
   phase: 'stage' | 'promote';
   priorDeploymentId: string;
@@ -22,8 +47,8 @@ export interface ISystemTrafficIntent {
   preparation?: {
     specHash: string;
     ownerReleases: readonly IOwnerReleaseIdentity[];
-    agentVersionId: string;
-    agentPriorDeploymentId: string;
+    namespaces: readonly INamespaceAttestation[];
+    agents: readonly (typeof AgentPreparation.Type)[];
   };
 }
 
@@ -35,8 +60,8 @@ const SystemTrafficIntentSchema = Schema.Struct({
     Schema.Struct({
       specHash: Schema.NonEmptyString,
       ownerReleases: Schema.Array(OwnerReleaseIdentitySchema),
-      agentVersionId: Schema.NonEmptyString,
-      agentPriorDeploymentId: Schema.NonEmptyString,
+      namespaces: Schema.Array(NamespaceAttestation),
+      agents: Schema.Array(AgentPreparation),
     }),
   ),
   versions: Schema.Array(

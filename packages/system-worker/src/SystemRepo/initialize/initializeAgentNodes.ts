@@ -32,7 +32,17 @@ const initializeNode = Effect.fn('SystemRepo.initializeNode')(function* <E>(
   retryFailed: boolean,
   checkCurrentSelection: ReturnType<typeof requireCurrentSystemSpec>,
   removedAgentVersion: number | undefined,
+  kv: DurableObjectStorage['kv'],
+  stoppedVersionKey: string,
 ) {
+  // A later deployment may retire the private binding after the Node confirms
+  // its producer transition. A re-added installation always has a higher version.
+  if (
+    removedAgentVersion !== undefined &&
+    kv.get<number>(stoppedVersionKey) === removedAgentVersion
+  ) {
+    return null;
+  }
   const attempt = Effect.gen(function* () {
     const node = yield* getRepo;
     yield* checkCurrentSelection;
@@ -50,7 +60,7 @@ const initializeNode = Effect.fn('SystemRepo.initializeNode')(function* <E>(
   });
   // Allow the default five-minute assignment window. Retry only this specific
   // mismatch, including its constructor rejection before an RPC can respond.
-  return yield* attempt.pipe(
+  const error = yield* attempt.pipe(
     Effect.retry({
       schedule: Schedule.spaced('1 second'),
       times: 310,
@@ -61,6 +71,11 @@ const initializeNode = Effect.fn('SystemRepo.initializeNode')(function* <E>(
         error.code === 'agent-node-deployment-pending',
     }),
   );
+  if (error === null && removedAgentVersion !== undefined) {
+    yield* checkCurrentSelection;
+    kv.put(stoppedVersionKey, removedAgentVersion);
+  }
+  return error;
 });
 
 /** Initialize every selected Agent and retained Node Repo, stopping installations whose declarations were deleted. */
@@ -69,6 +84,7 @@ export const initializeAgentNodes = Effect.fn(
 )(function* (props: {
   systemId: string;
   db: IDb<typeof systemRepoDbConfig>;
+  kv: DurableObjectStorage['kv'];
   retryFailed?: boolean;
   system: ISystemSpec;
 }) {
@@ -160,7 +176,7 @@ export const initializeAgentNodes = Effect.fn(
   );
 
   const failures: string[] = [];
-  for (const key of serviceNodes.values()) {
+  for (const [repoName, key] of serviceNodes) {
     const binding =
       system.serviceAgents[key.serviceName]?.[key.agentName] ?? null;
     const error = yield* initializeNode(
@@ -173,10 +189,12 @@ export const initializeAgentNodes = Effect.fn(
             .get(key.serviceName)
             ?.get(key.agentName)
         : undefined,
+      props.kv,
+      'stopped-ServiceAgentNodeRepo:' + repoName,
     );
     if (error !== null) failures.push(`${key.agentName}: ${error}`);
   }
-  for (const key of aggregateNodes.values()) {
+  for (const [repoName, key] of aggregateNodes) {
     const binding =
       system.aggregateAgents[key.aggregateName]?.[key.agentName] ?? null;
     const error = yield* initializeNode(
@@ -189,6 +207,8 @@ export const initializeAgentNodes = Effect.fn(
             .get(key.aggregateName)
             ?.get(key.agentName)
         : undefined,
+      props.kv,
+      'stopped-AggregateAgentNodeRepo:' + repoName,
     );
     if (error !== null) failures.push(`${key.agentName}: ${error}`);
   }

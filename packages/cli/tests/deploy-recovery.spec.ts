@@ -12,6 +12,7 @@ import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import {
+  getAgentNamespaceBindingName,
   getOwnerReleaseBindingName,
   getOwnerReleaseWorkerName,
 } from '@zerospin/core/system/ownerReleaseDeployment';
@@ -35,6 +36,8 @@ import type {
 import { loadDeploymentProject } from '../dist/deploy/utils/loadDeploymentProject.js';
 import { openRemoteWorkerBinding } from '../dist/deploy/utils/openRemoteWorkerBinding.js';
 import { openWranglerDeploymentWorkspace } from '../dist/deploy/utils/openWranglerDeploymentWorkspace.js';
+import { planAgentWorkers } from '../dist/deploy/utils/planAgentWorkers.js';
+import { prepareAgentWorker } from '../dist/deploy/utils/prepareAgentWorker.js';
 import { prepareBootstrapUpload } from '../dist/deploy/utils/prepareBootstrapUpload.js';
 import { prepareOwnerReleaseBindings } from '../dist/deploy/utils/prepareOwnerReleaseBindings.js';
 import * as candidatePreparation from '../dist/deploy/utils/prepareSystemWorkerCandidate.js';
@@ -86,6 +89,7 @@ beforeEach(async () => {
   const config = makeConfig({ system, systemId: 'sys_recovery_test' });
   project = {
     cwd,
+    instanceId: 'test',
     wranglerBinPath: path.join(cwd, 'wrangler.js'),
     configModulePath,
     generatedConfig: makeWranglerConfig({
@@ -93,6 +97,7 @@ beforeEach(async () => {
       configModulePath,
       main: path.join(cwd, 'SystemWorker.js'),
       environment: 'production',
+      instanceId: 'test',
     }),
     systemSpec: makeSystemSpec({ system }),
     applicationBindings: undefined,
@@ -137,6 +142,143 @@ function runDeployment<A, E>(
     ),
   );
 }
+
+it('stages both Shopping Agents on first deployment and only purchases after replacement or withdrawal', async () => {
+  const { system } =
+    await import('../../../examples/shopping/src/zerospin/system.ts');
+  const second = makeSystemSpec({ system });
+  const first = makeSystemSpec({
+    system: makeSystem({
+      ...system,
+      aggregateAgents: {
+        user: {
+          purchases: {
+            releases: { 1: system.aggregateAgents.user.purchases.releases[1] },
+            active: 1,
+          },
+        },
+      },
+    }),
+  });
+  const removed = makeSystemSpec({
+    system: makeSystem({ ...system, aggregateAgents: {} }),
+  });
+  const observerOnly = makeSystemSpec({
+    system: makeSystem({
+      ...system,
+      aggregateAgents: {
+        user: {
+          purchases: { releases: system.aggregateAgents.user.purchases.releases },
+        },
+      },
+    }),
+  });
+  const changed = (previous: typeof first | null, next: typeof first) =>
+    planAgentWorkers('abc123', previous, next)
+      .filter(plan => plan.changed)
+      .map(plan => plan.scriptName);
+  const name = 'abc123--shopping--aggregate--user--purchases';
+  expect(changed(null, first)).toEqual([
+    name,
+    'abc123--shopping--service--promotion--reservations',
+  ]);
+  expect(changed(first, second)).toEqual([name]);
+  expect(observerOnly.aggregateAgents.user?.purchases).toBeUndefined();
+  expect(observerOnly.aggregates.user?.agentVersions.purchases).toEqual(
+    second.aggregates.user?.agentVersions.purchases,
+  );
+  expect(changed(second, observerOnly)).toEqual([name]);
+  expect(changed(observerOnly, removed)).toEqual([name]);
+  expect(changed(second, second)).toEqual([]);
+});
+
+it('reopens the saved removal candidate and recognizes its activation after a lost provider reply', async () => {
+  const agent = { aggregateName: 'user', agentName: 'purchases' };
+  const scriptName = 'test--recovery-test--aggregate--user--purchases';
+  const roots = project.generatedConfig.durable_objects.bindings.map(
+    binding => ({
+      ...binding,
+      type: 'durable_object_namespace',
+      namespace_id: 'ns-' + binding.name,
+    }),
+  );
+  const local = ['NodeRepo', 'VersionRepo', 'VersionChain'].map(suffix => {
+    const class_name = 'AggregateAgent' + suffix;
+    const name = class_name
+      .replaceAll(/(?<=[a-z])([A-Z])/g, '_$1')
+      .toUpperCase();
+    return {
+      name,
+      class_name,
+      namespace_id: 'ns-' + name,
+      type: 'durable_object_namespace',
+    };
+  });
+  const stable = [
+    ...roots,
+    ...local.map(binding => ({
+      ...binding,
+      script_name: scriptName,
+      name: getAgentNamespaceBindingName(binding.name, 'user', 'purchases'),
+    })),
+  ];
+  let versionId = 'previous';
+  let message = '';
+  let writes = 0;
+  vi.mocked(runWranglerCommand).mockImplementation((workspace, args) => {
+    expect(path.basename(workspace.configPath)).toBe(scriptName + '.json');
+    if (args[0] === 'deployments') {
+      return wranglerJson({
+        id: versionId + '-deployment',
+        created_on: '2026-11-29',
+        annotations: { 'workers/message': message },
+        versions: [{ version_id: versionId, percentage: 100 }],
+      });
+    }
+    if (args[1] === 'view') {
+      return wranglerJson({
+        id: args[2],
+        resources: {
+          bindings: [
+            ...local,
+            ...roots.map(binding => ({
+              ...binding,
+              script_name: project.generatedConfig.name,
+            })),
+          ],
+        },
+      });
+    }
+    expect(args.slice(0, 3)).toEqual(['versions', 'deploy', 'candidate@100%']);
+    versionId = 'candidate';
+    writes++;
+    message = 'zerospin-promote-' + workspace.runId;
+    return Effect.fail(makeZerospinError('zerospin-deployment-failed'));
+  });
+  await runDeployment(
+    Effect.gen(function* () {
+      const workspace = yield* openWranglerDeploymentWorkspace(project);
+      const saved = {
+        versionId: 'candidate',
+        priorDeploymentId: 'previous-deployment',
+      };
+      for (let retry = 0; retry < 2; retry++) {
+        const worker = yield* prepareAgentWorker(workspace, stable, {
+          agent,
+          scriptName,
+          added: false,
+        });
+        const staged = yield* worker.stage(yield* worker.provision, [], saved);
+        expect(
+          staged.namespaces.map(binding => binding.namespaceId),
+        ).not.toContain(undefined);
+        yield* staged.activate;
+      }
+    }),
+  );
+  expect(writes).toBe(1);
+  expect(publishWranglerWorkerVersion).not.toHaveBeenCalled();
+});
 
 it('reuses the tagged serving version on rerun after losing the upload response', async () => {
   const accountId = 'f'.repeat(32);
@@ -266,8 +408,8 @@ it('refuses promotion when the zero-traffic deployment ID has changed', async ()
           {
             specHash: project.systemSpec.hash,
             ownerReleases: [],
-            agentVersionId: 'agent-candidate',
-            agentPriorDeploymentId: 'agent-incumbent',
+            namespaces: [],
+            agents: [],
           },
         ),
       );
@@ -382,8 +524,8 @@ it.each(['ambiguous', 'incompatible incumbent', 'incompatible staged version'])(
                 preparation: {
                   specHash: project.systemSpec.hash,
                   ownerReleases: [],
-                  agentVersionId: 'agent-candidate',
-                  agentPriorDeploymentId: 'agent-incumbent',
+                  namespaces: [],
+                  agents: [],
                 },
               }
             : {}),
@@ -419,6 +561,7 @@ it.each(['ambiguous', 'incompatible incumbent', 'incompatible staged version'])(
     preflightDeployment.mockReturnValue(
       Effect.succeed({
         versionId: staged.versions[0]!.version_id,
+        incumbentSystemSpec: null,
         acceptedOwnerReleases: [],
         supportsAgentVersionAdmission: state !== 'incompatible incumbent',
         supportsUserBoundActorStorage: true,
@@ -694,8 +837,8 @@ it('recognizes the promoted SystemWorker while owner pin acceptance is pending',
     preparation: {
       specHash: project.systemSpec.hash,
       ownerReleases: [pin],
-      agentVersionId: 'agent-candidate',
-      agentPriorDeploymentId: 'agent-incumbent',
+      namespaces: [],
+      agents: [],
     },
   };
   const deployment = {
@@ -722,6 +865,7 @@ it('recognizes the promoted SystemWorker while owner pin acceptance is pending',
     supportsUserBoundActorStorage: true,
     supportsAgentVersionAdmission: true,
     supportsAggregateBranchPaging: true,
+    incumbentSystemSpec: null,
     acceptedOwnerReleases: [],
   };
   preflightDeployment
@@ -733,6 +877,7 @@ it('recognizes the promoted SystemWorker while owner pin acceptance is pending',
         supportsUserBoundActorStorage: true,
         supportsAgentVersionAdmission: true,
         supportsServiceBranchPaging: true,
+        incumbentSystemSpec: null,
         acceptedOwnerReleases: [],
       }),
     )
@@ -744,6 +889,7 @@ it('recognizes the promoted SystemWorker while owner pin acceptance is pending',
         supportsUserBoundActorStorage: true,
         supportsAgentVersionAdmission: true,
         supportsServiceBranchPaging: true,
+        incumbentSystemSpec: project.systemSpec,
         acceptedOwnerReleases: [pin],
       }),
     )
@@ -751,6 +897,7 @@ it('recognizes the promoted SystemWorker while owner pin acceptance is pending',
       Effect.succeed({
         versionId,
         bootstrap: false,
+        incumbentSystemSpec: project.systemSpec,
         acceptedOwnerReleases: [pin],
       }),
     )
@@ -762,6 +909,7 @@ it('recognizes the promoted SystemWorker while owner pin acceptance is pending',
         bootstrap: false,
         supportsServiceBranchPaging: true,
         supportsAggregateBranchCheckpoints: true,
+        incumbentSystemSpec: null,
         acceptedOwnerReleases: [],
       }),
     );
@@ -845,7 +993,21 @@ it.each(['ready', 'stale version', 'wrong owner', 'older serving layout'])(
     vi.mocked(runWranglerCommand).mockImplementation((_, args) =>
       wranglerJson(
         args[0] === 'versions'
-          ? { id: versionId, resources: { bindings: [] } }
+          ? {
+              id: versionId,
+              resources: {
+                bindings: [
+                  {
+                    type: 'service',
+                    name: getOwnerReleaseBindingName(pin.release),
+                    service: getOwnerReleaseWorkerName(
+                      candidate.workerName,
+                      pin.release,
+                    ),
+                  },
+                ],
+              },
+            }
           : calls.includes('promote')
             ? promoted
             : previous,
@@ -857,23 +1019,8 @@ it.each(['ready', 'stale version', 'wrong owner', 'older serving layout'])(
     ).mockReturnValue(
       Effect.succeed({
         ownerPins: [pin],
-        owners: {
-          publishOwnerReleases: () => Effect.succeed([pin]),
-          incumbentBindingNames: [],
-          services: [],
-          verifyCandidateBindings: () => Effect.succeed(undefined),
-        },
-        agent: {
-          versionId: 'agent-candidate',
-          priorDeploymentId: 'agent-incumbent',
-          stableConfig: project.generatedConfig,
-          service: {
-            binding: 'ZEROSPIN_AGENT_WORKER',
-            service: 'fixture-agent',
-          },
-          verifyStableBindings: () => Effect.succeed(undefined),
-          activate: Effect.succeed(undefined),
-        },
+        namespaces: [],
+        agents: [],
       }),
     );
     vi.spyOn(staging, 'stageSystemWorkerUpdate').mockReturnValue(
@@ -901,6 +1048,7 @@ it.each(['ready', 'stale version', 'wrong owner', 'older serving layout'])(
           supportsAgentVersionAdmission:
             state !== 'older serving layout' || calls.includes('promote'),
           supportsServiceBranchPaging: true,
+          incumbentSystemSpec: null,
           acceptedOwnerReleases: [],
         };
       }),
