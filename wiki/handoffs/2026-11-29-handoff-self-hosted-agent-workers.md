@@ -12,12 +12,12 @@ Design the self-hosted deployment flow for a System with two Agents. Each Agent 
 1. Morgan settled the deployment unit for both Cloud and self-hosted deployment. “AgentWorker” names the deployment. “Agent release” identifies the authored code. The [hosted decision](../../../zerospinner/wiki/handoffs/MOR-483-handoff-agent-command-admission.md#agreed-decisions) gives the rationale.
 2. The [Cloud design](../../../cloud/README.md#review-cloud-and-self-hosted-deployment-together) records the standing instruction to pause and review each divergence. The Cloud bundle contains one compiled module per Agent.
 3. Today's self-hosted CLI calls `prepareAgentWorker` to prepare one shared AgentWorker. Its `makeAgentWranglerConfig` derives one script name from the System Worker name, aliases the project configuration, and installs the Agent Durable Object bindings. The refactor is still at the design stage.
+4. Compare the candidate Agent selections with the System Instance's currently accepted SystemSpec. Stage added and replaced Agents, process removals and leave unchanged Agents alone. A retry resumes pending activation even when the specs already match. The [source review](../research/self-hosted-agent-worker-deployment.md) traces the catalog, Cloudflare version IDs, local CLI recovery record and Node initialization.
 
 ## Remaining
 
-1. Trace which declaration identifies each Agent and which bindings and Durable Object namespaces the shared deployment owns today.
-2. Sketch the underlying calls that build each Agent module, bind its dependencies and route requests to its AgentWorker. Compare the proposed flow with Cloud at each divergence.
-3. Trace replacement and removal, including what a retry observes. Establish how existing Node and projection storage would be addressed before proposing any cutover.
+1. Settle whether the first cutover must preserve populated namespaces in existing System Instances.
+2. Sketch the calls that build each Agent module and route existing callers to it, including retained owner releases and Nodes processing removal. Compare the proposed flow with Cloud at each divergence.
 
 ## Suggested skills
 
@@ -34,6 +34,5 @@ Design the self-hosted deployment flow for a System with two Agents. Each Agent 
 
 ## Open decisions
 
-1. Which parts of the Agent's identity should keep its self-hosted Worker name stable across a release replacement?
-2. Which facts determine whether a redeploy stages a new Worker version for an unchanged Agent?
-3. What should happen to state currently owned by the shared Worker at cutover? Storage resets require explicit authorization.
+1. Morgan proposed `instanceId:abc123@systemName:shopping@aggregateName:user@agentName:purchases` for the logical name, with `serviceName` for a Service Agent. The name is stable across release replacement. The source of the self-hosted Instance ID and the physical Cloudflare script-name encoding remain open.
+2. What should happen to state currently owned by the shared AgentWorker at cutover? Storage resets require explicit authorization.
