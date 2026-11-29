@@ -40,6 +40,7 @@
     "@zerospin/shapes": "workspace:*",
     "@zerospin/system-worker": "workspace:*",
     "effect": "4.0.2",
+    "es-toolkit": "1.52.0",
     "esbuild": "0.28.2",
     "eslint": "^10.3.0",
     "eslint-plugin-perfectionist": "^5.9.0",

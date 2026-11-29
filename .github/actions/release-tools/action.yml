@@ -1,0 +1,27 @@
+name: Set up release tools
+description: Install the pinned toolchain for manifest and tarball validation.
+inputs:
+  cache:
+    description: Package manager cache for the full workspace install
+    default: ''
+  registry-url:
+    description: Registry used for npm authentication
+    default: ''
+runs:
+  using: composite
+  steps:
+    - uses: pnpm/action-setup@v6
+      with:
+        run_install: false
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 24.14.1
+        package-manager-cache: false
+        cache: ${{ inputs.cache }}
+        registry-url: ${{ inputs.registry-url }}
+    # The validator must be able to explain broken workspace dependencies
+    # even when a frozen workspace installation would fail.
+    - shell: bash
+      run: |
+        version=$(node -p 'require("./package.json").devDependencies["es-toolkit"]')
+        npm install --prefix scripts --no-save --no-package-lock --ignore-scripts --no-audit --no-fund "es-toolkit@$version"

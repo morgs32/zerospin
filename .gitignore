@@ -45,7 +45,6 @@ packages/studio/storybook-static/
 !.nx/pipelines/
 .nx/pipelines/*
 !.nx/pipelines/ci.yaml
-!.nx/version-plans/
 
 # misc
 .DS_Store
