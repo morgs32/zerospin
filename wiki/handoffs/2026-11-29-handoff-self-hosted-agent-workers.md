@@ -17,9 +17,12 @@ Design the self-hosted deployment flow for a System with two Agents. Each Agent 
 6. Self-hosted `zerospin deploy` reads `ZEROSPIN_INSTANCE_ID` from the deployment environment. Staging and production each supply their own stable ID. Cloud resolves the corresponding Instance ID through its deployment key.
 7. Use the actual Cloudflare script names `{instanceId}--{systemName}--aggregate--{aggregateName}--{agentName}` and `{instanceId}--{systemName}--service--{serviceName}--{agentName}`. The double hyphen separates fields. The selected release version can change under the same script name.
 
+8. In both self-hosted Zerospin and greenfield Cloud, `AggregateAgentVersionRepo` catches up and subscribes to `AggregateVersionChain` at its committed `aggregateIndex`. The Chain pushes subsequent evaluated-command pages and advances that subscriber's `acknowledgedAggregateIndex` after its projection confirms delivery. A new Agent can enroll against an existing owner release. [Projection delivery research](../research/agent-projection-history-delivery.md)
+
 ## Remaining
 
-1. Sketch the calls that build each Agent module and route existing callers to it, including retained owner releases and Nodes processing removal. Compare the proposed flow with Cloud at each divergence.
+1. Decide how a retained `AggregateVersionChain` resolves the exact `AggregateAgentVersionRepo` across independently deployed AgentWorkers, including a declared version used only by observers.
+2. Sketch the calls that build each Agent module and reach registered Nodes processing removal. Compare the proposed flow with Cloud at each divergence.
 
 ## Suggested skills
 
