@@ -2,6 +2,9 @@ name: Check revision
 
 on:
   workflow_call:
+    secrets:
+      NX_CLOUD_ACCESS_TOKEN:
+        required: false
     inputs:
       commit:
         type: string
@@ -113,5 +116,7 @@ jobs:
     needs: checks
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.checks.outputs.version != ''
     uses: ./.github/workflows/publish-alpha.yml
+    secrets:
+      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
     with:
       commit: ${{ inputs.commit }}

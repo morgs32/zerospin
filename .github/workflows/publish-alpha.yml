@@ -2,6 +2,9 @@ name: Publish npm alpha
 
 on:
   workflow_call:
+    secrets:
+      NPM_TOKEN:
+        required: false
     inputs:
       commit:
         required: true

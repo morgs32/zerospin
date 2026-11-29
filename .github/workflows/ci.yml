@@ -45,6 +45,8 @@ jobs:
       matrix:
         commit: ${{ fromJSON(needs.revisions.outputs.commits) }}
     uses: ./.github/workflows/ci-commit.yml
+    secrets:
+      NX_CLOUD_ACCESS_TOKEN: ${{ secrets.NX_CLOUD_ACCESS_TOKEN }}
     with:
       commit: ${{ matrix.commit }}
 
