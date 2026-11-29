@@ -234,6 +234,12 @@ the same deploy.
 
 [Deployment workflow](architecture/AuthoredSystem.md#zerospin-deploy)
 
+## AgentWorker
+
+In the agreed deployment design, the independently deployed Cloudflare Worker for one named Agent of an Aggregate or Service in a System Instance. Selecting a new Agent release updates the same named script.
+
+[Deployment decision and script names](handoffs/2026-11-29-handoff-self-hosted-agent-workers.md#done)
+
 ## Agent Worker preparation
 
 Uploading the next Agent Worker version and verifying its namespace bindings

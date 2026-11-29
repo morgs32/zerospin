@@ -15,11 +15,11 @@ Design the self-hosted deployment flow for a System with two Agents. Each Agent 
 4. Compare the candidate Agent selections with the System Instance's currently accepted SystemSpec. Stage added and replaced Agents, process removals and leave unchanged Agents alone. A retry resumes pending activation even when the specs already match. The [source review](../research/self-hosted-agent-worker-deployment.md) traces the catalog, Cloudflare version IDs, local CLI recovery record and Node initialization.
 5. Morgan authorized a hard cutover for the affected self-hosted System Instance and environment. During execution, verify the Cloudflare account, scripts, namespaces and related deployment records, reset the affected state to an empty baseline, and initialize the per-Agent layout. Remove the shared AgentWorker path and switch its callers. This one-time reset is separate from ordinary redeploy and activation recovery.
 6. Self-hosted `zerospin deploy` reads `ZEROSPIN_INSTANCE_ID` from the deployment environment. Staging and production each supply their own stable ID. Cloud resolves the corresponding Instance ID through its deployment key.
+7. Use the actual Cloudflare script names `{instanceId}--{systemName}--aggregate--{aggregateName}--{agentName}` and `{instanceId}--{systemName}--service--{serviceName}--{agentName}`. The double hyphen separates fields. The selected release version can change under the same script name.
 
 ## Remaining
 
-1. Settle the physical Cloudflare script-name encoding for each AgentWorker.
-2. Sketch the calls that build each Agent module and route existing callers to it, including retained owner releases and Nodes processing removal. Compare the proposed flow with Cloud at each divergence.
+1. Sketch the calls that build each Agent module and route existing callers to it, including retained owner releases and Nodes processing removal. Compare the proposed flow with Cloud at each divergence.
 
 ## Suggested skills
 
@@ -33,7 +33,3 @@ Design the self-hosted deployment flow for a System with two Agents. Each Agent 
 3. [AgentWorker preparation](../../packages/cli/src/deploy/utils/prepareAgentWorker.ts)
 4. [Self-hosted CLI deployment](../../packages/cli/src/deploy/deployWranglerFn.ts)
 5. [Related Agent release retirement work](MOR-532-handoff-agent-release-retirement.md)
-
-## Open decisions
-
-1. Morgan proposed `instanceId:abc123@systemName:shopping@aggregateName:user@agentName:purchases` for the logical name, with `serviceName` for a Service Agent. The name is stable across release replacement. The physical Cloudflare script-name encoding remains open.
