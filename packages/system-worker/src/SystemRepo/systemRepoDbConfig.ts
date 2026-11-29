@@ -8,6 +8,13 @@ import { SessionAdmissionSchema } from './sessionWebSocketTickets/SessionAdmissi
 
 export const systemRepoDbConfig = makeDbConfig({
   tables: {
+    currentSystemSpec: makeTable({
+      name: 'currentSystemSpec',
+      shape: {
+        singletonId: primitives.integer({ primaryKey: true }),
+        currentSystemSpecHash: primitives.text(),
+      },
+    }),
     acceptedSystemSpecs: makeTable({
       name: 'acceptedSystemSpecs',
       shape: {

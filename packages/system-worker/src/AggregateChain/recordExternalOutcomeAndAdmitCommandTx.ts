@@ -13,8 +13,8 @@ import type {
   OwnerExternalContinuationSchema,
 } from '../ownerOperations/ownerOperationSchema.js';
 
-import { appendAggregateCommand } from './appendAggregateCommand.js';
 import { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
+import { appendAggregateCommand } from './appendAggregateCommand.js';
 
 type IObservation = {
   externalCommandId: `cmd_${string}`;

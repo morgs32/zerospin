@@ -1497,7 +1497,7 @@ it('separates Node and recorded Aggregate admissions and rejects malformed RPC i
     (
       await source.transitionAgentNodeProducer({
         agentName: 'background',
-        generation: 1,
+        agentVersion: 1,
         active: true,
       })
     ).result._tag,
@@ -1511,8 +1511,7 @@ it('separates Node and recorded Aggregate admissions and rejects malformed RPC i
           aggregateId: 'acc_admission',
           agentName: 'background',
         },
-        generation: 1,
-        producerIndex: 1,
+        pushIndex: 1,
         command: agentCommand,
       })
     ).result._tag,

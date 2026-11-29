@@ -8,7 +8,10 @@ import { SystemRepo } from '../../src/SystemRepo/SystemRepo.ts';
 
 export class ActorConnectionTestSystemRepo extends SystemRepo {
   async clearAcceptedDevelopmentSpec(): Promise<void> {
-    this.db.delete(this.schema.acceptedSystemSpecs).run();
+    this.db.transaction(tx => {
+      tx.delete(this.schema.currentSystemSpec).run();
+      tx.delete(this.schema.acceptedSystemSpecs).run();
+    });
   }
 }
 

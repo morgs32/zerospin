@@ -3,6 +3,7 @@ import path from 'node:path';
 import {
   getOwnerReleaseWorkerName,
   OWNER_RELEASE_BINDING_PREFIX,
+  SYSTEM_WORKER_STORAGE_LAYOUT,
   type IOwnerRelease,
 } from '@zerospin/core/system/ownerReleaseDeployment';
 import type {
@@ -264,7 +265,9 @@ export function makeWranglerConfig(props: {
       ...(environment === 'production'
         ? { ZEROSPIN_SYSTEM_SPEC_HASH: '' }
         : {}),
-      ...(portable ? { ZEROSPIN_STORAGE_LAYOUT: 'release-owned-v1' } : {}),
+      ...(portable
+        ? { ZEROSPIN_STORAGE_LAYOUT: SYSTEM_WORKER_STORAGE_LAYOUT }
+        : {}),
       ...(config.telemetry?.otlp === undefined
         ? {}
         : { ZEROSPIN_TELEMETRY: { otlp: config.telemetry.otlp } }),

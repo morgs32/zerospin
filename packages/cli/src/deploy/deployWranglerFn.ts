@@ -25,6 +25,7 @@ import { resolveDeploymentAccount } from './utils/resolveDeploymentAccount.js';
 import { runWranglerCommand } from './utils/runWranglerCommand.js';
 import { stageSystemWorkerUpdate } from './utils/stageSystemWorkerUpdate.js';
 import {
+  canResumeSystemPromotion,
   matchesSystemTrafficIntent,
   systemTrafficRecord,
 } from './utils/systemTrafficRecord.js';
@@ -91,15 +92,13 @@ export const deployWranglerFn = makeFn('deployWranglerFn')(
           !matchesSystemTrafficIntent(deployment, priorTraffic)
         ) {
           if (
-            priorTraffic.phase === 'promote' &&
-            priorTraffic.preparation?.specHash === project.systemSpec.hash &&
-            deployment?.id === priorTraffic.priorDeploymentId &&
-            deployment.versions.some(
-              version =>
-                version.percentage === 0 &&
-                version.version_id === priorTraffic.versions[0]?.version_id,
+            canResumeSystemPromotion(
+              deployment,
+              priorTraffic,
+              project.systemSpec.hash,
             )
           ) {
+            yield* verifyServingSystem(workspace, deployment, priorTraffic);
             deployment = yield* writeSystemWorkerTraffic(
               workspace,
               traffic,

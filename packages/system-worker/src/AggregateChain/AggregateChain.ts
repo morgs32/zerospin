@@ -29,7 +29,6 @@ import * as Schema from 'effect/Schema';
 
 import { readActiveProducerPosition } from '../agentNodeProducer/agentNodeProducerPosition.js';
 import {
-  AgentNodeGenerationSchema,
   transitionAgentNodeProducerTx,
   type IAgentNodeProducerTransition,
 } from '../agentNodeProducer/transitionAgentNodeProducerTx.js';
@@ -919,8 +918,7 @@ export class AggregateChain
       aggregateId: string;
       agentName: string;
     };
-    generation: number;
-    producerIndex: number;
+    pushIndex: number;
     command: typeof EncodedAgentAggregateCommandSchema.Type;
   }) {
     return runWorkerPromise(
@@ -933,8 +931,7 @@ export class AggregateChain
               aggregateId: Schema.NonEmptyString,
               agentName: Schema.NonEmptyString,
             }),
-            generation: AgentNodeGenerationSchema,
-            producerIndex: Schema.Number.check(
+            pushIndex: Schema.Number.check(
               Schema.isInt(),
               Schema.isBetween({
                 minimum: 1,
@@ -945,12 +942,12 @@ export class AggregateChain
           }),
         )(props, { onExcessProperty: 'error' });
         yield* this.#finalizeCommandOutbox.producerLease;
-        const lastProducerIndex = yield* readActiveProducerPosition(
+        const lastPushIndex = yield* readActiveProducerPosition(
           this.db,
           decoded.source.agentName,
-          decoded.generation,
+          decoded.command.agentVersion,
         );
-        if (decoded.producerIndex === lastProducerIndex + 1) {
+        if (decoded.pushIndex === lastPushIndex + 1) {
           yield* validateReleaseAdmission(decoded.command);
         }
         return yield* admitAggregateAgentCommandTx(this.db, {

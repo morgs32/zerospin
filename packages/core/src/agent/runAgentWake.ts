@@ -25,7 +25,7 @@ import type { pendingAgentWakesDbConfig } from './pendingAgentWakesDbConfig.ts';
 
 export type IAgentStagedCommand = Omit<
   typeof pendingAgentWakesDbConfig.tables.pendingAgentCommands.codec.Type,
-  'producerIndex'
+  'pushIndex'
 >;
 
 /** Reconstruct the selected optimistic view, run the wake, and retain only the successful command inputs. */

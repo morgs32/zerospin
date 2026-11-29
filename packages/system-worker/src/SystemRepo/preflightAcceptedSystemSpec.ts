@@ -1,17 +1,14 @@
 import type { IDb } from '@zerospin/core/drizzle/types';
-import { hashSystemSpec } from '@zerospin/core/system/hashSystemSpec';
-import {
-  getOwnerReleaseBindingName,
-  type IOwnerReleaseIdentity,
-} from '@zerospin/core/system/ownerReleaseDeployment';
 import type { ISystemSpec } from '@zerospin/core/system/types';
 import { makeZerospinError } from '@zerospin/error';
 import { sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
-import { isEqual } from 'es-toolkit';
 
+import { checkAgentSelections } from './registerSystemSpec/checkAgentSelections.js';
 import { checkSystemSpecCompatibility } from './registerSystemSpec/checkSystemSpecCompatibility.js';
-import { systemRepoDbConfig } from './systemRepoDbConfig.js';
+import { readAcceptedSystemSpecs } from './registerSystemSpec/readAcceptedSystemSpecs.js';
+import { readCurrentSystemSpecHash } from './requireAcceptedSystemSpec.js';
+import type { systemRepoDbConfig } from './systemRepoDbConfig.js';
 
 export const SYSTEM_REPO_PREFLIGHT_PREFIX = 'SystemRepo catalog preflight: ';
 
@@ -21,7 +18,6 @@ export const preflightAcceptedSystemSpec = Effect.fn(
 )(function* (props: {
   db: IDb<typeof systemRepoDbConfig>;
   candidate: () => ISystemSpec;
-  hasVersionBoundAgentStorage: boolean;
   hasAggregateBranchStorage: boolean;
   hasServiceBranchStorage: boolean;
 }) {
@@ -38,34 +34,11 @@ export const preflightAcceptedSystemSpec = Effect.fn(
     });
   }
 
-  const retained: ISystemSpec[] = [];
-  const acceptedPins = new Map<string, IOwnerReleaseIdentity>();
-  for (const row of db
-    .select()
-    .from(systemRepoDbConfig.schema.acceptedSystemSpecs)
-    .all()) {
-    const snapshot = yield* systemRepoDbConfig.tables.acceptedSystemSpecs
-      .decodeRow(row)
-      .pipe(
-        Effect.mapError(() =>
-          makeZerospinError({
-            code: 'system-spec-invalid',
-            message: `Retained SystemSpec ${row.hash} cannot be read in the current format`,
-          }),
-        ),
-      );
-    if (
-      snapshot.hash !== snapshot.spec.hash ||
-      hashSystemSpec(snapshot.spec) !== snapshot.hash
-    ) {
-      return yield* makeZerospinError({
-        code: 'system-spec-invalid',
-        message: `Retained SystemSpec ${row.hash} hash does not match its content`,
-      });
-    }
+  const { retained, acceptedPins } = yield* readAcceptedSystemSpecs(db);
+  for (const spec of retained) {
     if (
       !props.hasAggregateBranchStorage &&
-      Object.keys(snapshot.spec.aggregates).length > 0
+      Object.keys(spec.aggregates).length > 0
     ) {
       return yield* makeZerospinError({
         code: 'aggregate-branch-storage-reset-required',
@@ -78,7 +51,7 @@ export const preflightAcceptedSystemSpec = Effect.fn(
     // such releases before a candidate can serve calls.
     if (
       !props.hasServiceBranchStorage &&
-      Object.keys(snapshot.spec.services).length > 0
+      Object.keys(spec.services).length > 0
     ) {
       return yield* makeZerospinError({
         code: 'service-branch-storage-reset-required',
@@ -86,38 +59,27 @@ export const preflightAcceptedSystemSpec = Effect.fn(
           'The retained Service catalog predates pageable resources. The affected Service storage requires a hard cutover.',
       });
     }
-    // A previously accepted Agent can still open an installation during rollout.
-    if (
-      !props.hasVersionBoundAgentStorage &&
-      [
-        ...Object.values(snapshot.spec.aggregates),
-        ...Object.values(snapshot.spec.services),
-      ].some(owner => Object.keys(owner.agentVersions).length > 0)
-    ) {
-      return yield* makeZerospinError({
-        code: 'agent-wake-storage-incompatible',
-        message:
-          'This SystemRepo retains an Agent catalog with an incompatible installation format.',
-      });
-    }
-    retained.push(snapshot.spec);
-    for (const pin of snapshot.ownerReleases) {
-      const bindingName = getOwnerReleaseBindingName(pin.release);
-      const previous = acceptedPins.get(bindingName);
-      if (previous !== undefined && !isEqual(previous, pin)) {
-        return yield* makeZerospinError({
-          code: 'system-spec-invalid',
-          message:
-            'Retained owner Worker pins disagree for ' +
-            JSON.stringify(pin.release) +
-            '.',
-        });
-      }
-      acceptedPins.set(bindingName, pin);
-    }
   }
   if (retained.length > 0) {
-    yield* checkSystemSpecCompatibility(candidate(), retained);
+    const incoming = candidate();
+    yield* checkSystemSpecCompatibility(incoming, retained);
+    const columns = db.all<{ name: string }>(
+      sql`PRAGMA table_info(currentSystemSpec)`,
+    );
+    if (
+      !columns.some(column => column.name === 'currentSystemSpecHash') ||
+      !columns.some(column => column.name === 'singletonId')
+    ) {
+      return yield* makeZerospinError({
+        code: 'system-spec-invalid',
+        message: 'The retained catalog predates the current SystemSpec hash.',
+      });
+    }
+    yield* checkAgentSelections(
+      incoming,
+      retained,
+      readCurrentSystemSpecHash(db),
+    );
   }
   return [...acceptedPins.values()];
 });

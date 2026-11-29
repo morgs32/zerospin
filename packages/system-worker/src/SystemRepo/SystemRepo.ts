@@ -24,7 +24,7 @@ import { eq, sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import type * as ManagedRuntime from 'effect/ManagedRuntime';
 import * as Schema from 'effect/Schema';
-import { isEqual } from 'es-toolkit';
+import { isEqual, mapValues } from 'es-toolkit';
 
 import type { IExpectedAgentInstallation } from '../agentNodeRepo/agentNodeRuntimeTypes.js';
 import { aggregateAgentNodeRepoMigratableDORepoConfig } from '../AggregateAgentNodeRepo/aggregateAgentNodeRepoMigratableDORepoConfig.js';
@@ -69,7 +69,10 @@ import {
 import { registerAggregate } from './registerAggregate/registerAggregate.js';
 import { registerRepo } from './registerRepo/registerRepo.js';
 import { registerSystemSpec } from './registerSystemSpec/registerSystemSpec.js';
-import { hasAcceptedSystemSpec } from './requireAcceptedSystemSpec.js';
+import {
+  hasAcceptedSystemSpec,
+  readCurrentSystemSpecHash,
+} from './requireAcceptedSystemSpec.js';
 import { createSessionWebSocketTicket } from './sessionWebSocketTickets/createSessionWebSocketTicket.js';
 import type { ISessionAdmission } from './sessionWebSocketTickets/SessionAdmissionSchema.js';
 import { systemRepoDbConfig } from './systemRepoDbConfig.js';
@@ -77,8 +80,8 @@ import { systemRepoName } from './systemRepoName.js';
 
 export const ARCHIVE_BACKED_AGGREGATE_HISTORY_KEY =
   'archive-backed-aggregate-history';
-export const AGENT_INSTALLATION_STORAGE_KEY =
-  'agent-version-bound-installation-storage';
+export const AGENT_VERSION_ADMISSION_STORAGE_KEY =
+  'agent-version-admission-storage';
 export const AGGREGATE_BRANCH_STORAGE_KEY =
   'aggregate-branch-final-page-checkpoint';
 export const USER_BOUND_ACTOR_STORAGE_KEY = 'user-bound-actor-projections';
@@ -133,24 +136,46 @@ function hasAggregateBranchCheckpointStorage(
   );
 }
 
+function catalogHasNoOwners(
+  db: Parameters<typeof preflightAcceptedSystemSpec>[0]['db'],
+) {
+  const { acceptedSystemSpecs } = systemRepoDbConfig.schema;
+  return (
+    db.get(sql`SELECT 1 FROM ${acceptedSystemSpecs} WHERE
+      json_type(spec, '$.services') IS NOT 'object' OR json_type(spec, '$.aggregates') IS NOT 'object'
+      OR EXISTS (SELECT 1 FROM json_each(spec, '$.services'))
+      OR EXISTS (SELECT 1 FROM json_each(spec, '$.aggregates')) LIMIT 1`) ===
+    undefined
+  );
+}
+
+/** Retained owners can provision their first Chain between preflight and promotion. */
+function hasAgentVersionAdmissionStorage(
+  db: Parameters<typeof preflightAcceptedSystemSpec>[0]['db'],
+  marked: boolean,
+) {
+  if (marked || !hasRetainedCatalogRows(db)) return true;
+  const { repos } = systemRepoDbConfig.schema;
+  return (
+    db.get(sql`SELECT 1 FROM ${repos} WHERE repoType IN
+    ('AggregateChain', 'ServiceChain', 'AggregateAgentNodeRepo', 'ServiceAgentNodeRepo') LIMIT 1`) ===
+      undefined && catalogHasNoOwners(db)
+  );
+}
+
 /** Prior owners can create materializations until cutover, even without a current actor registration. */
 function hasUserBoundActorStorage(
   db: Parameters<typeof preflightAcceptedSystemSpec>[0]['db'],
   marked: boolean,
 ) {
   if (marked || !hasRetainedCatalogRows(db)) return true;
-  const { repos, acceptedSystemSpecs } = systemRepoDbConfig.schema;
+  const { repos } = systemRepoDbConfig.schema;
   return (
     db.get(sql`SELECT 1 FROM ${repos} WHERE repoType IN (
       'ServiceVersionRepo', 'AggregateVersionRepo', 'ServiceVersionChain', 'AggregateVersionChain',
       'ServiceActorVersionRepo', 'AggregateActorVersionRepo', 'ServiceActorVersionChain', 'AggregateActorVersionChain',
       'ServiceActorVersionArchive', 'AggregateActorVersionArchive'
-    ) LIMIT 1`) === undefined &&
-    db.get(sql`SELECT 1 FROM ${acceptedSystemSpecs} WHERE
-      json_type(spec, '$.services') IS NOT 'object' OR json_type(spec, '$.aggregates') IS NOT 'object'
-      OR EXISTS (SELECT 1 FROM json_each(spec, '$.services'))
-      OR EXISTS (SELECT 1 FROM json_each(spec, '$.aggregates')) LIMIT 1`) ===
-      undefined
+    ) LIMIT 1`) === undefined && catalogHasNoOwners(db)
   );
 }
 
@@ -233,6 +258,16 @@ const SystemRepoBase: ReturnType<
               makeZerospinError('actor-user-projection-storage-reset-required'),
             ),
       ),
+      Effect.andThen(() =>
+        hasAgentVersionAdmissionStorage(
+          db,
+          storage.kv.get(AGENT_VERSION_ADMISSION_STORAGE_KEY) === true,
+        )
+          ? Effect.void
+          : Effect.fail(
+              makeZerospinError('agent-version-admission-storage-incompatible'),
+            ),
+      ),
       Effect.andThen(
         preflightAcceptedSystemSpec({
           db,
@@ -241,8 +276,6 @@ const SystemRepoBase: ReturnType<
             storage.kv.get(AGGREGATE_BRANCH_STORAGE_KEY) === true,
           hasServiceBranchStorage:
             storage.kv.get(SERVICE_BRANCH_STORAGE_KEY) === true,
-          hasVersionBoundAgentStorage:
-            storage.kv.get(AGENT_INSTALLATION_STORAGE_KEY) === true,
         }),
       ),
       Effect.asVoid,
@@ -299,8 +332,10 @@ export class SystemRepo extends SystemRepoBase {
       if (this.ctx.storage.kv.get(SERVICE_BRANCH_STORAGE_KEY) !== true) {
         this.ctx.storage.kv.put(SERVICE_BRANCH_STORAGE_KEY, true);
       }
-      if (this.ctx.storage.kv.get(AGENT_INSTALLATION_STORAGE_KEY) !== true) {
-        this.ctx.storage.kv.put(AGENT_INSTALLATION_STORAGE_KEY, true);
+      if (
+        this.ctx.storage.kv.get(AGENT_VERSION_ADMISSION_STORAGE_KEY) !== true
+      ) {
+        this.ctx.storage.kv.put(AGENT_VERSION_ADMISSION_STORAGE_KEY, true);
       }
       if (
         this.ctx.storage.kv.get(ARCHIVE_BACKED_AGGREGATE_HISTORY_KEY) !== true
@@ -574,11 +609,16 @@ export class SystemRepo extends SystemRepoBase {
               'The serving SystemRepo lacks archive-backed Aggregate history storage.',
           });
         }
-        if (kv.get(AGENT_INSTALLATION_STORAGE_KEY) !== true) {
+        if (
+          !hasAgentVersionAdmissionStorage(
+            db,
+            kv.get(AGENT_VERSION_ADMISSION_STORAGE_KEY) === true,
+          )
+        ) {
           return yield* makeZerospinError({
-            code: 'agent-wake-storage-incompatible',
+            code: 'agent-version-admission-storage-incompatible',
             message:
-              'The serving SystemRepo lacks version-bound Agent installation storage.',
+              'The retained owners or registered Chains and Agent Nodes predate admission by agentVersion.',
           });
         }
         if (
@@ -597,7 +637,6 @@ export class SystemRepo extends SystemRepoBase {
           hasAggregateBranchStorage:
             kv.get(AGGREGATE_BRANCH_STORAGE_KEY) === true,
           hasServiceBranchStorage: kv.get(SERVICE_BRANCH_STORAGE_KEY) === true,
-          hasVersionBoundAgentStorage: true,
         });
       }).pipe(makeWorkerRpcEnvelope),
     );
@@ -646,18 +685,30 @@ export class SystemRepo extends SystemRepoBase {
     return this.ctx.storage.kv.get(ORDINARY_CONTINUATION_STORAGE_KEY) === true;
   }
 
-  async hasVersionBoundAgentInstallationStorage(): Promise<boolean> {
-    return this.ctx.storage.kv.get(AGENT_INSTALLATION_STORAGE_KEY) === true;
+  async hasAgentVersionAdmissionStorage(): Promise<boolean> {
+    return hasAgentVersionAdmissionStorage(
+      this.db,
+      this.ctx.storage.kv.get(AGENT_VERSION_ADMISSION_STORAGE_KEY) === true,
+    );
   }
 
   /** Newly created Aggregates resolve automatic Agents from the serving SystemRepo. */
   async getSelectedAggregateAgentInstallations(aggregateName: string) {
-    return Object.entries(
-      readExecutingSystemSpec().aggregateAgents[aggregateName] ?? {},
-    ).map(([agentName, installation]) => ({ agentName, ...installation }));
+    const spec = await runWorkerPromise(
+      getAcceptedSystemSpec({ db: this.db, selection: undefined }),
+    );
+    return Object.values(
+      mapValues(
+        spec?.aggregateAgents[aggregateName] ?? {},
+        (installation, agentName) => ({
+          agentName,
+          ...installation,
+        }),
+      ),
+    );
   }
 
-  /** Read by hash, or read the most recent registration addressing the requested Service. */
+  /** Read the current SystemSpec, an exact hash, or retained declarations for a Service release. */
   getAcceptedSystemSpec(
     selection?: string | { serviceName: string; serviceVersion: number },
   ) {
@@ -720,6 +771,7 @@ export class SystemRepo extends SystemRepoBase {
                     ),
                   );
           if (
+            systemSpecHash !== readCurrentSystemSpecHash(this.db) ||
             systemSpecHash !== readExecutingSystemSpec().hash ||
             !isEqual(props.agentInstallation, installation)
           ) {

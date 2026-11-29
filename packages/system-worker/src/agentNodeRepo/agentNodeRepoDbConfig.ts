@@ -6,14 +6,14 @@ import * as Schema from 'effect/Schema';
 import { AgentMaterializedTablesSchema } from './agentMaterializedTables.js';
 
 /** Fixed pending-wake, initialization and producer bookkeeping shared by both Agent execution Repos. */
-export const agentNodeBaselineDbConfig = makeDbConfig({
+export const agentNodeRepoDbConfig = makeDbConfig({
   tables: {
-    pendingAgentWakes: pendingAgentWakesDbConfig.tables.pendingAgentWakes,
+    ...pendingAgentWakesDbConfig.tables,
     initializationState: makeTable({
       name: 'initializationState',
       shape: {
         singletonId: primitives.integer({ primaryKey: true }),
-        generation: primitives.integer(),
+        agentVersion: primitives.integer(),
         binding: primitives.json({ schema: Schema.Json }),
         status: primitives.enum({
           values: [
@@ -34,25 +34,8 @@ export const agentNodeBaselineDbConfig = makeDbConfig({
       name: 'producerPosition',
       shape: {
         singletonId: primitives.integer({ primaryKey: true }),
-        lastIndex: primitives.integer(),
+        lastPushIndex: primitives.integer(),
       },
     }),
   },
 });
-
-export const agentNodeRepoDbConfig = makeDbConfig({
-  tables: {
-    ...agentNodeBaselineDbConfig.tables,
-    pendingAgentCommands: pendingAgentWakesDbConfig.tables.pendingAgentCommands,
-  },
-});
-
-// Keep the migration SQL immutable. Existing deliveries retain their original IDs
-// and producer positions and have no local prediction to reconstruct.
-export const agentCommandJournalMigration = {
-  id: 1,
-  name: 'add pending Agent commands',
-  sql: [
-    'CREATE TABLE "pendingAgentCommands" ("producerIndex" integer PRIMARY KEY NOT NULL, "id" text NOT NULL UNIQUE, "commandName" text NOT NULL, "contractVersion" integer NOT NULL, "payload" text NOT NULL, "appliedAt" integer NOT NULL);',
-  ],
-};

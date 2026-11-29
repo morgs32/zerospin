@@ -70,6 +70,23 @@ export const acceptSystemSpec = rpcMethod({
           'Ordinary continuations require fresh command history storage before accepting this deployment.',
       });
     return yield* Effect.gen(function* () {
+      const agentStorageRequired = () =>
+        makeZerospinError({
+          code: 'agent-version-admission-storage-incompatible',
+          message:
+            'The serving SystemRepo must attest Chain and Agent Node storage for admission by agentVersion.',
+        });
+      const agentVersionAdmission = yield* Effect.tryPromise({
+        try: () => systemRepo.hasAgentVersionAdmissionStorage(),
+        catch: error =>
+          error instanceof Error &&
+          error.message.includes('hasAgentVersionAdmissionStorage')
+            ? agentStorageRequired()
+            : error,
+      });
+      if (agentVersionAdmission !== true) {
+        return yield* agentStorageRequired();
+      }
       const recordedCommandStorage = yield* Effect.tryPromise({
         try: () => systemRepo.hasOrdinaryContinuationStorage(),
         catch: error =>
@@ -91,23 +108,6 @@ export const acceptSystemSpec = rpcMethod({
       });
       if (archiveBackedHistory !== true) {
         return yield* archiveBackedHistoryRequired();
-      }
-      const agentStorageRequired = () =>
-        makeZerospinError({
-          code: 'agent-wake-storage-incompatible',
-          message:
-            'The serving SystemRepo must support version-bound Agent installations before catalog acceptance.',
-        });
-      const agentInstallationStorage = yield* Effect.tryPromise({
-        try: () => systemRepo.hasVersionBoundAgentInstallationStorage(),
-        catch: error =>
-          error instanceof Error &&
-          error.message.includes('hasVersionBoundAgentInstallationStorage')
-            ? agentStorageRequired()
-            : error,
-      });
-      if (agentInstallationStorage !== true) {
-        return yield* agentStorageRequired();
       }
       if (Object.keys(spec.aggregates).length > 0) {
         const branchCheckpointStorage = yield* Effect.tryPromise({
@@ -186,7 +186,7 @@ export const acceptSystemSpec = rpcMethod({
           code !== 'system-spec-version-mismatch' &&
           code !== 'recorded-command-storage-reset-required' &&
           code !== 'aggregate-history-storage-incompatible' &&
-          code !== 'agent-wake-storage-incompatible'
+          code !== 'agent-version-admission-storage-incompatible'
         ) {
           return Effect.die(error);
         }

@@ -49,7 +49,7 @@ import {
   type ISessionAdmission,
 } from '../../src/SystemRepo/sessionWebSocketTickets/SessionAdmissionSchema.ts';
 import {
-  AGENT_INSTALLATION_STORAGE_KEY,
+  AGENT_VERSION_ADMISSION_STORAGE_KEY,
   AGGREGATE_BRANCH_STORAGE_KEY,
   ARCHIVE_BACKED_AGGREGATE_HISTORY_KEY,
   ORDINARY_CONTINUATION_STORAGE_KEY,
@@ -474,6 +474,10 @@ it.each([
   [AGGREGATE_BRANCH_STORAGE_KEY, 'aggregate-branch-storage-reset-required'],
   [SERVICE_BRANCH_STORAGE_KEY, 'service-branch-storage-reset-required'],
   [
+    AGENT_VERSION_ADMISSION_STORAGE_KEY,
+    'agent-version-admission-storage-incompatible',
+  ],
+  [
     USER_BOUND_ACTOR_STORAGE_KEY,
     'actor-user-projection-storage-reset-required',
   ],
@@ -490,7 +494,8 @@ it.each([
     };
     expect((await api.acceptSystemSpec(request)).result._tag).toBe('Success');
 
-    await runInDurableObject(repo, (_repo, state) => {
+    const spec = makeSystemSpec({ system });
+    await runInDurableObject(repo, async (incumbent, state) => {
       const { storage } = state;
       expect(storage.sql.exec('SELECT * FROM repos').toArray()).toEqual([]);
       const catalog = storage.sql
@@ -504,7 +509,16 @@ it.each([
         storage.kv.put('aggregate-branch-resource-paging', true);
       }
 
+      const bootstrap = new SystemRepo(state, {
+        ...env,
+        ZEROSPIN_DEPLOYMENT_BOOTSTRAP: true,
+      });
+      expect((await bootstrap.preflightDeployment(spec)).result).toMatchObject({
+        _tag: 'Failure',
+        failure: { code },
+      });
       expect(() => new SystemRepo(state, env)).toThrow(code);
+      expect(await incumbent.hasAcceptedSystemSpec(spec.hash)).toBe(true);
       expect(
         storage.sql.exec('SELECT * FROM acceptedSystemSpecs').toArray(),
       ).toEqual(catalog);
@@ -539,60 +553,16 @@ it('attests an unmarked Service-only catalog without changing its Aggregate stor
   });
 });
 
-it('accepts a retained catalog without Agents before establishing the Agent storage format', async () => {
+it('attests an unmarked catalog with no owners or affected registrations', async () => {
   const repo = exports.SystemRepo.getByName('sys_servicePublication');
   const spec = makeSystemSpec({
-    system: makeSystem({
-      name: system.name,
-      aggregates: system.aggregates,
-      services: system.services,
-    }),
+    system: makeSystem({ name: system.name, aggregates: {}, services: {} }),
   });
   expect((await repo.registerSystemSpec({ spec })).result._tag).toBe('Success');
-  await runInDurableObject(repo, (_repo, { storage }) => {
-    storage.kv.delete(AGENT_INSTALLATION_STORAGE_KEY);
-  });
-  await evictDurableObject(repo);
-
-  expect(await repo.hasVersionBoundAgentInstallationStorage()).toBe(true);
-});
-
-it('rejects the prior Agent format before changing retained catalog or ledger rows', async () => {
-  vi.spyOn(console, 'error').mockImplementation(() => {});
-  const repo = exports.SystemRepo.getByName('sys_servicePublication');
-  expect(
-    (await repo.registerSystemSpec({ spec: makeSystemSpec({ system }) })).result
-      ._tag,
-  ).toBe('Success');
-  await runInDurableObject(repo, (_repo, state) => {
-    const { storage } = state;
-    const catalog = storage.sql
-      .exec('SELECT * FROM acceptedSystemSpecs')
-      .toArray();
-    const ledger = storage.sql
-      .exec('SELECT * FROM applied_migrations')
-      .toArray();
-    // The prior format included an executable digest in each installation binding.
-    storage.kv.put('agent-release-scoped-selected-row-wake-storage', true);
-    storage.kv.delete(AGENT_INSTALLATION_STORAGE_KEY);
-    expect(() => new SystemRepo(state, env)).toThrow(
-      'agent-wake-storage-incompatible',
-    );
-    expect(
-      storage.sql.exec('SELECT * FROM acceptedSystemSpecs').toArray(),
-    ).toEqual(catalog);
-    expect(
-      storage.sql.exec('SELECT * FROM applied_migrations').toArray(),
-    ).toEqual(ledger);
-    expect(storage.kv.get(AGENT_INSTALLATION_STORAGE_KEY)).toBeUndefined();
-  });
-  await evictDurableObject(repo);
-  const api = new SystemApi('sys_servicePublication');
-  expect(
-    (await api.acceptSystemSpec({ args: [], traceContext: null })).result,
-  ).toMatchObject({
-    _tag: 'Failure',
-    failure: { code: 'agent-wake-storage-incompatible' },
+  await runInDurableObject(repo, async (instance, { storage }) => {
+    storage.kv.delete(AGENT_VERSION_ADMISSION_STORAGE_KEY);
+    expect(await instance.hasAgentVersionAdmissionStorage()).toBe(true);
+    expect(storage.kv.get(AGENT_VERSION_ADMISSION_STORAGE_KEY)).toBeUndefined();
   });
 });
 
@@ -759,6 +729,7 @@ it('attests the serving runtime for the authenticated System and rejects a diffe
       bootstrap: false,
       supportsAggregateBranchCheckpoints: true,
       supportsServiceBranchPaging: true,
+      supportsAgentVersionAdmission: true,
       supportsUserBoundActorStorage: true,
       acceptedOwnerReleases: [],
     },
@@ -1006,6 +977,27 @@ it('publishes a compatible Service build and preserves started execution across 
   });
 });
 
+it('rejects a populated catalog without its current hash before provisioning storage', async () => {
+  const repo = exports.SystemRepo.getByName(config.systemId);
+  const spec = makeSystemSpec({ system });
+  expect((await repo.registerSystemSpec({ spec })).result._tag).toBe('Success');
+  await runInDurableObject(repo, async (incumbent, state) => {
+    state.storage.sql.exec('DROP TABLE currentSystemSpec');
+    expect((await incumbent.preflightDeployment(spec)).result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'system-spec-invalid' },
+    });
+    expect(() => new SystemRepo(state, env)).toThrow('current SystemSpec hash');
+    expect(
+      state.storage.sql.exec('PRAGMA table_info(currentSystemSpec)').toArray(),
+    ).toEqual([]);
+    expect((await incumbent.getAcceptedSystemSpec(spec.hash)).result).toEqual({
+      _tag: 'Success',
+      success: spec,
+    });
+  });
+});
+
 it('freezes exact owner Worker pins at SystemSpec acceptance', async () => {
   const spec = makeSystemSpec({ system });
   const repo = exports.SystemRepo.getByName(config.systemId);
@@ -1040,7 +1032,7 @@ it('freezes exact owner Worker pins at SystemSpec acceptance', async () => {
   });
 });
 
-it('retains complete SystemSpecs and reaccepts an equal hash without writes', async () => {
+it('retains complete SystemSpecs, retries the current hash, and refuses to reselect retired Agents', async () => {
   const systemRepo = exports.SystemRepo.getByName('sys_servicePublication');
   const spec = makeSystemSpec({ system });
   expect((await systemRepo.registerSystemSpec({ spec })).result._tag).toBe(
@@ -1079,10 +1071,20 @@ it('retains complete SystemSpecs and reaccepts an equal hash without writes', as
   expect(
     (await systemRepo.registerSystemSpec({ spec: omitted })).result._tag,
   ).toBe('Success');
-  await evictDurableObject(systemRepo);
-  expect((await systemRepo.registerSystemSpec({ spec })).result._tag).toBe(
-    'Success',
+  const retired = {
+    _tag: 'Failure',
+    failure: { code: 'system-spec-version-mismatch' },
+  };
+  expect((await systemRepo.preflightDeployment(spec)).result).toMatchObject(
+    retired,
   );
+  expect((await systemRepo.registerSystemSpec({ spec })).result).toMatchObject(
+    retired,
+  );
+  expect((await systemRepo.initialize()).result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'system-spec-not-accepted' },
+  });
   expect((await systemRepo.getAcceptedSystemSpec()).result).toEqual({
     _tag: 'Success',
     success: omitted,
@@ -1107,7 +1109,6 @@ it('retains complete SystemSpecs and reaccepts an equal hash without writes', as
       ).awaitStartup()
     ).result._tag,
   ).toBe('Success');
-  await evictDurableObject(systemRepo);
   await runInDurableObject(systemRepo, ({ db, schema }) => {
     expect(
       db
@@ -1255,9 +1256,6 @@ it('locks Agent versions while allowing replacement independently of the owner',
     },
   };
   const upgraded = { ...upgradedBody, hash: hashSystemSpec(upgradedBody) };
-  expect(
-    (await systemRepo.registerSystemSpec({ spec: upgraded })).result._tag,
-  ).toBe('Success');
   const repinnedBody = {
     ...upgraded,
     aggregateAgents: spec.aggregateAgents,
@@ -1266,6 +1264,28 @@ it('locks Agent versions while allowing replacement independently of the owner',
   expect(
     (await systemRepo.registerSystemSpec({ spec: repinned })).result._tag,
   ).toBe('Success');
+  // Adding an inactive declaration leaves its version available for later selection.
+  expect((await systemRepo.registerSystemSpec({ spec })).result._tag).toBe(
+    'Success',
+  );
+  await evictDurableObject(systemRepo);
+  expect((await systemRepo.getAcceptedSystemSpec()).result).toEqual({
+    _tag: 'Success',
+    success: spec,
+  });
+  expect(
+    (await systemRepo.registerSystemSpec({ spec: upgraded })).result._tag,
+  ).toBe('Success');
+  expect(
+    (await systemRepo.registerSystemSpec({ spec: repinned })).result,
+  ).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'system-spec-version-mismatch' },
+  });
+  expect((await systemRepo.getAcceptedSystemSpec()).result).toEqual({
+    _tag: 'Success',
+    success: upgraded,
+  });
   const conflictingBody = {
     ...upgraded,
     aggregates: {
@@ -1377,7 +1397,13 @@ it('rejects malformed metadata and mismatching content hashes without accepting 
 
 it('compares historical model, contract, Actor and release-binding facts against every retained snapshot atomically', async () => {
   const systemRepo = exports.SystemRepo.getByName('sys_servicePublication');
-  const spec = makeSystemSpec({ system });
+  const spec = makeSystemSpec({
+    system: makeSystem({
+      name: system.name,
+      aggregates: {},
+      services: { reservations: system.services.reservations },
+    }),
+  });
   const owner = spec.services.reservations;
   const service = owner?.releases[1];
   const actorVersion = service?.actors.operator;

@@ -9,8 +9,8 @@ import * as Clock from 'effect/Clock';
 import * as Effect from 'effect/Effect';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { appendAggregateCommand } from '../../src/AggregateChain/appendAggregateCommand.ts';
 import { AggregateChain } from '../../src/AggregateChain/AggregateChain.ts';
+import { appendAggregateCommand } from '../../src/AggregateChain/appendAggregateCommand.ts';
 import type { IAdmittedAggregateCommand } from '../../src/AggregateChain/types.ts';
 import {
   advanceDispositionChainHash,

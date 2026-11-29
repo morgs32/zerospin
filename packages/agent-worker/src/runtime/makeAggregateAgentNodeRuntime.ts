@@ -13,7 +13,7 @@ import { and, asc, eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import { allocateAgentProducerIndex } from './allocateAgentProducerIndex.js';
+import { allocateAgentPushIndex } from './allocateAgentPushIndex.js';
 import {
   makeAgentNodeRuntime,
   type IAgentNodeStorage,
@@ -42,7 +42,7 @@ export function makeAggregateAgentNodeRuntime<E, R>(props: {
   subscribe(): Effect.Effect<void, E, R>;
   catchup(): Effect.Effect<void, E, R>;
   transitionProducer(
-    generation: number,
+    agentVersion: number,
     active: boolean,
   ): Effect.Effect<void, E, R>;
   admit(delivery: IDelivery): Effect.Effect<void, E, R>;
@@ -95,41 +95,38 @@ export function makeAggregateAgentNodeRuntime<E, R>(props: {
         .select({ id: schema.commandDeliveryOutbox.id })
         .from(schema.commandDeliveryOutbox)
         .get() !== undefined,
-    drain: Effect.fn(function* (generation: number) {
+    drain: Effect.fn(function* (agentVersion: number) {
       const through =
-        db.select().from(schema.producerPosition).get()?.lastIndex ?? 0;
+        db.select().from(schema.producerPosition).get()?.lastPushIndex ?? 0;
       for (;;) {
         const stored = db
           .select()
           .from(schema.commandDeliveryOutbox)
-          .where(eq(schema.commandDeliveryOutbox.generation, generation))
-          .orderBy(asc(schema.commandDeliveryOutbox.producerIndex))
+          .where(eq(schema.commandDeliveryOutbox.agentVersion, agentVersion))
+          .orderBy(asc(schema.commandDeliveryOutbox.pushIndex))
           .get();
-        if (stored === undefined || stored.producerIndex > through) return;
+        if (stored === undefined || stored.pushIndex > through) return;
         const delivery = yield* tables.commandDeliveryOutbox.decodeRow(stored);
         yield* admit(delivery);
         db.delete(schema.commandDeliveryOutbox)
           .where(
             and(
-              eq(
-                schema.commandDeliveryOutbox.producerIndex,
-                delivery.producerIndex,
-              ),
-              eq(schema.commandDeliveryOutbox.generation, generation),
+              eq(schema.commandDeliveryOutbox.pushIndex, delivery.pushIndex),
+              eq(schema.commandDeliveryOutbox.agentVersion, agentVersion),
             ),
           )
           .run();
       }
     }),
     enqueue: Effect.fn(function* (tx, binding, input) {
-      const producerIndex = allocateAgentProducerIndex(tx);
+      const pushIndex = allocateAgentPushIndex(tx);
       const encoded = yield* tables.commandDeliveryOutbox.encodeRow({
         ...input,
-        producerIndex,
+        pushIndex,
         aggregateVersion: binding.aggregateVersion,
       });
       tx.insert(schema.commandDeliveryOutbox).values(encoded).run();
-      return producerIndex;
+      return pushIndex;
     }),
     decodePage: input =>
       Schema.decodeUnknownEffect(

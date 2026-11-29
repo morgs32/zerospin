@@ -396,7 +396,7 @@ sequenceDiagram
 4. Validate the supplied candidate and verify its content hash at the SystemRepo boundary.
    - [`registerSystemSpec.ts:14-44`](../../packages/system-worker/src/SystemRepo/registerSystemSpec/registerSystemSpec.ts#L14-L44) — strictly decodes the full snapshot and refuses a hash/content mismatch.
 
-5. Accept the whole snapshot atomically, comparing immutable version facts with all retained snapshots.
+5. Compare immutable version facts and selected Agent versions, then retain the snapshot and set `currentSystemSpecHash` atomically.
    - [`registerSystemSpecTx.ts:54-104`](../../packages/system-worker/src/SystemRepo/registerSystemSpec/registerSystemSpecTx.ts#L54-L104) — inserts one complete snapshot only after every comparison succeeds.
 
 6. Return the Repo outcome envelope after the whole-SystemSpec transaction commits or rolls back.
@@ -406,7 +406,7 @@ sequenceDiagram
 
 ## Whole-SystemSpec acceptance and hash gates
 
-SystemRepo retains complete accepted SystemSpecs in `acceptedSystemSpecs`, keyed by their canonical SHA-256 hash. It validates the supplied candidate and recomputes its content identity before acceptance. The candidate may originate from a different Cloudflare Worker version than SystemRepo is executing. Comparing immutable model, Contract, release, Actor and Agent facts against every retained snapshot is internal work in one acceptance transaction; the whole snapshot is inserted only after all comparisons succeed. Equal reacceptance writes nothing. Omission does not erase earlier snapshots or permit a version to be redefined later.
+SystemRepo retains complete accepted SystemSpecs in `acceptedSystemSpecs`, keyed by their canonical SHA-256 hash. It validates the supplied candidate and recomputes its content identity before acceptance. The candidate may originate from a different Cloudflare Worker version than SystemRepo is executing. Comparing immutable model, Contract, release, Actor and Agent facts against every retained snapshot is internal work in one acceptance transaction; the whole snapshot is inserted only after all comparisons succeed. Retrying the current hash is idempotent. A different hash, including one already in the catalog, must pass the Agent selection check. Each changed selection must exceed all versions previously selected for that same owner and Agent name. The transaction retains a new snapshot as needed and sets `currentSystemSpecHash`. Omission does not erase earlier snapshots or permit a version to be redefined later.
 
 - [`registerSystemSpec.ts:14-44`](../../packages/system-worker/src/SystemRepo/registerSystemSpec/registerSystemSpec.ts#L14-L44) — validates the supplied candidate and its content hash before entering acceptance.
 - [`registerSystemSpecTx.ts:54-104`](../../packages/system-worker/src/SystemRepo/registerSystemSpec/registerSystemSpecTx.ts#L54-L104) — derives temporary immutable-fact keys, compares all retained snapshots and stores one successful whole snapshot atomically.

@@ -22,6 +22,7 @@ type IAgentNodeRpc<SOURCE_KEY> = {
   initialize(
     retryFailed?: boolean,
     expectedBinding?: IExpectedAgentInstallation,
+    removedAgentVersion?: number,
   ): Promise<IRpcEnvelope<string | null, IZerospinErrorJson>>;
   nodeFanoutSubscriber(sourceKey: SOURCE_KEY): IAgentNodeSubscriber;
 };

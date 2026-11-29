@@ -41,8 +41,8 @@ import { ChooseComputerMove } from '../../../../examples/tic-tac-toe/src/chooseC
 import { playExternalOMoveDefinitionV1 } from '../../../../examples/tic-tac-toe/src/contracts/playExternalOMoveDefinitionV1.ts';
 // oxlint-disable-next-line eslint/no-restricted-imports -- Replay decodes the example's actual evolved saved-position schema.
 import { SavedPositionContentV2 } from '../../../../examples/tic-tac-toe/src/savedPositionV2.ts';
-import { appendAggregateCommand } from '../../src/AggregateChain/appendAggregateCommand.ts';
 import type { aggregateChainDbConfig } from '../../src/AggregateChain/aggregateChainDbConfig.ts';
+import { appendAggregateCommand } from '../../src/AggregateChain/appendAggregateCommand.ts';
 import { recordExternalOutcomeAndAdmitCommandTx } from '../../src/AggregateChain/recordExternalOutcomeAndAdmitCommandTx.ts';
 import { recordOriginalCommandOutcomeTx } from '../../src/AggregateChain/recordOriginalCommandOutcomeTx.ts';
 import type { IAdmittedAggregateCommand } from '../../src/AggregateChain/types.ts';
@@ -544,12 +544,12 @@ it('replays an ordinary payment continuation across independently pinned Aggrega
   ).toBeUndefined();
   expect(olderSystem.aggregateAgents).toEqual({});
   const agentName = 'paymentReviewer';
-  const generation = 1;
+  const agentVersion = 1;
   expect(
     (
       await chain.transitionAgentNodeProducer({
         agentName,
-        generation,
+        agentVersion,
         active: true,
       })
     ).result._tag,
@@ -560,8 +560,7 @@ it('replays an ordinary payment continuation across independently pinned Aggrega
     (
       await chain.admitFromAggregateAgentNode({
         source: { systemId, aggregateName, aggregateId, agentName },
-        generation,
-        producerIndex: 1,
+        pushIndex: 1,
         command: {
           id: agentCommandId,
           commandName: 'finishCheckout',

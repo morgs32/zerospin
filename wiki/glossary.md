@@ -1619,7 +1619,7 @@ The singleton `serviceSessionMetadata` retains `lastSessionIndex`, `afterNodeInd
 
 ## Chain admission position and Node producer binding
 
-Each AggregateChain/ServiceChain retains one logical admission position independently of command rows. Every ordinary or external-observation append advances it in the retention transaction, sharing dense `aggregateIndex`/`serviceIndex` order. A `nodeId` producer row freezes owner release, Session name, Actor name/version and complete encoded claims, plus `lastPushIndex`. For each command, the Chain verifies the derived canonical ID and binding. A covered position returns the submitted `{ id, pushIndex }` from the producer checkpoint. A gap reports `node-admission-index-mismatch` with `expectedPushIndex`. For the next position, the Chain validates fresh admission and rechecks producer progress in the transaction that appends the command and advances both checkpoints. An ordered batch commits together. Agent Nodes use their installation generation and producer position for retry.
+Each AggregateChain/ServiceChain retains one logical admission position independently of command rows. Every ordinary or external-observation append advances it in the retention transaction, sharing dense `aggregateIndex`/`serviceIndex` order. A `nodeId` producer row freezes owner release, Session name, Actor name/version and complete encoded claims, plus `lastPushIndex`. For each command, the Chain verifies the derived canonical ID and binding. A covered position returns the submitted `{ id, pushIndex }` from the producer checkpoint. A gap reports `node-admission-index-mismatch` with `expectedPushIndex`. For the next position, the Chain validates fresh admission and rechecks producer progress in the transaction that appends the command and advances both checkpoints. An ordered batch commits together. Agent Nodes retry using the Chain's locally installed `agentVersion` and the command's `pushIndex`.
 
 In local development, a connected Node registers that binding at `lastPushIndex: 0` before installing its initial baseline. A transition recorded by the local CLI and returned by authenticated discovery identifies a replaced System history. The browser parks the previous database and journal, then opens a new producer. A missing binding alone leaves saved commands intact. The local admission fence refuses an unregistered Actor command. Remote and production Systems retain their existing admission behavior.
 
@@ -1961,8 +1961,11 @@ in owner-scoped `agentVersions`; executable functions remain native declarations
 `system.serviceAgents[serviceName][agentName]` contains `{ releases, active }`.
 The active Agent carries its exact owner binding. Observable projections remain
 independent of automation selection. Deleting the declaration stops callbacks and abandons pending command deliveries.
-Replacement and same-name re-addition start a new installation generation with
-producer index 1. Commands already admitted remain in the owner Chain.
+Registration retires a removed or replaced version permanently. Selecting the same
+Agent again requires a higher version, whose first push has `pushIndex` 1.
+Retrying initialization while the same version is selected preserves its checkpoint.
+Each Chain admits the prior version until its local producer transition commits.
+Commands already admitted remain in the owner Chain.
 
 ## Agent command reference
 

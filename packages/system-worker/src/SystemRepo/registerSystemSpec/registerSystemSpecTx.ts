@@ -1,6 +1,5 @@
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { ITx } from '@zerospin/core/drizzle/types';
-import { hashSystemSpec } from '@zerospin/core/system/hashSystemSpec';
 import {
   getOwnerReleaseBindingName,
   type IOwnerReleaseIdentity,
@@ -9,9 +8,12 @@ import type { ISystemSpec } from '@zerospin/core/system/types';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { isEqual } from 'es-toolkit';
 
+import { readCurrentSystemSpecHash } from '../requireAcceptedSystemSpec.js';
 import { systemRepoDbConfig } from '../systemRepoDbConfig.js';
 
+import { checkAgentSelections } from './checkAgentSelections.js';
 import { checkSystemSpecCompatibility } from './checkSystemSpecCompatibility.js';
+import { readAcceptedSystemSpecs } from './readAcceptedSystemSpecs.js';
 
 /** Compare all immutable facts before retaining one complete accepted SystemSpec. */
 export const registerSystemSpecTx = makeTx('SystemRepo.registerSystemSpecTx')(
@@ -26,33 +28,10 @@ export const registerSystemSpecTx = makeTx('SystemRepo.registerSystemSpecTx')(
     },
   ) {
     const table = systemRepoDbConfig.schema.acceptedSystemSpecs;
-    const retained: ISystemSpec[] = [];
-    const acceptedPins = new Map<string, IOwnerReleaseIdentity>();
-    let alreadyAccepted = false;
-    for (const row of tx.select().from(table).all()) {
-      const snapshot = yield* systemRepoDbConfig.tables.acceptedSystemSpecs
-        .decodeRow(row)
-        .pipe(
-          mapParseError({
-            code: 'system-spec-invalid',
-            prefix: 'Stored SystemSpec is invalid',
-          }),
-        );
-      if (
-        snapshot.hash !== snapshot.spec.hash ||
-        hashSystemSpec(snapshot.spec) !== snapshot.hash
-      ) {
-        return yield* makeZerospinError({
-          code: 'system-spec-invalid',
-          message: 'Stored SystemSpec hash does not match its content',
-        });
-      }
-      for (const pin of snapshot.ownerReleases) {
-        acceptedPins.set(getOwnerReleaseBindingName(pin.release), pin);
-      }
-      alreadyAccepted ||= snapshot.hash === spec.hash;
-      retained.push(snapshot.spec);
-    }
+    const { retained, acceptedPins } = yield* readAcceptedSystemSpecs(tx);
+    const alreadyAccepted = retained.some(
+      snapshot => snapshot.hash === spec.hash,
+    );
     const incomingPins = new Set<string>();
     for (const pin of ownerReleases) {
       const bindingName = getOwnerReleaseBindingName(pin.release);
@@ -88,20 +67,32 @@ export const registerSystemSpecTx = makeTx('SystemRepo.registerSystemSpecTx')(
       }
       incomingPins.add(bindingName);
     }
-    if (alreadyAccepted) return;
-    yield* checkSystemSpecCompatibility(spec, retained);
-    const row = yield* systemRepoDbConfig.tables.acceptedSystemSpecs
-      .encodeRow({
-        hash: spec.hash,
-        spec,
-        ownerReleases,
+    const currentHash = readCurrentSystemSpecHash(tx);
+    yield* checkAgentSelections(spec, retained, currentHash);
+    if (currentHash === spec.hash) return;
+    if (!alreadyAccepted) {
+      yield* checkSystemSpecCompatibility(spec, retained);
+      const row = yield* systemRepoDbConfig.tables.acceptedSystemSpecs
+        .encodeRow({
+          hash: spec.hash,
+          spec,
+          ownerReleases,
+        })
+        .pipe(
+          mapParseError({
+            code: 'system-spec-invalid',
+            prefix: 'SystemSpec cannot be stored',
+          }),
+        );
+      tx.insert(table).values(row).run();
+    }
+    const current = systemRepoDbConfig.schema.currentSystemSpec;
+    tx.insert(current)
+      .values({ singletonId: 1, currentSystemSpecHash: spec.hash })
+      .onConflictDoUpdate({
+        target: current.singletonId,
+        set: { currentSystemSpecHash: spec.hash },
       })
-      .pipe(
-        mapParseError({
-          code: 'system-spec-invalid',
-          prefix: 'SystemSpec cannot be stored',
-        }),
-      );
-    tx.insert(table).values(row).run();
+      .run();
   },
 );

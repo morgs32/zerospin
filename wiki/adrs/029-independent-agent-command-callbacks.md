@@ -35,9 +35,9 @@ The stable Agent Node Repo owns disposable model tables and selected rows,
 processing position/hash, installation and initialization status, pending wakes,
 producer progress, frozen command deliveries and unresolved optimistic inputs. It retains no
 command execution history. Both Agent Node classes use `makeMigratableDORepo`.
-Operational migrations validate the installed model tables in the final
-migration transaction. The Agent runtime owns installation generation changes,
-including rebuilding the selected view and abandoning old deliveries.
+The Agent runtime owns installation of each new selected version,
+including rebuilding the selected view and abandoning outstanding deliveries
+from the retired version.
 
 Selected changes, checkpoint and affected wakes commit synchronously together. Agent Chains retain selected history
 independently of projection and Node delivery acknowledgements.
@@ -50,13 +50,21 @@ Infrastructure failures and interruption roll back for retry.
 
 Initialization only rebuilds pending wakes from a fresh selected snapshot. It
 cannot emit commands or replay historical command callbacks. Removal or replacement permanently abandons outstanding command deliveries and
-authored wakes. Each installation owns a generation and a producer sequence.
-The stable Node records its next generation and clears the prior installation's
-delivery and materialization state in a synchronous transaction. The owner
-Chain fences admissions by generation. Commands already admitted remain in its
-history, including commands whose acknowledgement was lost. A replacement
-installs the new selected view, checkpoint and rebuilt wakes atomically. Same-name
-re-addition also starts a fresh generation.
+authored wakes. Each selected Agent version owns one continuous producer sequence.
+
+`registerSystemSpecTx` retains the SystemSpec and sets `currentSystemSpecHash` in
+one transaction. Keeping the same owner-scoped Agent version selected preserves
+its sequence, including when initialization fails and is retried. Removing or
+replacing it permanently retires that version. A later selection for the same
+Agent must exceed every previously selected version. Declaring an inactive
+version leaves it available for future selection.
+
+Each AggregateChain or ServiceChain admits pushes from its locally installed
+`agentVersion` until its producer transition commits. An earlier version may
+still append after registration and before that transition. The Chain checks
+the installed version even on a covered retry. A fresh append advances
+`pushIndex` in the same transaction. Replacement and removal preserve previously
+admitted commands. Retrying an older transition cannot reopen the old sequence.
 
 Failed installation persists an error and pauses callbacks. Explicit
 `zerospin dev` or `zerospin deploy` retries against a fresh view. Ordinary alarms

@@ -24,7 +24,7 @@ sequenceDiagram
 2. The active Agent Node reads a snapshot from the versioned projection.
    - [`ServiceAgentNodeRepo.ts:99–118`](../../../packages/agent-worker/src/ServiceAgentNodeRepo.ts#L99-L118) — reads the snapshot through the projection Repo binding.
 3. The active Node delivers a recorded wake command to the root Chain.
-   - [`ServiceAgentNodeRepo.ts:186–208`](../../../packages/agent-worker/src/ServiceAgentNodeRepo.ts#L186-L208) — submits the command with its recorded producer generation and index.
+   - [`ServiceAgentNodeRepo.ts:186–208`](../../../packages/agent-worker/src/ServiceAgentNodeRepo.ts#L186-L208) — submits the frozen command under its Agent version and push index.
 
 ## Worker placement
 
@@ -83,13 +83,18 @@ WakeRegistry schedules one physical alarm from pending work. Recording a command
 The Agent registry’s `active` entry selects an exact Agent release. On initialization,
 `AggregateAgentNodeRepo` compares the selected `agentVersion` and `aggregateVersion`
 with its retained binding. `ServiceAgentNodeRepo` compares `agentVersion` and
-`serviceVersion`. A match resumes the same generation, wakes, staged inputs and deliveries. Existing deliveries from before optimistic staging keep their original IDs and producer positions and drain without creating optimistic inputs.
+`serviceVersion`. A match resumes the installed version with its pending wakes, staged commands, frozen deliveries and push checkpoint.
 To change behavior, declare and select a new release.
 
-Changing the binding, removing an Agent, or re-adding it starts a fresh generation.
-The Agent Node Repo clears retired materialization, pending wakes, producer
-position, and outstanding command deliveries without draining. The owner Chain
-fences producer generations and retains previously admitted commands.
+Registration stores the accepted SystemSpec and `currentSystemSpecHash` atomically.
+Replacing or removing a selected version permanently retires it for future
+selection. Restoring that Agent's behavior requires a higher version. The
+Agent Node Repo clears retired materialization, pending wakes and outstanding
+deliveries. Each AggregateChain or ServiceChain switches admission when
+`transitionAgentNodeProducer` commits locally. Until then a delayed push from
+the former version can still append. Afterward even a covered retry from that
+version fails. Admission of the next `pushIndex` advances the installed
+version's checkpoint in the append transaction.
 Initialization failure pauses the installation until explicit dev/deploy retry
 or replacement. A retry captures a fresh snapshot.
 

@@ -3,19 +3,19 @@ import { makeZerospinError } from '@zerospin/error';
 import { agentNodeRepoDbConfig } from '@zerospin/system-worker/agentNodeRepo/agentNodeRepoDbConfig';
 
 /** Allocate the next position in the current Agent installation with its pending command. */
-export function allocateAgentProducerIndex(tx: ITx) {
+export function allocateAgentPushIndex(tx: ITx) {
   const { producerPosition } = agentNodeRepoDbConfig.schema;
-  const nextIndex =
-    (tx.select().from(producerPosition).get()?.lastIndex ?? 0) + 1;
-  if (!Number.isSafeInteger(nextIndex)) {
-    throw makeZerospinError('agent-producer-index-exhausted');
+  const pushIndex =
+    (tx.select().from(producerPosition).get()?.lastPushIndex ?? 0) + 1;
+  if (!Number.isSafeInteger(pushIndex)) {
+    throw makeZerospinError('agent-push-index-exhausted');
   }
   tx.insert(producerPosition)
-    .values({ singletonId: 1, lastIndex: nextIndex })
+    .values({ singletonId: 1, lastPushIndex: pushIndex })
     .onConflictDoUpdate({
       target: producerPosition.singletonId,
-      set: { lastIndex: nextIndex },
+      set: { lastPushIndex: pushIndex },
     })
     .run();
-  return nextIndex;
+  return pushIndex;
 }

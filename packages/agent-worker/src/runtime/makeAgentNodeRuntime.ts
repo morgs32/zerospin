@@ -40,18 +40,13 @@ export type IAgentNodeStorage<SOURCE, R> = {
   writeHead(tx: ITx, head: IAgentNodeHead<SOURCE>): void;
   hasPending(connection?: Pick<IDb, 'select'>): boolean;
   discardInstallation(tx: ITx): void;
-  drain(generation: number): Effect.Effect<void, unknown, R>;
+  drain(agentVersion: number): Effect.Effect<void, unknown, R>;
   enqueue(
     tx: ITx,
     source: SOURCE,
     input: Pick<
       IAgentNodeDelivery,
-      | 'generation'
-      | 'id'
-      | 'commandName'
-      | 'contractVersion'
-      | 'payload'
-      | 'agentVersion'
+      'id' | 'commandName' | 'contractVersion' | 'payload' | 'agentVersion'
     >,
   ): Effect.Effect<number, unknown>;
   decodePage(
@@ -80,7 +75,7 @@ export function makeAgentNodeRuntime<
   storage: IAgentNodeStorage<SOURCE, R>;
   wakeRegistry: IWakeRegistry;
   transitionProducer(
-    generation: number,
+    agentVersion: number,
     active: boolean,
   ): Effect.Effect<void, E, R>;
   captureSnapshot(): Effect.Effect<
@@ -116,25 +111,42 @@ export function makeAgentNodeRuntime<
       Effect.runSync(tables.initializationState.decodeRow(state)).binding,
       binding,
     );
-  const getReadyGeneration = (connection: Pick<IDb, 'select'> = db) => {
+  const getReadyAgentVersion = (connection: Pick<IDb, 'select'> = db) => {
     const state = readState(connection);
     return state?.status === 'ready' && isCurrent(state)
-      ? state.generation
+      ? state.agentVersion
       : undefined;
   };
-  // Persist the new generation before contacting the Chain. A repeated initialize or alarm
-  // resumes this generation after a lost reply and can never send the abandoned outbox.
+  // Commit the intended transition before the Chain RPC, so an alarm can resume a lost reply.
   const beginInstallation = makeTx('AgentNodeRepo.beginInstallation')(
-    function* (tx: ITx) {
+    function* (tx: ITx, removedAgentVersion?: number) {
       const state = readState(tx);
-      if (state !== undefined && isCurrent(state)) return state;
-      const generation = (state?.generation ?? 0) + 1;
-      if (!Number.isSafeInteger(generation)) {
-        return yield* makeZerospinError('agent-node-generation-exhausted');
+      const agentVersion = source?.agentVersion ?? removedAgentVersion;
+      if (agentVersion === undefined) {
+        if (state === undefined || isCurrent(state)) return state;
+        return yield* makeZerospinError(
+          'agent-node-retirement-version-required',
+        );
+      }
+      if (!Number.isSafeInteger(agentVersion) || agentVersion < 1) {
+        return yield* makeZerospinError('agent-node-producer-version-conflict');
+      }
+      if (state !== undefined) {
+        if (agentVersion === state.agentVersion && isCurrent(state)) {
+          return state;
+        }
+        if (
+          agentVersion < state.agentVersion ||
+          (agentVersion === state.agentVersion && source !== undefined)
+        ) {
+          return yield* makeZerospinError(
+            'agent-node-producer-version-conflict',
+          );
+        }
       }
       const row = yield* tables.initializationState.encodeRow({
         singletonId: 1,
-        generation,
+        agentVersion,
         binding: Schema.decodeUnknownSync(Schema.Json)(binding),
         status: source === undefined ? 'stopping' : 'initializing',
         error: null,
@@ -152,18 +164,20 @@ export function makeAgentNodeRuntime<
   );
   const install = Effect.fn('AgentNodeRepo.initializeSelectedView')(function* (
     retryFailed: boolean,
+    removedAgentVersion?: number,
   ) {
-    const state = yield* beginInstallation(db);
+    const state = yield* beginInstallation(db, removedAgentVersion);
     if (
+      state === undefined ||
       state.status === 'ready' ||
       state.status === 'stopped' ||
       (state.status === 'initializationFailed' && !retryFailed)
     ) {
       return;
     }
-    const { generation } = state;
+    const { agentVersion } = state;
     enrolled = false;
-    yield* props.transitionProducer(generation, source !== undefined);
+    yield* props.transitionProducer(agentVersion, source !== undefined);
     if (
       source === undefined ||
       agent === undefined ||
@@ -171,7 +185,7 @@ export function makeAgentNodeRuntime<
     ) {
       db.update(schema.initializationState)
         .set({ status: 'stopped' })
-        .where(eq(schema.initializationState.generation, generation))
+        .where(eq(schema.initializationState.agentVersion, agentVersion))
         .run();
       return;
     }
@@ -180,7 +194,8 @@ export function makeAgentNodeRuntime<
       return yield* makeZerospinError('agent-node-source-version-mismatch');
     }
     yield* makeTx('AgentNodeRepo.installSnapshot')(function* (tx) {
-      if (readState(tx)?.generation !== generation) {
+      const current = readState(tx);
+      if (current?.agentVersion !== agentVersion || !isCurrent(current)) {
         return yield* makeZerospinError('agent-node-checkpoint-conflict');
       }
       const installation = yield* Effect.exit(
@@ -207,7 +222,7 @@ export function makeAgentNodeRuntime<
       storage.writeHead(tx, snapshot);
       const installed = yield* tables.initializationState.encodeRow({
         singletonId: 1,
-        generation,
+        agentVersion,
         binding: Schema.decodeUnknownSync(Schema.Json)(binding),
         status: 'ready',
         error: null,
@@ -219,13 +234,13 @@ export function makeAgentNodeRuntime<
   });
   const receive = Effect.fn('AgentNodeRepo.receive')(function* (
     inputSource: SOURCE,
-    generation: number | undefined,
+    agentVersion: number | undefined,
     delivery: unknown,
   ) {
     if (!matches(inputSource)) {
       return yield* makeZerospinError('agent-node-source-version-mismatch');
     }
-    if (generation === undefined || getReadyGeneration() !== generation) {
+    if (agentVersion === undefined || getReadyAgentVersion() !== agentVersion) {
       return yield* makeZerospinError('agent-node-initialization-required');
     }
     const page = yield* storage.decodePage(delivery);
@@ -234,7 +249,7 @@ export function makeAgentNodeRuntime<
       yield* makeTx('AgentNodeRepo.applySelectedDelta')(function* (tx) {
         const head = storage.readHead(tx);
         if (
-          getReadyGeneration(tx) !== generation ||
+          getReadyAgentVersion(tx) !== agentVersion ||
           head === undefined ||
           !matches(head.source) ||
           agent === undefined ||
@@ -272,7 +287,7 @@ export function makeAgentNodeRuntime<
     yield* wakeRegistry.reconcile();
   });
   const synchronize = Effect.fn('AgentNodeRepo.synchronizeAndRunWakes')(
-    function* (generation: number) {
+    function* (agentVersion: number) {
       if (
         agent !== undefined &&
         materialization !== undefined &&
@@ -287,11 +302,11 @@ export function makeAgentNodeRuntime<
         }
         for (const scheduled of materialization.dueWakes(db, Date.now())) {
           yield* makeTx('AgentNodeRepo.consumeWake')(function* (tx) {
-            if (getReadyGeneration(tx) !== generation) return;
+            if (getReadyAgentVersion(tx) !== agentVersion) return;
             const pending = tx
               .select()
               .from(schema.pendingAgentCommands)
-              .orderBy(asc(schema.pendingAgentCommands.producerIndex))
+              .orderBy(asc(schema.pendingAgentCommands.pushIndex))
               .all();
             yield* materialization.consumeWake(tx, scheduled, {
               aggregateId: props.aggregateId,
@@ -300,17 +315,16 @@ export function makeAgentNodeRuntime<
                 tables.pendingAgentCommands.decodeRow,
               ),
               enqueue: Effect.fn(function* (tx, stage) {
-                const producerIndex = yield* storage.enqueue(tx, source, {
+                const pushIndex = yield* storage.enqueue(tx, source, {
                   id: stage.id,
                   commandName: stage.commandName,
                   contractVersion: stage.contractVersion,
                   payload: stage.payload,
-                  generation,
                   agentVersion: agent.agentVersion,
                 });
                 const row = yield* tables.pendingAgentCommands.encodeRow({
                   ...stage,
-                  producerIndex,
+                  pushIndex,
                 });
                 tx.insert(schema.pendingAgentCommands).values(row).run();
               }),
@@ -321,11 +335,11 @@ export function makeAgentNodeRuntime<
     },
   );
   const advance = Effect.fn('AgentNodeRepo.advance')(function* () {
-    const generation = getReadyGeneration();
-    if (generation === undefined) return;
-    const synchronization = yield* Effect.exit(synchronize(generation));
-    if (getReadyGeneration() !== generation) return;
-    const delivery = yield* Effect.exit(storage.drain(generation));
+    const agentVersion = getReadyAgentVersion();
+    if (agentVersion === undefined) return;
+    const synchronization = yield* Effect.exit(synchronize(agentVersion));
+    if (getReadyAgentVersion() !== agentVersion) return;
+    const delivery = yield* Effect.exit(storage.drain(agentVersion));
     if (Exit.isFailure(synchronization)) {
       return yield* Effect.failCause(
         Exit.isFailure(delivery)
@@ -346,7 +360,7 @@ export function makeAgentNodeRuntime<
   };
   wakeRegistry.register('agent', {
     readNextWakeAt: () => {
-      const ready = getReadyGeneration() !== undefined;
+      const ready = getReadyAgentVersion() !== undefined;
       const deadline = ready
         ? db
             .select({ at: schema.pendingAgentWakes.at })
@@ -373,6 +387,7 @@ export function makeAgentNodeRuntime<
     initialize: (
       retryFailed = false,
       expectedBinding?: IExpectedAgentInstallation,
+      removedAgentVersion?: number,
     ) =>
       Effect.gen(function* () {
         if (
@@ -381,19 +396,21 @@ export function makeAgentNodeRuntime<
         ) {
           return yield* makeZerospinError('agent-node-deployment-pending');
         }
-        yield* install(retryFailed).pipe(
+        yield* install(retryFailed, removedAgentVersion).pipe(
           installationGate.withPermits(1),
           Effect.ensuring(wakeRegistry.reconcile().pipe(Effect.orDie)),
         );
-        if (getReadyGeneration() !== undefined) {
+        if (getReadyAgentVersion() !== undefined) {
           yield* advance().pipe(advanceGate.withPermits(1));
         }
         yield* wakeRegistry.reconcile();
         return readState()?.error ?? null;
       }),
     receive,
-    getReadyGeneration,
+    getReadyAgentVersion,
     getCurrentIndex: () =>
-      getReadyGeneration() !== undefined ? (storage.readHead()?.index ?? 0) : 0,
+      getReadyAgentVersion() !== undefined
+        ? (storage.readHead()?.index ?? 0)
+        : 0,
   };
 }

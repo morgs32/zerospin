@@ -1,5 +1,4 @@
 import { makeZerospinError } from '@zerospin/error';
-import { makeIdFromAbbreviation } from '@zerospin/shapes';
 import { asc, eq } from 'drizzle-orm';
 import * as Cause from 'effect/Cause';
 import * as Clock from 'effect/Clock';
@@ -51,7 +50,7 @@ export const makeHarnessAgents = Effect.fn('makeHarnessAgents')(function* (
       db: IDb<typeof pendingAgentWakesDbConfig>;
       resources: readonly IEncodedResourceShape[];
       paused: boolean;
-      lastProducerIndex: number;
+      lastPushIndex: number;
       view: ReturnType<typeof makeAgentViewMaterialization>;
     }
   >();
@@ -129,7 +128,7 @@ export const makeHarnessAgents = Effect.fn('makeHarnessAgents')(function* (
       resources: yield* resources(store, agent),
       view: makeAgentViewMaterialization(agent, store.release.contracts),
       paused: false,
-      lastProducerIndex: 0,
+      lastPushIndex: 0,
     };
     const installation = yield* Effect.exit(
       makeTx('HarnessAgent.install')(function* (tx) {
@@ -197,7 +196,7 @@ export const makeHarnessAgents = Effect.fn('makeHarnessAgents')(function* (
           const previous = tx
             .select()
             .from(pending)
-            .orderBy(asc(pending.producerIndex))
+            .orderBy(asc(pending.pushIndex))
             .all();
           yield* current.view.consumeWake(tx, wake, {
             ...(store.kind === 'aggregate'
@@ -206,11 +205,10 @@ export const makeHarnessAgents = Effect.fn('makeHarnessAgents')(function* (
             pending: previous,
             enqueue: (commandTx, stage) =>
               Effect.sync(() => {
-                const producerIndex =
-                  current.lastProducerIndex + staged.length + 1;
+                const pushIndex = current.lastPushIndex + staged.length + 1;
                 commandTx
                   .insert(pending)
-                  .values({ ...stage, producerIndex })
+                  .values({ ...stage, pushIndex })
                   .run();
                 staged.push(stage);
               }),
@@ -220,7 +218,7 @@ export const makeHarnessAgents = Effect.fn('makeHarnessAgents')(function* (
           program => provideReleaseLayer(store.release, program),
           Effect.tap(commands =>
             Effect.sync(() => {
-              current.lastProducerIndex += commands.length;
+              current.lastPushIndex += commands.length;
               for (const command of commands) {
                 queue.push({ kind: 'agent', command });
               }

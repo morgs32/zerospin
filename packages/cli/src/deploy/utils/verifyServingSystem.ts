@@ -16,6 +16,7 @@ import { openRemoteWorkerBinding } from './openRemoteWorkerBinding.js';
 import { readWorkerDeployment } from './readWorkerDeployment.js';
 import { hasServingWorkerVersion } from './stageSystemWorkerUpdate.js';
 import {
+  canResumeSystemPromotion,
   matchesSystemTrafficIntent,
   type ISystemTrafficIntent,
 } from './systemTrafficRecord.js';
@@ -34,6 +35,11 @@ export const verifyServingSystem = Effect.fn('verifyServingSystem')(function* (
     !deployment ||
     !versionId ||
     (!hasServingWorkerVersion(deployment, versionId) &&
+      !canResumeSystemPromotion(
+        deployment,
+        priorTraffic,
+        project.systemSpec.hash,
+      ) &&
       !(
         priorTraffic?.phase === 'stage' &&
         matchesSystemTrafficIntent(deployment, priorTraffic)
@@ -92,6 +98,13 @@ export const verifyServingSystem = Effect.fn('verifyServingSystem')(function* (
           code: 'actor-user-projection-storage-unverified',
           message:
             'The serving SystemRepo cannot verify that its retained Actor projections use authenticated user IDs.',
+        });
+      }
+      if (preflight.supportsAgentVersionAdmission !== true) {
+        return yield* makeZerospinError({
+          code: 'agent-version-admission-storage-incompatible',
+          message:
+            'The serving SystemRepo cannot attest Chain and Agent Node storage for admission by agentVersion.',
         });
       }
       if (preflight.supportsAggregateBranchCheckpoints !== true) {

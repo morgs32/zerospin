@@ -2,7 +2,6 @@ import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import type { ISystemSpec } from '@zerospin/core/system/types';
 import { evictDurableObject, reset, runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
-import { sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -66,9 +65,9 @@ beforeEach(async () => {
   vi.spyOn(Date, 'now').mockReturnValue(now);
   expect(
     (
-      await env.SYSTEM_REPO.getByName(
+      await env.AGENT_TEST_SYSTEM_REPO.getByName(
         'sys_servicePublication',
-      ).registerSystemSpec({ spec: makeSystemSpec({ system }) })
+      ).acceptFixtureSystemSpec(makeSystemSpec({ system }))
     ).result,
   ).toMatchObject({ _tag: 'Success' });
 });
@@ -109,7 +108,8 @@ async function state() {
     predictions: db.select().from(schema.pendingAgentCommands).all(),
     head: db.select().from(schema.materializationHead).get(),
     initialization: db.select().from(schema.initializationState).get(),
-    producer: db.select().from(schema.producerPosition).get()?.lastIndex ?? 0,
+    producer:
+      db.select().from(schema.producerPosition).get()?.lastPushIndex ?? 0,
   }));
 }
 async function invoke(
@@ -196,6 +196,12 @@ it('initializes existing rows, replaces keyed deadlines, and stages under its ow
     { id: admitted.command.id },
   ]);
   publication.mockRestore();
+  expect(
+    (await source().admitFromAggregateAgentNode(admitted)).result,
+  ).toMatchObject({
+    _tag: 'Success',
+    success: { agentVersion: 1, acknowledgedPushIndex: 1 },
+  });
   expect(admitted.command).toMatchObject({
     kind: 'agent',
     agentName: 'aggregateExpiry',
@@ -208,7 +214,7 @@ it('initializes existing rows, replaces keyed deadlines, and stages under its ow
     (
       await source().admitFromAggregateAgentNode({
         ...admitted,
-        producerIndex: 2,
+        pushIndex: 2,
         command: {
           ...admitted.command,
           id: 'cmd_wrong_owner',
@@ -223,9 +229,27 @@ it('initializes existing rows, replaces keyed deadlines, and stages under its ow
   expect(await alarm()).toBe(true);
   expect((await state()).predictions).toEqual([]);
   expect((await state()).producer).toBe(1);
+  const producer = {
+    agentName: admitted.command.agentName,
+    agentVersion: admitted.command.agentVersion,
+  };
+  expect(
+    (await source().transitionAgentNodeProducer({ ...producer, active: false }))
+      .result._tag,
+  ).toBe('Success');
+  expect(
+    (await source().admitFromAggregateAgentNode(admitted)).result,
+  ).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'agent-node-producer-version-conflict' },
+  });
+  expect(
+    (await source().transitionAgentNodeProducer({ ...producer, active: true }))
+      .result._tag,
+  ).toBe('Failure');
 }, 20000);
 
-it('preserves an Aggregate wake and frozen command across the journal migration', async () => {
+it('preserves an Aggregate wake and frozen command across eviction', async () => {
   await change('arv_1', now + 1000);
   await change('arv_2', now + 2000);
   await node().initialize();
@@ -240,12 +264,7 @@ it('preserves an Aggregate wake and frozen command across the journal migration'
   expect(installed.pending).toMatchObject([{ id: offered.command.id }]);
   expect(installed.wakes).toMatchObject([{ resourceId: 'arv_2' }]);
   await evictDurableObject(node());
-  await runInDurableObject(node(), ({ db }) => {
-    db.run(sql`DROP TABLE pendingAgentCommands`);
-    db.run(sql`DELETE FROM applied_migrations WHERE migrationId = 1`);
-  });
-  await evictDurableObject(node());
-  expect(await state()).toEqual({ ...installed, predictions: [] });
+  expect(await state()).toEqual(installed);
   await env.BUCKET.delete(chainControl + 'lose-admission-reply');
   await clearChainInputs('admission');
   await node().initialize();
@@ -454,7 +473,7 @@ it('resumes a stopped Aggregate producer after its transition acknowledgement is
     ).toBe('Success');
     await evictDurableObject(node());
     const interrupted = await node()
-      .initialize(false, null)
+      .initialize(false, null, 1)
       .then(
         result => result.result._tag === 'Failure',
         () => true,
@@ -475,12 +494,5 @@ it('resumes a stopped Aggregate producer after its transition acknowledgement is
     ).toBeNull();
   } finally {
     Reflect.set(registry, 'aggregateExpiry', declaration);
-    expect(
-      (
-        await deployedCatalog.acceptFixtureSystemSpec(
-          makeSystemSpec({ system }),
-        )
-      ).result._tag,
-    ).toBe('Success');
   }
 }, 20000);

@@ -8,6 +8,7 @@ import { getSystemSpec } from '../../getSystemSpec/getSystemSpec.js';
 import type { IRecoveryRegistry } from '../../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { ServiceChains } from '../../repoServices/ServiceChains.js';
 import { ServiceVersionRepos } from '../../repoServices/ServiceVersionRepos.js';
+import { requireCurrentSystemSpec } from '../requireAcceptedSystemSpec.js';
 import type { systemRepoDbConfig } from '../systemRepoDbConfig.js';
 
 import { initializeAgentNodes } from './initializeAgentNodes.js';
@@ -22,6 +23,7 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
   }) {
     const { systemId, recoveryRegistry } = props;
     const system = yield* getSystemSpec();
+    yield* requireCurrentSystemSpec(props.db, system.hash);
     const serviceChains = yield* ServiceChains;
     const serviceVersionRepos = yield* ServiceVersionRepos;
     yield* Effect.all(
@@ -59,7 +61,7 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
       ),
       { concurrency: 1 },
     );
-    const failures = yield* initializeAgentNodes(props);
+    const failures = yield* initializeAgentNodes({ ...props, system });
     yield* recoveryRegistry.release('initializeOwners');
     return failures;
   },
@@ -72,6 +74,8 @@ export const initialize = makeFn('SystemRepo.initialize')(function* (props: {
   recoveryRegistry: Pick<IRecoveryRegistry, 'hold' | 'release'>;
 }) {
   const { recoveryRegistry } = props;
+  const system = yield* getSystemSpec();
+  yield* requireCurrentSystemSpec(props.db, system.hash);
   yield* recoveryRegistry.hold('initializeOwners');
   return yield* initializeOwners({ ...props, retryFailed: true });
 });

@@ -65,13 +65,17 @@ beforeEach(async () => {
   );
   position = 0;
   vi.spyOn(Date, 'now').mockReturnValue(now);
-  expect(
-    (
-      await env.SYSTEM_REPO.getByName(
+  const spec = makeSystemSpec({ system });
+  const acceptance = env.AGENT_TEST_SYSTEM_REPO
+    ? await env.AGENT_TEST_SYSTEM_REPO.getByName(
         'sys_servicePublication',
-      ).registerSystemSpec({ spec: makeSystemSpec({ system }) })
-    ).result,
-  ).toMatchObject({ _tag: 'Success' });
+      ).acceptFixtureSystemSpec(spec)
+    : await env.SYSTEM_REPO.getByName(
+        'sys_servicePublication',
+      ).registerSystemSpec({
+        spec,
+      });
+  expect(acceptance.result).toMatchObject({ _tag: 'Success' });
 });
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -138,7 +142,8 @@ async function state() {
     indexes: db.all<{ name: string }>(
       sql`SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = '__agent_view_agentReservation'`,
     ),
-    producer: db.select().from(schema.producerPosition).get()?.lastIndex ?? 0,
+    producer:
+      db.select().from(schema.producerPosition).get()?.lastPushIndex ?? 0,
   }));
 }
 async function invoke(
@@ -265,7 +270,7 @@ it('initializes existing rows, replaces keyed deadlines, and stages under its ow
       (
         await source().admitFromServiceAgentNode({
           ...admitted,
-          producerIndex: 2,
+          pushIndex: 2,
           command: {
             ...admitted.command,
             id: 'cmd_invalid_offer',
@@ -555,7 +560,7 @@ it('persists initialization failure, pauses alarms, and retries through System i
   expect((await state()).wakes.map(wake => wake.resourceId)).toEqual(['arv_1']);
 }, 20000);
 
-it('upgrades a Service Agent with an outstanding old delivery and a future wake', async () => {
+it('resumes a Service Agent with a frozen delivery and a future wake', async () => {
   await change('arv_1', now + 1000);
   await change('arv_2', now + 2000);
   await initialize();
@@ -567,14 +572,8 @@ it('upgrades a Service Agent with an outstanding old delivery and a future wake'
   expect(installed.wakes).toMatchObject([{ resourceId: 'arv_2' }]);
   expect(installed.pending).toMatchObject([{ id: offered.command.id }]);
 
-  // The previous release had the same operational rows and no prediction journal.
   await evictDurableObject(node());
-  await runInDurableObject(node(), ({ db }) => {
-    db.run(sql`DROP TABLE pendingAgentCommands`);
-    db.run(sql`DELETE FROM applied_migrations WHERE migrationId > 0`);
-  });
-  await evictDurableObject(node());
-  expect(await state()).toEqual({ ...installed, predictions: [] });
+  expect(await state()).toEqual(installed);
   await env.BUCKET.delete(admissionFault);
   await clearRootInputs('admission');
   await initialize();
@@ -592,8 +591,6 @@ it('refuses an unsupported retained Agent layout before contacting the System ca
 
   await evictDurableObject(node());
   await runInDurableObject(node(), async ({ db }, ctx) => {
-    db.run(sql`DROP TABLE pendingAgentCommands`);
-    db.run(sql`DELETE FROM applied_migrations WHERE migrationId > 0`);
     db.run(sql`ALTER TABLE producerPosition ADD COLUMN unknownCounter INTEGER`);
     await clearRootInputs('registration');
     let startup: Promise<unknown> | undefined;
@@ -617,7 +614,7 @@ it('refuses an unsupported retained Agent layout before contacting the System ca
       db.all(
         sql`SELECT name FROM sqlite_master WHERE name = 'pendingAgentCommands'`,
       ),
-    ).toEqual([]);
+    ).toEqual([{ name: 'pendingAgentCommands' }]);
   });
 }, 20000);
 
@@ -636,13 +633,13 @@ it('resumes the frozen delivery after redeploy without rearming its consumed wak
   expect(frozen.pending).toMatchObject([
     {
       id: offered.command.id,
-      producerIndex: 1,
-      generation: frozen.initialization!.generation,
+      pushIndex: 1,
+      agentVersion: frozen.initialization!.agentVersion,
     },
   ]);
 
   expect(frozen.predictions).toMatchObject([
-    { id: offered.command.id, producerIndex: 1 },
+    { id: offered.command.id, pushIndex: 1 },
   ]);
   await evictDurableObject(node());
   expect(await state()).toEqual(frozen);
@@ -696,7 +693,7 @@ it.each(['replace', 'remove'] as const)(
     const deployedCatalog = env.AGENT_TEST_SYSTEM_REPO.getByName(
       'sys_servicePublication',
     );
-    const reconcile = async (initializationFails = false) => {
+    const register = async () => {
       expect(
         (
           await deployedCatalog.acceptFixtureSystemSpec(
@@ -704,6 +701,8 @@ it.each(['replace', 'remove'] as const)(
           )
         ).result._tag,
       ).toBe('Success');
+    };
+    const reconcile = async (initializationFails = false) => {
       await evictDurableObject(node());
       expect((await systemRepo.initialize()).result).toMatchObject({
         _tag: 'Success',
@@ -742,6 +741,17 @@ it.each(['replace', 'remove'] as const)(
         _tag: 'Failure',
         failure: { code: 'agent-node-deployment-pending' },
       });
+      await register();
+      // The old push is covered after removal registration, fresh after replacement
+      // registration. Both are admissible until this Chain commits its local transition.
+      await env.BUCKET.delete(admissionFault);
+      expect(
+        (await source().admitFromServiceAgentNode(old)).result,
+      ).toMatchObject({
+        _tag: 'Success',
+        success: { agentVersion: 1, acknowledgedPushIndex: 1 },
+      });
+      await clearRootInputs('admission');
       selector.fail = transition === 'replace';
       await reconcile(selector.fail);
       expect((await state()).pending).toEqual([]);
@@ -755,7 +765,9 @@ it.each(['replace', 'remove'] as const)(
         await evictDurableObject(node());
         expect(await alarm()).toBe(true);
         expect(await readRootInputs<IAdmission>('admission')).toEqual([]);
+        Reflect.set(declaration, 'active', 2);
         Reflect.set(registry, 'serviceExpiry', declaration);
+        await register();
         await reconcile();
       } else {
         const failed = (await state()).initialization;
@@ -765,8 +777,8 @@ it.each(['replace', 'remove'] as const)(
         expect(await alarm()).toBe(true);
         expect((await state()).initialization).toEqual(failed);
         await reconcile();
-        expect((await state()).initialization?.generation).toBe(
-          failed?.generation,
+        expect((await state()).initialization?.agentVersion).toBe(
+          failed?.agentVersion,
         );
       }
       expect((await state()).modelRows).toEqual([{ id: 'arv_1' }]);
@@ -777,14 +789,16 @@ it.each(['replace', 'remove'] as const)(
             index.name ===
             '__agent_view_agentReservation_agent_reservation_expiry',
         ),
-      ).toBe(transition === 'replace');
-      await env.BUCKET.delete(admissionFault);
-      expect(
-        (await source().admitFromServiceAgentNode(old)).result,
-      ).toMatchObject({
-        _tag: 'Failure',
-        failure: { code: 'agent-node-producer-generation-conflict' },
-      });
+      ).toBe(true);
+      for (const pushIndex of [1, 2]) {
+        expect(
+          (await source().admitFromServiceAgentNode({ ...old, pushIndex }))
+            .result,
+        ).toMatchObject({
+          _tag: 'Failure',
+          failure: { code: 'agent-node-producer-version-conflict' },
+        });
+      }
       const second = await source().getServiceCommand({ serviceIndex: 2 });
       expect(second.result).toMatchObject({
         _tag: 'Success',
@@ -796,19 +810,38 @@ it.each(['replace', 'remove'] as const)(
       vi.mocked(Date.now).mockReturnValue(now + 10000);
       expect(await alarm()).toBe(true);
       const fresh = await firstAdmission();
-      expect(fresh).toMatchObject({ producerIndex: 1 });
-      expect(fresh.generation).toBeGreaterThan(old.generation);
+      expect(fresh).toMatchObject({ pushIndex: 1 });
+      expect(fresh.command.agentVersion).toBe(2);
+      for (const active of [true, false]) {
+        expect(
+          (
+            await source().transitionAgentNodeProducer({
+              agentName: 'serviceExpiry',
+              agentVersion: 1,
+              active,
+            })
+          ).result._tag,
+        ).toBe('Failure');
+      }
+      expect(
+        (
+          await source().transitionAgentNodeProducer({
+            agentName: 'serviceExpiry',
+            agentVersion: 2,
+            active: true,
+          })
+        ).result._tag,
+      ).toBe('Success');
+      expect(
+        (await source().admitFromServiceAgentNode(fresh)).result,
+      ).toMatchObject({
+        _tag: 'Success',
+        success: { agentVersion: 2, acknowledgedPushIndex: 1 },
+      });
       expect((await state()).pending).toEqual([]);
     } finally {
       Reflect.set(registry, 'serviceExpiry', declaration);
       Reflect.set(declaration, 'active', 1);
-      expect(
-        (
-          await deployedCatalog.acceptFixtureSystemSpec(
-            makeSystemSpec({ system }),
-          )
-        ).result._tag,
-      ).toBe('Success');
     }
   },
   20000,

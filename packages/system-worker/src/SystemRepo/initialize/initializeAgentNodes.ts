@@ -1,4 +1,5 @@
 import type { IDb } from '@zerospin/core/drizzle/types';
+import type { ISystemSpec } from '@zerospin/core/system/types';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError } from '@zerospin/error';
 import { asc, eq, or } from 'drizzle-orm';
@@ -8,9 +9,11 @@ import * as Schedule from 'effect/Schedule';
 import type { IExpectedAgentInstallation } from '../../agentNodeRepo/agentNodeRuntimeTypes.js';
 import { aggregateAgentNodeRepoMigratableDORepoConfig } from '../../AggregateAgentNodeRepo/aggregateAgentNodeRepoMigratableDORepoConfig.js';
 import { getAggregateAgentNodeRepo } from '../../AggregateAgentNodeRepo/getAggregateAgentNodeRepo.js';
-import { getSystemSpec } from '../../getSystemSpec/getSystemSpec.js';
 import { getServiceAgentNodeRepo } from '../../ServiceAgentNodeRepo/getServiceAgentNodeRepo.js';
 import { serviceAgentNodeRepoMigratableDORepoConfig } from '../../ServiceAgentNodeRepo/serviceAgentNodeRepoMigratableDORepoConfig.js';
+import { highestSelectedAgentVersions } from '../registerSystemSpec/checkAgentSelections.js';
+import { readAcceptedSystemSpecs } from '../registerSystemSpec/readAcceptedSystemSpecs.js';
+import { requireCurrentSystemSpec } from '../requireAcceptedSystemSpec.js';
 import { systemRepoDbConfig } from '../systemRepoDbConfig.js';
 
 type IAggregateNodeKey = Parameters<typeof getAggregateAgentNodeRepo>[0]['key'];
@@ -27,11 +30,14 @@ const initializeNode = Effect.fn('SystemRepo.initializeNode')(function* <E>(
   >,
   binding: IExpectedAgentInstallation,
   retryFailed: boolean,
+  checkCurrentSelection: ReturnType<typeof requireCurrentSystemSpec>,
+  removedAgentVersion: number | undefined,
 ) {
   const attempt = Effect.gen(function* () {
     const node = yield* getRepo;
+    yield* checkCurrentSelection;
     return yield* Effect.promise(() =>
-      node.initialize(retryFailed, binding),
+      node.initialize(retryFailed, binding, removedAgentVersion),
     ).pipe(
       Effect.catchDefect(error =>
         error instanceof Error &&
@@ -64,9 +70,11 @@ export const initializeAgentNodes = Effect.fn(
   systemId: string;
   db: IDb<typeof systemRepoDbConfig>;
   retryFailed?: boolean;
+  system: ISystemSpec;
 }) {
-  const { db, systemId } = props;
-  const system = yield* getSystemSpec();
+  const { db, systemId, system } = props;
+  const checkCurrentSelection = requireCurrentSystemSpec(db, system.hash);
+  yield* checkCurrentSelection;
   const serviceNodes = new Map<string, IServiceNodeKey>();
   const aggregateNodes = new Map<string, IAggregateNodeKey>();
   const aggregates = db
@@ -136,20 +144,51 @@ export const initializeAgentNodes = Effect.fn(
     }
   }
 
+  // Only removals need retained selections. All instances of an Aggregate share
+  // one owner-scoped Agent version, so read and index its history once per initialization.
+  const removedVersions = yield* Effect.cached(
+    readAcceptedSystemSpecs(db).pipe(
+      Effect.map(({ retained }) => ({
+        aggregates: highestSelectedAgentVersions(
+          retained.map(spec => spec.aggregateAgents),
+        ),
+        services: highestSelectedAgentVersions(
+          retained.map(spec => spec.serviceAgents),
+        ),
+      })),
+    ),
+  );
+
   const failures: string[] = [];
   for (const key of serviceNodes.values()) {
+    const binding =
+      system.serviceAgents[key.serviceName]?.[key.agentName] ?? null;
     const error = yield* initializeNode(
       getServiceAgentNodeRepo({ key }),
-      system.serviceAgents[key.serviceName]?.[key.agentName] ?? null,
+      binding,
       props.retryFailed ?? false,
+      checkCurrentSelection,
+      binding === null
+        ? (yield* removedVersions).services
+            .get(key.serviceName)
+            ?.get(key.agentName)
+        : undefined,
     );
     if (error !== null) failures.push(`${key.agentName}: ${error}`);
   }
   for (const key of aggregateNodes.values()) {
+    const binding =
+      system.aggregateAgents[key.aggregateName]?.[key.agentName] ?? null;
     const error = yield* initializeNode(
       getAggregateAgentNodeRepo({ key }),
-      system.aggregateAgents[key.aggregateName]?.[key.agentName] ?? null,
+      binding,
       props.retryFailed ?? false,
+      checkCurrentSelection,
+      binding === null
+        ? (yield* removedVersions).aggregates
+            .get(key.aggregateName)
+            ?.get(key.agentName)
+        : undefined,
     );
     if (error !== null) failures.push(`${key.agentName}: ${error}`);
   }

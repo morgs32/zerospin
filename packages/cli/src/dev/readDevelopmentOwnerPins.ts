@@ -90,6 +90,13 @@ export const readDevelopmentOwnerPins = Effect.fn('readDevelopmentOwnerPins')(
             ),
         }),
       );
+    if (response.supportsAgentVersionAdmission !== true) {
+      return yield* makeZerospinError({
+        code: 'agent-version-admission-storage-incompatible',
+        message:
+          'The local SystemRepo could not attest Chain and Agent Node storage for admission by agentVersion.',
+      });
+    }
     if (response.supportsUserBoundActorStorage !== true) {
       return yield* makeZerospinError({
         code: 'actor-user-projection-storage-unverified',

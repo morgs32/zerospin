@@ -52,6 +52,11 @@ export const verifySystemWorkerCandidate = Effect.fn(
         '.',
     });
   }
+  if (preflight.supportsAgentVersionAdmission !== true) {
+    return yield* makeZerospinError(
+      'agent-version-admission-storage-incompatible',
+    );
+  }
   const servingSpec = yield* systemApi.makeSystemSpec();
   const compiledPins = yield* listOwnerReleasePins(
     workspace,

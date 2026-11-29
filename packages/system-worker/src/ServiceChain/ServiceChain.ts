@@ -1,5 +1,8 @@
 import { buildCommandContinuation } from '@zerospin/core/contracts/buildCommandContinuation';
-import { DirectSystemServiceCommandSchema } from '@zerospin/core/contracts/CommandSchema';
+import {
+  DirectSystemServiceCommandSchema,
+  EncodedAgentServiceCommandSchema,
+} from '@zerospin/core/contracts/CommandSchema';
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
 import { provideReleaseLayer } from '@zerospin/core/execution/provideReleaseLayer';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
@@ -82,12 +85,12 @@ import {
 import { acknowledgeServiceBranch } from './acknowledgeServiceBranch.js';
 import { admitCommandContinuation } from './admitCommandContinuation.js';
 import { admitDirectSystemServiceCommandTx } from './admitDirectSystemServiceCommandTx.js';
+import { admitFromServiceNode } from './admitFromServiceNode/admitFromServiceNode.js';
 import {
   admitFromAggregateChainTx,
   admitFromServiceChainTx,
 } from './admitRecordedServiceCommandTx.js';
 import { admitServiceAgentCommandTx } from './admitServiceAgentCommandTx.js';
-import { admitFromServiceNode } from './admitFromServiceNode/admitFromServiceNode.js';
 import { compactServiceHistory } from './compactServiceHistory.js';
 import { executeCommandsThrough } from './executeCommandsThrough/executeCommandsThrough.js';
 import {
@@ -766,23 +769,39 @@ export class ServiceChain
   }
 
   async admitFromServiceAgentNode(
-    props: Omit<Parameters<typeof admitServiceAgentCommandTx>[1], 'key'>,
+    input: Omit<Parameters<typeof admitServiceAgentCommandTx>[1], 'key'>,
   ) {
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
+        const props = yield* Schema.decodeUnknownEffect(
+          Schema.Struct({
+            source: Schema.Struct({
+              systemId: Schema.NonEmptyString,
+              serviceName: Schema.NonEmptyString,
+              agentName: Schema.NonEmptyString,
+            }),
+            pushIndex: VersionSchema,
+            command: EncodedAgentServiceCommandSchema,
+          }),
+        )(input, { onExcessProperty: 'error' }).pipe(
+          mapParseError({
+            code: 'service-command-producer-invalid',
+            prefix: 'Invalid Service Agent push',
+          }),
+        );
         yield* this.#executeCommandOutbox.producerLease;
-        const lastProducerIndex = yield* readActiveProducerPosition(
+        const lastPushIndex = yield* readActiveProducerPosition(
           this.db,
           props.source.agentName,
-          props.generation,
+          props.command.agentVersion,
         );
-        if (props.producerIndex > lastProducerIndex + 1) {
+        if (props.pushIndex > lastPushIndex + 1) {
           return yield* makeZerospinError(
             'service-agent-producer-index-mismatch',
           );
         }
         const registered =
-          props.producerIndex === lastProducerIndex + 1
+          props.pushIndex === lastPushIndex + 1
             ? yield* validateReleaseAdmission(props.command)
             : undefined;
         return yield* admitServiceAgentCommandTx(

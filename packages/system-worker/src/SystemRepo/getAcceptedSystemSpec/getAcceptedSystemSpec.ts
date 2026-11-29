@@ -2,9 +2,10 @@ import type { IDb } from '@zerospin/core/drizzle/types';
 import { makeFn } from '@zerospin/logger';
 import { eq, sql } from 'drizzle-orm';
 
+import { readCurrentSystemSpecHash } from '../requireAcceptedSystemSpec.js';
 import { systemRepoDbConfig } from '../systemRepoDbConfig.js';
 
-/** Read one exact snapshot or the newest registration matching the requested Service. */
+/** Read the current SystemSpec, an exact snapshot, or the newest snapshot declaring the requested Service. */
 export const getAcceptedSystemSpec = makeFn('SystemRepo.getAcceptedSystemSpec')(
   function* (props: {
     db: IDb<typeof systemRepoDbConfig>;
@@ -16,9 +17,13 @@ export const getAcceptedSystemSpec = makeFn('SystemRepo.getAcceptedSystemSpec')(
     const { db, selection } = props;
     const table = systemRepoDbConfig.schema.acceptedSystemSpecs;
     let filter;
-    if (typeof selection === 'string') {
+    if (selection === undefined) {
+      const currentHash = readCurrentSystemSpecHash(db);
+      if (currentHash === undefined) return null;
+      filter = eq(table.hash, currentHash);
+    } else if (typeof selection === 'string') {
       filter = eq(table.hash, selection);
-    } else if (selection !== undefined) {
+    } else {
       filter = sql`EXISTS (
         SELECT 1 FROM json_each(${table.spec}, '$.services') AS service,
                       json_each(service.value, '$.releases') AS release

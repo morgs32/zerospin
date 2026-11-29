@@ -7,32 +7,32 @@ import { agentNodeProducerDbConfig } from './agentNodeProducerDbConfig.js';
 
 const table = agentNodeProducerDbConfig.schema.agentNodeProducers;
 
-/** Admission and acknowledgement use this generation check even for repeated positions. */
+/** Admission and acknowledgement use the installed version even for repeated positions. */
 export const readActiveProducerPosition = Effect.fn(
   'AgentNodeProducer.readActivePosition',
-)(function* (tx: Pick<ITx, 'select'>, agentName: string, generation: number) {
+)(function* (tx: Pick<ITx, 'select'>, agentName: string, agentVersion: number) {
   const producer = tx
     .select()
     .from(table)
     .where(eq(table.agentName, agentName))
     .get();
   if (
-    producer?.generation !== generation ||
-    producer?.lastProducerIndex == null
+    producer?.agentVersion !== agentVersion ||
+    producer?.lastPushIndex == null
   ) {
-    return yield* makeZerospinError('agent-node-producer-generation-conflict');
+    return yield* makeZerospinError('agent-node-producer-version-conflict');
   }
-  return producer.lastProducerIndex;
+  return producer.lastPushIndex;
 });
 
 /** The Chain appends the admitted command and advances this position in one transaction. */
 export function acknowledgeAgentNodeCommand(
   tx: ITx,
   agentName: string,
-  producerIndex: number,
+  pushIndex: number,
 ) {
   tx.update(table)
-    .set({ lastProducerIndex: producerIndex })
+    .set({ lastPushIndex: pushIndex })
     .where(eq(table.agentName, agentName))
     .run();
 }

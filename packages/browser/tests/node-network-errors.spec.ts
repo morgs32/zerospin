@@ -365,8 +365,9 @@ describe('Node network errors', () => {
       const attempt = makeSocketAttempt(() => true);
       try {
         const open = Reflect.get(driver, 'openSocket');
-        if (typeof open !== 'function')
+        if (typeof open !== 'function') {
           throw new Error('Missing socket opener');
+        }
         const ticket = vi.fn(async () => 'ticket');
         const opening = openActorSocket(
           request.apiUrl,

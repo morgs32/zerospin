@@ -1,20 +1,16 @@
 import { makeDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { makeTable, primitives } from '@zerospin/shapes';
 
-import {
-  agentNodeBaselineDbConfig,
-  agentNodeRepoDbConfig,
-} from '../agentNodeRepo/agentNodeRepoDbConfig.js';
+import { agentNodeRepoDbConfig } from '../agentNodeRepo/agentNodeRepoDbConfig.js';
 
-/** The immutable schema installed before Agent optimistic staging. */
-export const aggregateAgentNodeRepoBaseline = makeDbConfig({
+/** Frozen commands and materialization progress for this Agent Node. */
+export const aggregateAgentNodeRepoDbConfig = makeDbConfig({
   tables: {
-    ...agentNodeBaselineDbConfig.tables,
+    ...agentNodeRepoDbConfig.tables,
     commandDeliveryOutbox: makeTable({
       name: 'commandDeliveryOutbox',
       shape: {
-        generation: primitives.integer(),
-        producerIndex: primitives.integer({ primaryKey: true }),
+        pushIndex: primitives.integer({ primaryKey: true }),
         id: primitives.id({ abbreviation: 'cmd', unique: true }),
         commandName: primitives.text(),
         contractVersion: primitives.integer(),
@@ -32,12 +28,5 @@ export const aggregateAgentNodeRepoBaseline = makeDbConfig({
         dispositionChainHash: primitives.text(),
       },
     }),
-  },
-});
-
-export const aggregateAgentNodeRepoDbConfig = makeDbConfig({
-  tables: {
-    ...aggregateAgentNodeRepoBaseline.tables,
-    pendingAgentCommands: agentNodeRepoDbConfig.tables.pendingAgentCommands,
   },
 });

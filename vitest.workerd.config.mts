@@ -13,6 +13,7 @@ import {
   PREPARE_AGGREGATE_REPLAY_PATH,
   PREPARE_SERVICE_REPLAY_PATH,
   RUN_OWNER_OPERATION_PATH,
+  SYSTEM_WORKER_STORAGE_LAYOUT,
   type IOwnerRelease,
   type IOwnerReleaseIdentity,
 } from '@zerospin/core/system/ownerReleaseDeployment';
@@ -862,7 +863,7 @@ async function makeFixturePlacement(
         ? { ZEROSPIN_HOSTED_SERVICE_BUILDS: true }
         : {}),
       ZEROSPIN_SYSTEM_ID: system.systemId,
-      ZEROSPIN_STORAGE_LAYOUT: 'release-owned-v1',
+      ZEROSPIN_STORAGE_LAYOUT: SYSTEM_WORKER_STORAGE_LAYOUT,
       ZEROSPIN_SYSTEM_NAME: system.systemName,
       ZEROSPIN_SYSTEM_SPEC_HASH: spec.hash,
       ZEROSPIN_VERSION_METADATA: { id: systemName },
@@ -1497,7 +1498,7 @@ async function pinnedAggregateWorkers(configPath: string, project: string) {
         ZEROSPIN_SYSTEM_ID: newerHost.systemId,
         ZEROSPIN_SYSTEM_NAME: newerHost.systemName,
         ZEROSPIN_SYSTEM_SPEC_HASH: systemSpec.hash,
-        ZEROSPIN_STORAGE_LAYOUT: 'release-owned-v1',
+        ZEROSPIN_STORAGE_LAYOUT: SYSTEM_WORKER_STORAGE_LAYOUT,
         ZEROSPIN_VERSION_METADATA: { id: stable },
       },
       durableObjects: {
@@ -1647,7 +1648,7 @@ async function pinnedServiceWorkers(configPath: string, project: string) {
         ZEROSPIN_SYSTEM_ID: newerHost.systemId,
         ZEROSPIN_SYSTEM_NAME: newerHost.systemName,
         ZEROSPIN_SYSTEM_SPEC_HASH: systemSpec.hash,
-        ZEROSPIN_STORAGE_LAYOUT: 'release-owned-v1',
+        ZEROSPIN_STORAGE_LAYOUT: SYSTEM_WORKER_STORAGE_LAYOUT,
         ZEROSPIN_VERSION_METADATA: { id: stable },
       },
       durableObjects: {

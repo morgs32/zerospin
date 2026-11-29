@@ -1,8 +1,7 @@
-import { EncodedAgentAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
+import type { EncodedAgentAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { ITx } from '@zerospin/core/drizzle/types';
 import { makeZerospinError } from '@zerospin/error';
-import * as Schema from 'effect/Schema';
 
 import {
   acknowledgeAgentNodeCommand,
@@ -11,8 +10,8 @@ import {
 import { checkAdmissionGrant } from '../ownerOperations/admissionGrant.js';
 import { readExecutingSystemSpec } from '../workerConfiguration/workerConfiguration.js';
 
-import { appendAggregateCommand } from './appendAggregateCommand.js';
 import type { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
+import { appendAggregateCommand } from './appendAggregateCommand.js';
 
 /** Fence every admission and duplicate acknowledgement to its active installation. */
 export const admitAggregateAgentCommandTx = makeTx(
@@ -26,44 +25,36 @@ export const admitAggregateAgentCommandTx = makeTx(
       aggregateId: string;
       agentName: string;
     };
-    generation: number;
-    producerIndex: number;
-    command: unknown;
+    pushIndex: number;
+    command: typeof EncodedAgentAggregateCommandSchema.Type;
     key: { systemId: string; aggregateName: string; aggregateId: string };
   },
 ) {
-  const { source, producerIndex, command, key } = props;
+  const { source, pushIndex, command, key } = props;
   if (
     source.systemId !== key.systemId ||
     source.aggregateName !== key.aggregateName ||
-    source.aggregateId !== key.aggregateId
+    source.aggregateId !== key.aggregateId ||
+    command.agentName !== source.agentName ||
+    command.aggregateName !== key.aggregateName ||
+    command.aggregateId !== key.aggregateId
   ) {
     return yield* makeZerospinError('aggregate-producer-binding-invalid');
   }
-  const { generation } = props;
-  const lastProducerIndex = yield* readActiveProducerPosition(
+  const { agentVersion } = props.command;
+  const lastPushIndex = yield* readActiveProducerPosition(
     tx,
     source.agentName,
-    generation,
+    agentVersion,
   );
-  if (producerIndex <= lastProducerIndex) {
-    return { generation, acknowledgedProducerIndex: lastProducerIndex };
+  if (pushIndex <= lastPushIndex) {
+    return { agentVersion, acknowledgedPushIndex: lastPushIndex };
   }
-  if (producerIndex !== lastProducerIndex + 1) {
+  if (pushIndex !== lastPushIndex + 1) {
     return yield* makeZerospinError('aggregate-agent-producer-index-invalid');
   }
-  const decoded = yield* Schema.decodeUnknownEffect(
-    EncodedAgentAggregateCommandSchema,
-  )(command, { onExcessProperty: 'error' });
-  if (
-    decoded.agentName !== source.agentName ||
-    decoded.aggregateName !== key.aggregateName ||
-    decoded.aggregateId !== key.aggregateId
-  ) {
-    return yield* makeZerospinError('aggregate-producer-binding-invalid');
-  }
-  yield* checkAdmissionGrant(decoded, readExecutingSystemSpec());
-  yield* appendAggregateCommand(tx, decoded);
-  acknowledgeAgentNodeCommand(tx, source.agentName, producerIndex);
-  return { generation, acknowledgedProducerIndex: producerIndex };
+  yield* checkAdmissionGrant(command, readExecutingSystemSpec());
+  yield* appendAggregateCommand(tx, command);
+  acknowledgeAgentNodeCommand(tx, source.agentName, pushIndex);
+  return { agentVersion, acknowledgedPushIndex: pushIndex };
 });

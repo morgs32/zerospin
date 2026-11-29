@@ -84,7 +84,18 @@ export const preflightDeployment = rpcMethod({
         'actor-user-projection-storage-reset-required',
       );
     }
+    const agentVersionAdmission = yield* Effect.tryPromise({
+      try: () => repo.hasAgentVersionAdmissionStorage(),
+      catch: () =>
+        makeZerospinError('agent-version-admission-storage-incompatible'),
+    });
+    if (!agentVersionAdmission) {
+      return yield* makeZerospinError(
+        'agent-version-admission-storage-incompatible',
+      );
+    }
     return {
+      supportsAgentVersionAdmission: true as const,
       supportsUserBoundActorStorage: true as const,
       versionId: env.ZEROSPIN_VERSION_METADATA?.id ?? null,
       bootstrap: env.ZEROSPIN_DEPLOYMENT_BOOTSTRAP === true,

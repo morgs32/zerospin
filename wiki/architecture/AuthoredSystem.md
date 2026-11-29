@@ -1305,7 +1305,7 @@ Concrete system Repos declare their authored `system`. The factory validates phy
 - [`validateDbSchema.ts:25-42`](../../packages/core/src/drizzle/provisionDb/validateDbSchema.ts#L25-L42) — rejects unsupported objects and validates the exact declared tables.
 - [`validateTableSchema.ts:11-19`](../../packages/core/src/drizzle/provisionDb/validateTableSchema.ts#L11-L19) — checks retained table SQL for undeclared constraints, including column collations.
 
-SystemRepo retains complete accepted SystemSpecs as unique `hash` plus typed JSON `spec` rows in `acceptedSystemSpecs`. Acceptance strictly validates the supplied candidate, verifies its canonical content hash and compares immutable owner-scoped model/Contract/release/Actor/Agent facts against every retained snapshot inside one transaction. Any conflict rejects the whole candidate without insertion; equal acceptance is idempotent. Omitted versions remain protected by earlier snapshots. Root Node selections may change without redefining unchanged versioned declarations. Executable callbacks, adapters and codec transformations remain outside portable equality.
+SystemRepo retains complete accepted SystemSpecs as unique `hash` plus typed JSON `spec` rows in `acceptedSystemSpecs`. Acceptance strictly validates the supplied candidate, verifies its canonical content hash and compares immutable owner-scoped model/Contract/release/Actor/Agent facts against every retained snapshot inside one transaction. Registration compares each proposed Agent selection with the current SystemSpec and previously selected versions. It stores `currentSystemSpecHash` atomically with snapshot retention. A conflict leaves both unchanged. Retrying the current hash is idempotent. Omitted versions remain protected by earlier snapshots. Root Node selections may change without redefining unchanged versioned declarations. Executable callbacks, adapters and codec transformations remain outside portable equality.
 
 - [`systemRepoDbConfig.ts:8-20`](../../packages/system-worker/src/SystemRepo/systemRepoDbConfig.ts#L8-L20) — stores whole accepted SystemSpecs and their unique hash.
 - [`registerSystemSpec.ts:14-44`](../../packages/system-worker/src/SystemRepo/registerSystemSpec/registerSystemSpec.ts#L14-L44) — verifies the supplied candidate, which may differ from SystemRepo's executing System.
@@ -1315,7 +1315,7 @@ This storage/spec cutover has no compatibility reader or translation migration. 
 
 ## Accepted SystemSpec hash gates
 
-Child activation uses the configured executable System's compiled hash. SystemRepo validates hash membership before registration writes; it does not repeat structural comparisons or accept unseen snapshots during startup. Previously accepted hashes remain valid after a later whole snapshot is accepted.
+Child activation uses the configured executable System's compiled hash. SystemRepo validates hash membership before registration writes; it does not repeat structural comparisons or accept unseen snapshots during startup. Previously accepted hashes remain valid for historical release operations. AggregateAgentNodeRepo and ServiceAgentNodeRepo registration additionally require the current SystemSpec hash and the matching Agent installation.
 
 ### Trigger
 
@@ -2519,7 +2519,7 @@ sequenceDiagram
    - [`readDevelopmentOwnerPins.ts:93-120`](../../packages/cli/src/dev/readDevelopmentOwnerPins.ts#L93-L120) — validates the bootstrap version and System ID before returning the pins from its scope.
    - [`openDevelopmentWorker.ts:191-198`](../../packages/cli/src/dev/openDevelopmentWorker.ts#L191-L198) — waits for the Wrangler child to close on scope release.
 10. Configure the serving SystemWorker and every declared owner release using the same selected pins.
-   - [`openDevelopmentWorkspace.ts:337-365`](../../packages/cli/src/dev/openDevelopmentWorkspace.ts#L337-L365) — reuses each accepted release’s exact pin. A new release gets a fresh version ID and the candidate SystemSpec hash. Both the SystemWorker snapshot and the owner configuration receive those values.
+    - [`openDevelopmentWorkspace.ts:337-365`](../../packages/cli/src/dev/openDevelopmentWorkspace.ts#L337-L365) — reuses each accepted release’s exact pin. A new release gets a fresh version ID and the candidate SystemSpec hash. Both the SystemWorker snapshot and the owner configuration receive those values.
 11. Start the serving SystemWorker, AgentWorker and owner release Workers.
     - [`openDevelopmentWorker.ts:130-144`](../../packages/cli/src/dev/openDevelopmentWorker.ts#L130-L144) — passes the serving configurations and active persistence path to Wrangler.
 12. Wait for Wrangler to report the serving API URL.
@@ -3267,7 +3267,7 @@ row-based scheduling, pending wakes, initialization failures, atomic schema and
 snapshot installation, frozen command delivery and alarm recovery. The stable
 Agent Repo identity omits release versions. Its installed checkpoint and pending
 command rows retain exact owner and Agent versions. Removal and replacement abandon the retired installation’s pending deliveries.
-The owner Chain retains admitted commands and fences admissions by installation generation.
+The owner Chain retains admitted commands and checks the locally installed Agent version before acknowledging each push.
 
 Browser observation uses `openAggregateAgentSession` or `openServiceAgentSession`
 with exact owner and Agent identity. It snapshots the corresponding projection

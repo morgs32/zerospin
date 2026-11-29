@@ -1,23 +1,14 @@
 import { RoutePattern } from '@remix-run/route-pattern';
 import * as Schema from 'effect/Schema';
 
-import { agentCommandJournalMigration } from '../agentNodeRepo/agentNodeRepoDbConfig.js';
 import { makeMigratableDORepoConfig } from '../makeMigratableDORepo/makeMigratableDORepoConfig.js';
 import { systemWorkerAbbreviations } from '../systemWorkerAbbreviations.js';
 
-import {
-  aggregateAgentNodeRepoBaseline,
-  aggregateAgentNodeRepoDbConfig,
-} from './aggregateAgentNodeRepoDbConfig.js';
+import { aggregateAgentNodeRepoDbConfig } from './aggregateAgentNodeRepoDbConfig.js';
 
 export const aggregateAgentNodeRepoMigratableDORepoConfig =
   makeMigratableDORepoConfig({
-    migrations: [
-      {
-        ...agentCommandJournalMigration,
-        sourceTables: aggregateAgentNodeRepoBaseline.definition.provisioning,
-      },
-    ],
+    migrations: [],
     abbreviation: systemWorkerAbbreviations.aggregateAgentNodeRepo,
     keyCodec: Schema.Struct({
       systemId: Schema.String,

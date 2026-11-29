@@ -28,6 +28,7 @@ import type { IWranglerDeploymentWorkspace } from './deploymentTypes.js';
 import { openRemoteWorkerBinding } from './openRemoteWorkerBinding.js';
 import { readWorkerDeployment } from './readWorkerDeployment.js';
 import {
+  hasCurrentSystemWorkerStorageLayout,
   readWorkerVersion,
   type IWorkerVersionBinding,
 } from './readWorkerVersionBindings.js';
@@ -362,11 +363,7 @@ export const prepareOwnerReleaseBindings = makeFn(
   acceptedPins: ReadonlyMap<string, IOwnerReleaseIdentity>,
 ) {
   if (
-    !originalBindings.some(
-      binding =>
-        binding.name === 'ZEROSPIN_STORAGE_LAYOUT' &&
-        binding.text === 'release-owned-v1',
-    ) ||
+    !hasCurrentSystemWorkerStorageLayout(originalBindings) ||
     originalBindings.some(
       binding =>
         binding.type === 'durable_object_namespace' &&

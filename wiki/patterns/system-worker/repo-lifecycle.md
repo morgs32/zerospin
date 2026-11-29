@@ -300,11 +300,13 @@ delta. Complete pending-publication or VersionChain `commands` recovery preserve
 `externalOutcome.recordedAt` remains the first external observation time.
 
 AgentVersionRepos/Chains resolve their exact enclosing release and Agent identity.
-AgentNodeRepos resolve the explicitly selected enclosing release; an omitted Node
-binding permits metadata registration and frozen-delivery drain. Both use the
-same whole-SystemSpec hash prerequisite as other children. Observation and
-owner-history subscription do not consult Node selection. Cross-release Agent
-version comparisons happen only during whole-SystemSpec acceptance. See ADR 022.
+AggregateAgentNodeRepo and ServiceAgentNodeRepo register under the current
+SystemSpec hash and its exact installation binding. An omitted binding lets
+the Node record removal and abandon outstanding deliveries. Each Chain checks
+its locally installed Agent version before acknowledging a push. Observation
+and owner-history subscription remain independent of Node selection.
+[ADR 029](../../adrs/029-independent-agent-command-callbacks.md) describes the
+registration and local admission cutoffs.
 
 ## Check deployment compatibility before writes
 
@@ -323,6 +325,21 @@ Repo, Chain, or Archive registrations. A retained owner release can still open
 an Actor projection after preflight. The CLI requires the serving deployment
 to attest this layout. `SystemRepo` repeats the check before provisioning its
 own schema and records the storage marker at the write boundary.
+
+Agent command admission uses a version-bound producer checkpoint in each Chain.
+Before staging or resuming promotion, the CLI requires the serving
+`SystemApi.preflightDeployment` to attest `supportsAgentVersionAdmission`.
+The development CLI obtains the same attestation from its isolated SystemRepo
+snapshot before opening Workers against the selected history. SystemRepo checks
+the Agent admission storage marker before provisioning. An unmarked catalog
+qualifies only if retained specs have no owners and there are no AggregateChain,
+ServiceChain, AggregateAgentNodeRepo or ServiceAgentNodeRepo registrations.
+A previously declared owner can open its first Chain after preflight.
+Before assigning traffic, the CLI reads the actual staged SystemWorker version's
+`ZEROSPIN_STORAGE_LAYOUT` binding. The generated entrypoint requires the
+matching framework layout. Promotion recovery checks the same version binding
+even when the candidate and serving SystemSpec hashes match.
+A populated catalog also needs its durable current SystemSpec hash.
 
 For a SystemSpec format migration, use the raw-byte digest to verify the exact
 source row reviewed for conversion and the exact text copied to provenance.

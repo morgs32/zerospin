@@ -356,42 +356,99 @@ it('replaces a zero-traffic candidate with the version built from disk', async (
   ]);
 });
 
-it('stops before writing when a previous promotion is still ambiguous', async () => {
-  const accountId = 'f'.repeat(32);
-  const candidate = randomUUID();
-  const staged: IWorkerDeployment = {
-    id: randomUUID(),
-    created_on: '2026-11-20T00:00:00Z',
-    versions: [
-      { version_id: randomUUID(), percentage: 100 },
-      { version_id: candidate, percentage: 0 },
-    ],
-  };
-  await runDeployment(
-    Effect.gen(function* () {
-      const workspace = yield* openWranglerDeploymentWorkspace(project);
-      yield* systemTrafficRecord(workspace, accountId).write({
-        phase: 'promote',
-        priorDeploymentId: staged.id,
-        message: 'unconfirmed-promotion',
-        versions: [{ version_id: candidate, percentage: 100 }],
-      });
-    }),
-  );
-  vi.stubEnv('CLOUDFLARE_ACCOUNT_ID', accountId);
-  vi.mocked(loadDeploymentProject).mockReturnValue(
-    Effect.succeed({ kind: 'project', project }),
-  );
-  const wrangler = vi.mocked(runWranglerCommand);
-  wrangler.mockReturnValueOnce(wranglerJson(staged));
+it.each(['ambiguous', 'incompatible incumbent', 'incompatible staged version'])(
+  'stops before retrying a promotion with %s state',
+  async state => {
+    const accountId = 'f'.repeat(32);
+    const candidate = randomUUID();
+    const staged: IWorkerDeployment = {
+      id: randomUUID(),
+      created_on: '2026-11-20T00:00:00Z',
+      versions: [
+        { version_id: randomUUID(), percentage: 100 },
+        { version_id: candidate, percentage: 0 },
+      ],
+    };
+    await runDeployment(
+      Effect.gen(function* () {
+        const workspace = yield* openWranglerDeploymentWorkspace(project);
+        yield* systemTrafficRecord(workspace, accountId).write({
+          phase: 'promote',
+          priorDeploymentId: staged.id,
+          message: 'unconfirmed-promotion',
+          ...(state !== 'ambiguous'
+            ? {
+                preparation: {
+                  specHash: project.systemSpec.hash,
+                  ownerReleases: [],
+                  agentVersionId: 'agent-candidate',
+                  agentPriorDeploymentId: 'agent-incumbent',
+                },
+              }
+            : {}),
+          versions: [{ version_id: candidate, percentage: 100 }],
+        });
+      }),
+    );
+    vi.stubEnv('CLOUDFLARE_ACCOUNT_ID', accountId);
+    vi.mocked(loadDeploymentProject).mockReturnValue(
+      Effect.succeed({ kind: 'project', project }),
+    );
+    const wrangler = vi.mocked(runWranglerCommand);
+    wrangler.mockReturnValueOnce(wranglerJson(staged));
+    if (state === 'incompatible staged version') {
+      wrangler.mockReturnValueOnce(wranglerJson(staged)).mockReturnValueOnce(
+        wranglerJson({
+          id: candidate,
+          resources: {
+            bindings: [
+              {
+                type: 'plain_text',
+                name: 'ZEROSPIN_STORAGE_LAYOUT',
+                text: 'release-owned-v1',
+              },
+            ],
+          },
+        }),
+      );
+    }
+    vi.mocked(openRemoteWorkerBinding).mockReturnValue(
+      Effect.succeed('https://binding.example'),
+    );
+    preflightDeployment.mockReturnValue(
+      Effect.succeed({
+        versionId: staged.versions[0]!.version_id,
+        acceptedOwnerReleases: [],
+        supportsAgentVersionAdmission: state !== 'incompatible incumbent',
+        supportsUserBoundActorStorage: true,
+        supportsServiceBranchPaging: true,
+        supportsAggregateBranchCheckpoints: true,
+      }),
+    );
 
-  expect(await runDeployment(Effect.result(deployWranglerFn()))).toMatchObject({
-    failure: { code: 'zerospin-system-traffic-write-pending' },
-  });
-  expect(wrangler.mock.calls.map(([, args]) => args)).toEqual([
-    ['deployments', 'status', '--json'],
-  ]);
-});
+    expect(
+      await runDeployment(Effect.result(deployWranglerFn())),
+    ).toMatchObject({
+      failure: {
+        code:
+          state === 'ambiguous'
+            ? 'zerospin-system-traffic-write-pending'
+            : state === 'incompatible staged version'
+              ? 'agent-version-admission-storage-incompatible'
+              : 'zerospin-deployment-preflight-rejected',
+      },
+    });
+    expect(wrangler.mock.calls.map(([, args]) => args)).toEqual([
+      ['deployments', 'status', '--json'],
+      ...(state === 'incompatible staged version'
+        ? [
+            ['deployments', 'status', '--json'],
+            ['versions', 'view', candidate, '--json'],
+          ]
+        : []),
+    ]);
+  },
+);
 
 it.each([
   'accepted',
@@ -542,7 +599,7 @@ it.each([
                 {
                   type: 'plain_text',
                   name: 'ZEROSPIN_STORAGE_LAYOUT',
-                  text: 'release-owned-v1',
+                  text: 'release-owned-v2',
                 },
                 ...['SystemRepo', 'AggregateChain', 'ServiceChain'].map(
                   (class_name, index) => ({
@@ -662,6 +719,7 @@ it('recognizes the promoted SystemWorker while owner pin acceptance is pending',
     bootstrap: false,
     supportsServiceBranchPaging: true,
     supportsUserBoundActorStorage: true,
+    supportsAgentVersionAdmission: true,
     supportsAggregateBranchPaging: true,
     acceptedOwnerReleases: [],
   };
@@ -672,6 +730,7 @@ it('recognizes the promoted SystemWorker while owner pin acceptance is pending',
         bootstrap: false,
         supportsAggregateBranchCheckpoints: true,
         supportsUserBoundActorStorage: true,
+        supportsAgentVersionAdmission: true,
         supportsServiceBranchPaging: true,
         acceptedOwnerReleases: [],
       }),
@@ -682,6 +741,7 @@ it('recognizes the promoted SystemWorker while owner pin acceptance is pending',
         bootstrap: false,
         supportsAggregateBranchCheckpoints: true,
         supportsUserBoundActorStorage: true,
+        supportsAgentVersionAdmission: true,
         supportsServiceBranchPaging: true,
         acceptedOwnerReleases: [pin],
       }),
@@ -747,7 +807,7 @@ it('recognizes the promoted SystemWorker while owner pin acceptance is pending',
   );
 });
 
-it.each(['ready', 'stale version', 'wrong owner'])(
+it.each(['ready', 'stale version', 'wrong owner', 'older serving layout'])(
   'promotes before verifying and completes only for the verified executable (%s)',
   async state => {
     const versionId = randomUUID();
@@ -837,6 +897,8 @@ it.each(['ready', 'stale version', 'wrong owner'])(
           bootstrap: false,
           supportsAggregateBranchCheckpoints: true,
           supportsUserBoundActorStorage: true,
+          supportsAgentVersionAdmission:
+            state !== 'older serving layout' || calls.includes('promote'),
           supportsServiceBranchPaging: true,
           acceptedOwnerReleases: [],
         };
@@ -870,7 +932,15 @@ it.each(['ready', 'stale version', 'wrong owner'])(
     );
 
     const result = await runDeployment(Effect.result(deployWranglerFn()));
-    if (state === 'ready') {
+    if (state === 'older serving layout') {
+      expect(result).toMatchObject({
+        failure: { code: 'zerospin-deployment-preflight-rejected' },
+      });
+      expect(calls).toEqual([]);
+      expect(
+        candidatePreparation.prepareSystemWorkerCandidate,
+      ).not.toHaveBeenCalled();
+    } else if (state === 'ready') {
       expect(result._tag).toBe('Success');
       expect(calls).toEqual(['promote', 'verify', 'accept', 'initialize']);
       expect(systemApi.acceptSystemSpec).toHaveBeenCalledWith({

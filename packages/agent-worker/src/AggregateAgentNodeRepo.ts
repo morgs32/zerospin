@@ -164,7 +164,7 @@ export class AggregateAgentNodeRepo extends makeMigratableDORepo(
           ).pipe(Effect.flatMap(readRpcEnvelope));
         }),
       ),
-    transitionProducer: (generation, active) =>
+    transitionProducer: (agentVersion, active) =>
       agentNodeOperation(
         Effect.gen({ self: this }, function* () {
           const chain = yield* getChain({
@@ -177,7 +177,7 @@ export class AggregateAgentNodeRepo extends makeMigratableDORepo(
           yield* Effect.promise(() =>
             chain.transitionAgentNodeProducer({
               agentName: this.key.agentName,
-              generation,
+              agentVersion,
               active,
             }),
           ).pipe(Effect.flatMap(readRpcEnvelope));
@@ -187,16 +187,11 @@ export class AggregateAgentNodeRepo extends makeMigratableDORepo(
       agentNodeOperation(
         Effect.gen({ self: this }, function* () {
           const command: IEncodedCommand<IAggregateCommand> = {
-            ...Struct.omit(delivery, [
-              'agentVersion',
-              'producerIndex',
-              'generation',
-            ]),
+            ...Struct.omit(delivery, ['pushIndex']),
             aggregateId: this.key.aggregateId,
             aggregateName: this.key.aggregateName,
             kind: 'agent',
             agentName: this.key.agentName,
-            agentVersion: delivery.agentVersion,
           };
           const chain = yield* getChain({
             key: {
@@ -213,15 +208,14 @@ export class AggregateAgentNodeRepo extends makeMigratableDORepo(
                 aggregateId: this.key.aggregateId,
                 agentName: this.key.agentName,
               },
-              generation: delivery.generation,
-              producerIndex: delivery.producerIndex,
+              pushIndex: delivery.pushIndex,
               command,
             }),
           ).pipe(Effect.flatMap(readRpcEnvelope));
           if (
-            progress.generation !== delivery.generation ||
-            !Number.isSafeInteger(progress.acknowledgedProducerIndex) ||
-            progress.acknowledgedProducerIndex < delivery.producerIndex
+            progress.agentVersion !== delivery.agentVersion ||
+            !Number.isSafeInteger(progress.acknowledgedPushIndex) ||
+            progress.acknowledgedPushIndex < delivery.pushIndex
           ) {
             return yield* makeZerospinError(
               'command-delivery-checkpoint-invalid',
@@ -244,10 +238,15 @@ export class AggregateAgentNodeRepo extends makeMigratableDORepo(
   initialize(
     retryFailed = false,
     expectedBinding?: IExpectedAgentInstallation,
+    removedAgentVersion?: number,
   ) {
     return config.managedRuntime.runPromise(
       agentNodeOperation(
-        this.#runtime.initialize(retryFailed, expectedBinding),
+        this.#runtime.initialize(
+          retryFailed,
+          expectedBinding,
+          removedAgentVersion,
+        ),
       ).pipe(makeWorkerRpcEnvelope),
     );
   }
@@ -266,7 +265,7 @@ export class AggregateAgentNodeRepo extends makeMigratableDORepo(
       throw makeZerospinError('fanout-source-key-mismatch');
     }
     const { agentVersion, aggregateVersion } = sourceKey;
-    const generation = this.#runtime.getReadyGeneration();
+    const readyVersion = this.#runtime.getReadyAgentVersion();
     return makeFanoutSubscriber({
       RpcTarget,
       managedRuntime: config.managedRuntime,
@@ -280,7 +279,7 @@ export class AggregateAgentNodeRepo extends makeMigratableDORepo(
         agentNodeOperation(
           this.#runtime.receive(
             { agentVersion, aggregateVersion },
-            generation,
+            readyVersion,
             delivery,
           ),
         ),

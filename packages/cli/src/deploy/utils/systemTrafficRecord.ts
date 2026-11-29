@@ -154,3 +154,22 @@ export function matchesSystemTrafficIntent(
     ),
   );
 }
+
+/** Identify the unchanged staged deployment named by an interrupted promotion. */
+export function canResumeSystemPromotion(
+  deployment: IWorkerDeployment | undefined,
+  intent: ISystemTrafficIntent | undefined,
+  specHash: string,
+) {
+  return (
+    intent?.phase === 'promote' &&
+    intent.preparation?.specHash === specHash &&
+    deployment?.id === intent.priorDeploymentId &&
+    deployment.versions.length === 2 &&
+    deployment.versions.some(
+      version =>
+        version.percentage === 0 &&
+        version.version_id === intent.versions[0]?.version_id,
+    )
+  );
+}

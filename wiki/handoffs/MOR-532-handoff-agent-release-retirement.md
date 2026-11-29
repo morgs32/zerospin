@@ -2,7 +2,9 @@
 
 2026-11-28 · Planning follow-up to [MOR-532](https://linear.app/morganatwork/issue/MOR-532).
 
-## Goal
+**Decision recorded in [MOR-532](https://linear.app/morganatwork/issue/MOR-532).** Registration permanently retires a removed or replaced Agent version. The current SystemSpec hash identifies the selection after restart. Each Chain admits the prior version until its own producer transition commits. The notes below record the earlier proposal.
+
+## Original goal
 
 Decide whether retiring an active Agent release should permanently close its command sequence. MOR-532 currently requires the Agent generation fence. Replacing it with `agentVersion` would change the release lifecycle and needs an explicit decision.
 

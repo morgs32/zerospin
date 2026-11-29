@@ -108,6 +108,13 @@ Register it with `makeSystem({ aggregateAgents, serviceAgents })`, for example
 The owner's `canonical` history selection remains independent. Agent grants use
 the Agent's own identity and require owner-declared claims-free ordinary contracts.
 
+Registering a SystemSpec records the selected Agent version as used. If initialization
+fails, retry the same version to resume its producer sequence. Removing the
+selection or replacing it permanently retires that version for this owner and
+Agent name. To restore its behavior later, select a higher version with that code.
+Each Chain can still admit pushes from the earlier version until initialization
+updates its local installation.
+
 Agent selections use structured conditions over fields in their declared view.
 Relation conditions see the related model’s selected rows. Agent releases reject
 `where.RAW` and cycles between selections. Each entry in `wakeRules` names an existing selection. Its deterministic `wakeAt({ row, db })` calculates a deadline from confirmed selected rows. A child-only update can change its parent’s deadline. The Agent Node runs due wakes independently of browser observation. See [testing authored behavior](/guides/test-authored-behavior).

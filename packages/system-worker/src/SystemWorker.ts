@@ -15,6 +15,7 @@ if (!env.ZEROSPIN_SECRET_KEY || !env.ZEROSPIN_PUBLISHABLE_KEY) {
 export { AggregateChain } from './AggregateChain/AggregateChain.js';
 export { ServiceChain } from './ServiceChain/ServiceChain.js';
 export { SystemRepo } from './SystemRepo/SystemRepo.js';
+export { SYSTEM_WORKER_STORAGE_LAYOUT } from '@zerospin/core/system/ownerReleaseDeployment';
 export { configureServingSystemSpec } from './workerConfiguration/workerConfiguration.js';
 
 // oxlint-disable-next-line import/no-default-export -- Cloudflare Worker entrypoints are default exports.

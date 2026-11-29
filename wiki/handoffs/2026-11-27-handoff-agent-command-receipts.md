@@ -2,7 +2,7 @@
 
 **Date** 2026-11-27
 
-**Resolved by [MOR-532](https://linear.app/morganatwork/issue/MOR-532).** Production ServiceAgentNodeRepo recovers delivery from its installation generation and producer checkpoint. The direct RPC, its table and its test were removed. The remaining sections describe the earlier investigation.
+**Resolved by [MOR-532](https://linear.app/morganatwork/issue/MOR-532).** Production ServiceAgentNodeRepo recovers delivery from its locally installed Agent version and push checkpoint. The direct RPC, its table and its test were removed. The remaining sections describe the earlier investigation.
 
 ## Goal
 

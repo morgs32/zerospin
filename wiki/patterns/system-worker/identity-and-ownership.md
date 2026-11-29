@@ -8,23 +8,13 @@ For the hosted Service patch flow, the Instance SystemRepo serializes two decisi
 
 ## Agent definitions, views and execution owners
 
-Register Agents in each Aggregate/Service release's `agents` map beside Actors.
-Their owner-free specs carry independent Agent versions; complete owner specs
-include them. Changing Agent registration requires a new owner composition
-version. Separate locks include owner name, Agent name and Agent version, excluding
-owner release version. Commands carry scalar `kind: 'agent'` with root
-`agentName` and `agentVersion` within the retained command's enclosing owner
-context. Stable session identities retain their separate object shape. For native Agent deployments, callback changes require an Agent version bump
-even when portable specs compare equal. See ADR 022. A hosted Service Agent
-can instead redeploy an onWake fix in place when the accepted Agent declaration
-stays identical.
-
-Select automation through `system.aggregateAgentNodes[aggregateName][agentName]`
-and `system.serviceAgentNodes[serviceName][agentName]`. Values are exact
-registered enclosing releases from `system.aggregates[name].releases` or
-`system.services[name].releases`. Each owner separately selects its mandatory
-`canonical` release key for command-history adoption. Every declared projection is observable regardless
-of Node selection; only the selected binding produces automatic commands.
+Register independent Agent releases in `system.aggregateAgents[aggregateName][agentName]`
+or `system.serviceAgents[serviceName][agentName]`. Each registry declares its
+releases and selects one `active` version. Every Agent release binds one exact
+owner release. Commands carry `kind: 'agent'`, `agentName`, and `agentVersion`
+within that owner context. Changing callbacks requires a new Agent version.
+Every declared projection is observable independently of the selection for
+automation. Each owner selects its canonical release for command-history adoption.
 
 AggregateAgentVersionRepo/Chain identities retain `(systemId, aggregateName,
 aggregateId, aggregateVersion, agentName, agentVersion)`; ServiceAgentVersionRepo/Chain retain
@@ -41,30 +31,19 @@ Their separate durable ownership requires local selected materialization.
 Commit resource/checkpoint changes, wake reconciliation and frozen commands
 synchronously together. A present checkpoint initializes index zero too.
 
-Hosted Service Agent delivery uses the complete frozen command and the private
-admission binding. ServiceChain matches the originating Service and Agent
-releases, then returns the original receipt for an exact command retry. On
-first admission it checks build eligibility and the accepted grant, validates
-the payload, and commits the assigned serviceIndex and receipt together.
-The receipt survives ServiceChain history compaction. The Agent Node clears its
-delivery only after the receipt confirms the command id.
+AggregateAgentNodeRepo and ServiceAgentNodeRepo allocate a dense `pushIndex`
+with each frozen command. The outbox preserves the command ID, Agent version,
+owner release and contract version. The addressed Chain checks the locally
+installed `agentVersion` before acknowledging a covered position. For a fresh
+push it validates the grant and commits the admitted command and checkpoint
+advance together. A matching acknowledgement permits deleting the delivery.
 
-For the native Agent producer protocol, freeze canonical command id, owner/contract versions, scalar Agent kind and
-root Agent name/version; omit observer Node/session/push fields. Allocate the
-unversioned Agent Node Repo's durable `producerIndex` with its frozen command and
-retain that counter across empty outboxes or release changes. Retry identical input
-until the receiving Chain acknowledges that producer position, then delete the
-delivery row. Receiving Chains commit dense Agent progress with admission and
-acknowledge covered positions before fresh grant checks. Agent Node Repos own no
-private outcomes. Already admitted
-commands replay through retained owner/contract context without current scheduled
-Agent permission lookup. On release change, deliver existing outbox commands using their recorded
-producer/owner/contract versions before atomically replacing the selected baseline.
-Constructor activation only arms WakeRegistry; explicit initialization and alarm
-advancement perform fallible delivery/snapshot/subscription outside the gate.
-Rebinding retains matching attempted markers and rejects old-source pages.
-Removing a Node binding stops production, drains frozen commands and becomes
-dormant without deleting resources/checkpoints/markers or persisting a phase.
+Retrying initialization of the same version preserves its sequence. Registration
+retires a removed or replaced Agent version for future selection. Each Chain
+stops admitting its pushes when the local producer transition commits. The
+Agent Node abandons outstanding deliveries on replacement or removal. Commands
+already admitted remain in the Chain for execution and replay.
+[Agent release lifecycle](../../adrs/029-independent-agent-command-callbacks.md)
 
 Agent browser Nodes retain selected rows/checkpoints and guarded read views.
 Observer nodeId binds tickets/resume; it is not command producer identity.

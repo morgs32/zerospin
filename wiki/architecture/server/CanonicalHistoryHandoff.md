@@ -77,7 +77,7 @@ sources:
   - path: packages/system-worker/src/AggregateChain/admitRecordedAggregateCommandTx.ts
     sha: b143c81f2613899e45c7804cba3df8596c185d91
     lines: 1-161
-  - path: packages/agent-worker/src/runtime/allocateAgentProducerIndex.ts
+  - path: packages/agent-worker/src/runtime/allocateAgentPushIndex.ts
     sha: e32393c9e11936b6f95f71505247645f01919106
     lines: 1-21
   - path: packages/system-worker/src/ServiceChain/admitServiceAgentCommandTx.ts
@@ -291,14 +291,15 @@ authored authorization refusals retain their normal classification.
 Recorded System delivery uses separate AggregateChain and ServiceChain producer
 identities plus ordered `(sourceIndex, operationIndex)` checkpoints. Duplicate
 positions acknowledge the retained producer position before fresh command checks.
-Agent Node Repos allocate a durable dense `producerIndex` with each frozen command;
-its counter survives an empty outbox and selected release changes. The receiving
-Chain advances that Agent checkpoint with command admission. Direct System calls
+Agent Node Repos allocate a dense `pushIndex` with each frozen command for the
+installed `agentVersion`. The index survives an empty outbox and same-version
+initialization retries. The receiving Chain verifies its locally installed version
+before acknowledging a covered push and advances the checkpoint on fresh admission. Direct System calls
 allocate a fresh command identity; they do not provide arbitrary lifetime ID lookup.
 
 - [`admitRecordedServiceCommandTx.ts:82-130`](../../../packages/system-worker/src/ServiceChain/admitRecordedServiceCommandTx.ts#L82-L130) — admits fresh Aggregate source positions and stores their checkpoint atomically.
 - [`admitRecordedAggregateCommandTx.ts:64-108`](../../../packages/system-worker/src/AggregateChain/admitRecordedAggregateCommandTx.ts#L64-L108) — acknowledges covered Aggregate source positions before admission and advances progress with fresh input.
-- [`allocateAgentProducerIndex.ts:6-21`](../../../packages/agent-worker/src/runtime/allocateAgentProducerIndex.ts#L6-L21) — increments the durable producer counter without deriving it from pending rows.
+- [`allocateAgentPushIndex.ts:6-21`](../../../packages/agent-worker/src/runtime/allocateAgentPushIndex.ts#L6-L21) — increments the durable producer counter without deriving it from pending rows.
 - [`admitServiceAgentCommandTx.ts:68-92`](../../../packages/system-worker/src/ServiceChain/admitServiceAgentCommandTx.ts#L68-L92) — checks dense Agent progress and commits it with fresh admission.
 - [`admitAggregateAgentCommandTx.ts:41-70`](../../../packages/system-worker/src/AggregateChain/admitAggregateAgentCommandTx.ts#L41-L70) — commits Agent admission and its producer checkpoint together.
 

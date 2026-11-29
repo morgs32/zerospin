@@ -1,3 +1,4 @@
+import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { ITx } from '@zerospin/core/drizzle/types';
 import { makeZerospinError } from '@zerospin/error';
@@ -6,13 +7,9 @@ import * as Schema from 'effect/Schema';
 
 import { agentNodeProducerDbConfig } from './agentNodeProducerDbConfig.js';
 
-export const AgentNodeGenerationSchema = Schema.Number.check(
-  Schema.isInt(),
-  Schema.isBetween({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
-);
 const AgentNodeProducerTransitionSchema = Schema.Struct({
   agentName: Schema.NonEmptyString,
-  generation: AgentNodeGenerationSchema,
+  agentVersion: VersionSchema,
   active: Schema.Boolean,
 });
 
@@ -23,7 +20,7 @@ export type IAgentNodeProducerTransition =
 export const transitionAgentNodeProducerTx = makeTx(
   'AgentNodeProducer.transition',
 )(function* (tx: ITx, input: IAgentNodeProducerTransition) {
-  const { agentName, generation, active } = yield* Schema.decodeUnknownEffect(
+  const { agentName, agentVersion, active } = yield* Schema.decodeUnknownEffect(
     AgentNodeProducerTransitionSchema,
   )(input, { onExcessProperty: 'error' });
   const table = agentNodeProducerDbConfig.schema.agentNodeProducers;
@@ -32,16 +29,23 @@ export const transitionAgentNodeProducerTx = makeTx(
     .from(table)
     .where(eq(table.agentName, agentName))
     .get();
-  if (previous !== undefined && previous.generation >= generation) {
+  if (previous !== undefined) {
     if (
-      previous.generation === generation &&
-      (previous.lastProducerIndex !== null) === active
+      previous.agentVersion > agentVersion ||
+      (previous.agentVersion === agentVersion &&
+        active &&
+        previous.lastPushIndex === null)
+    ) {
+      return yield* makeZerospinError('agent-node-producer-version-conflict');
+    }
+    if (
+      previous.agentVersion === agentVersion &&
+      (previous.lastPushIndex !== null) === active
     ) {
       return;
     }
-    return yield* makeZerospinError('agent-node-producer-generation-conflict');
   }
-  const state = { generation, lastProducerIndex: active ? 0 : null };
+  const state = { agentVersion, lastPushIndex: active ? 0 : null };
   tx.insert(table)
     .values({ agentName, ...state })
     .onConflictDoUpdate({
