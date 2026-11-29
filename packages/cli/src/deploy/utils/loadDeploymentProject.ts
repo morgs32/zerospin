@@ -44,9 +44,9 @@ export const loadDeploymentProject = makeFn('loadDeploymentProject')(
         }),
       };
     }
-    const { config, ownerReleases } = yield* loadZerospinProject({
+    const { config, ownerReleases, agentReleases } = yield* loadZerospinProject({
       cwd,
-      resolveOwnerReleases: true,
+      resolveReleaseSources: true,
     }).pipe(
       Effect.provide(Layer.mergeAll(NodeFileSystem.layer, NodePath.layer)),
     );
@@ -84,6 +84,7 @@ export const loadDeploymentProject = makeFn('loadDeploymentProject')(
           serviceReleaseWorkerMain:
             require.resolve('@zerospin/owner-release-worker/ServiceReleaseWorker'),
           ownerReleases,
+          agentReleases,
           keys: { publishableKey, secretKey },
           telemetrySecretBindingNames,
           telemetrySecrets,

@@ -75,7 +75,7 @@ export const loadDevelopmentProject = Effect.fn('loadDevelopmentProject')(
     );
     const { config, ownerReleases } = yield* loadZerospinProject({
       cwd,
-      resolveOwnerReleases: true,
+      resolveReleaseSources: true,
     });
     const systemSpec = Schema.decodeUnknownSync(SystemSpecSchema)(
       makeSystemSpec({ system: config.system }),

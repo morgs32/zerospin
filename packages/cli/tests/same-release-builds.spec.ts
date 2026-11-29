@@ -18,7 +18,7 @@ import { getOwnerReleaseBindingName } from '@zerospin/core/system/ownerReleaseDe
 import { build } from 'esbuild';
 import { expect, it } from 'vitest';
 
-import type { ILoadedOwnerRelease } from '../dist/deploy/loadOwnerReleaseSources.js';
+import type { ILoadedOwnerRelease } from '../dist/deploy/loadReleaseSources.js';
 import type { prepareOwnerReleaseWranglerConfig } from '../dist/deploy/utils/writeOwnerReleaseEntrypoint.js';
 
 const fixture = new URL('./fixtures/same-release/', import.meta.url);
@@ -102,19 +102,23 @@ it('compares the registered Node export with the declaration loaded by each pack
     `,
     );
     await writeFile(
-      configPath,
+      join(directory, 'system.ts'),
       `
       import * as sdk from '@zerospin/sdk';
       import { checkout } from './checkout.mjs';
       import { reservations } from './reservations.mjs';
-      export const ownerReleaseSources = {
-        aggregates: { checkout: { 1: { module: './checkout.mjs', export: 'checkout' } } },
-        services: { reservations: { 1: { module: './reservations.mjs', export: 'reservations' } } },
-      };
-      export default sdk.makeConfig({ systemId: 'sys_comparison', system: sdk.makeSystem({
+      export const system = sdk.makeSystem({
         name: 'comparison', aggregates: { checkout: { releases: { 1: checkout } } },
         services: { reservations: { releases: { 1: reservations }} },
-      }) });
+      });
+    `,
+    );
+    await writeFile(
+      configPath,
+      `
+      import * as sdk from '@zerospin/sdk';
+      import { system } from './system';
+      export default sdk.makeConfig({ systemId: 'sys_comparison', system });
     `,
     );
     // Run the ordinary CLI module loader in Node, outside Vitest's module graph.
@@ -133,7 +137,7 @@ it('compares the registered Node export with the declaration loaded by each pack
       import { loadZerospinProject } from ${JSON.stringify(new URL('../dist/deploy/loadZerospinConfigFn.js', import.meta.url).href)};
       import { prepareOwnerReleaseWranglerConfig } from ${JSON.stringify(new URL('../dist/deploy/utils/writeOwnerReleaseEntrypoint.js', import.meta.url).href)};
       const { config, ownerReleases } = await Effect.runPromise(
-        loadZerospinProject({ cwd: process.cwd(), resolveOwnerReleases: true }).pipe(Effect.provide(Layer.mergeAll(NodeFileSystem.layer, NodePath.layer))),
+        loadZerospinProject({ cwd: process.cwd(), resolveReleaseSources: true }).pipe(Effect.provide(Layer.mergeAll(NodeFileSystem.layer, NodePath.layer))),
       );
       const systemSpec = makeSystemSpec({ system: config.system });
       const stable = makeWranglerConfig({ config, configModulePath: ${JSON.stringify(configPath)}, main: 'stable.js', environment: 'production' });

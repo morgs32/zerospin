@@ -1,6 +1,6 @@
 # Zerospin CLI
 
-`dev` loads `zerospin.config.ts` and its `ownerReleaseSources` from the
+`dev` loads `zerospin.config.ts` and its System declaration module from the
 project. It builds the Worker executables from the checkout and starts one
 local Workerd session with `SystemWorker`, a Worker for each registered
 Aggregate or Service release, and `AgentWorker`. Each Worker has the same

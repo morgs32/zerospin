@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import type { ISystemConfig } from '@zerospin/core/system/types';
 import { ZerospinConfigSchema } from '@zerospin/core/system/ZerospinConfigSchema';
@@ -17,22 +17,24 @@ import { createJiti } from 'jiti';
 
 import { jitiAliasesFromTsconfigPaths } from './jitiAliasesFromTsconfigPaths.js';
 import {
-  loadOwnerReleaseSources,
+  loadReleaseSources,
   type ILoadedOwnerRelease,
-} from './loadOwnerReleaseSources.js';
+  type ILoadedAgentRelease,
+} from './loadReleaseSources.js';
 
 interface ILoadedZerospinProject {
   config: ISystemConfig;
+  agentReleases: readonly ILoadedAgentRelease[];
   ownerReleases: readonly ILoadedOwnerRelease[];
 }
 
 /** Import the exact root configuration without running a typechecker or seeds. */
 export const loadZerospinProject = Effect.fn('loadZerospinProject')(function* ({
   cwd = process.cwd(),
-  resolveOwnerReleases = false,
+  resolveReleaseSources = false,
 }: {
   cwd?: string;
-  resolveOwnerReleases?: boolean;
+  resolveReleaseSources?: boolean;
 }): Effect.fn.Return<
   ILoadedZerospinProject,
   IAnyError,
@@ -59,7 +61,7 @@ export const loadZerospinProject = Effect.fn('loadZerospinProject')(function* ({
     });
     const { loadedModule, loadModule } = yield* Effect.tryPromise({
       try: async () => {
-        if (!resolveOwnerReleases) {
+        if (!resolveReleaseSources) {
           return { loadedModule: await jiti.import<unknown>(configPath) };
         }
         // The evaluated module gives config and source imports one module cache.
@@ -123,22 +125,18 @@ export const loadZerospinProject = Effect.fn('loadZerospinProject')(function* ({
         });
       }),
     );
-    const ownerReleases =
+    const releases =
       loadModule === undefined
-        ? []
+        ? { ownerReleases: [], agentReleases: [] }
         : yield* Effect.tryPromise({
             try: () =>
-              loadOwnerReleaseSources({
+              loadReleaseSources({
                 system: config.system,
-                declarations:
-                  loadedModule !== null &&
-                  typeof loadedModule === 'object' &&
-                  Object.hasOwn(loadedModule, 'ownerReleaseSources')
-                    ? Reflect.get(loadedModule, 'ownerReleaseSources')
-                    : undefined,
                 configPath,
-                resolveModule: modulePath =>
-                  fileURLToPath(jiti.esmResolve(modulePath)),
+                resolveModule: (specifier, importer) =>
+                  fileURLToPath(
+                    jiti.esmResolve(specifier, pathToFileURL(importer).href),
+                  ),
                 loadModule,
               }),
             catch: cause =>
@@ -146,11 +144,11 @@ export const loadZerospinProject = Effect.fn('loadZerospinProject')(function* ({
                 ? cause
                 : makeZerospinError({
                     code: 'deploy-invalid-config',
-                    message: `Failed to read ownerReleaseSources from ${configPath}.`,
+                    message: `Failed to discover release imports from ${configPath}.`,
                     cause: prettyUnknownFailure(cause),
                   }),
           });
-    return { config, ownerReleases };
+    return { config, ...releases };
   }).pipe(
     Effect.mapError(cause =>
       isZerospinError(cause)

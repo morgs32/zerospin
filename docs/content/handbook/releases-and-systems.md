@@ -72,7 +72,11 @@ In `system.ts`, import the release values and export
 of the Team Aggregate and `attachmentsV1` as version 1 of the Attachments Service.
 
 In the root `zerospin.config.ts`, import `system` and pass it to `makeConfig`
-alongside the deployment's `systemId` and Wrangler bindings.
+alongside the deployment's `systemId` and Wrangler bindings. Import each
+registered Aggregate, Service, and Agent release by name in `system.ts`.
+The CLI matches the registered objects to those imports to find their module
+paths and export names. Discovery includes inactive Agent versions and retains
+the exact owner release each Agent binds to.
 
 ## Build the system registry
 

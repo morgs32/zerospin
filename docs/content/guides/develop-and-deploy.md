@@ -31,26 +31,13 @@ Tic Tac Toe's real configuration is:
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { system } from './src/system';
 
-export const ownerReleaseSources = {
-  aggregates: {
-    game: {
-      1: {
-        module: './src/gameAggregateReleaseV1.ts',
-        export: 'aggregateRelease',
-      },
-      2: { module: './src/gameAggregateReleaseV2.ts', export: 'gameReleaseV2' },
-      3: { module: './src/gameAggregateReleaseV3.ts', export: 'gameReleaseV3' },
-    },
-  },
-};
-
 export default makeConfig({
   system,
   systemId: 'sys_tictactoe',
 });
 ```
 
-The System registers owner releases and `systemId` identifies the durable deployment. Each Aggregate or Service release declares its backend Effect dependencies in its own `layer`. For local development and deployment, export `ownerReleaseSources` with the module path and named export for every registered release, grouped by `aggregates` or `services`, name, and release version. Paths are relative to `zerospin.config.ts`. The CLI validates that each entry resolves to the exact registered release before building the individual Wrangler artifacts. Existing deployed versions retain their original executables.
+The System registers owner releases and `systemId` identifies the durable deployment. Each Aggregate or Service release declares its backend Effect dependencies in its own `layer`. Import each release by name in the System declaration module. The CLI matches the registered release to that import before building its Wrangler artifact. Existing deployed versions retain their original executables.
 
 Use `makeConfig({ ..., wrangler: { r2_buckets: [{ binding: 'BUCKET',
 bucket_name: 'attachments' }] } })` to add native Wrangler configuration to

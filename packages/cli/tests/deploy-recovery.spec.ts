@@ -99,6 +99,7 @@ beforeEach(async () => {
     agentWorkerMain: '',
     aggregateReleaseWorkerMain: '',
     serviceReleaseWorkerMain: '',
+    agentReleases: [],
     ownerReleases: [],
     keys: { publishableKey: 'test-publishable', secretKey: 'test-secret' },
     telemetrySecretBindingNames: [],

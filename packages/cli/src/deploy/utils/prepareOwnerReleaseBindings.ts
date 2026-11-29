@@ -21,7 +21,7 @@ import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
-import type { ILoadedOwnerRelease } from '../loadOwnerReleaseSources.js';
+import type { ILoadedOwnerRelease } from '../loadReleaseSources.js';
 
 import { bootstrapRecord } from './bootstrapRecord.js';
 import type { IWranglerDeploymentWorkspace } from './deploymentTypes.js';

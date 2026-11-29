@@ -2,41 +2,6 @@ import * as sdk from '@zerospin/sdk';
 
 import { system } from './src/zerospin/system';
 
-export const ownerReleaseSources = {
-  aggregates: {
-    user: {
-      1: {
-        module: './src/zerospin/aggregates/user/userAggregateReleaseV1.ts',
-        export: 'userAggregateReleaseV1',
-      },
-      2: {
-        module: './src/zerospin/aggregates/user/userAggregateReleaseV2.ts',
-        export: 'userAggregateReleaseV2',
-      },
-      3: {
-        module: './src/zerospin/aggregates/user/userAggregateReleaseV3.ts',
-        export: 'userAggregateReleaseV3',
-      },
-    },
-  },
-  services: {
-    marketplace: {
-      1: {
-        module:
-          './src/zerospin/services/marketplace/marketplaceServiceReleaseV1.ts',
-        export: 'marketplaceServiceReleaseV1',
-      },
-    },
-    promotion: {
-      1: {
-        module:
-          './src/zerospin/services/promotion/promotionServiceReleaseV1.ts',
-        export: 'promotionServiceReleaseV1',
-      },
-    },
-  },
-};
-
 export default sdk.makeConfig({
   system,
   systemId: 'sys_shopping_20260907_pinned_replicas',

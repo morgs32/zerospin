@@ -15,12 +15,12 @@ import {
 } from '../../makeWranglerConfig.js';
 import type {
   ILoadedOwnerRelease,
-  IOwnerReleaseSource,
-} from '../loadOwnerReleaseSources.js';
+  IReleaseSource,
+} from '../loadReleaseSources.js';
 
 interface IOwnerReleaseEntrypoint {
   frameworkMain: string;
-  source: IOwnerReleaseSource;
+  source: IReleaseSource;
   release: IOwnerRelease;
   host: Pick<IOwnerReleaseWorkerConfig, 'systemId' | 'systemName'>;
 }

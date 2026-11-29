@@ -1203,8 +1203,7 @@ sources:
 # Authored System and Static Worker
 
 The root `zerospin.config.ts` default-exports `makeConfig({ system, systemId })`.
-The CLI evaluates the full authored System and compiles the SystemSpec. For
-`ownerReleaseSources`, the CLI resolves each registered Aggregate and Service
+The CLI evaluates the full authored System and compiles the SystemSpec. From the System declaration module’s named imports, the CLI resolves each registered Aggregate and Service
 release's named export against the same module graph. A generated Wrangler
 entrypoint statically imports that release and the corresponding framework
 entrypoint and supplies the System identity, compiled hash, and destination
