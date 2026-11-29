@@ -607,23 +607,9 @@ export class QuerySelection<TResult = unknown> extends SQLiteRelationalQuery<
       definition: selectionDefinition,
       query: definition,
       bind,
-      all(
-        db: Pick<IDb, '_'>,
-        identity: Readonly<Record<string, string>>,
-        whereId?: string,
-      ) {
-        const selected = bind(identity);
-        const read =
-          whereId === undefined
-            ? selected
-            : {
-                ...selected,
-                sql:
-                  'select * from (' + selected.sql + ') where "id" = ? limit 1',
-                params: [...selected.params, whereId],
-              };
+      all(db: Pick<IDb, '_'>, identity: Readonly<Record<string, string>>) {
         const rows = db._.session
-          .prepareQuery(read, 'arrays', false, 'all', mapper)
+          .prepareQuery(bind(identity), 'arrays', false, 'all', mapper)
           .all();
         return Schema.decodeUnknownSync(Schema.Array(Schema.Unknown))(rows).map(
           row =>
@@ -728,11 +714,7 @@ export type ISelection<
   readonly definition: typeof SelectionDefinitionSchema.Type;
   readonly query: ISelectionQuery;
   bind(identity: Readonly<Record<string, unknown>>): Query;
-  all(
-    db: Pick<IDb, '_'>,
-    identity: IDENTITY,
-    whereId?: string,
-  ): IInferEncodedResource<MODEL>[];
+  all(db: Pick<IDb, '_'>, identity: IDENTITY): IInferEncodedResource<MODEL>[];
 };
 export type IValidQuerySelections<
   MODELS extends IAnyModels,

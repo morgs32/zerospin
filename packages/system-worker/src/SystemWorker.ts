@@ -3,8 +3,8 @@ import { VERIFY_OWNER_RELEASE_BINDING_PATH } from '@zerospin/core/system/ownerRe
 import { newWorkersRpcResponse } from 'capnweb';
 import { env, WorkerEntrypoint } from 'cloudflare:workers';
 
-import { handleActorGet, putMediaFile } from './actorHttp.js';
 import { BootstrapGatewayApi, GatewayApi } from './GatewayApi/GatewayApi.js';
+import { handleActorGet } from './handleActorGet.js';
 import { verifyOwnerReleaseBinding } from './verifyOwnerReleaseBinding.js';
 
 if (!env.ZEROSPIN_SECRET_KEY || !env.ZEROSPIN_PUBLISHABLE_KEY) {
@@ -34,14 +34,9 @@ export default class SystemWorker extends WorkerEntrypoint {
       response.headers.set(versionHeader, versionId);
       return response;
     }
-    if (
-      url.pathname.startsWith('/zerospin/actor/') ||
-      url.pathname.startsWith('/zerospin/media-upload/')
-    ) {
+    if (url.pathname.startsWith('/zerospin/actor/')) {
       try {
-        return await (url.pathname.startsWith('/zerospin/actor/')
-          ? handleActorGet(request, url)
-          : putMediaFile(request, url));
+        return await handleActorGet(request, url);
       } catch (error) {
         console.error('Actor HTTP request failed', error);
         return new Response(null, {

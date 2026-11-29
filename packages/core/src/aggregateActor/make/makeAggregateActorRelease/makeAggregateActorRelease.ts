@@ -77,9 +77,6 @@ const AggregateActorReleasePropsSchema = Schema.Struct({
   http: Schema.optionalKey(
     Schema.Struct({
       GET: Schema.Record(Schema.String, FunctionSchema),
-      cacheControl: Schema.optionalKey(
-        Schema.Record(Schema.String, Schema.NonEmptyString),
-      ),
     }),
   ),
 });
@@ -128,9 +125,10 @@ export type IAggregateActorReleaseProps<
     unknown,
     unknown
   >,
+  PATTERNS extends string = string,
 > = {
   version: VERSION;
-  http?: IActorHttp<MODELS>;
+  http?: IActorHttp<PATTERNS>;
   authentication: IAggregateAuthentication<CREDENTIALS, EXTRA>;
   db: DB;
   exposedModels: MODELS;
@@ -166,7 +164,7 @@ export type IAggregateActorRelease<
       AUTHORIZE_REQUIREMENTS
     >,
 > = {
-  readonly http?: IActorHttp<MODELS>;
+  readonly http?: IActorHttp;
   readonly kind: 'aggregate';
   readonly name: NAME;
   readonly version: VERSION;
@@ -198,6 +196,7 @@ export function makeAggregateActorRelease<
   const CONTRACTS extends IAggregateContracts,
   const EXTRA extends IClaimsSchema = Schema.Struct<{}>,
   AUTHORIZE_REQUIREMENTS = never,
+  const PATTERNS extends string = string,
 >(
   actorDefinition: { name: NAME },
   props: IAggregateActorReleaseProps<
@@ -208,7 +207,8 @@ export function makeAggregateActorRelease<
     SELECTIONS,
     CONTRACTS,
     AUTHORIZE_REQUIREMENTS,
-    CREDENTIALS
+    CREDENTIALS,
+    PATTERNS
   >,
 ): NoInfer<
   IAggregateActorRelease<

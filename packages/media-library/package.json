@@ -17,14 +17,9 @@
     "lib": "tsc -b tsconfig.json"
   },
   "dependencies": {
-    "@zerospin/core": "workspace:*",
-    "@zerospin/sdk": "workspace:*"
-  },
-  "peerDependencies": {
-    "effect": "^4.0.2"
+    "@zerospin/core": "workspace:*"
   },
   "devDependencies": {
-    "effect": "4.0.2",
     "@types/node": "^25.6.2"
   }
 }

@@ -63,11 +63,12 @@ export function updateAggregateActorRelease<
     PREVIOUS['authorize'],
   AUTHORIZE_REQUIREMENTS = never,
   const CREDENTIALS extends Schema.Codec<unknown, unknown> = never,
+  const PATTERNS extends string = string,
 >(
   previous: PREVIOUS,
   changes: {
     version: VERSION;
-    http?: IActorHttp<MODELS>;
+    http?: IActorHttp<PATTERNS>;
     authentication?: IAggregateAuthentication<CREDENTIALS, EXTRA>;
     db?: DB;
     exposedModels?: MODELS;

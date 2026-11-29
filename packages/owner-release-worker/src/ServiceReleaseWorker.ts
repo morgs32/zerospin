@@ -1,3 +1,4 @@
+import type { IMediaLibraryFile } from '@zerospin/core/actorHttp/actorGet';
 import { provideReleaseLayer } from '@zerospin/core/execution/provideReleaseLayer';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import { PREPARE_SERVICE_REPLAY_PATH } from '@zerospin/core/system/ownerReleaseDeployment';
@@ -21,7 +22,7 @@ import {
 import { ServiceVersionArchive } from '@zerospin/system-worker/ServiceVersionArchive/ServiceVersionArchive';
 import { ServiceVersionChain } from '@zerospin/system-worker/ServiceVersionChain/ServiceVersionChain';
 import { deserialize } from 'capnweb';
-import { WorkerEntrypoint } from 'cloudflare:workers';
+import { env, WorkerEntrypoint } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
@@ -32,12 +33,21 @@ import {
 import {
   encodeReplayPreparation,
   handleOwnerReleaseRequest,
-  readOwnerReleaseIdentity,
   readOwnerReleaseDeclaration,
+  readOwnerReleaseIdentity,
 } from './OwnerReleaseWorker.js';
 import { ServiceVersionRepo } from './ServiceVersionRepo/ServiceVersionRepo.js';
 
 export type { IOwnerReleaseWorkerConfig } from './ownerReleaseRuntime.js';
+
+function isReadableBucket(value: unknown): value is Pick<R2Bucket, 'get'> {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'get' in value &&
+    typeof value.get === 'function'
+  );
+}
 
 const decodeReplayRequest = Schema.decodeUnknownSync(
   ServiceReplaySourceRequestSchema,
@@ -139,6 +149,26 @@ export function makeServiceReleaseWorker(
           'ServiceVersionRepo must belong to this System and owner release',
         );
       }
+    }
+
+    async serveMediaFile(systemId: string, file: IMediaLibraryFile) {
+      this.#requireRelease({ ...file, systemId });
+      if (!release.mediaLibrary) return new Response(null, { status: 404 });
+      const bucket: unknown = Reflect.get(
+        env,
+        release.mediaLibrary.bucketBinding,
+      );
+      if (!isReadableBucket(bucket)) {
+        throw new Error('Missing declared Media Library bucket');
+      }
+      const object = await bucket.get(file.assetId);
+      if (!object) return new Response(null, { status: 404 });
+      return new Response(object.body, {
+        headers: {
+          'Content-Type':
+            object.httpMetadata?.contentType ?? 'application/octet-stream',
+        },
+      });
     }
 
     authenticateServiceActor(

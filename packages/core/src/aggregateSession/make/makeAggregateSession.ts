@@ -4,7 +4,6 @@ import {
 } from '@zerospin/logger';
 import { createStore } from 'zustand/vanilla';
 
-import { actorGetPath } from '../../actorHttp/actorGetPath.ts';
 import type { ISessionExecution } from '../../sessionExecution/types.ts';
 import { isolateSessionStoreObservers } from '../../sessionFailure/isolateSessionStoreObservers.ts';
 import { makeSessionFailureReporter } from '../../sessionFailure/makeSessionFailureReporter.ts';
@@ -12,8 +11,8 @@ import type {
   IAggregateSession,
   IAggregateSessionDefinition,
   IAggregateSessionServices,
-  IAggregateSessionState,
   IInitializedAggregateSessionState,
+  IAggregateSessionState,
 } from '../types.ts';
 
 /**
@@ -156,18 +155,6 @@ export function makeAggregateSession<
       return execution.runPromise(program, options);
     },
     sessionDefinition,
-    url(pattern, params) {
-      const initialized = store.getState().initialized;
-      if (!initialized) {
-        throw new Error('Actor URL requires an initialized session');
-      }
-      return actorGetPath(
-        sessionDefinition,
-        initialized.aggregateId,
-        pattern,
-        params,
-      );
-    },
     onInitialized,
     release() {
       store.setState({

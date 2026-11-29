@@ -24,6 +24,7 @@
   },
   "dependencies": {
     "@livestore/wa-sqlite": "^1.0.5",
+    "@remix-run/route-pattern": "^0.22.1",
     "@zerospin/error": "workspace:*",
     "@zerospin/logger": "workspace:*",
     "@zerospin/server-only": "workspace:*",

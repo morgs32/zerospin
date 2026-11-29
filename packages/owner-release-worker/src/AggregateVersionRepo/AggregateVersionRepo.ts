@@ -1,4 +1,3 @@
-import { matchActorGetPattern } from '@zerospin/core/actorHttp/actorGetPath';
 import type { IAggregateSessionLock } from '@zerospin/core/aggregateSession/AggregateSessionLockSchema';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import type { IReadQuery } from '@zerospin/core/models/reads/ReadQuerySchema';
@@ -14,7 +13,6 @@ import {
   type IZerospinErrorJson,
 } from '@zerospin/error';
 import { type IRpcEnvelope } from '@zerospin/logger';
-import { makeEffectSchema } from '@zerospin/shapes';
 import { aggregateChainNameUtils } from '@zerospin/system-worker/AggregateChain/aggregateChainName';
 import type { IAdmittedAggregateCommand } from '@zerospin/system-worker/AggregateChain/types';
 import {
@@ -48,9 +46,9 @@ import { makeRecoveryRegistry } from '@zerospin/system-worker/makeRecoveryRegist
 import { getAggregateVersionChain } from '@zerospin/system-worker/ownerOperations/releaseRepoNamespaces';
 import { AggregateChains } from '@zerospin/system-worker/repoServices/AggregateChains';
 import { AggregateVersionChains } from '@zerospin/system-worker/repoServices/AggregateVersionChains';
+import '@zerospin/system-worker/SystemRepo/registerRepo/systemRepoNamespaces';
 import { AggregateVersionRepos } from '@zerospin/system-worker/repoServices/AggregateVersionRepos';
 import type { IResourceBranchCursor } from '@zerospin/system-worker/resourceBranch/resourceBranch';
-import '@zerospin/system-worker/SystemRepo/registerRepo/systemRepoNamespaces';
 import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
@@ -64,9 +62,7 @@ import { asc } from 'drizzle-orm';
 import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
-import * as Schema from 'effect/Schema';
 import * as Semaphore from 'effect/Semaphore';
-import { mapValues } from 'es-toolkit';
 
 import { authorizeAggregateSession } from './authorizeAggregateSession/authorizeAggregateSession.js';
 import { awaitCommandResult } from './awaitCommandResult/awaitCommandResult.js';
@@ -375,87 +371,6 @@ export class AggregateVersionRepo
 
   get finalizeCommandSubscriber(): IOriginalCommandSubscriber {
     return this.#finalizeCommandSubscriber;
-  }
-
-  /** Apply the handler's lookup to the admitted viewer's captured selection.
-   * Release the materialization permit before returning a file descriptor to SystemWorker. */
-  async handleActorGet({
-    actorName,
-    actorVersion,
-    claims,
-    pathname,
-  }: Parameters<IAggregateVersionRepo['handleActorGet']>[0]) {
-    const release =
-      requireAuthoredWorkerConfig().system.aggregates[this.key.aggregateName]
-        ?.releases[this.key.aggregateVersion];
-    const actor = release?.actors[actorName];
-    if (
-      !actor ||
-      actor.version !== actorVersion ||
-      !actor.http ||
-      claims.aggregateId !== this.key.aggregateId
-    ) {
-      return new Response(null, { status: 404 });
-    }
-    const http = actor.http;
-    for (const pattern of Object.keys(http.GET)) {
-      const params = matchActorGetPattern(pattern, pathname);
-      if (!params) continue;
-      const handler = http.GET[pattern]!;
-      const cacheControl = http.cacheControl?.[pattern] ?? 'private, no-store';
-      const identity = Schema.decodeUnknownSync(
-        Schema.Struct({ userId: Schema.String, aggregateId: Schema.String }),
-      )(claims);
-      return authoredReleaseRepoRuntime.managedRuntime.runPromise(
-        Effect.promise(async () => {
-          let reading = true;
-          const query = mapValues(actor.exposedModels, (model, name) => ({
-            findFirst: ({ where }: { where: { id: { eq: string } } }) => {
-              if (!reading) {
-                throw new Error('Actor GET database read has closed');
-              }
-              const row = actor.capturedSelections[name]?.all(
-                this.db,
-                identity,
-                where.id.eq,
-              )[0];
-              return row === undefined
-                ? undefined
-                : Schema.decodeUnknownSync(
-                    Schema.toType(model.resourceJsonCodec),
-                  )(
-                    Schema.decodeUnknownSync(
-                      makeEffectSchema(model.propertiesShape),
-                    )(row),
-                  );
-            },
-          }));
-          try {
-            const result = await handler({ params, db: { query } });
-            if (!(result instanceof Response)) {
-              return { ...result, cacheControl };
-            }
-            const headers = new Headers(result.headers);
-            headers.set(
-              'Cache-Control',
-              result.ok
-                ? (headers.get('Cache-Control') ?? cacheControl)
-                : 'no-store',
-            );
-            return new Response(result.body, {
-              status: result.status,
-              headers,
-            });
-          } finally {
-            reading = false;
-          }
-        }).pipe(this.#execution.withPermits(1)),
-      );
-    }
-    return new Response(null, {
-      status: 404,
-      headers: { 'Cache-Control': 'no-store' },
-    });
   }
 
   /** Request bounded originals, then recover this version's replayed result. */

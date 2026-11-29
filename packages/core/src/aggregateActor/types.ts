@@ -36,7 +36,7 @@ export type IAggregateActorAuthorization<
 
 export type IAnyAggregateActorRelease = {
   readonly kind: 'aggregate';
-  readonly http?: IActorHttp<IAnyModels>;
+  readonly http?: IActorHttp;
   readonly name: string;
   readonly version: number;
   readonly db: IAnyQueryDbVersion;

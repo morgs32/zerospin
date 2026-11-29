@@ -43,9 +43,6 @@
   "references": [
     {
       "path": "../core"
-    },
-    {
-      "path": "../sdk"
     }
   ]
 }
