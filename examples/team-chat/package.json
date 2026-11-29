@@ -1,0 +1,40 @@
+{
+  "name": "team-chat",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "PORTLESS_PORT=443 PORTLESS_HTTPS=1 PORTLESS_WILDCARD=1 portless",
+    "dev:app": "vite",
+    "zerospin:dev": "PORTLESS_PORT=443 PORTLESS_HTTPS=1 PORTLESS_WILDCARD=1 portless api.team-chat.zerospin --app-port 12051 zerospin dev --port 12051",
+    "ts": "tsc --noEmit",
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@base-ui/react": "^1.9.0",
+    "@tanstack/react-router": "1.170.45",
+    "@zerospin/browser": "workspace:*",
+    "@zerospin/core": "workspace:*",
+    "@zerospin/error": "workspace:*",
+    "@zerospin/react": "workspace:*",
+    "@zerospin/sdk": "workspace:*",
+    "effect": "4.0.2",
+    "react": "19.2.7",
+    "react-dom": "19.2.7",
+    "localforage": "1.10.0"
+  },
+  "devDependencies": {
+    "@types/node": "^25.6.2",
+    "@types/react": "^19.2.14",
+    "@types/react-dom": "^19.2.3",
+    "@vitejs/plugin-react": "^6.0.1",
+    "@zerospin/cli": "workspace:*",
+    "vite": "^8.0.11",
+    "wrangler": "4.135.0"
+  },
+  "portless": {
+    "name": "team-chat.zerospin",
+    "script": "dev:app",
+    "proxy": true
+  }
+}

@@ -1,0 +1,75 @@
+:root {
+  font-family: Inter, system-ui, sans-serif;
+  color: #242b35;
+  background: #f4f4ef;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+}
+main {
+  width: min(42rem, 94vw);
+  padding: clamp(1rem, 4vw, 2rem);
+  background: white;
+  border: 1px solid #dddcd5;
+  border-radius: 1rem;
+}
+header,
+form {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  justify-content: space-between;
+}
+h1,
+[role='menuitem'] {
+  text-transform: capitalize;
+}
+button,
+input,
+[role='menuitem'] {
+  font: inherit;
+  padding: 0.7rem 1rem;
+  border-radius: 0.5rem;
+}
+input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid #a4a8ab;
+}
+button {
+  background: #293b46;
+  color: white;
+  border: 0;
+  cursor: pointer;
+}
+button:disabled {
+  opacity: 0.6;
+}
+[role='menu'] {
+  padding: 0.25rem;
+  background: white;
+  box-shadow: 0 4px 18px #252c3226;
+}
+[role='menuitem'] {
+  cursor: pointer;
+}
+[role='menuitem'][data-highlighted] {
+  background: #e6eded;
+}
+ol {
+  height: min(45vh, 24rem);
+  overflow-y: auto;
+  list-style: none;
+  padding: 0;
+}
+li p {
+  margin: 0.3rem 0 1rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
