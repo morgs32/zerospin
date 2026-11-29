@@ -22,6 +22,14 @@ Alice uses image A as a team logo and attaches it to message M. Bob can see the 
 3. Exercise a copied link opened with Shopping closed. When authentication needs resuming, Shopping returns the viewer to the validated original path and the Actor checks access again. Exercise an inline GET within Shopping, plus a signed-out or differently authorized viewer requesting the same URL. Record which outcomes were verified and which still require a live provider. Use Shopping’s permitted HTTP and existing Nx checks. [Shopping verification rules](../../examples/shopping/AGENTS.md)
 4. Keep the prototype free of a Zerospin-issued login cookie and durable browser login records. If the existing first-party login cannot support a required call, identify that call and the missing credential. An independent Zerospin login remains an alternative to revisit with that evidence.
 
+### Prototype verification on 2026-11-28
+
+Shopping now serves `GET /reservations/<reservationId>/status` on its configured first-party host. The UI embeds that URL and exposes a copyable link. [Shopping prototype instructions](../../examples/shopping/README.md#first-party-reservation-status)
+
+- Shopping’s Nx promotion test evaluated the current Actor selection for two verified-identity inputs against the same reservation ID. Only its owner found the row. The Workerd Service projection check exercised admission and a selected resource read on a command-created row, including refusal with invalid credentials.
+- With an empty cookie jar, an HTTP document request reached the live Clerk development handshake, returned to the original Shopping path, then reached Shopping’s sign-in page with that path as its return destination. An iframe request to the same URL completed the handshake and returned 401. These checks used a sample reservation ID.
+- Starting Shopping’s configured Zerospin backend returned `actor-user-projection-storage-reset-required`. Existing storage was preserved. Signed-in navigation after Clerk resumption, a successful inline read, and a second signed-in viewer’s denial on that same real reservation still need end-to-end evidence.
+
 ## Earlier alternative if Zerospin issues a login cookie
 
 The interview established the following behavior for a separately issued cookie. These decisions apply if Zerospin takes ownership of a browser login.
@@ -36,7 +44,7 @@ The interview established the following behavior for a separately issued cookie.
 
 ## Remaining
 
-The first-party login prototype above is the next task. Items 1 and 2 below belong to the separate-cookie alternative. Items 3 through 5 describe the broader Media Library work.
+Signed-in verification of the first-party login prototype remains open. Items 1 and 2 below belong to the separate-cookie alternative. Items 3 through 5 describe the broader Media Library work.
 
 1. **Login lifecycle.** Specify how sign-out reaches Zerospin, how the login verifier reports expiry, and how visible Shopping tabs coordinate a due renewal. Today the connected Aggregate and Service paths obtain credentials on admission. [Aggregate session](../../packages/browser/src/makeConnectedAggregateSession.ts) · [Service session](../../packages/browser/src/makeConnectedServiceSession.ts)
 2. **Cookie implementation.** Identify the first-party response that sets the cookie, where Zerospin validates and invalidates the secret, and how it rejects stale login requests across tabs. Evaluate Remix’s server-side cookie helper for parsing Cookie and serializing Set-Cookie. [Remix cookie API](https://api.remix.run/api/remix/cookie/overview/)

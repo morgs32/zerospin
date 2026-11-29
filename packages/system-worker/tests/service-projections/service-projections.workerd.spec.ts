@@ -24,6 +24,7 @@ import { ServiceActorVersionRepo } from '../../src/ServiceActorVersionRepo/Servi
 import { serviceActorVersionRepoNameUtils } from '../../src/ServiceActorVersionRepo/serviceActorVersionRepoName.ts';
 import { ServiceAgentVersionChain } from '../../src/ServiceAgentVersionChain/ServiceAgentVersionChain.ts';
 import type { ServiceAgentVersionRepo } from '../../src/ServiceAgentVersionRepo/ServiceAgentVersionRepo.ts';
+import { ServiceApi } from '../../src/ServiceApi/ServiceApi.ts';
 import { serviceVersionRepoNameUtils } from '../../src/ServiceVersionRepo/serviceVersionRepoName.ts';
 import * as workerConfiguration from '../../src/workerConfiguration/workerConfiguration.ts';
 import {
@@ -172,6 +173,34 @@ it.each(['actor', 'agent'] as const)(
     using _servingSpec = vi
       .spyOn(workerConfiguration, 'readExecutingSystemSpec')
       .mockReturnValue(makeSystemSpec({ system }));
+    if (recipient === 'actor') {
+      const service = new ServiceApi({
+        systemName: system.name,
+        serviceName: owner.serviceName,
+        serviceVersion: 1,
+      });
+      const request: Parameters<
+        Awaited<ReturnType<ServiceApi['admit']>>['readResource']
+      >[0] = {
+        args: [{ modelName: 'reservation', id: 'rsv_projection' }],
+        traceContext: null,
+      };
+      const admit = (token: string) =>
+        service.admit({
+          actorName: 'operator',
+          actorVersion: 1,
+          credentials: { token },
+        });
+      expect(
+        (await (await admit('operator')).readResource(request)).result,
+      ).toMatchObject({
+        _tag: 'Success',
+        success: { id: 'rsv_projection' },
+      });
+      expect(
+        (await (await admit('invalid')).readResource(request)).result._tag,
+      ).toBe('Failure');
+    }
     const canonicalResources = await Effect.runPromise(
       getNativeSystemApi(owner.systemId).executeServiceQuery({
         serviceName: owner.serviceName,
