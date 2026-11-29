@@ -404,12 +404,18 @@ importers:
       '@zerospin/error':
         specifier: workspace:*
         version: link:../../packages/error
+      '@zerospin/media-library':
+        specifier: workspace:*
+        version: link:../../packages/media-library
       '@zerospin/react':
         specifier: workspace:*
         version: link:../../packages/react
       '@zerospin/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk
+      drizzle-orm:
+        specifier: 1.0.0-rc.6
+        version: 1.0.0-rc.6(@opentelemetry/api@1.9.1)(@types/sql.js@1.4.11)(effect@4.0.2)(sql.js@1.14.1(patch_hash=8850fb0d506e118ac84fb13bd296a95865f3e3c458f1882dc1db15b64f5d46f4))(zod@4.6.5)
       effect:
         specifier: 4.0.2
         version: 4.0.2
@@ -1105,6 +1111,22 @@ importers:
       wrangler:
         specifier: ^4.135.0
         version: 4.135.0(@types/node@25.9.4)
+
+  packages/media-library:
+    dependencies:
+      '@zerospin/core':
+        specifier: workspace:*
+        version: link:../core
+      '@zerospin/sdk':
+        specifier: workspace:*
+        version: link:../sdk
+    devDependencies:
+      '@types/node':
+        specifier: ^25.6.2
+        version: 25.9.4
+      effect:
+        specifier: 4.0.2
+        version: 4.0.2
 
   packages/native:
     dependencies:

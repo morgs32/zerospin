@@ -1,5 +1,8 @@
 import type { IReadQuery } from '@zerospin/core/models/reads/ReadQuerySchema';
-import type { IAnyServiceRelease } from '@zerospin/core/service/types';
+import type {
+  IAnyServiceRelease,
+  IMediaLibraryBucket,
+} from '@zerospin/core/service/types';
 import { System } from '@zerospin/core/system/System';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import {
@@ -48,8 +51,11 @@ import type {
   IServiceOriginalCommandReceiver,
   IServiceVersionRepo,
 } from '@zerospin/system-worker/ServiceVersionRepo/types';
-import { authoredReleaseRepoRuntime } from '@zerospin/system-worker/workerConfiguration/workerConfiguration';
-import { DurableObject, RpcTarget } from 'cloudflare:workers';
+import {
+  authoredReleaseRepoRuntime,
+  requireAuthoredWorkerConfig,
+} from '@zerospin/system-worker/workerConfiguration/workerConfiguration';
+import { DurableObject, env, RpcTarget } from 'cloudflare:workers';
 import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
@@ -68,6 +74,16 @@ import { replayCommandsFanoutSubscriber } from './replayCommandsFanoutSubscriber
 import { serviceVersionRepoDbConfig } from './serviceVersionRepoDbConfig.js';
 import { serviceVersionRepoMigratableDORepoConfig } from './serviceVersionRepoMigratableDORepoConfig.js';
 
+function isMediaLibraryBucket(value: unknown): value is IMediaLibraryBucket {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'get' in value &&
+    typeof value.get === 'function' &&
+    'put' in value &&
+    typeof value.put === 'function'
+  );
+}
 const getServiceChain = bindRepoNamespace(
   serviceChainNameUtils,
   'SERVICE_CHAIN',
@@ -340,6 +356,33 @@ export class ServiceVersionRepo
         });
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
     );
+  }
+
+  #mediaLibrary() {
+    const service =
+      requireAuthoredWorkerConfig().system.services[this.key.serviceName]
+        ?.releases[this.key.serviceVersion];
+    if (!service?.mediaLibrary) {
+      throw new Error('Service release has no Media Library');
+    }
+    const bucket: unknown = Reflect.get(
+      env,
+      service.mediaLibrary.bucketBinding,
+    );
+    if (!isMediaLibraryBucket(bucket)) {
+      throw new Error('Missing declared Media Library bucket');
+    }
+    return { library: service.mediaLibrary, bucket };
+  }
+
+  serveMediaFile(assetId: string) {
+    const { library, bucket } = this.#mediaLibrary();
+    return library.serveFile(this.db, bucket, assetId);
+  }
+
+  putMediaFile(objectKey: string, bytes: ArrayBuffer, contentType: string) {
+    const { library, bucket } = this.#mediaLibrary();
+    return library.putFile(bucket, objectKey, bytes, contentType);
   }
 
   async readActorResource(

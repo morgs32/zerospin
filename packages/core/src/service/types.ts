@@ -1,5 +1,6 @@
 import type { IServiceContractExtension } from '../contracts/makeServiceContractExtension.ts';
 import type { IServiceContracts } from '../contracts/types.ts';
+import type { IDb } from '../drizzle/types.ts';
 import type { IOwnerReleaseLayer } from '../execution/ownerReleaseLayer.ts';
 import type { IAnyModels } from '../models/types.ts';
 import type { IAnyServiceActorRelease } from '../serviceActor/types.ts';
@@ -42,7 +43,29 @@ export type IServiceRelease<
   readonly system: Readonly<SYSTEM>;
   readonly external: Readonly<EXTERNAL>;
 } & HISTORY;
+export interface IMediaLibraryBucket {
+  get(key: string): Promise<{ body: ReadableStream<Uint8Array> } | null>;
+  put(
+    key: string,
+    bytes: ArrayBuffer,
+    options: { httpMetadata: { contentType: string } },
+  ): Promise<unknown>;
+}
 export type IAnyServiceRelease = {
+  readonly mediaLibrary?: {
+    bucketBinding: string;
+    serveFile(
+      db: IDb,
+      bucket: IMediaLibraryBucket,
+      assetId: string,
+    ): Promise<Response>;
+    putFile(
+      bucket: IMediaLibraryBucket,
+      objectKey: string,
+      bytes: ArrayBuffer,
+      contentType: string,
+    ): Promise<Response>;
+  };
   readonly extensions: Readonly<Record<string, IServiceContractExtension>>;
   readonly actors: Readonly<Record<string, IAnyServiceActorRelease>>;
   readonly layer?: IOwnerReleaseLayer;

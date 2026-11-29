@@ -1,5 +1,7 @@
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
+
+import type { IActorHttp } from '../../../actorHttp/actorGet.ts';
 import '@zerospin/server-only';
 
 import type { IAssertContractOperationsInModels } from '../../../contracts/assertOperationsUseModels.ts';
@@ -72,6 +74,14 @@ const AggregateActorReleasePropsSchema = Schema.Struct({
     ),
   ),
   authorize: Schema.optionalKey(FunctionSchema),
+  http: Schema.optionalKey(
+    Schema.Struct({
+      GET: Schema.Record(Schema.String, FunctionSchema),
+      cacheControl: Schema.optionalKey(
+        Schema.Record(Schema.String, Schema.NonEmptyString),
+      ),
+    }),
+  ),
 });
 
 type IValidActorContractOperations<
@@ -120,6 +130,7 @@ export type IAggregateActorReleaseProps<
   >,
 > = {
   version: VERSION;
+  http?: IActorHttp<MODELS>;
   authentication: IAggregateAuthentication<CREDENTIALS, EXTRA>;
   db: DB;
   exposedModels: MODELS;
@@ -155,6 +166,7 @@ export type IAggregateActorRelease<
       AUTHORIZE_REQUIREMENTS
     >,
 > = {
+  readonly http?: IActorHttp<MODELS>;
   readonly kind: 'aggregate';
   readonly name: NAME;
   readonly version: VERSION;
@@ -236,6 +248,7 @@ export function constructAggregateActorRelease(
     selections,
     contracts,
     authorize,
+    http,
   } = Schema.decodeUnknownSync(AggregateActorReleasePropsSchema, {
     onExcessProperty: 'error',
   })(props);
@@ -266,6 +279,7 @@ export function constructAggregateActorRelease(
       previous,
     ),
     contracts,
+    ...(http ? { http } : {}),
     authorize: authorize ?? allowAggregateSession,
   });
 }

@@ -5,6 +5,9 @@
       "path": "./packages/system-worker"
     },
     {
+      "path": "./packages/media-library"
+    },
+    {
       "path": "./packages/sdk"
     },
     {

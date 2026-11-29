@@ -73,3 +73,17 @@ li p {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+form:has(input[type='file']) {
+  flex-wrap: wrap;
+}
+input[type='file'] {
+  max-width: 100%;
+}
+li a,
+li button {
+  margin: 0.25rem 0.5rem 0.25rem 0;
+}
+fieldset {
+  border: 0;
+  padding: 0;
+}

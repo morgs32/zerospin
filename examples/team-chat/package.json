@@ -16,12 +16,14 @@
     "@zerospin/browser": "workspace:*",
     "@zerospin/core": "workspace:*",
     "@zerospin/error": "workspace:*",
+    "@zerospin/media-library": "workspace:*",
     "@zerospin/react": "workspace:*",
     "@zerospin/sdk": "workspace:*",
+    "drizzle-orm": "1.0.0-rc.6",
     "effect": "4.0.2",
+    "localforage": "1.10.0",
     "react": "19.2.7",
-    "react-dom": "19.2.7",
-    "localforage": "1.10.0"
+    "react-dom": "19.2.7"
   },
   "devDependencies": {
     "@types/node": "^25.6.2",
@@ -36,5 +38,8 @@
     "name": "team-chat.zerospin",
     "script": "dev:app",
     "proxy": true
+  },
+  "imports": {
+    "#team-http-plugin": "./src/teamHttpPlugin.ts"
   }
 }

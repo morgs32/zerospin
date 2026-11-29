@@ -36,6 +36,12 @@ export interface IServiceOriginalCommandReceiver {
 
 /** Shared native RPC surface of the Service release's materialization. */
 export interface IServiceVersionRepo {
+  serveMediaFile(assetId: string): Promise<Response>;
+  putMediaFile(
+    objectKey: string,
+    bytes: ArrayBuffer,
+    contentType: string,
+  ): Promise<Response>;
   readActorResource(props: {
     actorName: string;
     actorVersion: number;

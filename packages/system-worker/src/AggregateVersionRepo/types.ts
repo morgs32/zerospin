@@ -1,3 +1,4 @@
+import type { IMediaLibraryFile } from '@zerospin/core/actorHttp/actorGet';
 import type {
   IAggregateActorSessionLock,
   IAggregateSessionLock,
@@ -29,6 +30,12 @@ export type IAggregateOriginalCommandSubscriber = RpcTarget & {
 
 /** Native RPC surface of the Aggregate release's materialization. */
 export interface IAggregateVersionRepo {
+  handleActorGet(props: {
+    actorName: string;
+    actorVersion: number;
+    claims: Readonly<Record<string, unknown>>;
+    pathname: string;
+  }): Promise<Response | (IMediaLibraryFile & { cacheControl: string })>;
   readPage(
     cursor: IResourceBranchCursor | null,
     minimumAggregateIndex?: number,

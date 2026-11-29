@@ -2439,5 +2439,6 @@ runtime authorization.
 ## Team (team-chat example)
 
 A Team is one Aggregate instance with its own message history. Red, Green, and
-Blue are the three Teams in the example. Any username can switch between them
-and read every message in the selected Team.
+Blue are the three Teams in the example. Any username can switch between them.
+The Team Actor selects shared messages and the viewer’s own **Only me** attachment
+posts. The same selection governs chat history and attachment GETs.

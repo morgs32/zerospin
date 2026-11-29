@@ -227,6 +227,7 @@ export type IAggregateSession<
 > = ISessionExecution<IAggregateSessionServices<DEFINITION, SERVICES>> & {
   readonly reportFailure: ISessionFailureReporter;
   readonly sessionDefinition: DEFINITION;
+  url(pattern: string, params: Readonly<Record<string, string>>): string;
 
   /**
    * One-shot readiness callback. Registration after initialization invokes
