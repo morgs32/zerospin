@@ -9,8 +9,8 @@ import * as Schema from 'effect/Schema';
 import type { ICommandDelivery } from '../commandOperations/makeCommandDeliveryQueue.js';
 import type { CommandContinuationResponseSchema } from '../ownerOperations/ownerOperationSchema.js';
 
-import { appendAggregateCommand } from './appendAggregateCommand.js';
 import { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
+import { appendAggregateCommand } from './appendAggregateCommand.js';
 
 /** Commit the ordinary continuation and consume its pending handoff together. */
 const admitCommandContinuationTx = makeTx(

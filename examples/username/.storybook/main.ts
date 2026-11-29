@@ -13,7 +13,7 @@ const config: StorybookConfig = {
       plugins: [avatarApiPlugin()],
       server: {
         // Storybook owns the HTTP server. Attach the Aggregate subscription upgrade to it.
-        ...(storybookServer && {middlewareMode: {server:storybookServer}}),
+        ...(storybookServer && { middlewareMode: { server: storybookServer } }),
         allowedHosts: ['username.zerospin.localhost'],
         proxy: {
           '^/username-system(?:/?$|/ws-aggregate-session-commands(?:\\?|$))': {

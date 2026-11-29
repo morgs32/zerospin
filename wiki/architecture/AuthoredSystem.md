@@ -2519,7 +2519,9 @@ sequenceDiagram
    - [`readDevelopmentOwnerPins.ts:93-120`](../../packages/cli/src/dev/readDevelopmentOwnerPins.ts#L93-L120) — validates the bootstrap version and System ID before returning the pins from its scope.
    - [`openDevelopmentWorker.ts:191-198`](../../packages/cli/src/dev/openDevelopmentWorker.ts#L191-L198) — waits for the Wrangler child to close on scope release.
 10. Configure the serving SystemWorker and every declared owner release using the same selected pins.
-   - [`openDevelopmentWorkspace.ts:337-365`](../../packages/cli/src/dev/openDevelopmentWorkspace.ts#L337-L365) — reuses each accepted release’s exact pin. A new release gets a fresh version ID and the candidate SystemSpec hash. Both the SystemWorker snapshot and the owner configuration receive those values.
+
+- [`openDevelopmentWorkspace.ts:337-365`](../../packages/cli/src/dev/openDevelopmentWorkspace.ts#L337-L365) — reuses each accepted release’s exact pin. A new release gets a fresh version ID and the candidate SystemSpec hash. Both the SystemWorker snapshot and the owner configuration receive those values.
+
 11. Start the serving SystemWorker, AgentWorker and owner release Workers.
     - [`openDevelopmentWorker.ts:130-144`](../../packages/cli/src/dev/openDevelopmentWorker.ts#L130-L144) — passes the serving configurations and active persistence path to Wrangler.
 12. Wait for Wrangler to report the serving API URL.

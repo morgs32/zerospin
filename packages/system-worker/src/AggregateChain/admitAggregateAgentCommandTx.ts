@@ -11,8 +11,8 @@ import {
 import { checkAdmissionGrant } from '../ownerOperations/admissionGrant.js';
 import { readExecutingSystemSpec } from '../workerConfiguration/workerConfiguration.js';
 
-import { appendAggregateCommand } from './appendAggregateCommand.js';
 import type { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
+import { appendAggregateCommand } from './appendAggregateCommand.js';
 
 /** Fence every admission and duplicate acknowledgement to its active installation. */
 export const admitAggregateAgentCommandTx = makeTx(

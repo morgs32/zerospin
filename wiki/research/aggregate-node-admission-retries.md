@@ -28,12 +28,12 @@ Plan 270 explicitly chose to reuse the existing index-mismatch error to reconcil
 
 Let `AggregateChain` answer one question for each bound producer and submitted position. The same rule applies to the browser and the Agent.
 
-| Submitted position | Chain action |
-| --- | --- |
-| At or below the durable checkpoint | Acknowledge coverage immediately after verifying producer identity and scope. |
-| Exactly next | Validate fresh admission. Recheck binding and position in the write transaction, append once and advance the checkpoint atomically. |
-| Beyond the next position | Reject the gap and report the expected position. |
-| Invalid identity, session binding or Agent generation | Reject before returning any progress for that producer. |
+| Submitted position                                    | Chain action                                                                                                                        |
+| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| At or below the durable checkpoint                    | Acknowledge coverage immediately after verifying producer identity and scope.                                                       |
+| Exactly next                                          | Validate fresh admission. Recheck binding and position in the write transaction, append once and advance the checkpoint atomically. |
+| Beyond the next position                              | Reject the gap and report the expected position.                                                                                    |
+| Invalid identity, session binding or Agent generation | Reject before returning any progress for that producer.                                                                             |
 
 For the one-command browser socket, the current success frame `{ type: 'aggregateCommandAdmission', id, pushIndex: 7 }` already says everything the browser needs. Return that same acknowledgement when 7 is covered, even if the Chain is further ahead. This avoids treating a cumulative checkpoint as evidence about unsent local work. Keep browser session authentication, bound identity and derived-ID checks on every request. Keep release availability, grant, payload and backlog checks on fresh appends. Any awaited fresh validation requires a transactional recheck before writing. Preserve batch atomicity for any retained batch callers, including a covered prefix followed by new positions. A single checkpoint for the last item is insufficient if a batch admits multiple producers. [Existing socket contract](../../packages/core/src/aggregateSession/AggregateSocketProtocolSchema.ts#L49-L58) · [Single-item production caller](../../packages/system-worker/src/aggregateSessionChain/onMessage/admitAggregateSessionCommand.ts#L60-L80) · [Producer binding](../../packages/system-worker/src/AggregateChain/admitAggregateCommands/validateAggregateNodeContinuation.ts#L22-L49) · [Batch transaction](../../packages/system-worker/src/AggregateChain/admitAggregateCommands/admitAggregateCommandsTx.ts#L23-L37)
 
@@ -43,10 +43,10 @@ Returning the original full admitted command on a covered retry would create a h
 
 I exercised the actual `AggregateNodeSynchronization` socket handlers and message decoder in memory, with an event-driven socket and stand-ins for Node persistence and authentication. The driver sent position 7. I held its next outbound scheduling turn to isolate the order of inbound frames on one connection. No live service or persistent Node was involved. [Browser push](../../packages/browser/src/AggregateNode/AggregateNodeSynchronization.ts#L918-L978) · [Ordered frame handling](../../packages/browser/src/AggregateNode/AggregateNodeSynchronization.ts#L610-L645)
 
-| Frames delivered for the retry | Observed handling |
-| --- | --- |
-| Mismatch with `expectedPushIndex: 8` | Called `reconcileAdmission(8)` and stayed online. |
-| Matching final command, then the same mismatch | Processed the final, then entered `blocked` with `node-admission-reply-mismatch`. |
-| Matching final command, then positive acknowledgement for 7 | Processed the final and the acknowledgement and stayed online. |
+| Frames delivered for the retry                              | Observed handling                                                                 |
+| ----------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| Mismatch with `expectedPushIndex: 8`                        | Called `reconcileAdmission(8)` and stayed online.                                 |
+| Matching final command, then the same mismatch              | Processed the final, then entered `blocked` with `node-admission-reply-mismatch`. |
+| Matching final command, then positive acknowledgement for 7 | Processed the final and the acknowledgement and stayed online.                    |
 
 The existing Aggregate Workerd test exercises repeated and skipped positions and transactional batch rollback. The core Node test calls `reconcileAdmission` directly and checks that admission advances independently of final resolution. The Agent Workerd test drops an admission reply, retries the frozen input after eviction, and verifies that the Chain assigned no second position. I inspected those tests. I did not run a browser-to-Workerd fault injection. The decisive browser case is to suppress the first acknowledgement, delay final publication, resend the same original, then deliver its final frame before the retry reply. One Aggregate admission, a live connection, position 8 able to proceed, and one final resolution are the observations that would settle that path end to end. [Aggregate Workerd case](../../packages/system-worker/tests/chain-command-delivery/chain-command-delivery.workerd.spec.ts#L1565-L1616) · [Core Node case](../../packages/core/tests/node-view-recovery.spec.ts#L1234-L1258) · [Agent Workerd case](../../packages/system-worker/tests/agent-node-aggregate/agent-node-aggregate.workerd.spec.ts#L228-L265)

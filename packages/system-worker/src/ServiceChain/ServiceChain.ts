@@ -82,12 +82,12 @@ import {
 import { acknowledgeServiceBranch } from './acknowledgeServiceBranch.js';
 import { admitCommandContinuation } from './admitCommandContinuation.js';
 import { admitDirectSystemServiceCommandTx } from './admitDirectSystemServiceCommandTx.js';
+import { admitFromServiceNode } from './admitFromServiceNode/admitFromServiceNode.js';
 import {
   admitFromAggregateChainTx,
   admitFromServiceChainTx,
 } from './admitRecordedServiceCommandTx.js';
 import { admitServiceAgentCommandTx } from './admitServiceAgentCommandTx.js';
-import { admitFromServiceNode } from './admitFromServiceNode/admitFromServiceNode.js';
 import { compactServiceHistory } from './compactServiceHistory.js';
 import { executeCommandsThrough } from './executeCommandsThrough/executeCommandsThrough.js';
 import {

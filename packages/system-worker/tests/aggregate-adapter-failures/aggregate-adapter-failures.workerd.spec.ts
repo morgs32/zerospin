@@ -41,8 +41,8 @@ import { ChooseComputerMove } from '../../../../examples/tic-tac-toe/src/chooseC
 import { playExternalOMoveDefinitionV1 } from '../../../../examples/tic-tac-toe/src/contracts/playExternalOMoveDefinitionV1.ts';
 // oxlint-disable-next-line eslint/no-restricted-imports -- Replay decodes the example's actual evolved saved-position schema.
 import { SavedPositionContentV2 } from '../../../../examples/tic-tac-toe/src/savedPositionV2.ts';
-import { appendAggregateCommand } from '../../src/AggregateChain/appendAggregateCommand.ts';
 import type { aggregateChainDbConfig } from '../../src/AggregateChain/aggregateChainDbConfig.ts';
+import { appendAggregateCommand } from '../../src/AggregateChain/appendAggregateCommand.ts';
 import { recordExternalOutcomeAndAdmitCommandTx } from '../../src/AggregateChain/recordExternalOutcomeAndAdmitCommandTx.ts';
 import { recordOriginalCommandOutcomeTx } from '../../src/AggregateChain/recordOriginalCommandOutcomeTx.ts';
 import type { IAdmittedAggregateCommand } from '../../src/AggregateChain/types.ts';

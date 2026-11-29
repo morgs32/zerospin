@@ -68,16 +68,16 @@ the resolved current graph; cold activation validates history and applies pendin
 migrations before recovery or alarm dispatch. The initial baseline requires empty
 pre-release storage.
 
-| Repo                       | Durable identity                                                                                 |
-| -------------------------- | ------------------------------------------------------------------------------------------------ |
-| AggregateChain             | `{ systemId, aggregateId, aggregateName }`                                                       |
-| ServiceChain               | `{ systemId, serviceName }`                                                                      |
-| AggregateVersionRepo       | `{ systemId, aggregateId, aggregateName, aggregateVersion }`                                     |
-| ServiceVersionRepo         | `{ systemId, serviceName, serviceVersion }`                                                      |
+| Repo                       | Durable identity                                                                              |
+| -------------------------- | --------------------------------------------------------------------------------------------- |
+| AggregateChain             | `{ systemId, aggregateId, aggregateName }`                                                    |
+| ServiceChain               | `{ systemId, serviceName }`                                                                   |
+| AggregateVersionRepo       | `{ systemId, aggregateId, aggregateName, aggregateVersion }`                                  |
+| ServiceVersionRepo         | `{ systemId, serviceName, serviceVersion }`                                                   |
 | AggregateActorVersionChain | `{ systemId, aggregateId, aggregateName, aggregateVersion, actorName, actorVersion, userId }` |
-| AggregateAgentVersionChain | `{ systemId, aggregateId, aggregateName, aggregateVersion, agentName, agentVersion }`            |
+| AggregateAgentVersionChain | `{ systemId, aggregateId, aggregateName, aggregateVersion, agentName, agentVersion }`         |
 | ServiceActorVersionChain   | `{ systemId, serviceName, serviceVersion, actorName, actorVersion, userId }`                  |
-| SystemRepo                 | `{ systemId }`                                                                                   |
+| SystemRepo                 | `{ systemId }`                                                                                |
 
 - [`types.ts`](../packages/core/src/system/types.ts) — defines the current Repo kinds and registration shape without schema targets.
 - [`aggregateChainMigratableDORepoConfig.ts`](../packages/system-worker/src/AggregateChain/aggregateChainMigratableDORepoConfig.ts) — keeps AggregateChain on the unversioned `{ systemId, aggregateId, aggregateName }` name.
