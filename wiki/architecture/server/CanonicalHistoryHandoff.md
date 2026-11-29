@@ -1,6 +1,6 @@
 ---
 title: Canonical History Handoff
-updated: 2026-11-27
+updated: 2026-11-28
 sources:
   - path: packages/owner-release-worker/src/ServiceVersionRepo/replayCommands/replayCommand.ts
     sha: f316f968dc6f5541684dce8c8cbf1507620e3433
@@ -56,20 +56,20 @@ sources:
   - path: packages/system-worker/src/executeDirectServiceCommand/executeDirectServiceCommand.ts
     sha: 74293521842cec50537072d64460bd2873922b9b
     lines: 1-46
-  - path: packages/system-worker/src/AggregateChain/admitAggregateCommands/appendAggregateCommand.ts
-    sha: 885ac75cc0a513f0e5acc9d11d20877931a48c89
+  - path: packages/system-worker/src/AggregateChain/appendAggregateCommand.ts
+    sha: a4f0ecbc2e0999a116a757081757f1203e4183b5
     lines: 1-57
-  - path: packages/system-worker/src/ServiceChain/admitServiceCommands/appendServiceCommand.ts
-    sha: 2ee0be17ec5872cf9643b733b4a54d3cc45f9dc2
+  - path: packages/system-worker/src/ServiceChain/appendServiceCommand.ts
+    sha: 3e9448f834f3e5da13428bb60a9868760ada841e
     lines: 1-53
   - path: packages/browser/src/Node/isNodeAdmissionBackpressure.ts
     sha: 7f9e5ed77c9ffa4aeb8dd90bc033451bc4a76cd1
     lines: 1-12
   - path: packages/browser/src/AggregateNode/AggregateNodeSynchronization.ts
-    sha: 90f464dc4bf09f2c290235d9db000add060d73af
+    sha: a04f5d9b0129b349b621969570bae8b56088ca33
     lines: 1-1007
   - path: packages/browser/src/ServiceNode/ServiceNodeSynchronization.ts
-    sha: beba3bb1b45d7566606976797e527eaf2d94a639
+    sha: f4f1cf551cefb2a49db215bbfd4dba8747d7f614
     lines: 1-875
   - path: packages/system-worker/src/ServiceChain/admitRecordedServiceCommandTx.ts
     sha: 2083712b9e9b350fa6f7c130dcbcf448d5749f29
@@ -278,8 +278,8 @@ wire messages carry the signal unchanged. Aggregate authorization preserves this
 capacity failure only when it came from the actual delegated direct command;
 authored authorization refusals retain their normal classification.
 
-- [`appendAggregateCommand.ts:16-30`](../../../packages/system-worker/src/AggregateChain/admitAggregateCommands/appendAggregateCommand.ts#L16-L30) — checks new Aggregate suffix capacity before advancing admission position.
-- [`appendServiceCommand.ts:16-30`](../../../packages/system-worker/src/ServiceChain/admitServiceCommands/appendServiceCommand.ts#L16-L30) — refuses new Service commands at the uncompacted-suffix bound.
+- [`appendAggregateCommand.ts:16-30`](../../../packages/system-worker/src/AggregateChain/appendAggregateCommand.ts#L16-L30) — checks new Aggregate suffix capacity before advancing admission position.
+- [`appendServiceCommand.ts:16-30`](../../../packages/system-worker/src/ServiceChain/appendServiceCommand.ts#L16-L30) — refuses new Service commands at the uncompacted-suffix bound.
 - [`isNodeAdmissionBackpressure.ts:3-12`](../../../packages/browser/src/Node/isNodeAdmissionBackpressure.ts#L3-L12) — recognizes only the two admission-capacity codes with explicit retryable metadata.
 - [`AggregateNodeSynchronization.ts:545-556`](../../../packages/browser/src/AggregateNode/AggregateNodeSynchronization.ts#L545-L556) — routes capacity failure through existing uncertain-admission recovery.
 - [`ServiceNodeSynchronization.ts:444-453`](../../../packages/browser/src/ServiceNode/ServiceNodeSynchronization.ts#L444-L453) — preserves the equivalent Service Node retry path.

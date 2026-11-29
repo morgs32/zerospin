@@ -230,7 +230,7 @@ it('publishes and proves snapshot N even when N+1 commits during its checkpoint 
     payload: '{"reservationId":"rsv_selected","expiresAt":"tomorrow"}',
   };
   expect(
-    (await source.admitServiceCommands({ commands: [command, invalid] }))
+    (await source.admitFromServiceNode({ commands: [command, invalid] }))
       .result,
   ).toMatchObject({
     _tag: 'Failure',
@@ -241,7 +241,7 @@ it('publishes and proves snapshot N even when N+1 commits during its checkpoint 
     success: null,
   });
   expect(
-    (await source.admitServiceCommands({ commands: [command] })).result._tag,
+    (await source.admitFromServiceNode({ commands: [command] })).result._tag,
   ).toBe('Success');
   expect((await source.executeCommandsThrough(1)).result._tag).toBe('Success');
   await expect
@@ -285,7 +285,7 @@ it('publishes and proves snapshot N even when N+1 commits during its checkpoint 
   try {
     expect(
       (
-        await source.admitServiceCommands({
+        await source.admitFromServiceNode({
           commands: [
             {
               ...command,

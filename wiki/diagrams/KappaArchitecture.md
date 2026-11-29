@@ -13,7 +13,7 @@ sequenceDiagram
   participant AggregateActorVersionChain
   BrowserSession->>BrowserNode: stagedCommandSubscriber.receive(...)
   BrowserNode->>AggregateActorVersionChain: socket.send(...)
-  AggregateActorVersionChain->>AggregateChain: chain.admitAggregateCommands(...)
+  AggregateActorVersionChain->>AggregateChain: chain.admitFromAggregateNode(...)
   AggregateChain->>AggregateVersionRepo: subscriber.receive(...)
   AggregateVersionRepo->>AggregateVersionRepo: executeCommandTx(...)
   AggregateVersionRepo->>AggregateVersionChain: subscriber.receive(...)

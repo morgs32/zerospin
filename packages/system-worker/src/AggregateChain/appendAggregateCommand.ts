@@ -4,8 +4,9 @@ import { makeZerospinError, type PublicFailureSchema } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
 import { eq } from 'drizzle-orm';
 
-import { encodeAggregateCommandProvenance } from '../../AggregateVersionChain/evaluatedAggregateCommand.js';
-import { aggregateChainDbConfig } from '../aggregateChainDbConfig.js';
+import { encodeAggregateCommandProvenance } from '../AggregateVersionChain/evaluatedAggregateCommand.js';
+
+import { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
 
 export const appendAggregateCommand = makeFn('appendAggregateCommand')(
   function* <COMMAND extends typeof RetainedAggregateCommandSchema.Type>(

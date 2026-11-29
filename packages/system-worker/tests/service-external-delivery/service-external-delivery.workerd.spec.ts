@@ -633,10 +633,10 @@ it('recovers an authored external request across original receipt, observation a
     };
     try {
       expect(
-        (await instance.admitServiceCommands({ commands: [original] })).result,
+        (await instance.admitFromServiceNode({ commands: [original] })).result,
       ).toMatchObject({
         _tag: 'Success',
-        success: [{ id: original.id, serviceIndex: 1 }],
+        success: [{ id: original.id, pushIndex: 1 }],
       });
       await waitOnExecutionContext(originalBackground);
       expect(acknowledgementFailures.length).toBeGreaterThan(0);
@@ -900,13 +900,10 @@ it('recovers an authored external request across original receipt, observation a
   expect(await getHead(repo)).toMatchObject([{ serviceIndex: 2 }]);
   expect(await getResources(repo)).toEqual(originalState.resources);
   expect(
-    (await source.admitServiceCommands({ commands: [original] })).result,
+    (await source.admitFromServiceNode({ commands: [original] })).result,
   ).toMatchObject({
-    _tag: 'Failure',
-    failure: {
-      code: 'node-admission-index-mismatch',
-      extra: { expectedPushIndex: 2 },
-    },
+    _tag: 'Success',
+    success: [{ id: original.id, pushIndex: 1 }],
   });
   expect((await source.executeCommandsThrough(2)).result._tag).toBe('Success');
   expect(
@@ -941,7 +938,7 @@ it('admits a successful ordinary continuation for a recorded provider failure', 
     };
     try {
       expect(
-        (await instance.admitServiceCommands({ commands: [original] })).result
+        (await instance.admitFromServiceNode({ commands: [original] })).result
           ._tag,
       ).toBe('Success');
       expect((await instance.executeCommandsThrough(1)).result._tag).toBe(

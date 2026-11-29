@@ -1316,7 +1316,7 @@ it('filters real Actor selections and private failures while isolating broadcast
     pushIndex: index,
   }));
   expect(
-    (await source.admitServiceCommands({ commands })).result,
+    (await source.admitFromServiceNode({ commands })).result,
   ).toMatchObject({
     _tag: 'Success',
   });

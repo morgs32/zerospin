@@ -9,7 +9,7 @@ import * as Schema from 'effect/Schema';
 
 import { checkAdmissionGrant } from '../ownerOperations/admissionGrant.js';
 
-import { appendAggregateCommand } from './admitAggregateCommands/appendAggregateCommand.js';
+import { appendAggregateCommand } from './appendAggregateCommand.js';
 import { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
 
 /** A fresh invocation has no retained-ID recovery path, even after an ambiguous timeout. */

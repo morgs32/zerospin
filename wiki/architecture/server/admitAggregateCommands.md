@@ -1,6 +1,6 @@
 ---
 title: Aggregate Command Admission
-updated: 2026-11-19
+updated: 2026-11-28
 sources:
   - path: packages/system-worker/src/aggregateSessionChain/disposeConnection.ts
     sha: c3c3acd316d0ac02bf885e567ba4009d879b0691
@@ -23,11 +23,11 @@ sources:
   - path: packages/system-worker/src/AggregateChain/AggregateChain.ts
     sha: 2aa3bbd932ed2495896b3eb12af9464ef767483b
     lines: 1-495
-  - path: packages/system-worker/src/AggregateChain/admitAggregateCommands/admitAggregateCommands.ts
-    sha: 8d10f894bde822796ebe2c3e16384a75c2e7a813
+  - path: packages/system-worker/src/AggregateChain/admitFromAggregateNode/admitFromAggregateNode.ts
+    sha: f8187dc94a3b51353214d6839835fca4dbb6c28f
     lines: 1-28
-  - path: packages/system-worker/src/AggregateChain/admitAggregateCommands/admitAggregateCommandsTx.ts
-    sha: 7842f5adfbcf939e59e4027de65bd5cbe07047eb
+  - path: packages/system-worker/src/AggregateChain/admitFromAggregateNode/admitFromAggregateNodeTx.ts
+    sha: 64010b3defb8ba50342fe01a9b7ba472f1f01171
     lines: 1-32
   - path: packages/owner-release-worker/src/AggregateVersionRepo/finalizeCommand/finalizeCommand.ts
     sha: 4d3774f839a86129010fedad77b66b5501fe49f7
@@ -48,7 +48,7 @@ sources:
     sha: f5b7afe988761d426dcec6640f1db7c2e200a914
     lines: 1-276
   - path: packages/system-worker/src/aggregateSessionChain/onMessage/admitAggregateSessionCommand.ts
-    sha: 3388e74ac71fb817aa2c3f36589ebc0370d520fc
+    sha: 44c81b5c8d5f7bbea23ff1cdf6ea3652ac14e187
     lines: 1-80
   - path: packages/system-worker/src/executeDirectAggregateCommand/executeDirectAggregateCommand.ts
     sha: 8b10f42233be6f4457b35d849c7f11703484b8d3
@@ -65,8 +65,8 @@ sources:
   - path: packages/system-worker/src/AggregateChain/readAdmittedAggregateCommand.ts
     sha: 457726d3b42c80a29d4657b916338853a406d2b9
     lines: 1-28
-  - path: packages/system-worker/src/AggregateChain/admitAggregateCommands/validateAggregateSubmission.ts
-    sha: 4036a33ffbad9b3557516dc62de8c17fe3ff72a9
+  - path: packages/system-worker/src/AggregateChain/admitFromAggregateNode/validateAggregateSubmission.ts
+    sha: 79d4ca53dda085441bbcda03b1369f1990f6553d
     lines: 1-39
   - path: packages/system-worker/src/AggregateVersionChain/AggregateVersionChain.ts
     sha: 5e87f55267ea1d301aae3c60249083b77707be82
@@ -119,11 +119,11 @@ sources:
   - path: packages/core/src/aggregateSession/aggregateExposedCommandsTable.ts
     sha: 40fab7078aa97e727f477415242f760f999f459e
     lines: 1-37
-  - path: packages/system-worker/src/AggregateChain/admitAggregateCommands/validateNewAggregateCommand.ts
-    sha: c82679b2e67569a3dfc855b3e88ba616e0a8e191
+  - path: packages/system-worker/src/ownerOperations/validateReleaseAdmission.ts
+    sha: 3e1928e285efe963d146f3a6a8591b6a23fead13
     lines: 1-72
-  - path: packages/system-worker/src/AggregateChain/admitAggregateCommands/appendAggregateCommand.ts
-    sha: eebfb40c8c6b192a7c7cc3f736381b8a60a9201c
+  - path: packages/system-worker/src/AggregateChain/appendAggregateCommand.ts
+    sha: a4f0ecbc2e0999a116a757081757f1203e4183b5
     lines: 18-58
   - path: packages/system-worker/src/externalOperations/resolveWorkContract.ts
     sha: 5746d5b653948378f462a85501e7f2c3619059cb
@@ -150,7 +150,7 @@ model and external operations. Actor projection Repos apply model operations onl
 ## Trigger
 
 1. Ordinary session or administrative input reaches the bound AggregateChain.
-   - [`admitAggregateCommands.ts:1-28`](../../../packages/system-worker/src/AggregateChain/admitAggregateCommands/admitAggregateCommands.ts#L1-L28) — decodes the ordinary input page before local admission.
+   - [`admitFromAggregateNode.ts:1-28`](../../../packages/system-worker/src/AggregateChain/admitFromAggregateNode/admitFromAggregateNode.ts#L1-L28) — decodes the ordinary input page before local admission.
 2. Direct execution uses that same admission order and requested command result.
    - [`AggregateChain.admitDirectSystemCommand`](../../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L902) admits the ordinary command at the next position. [`AggregateVersionRepo.awaitCommandResult`](../../../packages/owner-release-worker/src/AggregateVersionRepo/AggregateVersionRepo.ts) recovers the requested result from the addressed release.
 
@@ -163,9 +163,9 @@ sequenceDiagram
   participant AggregateVersionChain
   participant AggregateActorVersionRepo
   participant AggregateActorVersionChain
-  Caller->>AggregateChain: chain.admitAggregateCommands(...)
-  AggregateChain->>AggregateChain: admitAggregateCommandsTx(...)
-  AggregateChain-->>Caller: retained commands and assigned positions
+  Caller->>AggregateChain: chain.admitFromAggregateNode(...)
+  AggregateChain->>AggregateChain: admitFromAggregateNodeTx(...)
+  AggregateChain-->>Caller: submitted command IDs and push positions
   AggregateChain->>AggregateVersionRepo: finalizeCommandSubscriber.receive(...)
   AggregateVersionRepo->>AggregateVersionRepo: materializeCommandTx(...)
   AggregateVersionRepo-->>AggregateChain: complete IEvaluatedAggregateCommand
@@ -178,13 +178,13 @@ sequenceDiagram
 ## Annotated workflow steps
 
 1. Decode ordinary input at the admission boundary.
-   - [`admitAggregateCommands.ts:1-28`](../../../packages/system-worker/src/AggregateChain/admitAggregateCommands/admitAggregateCommands.ts#L1-L28) — validates the complete page before its transaction.
-2. Carry decoded Actor input into one synchronous transaction, checking the Node producer checkpoint independently of history before fresh grant, claims and payload validation. Append the admitted command and update only `commandProgress.admittedThroughIndex` in that transaction. Recorded System and Agent commands use their explicit admission methods; Actor-aware execution and guards remain in AggregateVersionRepo.
-   - [`admitAggregateCommandsTx.ts:23-31`](../../../packages/system-worker/src/AggregateChain/admitAggregateCommands/admitAggregateCommandsTx.ts#L23-L31) — validates producer continuation and current support, then appends each Actor command inside the batch transaction.
-   - [`validateNewAggregateCommand.ts:26-71`](../../../packages/system-worker/src/AggregateChain/admitAggregateCommands/validateNewAggregateCommand.ts#L26-L71) — resolves the exact Actor/Agent/System grant, requires the registered contract version, validates Actor claims and Aggregate identity, and validates submitted payload.
+   - [`admitFromAggregateNode.ts:1-28`](../../../packages/system-worker/src/AggregateChain/admitFromAggregateNode/admitFromAggregateNode.ts#L1-L28) — validates the complete page before its transaction.
+2. Verify the Node binding and canonical ID for each command. Validate the addressed release, claims and payload for fresh positions before opening the synchronous transaction. Recheck producer progress inside it. Append fresh commands and advance both `nodeProducers.lastPushIndex` and `commandProgress.admittedThroughIndex` in that transaction. Recorded System and Agent commands use their explicit admission methods; Actor-aware execution and guards remain in AggregateVersionRepo.
+   - [`admitFromAggregateNodeTx.ts:23-31`](../../../packages/system-worker/src/AggregateChain/admitFromAggregateNode/admitFromAggregateNodeTx.ts#L23-L31) — validates producer continuation and current support, then appends fresh Actor commands inside the batch transaction.
+   - [`validateReleaseAdmission.ts:43-78`](../../../packages/system-worker/src/ownerOperations/validateReleaseAdmission.ts#L43-L78) — resolves the exact Actor/Agent/System grant, requires the registered contract version, validates Actor claims and Aggregate identity, and validates submitted payload.
    - [`admitAggregateSessionCommand.ts:36-61`](../../../packages/system-worker/src/aggregateSessionChain/onMessage/admitAggregateSessionCommand.ts#L36-L61) — binds the flat admitted Actor fields, owner/Node/session identity and exact permitted contract version at ingress.
-3. Return complete admitted commands after atomically storing their input and advancing `commandProgress.admittedThroughIndex`; this does not establish command execution.
-   - [`appendAggregateCommand.ts:40-58`](../../../packages/system-worker/src/AggregateChain/admitAggregateCommands/appendAggregateCommand.ts#L40-L58) — inserts the admitted command with null outcome and updates only admittedThroughIndex in the same transaction.
+3. Return one `{ id, pushIndex }` per submitted command after the batch commits. Execution proceeds independently.
+   - [`appendAggregateCommand.ts:40-58`](../../../packages/system-worker/src/AggregateChain/appendAggregateCommand.ts#L40-L58) — inserts the admitted command with null outcome and updates only admittedThroughIndex in the same transaction.
 4. Send the oldest admitted command with null outcome to its retained release.
    - [`AggregateChain.ts:156-173`](../../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L158-L175) — constructs the original subscriber from the retained command's aggregate release.
    - [`AggregateChain.ts:299-305`](../../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L301-L307) — holds original-delivery recovery around synchronous admission.
@@ -307,7 +307,7 @@ preserves the admitted source release while producing release-local output.
 
 AggregateChain is bound to `{ systemId, aggregateName, aggregateId }`. Its synchronous page admission verifies Node IDs and frozen producer checkpoints independently of history. Non-Node producers compare exact retained retries before current declaration validation. Fresh commands validate authority and payload before append. A later invalid page member rolls back all new admission in that page. Retained input/position is immutable; nullable original `outcome` is separate from admission equality. Flat row codecs store inactive provenance columns as SQL null and reconstruct absent logical fields, refusing contradictory variants. Actor producer positions remain unique by Node/push pair.
 
-- [`admitAggregateCommandsTx.ts:24-52`](../../../packages/system-worker/src/AggregateChain/admitAggregateCommands/admitAggregateCommandsTx.ts#L24-L41) — validates Node producer progress or recovers exact retained non-Node commands before fresh append within the same transaction.
+- [`admitFromAggregateNodeTx.ts:24-52`](../../../packages/system-worker/src/AggregateChain/admitFromAggregateNode/admitFromAggregateNodeTx.ts#L24-L41) — rechecks Node producer progress and appends fresh commands within the same transaction.
 - [`evaluatedAggregateCommand.ts:106-165`](../../../packages/system-worker/src/AggregateVersionChain/evaluatedAggregateCommand.ts#L106-L165) — reconstructs canonical provenance branches and refuses contradictory inactive columns.
 
 Admission, AggregateVersionRepo resource/output commitment, AggregateChain original outcome retention, destination admission acknowledgement and selected-history publication remain independent durable facts. Direct execution returns retained `ICommandOutcome` and waits for no later external work. Finalized-prefix replay preserves the admitted source release while each receiving release materializes its own evaluation; it starts no provider request. [executeAggregateCommand](./executeAggregateCommand.md) owns exact evaluation/history recovery, [SelectedViews](./SelectedViews.md) owns projection/session publication, and [DeliveryAndRecovery](./DeliveryAndRecovery.md) owns external observations, frozen command delivery and durable fanout. The [pre-consolidation AggregateChain report](https://github.com/morgs32/zerospin/blob/79c1824b1a0353f770211851c0bfe1cc54d0ba46/packages/system-worker/src/AggregateChain/README.md) preserves dated Plan 213 evidence and its fixture/provider/authentication limits.
@@ -326,16 +326,16 @@ schema requires empty affected AggregateChain storage.
 
 - [`aggregateChainDbConfig.ts:14-22`](../../../packages/system-worker/src/AggregateChain/aggregateChainDbConfig.ts#L14-L22) — declares the singleton and its three progress indexes.
 - [`onRepoStartup.ts:26-39`](../../../packages/system-worker/src/AggregateChain/onRepoStartup/onRepoStartup.ts#L26-L39) — inserts slot 1 with all indexes at zero and preserves an existing row.
-- [`appendAggregateCommand.ts:18-58`](../../../packages/system-worker/src/AggregateChain/admitAggregateCommands/appendAggregateCommand.ts#L18-L58) — checks progress, bounds the next index and advances admission with the new command.
+- [`appendAggregateCommand.ts:18-58`](../../../packages/system-worker/src/AggregateChain/appendAggregateCommand.ts#L18-L58) — checks progress, bounds the next index and advances admission with the new command.
 - [`recordOriginalCommandOutcomeTx.ts:74-144`](../../../packages/system-worker/src/AggregateChain/recordOriginalCommandOutcomeTx.ts#L74-L144) — requires the immediate finalized predecessor and retains the outcome and pending work.
 - [`compactAggregateHistory.ts:24-54`](../../../packages/system-worker/src/AggregateChain/compactAggregateHistory.ts#L24-L54) — uses confirmed publication and each owed replay position to bound deletion and update compacted progress.
 
 ## Independent admission checkpoints
 
-Node admission no longer searches command history for producer continuity or exact-ID recovery. AggregateChain validates the derived ID and frozen producer binding, requires `lastPushIndex + 1`, checks fresh support/payload, and appends with its logical admission position in one synchronous transaction. Reused/skipped positions report `expectedPushIndex`. ServiceChain follows the same protocol. Ordinary ingress, recorded delivery and continuation admission share one logical position. Agent and recorded System admissions retain their producer recovery paths; producer progress proves no payload equality or execution outcome.
+Node admission no longer searches command history for producer continuity or exact-ID recovery. AggregateChain verifies each derived ID and frozen producer binding. A covered position returns the submitted ID and push position. A gap reports `expectedPushIndex`. For the next position, AggregateChain checks fresh release admission and rechecks producer progress in the transaction that appends and advances the checkpoint. ServiceChain follows the same protocol. Ordinary ingress, recorded delivery and continuation admission share one logical position. Agent and recorded System admissions retain their producer recovery paths; producer progress proves no payload equality or execution outcome.
 
-- [`validateAggregateNodeContinuation.ts`](../../../packages/system-worker/src/AggregateChain/admitAggregateCommands/validateAggregateNodeContinuation.ts) — checks the derived ID and durable frozen producer binding, then stages its next position inside admission.
-- [`appendAggregateCommand.ts`](../../../packages/system-worker/src/AggregateChain/admitAggregateCommands/appendAggregateCommand.ts) — commits the command and logical admission position atomically.
+- [`aggregateNodePushIndex.ts`](../../../packages/system-worker/src/AggregateChain/admitFromAggregateNode/aggregateNodePushIndex.ts) — checks the derived ID and durable frozen producer binding, then stages its next position inside admission.
+- [`appendAggregateCommand.ts`](../../../packages/system-worker/src/AggregateChain/appendAggregateCommand.ts) — commits the command and logical admission position atomically.
 
 ## Direct System invocation
 

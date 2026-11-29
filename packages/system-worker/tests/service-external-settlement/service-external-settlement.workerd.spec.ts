@@ -16,7 +16,7 @@ import { beforeEach, expect, it } from 'vitest';
 import { prepareServiceExternalOperation } from '../../src/externalOperations/prepareExternalOperation.ts';
 import { ExternalContinuationResponseSchema } from '../../src/ownerOperations/ownerOperationSchema.ts';
 import { runOwnerOperation } from '../../src/ownerOperations/runOwnerOperation.ts';
-import { admitServiceCommands } from '../../src/ServiceChain/admitServiceCommands/admitServiceCommands.ts';
+import { admitFromServiceNode } from '../../src/ServiceChain/admitFromServiceNode/admitFromServiceNode.ts';
 import { readServiceCommandOccurrence } from '../../src/ServiceChain/readServiceCommandOccurrence.ts';
 import { recordExternalOutcomeAndAdmitCommandTx } from '../../src/ServiceChain/recordExternalOutcomeAndAdmitCommandTx.ts';
 import { recordOriginalCommandOutcomeTx } from '../../src/ServiceChain/recordOriginalCommandOutcomeTx.ts';
@@ -107,11 +107,13 @@ beforeEach(async () => {
 
   ({ evaluatedCommand, operations } = await runInDurableObject(
     source,
-    async ({ db, key }, { storage }) => {
-      const [admitted] = await config.managedRuntime.runPromise(
-        admitServiceCommands({ db, key, commands: [original] }),
+    async ({ db, key, schema }, { storage }) => {
+      await config.managedRuntime.runPromise(
+        admitFromServiceNode({ db, key, commands: [original] }),
       );
-      if (admitted === undefined) expect.fail('Expected an admitted command');
+      const row = db.select().from(schema.commands).get();
+      if (row === undefined) expect.fail('Expected an admitted command');
+      const admitted = readServiceCommandOccurrence(row, key);
       const operations: Extract<
         IEvaluatedServiceCommand['operations'][number],
         { operationName: 'external' }
@@ -472,7 +474,7 @@ it('retains the first external observation while admission is full and consumes 
   await runInDurableObject(source, async ({ db, schema, key }, { storage }) => {
     recordOriginalCommandOutcomeTx(db, [1], [evaluatedCommand], key);
     await config.managedRuntime.runPromise(
-      admitServiceCommands({
+      admitFromServiceNode({
         db,
         key,
         commands: Array.from({ length: 63 }, (_, index) => ({

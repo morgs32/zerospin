@@ -9,7 +9,7 @@ import * as Schema from 'effect/Schema';
 import type { ICommandDelivery } from '../commandOperations/makeCommandDeliveryQueue.js';
 import type { CommandContinuationResponseSchema } from '../ownerOperations/ownerOperationSchema.js';
 
-import { appendServiceCommand } from './admitServiceCommands/appendServiceCommand.js';
+import { appendServiceCommand } from './appendServiceCommand.js';
 import { serviceChainDbConfig } from './serviceChainDbConfig.js';
 
 /** Commit the ordinary continuation and consume its pending handoff together. */

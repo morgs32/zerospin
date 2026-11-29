@@ -2,6 +2,8 @@
 
 **Date** 2026-11-27
 
+**Resolved by [MOR-532](https://linear.app/morganatwork/issue/MOR-532).** Production ServiceAgentNodeRepo recovers delivery from its installation generation and producer checkpoint. The direct RPC, its table and its test were removed. The remaining sections describe the earlier investigation.
+
 ## Goal
 
 Pick up the hosted Service Agent admission test fix. The failure surfaced during MOR-530 verification. The Actor projection change landed in `f501c6b`. The Agent test edit is still uncommitted on local `main`.
@@ -37,7 +39,7 @@ The test fix changes no production behavior. A redesign of hosted Agent retry st
 
 ## Pointers
 
-1. [Hosted admission Workerd test](../../packages/system-worker/tests/agent-node-service/agent-node-service.workerd.spec.ts)
-2. [ServiceChain admission entry points](../../packages/system-worker/src/ServiceChain/ServiceChain.ts) · [Admission transactions](../../packages/system-worker/src/ServiceChain/admitServiceAgentCommandTx.ts)
-3. [Table declaration](../../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts) · [Migration list](../../packages/system-worker/src/ServiceChain/serviceChainMigratableDORepoConfig.ts) · [History compaction](../../packages/system-worker/src/ServiceChain/compactServiceHistory.ts)
+1. [Hosted admission Workerd test](https://github.com/morgs32/zerospin/blob/5d6d9f0a1dc6e9c73c4ad5481e52f19d6ba1e9a2/packages/system-worker/tests/agent-node-service/agent-node-service.workerd.spec.ts)
+2. [ServiceChain admission entry points](https://github.com/morgs32/zerospin/blob/5d6d9f0a1dc6e9c73c4ad5481e52f19d6ba1e9a2/packages/system-worker/src/ServiceChain/ServiceChain.ts) · [Admission transactions](https://github.com/morgs32/zerospin/blob/5d6d9f0a1dc6e9c73c4ad5481e52f19d6ba1e9a2/packages/system-worker/src/ServiceChain/admitServiceAgentCommandTx.ts)
+3. [Table declaration](https://github.com/morgs32/zerospin/blob/5d6d9f0a1dc6e9c73c4ad5481e52f19d6ba1e9a2/packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts) · [Migration list](https://github.com/morgs32/zerospin/blob/5d6d9f0a1dc6e9c73c4ad5481e52f19d6ba1e9a2/packages/system-worker/src/ServiceChain/serviceChainMigratableDORepoConfig.ts) · [History compaction](https://github.com/morgs32/zerospin/blob/5d6d9f0a1dc6e9c73c4ad5481e52f19d6ba1e9a2/packages/system-worker/src/ServiceChain/compactServiceHistory.ts)
 4. [Workerd project selection](../../vitest.workerd.config.mts) · [MOR-530](https://linear.app/morganatwork/issue/MOR-530)

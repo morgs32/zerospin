@@ -3,8 +3,9 @@ import type { ITx } from '@zerospin/core/drizzle/types';
 import { makeZerospinError, type PublicFailureSchema } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 
-import { encodeServiceCommandProvenance } from '../../ServiceVersionChain/evaluatedServiceCommand.js';
-import { serviceChainDbConfig } from '../serviceChainDbConfig.js';
+import { encodeServiceCommandProvenance } from '../ServiceVersionChain/evaluatedServiceCommand.js';
+
+import { serviceChainDbConfig } from './serviceChainDbConfig.js';
 
 /** Allocate and insert the next immutable source position in the admission transaction. */
 export const appendServiceCommand = Effect.fn(function* <

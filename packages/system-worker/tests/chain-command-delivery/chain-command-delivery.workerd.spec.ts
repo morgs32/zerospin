@@ -21,7 +21,7 @@ import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { admitAggregateCommandsTx } from '../../src/AggregateChain/admitAggregateCommands/admitAggregateCommandsTx.ts';
+import { admitFromAggregateNodeTx } from '../../src/AggregateChain/admitFromAggregateNode/admitFromAggregateNodeTx.ts';
 import { admitFromServiceChainTx } from '../../src/AggregateChain/admitRecordedAggregateCommandTx.ts';
 import { AggregateChain } from '../../src/AggregateChain/AggregateChain.ts';
 import {
@@ -154,7 +154,7 @@ it('registers an Aggregate Node before its first admitted command', async () => 
         id: makeNodeCommandId('node_stale', 1),
       };
       const missing = await config.managedRuntime.runPromise(
-        admitAggregateCommandsTx(db, {
+        admitFromAggregateNodeTx(db, {
           commands: [stale],
           key,
         }).pipe(Effect.result),
@@ -164,15 +164,12 @@ it('registers an Aggregate Node before its first admitted command', async () => 
         failure: { code: 'node-producer-not-registered' },
       });
       const admitted = await config.managedRuntime.runPromise(
-        admitAggregateCommandsTx(db, {
+        admitFromAggregateNodeTx(db, {
           commands: [command],
           key,
         }),
       );
-      expect(admitted[0]).toMatchObject({
-        nodeId: binding.nodeId,
-        pushIndex: 1,
-      });
+      expect(admitted).toEqual([{ id: command.id, pushIndex: 1 }]);
     } finally {
       if (previous === undefined) delete env.ZEROSPIN_LOCAL_DEVELOPMENT;
       else env.ZEROSPIN_LOCAL_DEVELOPMENT = previous;
@@ -723,7 +720,7 @@ it('retains a declared Actor failure and leaves an execution defect pending', as
     payload: '{"note":42}',
   };
   expect(
-    (await source.admitAggregateCommands({ commands: [actorCommand, invalid] }))
+    (await source.admitFromAggregateNode({ commands: [actorCommand, invalid] }))
       .result,
   ).toMatchObject({
     _tag: 'Failure',
@@ -733,7 +730,7 @@ it('retains a declared Actor failure and leaves an execution defect pending', as
     (await source.getAggregateCommand({ aggregateIndex: 1 })).result,
   ).toEqual({ _tag: 'Success', success: null });
   expect(
-    (await source.admitAggregateCommands({ commands: [actorCommand] })).result
+    (await source.admitFromAggregateNode({ commands: [actorCommand] })).result
       ._tag,
   ).toBe('Success');
   expect((await source.executeCommandsThrough(1)).result._tag).toBe('Success');
@@ -758,8 +755,18 @@ it('retains a declared Actor failure and leaves an execution defect pending', as
     pushIndex: 2,
   };
   expect(
-    (await source.admitAggregateCommands({ commands: [defect] })).result._tag,
-  ).toBe('Success');
+    (
+      await source.admitFromAggregateNode({
+        commands: [{ ...actorCommand, payload: 'invalid JSON' }, defect],
+      })
+    ).result,
+  ).toEqual({
+    _tag: 'Success',
+    success: [
+      { id: actorCommand.id, pushIndex: 1 },
+      { id: defect.id, pushIndex: 2 },
+    ],
+  });
   expect((await source.executeCommandsThrough(2)).result).toMatchObject({
     _tag: 'Failure',
     failure: { code: 'aggregate-original-execution-defect' },
@@ -1464,7 +1471,7 @@ it('separates Node and recorded Aggregate admissions and rejects malformed RPC i
   ]) {
     // Exercise the public RPC decoder with unknown wire input, without casting it into internal admitted props.
     const rejected = await Reflect.apply(
-      source.admitAggregateCommands,
+      source.admitFromAggregateNode,
       source,
       [{ commands: [command] }],
     );
@@ -1483,7 +1490,7 @@ it('separates Node and recorded Aggregate admissions and rejects malformed RPC i
     ),
   ).toEqual(before);
   expect(
-    (await source.admitAggregateCommands({ commands: [actorCommand] })).result
+    (await source.admitFromAggregateNode({ commands: [actorCommand] })).result
       ._tag,
   ).toBe('Failure');
   expect(
@@ -1564,9 +1571,10 @@ it('retains Aggregate producer checkpoints independently and rolls back ordered 
     };
     const submit = (commands: readonly (typeof command)[]) =>
       config.managedRuntime.runPromise(
-        admitAggregateCommandsTx(db, { commands, key }),
+        admitFromAggregateNodeTx(db, { commands, key }),
       );
-    expect((await submit([command]))[0]?.aggregateIndex).toBe(1);
+    const firstAck = { id: command.id, pushIndex: 1 };
+    expect(await submit([command])).toEqual([firstAck]);
     const before = db.select().from(schema.commands).all();
     const progress = db.select().from(schema.commandProgress).all();
     expect(progress).toMatchObject([
@@ -1579,12 +1587,11 @@ it('retains Aggregate producer checkpoints independently and rolls back ordered 
       pushIndex: 2,
     };
     for (const [changed, code] of [
-      [command, 'node-admission-index-mismatch'],
       [
-        { ...next, id: 'cmd_forged' as const },
+        { ...command, id: 'cmd_forged' as const },
         'node-command-identity-mismatch',
       ],
-      [{ ...next, actorVersion: 2 }, 'node-admission-identity-mismatch'],
+      [{ ...command, actorVersion: 2 }, 'node-admission-identity-mismatch'],
       [
         { ...next, claims: { ...command.claims, extra: true } },
         'node-admission-identity-mismatch',
@@ -1595,7 +1602,7 @@ it('retains Aggregate producer checkpoints independently and rolls back ordered 
       ],
     ] as const) {
       const failed = await config.managedRuntime.runPromise(
-        admitAggregateCommandsTx(db, { commands: [changed], key }).pipe(
+        admitFromAggregateNodeTx(db, { commands: [changed], key }).pipe(
           Effect.flip,
         ),
       );
@@ -1647,7 +1654,13 @@ it('retains Aggregate producer checkpoints independently and rolls back ordered 
       db.select().from(schema.commandProgress).get()?.admittedThroughIndex,
     ).toBe(2);
     db.delete(schema.commands).run();
-    expect((await submit([next]))[0]?.aggregateIndex).toBe(3);
+    expect(await submit([command, next])).toEqual([
+      firstAck,
+      { id: next.id, pushIndex: 2 },
+    ]);
+    expect(db.select().from(schema.commands).all()).toMatchObject([
+      { aggregateIndex: 3, id: next.id },
+    ]);
     await storage.deleteAlarm();
   });
 });

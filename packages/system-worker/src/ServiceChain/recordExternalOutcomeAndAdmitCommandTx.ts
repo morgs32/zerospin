@@ -13,7 +13,7 @@ import type {
   OwnerExternalContinuationSchema,
 } from '../ownerOperations/ownerOperationSchema.js';
 
-import { appendServiceCommand } from './admitServiceCommands/appendServiceCommand.js';
+import { appendServiceCommand } from './appendServiceCommand.js';
 import { serviceChainDbConfig } from './serviceChainDbConfig.js';
 
 type IObservation = {

@@ -3,16 +3,19 @@ import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { ITx } from '@zerospin/core/drizzle/types';
 import { makeZerospinError } from '@zerospin/error';
 
+import { isNextNodePushIndex } from '../../nextNodePushIndex.js';
 import { checkAdmissionGrant } from '../../ownerOperations/admissionGrant.js';
 import { readExecutingSystemSpec } from '../../workerConfiguration/workerConfiguration.js';
-import { type aggregateChainDbConfig } from '../aggregateChainDbConfig.js';
-import type { IAdmittedAggregateCommands } from '../types.js';
+import type { aggregateChainDbConfig } from '../aggregateChainDbConfig.js';
+import { appendAggregateCommand } from '../appendAggregateCommand.js';
 
-import { appendAggregateCommand } from './appendAggregateCommand.js';
-import { validateAggregateNodeContinuation } from './validateAggregateNodeContinuation.js';
+import {
+  advanceAggregateNodePushIndex,
+  readAggregateNodePushIndex,
+} from './aggregateNodePushIndex.js';
 
-export const admitAggregateCommandsTx = makeTx(
-  'AggregateChain.admitAggregateCommandsTx',
+export const admitFromAggregateNodeTx = makeTx(
+  'AggregateChain.admitFromAggregateNodeTx',
 )(function* (
   tx: ITx<typeof aggregateChainDbConfig>,
   props: {
@@ -21,7 +24,6 @@ export const admitAggregateCommandsTx = makeTx(
   },
 ) {
   const { commands: submittedCommands, key } = props;
-  const admitted: Array<IAdmittedAggregateCommands[number]> = [];
   for (const command of submittedCommands) {
     if (
       command.aggregateName !== key.aggregateName ||
@@ -29,10 +31,12 @@ export const admitAggregateCommandsTx = makeTx(
     ) {
       return yield* makeZerospinError('aggregate-command-scope-mismatch');
     }
-    yield* validateAggregateNodeContinuation(tx, command);
+    const lastPushIndex = yield* readAggregateNodePushIndex(tx, command);
+    if (!(yield* isNextNodePushIndex(lastPushIndex, command.pushIndex)))
+      continue;
     yield* checkAdmissionGrant(command, readExecutingSystemSpec());
-    const admittedCommand = yield* appendAggregateCommand(tx, command);
-    admitted.push(admittedCommand);
+    yield* appendAggregateCommand(tx, command);
+    yield* advanceAggregateNodePushIndex(tx, command);
   }
-  return admitted;
+  return submittedCommands.map(({ id, pushIndex }) => ({ id, pushIndex }));
 });

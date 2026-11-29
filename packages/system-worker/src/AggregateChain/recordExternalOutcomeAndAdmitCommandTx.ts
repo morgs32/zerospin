@@ -13,7 +13,7 @@ import type {
   OwnerExternalContinuationSchema,
 } from '../ownerOperations/ownerOperationSchema.js';
 
-import { appendAggregateCommand } from './admitAggregateCommands/appendAggregateCommand.js';
+import { appendAggregateCommand } from './appendAggregateCommand.js';
 import { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
 
 type IObservation = {

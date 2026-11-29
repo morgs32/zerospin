@@ -1,21 +1,21 @@
 ---
 title: Service Command Admission
-updated: 2026-11-19
+updated: 2026-11-28
 sources:
   - path: packages/system-worker/src/ServiceChain/ServiceChain.ts
     sha: a74d192d8f6f847885c2b70ebb8b385a21ab3c37
     lines: 2-407
-  - path: packages/system-worker/src/ServiceChain/admitServiceCommands/admitServiceCommands.ts
-    sha: f673c4e9f0677aecfb381a761c3ea67e5125363c
+  - path: packages/system-worker/src/ServiceChain/admitFromServiceNode/admitFromServiceNode.ts
+    sha: 4f5bcc47e64c69492cd25d28c7ddb644d7dcc7c1
     lines: 1-39
   - path: packages/system-worker/src/executeDirectServiceCommand/executeDirectServiceCommand.ts
     sha: aa38acb2b99ef477705c74e2ba610e1b9d5de9c3
     lines: 1-61
-  - path: packages/system-worker/src/ServiceChain/admitServiceCommands/admitServiceCommandsTx.ts
-    sha: 4051499ce9ad5c55f014d4a10cd5df3d48562cd7
+  - path: packages/system-worker/src/ServiceChain/admitFromServiceNode/admitFromServiceNodeTx.ts
+    sha: d98d8af170808d8be0574b27eff70725dbacd9ac
     lines: 1-41
-  - path: packages/system-worker/src/ServiceChain/admitServiceCommands/appendServiceCommand.ts
-    sha: 03ce858453a6412789b17593bb49ad5a78477269
+  - path: packages/system-worker/src/ServiceChain/appendServiceCommand.ts
+    sha: 3e9448f834f3e5da13428bb60a9868760ada841e
     lines: 1-31
   - path: packages/owner-release-worker/src/ServiceVersionRepo/awaitCommandResult/awaitCommandResult.ts
     sha: e0be9f933ae3c8c89a183acf20e8cfcaa726b402
@@ -23,8 +23,8 @@ sources:
   - path: packages/core/src/contracts/CommandSchema.ts
     sha: a0e5b74eadab8851699bfa912359b15280b40a9d
     lines: 1-215
-  - path: packages/system-worker/src/ServiceChain/admitServiceCommands/validateNewServiceCommand.ts
-    sha: d6a42debed4c0768b79c184781dfa75decb62f53
+  - path: packages/system-worker/src/ownerOperations/validateReleaseAdmission.ts
+    sha: 3e1928e285efe963d146f3a6a8591b6a23fead13
     lines: 1-55
   - path: packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts
     sha: aba4ad9306c93cb034e464f1c0c83c5138168f9c
@@ -70,7 +70,7 @@ retention and selected publication follow through separate durable boundaries.
 
 1. Actor sessions, automatic Agents and administrative callers submit ordinary input to the ServiceChain bound to `serviceName`.
    - [`ServiceChain.ts:341-375`](../../../packages/system-worker/src/ServiceChain/ServiceChain.ts#L343-L377) — decodes the RPC page, holds original-delivery recovery and wakes execution after admission.
-   - [`admitServiceCommands.ts:17-37`](../../../packages/system-worker/src/ServiceChain/admitServiceCommands/admitServiceCommands.ts#L17-L37) — strictly decodes the ordinary Actor/Agent/System page, checks the bound Service name and delegates one transaction.
+   - [`admitFromServiceNode.ts:17-37`](../../../packages/system-worker/src/ServiceChain/admitFromServiceNode/admitFromServiceNode.ts#L17-L37) — decodes the Service Node batch, checks the bound Service name and validates fresh admissions before one transaction.
 2. Direct administrative execution uses explicit fresh System admission, then awaits that invocation's original outcome from ServiceChain.
    - [`executeDirectServiceCommand.ts:20-66`](../../../packages/system-worker/src/executeDirectServiceCommand/executeDirectServiceCommand.ts#L18-L60) — validates the admitted command, reads retained original progress and requests execution only while the outcome is absent.
 
@@ -105,7 +105,7 @@ sequenceDiagram
 3. Derive the canonical ID from the next logical position and retain it atomically.
    - [`admitDirectSystemServiceCommandTx.ts`](../../../packages/system-worker/src/ServiceChain/admitDirectSystemServiceCommandTx.ts) — constructs the System Service tuple before calling the shared append procedure.
 4. Return the newly admitted command and its position; its original outcome may still be absent.
-   - [`appendServiceCommand.ts`](../../../packages/system-worker/src/ServiceChain/admitServiceCommands/appendServiceCommand.ts) — commits complete input and logical admission progress with null `outcome`.
+   - [`appendServiceCommand.ts`](../../../packages/system-worker/src/ServiceChain/appendServiceCommand.ts) — commits complete input and logical admission progress with null `outcome`.
 5. Read the exact command position from ServiceChain.
    - [`executeDirectServiceCommand.ts:39-43`](../../../packages/system-worker/src/executeDirectServiceCommand/executeDirectServiceCommand.ts#L33-L37) — reads the retained command position through `getServiceCommand`.
 6. Return an existing original outcome immediately when present.
@@ -136,7 +136,7 @@ Non-Node retries compare retained input before consulting current declarations. 
 
 - [`CommandSchema.ts:38-60`](../../../packages/core/src/contracts/CommandSchema.ts#L38-L60) — separates the required Actor Node tuple from flat claims-free Agent/System variants.
 - [`CommandSchema.ts:166-170`](../../../packages/core/src/contracts/CommandSchema.ts#L166-L170) — composes only ordinary Actor/Agent/System variants for ordinary Service ingress.
-- [`validateNewServiceCommand.ts:16-29`](../../../packages/system-worker/src/ServiceChain/admitServiceCommands/validateNewServiceCommand.ts#L16-L29) — resolves the exact Actor/Agent/System grant, enforces claims-free non-Actor input and validates Actor claims beside submitted-version payload checks.
+- [`validateReleaseAdmission.ts:80-110`](../../../packages/system-worker/src/ownerOperations/validateReleaseAdmission.ts#L80-L110) — resolves the exact Actor/Agent/System grant, enforces claims-free non-Actor input and validates Actor claims beside submitted-version payload checks.
 - [`admitServiceSocketCommand.ts:40-56`](../../../packages/system-worker/src/ServiceActorVersionChain/onMessage/admitServiceSocketCommand.ts#L40-L56) — binds Actor name/version, complete claims, owner, Node/session and selected contract version before forwarding to ServiceChain.
 - [Agent callback interpreter](../../../packages/core/src/agent/runAgentWake.ts) — stages granted commands against selected data and freezes their inputs for durable delivery.
 - [`ServiceAgentNodeRepo.ts:175-215`](../../../packages/agent-worker/src/ServiceAgentNodeRepo.ts#L175-L215) — stamps flat immutable Service/Agent identity without Actor/Node fields on frozen delivery before Chain admission.
@@ -161,7 +161,7 @@ the pending request before ServiceChain admits the command with a SQL `NULL`
 payload and public failure.
 An already-consumed pending request makes a late callback a no-op.
 
-- [`admitServiceCommands.ts:17-29`](../../../packages/system-worker/src/ServiceChain/admitServiceCommands/admitServiceCommands.ts#L17-L29) — checks ordinary ingress and rejects excess fields.
+- [`admitFromServiceNode.ts:17-29`](../../../packages/system-worker/src/ServiceChain/admitFromServiceNode/admitFromServiceNode.ts#L17-L29) — checks ordinary ingress and rejects excess fields.
 - [`serviceChainDbConfig.ts`](../../../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts) — retains the frozen invocation, first observation and any construction failure on the pending request.
 - [`recordExternalOutcomeAndAdmitCommandTx.ts:27-45`](../../../packages/system-worker/src/ServiceChain/recordExternalOutcomeAndAdmitCommandTx.ts#L27-L45) — records the first observation before running the mapper.
 - [`recordExternalOutcomeAndAdmitCommandTx.ts:75-99`](../../../packages/system-worker/src/ServiceChain/recordExternalOutcomeAndAdmitCommandTx.ts#L75-L99) — retains a mapper or encoding failure on the pending row before admission.
@@ -175,9 +175,9 @@ translation or compatibility path.
 
 ## Service retention and focused workflows
 
-ServiceChain is bound to `{ systemId, serviceName }` and stores admitted input/`serviceIndex`, nullable first original `outcome` and complete pending deliveries. It owns no resource graph or retained evaluated-operation history/hash. One synchronous page transaction validates Node producer checkpoints or recognizes immutable non-Node retries before fresh authority checks; a later invalid member rolls back new admission for the whole page. Flat provenance row codecs use SQL null for inactive fields and reconstruct canonical variants with those fields absent. Node/push uniqueness and producer continuity remain separate constraints.
+ServiceChain is bound to `{ systemId, serviceName }` and stores admitted input/`serviceIndex`, nullable first original `outcome` and complete pending deliveries. It owns no resource graph or retained evaluated-operation history/hash. `ServiceChain.admitFromServiceNode` verifies the binding and derived ID before acknowledging a covered position. A gap reports the next expected position. For fresh positions it validates release admission, rechecks each producer checkpoint and commits all appends and checkpoint advances in one transaction. Each successful submission returns its own `{ id, pushIndex }`. Flat provenance row codecs use SQL null for inactive fields and reconstruct canonical variants with those fields absent. Node/push uniqueness and producer continuity remain separate constraints.
 
-- [`admitServiceCommandsTx.ts:24-52`](../../../packages/system-worker/src/ServiceChain/admitServiceCommands/admitServiceCommandsTx.ts#L24-L41) — checks Node checkpoints or exact retained non-Node input before fresh validation and logical-position append.
+- [`admitFromServiceNodeTx.ts:24-52`](../../../packages/system-worker/src/ServiceChain/admitFromServiceNode/admitFromServiceNodeTx.ts#L24-L41) — rechecks Node checkpoints, appends fresh commands, and returns the submitted positions.
 - [`evaluatedServiceCommand.ts:114-174`](../../../packages/system-worker/src/ServiceVersionChain/evaluatedServiceCommand.ts#L114-L174) — restores concrete provenance branches while rejecting contradictory inactive columns.
 
 The first original-outcome transaction compares complete immutable admitted input, requires finalized predecessor order, and freezes pending command/external work with `commands.outcome`. A repeated equal whole outcome returns before pending insertion; it cannot recreate settled delivery. ServiceVersionChain owns full evaluated-output equality. Direct Service execution returns retained `ICommandOutcome` after its independent command-specific wait, not an admitted-command wrapper, and waits for no later external work.

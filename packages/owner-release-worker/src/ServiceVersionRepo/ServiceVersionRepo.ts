@@ -39,6 +39,7 @@ import {
 import '@zerospin/system-worker/SystemRepo/registerRepo/systemRepoNamespaces';
 import { serviceChainNameUtils } from '@zerospin/system-worker/ServiceChain/serviceChainName';
 import type { IServiceCommandOccurrence } from '@zerospin/system-worker/ServiceChain/types';
+import { readServiceResources } from '@zerospin/system-worker/serviceProjection/readServiceResources';
 import {
   decodeServiceEvaluatedCommandRow,
   type IEvaluatedServiceCommand,
@@ -338,6 +339,40 @@ export class ServiceVersionRepo
             ensureZerospinError({ code: 'service-branch-page-failed', error }),
         });
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
+    );
+  }
+
+  async readActorResource(
+    props: Parameters<IServiceVersionRepo['readActorResource']>[0],
+  ) {
+    const { actorName, actorVersion, userId, modelName, id } = props;
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      Effect.gen({ self: this }, function* () {
+        const system = yield* System;
+        const release =
+          system.services[this.key.serviceName]?.releases[
+            this.key.serviceVersion
+          ];
+        if (!release) {
+          return yield* makeZerospinError('service-version-unsupported');
+        }
+        const actor = release.actors[actorName];
+        if (!actor || actor.version !== actorVersion) {
+          return yield* makeZerospinError('actor-version-unsupported');
+        }
+        const selected = yield* readServiceResources(
+          this.db,
+          release,
+          actor,
+          userId,
+        );
+        return (
+          selected.find(row => row.modelName === modelName && row.id === id) ??
+          null
+        );
+      }).pipe(this.#execution.withPermits(1), effect =>
+        makeWorkerRpcEnvelope(effect),
+      ),
     );
   }
 

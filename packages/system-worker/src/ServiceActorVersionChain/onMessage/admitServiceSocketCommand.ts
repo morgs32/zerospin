@@ -10,7 +10,7 @@ import { getServiceChain } from '../../ServiceChain/getServiceChain.js';
 import type { IServiceConnectionState } from '../connectionState.js';
 import type { IServiceProjectionKey } from '../serviceActorVersionChainName.js';
 
-/** Claim before admission suspension, validate its complete admitted command, and release on every exit. */
+/** Claim before admission suspension, verify the acknowledged Node position, and release on every exit. */
 export const admitServiceSocketCommand = Effect.fn(
   'ServiceSession.admitSocketCommand',
 )(function* (props: {
@@ -54,26 +54,18 @@ export const admitServiceSocketCommand = Effect.fn(
       return yield* makeZerospinError('service-command-capability-mismatch');
     }
     const chain = yield* getServiceChain({ key });
-    const admittedCommands = yield* Effect.promise(() =>
-      chain.admitServiceCommands({ commands: [command] }),
+    const acknowledgements = yield* Effect.promise(() =>
+      chain.admitFromServiceNode({ commands: [command] }),
     ).pipe(Effect.flatMap(readRpcEnvelope));
-    const admittedCommand = admittedCommands[0];
+    const acknowledgement = acknowledgements[0];
     if (
-      admittedCommands.length !== 1 ||
-      admittedCommand === undefined ||
-      !Number.isSafeInteger(admittedCommand.serviceIndex) ||
-      admittedCommand.serviceIndex < 1
+      acknowledgements.length !== 1 ||
+      acknowledgement?.id !== command.id ||
+      acknowledgement.pushIndex !== pushIndex
     ) {
-      return yield* makeZerospinError('service-admission-receipt-invalid');
+      return yield* makeZerospinError('node-admission-reply-mismatch');
     }
-    const { serviceIndex: _serviceIndex, ...immutable } = admittedCommand;
-    if (admittedCommand.kind !== 'actor' || !isEqual(immutable, command)) {
-      return yield* makeZerospinError('service-admission-receipt-invalid');
-    }
-    return {
-      id: command.id,
-      pushIndex,
-    };
+    return acknowledgement;
   }).pipe(
     encodeRpcOutcome,
     Effect.tap(result =>

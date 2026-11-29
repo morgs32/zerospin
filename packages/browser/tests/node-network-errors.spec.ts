@@ -31,6 +31,7 @@ import { waitForDevelopmentSystem } from '@zerospin/browser/Node/waitForDevelopm
 import { makeConnectedServiceConnection } from '@zerospin/browser/ServiceNode/makeConnectedServiceConnection';
 import { makeServiceNodeDefinition } from '@zerospin/browser/ServiceNode/makeServiceNodeDefinition';
 import { serviceNodeNetwork } from '@zerospin/browser/ServiceNode/serviceNodeNetwork';
+import { ServiceNodeSynchronization } from '@zerospin/browser/ServiceNode/ServiceNodeSynchronization';
 import type { IServiceReplica } from '@zerospin/browser/sessionReplica/replicaConnection';
 import { sharedWorkerVersion } from '@zerospin/browser/sharedWorkerVersion';
 import { makeStagedCommandJournal } from '@zerospin/browser/stagedCommandJournal/makeStagedCommandJournal';
@@ -221,186 +222,260 @@ describe('Node network errors', () => {
       vi.unstubAllGlobals();
     }
   });
-  it('resumes the ready socket at the installed checkpoint, pushes a queued command, and recovers a rejected checkpoint', async () => {
-    const sent: unknown[] = [];
-    let resumes = 0;
+  it.each([
+    { family: 'aggregate', Synchronization: AggregateNodeSynchronization },
+    { family: 'service', Synchronization: ServiceNodeSynchronization },
+  ] as const)(
+    'resumes the $family socket, waits for admission after the final frame before the next push, and recovers a rejected checkpoint',
+    async ({ family, Synchronization }) => {
+      const indexField =
+        family === 'aggregate' ? 'aggregateIndex' : 'serviceIndex';
+      const sent: unknown[] = [];
+      let resumes = 0;
 
-    const hash = '0'.repeat(64);
-    class TestSocket extends EventTarget {
-      static readonly OPEN = 1;
-      static current: TestSocket | undefined;
-      readyState = 0;
+      const hash = '0'.repeat(64);
+      class TestSocket extends EventTarget {
+        static readonly OPEN = 1;
+        static current: TestSocket | undefined;
+        readyState = 0;
 
-      constructor(url: URL) {
-        super();
-        TestSocket.current = this;
-        queueMicrotask(() => {
-          if (url.searchParams.get('ticket') === 'expired') {
-            this.close();
-            this.dispatchEvent(new Event('close'));
-            return;
-          }
-          this.readyState = 1;
-          this.dispatchEvent(new Event('open'));
-          this.dispatchEvent(
-            new MessageEvent('message', {
-              data: JSON.stringify({ type: 'initializing' }),
-            }),
-          );
-        });
-      }
-
-      send(data: string) {
-        const message = JSON.parse(data);
-        if (message.type === 'resume') {
-          resumes += 1;
-          queueMicrotask(() =>
+        constructor(url: URL) {
+          super();
+          TestSocket.current = this;
+          queueMicrotask(() => {
+            if (url.searchParams.get('ticket') === 'expired') {
+              this.close();
+              this.dispatchEvent(new Event('close'));
+              return;
+            }
+            this.readyState = 1;
+            this.dispatchEvent(new Event('open'));
             this.dispatchEvent(
               new MessageEvent('message', {
-                data: JSON.stringify({
-                  type: 'replay-complete',
-                  aggregateIndex: 0,
-                  outcomeIndex: 0,
-                  dispositionChainHash: hash,
-                }),
+                data: JSON.stringify({ type: 'initializing' }),
               }),
-            ),
-          );
-        } else {
-          sent.push(message);
+            );
+          });
+        }
+
+        send(data: string) {
+          const message = JSON.parse(data);
+          if (message.type === 'resume') {
+            resumes += 1;
+            queueMicrotask(() =>
+              this.dispatchEvent(
+                new MessageEvent('message', {
+                  data: JSON.stringify({
+                    type: 'replay-complete',
+                    [indexField]: 0,
+                    outcomeIndex: 0,
+                    dispositionChainHash: hash,
+                  }),
+                }),
+              ),
+            );
+          } else {
+            sent.push(message);
+          }
+        }
+
+        close() {
+          this.readyState = 3;
         }
       }
-
-      close() {
-        this.readyState = 3;
-      }
-    }
-    vi.stubGlobal('WebSocket', TestSocket);
-    let synchronization = 'offline';
-    const command = {
-      id: 'cmd_submit',
-      nodeId: 'node_one',
-      nodeIndex: 2,
-      pushIndex: 2,
-      sessionId: 'sesn_one',
-      sessionIndex: 2,
-      commandName: 'submit',
-      contractVersion: 1,
-      aggregateId: 'one',
-      aggregateName: 'mailbox',
-      aggregateVersion: 1,
-      kind: 'actor' as const,
-      actorName: 'web',
-      actorVersion: 1,
-      claims: {},
-      sessionName: 'web',
-      payload: '{}',
-      stagingOutcome: { result: null, completedAt: '2026-11-16T00:00:00.000Z' },
-    };
-    const snapshot = {
-      metadata: {
+      vi.stubGlobal('WebSocket', TestSocket);
+      let synchronization = 'offline';
+      const command = {
+        id: 'cmd_submit',
         nodeId: 'node_one',
-        aggregateIndex: 0,
-        dispositionChainHash: hash,
-      },
-      outcomeIndex: 0,
-    };
-    const node = {
-      status: () => ({
-        synchronization,
-        failure: null,
-        blockedWork: false,
-        admissionRejection: null,
-      }),
-      connectionState: (value: string) => {
-        synchronization = value;
-      },
-      snapshot: async () => snapshot,
-      nextPush: async () => command,
-    } as unknown as ConstructorParameters<
-      typeof AggregateNodeSynchronization
-    >[0];
-    const request = { apiUrl: 'https://example.test' } as ConstructorParameters<
-      typeof AggregateNodeSynchronization
-    >[1];
-    const authentication = {
-      clear: () => {},
-    } as unknown as ConstructorParameters<
-      typeof AggregateNodeSynchronization
-    >[2];
-    const recover = vi.fn(async () => true);
-    const driver = new AggregateNodeSynchronization(
-      node,
-      request,
-      authentication,
-      async send => send(),
-      recover,
-    );
-    driver.resumeProgram = () => Effect.void;
-    const attempt = makeSocketAttempt(() => true);
-    try {
-      const open = Reflect.get(driver, 'openSocket');
-      if (typeof open !== 'function') throw new Error('Missing socket opener');
-      const ticket = vi.fn(async () => 'ticket');
-      const opening = openActorSocket(
-        request.apiUrl,
-        'ws-aggregate-session-commands',
-        ticket,
-        attempt.signal,
-        'expired',
-      );
-      await vi.waitFor(() => expect(TestSocket.current?.readyState).toBe(1));
-      const first = TestSocket.current!;
-      expect(sent).toEqual([]);
-      first.dispatchEvent(
-        new MessageEvent('message', {
-          data: JSON.stringify({ type: 'ready' }),
+        nodeIndex: 2,
+        pushIndex: 2,
+        sessionId: 'sesn_one',
+        sessionIndex: 2,
+        commandName: 'submit',
+        contractVersion: 1,
+        aggregateId: 'one',
+        aggregateName: 'mailbox',
+        aggregateVersion: 1,
+        serviceName: 'mailbox',
+        kind: 'actor' as const,
+        actorName: 'web',
+        actorVersion: 1,
+        claims: {},
+        sessionName: 'web',
+        payload: '{}',
+        stagingOutcome: {
+          result: null,
+          completedAt: '2026-11-16T00:00:00.000Z',
+        },
+      };
+      const snapshot = {
+        metadata: {
+          nodeId: 'node_one',
+          [indexField]: 0,
+          admittedThroughPushIndex: 1,
+          dispositionChainHash: hash,
+        },
+        outcomeIndex: 0,
+      };
+      const admitted = vi.fn();
+      const node = {
+        status: () => ({
+          synchronization,
+          failure: null,
+          blockedWork: false,
+          admissionRejection: null,
         }),
+        connectionState: (value: string) => {
+          synchronization = value;
+        },
+        snapshot: async () => snapshot,
+        nextPush: async () =>
+          snapshot.metadata.admittedThroughPushIndex < 2
+            ? command
+            : { ...command, id: 'cmd_next', pushIndex: 3 },
+        receiveCommand: async () => {
+          snapshot.metadata.admittedThroughPushIndex = 2;
+        },
+        admitted,
+      } as unknown as ConstructorParameters<
+        typeof AggregateNodeSynchronization
+      >[0] &
+        ConstructorParameters<typeof ServiceNodeSynchronization>[0];
+      const request = {
+        apiUrl: 'https://example.test',
+        serviceVersion: 1,
+      } as ConstructorParameters<typeof AggregateNodeSynchronization>[1] &
+        ConstructorParameters<typeof ServiceNodeSynchronization>[1];
+      const authentication = {
+        clear: () => {},
+      } as unknown as ConstructorParameters<
+        typeof AggregateNodeSynchronization
+      >[2] &
+        ConstructorParameters<typeof ServiceNodeSynchronization>[2];
+      const recover = vi.fn(async () => true);
+      const driver = new Synchronization(
+        node,
+        request,
+        authentication,
+        async send => send(),
+        recover,
       );
-      using ready = await opening;
-      const resuming = Reflect.apply(open, driver, [
-        attempt,
-        snapshot,
-        ready.take(),
-      ]);
-      // A repeated readiness notification cannot start another resume.
-      first.dispatchEvent(
-        new MessageEvent('message', {
-          data: JSON.stringify({ type: 'ready' }),
-        }),
-      );
-      await resuming;
-      expect(TestSocket.current).toBe(first);
-      expect(ticket).toHaveBeenCalledTimes(1);
-      expect(resumes).toBe(1);
-      await vi.waitFor(() =>
-        expect(sent).toMatchObject([
-          { type: 'pushAggregateCommand', command: { id: 'cmd_submit' } },
-        ]),
-      );
-      TestSocket.current!.dispatchEvent(
-        new MessageEvent('message', {
-          data: JSON.stringify({
-            type: 'state-required',
-            reason: 'checkpoint-conflict',
-            requested: { aggregateIndex: 0, dispositionChainHash: hash },
-            retainedDispositionChainHash: hash,
-            current: { aggregateIndex: 0, dispositionChainHash: hash },
+      driver.resumeProgram = () => Effect.void;
+      const attempt = makeSocketAttempt(() => true);
+      try {
+        const open = Reflect.get(driver, 'openSocket');
+        if (typeof open !== 'function')
+          throw new Error('Missing socket opener');
+        const ticket = vi.fn(async () => 'ticket');
+        const opening = openActorSocket(
+          request.apiUrl,
+          `ws-${family}-session-commands`,
+          ticket,
+          attempt.signal,
+          'expired',
+        );
+        await vi.waitFor(() => expect(TestSocket.current?.readyState).toBe(1));
+        const first = TestSocket.current!;
+        expect(sent).toEqual([]);
+        first.dispatchEvent(
+          new MessageEvent('message', {
+            data: JSON.stringify({ type: 'ready' }),
           }),
-        }),
-      );
-      await vi.waitFor(() =>
-        expect(recover).toHaveBeenCalledWith(
-          expect.objectContaining({ code: 'node-checkpoint-conflict' }),
-          'node_one',
-        ),
-      );
-    } finally {
-      await attempt.stop();
-      await driver.stop();
-      vi.unstubAllGlobals();
-    }
-  });
+        );
+        using ready = await opening;
+        const resuming = Reflect.apply(open, driver, [
+          attempt,
+          snapshot,
+          ready.take(),
+        ]);
+        // A repeated readiness notification cannot start another resume.
+        first.dispatchEvent(
+          new MessageEvent('message', {
+            data: JSON.stringify({ type: 'ready' }),
+          }),
+        );
+        await resuming;
+        expect(TestSocket.current).toBe(first);
+        expect(ticket).toHaveBeenCalledTimes(1);
+        expect(resumes).toBe(1);
+        await vi.waitFor(() =>
+          expect(sent).toMatchObject([
+            {
+              type:
+                family === 'aggregate'
+                  ? 'pushAggregateCommand'
+                  : 'pushServiceCommand',
+              command: { id: 'cmd_submit' },
+            },
+          ]),
+        );
+        first.dispatchEvent(
+          new MessageEvent('message', {
+            data: JSON.stringify({
+              type: 'commands',
+              commands: [
+                {
+                  id: command.id,
+                  commandName: command.commandName,
+                  [indexField]: 1,
+                  dispositionChainHash: hash,
+                  delta: { upserted: [], deleted: [] },
+                  failure: null,
+                },
+              ],
+            }),
+          }),
+        );
+        await vi.waitFor(() =>
+          expect(snapshot.metadata.admittedThroughPushIndex).toBe(2),
+        );
+        expect(sent).toHaveLength(1);
+        first.dispatchEvent(
+          new MessageEvent('message', {
+            data: JSON.stringify({
+              type: `${family}CommandAdmission`,
+              id: command.id,
+              pushIndex: command.pushIndex,
+            }),
+          }),
+        );
+        await vi.waitFor(() =>
+          expect(admitted).toHaveBeenCalledWith(
+            { type: `${family}CommandAdmission`, id: command.id, pushIndex: 2 },
+            expect.any(Function),
+          ),
+        );
+        await vi.waitFor(() =>
+          expect(sent[1]).toMatchObject({
+            command: { id: 'cmd_next', pushIndex: 3 },
+          }),
+        );
+        expect(synchronization).toBe('online');
+        TestSocket.current!.dispatchEvent(
+          new MessageEvent('message', {
+            data: JSON.stringify({
+              type: 'state-required',
+              reason: 'checkpoint-conflict',
+              requested: { [indexField]: 0, dispositionChainHash: hash },
+              retainedDispositionChainHash: hash,
+              current: { [indexField]: 0, dispositionChainHash: hash },
+            }),
+          }),
+        );
+        await vi.waitFor(() =>
+          expect(recover).toHaveBeenCalledWith(
+            expect.objectContaining({ code: 'node-checkpoint-conflict' }),
+            'node_one',
+          ),
+        );
+      } finally {
+        await attempt.stop();
+        await driver.stop();
+        vi.unstubAllGlobals();
+      }
+    },
+  );
   it('rescans an older session when another tab publishes its journal later', async () => {
     const entries = new Map<string, string>();
     const storage = {

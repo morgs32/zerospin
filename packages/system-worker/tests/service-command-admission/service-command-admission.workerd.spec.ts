@@ -26,8 +26,8 @@ import {
   validateNativeAggregateAdmission,
   validateNativeServiceAdmission,
 } from '../../src/ownerOperations/validateReleaseAdmission.ts';
+import { admitFromServiceNode } from '../../src/ServiceChain/admitFromServiceNode/admitFromServiceNode.ts';
 import { admitFromServiceChainTx } from '../../src/ServiceChain/admitRecordedServiceCommandTx.ts';
-import { admitServiceCommands } from '../../src/ServiceChain/admitServiceCommands/admitServiceCommands.ts';
 
 import config, { system } from './system.ts';
 
@@ -116,7 +116,7 @@ it('registers a Service Node before its first admitted command', async () => {
         id: makeNodeCommandId('node_stale', 1),
       };
       const missing = await config.managedRuntime.runPromise(
-        admitServiceCommands({ db, key, commands: [stale] }).pipe(
+        admitFromServiceNode({ db, key, commands: [stale] }).pipe(
           Effect.result,
         ),
       );
@@ -125,10 +125,10 @@ it('registers a Service Node before its first admitted command', async () => {
         failure: { code: 'node-producer-not-registered' },
       });
       const admitted = await config.managedRuntime.runPromise(
-        admitServiceCommands({ db, key, commands: [command] }),
+        admitFromServiceNode({ db, key, commands: [command] }),
       );
       expect(admitted[0]).toMatchObject({
-        nodeId: binding.nodeId,
+        id: command.id,
         pushIndex: 1,
       });
     } finally {
@@ -239,38 +239,32 @@ it('binds each Node push once while independent producers survive history prunin
       { nodeId: 'node_one', pushIndex: 1 },
       { nodeId: 'node_two', pushIndex: 1 },
       { nodeId: 'node_one', pushIndex: 2 },
-    ].map((producer, index) => {
-      const common = {
-        id: `cmd_producer_${index}`,
-        commandName: 'performReservationWork',
-        contractVersion: 1,
-        serviceName: 'reservations',
-        serviceVersion: 1,
-        payload: JSON.stringify({
-          reservationId: 'rsv_parent',
-          expiresAt: 60_000,
-          mode: 'noop',
-        }),
-      };
-      return producer.nodeId === null
-        ? { ...common, kind: 'system' }
-        : {
-            ...common,
-            kind: 'actor',
-            id: makeNodeCommandId(producer.nodeId, producer.pushIndex),
-            actorName: 'operator',
-            actorVersion: 1,
-            claims: { userId: 'one', department: 'billing' },
-            nodeId: producer.nodeId,
-            sessionName: 'operator',
-            pushIndex: producer.pushIndex,
-          };
-    });
+    ].map(({ nodeId, pushIndex }) => ({
+      id: makeNodeCommandId(nodeId, pushIndex),
+      commandName: 'performReservationWork',
+      contractVersion: 1,
+      serviceName: 'reservations',
+      serviceVersion: 1,
+      payload: JSON.stringify({
+        reservationId: 'rsv_parent',
+        expiresAt: 60_000,
+        mode: 'noop',
+      }),
+      kind: 'actor',
+      actorName: 'operator',
+      actorVersion: 1,
+      claims: { userId: 'one', department: 'billing' },
+      nodeId,
+      sessionName: 'operator',
+      pushIndex,
+    }));
     const admitted = await config.managedRuntime.runPromise(
-      admitServiceCommands({ db, key, commands: inputs }),
+      admitFromServiceNode({ db, key, commands: inputs }),
     );
     await storage.deleteAlarm();
-    expect(admitted.map(command => command.serviceIndex)).toEqual([1, 2, 3]);
+    expect(admitted).toEqual(
+      inputs.map(({ id, pushIndex }) => ({ id, pushIndex })),
+    );
     const before = db
       .select()
       .from(schema.commands)
@@ -313,7 +307,7 @@ it('binds each Node push once while independent producers survive history prunin
       },
     ]) {
       const rejected = await config.managedRuntime.runPromise(
-        admitServiceCommands({ db, key, commands: [command] }).pipe(
+        admitFromServiceNode({ db, key, commands: [command] }).pipe(
           Effect.flip,
         ),
       );
@@ -329,7 +323,7 @@ it('binds each Node push once while independent producers survive history prunin
         .all(),
     ).toEqual(before);
     const conflict = await config.managedRuntime.runPromise(
-      admitServiceCommands({
+      admitFromServiceNode({
         db,
         key,
         commands: [{ ...inputs[0], id: 'cmd_conflict' }],
@@ -337,17 +331,16 @@ it('binds each Node push once while independent producers survive history prunin
     );
     expect(conflict).toMatchObject({ code: 'node-command-identity-mismatch' });
     for (const changed of [
-      { id: makeNodeCommandId('node_one', 3), pushIndex: 3, actorVersion: 2 },
+      { id: makeNodeCommandId('node_one', 1), pushIndex: 1, actorVersion: 2 },
       {
         id: makeNodeCommandId('node_one', 3),
         pushIndex: 3,
         claims: { changed: true },
       },
       { id: makeNodeCommandId('node_one', 4), pushIndex: 4 },
-      { id: makeNodeCommandId('node_one', 2), pushIndex: 2 },
     ]) {
       const failure = await config.managedRuntime.runPromise(
-        admitServiceCommands({
+        admitFromServiceNode({
           db,
           key,
           commands: [{ ...actorInput, ...changed }],
@@ -355,9 +348,9 @@ it('binds each Node push once while independent producers survive history prunin
       );
       expect(failure).toMatchObject({
         code:
-          changed.pushIndex === 3
-            ? 'node-admission-identity-mismatch'
-            : 'node-admission-index-mismatch',
+          changed.pushIndex === 4
+            ? 'node-admission-index-mismatch'
+            : 'node-admission-identity-mismatch',
       });
       expect(db.select().from(schema.admissionPosition).get()?.lastIndex).toBe(
         3,
@@ -385,7 +378,7 @@ it('binds each Node push once while independent producers survive history prunin
       pushIndex: 3,
     };
     const failed = await config.managedRuntime.runPromise(
-      admitServiceCommands({
+      admitFromServiceNode({
         db,
         key,
         commands: [
@@ -403,10 +396,20 @@ it('binds each Node push once while independent producers survive history prunin
     expect(db.select().from(schema.commands).all()).toEqual(before);
     // Disposable history removal proves independent checkpoints, not Archive rollover.
     db.delete(schema.commands).run();
-    const [continued] = await config.managedRuntime.runPromise(
-      admitServiceCommands({ db, key, commands: [next] }),
+    const acknowledgements = await config.managedRuntime.runPromise(
+      admitFromServiceNode({
+        db,
+        key,
+        commands: [{ ...actorInput, payload: 'invalid fresh payload' }, next],
+      }),
     );
-    expect(continued?.serviceIndex).toBe(4);
+    expect(acknowledgements).toEqual([
+      { id: actorInput.id, pushIndex: 1 },
+      { id: next.id, pushIndex: 3 },
+    ]);
+    expect(db.select().from(schema.commands).all()).toMatchObject([
+      { id: next.id, serviceIndex: 4 },
+    ]);
     await storage.deleteAlarm();
   });
 });

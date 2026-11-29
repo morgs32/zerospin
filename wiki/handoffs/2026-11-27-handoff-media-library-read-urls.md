@@ -2,38 +2,63 @@
 
 **Updated** 2026-11-28
 
-**Focus** Continue the Media Library design interview. Decide how a private image GET identifies the app resource displaying an asset. Implementation is pending.
+**Focus** Prototype a first-party Shopping GET that uses the existing app login. Keep Clerk in Shopping and test whether the flow works with zero new Zerospin login records. Actor HTTP handlers and the public login interface remain proposals.
 
 ## Goal
 
-Let an app render a private asset with `<img src={url}>`. The app opens its Zerospin session through the same first-party host that serves private images. The URL identifies the asset. The browser sends the viewer’s own cookie on the image GET, and the app author decides whether that viewer may read it.
+Alice uses image A as a team logo and attaches it to message M. Bob can see the team. A copied message URL works for Bob only while he can read M and M still contains A. When the team replaces A, a new GET for the old team URL must stop serving A. The message attachment can continue to work independently.
 
 ## Done
 
-1. **Agreed copied-link behavior.** When Alice sends Bob an image URL, Zerospin authenticates Bob from his cookie. The app’s read policy decides whether Bob may see that asset. An anonymous or unauthorized GET receives no private bytes.
-2. **Proposed read flow.** Session setup issues a short-lived, HttpOnly media-read cookie. The synchronous helper `avatars.url({ session, assetId })` builds the address locally. On the image GET, Zerospin resolves the viewer’s Actor grant, and `avatars@1` checks the ready asset and runs `authorizeRead({ viewer, asset })` before streaming through `env.AVATARS`. A proposed `Cache-Control: private, no-store` response makes subsequent image requests check the policy again.
-3. **Uploader and assignment.** An upload produces a ready, unattached asset with `uploadedByUserId` from the verified upload session. Each assignment requires the original uploader and permission to change the receiving Aggregate or Service. Its authored command stores the reference. These rules also govern reuse. The current username demo’s `ownerAggregateId` belongs to its earlier implementation. [Media Library design](../glossary.md#media-library-design) · [Current demo handler](../../examples/username/src/avatarApi.ts)
+1. The URL identifies the resource use and the exact asset. The recipient’s browser supplies its own cookie. The upload and assignment rules remain in the [Media Library glossary](../glossary.md#media-library-design).
+2. The interview explored a Media Library read registry, app-owned routes, Aggregate HTTP handlers, and Actor HTTP handlers. The current direction to investigate is a URL built locally from an Actor session and a GET declared on the Actor release. In the sketch, Alice calls `session.url("/messages/:messageId/attachments/:assetId", { messageId, assetId })`. Bob’s GET addresses the same Aggregate instance and Actor release with Bob’s credentials. The URL contains no Alice-specific grant.
+3. The username demo already checks a stored reference and asset readiness before streaming R2 bytes. It uses a system credential and a fixed Aggregate instance. Shopping illustrates Actor selections parameterized by verified claims. Neither example establishes current-view Actor HTTP reads. [Username GET](../../examples/username/src/avatarApi.ts) · [Shopping Actor selection](../../examples/shopping/src/zerospin/services/promotion/actors/shopperActorV1.ts)
+4. Bob’s first click must work from his existing app login when the Team Actor authorizes the read, even if Bob has never opened that Actor. The GET therefore cannot depend on a cookie issued by a previous Team Actor admission.
+
+## First-party login prototype
+
+1. Use one app-authored verifier, provisionally `shoppingLogin.authenticate(credentials)`. Shopping’s React or native callers can obtain credentials through `getCredentials()`. For HTTP, the first-party Shopping route obtains verifiable credentials from the incoming request. Zerospin resolves the addressed Actor release and invokes the verifier that release trusts. Shopping owns Clerk imports, cookie interpretation and login resumption. [Shopping verifier](../../examples/shopping/src/zerospin/verifyClerkIdentity.ts) · [Tic-Tac-Toe’s guest verifier](../../examples/tic-tac-toe/src/guestClaims.ts)
+2. Trace the exact first-party host, credential transport and release call using a real Shopping resource behind an Actor selection. The Team attachment is the design scenario. A Shopping row scoped to the viewer can demonstrate the authentication and visibility checks without building a Team or Media Library domain for this prototype.
+3. Exercise a copied link opened with Shopping closed. When authentication needs resuming, Shopping returns the viewer to the validated original path and the Actor checks access again. Exercise an inline GET within Shopping, plus a signed-out or differently authorized viewer requesting the same URL. Record which outcomes were verified and which still require a live provider. Use Shopping’s permitted HTTP and existing Nx checks. [Shopping verification rules](../../examples/shopping/AGENTS.md)
+4. Keep the prototype free of a Zerospin-issued login cookie and durable browser login records. If the existing first-party login cannot support a required call, identify that call and the missing credential. An independent Zerospin login remains an alternative to revisit with that evidence.
+
+## Earlier alternative if Zerospin issues a login cookie
+
+The interview established the following behavior for a separately issued cookie. These decisions apply if Zerospin takes ownership of a browser login.
+
+5. In the proposed shared-login design, Shopping’s `ConnectedUserProvider` automatically establishes `shoppingLogin` when Clerk signs Bob in. React obtains Clerk credentials through `getCredentials()`, and the Zerospin backend verifies them before issuing the login cookie.
+6. Zerospin issues one HttpOnly login cookie under the same name, with a fresh secret on each login. When Alice signs in on the shared browser, Zerospin invalidates Bob’s previous secret and issues Alice’s. If Bob’s earlier Set-Cookie response arrives last, the browser can overwrite Alice’s secret with Bob’s invalidated secret. The next authenticated attachment GET returns 401. Alice must re-establish her Zerospin login. Bob’s invalidated secret authenticates neither account.
+7. Zerospin must reject a stale login request from Bob after the switch. Such a request could otherwise issue a new valid secret for Bob. The mechanism for ordering login changes remains open.
+8. A bounded delay for revocation outside Shopping is acceptable. Zerospin may honor the login through the verified Clerk credential’s expiry. Extending that deadline requires a newly verified credential with a later expiry.
+9. Bob can open a copied attachment link as a top-level navigation from anywhere, including when Shopping is closed. If his Zerospin login has expired, Shopping can resume his active Clerk session and return him to the original attachment URL. The Team Actor must check his current access before serving the bytes. Inline image support is required only inside Shopping, where `ConnectedUserProvider` can establish or renew the login.
+10. Shopping renews its login only while a Shopping tab is visible. When a tab becomes visible again, its provider checks the last confirmed expiry and renews if due.
+11. Renewal of the same active login keeps the cookie secret and extends only the server-side expiry after credential verification. Renewal sends no Set-Cookie header. The cookie’s browser lifetime must allow the server-side extension to take effect.
 
 ## Remaining
 
-1. Start with Bob viewing a workspace logo that Alice uploaded and assigned. His cookie identifies Bob. The asset identifies Alice as uploader. The app needs to identify the workspace, check Bob’s access to it, and verify that it still references this asset as its logo. Ask whether the caller should pass app-defined read context in the URL or the app should resolve the reference itself. A resource ID supplied by a caller is a lookup key; the app must verify the stored reference and viewer access.
-2. Specify cookie issuance on the shared first-party host and how the GET reaches the correct Service release.
-3. Carry the decisions into the Media Library spec when requested. For eventual verification, use the same copied URL with two viewers who have different access and check the result after avatar replacement.
+The first-party login prototype above is the next task. Items 1 and 2 below belong to the separate-cookie alternative. Items 3 through 5 describe the broader Media Library work.
+
+1. **Login lifecycle.** Specify how sign-out reaches Zerospin, how the login verifier reports expiry, and how visible Shopping tabs coordinate a due renewal. Today the connected Aggregate and Service paths obtain credentials on admission. [Aggregate session](../../packages/browser/src/makeConnectedAggregateSession.ts) · [Service session](../../packages/browser/src/makeConnectedServiceSession.ts)
+2. **Cookie implementation.** Identify the first-party response that sets the cookie, where Zerospin validates and invalidates the secret, and how it rejects stale login requests across tabs. Evaluate Remix’s server-side cookie helper for parsing Cookie and serializing Set-Cookie. [Remix cookie API](https://api.remix.run/api/remix/cookie/overview/)
+3. **HTTP routing and authoring.** Trace a session-generated href through the first-party host to the exact Actor release and Aggregate instance. SystemWorker.fetch currently dispatches WebSocket paths, deployment verification and Cap’n Web RPC explicitly. Zerospin already uses Remix RoutePattern, createHref and createMatcher. Compare reusing those primitives with adopting Remix route maps and router.fetch. Decide independently whether Fetch Router belongs inside request dispatch and which route declaration, if any, app authors write in an Actor release’s optional http configuration. Verify parameter inference, method matching and href generation from one declaration. [SystemWorker.fetch](../../packages/system-worker/src/SystemWorker.ts) · [Existing href and matcher usage](../../packages/browser/src/sharedWorkerNames.ts) · [Remix routing guide](https://docs.remix.run/routing-and-controllers/)
+4. **Current Actor-visible DB.** Identify the actual component and read boundary that can apply Bob’s verified Actor selections and the handler predicate to current committed state. Work through logo replacement, removed message access, and projection lag. Show the exact db.query calls. An unrestricted executeAggregateQuery cannot establish Bob’s visibility. Keep this question independent of cookie encoding and router syntax.
+5. **Media response.** Trace the found row’s assetId to the declared Media Library release, its readiness check, and its R2 binding. The proposed avatarsV1.file(storedAssetId) would describe the response after the database read finishes. Decide how failures and cache headers preserve the copied-link behavior. Use a fresh GET after replacement and the same message link with two differently authorized viewers as acceptance examples.
 
 ## Suggested skills
 
-1. `$grill-me` — settle one remaining API decision at a time.
-2. `$to-spec` — capture the agreed interface and acceptance behavior when the design is ready.
+1. $implement — build and verify the scoped Shopping prototype.
+2. $codebase-design — compare Actor authoring and routing interfaces after tracing the runtime calls.
+3. $to-spec — capture the agreed design in Linear when requested.
 
 ## Pointers
 
-1. [Media Library design](../glossary.md#media-library-design)
-2. [Private image delivery research](../research/private-media-reads.md)
-3. [MOR-520, the related username example](https://linear.app/morganatwork/issue/MOR-520/demonstrate-an-assets-service-with-avatar-photo-upload-in-the-username)
-4. [Username example verification handoff](MOR-520-handoff-username-avatar.md)
+1. [Private image delivery research](../research/private-media-reads.md)
+2. [MOR-520, the related username example](https://linear.app/morganatwork/issue/MOR-520/demonstrate-an-assets-service-with-avatar-photo-upload-in-the-username)
+3. [Username verification handoff](MOR-520-handoff-username-avatar.md)
+4. [Shared login and Actor access](../research/shared-login-and-actor-access.md) examines moving credential verification above Actor admission, including Mentor Mailbox’s separate app and ops logins.
 
 ## Open decisions
 
-1. How does the GET identify the profile or workspace displaying this asset? The uploader and viewer can each differ from the resource whose policy governs the read.
-2. Once that is settled, which verified viewer fields and app-owned query dependencies should `authorizeRead` receive? Supplying queries through the release’s Effect Layer was proposed.
-3. How does the image endpoint receive a cookie for the intended viewer, and how do its scope, expiry, and sign-out behavior follow that viewer’s session?
+1. Can Shopping obtain and resume an eligible credential on its configured first-party host, then use it for an Actor-visible read? If a separate cookie proves necessary, how should Zerospin recognize a stale login request when sign-in or renewal overlaps an account switch?
+2. Which cookie and grant lifetimes follow from that answer, and which HTTP route mechanics should be public?
+3. Can the server honor current Actor selections for a GET, and which release owns each step through streaming?

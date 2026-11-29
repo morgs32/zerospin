@@ -3,7 +3,7 @@ import { makeZerospinError, mapParseError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import { ClerkUserIdSchema, type clerkCredentialsSchema } from './claims';
+import { ClerkUserIdSchema, clerkCredentialsSchema } from './claims';
 
 /** Verify the session before deriving actor claims. */
 export const verifyClerkIdentity = Effect.fn('verifyClerkIdentity')(function* (
@@ -41,3 +41,13 @@ export const verifyClerkIdentity = Effect.fn('verifyClerkIdentity')(function* (
     }),
   );
 });
+
+export const shoppingLogin = {
+  credentialsSchema: clerkCredentialsSchema,
+  authenticate: ({
+    credentials,
+  }: {
+    credentials: typeof clerkCredentialsSchema.Type;
+  }) =>
+    verifyClerkIdentity(credentials).pipe(Effect.map(userId => ({ userId }))),
+};

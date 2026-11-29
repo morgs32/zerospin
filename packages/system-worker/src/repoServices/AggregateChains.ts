@@ -19,7 +19,7 @@ export class AggregateChains extends Context.Service<
         | 'admitDirectSystemCommand'
         | 'getRepoTableRows'
         | 'executeCommandsThrough'
-        | 'admitAggregateCommands'
+        | 'admitFromAggregateNode'
         | 'registerNode'
         | 'getAggregateCommand'
         | 'prepareAggregatePredecessor'

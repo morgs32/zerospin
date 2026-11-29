@@ -13,11 +13,11 @@ export class ActorConnectionTestSystemRepo extends SystemRepo {
 }
 
 export class ActorConnectionTestServiceChain extends ServiceChain {
-  override async admitServiceCommands(
-    input: Parameters<ServiceChain['admitServiceCommands']>[0],
+  override async admitFromServiceNode(
+    input: Parameters<ServiceChain['admitFromServiceNode']>[0],
   ) {
     await env.BUCKET.put('actor-command-admission/' + crypto.randomUUID(), '');
-    return super.admitServiceCommands(input);
+    return super.admitFromServiceNode(input);
   }
 }
 

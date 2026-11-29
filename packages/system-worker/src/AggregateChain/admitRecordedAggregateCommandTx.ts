@@ -10,7 +10,7 @@ import { isEqual } from 'es-toolkit';
 import { checkAdmissionGrant } from '../ownerOperations/admissionGrant.js';
 import { readExecutingSystemSpec } from '../workerConfiguration/workerConfiguration.js';
 
-import { appendAggregateCommand } from './admitAggregateCommands/appendAggregateCommand.js';
+import { appendAggregateCommand } from './appendAggregateCommand.js';
 import { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
 
 type IAggregateKey = {

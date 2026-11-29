@@ -88,6 +88,14 @@ function ObservedReservationStatus(props: IPromotionReservationStatusProps) {
   return (
     <div className="space-y-1" role="status">
       <p>{decision}</p>
+      <a href={`/reservations/${reservationId}/status`}>
+        Open current reservation status
+      </a>
+      <iframe
+        title="Current reservation status"
+        src={`/reservations/${reservationId}/status`}
+        className="h-12 w-full border-0"
+      />
       {purchaseId &&
       reservation.purchaseId !== null &&
       reservation.purchaseId !== purchaseId ? (

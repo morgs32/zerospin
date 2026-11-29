@@ -1,8 +1,5 @@
 import { buildCommandContinuation } from '@zerospin/core/contracts/buildCommandContinuation';
-import {
-  DirectSystemServiceCommandSchema,
-  EncodedAgentServiceCommandSchema,
-} from '@zerospin/core/contracts/CommandSchema';
+import { DirectSystemServiceCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
 import { provideReleaseLayer } from '@zerospin/core/execution/provideReleaseLayer';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
@@ -45,7 +42,6 @@ import {
   type IWorkerOutboxQueue,
 } from '../makeOutboxQueue/makeOutboxQueue.js';
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
-import { checkAdmissionGrant } from '../ownerOperations/admissionGrant.js';
 import { bindReleaseRepo } from '../ownerOperations/bindReleaseRepoNamespace.js';
 import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
 import {
@@ -90,11 +86,8 @@ import {
   admitFromAggregateChainTx,
   admitFromServiceChainTx,
 } from './admitRecordedServiceCommandTx.js';
-import {
-  admitHostedServiceAgentCommandTx,
-  admitServiceAgentCommandTx,
-} from './admitServiceAgentCommandTx.js';
-import { admitServiceCommands } from './admitServiceCommands/admitServiceCommands.js';
+import { admitServiceAgentCommandTx } from './admitServiceAgentCommandTx.js';
+import { admitFromServiceNode } from './admitFromServiceNode/admitFromServiceNode.js';
 import { compactServiceHistory } from './compactServiceHistory.js';
 import { executeCommandsThrough } from './executeCommandsThrough/executeCommandsThrough.js';
 import {
@@ -636,13 +629,13 @@ export class ServiceChain
     });
   }
 
-  async admitServiceCommands(props: {
+  async admitFromServiceNode(props: {
     commands: readonly unknown[];
   }): Promise<
     IRpcEnvelope<
-      Effect.Success<ReturnType<typeof admitServiceCommands>>,
+      Effect.Success<ReturnType<typeof admitFromServiceNode>>,
       IErrorJson<
-        | Effect.Error<ReturnType<typeof admitServiceCommands>>
+        | Effect.Error<ReturnType<typeof admitFromServiceNode>>
         | IZerospinError<'service-admission-encode-failed'>
       >
     >
@@ -663,7 +656,7 @@ export class ServiceChain
           return [];
         }
         yield* this.#executeCommandOutbox.producerLease;
-        return yield* admitServiceCommands({
+        return yield* admitFromServiceNode({
           commands,
           db: this.db,
           key: this.key,
@@ -799,64 +792,6 @@ export class ServiceChain
             key: this.key,
           },
           registered,
-        ).pipe(
-          Effect.ensuring(this.#executeCommandOutbox.wake().pipe(Effect.exit)),
-        );
-      }).pipe(Effect.scoped, effect => makeWorkerRpcEnvelope(effect)),
-    );
-  }
-
-  /** Admit a frozen command from the private hosted Service Agent binding. */
-  admitAgentCommand(
-    scope: {
-      systemId: string;
-      serviceName: string;
-      serviceVersion: number;
-      agentName: string;
-      agentVersion: number;
-    },
-    input: unknown,
-    checkCurrentBuild: () => Promise<boolean>,
-  ) {
-    return runWorkerPromise(
-      Effect.gen({ self: this }, function* () {
-        const command = yield* Schema.decodeUnknownEffect(
-          EncodedAgentServiceCommandSchema,
-        )(input, { onExcessProperty: 'error' }).pipe(
-          mapParseError({
-            code: 'service-produced-command-invalid',
-            prefix: 'Invalid Agent Service command',
-          }),
-        );
-        if (
-          scope.systemId !== this.key.systemId ||
-          scope.serviceName !== this.key.serviceName ||
-          scope.serviceName !== command.serviceName ||
-          scope.serviceVersion !== command.serviceVersion ||
-          scope.agentName !== command.agentName ||
-          scope.agentVersion !== command.agentVersion
-        ) {
-          return yield* makeZerospinError('service-command-producer-mismatch');
-        }
-        const receipt = yield* admitHostedServiceAgentCommandTx(
-          this.db,
-          command,
-          false,
-        );
-        if (receipt !== null) return receipt;
-        if (!(yield* Effect.promise(() => checkCurrentBuild()))) {
-          return yield* makeZerospinError('service-agent-build-ineligible');
-        }
-        const registered = yield* validateReleaseAdmission(command);
-        yield* checkAdmissionGrant(
-          command,
-          registered ?? readExecutingSystemSpec(),
-        );
-        yield* this.#executeCommandOutbox.producerLease;
-        return yield* admitHostedServiceAgentCommandTx(
-          this.db,
-          command,
-          true,
         ).pipe(
           Effect.ensuring(this.#executeCommandOutbox.wake().pipe(Effect.exit)),
         );

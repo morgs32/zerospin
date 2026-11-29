@@ -368,7 +368,7 @@ The retained receiving service composition for one logical source owner, obligat
 
 The pin also retains the first admitted request command ID. An authenticated repeat with identical immutable facts recovers that command's original receiving version and result; changed facts conflict. A new producer version does not rewrite the retained invocation or create another obligation.
 
-- [`admitServiceCommands.ts`](../packages/system-worker/src/ServiceChain/admitServiceCommands/admitServiceCommands.ts) — atomic first intake and original-command resolution.
+- [`admitFromServiceNode.ts`](../packages/system-worker/src/ServiceChain/admitFromServiceNode/admitFromServiceNode.ts) — atomic first intake and original-command resolution.
 
 ## service-owned payment attempt
 
@@ -1169,7 +1169,7 @@ An immutable bounded page after a consumer cursor, optionally through an inclusi
 
 The shared service admission position and sole confirmed service-history cursor. Every finalized command, including a refusal or empty selection, consumes its original service position. Zero is genesis. Node/session append positions and private originating push/outcome progress remain independent.
 
-- [`admitServiceCommandsTx.ts`](../packages/system-worker/src/ServiceChain/admitServiceCommands/admitServiceCommandsTx.ts) — validates Node producer checkpoints or recovers non-Node admitted commands before allocating logical positions.
+- [`admitFromServiceNodeTx.ts`](../packages/system-worker/src/ServiceChain/admitFromServiceNode/admitFromServiceNodeTx.ts) — validates Node producer checkpoints or recovers non-Node admitted commands before allocating logical positions.
 
 ## chain input order
 
@@ -1619,13 +1619,13 @@ The singleton `serviceSessionMetadata` retains `lastSessionIndex`, `afterNodeInd
 
 ## Chain admission position and Node producer binding
 
-Each AggregateChain/ServiceChain retains one logical admission position independently of command rows. Every ordinary or external-observation append advances it in the retention transaction, sharing dense `aggregateIndex`/`serviceIndex` order. A `nodeId` producer row freezes owner release, Session name, Actor name/version and complete encoded claims, plus `lastPushIndex`. Node admission verifies the derived canonical ID and binding, requires the next producer position and validates fresh support/payload. An ordered batch commits commands and both checkpoints together or rolls them all back. Reused positions report `node-admission-index-mismatch` with `expectedPushIndex`, without reading historical commands. Agent, recorded System and external completion retain their separate ID-based recovery.
+Each AggregateChain/ServiceChain retains one logical admission position independently of command rows. Every ordinary or external-observation append advances it in the retention transaction, sharing dense `aggregateIndex`/`serviceIndex` order. A `nodeId` producer row freezes owner release, Session name, Actor name/version and complete encoded claims, plus `lastPushIndex`. For each command, the Chain verifies the derived canonical ID and binding. A covered position returns the submitted `{ id, pushIndex }` from the producer checkpoint. A gap reports `node-admission-index-mismatch` with `expectedPushIndex`. For the next position, the Chain validates fresh admission and rechecks producer progress in the transaction that appends the command and advances both checkpoints. An ordered batch commits together. Agent Nodes use their installation generation and producer position for retry.
 
 In local development, a connected Node registers that binding at `lastPushIndex: 0` before installing its initial baseline. A transition recorded by the local CLI and returned by authenticated discovery identifies a replaced System history. The browser parks the previous database and journal, then opens a new producer. A missing binding alone leaves saved commands intact. The local admission fence refuses an unregistered Actor command. Remote and production Systems retain their existing admission behavior.
 
 - [`commandIds.ts`](../packages/core/src/contracts/commandIds.ts) — constructs opaque IDs in disjoint encoded tuple namespaces; release/deployment/Archive identities are absent.
-- [`validateAggregateNodeContinuation.ts`](../packages/system-worker/src/AggregateChain/admitAggregateCommands/validateAggregateNodeContinuation.ts) — validates and advances the Aggregate producer binding within admission.
-- [`validateServiceNodeContinuation.ts`](../packages/system-worker/src/ServiceChain/admitServiceCommands/validateServiceNodeContinuation.ts) — validates and advances the Service producer binding within admission.
+- [`aggregateNodePushIndex.ts`](../packages/system-worker/src/AggregateChain/admitFromAggregateNode/aggregateNodePushIndex.ts) — validates and advances the Aggregate producer binding within admission.
+- [`serviceNodePushIndex.ts`](../packages/system-worker/src/ServiceChain/admitFromServiceNode/serviceNodePushIndex.ts) — validates and advances the Service producer binding within admission.
 - [`registerAggregateNodeTx.ts`](../packages/system-worker/src/AggregateChain/registerAggregateNodeTx.ts) and [`registerServiceNodeTx.ts`](../packages/system-worker/src/ServiceChain/registerServiceNodeTx.ts) — establish or verify a producer binding without advancing it.
 
 ## AggregateNode nodeMetadata

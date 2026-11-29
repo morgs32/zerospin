@@ -5,14 +5,15 @@ import { makeFn } from '@zerospin/logger';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
+import { isNextNodePushIndex } from '../../nextNodePushIndex.js';
 import { validateReleaseAdmission } from '../../ownerOperations/validateReleaseAdmission.js';
 
-import { admitServiceCommandsTx } from './admitServiceCommandsTx.js';
+import { admitFromServiceNodeTx } from './admitFromServiceNodeTx.js';
 import { classifyServiceAdmissionFailure } from './classifyServiceAdmissionFailure.js';
-import { validateServiceNodeBinding } from './validateServiceNodeContinuation.js';
+import { readServiceNodePushIndex } from './serviceNodePushIndex.js';
 
 /** Decode the complete ordinary envelope once, then recover or admit each occurrence atomically. */
-export const admitServiceCommands = makeFn('ServiceChain.admitServiceCommands')(
+export const admitFromServiceNode = makeFn('ServiceChain.admitFromServiceNode')(
   function* (props: {
     commands: readonly unknown[];
     db: IDb;
@@ -41,17 +42,25 @@ export const admitServiceCommands = makeFn('ServiceChain.admitServiceCommands')(
     if (commands.length > 64) {
       return yield* makeZerospinError('service-admission-batch-too-large');
     }
-    yield* Effect.forEach(
-      commands,
-      command => validateServiceNodeBinding(db, command),
-      { discard: true },
-    );
-    const validated = yield* Effect.forEach(commands, command =>
-      validateReleaseAdmission(command).pipe(
-        Effect.map(registered => ({ command, registered })),
-      ),
-    );
-    return yield* admitServiceCommandsTx(db, validated).pipe(
+    const batchPositions = new Map<string, number>();
+    const validated = [];
+    for (const command of commands) {
+      const durablePosition = yield* readServiceNodePushIndex(db, command);
+      const lastPushIndex = Math.max(
+        durablePosition,
+        batchPositions.get(command.nodeId) ?? 0,
+      );
+      const fresh = yield* isNextNodePushIndex(
+        lastPushIndex,
+        command.pushIndex,
+      );
+      const registered = fresh
+        ? yield* validateReleaseAdmission(command)
+        : undefined;
+      if (fresh) batchPositions.set(command.nodeId, command.pushIndex);
+      validated.push({ command, registered });
+    }
+    return yield* admitFromServiceNodeTx(db, validated).pipe(
       Effect.catchCause(cause => classifyServiceAdmissionFailure(cause)),
     );
   },

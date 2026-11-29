@@ -1,10 +1,8 @@
-import { EncodedActorAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
-import { System } from '@zerospin/core/system/System';
+import type { EncodedActorAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
 import * as Effect from 'effect/Effect';
-import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
 import type { IAggregateProjectionKey } from '../../aggregateProjection/resolveAggregateProjectionView.js';
@@ -12,7 +10,7 @@ import { AggregateChains } from '../../repoServices/AggregateChains.js';
 import type { IAggregateConnectionCapabilities } from '../connectionCapabilities.js';
 import type { IAggregateActorSessionConnectionState } from '../connectionState.js';
 
-/** Admit the original input and verify its retained command before acknowledging the socket. */
+/** Verify the authenticated session binding and the exact Node position acknowledged by AggregateChain. */
 export const admitAggregateSessionCommand = makeFn(
   'AggregateSessionChain.admitAggregateSessionCommand',
 )(function* (props: {
@@ -22,15 +20,6 @@ export const admitAggregateSessionCommand = makeFn(
   key: Extract<IAggregateProjectionKey, { actorName: string }>;
 }) {
   const { command, admission, capabilities, key } = props;
-  const system = yield* System;
-  if (
-    !Object.hasOwn(
-      system.aggregates[admission.aggregateName]?.releases ?? {},
-      admission.aggregateVersion,
-    )
-  ) {
-    return yield* makeZerospinError('aggregate-version-unavailable');
-  }
   if (
     command.aggregateId !== admission.aggregateId ||
     command.aggregateName !== admission.aggregateName ||
@@ -57,25 +46,18 @@ export const admitAggregateSessionCommand = makeFn(
       'aggregate-session-command-contract-unavailable',
     );
   }
-  const submitted = command;
   const chains = yield* AggregateChains;
   const chain = yield* chains.getRepo({ key });
-  const admittedCommands = yield* Effect.promise(() =>
-    chain.admitAggregateCommands({ commands: [submitted] }),
+  const acknowledgements = yield* Effect.promise(() =>
+    chain.admitFromAggregateNode({ commands: [command] }),
   ).pipe(Effect.flatMap(readRpcEnvelope));
-  const admittedCommand = admittedCommands[0];
+  const acknowledgement = acknowledgements[0];
   if (
-    admittedCommands.length !== 1 ||
-    admittedCommand === undefined ||
-    !Number.isSafeInteger(admittedCommand.aggregateIndex) ||
-    admittedCommand.aggregateIndex < 1 ||
-    !Schema.is(EncodedActorAggregateCommandSchema)(admittedCommand) ||
-    !isEqual(admittedCommand, {
-      ...submitted,
-      aggregateIndex: admittedCommand.aggregateIndex,
-    })
+    acknowledgements.length !== 1 ||
+    acknowledgement?.id !== command.id ||
+    acknowledgement.pushIndex !== command.pushIndex
   ) {
-    return yield* makeZerospinError('aggregate-admission-receipt-invalid');
+    return yield* makeZerospinError('node-admission-reply-mismatch');
   }
-  return admittedCommand;
+  return acknowledgement;
 });

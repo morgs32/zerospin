@@ -22,12 +22,12 @@ import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import { validateSubmittedPayload } from '../AggregateChain/admitAggregateCommands/validateSubmittedPayload.js';
 import { checkAdmission } from '../checkAdmission.js';
 import { getSystemSpec } from '../getSystemSpec/getSystemSpec.js';
 import { readAuthoredWorkerConfig } from '../workerConfiguration/workerConfiguration.js';
 
 import { checkAdmissionGrant } from './admissionGrant.js';
+import { validateSubmittedPayload } from './validateSubmittedPayload.js';
 import './ownerReleaseWorkerBindings.js';
 
 export const AggregateAdmissionInputSchema = Schema.Union([

@@ -397,10 +397,6 @@ export const defaultErrorMessages = new Map<string, string>([
     'The admitted command does not match the command retained at its push position.',
   ],
   [
-    'node-admission-history-conflict',
-    "The server's expected push position is outside this Node's retained submission history.",
-  ],
-  [
     'node-admission-identity-mismatch',
     'The submitted command identity differs from the command already admitted at that position.',
   ],

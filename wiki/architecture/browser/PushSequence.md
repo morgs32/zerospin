@@ -1,6 +1,6 @@
 ---
 title: Original handoff, admission and coherent publication
-updated: 2026-10-26
+updated: 2026-11-28
 sources:
   - path: packages/browser/src/outbox/makeSessionCommandHandoff.ts
     sha: 5520c95bd7026c82d784e8f3504d116a3ebb5269
@@ -12,10 +12,10 @@ sources:
     sha: cb6bf3282c20573a88c93726de0c1436bda81f5f
     lines: 53-105
   - path: packages/core/src/AggregateNode/AggregateNode.ts
-    sha: ad4454186d062a95f9be98f1ffe0225c23b53149
+    sha: f941051d8aad26e90e56bc2bb9ac0182bfbdb9fc
     lines: 147-939
   - path: packages/core/src/ServiceNode/ServiceNode.ts
-    sha: bae99fd4dc389af22d061c440c3f637beffcdf80
+    sha: 39f194ab259ddab8e3af6ec4e77676916f833aeb
     lines: 143-787
   - path: packages/browser/src/sessionReplica/makeAggregateReplicaReceiver.ts
     sha: 06dcef754e908e5c745b0c61483875f3f15d7126
@@ -173,6 +173,6 @@ Handoff and snapshot coverage use `(sessionId, sessionIndex)`. Each Session row 
 - [`acceptAggregateOriginalTx.ts`](../../../packages/core/src/AggregateNode/acceptAggregateOriginalTx.ts) — compares immutable submission input before allocation and returns the original assignment on retry.
 - [`installAggregateNodeView.ts`](../../../packages/core/src/aggregateSession/installAggregateNodeView.ts) — validates coverage, preserves Session allocation progress, and replays uncovered overlays atomically.
 
-A Node reconciles `expectedPushIndex - 1` only monotonically within locally issued positions and the current socket lifetime. Admission acknowledgements carry canonical ID and push position without `admissionIndex`. Progress does not resolve a command's outcome or justify another assignment.
+AggregateNode and ServiceNode advance admission progress on a matching `{ id, pushIndex }` acknowledgement or a matching final command. Either frame can arrive first. When the final command arrives first, the Node retains it immediately and waits for the outstanding admission reply before sending its next push on that socket. A gap reply reports the expected position and leaves admission progress unchanged. Execution and its `outcome` arrive separately.
 
 - [`AggregateNode.ts`](../../../packages/core/src/AggregateNode/AggregateNode.ts) — rejects impossible progress and preserves original/final tracking.

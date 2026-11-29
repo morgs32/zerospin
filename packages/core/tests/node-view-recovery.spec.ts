@@ -1231,8 +1231,13 @@ describe('Node view recovery after a lost retention reply', () => {
             reconstructed.db.select().from(aggregateNodeMetadata),
           ),
         ).toEqual(committedMetadata);
-        // Lost acknowledgement advances admission only; B has no final resolution.
-        yield* Effect.promise(() => reconstructed.reconcileAdmission(3));
+        // The retry acknowledgement advances admission while B still awaits its outcome.
+        yield* Effect.promise(() =>
+          reconstructed.admitted({
+            id: makeNodeCommandId(retainedB.nodeId, retainedB.pushIndex),
+            pushIndex: retainedB.pushIndex,
+          }),
+        );
         const progressed = yield* Effect.promise(() =>
           reconstructed.snapshot(),
         );
@@ -1243,19 +1248,6 @@ describe('Node view recovery after a lost retention reply', () => {
         );
         expect(authoritative.resources).toMatchObject([{ amount: 1 }]);
         expect(progressed.resources).toMatchObject([{ amount: 2 }]);
-        for (const impossible of [4, 2]) {
-          yield* Effect.promise(() =>
-            expect(
-              reconstructed.reconcileAdmission(impossible),
-            ).rejects.toMatchObject({
-              code: 'node-admission-history-conflict',
-            }),
-          );
-        }
-        expect(
-          (yield* Effect.promise(() => reconstructed.snapshot())).metadata
-            .admittedThroughPushIndex,
-        ).toBe(2);
         // A preserving reset may replace derived checkpoint evidence without reusing session positions.
         const repairedView = yield* Effect.promise(() =>
           reconstructed.snapshot({ pendingCommands: [commandA, commandB] }),
@@ -2387,8 +2379,13 @@ describe('Node view recovery after a lost retention reply', () => {
             reconstructed.db.select().from(serviceNodeMetadata),
           ),
         ).toEqual(committedMetadata);
-        // Lost acknowledgement advances admission only; B has no final resolution.
-        yield* Effect.promise(() => reconstructed.reconcileAdmission(3));
+        // The retry acknowledgement advances admission while B still awaits its outcome.
+        yield* Effect.promise(() =>
+          reconstructed.admitted({
+            id: makeNodeCommandId(retainedB.nodeId, retainedB.pushIndex),
+            pushIndex: retainedB.pushIndex,
+          }),
+        );
         const progressed = yield* Effect.promise(() =>
           reconstructed.snapshot(),
         );
@@ -2399,19 +2396,6 @@ describe('Node view recovery after a lost retention reply', () => {
         );
         expect(authoritative.resources).toMatchObject([{ amount: 1 }]);
         expect(progressed.resources).toMatchObject([{ amount: 2 }]);
-        for (const impossible of [4, 2]) {
-          yield* Effect.promise(() =>
-            expect(
-              reconstructed.reconcileAdmission(impossible),
-            ).rejects.toMatchObject({
-              code: 'node-admission-history-conflict',
-            }),
-          );
-        }
-        expect(
-          (yield* Effect.promise(() => reconstructed.snapshot())).metadata
-            .admittedThroughPushIndex,
-        ).toBe(2);
         // A preserving reset may replace derived checkpoint evidence without reusing session positions.
         const repairedView = yield* Effect.promise(() =>
           reconstructed.snapshot({ pendingCommands: [commandA, commandB] }),

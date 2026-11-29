@@ -840,20 +840,14 @@ describe('Immutable Node history and gap recovery', () => {
         expect(
           (yield* Effect.promise(() => resumed.snapshot())).commandCoverage,
         ).toEqual([]);
-        const beforeRewind = yield* Effect.promise(readStorage);
-        const rewind = yield* Effect.tryPromise({
-          try: () => resumed.reconcileAdmission(1),
-          catch: error => error,
-        }).pipe(Effect.exit);
-        if (Exit.isSuccess(rewind)) {
-          throw new Error(
-            'Expected retained final proof to prevent admission rewind',
-          );
-        }
-        expect(Cause.squash(rewind.cause)).toMatchObject({
-          code: 'node-admission-history-conflict',
-        });
-        expect(yield* Effect.promise(readStorage)).toEqual(beforeRewind);
+        const afterFinal = yield* Effect.promise(readStorage);
+        yield* Effect.promise(() =>
+          resumed.admitted({
+            id: makeNodeCommandId(retainedB.nodeId, retainedB.pushIndex),
+            pushIndex: retainedB.pushIndex,
+          }),
+        );
+        expect(yield* Effect.promise(readStorage)).toEqual(afterFinal);
         expect(yield* Effect.promise(() => resumed.nextPush())).toBeNull();
         yield* Effect.promise(() => resumed.close());
         const recovered = yield* openNode();
@@ -1729,20 +1723,14 @@ describe('Immutable Node history and gap recovery', () => {
         expect(
           (yield* Effect.promise(() => resumed.snapshot())).commandCoverage,
         ).toEqual([]);
-        const beforeRewind = yield* Effect.promise(readStorage);
-        const rewind = yield* Effect.tryPromise({
-          try: () => resumed.reconcileAdmission(1),
-          catch: error => error,
-        }).pipe(Effect.exit);
-        if (Exit.isSuccess(rewind)) {
-          throw new Error(
-            'Expected retained final proof to prevent admission rewind',
-          );
-        }
-        expect(Cause.squash(rewind.cause)).toMatchObject({
-          code: 'node-admission-history-conflict',
-        });
-        expect(yield* Effect.promise(readStorage)).toEqual(beforeRewind);
+        const afterFinal = yield* Effect.promise(readStorage);
+        yield* Effect.promise(() =>
+          resumed.admitted({
+            id: makeNodeCommandId(retainedB.nodeId, retainedB.pushIndex),
+            pushIndex: retainedB.pushIndex,
+          }),
+        );
+        expect(yield* Effect.promise(readStorage)).toEqual(afterFinal);
         expect(yield* Effect.promise(() => resumed.nextPush())).toBeNull();
         yield* Effect.promise(() => resumed.close());
         const recovered = yield* openNode();

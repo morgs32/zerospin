@@ -35,6 +35,14 @@ Shopping permissions. `returnTo` accepts a safe path on the same origin and
 otherwise falls back to `/`. The route returns 404 in production. See
 [AGENTS.md](./AGENTS.md#development-sign-in) for details and verification restrictions.
 
+## First-party reservation status
+
+Apply a promotion while signed in. The reservation status panel embeds the current status and offers **Open current reservation status**. Copy that link to open the same reservation with Shopping closed. The link contains only the reservation ID.
+
+On each GET to `/reservations/<reservationId>/status`, Shopping calls Clerk’s `authenticateRequest` and passes the session token to `promotion@1` → `shopper@1`. That Actor release declares `shoppingLogin`. After admission, `ServiceAccessApi.readResource` asks `ServiceVersionRepo.readActorResource` for the current row. The repo binds the verified `userId` to the Actor selection before matching the reservation ID. A missing or invisible reservation returns 404. The prototype evaluates the shopper’s selected rows for every GET.
+
+Shopping handles Clerk handshake redirects and returns a signed-out top-level viewer to the sign-in page with the validated reservation path. An anonymous inline request returns 401 after any handshake. Responses use `private, no-store`. Only Clerk manages login cookies.
+
 ## Portless
 
 ```sh

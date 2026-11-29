@@ -1,0 +1,30 @@
+# Agent release retirement and admission retries
+
+2026-11-28 · Planning follow-up to [MOR-532](https://linear.app/morganatwork/issue/MOR-532).
+
+## Goal
+
+Decide whether retiring an active Agent release should permanently close its command sequence. MOR-532 currently requires the Agent generation fence. Replacing it with `agentVersion` would change the release lifecycle and needs an explicit decision.
+
+## Findings
+
+1. Today the stable Agent Node increments its persisted `generation` when its installation binding changes. Removing and re-adding the same release starts a fresh producer sequence. The owner Chain checks the generation before acknowledging even an already covered position. Without that check, a delayed push 1 from the old installation could consume push 1 from the new one. The producer epoch has external precedent. Allowing same-version reactivation was a Zerospin design choice. The original removal proposal would have drained outstanding deliveries and continued the existing sequence. [Agent Node transaction](../../packages/agent-worker/src/runtime/makeAgentNodeRuntime.ts#L125) · [Producer research](../research/producer-sequence-archive-routing.md#primary-prior-art-what-it-establishes) · [Removal proposal](../research/agent-node-removal.md#superseded-proposal-for-one-edit-removal) · [ADR 029](../adrs/029-independent-agent-command-callbacks.md#decision)
+2. Wrangler promotes the System Worker to 100% traffic, verifies its embedded SystemSpec, calls `acceptSystemSpec()`, waits for the expected SystemRepo version, activates the Agent Worker, then calls `initialize()`. Local development also accepts before initialization. SystemRepo retains one complete accepted snapshot per distinct hash. The snapshots contain the selected Agent versions, and carry no promotion order or Agent initialization result. [Wrangler sequence](../../packages/cli/src/deploy/deployWranglerFn.ts#L227) · [Development sequence](../../packages/cli/src/dev/initializeDevelopmentSystem.ts#L18) · [Catalog transaction](../../packages/system-worker/src/SystemRepo/registerSystemSpec/registerSystemSpecTx.ts#L91) · [Selected Agent versions](../../packages/core/src/system/make/makeSystemSpec.ts#L162)
+3. ZeroSpinner's hosted path separately records the Instance's active deployment ID. Its deployment artifact contains the SystemSpec. Scope any reliance on that record to the hosted path. [Activation record](../../../zerospinner/apps/zerospin/src/readActivationAuthorityV1.ts#L59) · [Deployment artifact](../../../zerospinner/apps/api/src/deploymentArtifacts/DeploymentArtifact.ts#L32)
+
+## Proposed rule
+
+1. Redeploying the active `serviceExpiry@1` resumes its push sequence. Removing it or selecting `@2` retires `@1`. Restoring its behavior later requires a higher release, even with identical code. Declaring an inactive release does not consume its version for activation.
+2. Under this rule, evaluate `{ agentVersion, pushIndex }` for Agent Node deliveries. A retry and every activation or removal transition must still reject stale authority. Keep the browser's `{ nodeId, pushIndex }`. The shared index name and the release lifecycle are separate decisions.
+3. Before adding per-Agent activation tables, try the incumbent SystemSpec and the highest version previously **selected** for the owner-scoped Agent name across accepted specs. Allow the current selection to continue and allow a fresh higher version. After removal, reject reactivation at or below that historical maximum. This needs only the existing snapshots if catalog acceptance is the agreed point at which a selection counts as used and deployment preserves the correct incumbent through retries.
+
+## Open decisions and remaining work
+
+1. Confirm whether retirement is permanent and whether catalog acceptance consumes the version even if Agent initialization later fails. ADR 029 currently allows same-version re-addition. If confirmed, decide how to update the governing ADR and scope the change alongside MOR-532.
+2. Trace interrupted promotion, repeated acceptance of an old spec hash, stale removal after a newer version is active, and local development restart. Establish how preflight identifies the prior selection, especially once a candidate already serves traffic. A check against the candidate as its own incumbent could accidentally allow reactivation.
+3. Keep the existing MOR-532 verification and ServiceChain storage preflight work tracked on the issue. This conversation traced source and deployment order. The version-based alternative has not been implemented or exercised.
+
+## Suggested skills
+
+1. `$codebase-design` to compare the release-based interface with the current installation lifecycle.
+2. `$to-spec` to capture the agreed rule and the deployment evidence needed to verify it.

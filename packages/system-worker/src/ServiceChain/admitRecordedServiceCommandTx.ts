@@ -11,7 +11,7 @@ import { isEqual } from 'es-toolkit';
 import { checkAdmissionGrant } from '../ownerOperations/admissionGrant.js';
 import { readExecutingSystemSpec } from '../workerConfiguration/workerConfiguration.js';
 
-import { appendServiceCommand } from './admitServiceCommands/appendServiceCommand.js';
+import { appendServiceCommand } from './appendServiceCommand.js';
 import { serviceChainDbConfig } from './serviceChainDbConfig.js';
 
 const sourceIndex = Schema.Number.check(

@@ -152,18 +152,5 @@ export const serviceChainDbConfig = makeDbConfig({
         listed: primitives.boolean(),
       },
     }),
-    agentCommandReceipts: makeTable({
-      name: 'agentCommandReceipts',
-      shape: {
-        commandId: primitives.text({ primaryKey: true }),
-        commandName: primitives.text(),
-        payload: primitives.text(),
-        contractVersion: primitives.integer(),
-        serviceVersion: primitives.integer(),
-        agentName: primitives.text(),
-        agentVersion: primitives.integer(),
-        serviceIndex: primitives.integer(),
-      },
-    }),
   },
 });

@@ -1,9 +1,8 @@
 /**
  * Actor version-chain sockets validate their authenticated connection,
  * definition lock, exact ordinary contract declaration, and single pending submission.
- * They submit the original command directly to AggregateChain.admitAggregateCommands
- * with the server-owned systemName. Verify the singleton returned command retains
- * the submitted immutable input and provenance before disclosing its aggregate index.
+ * They submit the original command directly to AggregateChain.admitFromAggregateNode
+ * and verify the singleton acknowledgement matches the submitted ID and push index.
  * Submitted Actor commands carry flat actorName/actorVersion/claims and a required
  * nodeId/sessionName/pushIndex tuple; stable session identity remains an object.
  * Ordinary ingress excludes Continuation commands. Only the exact pending-work

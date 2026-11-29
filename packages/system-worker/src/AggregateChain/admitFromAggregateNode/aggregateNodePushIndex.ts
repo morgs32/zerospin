@@ -1,8 +1,5 @@
 import { makeNodeCommandId } from '@zerospin/core/contracts/commandIds';
-import type {
-  IAggregateCommand,
-  IEncodedCommand,
-} from '@zerospin/core/contracts/types';
+import type { EncodedActorAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import type { ITx } from '@zerospin/core/drizzle/types';
 import { makeZerospinError } from '@zerospin/error';
 import { env } from 'cloudflare:workers';
@@ -13,13 +10,12 @@ import { isEqual } from 'es-toolkit';
 import { aggregateChainDbConfig } from '../aggregateChainDbConfig.js';
 
 /** Producer checkpoints survive removal of old command rows; they carry no outcome evidence. */
-export const validateAggregateNodeBinding = Effect.fn(
-  'validateAggregateNodeBinding',
+export const readAggregateNodePushIndex = Effect.fn(
+  'readAggregateNodePushIndex',
 )(function* (
   db: Pick<ITx<typeof aggregateChainDbConfig>, 'select'>,
-  command: IEncodedCommand<IAggregateCommand>,
+  command: typeof EncodedActorAggregateCommandSchema.Type,
 ) {
-  if (command.kind !== 'actor') return;
   if (command.id !== makeNodeCommandId(command.nodeId, command.pushIndex)) {
     return yield* makeZerospinError('node-command-identity-mismatch');
   }
@@ -46,30 +42,17 @@ export const validateAggregateNodeBinding = Effect.fn(
   ) {
     return yield* makeZerospinError('node-admission-identity-mismatch');
   }
-  return saved;
+  return saved?.lastPushIndex ?? 0;
 });
 
-/** Check and advance the durable position inside the append transaction. */
-export const validateAggregateNodeContinuation = Effect.fn(
-  'validateAggregateNodeContinuation',
+/** Advance the durable position inside the append transaction. */
+export const advanceAggregateNodePushIndex = Effect.fn(
+  'advanceAggregateNodePushIndex',
 )(function* (
   tx: ITx<typeof aggregateChainDbConfig>,
-  command: IEncodedCommand<IAggregateCommand>,
+  command: typeof EncodedActorAggregateCommandSchema.Type,
 ) {
-  if (command.kind !== 'actor') return;
-  const saved = yield* validateAggregateNodeBinding(tx, command);
   const { nodeProducers } = aggregateChainDbConfig.schema;
-  const expectedPushIndex = (saved?.lastPushIndex ?? 0) + 1;
-  if (
-    !Number.isSafeInteger(expectedPushIndex) ||
-    command.pushIndex !== expectedPushIndex
-  ) {
-    return yield* makeZerospinError({
-      code: 'node-admission-index-mismatch',
-      message: 'Command is not the next producer position',
-      extra: { expectedPushIndex, pushIndex: command.pushIndex },
-    });
-  }
   const producer = yield* aggregateChainDbConfig.tables.nodeProducers.encodeRow(
     {
       nodeId: command.nodeId,

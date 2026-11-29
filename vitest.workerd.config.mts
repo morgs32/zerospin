@@ -1338,7 +1338,7 @@ function aggregateTimeRootFixture() {
     import { env } from 'cloudflare:workers';
     import * as Effect from 'effect/Effect';
     import SystemWorker, { AggregateChain as OwnerChain } from ${JSON.stringify(resolve(systemWorker))};
-    import { appendAggregateCommand } from '@zerospin/system-worker/AggregateChain/admitAggregateCommands/appendAggregateCommand';
+    import { appendAggregateCommand } from '@zerospin/system-worker/AggregateChain/appendAggregateCommand';
     import { listPinnedOwnerReleases, runWorkerPromise } from '@zerospin/system-worker/workerConfiguration/workerConfiguration';
     export default class extends SystemWorker {
       selectAggregateTimeSpec(spec) {

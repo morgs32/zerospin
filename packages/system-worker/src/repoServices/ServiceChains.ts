@@ -19,7 +19,7 @@ export class ServiceChains extends Context.Service<
         | 'getRepoTableRows'
         | 'awaitStartup'
         | 'executeCommandsThrough'
-        | 'admitServiceCommands'
+        | 'admitFromServiceNode'
         | 'registerNode'
         | 'getServiceCommand'
         | 'prepareServiceReplayInput'

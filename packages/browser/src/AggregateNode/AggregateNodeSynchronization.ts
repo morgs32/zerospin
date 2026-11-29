@@ -125,7 +125,6 @@ export class AggregateNodeSynchronization {
       | 'snapshot'
       | 'nextPush'
       | 'admitted'
-      | 'reconcileAdmission'
       | 'admissionRejected'
       | 'receiveCommand'
     >,
@@ -498,30 +497,6 @@ export class AggregateNodeSynchronization {
       socket.addEventListener(kind, listener);
       attempt.own(() => socket.removeEventListener(kind, listener));
     };
-    const retainCommand = async (
-      command: Parameters<AggregateNode['receiveCommand']>[0],
-    ) => {
-      if (!attempt.active()) return;
-      await attempt.wait(this.node.receiveCommand(command));
-      if (
-        generation !== this.generation ||
-        this.socket !== socket ||
-        this.stopped
-      ) {
-        return;
-      }
-      const pending = this.pending;
-      if (pending !== null && pending.command.id === command.id) {
-        this.pending = null;
-        pending.resolve();
-      }
-      if (this.node.status().synchronization === 'online') {
-        const currentPush = this.pushing;
-        void (currentPush === null ? Promise.resolve() : currentPush)
-          .then(() => this.push())
-          .catch(() => undefined);
-      }
-    };
     await new Promise<void>((resolve, reject) => {
       let opened = false;
       let live = false;
@@ -638,7 +613,9 @@ export class AggregateNodeSynchronization {
               }
               if (message.type === 'commands') {
                 for (const command of message.commands) {
-                  await retainCommand(command);
+                  if (!attempt.active()) return;
+                  // The separate admission reply releases the in-flight push on this socket.
+                  await attempt.wait(this.node.receiveCommand(command));
                 }
                 return;
               }
@@ -713,45 +690,14 @@ export class AggregateNodeSynchronization {
                     throw makeZerospinError('node-producer-not-registered');
                   }
                 }
-                const mismatch = Schema.decodeUnknownOption(
-                  Schema.Struct({
-                    code: Schema.Literal('node-admission-index-mismatch'),
-                    extra: Schema.Struct({ expectedPushIndex: Schema.Number }),
-                  }),
-                )(receipt.failure);
-                if (
-                  mismatch._tag === 'Some' &&
-                  mismatch.value.extra.expectedPushIndex >
-                    pending.command.pushIndex
-                ) {
-                  await attempt.wait(
-                    this.node.reconcileAdmission(
-                      mismatch.value.extra.expectedPushIndex,
-                      () =>
-                        generation === this.generation &&
-                        this.socket === socket &&
-                        !this.stopped,
-                    ),
-                  );
-                  if (
-                    generation !== this.generation ||
-                    this.socket !== socket ||
-                    this.stopped
-                  ) {
-                    return;
-                  }
-                  this.pending = null;
-                  pending.resolve();
-                } else {
-                  this.node.admissionRejected({
-                    commandId: pending.command.id,
-                    commandName: pending.command.commandName,
-                    failure: receipt.failure,
-                  });
-                  this.pending = null;
-                  pending.reject(receipt.failure);
-                  throw makeZerospinError({ code: 'node-admission-rejected' });
-                }
+                this.node.admissionRejected({
+                  commandId: pending.command.id,
+                  commandName: pending.command.commandName,
+                  failure: receipt.failure,
+                });
+                this.pending = null;
+                pending.reject(receipt.failure);
+                throw makeZerospinError({ code: 'node-admission-rejected' });
               } else if (message.type === 'aggregateCommandAdmission') {
                 const receipt = message;
                 const pending = this.pending;

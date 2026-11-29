@@ -890,56 +890,6 @@ export class AggregateNode {
     });
   }
 
-  async reconcileAdmission(
-    expectedPushIndex: number,
-    isCurrent: () => boolean = () => true,
-  ): Promise<void> {
-    const reconciled = await this.gate.run(() =>
-      this.gate.transaction(async () => {
-        if (!isCurrent()) return false;
-        const metadata = await readAggregateNodeMetadata(
-          this.db,
-          this.nodeTables,
-        );
-        const indexes = await readAggregateNodeIndexes(
-          this.db,
-          this.nodeTables,
-        );
-        if (
-          !Number.isSafeInteger(expectedPushIndex) ||
-          expectedPushIndex < 1 ||
-          expectedPushIndex - 1 < metadata.admittedThroughPushIndex ||
-          expectedPushIndex - 1 > indexes.pushIndex
-        ) {
-          throw makeZerospinError({ code: 'node-admission-history-conflict' });
-        }
-        const [completed] = await this.db
-          .select({ id: this.nodeTables.commands.id })
-          .from(this.nodeTables.commands)
-          .where(
-            and(
-              sql`${this.nodeTables.commands.pushIndex} >= ${expectedPushIndex}`,
-              hasNodeCommandFinal({
-                nodeId: metadata.nodeId,
-                journal: this.nodeTables.commands,
-                finalIndex: this.nodeTables.commands.aggregateIndex,
-              }),
-            ),
-          )
-          .limit(1);
-        if (!isCurrent()) return false;
-        if (completed !== undefined) {
-          throw makeZerospinError({ code: 'node-admission-history-conflict' });
-        }
-        await this.db
-          .update(this.nodeTables.metadata)
-          .set({ admittedThroughPushIndex: expectedPushIndex - 1 });
-        return true;
-      }),
-    );
-    if (reconciled) this.subscriptions.publish();
-  }
-
   async admitted(
     input: {
       id: `cmd_${string}`;

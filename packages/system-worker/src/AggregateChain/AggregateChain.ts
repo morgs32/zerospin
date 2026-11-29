@@ -1,13 +1,10 @@
 import { buildCommandContinuation } from '@zerospin/core/contracts/buildCommandContinuation';
 import {
   DirectSystemAggregateCommandSchema,
+  type EncodedActorAggregateCommandSchema,
   EncodedAgentAggregateCommandSchema,
   EncodedSystemAggregateCommandSchema,
 } from '@zerospin/core/contracts/CommandSchema';
-import type {
-  IAggregateCommand,
-  IEncodedCommand,
-} from '@zerospin/core/contracts/types';
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
 import { provideReleaseLayer } from '@zerospin/core/execution/provideReleaseLayer';
 import {
@@ -94,9 +91,9 @@ import {
 
 import { acknowledgeAggregateBranch } from './acknowledgeAggregateBranch/acknowledgeAggregateBranch.js';
 import { admitAggregateAgentCommandTx } from './admitAggregateAgentCommandTx.js';
-import { admitAggregateCommands } from './admitAggregateCommands/admitAggregateCommands.js';
 import { admitCommandContinuation } from './admitCommandContinuation.js';
 import { admitDirectSystemAggregateCommandTx } from './admitDirectSystemAggregateCommandTx.js';
+import { admitFromAggregateNode } from './admitFromAggregateNode/admitFromAggregateNode.js';
 import {
   admitFromAggregateChainTx,
   admitFromServiceChainTx,
@@ -779,17 +776,9 @@ export class AggregateChain
     });
   }
 
-  /*
-   * AggregateChain durably orders complete aggregate inputs and returns
-   * the admitted commands. Each Node batch commits atomically and original
-   * delivery routes each command to its retained aggregateVersion.
-   *
-   * 1. Hold original-delivery recovery.
-   * 2. Commit the admitted commands.
-   * 3. Start original delivery after admission; the scheduled wake-up recovers interruption.
-   */
-  async admitAggregateCommands(props: {
-    commands: readonly IEncodedCommand<IAggregateCommand>[];
+  /** Acknowledge each Node position after the complete batch has committed. */
+  async admitFromAggregateNode(props: {
+    commands: readonly (typeof EncodedActorAggregateCommandSchema.Type)[];
   }) {
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
@@ -804,7 +793,7 @@ export class AggregateChain
           }),
         );
         yield* this.#finalizeCommandOutbox.producerLease;
-        return yield* admitAggregateCommands({
+        return yield* admitFromAggregateNode({
           commands,
           db: this.db,
           key: this.key,

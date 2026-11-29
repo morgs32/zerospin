@@ -73,8 +73,19 @@ function ShoppingApp() {
         signUpUrl="/signup"
         signInFallbackRedirectUrl="/"
         signUpFallbackRedirectUrl="/"
-        routerPush={href => router.navigate({ href })}
-        routerReplace={href => router.navigate({ href, replace: true })}
+        routerPush={href =>
+          router.navigate({
+            href,
+            reloadDocument: signInReturnTo(href).startsWith('/reservations/'),
+          })
+        }
+        routerReplace={href =>
+          router.navigate({
+            href,
+            replace: true,
+            reloadDocument: signInReturnTo(href).startsWith('/reservations/'),
+          })
+        }
       >
         <OnlineShopping authPage={authPage} />
         <Toaster />
