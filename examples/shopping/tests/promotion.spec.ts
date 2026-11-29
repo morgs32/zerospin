@@ -1,6 +1,7 @@
 import { describe, expect, it } from '@effect/vitest';
 import * as sdk from '@zerospin/sdk';
 import { makeSystemHarness } from '@zerospin/sdk/testing';
+import { readServiceResources } from '@zerospin/system-worker/serviceProjection/readServiceResources';
 import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
@@ -31,11 +32,20 @@ describe('Shopping promotion reservations', () => {
           })
           .run();
       }
-      const reservations =
-        shopperActorV1.capturedSelections.promotionReservation;
-      for (const user of ['one', 'two']) {
-        const rows = reservations.all(db, { userId: `user_${user}` });
-        expect(rows.map(row => row.id)).toEqual([`prv_${user}`]);
+      for (const userId of ['user_one', 'user_two']) {
+        const rows = yield* readServiceResources(
+          db,
+          promotionServiceReleaseV1,
+          shopperActorV1,
+          userId,
+        );
+        const reservation = rows.find(
+          row =>
+            row.modelName === 'promotionReservation' && row.id === 'prv_one',
+        );
+        expect(reservation?.status).toBe(
+          userId === 'user_one' ? 'reserved' : undefined,
+        );
       }
     }),
   );

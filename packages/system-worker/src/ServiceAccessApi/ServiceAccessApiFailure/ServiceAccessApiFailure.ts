@@ -15,6 +15,15 @@ export class ServiceAccessApiFailure<
     this.#error = error;
   }
 
+  async readResource(
+    _request: Parameters<ServiceAccessApi['readResource']>[0],
+  ) {
+    return {
+      result: { _tag: 'Failure' as const, failure: this.#error },
+      link: null,
+    };
+  }
+
   async authorize(_request: Parameters<ServiceAccessApi['authorize']>[0]) {
     return new ServiceSessionApiFailure(this.#error);
   }

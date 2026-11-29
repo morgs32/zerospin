@@ -295,6 +295,12 @@
       "import": "./src/AggregateVersionChain/evaluatedAggregateCommand.ts",
       "default": "./src/AggregateVersionChain/evaluatedAggregateCommand.ts"
     },
+    "./serviceProjection/readServiceResources": {
+      "types": "./dist/serviceProjection/readServiceResources.d.ts",
+      "workerd": "./src/serviceProjection/readServiceResources.ts",
+      "import": "./src/serviceProjection/readServiceResources.ts",
+      "default": "./src/serviceProjection/readServiceResources.ts"
+    },
     "./resourceBranch/resourceBranch": {
       "types": "./dist/resourceBranch/resourceBranch.d.ts",
       "workerd": "./src/resourceBranch/resourceBranch.ts",

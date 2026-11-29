@@ -2,6 +2,7 @@ import type {
   IReadQuery,
   IReadQueryResult,
 } from '@zerospin/core/models/reads/ReadQuerySchema';
+import type { IEncodedResourceShape } from '@zerospin/core/models/types';
 import type { IServiceSessionLock } from '@zerospin/core/serviceSession/ServiceSessionLockSchema';
 import type { IRepoTableData } from '@zerospin/core/system/types';
 import type { IZerospinErrorJson } from '@zerospin/error';
@@ -35,6 +36,13 @@ export interface IServiceOriginalCommandReceiver {
 
 /** Shared native RPC surface of the Service release's materialization. */
 export interface IServiceVersionRepo {
+  readActorResource(props: {
+    actorName: string;
+    actorVersion: number;
+    userId: string;
+    modelName: string;
+    id: string;
+  }): Promise<IRpcEnvelope<IEncodedResourceShape | null, IZerospinErrorJson>>;
   readPage(
     cursor: IResourceBranchCursor | null,
     minimumServiceIndex?: number,

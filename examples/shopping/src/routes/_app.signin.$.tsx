@@ -21,15 +21,25 @@ function SignInRoute() {
 
   const router = useRouter();
   useEffect(() => {
-    if (isSignedIn)
-      void router.navigate({ href: returnTo ?? '/', replace: true });
+    if (isSignedIn) {
+      void router.navigate({
+        href: returnTo ?? '/',
+        replace: true,
+        reloadDocument: returnTo?.startsWith('/reservations/') === true,
+      });
+    }
   }, [isSignedIn, returnTo, router]);
 
   if (!isLoaded || isSignedIn) return null;
 
   return (
     <div className="bg-muted/40 flex min-h-svh items-center justify-center px-6 py-12">
-      <SignIn path="/signin" routing="path" signUpUrl="/signup" />
+      <SignIn
+        path="/signin"
+        routing="path"
+        signUpUrl="/signup"
+        {...(returnTo && { forceRedirectUrl: returnTo })}
+      />
     </div>
   );
 }
