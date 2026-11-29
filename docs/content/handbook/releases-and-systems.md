@@ -54,6 +54,26 @@ claims-free ordinary releases. Register backend external implementations under
 `external`; they never belong in Actor, Agent or System maps. Emitting an operation
 does not register or grant its destination contract.
 
+## Recommended file structure
+
+Keep the System declaration under `src/zerospin/` alongside the releases it
+registers. Team Chat uses this layout:
+
+```text
+zerospin.config.ts
+src/zerospin/
+  system.ts
+  teamV1.ts
+  attachmentsV1.ts
+```
+
+In `system.ts`, import the release values and export
+`const system = makeSystem({ ... })`. Team Chat registers `teamV1` as version 1
+of the Team Aggregate and `attachmentsV1` as version 1 of the Attachments Service.
+
+In the root `zerospin.config.ts`, import `system` and pass it to `makeConfig`
+alongside the deployment's `systemId` and Wrangler bindings.
+
 ## Build the system registry
 
 A system registers owner releases under their names and exact integer versions.
