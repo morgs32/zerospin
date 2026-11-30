@@ -2,14 +2,12 @@ import type { IZerospinErrorJson } from '@zerospin/error';
 import type { ILinkedRpcEnvelope, IRpcRequest } from '@zerospin/logger';
 import type { RpcTarget } from 'capnweb';
 
-import type { IAggregateAgentSessionSnapshot } from '../agent/AggregateAgentSessionSnapshotSchema.ts';
 import type { ICommandOutcome } from '../contracts/CommandOutcomeSchema.ts';
 import type {
   DirectSystemAggregateCommandSchema,
   DirectSystemServiceCommandSchema,
 } from '../contracts/CommandSchema.ts';
 import type { IReadQueryResult } from '../models/reads/ReadQuerySchema.ts';
-import type { IServiceAgentSessionSnapshot } from '../serviceAgentSession/ServiceAgentSessionSnapshotSchema.ts';
 import type { IOwnerReleaseIdentity } from '../system/ownerReleaseDeployment.ts';
 import type {
   IRepoTableData,
@@ -20,8 +18,6 @@ import type {
 
 import type { IAggregateQuery } from './AggregateQuerySchema.ts';
 import type { IDeploymentWorkerVersionArgs } from './DeploymentWorkerVersionArgsSchema.ts';
-import type { IOpenAggregateAgentSessionRequest } from './OpenAggregateAgentSessionRequestSchema.ts';
-import type { IOpenServiceAgentSessionRequest } from './OpenServiceAgentSessionRequestSchema.ts';
 import type { IServiceQuery } from './ServiceQuerySchema.ts';
 
 /** Administrative wire protocol; local typed selections never cross this boundary. */
@@ -66,11 +62,12 @@ export interface ISystemApiRpc extends RpcTarget {
     >,
   ): Promise<ILinkedRpcEnvelope<IRepoTableData, IZerospinErrorJson>>;
   preflightDeployment(
-    request: IRpcRequest<[{ systemId: ISystemId; systemSpec: ISystemSpec }]>,
+    request: IRpcRequest<[{ systemSpec: ISystemSpec }]>,
   ): Promise<
     ILinkedRpcEnvelope<
       {
         versionId: string | null;
+        systemId: ISystemId;
         bootstrap: boolean;
         supportsAggregateBranchCheckpoints: true;
         supportsServiceBranchPaging: true;
@@ -91,23 +88,4 @@ export interface ISystemApiRpc extends RpcTarget {
   makeSystemSpec(
     request: IRpcRequest<[]>,
   ): Promise<ILinkedRpcEnvelope<ISystemSpec, IZerospinErrorJson>>;
-  openAggregateAgentSession(
-    request: IRpcRequest<[IOpenAggregateAgentSessionRequest]>,
-  ): Promise<
-    ILinkedRpcEnvelope<
-      { snapshot: IAggregateAgentSessionSnapshot; ticket: string },
-      IZerospinErrorJson
-    >
-  >;
-  openServiceAgentSession(
-    request: IRpcRequest<[IOpenServiceAgentSessionRequest]>,
-  ): Promise<
-    ILinkedRpcEnvelope<
-      { snapshot: IServiceAgentSessionSnapshot; ticket: string },
-      IZerospinErrorJson
-    >
-  >;
-  getAgentAggregateIds(
-    request: IRpcRequest<[{ aggregateName: string; aggregateVersion: number }]>,
-  ): Promise<ILinkedRpcEnvelope<readonly string[], IZerospinErrorJson>>;
 }

@@ -165,8 +165,7 @@ const sendDigestV1 = {
 const mentorV1 = {
   name: 'mentor',
   version: 1,
-  identity: { claimsJsonSchema: {}, identityJsonSchema: {}, pattern: '/:id' },
-  authentication: { credentialsJsonSchema: {} },
+  authentication: { credentialsJsonSchema: {}, claimsJsonSchema: {} },
   exposedModels: {
     roster: {
       modelName: 'roster',
@@ -201,7 +200,6 @@ const administratorV1 = {
 const digestWorkerV1 = {
   name: 'digestWorker',
   agentVersion: 1,
-  sessionName: 'digestWorkerSession',
   selectionSemantics: 'selected-rows',
   models: { digest: digestModel },
   contracts: { sendDigest: 1 },

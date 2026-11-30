@@ -3,8 +3,6 @@ import { CommandResolutionSchema } from '@zerospin/core/contracts/CommandResolut
 import { makeDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { makeTable, primitives } from '@zerospin/shapes';
 
-import { agentNodeFanoutDbConfig } from '../agentNodeFanout/agentNodeFanoutDbConfig.js';
-
 import { AggregateConnectionCapabilitiesSchema } from './connectionCapabilities.js';
 
 const resolution = CommandResolutionSchema.fields;
@@ -81,14 +79,5 @@ export const aggregateSessionChainDbConfig = makeDbConfig({
         },
       ],
     }),
-  },
-});
-
-/** Retained public Agent history and the fixed Node Repo acknowledgement. */
-export const aggregateAgentSessionChainDbConfig = makeDbConfig({
-  tables: {
-    nodeDeliveryAcknowledgement:
-      agentNodeFanoutDbConfig.tables.nodeDeliveryAcknowledgement,
-    exposedCommands: aggregateExposedCommandsTable,
   },
 });

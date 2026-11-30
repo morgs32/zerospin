@@ -45,7 +45,6 @@ export class ServiceVersionArchive extends makeMigratableDORepo(
   DurableObject<Cloudflare.Env>,
   {
     repoType: 'ServiceVersionArchive',
-    getConfiguredSystemId: authoredReleaseRepoRuntime.getConfiguredSystemId,
     getSystemSpecHash: authoredReleaseRepoRuntime.getSystemSpecHash,
     get managedRuntime() {
       return authoredReleaseRepoRuntime.managedRuntime;

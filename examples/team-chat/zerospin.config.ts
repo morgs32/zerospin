@@ -8,6 +8,5 @@ export default makeConfig({
       { binding: 'PUBLIC_FILES', bucket_name: 'team-chat-public-files' },
     ],
   },
-  systemId: 'sys_teamchatfiles',
   system,
 });

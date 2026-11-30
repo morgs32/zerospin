@@ -36,7 +36,6 @@ export function agentCommandReferenceExamples({
     serviceVersion: 1,
     agentName: 'reservations',
     agentVersion: 1,
-    sessionName: 'reservations',
     db: reservationsAgentV1.db,
     selections: {},
     // @ts-expect-error Purchases grants Aggregate commands to an Aggregate Agent.

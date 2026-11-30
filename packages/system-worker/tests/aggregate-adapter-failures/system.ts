@@ -48,7 +48,6 @@ export const system = makeSystem({
 // oxlint-disable-next-line import/no-default-export -- The production config alias supplies this scenario's System.
 export default makeConfig({
   system,
-  systemId: 'sys_servicePublication',
 });
 
 class PaymentProvider extends Context.Service<
@@ -101,7 +100,6 @@ function makeFinishCheckout() {
   );
 }
 const reservations = { releases: { 2: reservationsV2 } } as const;
-const systemId = 'sys_servicePublication';
 
 function makePinnedOlderRelease(
   recordPayment: ReturnType<typeof makeRecordPayment>,
@@ -119,7 +117,6 @@ function makePinnedOlderRelease(
 
 export function pinnedOlderConfig() {
   return makeConfig({
-    systemId,
     system: makeSystem({
       name: 'servicePublication',
       aggregates: { checkout: { releases: { 1: pinnedOlderRelease } } },
@@ -286,7 +283,6 @@ export function pinnedStableConfig() {
     aggregateVersion: 2,
     agentName: 'paymentReviewer',
     agentVersion: 1,
-    sessionName: 'review',
     db: makeQueryDbVersion({ models: {} }),
     contracts: {
       finishCheckout: makeAgentCommandRef<
@@ -296,7 +292,6 @@ export function pinnedStableConfig() {
     selections: {},
   });
   return makeConfig({
-    systemId,
     system: makeSystem({
       name: 'servicePublication',
       aggregates: {

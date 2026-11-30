@@ -1,5 +1,7 @@
 # Independent Agent releases and selected-row wakes
 
+**Backend Agent amendment (2026-11-30).** MOR-536 supersedes this ADR's browser Agent session and observer provisions. Only the selected backend Agent executes. The Agent VersionRepo imports its owner’s resources. AgentWorker initializes the Agent VersionChain and enrolls delivery from the inclusive checkpoint. Its Agent Node starts from selected resources and a verified checkpoint. Browser session tickets authorize Actor connections. [MOR-536](https://linear.app/morganatwork/issue/MOR-536/compile-active-backend-agentworkers-with-vite-and-initialize-their)
+
 **Date:** 2026-11-18
 
 **Status:** Current. Revises the scheduling and projection decisions in [Plan 309](../archive/plans/309-plan-agent-command-callbacks-and-pending-wakes.md).
@@ -10,8 +12,7 @@
 
 ## Decision
 
-An Agent release is independently declared and serves as its own session
-definition. It binds one exact Aggregate or Service release using scalar owner
+An independently declared Agent release binds one exact Aggregate or Service release using scalar owner
 name/version, declares its selected view and ordinary contract grants, and owns
 its callbacks. Its commands use the Agent's own identity. Owner releases register
 supported contracts separately from invocation grants. Registering a contract
@@ -70,7 +71,7 @@ Failed installation persists an error and pauses callbacks. Explicit
 `zerospin dev` or `zerospin deploy` retries against a fresh view. Ordinary alarms
 and parent recovery do not retry a failed attempt. Every selected Agent is
 initialized, including observation-only Agents and later-created Aggregate instances.
-Browser observers remain independent of automatic callback execution.
+Studio displays Agent declarations and inspects Repo tables.
 
 ## Consequences
 

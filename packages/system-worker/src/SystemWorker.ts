@@ -13,7 +13,7 @@ if (!env.ZEROSPIN_SECRET_KEY || !env.ZEROSPIN_PUBLISHABLE_KEY) {
   );
 }
 
-export { AgentProjectionDelivery } from './AgentProjectionDelivery.js';
+export { InstanceRouter } from './InstanceRouter.js';
 export { AggregateChain } from './AggregateChain/AggregateChain.js';
 export { ServiceChain } from './ServiceChain/ServiceChain.js';
 export { SystemRepo } from './SystemRepo/SystemRepo.js';
@@ -72,7 +72,7 @@ export default class SystemWorker extends WorkerEntrypoint {
     }
 
     if (isSessionSocket) {
-      return env.SYSTEM_REPO.getByName(env.ZEROSPIN_SYSTEM_ID).fetch(request);
+      return env.SYSTEM_REPO.getByName('system').fetch(request);
     }
     const response =
       url.pathname === VERIFY_OWNER_RELEASE_BINDING_PATH

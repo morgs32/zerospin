@@ -1,3 +1,4 @@
+import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import { configureServingSystemSpec } from '@zerospin/system-worker/workerConfiguration/workerConfiguration';
 import { env, RpcTarget, WorkerEntrypoint } from 'cloudflare:workers';
 export { SystemRepo } from '@zerospin/system-worker/SystemRepo/SystemRepo';
@@ -17,7 +18,7 @@ export default class extends WorkerEntrypoint {
     if (request.method === 'POST') {
       const payload = await request.json();
       const chain = this.env.SERVICE_CHAIN.getByName(
-        'sc_sys_patch/reservations',
+        'sc_' + getInstanceSystemId() + '/reservations',
       );
       const { result } = await chain.admitDirectSystemCommand({
         command: {
@@ -32,7 +33,7 @@ export default class extends WorkerEntrypoint {
       return Response.json(result);
     }
     using repo = await this.env.RESERVATIONS.getServiceVersionRepo({
-      systemId: 'sys_patch',
+      systemId: getInstanceSystemId(),
       serviceName: 'reservations',
       serviceVersion: 1,
     });
@@ -53,7 +54,7 @@ export class ReservationExecution extends WorkerEntrypoint {
       throw new Error('Delivery is paused before first execution');
     }
     const { result } = await this.env.SYSTEM_REPO.getByName(
-      'sys_patch',
+      'system',
     ).startServiceExecution({
       serviceName: 'reservations',
       serviceVersion: 1,
@@ -66,11 +67,15 @@ export class ReservationExecution extends WorkerEntrypoint {
 
 // The platform supplies the Instance, release and permitted history prefix on this binding.
 export class ReservationReplay extends WorkerEntrypoint {
+  getInstanceSystemId() {
+    return getInstanceSystemId();
+  }
+
   async getReleaseRpc() {
     const { systemId, serviceName, serviceVersion, throughIndex, writable } =
       this.ctx.props;
     const { spec } = this.env.SNAPSHOT;
-    const catalog = this.env.SYSTEM_REPO.getByName(systemId);
+    const catalog = this.env.SYSTEM_REPO.getByName('system');
     const accepted = await catalog.getAcceptedSystemSpec(spec.hash);
     if (accepted.result._tag !== 'Success' || !accepted.result.success) {
       throw new Error('Unaccepted release');
@@ -159,20 +164,23 @@ export class ReservationReplay extends WorkerEntrypoint {
       }
 
       async beginServiceBranch() {
-        if (!writable)
+        if (!writable) {
           throw new Error('Branch enrollment requires a writable release');
+        }
         return chain.beginServiceBranch({ serviceVersion });
       }
 
       async readServiceBranchPage(cursor) {
-        if (!writable)
+        if (!writable) {
           throw new Error('Branch import requires a writable release');
+        }
         return chain.readServiceBranchPage({ serviceVersion, cursor });
       }
 
       async acknowledgeServiceBranch(caughtUpThrough) {
-        if (!writable)
+        if (!writable) {
           throw new Error('Branch acknowledgement requires a writable release');
+        }
         return chain.acknowledgeServiceBranch({
           serviceVersion,
           caughtUpThrough,

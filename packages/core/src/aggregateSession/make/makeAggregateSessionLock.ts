@@ -1,4 +1,3 @@
-import type { IAggregateAgentRelease } from '../../agent/types.ts';
 import {
   projectSessionContracts,
   projectSessionModels,
@@ -8,24 +7,15 @@ import { getAggregateSessionModels } from '../executionDefinition.ts';
 import type { IAggregateSessionDefinition } from '../types.ts';
 
 export const makeAggregateSessionLock = (
-  sessionDefinition:
-    | Omit<IAggregateSessionDefinition, 'systemName'>
-    | IAggregateAgentRelease,
+  sessionDefinition: Omit<IAggregateSessionDefinition, 'systemName'>,
 ): IAggregateSessionLock => {
   return {
     sessionName: sessionDefinition.sessionName,
-    origin:
-      'claimsSchema' in sessionDefinition
-        ? {
-            kind: 'actor',
-            actorName: sessionDefinition.actorName,
-            actorVersion: sessionDefinition.actorVersion,
-          }
-        : {
-            kind: 'agent',
-            agentName: sessionDefinition.agentName,
-            agentVersion: sessionDefinition.agentVersion,
-          },
+    origin: {
+      kind: 'actor',
+      actorName: sessionDefinition.actorName,
+      actorVersion: sessionDefinition.actorVersion,
+    },
     models: projectSessionModels(getAggregateSessionModels(sessionDefinition)),
     contracts: projectSessionContracts(sessionDefinition.contracts),
   };

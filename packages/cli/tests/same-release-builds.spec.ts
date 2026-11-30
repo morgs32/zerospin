@@ -18,6 +18,7 @@ import { getOwnerReleaseBindingName } from '@zerospin/core/system/ownerReleaseDe
 import { build } from 'esbuild';
 import { expect, it } from 'vitest';
 
+import { compileWorker } from '../dist/deploy/compileWorker.js';
 import type { ILoadedOwnerRelease } from '../dist/deploy/loadReleaseSources.js';
 import type { prepareOwnerReleaseWranglerConfig } from '../dist/deploy/utils/writeOwnerReleaseEntrypoint.js';
 
@@ -26,7 +27,6 @@ const resolveDir = fileURLToPath(fixture);
 const wrangler = createRequire(import.meta.url).resolve('wrangler');
 const { Miniflare, convertV4MiniflareOptions } =
   createRequire(wrangler)('miniflare');
-const systemId = 'sys_patch';
 const service = { serviceName: 'reservations', serviceVersion: 1 };
 const inventory = { serviceName: 'inventory', serviceVersion: 1 };
 const customerUrl = 'https://customer.invalid/systems/sys_patch/ins_patch';
@@ -118,7 +118,7 @@ it('compares the registered Node export with the declaration loaded by each pack
       `
       import * as sdk from '@zerospin/sdk';
       import { system } from './system';
-      export default sdk.makeConfig({ systemId: 'sys_comparison', system });
+      export default sdk.makeConfig({ system });
     `,
     );
     // Run the ordinary CLI module loader in Node, outside Vitest's module graph.
@@ -151,17 +151,15 @@ it('compares the registered Node export with the declaration loaded by each pack
             : ${JSON.stringify(require.resolve('@zerospin/owner-release-worker/ServiceReleaseWorker'))},
         }),
       })));
-      console.log(JSON.stringify({ systemId: config.systemId, systemSpec, workers }));
+      console.log(JSON.stringify({ systemSpec, workers }));
     `,
       ],
       { cwd: directory },
     );
     const {
-      systemId,
       systemSpec,
       workers,
     }: {
-      systemId: string;
       systemSpec: { hash: string };
       workers: {
         loaded: ILoadedOwnerRelease;
@@ -198,13 +196,23 @@ it('compares the registered Node export with the declaration loaded by each pack
             {
               ...common,
               name: 'probe',
+              durableObjects: {
+                SYSTEM_REPO: { className: 'Catalog', useSQLite: true },
+              },
               script:
-                'export default { async fetch(request, env) { return Response.json(await env.OWNER.getOwnerReleaseDeclaration()); } }',
+                "import { DurableObject } from 'cloudflare:workers'; export class Catalog extends DurableObject {} export default { async fetch(request, env) { return Response.json(await env.OWNER.getOwnerReleaseDeclaration()); } }",
               serviceBindings: { OWNER: worker.name },
             },
             {
               ...common,
               name: worker.name,
+              durableObjects: {
+                SYSTEM_REPO: {
+                  className: 'Catalog',
+                  scriptName: 'probe',
+                  useSQLite: true,
+                },
+              },
               script,
               bindings: {
                 ...worker.vars,
@@ -219,7 +227,13 @@ it('compares the registered Node export with the declaration loaded by each pack
           await flare.dispatchFetch('https://probe.invalid')
         ).json();
         expect(result.identity).toEqual({
-          systemId,
+          systemId:
+            'sys_' +
+            (
+              await (
+                await flare.getBindings('probe')
+              ).SYSTEM_REPO.idFromName('system')
+            ).toString(),
           release: loaded.release,
           specHash: systemSpec.hash,
           versionId: 'new-build',
@@ -277,7 +291,9 @@ it('retains a live Service build for in-flight work while queued work starts on 
         inventory: { releases: { 1: inventory }},
       },
     }) });
-    export default { fetch() { return Response.json({ spec,
+    import { DurableObject } from 'cloudflare:workers';
+    export class SystemRepo extends DurableObject {}
+    export default { fetch(request, env) { return Response.json({ spec, systemId: 'sys_' + env.SYSTEM_REPO.idFromName('system').toString(),
       reservationTable: reservation.table.name, holdTable: hold.table.name,
     }); } };
   `,
@@ -285,7 +301,16 @@ it('retains a live Service build for in-flight work while queued work starts on 
   );
   const compiler = new Miniflare(
     convertV4MiniflareOptions({
-      workers: [{ ...common, name: 'spec', script: specSource }],
+      workers: [
+        {
+          ...common,
+          name: 'stable',
+          script: specSource,
+          durableObjects: {
+            SYSTEM_REPO: { className: 'SystemRepo', useSQLite: true },
+          },
+        },
+      ],
     }),
   );
   const definitions = await (async () => {
@@ -297,7 +322,7 @@ it('retains a live Service build for in-flight work while queued work starts on 
       await compiler.dispose();
     }
   })();
-  const { spec, reservationTable, holdTable } = definitions;
+  const { spec, reservationTable, holdTable, systemId } = definitions;
   const ownerSource = await readFile(new URL('owner.mjs', fixture), 'utf8');
   const original = await bundle(ownerSource, {
     ...baseline,
@@ -355,10 +380,9 @@ it('retains a live Service build for in-flight work while queued work starts on 
     ),
     durableObjects: root,
     bindings: {
-      ZEROSPIN_SYSTEM_ID: systemId,
       ZEROSPIN_SYSTEM_NAME: spec.systemName,
       ZEROSPIN_SYSTEM_SPEC_HASH: spec.hash,
-      ZEROSPIN_STORAGE_LAYOUT: 'release-owned-v2',
+      ZEROSPIN_STORAGE_LAYOUT: 'checkpointed-agents-v1',
       ZEROSPIN_VERSION_METADATA: { id: 'stable' },
       ZEROSPIN_HOSTED_SERVICE_BUILDS: true,
       SNAPSHOT: { spec, ownerReleases: pins },
@@ -390,10 +414,9 @@ it('retains a live Service build for in-flight work while queued work starts on 
       },
     },
     bindings: {
-      ZEROSPIN_SYSTEM_ID: systemId,
       ZEROSPIN_OWNER_RELEASE: pin.release,
       ZEROSPIN_VERSION_METADATA: { id: pin.versionId },
-      ZEROSPIN_STORAGE_LAYOUT: 'release-owned-v2',
+      ZEROSPIN_STORAGE_LAYOUT: 'checkpointed-agents-v1',
       ZEROSPIN_SYSTEM_NAME: spec.systemName,
       ZEROSPIN_SYSTEM_SPEC_HASH: spec.hash,
       FAIL_BOOKING: true,
@@ -423,7 +446,7 @@ it('retains a live Service build for in-flight work while queued work starts on 
   let flare = new Miniflare(options());
   const bindings = () => flare.getBindings('stable');
   const catalog = async () =>
-    (await bindings()).SYSTEM_REPO.getByName(systemId);
+    (await bindings()).SYSTEM_REPO.getByName('system');
   const chain = async (name = 'reservations') =>
     (await bindings()).SERVICE_CHAIN.getByName('sc_' + systemId + '/' + name);
   const repo = async (name: string) =>
@@ -504,7 +527,7 @@ it('retains a live Service build for in-flight work while queued work starts on 
     expect(await assignment(4)).toBeNull();
     const ns = (await flare.getBindings('reservations')).SERVICE_VERSION_REPO;
     const repoId = (
-      await ns.idFromName('svr_sys_patch/reservations/1')
+      await ns.idFromName(`svr_${systemId}/reservations/1`)
     ).toString();
 
     owners[0]!.script = patched;
@@ -523,7 +546,7 @@ it('retains a live Service build for in-flight work while queued work starts on 
       (
         await (
           await flare.getBindings('reservations')
-        ).SERVICE_VERSION_REPO.idFromName('svr_sys_patch/reservations/1')
+        ).SERVICE_VERSION_REPO.idFromName(`svr_${systemId}/reservations/1`)
       ).toString(),
     ).toBe(repoId);
     expect(await rows()).toHaveLength(1);
@@ -562,7 +585,7 @@ it('retains a live Service build for in-flight work while queued work starts on 
     await expect.poll(() => lostAcks, poll).toBeGreaterThan(0);
     const history = (
       await flare.getBindings('reservations')
-    ).SERVICE_VERSION_CHAIN.getByName('svc_sys_patch/reservations/1');
+    ).SERVICE_VERSION_CHAIN.getByName(`svc_${systemId}/reservations/1`);
     const committed = async () =>
       (await history.getEvaluatedCommand({ serviceIndex: 4 })).result;
     await expect
@@ -641,7 +664,7 @@ it('retains a live Service build for in-flight work while queued work starts on 
       repoType: 'ServiceVersionArchive',
     });
     expect(archiveRegistrations.result.success).toContainEqual(
-      expect.objectContaining({ repoName: 'sva_sys_patch/reservations/1/1' }),
+      expect.objectContaining({ repoName: `sva_${systemId}/reservations/1/1` }),
     );
     expect(
       (await source.getServiceCommand({ serviceIndex: 5 })).result.success
@@ -782,3 +805,41 @@ it('retains a live Service build for in-flight work while queued work starts on 
     await rm(storage, { recursive: true, force: true });
   }
 }, 90000);
+
+it('compiles only the selected initializer through shared-module and barrel exports', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'zerospin-selected-agent-'));
+  try {
+    const source = join(directory, 'agents.mjs');
+    const entrypoint = join(directory, 'worker.mjs');
+    await writeFile(
+      source,
+      [
+        'export const previous = globalThis.declareRelease("inactive release initializer");',
+        'export const active = globalThis.declareRelease("active release initializer");',
+      ].join('\n'),
+    );
+    const barrel = join(directory, 'barrel.mjs');
+    await writeFile(
+      join(directory, 'index.mjs'),
+      'export * from "./agents.mjs";',
+    );
+    await writeFile(
+      barrel,
+      'import { previous } from "./index.mjs"; export { previous as first }; export { active as current } from "./index.mjs";',
+    );
+    await writeFile(entrypoint, 'export { current } from "./barrel.mjs";');
+    const javascript = await compileWorker({
+      projectDirectory: directory,
+      entrypoint,
+      workerName: 'selected-agent',
+      agentSources: ['current', 'first'].map(exportName => ({
+        modulePath: barrel,
+        exportName,
+      })),
+    });
+    expect(javascript).toContain('active release initializer');
+    expect(javascript).not.toContain('inactive release initializer');
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});

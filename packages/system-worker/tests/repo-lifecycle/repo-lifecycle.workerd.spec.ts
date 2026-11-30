@@ -4,7 +4,6 @@ import { makeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
 import { makeServiceActorRelease } from '@zerospin/core/serviceActor/make/makeServiceActorRelease';
-import { makeServiceAgentSessionLock } from '@zerospin/core/serviceAgentSession/makeServiceAgentSessionLock';
 import { makeServiceSessionLock } from '@zerospin/core/serviceSession/make/makeServiceSessionLock';
 import { hashSystemSpec } from '@zerospin/core/system/hashSystemSpec';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
@@ -14,6 +13,7 @@ import type { IRepoRegistration } from '@zerospin/core/system/types';
 import { encodeError, makeZerospinError } from '@zerospin/error';
 import { AggregateVersionRepo } from '@zerospin/owner-release-worker/VersionRepos';
 import { primitives } from '@zerospin/shapes';
+import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import {
   evictDurableObject,
   reset,
@@ -57,7 +57,10 @@ import {
   SystemRepo,
   USER_BOUND_ACTOR_STORAGE_KEY,
 } from '../../src/SystemRepo/SystemRepo.ts';
-import { systemRepoDbConfig } from '../../src/SystemRepo/systemRepoDbConfig.ts';
+import {
+  PENDING_OWNER_INITIALIZATION,
+  systemRepoDbConfig,
+} from '../../src/SystemRepo/systemRepoDbConfig.ts';
 import { reservationV1 } from '../declarations/models/reservationV1.ts';
 
 import config, { system } from './system.ts';
@@ -101,8 +104,8 @@ it('prints complete escaping invocation failures without changing their values',
 });
 
 it('prints the final synchronous AggregateVersionRepo construction failure before rethrowing', async () => {
-  const systemId = config.systemId;
-  const systemRepo = env.SYSTEM_REPO.getByName(systemId);
+  const systemId = getInstanceSystemId();
+  const systemRepo = env.SYSTEM_REPO.getByName('system');
   expect(
     (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
       .result._tag,
@@ -124,7 +127,7 @@ it('prints the final synchronous AggregateVersionRepo construction failure befor
       '[zerospin] AGGREGATE_VERSION_REPO.initialize',
     );
     expect(output.mock.calls.map(([message]) => message).join('\n')).toContain(
-      'sys_servicePublication',
+      getInstanceSystemId(),
     );
 
     output.mockClear();
@@ -165,7 +168,7 @@ it('hands native Errors to the Durable Object activation gate', async () => {
       }),
     ),
   );
-  const repo = exports.SystemRepo.getByName('sys_servicePublication');
+  const repo = exports.SystemRepo.getByName('system');
   await runInDurableObject(repo, async (_repo, state) => {
     let startup: Promise<unknown> | undefined;
     vi.spyOn(state, 'blockConcurrencyWhile').mockImplementation(callback => {
@@ -251,23 +254,6 @@ const aggregateActorAdmission: Extract<
     }),
   ),
 };
-const aggregateAgentAdmission: Extract<
-  ISessionAdmission,
-  { kind: 'aggregateAgent' }
-> = {
-  kind: 'aggregateAgent',
-  aggregateId: 'acc_ticket',
-  aggregateName: 'agentAccount',
-  aggregateVersion: 1,
-  nodeId: 'node_aggregate_observer',
-  aggregateSessionLock: Schema.decodeUnknownSync(
-    SessionAdmissionSchema.members[1].fields.aggregateSessionLock,
-  )(
-    makeAggregateSessionLock(
-      system.aggregateAgents.agentAccount.aggregateExpiry.releases[1],
-    ),
-  ),
-};
 const serviceActorAdmission: Extract<
   ISessionAdmission,
   { kind: 'serviceActor' }
@@ -290,26 +276,13 @@ const serviceActorAdmission: Extract<
     modelNames: Object.keys(serviceOperator.exposedModels),
   }),
 };
-const serviceAgentAdmission: Extract<
-  ISessionAdmission,
-  { kind: 'serviceAgent' }
-> = {
-  kind: 'serviceAgent',
-  serviceName: 'agentReservations',
-  serviceVersion: 1,
-  nodeId: 'node_service_observer',
-  serviceAgentSessionLock: makeServiceAgentSessionLock(
-    system.serviceAgents.agentReservations.serviceExpiry.releases[1],
-  ),
-};
-
 afterEach(async () => {
   vi.restoreAllMocks();
   await reset();
 });
 
 it('dispatches the native ServiceChain alarm once after schema and activation', async () => {
-  const systemRepo = exports.SystemRepo.getByName('sys_servicePublication');
+  const systemRepo = exports.SystemRepo.getByName('system');
   const spec = makeSystemSpec({ system });
   expect((await systemRepo.registerSystemSpec({ spec })).result._tag).toBe(
     'Success',
@@ -320,7 +293,7 @@ it('dispatches the native ServiceChain alarm once after schema and activation', 
   vi.spyOn(SystemRepo.prototype, 'registerRepo').mockImplementation(
     function (this: SystemRepo, props) {
       const { registration, systemSpecHash } = props;
-      if (registration.repoName === 'sc_sys_servicePublication/dispatcher') {
+      if (registration.repoName === `sc_${getInstanceSystemId()}/dispatcher`) {
         expect(systemSpecHash).toBe(spec.hash);
         expect(nativeEvents).toEqual([]);
       }
@@ -345,7 +318,7 @@ it('dispatches the native ServiceChain alarm once after schema and activation', 
     },
   );
   const source = env.SERVICE_CHAIN.getByName(
-    'sc_sys_servicePublication/dispatcher',
+    `sc_${getInstanceSystemId()}/dispatcher`,
   );
   await runInDurableObject(source, (_, { storage }) =>
     storage.setAlarm(Date.now() + 60_000),
@@ -363,7 +336,7 @@ it('dispatches the native ServiceChain alarm once after schema and activation', 
     success: expect.arrayContaining([
       {
         repoType: 'ServiceChain',
-        repoName: 'sc_sys_servicePublication/dispatcher',
+        repoName: `sc_${getInstanceSystemId()}/dispatcher`,
         tableNames: [
           'admissionPosition',
           'finalizedPosition',
@@ -386,7 +359,7 @@ it('dispatches the native ServiceChain alarm once after schema and activation', 
 });
 
 it('dispatches the PartyServer Actor alarm once after schema and activation', async () => {
-  const systemRepo = env.SYSTEM_REPO.getByName(config.systemId);
+  const systemRepo = env.SYSTEM_REPO.getByName('system');
   expect(
     (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
       .result._tag,
@@ -423,7 +396,7 @@ it('dispatches the PartyServer Actor alarm once after schema and activation', as
   );
   const chainName = Effect.runSync(
     serviceActorVersionChainNameUtils.makeName({
-      systemId: 'sys_servicePublication',
+      systemId: getInstanceSystemId(),
       serviceName: 'reservations',
       serviceVersion: 1,
       actorName: 'operator',
@@ -485,9 +458,9 @@ it.each([
   'refuses a pre-adoption catalog lacking %s before accepting a SystemSpec even with no child registrations',
   async (storageKey, code) => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    const systemId = 'sys_servicePublication';
+    const systemId = getInstanceSystemId();
     const api = new SystemApi(systemId);
-    const repo = exports.SystemRepo.getByName(systemId);
+    const repo = exports.SystemRepo.getByName('system');
     const request: Parameters<SystemApi['acceptSystemSpec']>[0] = {
       args: [],
       traceContext: null,
@@ -537,7 +510,7 @@ it.each([
 );
 
 it('attests an unmarked Service-only catalog without changing its Aggregate storage marker', async () => {
-  const repo = exports.SystemRepo.getByName('sys_servicePublication');
+  const repo = exports.SystemRepo.getByName('system');
   const spec = makeSystemSpec({
     system: makeSystem({
       name: system.name,
@@ -554,7 +527,7 @@ it('attests an unmarked Service-only catalog without changing its Aggregate stor
 });
 
 it('attests an unmarked catalog with no owners or affected registrations', async () => {
-  const repo = exports.SystemRepo.getByName('sys_servicePublication');
+  const repo = exports.SystemRepo.getByName('system');
   const spec = makeSystemSpec({
     system: makeSystem({ name: system.name, aggregates: {}, services: {} }),
   });
@@ -568,9 +541,9 @@ it('attests an unmarked catalog with no owners or affected registrations', async
 
 it('rejects the former continuation layout before changing the catalog or ledger', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
-  const systemId = 'sys_servicePublication';
+  const systemId = getInstanceSystemId();
   const api = new SystemApi(systemId);
-  const repo = exports.SystemRepo.getByName(systemId);
+  const repo = exports.SystemRepo.getByName('system');
   const request: Parameters<SystemApi['acceptSystemSpec']>[0] = {
     args: [],
     traceContext: null,
@@ -621,8 +594,8 @@ it.each([
   'rejects a retained SystemSpec with %s before SystemRepo writes storage',
   async conflict => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    const systemId = 'sys_servicePublication';
-    const repo = exports.SystemRepo.getByName(systemId);
+    const systemId = getInstanceSystemId();
+    const repo = exports.SystemRepo.getByName('system');
     const candidate = makeSystemSpec({ system });
     const owner = candidate.services.reservations!;
     const contract = owner.contractVersions.createReservation![1]!;
@@ -712,23 +685,24 @@ it.each([
   },
 );
 
-it('attests the serving runtime for the authenticated System and rejects a different ID', async () => {
-  const api = new SystemApi(config.systemId);
+it('attests the serving runtime using the bound Instance catalog', async () => {
+  const api = new SystemApi(getInstanceSystemId());
   const systemSpec = makeSystemSpec({ system });
-  const repo = env.SYSTEM_REPO.getByName(config.systemId);
+  const repo = env.SYSTEM_REPO.getByName('system');
   expect(
     (await repo.registerSystemSpec({ spec: systemSpec })).result._tag,
   ).toBe('Success');
   expect(
     (
       await api.preflightDeployment({
-        args: [{ systemId: config.systemId, systemSpec }],
+        args: [{ systemSpec }],
         traceContext: null,
       })
     ).result,
   ).toEqual({
     _tag: 'Success',
     success: {
+      systemId: getInstanceSystemId(),
       versionId: env.ZEROSPIN_VERSION_METADATA?.id ?? null,
       bootstrap: false,
       supportsAggregateBranchCheckpoints: true,
@@ -739,21 +713,26 @@ it('attests the serving runtime for the authenticated System and rejects a diffe
       incumbentSystemSpec: systemSpec,
     },
   });
-  expect(
-    (
-      await api.preflightDeployment({
-        args: [{ systemId: 'sys_other', systemSpec }],
-        traceContext: null,
-      })
-    ).result,
-  ).toMatchObject({
+  const quotaError =
+    'Exceeded allowed volume of requests in Durable Objects free tier.';
+  vi.spyOn(SystemRepo.prototype, 'preflightDeployment').mockRejectedValueOnce(
+    new Error(quotaError),
+  );
+  const { result } = await api.preflightDeployment({
+    args: [{ systemSpec }],
+    traceContext: null,
+  });
+  expect(result).toMatchObject({
     _tag: 'Failure',
-    failure: { code: 'zerospin-deployment-system-identity-mismatch' },
+    failure: {
+      code: 'zerospin-deployment-system-repo-unavailable',
+      message: expect.stringContaining(quotaError),
+    },
   });
 });
 
 it('rejects mutation when a deployment request reaches an unexpected Worker version', async () => {
-  const api = new SystemApi(config.systemId);
+  const api = new SystemApi(getInstanceSystemId());
   const request = {
     args: [{ expectedVersionId: 'different-version' }],
     traceContext: null,
@@ -765,14 +744,14 @@ it('rejects mutation when a deployment request reaches an unexpected Worker vers
   expect((await api.acceptSystemSpec(request)).result).toMatchObject(mismatch);
   expect((await api.initialize(request)).result).toMatchObject(mismatch);
 
-  const repo = exports.SystemRepo.getByName(config.systemId);
+  const repo = exports.SystemRepo.getByName('system');
   expect((await repo.initialize('different-version')).result).toMatchObject(
     mismatch,
   );
 });
 
 it('inspects a fresh bootstrap without provisioning it before acceptance', async () => {
-  const repo = exports.SystemRepo.getByName(config.systemId);
+  const repo = exports.SystemRepo.getByName('system');
   const spec = makeSystemSpec({ system });
   await runInDurableObject(repo, async (_incumbent, state) => {
     const { storage } = state;
@@ -813,7 +792,7 @@ it('inspects a fresh bootstrap without provisioning it before acceptance', async
 it.each(['changed RAW selection', 'route-based Actor declaration'])(
   'rejects a retained %s during serving preflight without writes',
   async format => {
-    const repo = exports.SystemRepo.getByName('sys_servicePublication');
+    const repo = exports.SystemRepo.getByName('system');
     const candidate = JSON.parse(JSON.stringify(makeSystemSpec({ system })));
     const db = makeQueryDbVersion({ models: { reservation: reservationV1 } });
     const definition = db.query.reservation
@@ -890,7 +869,7 @@ it.each(['changed RAW selection', 'route-based Actor declaration'])(
 );
 
 it('publishes a compatible Service build and preserves started execution across eviction', async () => {
-  const repo = exports.SystemRepo.getByName(config.systemId);
+  const repo = exports.SystemRepo.getByName('system');
   const spec = makeSystemSpec({ system });
   const release = { serviceName: 'dispatcher', serviceVersion: 1 };
   const first = {
@@ -983,7 +962,7 @@ it('publishes a compatible Service build and preserves started execution across 
 });
 
 it('rejects a populated catalog without its current hash before provisioning storage', async () => {
-  const repo = exports.SystemRepo.getByName(config.systemId);
+  const repo = exports.SystemRepo.getByName('system');
   const spec = makeSystemSpec({ system });
   expect((await repo.registerSystemSpec({ spec })).result._tag).toBe('Success');
   await runInDurableObject(repo, async (incumbent, state) => {
@@ -1005,9 +984,9 @@ it('rejects a populated catalog without its current hash before provisioning sto
 
 it('freezes exact owner Worker pins at SystemSpec acceptance', async () => {
   const spec = makeSystemSpec({ system });
-  const repo = exports.SystemRepo.getByName(config.systemId);
+  const repo = exports.SystemRepo.getByName('system');
   const pin = {
-    systemId: config.systemId,
+    systemId: getInstanceSystemId(),
     release: { serviceName: 'reservations', serviceVersion: 1 },
     specHash: spec.hash,
     versionId: 'accepted-worker-version',
@@ -1038,12 +1017,15 @@ it('freezes exact owner Worker pins at SystemSpec acceptance', async () => {
 });
 
 it('retains complete SystemSpecs, retries the current hash, and refuses to reselect retired Agents', async () => {
-  const systemRepo = exports.SystemRepo.getByName('sys_servicePublication');
+  const systemRepo = exports.SystemRepo.getByName('system');
   const spec = makeSystemSpec({ system });
   expect((await systemRepo.registerSystemSpec({ spec })).result._tag).toBe(
     'Success',
   );
-  await runInDurableObject(systemRepo, ({ db, schema }, { storage }) => {
+  await evictDurableObject(systemRepo);
+  await runInDurableObject(systemRepo, async ({ db, schema }, { storage }) => {
+    expect(storage.kv.get(PENDING_OWNER_INITIALIZATION)).toBe(true);
+    expect(await storage.getAlarm()).not.toBeNull();
     const rows = db.select().from(schema.acceptedSystemSpecs).all();
     expect(rows).toHaveLength(1);
     expect(
@@ -1110,7 +1092,7 @@ it('retains complete SystemSpecs, retries the current hash, and refuses to resel
   expect(
     (
       await env.SERVICE_CHAIN.getByName(
-        'sc_sys_servicePublication/dispatcher',
+        `sc_${getInstanceSystemId()}/dispatcher`,
       ).awaitStartup()
     ).result._tag,
   ).toBe('Success');
@@ -1192,7 +1174,7 @@ it('accepts and rereads normalized metadata whose repeated Actor bodies would ex
   expect(Object.keys(owner.actorVersions.viewer ?? {})).toEqual(['1']);
   expect(owner.releases[24]?.models.largeNote).toBe(1);
   expect(owner.releases[24]?.actors.viewer).toBe(1);
-  const systemRepo = exports.SystemRepo.getByName('sys_servicePublication');
+  const systemRepo = exports.SystemRepo.getByName('system');
   expect((await systemRepo.registerSystemSpec({ spec })).result._tag).toBe(
     'Success',
   );
@@ -1226,7 +1208,7 @@ it('registers independent Agents and rejects an unavailable owner binding', () =
 });
 
 it('locks Agent versions while allowing replacement independently of the owner', async () => {
-  const systemRepo = exports.SystemRepo.getByName('sys_servicePublication');
+  const systemRepo = exports.SystemRepo.getByName('system');
   const spec = makeSystemSpec({ system });
   const bundle = spec.aggregates.agentAccount;
   const owner = bundle?.releases[1];
@@ -1237,7 +1219,7 @@ it('locks Agent versions while allowing replacement independently of the owner',
   expect((await systemRepo.registerSystemSpec({ spec })).result._tag).toBe(
     'Success',
   );
-  const second = { ...first, agentVersion: 2, sessionName: 'expiry-v2' };
+  const second = { ...first, agentVersion: 2 };
   const upgradedBody = {
     ...spec,
     aggregates: {
@@ -1301,7 +1283,7 @@ it('locks Agent versions while allowing replacement independently of the owner',
           ...upgraded.aggregates.agentAccount.agentVersions,
           aggregateExpiry: {
             ...upgraded.aggregates.agentAccount.agentVersions.aggregateExpiry,
-            2: { ...second, sessionName: 'changed' },
+            2: { ...second, wakeRules: {} },
           },
         },
         releases: { 1: owner },
@@ -1342,7 +1324,7 @@ it('locks Agent versions while allowing replacement independently of the owner',
 });
 
 it('rejects malformed metadata and mismatching content hashes without accepting a snapshot', async () => {
-  const systemRepo = exports.SystemRepo.getByName('sys_servicePublication');
+  const systemRepo = exports.SystemRepo.getByName('system');
   const spec = makeSystemSpec({ system });
   const owner = spec.services.reservations;
   const service = owner?.releases[1];
@@ -1401,7 +1383,7 @@ it('rejects malformed metadata and mismatching content hashes without accepting 
 });
 
 it('compares historical model, contract, Actor and release-binding facts against every retained snapshot atomically', async () => {
-  const systemRepo = exports.SystemRepo.getByName('sys_servicePublication');
+  const systemRepo = exports.SystemRepo.getByName('system');
   const spec = makeSystemSpec({
     system: makeSystem({
       name: system.name,
@@ -1589,11 +1571,11 @@ it('compares historical model, contract, Actor and release-binding facts against
 });
 
 it('gates physical registration by hash and records Aggregate membership during activation', async () => {
-  const systemRepo = exports.SystemRepo.getByName('sys_servicePublication');
+  const systemRepo = exports.SystemRepo.getByName('system');
   const spec = makeSystemSpec({ system });
   const registration: IRepoRegistration = {
     repoType: 'AggregateChain',
-    repoName: 'ac_sys_servicePublication/acc_spec/account',
+    repoName: `ac_${getInstanceSystemId()}/acc_spec/account`,
     tableNames: ['commands'],
   };
   expect(
@@ -1707,8 +1689,8 @@ it('gates physical registration by hash and records Aggregate membership during 
   registerAggregate.mockRestore();
 });
 
-it('issues hash-only tickets for four authored admission kinds and validates before generating a secret', async () => {
-  const systemRepo = exports.SystemRepo.getByName('sys_servicePublication');
+it('issues hash-only tickets for both Actor families and validates before generating a secret', async () => {
+  const systemRepo = exports.SystemRepo.getByName('system');
   const candidate = makeSystemSpec({
     system: makeSystem({ name: 'otherCandidate', aggregates: {} }),
   });
@@ -1718,9 +1700,7 @@ it('issues hash-only tickets for four authored admission kinds and validates bef
   const randomBeforeAcceptance = vi.spyOn(crypto, 'getRandomValues');
   for (const [admission, code] of [
     [aggregateActorAdmission, 'system-spec-not-accepted'],
-    [aggregateAgentAdmission, 'system-spec-not-accepted'],
     [serviceActorAdmission, 'system-spec-not-accepted'],
-    [serviceAgentAdmission, 'system-spec-not-accepted'],
   ] as const) {
     expect(
       (await systemRepo.createSessionWebSocketTicket({ admission })).result,
@@ -1748,12 +1728,7 @@ it('issues hash-only tickets for four authored admission kinds and validates bef
     startedAt: number;
     endedAt: number;
   }[] = [];
-  for (const admission of [
-    aggregateActorAdmission,
-    aggregateAgentAdmission,
-    serviceActorAdmission,
-    serviceAgentAdmission,
-  ]) {
+  for (const admission of [aggregateActorAdmission, serviceActorAdmission]) {
     const startedAt = Date.now();
     const reply = await systemRepo.createSessionWebSocketTicket({ admission });
     if (reply.result._tag !== 'Success') {
@@ -1800,7 +1775,7 @@ it('issues hash-only tickets for four authored admission kinds and validates bef
         .from(schema.sessionWebSocketTickets)
         .orderBy(schema.sessionWebSocketTickets.ticketHash)
         .all();
-      expect(rows).toHaveLength(4);
+      expect(rows).toHaveLength(2);
       for (const { ticket, admission, startedAt, endedAt } of issued) {
         expect(ticket).toMatch(/^[A-Za-z0-9_-]{43}$/u);
         const digest = await crypto.subtle.digest(
@@ -1834,12 +1809,6 @@ it('issues hash-only tickets for four authored admission kinds and validates bef
         expect(decoded.admission).not.toHaveProperty('agentName');
         expect(decoded.admission).not.toHaveProperty('agentVersion');
         expect(decoded.admission).not.toHaveProperty('origin');
-        if (
-          decoded.admission.kind === 'aggregateAgent' ||
-          decoded.admission.kind === 'serviceAgent'
-        ) {
-          expect(decoded.admission).not.toHaveProperty('claims');
-        }
       }
       return rows;
     },
@@ -1865,18 +1834,6 @@ it('issues hash-only tickets for four authored admission kinds and validates bef
           sessionName: '',
         },
       },
-      code: 'session-websocket-admission-invalid',
-    },
-    {
-      admission: { ...aggregateAgentAdmission, nodeId: null },
-      code: 'session-websocket-admission-invalid',
-    },
-    {
-      admission: { ...serviceAgentAdmission, nodeId: null },
-      code: 'session-websocket-admission-invalid',
-    },
-    {
-      admission: { ...serviceAgentAdmission, nodeId: '' },
       code: 'session-websocket-admission-invalid',
     },
     {
@@ -1906,17 +1863,6 @@ it('issues hash-only tickets for four authored admission kinds and validates bef
     },
     {
       admission: {
-        ...aggregateActorAdmission,
-        aggregateSessionLock: aggregateAgentAdmission.aggregateSessionLock,
-      },
-      code: 'session-websocket-admission-invalid',
-    },
-    {
-      admission: { ...serviceAgentAdmission, serviceVersion: 2 },
-      code: 'service-agent-session-lock-invalid',
-    },
-    {
-      admission: {
         ...serviceActorAdmission,
         serviceSessionLock: {
           ...serviceActorAdmission.serviceSessionLock,
@@ -1930,16 +1876,6 @@ it('issues hash-only tickets for four authored admission kinds and validates bef
         },
       },
       code: 'service-session-lock-unsupported',
-    },
-    {
-      admission: {
-        ...aggregateAgentAdmission,
-        aggregateSessionLock: {
-          ...aggregateAgentAdmission.aggregateSessionLock,
-          contracts: {},
-        },
-      },
-      code: 'session-websocket-admission-invalid',
     },
   ];
   for (const { admission, code } of invalid) {
@@ -1969,7 +1905,7 @@ it('issues hash-only tickets for four authored admission kinds and validates bef
 });
 
 it('rolls back expiry cleanup with failed issuance and spends a retained ticket once after reconstruction', async () => {
-  const systemRepo = exports.SystemRepo.getByName('sys_servicePublication');
+  const systemRepo = exports.SystemRepo.getByName('system');
   expect(
     (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
       .result._tag,
@@ -2102,7 +2038,7 @@ it('rolls back expiry cleanup with failed issuance and spends a retained ticket 
 });
 
 it('burns tickets at their exact deadline and before rejecting malformed or mismatched retained admissions', async () => {
-  const systemRepo = exports.SystemRepo.getByName('sys_servicePublication');
+  const systemRepo = exports.SystemRepo.getByName('system');
   expect(
     (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
       .result._tag,
@@ -2150,8 +2086,8 @@ it('burns tickets at their exact deadline and before rejecting malformed or mism
     { retainedAdmission: '{', code: 'session-websocket-ticket-row-invalid' },
     {
       retainedAdmission: JSON.stringify({
-        ...serviceAgentAdmission,
-        origin: { kind: 'agent', agentName: 'serviceExpiry', agentVersion: 1 },
+        ...serviceActorAdmission,
+        unrecognized: true,
       }),
       code: 'session-websocket-ticket-row-invalid',
     },

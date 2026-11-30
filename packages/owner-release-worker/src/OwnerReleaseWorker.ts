@@ -22,6 +22,7 @@ import {
   OwnerOperationRequestSchema,
 } from '@zerospin/system-worker/ownerOperations/ownerOperationSchema';
 import { runWorkerInvocation } from '@zerospin/system-worker/runWorkerInvocation/runWorkerInvocation';
+import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import { deserialize, serialize } from 'capnweb';
 import { env } from 'cloudflare:workers';
 import * as Cause from 'effect/Cause';
@@ -38,8 +39,9 @@ const decodeOwnerOperation = Schema.decodeUnknownSync(
 export function readOwnerReleaseIdentity(
   config: IOwnerReleaseWorkerConfig,
   expectedRelease: IOwnerRelease,
+  systemId = getInstanceSystemId(),
 ): IOwnerReleaseIdentity | undefined {
-  const { systemId, systemSpecHash } = config;
+  const { systemSpecHash } = config;
   const release = decodeRelease(Reflect.get(env, 'ZEROSPIN_OWNER_RELEASE'), {
     onExcessProperty: 'error',
   });
@@ -47,7 +49,6 @@ export function readOwnerReleaseIdentity(
   if (
     !systemId ||
     !/^[a-f0-9]{64}$/u.test(systemSpecHash) ||
-    env.ZEROSPIN_SYSTEM_ID !== systemId ||
     release._tag === 'None' ||
     !versionId
   ) {

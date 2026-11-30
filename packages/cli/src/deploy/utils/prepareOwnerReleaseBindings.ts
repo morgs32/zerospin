@@ -50,6 +50,7 @@ export interface IServiceBinding {
 const prepareOwnerReleaseWorker = makeFn('prepareOwnerReleaseWorker')(
   function* (
     workspace: IWranglerDeploymentWorkspace,
+    systemId: string,
     loaded: ILoadedOwnerRelease,
     binding: IServiceBinding,
     predecessorBinding: IServiceBinding | undefined,
@@ -58,7 +59,6 @@ const prepareOwnerReleaseWorker = makeFn('prepareOwnerReleaseWorker')(
     const { project } = workspace;
     const { release } = loaded;
     const { generatedConfig } = project;
-    const systemId = generatedConfig.vars.ZEROSPIN_SYSTEM_ID;
     const configPath = path.join(
       workspace.directory,
       `${binding.service}.json`,
@@ -73,7 +73,7 @@ const prepareOwnerReleaseWorker = makeFn('prepareOwnerReleaseWorker')(
               ? project.aggregateReleaseWorkerMain
               : project.serviceReleaseWorkerMain,
           stable: generatedConfig,
-          config: { systemId, wrangler: project.applicationBindings },
+          config: { wrangler: project.applicationBindings },
         }),
       catch: cause =>
         makeZerospinError({
@@ -82,23 +82,8 @@ const prepareOwnerReleaseWorker = makeFn('prepareOwnerReleaseWorker')(
           cause: prettyUnknownFailure(cause),
         }),
     });
-    const javascript = yield* Effect.tryPromise({
-      try: () =>
-        compileWorker({
-          projectDirectory: project.cwd,
-          entrypoint: config.main,
-          workerName: binding.service,
-        }),
-      catch: cause =>
-        makeZerospinError({
-          code: 'zerospin-worker-build-failed',
-          message: `Could not compile ${binding.service}.`,
-          cause: prettyUnknownFailure(cause),
-        }),
-    });
     yield* Effect.tryPromise({
       try: async () => {
-        await fs.writeFile(config.main, javascript, { mode: 0o600 });
         const services =
           predecessorBinding === undefined
             ? config.services
@@ -313,6 +298,22 @@ const prepareOwnerReleaseWorker = makeFn('prepareOwnerReleaseWorker')(
             '.',
         });
       }
+      yield* Effect.tryPromise({
+        try: async () => {
+          const javascript = await compileWorker({
+            projectDirectory: project.cwd,
+            entrypoint: config.main,
+            workerName: binding.service,
+          });
+          await fs.writeFile(config.main, javascript, { mode: 0o600 });
+        },
+        catch: cause =>
+          makeZerospinError({
+            code: 'zerospin-worker-build-failed',
+            message: 'Could not compile ' + binding.service,
+            cause: prettyUnknownFailure(cause),
+          }),
+      });
       const args = ['deploy', '--tag', workspace.runId];
       if (workspace.ownerTelemetrySecretsPath !== undefined) {
         args.push('--secrets-file', workspace.ownerTelemetrySecretsPath);
@@ -321,7 +322,11 @@ const prepareOwnerReleaseWorker = makeFn('prepareOwnerReleaseWorker')(
         specHash: project.systemSpec.hash,
         releaseSpec: loaded.releaseSpec,
       };
-      yield* record.write({ runId: workspace.runId, systemId, owner });
+      yield* record.write({
+        runId: workspace.runId,
+        instanceId: project.instanceId,
+        owner,
+      });
       const versionId = yield* publishWranglerWorkerVersion(
         ownerWorkspace,
         args,
@@ -394,6 +399,7 @@ export const prepareOwnerReleaseBindings = makeFn(
 )(function* (
   workspace: IWranglerDeploymentWorkspace,
   originalBindings: readonly IWorkerVersionBinding[],
+  systemId: string,
   acceptedPins: ReadonlyMap<string, IOwnerReleaseIdentity>,
 ) {
   if (
@@ -496,6 +502,7 @@ export const prepareOwnerReleaseBindings = makeFn(
     }
     const publication = yield* prepareOwnerReleaseWorker(
       workspace,
+      systemId,
       loaded,
       binding,
       predecessorBinding,

@@ -8,6 +8,7 @@ import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import type { IRepoTableData } from '@zerospin/core/system/types';
 import type { IRpcEnvelope } from '@zerospin/logger';
 import { makeDrizzleSchemaFromTable } from '@zerospin/shapes';
+import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import {
   evictDurableObject,
   reset,
@@ -54,7 +55,7 @@ declare global {
 }
 
 const key = {
-  systemId: 'sys_servicePublication',
+  systemId: getInstanceSystemId(),
   serviceName: 'reservations',
   serviceVersion: 1,
   actorName: 'capabilityViewer',
@@ -135,9 +136,9 @@ beforeEach(async () => {
     Effect.runSync(serviceActorVersionChainNameUtils.makeName(key)),
   );
   source = env.SERVICE_CHAIN.getByName(
-    'sc_sys_servicePublication/reservations',
+    `sc_${getInstanceSystemId()}/reservations`,
   );
-  const systemRepo = env.SYSTEM_REPO.getByName(key.systemId);
+  const systemRepo = env.SYSTEM_REPO.getByName('system');
   expect(
     (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
       .result._tag,
@@ -372,9 +373,7 @@ it('replays a Service command published between ready and resume before the firs
 });
 
 it('authenticates read-only Service claims before issuing and forwarding one exact socket admission', async () => {
-  const systemRepo = env.ACTOR_CONNECTION_TEST_SYSTEM_REPO.getByName(
-    key.systemId,
-  );
+  const systemRepo = env.ACTOR_CONNECTION_TEST_SYSTEM_REPO.getByName('system');
   const actor =
     system.services.reservations.releases[1].actors.authenticatedViewer;
   const authenticatedKey = {
@@ -560,7 +559,11 @@ it('authenticates read-only Service claims before issuing and forwarding one exa
     replaced: [retiredHistoryId],
   };
   env.ZEROSPIN_LOCAL_DEVELOPMENT = 'true';
-  env.ZEROSPIN_DEV_HISTORY = JSON.stringify(developmentHistory);
+  env.ZEROSPIN_DEV_HISTORY = JSON.stringify({
+    systemName: system.name,
+    id: developmentHistory.id,
+    replaced: developmentHistory.replaced,
+  });
   try {
     const spec = makeSystemSpec({ system });
     env.ZEROSPIN_DEV_STARTUP_SPEC_HASH = spec.hash;
@@ -707,9 +710,7 @@ it('authenticates read-only Service claims before issuing and forwarding one exa
 });
 
 it('preserves tickets before route admission and burns them before failed downstream upgrades', async () => {
-  const systemRepo = env.ACTOR_CONNECTION_TEST_SYSTEM_REPO.getByName(
-    key.systemId,
-  );
+  const systemRepo = env.ACTOR_CONNECTION_TEST_SYSTEM_REPO.getByName('system');
   const admission = {
     kind: 'serviceActor' as const,
     nodeId: null,

@@ -57,7 +57,6 @@ export class AggregateActorVersionArchive extends makeMigratableDORepo(
   DurableObject<Cloudflare.Env>,
   {
     repoType: 'AggregateActorVersionArchive',
-    getConfiguredSystemId: authoredReleaseRepoRuntime.getConfiguredSystemId,
     getSystemSpecHash: authoredReleaseRepoRuntime.getSystemSpecHash,
     get managedRuntime() {
       return authoredReleaseRepoRuntime.managedRuntime;

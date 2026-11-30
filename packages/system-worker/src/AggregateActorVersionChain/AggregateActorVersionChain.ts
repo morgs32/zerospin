@@ -34,7 +34,6 @@ export class AggregateActorVersionChain extends makeMigratableDORepo(
   Server<Cloudflare.Env>,
   {
     repoType: 'AggregateActorVersionChain',
-    getConfiguredSystemId: authoredReleaseRepoRuntime.getConfiguredSystemId,
     getSystemSpecHash: authoredReleaseRepoRuntime.getSystemSpecHash,
     get managedRuntime() {
       return authoredReleaseRepoRuntime.managedRuntime;
@@ -131,7 +130,7 @@ export class AggregateActorVersionChain extends makeMigratableDORepo(
   }
 
   getBrowserCommands(
-    props: Omit<IAggregateExecutionReplayProps, 'db' | 'history'>,
+    props: Omit<IAggregateExecutionReplayProps, 'db' | 'key' | 'history'>,
   ): Promise<IExecutionBrowserCommandsRpc>;
 
   getBrowserCommands(

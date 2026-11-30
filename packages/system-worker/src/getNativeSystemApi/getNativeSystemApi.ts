@@ -121,18 +121,6 @@ export function getNativeSystemApi(systemId: ISystemId): ISystemApi {
         invoke('makeSystemSpec', traceContext =>
           api.makeSystemSpec({ args: [], traceContext }),
         ),
-      openAggregateAgentSession: request =>
-        invoke('openAggregateAgentSession', traceContext =>
-          api.openAggregateAgentSession({ args: [request], traceContext }),
-        ),
-      openServiceAgentSession: request =>
-        invoke('openServiceAgentSession', traceContext =>
-          api.openServiceAgentSession({ args: [request], traceContext }),
-        ),
-      getAgentAggregateIds: query =>
-        invoke('getAgentAggregateIds', traceContext =>
-          api.getAgentAggregateIds({ args: [query], traceContext }),
-        ),
     },
   });
 }

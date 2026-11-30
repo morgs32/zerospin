@@ -22,6 +22,7 @@ import {
   validateNativeAggregateAdmission,
 } from '@zerospin/system-worker/ownerOperations/validateReleaseAdmission';
 import { makeWorkerRpcEnvelope } from '@zerospin/system-worker/runWorkerInvocation/runWorkerInvocation';
+import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import { deserialize } from 'capnweb';
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
@@ -125,7 +126,7 @@ export function makeAggregateReleaseWorker(
     }) {
       if (
         readOwnerReleaseIdentity(config, expectedRelease) === undefined ||
-        key.systemId !== config.systemId ||
+        key.systemId !== getInstanceSystemId() ||
         key.aggregateName !== release.name ||
         key.aggregateVersion !== release.version
       ) {

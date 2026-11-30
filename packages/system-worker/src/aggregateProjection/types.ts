@@ -1,6 +1,5 @@
 import type { IAggregateExposedCommand } from '@zerospin/core/aggregateSession/types';
 import type { ICommandResolution } from '@zerospin/core/contracts/CommandResolutionSchema';
-import type { IAgentOrigin } from '@zerospin/core/contracts/OriginSchema';
 import type { IErrorJson, IZerospinError } from '@zerospin/error';
 import type { Effect } from 'effect';
 
@@ -11,7 +10,7 @@ import type { IFanoutSubscriberCapability } from '../makeFanoutSubscriber/makeFa
 import type { applyEvaluatedCommands } from './applyEvaluatedCommands/applyEvaluatedCommands.js';
 
 export type IAggregateProjectionSubscriber = IFanoutSubscriberCapability<
-  'actorVersionChainFanout' | 'agentVersionChainFanout',
+  'actorVersionChainFanout',
   IEvaluatedAggregateCommand,
   Effect.Error<ReturnType<typeof applyEvaluatedCommands>>,
   IZerospinError<'repo-key-encode-failed'>,
@@ -32,15 +31,6 @@ export type IAggregateActorProjectionSnapshotRequest = {
   actorName: string;
   actorVersion: number;
   claims: Readonly<Record<string, unknown>>;
-  sessionName: string;
-  nodeId: string | null;
-};
-
-/** Authenticated snapshot request against one exact Agent projection. */
-export type IAggregateAgentProjectionSnapshotRequest = {
-  aggregateId: string;
-  aggregateName: string;
-  origin: IAgentOrigin;
   sessionName: string;
   nodeId: string | null;
 };

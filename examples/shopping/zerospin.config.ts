@@ -4,7 +4,6 @@ import { system } from './src/zerospin/system';
 
 export default sdk.makeConfig({
   system,
-  systemId: 'sys_shopping_20260907_pinned_replicas',
   ...(process.env['ZEROSPIN_TELEMETRY'] === '1'
     ? {
         telemetry: {

@@ -35,13 +35,13 @@ export const getRepoRegistrations = makeFn('SystemRepo.getRepoRegistrations')(
     repoType: IRepoType;
     systemId: string;
   }) {
-    const { db, repoTable, repoType, systemId } = props;
+    const { db, repoTable, repoType } = props;
     // 1 — the singleton owns its exact address and current fixed table schema
     if (repoType === 'SystemRepo') {
       return [
         {
           repoType,
-          repoName: systemId,
+          repoName: 'system',
           tableNames: Object.values(
             mapValues(systemRepoDbConfig.schema, getTableName),
           ),

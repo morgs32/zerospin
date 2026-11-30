@@ -10,7 +10,6 @@ export const projectionReader = makeServiceAgentRelease({
   serviceVersion: 1,
   agentName: 'projectionReader',
   agentVersion: 1,
-  sessionName: 'reader',
   db: reservationQueries,
   contracts: {},
   selections: {

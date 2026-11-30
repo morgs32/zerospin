@@ -10,10 +10,7 @@ export class AggregateAgentVersionRepos extends Context.Service<
     getRepo: (
       props: Parameters<typeof AggregateAgentVersionRepo.getRepo>[0],
     ) => Effect.Effect<
-      Pick<
-        AggregateAgentVersionRepo,
-        'getRepoTableRows' | 'getSnapshot' | 'synchronizeSelectedHistory'
-      >,
+      Pick<AggregateAgentVersionRepo, 'getRepoTableRows' | 'getNodeSnapshot'>,
       Effect.Error<ReturnType<typeof AggregateAgentVersionRepo.getRepo>>
     >;
   }

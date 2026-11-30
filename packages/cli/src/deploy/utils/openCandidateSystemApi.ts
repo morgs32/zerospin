@@ -116,11 +116,7 @@ export function readOwnerReleaseBinding(
         await response.json(),
         { onExcessProperty: 'error' },
       );
-      if (
-        identity.systemId !==
-          workspace.project.generatedConfig.vars.ZEROSPIN_SYSTEM_ID ||
-        getOwnerReleaseBindingName(identity.release) !== bindingName
-      ) {
+      if (getOwnerReleaseBindingName(identity.release) !== bindingName) {
         throw new Error('The binding did not attest the exact owner release');
       }
       return identity;

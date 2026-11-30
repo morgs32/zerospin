@@ -1,6 +1,7 @@
 import { makeNodeCommandId } from '@zerospin/core/contracts/commandIds';
 import { EncodedServiceCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
+import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import {
   createExecutionContext,
   evictDurableObject,
@@ -44,7 +45,7 @@ declare global {
 }
 
 const fixture = {
-  systemId: 'sys_servicePublication',
+  systemId: getInstanceSystemId(),
   serviceName: 'reservations',
   serviceVersion: 1,
 } as const;
@@ -71,7 +72,7 @@ const getHistory = () =>
   Effect.runPromise(getServiceVersionChain({ key: fixture }));
 const getRepoControl = () =>
   env.EXTERNAL_DELIVERY_V1_REPO.getByName(
-    'svr_sys_servicePublication/reservations/1',
+    `svr_${getInstanceSystemId()}/reservations/1`,
   );
 const getReservationWorkRequests = () =>
   olderControls().getReservationWorkRequests();
@@ -98,7 +99,7 @@ const getMaterialization = async (
 beforeEach(async () => {
   await reset();
   await resetControls();
-  const systemRepo = env.SYSTEM_REPO.getByName('sys_servicePublication');
+  const systemRepo = env.SYSTEM_REPO.getByName('system');
   if (env.PINNED_OLDER_SERVICE_REPO !== undefined) {
     expect(
       (
@@ -114,7 +115,7 @@ beforeEach(async () => {
   ).toBe('Success');
   expect((await systemRepo.initialize()).result._tag).toBe('Success');
   const source = env.SERVICE_CHAIN.getByName(
-    'sc_sys_servicePublication/reservations',
+    `sc_${getInstanceSystemId()}/reservations`,
   );
   expect((await source.executeCommandsThrough(0)).result._tag).toBe('Success');
   await runDurableObjectAlarm(source);
@@ -129,7 +130,7 @@ afterEach(async () => {
 
 it('records the ordinary continuation refusal as its own outcome', async () => {
   const source = env.SERVICE_CHAIN.getByName(
-    'sc_sys_servicePublication/reservations',
+    `sc_${getInstanceSystemId()}/reservations`,
   );
   await runInDurableObject(source, ({ db, schema }) => {
     db.insert(schema.externalOperationOutbox)
@@ -173,7 +174,7 @@ it('records the ordinary continuation refusal as its own outcome', async () => {
 
 it('recovers an invalid mapped payload without repeating its request or mapper', async () => {
   const source = env.SERVICE_CHAIN.getByName(
-    'sc_sys_servicePublication/reservations',
+    `sc_${getInstanceSystemId()}/reservations`,
   );
   const archive = await Effect.runPromise(
     getServiceVersionArchive({ key: { ...fixture, firstServiceIndex: 1 } }),
@@ -281,7 +282,7 @@ it('settles independent requests after finalizers and retries retained observati
   ]);
   vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 86_400_000);
   let source = env.SERVICE_CHAIN.getByName(
-    'sc_sys_servicePublication/reservations',
+    `sc_${getInstanceSystemId()}/reservations`,
   );
   const firstId = 'cmd_external_1';
   const secondId = 'cmd_external_2';
@@ -378,7 +379,7 @@ it('settles independent requests after finalizers and retries retained observati
   });
   await evictDurableObject(source);
   source = env.SERVICE_CHAIN.getByName(
-    'sc_sys_servicePublication/reservations',
+    `sc_${getInstanceSystemId()}/reservations`,
   );
   await runInDurableObject(source, async instance => {
     const { db, schema } = instance;
@@ -426,7 +427,7 @@ it('settles independent requests after finalizers and retries retained observati
 
 it('records request, response and timeout failures only after request finalizers finish', async () => {
   const source = env.SERVICE_CHAIN.getByName(
-    'sc_sys_servicePublication/reservations',
+    `sc_${getInstanceSystemId()}/reservations`,
   );
   await runInDurableObject(source, ({ db, schema }) => {
     db.insert(schema.externalOperationOutbox)
@@ -513,7 +514,7 @@ it('retains unavailable exact release, contract and payload without falling back
   const now = Date.now() + 86_400_000;
   vi.spyOn(Date, 'now').mockReturnValue(now);
   const source = env.SERVICE_CHAIN.getByName(
-    'sc_sys_servicePublication/reservations',
+    `sc_${getInstanceSystemId()}/reservations`,
   );
   const original = await runInDurableObject(source, ({ db, schema }) => {
     // Keep recovery from consuming the request before the unavailable-code checks begin.
@@ -605,7 +606,7 @@ const authoredReservationWork = (
 
 it('recovers an authored external request across original receipt, observation admission and external command commit failures', async () => {
   let source = env.SERVICE_CHAIN.getByName(
-    'sc_sys_servicePublication/reservations',
+    `sc_${getInstanceSystemId()}/reservations`,
   );
   const repoControl = getRepoControl();
   let repo = await getRepo();
@@ -820,7 +821,7 @@ it('recovers an authored external request across original receipt, observation a
   });
   await evictDurableObject(source);
   source = env.SERVICE_CHAIN.getByName(
-    'sc_sys_servicePublication/reservations',
+    `sc_${getInstanceSystemId()}/reservations`,
   );
   await expect
     .poll(
@@ -920,7 +921,7 @@ it('recovers an authored external request across original receipt, observation a
 
 it('admits a successful ordinary continuation for a recorded provider failure', async () => {
   const source = env.SERVICE_CHAIN.getByName(
-    'sc_sys_servicePublication/reservations',
+    `sc_${getInstanceSystemId()}/reservations`,
   );
   const repo = await getRepo();
   const history = await getHistory();
@@ -1028,19 +1029,19 @@ test.skipIf(env.PINNED_OLDER_SERVICE_REPO === undefined)(
   'replays source-validated continuations across independently pinned Service releases',
   async () => {
     const source = env.SERVICE_CHAIN.getByName(
-      'sc_sys_servicePublication/reservations',
+      `sc_${getInstanceSystemId()}/reservations`,
     );
     const older = env.PINNED_OLDER_SERVICE_REPO.getByName(
-      'svr_sys_servicePublication/reservations/1',
+      `svr_${getInstanceSystemId()}/reservations/1`,
     );
     const newer = env.PINNED_NEWER_SERVICE_REPO.getByName(
-      'svr_sys_servicePublication/reservations/2',
+      `svr_${getInstanceSystemId()}/reservations/2`,
     );
     const olderHistory = env.PINNED_OLDER_SERVICE_VERSION_CHAIN.getByName(
-      'svc_sys_servicePublication/reservations/1',
+      `svc_${getInstanceSystemId()}/reservations/1`,
     );
     const newerHistory = env.PINNED_NEWER_SERVICE_VERSION_CHAIN.getByName(
-      'svc_sys_servicePublication/reservations/2',
+      `svc_${getInstanceSystemId()}/reservations/2`,
     );
     const admitReservation = (reservationId: string, expiresAt: number) =>
       source.admitDirectSystemCommand({

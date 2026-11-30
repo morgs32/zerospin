@@ -49,6 +49,7 @@ export const prepareSystemWorkerCandidate = Effect.fn(
   const owners = yield* prepareOwnerReleaseBindings(
     workspace,
     servingBindings,
+    serving.systemId,
     acceptedPins,
   );
   const plans = planAgentWorkers(

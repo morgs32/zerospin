@@ -4,6 +4,7 @@ import { makeDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbCon
 import { makeTable, primitives } from '@zerospin/shapes';
 
 import { actorEnrollmentDbConfig } from '../projection/actorEnrollmentDbConfig.js';
+import { resourceBranchDbConfig } from '../resourceBranch/resourceBranch.js';
 
 const materializationHead = makeTable({
   name: 'materializationHead',
@@ -35,6 +36,7 @@ export const aggregateProjectionDbConfig = makeDbConfig({
 /** Agent resources and checkpoint commit with complete pending public publications. */
 export const aggregateAgentProjectionDbConfig = makeDbConfig({
   tables: {
+    ...resourceBranchDbConfig.tables,
     exposedCommandOutbox: makeTable({
       name: 'exposedCommandOutbox',
       shape: {

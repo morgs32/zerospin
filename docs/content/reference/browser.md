@@ -53,7 +53,7 @@ These six functions are exported by both `@zerospin/sdk/browser` and `@zerospin/
 | `validateServiceSessionCommand`   | Same inputs                          | Synchronous `IResult<void, ...>`; rehearses the bound program without retaining its operations                                  |
 | `makeServiceSessionModelId`       | `{ session, model }`                 | Typed prefixed resource ID from the initialized service session                                                                 |
 
-Standalone sessions use the Aggregate helpers. Agent browser Sessions only observe their exact registered definition's selected resources. Automatic Agent commands are recorded by authored callbacks and delivered by AggregateAgentNodeRepo or ServiceAgentNodeRepo to canonical command execution.
+Standalone sessions use the Aggregate helpers. Agent projections and Nodes run on the backend. Automatic Agent commands are recorded by authored callbacks and delivered by AggregateAgentNodeRepo or ServiceAgentNodeRepo to canonical command execution.
 
 Successful staging returns `sessionId`, `sessionIndex`, immutable input and `stagingOutcome`. It has no canonical `id`. Background handoff records the Node's allocation; the Session keeps its optimistic overlay until a covering Node view installs. Treat canonical command IDs as opaque strings.
 
@@ -84,14 +84,14 @@ identity, full Actor claims, Node and session. Canonical
 
 ## Session definitions
 
-A definition factory validates and captures executable declarations; it does not open storage or start connections. Independently versioned Agent declarations use `makeAggregateAgentRelease` or `makeServiceAgentRelease`; live Agent sessions receive that definition through `agentRelease`.
+A definition factory validates and captures executable declarations; it does not open storage or start connections. Independently versioned Agent declarations use `makeAggregateAgentRelease` or `makeServiceAgentRelease`.
 
 | Export from `@zerospin/browser`  | Configuration                                                                                            | Instance use                                                                                                                |
 | -------------------------------- | -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
 | `makeAggregateSessionDefinition` | Pure System/session name, aggregate name/version, actor name/version, models/contracts and claims schema | Shared executable session definition for tab, Node and worker                                                               |
 | `makeServiceSessionDefinition`   | Pure System/session name, service name/version, actor name/version, models/contracts and claims schema   | Shared executable service session definition for tab, Node and worker                                                       |
-| `makeAggregateAgentRelease`      | `{ agentName, agentVersion, sessionName, db, selections, contracts, ...ownerBinding }`                   | Register in `aggregateAgents` with its exact Aggregate name/version; observe with explicit Aggregate identity and bootstrap |
-| `makeServiceAgentRelease`        | `{ agentName, agentVersion, sessionName, db, selections, contracts, ...ownerBinding }`                   | Register in `serviceAgents` with its exact Service name/version; observe with explicit Service identity and bootstrap       |
+| `makeAggregateAgentRelease`      | `{ agentName, agentVersion, db, selections, contracts, ...ownerBinding }`                   | Register in `aggregateAgents` with its exact Aggregate name/version |
+| `makeServiceAgentRelease`        | `{ agentName, agentVersion, db, selections, contracts, ...ownerBinding }`                   | Register in `serviceAgents` with its exact Service name/version       |
 
 Aggregate, service, and standalone session definitions can compose explicit declaration modules where supported; duplicate names or invalid emitted model scope are rejected. Keep each authored definition in its own file and its application Layer in a separate module.
 
@@ -101,12 +101,11 @@ Connected initialization opens the SharedWorker before authenticated identity di
 
 Backend API URL and publishable key come from the browser Layer; publishable keys use `Redacted.make(value)`. Secret keys belong on the server.
 
-An Agent release is its own session definition. It binds one exact owner name
+An Agent release binds one exact owner name
 and version and declares its view, ordinary contract grants and callbacks.
 Register it with `makeSystem({ aggregateAgents, serviceAgents })`, for example
 `serviceAgents: { promotion: { reservations: { releases: { 1: reservationsAgentV1 }, active: 1 } } }`.
-Omit `active` to stop the Agent Node's automation while keeping the declared
-releases available to exact-version observer sessions.
+Omit `active` to stop the Agent Node's automation.
 The owner's `canonical` history selection remains independent. Agent grants use
 the Agent's own identity and require owner-declared claims-free ordinary contracts.
 
@@ -119,7 +118,7 @@ updates its local installation.
 
 Agent selections use structured conditions over fields in their declared view.
 Relation conditions see the related model’s selected rows. Agent releases reject
-`where.RAW` and cycles between selections. Each entry in `wakeRules` names an existing selection. Its deterministic `wakeAt({ row, db })` calculates a deadline from confirmed selected rows. A child-only update can change its parent’s deadline. The Agent Node runs due wakes independently of browser observation. See [testing authored behavior](/guides/test-authored-behavior).
+`where.RAW` and cycles between selections. Each entry in `wakeRules` names an existing selection. Its deterministic `wakeAt({ row, db })` calculates a deadline from confirmed selected rows. A child-only update can change its parent’s deadline. The Agent Node runs due wakes on the backend. See [testing authored behavior](/guides/test-authored-behavior).
 
 Import an owner contract as a type and use the same reference in the Agent’s `contracts` map and in `stageCommand`. The exact owner release supplies the executable contract. Inside `onWake`, the synchronous query database includes the Agent’s pending optimistic changes.
 
@@ -160,15 +159,6 @@ const agent = makeServiceAgentRelease({
 });
 ```
 
-Applications can explicitly construct transient observers with
-`makeAggregateAgentSession({ agentRelease, aggregateName, aggregateVersion, aggregateId, bootstrap, layer? })`
-or `makeServiceAgentSession({ agentRelease, serviceName, serviceVersion, bootstrap, layer? })`.
-The bootstrap callback supplies a snapshot and WebSocket URL for that exact owner
-binding. Thin sessions expose their Node through the store, lifecycle and
-application execution; Nodes own memory SQLite, observation checkpoints and
-guarded selected views. [Studio](/guides/studio) displays declaration metadata
-and Repo tables without constructing browser Agent sessions.
-
 ### Wire the executable SharedWorker
 
 Export one pure session definition per defining file and import that same object
@@ -192,22 +182,6 @@ Supply a `layer` there when its checked replay needs application services. The
 tab's constructor receives its own application `layer` and the executable
 `?sharedworker&url` import; the domain definition contains neither. See
 [the Tic Tac Toe worker](https://github.com/morgs32/zerospin/blob/main/examples/tic-tac-toe/src/game.node.worker.ts).
-
-Agent name/version derive from `agentRelease`, so neither Session factory accepts a separate `agentName`. `makeAggregateAgentSession` rejects an empty `aggregateId` synchronously before creating its host or acquiring application services and SQLite. Service Agent construction requires no Aggregate ID.
-
-Each Agent Node publishes a current `view` through `node.store.getState()`. That
-view exposes only `readSelection(selection, identity)` for
-synchronous declared selections. It checks lifetime, publication epoch, resource
-availability and exact selection membership; the view exposes no raw database.
-Captured readers become invalid after replacement, terminal revocation or disposal.
-Snapshot installation and each contiguous history page atomically apply selected
-resources and the `aggregateIndex` or `serviceIndex` plus
-`dispositionChainHash` checkpoint. Reconnect retains this in-memory view and
-checkpoint. Agent browser Nodes retain no originating command journal,
-optimistic replay, command submission or wake state. See
-[Agent observation](/guides/studio#observe-an-agent-release).
-
-Agent initialization waits for first validated live replay and publishes Session `status: 'ready'` once for that lifetime. Node `view` and `connection` describe current observation availability. Allowed offline retries keep the last view visibly stale. Failure and disposal revoke guarded readers. Agent browser Sessions retain no originating command journal or pending wakes.
 
 ## Diagnose SharedWorker startup
 
@@ -465,7 +439,7 @@ The same store publishes `status` and `failure: IZerospinError | null`:
 | -------------- | -------------------------------------------------------------------------------------------------- |
 | `idle`         | Constructed; lazy runtime acquisition alone does not initialize it                                 |
 | `initializing` | Initialization is admitted and resources are being acquired                                        |
-| `ready`        | Ordinary sessions publish a usable `initialized` capability; Agent sessions completed first replay |
+| `ready`        | The session publishes a usable `initialized` capability |
 | `disposed`     | Explicit disposal synchronously revoked capability; await disposal for cleanup                     |
 | `failed`       | A terminal error fenced execution and permanently revoked this instance                            |
 
@@ -479,8 +453,6 @@ fences execution and atomically publishes failed status, its error and null
 initialized capability. Runtime reporting preserves the Effect Fail/Die
 distinction and original Exit/Cause. Foreign values become `session-failed` with
 bounded diagnostic cause; existing Zerospin fields are preserved.
-Agent Sessions revoke guarded selected-resource readers immediately. Normal
-disposal detaches the observer Node after its transport and SQLite close.
 
 Every occurrence publishes a fresh error instance. The first terminal occurrence
 remains pinned through cleanup. A failed instance needs a fresh owner; ordinary
@@ -495,7 +467,7 @@ belongs to the nearest app error boundary.
 
 The package's type exports include `IBrowserSession`,
 `IBrowserSessionInitializeOptions`, `IStandaloneSessionInitialization`,
-`IAggregateAgentSession`, `IServiceAgentSession`, `ISessionStatus`,
+`ISessionStatus`,
 `ISessionLifecycleState`, `ISessionFailureReport` and `ISessionFailureReporter`. Infer session types from
 concrete definitions so owner names, model fields and command payloads remain
 checked. The [package barrel](https://github.com/morgs32/zerospin/blob/main/packages/browser/src/index.ts)

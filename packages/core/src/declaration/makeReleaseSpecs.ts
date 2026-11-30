@@ -48,13 +48,7 @@ type IServiceSpecDeclaration = Pick<
 
 type IAgentSpecDeclaration = Pick<
   IAggregateAgentRelease | IServiceAgentRelease,
-  | 'agentName'
-  | 'agentVersion'
-  | 'sessionName'
-  | 'db'
-  | 'contracts'
-  | 'wakeRules'
-  | 'selections'
+  'agentName' | 'agentVersion' | 'db' | 'contracts' | 'wakeRules' | 'selections'
 >;
 
 /** Compile portable owner facts after native declaration validation. */
@@ -119,7 +113,6 @@ function projectAgentFacts(
   return {
     name: agent.agentName,
     agentVersion: agent.agentVersion,
-    sessionName: agent.sessionName,
     selectionSemantics: 'selected-rows' as const,
     contracts: projectSortedRecord(
       agent.contracts,

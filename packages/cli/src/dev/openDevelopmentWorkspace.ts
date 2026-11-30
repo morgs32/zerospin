@@ -35,6 +35,7 @@ import {
 
 import type { IDevelopmentOptions } from './devFn.js';
 import type { loadDevelopmentProject } from './loadDevelopmentProject.js';
+import { makeDevelopmentAgentEntrypoint } from './makeDevelopmentAgentEntrypoint.js';
 import { openDevelopmentStorage } from './openDevelopmentStorage.js';
 import { preflightDevelopmentAggregateBranches } from './preflightDevelopmentAggregateBranches.js';
 import { readDevelopmentOwnerPins } from './readDevelopmentOwnerPins.js';
@@ -80,14 +81,25 @@ async function prepareDevelopmentWorkers(
   const bindingsByRelease = new Map(
     bindings.map(binding => [binding.binding, binding]),
   );
-  const agent = makeAgentWranglerConfig({
-    name: getDevelopmentAgentWorkerName(stable.name),
-    localBindings: developmentAgentBindings,
-    stable,
-    main: require.resolve('@zerospin/agent-worker/AgentWorker'),
-    configModulePath,
-    application: config.wrangler,
-  });
+  const agentMain = path.join(directory, 'AgentWorker.mjs');
+  await fs.writeFile(
+    agentMain,
+    makeDevelopmentAgentEntrypoint(
+      require.resolve('@zerospin/agent-worker/AgentWorker'),
+      configModulePath,
+    ),
+    { mode: 0o600 },
+  );
+  const agent = {
+    ...makeAgentWranglerConfig({
+      name: getDevelopmentAgentWorkerName(stable.name),
+      localBindings: developmentAgentBindings,
+      stable,
+      main: agentMain,
+      application: config.wrangler,
+    }),
+    no_bundle: false,
+  };
   const ownerConfigs = await Promise.all(
     owners.map(async owner => {
       const releaseConfig = await prepareOwnerReleaseWranglerConfig({
@@ -144,7 +156,11 @@ async function prepareDevelopmentWorkers(
     },
     agent: {
       ...agent,
-      services: [...agent.services, ...bindings],
+      services: [
+        ...agent.services,
+        ...bindings,
+        { binding: 'ZEROSPIN_AGENT_WORKER', service: agent.name },
+      ],
     },
     owners: ownerConfigs,
   };
@@ -265,16 +281,20 @@ export const openDevelopmentWorkspace = Effect.fn('openDevelopmentWorkspace')(
             }),
     });
 
-    const storageRoot = path.resolve(
+    const storageParent = path.resolve(
       cwd,
       stateDir ?? path.join(root, 'dev-worker'),
-      encodeURIComponent(config.systemId),
+    );
+    const storageRoot = path.join(
+      storageParent,
+      encodeURIComponent(config.system.name),
     );
     const { history, persistPath } = yield* Effect.tryPromise({
       try: () =>
         openDevelopmentStorage({
           root: storageRoot,
-          systemId: config.systemId,
+          workerName: prepared.workers.system.name,
+          systemName: config.system.name,
           clean,
           sharedR2Root:
             sharedR2 === undefined ? undefined : path.resolve(cwd, sharedR2),
@@ -351,7 +371,7 @@ export const openDevelopmentWorkspace = Effect.fn('openDevelopmentWorkspace')(
       },
       catch: configWriteFailed,
     });
-    const accepted = yield* readDevelopmentOwnerPins(
+    const { accepted, systemId } = yield* readDevelopmentOwnerPins(
       project,
       { configPaths: [bootstrapPath], persistPath, environment, versionId },
       stopped,
@@ -365,7 +385,7 @@ export const openDevelopmentWorkspace = Effect.fn('openDevelopmentWorkspace')(
         getOwnerReleaseBindingName(release),
       ) ?? {
         release,
-        systemId: config.systemId,
+        systemId,
         versionId: randomUUID(),
         specHash: project.systemSpec.hash,
       };

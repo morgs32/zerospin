@@ -15,13 +15,12 @@ import { compileAgentWake, type IAuthoredWakeRules } from './makeAgentWake.ts';
 export type IAgentReleaseProps = Readonly<{
   agentName: string;
   agentVersion: number;
-  sessionName: string;
   db: IAnyQueryDbVersion;
   selections: Readonly<Record<string, QuerySelection>>;
   contracts: IAgentCommandRefs;
 }>;
 
-/** A release is the Agent's session definition; each wake names one selected model. */
+/** Each authored wake names one selected model on this Agent release. */
 export function compileAgentRelease<const PROPS extends IAgentReleaseProps>(
   props: PROPS & {
     wakeRules?: IAuthoredWakeRules<NoInfer<PROPS['db']['models']>>;
@@ -32,7 +31,6 @@ export function compileAgentRelease<const PROPS extends IAgentReleaseProps>(
   }
   if (
     !props.agentName ||
-    !props.sessionName ||
     !Number.isSafeInteger(props.agentVersion) ||
     props.agentVersion < 1
   ) {

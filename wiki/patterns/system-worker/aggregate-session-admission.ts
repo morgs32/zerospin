@@ -14,11 +14,8 @@
  * authorization are independent admission policies; service actor guards remain.
  * Authentication, claims and canonical Actor identity checks do not depend on
  * diagnostic persistence. Optional telemetry preserves the domain result.
- * SystemRepo issues one-use tickets for Aggregate/Service Actors and Agents from
- * complete validated authority: exact owner release, full lock, actual claims or
- * Origin, projection userId and Node binding. Session and Service Actor identity come
- * from the full lock. Agent Node identity binds public observation and resume;
- * Agent sockets neither submit commands nor recover private outcomes.
+ * SystemRepo issues one-use Aggregate and Service Actor tickets from the exact
+ * owner release, declaration lock, verified claims and Node binding.
  * The matching-family DELETE RETURNING spends a ticket before retained-row
  * decoding and forwarding; wrong-family requests retain it. Forwarding removes
  * the URL query and replaces caller internal headers with retained authority.

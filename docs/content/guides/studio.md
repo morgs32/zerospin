@@ -55,35 +55,14 @@ Follow [Render system diagrams](/guides/system-diagrams) to import
 the application's server component or existing data-loading path.
 
 Register independent Agent releases in `aggregateAgents` or `serviceAgents`,
-scoped by owner and Agent name, with a `releases` registry and an optional `active` version. Omit `active` to stop automation while keeping declared releases observable. Each release binds
-one exact owner name/version and serves as its own session definition. Studio
-displays these declarations without opening browser Agent sessions.
+scoped by owner and Agent name, with a `releases` registry and an optional `active` version. Omit `active` to stop automation. Each release binds
+one exact owner name/version. Studio
+displays the registered declarations.
 See [Shopping's registration](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/system.ts).
 
-## Observe an Agent release
+## Inspect an Agent
 
-Applications that need a live public Agent view can explicitly create
-`makeAggregateAgentSession` or `makeServiceAgentSession` from `@zerospin/browser`.
-Supply the registered `agentRelease`, optional application `layer` and a
-`bootstrap` callback returning its snapshot and WebSocket URL. Aggregate
-observation requires `aggregateName`, `aggregateVersion` and a nonempty
-`aggregateId`; Service observation requires `serviceName` and `serviceVersion`.
-The bootstrap and snapshot must match that exact owner binding. These observers are
-separate from the Declaration Board, which displays metadata without opening them.
-
-Await initialization for the first validated replay. Read a declared selection
-through the current `node.store.getState().view` and its
-`readSelection(selection, identity)` method while the view is available, and await `dispose()` when the owning screen closes. The guarded reader
-is revoked when its view is replaced, on terminal failure and on disposal.
-Reconnect preserves the in-memory selected rows and checkpoint; allowed offline
-retry can keep the last view visible with stale connection status.
-
-Browser Agent observation cannot stage commands or schedule wakes. Authored
-wake callbacks execute in AggregateAgentNodeRepo or
-ServiceAgentNodeRepo. Opening or closing an observer does not start or stop them.
-The Agent release declares its own command grants and exact owner binding.
-See [the browser reference](/reference/browser#session-definitions) for the
-observation surface and lifetime rules.
+The Declaration Board shows the Agent’s selected release and its owner. In Cloud Studio’s Repos tab, open the corresponding Agent VersionRepo to inspect its materialized resources and checkpoint. The Agent Node Repo owns execution and pending wakes. [Checkpointed Agent initialization](/handbook/checkpointed-agent-initialization)
 
 ## Project Studio commands
 

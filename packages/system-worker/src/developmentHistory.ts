@@ -1,4 +1,4 @@
-import { DevelopmentHistorySchema } from '@zerospin/core/Node/DevelopmentHistorySchema';
+import { LocalDevelopmentHistorySchema } from '@zerospin/core/Node/DevelopmentHistorySchema';
 import { makeZerospinError } from '@zerospin/error';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
@@ -6,9 +6,10 @@ import * as Schema from 'effect/Schema';
 
 import { getSystemSpec } from './getSystemSpec/getSystemSpec.js';
 import { SystemRepos } from './repoServices/SystemRepos.js';
+import { getInstanceSystemId } from './workerConfiguration/getInstanceSystemId.js';
 
 const decodeHistory = Schema.decodeUnknownSync(
-  Schema.fromJsonString(DevelopmentHistorySchema),
+  Schema.fromJsonString(LocalDevelopmentHistorySchema),
 );
 
 /** Expose only the local CLI's history for the authenticated System. */
@@ -21,10 +22,13 @@ export function readDevelopmentHistory(systemId: string) {
     return undefined;
   }
   const history = decodeHistory(env.ZEROSPIN_DEV_HISTORY);
-  if (history.systemId !== systemId || systemId !== env.ZEROSPIN_SYSTEM_ID) {
+  if (
+    history.systemName !== env.ZEROSPIN_SYSTEM_NAME ||
+    systemId !== getInstanceSystemId()
+  ) {
     throw makeZerospinError('node-development-history-mismatch');
   }
-  return history;
+  return { id: history.id, replaced: history.replaced, systemId };
 }
 
 /** Session admission may race the CLI that accepts a freshly cleaned System's spec. */
@@ -32,9 +36,9 @@ export const requireDevelopmentSystemReady = Effect.fn(
   'requireDevelopmentSystemReady',
 )(function* () {
   const hash = env.ZEROSPIN_DEV_STARTUP_SPEC_HASH;
-  if (!hash || !readDevelopmentHistory(env.ZEROSPIN_SYSTEM_ID)) return;
+  if (!hash || !readDevelopmentHistory(getInstanceSystemId())) return;
   const repo = yield* (yield* SystemRepos).getRepo({
-    key: { systemId: env.ZEROSPIN_SYSTEM_ID },
+    key: { systemId: getInstanceSystemId() },
   });
   const executing = yield* getSystemSpec();
   if (yield* Effect.promise(() => repo.hasAcceptedSystemSpec(executing.hash))) {

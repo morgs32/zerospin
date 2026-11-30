@@ -16,6 +16,7 @@ import {
   toOtlpSpanId,
   toOtlpTraceId,
 } from '../exportTelemetryBatch/makeOtlpTelemetryBatch.js';
+import { getInstanceSystemId } from '../workerConfiguration/getInstanceSystemId.js';
 import { readAuthoredWorkerConfig } from '../workerConfiguration/workerConfiguration.js';
 import { WorkerTelemetry } from '../WorkerTelemetry/WorkerTelemetry.js';
 
@@ -85,7 +86,7 @@ export const WorkerTelemetryLive = Layer.succeed(WorkerTelemetry, {
             serviceName:
               env.ZEROSPIN_SYSTEM_NAME ??
               configured?.system.name ??
-              env.ZEROSPIN_SYSTEM_ID,
+              getInstanceSystemId(),
           }),
           tracesEndpoint: otlp.tracesEndpoint,
           logsEndpoint: otlp.logsEndpoint,

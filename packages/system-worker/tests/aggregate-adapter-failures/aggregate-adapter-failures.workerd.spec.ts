@@ -18,6 +18,7 @@ import { System } from '@zerospin/core/system/System';
 import { ContractError, makeZerospinError } from '@zerospin/error';
 import * as shapeIds from '@zerospin/shapes';
 import { primitives } from '@zerospin/shapes';
+import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import {
   abortAllDurableObjects,
   createExecutionContext,
@@ -102,9 +103,10 @@ afterEach(async () => {
 });
 
 it('replays an ordinary payment continuation across independently pinned Aggregate owner Workers', async () => {
-  const { system: pinnedSystem, systemId } = pinnedStableConfig();
+  const { system: pinnedSystem } = pinnedStableConfig();
+  const systemId = getInstanceSystemId();
   const olderSystem = pinnedOlderConfig().system;
-  const systemRepo = env.PINNED_SYSTEM_REPO.getByName(systemId);
+  const systemRepo = env.PINNED_SYSTEM_REPO.getByName('system');
   expect(
     (
       await systemRepo.registerSystemSpec({
@@ -630,16 +632,16 @@ it('replays an ordinary payment continuation across independently pinned Aggrega
 it('replays saved Game positions through the newer writer without changing history or producing more external work', async () => {
   expect(
     (
-      await env.SYSTEM_REPO.getByName(
-        'sys_servicePublication',
-      ).registerSystemSpec({ spec: makeSystemSpec({ system }) })
+      await env.SYSTEM_REPO.getByName('system').registerSystemSpec({
+        spec: makeSystemSpec({ system }),
+      })
     ).result._tag,
   ).toBe('Success');
   const original = env.AGGREGATE_VERSION_REPO.getByName(
-    'avr_sys_servicePublication/player.replay/game/2',
+    `avr_${getInstanceSystemId()}/player.replay/game/2`,
   );
   const parallel = env.GAME_REPLAY_WRITER.getByName(
-    'avr_sys_servicePublication/player.replay/game/3',
+    `avr_${getInstanceSystemId()}/player.replay/game/3`,
   );
   await runInDurableObject(original, () => undefined);
   expect((await parallel.awaitStartup()).result._tag).toBe('Success');
@@ -955,13 +957,13 @@ it('replays saved Game positions through the newer writer without changing histo
 it('saves finished Games with no next turn and refuses unavailable or differently claimed Games', async () => {
   expect(
     (
-      await env.SYSTEM_REPO.getByName(
-        'sys_servicePublication',
-      ).registerSystemSpec({ spec: makeSystemSpec({ system }) })
+      await env.SYSTEM_REPO.getByName('system').registerSystemSpec({
+        spec: makeSystemSpec({ system }),
+      })
     ).result._tag,
   ).toBe('Success');
   const repo = env.AGGREGATE_VERSION_REPO.getByName(
-    'avr_sys_servicePublication/player.finished/game/3',
+    `avr_${getInstanceSystemId()}/player.finished/game/3`,
   );
   await runInDurableObject(repo, instance =>
     config.managedRuntime.runPromise(
@@ -1157,7 +1159,7 @@ it.each([
 ] as const)(
   'retains Aggregate support refusals and preserves unresolved replay failures: %s',
   async scenario => {
-    const systemRepo = env.SYSTEM_REPO.getByName('sys_servicePublication');
+    const systemRepo = env.SYSTEM_REPO.getByName('system');
     expect(
       (
         await systemRepo.registerSystemSpec({
@@ -1166,7 +1168,7 @@ it.each([
       ).result._tag,
     ).toBe('Success');
     const repo = env.AGGREGATE_VERSION_REPO.getByName(
-      'avr_sys_servicePublication/acc_replay/account/2',
+      `avr_${getInstanceSystemId()}/acc_replay/account/2`,
     );
     const actorCommand =
       scenario === 'actor' ||
@@ -1400,7 +1402,7 @@ it.each([
 it.each(['accept', 'refuse'] as const)(
   'records the ordinary continuation guard and program outcome: %s',
   async admission => {
-    const systemRepo = env.SYSTEM_REPO.getByName('sys_servicePublication');
+    const systemRepo = env.SYSTEM_REPO.getByName('system');
     expect(
       (
         await systemRepo.registerSystemSpec({
@@ -1409,7 +1411,7 @@ it.each(['accept', 'refuse'] as const)(
       ).result._tag,
     ).toBe('Success');
     const repo = env.AGGREGATE_VERSION_REPO.getByName(
-      'avr_sys_servicePublication/acc_external/account/1',
+      `avr_${getInstanceSystemId()}/acc_external/account/1`,
     );
     const executions: string[] = [];
     const contract = makeAggregateContractRelease(
@@ -1498,7 +1500,7 @@ it.each(['accept', 'refuse'] as const)(
 it.each(['guard', 'program'] as const)(
   'retains an evaluated Aggregate %s refusal and advances replay',
   async phase => {
-    const systemRepo = env.SYSTEM_REPO.getByName('sys_servicePublication');
+    const systemRepo = env.SYSTEM_REPO.getByName('system');
     expect(
       (
         await systemRepo.registerSystemSpec({
@@ -1507,7 +1509,7 @@ it.each(['guard', 'program'] as const)(
       ).result._tag,
     ).toBe('Success');
     const repo = env.AGGREGATE_VERSION_REPO.getByName(
-      'avr_sys_servicePublication/acc_refused/account/2',
+      `avr_${getInstanceSystemId()}/acc_refused/account/2`,
     );
     const sourceContract = makeAggregateContractRelease(
       defineAggregateContract('refuseReplay'),
@@ -1612,7 +1614,7 @@ for (const failure of [
   it.each(['original', 'replay'] as const)(
     `handles Aggregate ${failure} payload adaptation during %s execution`,
     async mode => {
-      const systemRepo = env.SYSTEM_REPO.getByName('sys_servicePublication');
+      const systemRepo = env.SYSTEM_REPO.getByName('system');
       expect(
         (
           await systemRepo.registerSystemSpec({
@@ -1621,7 +1623,7 @@ for (const failure of [
         ).result._tag,
       ).toBe('Success');
       const repo = env.AGGREGATE_VERSION_REPO.getByName(
-        'avr_sys_servicePublication/acc_adapter/account/1',
+        `avr_${getInstanceSystemId()}/acc_adapter/account/1`,
       );
       let programExecutions = 0;
       const contract = makeAggregateContractRelease(
@@ -1890,7 +1892,7 @@ describe('Aggregate external operation outbox', () => {
 
   beforeEach(async () => {
     await reset();
-    const systemRepo = env.SYSTEM_REPO.getByName('sys_servicePublication');
+    const systemRepo = env.SYSTEM_REPO.getByName('system');
     expect(
       (
         await systemRepo.registerSystemSpec({
@@ -1900,7 +1902,7 @@ describe('Aggregate external operation outbox', () => {
     ).toBe('Success');
     expect((await systemRepo.initialize()).result._tag).toBe('Success');
     source = env.AGGREGATE_CHAIN.getByName(
-      'ac_sys_servicePublication/acc_external/account',
+      `ac_${getInstanceSystemId()}/acc_external/account`,
     );
     expect((await source.executeCommandsThrough(0)).result._tag).toBe(
       'Success',
@@ -2091,7 +2093,7 @@ describe('Aggregate external operation outbox', () => {
     const history = await Effect.runPromise(
       getAggregateVersionChain({
         key: {
-          systemId: 'sys_servicePublication',
+          systemId: getInstanceSystemId(),
           aggregateId: 'acc_external',
           aggregateName: 'account',
           aggregateVersion: 1,
@@ -2317,7 +2319,7 @@ describe('Aggregate external operation outbox', () => {
     });
     await abortAllDurableObjects();
     source = env.AGGREGATE_CHAIN.getByName(
-      'ac_sys_servicePublication/acc_external/account',
+      `ac_${getInstanceSystemId()}/acc_external/account`,
     );
     await runInDurableObject(source, async instance => {
       expect(instance).not.toBe(firstActivation);
@@ -2350,7 +2352,7 @@ describe('Aggregate external operation outbox', () => {
     const successor = await Effect.runPromise(
       getAggregateVersionChain({
         key: {
-          systemId: 'sys_servicePublication',
+          systemId: getInstanceSystemId(),
           aggregateId: 'acc_external',
           aggregateName: 'account',
           aggregateVersion: 2,

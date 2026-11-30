@@ -2,6 +2,7 @@ import { makeNodeCommandId } from '@zerospin/core/contracts/commandIds';
 import { EncodedServiceCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import type { IExternalOutcome } from '@zerospin/core/contracts/ExternalOutcomeSchema';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
+import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import {
   reset,
   runDurableObjectAlarm,
@@ -94,9 +95,9 @@ let operations: Extract<
 beforeEach(async () => {
   await reset();
   source = env.SERVICE_CHAIN.getByName(
-    'sc_sys_servicePublication/reservations',
+    `sc_${getInstanceSystemId()}/reservations`,
   );
-  const systemRepo = env.SYSTEM_REPO.getByName('sys_servicePublication');
+  const systemRepo = env.SYSTEM_REPO.getByName('system');
   expect(
     (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
       .result._tag,

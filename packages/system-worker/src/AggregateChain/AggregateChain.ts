@@ -1,9 +1,9 @@
 import { buildCommandContinuation } from '@zerospin/core/contracts/buildCommandContinuation';
 import {
   DirectSystemAggregateCommandSchema,
-  type EncodedActorAggregateCommandSchema,
   EncodedAgentAggregateCommandSchema,
   EncodedSystemAggregateCommandSchema,
+  type EncodedActorAggregateCommandSchema,
 } from '@zerospin/core/contracts/CommandSchema';
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
 import { provideReleaseLayer } from '@zerospin/core/execution/provideReleaseLayer';
@@ -291,7 +291,12 @@ export class AggregateChain
       aggregateVersion: VersionSchema,
     }),
     key: this.key,
-    getRepo: getAggregateVersionRepo,
+    openReceiver: (key, source) =>
+      getAggregateVersionRepo({ key }).pipe(
+        Effect.flatMap(repo =>
+          Effect.promise(() => repo.replayCommandsFanoutSubscriber(source)),
+        ),
+      ),
   });
 
   get replayCommandsFanout(): IFanoutQueue<
@@ -756,15 +761,15 @@ export class AggregateChain
 
   override onRepoStartup() {
     return Effect.gen({ self: this }, function* () {
-      const systemRepo = this.env.SYSTEM_REPO.getByName(this.key.systemId);
+      // SystemRepo resolves the serving selection even during a Worker code update.
+      yield* this.recoveryRegistry.hold('initializeAgentNodes');
+      const systemRepo = this.env.SYSTEM_REPO.getByName('system');
       yield* Effect.promise(() =>
         systemRepo.registerAggregate({
           aggregateName: this.key.aggregateName,
           aggregateId: this.key.aggregateId,
         }),
       ).pipe(Effect.flatMap(readRpcEnvelope));
-      // SystemRepo resolves the serving selection even during a Worker code update.
-      yield* this.recoveryRegistry.hold('initializeAgentNodes');
       yield* onRepoStartup({
         db: this.db,
         key: this.key,

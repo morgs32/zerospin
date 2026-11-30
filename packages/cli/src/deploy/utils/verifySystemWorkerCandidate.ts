@@ -58,7 +58,6 @@ export const verifySystemWorkerCandidate = Effect.fn(
   const { systemApi, url, readOwnerReleaseBinding } =
     yield* openCandidateSystemApi(workspace, candidate);
   const preflight = yield* systemApi.preflightDeployment({
-    systemId: workspace.project.generatedConfig.vars.ZEROSPIN_SYSTEM_ID,
     systemSpec: workspace.project.systemSpec,
   });
   if (preflight.versionId !== candidate.versionId || preflight.bootstrap) {

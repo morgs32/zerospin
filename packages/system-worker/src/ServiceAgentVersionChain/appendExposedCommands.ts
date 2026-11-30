@@ -31,14 +31,20 @@ export const appendExposedCommands = makeTx(
   }
   const table = serviceAgentVersionChainDbConfig.schema.exposedCommands;
   const codec = serviceAgentVersionChainDbConfig.tables.exposedCommands;
+  const initial = tx
+    .select()
+    .from(serviceAgentVersionChainDbConfig.schema.initialCheckpoint)
+    .get();
+  if (initial === undefined) {
+    return yield* makeZerospinError('agent-initial-checkpoint-missing');
+  }
   let cursor =
     tx
       .select({ serviceIndex: table.serviceIndex })
       .from(table)
       .orderBy(desc(table.serviceIndex))
       .limit(1)
-      .get()?.serviceIndex ?? 0;
-  const broadcasts: IServiceAgentExposedPublication[] = [];
+      .get()?.serviceIndex ?? initial.caughtUpThrough;
   for (const input of commands) {
     const command = yield* Schema.decodeUnknownEffect(
       Schema.toType(
@@ -68,7 +74,5 @@ export const appendExposedCommands = makeTx(
       .values(yield* codec.encodeRow(command))
       .run();
     cursor = command.serviceIndex;
-    broadcasts.push(command);
   }
-  return broadcasts;
 });

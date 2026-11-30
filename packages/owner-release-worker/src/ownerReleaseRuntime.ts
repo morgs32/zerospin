@@ -6,7 +6,6 @@ import { System } from '@zerospin/core/system/System';
 import type {
   ISystem,
   ISystemConfig,
-  ISystemId,
   ITelemetryConfig,
 } from '@zerospin/core/system/types';
 import { NanoIdFactory } from '@zerospin/core/utils/NanoIdFactory';
@@ -19,7 +18,6 @@ import * as ManagedRuntime from 'effect/ManagedRuntime';
 import { isEqual } from 'es-toolkit';
 
 export type IOwnerReleaseWorkerConfig = {
-  systemId: ISystemId;
   systemSpecHash: string;
   systemName: string;
   telemetry?: ITelemetryConfig;
@@ -88,7 +86,6 @@ export function configureOwnerReleaseRuntime(
   );
   const runtime: ISystemConfig = {
     system,
-    systemId: config.systemId,
     managedRuntime: ManagedRuntime.make(
       Layer.effectContext(
         Layer.build(services).pipe(

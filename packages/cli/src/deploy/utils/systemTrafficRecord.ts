@@ -91,7 +91,7 @@ const SystemTrafficIntentSchema = Schema.Struct({
 ) satisfies Schema.Schema<ISystemTrafficIntent>;
 
 const SystemTrafficRecordSchema = Schema.Struct({
-  systemId: Schema.NonEmptyString,
+  instanceId: Schema.NonEmptyString,
   intent: SystemTrafficIntentSchema,
 });
 const decodeSystemTrafficRecord = Schema.decodeUnknownSync(
@@ -104,7 +104,7 @@ export function systemTrafficRecord(
   accountId: string,
 ) {
   const { generatedConfig } = workspace.project;
-  const systemId = generatedConfig.vars.ZEROSPIN_SYSTEM_ID;
+  const { instanceId } = workspace.project;
   const file = path.join(
     path.dirname(workspace.directory),
     'system-traffic-' + accountId + '-' + generatedConfig.name + '.json',
@@ -127,9 +127,9 @@ export function systemTrafficRecord(
         });
         if (data === undefined) return;
         const record = decodeSystemTrafficRecord(JSON.parse(data));
-        if (record.systemId !== systemId) {
+        if (record.instanceId !== instanceId) {
           throw new Error(
-            'The saved traffic intent belongs to a different System ID.',
+            'The saved traffic intent belongs to a different Instance.',
           );
         }
         return record.intent;
@@ -139,7 +139,7 @@ export function systemTrafficRecord(
     write: (intent: ISystemTrafficIntent) =>
       Effect.tryPromise({
         try: async () => {
-          const record = decodeSystemTrafficRecord({ systemId, intent });
+          const record = decodeSystemTrafficRecord({ instanceId, intent });
           const temporary = path.join(
             workspace.directory,
             'system-traffic-record.json',

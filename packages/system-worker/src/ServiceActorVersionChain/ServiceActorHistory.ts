@@ -175,20 +175,15 @@ export class ServiceActorHistory {
           .where(lte(exposedCommands.serviceIndex, throughIndex))
           .run();
       },
-      getRepo: () =>
+      openReceiver: () =>
         Effect.succeed({
-          archiveFanoutSubscriber: () =>
-            Promise.resolve({
-              receive: (
-                delivery: IFanoutDelivery<IServiceExposedPublication>,
-              ) =>
-                managedRuntime.runPromise(
-                  this.#deliverArchivePage(delivery.rows).pipe(effect =>
-                    makeWorkerRpcEnvelope(effect),
-                  ),
-                ),
-              [Symbol.dispose]: () => {},
-            }),
+          receive: (delivery: IFanoutDelivery<IServiceExposedPublication>) =>
+            managedRuntime.runPromise(
+              this.#deliverArchivePage(delivery.rows).pipe(effect =>
+                makeWorkerRpcEnvelope(effect),
+              ),
+            ),
+          [Symbol.dispose]: () => {},
         }),
     });
   }

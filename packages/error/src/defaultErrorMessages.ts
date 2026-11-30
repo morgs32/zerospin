@@ -49,24 +49,8 @@ export const defaultErrorMessages = new Map<string, string>([
     'The aggregate release selected by the agent is unavailable in this system.',
   ],
   [
-    'agent-bootstrap-identity-invalid',
-    'Agent bootstrap requires the admitted agent origin and its persistent Node identity.',
-  ],
-  [
     'agent-outcome-recovery-gap',
     'The retained agent outcomes do not form the complete requested recovery history.',
-  ],
-  [
-    'agent-session-identity-mismatch',
-    'The agent snapshot does not match the requested agent, aggregate, or session identity.',
-  ],
-  [
-    'agent-session-inputs-invalid',
-    'The agent session inputs do not match its declared release.',
-  ],
-  [
-    'agent-session-name-mismatch',
-    "The requested session name does not match the agent's declared session.",
   ],
   [
     'agent-unavailable',

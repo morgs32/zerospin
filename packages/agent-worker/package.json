@@ -18,6 +18,16 @@
       "types": "./dist/AgentNodeRepos.d.ts",
       "import": "./dist/AgentNodeRepos.js",
       "default": "./dist/AgentNodeRepos.js"
+    },
+    "./makeAggregateAgentWorker": {
+      "types": "./dist/makeAggregateAgentWorker.d.ts",
+      "import": "./dist/makeAggregateAgentWorker.js",
+      "default": "./dist/makeAggregateAgentWorker.js"
+    },
+    "./makeServiceAgentWorker": {
+      "types": "./dist/makeServiceAgentWorker.d.ts",
+      "import": "./dist/makeServiceAgentWorker.js",
+      "default": "./dist/makeServiceAgentWorker.js"
     }
   },
   "scripts": {

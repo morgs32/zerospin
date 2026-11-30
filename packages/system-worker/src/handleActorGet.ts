@@ -3,6 +3,8 @@ import { getOwnerReleaseBindingName } from '@zerospin/core/system/ownerReleaseDe
 import { env } from 'cloudflare:workers';
 import * as Schema from 'effect/Schema';
 
+import { getInstanceSystemId } from './workerConfiguration/getInstanceSystemId.js';
+
 export async function handleActorGet(request: Request, url: URL) {
   if (request.method !== 'GET') {
     return new Response(null, { status: 405, headers: { Allow: 'GET' } });
@@ -33,7 +35,7 @@ export async function handleActorGet(request: Request, url: URL) {
   const routeUrl = new URL(url);
   routeUrl.pathname = '/' + path.map(encodeURIComponent).join('/');
   const address = { ...decoded.value, routeUrl: routeUrl.href };
-  const systemId = env.ZEROSPIN_SYSTEM_ID;
+  const systemId = getInstanceSystemId();
   const aggregate = env[getOwnerReleaseBindingName(address)];
   const file = await aggregate?.resolveActorGetFile(systemId, address);
   if (!file) return new Response(null, { status: 404 });

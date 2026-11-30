@@ -6,7 +6,7 @@
 
 **Date:** 2026-10-11
 **Status:** Combined ownership superseded for Aggregate by [ADR 013](./013-aggregate-delivery-history-and-projection-ownership.md) and for Service by [ADR 015](./015-service-delivery-history-and-projection-ownership.md). Accepted for the independent identity, browser-lifetime, privacy and catalogue guarantees below.
-**Agent amendment — Plan 151 (2026-10-21):** Agent definitions, catalogue identity and browser lifetime follow the unversioned observer/Node Repo decision in ADRs [013](013-aggregate-delivery-history-and-projection-ownership.md) and [015](015-service-delivery-history-and-projection-ownership.md). It supersedes the Agent producer, optimism and private completion requirements below; Actor guarantees remain governing. Runtime verification remains with the active plans.
+**Agent amendment (2026-11-30).** [ADR 029](029-independent-agent-command-callbacks.md) governs backend Agent execution. The observer identity and lifetime described in the historical sections below are superseded.
 **Implementation:** Plans 118, 119 and 131 in the [framework refactor review](../reviews/2026-10-11-framework-rearchitecture.md).
 **Supersedes:** [ADR 004 — versioned agent selected views](./004-versioned-agent-selected-views.md) and [ADR 006 — browser speculation and confirmed projections](./006-browser-speculation-and-confirmed-projections.md).
 
@@ -39,7 +39,7 @@ single-use bound tickets govern observation. Observer nodeId binds ticket/resume
 
 SystemRepo retains immutable comparison definitions in `acceptedDefinitions`, keyed by a canonical tagged JSON tuple. Actor identities exclude enclosing release version, so reuse across releases cannot change an accepted actor version. Full releases and agents retain their own immutable definitions. Equal reacceptance is idempotent; omissions do not delete accepted entries. Registration requires prior equal acceptance and cannot add definitions. The catalogue never reconstructs executable callbacks.
 
-## Transient Agent lifetime amendment — Plans 249/151
+## Historical transient Agent lifetime amendment — superseded by ADR 029
 
 One open Studio Agent Session owns one main-thread memory AggregateAgentNode or
 ServiceAgentNode. Its exact definition/owner/session and observer nodeId remain

@@ -4,23 +4,30 @@ title: Agent selected rows and pending wakes
 
 # Agent selected rows and pending wakes
 
-An independent Agent release binds one Aggregate or Service release and serves as its own session definition. System assembly validates its selected models and claims-free ordinary contract grants. A browser session can observe the same selected view. The active Agent Node Repo runs the automation under the Agent’s identity.
+An independent Agent release binds one Aggregate or Service release. System assembly validates its selected models and claims-free ordinary contract grants. The active Agent Node Repo runs the automation under the Agent’s identity.
 
 ```mermaid
 sequenceDiagram
+  participant AgentWorker
+  participant ServiceVersionRepo
   participant ServiceVersionChain
+  participant ServiceAgentVersionChain
   participant ServiceAgentVersionRepo
   participant ServiceAgentNodeRepo
   participant ServiceChain
-  ServiceAgentVersionRepo->>ServiceVersionChain: source.agentVersionRepoFanout.subscribe(...)
-  ServiceAgentNodeRepo->>ServiceAgentVersionRepo: repo.getSnapshot(...)
+  ServiceAgentVersionRepo->>AgentWorker: advanceServiceAgentEnrollment(key)
+  AgentWorker->>ServiceVersionRepo: readPage(cursor)
+  AgentWorker->>ServiceAgentVersionRepo: importOwnerPage(cursor, page)
+  AgentWorker->>ServiceAgentVersionChain: initializeCheckpoint(checkpoint)
+  AgentWorker->>ServiceVersionChain: enrollAgentFromImportedCheckpoint(...)
+  ServiceAgentNodeRepo->>ServiceAgentVersionRepo: repo.getNodeSnapshot()
   ServiceAgentNodeRepo->>ServiceChain: chain.admitFromServiceAgentNode(...)
 ```
 
 ## Annotated workflow steps
 
-1. The Agent projection subscribes to evaluated history on the exact bound Service release.
-   - [`evaluatedCommandsFanoutSubscriber.ts:54–84`](../../../packages/system-worker/src/serviceAgentProjection/evaluatedCommandsFanoutSubscriber.ts#L54-L84) — resolves `ServiceVersionChains` using the source key and selects its Agent fanout capability.
+1. The projection alarm calls AgentWorker. AgentWorker reads a bounded owner page and the projection commits it with its cursor. At the final checkpoint AgentWorker initializes the Agent VersionChain, then enrolls delivery on the owner VersionChain. The projection records their acknowledgements before releasing its alarm.
+   - [`AgentEnrollmentWorker.ts`](../../../packages/system-worker/src/projection/AgentEnrollmentWorker.ts) — enrolls the Agent release at its imported checkpoint on ServiceVersionChain.
 2. The active Agent Node reads a snapshot from the versioned projection.
    - [`ServiceAgentNodeRepo.ts:99–118`](../../../packages/agent-worker/src/ServiceAgentNodeRepo.ts#L99-L118) — reads the snapshot through the projection Repo binding.
 3. The active Node delivers a recorded wake command to the root Chain.
@@ -29,13 +36,13 @@ sequenceDiagram
 ## Worker placement
 
 For a fresh self-hosted System, AgentWorker owns the Agent Node Repos,
-versioned Agent projection Repos, and Agent VersionChains and sockets.
+versioned Agent projection Repos, and Agent VersionChains.
 An Agent projection consumes evaluated history from the exact owner release.
 An Agent Node uses the projection snapshot and the Agent VersionChain’s selected
 deltas, then submits wake commands through the matching root Chain.
 
 The CLI provisions AgentWorker’s namespaces before publishing the first owner
-releases and stages the executable with their service bindings. Compatible
+releases. The staged AgentWorker binds its owner release and its own private entrypoint. A projection alarm invokes this entrypoint through `ZEROSPIN_AGENT_WORKER`. Compatible
 redeploys reuse the same Agent namespace IDs. System initialization verifies the
 active installation for each Agent Node after AgentWorker activation.
 
@@ -66,15 +73,9 @@ After catching up, the Node scans due wakes. Inside each wake transaction it del
 
 A successful callback commits wake consumption, the original command inputs for optimistic replay and the frozen outbox entries together. Admission acknowledgment removes the delivery. Confirmed selected history removes the optimistic input by command ID, even on an empty delta or owner refusal. Pending inputs replay in producer order against the current confirmed view. These acknowledgments can arrive in either order.
 
-For example, an AggregateAgentNodeRepo installs snapshot 40 with a due wake.
-The owner VersionChain then publishes evaluated command 41, which clears the
-deadline. The Agent VersionChain can still be at 40. Before checking due
-wakes, the Node calls `AggregateAgentVersionRepo.synchronizeSelectedHistory()`
-to materialize the owner history and publish the selected delta. On the first
-pass, `subscribe(through)` applies that delta and enrolls from the committed
-checkpoint. The cancellation removes the pending wake before the Node checks
-it. Commands published beyond the captured position can still race with the
-wake.
+Each fresh Agent VersionRepo imports the exact owner release's resources. The final page supplies the inclusive checkpoint for its owner VersionChain subscription. If it covers 120, the first eligible command is 121. Each Agent Node separately installs its selected resources, snapshot checkpoint and ready state before running wakes. [Checkpointed Agent initialization](../../../docs/content/handbook/checkpointed-agent-initialization.md)
+
+Before checking due wakes, the Node reads the published index of its exact owner VersionChain with `getEvaluatedCommandPage({ afterIndex: 0, maxIndex: 0 })`. It catches up through that index from the Agent VersionChain. If the owner has published a cancellation at 41 and the Agent VersionChain is still at 40, the due wake waits for the selected change at 41. Commands published after the captured index can still race with the wake.
 
 WakeRegistry schedules one physical alarm from pending work. Recording a command, durable admission by the owner Chain and execution by the addressed owner release are separate steps. Commands should validate occurrence identity and eligibility at execution time when stale or repeated invocations matter.
 

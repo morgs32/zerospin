@@ -9,6 +9,7 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { checkSecretApiKey } from './GatewayApi/getSystemApi/checkSecretApiKey/checkSecretApiKey.js';
+import { getInstanceSystemId } from './workerConfiguration/getInstanceSystemId.js';
 import {
   getPinnedOwnerRelease,
   listPinnedOwnerReleases,
@@ -86,7 +87,7 @@ export async function verifyOwnerReleaseBinding(
     );
     const identity = decodeIdentity(observed, { onExcessProperty: 'error' });
     if (
-      identity.systemId !== env.ZEROSPIN_SYSTEM_ID ||
+      identity.systemId !== getInstanceSystemId() ||
       getOwnerReleaseBindingName(identity.release) !== bindingName ||
       identity.versionId !== expected.versionId ||
       identity.specHash !== expected.specHash

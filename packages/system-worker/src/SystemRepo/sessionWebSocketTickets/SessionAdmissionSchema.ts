@@ -4,7 +4,6 @@ import {
   aggregateActorClaimsSchema,
   serviceActorClaimsSchema,
 } from '@zerospin/core/identity/actorClaimsSchema';
-import { ServiceAgentSessionLockSchema } from '@zerospin/core/serviceAgentSession/ServiceAgentSessionLockSchema';
 import { ServiceSessionLockSchema } from '@zerospin/core/serviceSession/ServiceSessionLockSchema';
 import * as Schema from 'effect/Schema';
 
@@ -17,16 +16,10 @@ const aggregateActorSessionLockSchema = Schema.Struct({
   ...AggregateSessionLockSchema.fields,
   sessionName: Schema.NonEmptyString,
   origin: Schema.Struct({
-    ...AggregateSessionLockSchema.fields.origin.members[0].fields,
+    ...AggregateSessionLockSchema.fields.origin.fields,
     actorName: Schema.NonEmptyString,
   }),
 });
-const aggregateAgentSessionLockSchema = Schema.Struct({
-  ...AggregateSessionLockSchema.fields,
-  sessionName: Schema.NonEmptyString,
-  origin: AggregateSessionLockSchema.fields.origin.members[1],
-});
-
 /** One retained admission tuple selects exactly one physical session owner. */
 export const SessionAdmissionSchema = Schema.Union([
   Schema.Struct({
@@ -37,19 +30,6 @@ export const SessionAdmissionSchema = Schema.Union([
       Schema.Record(Schema.String, Schema.Unknown),
     ]),
     aggregateSessionLock: aggregateActorSessionLockSchema,
-  }),
-  Schema.Struct({
-    ...aggregateFields,
-    kind: Schema.Literal('aggregateAgent'),
-    nodeId: Schema.NonEmptyString,
-    aggregateSessionLock: aggregateAgentSessionLockSchema,
-  }),
-  Schema.Struct({
-    kind: Schema.Literal('serviceAgent'),
-    nodeId: Schema.NonEmptyString,
-    serviceName: Schema.NonEmptyString,
-    serviceVersion: VersionSchema,
-    serviceAgentSessionLock: ServiceAgentSessionLockSchema,
   }),
   Schema.Struct({
     kind: Schema.Literal('serviceActor'),
@@ -73,6 +53,4 @@ export type ISessionFamily = 'aggregate' | 'service';
 export const sessionAdmissionFamily = (
   admission: ISessionAdmission,
 ): ISessionFamily =>
-  admission.kind === 'serviceActor' || admission.kind === 'serviceAgent'
-    ? 'service'
-    : 'aggregate';
+  admission.kind === 'serviceActor' ? 'service' : 'aggregate';

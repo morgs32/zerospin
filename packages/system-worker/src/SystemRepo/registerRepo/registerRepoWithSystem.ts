@@ -44,9 +44,9 @@ export const registerRepoWithSystem = Effect.fn(
       registration: IRepoRegistration;
       agentInstallation?: IExpectedAgentInstallation;
       systemSpecHash: string;
-    }): Promise<IRpcEnvelope<void, IZerospinErrorJson>>;
-  } = env.SYSTEM_REPO.getByName(env.ZEROSPIN_SYSTEM_ID);
-  yield* Effect.promise(() =>
+    }): Promise<IRpcEnvelope<number | void, IZerospinErrorJson>>;
+  } = env.SYSTEM_REPO.getByName('system');
+  return yield* Effect.promise(() =>
     systemRepo.registerRepo({
       systemSpecHash,
       registration,

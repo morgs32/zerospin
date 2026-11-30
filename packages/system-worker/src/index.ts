@@ -1,3 +1,4 @@
+export { AgentEnrollmentWorker } from './projection/AgentEnrollmentWorker.js';
 export { AggregateVersionChain } from './AggregateVersionChain/AggregateVersionChain.js';
 export { AggregateActorVersionArchive } from './AggregateActorVersionArchive/AggregateActorVersionArchive.js';
 export { AggregateVersionArchive } from './AggregateVersionArchive/AggregateVersionArchive.js';

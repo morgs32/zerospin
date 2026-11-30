@@ -1,45 +1,52 @@
 import { getSelectedAgentRelease } from '@zerospin/core/agent/getAgentRelease';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
-import { RpcTarget } from 'cloudflare:workers';
-import config from 'config';
-import { desc } from 'drizzle-orm';
+import { DurableObject, RpcTarget } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
-import { Server } from 'partyserver';
 
+import { initializeAgentCheckpoint } from '../agentNodeFanout/initializeAgentCheckpoint.js';
 import { makeAgentNodeFanout } from '../agentNodeFanout/makeAgentNodeFanout.js';
 import { getAggregateAgentNodeRepo } from '../AggregateAgentNodeRepo/getAggregateAgentNodeRepo.js';
-import { AggregateSessionChain } from '../aggregateSessionChain/AggregateSessionChain.js';
-import { aggregateAgentSessionChainDbConfig } from '../aggregateSessionChain/aggregateSessionChainDbConfig.js';
-import { getExecutionBrowserCommands } from '../aggregateSessionChain/getBrowserCommands/getBrowserCommands.js';
+import { genesisDispositionChainHash } from '../aggregateDispositionChainHash/aggregateDispositionChainHash.js';
+import type { IAggregateProjectionKey } from '../aggregateProjection/resolveAggregateProjectionView.js';
+import type { IAggregateAgentExposedPublication } from '../aggregateSessionChain/aggregateExposedPublication.js';
+import {
+  agentWorkerConfig,
+  requireAgentWorkerConfig,
+} from '../makeDORepo/makeDORepo.js';
 import { makeMigratableDORepo } from '../makeMigratableDORepo/makeMigratableDORepo.js';
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
-import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
+import type { IResourceBranchCheckpoint } from '../resourceBranch/resourceBranch.js';
 import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
 } from '../runWorkerInvocation/runWorkerInvocation.js';
 
 import { aggregateAgentVersionChainMigratableDORepoConfig } from './aggregateAgentVersionChainMigratableDORepoConfig.js';
+import { appendExposedCommands } from './appendExposedCommands.js';
+import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
+
+import { getCheckpoint } from './getCheckpoint.js';
+import { readAggregateAgentPage } from './readAggregateAgentPage.js';
 
 export class AggregateAgentVersionChain extends makeMigratableDORepo(
-  Server<Cloudflare.Env>,
+  DurableObject<Cloudflare.Env>,
   {
     repoType: 'AggregateAgentVersionChain',
-    system: config.system,
-    managedRuntime: config.managedRuntime,
     runInvocation: runWorkerInvocation,
     encodeRpcOutcome: makeWorkerRpcEnvelope,
     namespaceBinding: 'AGGREGATE_AGENT_VERSION_CHAIN',
     migratableDORepoConfig: aggregateAgentVersionChainMigratableDORepoConfig,
   },
 ) {
-  static options = { hibernate: true };
+  get #config() {
+    return requireAgentWorkerConfig(this[agentWorkerConfig]);
+  }
   readonly recoveryRegistry = makeRecoveryRegistry<unknown>({
     storage: this.ctx.storage,
   });
   readonly #nodeFanout = makeAgentNodeFanout({
     RpcTarget,
-    managedRuntime: config.managedRuntime,
+    managedRuntime: this.#config.managedRuntime,
     runInvocation: runWorkerInvocation,
     encodeRpcOutcome: makeWorkerRpcEnvelope,
     background: promise => this.ctx.waitUntil(promise),
@@ -48,7 +55,7 @@ export class AggregateAgentVersionChain extends makeMigratableDORepo(
     recoveryRegistry: this.recoveryRegistry,
     enabled: () => {
       const registry =
-        config.system.aggregateAgents[this.key.aggregateName]?.[
+        this.#config.system.aggregateAgents[this.key.aggregateName]?.[
           this.key.agentName
         ];
       const agent = getSelectedAgentRelease(registry);
@@ -57,37 +64,7 @@ export class AggregateAgentVersionChain extends makeMigratableDORepo(
         agent.agentVersion === this.key.agentVersion
       );
     },
-    readPage: page =>
-      getExecutionBrowserCommands({
-        db: this.db,
-        key: this.key,
-        afterAggregateIndex: page.afterIndex,
-        ...(page.maxIndex === undefined
-          ? {}
-          : { throughAggregateIndex: page.maxIndex }),
-      }).pipe(
-        Effect.map(result => ({
-          rows: result.commands.map(row => ({
-            row,
-            index: row.aggregateIndex,
-          })),
-          lastIndex:
-            this.db
-              .select({
-                index:
-                  aggregateAgentSessionChainDbConfig.schema.exposedCommands
-                    .aggregateIndex,
-              })
-              .from(aggregateAgentSessionChainDbConfig.schema.exposedCommands)
-              .orderBy(
-                desc(
-                  aggregateAgentSessionChainDbConfig.schema.exposedCommands
-                    .aggregateIndex,
-                ),
-              )
-              .get()?.index ?? 0,
-        })),
-      ),
+    readPage: page => readAggregateAgentPage(this.db, page),
     deliver: delivery =>
       Effect.gen({ self: this }, function* () {
         const repo = yield* getAggregateAgentNodeRepo({
@@ -109,6 +86,18 @@ export class AggregateAgentVersionChain extends makeMigratableDORepo(
       }),
   });
 
+  initializeCheckpoint(checkpoint: IResourceBranchCheckpoint) {
+    return this.#config.managedRuntime.runPromise(
+      makeWorkerRpcEnvelope(
+        initializeAgentCheckpoint(
+          this.db,
+          checkpoint,
+          genesisDispositionChainHash(),
+        ),
+      ),
+    );
+  }
+
   get nodeFanout() {
     return this.#nodeFanout;
   }
@@ -118,56 +107,19 @@ export class AggregateAgentVersionChain extends makeMigratableDORepo(
   }
 
   override onAlarm(): Promise<void> {
-    return config.managedRuntime.runPromise(
+    return this.#config.managedRuntime.runPromise(
       runWorkerInvocation(this.recoveryRegistry.run()),
     );
   }
-  readonly #session = new AggregateSessionChain({
-    db: this.db,
-    key: this.key,
-    system: config.system,
-    getConnections: <T>() => this.getConnections<T>(),
-  });
 
-  getBrowserCommands(
-    ...args: Parameters<AggregateSessionChain['getBrowserCommands']>
-  ) {
-    return config.managedRuntime.runPromise(
-      this.#session
-        .getBrowserCommands(...args)
-        .pipe(effect => makeWorkerRpcEnvelope(effect)),
-    );
-  }
-
-  override onConnect(...args: Parameters<AggregateSessionChain['onConnect']>) {
-    return config.managedRuntime.runPromise(
-      runWorkerInvocation(this.#session.onConnect(...args)),
-    );
-  }
-
-  override onClose(
-    ...args: Parameters<AggregateSessionChain['onClose']>
-  ): ReturnType<AggregateSessionChain['onClose']> {
-    return this.#session.onClose(...args);
-  }
-
-  override onMessage(...args: Parameters<AggregateSessionChain['onMessage']>) {
-    return config.managedRuntime.runPromise(
-      runWorkerInvocation(this.#session.onMessage(...args)),
-    );
-  }
-
-  override onError(...args: Parameters<AggregateSessionChain['onError']>) {
-    return config.managedRuntime.runPromise(this.#session.onError(...args));
-  }
-
-  appendExposedCommands(
-    props: Parameters<AggregateSessionChain['appendExposedCommands']>[0],
-  ) {
-    return config.managedRuntime.runPromise(
+  appendExposedCommands(props: {
+    sourceKey: IAggregateProjectionKey;
+    commands: readonly IAggregateAgentExposedPublication[];
+  }) {
+    return this.#config.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {
         yield* this.#nodeFanout.producerLease;
-        yield* this.#session.appendExposedCommands(props);
+        yield* appendExposedCommands(this.db, { ...props, key: this.key });
       }).pipe(
         Effect.ensuring(this.#nodeFanout.wake().pipe(Effect.exit)),
         Effect.scoped,
@@ -176,11 +128,9 @@ export class AggregateAgentVersionChain extends makeMigratableDORepo(
     );
   }
 
-  getCheckpoint(props: Parameters<AggregateSessionChain['getCheckpoint']>[0]) {
-    return config.managedRuntime.runPromise(
-      this.#session
-        .getCheckpoint(props)
-        .pipe(effect => makeWorkerRpcEnvelope(effect)),
+  getCheckpoint(props: { aggregateIndex: number }) {
+    return this.#config.managedRuntime.runPromise(
+      makeWorkerRpcEnvelope(getCheckpoint({ db: this.db, ...props })),
     );
   }
 }

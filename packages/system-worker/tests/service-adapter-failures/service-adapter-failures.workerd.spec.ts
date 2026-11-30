@@ -10,6 +10,7 @@ import { System } from '@zerospin/core/system/System';
 import { ContractError, makeZerospinError } from '@zerospin/error';
 import { materializeCommandTx } from '@zerospin/owner-release-worker/ServiceVersionRepo/materializeCommandTx';
 import { primitives } from '@zerospin/shapes';
+import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import { reset, runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { sql } from 'drizzle-orm';
@@ -36,7 +37,7 @@ it.each([
 ] as const)(
   'retains Service support refusals and preserves unresolved replay failures: %s',
   async scenario => {
-    const systemRepo = env.SYSTEM_REPO.getByName('sys_servicePublication');
+    const systemRepo = env.SYSTEM_REPO.getByName('system');
     expect(
       (
         await systemRepo.registerSystemSpec({
@@ -45,7 +46,7 @@ it.each([
       ).result._tag,
     ).toBe('Success');
     const repo = env.SERVICE_VERSION_REPO.getByName(
-      'svr_sys_servicePublication/reservations/2',
+      `svr_${getInstanceSystemId()}/reservations/2`,
     );
     const actorCommand =
       scenario === 'actor' ||
@@ -278,7 +279,7 @@ it.each([
 it.each(['guard', 'program'] as const)(
   'retains an evaluated Service %s refusal and advances replay',
   async phase => {
-    const systemRepo = env.SYSTEM_REPO.getByName('sys_servicePublication');
+    const systemRepo = env.SYSTEM_REPO.getByName('system');
     expect(
       (
         await systemRepo.registerSystemSpec({
@@ -287,7 +288,7 @@ it.each(['guard', 'program'] as const)(
       ).result._tag,
     ).toBe('Success');
     const repo = env.SERVICE_VERSION_REPO.getByName(
-      'svr_sys_servicePublication/reservations/2',
+      `svr_${getInstanceSystemId()}/reservations/2`,
     );
     const sourceContract = makeServiceContractRelease(
       defineServiceContract('refuseReplay'),
@@ -394,7 +395,7 @@ for (const failure of [
   it.each(['original', 'replay'] as const)(
     `handles Service ${failure} payload adaptation during %s execution`,
     async mode => {
-      const systemRepo = env.SYSTEM_REPO.getByName('sys_servicePublication');
+      const systemRepo = env.SYSTEM_REPO.getByName('system');
       expect(
         (
           await systemRepo.registerSystemSpec({
@@ -403,7 +404,7 @@ for (const failure of [
         ).result._tag,
       ).toBe('Success');
       const repo = env.SERVICE_VERSION_REPO.getByName(
-        'svr_sys_servicePublication/reservations/1',
+        `svr_${getInstanceSystemId()}/reservations/1`,
       );
       let programExecutions = 0;
       const contract = makeServiceContractRelease(

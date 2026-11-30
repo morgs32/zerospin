@@ -235,9 +235,9 @@ The [Node view installer](./PushSequence.md#installing-a-captured-node-view) val
 
 Canonical `outcome` is `{ result: Success | Failure, finalizedAt }`. AggregateVersionRepo execution commit, AggregateVersionChain retention and Actor selected publication precede Node final retention and replica same-row resolution. A final position with null private failure still resolves the local command; it does not reveal canonical Success. See [Aggregate execution](../server/executeAggregateCommand.md) and [Service execution](../server/serviceExecution.md).
 
-## Public observers and automatic execution
+## Automatic Agent execution
 
-Agent browser sessions apply selected history and expose guarded `readSelection`; they do not stage commands. [Public Agent observation](./SessionWebSocket.md#public-agent-observation) covers snapshot, contiguous replay and reader invalidation. [AgentExecution](../server/AgentExecution.md) owns backend materialization, attempted wakes, frozen delivery, rebinding and recovery.
+[Agent execution](../server/AgentExecution.md) describes how a backend Agent Node uses its selected view and wake rules to stage commands.
 
 [Plan 249](../../archive/plans/249-plan-aggregate-agent-backend-node.md) retains its dated Workerd evidence and trusted-bootstrap proof limits. [Plan 151](../../plans/151-plan-storage-table-review.md) owns later storage/outbox evidence. Moving these descriptions establishes no new runtime acceptance and does not close Plan 234.
 

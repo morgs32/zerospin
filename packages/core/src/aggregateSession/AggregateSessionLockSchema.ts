@@ -4,18 +4,11 @@ import { VersionSchema } from '../declaration/VersionSchema.ts';
 
 export const AggregateSessionLockSchema = Schema.Struct({
   sessionName: Schema.String,
-  origin: Schema.Union([
-    Schema.Struct({
-      kind: Schema.Literal('actor'),
-      actorName: Schema.String,
-      actorVersion: VersionSchema,
-    }),
-    Schema.Struct({
-      kind: Schema.Literal('agent'),
-      agentName: Schema.NonEmptyString,
-      agentVersion: VersionSchema,
-    }),
-  ]),
+  origin: Schema.Struct({
+    kind: Schema.Literal('actor'),
+    actorName: Schema.String,
+    actorVersion: VersionSchema,
+  }),
   models: Schema.Record(
     Schema.String,
     Schema.Struct({
@@ -35,10 +28,3 @@ export const AggregateSessionLockSchema = Schema.Struct({
 export type IAggregateSessionLock = Schema.Schema.Type<
   typeof AggregateSessionLockSchema
 >;
-
-export type IAggregateActorSessionLock = Omit<
-  IAggregateSessionLock,
-  'origin'
-> & {
-  readonly origin: Extract<IAggregateSessionLock['origin'], { kind: 'actor' }>;
-};

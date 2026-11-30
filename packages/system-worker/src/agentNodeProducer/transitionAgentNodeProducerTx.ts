@@ -30,6 +30,8 @@ export const transitionAgentNodeProducerTx = makeTx(
     .where(eq(table.agentName, agentName))
     .get();
   if (previous !== undefined) {
+    // A later version already fences this retired producer, including after a lost reply.
+    if (!active && previous.agentVersion > agentVersion) return;
     if (
       previous.agentVersion > agentVersion ||
       (previous.agentVersion === agentVersion &&

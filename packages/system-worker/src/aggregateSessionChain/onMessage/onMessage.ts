@@ -1,4 +1,3 @@
-import { AggregateAgentSocketClientMessageSchema } from '@zerospin/core/aggregateAgentSession/AggregateAgentSocketProtocolSchema';
 import { AggregateSocketClientMessageSchema } from '@zerospin/core/aggregateSession/AggregateSocketProtocolSchema';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { makeFn } from '@zerospin/logger';
@@ -21,9 +20,9 @@ export const onMessage = makeFn('AggregateSessionChain.onMessage')(
   function* (props: {
     connection: Connection<IAggregateSessionConnectionState>;
     message: WSMessage;
-    history?: AggregateActorHistory | undefined;
+    history: AggregateActorHistory;
     db: IDb;
-    key: IAggregateProjectionKey;
+    key: Extract<IAggregateProjectionKey, { actorName: string }>;
   }) {
     const { connection, message, db, key } = props;
     const stateRequired = () => {
@@ -68,12 +67,8 @@ export const onMessage = makeFn('AggregateSessionChain.onMessage')(
       stateRequired();
       return;
     }
-    const clientMessageSchema =
-      'agentName' in key
-        ? AggregateAgentSocketClientMessageSchema
-        : AggregateSocketClientMessageSchema;
     const decoded = yield* Schema.decodeUnknownEffect(
-      Schema.fromJsonString(clientMessageSchema),
+      Schema.fromJsonString(AggregateSocketClientMessageSchema),
     )(message, { onExcessProperty: 'error' }).pipe(Effect.result);
     if (Result.isFailure(decoded)) {
       disposeConnection({
@@ -102,7 +97,7 @@ export const onMessage = makeFn('AggregateSessionChain.onMessage')(
         aggregateId: admission.aggregateId,
         aggregateName: admission.aggregateName,
         aggregateVersion: admission.aggregateVersion,
-        ...('claims' in admission ? { claims: admission.claims } : {}),
+        claims: admission.claims,
         sessionName: admission.sessionName,
       };
       connection.setState(replayAdmission);
@@ -117,8 +112,6 @@ export const onMessage = makeFn('AggregateSessionChain.onMessage')(
       });
     } else if (
       request.type === 'pushAggregateCommand' &&
-      'actorName' in key &&
-      'claims' in admission &&
       admission.phase === 'live'
     ) {
       yield* admitAggregateSocketCommand({

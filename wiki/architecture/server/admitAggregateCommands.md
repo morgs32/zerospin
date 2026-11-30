@@ -8,12 +8,6 @@ sources:
   - path: packages/system-worker/src/aggregateSessionChain/readAggregateConnectionCapabilities.ts
     sha: 4e43a34da65882bdb8b735422f6d72c9cfd1a0b0
     lines: 1-71
-  - path: packages/system-worker/src/aggregateSessionChain/readExposedCommands.ts
-    sha: a52380a173e6c5d9a3b885477c8b545bae7f2c1f
-    lines: 1-69
-  - path: packages/system-worker/src/aggregateSessionChain/resolveAgentSessionContext.ts
-    sha: e7b2c225c7052dfddb7f074a67b227856d8362ae
-    lines: 1-34
   - path: packages/system-worker/src/aggregateProjection/decodeAgentOutboxPublication.ts
     sha: 6f8d40b1bbeae9dfc6b4877b7fbd02ad0344c607
     lines: 1-20
@@ -74,9 +68,6 @@ sources:
   - path: packages/system-worker/src/AggregateActorVersionRepo/AggregateActorVersionRepo.ts
     sha: 8ca41a301698733e5ae5f84937c5b8b420b9c9f2
     lines: 1-130
-  - path: packages/system-worker/src/aggregateSessionChain/appendExposedCommands.ts
-    sha: 3427de62a9137ae28637611c71dbdf36adb872ba
-    lines: 1-93
   - path: packages/system-worker/src/aggregateProjection/getSnapshot/getSnapshot.ts
     sha: 7f34606c2beaf270ffe2f92dd8e5fc690b63aef2
     lines: 41-250
@@ -202,7 +193,7 @@ sequenceDiagram
    - [`aggregateProjectionDbConfig.ts:8-15`](../../../packages/system-worker/src/aggregateProjection/aggregateProjectionDbConfig.ts#L8-L15) — declares the projection materialization head as `singletonId`, `aggregateIndex` and `dispositionChainHash`.
    - [`applyEvaluatedCommandsTx.ts:101-146`](../../../packages/system-worker/src/aggregateProjection/applyEvaluatedCommands/applyEvaluatedCommandsTx.ts#L101-L146) — retains complete selected publication and advances singleton materializationHead slot 1 in the resource transaction.
 10. Atomically retain each public exposed command and its optional private resolution in AggregateActorVersionChain, then acknowledge the one complete publication before broadcast/reconnect.
-    - [`appendExposedCommands.ts:70-105`](../../../packages/system-worker/src/aggregateSessionChain/appendExposedCommands.ts#L70-L105) — compares joined resolution-or-null on retry and inserts both Actor relations in the same transaction; insertion seals resolution absence as well as presence.
+    - [`AggregateActorHistory.ts`](../../../packages/system-worker/src/AggregateActorVersionChain/AggregateActorHistory.ts) — compares joined resolution-or-null on retry and inserts both Actor relations in the same transaction; insertion seals resolution absence as well as presence.
     - [`aggregateSessionChainDbConfig.ts:11-54`](../../../packages/system-worker/src/aggregateSessionChain/aggregateSessionChainDbConfig.ts#L11-L54) — gives `commandResolutions` its parent position, required producer/session/full-claims fields, nullable failure and unique Node/push association.
 
 AggregateActorVersionRepo publishes `exposedCommandOutbox` with five public fields
@@ -222,32 +213,11 @@ without deleting retained public history.
 
 - [`aggregateProjectionDbConfig.ts:32-43`](../../../packages/system-worker/src/aggregateProjection/aggregateProjectionDbConfig.ts#L32-L43) — composes the Agent pending row from the five public command fields and declares its materialization checkpoint.
 - [`decodeAgentOutboxPublication.ts:8-20`](../../../packages/system-worker/src/aggregateProjection/decodeAgentOutboxPublication.ts#L8-L20) — decodes the complete frozen public publication without private resolution reconstruction.
-- [`aggregateSessionChainDbConfig.ts:60-67`](../../../packages/system-worker/src/aggregateSessionChain/aggregateSessionChainDbConfig.ts#L60-L67) — gives the Agent Chain only public history and its fixed Node Repo acknowledgement.
-- [`appendExposedCommands.ts:40-118`](../../../packages/system-worker/src/aggregateSessionChain/appendExposedCommands.ts#L40-L118) — validates the exact source key, compares retained input and enforces contiguous public insertion in one transaction.
+- [`aggregateAgentVersionChainDbConfig.ts`](../../../packages/system-worker/src/AggregateAgentVersionChain/aggregateAgentVersionChainDbConfig.ts) — gives the Agent Chain only public history and its fixed Node Repo acknowledgement.
+- [`appendExposedCommands.ts:40-118`](../../../packages/system-worker/src/AggregateAgentVersionChain/appendExposedCommands.ts) — validates the exact source key, compares retained input and enforces contiguous public insertion in one transaction.
 - [`aggregateExposedCommandsTable.ts:10-19`](../../../packages/core/src/aggregateSession/aggregateExposedCommandsTable.ts#L10-L19) — declares the public Aggregate command fields independently of Actor private resolution.
 
-AggregateAgentVersionChain derives observer capabilities from its exact
-Agent version declared in the Chain's bound Aggregate release. Initial admission
-requires equality with the full authored lock. Each message and broadcast validates
-the claim-free observer attachment's Aggregate owner, declared session and issued/resumed Node
-identity against its bound Agent key. Initial admission alone decodes the separate Agent Origin header. The common capability helper includes lock contract facts; those facts
-grant no Agent browser command submission. Agent sockets only resume public
-observation, with no private completion cursor or SQL `connectionLocks` copy.
-Broadcast uses configured `System` synchronously. Failure disposal first attempts
-to clear attachment authority and always attempts closure; socket failures do not
-reject a retained publication. Actor SQL capabilities and private recovery retain
-their separate responsibilities.
-
-- [`resolveAgentSessionContext.ts:11-33`](../../../packages/system-worker/src/aggregateSessionChain/resolveAgentSessionContext.ts#L11-L33) — requires the registered Agent's exact Aggregate owner pin and restores its session and Agent Origin.
-- [`readAggregateConnectionCapabilities.ts:26-70`](../../../packages/system-worker/src/aggregateSessionChain/readAggregateConnectionCapabilities.ts#L26-L70) — validates owner and phase-specific attachment identity, retaining Actor SQL reads and deriving Agent lock capabilities.
-- [`disposeConnection.ts:17-25`](../../../packages/system-worker/src/aggregateSessionChain/disposeConnection.ts#L17-L25) — attempts Agent attachment invalidation before closure, with no Agent SQL deletion.
-- [`AggregateSessionChain.ts:61-130`](../../../packages/system-worker/src/aggregateSessionChain/AggregateSessionChain.ts#L61-L130) — provides configured System during guarded capability reads and isolates per-observer broadcast/disposal failures.
-
-[Plan 211](../../archive/plans/211-plan-agent-exposed-command-history.md) and
-[Plan 212](../../archive/plans/212-plan-agent-derived-connection-capabilities.md) track the
-current public-history and observer verification. Their earlier Agent private
-history, producer identity and independent Agent version requirements are
-superseded. Current verification passes 107 System Worker tests across 25 files, including six new Agent publication/observer cases with trusted forwarded headers and disposable SQLite. No production source or schema changed.
+AggregateAgentVersionChain delivers its retained public history to the backend AggregateAgentNodeRepo. [Agent execution](./AgentExecution.md) describes checkpoint installation and subsequent delivery.
 
 ## External work and recovery
 
@@ -283,7 +253,7 @@ Completed [Plan 214](../../archive/plans/214-plan-service-ordered-operations-and
 applies ServiceChain commands.outcome and the ordered operation union; completed
 [Plan 219](../../archive/plans/219-plan-service-external-operation-outbox.md)
 records its separate six-field pending external invocation model. Their Service
-verification remains independent of the Agent observer proof above.
+verification covers ServiceChain and ServiceVersionRepo.
 
 The materializationHead naming cutover also requires empty AggregateVersionRepo,
 AggregateActorVersionRepo and AggregateAgentVersionRepo storage. The ServiceVersionRepo

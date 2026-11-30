@@ -1,6 +1,5 @@
 import * as Context from 'effect/Context';
 import type * as Effect from 'effect/Effect';
-import type { Server } from 'partyserver';
 
 import type { AggregateAgentVersionChain } from '../AggregateAgentVersionChain/AggregateAgentVersionChain.js';
 
@@ -13,10 +12,7 @@ export class AggregateAgentVersionChains extends Context.Service<
     ) => Effect.Effect<
       Pick<
         AggregateAgentVersionChain,
-        | 'getRepoTableRows'
-        | 'getBrowserCommands'
-        | 'appendExposedCommands'
-        | 'getCheckpoint'
+        'getRepoTableRows' | 'appendExposedCommands' | 'getCheckpoint'
       > & {
         readonly nodeFanout: PromiseLike<
           Disposable &
@@ -25,7 +21,6 @@ export class AggregateAgentVersionChains extends Context.Service<
               'getPage' | 'subscribe'
             >
         >;
-        readonly fetch: Server['fetch'];
       },
       Effect.Error<ReturnType<typeof AggregateAgentVersionChain.getRepo>>
     >;

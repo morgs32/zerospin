@@ -1,42 +1,19 @@
 import type { IDb } from '@zerospin/core/drizzle/types';
-import type { IServiceExposedCommand } from '@zerospin/core/serviceSession/types';
 import { makeZerospinError } from '@zerospin/error';
 import { and, asc, gt, lte } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 
-import { readServiceHistoryCheckpoint } from '../ServiceActorVersionChain/readServiceHistoryCheckpoint.js';
-import type { IServiceAgentExposedPublication } from '../serviceAgentProjection/serviceAgentProjectionDbConfig.js';
-
+import { readServiceHistoryCheckpoint } from './readServiceHistoryCheckpoint.js';
 import { serviceAgentVersionChainDbConfig } from './serviceAgentVersionChainDbConfig.js';
 export { readServiceHistoryCheckpoint };
-
-/** Public Agent observation filters selected model visibility. */
-export function filterServiceAgentCommand(
-  publication: IServiceAgentExposedPublication,
-  models: Readonly<Record<string, unknown>>,
-): IServiceExposedCommand {
-  return {
-    ...publication,
-    failure: null,
-    delta: {
-      upserted: publication.delta.upserted.filter(row =>
-        Object.hasOwn(models, row.modelName),
-      ),
-      deleted: publication.delta.deleted.filter(row =>
-        Object.hasOwn(models, row.modelName),
-      ),
-    },
-  };
-}
 
 /** Read a contiguous retained public page, including empty selected transitions. */
 export function readServiceAgentCommandPage(props: {
   db: IDb;
   afterServiceIndex: number;
   throughServiceIndex: number;
-  models?: Readonly<Record<string, unknown>>;
 }) {
-  const { afterServiceIndex, throughServiceIndex, db, models } = props;
+  const { afterServiceIndex, throughServiceIndex, db } = props;
 
   if (
     !Number.isSafeInteger(afterServiceIndex) ||
@@ -66,8 +43,6 @@ export function readServiceAgentCommandPage(props: {
       const publication = Effect.runSync(
         serviceAgentVersionChainDbConfig.tables.exposedCommands.decodeRow(row),
       );
-      return models === undefined
-        ? { ...publication, failure: null }
-        : filterServiceAgentCommand(publication, models);
+      return { ...publication, failure: null };
     });
 }

@@ -24,6 +24,7 @@ import * as Schema from 'effect/Schema';
 
 import { checkAdmission } from '../checkAdmission.js';
 import { getSystemSpec } from '../getSystemSpec/getSystemSpec.js';
+import { getInstanceSystemId } from '../workerConfiguration/getInstanceSystemId.js';
 import { readAuthoredWorkerConfig } from '../workerConfiguration/workerConfiguration.js';
 
 import { checkAdmissionGrant } from './admissionGrant.js';
@@ -124,21 +125,22 @@ export const validateReleaseAdmission = Effect.fn('validateReleaseAdmission')(
     // A staged executor can already answer RPC while its release is still unpublished.
     const registered =
       !aggregate && env.ZEROSPIN_HOSTED_SERVICE_DISPATCH
-        ? yield* getSystemSpec(env.ZEROSPIN_SYSTEM_ID, {
+        ? yield* getSystemSpec(getInstanceSystemId(), {
             serviceName: command.serviceName,
             serviceVersion: command.serviceVersion,
           })
         : undefined;
-    if (registered && !aggregate)
+    if (registered && !aggregate) {
       yield* checkAdmissionGrant(command, registered);
+    }
     const validate = aggregate
       ? release &&
         (() =>
-          release.validateAggregateAdmission(env.ZEROSPIN_SYSTEM_ID, command))
+          release.validateAggregateAdmission(getInstanceSystemId(), command))
       : serviceWorker &&
         (() =>
           serviceWorker.validateServiceAdmission(
-            env.ZEROSPIN_SYSTEM_ID,
+            getInstanceSystemId(),
             command,
           ));
     if (validate === undefined) {
@@ -151,9 +153,11 @@ export const validateReleaseAdmission = Effect.fn('validateReleaseAdmission')(
           'command-admission-release-unavailable',
         );
       }
-      if (aggregate)
+      if (aggregate) {
         yield* validateNativeAggregateAdmission(command, local.system);
-      else yield* validateNativeServiceAdmission(command, local.system);
+      } else {
+        yield* validateNativeServiceAdmission(command, local.system);
+      }
       return undefined;
     }
     const result = yield* Effect.tryPromise({

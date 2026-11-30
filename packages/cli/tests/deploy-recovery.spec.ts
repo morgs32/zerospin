@@ -66,6 +66,10 @@ vi.mock('@zerospin/core/utils/getApi/getApi', () => ({
   getApi: () => () => Effect.succeed(systemApi),
 }));
 
+// Provider recovery scenarios have no authored modules. Compilation is verified in same-release-builds.
+vi.mock('../dist/deploy/compileWorker.js', () => ({
+  compileWorker: async () => 'export default {}',
+}));
 vi.mock('../dist/deploy/utils/openRemoteWorkerBinding.js', () => ({
   openRemoteWorkerBinding: vi.fn(),
 }));
@@ -86,7 +90,7 @@ beforeEach(async () => {
   const cwd = await fs.mkdtemp(path.join(os.tmpdir(), 'zerospin-deploy-test-'));
   const configModulePath = path.join(cwd, 'zerospin.config.ts');
   const system = makeSystem({ name: 'recovery-test', aggregates: {} });
-  const config = makeConfig({ system, systemId: 'sys_recovery_test' });
+  const config = makeConfig({ system });
   project = {
     cwd,
     instanceId: 'test',
@@ -101,7 +105,6 @@ beforeEach(async () => {
     }),
     systemSpec: makeSystemSpec({ system }),
     applicationBindings: undefined,
-    agentWorkerMain: '',
     aggregateReleaseWorkerMain: '',
     serviceReleaseWorkerMain: '',
     agentReleases: [],
@@ -143,7 +146,7 @@ function runDeployment<A, E>(
   );
 }
 
-it('stages both Shopping Agents on first deployment and only purchases after replacement or withdrawal', async () => {
+it('stages both selected Shopping Agents initially and compiles purchases only when its selection changes', async () => {
   const { system } =
     await import('../../../examples/shopping/src/zerospin/system.ts');
   const second = makeSystemSpec({ system });
@@ -168,7 +171,9 @@ it('stages both Shopping Agents on first deployment and only purchases after rep
       ...system,
       aggregateAgents: {
         user: {
-          purchases: { releases: system.aggregateAgents.user.purchases.releases },
+          purchases: {
+            releases: system.aggregateAgents.user.purchases.releases,
+          },
         },
       },
     }),
@@ -183,16 +188,26 @@ it('stages both Shopping Agents on first deployment and only purchases after rep
     'abc123--shopping--service--promotion--reservations',
   ]);
   expect(changed(first, second)).toEqual([name]);
+  expect(removed.aggregates.user?.releases).toEqual(
+    first.aggregates.user?.releases,
+  );
+  expect(changed(removed, first)).toEqual([name]);
   expect(observerOnly.aggregateAgents.user?.purchases).toBeUndefined();
   expect(observerOnly.aggregates.user?.agentVersions.purchases).toEqual(
     second.aggregates.user?.agentVersions.purchases,
   );
-  expect(changed(second, observerOnly)).toEqual([name]);
-  expect(changed(observerOnly, removed)).toEqual([name]);
+  expect(changed(second, observerOnly)).toEqual([]);
+  expect(planAgentWorkers('abc123', second, observerOnly)).toContainEqual({
+    agent: { aggregateName: 'user', agentName: 'purchases' },
+    scriptName: name,
+    added: false,
+    changed: false,
+  });
+  expect(changed(observerOnly, removed)).toEqual([]);
   expect(changed(second, second)).toEqual([]);
 });
 
-it('reopens the saved removal candidate and recognizes its activation after a lost provider reply', async () => {
+it('reopens the saved Agent candidate and recognizes its activation after a lost provider reply', async () => {
   const agent = { aggregateName: 'user', agentName: 'purchases' };
   const scriptName = 'test--recovery-test--aggregate--user--purchases';
   const roots = project.generatedConfig.durable_objects.bindings.map(
@@ -253,7 +268,7 @@ it('reopens the saved removal candidate and recognizes its activation after a lo
     versionId = 'candidate';
     writes++;
     message = 'zerospin-promote-' + workspace.runId;
-    return Effect.fail(makeZerospinError('zerospin-deployment-failed'));
+    return Effect.fail(makeZerospinError('zerospin-wrangler-process-failed'));
   });
   await runDeployment(
     Effect.gen(function* () {
@@ -329,7 +344,7 @@ it('reuses the tagged serving version on rerun after losing the upload response'
       });
       expect(yield* record.read).toEqual({
         runId: workspace.runId,
-        systemId: 'sys_recovery_test',
+        instanceId: project.instanceId,
       });
       return workspace.runId;
     }),
@@ -728,7 +743,7 @@ it.each([
           );
           yield* record.write({
             runId: olderRunId,
-            systemId: pin.systemId,
+            instanceId: project.instanceId,
             owner: {
               specHash: olderSpec.hash,
               releaseSpec: makeReleaseSpec(orders),
@@ -743,7 +758,7 @@ it.each([
                 {
                   type: 'plain_text',
                   name: 'ZEROSPIN_STORAGE_LAYOUT',
-                  text: 'release-owned-v2',
+                  text: 'checkpointed-agents-v1',
                 },
                 ...['SystemRepo', 'AggregateChain', 'ServiceChain'].map(
                   (class_name, index) => ({
@@ -757,6 +772,7 @@ it.each([
                   }),
                 ),
               ],
+              pin.systemId,
               state === 'accepted'
                 ? new Map([[getOwnerReleaseBindingName(release), pin]])
                 : new Map(),
@@ -977,7 +993,7 @@ it.each(['ready', 'stale version', 'wrong owner', 'older serving layout'])(
       versions: [{ version_id: versionId, percentage: 100 }],
     };
     const pin = {
-      systemId: project.generatedConfig.vars.ZEROSPIN_SYSTEM_ID,
+      systemId: 'sys_recovery_test',
       release: { serviceName: 'orders', serviceVersion: 1 },
       versionId: randomUUID(),
       specHash: project.systemSpec.hash,

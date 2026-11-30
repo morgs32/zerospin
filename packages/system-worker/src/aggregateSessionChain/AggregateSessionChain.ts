@@ -1,7 +1,7 @@
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { System } from '@zerospin/core/system/System';
 import type { ISystem } from '@zerospin/core/system/types';
-import { makeZerospinError, type IErrorJson } from '@zerospin/error';
+import type { IErrorJson } from '@zerospin/error';
 import type { IRpcEnvelope } from '@zerospin/logger';
 import * as Effect from 'effect/Effect';
 import { isEqual } from 'es-toolkit';
@@ -22,7 +22,6 @@ import type {
   IAggregateAgentExposedPublication,
   IAggregateExposedPublication,
 } from './aggregateExposedPublication.js';
-import { appendExposedCommands } from './appendExposedCommands.js';
 import type { IAggregateSessionConnectionState } from './connectionState.js';
 import { disposeConnection } from './disposeConnection.js';
 import {
@@ -30,7 +29,6 @@ import {
   type getExecutionBrowserCommands,
   type IAggregateExecutionReplayProps,
 } from './getBrowserCommands/getBrowserCommands.js';
-import { getCheckpoint } from './getCheckpoint.js';
 import { onConnect } from './onConnect/onConnect.js';
 import { onMessage } from './onMessage/onMessage.js';
 import { readAggregateConnectionCapabilities } from './readAggregateConnectionCapabilities.js';
@@ -46,15 +44,15 @@ export type IBrowserCommandsRpc = IRpcEnvelope<
 
 export class AggregateSessionChain {
   readonly db: IDb;
-  readonly actorHistory: AggregateActorHistory | undefined;
-  readonly key: IAggregateProjectionKey;
+  readonly actorHistory: AggregateActorHistory;
+  readonly key: Extract<IAggregateProjectionKey, { actorName: string }>;
   readonly system: ISystem;
   readonly getConnections: Server['getConnections'];
 
   constructor(props: {
-    actorHistory?: AggregateActorHistory;
+    actorHistory: AggregateActorHistory;
     db: IDb;
-    key: IAggregateProjectionKey;
+    key: Extract<IAggregateProjectionKey, { actorName: string }>;
     system: ISystem;
     getConnections: Server['getConnections'];
   }) {
@@ -103,8 +101,6 @@ export class AggregateSessionChain {
           }
           if (state?.phase !== 'live') continue;
           const ownsCompletion =
-            'actorName' in this.key &&
-            'claims' in state &&
             commandResolution !== null &&
             isEqual(commandResolution.claims, state.claims) &&
             commandResolution.sessionName === state.sessionName &&
@@ -146,36 +142,18 @@ export class AggregateSessionChain {
     )[];
   }) {
     return Effect.gen({ self: this }, function* () {
-      if (this.actorHistory === undefined) {
-        const rows = yield* appendExposedCommands(this.db, {
-          ...props,
-          key: this.key,
-        });
-        this.broadcast(rows);
-        return;
-      }
       const rows = yield* this.actorHistory.appendExposedCommands(props);
       this.broadcast(rows);
     });
   }
 
-  getCheckpoint(
-    props: Omit<Parameters<typeof getCheckpoint>[0], 'db' | 'key' | 'history'>,
-  ) {
-    return getCheckpoint({
-      ...props,
-      db: this.db,
-      key: this.key,
-      history: this.actorHistory,
-    });
+  getCheckpoint(props: { aggregateIndex: number }) {
+    return this.actorHistory.getCheckpoint(props.aggregateIndex);
   }
 
   getResolvedThrough(
     props: Parameters<AggregateActorHistory['getResolvedThrough']>[0],
   ) {
-    if (this.actorHistory === undefined) {
-      return Effect.fail(makeZerospinError('aggregate-actor-history-required'));
-    }
     return this.actorHistory.getResolvedThrough({
       nodeId: props.nodeId,
       sessionName: props.sessionName,

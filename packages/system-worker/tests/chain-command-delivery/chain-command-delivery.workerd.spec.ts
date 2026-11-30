@@ -8,6 +8,7 @@ import type {
 import { RecordedCommandSchema } from '@zerospin/core/contracts/RecordedCommandSchema';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import type { ILogRecord } from '@zerospin/logger';
+import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import {
   evictDurableObject,
   reset,
@@ -74,14 +75,14 @@ function captureAdmissionRefusals() {
 }
 
 it('registers an Aggregate Node before its first admitted command', async () => {
-  const systemRepo = env.SYSTEM_REPO.getByName('sys_servicePublication');
+  const systemRepo = env.SYSTEM_REPO.getByName('system');
   expect(
     (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
       .result._tag,
   ).toBe('Success');
   expect((await systemRepo.initialize()).result._tag).toBe('Success');
   const chain = env.AGGREGATE_CHAIN.getByName(
-    'ac_sys_servicePublication/acc_registered/account',
+    `ac_${getInstanceSystemId()}/acc_registered/account`,
   );
   const binding = {
     nodeId: 'node_early_registration',
@@ -178,14 +179,14 @@ it('registers an Aggregate Node before its first admitted command', async () => 
 });
 
 it('delivers a recorded command to another release of the same Aggregate', async () => {
-  const systemRepo = env.SYSTEM_REPO.getByName('sys_servicePublication');
+  const systemRepo = env.SYSTEM_REPO.getByName('system');
   expect(
     (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
       .result._tag,
   ).toBe('Success');
   expect((await systemRepo.initialize()).result._tag).toBe('Success');
   const chain = env.AGGREGATE_CHAIN.getByName(
-    'ac_sys_servicePublication/acc_self/account',
+    `ac_${getInstanceSystemId()}/acc_self/account`,
   );
   expect(
     (
@@ -255,7 +256,7 @@ it.each([
 ])(
   'admits one Service continuation after $scenario',
   async ({ expiresAt, expected, commandName, fields, mapperFailureCode }) => {
-    const systemRepo = env.SYSTEM_REPO.getByName('sys_servicePublication');
+    const systemRepo = env.SYSTEM_REPO.getByName('system');
     expect(
       (
         await systemRepo.registerSystemSpec({
@@ -265,10 +266,10 @@ it.each([
     ).toBe('Success');
     expect((await systemRepo.initialize()).result._tag).toBe('Success');
     const source = env.SERVICE_CHAIN.getByName(
-      'sc_sys_servicePublication/dispatcher',
+      `sc_${getInstanceSystemId()}/dispatcher`,
     );
     const destination = env.SERVICE_CHAIN.getByName(
-      'sc_sys_servicePublication/reservations',
+      `sc_${getInstanceSystemId()}/reservations`,
     );
     await env.BUCKET.put('chain-delivery/destination-outcome', 'blocked');
     const reservationId = 'rsv_continuation';
@@ -341,7 +342,7 @@ it.each([
     const destinationHistory = await Effect.runPromise(
       getServiceVersionChain({
         key: {
-          systemId: 'sys_servicePublication',
+          systemId: getInstanceSystemId(),
           serviceName: 'reservations',
           serviceVersion: 2,
         },
@@ -432,7 +433,7 @@ it.each([
       const archive = await Effect.runPromise(
         getServiceVersionArchive({
           key: {
-            systemId: 'sys_servicePublication',
+            systemId: getInstanceSystemId(),
             serviceName: 'dispatcher',
             serviceVersion: 1,
             firstServiceIndex: 1,
@@ -531,7 +532,7 @@ it.each([
 ])(
   'retains Aggregate continuation $scenario',
   async ({ reservationId, failureCode }) => {
-    const systemRepo = env.SYSTEM_REPO.getByName('sys_servicePublication');
+    const systemRepo = env.SYSTEM_REPO.getByName('system');
     expect(
       (
         await systemRepo.registerSystemSpec({
@@ -541,10 +542,10 @@ it.each([
     ).toBe('Success');
     expect((await systemRepo.initialize()).result._tag).toBe('Success');
     const source = env.AGGREGATE_CHAIN.getByName(
-      'ac_sys_servicePublication/acc_failure/account',
+      `ac_${getInstanceSystemId()}/acc_failure/account`,
     );
     const destination = env.SERVICE_CHAIN.getByName(
-      'sc_sys_servicePublication/reservations',
+      `sc_${getInstanceSystemId()}/reservations`,
     );
     expect(
       (
@@ -590,7 +591,7 @@ it.each([
       'Success',
     );
     const key = {
-      systemId: 'sys_servicePublication',
+      systemId: getInstanceSystemId(),
       aggregateId: 'acc_failure',
       aggregateName: 'account',
       aggregateVersion: 1,
@@ -688,14 +689,14 @@ it.each([
 );
 
 it('retains a declared Actor failure and leaves an execution defect pending', async () => {
-  const systemRepo = env.SYSTEM_REPO.getByName('sys_servicePublication');
+  const systemRepo = env.SYSTEM_REPO.getByName('system');
   expect(
     (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
       .result._tag,
   ).toBe('Success');
   expect((await systemRepo.initialize()).result._tag).toBe('Success');
   const source = env.AGGREGATE_CHAIN.getByName(
-    'ac_sys_servicePublication/acc_actor_failure/account',
+    `ac_${getInstanceSystemId()}/acc_actor_failure/account`,
   );
   const actorCommand = {
     id: makeNodeCommandId('node_failure', 1),
@@ -780,14 +781,14 @@ it('retains a declared Actor failure and leaves an execution defect pending', as
 }, 20_000);
 
 it('logs and consumes a final Aggregate admission refusal without admitting a continuation', async () => {
-  const systemRepo = env.SYSTEM_REPO.getByName('sys_servicePublication');
+  const systemRepo = env.SYSTEM_REPO.getByName('system');
   expect(
     (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
       .result._tag,
   ).toBe('Success');
   expect((await systemRepo.initialize()).result._tag).toBe('Success');
   const source = env.AGGREGATE_CHAIN.getByName(
-    'ac_sys_servicePublication/acc_admission_handler/account',
+    `ac_${getInstanceSystemId()}/acc_admission_handler/account`,
   );
   const refusals = captureAdmissionRefusals();
   const admit = ServiceChain.prototype.admitFromAggregateChain;
@@ -823,7 +824,7 @@ it('logs and consumes a final Aggregate admission refusal without admitting a co
         level: 'error',
         payload: {
           source: {
-            systemId: 'sys_servicePublication',
+            systemId: getInstanceSystemId(),
             aggregateName: 'account',
             aggregateId: 'acc_admission_handler',
           },
@@ -850,14 +851,14 @@ it('logs and consumes a final Aggregate admission refusal without admitting a co
 }, 20_000);
 
 it('logs and consumes a final Service admission refusal without running the continuation', async () => {
-  const systemRepo = env.SYSTEM_REPO.getByName('sys_servicePublication');
+  const systemRepo = env.SYSTEM_REPO.getByName('system');
   expect(
     (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
       .result._tag,
   ).toBe('Success');
   expect((await systemRepo.initialize()).result._tag).toBe('Success');
   const source = env.SERVICE_CHAIN.getByName(
-    'sc_sys_servicePublication/dispatcher',
+    `sc_${getInstanceSystemId()}/dispatcher`,
   );
   const refusals = captureAdmissionRefusals();
   const admit = ServiceChain.prototype.admitFromServiceChain;
@@ -899,7 +900,7 @@ it('logs and consumes a final Service admission refusal without running the cont
         level: 'error',
         payload: {
           source: {
-            systemId: 'sys_servicePublication',
+            systemId: getInstanceSystemId(),
             serviceName: 'dispatcher',
           },
           sourceIndex: 1,
@@ -927,14 +928,14 @@ it('logs and consumes a final Service admission refusal without running the cont
 }, 20_000);
 
 it('logs independent admission refusals from an Aggregate source', async () => {
-  const systemRepo = env.SYSTEM_REPO.getByName('sys_servicePublication');
+  const systemRepo = env.SYSTEM_REPO.getByName('system');
   expect(
     (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
       .result._tag,
   ).toBe('Success');
   expect((await systemRepo.initialize()).result._tag).toBe('Success');
   const source = env.AGGREGATE_CHAIN.getByName(
-    'ac_sys_servicePublication/acc_source/account',
+    `ac_${getInstanceSystemId()}/acc_source/account`,
   );
   const refusals = captureAdmissionRefusals();
   const admitService = ServiceChain.prototype.admitFromAggregateChain;
@@ -1016,7 +1017,7 @@ it('logs independent admission refusals from an Aggregate source', async () => {
 it.each(['ServiceChain', 'AggregateChain'] as const)(
   '%s retries frozen deliveries using producer coverage after receiver pruning and eviction',
   async sourceName => {
-    const systemRepo = env.SYSTEM_REPO.getByName('sys_servicePublication');
+    const systemRepo = env.SYSTEM_REPO.getByName('system');
     expect(
       (
         await systemRepo.registerSystemSpec({
@@ -1026,18 +1027,18 @@ it.each(['ServiceChain', 'AggregateChain'] as const)(
     ).toBe('Success');
     expect((await systemRepo.initialize()).result._tag).toBe('Success');
     const serviceSource = env.SERVICE_CHAIN.getByName(
-      'sc_sys_servicePublication/dispatcher',
+      `sc_${getInstanceSystemId()}/dispatcher`,
     );
     const aggregateSource = env.AGGREGATE_CHAIN.getByName(
-      'ac_sys_servicePublication/acc_source/account',
+      `ac_${getInstanceSystemId()}/acc_source/account`,
     );
     const source =
       sourceName === 'ServiceChain' ? serviceSource : aggregateSource;
     const service = env.SERVICE_CHAIN.getByName(
-      'sc_sys_servicePublication/reservations',
+      `sc_${getInstanceSystemId()}/reservations`,
     );
     const aggregate = env.AGGREGATE_CHAIN.getByName(
-      'ac_sys_servicePublication/acc_destination/account',
+      `ac_${getInstanceSystemId()}/acc_destination/account`,
     );
     let loseServiceReply = true;
     let loseAggregateReply = true;
@@ -1260,7 +1261,7 @@ it.each(['ServiceChain', 'AggregateChain'] as const)(
 it.each(['ServiceChain', 'AggregateChain'] as const)(
   '%s retains no child after source failure and keeps source success after destination refusal',
   async sourceName => {
-    const systemRepo = env.SYSTEM_REPO.getByName('sys_servicePublication');
+    const systemRepo = env.SYSTEM_REPO.getByName('system');
     expect(
       (
         await systemRepo.registerSystemSpec({
@@ -1270,15 +1271,15 @@ it.each(['ServiceChain', 'AggregateChain'] as const)(
     ).toBe('Success');
     expect((await systemRepo.initialize()).result._tag).toBe('Success');
     const serviceSource = env.SERVICE_CHAIN.getByName(
-      'sc_sys_servicePublication/dispatcher',
+      `sc_${getInstanceSystemId()}/dispatcher`,
     );
     const aggregateSource = env.AGGREGATE_CHAIN.getByName(
-      'ac_sys_servicePublication/acc_source/account',
+      `ac_${getInstanceSystemId()}/acc_source/account`,
     );
     const source =
       sourceName === 'ServiceChain' ? serviceSource : aggregateSource;
     const destination = env.SERVICE_CHAIN.getByName(
-      'sc_sys_servicePublication/reservations',
+      `sc_${getInstanceSystemId()}/reservations`,
     );
     for (const [index, expiresAt] of [-1, -2].entries()) {
       const parent = {
@@ -1393,14 +1394,14 @@ it.each(['ServiceChain', 'AggregateChain'] as const)(
 );
 
 it('separates Node and recorded Aggregate admissions and rejects malformed RPC input before retention', async () => {
-  const systemRepo = env.SYSTEM_REPO.getByName('sys_servicePublication');
+  const systemRepo = env.SYSTEM_REPO.getByName('system');
   expect(
     (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
       .result._tag,
   ).toBe('Success');
   expect((await systemRepo.initialize()).result._tag).toBe('Success');
   const source = env.AGGREGATE_CHAIN.getByName(
-    'ac_sys_servicePublication/acc_admission/account',
+    `ac_${getInstanceSystemId()}/acc_admission/account`,
   );
   const systemCommand: typeof EncodedSystemAggregateCommandSchema.Type = {
     id: 'cmd_admission_system',
@@ -1506,7 +1507,7 @@ it('separates Node and recorded Aggregate admissions and rejects malformed RPC i
     (
       await source.admitFromAggregateAgentNode({
         source: {
-          systemId: 'sys_servicePublication',
+          systemId: getInstanceSystemId(),
           aggregateName: 'account',
           aggregateId: 'acc_admission',
           agentName: 'background',
@@ -1520,7 +1521,7 @@ it('separates Node and recorded Aggregate admissions and rejects malformed RPC i
     (
       await source.admitFromServiceChain({
         source: {
-          systemId: 'sys_servicePublication',
+          systemId: getInstanceSystemId(),
           serviceName: 'dispatcher',
         },
         position: { sourceIndex: 8, operationIndex: 3 },
@@ -1538,14 +1539,14 @@ it('separates Node and recorded Aggregate admissions and rejects malformed RPC i
 });
 
 it('retains Aggregate producer checkpoints independently and rolls back ordered admission', async () => {
-  const systemRepo = env.SYSTEM_REPO.getByName('sys_servicePublication');
+  const systemRepo = env.SYSTEM_REPO.getByName('system');
   expect(
     (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
       .result._tag,
   ).toBe('Success');
   expect((await systemRepo.initialize()).result._tag).toBe('Success');
   const source = env.AGGREGATE_CHAIN.getByName(
-    'ac_sys_servicePublication/acc_retry/account',
+    `ac_${getInstanceSystemId()}/acc_retry/account`,
   );
   expect((await source.awaitStartup()).result._tag).toBe('Success');
   await runInDurableObject(source, async ({ db, schema, key }, { storage }) => {
@@ -1667,13 +1668,13 @@ it('retains Aggregate producer checkpoints independently and rolls back ordered 
 it('admits out-of-order recorded Aggregate commands once at capacity', async () => {
   expect(
     (
-      await env.SYSTEM_REPO.getByName(
-        'sys_servicePublication',
-      ).registerSystemSpec({ spec: makeSystemSpec({ system }) })
+      await env.SYSTEM_REPO.getByName('system').registerSystemSpec({
+        spec: makeSystemSpec({ system }),
+      })
     ).result._tag,
   ).toBe('Success');
   const source = env.AGGREGATE_CHAIN.getByName(
-    'ac_sys_servicePublication/acc_capacity/account',
+    `ac_${getInstanceSystemId()}/acc_capacity/account`,
   );
   await runInDurableObject(source, async ({ db, schema, key }, { storage }) => {
     const command = {

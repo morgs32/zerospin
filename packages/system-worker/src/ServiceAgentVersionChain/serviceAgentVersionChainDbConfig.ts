@@ -6,8 +6,7 @@ import { serviceExposedCommandsTable } from '../serviceProjection/serviceExposed
 /** Retained public Agent history and the fixed Node Repo acknowledgement. */
 export const serviceAgentVersionChainDbConfig = makeDbConfig({
   tables: {
-    nodeDeliveryAcknowledgement:
-      agentNodeFanoutDbConfig.tables.nodeDeliveryAcknowledgement,
+    ...agentNodeFanoutDbConfig.tables,
     exposedCommands: serviceExposedCommandsTable,
   },
 });

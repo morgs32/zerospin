@@ -11,6 +11,7 @@ import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { materializeCommandTx } from '@zerospin/owner-release-worker/ServiceVersionRepo/materializeCommandTx';
 import { ServiceVersionRepo } from '@zerospin/owner-release-worker/VersionRepos';
 import * as shapeIds from '@zerospin/shapes';
+import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import { evictDurableObject, reset, runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { getTableName } from 'drizzle-orm';
@@ -81,23 +82,23 @@ afterEach(async () => {
 });
 
 it('restores remote retained output without evaluation and evaluates a parallel release once', async () => {
-  const systemRepo = env.SYSTEM_REPO.getByName('sys_servicePublication');
+  const systemRepo = env.SYSTEM_REPO.getByName('system');
   expect(
     (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
       .result._tag,
   ).toBe('Success');
   expect((await systemRepo.initialize()).result._tag).toBe('Success');
   const source = env.SERVICE_CHAIN.getByName(
-    'sc_sys_servicePublication/reservations',
+    `sc_${getInstanceSystemId()}/reservations`,
   );
   const repo = env.SERVICE_VERSION_REPO.getByName(
-    'svr_sys_servicePublication/reservations/1',
+    `svr_${getInstanceSystemId()}/reservations/1`,
   );
   const history = env.SERVICE_VERSION_CHAIN.getByName(
-    'svc_sys_servicePublication/reservations/1',
+    `svc_${getInstanceSystemId()}/reservations/1`,
   );
   const parallelKey = {
-    systemId: 'sys_servicePublication',
+    systemId: getInstanceSystemId(),
     serviceName: 'reservations',
     serviceVersion: 2,
   };
@@ -191,7 +192,7 @@ it('restores remote retained output without evaluation and evaluates a parallel 
   });
 
   using replay = await parallel.replayCommandsFanoutSubscriber({
-    systemId: 'sys_servicePublication',
+    systemId: getInstanceSystemId(),
     serviceName: 'reservations',
   });
   expect((await replay.catchup()).result._tag).toBe('Success');
@@ -321,13 +322,13 @@ it('materializes retained V1 through omitted V2 codecs into the execution releas
   // Accept the configured Worker to activate its existing reservation database.
   // The explicit System dependency below isolates materialization; acceptance
   // and binding to executing code are verified at their separate lifecycle seam.
-  const systemRepo = env.SYSTEM_REPO.getByName('sys_servicePublication');
+  const systemRepo = env.SYSTEM_REPO.getByName('system');
   expect(
     (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
       .result._tag,
   ).toBe('Success');
   const repo = env.SERVICE_VERSION_REPO.getByName(
-    'svr_sys_servicePublication/reservations/2',
+    `svr_${getInstanceSystemId()}/reservations/2`,
   );
   const retained = Schema.decodeUnknownSync(
     Schema.toType(ServiceChainedCommandSchema),

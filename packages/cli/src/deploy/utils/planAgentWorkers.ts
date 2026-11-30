@@ -2,6 +2,8 @@ import type { ISystemSpec } from '@zerospin/core/system/types';
 import { makeZerospinError } from '@zerospin/error';
 import { isEqual, mapValues } from 'es-toolkit';
 
+import type { ILoadedAgentRelease } from '../loadReleaseSources.js';
+
 export type IDeploymentAgent =
   | { aggregateName: string; agentName: string }
   | { serviceName: string; agentName: string };
@@ -32,47 +34,61 @@ export function agentWorkerName(
   return name;
 }
 
-function agentsInSpec(spec: ISystemSpec | null, instanceId: string) {
-  const agents = new Map<
-    string,
-    { agent: IDeploymentAgent; selected: unknown; declarations: unknown }
-  >();
-  if (!spec) return agents;
-  mapValues(spec.aggregates, (owner, aggregateName) =>
-    mapValues(owner.agentVersions, (declarations, agentName) => {
-      const agent = { aggregateName, agentName };
-      agents.set(agentWorkerName(instanceId, spec.systemName, agent), {
-        agent,
-        selected: spec.aggregateAgents[aggregateName]?.[agentName],
-        declarations,
-      });
-    }),
+/** Resolve both ends of the executable pair from one catalog selection. */
+export function selectedAgentRelease(
+  spec: ISystemSpec | null,
+  agent: IDeploymentAgent,
+): ILoadedAgentRelease['release'] | undefined {
+  if ('aggregateName' in agent) {
+    const selected =
+      spec?.aggregateAgents[agent.aggregateName]?.[agent.agentName];
+    return selected && { ...agent, ...selected };
+  }
+  const selected = spec?.serviceAgents[agent.serviceName]?.[agent.agentName];
+  return selected && { ...agent, ...selected };
+}
+
+export function selectedAgents(spec: ISystemSpec): IDeploymentAgent[] {
+  const agents: IDeploymentAgent[] = [];
+  mapValues(spec.aggregateAgents, (selections, aggregateName) =>
+    mapValues(selections, (_, agentName) =>
+      agents.push({ aggregateName, agentName }),
+    ),
   );
-  mapValues(spec.services, (owner, serviceName) =>
-    mapValues(owner.agentVersions, (declarations, agentName) => {
-      const agent = { serviceName, agentName };
-      agents.set(agentWorkerName(instanceId, spec.systemName, agent), {
-        agent,
-        selected: spec.serviceAgents[serviceName]?.[agentName],
-        declarations,
-      });
-    }),
+  mapValues(spec.serviceAgents, (selections, serviceName) =>
+    mapValues(selections, (_, agentName) =>
+      agents.push({ serviceName, agentName }),
+    ),
   );
   return agents;
 }
 
-/** An omitted Agent still needs its own installation to stop registered Nodes. */
 export function planAgentWorkers(
   instanceId: string,
   incumbent: ISystemSpec | null,
   candidate: ISystemSpec,
 ) {
-  const before = agentsInSpec(incumbent, instanceId);
-  const after = agentsInSpec(candidate, instanceId);
-  return [...new Map([...before, ...after])].map(([scriptName, { agent }]) => ({
-    agent,
-    scriptName,
-    added: !before.has(scriptName),
-    changed: !isEqual(before.get(scriptName), after.get(scriptName)),
-  }));
+  // Keep the old Node namespace reachable for the deployment that stops the installation.
+  const named = new Map(
+    [
+      ...(incumbent ? selectedAgents(incumbent) : []),
+      ...selectedAgents(candidate),
+    ].map(
+      agent =>
+        [
+          agentWorkerName(instanceId, candidate.systemName, agent),
+          agent,
+        ] as const,
+    ),
+  );
+  return Array.from(named, ([scriptName, agent]) => {
+    const before = selectedAgentRelease(incumbent, agent);
+    const after = selectedAgentRelease(candidate, agent);
+    return {
+      agent,
+      scriptName,
+      added: before === undefined,
+      changed: after !== undefined && !isEqual(before, after),
+    };
+  });
 }

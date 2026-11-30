@@ -1,10 +1,14 @@
 import ts from 'typescript';
 import { build } from 'vite-plus';
 
+import { agentReleaseInitializers } from './agentReleaseInitializers.js';
+import type { IReleaseSource } from './loadReleaseSources.js';
+
 interface IWorkerBuild {
   projectDirectory: string;
   entrypoint: string;
   workerName: string;
+  agentSources?: readonly IReleaseSource[];
 }
 
 const runtimeImport = /^(?:cloudflare|node):/;
@@ -13,12 +17,14 @@ export async function compileWorker({
   projectDirectory,
   entrypoint,
   workerName,
+  agentSources = [],
 }: IWorkerBuild): Promise<string> {
   const result = await build({
     root: projectDirectory,
     configFile: false,
     envDir: false,
     publicDir: false,
+    plugins: [agentReleaseInitializers(agentSources)],
     resolve: {
       tsconfigPaths: true,
       conditions: ['workerd', 'worker', 'module'],

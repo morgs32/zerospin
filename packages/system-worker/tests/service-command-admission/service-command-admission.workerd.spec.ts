@@ -17,6 +17,7 @@ import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelea
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { primitives } from '@zerospin/shapes';
+import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import { reset, runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
@@ -39,14 +40,14 @@ import config, { system } from './system.ts';
 
 it('registers a Service Node before its first admitted command', async () => {
   await reset();
-  const systemRepo = env.SYSTEM_REPO.getByName('sys_servicePublication');
+  const systemRepo = env.SYSTEM_REPO.getByName('system');
   expect(
     (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
       .result._tag,
   ).toBe('Success');
   expect((await systemRepo.initialize()).result._tag).toBe('Success');
   const chain = env.SERVICE_CHAIN.getByName(
-    'sc_sys_servicePublication/reservations',
+    `sc_${getInstanceSystemId()}/reservations`,
   );
   const binding = {
     nodeId: 'node_early_registration',
@@ -230,14 +231,14 @@ it('round-trips flat command variants and refuses contradictory envelopes', () =
 
 it('binds each Node push once while independent producers survive history pruning', async () => {
   await reset();
-  const systemRepo = env.SYSTEM_REPO.getByName('sys_servicePublication');
+  const systemRepo = env.SYSTEM_REPO.getByName('system');
   expect(
     (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
       .result._tag,
   ).toBe('Success');
   expect((await systemRepo.initialize()).result._tag).toBe('Success');
   const source = env.SERVICE_CHAIN.getByName(
-    'sc_sys_servicePublication/reservations',
+    `sc_${getInstanceSystemId()}/reservations`,
   );
 
   await runInDurableObject(source, async ({ db, schema, key }, { storage }) => {
@@ -422,7 +423,7 @@ it('binds each Node push once while independent producers survive history prunin
 
 it("admits Shopping's frozen commitPromotion once when AggregateChain repeats delivery", async () => {
   await reset();
-  const systemRepo = env.SYSTEM_REPO.getByName('sys_servicePublication');
+  const systemRepo = env.SYSTEM_REPO.getByName('system');
   expect(
     (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
       .result._tag,
@@ -462,7 +463,7 @@ it("admits Shopping's frozen commitPromotion once when AggregateChain repeats de
     commandName: 'commitPromotion',
   });
   const chain = env.SERVICE_CHAIN.getByName(
-    'sc_sys_servicePublication/promotion',
+    `sc_${getInstanceSystemId()}/promotion`,
   );
   await runInDurableObject(chain, async ({ db, key, schema }) => {
     const delivery = {
@@ -489,13 +490,13 @@ it("admits Shopping's frozen commitPromotion once when AggregateChain repeats de
 
 it('admits out-of-order recorded commands once even after local history is removed', async () => {
   await reset();
-  const systemRepo = env.SYSTEM_REPO.getByName('sys_servicePublication');
+  const systemRepo = env.SYSTEM_REPO.getByName('system');
   expect(
     (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
       .result._tag,
   ).toBe('Success');
   const source = env.SERVICE_CHAIN.getByName(
-    'sc_sys_servicePublication/reservations',
+    `sc_${getInstanceSystemId()}/reservations`,
   );
   await runInDurableObject(source, async ({ db, key, schema }, { storage }) => {
     const producer = { systemId: key.systemId, serviceName: 'origin' };
@@ -648,7 +649,7 @@ it('requires exact fresh versions while replay adapts omitted historical version
     },
   });
   const spec = makeSystemSpec({ system: replaySystem });
-  const systemRepo = env.SYSTEM_REPO.getByName('sys_servicePublication');
+  const systemRepo = env.SYSTEM_REPO.getByName('system');
   expect((await systemRepo.registerSystemSpec({ spec })).result._tag).toBe(
     'Success',
   );

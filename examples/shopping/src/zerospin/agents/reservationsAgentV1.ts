@@ -20,7 +20,6 @@ export const reservationsAgentV1 = makeServiceAgentRelease({
   serviceVersion: 1,
   agentVersion: 1,
   agentName: 'reservations',
-  sessionName: 'reservations',
   db,
   contracts: { releaseUncommittedReservation },
   selections: {

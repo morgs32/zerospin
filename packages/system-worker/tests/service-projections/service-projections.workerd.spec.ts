@@ -4,6 +4,7 @@ import {
 } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import * as shapeIds from '@zerospin/shapes';
+import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import {
   evictDurableObject,
   reset,
@@ -46,7 +47,7 @@ const resources = shapeIds.makeDrizzleSchemaFromTable(reservation.table);
 
 beforeEach(async () => {
   await reset();
-  const systemRepo = env.SYSTEM_REPO.getByName('sys_servicePublication');
+  const systemRepo = env.SYSTEM_REPO.getByName('system');
   expect(
     (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
       .result._tag,
@@ -59,7 +60,7 @@ it.each(['actor', 'agent'] as const)(
   '%s projection commits resources, checkpoint and pending selected publication together at finalizedAt',
   async recipient => {
     const owner = {
-      systemId: 'sys_servicePublication' as const,
+      systemId: getInstanceSystemId(),
       serviceName: 'reservations',
       serviceVersion: 1,
     };
@@ -75,7 +76,7 @@ it.each(['actor', 'agent'] as const)(
             Effect.runSync(serviceActorVersionRepoNameUtils.makeName(actorKey)),
           )
         : env.SERVICE_AGENT_VERSION_REPO.getByName(
-            'sagr_sys_servicePublication/reservations/1/projectionReader/1',
+            `sagr_${getInstanceSystemId()}/reservations/1/projectionReader/1`,
           );
     const selectedHistory =
       recipient === 'actor'
@@ -85,7 +86,7 @@ it.each(['actor', 'agent'] as const)(
             ),
           )
         : env.SERVICE_AGENT_VERSION_CHAIN.getByName(
-            'sagc_sys_servicePublication/reservations/1/projectionReader/1',
+            `sagc_${getInstanceSystemId()}/reservations/1/projectionReader/1`,
           );
     const history = await Effect.runPromise(
       getServiceVersionChain({ key: owner }),
@@ -96,15 +97,12 @@ it.each(['actor', 'agent'] as const)(
         vi.spyOn(instance.actorVersionRepoFanout, 'wake').mockReturnValue(
           Effect.void,
         );
-        vi.spyOn(instance.agentVersionRepoFanout, 'wake').mockReturnValue(
-          Effect.void,
-        );
         await storage.deleteAlarm();
       });
     }
     await projection.awaitStartup();
+    await runDurableObjectAlarm(projection);
     if (recipient === 'actor') {
-      await runDurableObjectAlarm(projection);
       await runInDurableObject(history, (_, { storage }) =>
         storage.deleteAlarm(),
       );
@@ -119,13 +117,13 @@ it.each(['actor', 'agent'] as const)(
       .mockRejectedValue(new Error('Selected history publication unavailable'));
 
     const source = env.SERVICE_CHAIN.getByName(
-      'sc_sys_servicePublication/reservations',
+      `sc_${getInstanceSystemId()}/reservations`,
     );
     expect(
       (
         await source.admitFromServiceChain({
           source: {
-            systemId: 'sys_servicePublication',
+            systemId: getInstanceSystemId(),
             serviceName: 'reservations',
           },
           position: { sourceIndex: 1, operationIndex: 0 },
@@ -234,7 +232,7 @@ it.each(['actor', 'agent'] as const)(
       })),
     ).toMatchObject({
       resources: [],
-      head: recipient === 'actor' ? [{ serviceIndex: 0 }] : [],
+      head: [{ serviceIndex: 0 }],
       outbox: [],
     });
 
@@ -247,7 +245,7 @@ it.each(['actor', 'agent'] as const)(
             Effect.runSync(serviceActorVersionRepoNameUtils.makeName(actorKey)),
           ).actorVersionRepoFanoutSubscriber(owner)
         : await env.SERVICE_AGENT_VERSION_REPO.getByName(
-            'sagr_sys_servicePublication/reservations/1/projectionReader/1',
+            `sagr_${getInstanceSystemId()}/reservations/1/projectionReader/1`,
           ).agentVersionRepoFanoutSubscriber(owner);
     expect(
       (await subscriber.receive({ rows: [command], lastIndex: 1 })).result._tag,
@@ -312,26 +310,14 @@ it.each(['actor', 'agent'] as const)(
         ),
       )
       .toEqual([]);
-    // Actor history may already have moved into its archive after acknowledgement.
+    // Both histories retain the published checkpoint even when Actor commands move into an Archive.
     expect(
-      await selectedHistory.getBrowserCommands({
-        afterServiceIndex: 0,
-        models: {},
-      }),
+      (await selectedHistory.getCheckpoint({ serviceIndex: 1 })).result,
     ).toMatchObject({
-      result: {
-        _tag: 'Success',
-        success: {
-          serviceIndex: 1,
-          commands: pending.outbox.map(
-            ({ id, serviceIndex, dispositionChainHash, commandName }) => ({
-              id,
-              serviceIndex,
-              dispositionChainHash,
-              commandName,
-            }),
-          ),
-        },
+      _tag: 'Success',
+      success: {
+        serviceIndex: 1,
+        dispositionChainHash: command.dispositionChainHash,
       },
     });
   },
@@ -339,7 +325,7 @@ it.each(['actor', 'agent'] as const)(
 
 it('resumes paging across an owner write and publishes untouched rows when membership changes', async () => {
   const key = {
-    systemId: 'sys_servicePublication',
+    systemId: getInstanceSystemId(),
     serviceName: 'reservations',
     serviceVersion: 1,
     actorName: 'operator',
@@ -347,7 +333,7 @@ it('resumes paging across an owner write and publishes untouched rows when membe
     userId: 'one',
   };
   const source = env.SERVICE_CHAIN.getByName(
-    'sc_sys_servicePublication/reservations',
+    `sc_${getInstanceSystemId()}/reservations`,
   );
   async function createReservation(
     serviceIndex: number,
@@ -489,7 +475,7 @@ it('resumes paging across an owner write and publishes untouched rows when membe
 
 it('reports a conflicting first checkpoint as a terminal initialization failure', async () => {
   const key = {
-    systemId: 'sys_servicePublication',
+    systemId: getInstanceSystemId(),
     serviceName: 'reservations',
     serviceVersion: 1,
     actorName: 'operator',
@@ -525,7 +511,7 @@ it('reports a SQLite constraint conflict during final install and preserves the 
   const actor = env.SERVICE_ACTOR_VERSION_REPO.getByName(
     Effect.runSync(
       serviceActorVersionRepoNameUtils.makeName({
-        systemId: 'sys_servicePublication',
+        systemId: getInstanceSystemId(),
         serviceName: 'reservations',
         serviceVersion: 1,
         actorName: 'operator',
@@ -555,7 +541,7 @@ it('reports a SQLite constraint conflict during final install and preserves the 
 
 it('constructs AggregateSessionApi with snapshot access and no administrative Service reads', () => {
   const api = new AggregateSessionApi({
-    systemId: 'sys_servicePublication',
+    systemId: getInstanceSystemId(),
     aggregateName: 'account',
     aggregateVersion: 1,
     aggregateId: 'acc_session',

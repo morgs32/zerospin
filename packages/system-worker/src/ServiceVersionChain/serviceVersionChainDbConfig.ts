@@ -1,10 +1,13 @@
 import { makeDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { makeTable, primitives } from '@zerospin/shapes';
 
+import { retiredAgentSubscriptions } from '../agentSubscriptions/agentSubscriptions.js';
+
 import { evaluatedServiceCommandShape } from './evaluatedServiceCommand.js';
 
 export const serviceVersionChainDbConfig = makeDbConfig({
   tables: {
+    retiredAgentSubscriptions,
     commands: makeTable({
       name: 'commands',
       shape: evaluatedServiceCommandShape,

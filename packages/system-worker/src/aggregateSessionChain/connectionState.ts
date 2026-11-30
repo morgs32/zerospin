@@ -32,24 +32,5 @@ export const AggregateActorSessionConnectionStateSchema = Schema.Union([
     admissionCommandId: Schema.NullOr(Schema.NonEmptyString),
   }),
 ]);
-export const AggregateAgentSessionConnectionStateSchema = Schema.Union([
-  Schema.Struct({ ...admission, phase: Schema.Literal('awaiting-resume') }),
-  Schema.Struct({
-    ...admission,
-    phase: Schema.Literal('replaying'),
-    nodeId: Schema.NonEmptyString,
-  }),
-  Schema.Struct({
-    ...admission,
-    phase: Schema.Literal('live'),
-    nodeId: Schema.NonEmptyString,
-    admissionCommandId: Schema.NullOr(Schema.NonEmptyString),
-  }),
-]);
-export type IAggregateActorSessionConnectionState =
-  typeof AggregateActorSessionConnectionStateSchema.Type;
-export type IAggregateAgentSessionConnectionState =
-  typeof AggregateAgentSessionConnectionStateSchema.Type;
 export type IAggregateSessionConnectionState =
-  | IAggregateActorSessionConnectionState
-  | IAggregateAgentSessionConnectionState;
+  typeof AggregateActorSessionConnectionStateSchema.Type;

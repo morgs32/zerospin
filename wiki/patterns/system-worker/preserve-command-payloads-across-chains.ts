@@ -115,7 +115,6 @@
  * Chain admission retains logical position and per-node frozen producer bindings
  * independently of command history. Node retries recover producer progress rather
  * than historical commands; reconciliation cannot rewind or exceed local issuance.
- * Agent observers retain selected rows plus the owner index/hash checkpoint only.
  * Automatic Agent Node Repos freeze complete canonical commands with null producer
  * coordinates in the same transaction as selected state and one-shot attempts.
  * Exact durable admission acknowledgement deletes only pending command delivery;

@@ -30,6 +30,7 @@ import {
   makeOwnerReleaseEntrypoint,
   readPredecessorRelease,
 } from './packages/cli/src/deploy/utils/writeOwnerReleaseEntrypoint.ts';
+import { makeDevelopmentAgentEntrypoint } from './packages/cli/src/dev/makeDevelopmentAgentEntrypoint.ts';
 import { getOwnerReleaseDurableObjectClassNames } from './packages/cli/src/makeWranglerConfig.ts';
 
 declare global {
@@ -302,7 +303,6 @@ const fixturePlacements: Readonly<
     releases: nativeReleases,
     runner: nativeReservations.release,
   },
-  'native-system-api-agent': { releases: nativeReleases, runner: 'agent' },
   'aggregate-adapter-failures': {
     releases: aggregateAdapterReleases,
     runner: 'system',
@@ -469,7 +469,6 @@ const workerOptions = {
   compatibilityDate: '2026-10-19',
   compatibilityFlags: ['nodejs_compat'],
   bindings: {
-    ZEROSPIN_SYSTEM_ID: 'sys_servicePublication',
     ZEROSPIN_ENVIRONMENT: 'dev',
     ZEROSPIN_PUBLISHABLE_KEY: 'pk_dev',
     ZEROSPIN_SECRET_KEY: 'sk_dev',
@@ -580,7 +579,6 @@ const projectVariants: Readonly<Record<string, readonly string[] | undefined>> =
     'native-system-api': [
       'native-system-api-aggregate',
       'native-system-api-service',
-      'native-system-api-agent',
     ],
     'repo-lifecycle': ['repo-lifecycle-aggregate', 'repo-lifecycle-service'],
     'service-adapter-failures': ['service-adapter-failures-v1'],
@@ -623,10 +621,8 @@ const isolateTestPatterns: Readonly<Record<string, RegExp | undefined>> = {
     /evaluates both declared extensions|decodes source JSON once/u,
   'native-system-api':
     /reports escaping|reports a native|Native typed SystemApi/u,
-  'native-system-api-agent':
-    /forwards retained Aggregate and Agent admissions/u,
   'native-system-api-aggregate':
-    /forwards retained Aggregate and Agent admissions|imports an updated Aggregate resource|preserves authenticated Aggregate identity|preserves actual authorization command backpressure/u,
+    /forwards retained Aggregate Actor admissions|imports an updated Aggregate resource|preserves authenticated Aggregate identity|preserves actual authorization command backpressure/u,
   'native-system-api-service': /authenticates Service credentials/u,
   'repo-lifecycle':
     /^(?!.*(?:AggregateVersionRepo construction failure|PartyServer Actor alarm)).*$/u,
@@ -726,7 +722,12 @@ function workerdProject(specPath: string, name: string) {
       {
         name: 'zerospin-workerd-entrypoint',
         transform(source, id) {
-          return id === workerMain ? source + '\n' + setup : undefined;
+          if (id !== workerMain) return;
+          const bindings =
+            runner === 'agent'
+              ? makeDevelopmentAgentEntrypoint(undefined, resolve(configPath))
+              : '';
+          return [source, bindings, setup].join('\n');
         },
       },
       cloudflareTest(async () => {
@@ -822,7 +823,6 @@ async function makeFixturePlacement(
     owners.map(({ binding, name }) => [binding, name]),
   );
   const ownerReleases = owners.map(owner => ({
-    systemId: system.systemId,
     release: owner.release,
     versionId: owner.name,
     specHash: spec.hash,
@@ -832,7 +832,8 @@ async function makeFixturePlacement(
     project === 'agent-node-aggregate' || project === 'agent-node-service';
   const setupServingSystem = [
     "import { configureServingSystemSpec as configureFixtureSnapshot } from '@zerospin/system-worker/workerConfiguration/workerConfiguration';",
-    `configureFixtureSnapshot(${JSON.stringify(snapshot)});`,
+    "import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';",
+    `const fixture = ${snapshot}; configureFixtureSnapshot(JSON.stringify({ ...fixture, ownerReleases: fixture.ownerReleases.map(pin => ({ ...pin, systemId: getInstanceSystemId() })) }));`,
   ].join('\n');
   const externalDelivery = project === 'service-external-delivery';
   const externalDeliveryTestWorkers = resolve(
@@ -862,7 +863,7 @@ async function makeFixturePlacement(
       ...(project === 'chain-command-delivery'
         ? { ZEROSPIN_HOSTED_SERVICE_BUILDS: true }
         : {}),
-      ZEROSPIN_SYSTEM_ID: system.systemId,
+
       ZEROSPIN_STORAGE_LAYOUT: SYSTEM_WORKER_STORAGE_LAYOUT,
       ZEROSPIN_SYSTEM_NAME: system.systemName,
       ZEROSPIN_SYSTEM_SPEC_HASH: spec.hash,
@@ -925,15 +926,6 @@ async function makeFixturePlacement(
           durableObjects: {
             ...agentNamespaces,
             ...bindNamespaces(rootNamespaces, systemName),
-            ...(project === 'native-system-api-agent'
-              ? bindNamespaces(
-                  {
-                    NATIVE_TEST_SYSTEM_REPO:
-                      workerOptions.durableObjects.SYSTEM_REPO,
-                  },
-                  systemName,
-                )
-              : {}),
             ...(instrumentedAgent
               ? bindNamespaces(
                   {
@@ -944,7 +936,10 @@ async function makeFixturePlacement(
                 )
               : {}),
           },
-          serviceBindings: ownerBindings,
+          serviceBindings: {
+            ...ownerBindings,
+            ZEROSPIN_AGENT_WORKER: agentName,
+          },
           r2Buckets: ['BUCKET'],
         };
   function ownerOptions(owner: (typeof owners)[number]) {
@@ -967,7 +962,8 @@ async function makeFixturePlacement(
       ...common,
       bindings: {
         ...bindings,
-        ZEROSPIN_SYSTEM_ID: system.systemId,
+
+        ZEROSPIN_SYSTEM_NAME: system.systemName,
         ZEROSPIN_SYSTEM_SPEC_HASH: spec.hash,
         ZEROSPIN_OWNER_RELEASE: owner.release,
         ZEROSPIN_VERSION_METADATA: { id: owner.name },
@@ -989,10 +985,10 @@ async function makeFixturePlacement(
         ...(predecessorBinding === undefined || predecessorName === undefined
           ? {}
           : { [predecessorBinding]: predecessorName }),
-        ZEROSPIN_AGENT_PROJECTION_DELIVERY: {
+        INSTANCE_ROUTER: {
           name: systemName,
-          entrypoint: 'AgentProjectionDelivery',
-          props: { systemId: system.systemId, ...owner.release },
+          entrypoint: 'InstanceRouter',
+          props: owner.release,
         },
       },
       r2Buckets:
@@ -1060,6 +1056,9 @@ async function makeFixturePlacement(
             configPath,
             undefined,
             {
+              ...(project === 'agent-node-aggregate'
+                ? { pauseAggregateAgentRetirement: true }
+                : {}),
               ...(pauseServiceOriginals
                 ? {
                     withOwnerFaults: true,
@@ -1103,7 +1102,15 @@ async function makeFixturePlacement(
           {
             ...agentOptions,
             name: agentName,
-            script: await bundleTestWorker(agentMain, configPath),
+            script: await bundleTestWorker(
+              {
+                contents: makeDevelopmentAgentEntrypoint(
+                  resolve(agentMain),
+                  resolve(configPath),
+                ),
+              },
+              configPath,
+            ),
           },
         ];
   if (runner === 'system') {
@@ -1123,7 +1130,7 @@ async function makeFixturePlacement(
     {
       contents: [
         setupServingSystem,
-        `export { AgentProjectionDelivery } from ${JSON.stringify(resolve(systemWorker))};`,
+        `export { InstanceRouter } from ${JSON.stringify(resolve(systemWorker))};`,
         project === 'aggregate-time-v2'
           ? aggregateTimeRootFixture()
           : `export { default } from ${JSON.stringify(resolve(systemWorker))};`,
@@ -1284,7 +1291,7 @@ async function makeFixturePlacement(
 }
 
 function agentFixtureCatalog(
-  ownerReleases: readonly IOwnerReleaseIdentity[],
+  ownerReleases: readonly Omit<IOwnerReleaseIdentity, 'systemId'>[],
   observeServiceAgentRegistration: boolean,
 ) {
   return `
@@ -1292,12 +1299,13 @@ function agentFixtureCatalog(
     import { SystemRepo as Catalog } from ${JSON.stringify(resolve(systemWorker))};
     const fixtureOwnerReleases = ${JSON.stringify(ownerReleases)};
     export class SystemRepo extends Catalog {
+      getRecoveryAlarm() { return this.ctx.storage.getAlarm(); }
       async acceptFixtureSystemSpec(spec) {
         const accepted = await super.registerSystemSpec({ spec });
         if (accepted.result._tag === 'Success') {
           const bindings = { ...fixtureEnv, ZEROSPIN_SYSTEM_SPEC_HASH: spec.hash };
           withEnv(bindings, () => {
-            configureFixtureSnapshot(JSON.stringify({ spec, ownerReleases: fixtureOwnerReleases }));
+            configureFixtureSnapshot(JSON.stringify({ spec, ownerReleases: fixtureOwnerReleases.map(pin => ({ ...pin, systemId: getInstanceSystemId() })) }));
           });
         }
         return accepted;
@@ -1450,7 +1458,16 @@ async function pinnedAggregateWorkers(configPath: string, project: string) {
         release: service,
         host: newerHost,
       }),
-      bundleTestWorker(agentMain, configPath),
+      bundleTestWorker(
+        {
+          contents: makeDevelopmentAgentEntrypoint(
+            resolve(agentMain),
+            'config',
+          ),
+        },
+        configPath,
+        'pinnedStableConfig',
+      ),
     ]);
   const pinnedOwner = (
     name: string,
@@ -1467,7 +1484,7 @@ async function pinnedAggregateWorkers(configPath: string, project: string) {
         ...bindings,
         ZEROSPIN_VERSION_METADATA: { id: name },
         ZEROSPIN_OWNER_RELEASE: release,
-        ZEROSPIN_SYSTEM_ID: newerHost.systemId,
+
         ZEROSPIN_SYSTEM_SPEC_HASH: specHash,
       },
       durableObjects: {
@@ -1475,10 +1492,16 @@ async function pinnedAggregateWorkers(configPath: string, project: string) {
         ...bindNamespaces(agentNamespaces, agent),
         ...selectNamespaces(className => classes.has(className)),
       },
-      serviceBindings:
-        name === newer
+      serviceBindings: {
+        ...(name === newer
           ? { [getOwnerReleaseBindingName(olderRelease)]: older }
-          : {},
+          : {}),
+        INSTANCE_ROUTER: {
+          name: stable,
+          entrypoint: 'InstanceRouter',
+          props: release,
+        },
+      },
       r2Buckets: { PINNED_PROVIDER: bucket },
     };
   };
@@ -1490,19 +1513,19 @@ async function pinnedAggregateWorkers(configPath: string, project: string) {
       { specHash: systemSpec.hash, release: service, versionId: reservations },
     ].map(pin => ({
       ...pin,
-      systemId: newerHost.systemId,
     })),
   });
   return {
     setup: [
       "import { configureServingSystemSpec as configureFixtureSnapshot } from '@zerospin/system-worker/workerConfiguration/workerConfiguration';",
-      `configureFixtureSnapshot(${JSON.stringify(snapshot)});`,
+      "import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';",
+      `const fixture = ${snapshot}; configureFixtureSnapshot(JSON.stringify({ ...fixture, ownerReleases: fixture.ownerReleases.map(pin => ({ ...pin, systemId: getInstanceSystemId() })) }));`,
     ].join('\n'),
     miniflare: {
       ...common,
       bindings: {
         ...bindings,
-        ZEROSPIN_SYSTEM_ID: newerHost.systemId,
+
         ZEROSPIN_SYSTEM_NAME: newerHost.systemName,
         ZEROSPIN_SYSTEM_SPEC_HASH: systemSpec.hash,
         ZEROSPIN_STORAGE_LAYOUT: SYSTEM_WORKER_STORAGE_LAYOUT,
@@ -1543,12 +1566,16 @@ async function pinnedAggregateWorkers(configPath: string, project: string) {
           ...common,
           name: agent,
           script: agentScript,
-          bindings,
+          bindings: {
+            ...bindings,
+            ZEROSPIN_SYSTEM_NAME: newerHost.systemName,
+            ZEROSPIN_SYSTEM_SPEC_HASH: systemSpec.hash,
+          },
           durableObjects: {
             ...agentNamespaces,
             ...bindNamespaces(rootNamespaces, stable),
           },
-          serviceBindings: ownerBindings,
+          serviceBindings: { ...ownerBindings, ZEROSPIN_AGENT_WORKER: agent },
           r2Buckets: { BUCKET: bucket },
         },
         pinnedOwner(older, olderRelease, olderScript, olderSpec.hash),
@@ -1616,12 +1643,19 @@ async function pinnedServiceWorkers(configPath: string, project: string) {
       ...bindings,
       ZEROSPIN_VERSION_METADATA: { id: name },
       ZEROSPIN_OWNER_RELEASE: release,
-      ZEROSPIN_SYSTEM_ID: newerHost.systemId,
+
       ZEROSPIN_SYSTEM_SPEC_HASH: specHash,
     },
     durableObjects: {
       ...bindNamespaces(rootNamespaces, stable),
       ...ownedNamespaces,
+    },
+    serviceBindings: {
+      INSTANCE_ROUTER: {
+        name: stable,
+        entrypoint: 'InstanceRouter',
+        props: release,
+      },
     },
     r2Buckets: { PINNED_PROVIDER: bucket },
   });
@@ -1629,13 +1663,11 @@ async function pinnedServiceWorkers(configPath: string, project: string) {
     spec: systemSpec,
     ownerReleases: [
       {
-        systemId: olderHost.systemId,
         release: olderRelease,
         versionId: older,
         specHash: olderSpec.hash,
       },
       {
-        systemId: newerHost.systemId,
         release: newerRelease,
         versionId: newer,
         specHash: systemSpec.hash,
@@ -1645,14 +1677,15 @@ async function pinnedServiceWorkers(configPath: string, project: string) {
   return {
     setup: [
       "import { configureServingSystemSpec as configureFixtureSnapshot } from '@zerospin/system-worker/workerConfiguration/workerConfiguration';",
-      `configureFixtureSnapshot(${JSON.stringify(snapshot)});`,
+      "import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';",
+      `const fixture = ${snapshot}; configureFixtureSnapshot(JSON.stringify({ ...fixture, ownerReleases: fixture.ownerReleases.map(pin => ({ ...pin, systemId: getInstanceSystemId() })) }));`,
     ].join('\n'),
     miniflare: {
       compatibilityDate,
       compatibilityFlags: [...compatibilityFlags],
       bindings: {
         ...bindings,
-        ZEROSPIN_SYSTEM_ID: newerHost.systemId,
+
         ZEROSPIN_SYSTEM_NAME: newerHost.systemName,
         ZEROSPIN_SYSTEM_SPEC_HASH: systemSpec.hash,
         ZEROSPIN_STORAGE_LAYOUT: SYSTEM_WORKER_STORAGE_LAYOUT,
@@ -1735,7 +1768,7 @@ async function compileFixtureSystem(
     const systemSpec = makeSystemSpec({ system: config.system });
     export default {
       systemSpec,
-      host: { systemId: config.systemId, systemName: systemSpec.systemName },
+      host: { systemName: systemSpec.systemName },
     };
   `,
     },
@@ -1763,6 +1796,7 @@ async function bundleTestWorker(
   configFactory?: string,
   options?: {
     withOwnerFaults?: boolean;
+    pauseAggregateAgentRetirement?: boolean;
     evaluateConfig?: boolean;
     pauseServicePublication?: boolean;
     pauseServiceOriginals?: boolean;
@@ -1773,6 +1807,7 @@ async function bundleTestWorker(
 ): Promise<string> {
   const wrapOwner =
     options?.withOwnerFaults ||
+    options?.pauseAggregateAgentRetirement ||
     options?.manualServiceProjection ||
     options?.gateDestinationOutcome ||
     options?.observeServiceReplayFrom !== undefined;
@@ -1784,6 +1819,21 @@ async function bundleTestWorker(
               import { env, RpcTarget } from 'cloudflare:workers';
               import OwnerReleaseWorker from 'pinned-owner';
               export * from 'pinned-owner';
+              ${
+                options?.pauseAggregateAgentRetirement
+                  ? `
+                import { AggregateVersionChain as ReleaseHistory } from 'pinned-owner';
+                export class AggregateVersionChain extends ReleaseHistory {
+                  async retireAgentSubscription(input) {
+                    if (await env.BUCKET.head('aggregate-agent-test/pause-retirement/' + this.key.aggregateId)) {
+                      throw new Error('pause subscription retirement');
+                    }
+                    return super.retireAgentSubscription(input);
+                  }
+                }
+              `
+                  : ''
+              }
               ${
                 options?.pauseServicePublication
                   ? `

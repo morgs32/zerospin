@@ -11,11 +11,22 @@
  */
 declare namespace Cloudflare {
   interface Env extends IDORepoNamespaces {
+    ZEROSPIN_AGENT_WORKER: Pick<
+      import('./src/projection/AgentEnrollmentWorker.js').AgentEnrollmentWorker,
+      'advanceAggregateAgentEnrollment' | 'advanceServiceAgentEnrollment'
+    >;
+    INSTANCE_ROUTER: Pick<
+      import('./src/InstanceRouter.js').InstanceRouter,
+      'openAggregateAgentProjection' | 'openServiceAgentProjection'
+    >;
     ZEROSPIN_SERVICE_AGENT_NOTIFY?: {
       serviceHistoryAdvanced(serviceIndex: number): Promise<void>;
     };
     /** The platform binds this issuer to one Service release in one Instance. */
     ZEROSPIN_HOSTED_RELEASE_RPC?: {
+      getInstanceSystemId(): Promise<
+        import('@zerospin/core/system/types').ISystemId
+      >;
       getReleaseRpc(): Promise<
         Disposable & {
           registerRepo(
@@ -83,7 +94,6 @@ declare namespace Cloudflare {
     ZEROSPIN_DEV_HISTORY?: string;
     ZEROSPIN_PUBLISHABLE_KEY?: string;
     ZEROSPIN_SECRET_KEY?: string;
-    ZEROSPIN_SYSTEM_ID: import('@zerospin/core/system/types').ISystemId;
     ZEROSPIN_VERSION_METADATA?: { id: string };
   }
 }

@@ -7,4 +7,10 @@ export const DevelopmentHistorySchema = Schema.Struct({
   replaced: Schema.Array(Schema.String.check(Schema.isUUID(4))),
 });
 
+export const LocalDevelopmentHistorySchema = Schema.Struct({
+  systemName: Schema.NonEmptyString,
+  id: DevelopmentHistorySchema.fields.id,
+  replaced: DevelopmentHistorySchema.fields.replaced,
+});
+
 export type IDevelopmentHistory = typeof DevelopmentHistorySchema.Type;

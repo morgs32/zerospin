@@ -92,12 +92,6 @@ sources:
   - path: packages/core/src/contracts/CommandOutcomeSchema.ts
     sha: e6c7d66d7a6e54748326887c7c515a9aa70edd7c
     lines: 1-18
-  - path: packages/browser/src/AggregateAgentNode/AggregateAgentNodeSynchronization.ts
-    sha: a7051a98a9efbc87872b757b49bc01a439958370
-    lines: 1-76
-  - path: packages/browser/src/ServiceAgentNode/ServiceAgentNodeSynchronization.ts
-    sha: 82ccbca7a07b2d837194172380650a2590910aef
-    lines: 1-75
   - path: packages/core/src/systemApi/ServiceQuerySchema.ts
     sha: cc4b3bc5ba4b8e6e717b9c31c5f16987964265d1
     lines: 1-12
@@ -155,18 +149,6 @@ sources:
   - path: packages/system-worker/src/SystemRepo/sessionWebSocketTickets/createSessionWebSocketTicket.ts
     sha: f01b78403fe33105392706c796ef4b6eb233ebf3
     lines: 1-75
-  - path: packages/core/src/systemApi/OpenAggregateAgentSessionRequestSchema.ts
-    sha: 6e461b2950313544520cd61cab19bce9c708e693
-    lines: 1-14
-  - path: packages/system-worker/src/SystemApi/openAggregateAgentSession/openAggregateAgentSession.ts
-    sha: bc707836e213752bf36e609d22870b15ec4b8a75
-    lines: 1-60
-  - path: packages/system-worker/src/SystemApi/openAggregateAgentSession/resolveRegisteredAggregateAgentSelection.ts
-    sha: 4fef5aa02b00d9f0c53543fcaaa97e4e1365878b
-    lines: 1-58
-  - path: packages/system-worker/src/SystemApi/openServiceAgentSession/resolveRegisteredServiceAgentSelection.ts
-    sha: 6fecd3fea75b6b460f320f303c4531851769cf67
-    lines: 1-41
   - path: packages/core/src/declaration/makeReleaseSpecs.ts
     sha: ab97638ca6b8d8f671735d62e781915dfdc9c8ad
     lines: 1-103
@@ -179,12 +161,6 @@ sources:
   - path: packages/system-worker/src/SystemRepo/registerRepo/registerRepoWithSystem.ts
     sha: 68d510a5eecb94089edb329c86e444717d5a63e8
     lines: 1-34
-  - path: packages/system-worker/src/SystemApi/openServiceAgentSession/openServiceAgentSession.ts
-    sha: 38e1a08985a070f4d0e71fcb28a2d4bdb54aa633
-    lines: 1-54
-  - path: packages/core/src/systemApi/OpenServiceAgentSessionRequestSchema.ts
-    sha: 7f06f36166182a461c334bc590288e811b334027
-    lines: 1-13
   - path: packages/core/src/contracts/CommandSchema.ts
     sha: a0e5b74eadab8851699bfa912359b15280b40a9d
     lines: 1-215
@@ -447,9 +423,8 @@ Child constructors pass the hash derived from their configured executable System
 - [`AggregateChain.ts:375-383`](../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L377-L385) — awaits the separate Aggregate membership RPC before later activation work.
 - [`registerAggregate.ts:8-19`](../../packages/system-worker/src/SystemRepo/registerAggregate/registerAggregate.ts#L8-L19) — idempotently inserts the Aggregate name/ID pair in its own synchronous transaction.
 
-Physical metadata may exist before Aggregate membership. Discovery omits that identity and Agent selection returns `agent-aggregate-not-registered`. A membership refusal prevents activation completion without undoing physical registration; the next addressed activation retries. Membership can survive a later activation failure, so neither catalogue proves completed activation. The detailed ordering is shown in [Accepted SystemSpec hash gates](./AuthoredSystem.md#accepted-systemspec-hash-gates).
+Physical metadata may exist before Aggregate membership. SystemRepo schedules Aggregate Agent initialization for registered instances. A membership refusal prevents activation completion without undoing physical registration; the next addressed activation retries. Membership can survive a later activation failure, so neither catalogue proves completed activation. The detailed ordering is shown in [Accepted SystemSpec hash gates](./AuthoredSystem.md#accepted-systemspec-hash-gates).
 
-- [`resolveRegisteredAggregateAgentSelection.ts:32-42`](../../packages/system-worker/src/SystemApi/openAggregateAgentSession/resolveRegisteredAggregateAgentSelection.ts#L32-L42) — requires catalogue membership before returning the Agent selection.
 - [`AggregateChain.ts:375-398`](../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L377-L400) — propagates membership refusal before existing recovery holds, enrollment and queue wakeups.
 
 Ticket issuance separately checks SystemRepo's own executing SystemSpec hash locally, after validating the current session authority and before generating/retaining a secret. It never substitutes the submitted candidate's hash for that local check. Spending a ticket retains its expiry, family and one-use guarantees. There is no acceptance comparison or hash RPC per replayed command; recorded payload, authority, history and operation decoding remain enforced.
@@ -487,24 +462,6 @@ The shared RepoTypeSchema names seventeen concrete durable kinds. `getRepoRegist
 - [`RepoTypeSchema.ts:4-22`](../../packages/core/src/system/RepoTypeSchema.ts#L4-L22) — names seventeen current concrete Repo kinds, including both unversioned Agent Node Repos and both Agent view/Chain families.
 - [`resolveRegisteredRepo.ts:39-68`](../../packages/system-worker/src/SystemApi/getRepoTableRows/utils/resolveRegisteredRepo.ts#L39-L68) — binds inspection to capability-owned System ID and resolves unversioned Agent Node identities explicitly.
 - [`resolveRegisteredRepo.ts`](../../packages/system-worker/src/SystemApi/getRepoTableRows/utils/resolveRegisteredRepo.ts) — resolves supported registered kinds through their exact physical-name codecs and the capability-bound system identity.
-
-`openAggregateAgentSession` and `openServiceAgentSession` are separate public
-methods. Requests carry exact owner name/version, Agent name/version and observer
-Node ID; Aggregate requests also carry Aggregate ID. Resolution reads the named
-Agent from the exact enclosing release without consulting automation selection.
-Aggregate opening additionally requires registered instance membership. The exact
-Agent projection supplies a coherent snapshot, then SystemRepo requires the full
-enclosing release and issues a single-use, exactly bound observation ticket.
-
-Browser sessions receive explicit owner context beside their Agent declaration.
-Reconnect validates the same context and resumes retained progress. Selecting a
-different automation release never retargets or invalidates a declared observer.
-Ticket spending retains the original stored admission without a new spec check.
-
-- [`openAggregateAgentSession.ts:12-60`](../../packages/system-worker/src/SystemApi/openAggregateAgentSession/openAggregateAgentSession.ts#L12-L60) — snapshots the exact Aggregate binding before requesting its observation ticket.
-- [`openServiceAgentSession.ts:12-54`](../../packages/system-worker/src/SystemApi/openServiceAgentSession/openServiceAgentSession.ts#L12-L54) — performs the explicit Service observation path.
-- [`AggregateAgentNodeSynchronization.ts:1-76`](../../packages/browser/src/AggregateAgentNode/AggregateAgentNodeSynchronization.ts#L1-L76) — passes explicit owner identity through bootstrap and validates resumed Node identity.
-- [`ServiceAgentNodeSynchronization.ts:1-75`](../../packages/browser/src/ServiceAgentNode/ServiceAgentNodeSynchronization.ts#L1-L75) — carries the corresponding Service identity and checkpoint.
 
 ## Deployment and observation
 
@@ -611,13 +568,13 @@ Selection/acquisition failures use `rpc-selection-failed`; malformed linked enve
 
 ## Single-use session tickets
 
-SystemRepo retains a ticket's hash, route family, exact four-branch admission and thirty-second expiry. Actor admission retains complete claims with verified userId and its declaration lock; Agent admission requires a nonempty observer Node and exact Agent lock/version. Issuance validates the admission and its own executing accepted SystemSpec before generating the secret. Expiry cleanup/insertion share one synchronous transaction. A matching route atomically deletes and returns the row **before** retained decoding or expiry checks; wrong-family requests cannot spend it. Invalid retained data, expiry, forwarding failure or socket upgrade failure do not restore spent credentials.
+SystemRepo retains a ticket's hash, route family, Aggregate or Service Actor admission and thirty-second expiry. Admission retains complete claims with a verified userId and the Actor declaration lock. Issuance validates the admission and its own executing accepted SystemSpec before generating the secret. Expiry cleanup/insertion share one synchronous transaction. A matching route atomically deletes and returns the row **before** retained decoding or expiry checks; wrong-family requests cannot spend it. Invalid retained data, expiry, forwarding failure or socket upgrade failure do not restore spent credentials.
 
-- [`SessionAdmissionSchema.ts:32-74`](../../packages/system-worker/src/SystemRepo/sessionWebSocketTickets/SessionAdmissionSchema.ts#L32-L74) — declares exact Aggregate/Service Actor/Agent admission branches.
+- [`SessionAdmissionSchema.ts:32-74`](../../packages/system-worker/src/SystemRepo/sessionWebSocketTickets/SessionAdmissionSchema.ts#L32-L74) — declares exact Aggregate and Service Actor admission branches.
 - [`createSessionWebSocketTicket.ts:20-75`](../../packages/system-worker/src/SystemRepo/sessionWebSocketTickets/createSessionWebSocketTicket.ts#L20-L75) — commits expiry cleanup and hash retention only after strict admission/accepted-hash validation.
 - [`consumeSessionWebSocketTicket.ts:30-60`](../../packages/system-worker/src/SystemRepo/sessionWebSocketTickets/consumeSessionWebSocketTicket.ts#L30-L60) — spends only the matching family before validating the returned row and deadline.
 
-Forwarding derives only the retained exact owner, strips ticket parameters and caller-supplied internal headers, and synthesizes trusted admission headers. Aggregate Actor forwarding retains the unchanged declaration lock and sends actual `claims` through `x-zerospin-claims`; `onConnect` validates that lock against its bound Actor key. Aggregate Agent forwarding separately retains its `AgentOriginSchema` identity in `x-zerospin-origin`. There is no runtime Actor Origin value or combined session-origin union. Spending proves credential consumption, independently of socket installation, command admission, execution commit or `outcome` retention. Later issuance reclaims expired unused tickets; no ticket alarm is needed. [SelectedViews](./server/SelectedViews.md#connections-replay-and-disposal) owns receiving connection authority/replay/disposal, and [RepoLifecycle](./server/RepoLifecycle.md) owns registration and activation.
+Forwarding derives only the retained exact owner, strips ticket parameters and caller-supplied internal headers, and synthesizes trusted admission headers. Aggregate Actor forwarding retains the unchanged declaration lock and sends actual `claims` through `x-zerospin-claims`; `onConnect` validates that lock against its bound Actor key. Spending proves credential consumption, independently of socket installation, command admission, execution commit or `outcome` retention. Later issuance reclaims expired unused tickets; no ticket alarm is needed. [SelectedViews](./server/SelectedViews.md#connections-replay-and-disposal) owns receiving connection authority/replay/disposal, and [RepoLifecycle](./server/RepoLifecycle.md) owns registration and activation.
 
 - [`forwardSessionSocket.ts:25-154`](../../packages/system-worker/src/SystemRepo/handleFetch/forwardSessionSocket.ts#L25-L154) — derives each exact Chain from spent admission and replaces untrusted routing/authority headers.
 

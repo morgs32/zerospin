@@ -1,0 +1,112 @@
+import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
+import type { IDb, ITx } from '@zerospin/core/drizzle/types';
+import { makeZerospinError, mapParseError } from '@zerospin/error';
+import { makeTable, primitives } from '@zerospin/shapes';
+import { and, eq } from 'drizzle-orm';
+import * as Effect from 'effect/Effect';
+import * as Schema from 'effect/Schema';
+
+import type { aggregateVersionChainDbConfig } from '../AggregateVersionChain/aggregateVersionChainDbConfig.js';
+import type { IFanoutQueue } from '../makeFanoutQueue/makeFanoutQueue.js';
+import { ImportedResourceCheckpointSchema } from '../resourceBranch/ImportedActorEnrollment.js';
+import type { serviceVersionChainDbConfig } from '../ServiceVersionChain/serviceVersionChainDbConfig.js';
+
+export const AgentSubscription = Schema.Struct({
+  agentName: Schema.NonEmptyString,
+  agentVersion: VersionSchema,
+});
+export const ImportedAgentEnrollment = Schema.Struct({
+  ...AgentSubscription.fields,
+  checkpoint: ImportedResourceCheckpointSchema,
+});
+export const retiredAgentSubscriptions = makeTable({
+  name: 'retiredAgentSubscriptions',
+  shape: { agentName: primitives.text(), agentVersion: primitives.integer() },
+  indexes: [
+    {
+      name: 'retired_agent_subscription_identity',
+      columns: ['agentName', 'agentVersion'],
+      unique: true,
+    },
+  ],
+});
+
+type IAgentSubscription = typeof AgentSubscription.Type;
+type IRetirements =
+  typeof aggregateVersionChainDbConfig.schema.retiredAgentSubscriptions;
+type ISubscribers =
+  | typeof aggregateVersionChainDbConfig.schema.agentVersionChainFanoutSubscribers
+  | typeof serviceVersionChainDbConfig.schema.agentVersionRepoFanoutSubscribers;
+
+function matches(
+  table: IRetirements | ISubscribers,
+  { agentName, agentVersion }: IAgentSubscription,
+) {
+  return and(
+    eq(table.agentName, agentName),
+    eq(table.agentVersion, agentVersion),
+  );
+}
+
+export const retireAgentSubscription = Effect.fn('retireAgentSubscription')(
+  function* (
+    db: IDb,
+    retirements: IRetirements,
+    subscribers: ISubscribers,
+    input: IAgentSubscription,
+  ) {
+    const agent = yield* Schema.decodeUnknownEffect(AgentSubscription)(input, {
+      onExcessProperty: 'error',
+    }).pipe(
+      mapParseError({
+        code: 'repo-key-encode-failed',
+        prefix: 'Invalid Agent subscription',
+      }),
+    );
+    db.transaction(tx => {
+      tx.insert(retirements).values(agent).onConflictDoNothing().run();
+      tx.delete(subscribers).where(matches(subscribers, agent)).run();
+    });
+  },
+);
+
+/** A repeated import can neither recreate a retired enrollment nor move its committed cursor. */
+export const enrollAgentFromImportedCheckpoint = Effect.fn(
+  'enrollAgentFromImportedCheckpoint',
+)(function* (props: {
+  db: IDb;
+  retirements: IRetirements;
+  fanout: Pick<IFanoutQueue, 'wake' | 'producerLease'>;
+  enrollment: typeof ImportedAgentEnrollment.Type;
+  insert: (tx: ITx, agent: IAgentSubscription, index: number) => void;
+}) {
+  const { checkpoint, ...agent } = yield* Schema.decodeUnknownEffect(
+    ImportedAgentEnrollment,
+  )(props.enrollment, { onExcessProperty: 'error' }).pipe(
+    mapParseError({
+      code: 'fanout-subscriber-index-invalid',
+      prefix: 'Invalid Agent enrollment',
+    }),
+  );
+  yield* props.fanout.producerLease;
+  const retired = props.db.transaction(tx => {
+    if (
+      tx
+        .select()
+        .from(props.retirements)
+        .where(matches(props.retirements, agent))
+        .get()
+    ) {
+      return true;
+    }
+    props.insert(tx, agent, checkpoint.caughtUpThrough);
+    return false;
+  });
+  if (retired) {
+    return yield* makeZerospinError({
+      code: 'fanout-subscriber-unavailable',
+      message: 'Agent projection subscription has permanently retired',
+    });
+  }
+  yield* props.fanout.wake();
+}, Effect.scoped);

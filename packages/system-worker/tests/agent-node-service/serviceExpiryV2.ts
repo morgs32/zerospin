@@ -28,7 +28,6 @@ export const serviceExpiryV2 = makeServiceAgentRelease({
   serviceVersion: 1,
   agentName: 'serviceExpiry',
   agentVersion: 2,
-  sessionName: 'expiry',
   db,
   contracts: { expireServiceReservation },
   selections: {

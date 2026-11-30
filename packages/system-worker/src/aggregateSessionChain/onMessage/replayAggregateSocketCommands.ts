@@ -1,4 +1,3 @@
-import type { IAggregateAgentSocketClientMessage } from '@zerospin/core/aggregateAgentSession/AggregateAgentSocketProtocolSchema';
 import type {
   IAggregateSocketClientMessage,
   IAggregateSocketServerMessage,
@@ -9,23 +8,17 @@ import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
 import { env } from 'cloudflare:workers';
-import { desc, eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import { isEqual } from 'es-toolkit';
 import type { Connection } from 'partyserver';
 
 import type { AggregateActorHistory } from '../../AggregateActorVersionChain/AggregateActorHistory.js';
-import { genesisDispositionChainHash } from '../../aggregateDispositionChainHash/aggregateDispositionChainHash.js';
 import type { IAggregateProjectionKey } from '../../aggregateProjection/resolveAggregateProjectionView.js';
 import { AggregateChains } from '../../repoServices/AggregateChains.js';
-import { aggregateAgentSessionChainDbConfig } from '../aggregateSessionChainDbConfig.js';
 import type { IAggregateConnectionCapabilities } from '../connectionCapabilities.js';
 import type { IAggregateSessionConnectionState } from '../connectionState.js';
 import { disposeConnection } from '../disposeConnection.js';
-import {
-  getExecutionBrowserCommands,
-  readNodeBrowserCommandPage,
-} from '../getBrowserCommands/getBrowserCommands.js';
+import { readNodeBrowserCommandPage } from '../getBrowserCommands/getBrowserCommands.js';
 import { validateNodeReplayPrefix } from '../getBrowserCommands/validateNodeReplay.js';
 import { readAggregateConnectionCapabilities } from '../readAggregateConnectionCapabilities.js';
 
@@ -39,13 +32,10 @@ export const replayAggregateSocketCommands = makeFn(
     { phase: 'awaiting-resume' }
   >;
   capabilities: IAggregateConnectionCapabilities;
-  resume: Extract<
-    IAggregateSocketClientMessage | IAggregateAgentSocketClientMessage,
-    { type: 'resume' }
-  >;
-  history?: AggregateActorHistory | undefined;
+  resume: Extract<IAggregateSocketClientMessage, { type: 'resume' }>;
+  history: AggregateActorHistory;
   db: IDb;
-  key: IAggregateProjectionKey;
+  key: Extract<IAggregateProjectionKey, { actorName: string }>;
 }) {
   const { connection, admission, capabilities, resume, history, db, key } =
     props;
@@ -65,24 +55,7 @@ export const replayAggregateSocketCommands = makeFn(
       });
     }
   };
-  if ('actorName' in key && history === undefined) {
-    return yield* makeZerospinError('aggregate-actor-history-required');
-  }
-  const table = aggregateAgentSessionChainDbConfig.schema.exposedCommands;
-  const currentCheckpoint = () =>
-    history?.readHead() ??
-    db
-      .select({
-        aggregateIndex: table.aggregateIndex,
-        dispositionChainHash: table.dispositionChainHash,
-      })
-      .from(table)
-      .orderBy(desc(table.aggregateIndex))
-      .limit(1)
-      .get() ?? {
-      aggregateIndex: 0,
-      dispositionChainHash: genesisDispositionChainHash(),
-    };
+  const currentCheckpoint = () => history.readHead();
   if (
     admission.issuedNodeId !== null &&
     admission.issuedNodeId !== resume.nodeId
@@ -90,11 +63,7 @@ export const replayAggregateSocketCommands = makeFn(
     stateRequired({ type: 'state-required', reason: 'node-identity-mismatch' });
     return;
   }
-  if (
-    env.ZEROSPIN_LOCAL_DEVELOPMENT === 'true' &&
-    'actorName' in key &&
-    'claims' in admission
-  ) {
+  if (env.ZEROSPIN_LOCAL_DEVELOPMENT === 'true') {
     const chains = yield* AggregateChains;
     const chain = yield* chains.getRepo({
       key: {
@@ -125,28 +94,17 @@ export const replayAggregateSocketCommands = makeFn(
       return;
     }
   }
-  let checkpoint: string | undefined;
-  if (history !== undefined) {
-    const checkpointAtResume = yield* history
-      .getCheckpoint(resume.aggregateIndex)
-      .pipe(
-        Effect.catch(error =>
-          error.code === 'projection-history-checkpoint-invalid' ||
-          error.code === 'projection-history-checkpoint-missing'
-            ? Effect.succeed(null)
-            : Effect.fail(error),
-        ),
-      );
-    checkpoint = checkpointAtResume?.dispositionChainHash;
-  } else if (resume.aggregateIndex === 0) {
-    checkpoint = genesisDispositionChainHash();
-  } else {
-    checkpoint = db
-      .select({ dispositionChainHash: table.dispositionChainHash })
-      .from(table)
-      .where(eq(table.aggregateIndex, resume.aggregateIndex))
-      .get()?.dispositionChainHash;
-  }
+  const checkpointAtResume = yield* history
+    .getCheckpoint(resume.aggregateIndex)
+    .pipe(
+      Effect.catch(error =>
+        error.code === 'projection-history-checkpoint-invalid' ||
+        error.code === 'projection-history-checkpoint-missing'
+          ? Effect.succeed(null)
+          : Effect.fail(error),
+      ),
+    );
+  const checkpoint = checkpointAtResume?.dispositionChainHash;
   const current = currentCheckpoint();
   if (
     checkpoint !== resume.dispositionChainHash ||
@@ -194,19 +152,16 @@ export const replayAggregateSocketCommands = makeFn(
     connection.readyState === 1 &&
     isEqual(connection.state, replaying) &&
     readCurrentCapabilities() !== null;
-  let outcomeIndex = 'outcomeIndex' in resume ? resume.outcomeIndex : undefined;
+  let outcomeIndex = resume.outcomeIndex;
   let aggregateIndex = resume.aggregateIndex;
   let dispositionChainHash = resume.dispositionChainHash;
-  const definition =
-    'actorName' in key && 'claims' in admission
-      ? {
-          name: admission.sessionName,
-          modelNames: capabilities.modelNames,
-          actorName: key.actorName,
-          actorVersion: key.actorVersion,
-          claims: admission.claims,
-        }
-      : { name: admission.sessionName, modelNames: capabilities.modelNames };
+  const definition = {
+    name: admission.sessionName,
+    modelNames: capabilities.modelNames,
+    actorName: key.actorName,
+    actorVersion: key.actorVersion,
+    claims: admission.claims,
+  };
   const readPage = (throughAggregateIndex: number) => {
     const page = {
       db,
@@ -216,53 +171,37 @@ export const replayAggregateSocketCommands = makeFn(
       throughAggregateIndex,
       definition,
     };
-    return outcomeIndex === undefined
-      ? getExecutionBrowserCommands(page)
-      : readNodeBrowserCommandPage({
-          ...page,
-          nodeId: resume.nodeId,
-          afterPushIndex: outcomeIndex,
-        });
-  };
-  if (outcomeIndex !== undefined) {
-    yield* validateNodeReplayPrefix({
-      db,
-      key,
-      history,
+    return readNodeBrowserCommandPage({
+      ...page,
       nodeId: resume.nodeId,
-      afterAggregateIndex: aggregateIndex,
       afterPushIndex: outcomeIndex,
-      throughAggregateIndex: currentCheckpoint().aggregateIndex,
-      definition,
     });
-  }
+  };
+  yield* validateNodeReplayPrefix({
+    db,
+    key,
+    history,
+    nodeId: resume.nodeId,
+    afterAggregateIndex: aggregateIndex,
+    afterPushIndex: outcomeIndex,
+    throughAggregateIndex: currentCheckpoint().aggregateIndex,
+    definition,
+  });
   for (;;) {
     if (!active()) return;
     const boundary = currentCheckpoint();
-    let resolvedThrough: number | undefined;
-    if (
-      outcomeIndex !== undefined &&
-      'actorName' in key &&
-      'claims' in admission
-    ) {
-      if (history === undefined) {
-        return yield* makeZerospinError('aggregate-actor-history-required');
-      }
-      resolvedThrough = yield* history.getResolvedThrough({
-        nodeId: resume.nodeId,
-        sessionName: admission.sessionName,
-        actorName: key.actorName,
-        actorVersion: key.actorVersion,
-        claims: admission.claims,
-        throughAggregateIndex: boundary.aggregateIndex,
-      });
-    }
+    const resolvedThrough = yield* history.getResolvedThrough({
+      nodeId: resume.nodeId,
+      sessionName: admission.sessionName,
+      actorName: key.actorName,
+      actorVersion: key.actorVersion,
+      claims: admission.claims,
+      throughAggregateIndex: boundary.aggregateIndex,
+    });
     if (!active()) return;
     while (
       aggregateIndex < boundary.aggregateIndex ||
-      (outcomeIndex !== undefined &&
-        resolvedThrough !== undefined &&
-        outcomeIndex < resolvedThrough)
+      outcomeIndex < resolvedThrough
     ) {
       const beforeAggregate = aggregateIndex;
       const beforeOutcome = outcomeIndex;
@@ -279,7 +218,7 @@ export const replayAggregateSocketCommands = makeFn(
       connection.send(
         JSON.stringify({ type: 'commands', commands: page.commands }),
       );
-      if (outcomeIndex !== undefined) outcomeIndex = page.pushThrough;
+      outcomeIndex = page.pushThrough;
       if (
         aggregateIndex === beforeAggregate &&
         outcomeIndex === beforeOutcome
@@ -318,7 +257,7 @@ export const replayAggregateSocketCommands = makeFn(
           type: 'replay-complete',
           aggregateIndex,
           dispositionChainHash,
-          ...(outcomeIndex === undefined ? {} : { outcomeIndex }),
+          outcomeIndex,
         }),
       );
       connection.setState({

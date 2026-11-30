@@ -19,7 +19,6 @@ export const aggregateExpiryV2 = makeAggregateAgentRelease({
   aggregateVersion: 1,
   agentName: 'aggregateExpiry',
   agentVersion: 2,
-  sessionName: 'expiry',
   db,
   contracts: { expireAggregateReservation },
   selections: {

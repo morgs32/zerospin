@@ -6,6 +6,7 @@ import type { IRpcEnvelope } from '@zerospin/logger';
 import { materializeCommandTx } from '@zerospin/owner-release-worker/ServiceVersionRepo/materializeCommandTx';
 import type { IServiceVersionRepoInstance } from '@zerospin/owner-release-worker/VersionRepos';
 import { makeDrizzleSchemaFromTable } from '@zerospin/shapes';
+import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import { evictDurableObject, reset, runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import * as Clock from 'effect/Clock';
@@ -39,23 +40,23 @@ afterEach(async () => {
 });
 
 it('replays expired reservations at their original time while queries and new commands use current time', async () => {
-  const systemRepo = env.SYSTEM_REPO.getByName('sys_servicePublication');
+  const systemRepo = env.SYSTEM_REPO.getByName('system');
   expect(
     (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
       .result._tag,
   ).toBe('Success');
   expect((await systemRepo.initialize()).result._tag).toBe('Success');
   const source = env.SERVICE_CHAIN.getByName(
-    'sc_sys_servicePublication/reservations',
+    `sc_${getInstanceSystemId()}/reservations`,
   );
   const repo = env.SERVICE_VERSION_REPO.getByName(
-    'svr_sys_servicePublication/reservations/1',
+    `svr_${getInstanceSystemId()}/reservations/1`,
   );
   const parallel = env.TIMED_REPLAY_REPO.getByName(
-    'svr_sys_servicePublication/reservations/2',
+    `svr_${getInstanceSystemId()}/reservations/2`,
   );
   const parallelHistory = env.TIMED_REPLAY_HISTORY.getByName(
-    'svc_sys_servicePublication/reservations/2',
+    `svc_${getInstanceSystemId()}/reservations/2`,
   );
   const resources = makeDrizzleSchemaFromTable(reservation.table);
   const queries = makeQueryDbVersion({ models: { reservation } });
@@ -82,7 +83,7 @@ it('replays expired reservations at their original time while queries and new co
       (await source.executeCommandsThrough(serviceIndex)).result._tag,
     ).toBe('Success');
     const history = env.SERVICE_VERSION_CHAIN.getByName(
-      'svc_sys_servicePublication/reservations/1',
+      `svc_${getInstanceSystemId()}/reservations/1`,
     );
     await expect
       .poll(() => history.getEvaluatedCommand({ serviceIndex }))
@@ -163,7 +164,7 @@ it('replays expired reservations at their original time while queries and new co
   });
   expect(expired.operations).toEqual([]);
   using replay = await parallel.replayCommandsFanoutSubscriber({
-    systemId: 'sys_servicePublication',
+    systemId: getInstanceSystemId(),
     serviceName: 'reservations',
   });
   expect((await replay.catchup()).result._tag).toBe('Success');
@@ -199,7 +200,7 @@ it('replays expired reservations at their original time while queries and new co
 it.each(['original', 'replay'] as const)(
   'freezes Service evaluation at finalizedAt during %s evaluation',
   async mode => {
-    const systemRepo = env.SYSTEM_REPO.getByName('sys_servicePublication');
+    const systemRepo = env.SYSTEM_REPO.getByName('system');
     expect(
       (
         await systemRepo.registerSystemSpec({
@@ -209,7 +210,7 @@ it.each(['original', 'replay'] as const)(
     ).toBe('Success');
     expect((await systemRepo.initialize()).result._tag).toBe('Success');
     const repo = env.SERVICE_VERSION_REPO.getByName(
-      'svr_sys_servicePublication/reservations/2',
+      `svr_${getInstanceSystemId()}/reservations/2`,
     );
     const occurrence: IServiceCommandOccurrence = {
       id: 'cmd_time',

@@ -88,8 +88,6 @@ export const loadDeploymentProject = makeFn('loadDeploymentProject')(
           systemSpec: Schema.decodeUnknownSync(SystemSpecSchema)(
             makeSystemSpec({ system: config.system }),
           ),
-          agentWorkerMain:
-            require.resolve('@zerospin/agent-worker/AgentWorker'),
           aggregateReleaseWorkerMain:
             require.resolve('@zerospin/owner-release-worker/AggregateReleaseWorker'),
           serviceReleaseWorkerMain:

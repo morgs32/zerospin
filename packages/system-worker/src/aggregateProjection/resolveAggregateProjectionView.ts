@@ -44,7 +44,6 @@ export const resolveAggregateProjectionView = Effect.fn(
       kind: 'agent' as const,
       exposedModels: agent.db.models,
       requireReferenceClosure: false,
-      sessionName: agent.sessionName,
       selections: agent.selections,
       selectionBindings: {},
     };

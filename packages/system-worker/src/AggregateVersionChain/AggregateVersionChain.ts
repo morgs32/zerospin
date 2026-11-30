@@ -15,6 +15,12 @@ import * as Schema from 'effect/Schema';
 import * as Semaphore from 'effect/Semaphore';
 import { isEqual } from 'es-toolkit';
 
+import {
+  enrollAgentFromImportedCheckpoint,
+  retireAgentSubscription,
+  type AgentSubscription,
+  type ImportedAgentEnrollment,
+} from '../agentSubscriptions/agentSubscriptions.js';
 import { AggregateAgentProjectionKeySchema } from '../AggregateAgentVersionRepo/aggregateAgentVersionRepoName.js';
 import { genesisDispositionChainHash } from '../aggregateDispositionChainHash/aggregateDispositionChainHash.js';
 import {
@@ -26,7 +32,6 @@ import { makeMigratableDORepoConfig } from '../makeMigratableDORepo/makeMigratab
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import {
   getAggregateActorVersionRepo,
-  getAggregateAgentVersionRepo,
   getAggregateVersionArchive,
   getAggregateVersionChain,
 } from '../ownerOperations/releaseRepoNamespaces.js';
@@ -66,7 +71,6 @@ export class AggregateVersionChain extends makeMigratableDORepo(
   DurableObject<Cloudflare.Env>,
   {
     repoType: 'AggregateVersionChain',
-    getConfiguredSystemId: authoredReleaseRepoRuntime.getConfiguredSystemId,
     getSystemSpecHash: authoredReleaseRepoRuntime.getSystemSpecHash,
     get managedRuntime() {
       return authoredReleaseRepoRuntime.managedRuntime;
@@ -160,7 +164,12 @@ export class AggregateVersionChain extends makeMigratableDORepo(
       userId: Schema.String,
     }),
     readPage: page => this.#readPage(page),
-    getRepo: getAggregateActorVersionRepo,
+    openReceiver: (key, source) =>
+      getAggregateActorVersionRepo({ key }).pipe(
+        Effect.flatMap(repo =>
+          Effect.promise(() => repo.actorVersionChainFanoutSubscriber(source)),
+        ),
+      ),
   });
 
   /** First enrollment starts at the imported materialization, even ahead of publication. */
@@ -199,18 +208,9 @@ export class AggregateVersionChain extends makeMigratableDORepo(
     return this.#actorVersionChainFanout;
   }
 
-  readonly #agentVersionChainFanout: IFanoutQueue<
-    'agentVersionChainFanout',
-    {
-      systemId: string;
-      aggregateId: string;
-      aggregateName: string;
-      aggregateVersion: number;
-      agentName: string;
-      agentVersion: number;
-    },
-    IEvaluatedAggregateCommand,
-    IAggregateHistoryError
+  readonly #agentVersionChainFanout: Pick<
+    IFanoutQueue,
+    'name' | 'producerLease' | 'wake'
   > = makeFanoutQueue({
     RpcTarget,
     managedRuntime: authoredReleaseRepoRuntime.managedRuntime,
@@ -229,38 +229,53 @@ export class AggregateVersionChain extends makeMigratableDORepo(
     },
     subscriberIndexColumn:
       this.schema.agentVersionChainFanoutSubscribers.acknowledgedAggregateIndex,
-    subscriberIdentityFromKey: ({ agentName, agentVersion }) =>
+    subscriberIdentityFromKey: ({
+      agentName,
+      agentVersion,
+    }: typeof AggregateAgentProjectionKeySchema.Type) =>
       Effect.succeed({ agentName, agentVersion }),
     subscriberKeyFromIdentity: identity =>
       Effect.succeed({ ...this.key, ...identity }),
     subscriberKeySchema: AggregateAgentProjectionKeySchema,
     readPage: page => this.#readPage(page),
-    getRepo: getAggregateAgentVersionRepo,
-    ...(this.env.ZEROSPIN_AGENT_PROJECTION_DELIVERY
-      ? {
-          deliverPage: (key, page) =>
-            this.env.ZEROSPIN_AGENT_PROJECTION_DELIVERY!.receiveAggregate(
-              key,
-              page,
-            ),
-        }
-      : {}),
+    openReceiver: ({ aggregateId, agentName, agentVersion }) =>
+      Effect.promise(() =>
+        this.env.INSTANCE_ROUTER.openAggregateAgentProjection({
+          aggregateId,
+          agentName,
+          agentVersion,
+        }),
+      ),
   });
 
-  get agentVersionChainFanout(): IFanoutQueue<
-    'agentVersionChainFanout',
-    {
-      systemId: string;
-      aggregateId: string;
-      aggregateName: string;
-      aggregateVersion: number;
-      agentName: string;
-      agentVersion: number;
-    },
-    IEvaluatedAggregateCommand,
-    IAggregateHistoryError
-  > {
-    return this.#agentVersionChainFanout;
+  retireAgentSubscription(agent: typeof AgentSubscription.Type) {
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      retireAgentSubscription(
+        this.db,
+        this.schema.retiredAgentSubscriptions,
+        this.schema.agentVersionChainFanoutSubscribers,
+        agent,
+      ).pipe(effect => makeWorkerRpcEnvelope(effect)),
+    );
+  }
+
+  enrollAgentFromImportedCheckpoint(
+    enrollment: typeof ImportedAgentEnrollment.Type,
+  ) {
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      enrollAgentFromImportedCheckpoint({
+        db: this.db,
+        retirements: this.schema.retiredAgentSubscriptions,
+        fanout: this.#agentVersionChainFanout,
+        enrollment,
+        insert: (tx, agent, acknowledgedAggregateIndex) =>
+          tx
+            .insert(this.schema.agentVersionChainFanoutSubscribers)
+            .values({ ...agent, acknowledgedAggregateIndex })
+            .onConflictDoNothing()
+            .run(),
+      }).pipe(effect => makeWorkerRpcEnvelope(effect)),
+    );
   }
 
   readonly #append = Semaphore.makeUnsafe(1);

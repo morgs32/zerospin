@@ -117,31 +117,4 @@ export class SystemApiFailure<E extends IZerospinErrorJson = IZerospinErrorJson>
       link: null,
     };
   }
-
-  async openAggregateAgentSession(
-    _request: Parameters<ISystemApiRpc['openAggregateAgentSession']>[0],
-  ) {
-    return {
-      result: { _tag: 'Failure' as const, failure: this.#error },
-      link: null,
-    };
-  }
-
-  async openServiceAgentSession(
-    _request: Parameters<ISystemApiRpc['openServiceAgentSession']>[0],
-  ) {
-    return {
-      result: { _tag: 'Failure' as const, failure: this.#error },
-      link: null,
-    };
-  }
-
-  async getAgentAggregateIds(
-    _request: Parameters<ISystemApiRpc['getAgentAggregateIds']>[0],
-  ) {
-    return {
-      result: { _tag: 'Failure' as const, failure: this.#error },
-      link: null,
-    };
-  }
 }

@@ -48,7 +48,6 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
   DurableObject<Cloudflare.Env>,
   {
     repoType: 'ServiceActorVersionRepo',
-    getConfiguredSystemId: authoredReleaseRepoRuntime.getConfiguredSystemId,
     getSystemSpecHash: authoredReleaseRepoRuntime.getSystemSpecHash,
     get managedRuntime() {
       return authoredReleaseRepoRuntime.managedRuntime;

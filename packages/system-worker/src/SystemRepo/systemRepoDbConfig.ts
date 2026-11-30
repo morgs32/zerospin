@@ -6,8 +6,56 @@ import * as Schema from 'effect/Schema';
 
 import { SessionAdmissionSchema } from './sessionWebSocketTickets/SessionAdmissionSchema.js';
 
+export const PENDING_OWNER_INITIALIZATION = 'pending-owner-initialization';
+
 export const systemRepoDbConfig = makeDbConfig({
   tables: {
+    pendingAggregateAgentRetirements: makeTable({
+      name: 'pendingAggregateAgentRetirements',
+      shape: {
+        aggregateName: primitives.text(),
+        aggregateVersion: primitives.integer(),
+        aggregateId: primitives.text(),
+        agentName: primitives.text(),
+        agentVersion: primitives.integer(),
+        admissionRetired: primitives.boolean(),
+      },
+      indexes: [
+        {
+          name: 'pending_aggregate_agent_retirement_unique',
+          columns: [
+            'aggregateName',
+            'aggregateId',
+            'aggregateVersion',
+            'agentName',
+            'agentVersion',
+          ],
+          unique: true,
+        },
+      ],
+    }),
+    pendingServiceAgentRetirements: makeTable({
+      name: 'pendingServiceAgentRetirements',
+      shape: {
+        serviceName: primitives.text(),
+        serviceVersion: primitives.integer(),
+        agentName: primitives.text(),
+        agentVersion: primitives.integer(),
+        admissionRetired: primitives.boolean(),
+      },
+      indexes: [
+        {
+          name: 'pending_service_agent_retirement_unique',
+          columns: [
+            'serviceName',
+            'serviceVersion',
+            'agentName',
+            'agentVersion',
+          ],
+          unique: true,
+        },
+      ],
+    }),
     currentSystemSpec: makeTable({
       name: 'currentSystemSpec',
       shape: {

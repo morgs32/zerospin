@@ -3,15 +3,12 @@ import type { IAggregateExposedCommand } from '@zerospin/core/aggregateSession/t
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
-import { desc, lte } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
 import type { AggregateActorHistory } from '../../AggregateActorVersionChain/AggregateActorHistory.js';
 import type { IAggregateProjectionKey } from '../../aggregateProjection/resolveAggregateProjectionView.js';
-import { aggregateAgentSessionChainDbConfig } from '../aggregateSessionChainDbConfig.js';
-import { readExposedCommands } from '../readExposedCommands.js';
 
 import {
   validateNodeReplayPrefix,
@@ -32,9 +29,9 @@ const methodName = 'AggregateSessionChain.getBrowserCommands';
  * 5. Return the whole-log publication tip independently of the page.
  */
 export type IAggregateBrowserReplayProps = {
-  history?: AggregateActorHistory | undefined;
+  history: AggregateActorHistory;
   db: IDb;
-  key: IAggregateProjectionKey;
+  key: Extract<IAggregateProjectionKey, { actorName: string }>;
   afterAggregateIndex: number;
   definition?: {
     name: string;
@@ -95,16 +92,9 @@ const validateReplayCursors = makeFn(
   }
   if (
     definition !== undefined &&
-    'actorName' in key &&
     (definition.actorName !== key.actorName ||
       definition.actorVersion !== key.actorVersion ||
       definition.claims === undefined)
-  ) {
-    return yield* makeZerospinError('node-recovery-caller-mismatch');
-  }
-  if (
-    (nodeId !== undefined || afterPushIndex !== undefined) &&
-    !('actorName' in key)
   ) {
     return yield* makeZerospinError('node-recovery-caller-mismatch');
   }
@@ -122,7 +112,6 @@ function readBrowserCommandPage<E>(
   const onOwnedCompletion = props.onOwnedCompletion.bind(props);
   const { onOwnedCompletion: _onOwnedCompletion, ...replay } = props;
   const {
-    db,
     key,
     afterAggregateIndex,
     afterPushIndex,
@@ -139,16 +128,22 @@ function readBrowserCommandPage<E>(
     let bytes = 0;
     let byteLimitReached = false;
     while (outputs.length < 64) {
-      const rows = yield* readExposedCommands({
-        ...replay,
-        afterScannedIndex: scannedThrough,
-        limit: 64,
-      }).pipe(
-        mapParseError({
-          code: 'session-replay-invalid',
-          prefix: 'Invalid retained output',
-        }),
-      );
+      const rows = yield* props.history
+        .readExposedCommands({
+          afterAggregateIndex,
+          throughAggregateIndex:
+            throughAggregateIndex ?? props.history.readHead().aggregateIndex,
+          ...(afterPushIndex === undefined ? {} : { afterPushIndex }),
+          ...(nodeId === undefined ? {} : { nodeId }),
+          afterScannedIndex: scannedThrough,
+          limit: 64,
+        })
+        .pipe(
+          mapParseError({
+            code: 'session-replay-invalid',
+            prefix: 'Invalid retained output',
+          }),
+        );
       for (const row of rows) {
         const rowBytes = new TextEncoder().encode(
           JSON.stringify(row),
@@ -174,7 +169,6 @@ function readBrowserCommandPage<E>(
           resolution !== null &&
           resolution.nodeId === nodeId &&
           resolution.sessionName === definition.name &&
-          'actorName' in key &&
           definition.actorName === key.actorName &&
           definition.actorVersion === key.actorVersion &&
           isEqual(resolution.claims, definition.claims);
@@ -250,29 +244,13 @@ function readBrowserCommandPage<E>(
     }
 
     // 5 — read the whole-log maximum independently of the returned page
-    const table = aggregateAgentSessionChainDbConfig.schema.exposedCommands;
     return {
       commands: outputs,
       pushThrough,
-      tip:
-        props.history !== undefined
-          ? Math.min(
-              props.history.readHead().aggregateIndex,
-              throughAggregateIndex ?? Number.MAX_SAFE_INTEGER,
-            )
-          : (db
-              .select({
-                index: table.aggregateIndex,
-              })
-              .from(table)
-              .where(
-                throughAggregateIndex === undefined
-                  ? undefined
-                  : lte(table.aggregateIndex, throughAggregateIndex),
-              )
-              .orderBy(desc(table.aggregateIndex))
-              .limit(1)
-              .get()?.index ?? 0),
+      tip: Math.min(
+        props.history.readHead().aggregateIndex,
+        throughAggregateIndex ?? Number.MAX_SAFE_INTEGER,
+      ),
     };
   })();
 }

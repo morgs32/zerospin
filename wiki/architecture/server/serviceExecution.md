@@ -307,7 +307,7 @@ An unavailable source binding or invalid source input keeps replay pending.
 
 ## Projection boundary and verification
 
-ServiceVersionChain delivers complete retained evaluations directly to exact Actor and Agent projection Repos. Their transaction applies only model output at the retained parent time and commits resources, checkpoint and complete selected publication atomically. Source acknowledgement may lag that commit after reply loss; it deletes no history. [SelectedViews](./SelectedViews.md) owns selected publication, captured snapshots, private Actor progress and public Agent observation. [DeliveryAndRecovery](./DeliveryAndRecovery.md) owns independent subscriber retry and catch-up/enrollment ordering.
+ServiceVersionChain delivers complete retained evaluations directly to exact Actor and Agent projection Repos. Their transaction applies only model output at the retained parent time and commits resources, checkpoint and complete selected publication atomically. Source acknowledgement may lag that commit after reply loss; it deletes no history. [SelectedViews](./SelectedViews.md) owns selected publication, captured snapshots, private Actor progress and selected history for backend Agents. [DeliveryAndRecovery](./DeliveryAndRecovery.md) owns independent subscriber retry and catch-up/enrollment ordering.
 
 - [`applyServiceProjectionCommandsTx.ts:78-120`](../../../packages/system-worker/src/serviceProjection/applyServiceProjectionCommandsTx.ts#L78-L120) — applies model mutations, selected publication and the checkpoint in the same caller transaction.
 
@@ -316,7 +316,7 @@ Completed Plans 214–219 and 256/257 record their bounded verification separate
 records the completed connected execution-journey verification under Plan 151,
 including receipt rollback, empty-drain recovery and external command recovery.
 Its production-class Workerd evidence is separate from this source workflow. Authentication,
-provider integration, deployed alarm timing and Agent observer/session guarantees
+provider integration and deployed alarm timing
 retain their own proof boundaries. Changed fixed schemas require empty affected
 storage; no reset, translation or compatibility path is supplied.
 

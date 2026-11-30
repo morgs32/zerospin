@@ -18,7 +18,6 @@ export type IGraph = Record<string, IRefRecord>;
 export type ISystemEnvironmentId = 'dev' | 'production';
 export type ISystemConfig<SYSTEM = ISystem> = Readonly<{
   system: SYSTEM;
-  systemId: ISystemId;
   managedRuntime: ManagedRuntime.ManagedRuntime<unknown, never>;
   telemetry?: ITelemetryConfig;
   wrangler?: Schema.JsonObject;

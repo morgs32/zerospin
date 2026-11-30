@@ -13,15 +13,20 @@ import * as Schema from 'effect/Schema';
 
 import type { systemRepoDbConfig } from '../systemRepoDbConfig.js';
 
-import { registerSystemSpecTx } from './registerSystemSpecTx.js';
+import {
+  prepareSystemSpecRegistration,
+  registerSystemSpecTx,
+} from './registerSystemSpecTx.js';
 
 /** Verify the supplied candidate, then accept its complete snapshot atomically. */
 export const registerSystemSpec = makeFn('SystemRepo.registerSystemSpec')(
   function* (props: {
     db: IDb<typeof systemRepoDbConfig>;
+    kv: DurableObjectStorage['kv'];
     systemId: string;
     spec: ISystemSpec;
     ownerReleases: readonly IOwnerReleaseIdentity[];
+    scheduleRecovery: () => Effect.Effect<void>;
   }) {
     const { db, spec: incomingSpec } = props;
     const spec = yield* Schema.decodeUnknownEffect(SystemSpecSchema)(
@@ -63,6 +68,12 @@ export const registerSystemSpec = makeFn('SystemRepo.registerSystemSpec')(
         message: 'An owner Worker pin belongs to a different System.',
       });
     }
-    yield* registerSystemSpecTx(db, { spec, ownerReleases });
+    const registration = yield* prepareSystemSpecRegistration(db, {
+      spec,
+      ownerReleases,
+    });
+    if (registration === null) return;
+    yield* props.scheduleRecovery();
+    yield* registerSystemSpecTx(db, props.kv, registration);
   },
 );

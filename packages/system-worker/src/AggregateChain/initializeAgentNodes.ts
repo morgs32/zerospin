@@ -14,7 +14,7 @@ export const initializeAgentNodes = Effect.fn(
 }) {
   const { key, recoveryRegistry } = props;
 
-  const systemRepo = env.SYSTEM_REPO.getByName(key.systemId);
+  const systemRepo = env.SYSTEM_REPO.getByName('system');
   const selections = yield* Effect.promise(() =>
     systemRepo.getSelectedAggregateAgentInstallations(key.aggregateName),
   );

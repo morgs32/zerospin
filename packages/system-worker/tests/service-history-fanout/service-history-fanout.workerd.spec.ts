@@ -1,6 +1,7 @@
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { makeZerospinError } from '@zerospin/error';
 import { makeDrizzleSchemaFromTable } from '@zerospin/shapes';
+import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import {
   evictDurableObject,
   reset,
@@ -29,7 +30,7 @@ import config, { system } from './system.ts';
 
 beforeEach(async () => {
   await reset();
-  const systemRepo = env.SYSTEM_REPO.getByName('sys_servicePublication');
+  const systemRepo = env.SYSTEM_REPO.getByName('system');
   expect(
     (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
       .result._tag,
@@ -42,34 +43,65 @@ afterEach(async () => {
   await reset();
 });
 
-it('reports withdrawal from the current catalog only for the bound owner release', async () => {
-  const owner = {
-    systemId: 'sys_servicePublication',
-    serviceName: 'reservations',
-    serviceVersion: 1,
+it('permanently retires only the exact Agent enrollment across eviction', async () => {
+  const history = env.SERVICE_VERSION_CHAIN.getByName(
+    `svc_${getInstanceSystemId()}/reservations/1`,
+  );
+  const old = { agentName: 'expired', agentVersion: 1 };
+  const selected = { ...old, agentVersion: 2 };
+  const checkpoint = {
+    caughtUpThrough: 121,
+    dispositionChainHash: 'a'.repeat(64),
   };
-  const route = env.ZEROSPIN_AGENT_PROJECTION_DELIVERY;
-  if (!route) expect.fail('Missing private projection delivery binding');
-  const key = { ...owner, agentName: 'expired', agentVersion: 1 };
-  const page = { rows: [], lastIndex: 0 };
-  await expect(route.receiveService(key, page)).resolves.toBe('withdrawn');
-  const missingVersion = { ...key };
-  Reflect.deleteProperty(missingVersion, 'agentVersion');
+  for (const agent of [old, selected]) {
+    expect(
+      (
+        await history.enrollAgentFromImportedCheckpoint({
+          ...agent,
+          checkpoint,
+        })
+      ).result._tag,
+    ).toBe('Success');
+  }
+  expect((await history.retireAgentSubscription(old)).result._tag).toBe(
+    'Success',
+  );
+  await evictDurableObject(history);
+  expect((await history.retireAgentSubscription(old)).result._tag).toBe(
+    'Success',
+  );
+  expect(
+    (await history.enrollAgentFromImportedCheckpoint({ ...old, checkpoint }))
+      .result,
+  ).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'fanout-subscriber-unavailable' },
+  });
+  await runInDurableObject(history, ({ db, schema }) => {
+    expect(
+      db.select().from(schema.agentVersionRepoFanoutSubscribers).all(),
+    ).toEqual([{ ...selected, acknowledgedServiceIndex: 121 }]);
+  });
+});
+
+it('restricts the Instance router to the bound release', async () => {
+  const agent = { agentName: 'expired', agentVersion: 1 };
+  const forged = { ...agent, serviceVersion: 2 };
   await expect(
-    async () => await route.receiveService(missingVersion, page),
+    async () => await env.INSTANCE_ROUTER.openServiceAgentProjection(forged),
   ).rejects.toThrow('SchemaError');
   await expect(
-    async () => await route.receiveService(key, { ...page, lastIndex: -1 }),
-  ).rejects.toThrow('SchemaError');
-  await expect(
-    (async () =>
-      await route.receiveService({ ...key, serviceVersion: 2 }, page))(),
-  ).rejects.toThrow('bound release');
+    async () =>
+      await env.INSTANCE_ROUTER.openAggregateAgentProjection({
+        ...agent,
+        aggregateId: 'user',
+      }),
+  ).rejects.toThrow('Expected a bound Aggregate release');
 });
 
 it('enrolls an imported actor ahead of publication without advancing Archive retention', async () => {
   const history = env.SERVICE_VERSION_CHAIN.getByName(
-    'svc_sys_servicePublication/reservations/1',
+    `svc_${getInstanceSystemId()}/reservations/1`,
   );
   const enrollment = {
     actorName: 'operator',
@@ -103,13 +135,13 @@ it('enrolls an imported actor ahead of publication without advancing Archive ret
 
 it('retains history while subscribers acknowledge independently and a committed projection reply is lost', async () => {
   const key = {
-    systemId: 'sys_servicePublication',
+    systemId: getInstanceSystemId(),
     serviceName: 'reservations',
     serviceVersion: 1,
   };
   const actor = { ...key, actorName: 'operator', actorVersion: 1 };
   let history = env.SERVICE_VERSION_CHAIN.getByName(
-    'svc_sys_servicePublication/reservations/1',
+    `svc_${getInstanceSystemId()}/reservations/1`,
   );
   const slow = env.SERVICE_ACTOR_VERSION_REPO.getByName(
     Effect.runSync(
@@ -198,34 +230,10 @@ it('retains history while subscribers acknowledge independently and a committed 
       },
     ],
   };
-  await runInDurableObject(history, async (instance, { storage }) => {
-    const enrollment = await instance.agentVersionRepoFanout.subscribe({
-      ...key,
-      agentName: 'expired',
-      agentVersion: 1,
-      currentIndex: 0,
-    });
-    expect(enrollment.result._tag).toBe('Success');
-    storage.sql
-      .exec(`CREATE TRIGGER reject_withdrawn_ack BEFORE UPDATE ON agentVersionRepoFanoutSubscribers
-      BEGIN SELECT RAISE(ABORT, 'withdrew before delivery'); END`);
-  });
   expect(
     (await history.appendEvaluatedCommands({ commands: [command] })).result
       ._tag,
   ).toBe('Success');
-  await runInDurableObject(history, async (instance, { storage }) => {
-    await config.managedRuntime.runPromise(
-      instance.agentVersionRepoFanout.drain(),
-    );
-    storage.sql.exec('DROP TRIGGER reject_withdrawn_ack');
-    expect(
-      instance.db
-        .select()
-        .from(instance.schema.agentVersionRepoFanoutSubscribers)
-        .all(),
-    ).toEqual([]);
-  });
   expect(
     Exit.isFailure(
       await runInDurableObject(history, instance =>
@@ -317,7 +325,7 @@ it('retains history while subscribers acknowledge independently and a committed 
   ).length;
   await evictDurableObject(history);
   history = env.SERVICE_VERSION_CHAIN.getByName(
-    'svc_sys_servicePublication/reservations/1',
+    `svc_${getInstanceSystemId()}/reservations/1`,
   );
   expect(
     await runInDurableObject(history, ({ db, schema }) =>
@@ -412,13 +420,13 @@ it('retains history while subscribers acknowledge independently and a committed 
 
 it('bounds each drain, closes the enrollment gap and retains recovery while a producer is active', async () => {
   const key = {
-    systemId: 'sys_servicePublication',
+    systemId: getInstanceSystemId(),
     serviceName: 'reservations',
     serviceVersion: 1,
   };
   const actor = { ...key, actorName: 'operator', actorVersion: 1 };
   const history = env.SERVICE_VERSION_CHAIN.getByName(
-    'svc_sys_servicePublication/reservations/1',
+    `svc_${getInstanceSystemId()}/reservations/1`,
   );
   const slow = env.SERVICE_ACTOR_VERSION_REPO.getByName(
     Effect.runSync(
@@ -569,7 +577,7 @@ it('bounds each drain, closes the enrollment gap and retains recovery while a pr
   blockArchive = false;
   await runInDurableObject(
     env.SERVICE_VERSION_ARCHIVE.getByName(
-      'sva_sys_servicePublication/reservations/1/1',
+      `sva_${getInstanceSystemId()}/reservations/1/1`,
     ),
     () => releaseArchive?.(),
   );
@@ -642,7 +650,7 @@ it('bounds each drain, closes the enrollment gap and retains recovery while a pr
   // This fanout scenario supplies evaluated commands directly. Its imported
   // page must describe the same no-op prefix as those 66 publications.
   const owner = env.SERVICE_VERSION_REPO.getByName(
-    'svr_sys_servicePublication/reservations/1',
+    `svr_${getInstanceSystemId()}/reservations/1`,
   );
   await runInDurableObject(owner, instance => {
     const prototype: Pick<typeof instance, 'readPage'> =

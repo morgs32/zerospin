@@ -2,6 +2,7 @@ import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import type { IRepoTableData } from '@zerospin/core/system/types';
 import type { IRpcEnvelope } from '@zerospin/logger';
 import { makeDrizzleSchemaFromTable } from '@zerospin/shapes';
+import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import {
   evictDurableObject,
   reset,
@@ -38,7 +39,7 @@ afterEach(async () => {
 });
 
 it('retries a lost publication reply after ServiceVersionRepo eviction without evaluating again', async () => {
-  const systemRepo = env.SYSTEM_REPO.getByName('sys_servicePublication');
+  const systemRepo = env.SYSTEM_REPO.getByName('system');
   expect(
     (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
       .result._tag,
@@ -46,13 +47,13 @@ it('retries a lost publication reply after ServiceVersionRepo eviction without e
   expect((await systemRepo.initialize()).result._tag).toBe('Success');
 
   const source = env.SERVICE_CHAIN.getByName(
-    'sc_sys_servicePublication/reservations',
+    `sc_${getInstanceSystemId()}/reservations`,
   );
   const repo = env.SERVICE_VERSION_REPO.getByName(
-    'svr_sys_servicePublication/reservations/1',
+    `svr_${getInstanceSystemId()}/reservations/1`,
   );
   const history = env.SERVICE_VERSION_CHAIN.getByName(
-    'svc_sys_servicePublication/reservations/1',
+    `svc_${getInstanceSystemId()}/reservations/1`,
   );
   const resources = makeDrizzleSchemaFromTable(reservation.table);
   let lostReplies = 0;
@@ -102,7 +103,7 @@ it('retries a lost publication reply after ServiceVersionRepo eviction without e
     (
       await source.admitFromServiceChain({
         source: {
-          systemId: 'sys_servicePublication',
+          systemId: getInstanceSystemId(),
           serviceName: 'reservations',
         },
         position: { sourceIndex: 1, operationIndex: 0 },
@@ -213,12 +214,12 @@ it('retries a lost publication reply after ServiceVersionRepo eviction without e
 }, 20_000);
 
 it('restores the branch predecessor through enrollment and evaluates the next command on the child release', async () => {
-  const systemId = 'sys_servicePublication';
+  const systemId = getInstanceSystemId();
   const serviceName = 'reservations';
   const source = env.SERVICE_CHAIN.getByName(
-    'sc_sys_servicePublication/reservations',
+    `sc_${getInstanceSystemId()}/reservations`,
   );
-  const catalog = env.SYSTEM_REPO.getByName(systemId);
+  const catalog = env.SYSTEM_REPO.getByName('system');
   const current = readServingSystemSpec();
   if (current === undefined) expect.fail('Expected the stable System Worker');
   const select = (spec: typeof current) => {

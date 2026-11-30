@@ -164,7 +164,7 @@ Existing authorized replacement pauses publication and obtains each live attachm
 - [`AggregateNode.ts:147-164`](../../../packages/core/src/AggregateNode/AggregateNode.ts#L147-L164) — fences and drains Aggregate work before closing optimism.
 - [`ServiceNode.ts:143-160`](../../../packages/core/src/ServiceNode/ServiceNode.ts#L143-L160) — preserves the Service close ordering.
 
-[SessionWebSocket](./SessionWebSocket.md) owns authoritative incoming replay and public Agent observation. [SelectedViews](../server/SelectedViews.md) owns selected publication; [AgentExecution](../server/AgentExecution.md) owns automatic Agent commands. This documentation migration does not establish the runtime acceptance recorded separately by Plans 234 and 236.
+[SessionWebSocket](./SessionWebSocket.md) owns authoritative incoming replay for Actor connections. [SelectedViews](../server/SelectedViews.md) owns selected publication; [AgentExecution](../server/AgentExecution.md) owns automatic Agent commands. This documentation migration does not establish the runtime acceptance recorded separately by Plans 234 and 236.
 
 ## Submission identity and admission recovery
 

@@ -13,7 +13,7 @@ const VersionId = Schema.String.check(
 );
 const BootstrapRecordSchema = Schema.Struct({
   runId: VersionId,
-  systemId: Schema.NonEmptyString,
+  instanceId: Schema.NonEmptyString,
   versionId: Schema.optionalKey(VersionId),
   owner: Schema.optionalKey(
     Schema.Struct({
@@ -56,10 +56,8 @@ export function bootstrapRecord(
         const record = Schema.decodeUnknownSync(BootstrapRecordSchema)(
           JSON.parse(data),
         );
-        if (
-          record.systemId !== project.generatedConfig.vars.ZEROSPIN_SYSTEM_ID
-        ) {
-          throw new Error('The saved upload belongs to a different System ID.');
+        if (record.instanceId !== project.instanceId) {
+          throw new Error('The saved upload belongs to a different Instance.');
         }
         return record;
       },

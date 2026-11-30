@@ -13,15 +13,13 @@ or `system.serviceAgents[serviceName][agentName]`. Each registry declares its
 releases and selects one `active` version. Every Agent release binds one exact
 owner release. Commands carry `kind: 'agent'`, `agentName`, and `agentVersion`
 within that owner context. Changing callbacks requires a new Agent version.
-Every declared projection is observable independently of the selection for
-automation. Each owner selects its canonical release for command-history adoption.
+The selected AgentWorker runs the exact Agent and owner release pair. Each owner selects its canonical release for command-history adoption.
 
 AggregateAgentVersionRepo/Chain identities retain `(systemId, aggregateName,
 aggregateId, aggregateVersion, agentName, agentVersion)`; ServiceAgentVersionRepo/Chain retain
 `(systemId, serviceName, serviceVersion, agentName, agentVersion)`. Version means owner release.
 Repos own resources/checkpoints/complete pending publication; Chains own retained
-public selected history and observer sockets. Agent snapshots need no private
-completion prefix. Actor private history and recovery remain separate.
+selected history for their backend Agent Nodes. Actor private history and recovery remain separate.
 
 AggregateAgentNodeRepo and ServiceAgentNodeRepo are unversioned MigratableDOs,
 keyed by `(systemId, aggregateName, aggregateId, agentName)` and
@@ -45,10 +43,7 @@ Agent Node abandons outstanding deliveries on replacement or removal. Commands
 already admitted remain in the Chain for execution and replay.
 [Agent release lifecycle](../../adrs/029-independent-agent-command-callbacks.md)
 
-Agent browser Nodes retain selected rows/checkpoints and guarded read views.
-Observer nodeId binds tickets/resume; it is not command producer identity.
-SystemApi.openAggregateAgentSession and openServiceAgentSession read a coherent public snapshot directly. Agents have
-no Actor claims or authentication callbacks; Studio owns administrative access.
+Studio reads administrative declaration metadata and Repo tables. Agent execution reads selected resources from the bound backend Agent projection.
 
 ## Aggregate actor and agent fanout subscriber identity
 
@@ -65,8 +60,8 @@ name, opaque packed identity, hash or synthetic ID in this actor table.
 `agentVersionChainFanoutSubscribers` stores only `agentName`, `agentVersion` and
 `acknowledgedAggregateIndex`, unique by the agent name/version pair. Derive the complete receiving
 AggregateAgentVersionRepo key from that name and the bound Chain owner. Service
-Agent fanout similarly stores `agentName` and `acknowledgedServiceIndex` under the
-bound Service release. Individual observer nodeId values never create projections.
+Agent fanout similarly stores `agentName`, `agentVersion` and `acknowledgedServiceIndex` under the
+bound Service release.
 
 Each Agent Chain has one fixed Node Repo recipient. Its
 `nodeDeliveryAcknowledgement` singleton retains only acknowledgement progress;

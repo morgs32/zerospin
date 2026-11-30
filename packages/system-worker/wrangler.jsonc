@@ -117,6 +117,5 @@
   },
   "vars": {
     "ZEROSPIN_ENVIRONMENT": "dev",
-    "ZEROSPIN_SYSTEM_ID": "sys_local_20260907_fanout",
   },
 }

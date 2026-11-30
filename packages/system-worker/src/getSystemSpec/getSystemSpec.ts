@@ -21,7 +21,7 @@ export const getSystemSpec = makeFn('SystemWorker.getSystemSpec', {
   if (systemId !== undefined && env.ZEROSPIN_HOSTED_SERVICE_DISPATCH) {
     return Effect.tryPromise({
       try: () =>
-        env.SYSTEM_REPO.getByName(systemId).getAcceptedSystemSpec(release),
+        env.SYSTEM_REPO.getByName('system').getAcceptedSystemSpec(release),
       catch: error =>
         ensureZerospinError({
           code: 'zerospin-deployment-system-repo-unavailable',

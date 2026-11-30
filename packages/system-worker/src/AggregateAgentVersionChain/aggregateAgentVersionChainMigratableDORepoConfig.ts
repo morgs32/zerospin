@@ -2,9 +2,9 @@ import { getAggregateAgentRelease } from '@zerospin/core/agent/getAgentRelease';
 import { System } from '@zerospin/core/system/System';
 import * as Effect from 'effect/Effect';
 
-import { aggregateAgentSessionChainDbConfig } from '../aggregateSessionChain/aggregateSessionChainDbConfig.js';
 import { makeMigratableDORepoConfig } from '../makeMigratableDORepo/makeMigratableDORepoConfig.js';
 
+import { aggregateAgentVersionChainDbConfig } from './aggregateAgentVersionChainDbConfig.js';
 import { aggregateAgentVersionChainName } from './aggregateAgentVersionChainName.js';
 
 /** Retained public history remains deliverable when the named Agent changes its owner pin. */
@@ -17,7 +17,7 @@ export const aggregateAgentVersionChainMigratableDORepoConfig =
         const { key } = props;
         const system = yield* System;
         getAggregateAgentRelease(system, key);
-        return aggregateAgentSessionChainDbConfig;
+        return aggregateAgentVersionChainDbConfig;
       },
     ),
   });

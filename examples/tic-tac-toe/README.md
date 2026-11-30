@@ -143,7 +143,6 @@ import { ChooseComputerMove } from '$ios_verification_repo/examples/tic-tac-toe/
 import { system } from '$ios_verification_repo/examples/tic-tac-toe/src/system.ts';
 export default makeConfig({
   system,
-  systemId: 'sys_tictactoe',
   layer: Layer.succeed(ChooseComputerMove, board =>
     board === '....X....' ? Effect.never : Effect.succeed(board.indexOf('.'))),
 });

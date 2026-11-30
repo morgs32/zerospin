@@ -1,5 +1,7 @@
+import { AggregateAgentNodeRepo } from '@zerospin/agent-worker/AgentNodeRepos';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import type { ISystemSpec } from '@zerospin/core/system/types';
+import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import { evictDurableObject, reset, runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
@@ -29,6 +31,8 @@ declare global {
       BUCKET: R2Bucket;
       AGENT_TEST_SYSTEM_REPO: DurableObjectNamespace<
         Rpc.DurableObjectBranded & {
+          getRecoveryAlarm(): Promise<number | null>;
+          onAlarm(): Promise<void>;
           acceptFixtureSystemSpec(
             spec: ISystemSpec,
           ): ReturnType<SystemRepo['registerSystemSpec']>;
@@ -43,7 +47,7 @@ type ITransition = Parameters<AggregateChain['transitionAgentNodeProducer']>[0];
 
 const chainControl = 'aggregate-agent-test/';
 const ownerKey = {
-  systemId: 'sys_servicePublication',
+  systemId: getInstanceSystemId(),
   aggregateName: 'agentAccount',
   aggregateId: 'acc_agent',
   aggregateVersion: 1,
@@ -51,11 +55,11 @@ const ownerKey = {
 const now = Date.UTC(2030, 0, 1);
 const node = () =>
   env.AGGREGATE_AGENT_NODE_REPO.getByName(
-    'aanr_sys_servicePublication/agentAccount/acc_agent/aggregateExpiry',
+    `aanr_${getInstanceSystemId()}/agentAccount/acc_agent/aggregateExpiry`,
   );
 const source = () =>
   env.AGGREGATE_CHAIN.getByName(
-    'ac_sys_servicePublication/acc_agent/agentAccount',
+    `ac_${getInstanceSystemId()}/acc_agent/agentAccount`,
   );
 let position = 0;
 beforeEach(async () => {
@@ -67,7 +71,7 @@ beforeEach(async () => {
   expect(
     (
       await env.AGENT_TEST_SYSTEM_REPO.getByName(
-        'sys_servicePublication',
+        'system',
       ).acceptFixtureSystemSpec(makeSystemSpec({ system }))
     ).result,
   ).toMatchObject({ _tag: 'Success' });
@@ -98,6 +102,41 @@ async function clearChainInputs(kind: 'admission' | 'transition') {
   await env.BUCKET.delete(records.objects.map(({ key }) => key));
 }
 
+function projection(
+  agentName = 'aggregateExpiry',
+  agentVersion = system.aggregateAgents.agentAccount.aggregateExpiry.active,
+) {
+  if (agentVersion === undefined) throw new Error('No selected Agent');
+  return env.AGGREGATE_AGENT_VERSION_REPO.getByName(
+    Effect.runSync(
+      aggregateAgentVersionRepoNameUtils.makeName({
+        ...ownerKey,
+        agentName,
+        agentVersion,
+      }),
+    ),
+  );
+}
+
+async function finishScheduledInitialization() {
+  const repo = projection();
+  const owner = await Effect.runPromise(
+    getAggregateVersionChain({ key: ownerKey }),
+  );
+  await repo.onAlarm();
+  await owner.onAlarm();
+  await repo.onAlarm();
+  await node().onAlarm();
+}
+
+async function initialize() {
+  const result = await node().initialize();
+  if (result.result._tag === 'Failure') {
+    throw new Error(result.result.failure.message);
+  }
+  await finishScheduledInitialization();
+  return result;
+}
 async function state() {
   return runInDurableObject(node(), ({ db, schema }) => ({
     wakes: db
@@ -120,7 +159,7 @@ async function invoke(
   const index = ++position;
   const admitted = await source().admitFromAggregateChain({
     source: {
-      systemId: 'sys_servicePublication',
+      systemId: getInstanceSystemId(),
       aggregateName: 'agentAccount',
       aggregateId: 'acc_agent',
     },
@@ -136,8 +175,9 @@ async function invoke(
       kind: 'system',
     },
   });
-  expect(admitted.result).toMatchObject({ _tag: 'Success' });
-  if (admitted.result._tag === 'Failure') throw new Error('Admission failed');
+  if (admitted.result._tag === 'Failure') {
+    throw new Error(JSON.stringify(admitted.result.failure));
+  }
   const owner = await Effect.runPromise(
     getAggregateVersionRepo({ key: ownerKey }),
   );
@@ -165,110 +205,113 @@ async function alarm() {
   );
 }
 
-it('keeps delivering to both declared observers after deselecting the replacement producer', async () => {
-  const projection = (agentVersion: number) =>
-    env.AGGREGATE_AGENT_VERSION_REPO.getByName(
-      Effect.runSync(
-        aggregateAgentVersionRepoNameUtils.makeName({
-          ...ownerKey,
-          agentName: 'aggregateExpiry',
-          agentVersion,
-        }),
-      ),
-    );
-  const v1 = projection(1);
-  expect((await v1.awaitStartup()).result._tag).toBe('Success');
-  await change('arv_1', now + 1000);
-  Reflect.set(system.aggregateAgents.agentAccount.aggregateExpiry, 'active', 2);
-  const catalog = env.AGENT_TEST_SYSTEM_REPO.getByName(ownerKey.systemId);
+it('installs the imported owner checkpoint and delivers only its evaluated suffix', async () => {
+  // Both retained owner releases must enroll before AggregateChain compacts its 64-command window.
+  const secondOwner = await Effect.runPromise(
+    getAggregateVersionRepo({ key: { ...ownerKey, aggregateVersion: 2 } }),
+  );
+  expect((await secondOwner.awaitStartup()).result._tag).toBe('Success');
+  for (let i = 1; i <= 64; i++) await change(`arv_${i}`, now + 1000);
+  await change('arv_deleted', now + 1000);
+  await change('arv_deleted', now + 1000, 'delete');
+  const repo = projection();
+  await repo.onAlarm();
   expect(
-    (await catalog.acceptFixtureSystemSpec(makeSystemSpec({ system }))).result
-      ._tag,
-  ).toBe('Success');
-  const v2 = projection(2);
-  expect((await v2.awaitStartup()).result._tag).toBe('Success');
-  const chain = await Effect.runPromise(
+    await runInDurableObject(repo, ({ db, schema }) =>
+      db.select().from(schema.branchImport).get(),
+    ),
+  ).toMatchObject({ lastIndex: 64, caughtUpThrough: null });
+  expect(
+    (await runInDurableObject(repo, instance => instance.getNodeSnapshot()))
+      .result._tag,
+  ).toBe('Failure');
+  await evictDurableObject(repo);
+  const initializeCheckpoint =
+    AggregateAgentVersionChain.prototype.initializeCheckpoint;
+  const initialize = vi
+    .spyOn(AggregateAgentVersionChain.prototype, 'initializeCheckpoint')
+    .mockImplementationOnce(
+      function (this: AggregateAgentVersionChain, checkpoint) {
+        return initializeCheckpoint.call(this, {
+          ...checkpoint,
+          caughtUpThrough: -1,
+        });
+      },
+    );
+  expect(
+    await runInDurableObject(repo, instance =>
+      instance.onAlarm().then(
+        () => true,
+        () => false,
+      ),
+    ),
+  ).toBe(false);
+  expect(
+    (await runInDurableObject(repo, instance => instance.getNodeSnapshot()))
+      .result._tag,
+  ).toBe('Failure');
+  const initial = await runInDurableObject(repo, ({ db, schema }) =>
+    db.select().from(schema.materializationHead).get(),
+  );
+  expect(initial?.aggregateIndex).toBe(66);
+  await change('arv_1', now + 2000, 'update');
+  initialize.mockRestore();
+  await evictDurableObject(repo);
+  await repo.onAlarm();
+  const owner = await Effect.runPromise(
     getAggregateVersionChain({ key: ownerKey }),
   );
-  const cursors = async () => {
-    const { result } = await chain.getRepoTableRows({
-      tableName: 'agentVersionChainFanoutSubscribers',
-    });
-    if (result._tag === 'Failure') throw new Error(result.failure.message);
-    return result.success.rows
-      .map(row => [row.agentVersion, row.acknowledgedAggregateIndex])
-      .sort();
-  };
-  await expect.poll(cursors).toEqual([
-    [1, 1],
-    [2, 1],
-  ]);
-
-  Reflect.deleteProperty(
-    system.aggregateAgents.agentAccount.aggregateExpiry,
-    'active',
+  const history = env.AGGREGATE_AGENT_VERSION_CHAIN.getByName(
+    Effect.runSync(
+      aggregateAgentVersionChainNameUtils.makeName({
+        ...ownerKey,
+        agentVersion: 1,
+        agentName: 'aggregateExpiry',
+      }),
+    ),
   );
   expect(
-    (await catalog.acceptFixtureSystemSpec(makeSystemSpec({ system }))).result
-      ._tag,
-  ).toBe('Success');
-
-  // Lose v1's reply after its receiving Repo committed the page.
-  const subscribe =
-    AggregateAgentVersionRepo.prototype.agentVersionChainFanoutSubscriber;
-  let loseReply = true;
-  vi.spyOn(
-    AggregateAgentVersionRepo.prototype,
-    'agentVersionChainFanoutSubscriber',
-  ).mockImplementation(function (this: AggregateAgentVersionRepo, sourceKey) {
-    const receiver = subscribe.call(this, sourceKey);
-    if (this.key.agentVersion === 1 && loseReply) {
-      const prototype: Pick<typeof receiver, 'receive'> =
-        Object.getPrototypeOf(receiver);
-      const receive = receiver.receive;
-      vi.spyOn(prototype, 'receive').mockImplementation(async page => {
-        const reply = await receive.call(receiver, page);
-        if (loseReply) throw new Error('Lost v1 projection reply');
-        return reply;
-      });
-    }
-    return receiver;
+    (await history.getCheckpoint({ aggregateIndex: 66 })).result,
+  ).toMatchObject({
+    _tag: 'Success',
+    success: {
+      aggregateIndex: 66,
+      dispositionChainHash: initial?.dispositionChainHash,
+    },
   });
-  await change('arv_1', now + 2000, 'update');
-  await expect
-    .poll(() =>
-      Promise.all(
-        [v1, v2].map(repo =>
-          runInDurableObject(
-            repo,
-            ({ db, schema }) =>
-              db.select().from(schema.materializationHead).get()
-                ?.aggregateIndex,
-          ),
-        ),
-      ),
-    )
-    .toEqual([2, 2]);
-  await expect.poll(cursors).toEqual([
-    [1, 1],
-    [2, 2],
-  ]);
-  loseReply = false;
-  await chain.onAlarm();
-  await expect.poll(cursors).toEqual([
-    [1, 2],
-    [2, 2],
-  ]);
-});
+  await owner.onAlarm();
+  const { result } = await runInDurableObject(repo, instance =>
+    instance.getNodeSnapshot(),
+  );
+  if (result._tag === 'Failure') throw new Error(result.failure.message);
+  expect(result.success.aggregateIndex).toBe(67);
+  expect(result.success.resources).toHaveLength(64);
+  expect(result.success.resources).toContainEqual(
+    expect.objectContaining({ id: 'arv_1', expiresAt: now + 2000 }),
+  );
+  expect(result.success.resources.some(row => row.id === 'arv_deleted')).toBe(
+    false,
+  );
+  expect(
+    (
+      await runInDurableObject(history, instance =>
+        instance.getRepoTableRows({ tableName: 'exposedCommands' }),
+      )
+    ).result,
+  ).toMatchObject({
+    _tag: 'Success',
+    success: { rows: [expect.objectContaining({ aggregateIndex: 67 })] },
+  });
+}, 20000);
 
 it('initializes existing rows, replaces keyed deadlines, and stages under its own Agent identity', async () => {
   await change('arv_1', now + 1000);
-  expect((await node().initialize()).result).toMatchObject({ _tag: 'Success' });
+  expect((await initialize()).result).toMatchObject({ _tag: 'Success' });
   expect((await state()).wakes.map(wake => [wake.resourceId, wake.at])).toEqual(
     [['arv_1', now + 1000]],
   );
   await change('arv_1', now + 2000, 'update');
-  expect((await node().initialize()).result).toMatchObject({ _tag: 'Success' });
+  expect((await initialize()).result).toMatchObject({ _tag: 'Success' });
   expect((await state()).wakes.map(wake => [wake.resourceId, wake.at])).toEqual(
     [['arv_1', now + 2000]],
   );
@@ -323,7 +366,7 @@ it('initializes existing rows, replaces keyed deadlines, and stages under its ow
     _tag: 'Failure',
     failure: { code: 'command-admission-grant-invalid' },
   });
-  expect(await alarm()).toBe(true);
+  await finishScheduledInitialization();
   expect((await state()).predictions).toEqual([]);
   expect((await state()).producer).toBe(1);
   const producer = {
@@ -349,7 +392,7 @@ it('initializes existing rows, replaces keyed deadlines, and stages under its ow
 it('preserves an Aggregate wake and frozen command across eviction', async () => {
   await change('arv_1', now + 1000);
   await change('arv_2', now + 2000);
-  await node().initialize();
+  await initialize();
   await env.BUCKET.put(chainControl + 'lose-admission-reply', '');
   vi.mocked(Date.now).mockReturnValue(now + 1000);
   expect(await alarm()).toBe(false);
@@ -364,7 +407,7 @@ it('preserves an Aggregate wake and frozen command across eviction', async () =>
   expect(await state()).toEqual(installed);
   await env.BUCKET.delete(chainControl + 'lose-admission-reply');
   await clearChainInputs('admission');
-  await node().initialize();
+  await initialize();
   expect(await readChainInputs<IAdmission>('admission')).toEqual([offered]);
   expect((await state()).pending).toEqual([]);
   expect(
@@ -383,7 +426,7 @@ it('preserves an Aggregate wake and frozen command across eviction', async () =>
 
 it('bounds pending Agent publications and resumes the offered page after Chain recovery', async () => {
   const key = {
-    systemId: 'sys_servicePublication',
+    systemId: getInstanceSystemId(),
     aggregateName: 'agentAccount',
     aggregateId: 'acc_agent',
     aggregateVersion: 1,
@@ -394,6 +437,7 @@ it('bounds pending Agent publications and resumes the offered page after Chain r
     Effect.runSync(aggregateAgentVersionRepoNameUtils.makeName(key)),
   );
   expect((await repo.awaitStartup()).result._tag).toBe('Success');
+  await repo.onAlarm();
   const subscriber = await repo.agentVersionChainFanoutSubscriber({
     systemId: key.systemId,
     aggregateName: key.aggregateName,
@@ -490,9 +534,14 @@ it('bounds pending Agent publications and resumes the offered page after Chain r
     await evictDurableObject(repo);
     publication.mockRestore();
     expect((await repo.awaitStartup()).result._tag).toBe('Success');
-    expect((await repo.synchronizeSelectedHistory()).result).toEqual({
+    await sourceHistory.onAlarm();
+    await repo.onAlarm();
+    expect(
+      (await runInDurableObject(repo, instance => instance.getNodeSnapshot()))
+        .result,
+    ).toMatchObject({
       _tag: 'Success',
-      success: 65,
+      success: { aggregateIndex: 65 },
     });
     expect(
       await runInDurableObject(repo, ({ db, schema }) =>
@@ -527,7 +576,7 @@ it('processes the captured command backlog before firing an obsolete wake', asyn
     'appendExposedCommands',
   );
   await change('arv_1', now + 1000);
-  expect((await node().initialize()).result).toMatchObject({ _tag: 'Success' });
+  expect((await initialize()).result).toMatchObject({ _tag: 'Success' });
   await change('arv_1', now + 500, 'update');
   await change('arv_1', now + 1000, 'delete');
   vi.mocked(Date.now).mockReturnValue(now + 1000);
@@ -551,12 +600,10 @@ it('processes the captured command backlog before firing an obsolete wake', asyn
 
 it('resumes a stopped Aggregate producer after its transition acknowledgement is lost', async () => {
   await change('arv_1', now + 1000);
-  expect((await node().initialize()).result._tag).toBe('Success');
+  expect((await initialize()).result._tag).toBe('Success');
   const registry = system.aggregateAgents.agentAccount;
   const declaration = registry.aggregateExpiry;
-  const deployedCatalog = env.AGENT_TEST_SYSTEM_REPO.getByName(
-    'sys_servicePublication',
-  );
+  const deployedCatalog = env.AGENT_TEST_SYSTEM_REPO.getByName('system');
   await clearChainInputs('transition');
   await env.BUCKET.put(chainControl + 'lose-transition-reply', '');
   try {
@@ -591,5 +638,192 @@ it('resumes a stopped Aggregate producer after its transition acknowledgement is
     ).toBeNull();
   } finally {
     Reflect.set(registry, 'aggregateExpiry', declaration);
+  }
+}, 20000);
+
+it('recovers deployment scheduling for every registered Aggregate and schedules later registrations', async () => {
+  const catalog = env.SYSTEM_REPO.getByName('system');
+  const deployedCatalog = env.AGENT_TEST_SYSTEM_REPO.getByName('system');
+  const pending = async () => {
+    const { result } = await catalog.getRepoTableRows({
+      tableName: 'pendingAggregateAgentRetirements',
+    });
+    if (result._tag === 'Failure') throw new Error(result.failure.message);
+    return result.success.rows;
+  };
+  expect((await source().awaitStartup()).result._tag).toBe('Success');
+  await initialize();
+  const second = {
+    aggregateId: 'acc_uninstalled',
+    aggregateName: ownerKey.aggregateName,
+  } as const;
+  expect((await catalog.registerAggregate(second)).result._tag).toBe('Success');
+  const registered = await catalog.getRepoRegistrations({
+    repoType: 'AggregateAgentNodeRepo',
+  });
+  expect(registered.result).toMatchObject({
+    _tag: 'Success',
+    success: [
+      {
+        repoName: `aanr_${ownerKey.systemId}/agentAccount/acc_agent/aggregateExpiry`,
+      },
+    ],
+  });
+  const agents = system.aggregateAgents.agentAccount;
+  const newName = 'additionalExpiry';
+  Reflect.set(agents, newName, {
+    active: 1,
+    releases: {
+      1: { ...agents.aggregateExpiry.releases[1], agentName: newName },
+    },
+  });
+  Reflect.set(agents.aggregateExpiry, 'active', 2);
+  try {
+    const candidate = makeSystemSpec({ system });
+    expect(
+      (await deployedCatalog.acceptFixtureSystemSpec(candidate)).result._tag,
+    ).toBe('Success');
+    expect(await deployedCatalog.getRecoveryAlarm()).not.toBeNull();
+    await evictDurableObject(node());
+    expect(await pending()).toHaveLength(2);
+    await env.BUCKET.put(chainControl + 'lose-transition-reply', '');
+    const interrupted = () =>
+      catalog.initialize().then(
+        reply => reply.result._tag === 'Failure',
+        () => true,
+      );
+    expect(await interrupted()).toBe(true);
+    expect(await deployedCatalog.getRecoveryAlarm()).not.toBeNull();
+    const schedule = vi
+      .spyOn(AggregateAgentNodeRepo.prototype, 'initialize')
+      .mockRejectedValueOnce(new Error('pause Node scheduling'));
+    expect(await interrupted()).toBe(true);
+    schedule.mockRestore();
+    expect(await deployedCatalog.getRecoveryAlarm()).not.toBeNull();
+    expect(await pending()).toMatchObject([
+      { admissionRetired: true },
+      { admissionRetired: true },
+    ]);
+    const pausedRetirement =
+      chainControl + 'pause-retirement/' + ownerKey.aggregateId;
+    await env.BUCKET.put(pausedRetirement, '');
+    expect(
+      await deployedCatalog.onAlarm().then(
+        () => '',
+        error => String(error),
+      ),
+    ).toContain('pause subscription retirement');
+    expect(await pending()).toMatchObject([
+      { aggregateId: ownerKey.aggregateId, admissionRetired: true },
+    ]);
+    expect(await deployedCatalog.getRecoveryAlarm()).not.toBeNull();
+    await projection().onAlarm();
+    let capturing = false;
+    const release = Promise.withResolvers<void>();
+    const capture = AggregateAgentVersionRepo.prototype.getNodeSnapshot;
+    const snapshot = vi
+      .spyOn(AggregateAgentVersionRepo.prototype, 'getNodeSnapshot')
+      .mockImplementationOnce(async function (this: AggregateAgentVersionRepo) {
+        capturing = true;
+        await release.promise;
+        return capture.call(this);
+      });
+    const installing = node().onAlarm();
+    try {
+      await expect.poll(() => capturing).toBe(true);
+      expect((await catalog.initialize()).result).toMatchObject({
+        _tag: 'Success',
+        success: [],
+      });
+      expect((await state()).initialization?.status).toBe('initializing');
+    } finally {
+      release.resolve();
+      await installing;
+      snapshot.mockRestore();
+    }
+    const installation = async (aggregateId: string, agentName: string) => {
+      const stub = env.AGGREGATE_AGENT_NODE_REPO.getByName(
+        `aanr_${ownerKey.systemId}/agentAccount/${aggregateId}/${agentName}`,
+      );
+      return runInDurableObject(stub, ({ db, schema }) =>
+        db.select().from(schema.initializationState).get(),
+      );
+    };
+    for (const aggregateId of [ownerKey.aggregateId, second.aggregateId]) {
+      expect(await installation(aggregateId, 'aggregateExpiry')).toMatchObject({
+        status: aggregateId === ownerKey.aggregateId ? 'ready' : 'initializing',
+        agentVersion: 2,
+      });
+      expect(await installation(aggregateId, newName)).toMatchObject({
+        status: 'initializing',
+        agentVersion: 1,
+      });
+    }
+    const added = projection(newName, 1);
+    const addedSnapshot = () =>
+      runInDurableObject(added, instance => instance.getNodeSnapshot());
+    const history = await Effect.runPromise(
+      getAggregateVersionChain({ key: ownerKey }),
+    );
+    const expectAddedCursor = async (acknowledgedAggregateIndex: number) => {
+      const { result } = await history.getRepoTableRows({
+        tableName: 'agentVersionChainFanoutSubscribers',
+      });
+      expect(result).toMatchObject({
+        _tag: 'Success',
+        success: {
+          rows: expect.arrayContaining([
+            { agentName: newName, agentVersion: 1, acknowledgedAggregateIndex },
+          ]),
+        },
+      });
+    };
+    await change('arv_added', now + 1000);
+    await added.onAlarm();
+    expect((await addedSnapshot()).result).toMatchObject({
+      _tag: 'Success',
+      success: { aggregateIndex: 1, resources: [{ id: 'arv_added' }] },
+    });
+    await env.BUCKET.delete(pausedRetirement);
+    await deployedCatalog.onAlarm();
+    expect(await pending()).toEqual([]);
+    await expectAddedCursor(1);
+    await change('arv_added', now + 2000, 'update');
+    await history.onAlarm();
+    await expectAddedCursor(2);
+    expect((await addedSnapshot()).result).toMatchObject({
+      _tag: 'Success',
+      success: {
+        aggregateIndex: 2,
+        resources: [{ id: 'arv_added', expiresAt: now + 2000 }],
+      },
+    });
+    const { result } = await history.enrollAgentFromImportedCheckpoint({
+      agentName: 'aggregateExpiry',
+      agentVersion: 1,
+      checkpoint: {
+        caughtUpThrough: 0,
+        dispositionChainHash: genesisDispositionChainHash(),
+      },
+    });
+    expect(result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'fanout-subscriber-unavailable' },
+    });
+    const third = 'acc_registered_later';
+    const chain = env.AGGREGATE_CHAIN.getByName(
+      `ac_${ownerKey.systemId}/${third}/agentAccount`,
+    );
+    expect((await chain.awaitStartup()).result._tag).toBe('Success');
+    await chain.onAlarm();
+    expect(await installation(third, 'aggregateExpiry')).toMatchObject({
+      agentVersion: 2,
+    });
+    expect(await installation(third, newName)).toMatchObject({
+      agentVersion: 1,
+    });
+  } finally {
+    Reflect.deleteProperty(agents, newName);
+    Reflect.set(agents.aggregateExpiry, 'active', 1);
   }
 }, 20000);

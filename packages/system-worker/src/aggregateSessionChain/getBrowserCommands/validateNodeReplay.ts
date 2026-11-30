@@ -7,20 +7,15 @@ import type { IAggregateBrowserReplayProps } from './getBrowserCommands.js';
 export const validateNodeReplayPrefix = makeFn(
   'AggregateSessionChain.validateNodeReplayPrefix',
 )(function* (props: IAggregateBrowserReplayProps) {
-  const { key, nodeId, definition, afterPushIndex, throughAggregateIndex } =
-    props;
+  const { nodeId, definition, afterPushIndex, throughAggregateIndex } = props;
 
   if (
-    'actorName' in key &&
     nodeId !== undefined &&
     definition !== undefined &&
     definition.claims !== undefined &&
     afterPushIndex !== undefined
   ) {
     const history = props.history;
-    if (history === undefined) {
-      return yield* makeZerospinError('aggregate-actor-history-required');
-    }
     const resolvedThrough = yield* history.getResolvedThrough({
       nodeId,
       sessionName: definition.name,

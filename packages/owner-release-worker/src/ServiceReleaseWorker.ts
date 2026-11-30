@@ -21,6 +21,7 @@ import {
 } from '@zerospin/system-worker/serviceReplayAdapter/prepareServiceReplaySource';
 import { ServiceVersionArchive } from '@zerospin/system-worker/ServiceVersionArchive/ServiceVersionArchive';
 import { ServiceVersionChain } from '@zerospin/system-worker/ServiceVersionChain/ServiceVersionChain';
+import { resolveReleaseSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import { deserialize } from 'capnweb';
 import { env, WorkerEntrypoint } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
@@ -63,11 +64,11 @@ export function makeServiceReleaseWorker(
     ...args: ConstructorParameters<typeof WorkerEntrypoint<Cloudflare.Env>>
   ) => WorkerEntrypoint & {
     fetch(request: Request): Promise<Response>;
-    getOwnerReleaseDeclaration(): ReturnType<
-      typeof readOwnerReleaseDeclaration
+    getOwnerReleaseDeclaration(): Promise<
+      ReturnType<typeof readOwnerReleaseDeclaration>
     >;
-    getOwnerReleaseIdentity(): NonNullable<
-      ReturnType<typeof readOwnerReleaseIdentity>
+    getOwnerReleaseIdentity(): Promise<
+      NonNullable<ReturnType<typeof readOwnerReleaseIdentity>>
     >;
   };
   ServiceVersionRepo: typeof ServiceVersionRepo;
@@ -89,25 +90,33 @@ export function makeServiceReleaseWorker(
     availableBuilds,
   );
   class ServiceReleaseWorker extends WorkerEntrypoint {
-    getOwnerReleaseIdentity() {
-      const identity = readOwnerReleaseIdentity(config, expectedRelease);
+    async getOwnerReleaseIdentity() {
+      const identity = readOwnerReleaseIdentity(
+        config,
+        expectedRelease,
+        await resolveReleaseSystemId(),
+      );
       if (identity === undefined) {
         throw new Error('owner-release-worker-identity-invalid');
       }
       return identity;
     }
 
-    getOwnerReleaseDeclaration() {
+    async getOwnerReleaseDeclaration() {
       return readOwnerReleaseDeclaration(
-        this.getOwnerReleaseIdentity(),
+        await this.getOwnerReleaseIdentity(),
         release,
       );
     }
 
-    override fetch(request: Request) {
+    override async fetch(request: Request) {
       return handleOwnerReleaseRequest(
         request,
-        readOwnerReleaseIdentity(config, expectedRelease),
+        readOwnerReleaseIdentity(
+          config,
+          expectedRelease,
+          await resolveReleaseSystemId(),
+        ),
         release,
         runtime,
         async (request, pathname) => {
@@ -134,14 +143,13 @@ export function makeServiceReleaseWorker(
       );
     }
 
-    #requireRelease(key: {
+    async #requireRelease(key: {
       systemId: string;
       serviceName: string;
       serviceVersion: number;
     }) {
       if (
-        readOwnerReleaseIdentity(config, expectedRelease) === undefined ||
-        key.systemId !== config.systemId ||
+        key.systemId !== (await this.getOwnerReleaseIdentity()).systemId ||
         key.serviceName !== release.name ||
         key.serviceVersion !== release.version
       ) {
@@ -152,7 +160,7 @@ export function makeServiceReleaseWorker(
     }
 
     async serveMediaFile(systemId: string, file: IMediaLibraryFile) {
-      this.#requireRelease({ ...file, systemId });
+      await this.#requireRelease({ ...file, systemId });
       if (!release.mediaLibrary) return new Response(null, { status: 404 });
       const bucket: unknown = Reflect.get(
         env,
@@ -171,11 +179,11 @@ export function makeServiceReleaseWorker(
       });
     }
 
-    authenticateServiceActor(
+    async authenticateServiceActor(
       systemId: string,
       props: Parameters<typeof admitService>[0],
     ) {
-      this.#requireRelease({ ...props, systemId });
+      await this.#requireRelease({ ...props, systemId });
       return runtime.managedRuntime.runPromise(
         makeWorkerRpcEnvelope(
           provideReleaseLayer(release, admitService(props)),
@@ -183,11 +191,11 @@ export function makeServiceReleaseWorker(
       );
     }
 
-    validateServiceActorSession(
+    async validateServiceActorSession(
       systemId: string,
       admission: IServiceActorSessionAdmission,
     ) {
-      this.#requireRelease({ ...admission, systemId });
+      await this.#requireRelease({ ...admission, systemId });
       return runtime.managedRuntime.runPromise(
         makeWorkerRpcEnvelope(validateNativeServiceActorSession(admission)),
       );
@@ -203,54 +211,58 @@ export function makeServiceReleaseWorker(
             const decoded = yield* Schema.decodeUnknownEffect(
               ServiceAdmissionInputSchema,
             )(command, { onExcessProperty: 'error' });
-            this.#requireRelease({ ...decoded, systemId });
+            yield* Effect.promise(() =>
+              this.#requireRelease({ ...decoded, systemId }),
+            );
             yield* validateNativeServiceAdmission(decoded, runtime.system);
           }),
         ),
       );
     }
 
-    getServiceVersionRepo(
+    async getServiceVersionRepo(
       key: Parameters<typeof ServiceVersionRepo.getRepo>[0]['key'],
-    ): ReturnType<
-      Cloudflare.IDORepoNamespaces['SERVICE_VERSION_REPO']['getByName']
+    ): Promise<
+      ReturnType<
+        Cloudflare.IDORepoNamespaces['SERVICE_VERSION_REPO']['getByName']
+      >
     > {
-      this.#requireRelease(key);
+      await this.#requireRelease(key);
       return Effect.runSync(ServiceVersionRepo.getRepo({ key }));
     }
 
-    getServiceVersionChain(
+    async getServiceVersionChain(
       key: Parameters<typeof ServiceVersionChain.getRepo>[0]['key'],
     ) {
-      this.#requireRelease(key);
+      await this.#requireRelease(key);
       return Effect.runSync(ServiceVersionChain.getRepo({ key }));
     }
 
-    getServiceVersionArchive(
+    async getServiceVersionArchive(
       key: Parameters<typeof ServiceVersionArchive.getRepo>[0]['key'],
     ) {
-      this.#requireRelease(key);
+      await this.#requireRelease(key);
       return Effect.runSync(ServiceVersionArchive.getRepo({ key }));
     }
 
-    getServiceActorVersionRepo(
+    async getServiceActorVersionRepo(
       key: Parameters<typeof ServiceActorVersionRepo.getRepo>[0]['key'],
     ) {
-      this.#requireRelease(key);
+      await this.#requireRelease(key);
       return Effect.runSync(ServiceActorVersionRepo.getRepo({ key }));
     }
 
-    getServiceActorVersionChain(
+    async getServiceActorVersionChain(
       key: Parameters<typeof ServiceActorVersionChain.getRepo>[0]['key'],
     ) {
-      this.#requireRelease(key);
+      await this.#requireRelease(key);
       return Effect.runSync(ServiceActorVersionChain.getRepo({ key }));
     }
 
-    getServiceActorVersionArchive(
+    async getServiceActorVersionArchive(
       key: Parameters<typeof ServiceActorVersionArchive.getRepo>[0]['key'],
     ) {
-      this.#requireRelease(key);
+      await this.#requireRelease(key);
       return Effect.runSync(ServiceActorVersionArchive.getRepo({ key }));
     }
   }

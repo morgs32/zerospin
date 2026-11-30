@@ -91,7 +91,6 @@ type IOriginalCommandProgram = Effect.Effect<
 export class ServiceVersionRepo
   extends makeMigratableDORepo(DurableObject<Cloudflare.Env>, {
     repoType: 'ServiceVersionRepo',
-    getConfiguredSystemId: authoredReleaseRepoRuntime.getConfiguredSystemId,
     getSystemSpecHash: authoredReleaseRepoRuntime.getSystemSpecHash,
     get managedRuntime() {
       return authoredReleaseRepoRuntime.managedRuntime;

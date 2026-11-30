@@ -5,6 +5,7 @@ import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { System } from '@zerospin/core/system/System';
 import { makeDrizzleSchemaFromTable } from '@zerospin/shapes';
+import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import {
   evictDurableObject,
   reset,
@@ -37,7 +38,7 @@ import { reservationV1 as reservation } from '../declarations/models/reservation
 import { system } from './system.ts';
 
 const key = {
-  systemId: 'sys_servicePublication',
+  systemId: getInstanceSystemId(),
   serviceName: 'reservations',
   serviceVersion: 1,
   actorName: 'capabilityViewer',
@@ -76,7 +77,7 @@ beforeEach(async () => {
   chain = env.SERVICE_ACTOR_VERSION_CHAIN.getByName(
     Effect.runSync(serviceActorVersionChainNameUtils.makeName(key)),
   );
-  const systemRepo = env.SYSTEM_REPO.getByName(key.systemId);
+  const systemRepo = env.SYSTEM_REPO.getByName('system');
   expect(
     (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
       .result._tag,
@@ -184,7 +185,7 @@ it('publishes and proves snapshot N even when N+1 commits during its checkpoint 
   );
   expect((await repo.awaitStartup()).result._tag).toBe('Success');
   const source = env.SERVICE_CHAIN.getByName(
-    'sc_sys_servicePublication/reservations',
+    `sc_${getInstanceSystemId()}/reservations`,
   );
   const command = {
     id: makeNodeCommandId('node_prefix', 1),
@@ -1034,7 +1035,7 @@ it('bounds pending Actor publications before resource changes and drains them be
   );
   expect((await repo.awaitStartup()).result._tag).toBe('Success');
   const source = env.SERVICE_VERSION_CHAIN.getByName(
-    'svc_sys_servicePublication/reservations/1',
+    `svc_${getInstanceSystemId()}/reservations/1`,
   );
   let previousDispositionChainHash = genesisDispositionChainHash();
   const commands = Array.from({ length: 66 }, (_, offset) => {
@@ -1218,7 +1219,7 @@ it('keeps cold Actor history and archival recovery available after release remov
     aggregates: {},
     services: {},
   });
-  const systemRepo = env.SYSTEM_REPO.getByName(key.systemId);
+  const systemRepo = env.SYSTEM_REPO.getByName('system');
   expect(
     (
       await systemRepo.registerSystemSpec({

@@ -236,9 +236,15 @@ the same deploy.
 
 ## AgentWorker
 
-In the agreed deployment design, the independently deployed Cloudflare Worker for one named Agent of an Aggregate or Service in a System Instance. Selecting a new Agent release updates the same named script.
+The independently deployed Cloudflare Worker for one named Agent of an Aggregate or Service in a System Instance. Selecting a new Agent release updates the same named script with the active backend Agent release and its exact owner release. The active Agent consumes its own projection.
 
-[Deployment decision and script names](handoffs/2026-11-29-handoff-self-hosted-agent-workers.md#done)
+[Deployment decision and script names](handoffs/2026-11-29-handoff-self-hosted-agent-workers.md#done) · [Compiler decision](handoffs/2026-11-29-handoff-vite-plus-worker-build.md#generated-agent-entrypoint)
+
+## Checkpointed Agent initialization
+
+The agreed startup behavior for a backend Agent. Initialization is scheduled promptly for each registered owner instance. The final resource page’s inclusive checkpoint determines which evaluated commands the Agent projection inherits as initial state and where live delivery begins. Each Node becomes ready after installing its own verified snapshot and checkpoint.
+
+[Handbook](../docs/content/handbook/checkpointed-agent-initialization.md)
 
 ## Agent Worker preparation
 
@@ -503,8 +509,7 @@ behavior.
 Aggregate, Service, Actor and Agent Release factories retain native declaration
 bindings and captured selections. `makeSystemSpec` projects their portable facts
 after System composition has validated the graph and finalized Contract lineage.
-Factory declarations are not separately accepted snapshots. Observer/session
-locks keep their separate selected-version format. Portable facts never
+Factory declarations are not separately accepted snapshots. Actor session locks describe the selected declaration versions. Portable facts never
 reconstruct executable capability or authority.
 
 - [`makeReleaseSpecs.ts`](../packages/core/src/declaration/makeReleaseSpecs.ts) — projects owner and Agent version bindings.
@@ -821,15 +826,13 @@ One enrolled AggregateAgentVersionRepo within a bound AggregateVersionChain.
 `agentVersionChainFanoutSubscribers` stores nonnullable `agentName`, `agentVersion`
 and `acknowledgedAggregateIndex`, unique by the Agent name/version pair. The bound `systemId`,
 `aggregateName`, `aggregateId` and evaluating `aggregateVersion`, together with
-the subscriber name/version pair, reconstruct its complete key. Individual observer `nodeId` values do not identify projections.
+the subscriber name/version pair, reconstruct its complete key.
 
 The acknowledgement proves committed materialization through that position; it
 can lag the receiving checkpoint after a lost receipt and does not establish
 publication to AggregateAgentVersionChain. Absent means unenrolled, zero means
 enrolled without an acknowledged command, and caught-up rows stay enrolled.
-Retained source history covers catch-up followed by enrollment. Each declared
-Agent in the bound owner release may receive new history regardless of automation
-selection. Subscriber acknowledgements remain independent; history is retained.
+AgentWorker enrolls the selected Agent at the inclusive checkpoint imported from its exact owner. AggregateVersionChain retains history for delivery after that checkpoint. Retirement permanently fences the exact Agent name/version and removes its subscriber.
 
 - [`aggregateVersionChainDbConfig.ts`](../packages/system-worker/src/AggregateVersionChain/aggregateVersionChainDbConfig.ts) — declares Agent membership and acknowledgement.
 - [`AggregateVersionChain.ts`](../packages/system-worker/src/AggregateVersionChain/AggregateVersionChain.ts) — derives complete receiving keys from the bound owner.
@@ -931,7 +934,7 @@ release-local evaluated history. AggregateVersionChain owns Archive routing, the
 published head and independent Actor and Agent subscriber cursors. It acknowledges
 publication after Archive durability and the head commit. Aggregate actor and
 agent Repos own projection resources and complete pending selected publication;
-their Chains own immutable projected history and sockets. ServiceVersionRepo owns
+their Chains own immutable projected history. AggregateActorVersionChain also owns Actor sockets. ServiceVersionRepo owns
 service resources, a minimal checkpoint and complete pending publication;
 ServiceVersionChain owns permanent release-local history across local `commands` and
 ServiceVersionArchive ranges, with history-backed actor/Agent delivery and independent
@@ -941,8 +944,8 @@ ServiceActorVersionRepo owns projection resources/progress/pending publication;
 ServiceActorVersionChain owns public `exposedCommands`, optional private
 `commandResolutions`, locks and sockets.
 ServiceAgentVersionRepo owns materialized Service resources, progress and complete
-pending selected publication; ServiceAgentVersionChain owns public selected history,
-its fixed Node Repo acknowledgement and observer sockets.
+pending selected publication; ServiceAgentVersionChain owns public selected history
+and its fixed ServiceAgentNodeRepo acknowledgement.
 
 - [`aggregateVersionChainDbConfig.ts`](../packages/system-worker/src/AggregateVersionChain/aggregateVersionChainDbConfig.ts) — declares the published head, Archive directory and independent Actor and Agent subscriber progress.
 - [`serviceVersionChainDbConfig.ts`](../packages/system-worker/src/ServiceVersionChain/serviceVersionChainDbConfig.ts) — declares immutable Service commands and independent actor/Agent subscriber progress without duplicate fanout payload tables.
@@ -1003,8 +1006,7 @@ covers Success or a redacted Failure.
 
 Actor Chains retain public `exposedCommands` and optional private metadata in
 `commandResolutions`; their Repos publish nullable `commandResolution` with the
-public fields. Agent Repos and Chains retain only the public fields. Agent
-observers have no producer completion or private refusal recovery.
+public fields. Agent Repos and Chains retain only the public fields.
 
 - [`AggregateActorCommandSchema.ts`](../packages/core/src/aggregateSession/AggregateActorCommandSchema/AggregateActorCommandSchema.ts) — defines `AggregateExposedCommandSchema` for public Aggregate commands.
 - [`aggregateExposedCommandsTable.ts`](../packages/core/src/aggregateSession/aggregateExposedCommandsTable.ts) — retains public Aggregate fields and constructs `IAggregateExposedCommand` with the selected private failure.
@@ -1222,9 +1224,6 @@ A serialized description of the exact session definition's public facts. Access 
 the request and lock shape. Aggregate access requires the lock's actor origin to
 match the admitted actor; the keyed aggregate Repo validates those session facts
 against its selected aggregate release and returns the checked session spec.
-Service Agents use a separate lock containing Agent name, session name,
-selected models and ordinary contracts. It must equal the registered release's
-complete lock for its pinned owner release; the Service Actor lock and claims format remain unchanged.
 
 - [`AggregateAccessApi.openSession`](../packages/system-worker/src/AggregateAccessApi/openSession/openSession.ts) — decodes the aggregate session lock and checks its actor origin against the admitted capability.
 - [`validateAggregateSessionLock.ts`](../packages/system-worker/src/AggregateVersionRepo/authorizeAggregateSession/validateAggregateSessionLock.ts) — checks actor membership, exact version, claims schema, models, contracts, and the reconstructed lock against the selected aggregate release.
@@ -1239,26 +1238,9 @@ resolves those selections through its exact bound Actor release. Actor disposal
 reclaims its row, and activation prunes orphan rows only after complete surviving
 socket enumeration, preserving hibernating connections.
 
-Agent Chains have no connection SQL or command-submission authority. At initial
-connection, each validates the complete authored lock, exact named Agent/owner
-release and nonempty issued observer Node. AggregateAgentVersionChain derives
-model names and lock contract facts through makeAggregateSessionLock and
-makeConnectionCapabilities; those contract facts grant no observer command
-submission. ServiceAgentVersionChain derives readable models from the exact
-Agent's db.models. Neither can widen selection through another owner release.
-
-The trusted attachment retains admission and public replay/live phase.
-AggregateAgentVersionChain checks its Aggregate ID/name/version, Agent Origin,
-session and issued/resumed observer Node on capability reads;
-ServiceAgentVersionChain checks the corresponding Service/Agent/session/Node
-fields. Synchronous Aggregate reads use configured System. Agent disposal fences
-attachment authority and attempts closure even when cleanup fails. Agent replay
-uses only the public aggregateIndex or serviceIndex and dispositionChainHash,
-without private completion cursors or command-producer progress.
 
 - [`connectionCapabilities.ts`](../packages/system-worker/src/aggregateSessionChain/connectionCapabilities.ts) — projects selected models and exact lock contract versions.
-- [`readAggregateConnectionCapabilities.ts`](../packages/system-worker/src/aggregateSessionChain/readAggregateConnectionCapabilities.ts) — reads Actor SQL capabilities or derives Aggregate Agent capabilities after attachment validation.
-- [`connection.ts`](../packages/system-worker/src/ServiceAgentVersionChain/connection.ts) — validates Service Agent admission/attachments and fences disposal without SQL capability storage.
+- [`readAggregateConnectionCapabilities.ts`](../packages/system-worker/src/aggregateSessionChain/readAggregateConnectionCapabilities.ts) — reads the capabilities retained for the authenticated Actor attachment.
 - [`reconcileConnectionLocks.ts`](../packages/system-worker/src/aggregateSessionChain/reconcileConnectionLocks.ts) — prunes Actor connection rows only after enumerating surviving sockets.
 
 ## Actor projection identity
@@ -1344,7 +1326,7 @@ execution methods, and applicable lifecycle controls. Its private lazy
 runtime belongs to that owner. Saved `runSync` and `runPromise` delegates resolve
 the current lifetime. General execution may acquire application services before
 initialization; cold domain operations return readiness failures without that
-acquisition. Aggregate, Service, Standalone, and both Studio Agent session families
+acquisition. Aggregate, Service, Standalone
 share the same disposable-lifetime owner. Each lifetime owns one lazy application
 runtime, cancellation signal, execution-work Scope, sequential resource Scope and
 initialization/disposal completions. Initialization returns after first usable
@@ -1353,13 +1335,10 @@ revokes capability synchronously; cleanup then joins initialization and executio
 before releasing connection, replica and application resources. Reinitialization
 waits for successful complete cleanup; cancellation, terminal failure or cleanup
 failure prevents replacement. Initialization execution callbacks remain pinned
-to their lifetime. Studio agents retain their transient database
-and observer ticket/resume identity through reconnects, while capability availability follows
-validated live replay.
+to their lifetime.
 
 An ordinary initialized capability contains the SQLite database and admitted immutable
-identity, including private Aggregate claims. Agent facades instead expose their
-current transient Node, whose publication owns guarded reads and connection availability. Reactive progress remains in the
+identity, including private Aggregate claims. Reactive progress remains in the
 owner's state. Commands capture the capability once and reject its replacement
 or withdrawal before evaluation and before transaction commit. Disposal withdraws
 readiness synchronously before teardown. Recovery publishes a fresh capability;
@@ -1447,21 +1426,7 @@ Server-accepted actor context exposed after a session publishes readiness. Every
 ## WebSocket ticket
 
 A short-lived, single-use opaque credential issued by SystemRepo for one exact
-Aggregate Actor, Aggregate Agent, Service Actor or Service Agent admission. SystemRepo retains
-four required columns: unique `ticketHash`, `sessionFamily`, typed `admission`
-and `expiresAt`. The admission retains complete owner scope, canonical Origin or
-actual claims, full session lock and Node binding. Session name is derived
-directly from the lock; Service Actor name/version likewise appear only in
-`serviceSessionLock`. No physical Chain name or duplicate outer identity is stored.
-Ticket-local validation keeps these identity fields nonempty and uses canonical
-integer declaration versions. Agent `nodeId` is required and nonempty for public
-observer ticket/resume identity; Actor `nodeId` remains a nullable command-producer
-binding. Issuance validates the complete admission before secret generation,
-hashing or insertion. It validates bound authority and locally requires acceptance
-of SystemRepo's actual executing SystemSpec hash for both Actor and Agent admission, without
-structural re-comparison or self-RPC. Where Actor credentials are
-configured, the Actor admission capability authenticates them before session
-authorization and ticket issuance.
+Aggregate Actor or Service Actor admission. Its table stores the unique ticket hash, route family, typed admission and expiry. The admission binds the exact owner, verified claims, Actor session lock and nullable Node ID. SystemRepo validates the admission and requires its executing SystemSpec hash to be accepted before issuing the secret.
 
 The browser exchanges the secret at the matching WebSocket route. SystemRepo
 atomically spends a matching-family row before retained-admission decoding,
@@ -1516,11 +1481,10 @@ The immutable first observation of an external request, retained as `{ _tag: 'Su
 
 ## main-thread session database
 
-One tab-owned synchronous SQLite view and stable Session/store for ordinary attached Aggregate and Service Sessions. They install their bound Node's coherent optimistic view and replay only their own local originals outside its captured prefix. Their command tables contain one row per own canonical ID and no shared phase history. An Agent Session has no second database: its transient AgentNode owns one main-thread connection for selected model rows and their checkpoint, and the facade observes that Node.
+One tab-owned synchronous SQLite view and stable Session/store for ordinary attached Aggregate and Service Sessions. They install their bound Node's coherent optimistic view and replay only their own local originals outside its captured prefix. Their command tables contain one row per own canonical ID and no shared phase history.
 
 - [`installAggregateNodeView.ts`](../packages/core/src/aggregateSession/installAggregateNodeView.ts) — installs ordinary Aggregate resources, coverage, compact final resolution and uncovered-local replay atomically.
 - [`installServiceNodeView.ts`](../packages/core/src/serviceSession/installServiceNodeView.ts) — performs the corresponding ordinary Service installation.
-- [`openAggregateAgentNode.ts`](../packages/browser/src/AggregateAgentNode/openAggregateAgentNode.ts), [`openServiceAgentNode.ts`](../packages/browser/src/ServiceAgentNode/openServiceAgentNode.ts) — acquire the Agent lifetime's sole connection.
 
 ## terminal session failure
 
@@ -1576,7 +1540,7 @@ The stable primary key and append position of one immutable record in one Node d
 
 ## pushIndex
 
-The dense outbound submission position under one originating `nodeId`. A Node allocates it once when accepting new staged input, independently of intervening executed records. Retries reuse the original position. Executed Node records do not allocate or inherit it. Direct producers retain their own sequence under their existing identity. Automatic Agent commands use canonical IDs with null nodeId, sessionName and pushIndex; Agent browser observers allocate no submission positions. A synchronous Session staging return has Session coordinates but no Node producer position or canonical ID.
+The dense outbound submission position under one originating `nodeId`. A Node allocates it once when accepting new staged input, independently of intervening executed records. Retries reuse the original position. Executed Node records do not allocate or inherit it. Direct producers retain their own sequence under their existing identity. Automatic Agent Nodes allocate their own dense producer positions. A synchronous Session staging return has Session coordinates but no Node producer position or canonical ID.
 
 ## Session submission
 
@@ -1613,7 +1577,7 @@ authoritative command history.
 
 ## sessionIndex
 
-The non-reused insertion position within one `sessionId`. `lastSessionIndex` advances in the same synchronous transaction as successful staging; rejection rolls it back. Installing a replacement Node view may discard local rows but preserves the counter while the same Session remains. `nodeIndex` describes Node-view coverage and `pushIndex` describes producer order; neither substitutes for Session identity. Agent observers have no Session submission journal.
+The non-reused insertion position within one `sessionId`. `lastSessionIndex` advances in the same synchronous transaction as successful staging; rejection rolls it back. Installing a replacement Node view may discard local rows but preserves the counter while the same Session remains. `nodeIndex` describes Node-view coverage and `pushIndex` describes producer order; neither substitutes for Session identity.
 
 ## Aggregate session replica metadata
 
@@ -1752,17 +1716,6 @@ runtime command representation changes no SQL layout or persisted format.
 - [`readServiceNodeRecord.ts`](../packages/core/src/ServiceNode/readServiceNodeRecord.ts) — reconstructs complete originals and maps selected final output to wire delta.
 - [`acceptServiceOriginalTx.ts`](../packages/core/src/ServiceNode/acceptServiceOriginalTx.ts) — compares exact retries and validates the selected contract before new allocation.
 
-## Agent nodeMetadata
-
-The exact singleton owned by AggregateAgentNode or ServiceAgentNode:
-`singleton: 1`, nullable owner index (`aggregateIndex` or `serviceIndex`) and
-nullable `dispositionChainHash`. The checkpoint pair begins null and commits
-atomically with selected-resource snapshot or command-delta materialization.
-Definition/owner/environment binding belongs to the Node. Browser observers
-retain no command rows, producer progress, duplicate baseline or wake state.
-
-- [Aggregate observer schema](../packages/core/src/AggregateAgentNode/aggregateAgentNodeDbConfig.ts), [Service observer schema](../packages/core/src/ServiceAgentNode/serviceAgentNodeDbConfig.ts) — declare each family's checkpoint singleton.
-
 ## afterNodeIndex
 
 The captured inclusive Node prefix installed with an Aggregate or Service replica's coherent view. Resource replacement, owned original coverage, same-row final resolutions, metadata and uncovered-local replay commit together. A retention reply enriches coordinates without changing this prefix or removing optimism. It is not a cursor through copied original/final phase history.
@@ -1773,7 +1726,7 @@ The server admission position where the protocol supplies it. It describes accep
 
 ## admittedThroughPushIndex
 
-The retained private prefix of originating submissions known admitted, initially zero. Durable ordinary Nodes own it. Automatic Agent commands have no producer prefix. A retained execution also establishes admission of its matching submission. Ordinary Node server reconciliation may rewind this prefix only when it does not contradict retained completed submissions. Browser Agent observers allocate no submissions and own no admission prefix.
+The retained private prefix of originating submissions known admitted, initially zero. Durable ordinary Nodes own it. Automatic Agent commands have no producer prefix. A retained execution also establishes admission of its matching submission. Ordinary Node server reconciliation may rewind this prefix only when it does not contradict retained completed submissions.
 
 ## outcomeIndex
 
@@ -1944,15 +1897,14 @@ purchase without starting payment again. Payment completion remains a separate f
 ## Agent
 
 A claims-free named principal scoped to an Aggregate or Service name. Its own
-independent release serves as its session definition: exact owner binding,
-selected view, ordinary contract grants and callbacks. The Agent invokes commands
-under its own identity. Browser observers and Studio do not drive its execution.
+independent release declares its exact owner binding, selected view, ordinary contract grants and wake rules. The Agent invokes commands
+under its own identity.
 
 ## Agent release
 
 A declaration constructed with `makeAggregateAgentRelease` or
 `makeServiceAgentRelease`. It binds one exact owner name/version using scalar
-identity fields and declares `agentName`, `agentVersion`, `sessionName`, `db`,
+identity fields and declares `agentName`, `agentVersion`, `db`,
 `selections` and `contracts`. Each named entry in `wakeRules` references a selection and supplies `wakeAt` and `onWake`.
 System assembly validates the view, wake rules and grants against that owner.
 Replacing an Agent does not require a new owner composition. Portable facts live
@@ -1964,9 +1916,7 @@ in owner-scoped `agentVersions`; executable functions remain native declarations
 ## Agent Node selection
 
 `system.aggregateAgents[aggregateName][agentName]` or
-`system.serviceAgents[serviceName][agentName]` contains `releases` and an optional `active` version. Omitting `active` stops automation while keeping the declared releases observable.
-The active Agent carries its exact owner binding. Observable projections remain
-independent of automation selection. Deleting the declaration stops callbacks and abandons pending command deliveries.
+`system.serviceAgents[serviceName][agentName]` contains `releases` and an optional `active` version. Omitting `active` stops automation. The selected version supplies the AgentWorker’s exact Agent and owner releases.
 Registration retires a removed or replaced version permanently. Selecting the same
 Agent again requires a higher version, whose first push has `pushIndex` 1.
 Retrying initialization while the same version is selected preserves its checkpoint.
@@ -1998,17 +1948,6 @@ A durable deadline for one rule and selected resource. A changed deadline update
 
 A persisted installation error on the stable Agent Repo. Explicit dev/deploy retry captures a fresh selected view and derives its wakes again.
 
-## transient AgentNode
-
-An `AggregateAgentNode` or `ServiceAgentNode` owns one mounted browser
-observation lifetime: exact definition/owner/session binding, selected model rows,
-canonical checkpoint and guarded read publication. Its host supplies fresh
-memory SQLite; reconnect keeps the same Node and checkpoint. Selected command
-replay and checkpoint changes commit atomically. Disposal retires every reader.
-
-- [`AggregateAgentNode.ts`](../packages/core/src/AggregateAgentNode/AggregateAgentNode.ts) — owns the mounted Aggregate Agent state and publication fence.
-- [`ServiceAgentNode.ts`](../packages/core/src/ServiceAgentNode/ServiceAgentNode.ts) — provides the corresponding Service ownership.
-
 ## Agent Node Repo
 
 AggregateAgentNodeRepo and ServiceAgentNodeRepo have stable unversioned identities
@@ -2022,19 +1961,10 @@ Selected changes, wake changes and the checkpoint commit together. Replacement r
 
 Each Repo owns one WakeRegistry for physical alarm scheduling. Agent VersionChains
 retain selected history and advance Node subscriber acknowledgement without
-deleting that history. Browser Agent sessions remain separate observers.
+deleting that history.
 
 - [`makeAgentNodeRuntime.ts`](../packages/agent-worker/src/runtime/makeAgentNodeRuntime.ts)
 - [Agent execution](architecture/server/AgentExecution.md)
-
-## Agent session
-
-The browser application lifecycle/execution facade returned by
-`makeAggregateAgentSession` or `makeServiceAgentSession`. It exposes
-`nodeDefinition`, `runSync` / `runPromise`, lifecycle/telemetry and its current
-observer Node. Host inputs provide optional application `layer` and bootstrap;
-Aggregate inputs also identify the Aggregate instance. The Session owns no
-second Agent database and cannot stage commands or execute behavior.
 
 ## Command payload
 
@@ -2100,13 +2030,11 @@ resampling it.
 
 ## exposedDelta
 
-The selected resource change retained in ordinary Node/Chain history. Agent browser Nodes apply it to selected resources
-without retaining a local command history. The exposed-command protocol names it delta. Aggregate and Service attached replica commands do not retain this value: they install the coherent Node graph and retain only compact applicable final position/failure on their own row. It is separate from mutable local inverseOperations and canonical outcome.
+The selected resource change retained in ordinary Node/Chain history. The exposed-command protocol names it delta. Aggregate and Service attached replica commands do not retain this value: they install the coherent Node graph and retain only compact applicable final position/failure on their own row. It is separate from mutable local inverseOperations and canonical outcome.
 
 Receiving an authoritative delta applies recorded changes; finalized contracts
 are not rerun to derive them. Ordinary connected Nodes rebuild optimism only from
-unresolved original payloads against the updated baseline. Agent browser Nodes
-observe selected changes without optimistic command replay.
+unresolved original payloads against the updated baseline.
 
 ## external contract
 
@@ -2297,7 +2225,7 @@ The unique `(nodeId, pushIndex)` index still orders Actor submission streams.
 Authenticated session/ticket/snapshot identities keep their separate object
 representation. Actor drafts are flat commands without an allocated Node tuple;
 the Node allocates that tuple before retaining/submitting a staged Actor command.
-Agent browser Sessions observe. Automatic Agent producers resolve permitted
+Automatic Agent producers resolve permitted
 contracts through the enclosing release. Both administrative SystemApi command
 methods accept only System commands. Public browser frames omit full provenance.
 
@@ -2307,20 +2235,13 @@ pending-work recording transaction constructs a Continuation and deletes that wo
 atomically. The parent ID records causality; it supplies no submission permission.
 
 - [`CommandSchema.ts`](../packages/core/src/contracts/CommandSchema.ts) — concrete flat variants and separate pre-Node Actor draft.
-- [`OriginSchema.ts`](../packages/core/src/contracts/OriginSchema.ts) — stable Actor/Agent session identity objects.
 - [ADR 023](adrs/023-flat-command-origins-and-claims-free-continuations.md) — persisted authority and protocol decision.
 
 ## Agent version view
 
 The selected graph for an exact Agent name/version in a declared Aggregate
 release/instance or Service release. Physical Repo/Chain keys include the owner
-release and Agent version. All declared projections may consume owner history
-and serve observers, independently of Node selection. Projection Repos commit
-resources/checkpoint and complete pending publication atomically; Chains retain
-public history and observer sockets without private Agent completion tables.
-`SystemApi.openAggregateAgentSession` and `openServiceAgentSession` snapshot the
-requested complete binding and issue an exact observer ticket. Observer Node ID
-remains ticket/resume identity; automation belongs to the separate AgentNodeRepo.
+release and Agent version. The selected Agent VersionRepo imports its owner’s resources. AgentWorker enrolls the projection at the inclusive checkpoint. Subsequent model changes commit with pending selected publication. Its Agent VersionChain retains the selected history for its backend Node.
 
 - [`resolveAggregateProjectionView.ts`](../packages/system-worker/src/aggregateProjection/resolveAggregateProjectionView.ts) — resolves Aggregate Actor or Agent selected views.
 - [`resolveServiceAgentView.ts`](../packages/system-worker/src/serviceAgentProjection/resolveServiceAgentView.ts) — resolves exact Service Agent selection and capabilities.

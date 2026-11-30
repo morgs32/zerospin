@@ -1,4 +1,4 @@
-import type { IAggregateActorSessionLock } from '@zerospin/core/aggregateSession/AggregateSessionLockSchema';
+import type { IAggregateSessionLock } from '@zerospin/core/aggregateSession/AggregateSessionLockSchema';
 import type { IAggregateId } from '@zerospin/core/models/types';
 import type { ISystemId } from '@zerospin/core/system/types';
 import * as Context from 'effect/Context';
@@ -17,7 +17,7 @@ export class Initialized extends Context.Service<
     actorVersion: number;
 
     readonly sessionName: string;
-    readonly aggregateSessionLock: IAggregateActorSessionLock;
+    readonly aggregateSessionLock: IAggregateSessionLock;
     readonly systemId: ISystemId;
   }
 >()('AggregateSessionApi.Initialized') {}

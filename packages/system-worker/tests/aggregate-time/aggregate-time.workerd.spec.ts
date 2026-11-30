@@ -3,6 +3,7 @@ import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import type { ISystemSpec } from '@zerospin/core/system/types';
 import { readPage as readAggregatePage } from '@zerospin/owner-release-worker/AggregateVersionRepo/readPage';
 import { AggregateVersionRepo } from '@zerospin/owner-release-worker/VersionRepos';
+import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import { evictDurableObject, reset, runInDurableObject } from 'cloudflare:test';
 import { env, type DurableObject } from 'cloudflare:workers';
 import * as Clock from 'effect/Clock';
@@ -60,7 +61,7 @@ const accountReleases = account.releases;
 
 function aggregateKey(aggregateId: string, aggregateVersion: number) {
   return {
-    systemId: 'sys_servicePublication',
+    systemId: getInstanceSystemId(),
     aggregateId,
     aggregateName: 'account',
     aggregateVersion,
@@ -119,7 +120,7 @@ async function acceptAccountReleases(
     },
   });
   await selectFixtureSpec(spec);
-  const systemRepo = env.SYSTEM_REPO.getByName('sys_servicePublication');
+  const systemRepo = env.SYSTEM_REPO.getByName('system');
   // Fixture owners serve the full immutable executable snapshot.
   // Retain it before opening a release, while the root serves the selected view.
   expect(
@@ -148,7 +149,7 @@ afterEach(async () => {
 it('initializes simultaneous branches at independent checkpoints and rebuilds at enrollment', async () => {
   await acceptAccountReleases(1);
   const source = env.AGGREGATE_CHAIN.getByName(
-    'ac_sys_servicePublication/acc_branch/account',
+    `ac_${getInstanceSystemId()}/acc_branch/account`,
   );
   const command = (commandName: string) => ({
     kind: 'system' as const,
@@ -274,14 +275,14 @@ it('initializes simultaneous branches at independent checkpoints and rebuilds at
 it('recovers interrupted branch publication with an empty predecessor and a retained replay suffix', async () => {
   await acceptAccountReleases(1);
   const source = env.AGGREGATE_CHAIN.getByName(
-    'ac_sys_servicePublication/acc_pending/account',
+    `ac_${getInstanceSystemId()}/acc_pending/account`,
   );
   const predecessor = await aggregateHistory('acc_pending', 1);
   const childHistory = env.AGGREGATE_VERSION_CHAIN.getByName(
-    'avc_sys_servicePublication/acc_pending/account/2',
+    `avc_${getInstanceSystemId()}/acc_pending/account/2`,
   );
   const child = env.AGGREGATE_VERSION_REPO.getByName(
-    'avr_sys_servicePublication/acc_pending/account/2',
+    `avr_${getInstanceSystemId()}/acc_pending/account/2`,
   );
   const input = {
     id: 'cmd_branch_pending' as const,
@@ -294,7 +295,7 @@ it('recovers interrupted branch publication with an empty predecessor and a reta
     kind: 'system' as const,
   };
   const fixtureChain = env.AGGREGATE_TIME_CHAIN.getByName(
-    'ac_sys_servicePublication/acc_pending/account',
+    `ac_${getInstanceSystemId()}/acc_pending/account`,
   );
   await fixtureChain.stageAggregateTimePrefix(input);
   await acceptAccountReleases(1, 2);
@@ -404,7 +405,7 @@ it('recovers interrupted branch publication with an empty predecessor and a reta
 it('finishes an original addressed to a release waiting for its predecessor prefix', async () => {
   await acceptAccountReleases(1);
   const source = env.AGGREGATE_CHAIN.getByName(
-    'ac_sys_servicePublication/acc_drain/account',
+    `ac_${getInstanceSystemId()}/acc_drain/account`,
   );
   const admit = (aggregateVersion: 1 | 2) =>
     runInDurableObject(source, async ({ db }, { storage }) => {
@@ -468,13 +469,13 @@ it('finishes an original addressed to a release waiting for its predecessor pref
 });
 
 it('applies a server extension after shared writes and rolls both back on refusal', async () => {
-  const systemRepo = env.SYSTEM_REPO.getByName('sys_servicePublication');
+  const systemRepo = env.SYSTEM_REPO.getByName('system');
   const registration = await systemRepo.registerSystemSpec({
     spec: makeSystemSpec({ system }),
   });
   expect(registration.result._tag).toBe('Success');
   const repo = env.AGGREGATE_VERSION_REPO.getByName(
-    'avr_sys_servicePublication/acc_extension/account/3',
+    `avr_${getInstanceSystemId()}/acc_extension/account/3`,
   );
   const command: IAdmittedAggregateCommand = {
     id: 'cmd_extension_success',
@@ -531,7 +532,7 @@ async function finalizeCounterInItsRelease(command: IAdmittedAggregateCommand) {
   if (payload === null) expect.fail('Expected a counter command payload');
   const aggregateId = command.aggregateId + '_original';
   const source = env.AGGREGATE_CHAIN.getByName(
-    'ac_sys_servicePublication/' + aggregateId + '/' + command.aggregateName,
+    `ac_${getInstanceSystemId()}/` + aggregateId + '/' + command.aggregateName,
   );
   const { result: admission } = await source.admitDirectSystemCommand({
     command: {
@@ -559,7 +560,7 @@ async function finalizeCounterInItsRelease(command: IAdmittedAggregateCommand) {
 }
 
 it('replays an originating extension after its release commits', async () => {
-  const systemRepo = env.SYSTEM_REPO.getByName('sys_servicePublication');
+  const systemRepo = env.SYSTEM_REPO.getByName('system');
   expect(
     (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
       .result._tag,
@@ -579,7 +580,7 @@ it('replays an originating extension after its release commits', async () => {
   const original = await finalizeCounterInItsRelease(command);
   expect(original.result._tag).toBe('Success');
   const replay = env.AGGREGATE_VERSION_REPO.getByName(
-    'avr_sys_servicePublication/acc_extension_replay/account/4',
+    `avr_${getInstanceSystemId()}/acc_extension_replay/account/4`,
   );
   await runInDurableObject(replay, async (instance, { storage }) => {
     const retained = await config.managedRuntime.runPromise(
@@ -599,7 +600,7 @@ it('replays an originating extension after its release commits', async () => {
 });
 
 it('replays only extensions declared by the originating release', async () => {
-  const systemRepo = env.SYSTEM_REPO.getByName('sys_servicePublication');
+  const systemRepo = env.SYSTEM_REPO.getByName('system');
   expect(
     (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
       .result._tag,
@@ -618,7 +619,7 @@ it('replays only extensions declared by the originating release', async () => {
   };
   const original = await finalizeCounterInItsRelease(command);
   const replayRepo = env.AGGREGATE_VERSION_REPO.getByName(
-    'avr_sys_servicePublication/acc_without/account/4',
+    `avr_${getInstanceSystemId()}/acc_without/account/4`,
   );
   await runInDurableObject(replayRepo, async (instance, { storage }) => {
     const replay = await config.managedRuntime.runPromise(
@@ -638,7 +639,7 @@ it('replays only extensions declared by the originating release', async () => {
 });
 
 it('allows replay to succeed without a target extension after an original extension refusal', async () => {
-  const systemRepo = env.SYSTEM_REPO.getByName('sys_servicePublication');
+  const systemRepo = env.SYSTEM_REPO.getByName('system');
   expect(
     (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
       .result._tag,
@@ -658,7 +659,7 @@ it('allows replay to succeed without a target extension after an original extens
   const original = await finalizeCounterInItsRelease(command);
   expect(original.result._tag).toBe('Failure');
   const replayRepo = env.AGGREGATE_VERSION_REPO.getByName(
-    'avr_sys_servicePublication/acc_refused/account/5',
+    `avr_${getInstanceSystemId()}/acc_refused/account/5`,
   );
   await runInDurableObject(replayRepo, async (instance, { storage }) => {
     const replay = await config.managedRuntime.runPromise(
@@ -688,7 +689,7 @@ it.each([
 ] as const)(
   'evaluates both declared extensions independently and suppresses replay work: $originalTag to $replayTag',
   async ({ fail, originalTag, replayTag, expected }) => {
-    const systemRepo = env.SYSTEM_REPO.getByName('sys_servicePublication');
+    const systemRepo = env.SYSTEM_REPO.getByName('system');
     expect(
       (
         await systemRepo.registerSystemSpec({
@@ -711,7 +712,7 @@ it.each([
     const original = await finalizeCounterInItsRelease(command);
     expect(original.result._tag).toBe(originalTag);
     const replayRepo = env.AGGREGATE_VERSION_REPO.getByName(
-      'avr_sys_servicePublication/acc_independent/account/6',
+      `avr_${getInstanceSystemId()}/acc_independent/account/6`,
     );
     await runInDurableObject(replayRepo, async (instance, { storage }) => {
       const replay = await config.managedRuntime.runPromise(
@@ -739,7 +740,7 @@ it.each([
 );
 
 it('decodes source JSON once during server materialization', async () => {
-  const systemRepo = env.SYSTEM_REPO.getByName('sys_servicePublication');
+  const systemRepo = env.SYSTEM_REPO.getByName('system');
   expect(
     (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
       .result._tag,
@@ -747,7 +748,7 @@ it('decodes source JSON once during server materialization', async () => {
   codecCounts.encodes = 0;
   codecCounts.decodes = 0;
   const repo = env.AGGREGATE_VERSION_REPO.getByName(
-    'avr_sys_servicePublication/acc_codec/account/6',
+    `avr_${getInstanceSystemId()}/acc_codec/account/6`,
   );
   await runInDurableObject(repo, async instance => {
     const retained = await config.managedRuntime.runPromise(
@@ -777,7 +778,7 @@ it('decodes source JSON once during server materialization', async () => {
 it.each(['original', 'replay'] as const)(
   'freezes Aggregate adapters, guards and programs at finalizedAt during %s evaluation',
   async mode => {
-    const systemRepo = env.SYSTEM_REPO.getByName('sys_servicePublication');
+    const systemRepo = env.SYSTEM_REPO.getByName('system');
     expect(
       (
         await systemRepo.registerSystemSpec({
@@ -786,7 +787,7 @@ it.each(['original', 'replay'] as const)(
       ).result._tag,
     ).toBe('Success');
     const repo = env.AGGREGATE_VERSION_REPO.getByName(
-      'avr_sys_servicePublication/acc_time/account/2',
+      `avr_${getInstanceSystemId()}/acc_time/account/2`,
     );
     const command: IAdmittedAggregateCommand = {
       id: 'cmd_time',
@@ -953,13 +954,14 @@ it('publishes an inherited Aggregate checkpoint once and serves it to both fanou
     'Success',
   );
   using actor = await child.actorVersionChainFanout;
-  using agent = await child.agentVersionChainFanout;
   const expected = {
     _tag: 'Success',
     success: { rows: [command], lastIndex: 1 },
   };
   expect((await actor.getPage({ afterIndex: 0 })).result).toEqual(expected);
-  expect((await agent.getPage({ afterIndex: 0 })).result).toEqual(expected);
+  expect(
+    (await child.getEvaluatedCommandPage({ afterIndex: 0 })).result,
+  ).toEqual(expected);
   expect(
     await runInDurableObject(child, ({ db, schema }) =>
       db.select().from(schema.archives).all(),
@@ -971,10 +973,10 @@ it('resumes a partially imported Aggregate branch after eviction', async () => {
   const aggregateId = 'acc_page_resume';
   await acceptAccountReleases(1);
   const source = env.AGGREGATE_CHAIN.getByName(
-    'ac_sys_servicePublication/acc_page_resume/account',
+    `ac_${getInstanceSystemId()}/acc_page_resume/account`,
   );
   const fixtureChain = env.AGGREGATE_TIME_CHAIN.getByName(
-    'ac_sys_servicePublication/acc_page_resume/account',
+    `ac_${getInstanceSystemId()}/acc_page_resume/account`,
   );
   const command = {
     kind: 'system' as const,
@@ -993,7 +995,7 @@ it('resumes a partially imported Aggregate branch after eviction', async () => {
   await evictDurableObject(fixtureChain);
   await fixtureChain.enrollAggregateTimeReleases();
   const child = env.AGGREGATE_VERSION_REPO.getByName(
-    'avr_sys_servicePublication/acc_page_resume/account/2',
+    `avr_${getInstanceSystemId()}/acc_page_resume/account/2`,
   );
   const startup = vi
     .spyOn(AggregateVersionRepo.prototype, 'onRepoStartup')
@@ -1064,7 +1066,7 @@ it('resumes a partially imported Aggregate branch after eviction', async () => {
 it('bounds Aggregate resource pages in serialized bytes and advances past an oversized row', async () => {
   await acceptAccountReleases(1, 2);
   const repo = env.AGGREGATE_VERSION_REPO.getByName(
-    'avr_sys_servicePublication/acc_page_size/account/2',
+    `avr_${getInstanceSystemId()}/acc_page_size/account/2`,
   );
   await runInDurableObject(repo, ({ db, schema }) => {
     const read = (cursor: IResourceBranchCursor | null) =>

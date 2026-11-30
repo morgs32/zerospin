@@ -6,10 +6,8 @@
  * stagingOutcome contains only result/completedAt; replay preserves both fields.
  * One completedAt supplies initial local resource timestamps and every replay.
  * inverseOperations is null without applied optimism, or [] for an applied no-op.
- * Agent browser Nodes own only selected resources and checkpoint metadata. Their
- * snapshots/deltas and checkpoints commit together, without command rows, staging,
- * optimism, producer positions or private completion. Automatic command production
- * belongs to unversioned Agent Node Repos with canonical IDs and null producer coordinates.
+ * Backend Agent Node Repos apply selected changes and advance the Node checkpoint
+ * in the same transaction. They retain complete pending wake commands until admission.
  * Browser IBrowserCommand exposes the session-filtered IActorDelta as delta.
  * Its other common fields are id, commandName, and nullable private failure.
  * Aggregate/service command fields add positions and checkpoint hashes.

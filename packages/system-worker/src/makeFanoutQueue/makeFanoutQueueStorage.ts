@@ -234,8 +234,5 @@ export const makeFanoutQueueStorage = <
           }),
       });
     });
-  const withdraw = (identity: IFanoutIdentity<COLUMNS>) =>
-    db.delete(subscriberTable).where(matchesIdentity(identity)).run();
-
-  return { eligible, acknowledge, enroll, withdraw };
+  return { eligible, acknowledge, enroll };
 };

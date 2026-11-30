@@ -15,6 +15,12 @@ import * as Schema from 'effect/Schema';
 import * as Semaphore from 'effect/Semaphore';
 import { isEqual } from 'es-toolkit';
 
+import {
+  enrollAgentFromImportedCheckpoint,
+  retireAgentSubscription,
+  type AgentSubscription,
+  type ImportedAgentEnrollment,
+} from '../agentSubscriptions/agentSubscriptions.js';
 import { bindRepoNamespace } from '../makeDORepo/bindRepoNamespace.js';
 import {
   makeFanoutQueue,
@@ -26,7 +32,6 @@ import { makeMigratableDORepoConfig } from '../makeMigratableDORepo/makeMigratab
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import {
   getServiceActorVersionRepo,
-  getServiceAgentVersionRepo,
   getServiceVersionArchive,
 } from '../ownerOperations/releaseRepoNamespaces.js';
 import { enrollActorFromImportedCheckpoint } from '../resourceBranch/enrollActorFromImportedCheckpoint/enrollActorFromImportedCheckpoint.js';
@@ -84,7 +89,6 @@ export class ServiceVersionChain extends makeMigratableDORepo(
   DurableObject<Cloudflare.Env>,
   {
     repoType: 'ServiceVersionChain',
-    getConfiguredSystemId: authoredReleaseRepoRuntime.getConfiguredSystemId,
     getSystemSpecHash: authoredReleaseRepoRuntime.getSystemSpecHash,
     get managedRuntime() {
       return authoredReleaseRepoRuntime.managedRuntime;
@@ -213,7 +217,12 @@ export class ServiceVersionChain extends makeMigratableDORepo(
       userId: Schema.String,
     }),
     readPage: page => this.#readPage(page),
-    getRepo: getServiceActorVersionRepo,
+    openReceiver: (key, source) =>
+      getServiceActorVersionRepo({ key }).pipe(
+        Effect.flatMap(repo =>
+          Effect.promise(() => repo.actorVersionRepoFanoutSubscriber(source)),
+        ),
+      ),
   });
 
   /** First enrollment starts at the imported materialization, even ahead of publication. */
@@ -251,17 +260,9 @@ export class ServiceVersionChain extends makeMigratableDORepo(
     return this.#actorVersionRepoFanout;
   }
 
-  readonly #agentVersionRepoFanout: IFanoutQueue<
-    'agentVersionRepoFanout',
-    {
-      systemId: string;
-      serviceName: string;
-      serviceVersion: number;
-      agentName: string;
-      agentVersion: number;
-    },
-    IEvaluatedServiceCommand,
-    IServiceHistoryError
+  protected readonly agentVersionRepoFanout: Pick<
+    IFanoutQueue,
+    'name' | 'producerLease' | 'wake'
   > = makeFanoutQueue({
     RpcTarget,
     managedRuntime: authoredReleaseRepoRuntime.managedRuntime,
@@ -280,37 +281,52 @@ export class ServiceVersionChain extends makeMigratableDORepo(
     },
     subscriberIndexColumn:
       this.schema.agentVersionRepoFanoutSubscribers.acknowledgedServiceIndex,
-    subscriberIdentityFromKey: ({ agentName, agentVersion }) =>
+    subscriberIdentityFromKey: ({
+      agentName,
+      agentVersion,
+    }: typeof ServiceAgentProjectionKeySchema.Type) =>
       Effect.succeed({ agentName, agentVersion }),
     subscriberKeyFromIdentity: identity =>
       Effect.succeed({ ...this.key, ...identity }),
     subscriberKeySchema: ServiceAgentProjectionKeySchema,
     readPage: page => this.#readPage(page),
-    getRepo: getServiceAgentVersionRepo,
-    ...(this.env.ZEROSPIN_AGENT_PROJECTION_DELIVERY
-      ? {
-          deliverPage: (key, page) =>
-            this.env.ZEROSPIN_AGENT_PROJECTION_DELIVERY!.receiveService(
-              key,
-              page,
-            ),
-        }
-      : {}),
+    openReceiver: ({ agentName, agentVersion }) =>
+      Effect.promise(() =>
+        this.env.INSTANCE_ROUTER.openServiceAgentProjection({
+          agentName,
+          agentVersion,
+        }),
+      ),
   });
 
-  get agentVersionRepoFanout(): IFanoutQueue<
-    'agentVersionRepoFanout',
-    {
-      systemId: string;
-      serviceName: string;
-      serviceVersion: number;
-      agentName: string;
-      agentVersion: number;
-    },
-    IEvaluatedServiceCommand,
-    IServiceHistoryError
-  > {
-    return this.#agentVersionRepoFanout;
+  retireAgentSubscription(agent: typeof AgentSubscription.Type) {
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      retireAgentSubscription(
+        this.db,
+        this.schema.retiredAgentSubscriptions,
+        this.schema.agentVersionRepoFanoutSubscribers,
+        agent,
+      ).pipe(effect => makeWorkerRpcEnvelope(effect)),
+    );
+  }
+
+  enrollAgentFromImportedCheckpoint(
+    enrollment: typeof ImportedAgentEnrollment.Type,
+  ) {
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      enrollAgentFromImportedCheckpoint({
+        db: this.db,
+        retirements: this.schema.retiredAgentSubscriptions,
+        fanout: this.agentVersionRepoFanout,
+        enrollment,
+        insert: (tx, agent, acknowledgedServiceIndex) =>
+          tx
+            .insert(this.schema.agentVersionRepoFanoutSubscribers)
+            .values({ ...agent, acknowledgedServiceIndex })
+            .onConflictDoNothing()
+            .run(),
+      }).pipe(effect => makeWorkerRpcEnvelope(effect)),
+    );
   }
 
   readonly #appendSemaphore = Semaphore.makeUnsafe(1);
@@ -360,18 +376,15 @@ export class ServiceVersionChain extends makeMigratableDORepo(
         .where(lte(this.schema.commands.serviceIndex, throughIndex))
         .run();
     },
-    getRepo: () =>
+    openReceiver: () =>
       Effect.succeed({
-        archiveFanoutSubscriber: () =>
-          Promise.resolve({
-            receive: (delivery: IFanoutDelivery<IEvaluatedServiceCommand>) =>
-              authoredReleaseRepoRuntime.managedRuntime.runPromise(
-                this.#deliverArchivePage(delivery.rows).pipe(effect =>
-                  makeWorkerRpcEnvelope(effect),
-                ),
-              ),
-            [Symbol.dispose]: () => {},
-          }),
+        receive: (delivery: IFanoutDelivery<IEvaluatedServiceCommand>) =>
+          authoredReleaseRepoRuntime.managedRuntime.runPromise(
+            this.#deliverArchivePage(delivery.rows).pipe(effect =>
+              makeWorkerRpcEnvelope(effect),
+            ),
+          ),
+        [Symbol.dispose]: () => {},
       }),
   });
 
@@ -414,7 +427,7 @@ export class ServiceVersionChain extends makeMigratableDORepo(
       }
       // A caught-up Archive must not clear the shared alarm before projection recovery is armed.
       yield* this.recoveryRegistry.hold(this.#actorVersionRepoFanout.name);
-      yield* this.recoveryRegistry.hold(this.#agentVersionRepoFanout.name);
+      yield* this.recoveryRegistry.hold(this.agentVersionRepoFanout.name);
       yield* this.#archiveFanout.wake();
     });
   }
@@ -616,7 +629,7 @@ export class ServiceVersionChain extends makeMigratableDORepo(
           return yield* makeZerospinError('service-branch-checkpoint-mismatch');
         }
         yield* this.#actorVersionRepoFanout.producerLease;
-        yield* this.#agentVersionRepoFanout.producerLease;
+        yield* this.agentVersionRepoFanout.producerLease;
         if (this.env.ZEROSPIN_SERVICE_AGENT_NOTIFY && caughtUpThrough > 0) {
           yield* this.recoveryRegistry.hold('hosted-service-agent');
         }
@@ -627,7 +640,7 @@ export class ServiceVersionChain extends makeMigratableDORepo(
           commandId,
         });
         yield* this.#actorVersionRepoFanout.wake();
-        yield* this.#agentVersionRepoFanout.wake();
+        yield* this.agentVersionRepoFanout.wake();
       }).pipe(this.#appendSemaphore.withPermits(1), Effect.scoped, effect =>
         makeWorkerRpcEnvelope(effect),
       ),
@@ -743,7 +756,7 @@ export class ServiceVersionChain extends makeMigratableDORepo(
           }
         }
         yield* this.#actorVersionRepoFanout.producerLease;
-        yield* this.#agentVersionRepoFanout.producerLease;
+        yield* this.agentVersionRepoFanout.producerLease;
         yield* this.#archiveFanout.producerLease;
         yield* Effect.gen({ self: this }, function* () {
           const serviceRelease =
@@ -785,7 +798,7 @@ export class ServiceVersionChain extends makeMigratableDORepo(
           Effect.ensuring(
             Effect.gen({ self: this }, function* () {
               yield* this.#actorVersionRepoFanout.wake().pipe(Effect.exit);
-              yield* this.#agentVersionRepoFanout.wake().pipe(Effect.exit);
+              yield* this.agentVersionRepoFanout.wake().pipe(Effect.exit);
               yield* this.#archiveFanout.wake().pipe(Effect.exit);
             }),
           ),

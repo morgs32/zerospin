@@ -31,14 +31,10 @@ import { aggregateAgentNodeRepoMigratableDORepoConfig } from '../AggregateAgentN
 import { makeMigratableDORepo } from '../makeMigratableDORepo/makeMigratableDORepo.js';
 import { makeMigratableDORepoConfig } from '../makeMigratableDORepo/makeMigratableDORepoConfig.js';
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
-import {
-  getAggregateActorVersionChain,
-  getAggregateAgentVersionChain,
-} from '../ownerOperations/releaseRepoNamespaces.js';
+import { getAggregateActorVersionChain } from '../ownerOperations/releaseRepoNamespaces.js';
 import { AggregateActorVersionChains } from '../repoServices/AggregateActorVersionChains.js';
 
 import './registerRepo/systemRepoNamespaces.js';
-import { AggregateAgentVersionChains } from '../repoServices/AggregateAgentVersionChains.js';
 import { ServiceChains } from '../repoServices/ServiceChains.js';
 import { ServiceVersionRepos } from '../repoServices/ServiceVersionRepos.js';
 import {
@@ -63,11 +59,16 @@ import { makeFetchFailureResponse } from './handleFetch/makeFetchFailureResponse
 import { hasAggregate } from './hasAggregate/hasAggregate.js';
 import { initialize, initializeOwners } from './initialize/initialize.js';
 import {
+  hasPendingAgentRetirements,
+  retireAgentSubscriptions,
+} from './initialize/retireAgents.js';
+import {
   preflightAcceptedSystemSpec,
   SYSTEM_REPO_PREFLIGHT_PREFIX,
 } from './preflightAcceptedSystemSpec.js';
 import { registerAggregate } from './registerAggregate/registerAggregate.js';
 import { registerRepo } from './registerRepo/registerRepo.js';
+import { readAcceptedSystemSpecs } from './registerSystemSpec/readAcceptedSystemSpecs.js';
 import { registerSystemSpec } from './registerSystemSpec/registerSystemSpec.js';
 import {
   hasAcceptedSystemSpec,
@@ -75,7 +76,10 @@ import {
 } from './requireAcceptedSystemSpec.js';
 import { createSessionWebSocketTicket } from './sessionWebSocketTickets/createSessionWebSocketTicket.js';
 import type { ISessionAdmission } from './sessionWebSocketTickets/SessionAdmissionSchema.js';
-import { systemRepoDbConfig } from './systemRepoDbConfig.js';
+import {
+  PENDING_OWNER_INITIALIZATION,
+  systemRepoDbConfig,
+} from './systemRepoDbConfig.js';
 import { systemRepoName } from './systemRepoName.js';
 
 export const ARCHIVE_BACKED_AGGREGATE_HISTORY_KEY =
@@ -305,8 +309,41 @@ export class SystemRepo extends SystemRepoBase {
   constructor(ctx: DurableObjectState, workerEnv: Cloudflare.Env) {
     super(ctx, workerEnv);
     this.recoveryRegistry.register(
+      'retireAgentSubscriptions',
+      Effect.gen({ self: this }, function* () {
+        if (!hasPendingAgentRetirements(this.db)) {
+          return yield* this.recoveryRegistry.release(
+            'retireAgentSubscriptions',
+          );
+        }
+        yield* this.recoveryRegistry.hold('retireAgentSubscriptions');
+        yield* retireAgentSubscriptions(this.db, this.key.systemId);
+        if (!hasPendingAgentRetirements(this.db)) {
+          yield* this.recoveryRegistry.release('retireAgentSubscriptions');
+        }
+      }),
+    );
+    const scheduleAcceptedOwners = initializeOwners({
+      recoveryRegistry: this.recoveryRegistry,
+      systemId: this.key.systemId,
+      db: this.db,
+      kv: this.ctx.storage.kv,
+    }).pipe(
+      Effect.provideService(ServiceChains, { getRepo: ServiceChain.getRepo }),
+      Effect.provideService(ServiceVersionRepos, {
+        getRepo: getServiceVersionRepo,
+      }),
+    );
+
+    this.recoveryRegistry.register(
       'initializeOwners',
-      this.#initializeOwners.pipe(
+      Effect.gen({ self: this }, function* () {
+        if (!this.ctx.storage.kv.get(PENDING_OWNER_INITIALIZATION)) {
+          return yield* this.recoveryRegistry.release('initializeOwners');
+        }
+        yield* this.recoveryRegistry.hold('initializeOwners');
+        yield* scheduleAcceptedOwners;
+      }).pipe(
         Effect.mapError(error =>
           makeZerospinError({
             code: 'owner-initialization-failed',
@@ -361,31 +398,11 @@ export class SystemRepo extends SystemRepoBase {
           Effect.provideService(AggregateActorVersionChains, {
             getRepo: getAggregateActorVersionChain,
           }),
-          Effect.provideService(AggregateAgentVersionChains, {
-            getRepo: getAggregateAgentVersionChain,
-          }),
         ),
       ),
       { signal: request.signal },
     ).catch(makeFetchFailureResponse);
   }
-
-  /*
-   * Explicit initialization awaits Service owners and all registered backend Agents.
-   *
-   * 1. Run the bound domain operation.
-   */
-  readonly #initializeOwners = initializeOwners({
-    recoveryRegistry: this.recoveryRegistry,
-    systemId: this.key.systemId,
-    db: this.db,
-    kv: this.ctx.storage.kv,
-  }).pipe(
-    Effect.provideService(ServiceChains, { getRepo: ServiceChain.getRepo }),
-    Effect.provideService(ServiceVersionRepos, {
-      getRepo: getServiceVersionRepo,
-    }),
-  );
 
   initialize(expectedVersionId?: string) {
     return runWorkerPromise(
@@ -431,13 +448,18 @@ export class SystemRepo extends SystemRepoBase {
       await this.awaitStartup();
     }
     const { spec, ownerReleases = [] } = props;
-    return runWorkerPromise(
-      registerSystemSpec({
-        db: this.db,
-        systemId: this.key.systemId,
-        spec,
-        ownerReleases,
-      }).pipe(effect => makeWorkerRpcEnvelope(effect)),
+    return this.ctx.blockConcurrencyWhile(() =>
+      runWorkerPromise(
+        registerSystemSpec({
+          db: this.db,
+          systemId: this.key.systemId,
+          spec,
+          ownerReleases,
+          kv: this.ctx.storage.kv,
+          scheduleRecovery: () =>
+            this.recoveryRegistry.hold('initializeOwners'),
+        }).pipe(effect => makeWorkerRpcEnvelope(effect)),
+      ),
     );
   }
 
@@ -754,15 +776,19 @@ export class SystemRepo extends SystemRepoBase {
           registration.repoType === 'ServiceAgentNodeRepo'
         ) {
           const serving = readExecutingSystemSpec();
-          const installation =
+          if (serving.hash !== readCurrentSystemSpecHash(this.db)) {
+            return yield* makeZerospinError('agent-node-deployment-pending');
+          }
+          const select =
             registration.repoType === 'AggregateAgentNodeRepo'
               ? yield* aggregateAgentNodeRepoMigratableDORepoConfig.nameUtils
                   .parseName(registration.repoName)
                   .pipe(
                     Effect.map(
                       ({ aggregateName, agentName }) =>
-                        serving.aggregateAgents[aggregateName]?.[agentName] ??
-                        null,
+                        (spec: ISystemSpec) =>
+                          spec.aggregateAgents[aggregateName]?.[agentName] ??
+                          null,
                     ),
                   )
               : yield* serviceAgentNodeRepoMigratableDORepoConfig.nameUtils
@@ -770,17 +796,37 @@ export class SystemRepo extends SystemRepoBase {
                   .pipe(
                     Effect.map(
                       ({ serviceName, agentName }) =>
-                        serving.serviceAgents[serviceName]?.[agentName] ?? null,
+                        (spec: ISystemSpec) =>
+                          spec.serviceAgents[serviceName]?.[agentName] ?? null,
                     ),
                   );
-          if (
-            serving.hash !== readCurrentSystemSpecHash(this.db) ||
-            !isEqual(props.agentInstallation, installation)
-          ) {
+          const selected = select(serving);
+          if (!isEqual(props.agentInstallation, selected)) {
+            // A removed Node can cold-start its last accepted executable solely to stop.
+            if (selected === null && props.agentInstallation) {
+              const { retained } = yield* readAcceptedSystemSpecs(this.db);
+              const compiled = retained.find(
+                spec => spec.hash === systemSpecHash,
+              );
+              const latest = Math.max(
+                ...retained.map(spec => select(spec)?.agentVersion ?? 0),
+              );
+              if (
+                compiled &&
+                isEqual(select(compiled), props.agentInstallation) &&
+                props.agentInstallation.agentVersion === latest
+              ) {
+                return latest;
+              }
+            }
             return yield* makeZerospinError('agent-node-deployment-pending');
           }
         }
-        yield* registerRepo({ systemSpecHash, db: this.db, registration });
+        return yield* registerRepo({
+          systemSpecHash,
+          db: this.db,
+          registration,
+        });
       }).pipe(makeWorkerRpcEnvelope),
     );
   }

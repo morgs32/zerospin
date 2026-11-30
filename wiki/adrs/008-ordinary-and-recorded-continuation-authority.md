@@ -3,7 +3,7 @@
 **Date:** 2026-10-11
 **Status:** Accepted
 **Implementation:** Plans 102, 121, 125 and 130 in the [framework refactor review](../reviews/2026-10-11-framework-rearchitecture.md).
-**Session-ticket amendment:** [Plan 221](../archive/plans/221-plan-session-ticket-admission-cleanup.md) retains four explicit Actor/Agent admission branches and derives session/Service Actor identity from their full locks. Agent `nodeId` binds observation, not command production. Scoped verification completed on 2026-10-23: four-family SQL issue/spend and exact forwarding, plus actual configured Service credential authentication through authorization, ticket issuance and socket resume. All 98 System Worker tests pass. Other families’ captured finite responses do not establish their socket lifecycle; provider integration and broader registration retain separate ownership.
+**Session-ticket amendment (2026-11-30).** SystemRepo issues single-use tickets for Aggregate and Service Actors. [ADR 029](029-independent-agent-command-callbacks.md) governs backend Agent execution.
 
 **Superseded decisions — command provenance (2026-10-25):**
 [ADR 023](023-flat-command-origins-and-claims-free-continuations.md) replaces copied
@@ -28,20 +28,8 @@ Once an observation is recorded, child reconstruction uses retained payload, res
 
 SystemApi command requests contain `{ command }`. Canonical admission decides current authority; the retained receipt determines which release result owner is awaited. Secret capability and administrative aggregate-envelope checks remain. Receipt recovery does not promise that an omitted historical release can execute or open its result owner.
 
-One tagged admission selects exactly one Aggregate Actor, Aggregate Agent,
-Service Actor or Service Agent owner. SystemRepo retains four required ticket
-columns: unique `ticketHash`, `sessionFamily`, complete typed `admission` and
-`expiresAt`. The complete lock supplies session identity and, for Service Actors,
-Actor name/version. Retain actual Actor claims or canonical Origin and exact
-owner release context. No outer session/Service Actor copy or physical Chain
-name is stored. Agent Origin contains kind/name, without an Agent version.
-Ticket-local schemas require nonempty session and Service Actor names and valid
-declaration versions. Full authored-lock agreement, claims and projection userId remain
-issuance requirements; issuance is not another credentials authentication.
+SystemRepo issues an Aggregate Actor or Service Actor ticket. Its stored row contains a unique `ticketHash`, `sessionFamily`, typed `admission` and `expiresAt`. The admission retains the exact owner release, verified claims, complete Actor session lock and nullable Node ID. The lock supplies the session name and Actor identity. SystemRepo checks the complete lock, claims and projection userId before issuing the credential.
 
-Both Agent branches require nonempty observer `nodeId` before secret generation,
-hashing or insertion. Actor `nodeId` remains nullable. Agent tickets authorize
-observation/resume rather than command production or private completion recovery.
 Expiry cleanup and insertion share one synchronous transaction. A matching route
 family spends the credential through atomic DELETE RETURNING before retained-row
 decoding, deadline checks or forwarding. Wrong-family routes cannot spend it.
@@ -62,5 +50,4 @@ Plan 221 changes SystemRepo's fixed ticket JSON representation without changing
 the four-column SQL model or the selected Chain protocols. It requires empty
 affected SystemRepo storage and authorizes no automatic reset, deployment or
 compatibility path. Plan 221 records this amendment’s bounded local runtime
-verification; Agent observation lifecycle and real provider integration remain
-separate obligations.
+verification. Provider integration has its own verification scope.

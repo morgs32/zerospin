@@ -138,7 +138,7 @@ or `makeServiceAgentRelease` from `@zerospin/sdk/browser`. Bind the exact owner
 with `aggregateName`/`aggregateVersion` or `serviceName`/`serviceVersion`; do not
 import the server-side owner declaration into a browser definition.
 
-Declare `agentName`, `agentVersion`, `sessionName`, `db`, `selections`
+Declare `agentName`, `agentVersion`, `db`, `selections`
 and `contracts`. For each grant, import the canonical owner contract as a type,
 create `makeAgentCommandRef<typeof contract>(name, version)`, and pass the same
 reference to `yield* stageCommand(ref, payload)` in a wake callback. System assembly validates the models, selected

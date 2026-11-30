@@ -16,7 +16,6 @@ const {
 } = makeServiceReleaseWorker(
   release,
   {
-    systemId: env.ZEROSPIN_SYSTEM_ID,
     systemName: env.ZEROSPIN_SYSTEM_NAME,
     systemSpecHash: env.ZEROSPIN_SYSTEM_SPEC_HASH,
   },

@@ -137,9 +137,6 @@ sources:
   - path: packages/core/src/aggregateSession/AggregateActorCommandSchema/AggregateActorCommandSchema.ts
     sha: b78c300c6cf197df8ab9b325145f3d4df205a853
     lines: 40-53
-  - path: packages/core/src/agent/AggregateAgentSessionSnapshotSchema.ts
-    sha: fa38e9392883a5b2d0def8a5f084f164a3f3404a
-    lines: 7-18
   - path: packages/browser/src/AggregateNode/aggregateNodeRequest.ts
     sha: 61e116bba8720719325cd295e4801c1158b11df7
     lines: 16-19
@@ -187,21 +184,11 @@ Session locks contain the session name, exact Actor or Agent name/version, and s
 - [`validateAggregateSessionLock.ts:33-59`](../../../packages/system-worker/src/AggregateVersionRepo/authorizeAggregateSession/validateAggregateSessionLock.ts#L33-L59) — resolves the exact Actor and selected members before comparing its canonical lock.
 - [`validateServiceSessionLock.ts:52-75`](../../../packages/system-worker/src/ServiceAccessApi/authorize/authorizeServiceSession/validateServiceSessionLock/validateServiceSessionLock.ts#L52-L75) — resolves the Service Actor and selected members before comparing its canonical lock.
 
-Aggregate Actor snapshots expose flat `actorName`, `actorVersion` and full encoded `claims`. `aggregateNodeNetwork` checks the response Actor release against the requested lock; Node authentication uses those actual claims. Requests between the session API and projection/history Repos carry flat caller Actor fields so each receiving Repo can compare them with its bound key before reading resources or private completion history. Local completion comparisons then use full claims, session name and Node ID within that validated Actor projection. The initialized Actor session reads Actor name/version from its immutable definition and retains decoded `claims` and detached `encodedClaims` separately. Actor snapshots and Actor execution do not retain an origin object. The declaration-shaped `aggregateSessionLock.origin` still identifies the selected Actor or Agent declaration; it does not carry runtime Actor claims.
+Aggregate Actor snapshots expose flat `actorName`, `actorVersion` and full encoded `claims`. `aggregateNodeNetwork` checks the response Actor release against the requested lock; Node authentication uses those actual claims. Requests between the session API and projection/history Repos carry flat caller Actor fields so each receiving Repo can compare them with its bound key before reading resources or private completion history. Local completion comparisons then use full claims, session name and Node ID within that validated Actor projection. The initialized Actor session reads Actor name/version from its immutable definition and retains decoded `claims` and detached `encodedClaims` separately. Actor snapshots and Actor execution do not retain an origin object. The declaration-shaped `aggregateSessionLock.origin` still identifies the selected Actor declaration; it does not carry runtime Actor claims.
 
 - [`aggregateNodeNetwork.ts:30-40`](../../../packages/browser/src/AggregateNode/aggregateNodeNetwork.ts#L30-L40) — compares flat snapshot Actor name/version and session/aggregate release with the requested lock.
 - [`getSnapshot.ts:45-90`](../../../packages/system-worker/src/aggregateProjection/getSnapshot/getSnapshot.ts#L45-L90) — rejects mismatched caller Actor/aggregate identity and claims outside the bound projection before capture.
 - [`AggregateActorCommandSchema.ts:40-53`](../../../packages/core/src/aggregateSession/AggregateActorCommandSchema/AggregateActorCommandSchema.ts#L40-L53) — defines Actor snapshots with required flat Actor name/version, actual encoded claims and private resolution prefix.
-
-Aggregate Agent snapshots retain their Agent origin and public checkpoint while omitting Actor name/version, actual claims and private resolution progress.
-
-- [`AggregateAgentSessionSnapshotSchema.ts:7-15`](../../../packages/core/src/agent/AggregateAgentSessionSnapshotSchema.ts#L7-L15) — removes Actor-only snapshot fields and retains `AgentOriginSchema`.
-
-Agent snapshots use the separate `AggregateAgentSessionSnapshotSchema`: their `origin` contains only Agent name/version and they omit Actor name/version, Actor claims and private `resolvedThrough`. `ActorOriginSchema` and `AggregateSessionOriginSchema` are removed; `AgentOriginSchema` remains for Agent snapshot and trusted-header identity.
-
-- [`makeInitializedAggregateSession.ts:16-30`](../../../packages/core/src/aggregateSession/makeInitializedAggregateSession.ts#L16-L30) — defines initialized Actor identity through its session definition, decoded claims and encoded claims without an Actor origin field.
-- [`AggregateActorCommandSchema.ts:40-53`](../../../packages/core/src/aggregateSession/AggregateActorCommandSchema/AggregateActorCommandSchema.ts#L40-L53) — declares flat Actor snapshot fields with the owning Aggregate/session context.
-- [`AggregateAgentSessionSnapshotSchema.ts:7-18`](../../../packages/core/src/agent/AggregateAgentSessionSnapshotSchema.ts#L7-L18) — explicitly omits Actor fields/private progress and adds the Agent-specific origin.
 
 ## Trigger
 

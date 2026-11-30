@@ -357,7 +357,6 @@ describe('Model rows, resource envelopes and query boundaries', () => {
           serviceVersion: 1,
           agentName: 'expiry',
           agentVersion: 1,
-          sessionName: 'expiry',
           db: view,
           contracts: {},
           selections: {
@@ -459,7 +458,6 @@ describe('Model rows, resource envelopes and query boundaries', () => {
           serviceVersion: 1,
           agentName: 'observer',
           agentVersion: 1,
-          sessionName: 'observer',
           db: modelsDb,
           contracts: { renameFolder: ref },
           selections: {
@@ -623,7 +621,6 @@ describe('Model rows, resource envelopes and query boundaries', () => {
           serviceVersion: 1,
           agentName: 'clock',
           agentVersion: 1,
-          sessionName: 'clock',
           db,
           contracts: { recordDate: granted },
           selections: { folder: db.query.folder.findMany() },
@@ -731,7 +728,6 @@ describe('Model rows, resource envelopes and query boundaries', () => {
             serviceVersion: 1,
             agentName: name,
             agentVersion: 1,
-            sessionName: name,
             db,
             contracts: {},
             selections: { folder: db.query.folder.findMany() },
@@ -862,7 +858,6 @@ describe('Model rows, resource envelopes and query boundaries', () => {
           serviceVersion: 1,
           agentName: 'observer',
           agentVersion: 1,
-          sessionName: 'observer',
           db: view,
           contracts: {},
           selections: {
@@ -1059,7 +1054,6 @@ describe('Model rows, resource envelopes and query boundaries', () => {
         serviceVersion: 1,
         agentName: 'observer',
         agentVersion: 1,
-        sessionName: 'observer',
         db,
         contracts: {},
         selections: {
@@ -1110,7 +1104,6 @@ describe('Model rows, resource envelopes and query boundaries', () => {
         agentVersion: 1,
         serviceName: 'files',
         serviceVersion: 1,
-        sessionName: 'observer',
         db,
         selections: { folder: db.query.folder.findMany() },
         contracts,
@@ -1150,7 +1143,6 @@ describe('Model rows, resource envelopes and query boundaries', () => {
         serviceVersion: 1,
         agentName: 'observer',
         agentVersion: 1,
-        sessionName: 'observer',
         db,
         contracts: {},
         selections: { folder: db.query.folder.findMany() },
@@ -1182,7 +1174,6 @@ describe('Model rows, resource envelopes and query boundaries', () => {
         serviceVersion: 1,
         agentName: 'observer',
         agentVersion: 1,
-        sessionName: 'observer',
         db,
         contracts: {},
         selections: {
@@ -1214,7 +1205,6 @@ describe('Model rows, resource envelopes and query boundaries', () => {
         serviceVersion: 1,
         agentName: 'observer',
         agentVersion: 1,
-        sessionName: 'observer',
         db,
         contracts: {},
         selections: {
@@ -1278,7 +1268,6 @@ describe('Model rows, resource envelopes and query boundaries', () => {
         serviceVersion: 1,
         agentName: 'observer',
         agentVersion: 1,
-        sessionName: 'observer',
         db,
         contracts: {},
         selections: {

@@ -1,5 +1,7 @@
 # Service delivery, history and projection ownership
 
+**Backend Agent amendment (2026-11-30).** MOR-536 supersedes this ADR's browser Agent session and observer provisions. Only the selected backend Agent executes. The Agent VersionRepo imports its owner’s resources. AgentWorker initializes the Agent VersionChain and enrolls delivery from the inclusive checkpoint. Its Agent Node starts from selected resources and a verified checkpoint. Browser session tickets authorize Actor connections. [MOR-536](https://linear.app/morganatwork/issue/MOR-536/compile-active-backend-agentworkers-with-vite-and-initialize-their)
+
 **Agent callback amendment — Plan 309 (2026-11-17):** [ADR 029](029-independent-agent-command-callbacks.md) supersedes Agent embedding, selection replay, attempted-wake scheduling and replacement/initialization clauses. Agent projections compute selected deltas from owner history. Stable execution Repos own selected-model tables, pending rule deadlines and pending delivery for the current installation. Other ownership and retention responsibilities remain governing.
 
 **Canonical input-history amendment — Plan 277 (2026-10-27):** [ADR 025](025-canonical-published-history-handoff.md) replaces permanent local admission-input retention and arbitrary-ID retry lookup with one adopted canonical publication prefix, source/Agent producer checkpoints and fresh-ID direct System calls. AggregateChain/ServiceChain retain original delivery and pending-work ownership; first external observations survive admission backpressure on those pending rows. VersionChain local publication acknowledgement permits source adoption before independent Archive acknowledgement. Only these placement/retry/observation clauses are replaced; resource/history separation, exact release interpretation, request ownership, projection/private history and physical Archive rules remain governing. Behavioral verification is recorded in [Plan 277](../archive/plans/277-plan-canonical-chain-history-handoff.md).
@@ -19,9 +21,9 @@
 **Service connection amendment:** [Plan 218](../archive/plans/218-plan-service-connection-capabilities-and-disposal.md) established compact connection capability storage, disposal and orphan reconciliation; its completed verification remains historical. The approved historical-contract cutover now stores exactly `connectionId`, `contractVersions` and `modelNames`. Admission may select a historical ordinary public contract only within the exact bound actor's exposed lineage, with full lock/selected declaration/model validation. Recovery resolves each stored version in that same lineage and returns null for invalid or missing capabilities; no current-version substitution or global lookup is allowed. Exact Service release/actor binding and older frontend release pinning are unchanged. This fixed-schema change requires empty affected ServiceActorVersionChain storage; no reset is authorized or performed, and no aliases, fallback decoder or translation migration exist. Current-change implementation/verification is in progress.
 **Service pending external-request amendment:** [Plan 219](../archive/plans/219-plan-service-external-operation-outbox.md) removes pending `initiatingCommandId`, `operationIndex` and their composite index. ServiceChain retains six complete invocation fields with unique `externalCommandId`; prepared descriptions and ServiceVersionChain history retain parent context and sparse authored indexes. Scoped SQL/Workerd verification completed on 2026-10-22, proving request/observation admission and recovery with fixture provider code and paused continuation execution. Aggregate storage and the shared queue/settlement behavior remain unchanged.
 **Connected Service execution verification — Plan 196 (2026-10-23):** [Plan 196](../archive/plans/196-plan-service-chain-original-operations-and-external-work.md) verifies that ServiceVersionRepo recovers committed output ahead of ServiceChain's finalized prefix without reevaluation, and ServiceVersionChain later retains the same continuation outcome as ServiceChain. Observation admission remains distinct from continuation commit; failure/reconstruction preserves that boundary. The fixture continuation is model-free and handles both external branches. Plan 196 owns complete results and limits: public methods inside initialized Durable Objects and fixture provider code do not establish real provider networking, authentication, UI, process-kill recovery or deployed timing.
-**Session-ticket amendment:** [Plan 221](../archive/plans/221-plan-session-ticket-admission-cleanup.md) retains distinct Service Actor/Agent full-lock admissions under [ADR 008](008-ordinary-and-recorded-continuation-authority.md). Service Actor identity comes from ServiceSessionLock; Service Agent Node identity binds observation/resume. Scoped verification completed on 2026-10-23: actual configured Service credential authentication through authorization, snapshot, ticket issuance and Service Actor socket resume, plus captured Service Agent forwarding. The latter finite response does not prove an Agent socket lifecycle. This amendment changes no Service Chain storage or protocol and does not close Agent observation lifecycle verification.
+**Session-ticket amendment.** [ADR 008](008-ordinary-and-recorded-continuation-authority.md) governs single-use Service Actor tickets.
 **Service Agent backend amendment (2026-10-18):** ServiceVersionChain adds an independent Agent subscriber queue alongside its actor queue. ServiceAgentVersionRepo owns resources, materialization progress and complete pending selected publication; ServiceAgentVersionChain owns retained public/private selected history and Agent sockets. Separate Agent locks and ordinary contract admission preserve actor boundaries. Browser and Studio integration now mirror Aggregate Agents through an explicit `makeServiceAgentSession`, Service selections and command inspector, and kind-discriminated `SystemApi.openAgentSession`. SystemApi resolves Service identity from the registered Agent; the credential-owning Studio broker returns its bound Service socket URL. Service Agent browser state lives only for the mounted Studio session. The transient AgentNode amendment below replaces the direct browser reconciliation path; backend admission, projection and publication ownership remain as described here. Shopping declarations and commands remain separate work. Scoped backend checks and existing external-work regressions pass; the new Service Agent runtime paths have source review without dedicated automated runtime coverage; this amendment does not change any earlier plan's deferred verification status. Changed fixed schemas require empty affected storage; no migration, reset or activation was performed.
-**Transient AgentNode amendment (2026-10-18):** [Plan 244](../archive/plans/244-plan-transient-agent-nodes.md) replaces direct Service Agent browser machinery with one transient ServiceAgentNode and a thin `makeServiceAgentSession` facade. The Node owns one memory SQLite connection, originating input, authoritative baseline/checkpoint, rebuilt optimism and the sole command/read publication. It commits received authority before a separate speculative rebuild and fences capabilities between commits. Aggregate Agents receive the corresponding explicit Node/API. No Actor or backend wire/storage redesign is part of that replacement. Its verification belongs to Plan 244, without dedicated new AgentNode runtime tests; all earlier deferred statuses, including Shopping Plan 239, remain unchanged.
+**Historical transient AgentNode amendment.** [Plan 244](../archive/plans/244-plan-transient-agent-nodes.md) records the observer implementation superseded by [ADR 029](029-independent-agent-command-callbacks.md).
 **Cleanup amendment (2026-10-18):** [Plan 245](../archive/plans/245-plan-remove-unnecessary-agent-and-runtime-machinery.md) narrows Agent views to guarded `readSelection` and derives construction identity from the Agent release. Session `ready` records first validated replay; current resource/write/connection availability remains Node-owned through reconnect. Shared Worker factories require injected invocation/encoding policies, preserving config-independent imports. Recovery registers plain drain Effects under the containing Repo's invocation policy; direct background delivery invokes its supplied policy once. Catch-up still precedes durable cursor reread and enrollment. This cleanup changes no Service admission, acknowledgement, pending-publication retention, fixed schema or Actor behavior.
 **Actor exposed-command amendment:** [Plan 207](../archive/plans/207-plan-actor-model-exposure-and-aggregate-command-names.md), implemented and verified 2026-10-16, applies the normalized Actor publication model to Service as well as Aggregate.
 **Supersedes:** [ADR 007](007-canonical-results-and-selected-chain-ownership.md) only for combined Service resource/history ownership and absence of same-identity publication. Its exact identity, privacy, browser lifetime, immutable catalogue and ordered execution guarantees remain governing. [ADR 013](013-aggregate-delivery-history-and-projection-ownership.md) and [ADR 014](014-synchronous-original-finalization.md) continue to govern Aggregate ownership and original completion.
@@ -70,8 +72,7 @@ The RPC cursor remains `currentIndex`; SQL names source acknowledgement explicit
 Monotonic transactions and receipt-before-acknowledgement remain intact. Canonical
 userId and full-claims privacy checks retain their receiving boundary.
 
-`agentVersionRepoFanoutSubscribers` independently retains unique `agentName`
-and `acknowledgedServiceIndex`. Enrollment and delivery resolve only that exact registered Service Agent
+`agentVersionRepoFanoutSubscribers` retains a unique Agent name/version pair and `acknowledgedServiceIndex`. Enrollment and delivery resolve only that exact registered Service Agent
 and reject an Aggregate Agent or an Agent bound to another Service name/version.
 An acknowledgement advances only this subscriber cursor; it never deletes source
 `commands` or proves selected Chain publication. Missing authored code retains
@@ -188,17 +189,10 @@ proves exact node/session/full-claims ownership and contiguous push progress,
 bounded by the captured `serviceIndex`.
 
 ServiceAgentVersionRepo owns resources/checkpoint/complete pending public
-publication under `(systemId, serviceName, serviceVersion, agentName)`.
+publication under `(systemId, serviceName, serviceVersion, agentName, agentVersion)`.
 ServiceAgentVersionChain retains five public exposedCommands fields:
 serviceIndex, dispositionChainHash, canonical admitted id, commandName and frozen
-selected delta. It owns observer sockets without Agent SQL connectionLocks,
-private commandResolutions or outcome/bootstrap readers. Append validates exact
-public equality and contiguous positions before acknowledging publication.
-Selection exit and acknowledgement never delete public selected history.
-Full admission locks retain contract definitions without an ordinary browser
-command-submission capability. Observer Node identity binds ticket/resume rather
-than production. Service final replay handoff uses phase/Node liveness checks and
-disposal fences for late replay work.
+selected delta. It validates exact public equality and contiguous positions before acknowledging publication. ServiceAgentVersionChain retains selected history and advances its ServiceAgentNodeRepo acknowledgement after delivery.
 
 ServiceAgentNodeRepo is the separate unversioned MigratableDO keyed by
 `(systemId, serviceName, agentName)`. It owns selected resources, applied
@@ -274,27 +268,11 @@ mandatory. Matching-family atomic single-use deletion precedes retained-row deco
 expiry checks and forwarding, leaving the credential consumed on later failure
 under ADR 008.
 
-Service Agent tickets retain a separate ServiceAgentSessionLock, Agent Origin,
-exact Service name/version and nonempty observer nodeId. Agent Origin contains
-kind/name, without an independent Agent version. Issuance validates the
-complete lock against the named Agent's pinned owner release; forwarding strips
-caller trusted headers and derives ServiceAgentVersionChain from spent admission.
-The observer nodeId binds ticket/resume, never command production. Browser Agent
-sockets only observe selected public history. SystemApi.openAgentSession reads a
-coherent public snapshot directly and issues that bound ticket. Studio supplies
-Agent name and observer identity; owner identity comes from the definition.
-
 ServiceChain checks Agent permission at original admission using the exact pinned
 owner/ordinary contract. Replay interprets retained admitted commands through
 retained owner/contract context without consulting the currently scheduled Agent
 for permission again. Actor claims, producer validation and private recovery
 remain unchanged.
-
-ServiceAgentNode retains selected rows/checkpoint in one transient memory SQLite
-connection. Snapshot/delta and serviceIndex/dispositionChainHash commit in one
-synchronous transaction. Guarded read views are fenced during reconciliation;
-reconnect retains that Node/checkpoint without a command journal, optimism,
-producer progress or private prefix. Disposal fences readers before cleanup.
 
 One synchronous capability read serves messages and live broadcast. It validates
 attachment identity against the exact bound Service release, actor name/version

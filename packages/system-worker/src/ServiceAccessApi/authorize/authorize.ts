@@ -1,6 +1,5 @@
 import { ServiceSessionLockSchema } from '@zerospin/core/serviceSession/ServiceSessionLockSchema';
 import { makeZerospinError } from '@zerospin/error';
-import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Option from 'effect/Option';
 import * as Schema from 'effect/Schema';
@@ -11,6 +10,7 @@ import { requireDevelopmentSystemReady } from '../../developmentHistory.js';
 import { rpcMethod } from '../../makeRpcApi/makeRpcApi.js';
 import { ServiceSessionApi } from '../../ServiceSessionApi/ServiceSessionApi.js';
 import { ServiceSessionApiFailure } from '../../ServiceSessionApi/ServiceSessionApiFailure/ServiceSessionApiFailure.js';
+import { getInstanceSystemId } from '../../workerConfiguration/getInstanceSystemId.js';
 import { Initialized } from '../Initialized.js';
 
 import { authorizeServiceSession } from './authorizeServiceSession/authorizeServiceSession.js';
@@ -65,7 +65,7 @@ export const authorize = rpcMethod({
     }
     yield* requireDevelopmentSystemReady();
     const admittedLock = yield* authorizeServiceSession({
-      systemId: env.ZEROSPIN_SYSTEM_ID,
+      systemId: getInstanceSystemId(),
       serviceVersion: access.serviceVersion,
       serviceName: access.serviceName,
       sessionName,
@@ -77,7 +77,7 @@ export const authorize = rpcMethod({
       sessionName,
       serviceSessionLock: admittedLock,
       serviceName: access.serviceName,
-      systemId: env.ZEROSPIN_SYSTEM_ID,
+      systemId: getInstanceSystemId(),
       claims,
     };
   },

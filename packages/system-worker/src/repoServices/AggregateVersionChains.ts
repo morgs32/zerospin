@@ -24,13 +24,6 @@ export class AggregateVersionChains extends Context.Service<
               'getPage' | 'subscribe'
             >
         >;
-        readonly agentVersionChainFanout: PromiseLike<
-          Disposable &
-            Pick<
-              AggregateVersionChain['agentVersionChainFanout'],
-              'getPage' | 'subscribe'
-            >
-        >;
       },
       Effect.Error<ReturnType<typeof aggregateVersionChainNameUtils.makeName>>
     >;

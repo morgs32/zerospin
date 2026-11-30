@@ -189,21 +189,14 @@ type IFanoutQueueProps<
   subscribersWhere?: readonly (SQL | undefined)[];
   subscriberKeySchema: Schema.Codec<NoInfer<KEY>>;
   key: SOURCE_KEY;
-  deliverPage?: (
+  openReceiver(
     key: NoInfer<KEY>,
-    page: IFanoutDelivery<NoInfer<ROW>>,
-  ) => Promise<'delivered' | 'withdrawn'>;
-  getRepo(props: { key: NoInfer<KEY> }): Effect.Effect<
-    {
-      readonly [K in `${NoInfer<NAME>}Subscriber`]: (
-        sourceKey: NoInfer<SOURCE_KEY>,
-      ) => PromiseLike<
-        Disposable & {
-          receive(
-            delivery: IFanoutDelivery<NoInfer<ROW>>,
-          ): PromiseLike<IRpcEnvelope<void, RECEIVE_ERROR>>;
-        }
-      >;
+    source: NoInfer<SOURCE_KEY>,
+  ): Effect.Effect<
+    Disposable & {
+      receive(
+        delivery: IFanoutDelivery<NoInfer<ROW>>,
+      ): PromiseLike<IRpcEnvelope<void, RECEIVE_ERROR>>;
     },
     REPO_ERROR,
     R
@@ -242,7 +235,7 @@ export function makeFanoutQueue<
   const {
     name,
     recoveryRegistry,
-    getRepo,
+    openReceiver,
     concurrency,
     subscriberKeyFromIdentity,
     subscriberKeySchema,
@@ -291,8 +284,6 @@ export function makeFanoutQueue<
   const semaphore = Semaphore.makeUnsafe(1);
   let activeProducers = 0;
   let producerRevision = 0;
-  let enrollmentRevision = 0;
-  const subscriberProperty: `${NAME}Subscriber` = `${name}Subscriber`;
   const deliverFanoutSubscriber = Effect.fn(function* (
     subscriber: IFanoutSubscriber<IFanoutIdentity<COLUMNS>>,
     boundary: number,
@@ -316,35 +307,14 @@ export function makeFanoutQueue<
       rows: rows.map(entry => entry.row),
       lastIndex: page.lastIndex,
     };
-    if (props.deliverPage !== undefined) {
-      const receive = props.deliverPage;
-      const observedEnrollment = enrollmentRevision;
-      const result = yield* Effect.promise(() =>
-        receive(subscriberKey, delivery),
-      );
-      if (result === 'withdrawn') {
-        // An observer may have enrolled again while the private route was awaiting the catalog.
-        if (observedEnrollment === enrollmentRevision) {
-          storage.withdraw(subscriber.identity);
-        }
-        return;
-      }
-      if (result !== 'delivered') {
-        return yield* Effect.die(
-          new Error('Invalid Agent projection delivery reply'),
-        );
-      }
-    } else {
-      const repo = yield* getRepo({ key: subscriberKey });
-      yield* Effect.acquireUseRelease(
-        Effect.promise(() => repo[subscriberProperty](key)),
-        receiver =>
-          Effect.promise(() => receiver.receive(delivery)).pipe(
-            Effect.flatMap(readRpcEnvelope),
-          ),
-        receiver => Effect.sync(() => receiver[Symbol.dispose]()),
-      );
-    }
+    yield* Effect.acquireUseRelease(
+      openReceiver(subscriberKey, key),
+      receiver =>
+        Effect.promise(() => receiver.receive(delivery)).pipe(
+          Effect.flatMap(readRpcEnvelope),
+        ),
+      receiver => Effect.sync(() => receiver[Symbol.dispose]()),
+    );
     yield* storage.acknowledge(subscriber.identity, deliveredThrough);
   });
 
@@ -521,7 +491,6 @@ export function makeFanoutQueue<
               );
             }
             yield* enroll({ ...subscriberKey, currentIndex });
-            enrollmentRevision++;
           }).pipe(Effect.ensuring(wake().pipe(Effect.exit)));
         })().pipe(Effect.scoped, encodeRpcOutcome),
       );

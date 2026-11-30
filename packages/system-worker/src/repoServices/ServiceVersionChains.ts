@@ -17,13 +17,6 @@ export class ServiceVersionChains extends Context.Service<
         | 'appendEvaluatedCommands'
         | 'getRepoTableRows'
       > & {
-        readonly agentVersionRepoFanout: PromiseLike<
-          Disposable &
-            Pick<
-              ServiceVersionChain['agentVersionRepoFanout'],
-              'getPage' | 'subscribe'
-            >
-        >;
         readonly actorVersionRepoFanout: PromiseLike<
           Disposable &
             Pick<

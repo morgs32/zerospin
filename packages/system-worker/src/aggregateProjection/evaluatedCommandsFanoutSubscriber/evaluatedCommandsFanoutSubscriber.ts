@@ -20,7 +20,7 @@ const methodName = 'AggregateProjection.evaluatedCommandsFanoutSubscriber';
 /** Bind the source identity, actual durable cursor, and owner's receiving procedure. */
 export function evaluatedCommandsFanoutSubscriber<E, R>(props: {
   db: IDb;
-  key: IAggregateProjectionKey;
+  key: Extract<IAggregateProjectionKey, { actorName: string }>;
   sourceKey: Parameters<typeof AggregateVersionChain.getRepo>[0]['key'];
   RpcTarget: typeof RpcTarget;
   managedRuntime: ManagedRuntime.ManagedRuntime<NoInfer<R>, unknown>;
@@ -72,29 +72,17 @@ export function evaluatedCommandsFanoutSubscriber<E, R>(props: {
           .get()?.aggregateIndex ?? 0,
       receive,
     };
-    return 'actorName' in key
-      ? makeFanoutSubscriber({
-          ...common,
-          name: 'actorVersionChainFanout',
-          key,
-          getRepo: acquisition =>
-            sourceRepos.getRepo(acquisition).pipe(
-              Effect.map(repo => ({
-                actorVersionChainFanout: repo.actorVersionChainFanout,
-              })),
-            ),
-        })
-      : makeFanoutSubscriber({
-          ...common,
-          name: 'agentVersionChainFanout',
-          key,
-          getRepo: acquisition =>
-            sourceRepos.getRepo(acquisition).pipe(
-              Effect.map(repo => ({
-                agentVersionChainFanout: repo.agentVersionChainFanout,
-              })),
-            ),
-        });
+    return makeFanoutSubscriber({
+      ...common,
+      name: 'actorVersionChainFanout',
+      key,
+      getRepo: acquisition =>
+        sourceRepos.getRepo(acquisition).pipe(
+          Effect.map(repo => ({
+            actorVersionChainFanout: repo.actorVersionChainFanout,
+          })),
+        ),
+    });
   })();
 }
 

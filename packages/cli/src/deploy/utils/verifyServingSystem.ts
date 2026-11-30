@@ -1,6 +1,5 @@
 import { OwnerReleaseIdentitySchema } from '@zerospin/core/system/ownerReleaseDeployment';
 import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
-import type { ISystemId } from '@zerospin/core/system/types';
 import type { ISystemApiRpc } from '@zerospin/core/systemApi/ISystemApiRpc';
 import type { ISystemGatewayRpc } from '@zerospin/core/systemApi/ISystemGatewayRpc';
 import { getApi, type IApi } from '@zerospin/core/utils/getApi/getApi';
@@ -66,7 +65,6 @@ export const verifyServingSystem = Effect.fn('verifyServingSystem')(function* (
         gateway.getSystemApi({ zerospinSecretKey: project.keys.secretKey }),
       );
       const preflight = yield* api.preflightDeployment({
-        systemId: project.generatedConfig.vars.ZEROSPIN_SYSTEM_ID,
         systemSpec: project.systemSpec,
       });
       const acceptedOwnerReleases = yield* Schema.decodeUnknownEffect(
@@ -108,10 +106,7 @@ export const verifyServingSystem = Effect.fn('verifyServingSystem')(function* (
         });
       }
       if (preflight.supportsAggregateBranchCheckpoints !== true) {
-        yield* verifyAggregateStorageAbsent(
-          api,
-          project.generatedConfig.vars.ZEROSPIN_SYSTEM_ID,
-        );
+        yield* verifyAggregateStorageAbsent(api);
       }
       const incumbentSystemSpec = yield* Schema.decodeUnknownEffect(
         Schema.NullOr(SystemSpecSchema),
@@ -160,6 +155,7 @@ export const verifyServingSystem = Effect.fn('verifyServingSystem')(function* (
     deployment,
     url,
     versionId,
+    systemId: preflight.systemId,
     bootstrap: preflight.bootstrap,
     incumbentSystemSpec,
     acceptedOwnerReleases,
@@ -168,7 +164,7 @@ export const verifyServingSystem = Effect.fn('verifyServingSystem')(function* (
 
 /** An incumbent without a layout attestation can still prove it has no affected storage. */
 const verifyAggregateStorageAbsent = Effect.fn('verifyAggregateStorageAbsent')(
-  function* (api: IApi<ISystemApiRpc>, systemId: ISystemId) {
+  function* (api: IApi<ISystemApiRpc>) {
     const incompatible = () =>
       makeZerospinError({
         code: 'aggregate-branch-storage-unverified',
@@ -181,7 +177,7 @@ const verifyAggregateStorageAbsent = Effect.fn('verifyAggregateStorageAbsent')(
     }
     const catalog = yield* api.getRepoTableRows({
       repoType: 'SystemRepo',
-      repoName: systemId,
+      repoName: 'system',
       tableName: 'acceptedSystemSpecs',
     });
     for (const row of catalog.rows) {

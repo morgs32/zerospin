@@ -35,7 +35,6 @@ export type IActorSpec = typeof ActorSpecSchema.Type;
 export const AgentReleaseSpecFields = {
   name: Schema.String,
   agentVersion: VersionSchema,
-  sessionName: Schema.String,
   selectionSemantics: Schema.Literal('selected-rows'),
   contracts: Schema.Record(Schema.String, VersionSchema),
   ownerReleaseVersion: VersionSchema,

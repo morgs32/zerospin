@@ -1,7 +1,4 @@
-import type {
-  IAggregateActorSessionLock,
-  IAggregateSessionLock,
-} from '@zerospin/core/aggregateSession/AggregateSessionLockSchema';
+import type { IAggregateSessionLock } from '@zerospin/core/aggregateSession/AggregateSessionLockSchema';
 import type {
   IReadQuery,
   IReadQueryResult,
@@ -55,7 +52,7 @@ export interface IAggregateVersionRepo {
     aggregateSessionLock: IAggregateSessionLock;
   }): Promise<
     IRpcEnvelope<
-      { aggregateSessionLock: IAggregateActorSessionLock },
+      { aggregateSessionLock: IAggregateSessionLock },
       IZerospinErrorJson
     >
   >;

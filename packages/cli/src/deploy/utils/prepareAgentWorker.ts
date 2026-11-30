@@ -21,7 +21,10 @@ import {
 
 import { activateWorkerVersion } from './activateWorkerVersion.js';
 import type { IWranglerDeploymentWorkspace } from './deploymentTypes.js';
-import type { IDeploymentAgent } from './planAgentWorkers.js';
+import {
+  selectedAgentRelease,
+  type IDeploymentAgent,
+} from './planAgentWorkers.js';
 import { readWorkerDeployment } from './readWorkerDeployment.js';
 import {
   readWorkerVersionBindings,
@@ -29,7 +32,7 @@ import {
 } from './readWorkerVersionBindings.js';
 import { publishWranglerWorkerVersion } from './runWranglerCommand.js';
 import { hasServingWorkerVersion } from './stageSystemWorkerUpdate.js';
-import { writeAgentWorkerEntrypoint } from './writeAgentWorkerEntrypoint.js';
+import { compileAgentWorker } from './writeAgentWorkerEntrypoint.js';
 
 export interface INamespace {
   name: string;
@@ -103,16 +106,9 @@ export const prepareAgentWorker = makeFn('prepareAgentWorker')(function* (
   servingBindings: readonly IWorkerVersionBinding[],
   plan: { agent: IDeploymentAgent; scriptName: string; added: boolean },
 ) {
-  const { generatedConfig } = workspace.project;
-  const main = yield* Effect.tryPromise({
-    try: () => writeAgentWorkerEntrypoint(workspace, plan.agent),
-    catch: cause =>
-      makeZerospinError({
-        code: 'zerospin-wrangler-temp-files-write-failed',
-        message: `Could not prepare ${plan.scriptName}.`,
-        cause: prettyUnknownFailure(cause),
-      }),
-  });
+  const { generatedConfig, systemSpec } = workspace.project;
+  const selected = selectedAgentRelease(systemSpec, plan.agent);
+  const main = path.join(workspace.directory, plan.scriptName + '.js');
   const ownerName =
     'aggregateName' in plan.agent
       ? plan.agent.aggregateName
@@ -123,7 +119,6 @@ export const prepareAgentWorker = makeFn('prepareAgentWorker')(function* (
   const agent = makeAgentWranglerConfig({
     stable: generatedConfig,
     main,
-    configModulePath: main + '.config.js',
     name: plan.scriptName,
     localBindings:
       'aggregateName' in plan.agent
@@ -220,8 +215,32 @@ export const prepareAgentWorker = makeFn('prepareAgentWorker')(function* (
     servingVersionId === undefined
       ? expected
       : yield* verifyAgentBindings(servingVersionId, expected);
+  const compile = yield* Effect.cached(
+    Effect.tryPromise({
+      try: async () => {
+        if (!selected) {
+          throw new Error('Missing selection for ' + plan.scriptName);
+        }
+        const javascript = await compileAgentWorker({
+          ...workspace.project,
+          directory: workspace.project.cwd,
+          entrypoint: main,
+          workerName: plan.scriptName,
+          agent: selected,
+        });
+        await fs.writeFile(main, javascript, { mode: 0o600 });
+      },
+      catch: cause =>
+        makeZerospinError({
+          code: 'zerospin-worker-build-failed',
+          message: 'Could not compile ' + plan.scriptName,
+          cause: prettyUnknownFailure(cause),
+        }),
+    }),
+  );
   const upload = (deploy: boolean) =>
     Effect.gen(function* () {
+      yield* compile;
       const args = deploy ? ['deploy'] : ['versions', 'upload'];
       args.push('--tag', workspace.runId);
       if (workspace.ownerTelemetrySecretsPath !== undefined) {
@@ -261,18 +280,7 @@ export const prepareAgentWorker = makeFn('prepareAgentWorker')(function* (
     }[],
     recovery?: { versionId: string; priorDeploymentId: string },
   ) {
-    const exactOwners = new Set<string>(
-      workspace.project.agentReleases.flatMap(({ release }) => {
-        if (release.agentName !== plan.agent.agentName) return [];
-        const matches =
-          'aggregateName' in plan.agent
-            ? 'aggregateName' in release &&
-              release.aggregateName === plan.agent.aggregateName
-            : 'serviceName' in release &&
-              release.serviceName === plan.agent.serviceName;
-        return matches ? [getOwnerReleaseBindingName(release)] : [];
-      }),
-    );
+    const ownerBinding = selected && getOwnerReleaseBindingName(selected);
     yield* Effect.tryPromise({
       try: () =>
         fs.writeFile(
@@ -281,7 +289,8 @@ export const prepareAgentWorker = makeFn('prepareAgentWorker')(function* (
             ...agent,
             services: [
               ...(agent.services ?? []),
-              ...services.filter(service => exactOwners.has(service.binding)),
+              { binding: 'ZEROSPIN_AGENT_WORKER', service: agent.name },
+              ...services.filter(service => service.binding === ownerBinding),
             ],
           }),
           { mode: 0o600 },

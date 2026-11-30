@@ -126,7 +126,6 @@ type IOriginalCommandProgram = Effect.Effect<
 export class AggregateVersionRepo
   extends makeMigratableDORepo(DurableObject<Cloudflare.Env>, {
     repoType: 'AggregateVersionRepo',
-    getConfiguredSystemId: authoredReleaseRepoRuntime.getConfiguredSystemId,
     getSystemSpecHash: authoredReleaseRepoRuntime.getSystemSpecHash,
     get managedRuntime() {
       return authoredReleaseRepoRuntime.managedRuntime;

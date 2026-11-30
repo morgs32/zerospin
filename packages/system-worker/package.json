@@ -20,6 +20,12 @@
       "import": "./src/SystemRepo/SystemRepo.ts",
       "default": "./src/SystemRepo/SystemRepo.ts"
     },
+    "./workerConfiguration/getInstanceSystemId": {
+      "types": "./dist/workerConfiguration/getInstanceSystemId.d.ts",
+      "workerd": "./src/workerConfiguration/getInstanceSystemId.ts",
+      "import": "./src/workerConfiguration/getInstanceSystemId.ts",
+      "default": "./src/workerConfiguration/getInstanceSystemId.ts"
+    },
     "./workerConfiguration/workerConfiguration": {
       "types": "./dist/workerConfiguration/workerConfiguration.d.ts",
       "workerd": "./src/workerConfiguration/workerConfiguration.ts",

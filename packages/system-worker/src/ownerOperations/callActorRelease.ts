@@ -13,6 +13,7 @@ import type { IRpcEnvelope } from '@zerospin/logger';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 
+import { getInstanceSystemId } from '../workerConfiguration/getInstanceSystemId.js';
 import { readAuthoredWorkerConfig } from '../workerConfiguration/workerConfiguration.js';
 
 import type { IOwnerReleaseWorkerBinding } from './ownerReleaseWorkerBindings.js';
@@ -35,7 +36,7 @@ export const callActorRelease = Effect.fn('callActorRelease')(function* <
   const worker = env[bindingName];
   if (worker !== undefined) {
     const envelope = yield* Effect.tryPromise({
-      try: () => remote(worker, env.ZEROSPIN_SYSTEM_ID),
+      try: () => remote(worker, getInstanceSystemId()),
       catch: error =>
         ensureZerospinError({ code: 'actor-release-unavailable', error }),
     });

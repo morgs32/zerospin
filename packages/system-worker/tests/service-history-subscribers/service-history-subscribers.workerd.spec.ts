@@ -1,6 +1,7 @@
 import { ActorCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { makeDrizzleSchemaFromTable } from '@zerospin/shapes';
+import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import {
   evictDurableObject,
   reset,
@@ -26,7 +27,7 @@ import { reservationV1 as reservation } from '../declarations/models/reservation
 import { system } from './system.ts';
 
 const sourceKey = {
-  systemId: 'sys_servicePublication',
+  systemId: getInstanceSystemId(),
   serviceName: 'reservations',
   serviceVersion: 1,
 };
@@ -91,7 +92,7 @@ const expectedResources = [
 
 beforeEach(async () => {
   await reset();
-  const systemRepo = env.SYSTEM_REPO.getByName('sys_servicePublication');
+  const systemRepo = env.SYSTEM_REPO.getByName('system');
   expect(
     (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
       .result._tag,
@@ -113,7 +114,7 @@ it('keeps Actor names, users and release versions in separate resource views wit
     expect.fail('Expected the concrete Node Actor command');
   }
   const history = env.SERVICE_VERSION_CHAIN.getByName(
-    'svc_sys_servicePublication/reservations/1',
+    `svc_${getInstanceSystemId()}/reservations/1`,
   );
   expect(
     (await history.appendEvaluatedCommands({ commands: [command] })).result
@@ -215,7 +216,7 @@ it('keeps Actor names, users and release versions in separate resource views wit
 
 it('materializes a separate release view without the prior Actor private resolution', async () => {
   const parallelHistory = env.SERVICE_VERSION_CHAIN.getByName(
-    'svc_sys_servicePublication/reservations/2',
+    `svc_${getInstanceSystemId()}/reservations/2`,
   );
   expect(
     (await parallelHistory.appendEvaluatedCommands({ commands: [command] }))
@@ -249,7 +250,7 @@ it('materializes a separate release view without the prior Actor private resolut
 
 it('rejects invalid enrollment and receiver keys before changing membership or materialization', async () => {
   const history = env.SERVICE_VERSION_CHAIN.getByName(
-    'svc_sys_servicePublication/reservations/1',
+    `svc_${getInstanceSystemId()}/reservations/1`,
   );
   expect(
     (await history.appendEvaluatedCommands({ commands: [command] })).result
@@ -312,7 +313,7 @@ it('rejects invalid enrollment and receiver keys before changing membership or m
 
 it('retains the original subscriber and checkpoint while receiving code or definitions are unavailable, then retries after eviction', async () => {
   const history = env.SERVICE_VERSION_CHAIN.getByName(
-    'svc_sys_servicePublication/reservations/1',
+    `svc_${getInstanceSystemId()}/reservations/1`,
   );
   const actor = env.SERVICE_ACTOR_VERSION_REPO.getByName(
     Effect.runSync(serviceActorVersionRepoNameUtils.makeName(actorKey)),

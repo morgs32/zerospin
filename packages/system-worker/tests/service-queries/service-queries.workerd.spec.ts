@@ -2,6 +2,7 @@ import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersio
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { makeTelemetryCollector, makeTelemetryLayer } from '@zerospin/logger';
 import { makeDrizzleSchemaFromTable } from '@zerospin/shapes';
+import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import { runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
@@ -14,7 +15,7 @@ import { reservationV1 as reservation } from '../declarations/models/reservation
 import { system } from './system.ts';
 
 it('reads declared ServiceVersionRepo rows through native queries and rejects an undeclared model', async () => {
-  const systemRepo = env.SYSTEM_REPO.getByName('sys_servicePublication');
+  const systemRepo = env.SYSTEM_REPO.getByName('system');
   expect(
     (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
       .result._tag,
@@ -22,16 +23,16 @@ it('reads declared ServiceVersionRepo rows through native queries and rejects an
   expect((await systemRepo.initialize()).result._tag).toBe('Success');
 
   const source = env.SERVICE_CHAIN.getByName(
-    'sc_sys_servicePublication/reservations',
+    `sc_${getInstanceSystemId()}/reservations`,
   );
   const repo = env.SERVICE_VERSION_REPO.getByName(
-    'svr_sys_servicePublication/reservations/1',
+    `svr_${getInstanceSystemId()}/reservations/1`,
   );
   expect(
     (
       await source.admitFromServiceChain({
         source: {
-          systemId: 'sys_servicePublication',
+          systemId: getInstanceSystemId(),
           serviceName: 'reservations',
         },
         position: { sourceIndex: 1, operationIndex: 0 },
@@ -66,7 +67,7 @@ it('reads declared ServiceVersionRepo rows through native queries and rejects an
   using _servingSpec = vi
     .spyOn(workerConfiguration, 'readExecutingSystemSpec')
     .mockReturnValue(makeSystemSpec({ system }));
-  const api = getNativeSystemApi('sys_servicePublication');
+  const api = getNativeSystemApi(getInstanceSystemId());
   // Publication uses these same physical Repo names with two releases in its own project.
   expect(
     await Effect.runPromise(

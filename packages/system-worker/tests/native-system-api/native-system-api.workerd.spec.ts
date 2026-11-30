@@ -7,7 +7,6 @@ import {
   makeSystemAggregateCommandId,
   makeSystemServiceCommandId,
 } from '@zerospin/core/contracts/commandIds';
-import { makeServiceAgentSessionLock } from '@zerospin/core/serviceAgentSession/makeServiceAgentSessionLock';
 import { makeServiceSessionLock } from '@zerospin/core/serviceSession/make/makeServiceSessionLock';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
@@ -20,6 +19,7 @@ import {
 } from '@zerospin/logger';
 import { authorizeAggregateSession } from '@zerospin/owner-release-worker/AggregateVersionRepo/authorizeAggregateSession/authorizeAggregateSession';
 import { makeDrizzleSchemaFromTable } from '@zerospin/shapes';
+import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import {
   reset,
   runDurableObjectAlarm,
@@ -37,7 +37,6 @@ import { AggregateActorVersionChain } from '../../src/AggregateActorVersionChain
 import { aggregateActorVersionChainNameUtils } from '../../src/AggregateActorVersionChain/aggregateActorVersionChainName.ts';
 import { AggregateActorVersionRepo } from '../../src/AggregateActorVersionRepo/AggregateActorVersionRepo.ts';
 import { aggregateActorVersionRepoNameUtils } from '../../src/AggregateActorVersionRepo/aggregateActorVersionRepoName.ts';
-import { AggregateAgentVersionChain } from '../../src/AggregateAgentVersionChain/AggregateAgentVersionChain.ts';
 import { AggregateApi } from '../../src/AggregateApi/AggregateApi.ts';
 import { getNativeSystemApi } from '../../src/getNativeSystemApi/getNativeSystemApi.ts';
 import { makeRpcApi, rpcMethod } from '../../src/makeRpcApi/makeRpcApi.ts';
@@ -45,17 +44,12 @@ import { WorkerTelemetryLive } from '../../src/repoServices/WorkerTelemetryLive.
 import { makeWorkerRpcEnvelope } from '../../src/runWorkerInvocation/runWorkerInvocation.ts';
 import { ServiceActorVersionRepo } from '../../src/ServiceActorVersionRepo/ServiceActorVersionRepo.ts';
 import { serviceActorVersionRepoNameUtils } from '../../src/ServiceActorVersionRepo/serviceActorVersionRepoName.ts';
-import { ServiceAgentVersionChain } from '../../src/ServiceAgentVersionChain/ServiceAgentVersionChain.ts';
 import { ServiceApi } from '../../src/ServiceApi/ServiceApi.ts';
 import { SystemApi } from '../../src/SystemApi/SystemApi.ts';
-import {
-  SessionAdmissionSchema,
-  type ISessionAdmission,
-} from '../../src/SystemRepo/sessionWebSocketTickets/SessionAdmissionSchema.ts';
+import { SessionAdmissionSchema } from '../../src/SystemRepo/sessionWebSocketTickets/SessionAdmissionSchema.ts';
 import type { SystemRepo } from '../../src/SystemRepo/SystemRepo.ts';
 import { WorkerTelemetry } from '../../src/WorkerTelemetry/WorkerTelemetry.ts';
 import { aggregateExpiryV1 as aggregateExpiry1 } from '../declarations/agents/aggregateExpiryV1.ts';
-import { serviceExpiryV1 as serviceExpiry1 } from '../declarations/agents/serviceExpiryV1.ts';
 import { agentReservationV1 } from '../declarations/models/agentReservationV1.ts';
 
 import config, { system } from './system.ts';
@@ -140,7 +134,7 @@ describe('Native typed SystemApi', () => {
   it('allocates distinct Aggregate and Service commands on every execution', async () =>
     Effect.runPromise(
       Effect.gen(function* () {
-        const api = getNativeSystemApi('sys_servicePublication');
+        const api = getNativeSystemApi(getInstanceSystemId());
         yield* api.acceptSystemSpec();
         yield* api.initialize();
         const aggregate = system.aggregates.agentAccount.releases[1];
@@ -246,10 +240,10 @@ describe('Native typed SystemApi', () => {
             Effect.retry({ times: 1 }),
           );
         const aggregateChain = env.AGGREGATE_CHAIN.getByName(
-          'ac_sys_servicePublication/acc_outcomes/agentAccount',
+          `ac_${getInstanceSystemId()}/acc_outcomes/agentAccount`,
         );
         const serviceChain = env.SERVICE_CHAIN.getByName(
-          'sc_sys_servicePublication/reservations',
+          `sc_${getInstanceSystemId()}/reservations`,
         );
         yield* Effect.promise(() =>
           runInDurableObject(aggregateChain, async instance => {
@@ -267,7 +261,7 @@ describe('Native typed SystemApi', () => {
             expect(rows.map(row => row.id)).toEqual(
               [1, 2, 3, 4, 5].map(index =>
                 makeSystemAggregateCommandId(
-                  'sys_servicePublication',
+                  getInstanceSystemId(),
                   'agentAccount',
                   'acc_outcomes',
                   index,
@@ -311,7 +305,7 @@ describe('Native typed SystemApi', () => {
             expect(rows.map(row => row.id)).toEqual(
               [1, 2, 3, 4, 5, 6].map(index =>
                 makeSystemServiceCommandId(
-                  'sys_servicePublication',
+                  getInstanceSystemId(),
                   'reservations',
                   index,
                 ),
@@ -323,7 +317,7 @@ describe('Native typed SystemApi', () => {
     ));
 
   it('rejects Actor, Agent and External input at both administrative command boundaries', async () => {
-    const api = new SystemApi('sys_servicePublication');
+    const api = new SystemApi(getInstanceSystemId());
     for (const provenance of [
       { kind: 'system' },
       {
@@ -397,33 +391,10 @@ describe('Native typed SystemApi', () => {
     }
   });
 
-  it('retains linked telemetry and refuses unusable responses and mismatched Agent releases', async () =>
+  it('retains linked telemetry and refuses unusable responses', async () =>
     Effect.runPromise(
       Effect.gen(function* () {
         const api = getNativeSystemApi('sys_native');
-        expect(
-          yield* api
-            .openAggregateAgentSession({
-              aggregateName: 'agentAccount',
-              aggregateVersion: 1,
-              agentName: 'aggregateExpiry',
-              agentVersion: 2,
-              aggregateId: 'acc_agent',
-              nodeId: 'node_observer',
-            })
-            .pipe(Effect.flip),
-        ).toMatchObject({ code: 'agent-unavailable' });
-        expect(
-          yield* api
-            .openServiceAgentSession({
-              serviceName: 'agentReservations',
-              serviceVersion: 1,
-              agentName: 'serviceExpiry',
-              agentVersion: 2,
-              nodeId: 'node_observer',
-            })
-            .pipe(Effect.flip),
-        ).toMatchObject({ code: 'agent-unavailable' });
         const inheritedHealthcheck = SystemApi.prototype.healthcheck;
         // Keep the inherited production method immutable and the temporary test shadow removable.
         Object.defineProperty(SystemApi.prototype, 'healthcheck', {
@@ -476,10 +447,8 @@ describe('Native typed SystemApi', () => {
     ));
 });
 
-it('forwards retained Aggregate and Agent admissions once with only their trusted headers', async () => {
-  const systemRepo = env.NATIVE_TEST_SYSTEM_REPO.getByName(
-    'sys_servicePublication',
-  );
+it('forwards retained Aggregate Actor admissions once with only their trusted headers', async () => {
+  const systemRepo = env.NATIVE_TEST_SYSTEM_REPO.getByName('system');
   expect(
     (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
       .result._tag,
@@ -501,206 +470,89 @@ it('forwards retained Aggregate and Agent admissions once with only their truste
     }),
     { onExcessProperty: 'error' },
   );
-  const aggregateAgentLock = Schema.decodeUnknownSync(
-    SessionAdmissionSchema.members[1].fields.aggregateSessionLock,
-  )(makeAggregateSessionLock(aggregateExpiry1), {
-    onExcessProperty: 'error',
-  });
-  const serviceAgentLock = makeServiceAgentSessionLock(serviceExpiry1);
   const actorClaims = { aggregateId: 'acc_forwarded', userId: '雪/../viewer' };
-  const cases: {
-    admission: ISessionAdmission;
-    path: string;
-    key: object;
-    headers: Record<string, string>;
-  }[] = [
-    {
-      admission: {
-        kind: 'aggregateActor',
-        aggregateName: 'account',
-        aggregateVersion: 1,
-        aggregateId: 'acc_forwarded',
-        nodeId: null,
-        claims: actorClaims,
-        aggregateSessionLock: actorLock,
-      },
-      path: '/ws-aggregate-session-commands',
-      key: {
-        systemId: 'sys_servicePublication',
-        aggregateName: 'account',
-        aggregateVersion: 1,
-        aggregateId: 'acc_forwarded',
-        actorName: 'viewer',
-        actorVersion: 1,
-        userId: '雪/../viewer',
-      },
-      headers: {
-        'x-zerospin-claims': expect.any(String),
-        'x-zerospin-producer': 'null',
-        'x-zerospin-aggregate-session-lock': JSON.stringify(actorLock),
-      },
-    },
-    {
-      admission: {
-        kind: 'aggregateAgent',
-        aggregateName: 'agentAccount',
-        aggregateVersion: 1,
-        aggregateId: 'acc_agent',
-        nodeId: 'node_aggregate_observer',
-        aggregateSessionLock: aggregateAgentLock,
-      },
-      path: '/ws-aggregate-session-commands',
-      key: {
-        systemId: 'sys_servicePublication',
-        aggregateName: 'agentAccount',
-        aggregateVersion: 1,
-        aggregateId: 'acc_agent',
-        agentName: 'aggregateExpiry',
-        agentVersion: 1,
-      },
-      headers: {
-        'x-zerospin-origin': JSON.stringify({
-          kind: 'agent',
-          agentName: 'aggregateExpiry',
-          agentVersion: 1,
-        }),
-        'x-zerospin-producer': JSON.stringify('node_aggregate_observer'),
-        'x-zerospin-aggregate-session-lock': JSON.stringify(aggregateAgentLock),
-      },
-    },
-    {
-      admission: {
-        kind: 'serviceAgent',
-        serviceName: 'agentReservations',
-        serviceVersion: 1,
-        nodeId: 'node_service_observer',
-        serviceAgentSessionLock: serviceAgentLock,
-      },
-      path: '/ws-service-session-commands',
-      key: {
-        systemId: 'sys_servicePublication',
-        serviceName: 'agentReservations',
-        serviceVersion: 1,
-        agentName: 'serviceExpiry',
-        agentVersion: 1,
-      },
-      headers: {
-        'x-zerospin-origin': JSON.stringify({
-          kind: 'agent',
-          agentName: 'serviceExpiry',
-          agentVersion: 1,
-        }),
-        'x-zerospin-producer': JSON.stringify('node_service_observer'),
-        'x-zerospin-service-name': 'agentReservations',
-        'x-zerospin-service-version': '1',
-        'x-zerospin-service-agent-session-lock':
-          JSON.stringify(serviceAgentLock),
-      },
-    },
-  ];
+  const path = '/ws-aggregate-session-commands';
   const forwarded: { key: object; request: Request }[] = [];
-  const ownsActor = env.AGGREGATE_VERSION_REPO !== undefined;
-  if (ownsActor) {
-    vi.spyOn(AggregateActorVersionChain.prototype, 'fetch').mockImplementation(
-      async function (this: AggregateActorVersionChain, request: Request) {
-        forwarded.push({ key: this.key, request });
-        return new Response('Aggregate Actor forwarded', { status: 200 });
-      },
-    );
-  } else {
-    vi.spyOn(AggregateAgentVersionChain.prototype, 'fetch').mockImplementation(
-      async function (this: AggregateAgentVersionChain, request: Request) {
-        forwarded.push({ key: this.key, request });
-        return new Response('Aggregate Agent forwarded', { status: 200 });
-      },
-    );
-    vi.spyOn(ServiceAgentVersionChain.prototype, 'fetch').mockImplementation(
-      async function (this: ServiceAgentVersionChain, request: Request) {
-        forwarded.push({ key: this.key, request });
-        return new Response('Service Agent forwarded', { status: 200 });
-      },
-    );
+  vi.spyOn(AggregateActorVersionChain.prototype, 'fetch').mockImplementation(
+    async function (this: AggregateActorVersionChain, request: Request) {
+      forwarded.push({ key: this.key, request });
+      return new Response('Aggregate Actor forwarded', { status: 200 });
+    },
+  );
+  const api = new AggregateApi({
+    systemName: system.name,
+    aggregateName: 'account',
+    aggregateVersion: 1,
+    actorName: actor.name,
+    actorVersion: actor.version,
+  });
+  const authenticatedActor = await api.authenticate({
+    aggregateId: 'acc_forwarded',
+    credentials: { userId: '雪/../viewer' },
+  });
+  const session = await authenticatedActor.openSession({
+    sessionName: actorLock.sessionName,
+    aggregateSessionLock: actorLock,
+  });
+  const issued = await session.createWebSocketTicket({
+    args: [],
+    traceContext: null,
+  });
+  if (issued.result._tag !== 'Success') {
+    expect.fail('Expected an authenticated Aggregate Actor ticket');
   }
-  for (const scenario of cases.filter(
-    ({ admission }) => (admission.kind === 'aggregateActor') === ownsActor,
-  )) {
-    let ticket: string;
-    if (scenario.admission.kind === 'aggregateActor') {
-      const api = new AggregateApi({
-        systemName: system.name,
-        aggregateName: 'account',
-        aggregateVersion: 1,
-        actorName: actor.name,
-        actorVersion: actor.version,
-      });
-      const authenticatedActor = await api.authenticate({
-        aggregateId: 'acc_forwarded',
-        credentials: { userId: '雪/../viewer' },
-      });
-      const session = await authenticatedActor.openSession({
-        sessionName: actorLock.sessionName,
-        aggregateSessionLock: actorLock,
-      });
-      const issued = await session.createWebSocketTicket({
-        args: [],
-        traceContext: null,
-      });
-      if (issued.result._tag !== 'Success') {
-        expect.fail('Expected an authenticated Aggregate Actor ticket');
-      }
-      ticket = issued.result.success.ticket;
-    } else {
-      const issued = await systemRepo.createSessionWebSocketTicket({
-        admission: scenario.admission,
-      });
-      if (issued.result._tag !== 'Success') {
-        expect.fail('Expected a valid session ticket');
-      }
-      ticket = issued.result.success;
-    }
-    const url = `https://tickets.example${scenario.path}?ticket=${ticket}`;
-    const request = new Request(url, {
-      headers: {
-        Upgrade: 'websocket',
-        'x-zerospin-origin': 'caller-origin',
-        'x-zerospin-claims': 'caller-claims',
-        'x-zerospin-producer': 'caller-node',
-        'x-zerospin-unissued': 'caller-authority',
-        'x-forward-test': 'retained',
-      },
-    });
-    const before = forwarded.length;
-    expect((await systemRepo.fetch(request)).status).toBe(200);
-    expect(forwarded).toHaveLength(before + 1);
-    const received = forwarded[before];
-    if (received === undefined) {
-      expect.fail('Expected the addressed Chain fetch');
-    }
-    expect(received.key).toEqual(scenario.key);
-    const forwardedUrl = new URL(received.request.url);
-    expect(forwardedUrl.pathname).toBe(scenario.path);
-    expect(forwardedUrl.search).toBe('');
-    expect(received.request.url).not.toContain(ticket);
-    expect(received.request.headers.get('x-forward-test')).toBe('retained');
-    expect(
-      Object.fromEntries(
-        Array.from(received.request.headers).filter(([name]) =>
-          name.startsWith('x-zerospin-'),
-        ),
+  const ticket = issued.result.success.ticket;
+  const url = `https://tickets.example${path}?ticket=${ticket}`;
+  const request = new Request(url, {
+    headers: {
+      Upgrade: 'websocket',
+      'x-zerospin-origin': 'caller-origin',
+      'x-zerospin-claims': 'caller-claims',
+      'x-zerospin-producer': 'caller-node',
+      'x-zerospin-unissued': 'caller-authority',
+      'x-forward-test': 'retained',
+    },
+  });
+  expect((await systemRepo.fetch(request)).status).toBe(200);
+  expect(forwarded).toHaveLength(1);
+  const [received] = forwarded;
+  if (received === undefined) {
+    expect.fail('Expected the addressed Chain fetch');
+  }
+  expect(received.key).toEqual({
+    systemId: getInstanceSystemId(),
+    aggregateName: 'account',
+    aggregateVersion: 1,
+    aggregateId: 'acc_forwarded',
+    actorName: actor.name,
+    actorVersion: actor.version,
+    userId: actorClaims.userId,
+  });
+  const forwardedUrl = new URL(received.request.url);
+  expect(forwardedUrl.pathname).toBe(path);
+  expect(forwardedUrl.search).toBe('');
+  expect(received.request.url).not.toContain(ticket);
+  expect(received.request.headers.get('x-forward-test')).toBe('retained');
+  expect(
+    Object.fromEntries(
+      Array.from(received.request.headers).filter(([name]) =>
+        name.startsWith('x-zerospin-'),
       ),
-    ).toEqual(scenario.headers);
-    if (scenario.admission.kind === 'aggregateActor') {
-      expect(
-        JSON.parse(received.request.headers.get('x-zerospin-claims')!),
-      ).toEqual(actorClaims);
-    }
-    expect((await systemRepo.fetch(new Request(request))).status).toBe(401);
-    expect(forwarded).toHaveLength(before + 1);
-  }
+    ),
+  ).toEqual({
+    'x-zerospin-claims': expect.any(String),
+    'x-zerospin-producer': 'null',
+    'x-zerospin-aggregate-session-lock': JSON.stringify(actorLock),
+  });
+  expect(
+    JSON.parse(received.request.headers.get('x-zerospin-claims')!),
+  ).toEqual(actorClaims);
+  expect((await systemRepo.fetch(new Request(request))).status).toBe(401);
+  expect(forwarded).toHaveLength(1);
 });
 
 it('imports an updated Aggregate resource and a deletion after both were staged on an earlier page', async () => {
-  const systemId = 'sys_servicePublication';
+  const systemId = getInstanceSystemId();
   const key = {
     systemId,
     aggregateName: 'account',
@@ -710,13 +562,13 @@ it('imports an updated Aggregate resource and a deletion after both were staged 
     actorVersion: 1,
     userId: 'reader',
   };
-  const systemRepo = env.SYSTEM_REPO.getByName(systemId);
+  const systemRepo = env.SYSTEM_REPO.getByName('system');
   expect(
     (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
       .result._tag,
   ).toBe('Success');
   const source = env.AGGREGATE_CHAIN.getByName(
-    'ac_sys_servicePublication/acc_import/account',
+    `ac_${getInstanceSystemId()}/acc_import/account`,
   );
   async function changeReservation(
     reservationId: string,
@@ -797,11 +649,8 @@ it('imports an updated Aggregate resource and a deletion after both were staged 
 it('preserves authenticated Aggregate identity and later authorization when diagnostic delivery fails', async () => {
   const spec = makeSystemSpec({ system });
   expect(
-    (
-      await env.SYSTEM_REPO.getByName(
-        'sys_servicePublication',
-      ).registerSystemSpec({ spec })
-    ).result._tag,
+    (await env.SYSTEM_REPO.getByName('system').registerSystemSpec({ spec }))
+      .result._tag,
   ).toBe('Success');
   const batches: ITelemetryBatch[] = [];
   const telemetry = Effect.runSync(
@@ -836,7 +685,7 @@ it('preserves authenticated Aggregate identity and later authorization when diag
     .spyOn(AggregateActorVersionRepo.prototype, 'getSnapshot')
     .mockImplementation(function (this: AggregateActorVersionRepo, props) {
       expect(this.key).toEqual({
-        systemId: 'sys_servicePublication',
+        systemId: getInstanceSystemId(),
         aggregateId: 'acc_admitted',
         aggregateName: 'account',
         aggregateVersion: 1,
@@ -911,7 +760,7 @@ it('preserves authenticated Aggregate identity and later authorization when diag
   const projectionRepo = env.AGGREGATE_ACTOR_VERSION_REPO.getByName(
     Effect.runSync(
       aggregateActorVersionRepoNameUtils.makeName({
-        systemId: 'sys_servicePublication',
+        systemId: getInstanceSystemId(),
         aggregateId: 'acc_admitted',
         aggregateName: 'account',
         aggregateVersion: 1,
@@ -1017,7 +866,7 @@ it('preserves authenticated Aggregate identity and later authorization when diag
   }
   expect(snapshotRead).toHaveBeenCalledTimes(1);
   const projectionKey = {
-    systemId: 'sys_servicePublication',
+    systemId: getInstanceSystemId(),
     aggregateId: 'acc_admitted',
     aggregateName: 'account',
     aggregateVersion: 1,
@@ -1216,11 +1065,8 @@ it('preserves authenticated Aggregate identity and later authorization when diag
 it('authenticates Service credentials and preserves owner authorization when diagnostic delivery fails', async () => {
   const spec = makeSystemSpec({ system });
   expect(
-    (
-      await env.SYSTEM_REPO.getByName(
-        'sys_servicePublication',
-      ).registerSystemSpec({ spec })
-    ).result._tag,
+    (await env.SYSTEM_REPO.getByName('system').registerSystemSpec({ spec }))
+      .result._tag,
   ).toBe('Success');
   const batches: ITelemetryBatch[] = [];
   const telemetry = Effect.runSync(
@@ -1254,7 +1100,7 @@ it('authenticates Service credentials and preserves owner authorization when dia
     .spyOn(ServiceActorVersionRepo.prototype, 'getSnapshot')
     .mockImplementation(function (this: ServiceActorVersionRepo, props) {
       expect(this.key).toEqual({
-        systemId: 'sys_servicePublication',
+        systemId: getInstanceSystemId(),
         serviceName: 'reservations',
         serviceVersion: 1,
         actorName: 'operator',
@@ -1293,7 +1139,7 @@ it('authenticates Service credentials and preserves owner authorization when dia
   const projectionRepo = env.SERVICE_ACTOR_VERSION_REPO.getByName(
     Effect.runSync(
       serviceActorVersionRepoNameUtils.makeName({
-        systemId: 'sys_servicePublication',
+        systemId: getInstanceSystemId(),
         serviceName: 'reservations',
         serviceVersion: 1,
         actorName: 'operator',
@@ -1360,13 +1206,13 @@ it('authenticates Service credentials and preserves owner authorization when dia
 it('preserves actual authorization command backpressure while normalizing authored copies of its code', async () => {
   expect(
     (
-      await env.SYSTEM_REPO.getByName(
-        'sys_servicePublication',
-      ).registerSystemSpec({ spec: makeSystemSpec({ system }) })
+      await env.SYSTEM_REPO.getByName('system').registerSystemSpec({
+        spec: makeSystemSpec({ system }),
+      })
     ).result._tag,
   ).toBe('Success');
   const repo = env.AGGREGATE_VERSION_REPO.getByName(
-    'avr_sys_servicePublication/acc_authorization_pressure/account/1',
+    `avr_${getInstanceSystemId()}/acc_authorization_pressure/account/1`,
   );
   const original = system.aggregates.account.releases[1];
   for (const mode of ['framework', 'forged', 'copied'] as const) {

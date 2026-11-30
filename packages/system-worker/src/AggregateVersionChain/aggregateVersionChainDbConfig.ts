@@ -1,8 +1,11 @@
 import { makeDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { makeTable, primitives } from '@zerospin/shapes';
 
+import { retiredAgentSubscriptions } from '../agentSubscriptions/agentSubscriptions.js';
+
 export const aggregateVersionChainDbConfig = makeDbConfig({
   tables: {
+    retiredAgentSubscriptions,
     branchPoint: makeTable({
       name: 'branchPoint',
       shape: {

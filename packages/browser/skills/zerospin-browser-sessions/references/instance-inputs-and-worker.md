@@ -12,11 +12,6 @@ application layers, identity and seed inputs separately.
 | `makeMockAggregateSession`       | `claims`, optional `resources`, and `layer` when required; no transport                    |
 | `makeMockServiceSession`         | `claims`, optional `resources`, and `layer` when required; no transport                    |
 
-Agent constructors instead take their independent `agentRelease`, bootstrap
-capability and application layer. `makeAggregateAgentSession` also requires
-`aggregateId`; both Agent constructors accept an optional `sqliteModuleFactory`.
-Agent name and version come from the Node definition, not separate inputs.
-
 Credential providers return `Effect.Effect<Credentials, IAnyError>` with no
 unprovided services. A captured provider may obtain a refreshed token; it cannot
 replace the instance's authenticated claims. Anonymous credentials can be valid
@@ -184,8 +179,7 @@ worker URL string as `sharedWorkerUrl`. Connection resolves it against the page
 and opens a module SharedWorker, then checks that URL against the running worker.
 Other bundlers must emit an executable module worker URL and served SQLite WASM;
 a generic raw TypeScript asset URL is insufficient. Keep worker/WASM assets from
-the same installed browser package. Aggregate agent sessions instead use their
-supplied `bootstrap`.
+the same installed browser package.
 
 For connected sign-out, await `clearConnectedUser()`. It clears the origin's
 saved user and resume references. Ordinary view replacement calls `dispose()`.

@@ -53,9 +53,6 @@ sources:
   - path: packages/system-worker/src/reportWorkerFailure/reportWorkerFailure.ts
     sha: 22fb59ae5101f2f61f89c5796515d4b08758ff72
     lines: 1-16
-  - path: packages/system-worker/src/ServiceAgentVersionChain/connection.ts
-    sha: 00f09a6dea2d9ff0c7c50306d2db5a2e901dcec7
-    lines: 1-128
   - path: packages/system-worker/src/ServiceAgentVersionRepo/ServiceAgentVersionRepo.ts
     sha: 15f052634d92bad08d4ff136aa310f1478086a5d
     lines: 1-130
@@ -74,15 +71,6 @@ sources:
   - path: packages/system-worker/src/aggregateSessionChain/readAggregateConnectionCapabilities.ts
     sha: 354dec68077dbf334b91b27fde33b3c94a3b4f36
     lines: 1-131
-  - path: packages/system-worker/src/aggregateSessionChain/readExposedCommands.ts
-    sha: a52380a173e6c5d9a3b885477c8b545bae7f2c1f
-    lines: 1-69
-  - path: packages/system-worker/src/aggregateSessionChain/appendExposedCommands.ts
-    sha: 3427de62a9137ae28637611c71dbdf36adb872ba
-    lines: 1-93
-  - path: packages/system-worker/src/aggregateSessionChain/resolveAgentSessionContext.ts
-    sha: 25bceeaf2c81a68f41d866a10d450c880e0f5c14
-    lines: 1-34
   - path: packages/system-worker/src/aggregateProjection/decodeAgentOutboxPublication.ts
     sha: 6f8d40b1bbeae9dfc6b4877b7fbd02ad0344c607
     lines: 1-20
@@ -119,9 +107,6 @@ sources:
   - path: packages/core/src/aggregateSession/validateAggregateSessionCommand.ts
     sha: 56e569a0cec3477eab916b9ab2fd35eda909eec1
     lines: 1-91
-  - path: packages/browser/src/makeAggregateAgentSession.ts
-    sha: 113c69264bfe6459b53269fe7e8e44f6f624370d
-    lines: 1-54
   - path: examples/shopping/src/zerospin/seeds.ts
     sha: 9051d69db28ed9f56c934660ab8834606662b4e1
     lines: 1-97
@@ -340,9 +325,6 @@ sources:
   - path: packages/owner-release-worker/src/ServiceVersionRepo/executeCommand/executeCommand.ts
     sha: f91a38004c1424c8f4ba3b99dbcbf5dbe1e8257f
     lines: 1-105
-  - path: packages/system-worker/src/SystemApi/openAggregateAgentSession/openAggregateAgentSession.ts
-    sha: bc707836e213752bf36e609d22870b15ec4b8a75
-    lines: 1-60
   - path: packages/system-worker/src/SystemApi/acceptSystemSpec/acceptSystemSpec.ts
     sha: 3b5a4db822a0f4312b43536d5110b22a84e34e8e
     lines: 1-203
@@ -493,9 +475,6 @@ sources:
   - path: packages/browser/src/sessionLifecycle/SessionLifetime.ts
     sha: 75f5608397e40f2db6c9d6fb3093758de68d3869
     lines: 21-32
-  - path: packages/browser/src/bootstrapAggregateAgentSession.ts
-    sha: d1e05d0e74d35afafd615840a5879701a88c4a26
-    lines: 1-48
   - path: packages/core/src/guards/make/makeGuard.ts
     sha: 40095034b3eb4d868d84e4b9684caa0498e845c5
     lines: 1-82
@@ -784,48 +763,9 @@ sources:
   - path: packages/core/src/declaration/makeActorSpec.ts
     sha: 779a4341ae368e1748ef6f537b27ee1b7802f828
     lines: 1-42
-  - path: packages/browser/src/AggregateAgentNode/openAggregateAgentNode.ts
-    sha: 4f57764fba30d3da0de130b4fb50fab8d31ec625
-    lines: 1-61
-  - path: packages/browser/src/ServiceAgentNode/openServiceAgentNode.ts
-    sha: 42176bf0a17437b9a0f63b4f99ca54f0eaca6ea3
-    lines: 1-60
-  - path: packages/browser/src/agentNodeBrowser/synchronizeAgentNode.ts
-    sha: aa9e923a5b0c5fb96b6090da64573c567b53a6ef
-    lines: 1-165
-  - path: packages/browser/src/makeServiceAgentSession.ts
-    sha: 7af63f26fd96e0729d2ec0c9f3e84d2b8e367122
-    lines: 1-50
-  - path: packages/core/src/AggregateAgentNode/AggregateAgentNode.ts
-    sha: 1921f4c2f77369953a6896f9467efb5d78ae2b84
-    lines: 1-348
-  - path: packages/core/src/AggregateAgentNode/aggregateAgentNodeDbConfig.ts
-    sha: 31b6892c6de9089c0fe8e7b9d91016fa0f2eb89b
-    lines: 1-17
   - path: packages/core/src/Node/rebuildOptimisticResourcesTx.ts
     sha: 26f355ec8b7b0f9bdba239c8ca844e9da0301fa2
     lines: 1-35
-  - path: packages/core/src/ServiceAgentNode/ServiceAgentNode.ts
-    sha: a93e7f9bc6b8a51d5d373720011564ca8f5902af
-    lines: 1-339
-  - path: packages/core/src/ServiceAgentNode/serviceAgentNodeDbConfig.ts
-    sha: 9ce6057f22d07d85ed0d6ff3d4a5a424422a69eb
-    lines: 1-17
-  - path: packages/core/src/systemApi/OpenAggregateAgentSessionRequestSchema.ts
-    sha: 6e461b2950313544520cd61cab19bce9c708e693
-    lines: 1-14
-  - path: packages/browser/src/agentNodeBrowser/makeAgentSessionHost.ts
-    sha: 7de77a5562133a4419665d1a6e0ffcd89125e8dc
-    lines: 1-114
-  - path: packages/browser/src/bootstrapServiceAgentSession.ts
-    sha: 653ff4e7eead8e25db6bb0a77d26ead97e553bc2
-    lines: 1-48
-  - path: packages/browser/src/AggregateAgentNode/AggregateAgentNodeSynchronization.ts
-    sha: a7051a98a9efbc87872b757b49bc01a439958370
-    lines: 1-76
-  - path: packages/browser/src/ServiceAgentNode/ServiceAgentNodeSynchronization.ts
-    sha: 82ccbca7a07b2d837194172380650a2590910aef
-    lines: 1-75
   - path: packages/core/src/drizzle/makeCommitObservation.ts
     sha: 0ce43f5d8737045b284d3c17e1c5dc242540c890
     lines: 1-35
@@ -982,9 +922,6 @@ sources:
   - path: packages/system-worker/src/ServiceVersionChain/ServiceVersionChain.ts
     sha: c2fd8d3825e1fc4669de255f2c58c54b82e39c8d
     lines: 1-901
-  - path: packages/browser/src/agentNodeBrowser/agentSessionFactories.ts
-    sha: 46968e5ce47bbdefe3bae46cbc6796da3bbae3b2
-    lines: 1-21
   - path: packages/system-worker/src/AggregateAgentNodeRepo/aggregateAgentNodeRepoDbConfig.ts
     sha: fd716c6e5bca012cf1eb136089a32491fe42827c
     lines: 1-31
@@ -1078,12 +1015,6 @@ sources:
   - path: packages/agent-worker/src/runtime/makeAggregateAgentNodeRuntime.ts
     sha: 0860534db04e5b0ccbbc1363ef589e01fee8ddb3
     lines: 1-164
-  - path: packages/system-worker/src/SystemApi/openServiceAgentSession/openServiceAgentSession.ts
-    sha: 38e1a08985a070f4d0e71fcb28a2d4bdb54aa633
-    lines: 1-54
-  - path: packages/core/src/systemApi/OpenServiceAgentSessionRequestSchema.ts
-    sha: 7f06f36166182a461c334bc590288e811b334027
-    lines: 1-13
   - path: packages/core/src/contracts/CommandSchema.ts
     sha: 64bad38058d1057ca9b83e17d07f35cda64c1b44
     lines: 1-215
@@ -1126,9 +1057,6 @@ sources:
   - path: packages/system-worker/src/SystemRepo/registerAggregate/registerAggregate.ts
     sha: 691c7bc4654a15d4c720c40b0d5e02f75bafd297
     lines: 1-19
-  - path: packages/system-worker/src/SystemApi/openAggregateAgentSession/resolveRegisteredAggregateAgentSelection.ts
-    sha: 24c4e78bff36d1eb7a88953fb355ef6ae907710e
-    lines: 34-44
   - path: packages/system-worker/src/SystemRepo/sessionWebSocketTickets/validateSessionAdmission.ts
     sha: 7d3254f8174e50df89f47123e8ea2be11efdcb02
     lines: 19-86
@@ -1370,7 +1298,6 @@ AggregateChain's existing Agent initialization recovery handles identities misse
 by SystemRepo's concurrent catalogue scan.
 
 - [`makeDORepo.ts:270-304`](../../packages/system-worker/src/makeDORepo/makeDORepo.ts#L270-L304) — sequences hash-gated registration, local initialization and awaited activation without a cross-Repo transaction.
-- [`resolveRegisteredAggregateAgentSelection.ts:34-44`](../../packages/system-worker/src/SystemApi/openAggregateAgentSession/resolveRegisteredAggregateAgentSelection.ts#L34-L44) — refuses an Aggregate identity absent from the catalogue.
 - [`AggregateChain.ts:770-772`](../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L770-L772) — retains scheduled-Agent initialization recovery before opening the constructor gate.
 
 Version-owned Repos still require their exact executable release and Actor/Agent view. Removing scoped selectors does not restore retired declarations from portable JSON. Aggregate and Service Agent Version Chains validate the enclosing Agent declaration while resolving their database configuration. Agent Node removal retains its existing delivery/drain behavior.
@@ -2180,7 +2107,7 @@ Admission validates payloads and claims without running state guards.
 
 - [`makeConfig.ts`](../../packages/core/src/system/make/makeConfig.ts) — constructs the shared runtime with System, default, and authored capabilities.
 
-`makeConnectedAggregateSession`, `makeConnectedServiceSession`, `makeStandaloneAggregateSession`, `makeMockAggregateSession` and `makeMockServiceSession` receive a pure checked `definition` separately from application services, credentials and transport inputs. Core retains only that pure declaration; the application worker registers the same declaration with an independent projection layer. Each constructor creates a cold facade with its own stable store, synchronous failure reporter and private lazy runtime. Admission inputs are captured at construction; `initialize()` takes no identity arguments. Connected constructors accept the existing transport retry option. Agent sessions retain their separate explicit Node factories. No combined browser definitions or construction discriminator remain. Several instances can share a definition while retaining independent identities and resources.
+`makeConnectedAggregateSession`, `makeConnectedServiceSession`, `makeStandaloneAggregateSession`, `makeMockAggregateSession` and `makeMockServiceSession` receive a pure checked `definition` separately from application services, credentials and transport inputs. Core retains only that pure declaration; the application worker registers the same declaration with an independent projection layer. Each constructor creates a cold facade with its own stable store, synchronous failure reporter and private lazy runtime. Admission inputs are captured at construction; `initialize()` takes no identity arguments. Connected constructors accept the existing transport retry option. No combined browser definitions or construction discriminator remain. Several instances can share a definition while retaining independent identities and resources.
 
 Connected aggregate and service instance owners retain their first verified full claims across disposal and reinitialization. Every subsequent snapshot must match before initialized capability publication. Fresh credentials may renew admission for that identity; changed full claims require a fresh instance.
 
@@ -2191,7 +2118,7 @@ Live, standalone, and mock aggregate commands use synchronous
 `stageAggregateSessionCommand({ session, contractName, payload })` to commit
 pending optimistic work. Standalone Nodes execute the retained invocation against
 authoritative SQLite. The selected contract determines payload, local result and
-recognized failure types. Every aggregate, service and browser Agent session
+recognized failure types. Every Aggregate and Service Actor session
 publishes lifecycle `status` and latest `failure` through its existing store.
 `reportFailure({ origin: 'command', error })` reports recognized originating
 staging, admission and execution refusals without stopping readiness. Receipt-only
@@ -2226,7 +2153,7 @@ lifecycle](./browser/AggregateCommandLifecycle.md) traces the command boundaries
 
 Aggregate and service sessions own a synchronous `release()` transition. Browser factories delegate disposal to it before closing resources: aggregate release clears `state.initialized`, execution progress, and Node state; service release revokes its bound command execution and clears readiness, service identity, progress, and Node state. `onInitialized` subscriptions cancel queued delivery and fence released or replaced initialization. Standalone `stageServiceSessionCommand` uses the selected contract's payload and decoded result types; its browser lifetime binds execution on the session and revokes it on cleanup. Expected preview failures remain returned failures. Escaping JavaScript defects report session origin at the execution boundary and preserve the original throw or rejection; recognized staging refusals report command origin. Acceptance and result decoding remain outside staging reporting.
 
-Aggregate, service, standalone, and browser aggregate agent sessions share one private lifecycle. Each lifetime owns one application runtime, cancellation controller, work/resource Scopes and initialization/disposal completions. Finite initialization resolves after its successful complete Exit while the lifetime remains active. Agent reconnects can withdraw capability while that lifetime remains active. `dispose()` synchronously fences execution, aborts cancellation, and withdraws the core capability. Cleanup joins initialization and owned execution work, closes resources sequentially and disposes application services. Connection cleanup precedes replica subscriptions/handoff and SQLite closure. It also releases services acquired directly before initialization. A later initialization waits for successful complete shutdown while preserving the session/store object; failed cleanup and terminal failure prohibit replacement. Saved public execution delegates select the current lifetime; submitted work and bootstrap callbacks remain pinned to their original lifetime. React unmount/remount follows this same ownership. Duplicate initialization is rejected synchronously in every family, and failed or canceled startup cleans up its partial acquisition.
+Aggregate, Service and standalone sessions share one private lifecycle. Each lifetime owns one application runtime, cancellation controller, work/resource Scopes and initialization/disposal completions. Finite initialization resolves after its successful complete Exit while the lifetime remains active. `dispose()` synchronously fences execution, aborts cancellation, and withdraws the core capability. Cleanup joins initialization and owned execution work, closes resources sequentially and disposes application services. Connection cleanup precedes replica subscriptions/handoff and SQLite closure. It also releases services acquired directly before initialization. A later initialization waits for successful complete shutdown while preserving the session/store object; failed cleanup and terminal failure prohibit replacement. Saved public execution delegates select the current lifetime; submitted work and bootstrap callbacks remain pinned to their original lifetime. React unmount/remount follows this same ownership. Duplicate initialization is rejected synchronously in every family, and failed or canceled startup cleans up its partial acquisition.
 
 Aggregate staging captures the initialized object once and requires it before evaluation and at both ends of its transaction; release or reinitialization during codecs rolls back its writes.
 
@@ -2352,7 +2279,7 @@ incoming input. Standalone command claims can differ within one storage owner
 and never derive from the current attachment. Final SQL `exposedDelta` maps to
 unchanged exposed-command wire `delta`; original/final journal phases remain unchanged.
 
-Node view capture validates full owned input, known coordinates and compact final evidence against the inclusive captured nodeIndex. AggregateNode and ServiceNode retain original/final history but publish a derived optimistic resource graph rather than phase pages. Sessions install that graph atomically and replay only their own uncovered originals. Node retention returns only sessionId/sessionIndex/nodeId/nodeIndex/pushIndex; it establishes allocation without resolving the local overlay. Native replica schema 11 independently retains the ten-column local command model; Node guards use schema 22. Plan 234 left direct Agent storage unchanged. Plan 244 subsequently replaced that direct storage with transient Agent Nodes. [Plan 234](../archive/plans/234-plan-node-owned-optimistic-views-and-session-replicas.md) owns the current host, recovery and lifecycle verification record.
+Node view capture validates full owned input, known coordinates and compact final evidence against the inclusive captured nodeIndex. AggregateNode and ServiceNode retain original/final history but publish a derived optimistic resource graph rather than phase pages. Sessions install that graph atomically and replay only their own uncovered originals. Node retention returns only sessionId/sessionIndex/nodeId/nodeIndex/pushIndex; it establishes allocation without resolving the local overlay. Native replica schema 11 independently retains the ten-column local command model; Node guards use schema 22. [Plan 234](../archive/plans/234-plan-node-owned-optimistic-views-and-session-replicas.md) owns the current host, recovery and lifecycle verification record.
 
 - [`aggregateNodeTables.ts:26-59`](../../packages/core/src/AggregateNode/aggregateNodeTables.ts#L26-L59) — declares thirteen command fields and the original/final identity indexes.
 - [`readAggregateNodeRecord.ts:16-70`](../../packages/core/src/AggregateNode/readAggregateNodeRecord.ts#L16-L70) — validates an original's phase fields and reconstructs the flat Actor command from the stable lock, row claims and Node allocation.
@@ -2392,21 +2319,6 @@ submission/admission/private-outcome positions remain separate.
 - [`allocateServiceSessionIndexTx.ts:8-31`](../../packages/core/src/serviceSession/allocateServiceSessionIndexTx.ts#L8-L31) — validates singleton metadata and advances lastSessionIndex within the command insertion transaction.
 - [`installServiceNodeView.ts`](../../packages/core/src/serviceSession/installServiceNodeView.ts) — installs the Node graph, checkpoint, own resolutions and uncovered-local replay together after validation.
 - [`makeServiceReplicaValidator.ts`](../../packages/browser/src/sessionReplica/makeServiceReplicaValidator.ts) — rejects use of a different capability, local session ID or database.
-
-Browser Agent Sessions expose one transient `AggregateAgentNode` or
-`ServiceAgentNode` through `store.node`. Each owns main-thread memory SQLite
-selected model tables and a checkpoint-only `nodeMetadata` singleton.
-Snapshot/command-delta materialization and checkpoint changes commit in one
-synchronous transaction. The Session owns lifecycle and telemetry.
-
-Read publication is epoch-guarded and withdrawn before reconciliation. Reconnect
-retains the observer Node and resumes its checkpoint; revocation and disposal
-retire every captured reader. Agent browser Nodes have no originating input,
-producer admission state, optimistic graph or behavior timer.
-
-- [AggregateAgentNode](../../packages/core/src/AggregateAgentNode/AggregateAgentNode.ts) — owns the selected Aggregate observation and guarded read publication.
-- [ServiceAgentNode](../../packages/core/src/ServiceAgentNode/ServiceAgentNode.ts) — owns corresponding Service observation.
-- [Aggregate observer schema](../../packages/core/src/AggregateAgentNode/aggregateAgentNodeDbConfig.ts), [Service observer schema](../../packages/core/src/ServiceAgentNode/serviceAgentNodeDbConfig.ts) — declare checkpoint-only metadata.
 
 Concrete managed React hooks receive `(definition, optionsOrResolver, observers?)`
 and select the matching browser constructor without merging host wiring into the
@@ -2803,7 +2715,7 @@ Operation writes and inverse restoration validate exact incoming model identity
 before storing rows through existing table codecs. Independently requested versions are
 checked with `requireVersion` before encoding; no version adaptation occurs.
 
-Nodes, ordinary Aggregate/Service replicas, Agent observer resource tables and
+Nodes, ordinary Aggregate/Service replicas, Agent projection resources and
 derived optimistic databases use the same row format. Their resource boundaries
 validate full incoming envelopes and reconstruct them for snapshots. Encoded
 resource boundaries preserve JSON strings; decoded row/query codecs preserve
@@ -3108,7 +3020,7 @@ The caller decodes encoded Success with the selected ordinary result codec.
 - [`prepareSystemAggregateCommand.ts:21-75`](../../packages/core/src/utils/getSystemApi/prepareSystemAggregateCommand.ts#L21-L75) — validates the exact System grant and nonempty Aggregate ID, then freezes the encoded Aggregate command.
 - [`prepareSystemServiceCommand.ts:20-72`](../../packages/core/src/utils/getSystemApi/prepareSystemServiceCommand.ts#L20-L72) — validates the exact System grant and freezes the encoded Service command.
 
-Aggregate session facades expose canonical `sessionDefinition` metadata, lifecycle, reactive state and typed general execution. Constructor types require the services used by both contract programs and guards. Public domain operations interpret their own Effects and return settled values: `stageAggregateSessionCommand` commits pending optimism, `validateAggregateSessionCommand` runs a full synchronous rehearsal, and `makeAggregateSessionModelId` generates a model-prefixed ID. Agent browser Sessions expose selected-resource observation without command staging or validation. Corresponding service operations are `stageServiceSessionCommand` (a synchronous local staging result), `validateServiceSessionCommand` and `makeServiceSessionModelId`.
+Aggregate session facades expose canonical `sessionDefinition` metadata, lifecycle, reactive state and typed general execution. Constructor types require the services used by both contract programs and guards. Public domain operations interpret their own Effects and return settled values: `stageAggregateSessionCommand` commits pending optimism, `validateAggregateSessionCommand` runs a full synchronous rehearsal, and `makeAggregateSessionModelId` generates a model-prefixed ID. Corresponding service operations are `stageServiceSessionCommand` (a synchronous local staging result), `validateServiceSessionCommand` and `makeServiceSessionModelId`.
 
 Validation returns `Success<void>` or a recognized refusal synchronously, checks the captured initialized identity before and after authored evaluation, uses disposable ID factories, and discards collected operations/results without retaining changes. Recognized refusals are silent; escaping defects report through the owning execution boundary. Injected services and arbitrary authored side effects still execute. Staging evaluates again with real IDs; it never consumes a prior validation result.
 
@@ -3184,7 +3096,7 @@ command name and selected delta. Agent Repos retain complete pending public
 publications; their Chains retain immutable public history and one fixed Node
 Repo acknowledgement. They have no private completion tables or outcomes RPCs.
 Already frozen public publication can finish after a declaration repins its owner;
-new materialization and observer capabilities still require the exact current pin.
+new materialization requires the exact compiled release pair.
 Actor private recovery retains its existing ownership and protocol.
 [Plan 211](../archive/plans/211-plan-agent-exposed-command-history.md) tracks current
 public-history verification. Its earlier Agent private-history requirements are
@@ -3192,29 +3104,9 @@ superseded; the historical Plan 249 evidence below retains its recorded limits.
 
 - [`aggregateProjectionDbConfig.ts:32-42`](../../packages/system-worker/src/aggregateProjection/aggregateProjectionDbConfig.ts#L32-L42) — stores Agent public pending rows with the materialization head.
 - [`decodeAgentOutboxPublication.ts:7-19`](../../packages/system-worker/src/aggregateProjection/decodeAgentOutboxPublication.ts#L7-L19) — validates frozen public input without consulting the live Agent declaration.
-- [`aggregateSessionChainDbConfig.ts:60-66`](../../packages/system-worker/src/aggregateSessionChain/aggregateSessionChainDbConfig.ts#L60-L66) — retains Agent public history and fixed Node acknowledgement without a private child.
+- [`aggregateAgentVersionChainDbConfig.ts`](../../packages/system-worker/src/AggregateAgentVersionChain/aggregateAgentVersionChainDbConfig.ts) — retains Agent public history and fixed Node acknowledgement without a private child.
 
-AggregateAgentVersionChain has no physical `connectionLocks`. Full initial lock
-validation requires equality with the exact retained agentVersion, the configured
-embedded Agent declaration and this Aggregate release. Capability reads derive selected models and lock
-contract facts while validating Aggregate owner, declared session
-and issued/resumed observer Node identity against the bound Agent name/version. Initial admission decodes the separate Agent Origin header; the retained observer attachment is claim-free. Those contract facts grant no browser
-command submission. ServiceAgentVersionChain similarly validates its exact owner,
-Agent/session and Node attachment, then derives readable models from `agent.db.models`.
-Both Agent protocols only resume public observation and retain no private cursor.
-The configured `System` is supplied synchronously for Aggregate broadcast and replay.
-Disposal attempts attachment invalidation and closure independently; per-socket
-failure cannot reject a retained public append. Actor SQL capabilities and private
-recovery retain their independent ownership.
-[Plan 212](../archive/plans/212-plan-agent-derived-connection-capabilities.md) tracks current
-observer verification, including hibernating sockets and failure cleanup. Its
-removed producer/version and private recovery requirements are superseded. Current
-verification passes 107 System Worker tests across 25 files, including six new Agent publication/observer cases with trusted forwarded headers and disposable SQLite. No production source or schema changed.
-
-- [`readAggregateConnectionCapabilities.ts:30-137`](../../packages/system-worker/src/aggregateSessionChain/readAggregateConnectionCapabilities.ts#L30-L137) — validates owner/phase attachment identity, reads Actor SQL capabilities and derives the pinned Agent's lock facts.
-- [`disposeConnection.ts:17-25`](../../packages/system-worker/src/aggregateSessionChain/disposeConnection.ts#L17-L25) — attempts Agent attachment invalidation before closure with no Agent SQL deletion.
-- [`AggregateSessionChain.ts:61-130`](../../packages/system-worker/src/aggregateSessionChain/AggregateSessionChain.ts#L61-L130) — supplies configured System to synchronous capability reads and isolates per-socket broadcast/cleanup failures.
-- [`connection.ts:14-70`](../../packages/system-worker/src/ServiceAgentVersionChain/connection.ts#L14-L70) — invalidates Service Agent attachments and derives readable models only after exact owner, Agent, session and Node checks.
+Backend Agent Nodes receive selected public history through their versioned Chains. [Agent execution](./server/AgentExecution.md) describes initialization and delivery.
 
 ## Contract result codecs
 
@@ -3260,7 +3152,7 @@ System registers Agents in `aggregateAgents[aggregateName][agentName]` or
 `serviceAgents[serviceName][agentName]`, each containing `{ releases, active }`.
 Replacing an Agent does not require a new owner release. Portable Agent facts
 remain in owner-scoped `agentVersions`, including exact `ownerReleaseVersion`.
-Every registered Agent projection may serve observers independently of selection.
+The selected AgentWorker serves its exact compiled Agent and owner release.
 
 [AgentExecution](./server/AgentExecution.md) owns selected-delta publication,
 row-based scheduling, pending wakes, initialization failures, atomic schema and
@@ -3269,10 +3161,7 @@ Agent Repo identity omits release versions. Its installed checkpoint and pending
 command rows retain exact owner and Agent versions. Removal and replacement abandon the retired installation’s pending deliveries.
 The owner Chain retains admitted commands and checks the locally installed Agent version before acknowledging each push.
 
-Browser observation uses `openAggregateAgentSession` or `openServiceAgentSession`
-with exact owner and Agent identity. It snapshots the corresponding projection
-and issues a bound observation ticket. Opening or closing an observer does not
-start or stop automatic callbacks. Shopping's reservations Agent rebuilds keyed
+Studio displays Agent declarations and exposes Repo table inspection. Shopping's reservations Agent rebuilds keyed
 wakes from confirmed selected rows and refreshes them as selected history changes. Its wake callback stages the granted reservation release command.
 
 - [Agent declarations](../../packages/core/src/agent/compileAgentRelease.ts)
@@ -3345,16 +3234,12 @@ no reset or deployment is performed.
 
 ## Aggregate Actor snapshots and private recipient context
 
-Aggregate Actor snapshots carry `actorName`, `actorVersion` and full actual `claims` directly; public Agent snapshots keep their separate Agent Origin. Runtime Actor connections likewise retain actual claims and phase/Node/session/owner state, with Actor name/version supplied by the validated bound projection key. The unchanged declaration lock keeps its Actor/Agent discriminator. SystemRepo forwards Actor claims separately from that lock, and `onConnect` checks its Actor binding before installing the attachment.
-
-- [`types.ts:28-46`](../../packages/system-worker/src/aggregateProjection/types.ts#L28-L46) — declares separate Actor and Agent snapshot requests rather than a runtime session-origin union.
-- [`forwardSessionSocket.ts:120-138`](../../packages/system-worker/src/SystemRepo/handleFetch/forwardSessionSocket.ts#L120-L138) — forwards actual Actor claims separately and retains the Agent Origin header only on the Agent branch.
-- [`onConnect.ts:44-104`](../../packages/system-worker/src/aggregateSessionChain/onConnect/onConnect.ts#L44-L104) — validates the bound Actor lock or exact Agent admission before installing separate attachment state.
+Aggregate Actor snapshots carry `actorName`, `actorVersion` and full claims. SystemRepo forwards the Actor lock and claims from the spent ticket. AggregateActorVersionChain verifies the lock against the bound Actor release and the claims against the user and Aggregate instance. Backend Agent Nodes obtain their selected resources through `getNodeSnapshot()`.
 
 Projection execution produces one nullable `ICommandResolution` containing Node, push position, session, full claims and nullable failure. The same value passes through transaction commitment, retained publication and post-commit live broadcast. Private prefix/replay/broadcast compares full claims and session/Node within the bound Actor projection; it neither rebuilds a nested Actor identity nor grants Agent private recovery. [SelectedViews](./server/SelectedViews.md) owns this complete protocol.
 
 - [`applyEvaluatedCommandsTx.ts:107-141`](../../packages/system-worker/src/aggregateProjection/applyEvaluatedCommands/applyEvaluatedCommandsTx.ts#L107-L141) — constructs and passes the complete nullable private resolution into projection commitment.
-- [`appendExposedCommands.ts:119-129`](../../packages/system-worker/src/aggregateSessionChain/appendExposedCommands.ts#L119-L129) — passes the same retained resolution into live broadcast after public/private insertion.
+- [`AggregateActorHistory.ts`](../../packages/system-worker/src/AggregateActorVersionChain/AggregateActorHistory.ts) — passes the same retained resolution into live broadcast after public/private insertion.
 - [`AggregateSessionChain.ts:98-112`](../../packages/system-worker/src/aggregateSessionChain/AggregateSessionChain.ts#L98-L112) — checks full actual claims, session and Node within the bound Actor key before revealing private failure.
 
 ## Documentation workflows

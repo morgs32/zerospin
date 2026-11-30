@@ -1,6 +1,5 @@
 import * as Context from 'effect/Context';
 import type * as Effect from 'effect/Effect';
-import type { Server } from 'partyserver';
 
 import type { ServiceAgentVersionChain } from '../ServiceAgentVersionChain/ServiceAgentVersionChain.js';
 
@@ -13,10 +12,7 @@ export class ServiceAgentVersionChains extends Context.Service<
     ) => Effect.Effect<
       Pick<
         ServiceAgentVersionChain,
-        | 'getRepoTableRows'
-        | 'getBrowserCommands'
-        | 'appendExposedCommands'
-        | 'getCheckpoint'
+        'getRepoTableRows' | 'appendExposedCommands' | 'getCheckpoint'
       > & {
         readonly nodeFanout: PromiseLike<
           Disposable &
@@ -25,7 +21,6 @@ export class ServiceAgentVersionChains extends Context.Service<
               'getPage' | 'subscribe'
             >
         >;
-        readonly fetch: Server['fetch'];
       },
       Effect.Error<ReturnType<typeof ServiceAgentVersionChain.getRepo>>
     >;

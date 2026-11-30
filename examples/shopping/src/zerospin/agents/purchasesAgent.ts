@@ -1,5 +1,8 @@
-import { makeAggregateAgentRelease } from '@zerospin/browser';
-import { makeAgentCommandRef, makeQueryDbVersion } from '@zerospin/sdk/browser';
+import {
+  makeAggregateAgentRelease,
+  makeAgentCommandRef,
+  makeQueryDbVersion,
+} from '@zerospin/sdk';
 
 import type { createTrackingLabelV1 } from '../aggregates/user/contracts/createTrackingLabelV1';
 import type { updateTrackingInfoV1 } from '../aggregates/user/contracts/updateTrackingInfoV1';
@@ -16,7 +19,6 @@ function purchasesRelease<const V extends number>(agentVersion: V) {
     aggregateVersion: 1,
     agentVersion,
     agentName: 'purchases',
-    sessionName: 'purchases',
     db,
     selections: {
       purchase: db.query.purchase.findMany({

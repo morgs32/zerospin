@@ -4,6 +4,7 @@ import * as Schema from 'effect/Schema';
 import { rpcMethod } from '../../makeRpcApi/makeRpcApi.js';
 import { SystemApi } from '../../SystemApi/SystemApi.js';
 import { SystemApiFailure } from '../../SystemApi/SystemApiFailure/SystemApiFailure.js';
+import { getInstanceSystemId } from '../../workerConfiguration/getInstanceSystemId.js';
 
 import { checkSecretApiKey } from './checkSecretApiKey/checkSecretApiKey.js';
 
@@ -27,7 +28,7 @@ export const getSystemApi = rpcMethod({
       apiKey: zerospinSecretKey,
       policy,
     });
-    return env.ZEROSPIN_SYSTEM_ID;
+    return getInstanceSystemId();
   },
   {
     onSuccess: systemId => new SystemApi(systemId),

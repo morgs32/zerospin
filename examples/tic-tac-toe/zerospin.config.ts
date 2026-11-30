@@ -4,7 +4,6 @@ import { system } from './src/system';
 
 export default makeConfig({
   system,
-  systemId: 'sys_tictactoe',
   ...(process.env['ZEROSPIN_TELEMETRY'] === '1'
     ? {
         telemetry: {

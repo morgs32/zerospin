@@ -1,5 +1,7 @@
 # Aggregate delivery, history and projection ownership
 
+**Backend Agent amendment (2026-11-30).** MOR-536 supersedes this ADR's browser Agent session and observer provisions. Only the selected backend Agent executes. The Agent VersionRepo imports its owner’s resources. AgentWorker initializes the Agent VersionChain and enrolls delivery from the inclusive checkpoint. Its Agent Node starts from selected resources and a verified checkpoint. Browser session tickets authorize Actor connections. [MOR-536](https://linear.app/morganatwork/issue/MOR-536/compile-active-backend-agentworkers-with-vite-and-initialize-their)
+
 **Agent callback amendment — Plan 309 (2026-11-17):** [ADR 029](029-independent-agent-command-callbacks.md) supersedes Agent embedding, selection replay, attempted-wake scheduling and replacement/initialization clauses. Agent projections compute selected deltas from owner history. Stable execution Repos own selected-model tables, pending rule deadlines and pending delivery for the current installation. Other ownership and retention responsibilities remain governing.
 
 **Canonical input-history amendment — Plan 277 (2026-10-27):** [ADR 025](025-canonical-published-history-handoff.md) replaces permanent local admission-input retention and arbitrary-ID retry lookup with one adopted canonical publication prefix, source/Agent producer checkpoints and fresh-ID direct System calls. AggregateChain/ServiceChain retain original delivery and pending-work ownership; first external observations survive admission backpressure on those pending rows. VersionChain local publication acknowledgement permits source adoption before independent Archive acknowledgement. Only these placement/retry/observation clauses are replaced; resource/history separation, exact release interpretation, request ownership, projection/private history and physical Archive rules remain governing. Behavioral verification is recorded in [Plan 277](../archive/plans/277-plan-canonical-chain-history-handoff.md).
@@ -18,9 +20,9 @@
 **Agent subscriber amendment:** [Plan 206](../archive/plans/206-plan-aggregate-agent-fanout-subscriber-identity.md).
 **Actor exposed-command amendment:** [Plan 207](../archive/plans/207-plan-actor-model-exposure-and-aggregate-command-names.md), implemented and verified 2026-10-16; the corresponding Service actor decision is recorded in ADR 015.
 **Agent exposed-command amendment:** [Plan 211](../archive/plans/211-plan-agent-exposed-command-history.md) retains five public fields under the exact owner-release view. Plan 151/249 supersedes its intermediate private resolution child, producer recovery and independent Agent version. Current public-history/observer verification resumed on 2026-10-23; all 107 scoped System Worker tests across 25 files pass on 2026-10-23. Six new cases prove frozen publication retries after post-commit reply loss/reconstruction, immutable public history and real observer resume/hibernation/live/error cleanup. Trusted forwarded headers establish local observer transport, not authenticated opening or provider/deployed behavior.
-**Agent connection capability amendment:** [Plan 212](../archive/plans/212-plan-agent-derived-connection-capabilities.md) retains table-free authored capability derivation, exact observer attachment checks and teardown. Full locks still contain ordinary contract definitions; Agent sockets grant no command-submission capability. Its current public-observer proof is reconciled with Plan 211, using the existing Plan 249/257 evidence within its recorded limits.
+**Historical Agent connection capability amendment.** [Plan 212](../archive/plans/212-plan-agent-derived-connection-capabilities.md) records the observer implementation superseded by [ADR 029](029-independent-agent-command-callbacks.md).
 **Aggregate pending external-request amendment:** [Plan 213](../archive/plans/213-plan-aggregate-external-operation-outbox.md) implements the six-column AggregateChain model; scoped verification completed 2026-10-23. Four direct production-class Workerd cases establish physical SQL shape, atomic original receipt and observation admission/deletion, exact context, sparse retained AVC history and unchanged retry after reconstruction/native alarms. All 86 System Worker tests across 25 files pass with required typing/build dependencies. Trusted internal Actor input, seeded queue rows and authored provider probes leave authentication, a complete authored continuation journey and deployed/provider timing outside this proof. This Aggregate amendment changed no Service pending storage; Plan 219 independently applies its six-field model. No production changes, persistent-store reset or deployment in this verification.
-**Session-ticket amendment:** [Plan 221](../archive/plans/221-plan-session-ticket-admission-cleanup.md) retains Aggregate Actor/Agent full-lock admission under [ADR 008](008-ordinary-and-recorded-continuation-authority.md), with session identity derived from that lock. The Agent Node binds observation/resume, not command production. Scoped verification completed on 2026-10-23: actual four-family ticket issue/spend and exact captured Aggregate forwarding; finite responses do not prove Aggregate socket lifecycles. This amendment changes no Aggregate Chain storage or protocol and does not close Agent observation lifecycle verification.
+**Session-ticket amendment.** [ADR 008](008-ordinary-and-recorded-continuation-authority.md) governs single-use Aggregate Actor tickets.
 **Partial supersession:** [ADR 014](014-synchronous-original-finalization.md) replaces only the split original-dispatch/original-outcome protocol. The remaining ownership, publication/fanout, projection, privacy and external-work decisions below continue to govern.
 **Supersedes:** [ADR 007](./007-canonical-results-and-selected-chain-ownership.md) for Aggregate execution-history and selected-view physical ownership. Its immutable catalogue, identity, privacy and browser lifetime guarantees remain governing; [ADR 015](015-service-delivery-history-and-projection-ownership.md) now governs Service ownership.
 
@@ -81,12 +83,7 @@ hash or synthetic identity is stored. This fixed-schema cutover requires empty
 affected AggregateVersionChain storage; no reset is authorized or performed, and
 no compatibility migration or fallback exists. Agent identity is unchanged.
 
-`agentVersionChainFanoutSubscribers` stores exactly two non-null columns:
-unique `agentName` and `acknowledgedAggregateIndex`. The bound
-AggregateVersionChain owner reconstructs AggregateAgentVersionRepo's complete key
-from Agent name plus its owner release. This table
-stores no complete physical name, packed replacement identity or projection userId.
-Individual agent session `nodeId` values do not define separate projections.
+`agentVersionChainFanoutSubscribers` retains the Agent name/version pair and `acknowledgedAggregateIndex`. AggregateVersionChain binds the owner release and Aggregate instance. Retirement removes the subscriber and permanently records the Agent name/version.
 
 The shared queue binds named identity columns and Effect conversions between
 complete Repo keys and stored identity records. Enrollment, conflict handling,
@@ -203,53 +200,7 @@ captures applied head, selected resources and markers synchronously together,
 derives deadlines only under the matching owner pin and retains pending-delivery
 retries independently. The Agent pass rechecks time and eligibility before command creation.
 
-AggregateAgentVersionChain retains no physical `connectionLocks` table, full-lock
-copy, connection index or replacement capability storage. Single-use ticket
-admission decodes the complete initial lock, Origin and observer nodeId, validates
-the exact bound Agent and Aggregate release, and requires whole authored-lock
-equality. [`resolveAgentSessionContext`](../../packages/system-worker/src/aggregateSessionChain/resolveAgentSessionContext.ts)
-resolves that named Agent under its exact owner release/session context.
-`makeAggregateSessionLock` and `makeConnectionCapabilities` derive readable names
-from the Agent's selected `db.models` and exact ordinary contract-name/version
-pairs, excluding external contracts. Contract definitions in that lock grant no
-browser command-submission authority. The Aggregate release's larger model graph
-and another Agent or owner release cannot supply capabilities.
-
-SystemRepo's ticket admission retains the complete AggregateSessionLock and
-canonical Origin without an outer session-name copy. Ticket-local lock validation
-requires a nonempty session name; Aggregate Origin/lock identity agreement remains
-mandatory. A nonempty observer Agent `nodeId` is required before secret generation,
-hashing or insertion, while Aggregate Actor `nodeId` remains nullable. Agent Origin
-contains kind/name without an independent Agent version. Matching-family atomic
-single-use deletion precedes decoding, expiry checks and forwarding; later failure
-does not restore the credential. Selected owner routing and actual claims retain
-their existing responsibilities under ADR 008.
-
-The trusted WebSocket attachment is per-connection admission and phase state.
-Before Agent message or broadcast capability reads, its complete shape must match
-the bound Aggregate ID/name/version, Agent Origin kind/name, exact declared
-session and nonempty issued Node. Replaying/live state must retain that same Node.
-Agent sockets only resume observation and carry no command submissions or private
-completion cursor. Actor command admission and private recipient checks retain
-their existing responsibilities. AggregateSessionChain captures
-the configured `System` and explicitly supplies it for synchronous broadcast
-capability derivation; no RPC, asynchronous lookup, cache or registry is added.
-Final replay delivery and transition to live remain one synchronous turn.
-
-Agent installation writes only the attachment. Agent disposal invalidates its
-authority before closing the original accepted socket and attempts both even if
-either throws. Failed installation, including defects or interruption, failed
-notices/sends, invalid state and socket errors must dispose that socket. Structured
-cleanup prevents a failed send from skipping teardown. Actor `connectionLocks`,
-SQL cleanup and activation reconciliation, and every Service storage path retain
-their responsibilities.
-
-The [Plan 212](../archive/plans/212-plan-agent-derived-connection-capabilities.md) connection
-cutover requires empty affected Agent Chain storage with no reset, migration,
-fallback, installation marker or replacement capability copy. Plan 151 subsequently removes Agent commandResolutions while preserving public
-exposedCommands and complete pending publication. The separate Chains own sockets and contain no resource
-graph; within the Aggregate family, only AggregateActorVersionChain retains
-connection capabilities in SQL.
+AggregateActorVersionChain validates the Actor session lock and claims, retains connection capabilities and isolates failed socket sends. AggregateAgentVersionChain retains selected public history and delivers it to AggregateAgentNodeRepo. [Agent execution](../architecture/server/AgentExecution.md) describes checkpoint installation and enrollment.
 
 VersionRepos await a fixed finalized prefix during activation with outgoing
 publication/fanout and external recovery armed independently. Dynamic projection
@@ -305,7 +256,5 @@ reconstruction. Independent recipient failure must preserve healthy progress.
 [ADR 015](015-service-delivery-history-and-projection-ownership.md) governs the
 corresponding Service resource/history separation. This ADR continues to govern
 Aggregate ownership.
-Exact versioned Actor and owner-release Agent view identities, complete Origin privacy, single-use bound
-tickets, transient Studio browser lifetime and immutable accepted definitions
-remain unchanged requirements. Changed fixed schemas require empty affected
+Actor and Agent views retain their exact declaration identities. Single-use Actor tickets bind verified claims. SystemRepo retains immutable accepted definitions. Changed fixed schemas require empty affected
 storage, with no translation, aliases, fallback readers or automatic reset.

@@ -8,14 +8,14 @@ import { isEqual } from 'es-toolkit';
 import type { IAggregateProjectionKey } from '../../aggregateProjection/resolveAggregateProjectionView.js';
 import { AggregateChains } from '../../repoServices/AggregateChains.js';
 import type { IAggregateConnectionCapabilities } from '../connectionCapabilities.js';
-import type { IAggregateActorSessionConnectionState } from '../connectionState.js';
+import type { IAggregateSessionConnectionState } from '../connectionState.js';
 
 /** Verify the authenticated session binding and the exact Node position acknowledged by AggregateChain. */
 export const admitAggregateSessionCommand = makeFn(
   'AggregateSessionChain.admitAggregateSessionCommand',
 )(function* (props: {
   command: typeof EncodedActorAggregateCommandSchema.Type;
-  admission: Extract<IAggregateActorSessionConnectionState, { phase: 'live' }>;
+  admission: Extract<IAggregateSessionConnectionState, { phase: 'live' }>;
   capabilities: IAggregateConnectionCapabilities;
   key: Extract<IAggregateProjectionKey, { actorName: string }>;
 }) {

@@ -145,8 +145,9 @@ export class ServiceChain
         const predecessor =
           spec.services[this.key.serviceName]?.releases[props.serviceVersion]
             ?.branchFrom;
-        if (predecessor === undefined)
+        if (predecessor === undefined) {
           return yield* makeZerospinError('service-branch-predecessor-missing');
+        }
         const { replaySubscribers } = this.schema;
         const subscriber = this.db
           .select()
@@ -154,8 +155,9 @@ export class ServiceChain
           .where(eq(replaySubscribers.serviceVersion, props.serviceVersion))
           .get();
         const minimumServiceIndex = subscriber?.pendingBranchFloor;
-        if (minimumServiceIndex == null)
+        if (minimumServiceIndex == null) {
           return yield* makeZerospinError('service-branch-import-not-pending');
+        }
         const compactedThrough =
           this.db.select().from(this.schema.finalizedPosition).get()
             ?.compactedThroughIndex ?? 0;
@@ -304,7 +306,12 @@ export class ServiceChain
           getRepo: getServiceVersionChain,
         }),
       ),
-    getRepo: getServiceVersionRepo,
+    openReceiver: (key, source) =>
+      getServiceVersionRepo({ key }).pipe(
+        Effect.flatMap(repo =>
+          Effect.promise(() => repo.replayCommandsFanoutSubscriber(source)),
+        ),
+      ),
   });
 
   get replayCommandsFanout(): IFanoutQueue<
@@ -453,7 +460,7 @@ export class ServiceChain
           delivery.continuationFailure === undefined &&
           Reflect.get(this.env, 'ZEROSPIN_HOSTED_SERVICE_BUILDS') === true
         ) {
-          const catalog = this.env.SYSTEM_REPO.getByName(this.key.systemId);
+          const catalog = this.env.SYSTEM_REPO.getByName('system');
           const release = {
             serviceName: this.key.serviceName,
             serviceVersion: prepared.ownerVersion,
@@ -867,8 +874,9 @@ export class ServiceChain
           );
         const spec = yield* getSystemSpec(this.key.systemId);
         const releases = spec.services[this.key.serviceName]?.releases ?? {};
-        if (releases[serviceVersion]?.branchFrom === undefined)
+        if (releases[serviceVersion]?.branchFrom === undefined) {
           return yield* makeZerospinError('service-branch-predecessor-missing');
+        }
         yield* this.#replayCommandsFanout.producerLease;
         yield* Effect.try({
           try: () =>
@@ -922,6 +930,7 @@ export class ServiceChain
   override onAlarm(): Promise<void> {
     return runWorkerPromise(runWorkerInvocation(this.recoveryRegistry.run()));
   }
+
   async readPredecessorHistoryPage(props: {
     serviceVersion: number;
     afterIndex: number;

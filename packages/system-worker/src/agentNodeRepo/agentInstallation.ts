@@ -2,9 +2,8 @@ import type {
   IAggregateAgentRelease,
   IServiceAgentRelease,
 } from '@zerospin/core/agent/types';
-import type { IAgentRegistry } from '@zerospin/core/system/types';
+import type { IAgentRegistry, ISystem } from '@zerospin/core/system/types';
 import { makeZerospinError, type IZerospinError } from '@zerospin/error';
-import config from 'config';
 import * as Effect from 'effect/Effect';
 
 export function aggregateAgentReleaseInstallation(
@@ -35,22 +34,28 @@ function resolveSelectedInstallation<A, B>(
   return Effect.succeed(installation(agent));
 }
 
-export function getAggregateAgentInstallation(key: {
-  aggregateName: string;
-  agentName: string;
-}) {
+export function getAggregateAgentInstallation(
+  key: {
+    aggregateName: string;
+    agentName: string;
+  },
+  system: ISystem,
+) {
   return resolveSelectedInstallation(
-    config.system.aggregateAgents[key.aggregateName]?.[key.agentName],
+    system.aggregateAgents[key.aggregateName]?.[key.agentName],
     aggregateAgentReleaseInstallation,
   );
 }
 
-export function getServiceAgentInstallation(key: {
-  serviceName: string;
-  agentName: string;
-}) {
+export function getServiceAgentInstallation(
+  key: {
+    serviceName: string;
+    agentName: string;
+  },
+  system: ISystem,
+) {
   return resolveSelectedInstallation(
-    config.system.serviceAgents[key.serviceName]?.[key.agentName],
+    system.serviceAgents[key.serviceName]?.[key.agentName],
     serviceAgentReleaseInstallation,
   );
 }

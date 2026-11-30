@@ -22,7 +22,7 @@ interface IOwnerReleaseEntrypoint {
   frameworkMain: string;
   source: IReleaseSource;
   release: IOwnerRelease;
-  host: Pick<IOwnerReleaseWorkerConfig, 'systemId' | 'systemName'>;
+  host: Pick<IOwnerReleaseWorkerConfig, 'systemName'>;
 }
 
 export function readPredecessorRelease(
@@ -59,7 +59,6 @@ export function makeOwnerReleaseEntrypoint({
     `import { ${factory} } from ${JSON.stringify(frameworkMain)};`,
     `import { ${JSON.stringify(source.exportName)} as release } from ${JSON.stringify(source.modulePath)};`,
     `const { ${worker}, ${durableObjects} } = ${factory}(release, {`,
-    `  systemId: ${JSON.stringify(host.systemId)},`,
     `  systemName: ${JSON.stringify(host.systemName)},`,
     '  systemSpecHash: env.ZEROSPIN_SYSTEM_SPEC_HASH,',
     '  telemetry: env.ZEROSPIN_TELEMETRY,',
@@ -76,7 +75,7 @@ export async function prepareOwnerReleaseWranglerConfig(
     directory: string;
     frameworkMain: string;
     stable: ReturnType<typeof makeWranglerConfig>;
-    config: Pick<ISystemConfig, 'systemId' | 'wrangler'>;
+    config: Pick<ISystemConfig, 'wrangler'>;
   },
 ) {
   const { directory, frameworkMain, stable, config, release, source } = props;
@@ -89,7 +88,6 @@ export async function prepareOwnerReleaseWranglerConfig(
       source,
       release,
       host: {
-        systemId: config.systemId,
         systemName: stable.vars.ZEROSPIN_SYSTEM_NAME,
       },
     }),

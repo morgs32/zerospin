@@ -37,7 +37,6 @@ export class ServiceActorVersionChain extends makeMigratableDORepo(
   Server<Cloudflare.Env>,
   {
     repoType: 'ServiceActorVersionChain',
-    getConfiguredSystemId: authoredReleaseRepoRuntime.getConfiguredSystemId,
     getSystemSpecHash: authoredReleaseRepoRuntime.getSystemSpecHash,
     get managedRuntime() {
       return authoredReleaseRepoRuntime.managedRuntime;

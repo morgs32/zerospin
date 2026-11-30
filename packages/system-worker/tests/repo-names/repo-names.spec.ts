@@ -134,7 +134,6 @@ it('keeps original Service delivery off shared release handles', () => {
 it('places Repo namespaces on the configured System, owner and Agent Workers', async () => {
   const config = makeConfig({
     system: makeSystem({ name: 'bindings', aggregates: {} }),
-    systemId: 'sys_bindings',
   });
   const bindings = [
     { name: 'SYSTEM_REPO', class_name: 'SystemRepo' },
@@ -232,12 +231,11 @@ it('places Repo namespaces on the configured System, owner and Agent Workers', a
       );
       expect(generated.vars).toEqual({
         ZEROSPIN_ENVIRONMENT: environment,
-        ZEROSPIN_SYSTEM_ID: 'sys_bindings',
         ZEROSPIN_SYSTEM_NAME: 'bindings',
         ...(environment === 'production'
           ? {
               ZEROSPIN_SYSTEM_SPEC_HASH: '',
-              ZEROSPIN_STORAGE_LAYOUT: 'release-owned-v2',
+              ZEROSPIN_STORAGE_LAYOUT: 'checkpointed-agents-v1',
             }
           : {}),
       });
@@ -252,7 +250,6 @@ it('places Repo namespaces on the configured System, owner and Agent Workers', a
           name: 'test--bindings--aggregate--account--purchases',
           localBindings: aggregateAgentBindings,
           main: './purchases.js',
-          configModulePath: './purchases.config.js',
           application: undefined,
         });
         const agentNamespaces = bindings.filter(binding =>
@@ -317,10 +314,10 @@ it('places Repo namespaces on the configured System, owner and Agent Workers', a
             owned.map(binding => binding.class_name).sort(),
           );
           expect(owner.services).toContainEqual({
-            binding: 'ZEROSPIN_AGENT_PROJECTION_DELIVERY',
+            binding: 'INSTANCE_ROUTER',
             service: generated.name,
-            entrypoint: 'AgentProjectionDelivery',
-            props: { systemId: 'sys_bindings', ...release },
+            entrypoint: 'InstanceRouter',
+            props: release,
           });
           expect(owner.vars.ZEROSPIN_OWNER_RELEASE).toEqual(release);
           expect(owner).not.toHaveProperty('alias.config');
@@ -340,7 +337,6 @@ it('adds application Wrangler bindings without replacing framework configuration
   };
   const config = makeConfig({
     system: makeSystem({ name: 'bindings', aggregates: {} }),
-    systemId: 'sys_bindings',
     wrangler,
   });
   const props = {
@@ -405,7 +401,7 @@ it('rejects routing settings in application Wrangler configuration', () => {
     ['workers_dev', { workers_dev: false }],
     ['preview_urls', { preview_urls: false }],
   ] as const) {
-    const config = makeConfig({ system, systemId: 'sys_bindings', wrangler });
+    const config = makeConfig({ system, wrangler });
     expect(() =>
       makeWranglerConfig({
         config,
@@ -1198,7 +1194,7 @@ describe('Complete SystemSpec', () => {
         },
       ]),
     ).toThrow(/canonical/);
-    const config = makeConfig({ system, systemId: 'sys_actorMetadata' });
+    const config = makeConfig({ system });
     expect(
       Schema.is(ZerospinConfigSchema)({
         ...config,
@@ -1253,7 +1249,6 @@ describe('Complete SystemSpec', () => {
     const agent = {
       name: 'reviewer',
       agentVersion: 99,
-      sessionName: 'reviewer',
       selectionSemantics: 'selected-rows',
       models: Object.fromEntries(
         Object.keys(release.models).map(name => [
@@ -1345,7 +1340,6 @@ describe('Complete SystemSpec', () => {
       serviceVersion: 2,
       agentName: 'invalid',
       agentVersion: 1,
-      sessionName: 'invalid',
       db: actor.db,
       selections: {},
       contracts: {
@@ -1617,9 +1611,6 @@ describe('SDK query responses', () => {
           acceptSystemSpec: unexpected,
           getExecutingWorkerVersion: unexpected,
           makeSystemSpec: unexpected,
-          openAggregateAgentSession: unexpected,
-          openServiceAgentSession: unexpected,
-          getAgentAggregateIds: unexpected,
         };
         const commands: { payload: string }[] = [];
         const serviceCommands: { payload: string }[] = [];
@@ -1854,9 +1845,6 @@ it.effect(
         acceptSystemSpec: unexpected,
         getExecutingWorkerVersion: unexpected,
         makeSystemSpec: unexpected,
-        openAggregateAgentSession: unexpected,
-        openServiceAgentSession: unexpected,
-        getAgentAggregateIds: unexpected,
       };
       const run = seedFn({ cwd, filePath: './src/zerospin/seeds.ts' }).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),

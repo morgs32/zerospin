@@ -1,12 +1,10 @@
 import { describe, expect, it } from '@effect/vitest';
-import { makeAgentSessionHost } from '@zerospin/browser/agentNodeBrowser/makeAgentSessionHost';
 import { makeMockAggregateSession } from '@zerospin/browser/makeMockAggregateSession';
 import { makeMockServiceSession } from '@zerospin/browser/makeMockServiceSession';
 import { makeSessionLifecycle } from '@zerospin/browser/makeSessionLifecycle';
 import { makeSessionLifetime } from '@zerospin/browser/sessionLifecycle/SessionLifetime';
 import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
 import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
-import { makeAggregateActorRelease } from '@zerospin/core/aggregateActor/make/makeAggregateActorRelease/makeAggregateActorRelease';
 import type { IAggregateNodeCommand } from '@zerospin/core/AggregateNode/types';
 import { aggregateSessionRepoDbConfig } from '@zerospin/core/aggregateSession/aggregateSessionRepoDbConfig';
 import { makeInitializedAggregateSession } from '@zerospin/core/aggregateSession/makeInitializedAggregateSession';
@@ -49,12 +47,7 @@ import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
 import { makeSystemHarness } from '@zerospin/core/testing/systemHarness/makeSystemHarness';
 import { makeZerospinError } from '@zerospin/error';
 import { makeTelemetryCollector } from '@zerospin/logger';
-import {
-  CuidFactory,
-  makeAbbreviationIdSchema,
-  primitives,
-  type IAnyTables,
-} from '@zerospin/shapes';
+import { CuidFactory, primitives, type IAnyTables } from '@zerospin/shapes';
 import { sql } from 'drizzle-orm';
 import * as Cause from 'effect/Cause';
 import * as Context from 'effect/Context';
@@ -352,8 +345,9 @@ describe('Native transaction rehearsal', () => {
             return yield* Effect.failCause(rejectedCause);
           }),
         ).pipe(Effect.exit);
-        if (Exit.isSuccess(rejected))
+        if (Exit.isSuccess(rejected)) {
           throw new Error('Expected rehearsal rejection');
+        }
         expect(rejected.cause.reasons.map(reason => reason._tag)).toEqual([
           'Fail',
           'Die',
@@ -383,8 +377,9 @@ describe('Native transaction rehearsal', () => {
         const intercepted = vi
           .spyOn(db.$client.sqlite3, 'statements')
           .mockImplementation((connection, statementSql, options) => {
-            if (statementSql.trim().toLowerCase() === 'rollback')
+            if (statementSql.trim().toLowerCase() === 'rollback') {
               throw rollbackFailure;
+            }
             return statements(connection, statementSql, options);
           });
         yield* Effect.addFinalizer(() =>
@@ -396,8 +391,9 @@ describe('Native transaction rehearsal', () => {
         const rejected = yield* rehearse(db, () =>
           Effect.fail(new Error('evaluation rejected')),
         ).pipe(Effect.exit);
-        if (Exit.isSuccess(rejected))
+        if (Exit.isSuccess(rejected)) {
           throw new Error('Expected rollback failure');
+        }
         expect(Cause.squash(rejected.cause)).toMatchObject({
           code: 'drizzle-transaction-failed',
           cause: expect.stringContaining('rollback refused'),
@@ -1165,70 +1161,40 @@ describe('Session lifetime ownership', () => {
       }),
   );
 
-  it.effect(
-    'reinitializes Mock replicas and the browser Agent host after complete disposal',
-    () =>
-      Effect.promise(async () => {
-        const aggregate = makeMockAggregateSession({
-          definition: gameSessionDefinition,
-          claims: {
-            userId: 'player',
-            aggregateId: 'game-lifetime',
-            instanceId: 'game_lifetime',
-          },
-        });
-        const service = makeMockServiceSession({
-          definition: catalogSessionDefinition,
-          claims: Schema.decodeUnknownSync(
-            catalogSessionDefinition.claimsSchema,
-          )({
+  it.effect('reinitializes Mock replicas after complete disposal', () =>
+    Effect.promise(async () => {
+      const aggregate = makeMockAggregateSession({
+        definition: gameSessionDefinition,
+        claims: {
+          userId: 'player',
+          aggregateId: 'game-lifetime',
+          instanceId: 'game_lifetime',
+        },
+      });
+      const service = makeMockServiceSession({
+        definition: catalogSessionDefinition,
+        claims: Schema.decodeUnknownSync(catalogSessionDefinition.claimsSchema)(
+          {
             userId: 'user_lifetime',
-          }),
-        });
-        const disposeNode = vi.fn();
-        const agent = makeAgentSessionHost({
-          layer: undefined,
-          bootstrap: ({ store }) =>
-            Effect.sync(() => {
-              store.setState({
-                status: 'ready',
-                node: {
-                  sessionId: Schema.decodeUnknownSync(
-                    makeAbbreviationIdSchema('sesn'),
-                  )('sesn_lifetime'),
-                  revoke: () => {},
-                  dispose: disposeNode,
-                },
-              });
-            }),
-        });
-        try {
-          for (const session of [aggregate, service]) {
-            await session.initialize();
-            const before = session.store.getState().initialized;
-            expect(before).not.toBeNull();
-            const disposed = session.dispose();
-            expect(session.store.getState().initialized).toBeNull();
-            await disposed;
-            await session.initialize();
-            expect(session.store.getState().initialized).not.toBeNull();
-            expect(session.store.getState().initialized).not.toBe(before);
-          }
-          await agent.initialize();
-          expect(agent.store.getState().node).not.toBeNull();
-          await agent.dispose();
-          expect(agent.store.getState().node).toBeNull();
-          await agent.initialize();
-          expect(agent.store.getState().node).not.toBeNull();
-        } finally {
-          await Promise.all([
-            aggregate.dispose(),
-            service.dispose(),
-            agent.dispose(),
-          ]);
+          },
+        ),
+      });
+      try {
+        for (const session of [aggregate, service]) {
+          await session.initialize();
+          const before = session.store.getState().initialized;
+          expect(before).not.toBeNull();
+          const disposed = session.dispose();
+          expect(session.store.getState().initialized).toBeNull();
+          await disposed;
+          await session.initialize();
+          expect(session.store.getState().initialized).not.toBeNull();
+          expect(session.store.getState().initialized).not.toBe(before);
         }
-        expect(disposeNode).toHaveBeenCalledTimes(2);
-      }),
+      } finally {
+        await Promise.all([aggregate.dispose(), service.dispose()]);
+      }
+    }),
   );
 });
 
@@ -1503,8 +1469,9 @@ describe('Fresh harness commands', () => {
             payload: { ...base.payload, weight: 1.5 },
           }),
         );
-        if (Exit.isSuccess(invalidScalar))
+        if (Exit.isSuccess(invalidScalar)) {
           throw new Error('Expected invalid integer payload');
+        }
         expect(Cause.squash(invalidScalar.cause)).toMatchObject({
           code: 'encode-command-payload-failed',
         });

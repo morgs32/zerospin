@@ -5,7 +5,7 @@ import { VersionSchema } from '../declaration/VersionSchema.ts';
 import { sha256 } from '../utils/sha256.ts';
 
 /** SystemWorker layout with release-owned histories and version-bound Agent admission. */
-export const SYSTEM_WORKER_STORAGE_LAYOUT = 'release-owned-v2';
+export const SYSTEM_WORKER_STORAGE_LAYOUT = 'checkpointed-agents-v1';
 export const OWNER_RELEASE_BINDING_PREFIX = 'ZEROSPIN_RELEASE_';
 export const VERIFY_OWNER_RELEASE_BINDING_PATH =
   '/__zerospin/verify-owner-release-binding';

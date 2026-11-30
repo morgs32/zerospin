@@ -9,7 +9,6 @@ import { executeAggregateCommand } from './executeAggregateCommand/executeAggreg
 import { executeAggregateQuery } from './executeAggregateQuery/executeAggregateQuery.js';
 import { executeServiceCommand } from './executeServiceCommand/executeServiceCommand.js';
 import { executeServiceQuery } from './executeServiceQuery/executeServiceQuery.js';
-import { getAgentAggregateIds } from './getAgentAggregateIds/getAgentAggregateIds.js';
 import { getExecutingWorkerVersion } from './getExecutingWorkerVersion/getExecutingWorkerVersion.js';
 import { getRepoRegistrations } from './getRepoRegistrations/getRepoRegistrations.js';
 import { getRepoTableRows } from './getRepoTableRows/getRepoTableRows.js';
@@ -17,16 +16,11 @@ import { healthcheck } from './healthcheck/healthcheck.js';
 import { initialize } from './initialize/initialize.js';
 import { Initialized } from './Initialized.js';
 import { makeSystemSpec } from './makeSystemSpec/makeSystemSpec.js';
-import { openAggregateAgentSession } from './openAggregateAgentSession/openAggregateAgentSession.js';
-import { openServiceAgentSession } from './openServiceAgentSession/openServiceAgentSession.js';
 import { preflightDeployment } from './preflightDeployment/preflightDeployment.js';
 
 /** Deployment-scoped system capability. All public calls use schema-backed method definitions. */
 export class SystemApi
   extends makeRpcApi('SystemApi', {
-    openAggregateAgentSession,
-    openServiceAgentSession,
-    getAgentAggregateIds,
     healthcheck,
     initialize,
     executeServiceQuery,

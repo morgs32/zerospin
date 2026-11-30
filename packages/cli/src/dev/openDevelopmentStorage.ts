@@ -2,10 +2,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import {
-  DevelopmentHistorySchema,
-  type IDevelopmentHistory,
-} from '@zerospin/core/Node/DevelopmentHistorySchema';
+import { LocalDevelopmentHistorySchema } from '@zerospin/core/Node/DevelopmentHistorySchema';
 import * as Schema from 'effect/Schema';
 
 import {
@@ -13,11 +10,11 @@ import {
   resolveSharedDevelopmentR2,
 } from './sharedDevelopmentR2.js';
 
-const workerLayout = 'deployed-workers-v1';
+const workerLayout = 'checkpointed-agents-v1';
 const decodeStoredHistory = Schema.decodeUnknownSync(
   Schema.fromJsonString(
     Schema.Struct({
-      ...DevelopmentHistorySchema.fields,
+      ...LocalDevelopmentHistorySchema.fields,
       workerLayout: Schema.optional(Schema.Unknown),
     }),
   ),
@@ -26,7 +23,7 @@ const historyDirectoryName = '.zerospin-histories';
 
 async function readDevelopmentHistory(
   generation: string,
-): Promise<IDevelopmentHistory> {
+): Promise<typeof LocalDevelopmentHistorySchema.Type> {
   const { workerLayout: storedLayout, ...history } = decodeStoredHistory(
     await fs.readFile(path.join(generation, 'history.json'), 'utf8'),
   );
@@ -55,8 +52,8 @@ async function requireStorageDirectory(directory: string): Promise<void> {
 /** Publish a fully written history with one rename. Concurrent opens adopt the same winner. */
 async function publishHistory(
   directory: string,
-  previous: IDevelopmentHistory | undefined,
-  systemId: string,
+  previous: typeof LocalDevelopmentHistorySchema.Type | undefined,
+  systemName: string,
   sharedR2Directory?: string,
 ) {
   const replaced =
@@ -64,8 +61,8 @@ async function publishHistory(
   const generation = path.join(directory, String(replaced.length));
   const staged = await fs.mkdtemp(path.join(directory, 'preparing-'));
   try {
-    const history: IDevelopmentHistory = {
-      systemId,
+    const history: typeof LocalDevelopmentHistorySchema.Type = {
+      systemName,
       id: randomUUID(),
       replaced,
     };
@@ -92,7 +89,7 @@ async function publishHistory(
   }
   const history = await readDevelopmentHistory(generation);
   if (
-    history.systemId !== systemId ||
+    history.systemName !== systemName ||
     history.replaced.length !== replaced.length ||
     history.replaced.some((id, index) => id !== replaced[index])
   ) {
@@ -142,12 +139,14 @@ async function retirePrevious(
 /** Only an explicit clean selects a new data directory. Ordinary launches adopt the last published history. */
 export async function openDevelopmentStorage({
   root,
-  systemId,
+  workerName,
+  systemName,
   clean,
   sharedR2Root,
 }: {
   root: string;
-  systemId: string;
+  workerName: string;
+  systemName: string;
   clean: boolean;
   sharedR2Root: string | undefined;
 }) {
@@ -169,6 +168,21 @@ export async function openDevelopmentStorage({
   );
   const generation = path.join(directory, String(revision));
   if (revision < 0) {
+    // A shared --state-dir may contain other Systems. Match this Worker's actual namespace.
+    const namespace = `v3/do/${workerName}-SystemRepo`;
+    const parent = path.dirname(root);
+    const oldNamespaces = fs.glob(
+      [
+        `sys_*/${namespace}`,
+        `sys_*/${historyDirectoryName}/*/storage/${namespace}`,
+      ],
+      { cwd: parent },
+    );
+    for await (const existing of oldNamespaces) {
+      throw new Error(
+        `Existing System storage at ${path.join(parent, existing)} uses the previous Worker layout. Select a fresh --state-dir or reset this Instance explicitly.`,
+      );
+    }
     if (
       (await readDirectory(root)).some(name => name !== historyDirectoryName)
     ) {
@@ -188,7 +202,7 @@ export async function openDevelopmentStorage({
     revision < 0 ? undefined : await readDevelopmentHistory(generation);
   if (
     existingHistory !== undefined &&
-    (existingHistory.systemId !== systemId ||
+    (existingHistory.systemName !== systemName ||
       existingHistory.replaced.length !== revision)
   ) {
     throw new Error(
@@ -200,7 +214,7 @@ export async function openDevelopmentStorage({
       ? undefined
       : await resolveSharedDevelopmentR2(root, sharedR2Root);
   let history =
-    existingHistory ?? (await publishHistory(directory, undefined, systemId));
+    existingHistory ?? (await publishHistory(directory, undefined, systemName));
   const readStoragePath = async (generation: number) => {
     const persistPath =
       generation === 0
@@ -217,7 +231,7 @@ export async function openDevelopmentStorage({
     history = await publishHistory(
       directory,
       history,
-      systemId,
+      systemName,
       sharedR2Directory,
     );
     persistPath = await readStoragePath(history.replaced.length);

@@ -7,10 +7,7 @@ import type { Connection } from 'partyserver';
 
 import type { IAggregateProjectionKey } from '../../aggregateProjection/resolveAggregateProjectionView.js';
 import type { IAggregateConnectionCapabilities } from '../connectionCapabilities.js';
-import type {
-  IAggregateActorSessionConnectionState,
-  IAggregateSessionConnectionState,
-} from '../connectionState.js';
+import type { IAggregateSessionConnectionState } from '../connectionState.js';
 import { disposeConnection } from '../disposeConnection.js';
 
 import { admitAggregateSessionCommand } from './admitAggregateSessionCommand.js';
@@ -20,7 +17,7 @@ export const admitAggregateSocketCommand = makeFn(
   'AggregateSessionChain.admitAggregateSocketCommand',
 )(function* (props: {
   connection: Connection<IAggregateSessionConnectionState>;
-  admission: Extract<IAggregateActorSessionConnectionState, { phase: 'live' }>;
+  admission: Extract<IAggregateSessionConnectionState, { phase: 'live' }>;
   capabilities: IAggregateConnectionCapabilities;
   command: Extract<
     IAggregateSocketClientMessage,

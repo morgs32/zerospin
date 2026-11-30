@@ -182,13 +182,12 @@ export function makeWranglerConfig(
     'ZEROSPIN_ENVIRONMENT',
     'ZEROSPIN_LOCAL_DEVELOPMENT',
     'ZEROSPIN_DEV_HISTORY',
-    'ZEROSPIN_SYSTEM_ID',
     'ZEROSPIN_SYSTEM_NAME',
     'ZEROSPIN_SYSTEM_SPEC_HASH',
     'ZEROSPIN_STORAGE_LAYOUT',
     'ZEROSPIN_TELEMETRY',
     'ZEROSPIN_AGENT_WORKER',
-    'ZEROSPIN_AGENT_PROJECTION_DELIVERY',
+    'INSTANCE_ROUTER',
     'ZEROSPIN_VERSION_METADATA',
     'ZEROSPIN_DEPLOYMENT_BOOTSTRAP',
     'ZEROSPIN_OWNER_RELEASE',
@@ -271,7 +270,6 @@ export function makeWranglerConfig(
         ? wrangler.vars
         : {}),
       ZEROSPIN_ENVIRONMENT: environment,
-      ZEROSPIN_SYSTEM_ID: config.systemId,
       ZEROSPIN_SYSTEM_NAME: config.system.name,
       ...(environment === 'production'
         ? { ZEROSPIN_SYSTEM_SPEC_HASH: '' }
@@ -333,16 +331,12 @@ export function makeOwnerReleaseWranglerConfig(props: {
     ...application,
     services: [
       ...(Array.isArray(application?.services) ? application.services : []),
-      ...(stable.vars.ZEROSPIN_ENVIRONMENT === 'dev'
-        ? []
-        : [
-            {
-              binding: 'ZEROSPIN_AGENT_PROJECTION_DELIVERY',
-              service: stable.name,
-              entrypoint: 'AgentProjectionDelivery',
-              props: { systemId: stable.vars.ZEROSPIN_SYSTEM_ID, ...release },
-            },
-          ]),
+      {
+        binding: 'INSTANCE_ROUTER',
+        service: stable.name,
+        entrypoint: 'InstanceRouter',
+        props: release,
+      },
     ],
     name: getOwnerReleaseWorkerName(stable.name, release),
     main,
@@ -398,10 +392,9 @@ export function makeAgentWranglerConfig(props: {
   main: string;
   name: string;
   localBindings: typeof aggregateAgentBindings;
-  configModulePath: string;
   application: ISystemConfig['wrangler'];
 }) {
-  const { stable, main, configModulePath, application } = props;
+  const { stable, main, application } = props;
   const { localBindings } = props;
   return {
     ...stable,
@@ -409,7 +402,9 @@ export function makeAgentWranglerConfig(props: {
     services: Array.isArray(application?.services) ? application.services : [],
     name: props.name,
     main,
-    alias: { config: path.resolve(configModulePath) },
+    alias: undefined,
+    no_bundle: true,
+    minify: false,
     workers_dev: false,
     preview_urls: false,
     vars: {

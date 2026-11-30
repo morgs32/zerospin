@@ -1,6 +1,7 @@
 import { ServiceAgentNodeRepo } from '@zerospin/agent-worker/AgentNodeRepos';
 import { makeAgentCommandRef } from '@zerospin/core/agent/makeAgentCommandRef';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
+import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import { evictDurableObject, reset, runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { sql } from 'drizzle-orm';
@@ -37,17 +38,17 @@ type IRegistration = Parameters<SystemRepo['registerRepo']>[0];
 const rootControl = 'service-agent-test/';
 const admissionFault = rootControl + 'admission-fault';
 const ownerKey = {
-  systemId: 'sys_servicePublication',
+  systemId: getInstanceSystemId(),
   serviceName: 'agentReservations',
   serviceVersion: 1,
 };
 const now = Date.UTC(2030, 0, 1);
 const node = () =>
   env.SERVICE_AGENT_NODE_REPO.getByName(
-    'sanr_sys_servicePublication/agentReservations/serviceExpiry',
+    `sanr_${getInstanceSystemId()}/agentReservations/serviceExpiry`,
   );
 const source = () =>
-  env.SERVICE_CHAIN.getByName('sc_sys_servicePublication/agentReservations');
+  env.SERVICE_CHAIN.getByName(`sc_${getInstanceSystemId()}/agentReservations`);
 async function awaitOwnerCommandResult(serviceIndex: number) {
   const repo = await Effect.runPromise(
     getServiceVersionRepo({ key: ownerKey }),
@@ -68,11 +69,9 @@ beforeEach(async () => {
   const spec = makeSystemSpec({ system });
   const acceptance = env.AGENT_TEST_SYSTEM_REPO
     ? await env.AGENT_TEST_SYSTEM_REPO.getByName(
-        'sys_servicePublication',
+        'system',
       ).acceptFixtureSystemSpec(spec)
-    : await env.SYSTEM_REPO.getByName(
-        'sys_servicePublication',
-      ).registerSystemSpec({
+    : await env.SYSTEM_REPO.getByName('system').registerSystemSpec({
         spec,
       });
   expect(acceptance.result).toMatchObject({ _tag: 'Success' });
@@ -113,11 +112,38 @@ async function firstAdmission() {
   return input;
 }
 
+function projection() {
+  const agentVersion =
+    system.serviceAgents.agentReservations.serviceExpiry.active;
+  if (agentVersion === undefined) throw new Error('No selected Agent');
+  return env.SERVICE_AGENT_VERSION_REPO.getByName(
+    Effect.runSync(
+      serviceAgentVersionRepoNameUtils.makeName({
+        ...ownerKey,
+        agentName: 'serviceExpiry',
+        agentVersion,
+      }),
+    ),
+  );
+}
+
+async function finishScheduledInitialization() {
+  const repo = projection();
+  const owner = await Effect.runPromise(
+    getServiceVersionChain({ key: ownerKey }),
+  );
+  await repo.onAlarm();
+  await owner.onAlarm();
+  await repo.onAlarm();
+  await node().onAlarm();
+}
+
 async function initialize() {
   const result = await node().initialize();
   if (result.result._tag === 'Failure') {
     throw new Error(JSON.stringify(result.result.failure));
   }
+  await finishScheduledInitialization();
   return result;
 }
 async function state() {
@@ -153,7 +179,7 @@ async function invoke(
   const index = ++position;
   const admitted = await source().admitFromServiceChain({
     source: {
-      systemId: 'sys_servicePublication',
+      systemId: getInstanceSystemId(),
       serviceName: 'agentReservations',
     },
     position: { sourceIndex: index, operationIndex: 0 },
@@ -206,11 +232,8 @@ it('applies structured selection changes to the Agent view and wake schedule', a
   expect((await state()).wakes).toEqual([]);
   const published = publication.mock.calls.flatMap(([page]) => page.commands);
   expect(
-    published.find(command => command.id === 'cmd_agent_1')?.delta,
-  ).toEqual({
-    upserted: [],
-    deleted: [],
-  });
+    published.find(command => command.id === 'cmd_agent_1'),
+  ).toBeUndefined();
   expect(
     published.find(command => command.id === 'cmd_agent_2')?.delta,
   ).toMatchObject({
@@ -289,8 +312,7 @@ it('completes Agent wake delivery through ServiceChain and the addressed owner r
   vi.restoreAllMocks();
   await change('arv_1', Date.now() - 1);
   expect(
-    (await env.SYSTEM_REPO.getByName('sys_servicePublication').initialize())
-      .result,
+    (await env.SYSTEM_REPO.getByName('system').initialize()).result,
   ).toMatchObject({ _tag: 'Success', success: [] });
   await expect
     .poll(
@@ -319,7 +341,7 @@ it('completes Agent wake delivery through ServiceChain and the addressed owner r
 
 it('bounds pending Agent publications and resumes the offered page after Chain recovery', async () => {
   const key = {
-    systemId: 'sys_servicePublication',
+    systemId: getInstanceSystemId(),
     serviceName: 'agentReservations',
     serviceVersion: 1,
     agentName: 'serviceExpiry',
@@ -329,6 +351,7 @@ it('bounds pending Agent publications and resumes the offered page after Chain r
     Effect.runSync(serviceAgentVersionRepoNameUtils.makeName(key)),
   );
   expect((await repo.awaitStartup()).result._tag).toBe('Success');
+  await repo.onAlarm();
   const subscriber = await repo.agentVersionRepoFanoutSubscriber({
     systemId: key.systemId,
     serviceName: key.serviceName,
@@ -422,9 +445,14 @@ it('bounds pending Agent publications and resumes the offered page after Chain r
     await evictDurableObject(repo);
     publication.mockRestore();
     expect((await repo.awaitStartup()).result._tag).toBe('Success');
-    expect((await repo.synchronizeSelectedHistory()).result).toEqual({
+    await sourceHistory.onAlarm();
+    await repo.onAlarm();
+    expect(
+      (await runInDurableObject(repo, instance => instance.getNodeSnapshot()))
+        .result,
+    ).toMatchObject({
       _tag: 'Success',
-      success: 65,
+      success: { serviceIndex: 65 },
     });
     expect(
       await runInDurableObject(repo, ({ db, schema }) =>
@@ -453,12 +481,26 @@ it('bounds pending Agent publications and resumes the offered page after Chain r
   }
 }, 20000);
 
-it('processes the captured command backlog before firing an obsolete wake', async () => {
+it('waits for a published owner cancellation before firing a due wake', async () => {
   await change('arv_1', now + 1000);
-  expect((await initialize()).result).toMatchObject({ _tag: 'Success' });
+  await initialize();
+  const publish = vi
+    .spyOn(ServiceAgentVersionChain.prototype, 'appendExposedCommands')
+    .mockRejectedValue(new Error('Selected changes delayed'));
   await change('arv_1', now + 1000, 'delete');
+  const owner = await Effect.runPromise(
+    getServiceVersionChain({ key: ownerKey }),
+  );
+  expect(
+    (await owner.getEvaluatedCommandPage({ afterIndex: 0, maxIndex: 0 }))
+      .result,
+  ).toMatchObject({ _tag: 'Success', success: { lastIndex: 2 } });
   vi.mocked(Date.now).mockReturnValue(now + 1000);
-  expect(await alarm()).toBe(true);
+  expect(await alarm()).toBe(false);
+  expect((await state()).producer).toBe(0);
+  expect((await state()).wakes).toHaveLength(1);
+  publish.mockRestore();
+  await finishScheduledInitialization();
   expect((await state()).wakes).toEqual([]);
   expect((await state()).producer).toBe(0);
 }, 20000);
@@ -553,9 +595,10 @@ it('persists initialization failure, pauses alarms, and retries through System i
   expect(await alarm()).toBe(true);
   expect((await state()).initialization?.status).toBe('initializationFailed');
   expect(
-    (await env.SYSTEM_REPO.getByName('sys_servicePublication').initialize())
-      .result,
+    (await env.SYSTEM_REPO.getByName('system').initialize()).result,
   ).toMatchObject({ _tag: 'Success' });
+  expect((await state()).initialization?.status).toBe('initializing');
+  await finishScheduledInitialization();
   expect((await state()).initialization?.status).toBe('ready');
   expect((await state()).wakes.map(wake => wake.resourceId)).toEqual(['arv_1']);
 }, 20000);
@@ -590,7 +633,8 @@ it('refuses an unsupported retained Agent layout before contacting the System ca
   ).toBe(true);
 
   await evictDurableObject(node());
-  await runInDurableObject(node(), async ({ db }, ctx) => {
+  await runInDurableObject(node(), async (installed, ctx) => {
+    const { db } = installed;
     db.run(sql`ALTER TABLE producerPosition ADD COLUMN unknownCounter INTEGER`);
     await clearRootInputs('registration');
     let startup: Promise<unknown> | undefined;
@@ -600,7 +644,7 @@ it('refuses an unsupported retained Agent layout before contacting the System ca
       startup = pending;
       return pending;
     });
-    new ServiceAgentNodeRepo(ctx, env);
+    Reflect.construct(ServiceAgentNodeRepo, [ctx, env], installed.constructor);
     await expect(startup).rejects.toThrow(
       'Database table "producerPosition" differs from its declaration: column count differs',
     );
@@ -689,10 +733,8 @@ it.each(['replace', 'remove'] as const)(
   async transition => {
     const registry = system.serviceAgents.agentReservations;
     const declaration = registry.serviceExpiry;
-    const systemRepo = env.SYSTEM_REPO.getByName('sys_servicePublication');
-    const deployedCatalog = env.AGENT_TEST_SYSTEM_REPO.getByName(
-      'sys_servicePublication',
-    );
+    const systemRepo = env.SYSTEM_REPO.getByName('system');
+    const deployedCatalog = env.AGENT_TEST_SYSTEM_REPO.getByName('system');
     const register = async () => {
       expect(
         (
@@ -702,14 +744,16 @@ it.each(['replace', 'remove'] as const)(
         ).result._tag,
       ).toBe('Success');
     };
-    const reconcile = async (initializationFails = false) => {
+    const reconcile = async () => {
       await evictDurableObject(node());
       expect((await systemRepo.initialize()).result).toMatchObject({
         _tag: 'Success',
-        success: initializationFails
-          ? [expect.stringContaining('serviceExpiry')]
-          : [],
+        success: [],
       });
+      if (registry.serviceExpiry) {
+        expect((await state()).initialization?.status).toBe('initializing');
+        await finishScheduledInitialization();
+      }
     };
     await change('arv_1', now + 1000);
     await initialize();
@@ -753,7 +797,7 @@ it.each(['replace', 'remove'] as const)(
       });
       await clearRootInputs('admission');
       selector.fail = transition === 'replace';
-      await reconcile(selector.fail);
+      await reconcile();
       expect((await state()).pending).toEqual([]);
       expect(await readRootInputs<IAdmission>('admission')).toEqual([]);
       if (transition === 'remove') {
@@ -821,7 +865,7 @@ it.each(['replace', 'remove'] as const)(
               active,
             })
           ).result._tag,
-        ).toBe('Failure');
+        ).toBe(active ? 'Failure' : 'Success');
       }
       expect(
         (

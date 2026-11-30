@@ -23,9 +23,6 @@ sources:
   - path: packages/system-worker/src/aggregateProjection/makeExposedCommandOutbox.ts
     sha: 9a45098e63c73f603635988e4e05a01147ff8993
     lines: 89-104
-  - path: packages/system-worker/src/aggregateSessionChain/appendExposedCommands.ts
-    sha: 3427de62a9137ae28637611c71dbdf36adb872ba
-    lines: 42-89
   - path: packages/system-worker/src/aggregateProjection/resolveAggregateProjectionView.ts
     sha: 711c6a1ff6cb4b6297fd37cf4be976bd4ae8742f
     lines: 11-62
@@ -68,9 +65,6 @@ sources:
   - path: packages/system-worker/src/ServiceActorVersionChain/readServiceConnectionCapabilities.ts
     sha: 70f6d52dd6b53613f78c8a916f29382c39b54b00
     lines: 26-120
-  - path: packages/system-worker/src/ServiceAgentVersionChain/connection.ts
-    sha: 00f09a6dea2d9ff0c7c50306d2db5a2e901dcec7
-    lines: 44-74
   - path: packages/system-worker/src/aggregateSessionChain/onMessage/admitAggregateSessionCommand.ts
     sha: 3388e74ac71fb817aa2c3f36589ebc0370d520fc
     lines: 22-79
@@ -221,10 +215,7 @@ Their fixed history schemas initialize independently of current authored declara
 
 ## Captured snapshots and private progress
 
-Aggregate Actor snapshot requests and responses carry `actorName`, `actorVersion` and full actual `claims` directly. Aggregate Agent snapshot requests use the separate `IAggregateAgentProjectionSnapshotRequest` with `origin: IAgentOrigin`, and public Agent responses retain that Agent identity. Neither route constructs a combined Actor/Agent session-origin value.
-
-- [`types.ts:28-46`](../../../packages/system-worker/src/aggregateProjection/types.ts#L28-L46) — declares separate Actor and Agent snapshot requests.
-- [`getSnapshot.ts:40-243`](../../../packages/system-worker/src/aggregateProjection/getSnapshot/getSnapshot.ts#L40-L243) — returns direct Actor fields/private prefix or the separate Agent Origin/public snapshot.
+AggregateAgentVersionRepo and ServiceAgentVersionRepo provide the backend Node with selected resources, its owner index and the matching verified dispositionChainHash through `getNodeSnapshot()`. The Actor snapshot includes the authenticated Actor identity and claims.
 
 Snapshot procedures read current committed projection state; they do not force VersionRepo execution or source-tip replay. Aggregate snapshots use `readSelectedResourcesAndCheckpoint` to read selected resources and checkpoint N synchronously. Service snapshots use a synchronous read transaction. Pending publication drains through N after the local read, then the Chain verifies exactly N’s retained hash. A newer publication cannot relabel captured resources. For Actors the imported position is the first valid checkpoint, including zero when the source was at genesis. Actor capture additionally reads its entitled private prefix bounded by N; Agent capture returns public resources/checkpoint only.
 
@@ -240,17 +231,7 @@ Aggregate private progress first requires the requested Actor name/version to ma
 
 ## Connections, replay and disposal
 
-Actor Chains retain compact `connectionLocks` (`connectionId`, `contractVersions`, `modelNames`) after full lock admission. Aggregate Actor attachments retain full actual claims, Aggregate/session identity, issued/resumed Node and phase; Actor name/version come from the bound projection key. Aggregate Agent attachments use their separate claim-free observer schema, with Agent name/version supplied by the bound key. The declaration lock retains its existing Actor/Agent discriminator; runtime Actor identity does not use an `origin` object. Service attachments retain their explicit authenticated identity. Both Actor capability readers require their exact current release and Actor/path, full claims and available selected models/ordinary contracts. Unavailable declarations fail closed for retained or hibernated sockets without blocking pure history reads. Empty selections grant nothing. Agent capabilities derive from exact registered declarations plus trusted attachment state, without a SQL capability table or browser submission authority.
-
-- [`readAggregateConnectionCapabilities.ts:29-131`](../../../packages/system-worker/src/aggregateSessionChain/readAggregateConnectionCapabilities.ts#L29-L131) — separates retained Actor selections from Agent-derived capabilities and validates observer Node binding.
-- [`readServiceConnectionCapabilities.ts:26-120`](../../../packages/system-worker/src/ServiceActorVersionChain/readServiceConnectionCapabilities.ts#L26-L120) — checks Service identity/claims, selected model closure and exact ordinary contract versions.
-- [`connection.ts:44-74`](../../../packages/system-worker/src/ServiceAgentVersionChain/connection.ts#L44-L74) — reconstructs Service Agent capability from exact owner/Agent/session and resumed Node attachment.
-
-`SystemRepo.forwardSessionSocket` forwards the unchanged Aggregate declaration lock and actual Actor `x-zerospin-claims`; Agent forwarding keeps `x-zerospin-origin` for its Agent identity. `onConnect` validates the Actor lock against the bound Actor name/version before retaining claims in its Actor attachment. Runtime capability reads select the separate Actor or Agent schema from the bound projection key.
-
-- [`forwardSessionSocket.ts:130-148`](../../../packages/system-worker/src/SystemRepo/handleFetch/forwardSessionSocket.ts#L130-L148) — sends actual Actor claims separately from the unchanged lock and keeps the separate Agent Origin header.
-- [`onConnect.ts:44-108`](../../../packages/system-worker/src/aggregateSessionChain/onConnect/onConnect.ts#L44-L108) — validates the bound Actor lock or exact Agent Origin/lock and installs only actual Actor claims in the attachment.
-- [`connectionState.ts:10-47`](../../../packages/system-worker/src/aggregateSessionChain/connectionState.ts#L10-L47) — keeps Actor claims and claim-free Agent observer phases in separate schemas.
+AggregateActorVersionChain and ServiceActorVersionChain retain each connection's selected models and contracts. On every message they validate the Actor identity, user and claims before executing the requested socket operation. SystemRepo spends the ticket and forwards the verified headers to the addressed Actor Chain. [Socket forwarding](../../../packages/system-worker/src/SystemRepo/handleFetch/forwardSessionSocket.ts)
 
 Actor ingress validates unchanged complete command identity, claims, session, Node/push tuple and selected contract version before ordinary admission; it cannot introduce an external command. Public and private replay use independent cursors on retained history. Replay fetches immutable bounded pages asynchronously and revalidates retained authority after awaits. The final logical-head check, checkpoint/private completion and transition to live share one synchronous turn. Live delivery exposes private failure only to the exact entitled Actor/Node/session/full claims; another recipient receives null. A canonical matching command ID settles optimism even when the selected delta is empty or failure is null. The receiving Node workflow is [SessionWebSocket](../browser/SessionWebSocket.md).
 
@@ -258,9 +239,9 @@ Actor ingress validates unchanged complete command identity, claims, session, No
 - [`admitServiceSocketCommand.ts:19-88`](../../../packages/system-worker/src/ServiceActorVersionChain/onMessage/admitServiceSocketCommand.ts#L19-L88) — validates Service owner, selected contract, full claims and producer before unchanged admission.
 - [`replayAggregateSocketCommands.ts:248-290`](../../../packages/system-worker/src/aggregateSessionChain/onMessage/replayAggregateSocketCommands.ts#L248-L290) — checks retained authority and current logical head before replay-complete and live installation, without an intervening Archive await.
 
-Socket failure follows retained-history commitment and cannot undo it. Disposal reclaims Actor capability rows even if close fails; Service disposal independently attempts fencing, notice, close and deletion. Agent disposal fences attachment authority before close, so late replay cannot restore it. Activation completes socket enumeration before deleting only absent Actor rows in a transaction; enumeration failure deletes nothing, and surviving hibernated/replaying sockets keep capabilities. Cleanup never removes history.
+Socket failure follows retained-history commitment and cannot undo it. Disposal reclaims Actor capability rows even if close fails; Service disposal independently attempts fencing, notice, close and deletion. Activation completes socket enumeration before deleting only absent Actor rows in a transaction; enumeration failure deletes nothing, and surviving hibernated/replaying sockets keep capabilities. Cleanup never removes history.
 
-- [`disposeConnection.ts:16-37`](../../../packages/system-worker/src/aggregateSessionChain/disposeConnection.ts#L16-L37) — fences Actor/Agent attachments and attempts Actor SQL capability deletion even if close fails.
+- [`disposeConnection.ts:16-37`](../../../packages/system-worker/src/aggregateSessionChain/disposeConnection.ts#L16-L37) — fences Actor attachments and attempts Actor SQL capability deletion even if close fails.
 - [`disposeConnection.ts:17-35`](../../../packages/system-worker/src/ServiceActorVersionChain/disposeConnection.ts#L17-L35) — independently attempts every teardown action through nested `finally` blocks.
 - [`reconcileConnectionLocks.ts:17-27`](../../../packages/system-worker/src/aggregateSessionChain/reconcileConnectionLocks.ts#L17-L27) — collects surviving socket IDs before pruning absent rows.
 

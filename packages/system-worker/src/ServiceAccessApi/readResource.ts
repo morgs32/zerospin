@@ -1,5 +1,4 @@
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
-import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
@@ -7,6 +6,7 @@ import { requireDevelopmentSystemReady } from '../developmentHistory.js';
 import { rpcMethod, rpcRequestSchema } from '../makeRpcApi/makeRpcApi.js';
 import { getServiceVersionRepo } from '../ServiceVersionRepo/getServiceVersionRepo.js';
 import type { IServiceVersionRepo } from '../ServiceVersionRepo/types.js';
+import { getInstanceSystemId } from '../workerConfiguration/getInstanceSystemId.js';
 
 import { Initialized } from './Initialized.js';
 
@@ -34,7 +34,7 @@ export const readResource = rpcMethod({
     yield* requireDevelopmentSystemReady();
     const repo: Pick<IServiceVersionRepo, 'readActorResource'> =
       yield* getServiceVersionRepo({
-        key: { systemId: env.ZEROSPIN_SYSTEM_ID, serviceName, serviceVersion },
+        key: { systemId: getInstanceSystemId(), serviceName, serviceVersion },
       });
     return yield* Effect.promise(() =>
       repo.readActorResource({

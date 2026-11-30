@@ -125,9 +125,6 @@ export function makeSystemApi(props: { rpc: IApi<ISystemApiRpc> }) {
     acceptSystemSpec: rpc.acceptSystemSpec,
     getExecutingWorkerVersion: rpc.getExecutingWorkerVersion,
     makeSystemSpec: rpc.makeSystemSpec,
-    openAggregateAgentSession: rpc.openAggregateAgentSession,
-    openServiceAgentSession: rpc.openServiceAgentSession,
-    getAgentAggregateIds: rpc.getAgentAggregateIds,
     executeAggregateQuery: Effect.fn('SystemApi.executeAggregateQuery')(
       function* <TResult>(props: {
         aggregateName: string;

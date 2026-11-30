@@ -1,4 +1,3 @@
-import { AggregateAgentSessionSnapshotSchema } from '@zerospin/core/agent/AggregateAgentSessionSnapshotSchema';
 import { getAggregateAgentRelease } from '@zerospin/core/agent/getAgentRelease';
 import { AggregateSessionSnapshotSchema } from '@zerospin/core/aggregateSession/AggregateActorCommandSchema/AggregateActorCommandSchema';
 import type { IDb } from '@zerospin/core/drizzle/types';
@@ -23,10 +22,7 @@ import {
   resolveAggregateProjectionView,
   type IAggregateProjectionKey,
 } from '../resolveAggregateProjectionView.js';
-import type {
-  IAggregateActorProjectionSnapshotRequest,
-  IAggregateAgentProjectionSnapshotRequest,
-} from '../types.js';
+import type { IAggregateActorProjectionSnapshotRequest } from '../types.js';
 
 import { readSelectedResourcesAndCheckpoint } from './readSelectedResourcesAndCheckpoint.js';
 
@@ -170,28 +166,11 @@ export const getAgentSnapshot = Effect.fn(
 )(function* (
   props: ISnapshotProps & {
     key: Extract<IAggregateProjectionKey, { agentName: string }>;
-    requested: IAggregateAgentProjectionSnapshotRequest;
   },
 ) {
-  const { db, key, requested, publishExposedCommandsThrough } = props;
-  if (
-    requested.aggregateId !== key.aggregateId ||
-    requested.aggregateName !== key.aggregateName ||
-    !('origin' in requested) ||
-    requested.origin.kind !== 'agent' ||
-    requested.origin.agentName !== key.agentName ||
-    requested.origin.agentVersion !== key.agentVersion
-  ) {
-    return yield* makeZerospinError({
-      code: 'projection-state-owner-mismatch',
-      message: 'State request does not match the bound view',
-    });
-  }
+  const { db, key, publishExposedCommandsThrough } = props;
   const system = yield* System;
   const agent = getAggregateAgentRelease(system, key);
-  if (agent.sessionName !== requested.sessionName) {
-    return yield* makeZerospinError('agent-session-name-mismatch');
-  }
 
   const { materializationHead } = aggregateAgentProjectionDbConfig.schema;
   const { checkpoint, resources } = yield* readSelectedResourcesAndCheckpoint(
@@ -230,22 +209,10 @@ export const getAgentSnapshot = Effect.fn(
   ) {
     return yield* makeZerospinError('projection-history-checkpoint-conflict');
   }
-  return yield* Schema.decodeUnknownEffect(
-    Schema.toType(AggregateAgentSessionSnapshotSchema),
-  )({
-    environment: env.ZEROSPIN_ENVIRONMENT,
-    aggregateId: key.aggregateId,
-    aggregateName: key.aggregateName,
+  return {
+    agentVersion: key.agentVersion,
     aggregateVersion: key.aggregateVersion,
-    aggregateIndex: checkpoint.aggregateIndex,
-    dispositionChainHash: checkpoint.dispositionChainHash,
+    ...checkpoint,
     resources,
-    sessionName: requested.sessionName,
-    origin: requested.origin,
-  }).pipe(
-    mapParseError({
-      code: 'projection-state-invalid',
-      prefix: 'Invalid Agent snapshot',
-    }),
-  );
+  };
 });

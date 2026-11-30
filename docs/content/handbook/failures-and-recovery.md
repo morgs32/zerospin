@@ -160,7 +160,7 @@ Use `ContractError.schema`, `ActorError.schema`, or `AggregateError.schema` with
 
 The public wire failure is JSON. Recognition with the exact contract's codecs supplies a typed error when known while preserving the transported failure. `resolveFailure(contract, publicFailure)` and `resolveSessionFailure(release, commandName, publicFailure)` are Effects for that recognition boundary. Do not assume a decoded class instance is already present in an arbitrary stored or received JSON value.
 
-Browser command delivery and history carry `failure: PublicFailure | null`. A private refusal is disclosed only to its exact Actor name/version, full claims, Node and session. Agent observers receive public history without private command resolutions. Successful occurrences and other recipients receive `failure: null`. Confirmed command IDs settle matching pending optimism even when no rows changed; use a nonnull `aggregateIndex` or `serviceIndex` to distinguish confirmation from a pending row whose failure is also null.
+Browser command delivery and history carry `failure: PublicFailure | null`. A private refusal is disclosed only to its exact Actor name/version, full claims, Node and session. Agent VersionChains retain selected changes for their backend Nodes. Successful occurrences and other recipients receive `failure: null`. Confirmed command IDs settle matching pending optimism even when no rows changed; use a nonnull `aggregateIndex` or `serviceIndex` to distinguish confirmation from a pending row whose failure is also null.
 
 Canonical `outcome` is `{ result: Success | Failure, finalizedAt }`.
 Select its branch with `outcome.result._tag`; `finalizedAt` is outside both

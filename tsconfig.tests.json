@@ -5,6 +5,8 @@
     "module": "ESNext",
     "moduleResolution": "Bundler",
     "paths": {
+      "@zerospin/system-worker": ["./packages/system-worker/src/index.ts"],
+      "@zerospin/system-worker/*": ["./packages/system-worker/src/*"],
       "@zerospin/agent-worker/AgentNodeRepos": [
         "./packages/agent-worker/src/AgentNodeRepos.ts"
       ],

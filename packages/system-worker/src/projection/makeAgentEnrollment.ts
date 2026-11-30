@@ -1,0 +1,64 @@
+import type { IDb } from '@zerospin/core/drizzle/types';
+import type { IAnyModels } from '@zerospin/core/models/types';
+import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
+import { makeZerospinError, type IZerospinErrorJson } from '@zerospin/error';
+import type { IRpcEnvelope } from '@zerospin/logger';
+import type { AnySQLiteColumn } from 'drizzle-orm/sqlite-core';
+import * as Effect from 'effect/Effect';
+
+import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
+import {
+  importBranchPage,
+  readBranchImport,
+} from '../resourceBranch/importBranchPage.js';
+import {
+  resourceBranchDbConfig,
+  type IResourceBranchCursor,
+  type IResourceBranchPage,
+} from '../resourceBranch/resourceBranch.js';
+
+/** Retain each page locally and keep the alarm armed until both Chains acknowledge enrollment. */
+export function makeAgentEnrollment<R>(props: {
+  db: IDb;
+  models: Effect.Effect<IAnyModels, unknown, R>;
+  indexColumn: AnySQLiteColumn<{ data: number }>;
+  recoveryRegistry: IRecoveryRegistry<R>;
+  advance: () => Promise<IRpcEnvelope<boolean, IZerospinErrorJson>>;
+}) {
+  const { db, recoveryRegistry } = props;
+  const name = 'initializeAgentProjection';
+  const ready = () => readBranchImport(db).acknowledged;
+  recoveryRegistry.register(
+    name,
+    Effect.gen(function* () {
+      if (ready()) return;
+      yield* recoveryRegistry.hold(name);
+      const enrolled = yield* Effect.promise(props.advance).pipe(
+        Effect.flatMap(readRpcEnvelope),
+      );
+      if (!enrolled) return;
+      db.transaction(tx => {
+        tx.update(resourceBranchDbConfig.schema.branchImport)
+          .set({ acknowledged: true })
+          .run();
+        tx.delete(resourceBranchDbConfig.schema.resourceChangeIndex).run();
+      });
+      yield* recoveryRegistry.release(name);
+    }),
+  );
+  return {
+    start: () => (ready() ? Effect.void : recoveryRegistry.hold(name)),
+    importOwnerPage: Effect.fn('AgentVersionRepo.importOwnerPage')(function* (
+      cursor: IResourceBranchCursor | null,
+      page: IResourceBranchPage,
+    ) {
+      const models = yield* props.models;
+      importBranchPage(db, models, cursor, page, props.indexColumn);
+      return readBranchImport(db).checkpoint;
+    }),
+    requireReady: () =>
+      ready()
+        ? Effect.void
+        : Effect.fail(makeZerospinError('agent-projection-initializing')),
+  };
+}

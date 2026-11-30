@@ -1,6 +1,6 @@
 import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
-import { makeZerospinError } from '@zerospin/error';
+import { ensureZerospinError, makeZerospinError } from '@zerospin/error';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
@@ -8,6 +8,7 @@ import * as Schema from 'effect/Schema';
 import { getSystemSpec } from '../../getSystemSpec/getSystemSpec.js';
 import { rpcMethod, rpcRequestSchema } from '../../makeRpcApi/makeRpcApi.js';
 import { SystemRepos } from '../../repoServices/SystemRepos.js';
+import { getInstanceSystemId } from '../../workerConfiguration/getInstanceSystemId.js';
 import { Initialized } from '../Initialized.js';
 
 /** Check the authenticated serving System identity and retained catalog. */
@@ -17,7 +18,6 @@ export const preflightDeployment = rpcMethod({
     Schema.mutable(
       Schema.Tuple([
         Schema.Struct({
-          systemId: Schema.String,
           systemSpec: SystemSpecSchema,
         }),
       ]),
@@ -29,12 +29,11 @@ export const preflightDeployment = rpcMethod({
   },
   linked: true,
 })(
-  function* ([{ systemId, systemSpec }]) {
+  function* ([{ systemSpec }]) {
     const initialized = yield* Initialized;
     const servingSpec = yield* getSystemSpec();
     if (
-      systemId !== initialized.systemId ||
-      systemId !== env.ZEROSPIN_SYSTEM_ID ||
+      initialized.systemId !== getInstanceSystemId() ||
       systemSpec.systemName !== servingSpec.systemName
     ) {
       return yield* makeZerospinError({
@@ -49,11 +48,11 @@ export const preflightDeployment = rpcMethod({
     });
     const preflight = yield* Effect.tryPromise({
       try: () => repo.preflightDeployment(systemSpec),
-      catch: () =>
-        makeZerospinError({
+      catch: error =>
+        ensureZerospinError({
           code: 'zerospin-deployment-system-repo-unavailable',
-          message:
-            'The serving SystemRepo could not read its retained catalog.',
+          error,
+          message: `SystemRepo.preflightDeployment could not read the retained catalog. ${error instanceof Error ? error.message : String(error)}`,
         }),
     });
     const catalog = yield* readRpcEnvelope(preflight);
@@ -98,6 +97,7 @@ export const preflightDeployment = rpcMethod({
       supportsAgentVersionAdmission: true as const,
       supportsUserBoundActorStorage: true as const,
       versionId: env.ZEROSPIN_VERSION_METADATA?.id ?? null,
+      systemId: getInstanceSystemId(),
       bootstrap: env.ZEROSPIN_DEPLOYMENT_BOOTSTRAP === true,
       supportsAggregateBranchCheckpoints: true as const,
       supportsServiceBranchPaging: true as const,

@@ -2,15 +2,6 @@
 title: Browser Session Startup and SharedWorker Synchronization
 updated: 2026-11-27
 sources:
-  - path: packages/system-worker/src/ServiceAgentVersionChain/socketDelivery.ts
-    sha: 03a942e476145fd6276367346d296c26250f1139
-    lines: 1-126
-  - path: packages/system-worker/src/ServiceAgentVersionChain/replayServiceAgentSocketCommands.ts
-    sha: 136811c5dd954f89e00cfb46414eaf52ca35d831
-    lines: 1-153
-  - path: packages/system-worker/src/ServiceAgentVersionChain/connection.ts
-    sha: 00f09a6dea2d9ff0c7c50306d2db5a2e901dcec7
-    lines: 1-130
   - path: packages/system-worker/src/aggregateSessionChain/readAggregateConnectionCapabilities.ts
     sha: 354dec68077dbf334b91b27fde33b3c94a3b4f36
     lines: 26-131
@@ -77,12 +68,6 @@ sources:
   - path: packages/core/src/contracts/BrowserCommandSchema.ts
     sha: 85e55e01e88498f3f157545ec84247452444f456
     lines: 1-13
-  - path: packages/browser/src/bootstrapAggregateAgentSession.ts
-    sha: d1e05d0e74d35afafd615840a5879701a88c4a26
-    lines: 25-44
-  - path: packages/system-worker/src/SystemApi/openAggregateAgentSession/openAggregateAgentSession.ts
-    sha: bc707836e213752bf36e609d22870b15ec4b8a75
-    lines: 12-60
   - path: packages/system-worker/src/SystemRepo/handleFetch/handleFetch.ts
     sha: 405e6cd86d36f50924be18df44e0175efd9831a2
     lines: 25-71
@@ -134,9 +119,6 @@ sources:
   - path: packages/system-worker/src/ServiceActorVersionChain/onMessage/replayServiceSocketCommands.ts
     sha: 4bef3fbc0092c915143eec193e190afd7bb80c09
     lines: 100-200
-  - path: packages/system-worker/src/SystemApi/openAggregateAgentSession/resolveRegisteredAggregateAgentSelection.ts
-    sha: 24c4e78bff36d1eb7a88953fb355ef6ae907710e
-    lines: 10-58
   - path: packages/core/src/aggregateSession/installAggregateNodeView.ts
     sha: 3d77f9bbe65c81379c1bbf7a5301391947cf02cf
     lines: 61-224
@@ -149,48 +131,12 @@ sources:
   - path: packages/browser/src/makeSharedWorker.ts
     sha: fcf989b57ea27beebad2e6608e24a799db03a346
     lines: 1-57
-  - path: packages/browser/src/bootstrapServiceAgentSession.ts
-    sha: 653ff4e7eead8e25db6bb0a77d26ead97e553bc2
-    lines: 25-44
   - path: packages/core/src/AggregateNode/retainAggregateFinalTx.ts
     sha: 18f05ecd98b5daaf320d518498411a6aeec9433e
     lines: 55-140
   - path: packages/core/src/Node/makeNodeSubscriptions.ts
     sha: ba8e22cdc47ebdf9fe52e0c5e7e05cc6a50da707
     lines: 34-78
-  - path: packages/browser/src/AggregateAgentNode/AggregateAgentNodeSynchronization.ts
-    sha: a7051a98a9efbc87872b757b49bc01a439958370
-    lines: 1-76
-  - path: packages/browser/src/agentNodeBrowser/synchronizeAgentNode.ts
-    sha: aa9e923a5b0c5fb96b6090da64573c567b53a6ef
-    lines: 35-94
-  - path: packages/core/src/systemApi/OpenAggregateAgentSessionRequestSchema.ts
-    sha: 6e461b2950313544520cd61cab19bce9c708e693
-    lines: 1-14
-  - path: packages/system-worker/src/SystemApi/openServiceAgentSession/resolveRegisteredServiceAgentSelection.ts
-    sha: 604a062898ea61be0c5c939c641048fed7ebeaf0
-    lines: 1-41
-  - path: packages/system-worker/src/serviceAgent/validateServiceAgentSessionLock.ts
-    sha: 5a23c481da204532b49835345b0587fbbcb60c92
-    lines: 9-48
-  - path: packages/system-worker/src/aggregateSessionChain/resolveAgentSessionContext.ts
-    sha: 25bceeaf2c81a68f41d866a10d450c880e0f5c14
-    lines: 1-34
-  - path: packages/core/src/AggregateAgentNode/AggregateAgentNode.ts
-    sha: 1921f4c2f77369953a6896f9467efb5d78ae2b84
-    lines: 142-335
-  - path: packages/core/src/ServiceAgentNode/ServiceAgentNode.ts
-    sha: a93e7f9bc6b8a51d5d373720011564ca8f5902af
-    lines: 135-326
-  - path: packages/system-worker/src/SystemApi/openServiceAgentSession/openServiceAgentSession.ts
-    sha: 38e1a08985a070f4d0e71fcb28a2d4bdb54aa633
-    lines: 12-54
-  - path: packages/core/src/systemApi/OpenServiceAgentSessionRequestSchema.ts
-    sha: 7f06f36166182a461c334bc590288e811b334027
-    lines: 1-13
-  - path: packages/browser/src/agentNodeBrowser/makeAgentSessionHost.ts
-    sha: 7de77a5562133a4419665d1a6e0ffcd89125e8dc
-    lines: 75-113
   - path: packages/system-worker/src/aggregateSessionChain/connectionState.ts
     sha: 1d504c5fc6189d7e3e82c181de61cc8ac59fe097
     lines: 5-54
@@ -263,25 +209,7 @@ Sign-out advances the origin's login revision and clears all resume references. 
 
 The returned ticket is a random secret; SystemRepo retains four required columns:
 `ticketHash`, `sessionFamily`, typed `admission` and a thirty-second `expiresAt`.
-Aggregate Actor, Aggregate Agent, Service Actor and Service Agent admissions share
-this ticket owner. Each retains its exact owner coordinates and complete selected
-session lock. Aggregate principal names/versions come only from the Actor- or
-Agent-narrowed `aggregateSessionLock.origin`; Service principal names/versions
-come only from `serviceSessionLock` or `serviceAgentSessionLock`. Actual Actor
-claims appear once at the ticket's top level. Agent admissions contain no Actor
-claims or duplicate principal identity.
-
-Ticket-local lock schemas correlate each Aggregate admission family with its exact
-Actor or Agent identity branch and require nonempty session/Actor names. Agent
-`nodeId` is a nonempty public observer ticket/resume identity rather than a command
-producer. Its lock retains the independent `agentVersion`; the selected Agent
-declaration is resolved within the exact enclosing Aggregate or Service release. Actor `nodeId` remains
-nullable at ticket issuance, before Node resume, while admitted Actor commands
-still require their complete producer tuple.
-
-- [`systemRepoDbConfig.ts:19-27`](../../../packages/system-worker/src/SystemRepo/systemRepoDbConfig.ts#L19-L27) — declares the four required ticket fields and unique hash.
-- [`SessionAdmissionSchema.ts:16-28`](../../../packages/system-worker/src/SystemRepo/sessionWebSocketTickets/SessionAdmissionSchema.ts#L16-L28) — specializes the Aggregate lock to one exact Actor or Agent identity branch.
-- [`SessionAdmissionSchema.ts:31-69`](../../../packages/system-worker/src/SystemRepo/sessionWebSocketTickets/SessionAdmissionSchema.ts#L31-L69) — defines four exact admission branches, derives principal identity from the selected lock and retains actual Actor claims once.
+Aggregate Actor and Service Actor admissions retain exact release coordinates, a session lock, verified claims and the issued Node identity. Actor `nodeId` may be null at ticket issuance. Command submission requires the complete producer tuple. [Admission schemas](../../../packages/system-worker/src/SystemRepo/sessionWebSocketTickets/SessionAdmissionSchema.ts)
 
 `createSessionWebSocketTicket` accepts an `ISessionAdmission` tuple, strictly
 decodes it and validates the full authored lock, claims and verified userId
@@ -289,8 +217,6 @@ before generating the secret or its hash. Expiry cleanup and insertion share
 one synchronous transaction. Ticket issuance validates already bound authority;
 credential authentication belongs to the upstream Actor admission capability.
 
-- [`validateSessionAdmission.ts:19-52`](../../../packages/system-worker/src/SystemRepo/sessionWebSocketTickets/validateSessionAdmission.ts#L19-L52) — resolves an exact Agent release, requires exact enclosing release membership and compares the full authored session lock before ticket generation.
-- [`validateServiceAgentSessionLock.ts:9-48`](../../../packages/system-worker/src/serviceAgent/validateServiceAgentSessionLock.ts#L9-L48) — checks exact Service release membership, Agent version, session and full lock.
 - [`validateSessionAdmission.ts:53-83`](../../../packages/system-worker/src/SystemRepo/sessionWebSocketTickets/validateSessionAdmission.ts#L53-L83) — checks the Actor release binding and asks the owning Aggregate or Service release to validate the Actor session.
 - [`createSessionWebSocketTicket.ts:20-74`](../../../packages/system-worker/src/SystemRepo/sessionWebSocketTickets/createSessionWebSocketTicket.ts#L20-L74) — accepts typed admission, strictly decodes it before random generation and retains only the secret hash after atomic expiry cleanup/insertion.
 
@@ -298,20 +224,10 @@ Route-family matching spends exactly one row before retained-admission decoding
 or expiry checks; wrong-family requests cannot spend it. Expiry, corrupt admission,
 forwarding failure and failed upgrade leave it consumed. Forwarding derives the
 selected owner and trusted headers directly from admission and replaces all client
-`x-zerospin-*` headers. An already-issued Agent ticket routes to its stored release;
-the addressed Agent Chain validates that exact owner/Agent/session binding when the observer connects or next sends/resumes. Ticket spend proves no socket installation, command
-admission, execution commit or retained `outcome`. [Plan 221](../../archive/plans/221-plan-session-ticket-admission-cleanup.md)
-records completed local SQL/HTTP verification on 2026-10-23, including an actual
-configured Service credential-to-socket/resume journey. Other families’ captured
-finite responses prove exact forwarding and spend, not their socket lifecycles.
-That Plan 221 run passed 98 System Worker tests across 25 files. Browser startup
-and real provider integration retain separate verification ownership. Current
-public Agent socket lifecycle has independent verification under Plans 211 and 212.
+`x-zerospin-*` headers. AggregateActorVersionChain or ServiceActorVersionChain installs the socket after the ticket is spent.
 
 - [`consumeSessionWebSocketTicket.ts:30-59`](../../../packages/system-worker/src/SystemRepo/sessionWebSocketTickets/consumeSessionWebSocketTicket.ts#L30-L59) — filters DELETE RETURNING by hash/family, then decodes the spent row and checks its family and deadline.
 - [`forwardSessionSocket.ts:25-33`](../../../packages/system-worker/src/SystemRepo/handleFetch/forwardSessionSocket.ts#L25-L33) — removes the complete query and every incoming trusted-prefix header.
-- [`forwardSessionSocket.ts:35-54`](../../../packages/system-worker/src/SystemRepo/handleFetch/forwardSessionSocket.ts#L35-L54) — derives the Service Agent Chain key and trusted Origin header from the retained Agent lock and exact Service release.
-- [`forwardSessionSocket.ts:109-148`](../../../packages/system-worker/src/SystemRepo/handleFetch/forwardSessionSocket.ts#L109-L148) — derives the Aggregate Actor/Agent Chain key from the retained lock and forwards Actor claims or the separate Agent origin in its family-specific trusted header.
 
 ServiceActorVersionChain stores exact admitted contract/model name selections in
 its three-column `connectionLocks` row and compact `initializing`, `awaiting-resume`, `replaying`
@@ -403,12 +319,12 @@ sequenceDiagram
 
 Commands are accepted only in live phase. A synchronous claim permits one ordinary admission at a time; complete command authority binds actor version, full claims, session, Node and admitted contract. The admitted command must exactly equal immutable submitted input before admission acknowledgement. Closing invalidates late replies and deletes the connection lock. Admission acknowledgement and transport reconnect do not establish an execution `outcome`.
 
-The Aggregate Actor protocol uses its bound Actor projection key and full admitted connection claims, with an Aggregate cursor, independent private prefix and hash-completion proof. Actor socket forwarding carries the selected lock and `x-zerospin-claims`; the receiving Chain validates lock Actor name/version against its bound key. Agent observation uses public selected-history checkpoints.
+The Aggregate Actor protocol uses its bound Actor projection key and full admitted connection claims, with an Aggregate cursor, independent private prefix and hash-completion proof. Actor socket forwarding carries the selected lock and `x-zerospin-claims`; the receiving Chain validates lock Actor name/version against its bound key.
 
 - [`onConnect.ts:43-68`](../../../packages/system-worker/src/aggregateSessionChain/onConnect/onConnect.ts#L43-L68) — checks the selected lock against the bound Actor key and decodes the trusted claims header.
 - [`admitAggregateSessionCommand.ts:34-51`](../../../packages/system-worker/src/aggregateSessionChain/onMessage/admitAggregateSessionCommand.ts#L34-L51) — binds the submitted command to the Actor key, full connection claims, session and Node before admission.
 
-Actor connection state stores full admitted `claims` under its bound Actor projection key. Agent connection state carries the separate public observer binding, without Actor claims or a runtime origin union. `readAggregateConnectionCapabilities` selects the correct state schema from the bound projection key before any message handling. Private Node replay validates caller Actor name/version against that key before comparing full claims, session name and Node ID; Agent replay cannot request Actor private completion.
+Actor connection state stores full admitted `claims` under its bound Actor projection key. Private Node replay validates caller Actor name/version against that key before comparing full claims, session name and Node ID.
 
 Actor history activation remains available when its authored release is removed,
 but retained socket capabilities do not outlive current authored authority.
@@ -418,98 +334,12 @@ or an Archive await. Service retains its corresponding current-release checks.
 SystemRepo's existing admission validation remains responsible for newly forwarded
 connections.
 
-- [`connectionState.ts:5-54`](../../../packages/system-worker/src/aggregateSessionChain/connectionState.ts#L5-L54) — defines separate Actor and Agent attachment state schemas, retaining actual claims only for Actor connections.
 - [`readAggregateConnectionCapabilities.ts:26-131`](../../../packages/system-worker/src/aggregateSessionChain/readAggregateConnectionCapabilities.ts#L26-L131) — selects the attachment schema and checks current Actor declaration/identity authority before using retained selections.
-- [`getBrowserCommands.ts:95-110`](../../../packages/system-worker/src/aggregateSessionChain/getBrowserCommands/getBrowserCommands.ts#L95-L110) — rejects mismatched Actor caller fields and forbids private Node recovery through an Agent projection.
 
 Arrays, untagged fallback messages, old cursor fields and external responses on ordinary push are rejected.
-
-## Public Agent observation
-
-Independent Agent releases declare their selected views, grants and callbacks,
-and bind one exact Aggregate/Service release. The Agent release is its own
-session definition; System assembly validates that owner binding. Separate
-`openAggregateAgentSession` and `openServiceAgentSession` requests name the exact
-owner release, Agent version and observer Node ID. Aggregate requests also carry
-Aggregate ID and require registered instance membership.
-
-Observation is independent of `aggregateAgents` and `serviceAgents`.
-Every declared Agent projection may materialize and serve observers. AggregateAgentNodeRepo and ServiceAgentNodeRepo alone follow those explicit selection maps and produce commands. Removing
-or changing a Node selection does not retarget or invalidate a declared observer.
-
-Browser factories receive explicit owner name/version beside `agentRelease` and
-acquire one transient Node and scoped connection. Reconnect validates exact owner,
-Agent, capabilities and Node identity, then resumes the retained checkpoint. A
-snapshot for another binding cannot replace the baseline. Disposal fences every
-reader. Studio's declaration board does not create live observation Sessions.
-
-- [`AggregateAgentNode.ts:142-162`](../../../packages/core/src/AggregateAgentNode/AggregateAgentNode.ts#L142-L162) — validates complete snapshot binding against the Node's explicit context and Agent version.
-- [`ServiceAgentNode.ts:135-153`](../../../packages/core/src/ServiceAgentNode/ServiceAgentNode.ts#L135-L153) — provides the corresponding exact Service snapshot checks.
-
-```mermaid
-sequenceDiagram
-  autonumber
-  participant bootstrap
-  participant SystemApi
-  participant resolveRegisteredAggregateAgentSelection
-  participant projection as projection: AggregateAgentVersionRepo
-  participant systemRepo as systemRepo: SystemRepo
-  bootstrap->>SystemApi: systemApi.openAggregateAgentSession(...)
-  SystemApi->>resolveRegisteredAggregateAgentSelection: resolveRegisteredAggregateAgentSelection(...)
-  Note over resolveRegisteredAggregateAgentSelection: exact enclosing release and embedded Agent version
-  resolveRegisteredAggregateAgentSelection-->>SystemApi: Agent, complete Repo key and retained Origin
-  SystemApi->>projection: projection.getSnapshot(...)
-  projection-->>SystemApi: coherent exact-release snapshot
-  SystemApi->>systemRepo: systemRepo.createSessionWebSocketTicket(...)
-  systemRepo-->>SystemApi: bound observation ticket
-  SystemApi-->>bootstrap: snapshot and ticket
-```
-
-## Annotated workflow steps
-
-1. Bootstrap supplies complete owner and Agent identity to the explicit Aggregate method.
-   - [`AggregateAgentNodeSynchronization.ts:1-76`](../../../packages/browser/src/AggregateAgentNode/AggregateAgentNodeSynchronization.ts#L1-L76) — passes enclosing name/version, Agent name/version, Aggregate ID and observer Node ID to application bootstrap.
-2. Resolve the exact enclosing release and verify Aggregate instance membership.
-   - [`resolveRegisteredAggregateAgentSelection.ts:10-58`](../../../packages/system-worker/src/SystemApi/openAggregateAgentSession/resolveRegisteredAggregateAgentSelection.ts#L10-L58) — rejects missing/mismatched declarations or unregistered Aggregate instances independently of automation selection.
-3. Return the canonical Agent, complete physical identity and original Agent Origin.
-   - [`resolveRegisteredAggregateAgentSelection.ts:10-58`](../../../packages/system-worker/src/SystemApi/openAggregateAgentSession/resolveRegisteredAggregateAgentSelection.ts#L10-L58) — derives the complete Repo key from the named enclosing release and Agent.
-4. Read the exact declared projection.
-   - [`openAggregateAgentSession.ts:24-41`](../../../packages/system-worker/src/SystemApi/openAggregateAgentSession/openAggregateAgentSession.ts#L24-L41) — retains the resolver’s exact Agent origin in the lock and requests the bound projection snapshot with that same origin.
-5. Decode the coherent snapshot before requesting a ticket.
-   - [`openAggregateAgentSession.ts:12-60`](../../../packages/system-worker/src/SystemApi/openAggregateAgentSession/openAggregateAgentSession.ts#L12-L60) — propagates snapshot refusal before ticket issuance.
-6. Validate exact declared admission capabilities and require acceptance of the whole SystemSpec before issuing a secret.
-   - [`createSessionWebSocketTicket.ts:60-62`](../../../packages/system-worker/src/SystemRepo/sessionWebSocketTickets/createSessionWebSocketTicket.ts#L60-L62) — validates the typed admission, then requires the current whole SystemSpec hash before generating a ticket.
-7. Return the single-use ticket bound to the complete retained admission.
-   - [`createSessionWebSocketTicket.ts:44-74`](../../../packages/system-worker/src/SystemRepo/sessionWebSocketTickets/createSessionWebSocketTicket.ts#L44-L74) — retains only the hashed secret and exact typed admission.
-8. Return the family's snapshot and ticket without a family-dispatch envelope.
-   - [`openAggregateAgentSession.ts:12-60`](../../../packages/system-worker/src/SystemApi/openAggregateAgentSession/openAggregateAgentSession.ts#L12-L60) — returns the explicit Aggregate result.
-   - [`openServiceAgentSession.ts:12-54`](../../../packages/system-worker/src/SystemApi/openServiceAgentSession/openServiceAgentSession.ts#L12-L54) — returns its separate Service result and requires no Aggregate ID.
-
-Spending a ticket uses its stored admission without a fresh whole-SystemSpec comparison.
-Live connect/resume/message still require exact declared capabilities; Node
-selection is never used as an observation permission check.
 
 ## Lifetime and failure boundaries
 
 One attempt owns listeners, handshake timeout, socket, cancellation and ordered delivery work. Stop first invalidates admission/reconnect work, cancels owned waits and drains tracked callbacks. Final capability publication rechecks lifetime identity; stale work cannot restore readiness. The replica receiver commits coherent view/local resolution changes before publication and preserves telemetry in its store updater. Subscription failure withdraws readiness; offline availability can retain local staging when the Node is still usable.
 
 Fixed schemas require empty storage for the corresponding server owners, browser Nodes and tab journals. This cutover does not preserve deprecated rows or wire fields. See [claims and admission](./Identity.md), [bootstrap](./bootstrapBrowserSession.md).
-
-## Observer materialization and reader lifetime
-
-AggregateAgentNode and ServiceAgentNode retain selected model tables and singleton checkpoint metadata in transient memory SQLite. They keep no original command journal, shared optimistic replay or wake attempts. Initial snapshot installation validates exact owner/Agent binding and rejects duplicate resources; each contiguous selected history page commits resources and `aggregateIndex`/`serviceIndex` plus `dispositionChainHash` in one synchronous transaction. Covered replay is inert, equal-index hash conflict fails, and an index gap terminates observation.
-
-- [`AggregateAgentNode.ts:142-223`](../../../packages/core/src/AggregateAgentNode/AggregateAgentNode.ts#L142-L223) — validates Aggregate owner/instance/Agent binding and atomically installs initial resources or contiguous command pages.
-- [`ServiceAgentNode.ts:135-214`](../../../packages/core/src/ServiceAgentNode/ServiceAgentNode.ts#L135-L214) — performs the Service-specific binding, snapshot and `serviceIndex` checks.
-
-Reconciliation withdraws the old view before its transaction and publishes a new guarded reader afterward. `readSelection(selection, identity)` accepts only the exact declared selection and exposes no database. Epoch changes, terminal revocation and disposal invalidate captured readers. Allowed offline retry keeps the selected graph available while connection state marks it stale. Reconnect retains the Node/checkpoint and only resumes observation; a fresh bootstrap must match its established binding.
-
-- [`AggregateAgentNode.ts:267-335`](../../../packages/core/src/AggregateAgentNode/AggregateAgentNode.ts#L267-L335) — fences old readers around synchronous materialization and validates declared read capability/identity.
-- [`ServiceAgentNode.ts:258-326`](../../../packages/core/src/ServiceAgentNode/ServiceAgentNode.ts#L258-L326) — publishes Service views with independent epoch and selection checks.
-- [`synchronizeAgentNode.ts:35-94`](../../../packages/browser/src/agentNodeBrowser/synchronizeAgentNode.ts#L35-L94) — classifies offline retries and retires each scoped socket before the next attempt.
-
-The Session shell publishes `ready` once after first usable replay. Node `view`/`connection` describe current availability separately. Terminal reporting revokes reads synchronously; explicit disposal joins transport before releasing memory SQLite. Observation does not submit commands or schedule timers. [AgentExecution](../server/AgentExecution.md) owns durable wake attempts, frozen command delivery and release rebinding, independently of observer open/reconnect/dispose.
-
-- [`bootstrapAggregateAgentSession.ts:25-44`](../../../packages/browser/src/bootstrapAggregateAgentSession.ts#L25-L44) — publishes once-only Aggregate readiness after synchronization and current-lifetime checks.
-- [`bootstrapServiceAgentSession.ts:25-44`](../../../packages/browser/src/bootstrapServiceAgentSession.ts#L25-L44) — performs the separate Service observer readiness transition.
-- [`makeAgentSessionHost.ts:75-113`](../../../packages/browser/src/agentNodeBrowser/makeAgentSessionHost.ts#L75-L113) — revokes current Node capabilities on terminal failure and owns explicit observer disposal.

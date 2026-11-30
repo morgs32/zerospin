@@ -22,7 +22,7 @@ Set `ZEROSPIN_INSTANCE_ID` in each deployment environment. Keep that ID stable
 for redeploys and assign a different ID to each Instance. Shopping staging uses
 `abc123`, so its SystemWorker is `abc123--shopping-zerospin`. The CLI derives
 owner release script names and local deployment records from that name.
-Keep the account, Instance ID, authored System name, `systemId` and keys
+Keep the account, Instance ID, authored System name, and keys
 together in the environment’s deployment configuration.
 
 ## Define the project configuration
@@ -35,11 +35,10 @@ import { system } from './src/system';
 
 export default makeConfig({
   system,
-  systemId: 'sys_tictactoe',
 });
 ```
 
-The System registers owner releases and `systemId` identifies the durable deployment. Each Aggregate or Service release declares its backend Effect dependencies in its own `layer`. Import each release by name in the System declaration module. The CLI matches the registered release to that import before building its Wrangler artifact. Existing deployed versions retain their original executables.
+The System registers owner releases. Each Instance has a persistent SystemRepo namespace. SystemWorker opens its catalog with `SYSTEM_REPO.getByName("system")`. Each Aggregate or Service release declares its backend Effect dependencies in its own `layer`. Import each release by name in the System declaration module. The CLI matches the registered release to that import before building its Wrangler artifact. Existing deployed versions retain their original executables.
 
 Use `makeConfig({ ..., wrangler: { r2_buckets: [{ binding: 'BUCKET',
 bucket_name: 'attachments' }] } })` to add native Wrangler configuration to
@@ -51,6 +50,16 @@ telemetry binding names. Configure routes, custom domains, and Worker URL
 settings through Cloudflare.
 Keep secrets in your local environment or Cloudflare secrets. Restart
 `zerospin dev` after editing application Wrangler fields.
+
+## Send a compiled System to the local Cloud prototype
+
+Start the Cloud prototype with `pnpm dev` in the Cloud repository. From Shopping, submit the authored System through its Portless route with the local certificate authority printed at startup.
+
+```sh
+NODE_EXTRA_CA_CERTS="$HOME/.portless/ca.pem" ZEROSPIN_CLOUD_URL=https://cloud.zerospin.localhost/api/deploy pnpm exec zerospin cloud deploy
+```
+
+The CLI sends the SystemSpec, one compiled module per Aggregate and Service release, and one per selected named Agent. `Bundle received` confirms that the receipt endpoint hashed the same bytes the CLI sent. Provisioning an Instance is a separate operation.
 
 ## Use the existing workspace checks
 
@@ -97,7 +106,7 @@ Chains. The release Workers host their own Repos and Actor projections.
 `AgentWorker` owns Agent Nodes and their projections. `zerospin deploy`
 publishes versions and promotes traffic in Cloudflare.
 
-State defaults to `.wrangler/zerospin/dev-worker/<encoded-systemId>`. Use
+State defaults to `.wrangler/zerospin/dev-worker/<encoded-System-name>`. Use
 an empty `--state-dir` if the CLI reports an older Worker layout. That
 preserves the previous history and any saved bundles. With application R2
 bindings, `--shared-r2` accepts the other Workers' Wrangler `--persist-to`
@@ -210,6 +219,12 @@ addressing the catalog. [QRK investigation](https://github.com/morgs32/zerospin/
 A successful build, healthcheck, or spec acceptance establishes its own
 result. Verify replay and durable publication separately before canonical
 handoff. [Owner Chain reuse and handoff](/handbook/versioning-and-deployment#reuse-the-owner-chain-across-releases)
+
+## Send a Cloud build to a receipt endpoint
+
+Set `ZEROSPIN_CLOUD_URL` to your local bundle-receipt endpoint and run `zerospin cloud deploy` from the directory containing `zerospin.config.ts`. The CLI sends the encoded SystemSpec and the compiled JavaScript for every declared owner release and selected Agent. The self-hosted and Cloud commands use the same Vite+ compiler. Each Agent module contains its selected version and the owner release it declares.
+
+The command prints `Bundle received` after the endpoint returns the SHA-256 digest of the request bytes. A digest mismatch reports both values. This prototype ends at receipt.
 
 ## Clean disposable local storage
 

@@ -1,7 +1,6 @@
 import { AggregateSessionLockSchema } from '@zerospin/core/aggregateSession/AggregateSessionLockSchema';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError } from '@zerospin/error';
-import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Option from 'effect/Option';
 import * as Schema from 'effect/Schema';
@@ -14,6 +13,7 @@ import type { IAggregateVersionRepo } from '../../AggregateVersionRepo/types.js'
 import { requireDevelopmentSystemReady } from '../../developmentHistory.js';
 import { rpcMethod } from '../../makeRpcApi/makeRpcApi.js';
 import { AggregateVersionRepos } from '../../repoServices/AggregateVersionRepos.js';
+import { getInstanceSystemId } from '../../workerConfiguration/getInstanceSystemId.js';
 import { Initialized } from '../Initialized.js';
 
 // Preserve the distinct outer-request and nested-lock refusal codes.
@@ -73,7 +73,7 @@ export const openSession = rpcMethod({
     yield* requireDevelopmentSystemReady();
     const aggregateRepo = yield* (yield* AggregateVersionRepos).getRepo({
       key: {
-        systemId: env.ZEROSPIN_SYSTEM_ID,
+        systemId: getInstanceSystemId(),
         aggregateId,
         aggregateName: access.aggregateName,
         aggregateVersion: access.aggregateVersion,
@@ -97,7 +97,7 @@ export const openSession = rpcMethod({
       actorVersion,
       aggregateSessionLock: sessionSpec.aggregateSessionLock,
       sessionName,
-      systemId: env.ZEROSPIN_SYSTEM_ID,
+      systemId: getInstanceSystemId(),
     };
   },
   {

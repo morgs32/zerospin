@@ -1,8 +1,6 @@
 import {
   makeAgentCommandRef,
   makeAggregateAgentRelease,
-  makeAggregateAgentSession,
-  type IAgentSessionFactories,
 } from '@zerospin/browser';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { findFirst } from '@zerospin/core/contracts/findFirst';
@@ -184,7 +182,6 @@ const db = makeQueryDbVersion({ models: { item, flag } });
 export const positiveItems = makeAggregateAgentRelease({
   agentName: 'positiveItems',
   agentVersion: 1,
-  sessionName: 'positiveItems',
   aggregateName: 'fixture',
   aggregateVersion: 1,
   db,
@@ -207,13 +204,3 @@ export const positiveItems = makeAggregateAgentRelease({
   },
 });
 export const agents = { positiveItems };
-export const agentSessions = {
-  positiveItems: {
-    kind: 'aggregate',
-    makeSession: inputs =>
-      makeAggregateAgentSession({
-        agentRelease: agents.positiveItems,
-        ...inputs,
-      }),
-  },
-} satisfies IAgentSessionFactories;

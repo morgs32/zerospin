@@ -11,19 +11,8 @@
  * AggregateAgentVersionRepo owns five-field public exposedCommandOutbox rows;
  * AggregateAgentVersionChain retains the same public exposedCommands fields.
  * Agent projections have no private commandResolution or commandResolutions.
- * Their version is the owner release, and Agent Origin is kind/name only.
- * Agent has no SQL connectionLocks. Full authored Agent lock equality at connect
- * fixes readable model names and lock contract facts for that exact owner.
- * Agent sockets only resume public observation; lock contract facts grant no
- * command submission or private completion authority. Service Agent attachments
- * derive their readable models from the exact pinned Agent's db.models.
- * Derive Aggregate lock facts with Agent contract unwrapping/external exclusion;
- * never substitute the Aggregate release's larger model graph. The trusted socket
- * attachment retains admission, issued/resumed observer Node and replay phase.
- * Validate attachment Aggregate/Agent/session/Node identity on message and broadcast
- * paths. Supply configured System explicitly for synchronous broadcast/replay reads.
- * Agent teardown fences attachment authority and attempts closure even on failure;
- * Actor retains its selected capabilities, SQL disposal and orphan reconciliation.
+ * Each Agent VersionRepo and Chain binds the exact owner and Agent releases.
+ * The backend Node receives selected resources with a verified checkpoint.
  * Aggregate projection checkpoint is { singletonId, aggregateIndex,
  * dispositionChainHash } in slot 1. ServiceActorVersionRepo uses serviceIndex
  * instead; its exposedCommandOutbox and ServiceActorVersionChain's exposedCommands/
@@ -72,7 +61,7 @@
  * locally, then publish through N and verify that exact history checkpoint. Derive
  * the node/session's private contiguous resolvedThrough from immutable history
  * through N. Newer concurrent publication cannot relabel the captured resources.
- * Agent opening returns a coherent public snapshot; it has no private prefix.
+ * The backend Agent Node obtains its selected snapshot and matching checkpoint.
  *
  * @bad Recompute a pending delta from a newer resource graph.
  * @bad Merge refusal/no-op positions or renumber filtered model operations.

@@ -47,6 +47,7 @@ declare global {
     }
     interface IDORepoNamespaces {
       SYSTEM_REPO: {
+        idFromName(name: string): DurableObjectId;
         getByName(
           name: string,
           options?: DurableObjectNamespaceGetDurableObjectOptions,

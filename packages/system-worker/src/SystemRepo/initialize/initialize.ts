@@ -9,9 +9,16 @@ import type { IRecoveryRegistry } from '../../makeRecoveryRegistry/makeRecoveryR
 import { ServiceChains } from '../../repoServices/ServiceChains.js';
 import { ServiceVersionRepos } from '../../repoServices/ServiceVersionRepos.js';
 import { requireCurrentSystemSpec } from '../requireAcceptedSystemSpec.js';
-import type { systemRepoDbConfig } from '../systemRepoDbConfig.js';
+import {
+  PENDING_OWNER_INITIALIZATION,
+  type systemRepoDbConfig,
+} from '../systemRepoDbConfig.js';
 
 import { initializeAgentNodes } from './initializeAgentNodes.js';
+import {
+  hasPendingAgentRetirements,
+  retireAgentProducers,
+} from './retireAgents.js';
 
 /** Recover owners and registered Agent Node Repos in declaration order and release the lease only after completion. */
 export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
@@ -19,7 +26,7 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
     systemId: string;
     kv: DurableObjectStorage['kv'];
     db: IDb<typeof systemRepoDbConfig>;
-    recoveryRegistry: Pick<IRecoveryRegistry, 'release'>;
+    recoveryRegistry: Pick<IRecoveryRegistry, 'release' | 'hold'>;
     retryFailed?: boolean;
   }) {
     const { systemId, recoveryRegistry } = props;
@@ -62,7 +69,13 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
       ),
       { concurrency: 1 },
     );
+    yield* retireAgentProducers(props.db, systemId);
+    if (hasPendingAgentRetirements(props.db)) {
+      yield* recoveryRegistry.hold('retireAgentSubscriptions');
+    }
     const failures = yield* initializeAgentNodes({ ...props, system });
+    yield* requireCurrentSystemSpec(props.db, system.hash);
+    props.kv.delete(PENDING_OWNER_INITIALIZATION);
     yield* recoveryRegistry.release('initializeOwners');
     return failures;
   },
@@ -79,5 +92,6 @@ export const initialize = makeFn('SystemRepo.initialize')(function* (props: {
   const system = yield* getSystemSpec();
   yield* requireCurrentSystemSpec(props.db, system.hash);
   yield* recoveryRegistry.hold('initializeOwners');
+  props.kv.put(PENDING_OWNER_INITIALIZATION, true);
   return yield* initializeOwners({ ...props, retryFailed: true });
 });

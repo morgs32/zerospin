@@ -7,6 +7,7 @@ import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { readPage } from '@zerospin/owner-release-worker/ServiceVersionRepo/readPage';
 import { ServiceVersionRepo } from '@zerospin/owner-release-worker/VersionRepos';
 import { makeDrizzleSchemaFromTable, primitives } from '@zerospin/shapes';
+import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import {
   evictDurableObject,
   reset,
@@ -47,7 +48,7 @@ const resources = makeDrizzleSchemaFromTable(reservation.table);
 
 beforeEach(async () => {
   await reset();
-  const systemRepo = env.SYSTEM_REPO.getByName('sys_servicePublication');
+  const systemRepo = env.SYSTEM_REPO.getByName('system');
   expect(
     (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
       .result._tag,
@@ -57,7 +58,7 @@ beforeEach(async () => {
 afterEach(() => vi.restoreAllMocks());
 
 const serviceChain = () =>
-  env.SERVICE_CHAIN.getByName('sc_sys_servicePublication/reservations');
+  env.SERVICE_CHAIN.getByName(`sc_${getInstanceSystemId()}/reservations`);
 
 async function admitWork(
   reservationId: string,
@@ -79,10 +80,10 @@ async function admitWork(
 
 it('commits resources, checkpoint and complete output together, then recovers the original command locally or from history', async () => {
   const repo = env.MATERIALIZATION_TEST_REPO.getByName(
-    'svr_sys_servicePublication/reservations/1',
+    `svr_${getInstanceSystemId()}/reservations/1`,
   );
   const history = env.SERVICE_VERSION_CHAIN.getByName(
-    'svc_sys_servicePublication/reservations/1',
+    `svc_${getInstanceSystemId()}/reservations/1`,
   );
   const publication = vi
     .spyOn(ServiceVersionChain.prototype, 'appendEvaluatedCommands')
@@ -222,10 +223,10 @@ it('commits resources, checkpoint and complete output together, then recovers th
 it('retains noop and failure outcomes without model changes', async () => {
   const source = serviceChain();
   const repo = env.MATERIALIZATION_TEST_REPO.getByName(
-    'svr_sys_servicePublication/reservations/1',
+    `svr_${getInstanceSystemId()}/reservations/1`,
   );
   const history = env.SERVICE_VERSION_CHAIN.getByName(
-    'svc_sys_servicePublication/reservations/1',
+    `svc_${getInstanceSystemId()}/reservations/1`,
   );
   const noop = await admitWork('rsv_noop', 'noop');
   const failure = await admitWork('rsv_failure', 'rejectExtension');
@@ -282,7 +283,7 @@ it('retains noop and failure outcomes without model changes', async () => {
     db.delete(schema.materializationHead).run();
   });
   using replay = await repo.replayCommandsFanoutSubscriber({
-    systemId: 'sys_servicePublication',
+    systemId: getInstanceSystemId(),
     serviceName: 'reservations',
   });
   const first = await history.getEvaluatedCommand({ serviceIndex: 1 });
@@ -326,7 +327,7 @@ it('retains noop and failure outcomes without model changes', async () => {
 
 it('resumes a split command page and installs its final resource identities and references', async () => {
   const repo = env.MATERIALIZATION_TEST_REPO.getByName(
-    'svr_sys_servicePublication/reservations/1',
+    `svr_${getInstanceSystemId()}/reservations/1`,
   );
   const item = defineModel({ name: 'item', abbreviation: 'itm' });
   const models = {

@@ -1,4 +1,5 @@
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
+import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import { reset, runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
@@ -12,7 +13,7 @@ import { system } from './system.ts';
 
 beforeEach(async () => {
   await reset();
-  const repo = env.SYSTEM_REPO.getByName('sys_servicePublication');
+  const repo = env.SYSTEM_REPO.getByName('system');
   expect(
     (await repo.registerSystemSpec({ spec: makeSystemSpec({ system }) })).result
       ._tag,
@@ -26,7 +27,7 @@ afterEach(async () => {
 describe('Repo alarm registries', () => {
   it('replaces the executing-pass watchdog with the durable deadline', async () => {
     const repo = env.SERVICE_CHAIN.getByName(
-      'sc_sys_servicePublication/dispatcher',
+      `sc_${getInstanceSystemId()}/dispatcher`,
     );
     await runInDurableObject(repo, async (_, { storage }) => {
       await storage.deleteAlarm();
@@ -64,7 +65,7 @@ describe('Repo alarm registries', () => {
 
   it('retries pending delivery without spinning on an overdue deadline', async () => {
     const repo = env.SERVICE_CHAIN.getByName(
-      'sc_sys_servicePublication/dispatcher',
+      `sc_${getInstanceSystemId()}/dispatcher`,
     );
     await runInDurableObject(repo, async (_, { storage }) => {
       await storage.deleteAlarm();
@@ -105,7 +106,7 @@ describe('Repo alarm registries', () => {
 
   it('retains a retry alarm when reading the deadline fails', async () => {
     const repo = env.SERVICE_CHAIN.getByName(
-      'sc_sys_servicePublication/dispatcher',
+      `sc_${getInstanceSystemId()}/dispatcher`,
     );
     await runInDurableObject(repo, async (_, { storage }) => {
       await storage.deleteAlarm();
@@ -156,7 +157,7 @@ describe('Repo alarm registries', () => {
 
   it('keeps recovery holds on their shared one-second alarm', async () => {
     const repo = env.SERVICE_CHAIN.getByName(
-      'sc_sys_servicePublication/dispatcher',
+      `sc_${getInstanceSystemId()}/dispatcher`,
     );
     await runInDurableObject(repo, async (_, { storage }) => {
       await storage.deleteAlarm();

@@ -214,23 +214,16 @@ export class AggregateActorHistory {
           .where(lte(exposedCommands.aggregateIndex, through))
           .run();
       },
-      getRepo: () =>
-        Effect.succeed({
-          archiveFanoutSubscriber: (sourceKey: IAggregateActorHistoryKey) => {
-            if (!isEqual(sourceKey, this.key)) {
-              throw makeZerospinError('projection-history-source-mismatch');
-            }
-            return Promise.resolve(
-              new AggregateActorArchiveSubscriber(delivery =>
-                props.managedRuntime.runPromise(
-                  this.#deliver(delivery).pipe(effect =>
-                    makeWorkerRpcEnvelope(effect),
-                  ),
-                ),
+      openReceiver: () =>
+        Effect.succeed(
+          new AggregateActorArchiveSubscriber(delivery =>
+            props.managedRuntime.runPromise(
+              this.#deliver(delivery).pipe(effect =>
+                makeWorkerRpcEnvelope(effect),
               ),
-            );
-          },
-        }),
+            ),
+          ),
+        ),
     });
   }
 

@@ -23,7 +23,7 @@ export const uploadInitialSystemWorker = Effect.fn('uploadInitialSystemWorker')(
     const cloudflare = yield* openDeploymentCloudflare(workspace, accountId);
     const bootstrap = {
       runId,
-      systemId: project.generatedConfig.vars.ZEROSPIN_SYSTEM_ID,
+      instanceId: project.instanceId,
     };
     const pending = (cause?: unknown) =>
       makeZerospinError({

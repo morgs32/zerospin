@@ -1,4 +1,3 @@
-import { makeAbbreviationIdSchema } from '@zerospin/shapes';
 import * as Exit from 'effect/Exit';
 import * as ManagedRuntime from 'effect/ManagedRuntime';
 import * as Schema from 'effect/Schema';
@@ -8,7 +7,6 @@ import { ServiceAgentReleaseSchema } from '../agent/ServiceAgentReleaseSchema.ts
 import { AggregateReleaseSchema } from '../aggregate/make/makeAggregateRelease.ts';
 import { VersionSchema } from '../declaration/VersionSchema.ts';
 import { ServiceReleaseSchema } from '../service/make/makeServiceRelease.ts';
-import { coreAbbreviations } from '../utils/coreAbbreviations.ts';
 
 import { TelemetryConfigSchema } from './TelemetryConfigSchema.ts';
 import type {
@@ -35,7 +33,6 @@ export const ZerospinConfigSchema = Schema.declare<ISystemConfig>(
   (input): input is ISystemConfig => {
     const decoded = Schema.decodeUnknownExit(
       Schema.Struct({
-        systemId: makeAbbreviationIdSchema(coreAbbreviations.system),
         managedRuntime: Schema.declare(ManagedRuntime.isManagedRuntime),
         telemetry: Schema.optional(TelemetryConfigSchema),
         wrangler: Schema.optional(Schema.JsonObject),

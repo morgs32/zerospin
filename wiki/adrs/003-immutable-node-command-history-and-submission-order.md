@@ -1,7 +1,7 @@
 # Immutable Node history and Node-owned optimistic views
 
 **Date:** 2026-10-06; amended 2026-10-27 and 2026-11-05
-**Status:** Accepted; the connected browser storage identity clause is **Superseded** by [ADR 027](027-connected-browser-node-storage-upgrades.md). All other command-history and view-ownership decisions remain governing.
+**Status:** Accepted for ordinary Node history and view ownership. [ADR 027](027-connected-browser-node-storage-upgrades.md) supersedes the connected browser storage identity clause. [ADR 029](029-independent-agent-command-callbacks.md) supersedes the transient Agent observation clauses.
 **Supersedes:** [ADR 002](002-browser-node-journals-and-worker-routing.md).
 **Implementation:** [Plan 043](../archive/plans/043-plan-node-command-history.md); ordinary Node ownership cutover and its runtime verification in [Plan 234](../archive/plans/234-plan-node-owned-optimistic-views-and-session-replicas.md). [Plan 244](../archive/plans/244-plan-transient-agent-nodes.md) replaces the direct Agent exception with transient AgentNodes; its scoped evidence does not independently verify ordinary Node behavior or earlier work.
 
@@ -29,33 +29,13 @@ Aggregate and Service session commands each have ten columns and one row per loc
 
 Keep five-column Aggregate sessionMetadata and four-column Service serviceSessionMetadata. lastSessionIndex allocates local submissions transactionally; Aggregate additionally retains its durable sessionId, while the transient Service capability owns its sessionId. afterNodeIndex labels the installed Node view prefix; the authoritative checkpoint labels the baseline beneath optimism. Full reset clears local history; normal view replacement retains it.
 
-### Transient Agent observers — Plans 249/151
+### Backend Agent execution
 
-AggregateAgentNode and ServiceAgentNode are explicit single-lifetime observation
-owners. Each owns one main-thread memory SQLite connection, selected model rows,
-a nullable owner-index/hash checkpoint pair and guarded read publication. Snapshot
-and contiguous public delta application commit resources/checkpoint together in
-one synchronous transaction. A checkpoint of zero is a valid installed baseline.
-There is no originating journal, producer coordinate, duplicate baseline, local
-optimism, behavior timer or private completion history.
-
-Thin Agent Sessions own application execution/lifecycle and observe their current
-Node, without another replica. readSelection validates lifetime, current view and
-declared selection before reading the private database. Reconciliation withdraws
-the old view before committing and publishes the replacement afterward. Reconnect
-retains the same Node/checkpoint and observer ticket/resume identity; allowed
-retries can retain a stale view. First validated replay publishes ready. Disposal
-retires readers before joining transport and releasing the sole connection.
-
-Automatic execution belongs to separate unversioned AggregateAgentNodeRepo and
-ServiceAgentNodeRepo. ADRs 013/015 govern their materialization, one-shot attempts
-and complete command delivery. Plan 151 supersedes Plan 244's Agent originating
-input, optimism, producer/private-prefix and definitive-refusal reclamation rules.
-Ordinary Actor/Standalone Node history, speculation and recovery remain unchanged.
+AggregateAgentNodeRepo and ServiceAgentNodeRepo install the selected backend view and run its wake rules. [ADR 029](029-independent-agent-command-callbacks.md) governs their execution and checkpoint initialization.
 
 ## Consequences
 
-For ordinary attached sessions, shared pending evaluation moves from every replica to one Node projection. Sessions remain immediately synchronous and can stage uncovered local work. Full view copying is the chosen initial publication mechanism; no performance improvement is claimed without measurement. Ordinary Node history remains explicitly readable on Node.history rather than hidden in replicas. AgentNodes publish guarded selected views for their mounted lifetime.
+For ordinary attached sessions, shared pending evaluation moves from every replica to one Node projection. Sessions remain immediately synchronous and can stage uncovered local work. Full view copying is the chosen initial publication mechanism; no performance improvement is claimed without measurement. Ordinary Node history remains explicitly readable on Node.history rather than hidden in replicas.
 
 Remove phase-page subscriptions, full Node history import, old recovery partition arrays, shared reconciliation validator, per-tab shared-history replay, Aggregate/Service rewind modules and the generic non-executable connected worker. Preserve real network retry, identity/privacy, explicit replacement and close/drain boundaries.
 
@@ -63,10 +43,4 @@ Historical Plan 234 drafts used Node schema 17 and Native schema 6. The current 
 
 Historically, Plan 244 changed only transient Agent schemas and removed their direct-only pipelines and overloaded Agent branches. Its explicit Aggregate/Service Agent factories and staging helpers preserved exact release/application requirements. Backend wire/storage, broker credentials and ordinary Actor/Standalone APIs were unchanged by that amendment. Dedicated AgentNode runtime coverage was not added in that amendment under the no-new-tests boundary; source review and existing regressions were distinct evidence. That dated cleanup evidence did not independently verify Plans 227–234 or Shopping Plan 239; their own records govern current status.
 
-[Plan 245](../archive/plans/245-plan-remove-unnecessary-agent-and-runtime-machinery.md) removes
-unused Agent read and transport capabilities. Agent Sessions publish `ready` once after
-first validated replay; Node `view` and `connection` own current observer availability
-through reconnect and reconciliation. The SQL execution/outer-transaction settlement
-barrier remains after dead statement capture is removed. No fixed schema changes or
-ordinary Actor refactor result from this cleanup. Earlier deferred verification stays
-with its original plans.
+[Plan 245](../archive/plans/245-plan-remove-unnecessary-agent-and-runtime-machinery.md) records the former observer and runtime cleanup.

@@ -38,15 +38,6 @@ sources:
   - path: packages/browser/src/sessionReplica/makeAggregateReplicaReceiver.ts
     sha: fa6ef50c293d7da3069c2e7ef870ed0ed7780823
     lines: 189-424
-  - path: packages/browser/src/agentNodeBrowser/makeAgentSessionHost.ts
-    sha: 7de77a5562133a4419665d1a6e0ffcd89125e8dc
-    lines: 75-113
-  - path: packages/browser/src/bootstrapAggregateAgentSession.ts
-    sha: d1e05d0e74d35afafd615840a5879701a88c4a26
-    lines: 25-44
-  - path: packages/browser/src/bootstrapServiceAgentSession.ts
-    sha: 653ff4e7eead8e25db6bb0a77d26ead97e553bc2
-    lines: 25-44
   - path: packages/browser/src/Node/acquireWorkerPort.ts
     sha: 8f9d769598465f1b6b97c9e7930b80f7ea72cb3e
     lines: 84-108
@@ -62,12 +53,6 @@ sources:
   - path: packages/browser/src/StandaloneNode/makeStandaloneAggregateConnection.ts
     sha: 3552f8169e911039620d98b3f9ade02814dde9e3
     lines: 229-309
-  - path: packages/browser/src/makeAggregateAgentSession.ts
-    sha: 113c69264bfe6459b53269fe7e8e44f6f624370d
-    lines: 1-60
-  - path: packages/browser/src/AggregateAgentNode/AggregateAgentNodeSynchronization.ts
-    sha: a7051a98a9efbc87872b757b49bc01a439958370
-    lines: 1-76
   - path: packages/browser/src/sessionLifecycle/makeSessionLifetimeExecution.ts
     sha: a0b75fb79c33512f214aa87c31727ab4e2f3bcfb
     lines: 34-124
@@ -385,23 +370,10 @@ drainage. Reset's Node-incarnation fence remains independent of claims changes.
 
 ## Ownership and recovery
 
-Service uses openServiceNodeExecution and installServiceNodeView with serviceIndex. Connected full identity separates Nodes; standalone partitions storage by authored scope, generated path and complete canonical session lock while retaining each original's claims. The tab and worker independently derive that key, so mismatched definitions cannot attach to a partition. A changed lock initializes separate seeded storage without waiting for the old namespace's owner; same-namespace builds still serialize ownership. Native supplies the same Aggregate session definition and a host SQLite memory connection. `makeAggregateAgentSession` and `makeServiceAgentSession` instead acquire one transient main-thread Agent Node and memory SQLite connection. Their Session stores expose lifecycle, telemetry and the current Node. Each Agent bootstrap awaits first usable replay, checks cancellation/current Node/terminal failure, then publishes Session `ready` once. Session `ready` describes initialized lifecycle; the Node's `view` and `connection` describe current observation availability. Reconnect keeps the Node, validates refreshed bootstrap identity and resumes its checkpoint rather than reinstalling a snapshot.
+Service uses openServiceNodeExecution and installServiceNodeView with serviceIndex. Connected full identity separates Nodes; standalone partitions storage by authored scope, generated path and complete canonical session lock while retaining each original's claims. The tab and worker independently derive that key, so mismatched definitions cannot attach to a partition. A changed lock initializes separate seeded storage without waiting for the old namespace's owner; same-namespace builds still serialize ownership. Native supplies the same Aggregate session definition and a host SQLite memory connection.
 
 - [`standaloneIdentity.ts:40-56`](../../../packages/browser/src/StandaloneNode/standaloneIdentity.ts#L40-L56) — Includes the complete canonical lock with authored scope/path and excludes incidental claims values and runtime/build identity.
 - [`makeStandaloneWorkerRuntime.ts:144-164`](../../../packages/browser/src/StandaloneNode/makeStandaloneWorkerRuntime.ts#L144-L164) — Validates claims, reconstructs the path and rejects an independently derived key mismatch before acquiring namespace ownership.
-
-- [`bootstrapAggregateAgentSession.ts:25-44`](../../../packages/browser/src/bootstrapAggregateAgentSession.ts#L25-L44) — publishes the current Aggregate Agent Node, awaits synchronization and guards the once-only ready publication.
-- [`bootstrapServiceAgentSession.ts:25-44`](../../../packages/browser/src/bootstrapServiceAgentSession.ts#L25-L44) — performs the corresponding Service Agent initialization without an Aggregate ID.
-- [`makeAgentSessionHost.ts:75-113`](../../../packages/browser/src/agentNodeBrowser/makeAgentSessionHost.ts#L75-L113) — revokes resources on terminal failure and owns lifecycle/execution without duplicating Node readiness.
-
-Agent composition receives the registered `nodeDefinition`, bootstrap and
-optional application `layer`. Definition queries derive visible rows.
-The browser Node atomically materializes selected resources/checkpoints; it has
-no originating command journal, optimistic replay or behavior timer. The System
-discovers explicitly selected Agent releases from `system.aggregateAgents` and `system.serviceAgents`.
-
-- [makeAggregateAgentSession](../../../packages/browser/src/makeAggregateAgentSession.ts) — binds the exact Aggregate definition to an observer lifetime.
-- [AggregateAgentNodeSynchronization](../../../packages/browser/src/AggregateAgentNode/AggregateAgentNodeSynchronization.ts) — validates bootstrap identity and resumes the established checkpoint.
 
 Aggregate, Service and Standalone connectors hold a unique document-owned Web Lock before worker construction and complete a raw bootstrap before CapnWeb starts. The host validates the client and watches release of that lock. Connected attachment independently discovers an authenticated identity before acquiring its Node owner; Standalone retains one owner per live client group. The client lock detects document loss independently of the worker's namespace exclusion. Hidden, frozen and cached documents remain clients while their locks survive; visibility alone does not detach them.
 

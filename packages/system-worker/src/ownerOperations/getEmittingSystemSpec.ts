@@ -5,6 +5,7 @@ import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 
 import { getSystemSpec } from '../getSystemSpec/getSystemSpec.js';
+import { getInstanceSystemId } from '../workerConfiguration/getInstanceSystemId.js';
 import {
   getPinnedOwnerRelease,
   readExecutingSystemSpec,
@@ -15,7 +16,7 @@ import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
 export const getEmittingSystemSpec = Effect.fn('getEmittingSystemSpec')(
   function* (release: IOwnerRelease) {
     if ('serviceName' in release && env.ZEROSPIN_HOSTED_SERVICE_DISPATCH) {
-      return yield* getSystemSpec(env.ZEROSPIN_SYSTEM_ID, release);
+      return yield* getSystemSpec(getInstanceSystemId(), release);
     }
     const spec = readExecutingSystemSpec();
     const declared =
@@ -28,7 +29,7 @@ export const getEmittingSystemSpec = Effect.fn('getEmittingSystemSpec')(
 
     const pin = getPinnedOwnerRelease(release);
     if (pin !== undefined) {
-      const systemRepo = env.SYSTEM_REPO.getByName(env.ZEROSPIN_SYSTEM_ID);
+      const systemRepo = env.SYSTEM_REPO.getByName('system');
       const retained = yield* Effect.promise(() =>
         systemRepo.getAcceptedSystemSpec(pin.specHash),
       ).pipe(Effect.flatMap(readRpcEnvelope));

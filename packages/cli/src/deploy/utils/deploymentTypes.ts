@@ -14,7 +14,6 @@ export interface IDeploymentProject {
   configModulePath: string;
   applicationBindings: ISystemConfig['wrangler'];
   systemSpec: ISystemSpec;
-  agentWorkerMain: string;
   aggregateReleaseWorkerMain: string;
   serviceReleaseWorkerMain: string;
   agentReleases: readonly ILoadedAgentRelease[];

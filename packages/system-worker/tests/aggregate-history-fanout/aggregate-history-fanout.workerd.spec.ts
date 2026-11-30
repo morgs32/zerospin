@@ -6,6 +6,7 @@ import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { System } from '@zerospin/core/system/System';
 import type { IRepoTableData } from '@zerospin/core/system/types';
 import type { IRpcEnvelope } from '@zerospin/logger';
+import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import {
   evictDurableObject,
   reset,
@@ -62,7 +63,7 @@ it('rejects a missing local Aggregate Node at socket resume before replay', asyn
   env.ZEROSPIN_LOCAL_DEVELOPMENT = 'true';
   let socket: WebSocket | null = null;
   try {
-    const systemRepo = env.SYSTEM_REPO.getByName('sys_servicePublication');
+    const systemRepo = env.SYSTEM_REPO.getByName('system');
     expect(
       (
         await systemRepo.registerSystemSpec({
@@ -72,7 +73,7 @@ it('rejects a missing local Aggregate Node at socket resume before replay', asyn
     ).toBe('Success');
     expect((await systemRepo.initialize()).result._tag).toBe('Success');
     const key = {
-      systemId: 'sys_servicePublication',
+      systemId: getInstanceSystemId(),
       aggregateId: 'acc_reset',
       aggregateName: 'account',
       aggregateVersion: 1,
@@ -144,8 +145,8 @@ it('rejects a missing local Aggregate Node at socket resume before replay', asyn
 });
 
 it('replays an Aggregate command published between ready and resume before the first socket push', async () => {
-  const systemId = 'sys_servicePublication';
-  const systemRepo = env.SYSTEM_REPO.getByName(systemId);
+  const systemId = getInstanceSystemId();
+  const systemRepo = env.SYSTEM_REPO.getByName('system');
   expect(
     (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
       .result._tag,
@@ -210,7 +211,7 @@ it('replays an Aggregate command published between ready and resume before the f
     expect(aggregateIndex).toBe(0);
 
     const source = env.AGGREGATE_CHAIN.getByName(
-      'ac_sys_servicePublication/acc_replay/account',
+      `ac_${getInstanceSystemId()}/acc_replay/account`,
     );
     const command = {
       ...owner,
@@ -286,13 +287,13 @@ it('replays an Aggregate command published between ready and resume before the f
 });
 
 it('initializes AggregateChain with one progress table and no legacy history tables', async () => {
-  const systemRepo = env.SYSTEM_REPO.getByName('sys_servicePublication');
+  const systemRepo = env.SYSTEM_REPO.getByName('system');
   expect(
     (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
       .result._tag,
   ).toBe('Success');
   const source = env.AGGREGATE_CHAIN.getByName(
-    'ac_sys_servicePublication/acc_handoff/account',
+    `ac_${getInstanceSystemId()}/acc_handoff/account`,
   );
   expect((await source.awaitStartup()).result._tag).toBe('Success');
   await runInDurableObject(source, ({ db, schema }, { storage }) => {
@@ -330,13 +331,13 @@ it('initializes AggregateChain with one progress table and no legacy history tab
 });
 
 it('recovers a delivered Aggregate original after a lost acknowledgement without reading it from AggregateChain', async () => {
-  const systemRepo = env.SYSTEM_REPO.getByName('sys_servicePublication');
+  const systemRepo = env.SYSTEM_REPO.getByName('system');
   expect(
     (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
       .result._tag,
   ).toBe('Success');
   const repo = env.AGGREGATE_VERSION_REPO.getByName(
-    'avr_sys_servicePublication/acc_retry/account/1',
+    `avr_${getInstanceSystemId()}/acc_retry/account/1`,
   );
   using subscriber = await repo.finalizeCommandSubscriber;
   // This subscriber receives the full pending input even if AggregateChain cannot supply it again.
@@ -384,19 +385,19 @@ it('recovers a delivered Aggregate original after a lost acknowledgement without
 it('compacts Aggregate commands only after acknowledged VersionChain publication', async () => {
   expect(
     (
-      await env.SYSTEM_REPO.getByName(
-        'sys_servicePublication',
-      ).registerSystemSpec({ spec: makeSystemSpec({ system }) })
+      await env.SYSTEM_REPO.getByName('system').registerSystemSpec({
+        spec: makeSystemSpec({ system }),
+      })
     ).result._tag,
   ).toBe('Success');
   const archive = env.AGGREGATE_VERSION_ARCHIVE.getByName(
-    'ava_sys_servicePublication/acc_handoff/account/1/1',
+    `ava_${getInstanceSystemId()}/acc_handoff/account/1/1`,
   );
   const history = env.AGGREGATE_VERSION_CHAIN.getByName(
-    'avc_sys_servicePublication/acc_handoff/account/1',
+    `avc_${getInstanceSystemId()}/acc_handoff/account/1`,
   );
   const avr = env.AGGREGATE_VERSION_REPO.getByName(
-    'avr_sys_servicePublication/acc_handoff/account/1',
+    `avr_${getInstanceSystemId()}/acc_handoff/account/1`,
   );
   expect((await archive.awaitStartup()).result._tag).toBe('Success');
   await runInDurableObject(archive, instance => {
@@ -418,7 +419,7 @@ it('compacts Aggregate commands only after acknowledged VersionChain publication
       return reply;
     });
   const source = env.AGGREGATE_CHAIN.getByName(
-    'ac_sys_servicePublication/acc_handoff/account',
+    `ac_${getInstanceSystemId()}/acc_handoff/account`,
   );
   expect((await source.awaitStartup()).result._tag).toBe('Success');
   const rows = async (tableName: string) => {
@@ -428,7 +429,7 @@ it('compacts Aggregate commands only after acknowledged VersionChain publication
     return result.success.rows;
   };
   const delivery = {
-    source: { systemId: 'sys_servicePublication', serviceName: 'dispatcher' },
+    source: { systemId: getInstanceSystemId(), serviceName: 'dispatcher' },
     position: { sourceIndex: 9, operationIndex: 4 },
     command: {
       id: 'cmd_handoff' as const,
@@ -603,16 +604,16 @@ it('compacts Aggregate commands only after acknowledged VersionChain publication
 it('rolls Aggregate Archives over without losing retries, checkpoints, or archived pages after eviction', async () => {
   expect(
     (
-      await env.SYSTEM_REPO.getByName(
-        'sys_servicePublication',
-      ).registerSystemSpec({ spec: makeSystemSpec({ system }) })
+      await env.SYSTEM_REPO.getByName('system').registerSystemSpec({
+        spec: makeSystemSpec({ system }),
+      })
     ).result._tag,
   ).toBe('Success');
   const history = env.AGGREGATE_VERSION_CHAIN.getByName(
-    'avc_sys_servicePublication/acc_archive/account/1',
+    `avc_${getInstanceSystemId()}/acc_archive/account/1`,
   );
   const firstArchive = env.AGGREGATE_VERSION_ARCHIVE.getByName(
-    'ava_sys_servicePublication/acc_archive/account/1/1',
+    `ava_${getInstanceSystemId()}/acc_archive/account/1/1`,
   );
   let previousDispositionChainHash = genesisDispositionChainHash();
   const commands = [1, 2, 3].map(aggregateIndex => {
@@ -658,7 +659,7 @@ it('rolls Aggregate Archives over without losing retries, checkpoints, or archiv
     });
   });
   const secondArchive = env.AGGREGATE_VERSION_ARCHIVE.getByName(
-    'ava_sys_servicePublication/acc_archive/account/1/2',
+    `ava_${getInstanceSystemId()}/acc_archive/account/1/2`,
   );
   expect((await secondArchive.awaitStartup()).result._tag).toBe('Success');
   await runInDurableObject(secondArchive, instance => {
@@ -758,16 +759,16 @@ it('rolls Aggregate Archives over without losing retries, checkpoints, or archiv
 });
 
 it('retains independent Aggregate actor cursors and never regresses them on enrollment after eviction', async () => {
-  const systemRepo = env.SYSTEM_REPO.getByName('sys_servicePublication');
+  const systemRepo = env.SYSTEM_REPO.getByName('system');
   expect(
     (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
       .result._tag,
   ).toBe('Success');
   const history = env.AGGREGATE_VERSION_CHAIN.getByName(
-    'avc_sys_servicePublication/acc_source/account/1',
+    `avc_${getInstanceSystemId()}/acc_source/account/1`,
   );
   const owner = {
-    systemId: 'sys_servicePublication',
+    systemId: getInstanceSystemId(),
     aggregateId: 'acc_source',
     aggregateName: 'account',
     aggregateVersion: 1,
@@ -940,13 +941,13 @@ it('retains independent Aggregate actor cursors and never regresses them on enro
 it('archives Aggregate Actor public/private pairs and recovers both cursors after rollover and eviction', async () => {
   expect(
     (
-      await env.SYSTEM_REPO.getByName(
-        'sys_servicePublication',
-      ).registerSystemSpec({ spec: makeSystemSpec({ system }) })
+      await env.SYSTEM_REPO.getByName('system').registerSystemSpec({
+        spec: makeSystemSpec({ system }),
+      })
     ).result._tag,
   ).toBe('Success');
   const sourceKey = {
-    systemId: 'sys_servicePublication',
+    systemId: getInstanceSystemId(),
     aggregateId: 'acc_actorArchive',
     aggregateName: 'account',
     aggregateVersion: 1,
@@ -1308,13 +1309,13 @@ it('archives Aggregate Actor public/private pairs and recovers both cursors afte
 it('bounds Aggregate Actor unarchived backlog while accepting exact retries at capacity', async () => {
   expect(
     (
-      await env.SYSTEM_REPO.getByName(
-        'sys_servicePublication',
-      ).registerSystemSpec({ spec: makeSystemSpec({ system }) })
+      await env.SYSTEM_REPO.getByName('system').registerSystemSpec({
+        spec: makeSystemSpec({ system }),
+      })
     ).result._tag,
   ).toBe('Success');
   const sourceKey = {
-    systemId: 'sys_servicePublication',
+    systemId: getInstanceSystemId(),
     aggregateId: 'acc_actorBacklog',
     aggregateName: 'account',
     aggregateVersion: 1,
@@ -1463,13 +1464,13 @@ it('bounds Aggregate Actor unarchived backlog while accepting exact retries at c
 it('withholds Aggregate private replay when retained capabilities disappear during an Archive read', async () => {
   expect(
     (
-      await env.SYSTEM_REPO.getByName(
-        'sys_servicePublication',
-      ).registerSystemSpec({ spec: makeSystemSpec({ system }) })
+      await env.SYSTEM_REPO.getByName('system').registerSystemSpec({
+        spec: makeSystemSpec({ system }),
+      })
     ).result._tag,
   ).toBe('Success');
   const sourceKey = {
-    systemId: 'sys_servicePublication',
+    systemId: getInstanceSystemId(),
     aggregateId: 'acc_actorPrivacy',
     aggregateName: 'account',
     aggregateVersion: 1,
@@ -1629,13 +1630,13 @@ it('withholds Aggregate private replay when retained capabilities disappear duri
 it('bounds real Actor projection publications, including empty deltas, and drains a full queue before cold catch-up', async () => {
   expect(
     (
-      await env.SYSTEM_REPO.getByName(
-        'sys_servicePublication',
-      ).registerSystemSpec({ spec: makeSystemSpec({ system }) })
+      await env.SYSTEM_REPO.getByName('system').registerSystemSpec({
+        spec: makeSystemSpec({ system }),
+      })
     ).result._tag,
   ).toBe('Success');
   const key = {
-    systemId: 'sys_servicePublication',
+    systemId: getInstanceSystemId(),
     aggregateId: 'acc_actorPending',
     aggregateName: 'account',
     aggregateVersion: 1,
@@ -1644,7 +1645,7 @@ it('bounds real Actor projection publications, including empty deltas, and drain
     userId: 'one',
   };
   const source = env.AGGREGATE_VERSION_CHAIN.getByName(
-    'avc_sys_servicePublication/acc_actorPending/account/1',
+    `avc_${getInstanceSystemId()}/acc_actorPending/account/1`,
   );
   const repo = env.AGGREGATE_ACTOR_VERSION_REPO.getByName(
     Effect.runSync(aggregateActorVersionRepoNameUtils.makeName(key)),
@@ -1796,13 +1797,13 @@ it('bounds real Actor projection publications, including empty deltas, and drain
 it('keeps cold Actor history available under the actual retired System while refusing retained and new socket disclosure', async () => {
   expect(
     (
-      await env.SYSTEM_REPO.getByName(
-        'sys_servicePublication',
-      ).registerSystemSpec({ spec: makeSystemSpec({ system }) })
+      await env.SYSTEM_REPO.getByName('system').registerSystemSpec({
+        spec: makeSystemSpec({ system }),
+      })
     ).result._tag,
   ).toBe('Success');
   const key = {
-    systemId: 'sys_servicePublication',
+    systemId: getInstanceSystemId(),
     aggregateId: 'acc_actorRetired',
     aggregateName: 'account',
     aggregateVersion: 1,
@@ -1890,7 +1891,7 @@ it('keeps cold Actor history available under the actual retired System while ref
     aggregates: {},
     services: {},
   });
-  const systemRepo = env.SYSTEM_REPO.getByName(key.systemId);
+  const systemRepo = env.SYSTEM_REPO.getByName('system');
   expect(
     (
       await systemRepo.registerSystemSpec({

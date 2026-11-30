@@ -21,6 +21,8 @@ import * as Layer from 'effect/Layer';
 import * as ManagedRuntime from 'effect/ManagedRuntime';
 import * as Schema from 'effect/Schema';
 
+import { getInstanceSystemId } from './getInstanceSystemId.js';
+
 const decodeSystemSpec = Schema.decodeUnknownSync(SystemSpecSchema);
 const decodeDeploymentData = Schema.decodeUnknownSync(
   Schema.Struct({
@@ -71,7 +73,6 @@ export const authoredReleaseRepoRuntime = {
   get managedRuntime() {
     return requireAuthoredWorkerConfig().managedRuntime;
   },
-  getConfiguredSystemId: () => requireAuthoredWorkerConfig().systemId,
   getSystemSpecHash: () =>
     registrationSpecHash ?? readExecutingSystemSpec().hash,
 };
@@ -94,7 +95,7 @@ export function configureServingSystemSpec(text: string) {
   for (const identity of ownerReleases) {
     const { release } = identity;
     const name = getOwnerReleaseBindingName(release);
-    if (identity.systemId !== env.ZEROSPIN_SYSTEM_ID || pins.has(name)) {
+    if (identity.systemId !== getInstanceSystemId() || pins.has(name)) {
       throw new Error(
         'SystemWorker deployment has an invalid owner release pin',
       );

@@ -74,9 +74,8 @@ export const readDevelopmentOwnerPins = Effect.fn('readDevelopmentOwnerPins')(
     const api = yield* getApi<ISystemGatewayRpc>(apiUrl)(gateway =>
       gateway.getSystemApi({ zerospinSecretKey: 'sk_dev' }),
     );
-    const { systemId } = project.config;
     const response = yield* api
-      .preflightDeployment({ systemId, systemSpec: project.systemSpec })
+      .preflightDeployment({ systemSpec: project.systemSpec })
       .pipe(
         Effect.mapError(cause => makeZerospinError(cause)),
         Effect.timeoutOrElse({
@@ -120,7 +119,9 @@ export const readDevelopmentOwnerPins = Effect.fn('readDevelopmentOwnerPins')(
       ),
     );
     if (
-      preflight.acceptedOwnerReleases.some(pin => pin.systemId !== systemId)
+      preflight.acceptedOwnerReleases.some(
+        pin => pin.systemId !== response.systemId,
+      )
     ) {
       return yield* makeZerospinError({
         code: 'zerospin-owner-release-pins-invalid',
@@ -128,7 +129,10 @@ export const readDevelopmentOwnerPins = Effect.fn('readDevelopmentOwnerPins')(
           'The local SystemRepo catalog contains an owner Worker pin for another System.',
       });
     }
-    return preflight.acceptedOwnerReleases;
+    return {
+      systemId: response.systemId,
+      accepted: preflight.acceptedOwnerReleases,
+    };
   },
   Effect.scoped,
 );
