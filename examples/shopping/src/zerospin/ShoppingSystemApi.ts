@@ -6,10 +6,7 @@ import type * as Effect from 'effect/Effect';
 export class ShoppingSystemApi extends Context.Service<
   ShoppingSystemApi,
   Effect.Effect<
-    Pick<
-      Effect.Success<ReturnType<typeof getSystemApi>>,
-      'executeServiceCommand' | 'executeServiceQuery'
-    >,
+    Pick<Effect.Success<ReturnType<typeof getSystemApi>>, 'executeServiceQuery'>,
     IAnyError
   >
 >()('ShoppingSystemApi') {}

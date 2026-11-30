@@ -144,7 +144,7 @@ results in that simulated receipt. Direct `push` still propagates their native
 failure; queued business refusals settle their command while defects and
 configuration/codec failures fail `flush`. These receipts establish no retained
 Chain history or durable acknowledgement.
-[Commitment consumer](../../examples/shopping/src/zerospin/aggregates/user/contracts/utils/requestPromotionCommitment.ts),
+[Later commitment consumer](https://github.com/morgs32/zerospin/blob/c206f782c0395007c94ea94f8c6e0f09fe1366ca/examples/shopping/src/zerospin/aggregates/user/contracts/utils/requestPromotionCommitment.ts),
 [receipt schema](../../packages/core/src/contracts/CommandSchema.ts).
 
 ## Automatic Agent behavior

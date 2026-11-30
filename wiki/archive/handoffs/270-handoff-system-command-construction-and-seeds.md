@@ -60,7 +60,7 @@ None for this scope. Later catalog updates or automatic typed success decoding w
 5. [Seed loader](../../../packages/cli/src/seed/seedFn.ts)
 6. [Seed command UI](../../../packages/cli/src/commands/seed.tsx)
 7. [Shopping seeds](../../../examples/shopping/src/zerospin/seeds.ts)
-8. [Real promotion caller](../../../examples/shopping/src/zerospin/aggregates/user/contracts/utils/requestPromotionCommitment.ts)
+8. [Promotion caller after the Phase 3 revision](https://github.com/morgs32/zerospin/blob/c206f782c0395007c94ea94f8c6e0f09fe1366ca/examples/shopping/src/zerospin/aggregates/user/contracts/utils/requestPromotionCommitment.ts)
 9. [Completed Plan 271](../plans/271-plan-remove-connected-session-command-execution.md)
 
 ## Scope

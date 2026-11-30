@@ -38,6 +38,70 @@ The [SDK reference](/reference/sdk#administrative-owner-reads) shows server-only
 acquisition; Native acquisition uses the same typed facade. An ordinary release
 may also have an explicit Actor or Agent grant, without acquiring a fixed category.
 
+## Send an ordinary command to another release
+
+When an ordinary program needs another release in the same System to do work,
+declare a `makeCommandOperation` in its `operations` map. In Shopping, the
+`user` Aggregate needs the `promotion` Service's decision before starting
+payment. The `promotion@1` release grants its claims-free `commitPromotion`
+contract in `system`. The sending User release registers
+`applyPromotionCommitmentV1` in `contracts` so either outcome can continue checkout.
+
+```ts
+const commitSelectedPromotion = sdk.makeCommandOperation({
+  destination: { service: promotionService, version: 1 },
+  contract: commitPromotion,
+  onSuccess: {
+    contract: applyPromotionCommitmentV1,
+    payload: ({ payload: { id, ...purchase }, success }) =>
+      Effect.succeed({
+        ...purchase,
+        reservationId: id,
+        committed:
+          success.reservationId === id &&
+          success.purchaseId === purchase.purchaseId &&
+          success.status === 'committed',
+      }),
+  },
+  onFailure: {
+    contract: applyPromotionCommitmentV1,
+    payload: ({ payload: { id, ...purchase } }) =>
+      Effect.succeed({ ...purchase, reservationId: id, committed: false }),
+  },
+});
+```
+
+Declare the operation as `operations: { commitPromotion: commitSelectedPromotion }`
+alongside the other operations on `applyPurchaseQuote`. Once it has
+checked the quote and found a selected reservation, the program yields this Effect.
+
+```ts
+operations.commitPromotion({
+  payload: {
+    id: purchase.reservationId,
+    aggregateId,
+    cartId: purchase.cartId,
+    purchaseId: purchase.id,
+  },
+});
+```
+
+Original execution in `AggregateVersionRepo` commits the valid quote with one
+outgoing `commitPromotion` command. That command has its own ID, separate from
+the parent `applyPurchaseQuote` ID. If the ServiceChain admits it and the reply
+is lost, AggregateChain retries the same frozen command. ServiceChain matches
+the ID, source operation position and frozen input to its admission record and
+returns the original `serviceIndex`. The retry adds no second command.
+
+| What happens                                                                                      | What checkout does                                                                                                                                                                                        |
+| ------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ServiceVersionRepo finalizes Success                                                              | `onSuccess` maps the decoded decision and the frozen payload into `applyPromotionCommitment`. That command checks the current cart, purchase and reservation before queuing payment.                      |
+| ServiceVersionRepo finalizes Failure after admission, for example because the reservation expired | `onFailure` maps the frozen payload to `committed: false`. For the matching preparing purchase, `applyPromotionCommitment` records refusal and requests release of the reservation. Payment never starts. |
+| ServiceChain refuses admission terminally                                                         | AggregateChain logs the refusal and consumes the pending operation. Neither continuation runs because Promotion produced no execution `outcome`.                                                          |
+
+The [Shopping quote program](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/aggregates/user/contracts/applyPurchaseQuoteV1.ts) and
+[commitment continuation](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/aggregates/user/contracts/applyPromotionCommitmentV1.ts) show both sides of checkout.
+
 ## Share the ordinary program and separate provider code
 
 One ordinary program records model, command and same-family pure external
@@ -111,11 +175,11 @@ Use this same separation for payment and shipping. Network I/O must happen outsi
 
 ## Follow checkout through its domain state
 
-Shopping stages an ordinary authenticated user-aggregate `checkout({ cartId, purchaseId })`. The shared program creates a preparing purchase, freezes product IDs and quantities in purchase items, and links the cart to that purchase. That same program records `getExternalPurchaseQuoteDefinitionV1.externalOperation` alongside those model writes. It does not charge prices supplied by the browser.
+Shopping stages an ordinary authenticated user-aggregate `checkout({ cartId, purchaseId, reservationId })`. The shared program creates a preparing purchase, freezes product IDs and quantities in purchase items, and links the cart to that purchase. That same program records `getExternalPurchaseQuoteDefinitionV1.externalOperation` alongside those model writes. It does not charge prices supplied by the browser.
 
 The external request uses the backend `ShoppingSystemApi` capability to call a typed read-only Marketplace product selection and derives the quote. Configure backend `SHOPPING_ZEROSPIN_API_URL` and `ZEROSPIN_SECRET_KEY`; neither belongs in browser configuration or external-operation payloads. Clerk verification and owner authorization remain in the ordinary session boundary. A dedicated checkout HTTP endpoint is unnecessary.
 
-The quotation continuation validates line identities, product IDs, quantities, nonnegative prices and the safe total before recording authoritative prices and queuing `processExternalPayment`. Expected quote refusals are typed response data. Refusal or an unavailable read-only quote records `refused` and leaves the cart editable; no charge has begun.
+The quotation continuation validates line identities, product IDs, quantities, nonnegative prices and the safe total before recording authoritative prices. A purchase with a selected reservation takes the commitment path above. A purchase without one queues `processExternalPayment` immediately. An unusable quote records `refused` and leaves the cart editable before payment begins.
 
 The existing payment request runs outside the transaction with the retained key `shopping:<aggregateId>:<purchaseId>:payment`. The request release maps a usable payment response into `applyPaymentObservation` and a request failure into `markPaymentForReconciliation`. Both commands check the current cart pointer and pending purchase against their own admitted payloads. A paid outcome and clearing that cart's items commit together. Decline preserves the cart; uncertain payment records `needs_reconciliation` and keeps it locked. A new checkout cannot bypass that uncertainty.
 

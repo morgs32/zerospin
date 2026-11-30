@@ -8,7 +8,6 @@ import { applyPromotionCommitmentV1 } from './contracts/applyPromotionCommitment
 import { applyPurchaseQuoteV1 } from './contracts/applyPurchaseQuoteV1';
 import { applyTrackingLabelV1 } from './contracts/applyTrackingLabelV1';
 import { applyTrackingRefreshV1 } from './contracts/applyTrackingRefreshV1';
-import { commitExternalPromotionV1 } from './contracts/commitExternalPromotionV1';
 import { createExternalTrackingLabelV1 } from './contracts/createExternalTrackingLabelV1';
 import { createTrackingLabelV1 } from './contracts/createTrackingLabelV1';
 import { getExternalPurchaseQuoteV1 } from './contracts/getExternalPurchaseQuoteV1';
@@ -47,7 +46,6 @@ export const userAggregateReleaseV1 = sdk.makeAggregateRelease(userAggregate, {
     purchaseItem: purchaseItemV1,
   },
   external: {
-    commitExternalPromotion: commitExternalPromotionV1,
     getExternalPurchaseQuote: getExternalPurchaseQuoteV1,
     processExternalPayment: processExternalPaymentV1,
     createExternalTrackingLabel: createExternalTrackingLabelV1,

@@ -11,6 +11,7 @@ import { userAggregateReleaseV1 } from '../src/zerospin/aggregates/user/userAggr
 import { seeds } from '../src/zerospin/seeds.ts';
 import { marketplaceServiceReleaseV1 } from '../src/zerospin/services/marketplace/marketplaceServiceReleaseV1.ts';
 import { promotionServiceReleaseV1 } from '../src/zerospin/services/promotion/promotionServiceReleaseV1.ts';
+import { ShoppingProviders } from '../src/zerospin/ShoppingProviders.ts';
 import { ShoppingProvidersLive } from '../src/zerospin/ShoppingProvidersLive.ts';
 import { ShoppingSystemApi } from '../src/zerospin/ShoppingSystemApi.ts';
 import { system } from '../src/zerospin/system.ts';
@@ -461,13 +462,23 @@ describe('Shopping checkout', () => {
     );
   }
 
-  it.effect('releases an expired reservation and refuses checkout', () =>
+  it.effect('refuses checkout without charging an expired reservation', () =>
     Effect.gen(function* () {
+      let paymentCalls = 0;
       const harness = yield* makeSystemHarness({
         system,
         layer: api =>
           Layer.mergeAll(
-            ShoppingProvidersLive,
+            Layer.effect(
+              ShoppingProviders,
+              Effect.map(ShoppingProviders, providers => ({
+                ...providers,
+                pay: (payload: Parameters<typeof providers.pay>[0]) => {
+                  paymentCalls++;
+                  return providers.pay(payload);
+                },
+              })),
+            ).pipe(Layer.provide(ShoppingProvidersLive)),
             Layer.succeed(ShoppingSystemApi, Effect.succeed(api)),
           ),
       });
@@ -611,6 +622,7 @@ describe('Shopping checkout', () => {
         subtotal: 2000,
       });
       expect(reservation?.status).toBe('released');
+      expect(paymentCalls).toBe(0);
     }).pipe(Effect.provide(sdk.NanoIdFactory)),
   );
 

@@ -1,6 +1,6 @@
 ---
 title: Authored System and Worker Topology
-updated: 2026-11-27
+updated: 2026-11-29
 sources:
   - path: packages/cli/src/deploy/utils/makeSystemWorkerEntrypoint.ts
     sha: 2ad202edc88c4c0d65dc3decad9d2769cecc0662
@@ -851,8 +851,8 @@ sources:
     sha: 6a247d78db5df8f75acf22c37c5e9373a0ef83a5
     lines: 1-23
   - path: examples/shopping/src/zerospin/aggregates/user/userAggregateReleaseV1.ts
-    sha: 4daee087d4695ecf0c358d8e75a5063e44af5932
-    lines: 1-35
+    sha: 03d06d9256540276258f8f12c300924527881586
+    lines: 25-55
   - path: examples/shopping/src/zerospin/shopperSessionDefinition.ts
     sha: 544ae7dc7c7cd3ce14b1c485a7d1b1d1cf23ac0c
     lines: 1-38
@@ -871,9 +871,9 @@ sources:
   - path: examples/shopping/src/zerospin/services/promotion/actors/shopperActorV1.ts
     sha: 7871701d8a0f23eb9b1d0c5d4b1411653e3c41b4
     lines: 1-33
-  - path: examples/shopping/src/zerospin/aggregates/user/contracts/utils/requestPromotionCommitment.ts
-    sha: 6df9bc9df24e0b651db8b8cec01a7fee438a753c
-    lines: 1-69
+  - path: examples/shopping/src/zerospin/aggregates/user/contracts/applyPurchaseQuoteV1.ts
+    sha: 8143391105afe4d9dfcce545423e8caf449091ba
+    lines: 65-95
   - path: packages/owner-release-worker/src/ServiceVersionRepo/materializeCommandTx.ts
     sha: 6b38194ce4f1548d97a371d6c42844aa2a5a3f55
     lines: 1-55
@@ -2912,7 +2912,8 @@ to canonical User contracts. Aggregate Agents use their authored projection
 in AggregateAgentVersionRepo and immutable history in AggregateAgentVersionChain
 without an application Actor.
 
-- [`userAggregateReleaseV1.ts:15-35`](../../examples/shopping/src/zerospin/aggregates/user/userAggregateReleaseV1.ts#L15-L35) — registers ordinary programs directly beside commitment/quotation/payment external commands and binds `userActorV1`.
+- [`userAggregateReleaseV1.ts:25-55`](../../examples/shopping/src/zerospin/aggregates/user/userAggregateReleaseV1.ts#L25-L55) — registers `applyPurchaseQuote` and `applyPromotionCommitment` as ordinary contracts and binds the external quotation and payment contracts.
+- [Shopping commitment operation](../../examples/shopping/src/zerospin/aggregates/user/contracts/applyPurchaseQuoteV1.ts#L65-L95) — sends `commitPromotion` to Promotion Service release 1 and maps its finalized execution outcome to `applyPromotionCommitment` on the originating User release.
 - [`shopperSessionDefinition.ts`](../../examples/shopping/src/zerospin/shopperSessionDefinition.ts) — selects User and actor `1` for the shopper Session.
 - [`promotionServiceReleaseV1.ts:13-27`](../../examples/shopping/src/zerospin/services/promotion/promotionServiceReleaseV1.ts#L13-L27) — registers the current reservation lifecycle and administrative release contract at revision `1`.
 - [`purchasesAgent.ts`](../../examples/shopping/src/zerospin/agents/purchasesAgent.ts) — declares purchases@1 and purchases@2 against user@1.

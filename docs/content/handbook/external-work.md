@@ -73,12 +73,12 @@ contract must be granted in that release's `system` map. System construction and
 original preparation check both object identities. Original source execution
 allocates and freezes the complete `kind: 'system'` command with its source changes
 and `outcome`.
-The source Chain independently delivers each frozen command and retains its final
-destination outcome. Uncertain delivery retries the same command identity. A final
-admission refusal is logged and consumes the pending operation. An interrupted delivery
-retries the frozen command ID. The originating Chain keeps the first destination
-execution outcome or provider observation on the pending row until settlement.
-Choose the business facts you want to keep in the continuation's payload.
+The source Chain independently delivers each frozen command. Uncertain delivery
+retries the same command ID, including when the destination Chain admitted
+the command and its reply was lost. A terminal admission refusal is logged and
+consumes the pending operation without invoking either continuation. After
+admission, the originating Chain retains the first finalized destination
+`outcome` on the pending row until settlement.
 Destination execution or refusal remains independent of source success. Source
 replay, extra parallel releases, projections and optimistic rebasing create no
 fresh outgoing commands or destination IDs.
@@ -94,6 +94,9 @@ and its Chain admits the ordinary command. A finalized destination outcome
 selects the branch independently of work the destination emits. If continuation
 admission is interrupted, the sending Chain retries with the retained destination
 outcome and the same child ID.
+
+Shopping uses both branches when its User Aggregate sends `commitPromotion`
+to the Promotion Service before payment. See the [checkout example](/guides/server-and-external-work#send-an-ordinary-command-to-another-release).
 
 Use `makeAggregateContractExtension` or `makeServiceContractExtension` to add a
 server-only program with its own projections and operations. Register it under
@@ -114,7 +117,7 @@ to bypass another owner's command rules.
 
 Shopping keeps the cart and purchase together in the user aggregate. Checked `checkoutV1` creates a preparing purchase and frozen purchase-item rows and links the cart. The same ordinary program records the pure aggregate-owned quotation operation from that snapshot.
 
-Its request reads a typed Marketplace product selection and derives a quote outside the model transaction. The response carries authoritative names, prices and a total, or a typed refusal. The continuation validates it against the frozen lines before recording prices, moving payment to pending and scheduling `processExternalPayment`. A quotation failure can safely refuse checkout because no payment was requested.
+Its request reads a typed Marketplace product selection and derives a quote outside the model transaction. The response carries authoritative names, prices and a total, or a typed refusal. The continuation validates the quote against the frozen lines and records prices. If the purchase has a promotion reservation, it records a `commitPromotion` command and waits for the commitment continuation before starting payment. Otherwise it schedules `processExternalPayment` immediately. A quotation failure can safely refuse checkout because no payment was requested.
 
 Payment uncertainty is different: a provider may have charged before its response was lost. Record `needs_reconciliation` and retain the cart lock. A paid result clears the matching cart items and updates the same purchase atomically; decline leaves the cart editable. The UI observes that retained purchase through its cart query.
 

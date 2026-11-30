@@ -10,7 +10,7 @@ uses `Purchase.promotionCommitRequested` in the commitment guard and command
 operations for reserve, release and redeem. The historical analysis below is
 preserved; Shopping source citations are pinned to that earlier schema revision.
 The clean-state integer V1 reset now retains only
-[`commitExternalPromotionV1`](../../examples/shopping/src/zerospin/aggregates/user/contracts/commitExternalPromotionV1.ts); no second release or continuation remains registered.
+[`commitExternalPromotionV1`](https://github.com/morgs32/zerospin/blob/c206f782c0395007c94ea94f8c6e0f09fe1366ca/examples/shopping/src/zerospin/aggregates/user/contracts/commitExternalPromotionV1.ts); no second release or continuation remains registered.
 
 ## Recommendation
 

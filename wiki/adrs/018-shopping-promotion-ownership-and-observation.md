@@ -1,6 +1,6 @@
 # Shopping promotion ownership and independent observation
 
-**Date:** 2026-10-17; amended 2026-10-18 and 2026-10-21
+**Date:** 2026-10-17; amended 2026-10-18, 2026-10-21, and 2026-11-29
 
 **Status:** Accepted and governing. [Plan 239](../archive/plans/239-plan-shopping-promotion-reservations.md) records application implementation and verification; its expanded harness batch passed all nineteen workspace scenarios and compiler checks; the application plan is complete. Generic framework/integration checks retain separate owners and do not block application closure.
 
@@ -8,7 +8,7 @@
 
 ## Decision
 
-Shopping restores one concrete Promotion feature: 50% off, 100 lifetime redemptions and ten-minute uncommitted reservations. Customer-facing browser mutation uses the existing User Aggregate session. Reserve, release and redeem use existing command operations bound to the corresponding registered Promotion release. Commitment retains an external request/continuation because automatic checkout needs the exact Service decision before payment. A separate authenticated read-only Promotion session observes only that shopper's reservation resources and exposes no commands.
+Shopping restores one concrete Promotion feature: 50% off, 100 lifetime redemptions and ten-minute uncommitted reservations. Customer-facing browser mutation uses the existing User Aggregate session. Reserve, commit, release and redeem use command operations bound to the registered Promotion release. The 2026-11-29 amendment uses command continuations to handle the finalized Service execution outcome. This supersedes the earlier requirement for an external request to obtain that decision before payment. A separate authenticated read-only Promotion session observes only that shopper's reservation resources and exposes no commands.
 
 | Component                   | Durable responsibility                                                                                             |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------ |
@@ -17,7 +17,7 @@ Shopping restores one concrete Promotion feature: 50% off, 100 lifetime redempti
 | Read-only Promotion session | Projection of owned reservation resources selected by verified Clerk identity                                      |
 | Shopping UI                 | Render Aggregate intent/payment progress and independently projected Service allocation facts                      |
 
-Service observation never writes back into Cart/Purchase, retries a mutation or starts checkout. No subscription-driven coordinator, generic retry contract or new framework delivery mechanism is introduced. Cart/Purchase retain no duplicate reserve/release/redeem response progress. A saved Service commitment and a failed commitment request are compatible facts: Promotion Service may have committed its resource before its response was lost.
+Service observation never writes back into Cart/Purchase, retries a mutation or starts checkout. No subscription-driven coordinator, generic retry contract or new framework delivery mechanism is introduced. Cart/Purchase retain no duplicate reserve/release/redeem response progress. If a reply is lost after admission, AggregateChain redelivers the frozen command. ServiceChain recognizes the original admission by command ID.
 
 ## Resource and identity model
 
@@ -27,9 +27,9 @@ Purchase freezes cartId and nullable reservationId at creation. It retains nulla
 
 Promotion Service's reservation has exactly eight SQL fields: id, createdAt, updatedAt, aggregateId, cartId, nullable purchaseId, nullable expiresAt and status. Bound Model name/version remain in complete resource envelopes through the existing codecs. No constant promotionId, custom resource-storage adapter, new history table or expiry job is required.
 
-A reservation ID is one-use business identity, distinct from canonical admitted command identity. For reserve/release/redeem, makeCommandOperation delegates stable command identity, immutable input and transport retries to the framework. AggregateChain delivers outside source transactions and deletes its pending delivery only after durable Promotion admission acknowledgement. Admission is distinct from destination execution and its retained outcome; destination refusal neither changes source success nor resubmits the command. Cart-scoped release and Purchase-bound release carry their own exact business binding.
+A reservation ID identifies one business allocation. During original execution of `applyPurchaseQuote`, AggregateVersionRepo commits the valid quote and a separate outgoing `commitPromotion` command in the same transaction. The command operation fixes Promotion release 1, its system-granted contract, its own command ID, and its payload. AggregateChain delivers the frozen command outside that transaction. Cart-scoped release and Purchase-bound release carry their own exact business binding.
 
-Commitment uses requestPromotionCommitment with an explicit Promotion release version, stable command identity and receipt/result validation. The Aggregate continuation consumes a small reservation decision, never Service history or serviceIndex. This is the sole Promotion response path retained by Shopping.
+Both command continuations select `applyPromotionCommitment` on the sending User release. On Success, Shopping checks that the decision confirms the frozen reservation and Purchase. On Failure, Shopping supplies `committed: false`. The continuation checks the current Purchase and Cart before its model changes or any payment request. [Shopping guide](../../docs/content/guides/server-and-external-work.md#send-an-ordinary-command-to-another-release)
 
 The shopper Actor derives identity from existing Clerk verification and selects only rows with matching aggregateId. The read-only session uses current SessionDefinition APIs. Reservation IDs come from the Aggregate session's existing ID factory and public Service Model declaration; generating an ID does not require a ready Promotion session and does not make the Service Model Aggregate-owned.
 
@@ -39,11 +39,11 @@ Capacity usage is committed + redeemed + unexpired reserved. Ten-minute expiry a
 
 Terminal reservation resources remain. Redeemed rows account for lifetime consumption; denied/released rows retire IDs and preserve cancellation. A release before reserve creates a released tombstone. Purchase-bound cancellation may also retire an absent/unbound reservation before delayed commitment and must reject any conflicting Purchase binding. Delayed Reserve or Commit cannot reopen a retired ID. Redeemed allocations cannot be released.
 
-Checkout carries the exact nullable intended reservation ID. It refuses a stale Cart selection instead of silently changing price. Marketplace quotation receives product lines and returns an undiscounted subtotal; it knows no promotion policy. A selected promotion requires Service commitment to the exact frozen Purchase before payment. Commitment succeeds, or Purchase becomes refused with no payment and one conditional Purchase-bound cancellation. Late observation cannot start payment for a refused Purchase.
+Checkout carries the exact nullable intended reservation ID. It refuses a stale Cart selection instead of silently changing price. Marketplace quotation receives product lines and returns an undiscounted subtotal; it knows no promotion policy. A selected promotion requires Service commitment to the exact frozen Purchase before payment. A finalized commitment execution failure refuses a matching preparing Purchase and emits one conditional Purchase-bound cancellation without starting payment. Late observation cannot start payment for a refused Purchase.
 
 The discount is Math.floor(subtotal / 2); payable total is subtotal minus discount, leaving an odd cent payable. Paid evidence, matching CartItem deletion, matching selection clearing and redemption emission share one Aggregate commit. Decline retains items/selection and emits release. Unknown payment retains the Cart lock and commitment through needs_reconciliation. Quote-only refusal before attempted commitment may leave a reusable hold; a reservation claimed by a Purchase cannot be reused by a later Purchase.
 
-Bounded commitment request retries retain existing external-delivery semantics. Exhaustion records externalOutcome.Failure; the continuation records Purchase refusal and emits conditional release without payment. Reserve/release/redeem command deliveries instead use the framework's retry-until-admission path. Service refusal after admission does not undo payment, free capacity locally or restart the command. Unresolved committed allocations may consume capacity until an explicit matching Service release/redemption succeeds. No timer guesses payment outcome.
+A terminal admission refusal is logged and consumes the command operation without running a continuation. A lost delivery reply keeps the same command pending. Once the admitted command has a finalized `outcome`, AggregateChain retains it and admits the selected continuation. Unresolved committed allocations may consume capacity until an explicit matching Service release or redemption succeeds.
 
 All resource evaluation remains inside owner-local synchronous transaction boundaries. No remote call, transaction or exclusive execution gate spans AggregateVersionRepo and ServiceVersionRepo.
 
@@ -57,10 +57,8 @@ This changes storage directly under the hard-cutover policy; it authorizes no re
 
 ## Administrative release amendment — Plan 246
 
-Current Shopping registers only integer User, Marketplace and Promotion revision
-`1`, with the unversioned Reservations Agent bound to Promotion `1`. The following Plan 246
-cutover describes the historical multi-release setup; it is not the current
-release registry.
+Plan 246 describes a historical multi-release setup. Shopping’s current checkout
+addresses Promotion release 1.
 
 [Plan 246](../archive/plans/246-plan-shopping-reservations-service-agent.md) added
 `reservations@1.0.0`, bound to Promotion `1.1.0`, through the existing explicit

@@ -2,11 +2,13 @@ import * as sdk from '@zerospin/sdk/browser';
 import * as Effect from 'effect/Effect';
 
 import { PurchaseQuote, PurchaseSnapshot } from '../../../purchaseQuote';
+import { commitPromotion } from '../../../services/promotion/CommitPromotionV1';
+import { promotionService } from '../../../services/promotion/promotionService';
 import { cartV1 } from '../models/cart/CartV1';
 import { purchaseV1 } from '../models/purchase/PurchaseV1';
 import { purchaseItemV1 } from '../models/purchaseItem/PurchaseItemV1';
 
-import { commitExternalPromotionDefinitionV1 } from './commitExternalPromotionDefinitionV1';
+import { applyPromotionCommitmentV1 } from './applyPromotionCommitmentV1';
 import { processExternalPaymentDefinitionV1 } from './processExternalPaymentDefinitionV1';
 
 export const applyPurchaseQuoteV1 = sdk.makeAggregateContractRelease(
@@ -60,7 +62,34 @@ export const applyPurchaseQuoteV1 = sdk.makeAggregateContractRelease(
       updatePurchase: purchaseV1.operations.update,
       updatePurchaseItem: purchaseItemV1.operations.update,
       processPayment: processExternalPaymentDefinitionV1.externalOperation,
-      commitPromotion: commitExternalPromotionDefinitionV1.externalOperation,
+      commitPromotion: sdk.makeCommandOperation({
+        destination: { service: promotionService, version: 1 },
+        contract: commitPromotion,
+        onSuccess: {
+          contract: applyPromotionCommitmentV1,
+          payload: Effect.fn('commitPromotion.onSuccess')(function* ({
+            payload: { id, ...purchase },
+            success,
+          }) {
+            return {
+              ...purchase,
+              reservationId: id,
+              committed:
+                success.reservationId === id &&
+                success.purchaseId === purchase.purchaseId &&
+                success.status === 'committed',
+            };
+          }),
+        },
+        onFailure: {
+          contract: applyPromotionCommitmentV1,
+          payload: Effect.fn('commitPromotion.onFailure')(function* ({
+            payload: { id, ...purchase },
+          }) {
+            return { ...purchase, reservationId: id, committed: false };
+          }),
+        },
+      }),
     },
     failures: {
       staleObservation: sdk.ContractError.schema({
@@ -153,7 +182,7 @@ export const applyPurchaseQuoteV1 = sdk.makeAggregateContractRelease(
           payload: {
             aggregateId,
             cartId: purchase.cartId,
-            reservationId: purchase.reservationId,
+            id: purchase.reservationId,
             purchaseId: purchase.id,
           },
         });

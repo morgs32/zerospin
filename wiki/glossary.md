@@ -93,11 +93,11 @@ and supply the Purchase binding for cancellation. Quote-only refusal leaves
 subtotal null and the hold reusable. These facts do not establish Promotion
 admission, execution or allocation status.
 
-Reserve, release and redeem use command operations; AggregateChain retains each
-pending delivery until durable Promotion admission acknowledgement. The existing
-commitment external request supplies the decision required before payment. The
-read-only Promotion session observes allocation resources without changing
-Cart/Purchase or initiating work.
+Reserve, commit, release and redeem use command operations to Promotion.
+AggregateChain retries uncertain delivery of the frozen command. For commitment,
+the finalized Promotion execution outcome selects an `applyPromotionCommitment`
+continuation in User. The read-only Promotion session observes allocation
+resources independently of checkout.
 
 - [ADR 018](adrs/018-shopping-promotion-ownership-and-observation.md) — defines reservation claims, command delivery and allocation ownership.
 

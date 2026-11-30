@@ -12,6 +12,7 @@ import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/make
 import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
 import { upgradeAggregateContractRelease } from '@zerospin/core/contracts/make/upgradeAggregateContractRelease';
 import { upgradeServiceContractRelease } from '@zerospin/core/contracts/make/upgradeServiceContractRelease';
+import { prepareCommandOperation } from '@zerospin/core/contracts/prepareCommandOperation';
 import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
@@ -22,12 +23,17 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { expect, it } from 'vitest';
 
+import { userAggregateReleaseV1 } from '../../../../examples/shopping/src/zerospin/aggregates/user/userAggregateReleaseV1.ts';
+import { promotionServiceReleaseV1 } from '../../../../examples/shopping/src/zerospin/services/promotion/promotionServiceReleaseV1.ts';
 import {
   validateNativeAggregateAdmission,
   validateNativeServiceAdmission,
 } from '../../src/ownerOperations/validateReleaseAdmission.ts';
 import { admitFromServiceNode } from '../../src/ServiceChain/admitFromServiceNode/admitFromServiceNode.ts';
-import { admitFromServiceChainTx } from '../../src/ServiceChain/admitRecordedServiceCommandTx.ts';
+import {
+  admitFromAggregateChainTx,
+  admitFromServiceChainTx,
+} from '../../src/ServiceChain/admitRecordedServiceCommandTx.ts';
 
 import config, { system } from './system.ts';
 
@@ -411,6 +417,73 @@ it('binds each Node push once while independent producers survive history prunin
       { id: next.id, serviceIndex: 4 },
     ]);
     await storage.deleteAlarm();
+  });
+});
+
+it("admits Shopping's frozen commitPromotion once when AggregateChain repeats delivery", async () => {
+  await reset();
+  const systemRepo = env.SYSTEM_REPO.getByName('sys_servicePublication');
+  expect(
+    (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
+      .result._tag,
+  ).toBe('Success');
+  const shoppingSpec = makeSystemSpec({
+    system: makeSystem({
+      name: 'shopping',
+      aggregates: { user: { releases: { 1: userAggregateReleaseV1 } } },
+      services: { promotion: { releases: { 1: promotionServiceReleaseV1 } } },
+    }),
+  });
+  const { applyPurchaseQuote } = userAggregateReleaseV1.contracts;
+  const recorded = await Effect.runPromise(
+    Effect.gen(function* () {
+      const operation =
+        yield* applyPurchaseQuote.operations.commitPromotion.make({
+          payload: {
+            id: 'prv_checkout',
+            aggregateId: 'agg_shop',
+            cartId: 'crt_checkout',
+            purchaseId: 'pur_checkout',
+          },
+        });
+      return yield* prepareCommandOperation({
+        declaration: { commandName: 'applyPurchaseQuote' },
+        sourceRelease: userAggregateReleaseV1,
+        operation,
+      });
+    }),
+  );
+  if (recorded.type !== 'service')
+    throw new Error('Expected a Service command');
+  const command = recorded.command;
+  expect(command).toMatchObject({
+    serviceName: 'promotion',
+    serviceVersion: 1,
+    commandName: 'commitPromotion',
+  });
+  const chain = env.SERVICE_CHAIN.getByName(
+    'sc_sys_servicePublication/promotion',
+  );
+  await runInDurableObject(chain, async ({ db, key, schema }) => {
+    const delivery = {
+      key,
+      command,
+      source: {
+        systemId: key.systemId,
+        aggregateName: 'user',
+        aggregateId: 'agg_shop',
+      },
+      position: { sourceIndex: 8, operationIndex: 1 },
+    };
+    const admit = () =>
+      config.managedRuntime.runPromise(
+        admitFromAggregateChainTx(db, delivery, shoppingSpec),
+      );
+    await admit(); // The reply is lost after ServiceChain commits.
+    expect(await admit()).toMatchObject({ destinationIndex: 1 });
+    expect(db.select().from(schema.commands).all()).toMatchObject([
+      { id: command.id, commandName: 'commitPromotion', serviceIndex: 1 },
+    ]);
   });
 });
 

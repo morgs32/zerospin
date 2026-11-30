@@ -1,5 +1,4 @@
 import { describe, expect, it } from '@effect/vitest';
-import type { ISystemServiceCommandInput } from '@zerospin/core/utils/getSystemApi/prepareSystemServiceCommand';
 import * as sdk from '@zerospin/sdk';
 import { makeSystemHarness } from '@zerospin/sdk/testing';
 import * as Cause from 'effect/Cause';
@@ -460,182 +459,39 @@ describe('Promotion checkout', () => {
   );
 
   it.effect(
-    'refuses a commitment decision for another Purchase without starting payment',
+    'refuses a commitment decision for another Purchase or reservation',
     () =>
       Effect.gen(function* () {
-        let paymentCalls = 0;
-        const harness = yield* makeSystemHarness({
-          system,
-          layer: api =>
-            Layer.mergeAll(
-              Layer.effect(
-                ShoppingProviders,
-                Effect.map(ShoppingProviders, providers => ({
-                  ...providers,
-                  pay: (payload: Parameters<typeof providers.pay>[0]) => {
-                    paymentCalls += 1;
-                    return providers.pay(payload);
-                  },
-                })),
-              ).pipe(Layer.provide(ShoppingProvidersLive)),
-              Layer.succeed(
-                ShoppingSystemApi,
-                Effect.succeed({
-                  ...api,
-                  executeServiceCommand: <
-                    RELEASE extends Parameters<
-                      typeof api.executeServiceCommand
-                    >[0],
-                    NAME extends keyof RELEASE['system'] & string,
-                  >(
-                    release: RELEASE,
-                    input: ISystemServiceCommandInput<RELEASE, NAME>,
-                  ) =>
-                    api.executeServiceCommand(release, input).pipe(
-                      Effect.map(outcome => {
-                        if (outcome.result._tag === 'Failure') {
-                          expect.fail(
-                            'Expected commitment to succeed before replacing its decision',
-                          );
-                        }
-                        expect(outcome.result.success).toMatchObject({
-                          reservationId: 'prv_one',
-                          status: 'committed',
-                          purchaseId: 'pur_one',
-                        });
-                        // The Service committed this Purchase; its returned decision names another.
-                        return {
-                          ...outcome,
-                          result: {
-                            _tag: 'Success' as const,
-                            success: {
-                              reservationId: 'prv_one',
-                              status: 'committed',
-                              purchaseId: 'pur_other',
-                              expiresAt: 600000,
-                            },
-                          },
-                        };
-                      }),
-                    ),
-                }),
-              ),
-            ),
-        });
-        const userDb = sdk.makeQueryDbVersion({
-          models: userAggregateReleaseV1.models,
-        });
-        const promotionDb = sdk.makeQueryDbVersion({
-          models: promotionServiceReleaseV1.models,
-        });
-
-        yield* harness.push({
-          id: 'cmd_shopping_promotion_checkout_spec_14',
-          contractVersion:
-            marketplaceServiceReleaseV1.contracts.createProduct.version,
-          serviceName: marketplaceServiceReleaseV1.name,
-          serviceVersion: marketplaceServiceReleaseV1.version,
-          kind: 'actor',
-          actorName: 'catalog',
-          actorVersion: 1,
-          claims: { userId: 'user_one' },
-          nodeId: 'node_shopping_promotion_checkout_spec_14',
-          sessionName: 'catalogSession',
-          pushIndex: 1,
-
-          commandName: 'createProduct',
-          payload: {
-            id: 'prd_one',
-            name: 'T-shirt',
-            description: 'A cotton T-shirt',
-            price: 2000,
-          },
-        } as const);
-        yield* harness.push({
-          id: 'cmd_shopping_promotion_checkout_spec_15',
-          contractVersion: userAggregateReleaseV1.contracts.addToCart.version,
-          aggregateName: userAggregateReleaseV1.name,
-          aggregateVersion: userAggregateReleaseV1.version,
-          kind: 'actor',
-          actorName: 'user',
-          actorVersion: 1,
-          claims: { aggregateId: 'user_one', userId: 'user_one' },
-          nodeId: 'node_shopping_promotion_checkout_spec_15',
-          sessionName: 'shopperSession',
-          pushIndex: 1,
-
+        const { applyPurchaseQuote } = userAggregateReleaseV1.contracts;
+        const payload = {
+          id: 'prv_one',
+          purchaseId: 'pur_one',
+          cartId: 'crt_one',
           aggregateId: 'user_one',
-          commandName: 'addToCart',
-          payload: {
-            newCartId: 'crt_one',
-            newCartItemId: 'cit_one',
-            product: { id: 'prd_one', name: 'T-shirt', price: 2000 },
-            quantity: 1,
-          },
-        } as const);
-        yield* harness.push({
-          id: 'cmd_shopping_promotion_checkout_spec_16',
-          contractVersion:
-            userAggregateReleaseV1.contracts.applyPromotion.version,
-          aggregateName: userAggregateReleaseV1.name,
-          aggregateVersion: userAggregateReleaseV1.version,
-          kind: 'actor',
-          actorName: 'user',
-          actorVersion: 1,
-          claims: { aggregateId: 'user_one', userId: 'user_one' },
-          nodeId: 'node_shopping_promotion_checkout_spec_16',
-          sessionName: 'shopperSession',
-          pushIndex: 1,
-
-          aggregateId: 'user_one',
-          commandName: 'applyPromotion',
-          payload: { cartId: 'crt_one', reservationId: 'prv_one' },
-        } as const);
-        yield* harness.flush();
-        yield* harness.push({
-          id: 'cmd_shopping_promotion_checkout_spec_17',
-          contractVersion: userAggregateReleaseV1.contracts.checkout.version,
-          aggregateName: userAggregateReleaseV1.name,
-          aggregateVersion: userAggregateReleaseV1.version,
-          kind: 'actor',
-          actorName: 'user',
-          actorVersion: 1,
-          claims: { aggregateId: 'user_one', userId: 'user_one' },
-          nodeId: 'node_shopping_promotion_checkout_spec_17',
-          sessionName: 'shopperSession',
-          pushIndex: 1,
-
-          aggregateId: 'user_one',
-          commandName: 'checkout',
-          payload: {
-            cartId: 'crt_one',
+        } as const;
+        const operation =
+          yield* applyPurchaseQuote.operations.commitPromotion.make({
+            payload,
+          });
+        const { onSuccess } = operation;
+        if (onSuccess === undefined)
+          expect.fail('Expected a commitment continuation');
+        for (const decision of [
+          { purchaseId: 'pur_other', reservationId: 'prv_one' },
+          { purchaseId: 'pur_one', reservationId: 'prv_other' },
+        ]) {
+          const continuation = yield* onSuccess.payload({
+            payload,
+            success: { ...decision, status: 'committed', expiresAt: 600000 },
+          });
+          expect(continuation).toEqual({
             purchaseId: 'pur_one',
             reservationId: 'prv_one',
-          },
-        } as const);
-        yield* harness.flush();
-
-        const purchase = yield* harness.query(
-          { release: userAggregateReleaseV1, aggregateId: 'user_one' },
-          userDb.query.purchase.findFirst({ where: { id: { eq: 'pur_one' } } }),
-        );
-        const reservation = yield* harness.query(
-          { release: promotionServiceReleaseV1 },
-          promotionDb.query.promotionReservation.findFirst({
-            where: { id: { eq: 'prv_one' } },
-          }),
-        );
-        expect(purchase).toMatchObject({
-          paymentState: 'refused',
-          paymentReference: null,
-          reservationId: 'prv_one',
-          subtotal: 2000,
-        });
-        expect(reservation).toMatchObject({
-          status: 'released',
-          purchaseId: 'pur_one',
-        });
-        expect(paymentCalls).toBe(0);
-      }).pipe(Effect.provide(sdk.NanoIdFactory)),
+            cartId: 'crt_one',
+            aggregateId: 'user_one',
+            committed: false,
+          });
+        }
+      }),
   );
 });

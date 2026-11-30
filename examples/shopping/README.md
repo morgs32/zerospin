@@ -43,6 +43,10 @@ On each GET to `/reservations/<reservationId>/status`, Shopping calls Clerk’s 
 
 Shopping handles Clerk handshake redirects and returns a signed-out top-level viewer to the sign-in page with the validated reservation path. An anonymous inline request returns 401 after any handshake. Responses use `private, no-store`. Only Clerk manages login cookies.
 
+## Promotion during checkout
+
+For a purchase with a selected reservation, `user` records a `commitPromotion` command to `promotion@1` alongside the validated quote. AggregateChain retries that same command ID if a delivery reply is lost. Both finalized execution outcomes continue through `applyPromotionCommitment`. A matching commitment can start payment, while execution failure refuses the matching preparing purchase and releases its reservation. A terminal admission refusal is logged separately and produces no checkout continuation. The read-only reservation status panel observes these changes independently. [Quote program](src/zerospin/aggregates/user/contracts/applyPurchaseQuoteV1.ts) · [Commitment continuation](src/zerospin/aggregates/user/contracts/applyPromotionCommitmentV1.ts) · [Command operation authoring guide](../../docs/content/guides/server-and-external-work.md#send-an-ordinary-command-to-another-release)
+
 ## Portless
 
 ```sh
