@@ -4,6 +4,7 @@ import { newWorkersRpcResponse } from 'capnweb';
 import { env, WorkerEntrypoint } from 'cloudflare:workers';
 
 import { BootstrapGatewayApi, GatewayApi } from './GatewayApi/GatewayApi.js';
+import { handleActorGet } from './handleActorGet.js';
 import { verifyOwnerReleaseBinding } from './verifyOwnerReleaseBinding.js';
 
 if (!env.ZEROSPIN_SECRET_KEY || !env.ZEROSPIN_PUBLISHABLE_KEY) {
@@ -31,6 +32,17 @@ export default class SystemWorker extends WorkerEntrypoint {
       );
       response.headers.set(versionHeader, versionId);
       return response;
+    }
+    if (url.pathname.startsWith('/zerospin/actor/')) {
+      try {
+        return await handleActorGet(request, url);
+      } catch (error) {
+        console.error('Actor HTTP request failed', error);
+        return new Response(null, {
+          status: 500,
+          headers: { 'Cache-Control': 'no-store' },
+        });
+      }
     }
     const isSessionSocket =
       url.pathname === '/ws-aggregate-session-commands' ||

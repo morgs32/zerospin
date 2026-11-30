@@ -32,6 +32,7 @@
     "lint": "oxlint . --format stylish"
   },
   "dependencies": {
+    "@remix-run/route-pattern": "^0.22.1",
     "@zerospin/core": "workspace:*",
     "@zerospin/error": "workspace:*",
     "@zerospin/logger": "workspace:*",

@@ -1,5 +1,7 @@
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
+
+import type { IActorHttp } from '../../../actorHttp/actorGet.ts';
 import '@zerospin/server-only';
 
 import type { IAssertContractOperationsInModels } from '../../../contracts/assertOperationsUseModels.ts';
@@ -72,6 +74,11 @@ const AggregateActorReleasePropsSchema = Schema.Struct({
     ),
   ),
   authorize: Schema.optionalKey(FunctionSchema),
+  http: Schema.optionalKey(
+    Schema.Struct({
+      GET: Schema.Record(Schema.String, FunctionSchema),
+    }),
+  ),
 });
 
 type IValidActorContractOperations<
@@ -118,8 +125,10 @@ export type IAggregateActorReleaseProps<
     unknown,
     unknown
   >,
+  PATTERNS extends string = string,
 > = {
   version: VERSION;
+  http?: IActorHttp<PATTERNS>;
   authentication: IAggregateAuthentication<CREDENTIALS, EXTRA>;
   db: DB;
   exposedModels: MODELS;
@@ -155,6 +164,7 @@ export type IAggregateActorRelease<
       AUTHORIZE_REQUIREMENTS
     >,
 > = {
+  readonly http?: IActorHttp;
   readonly kind: 'aggregate';
   readonly name: NAME;
   readonly version: VERSION;
@@ -186,6 +196,7 @@ export function makeAggregateActorRelease<
   const CONTRACTS extends IAggregateContracts,
   const EXTRA extends IClaimsSchema = Schema.Struct<{}>,
   AUTHORIZE_REQUIREMENTS = never,
+  const PATTERNS extends string = string,
 >(
   actorDefinition: { name: NAME },
   props: IAggregateActorReleaseProps<
@@ -196,7 +207,8 @@ export function makeAggregateActorRelease<
     SELECTIONS,
     CONTRACTS,
     AUTHORIZE_REQUIREMENTS,
-    CREDENTIALS
+    CREDENTIALS,
+    PATTERNS
   >,
 ): NoInfer<
   IAggregateActorRelease<
@@ -236,6 +248,7 @@ export function constructAggregateActorRelease(
     selections,
     contracts,
     authorize,
+    http,
   } = Schema.decodeUnknownSync(AggregateActorReleasePropsSchema, {
     onExcessProperty: 'error',
   })(props);
@@ -266,6 +279,7 @@ export function constructAggregateActorRelease(
       previous,
     ),
     contracts,
+    ...(http ? { http } : {}),
     authorize: authorize ?? allowAggregateSession,
   });
 }
