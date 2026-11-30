@@ -1,6 +1,6 @@
 import { SecretKey } from '@zerospin/core/services/SecretKey';
 import { getSystemApi } from '@zerospin/core/utils/getSystemApi/getSystemApi';
-import { makeQueryDbVersion, ZerospinApiUrl } from '@zerospin/sdk';
+import { makeQueryDbVersion, prefixId, ZerospinApiUrl } from '@zerospin/sdk';
 import * as Effect from 'effect/Effect';
 import * as Redacted from 'effect/Redacted';
 import { SignJWT, importPKCS8 } from 'jose';
@@ -69,7 +69,7 @@ async function handle(request: Request, env: IAvatarEnvironment) {
       path,
     )?.[1];
   if (!suffix) return new Response(null, { status: 404 });
-  const id: `ast_${string}` = `ast_${suffix}`;
+  const id = prefixId(assetV1, suffix);
   const api = await Effect.runPromise(
     getSystemApi().pipe(
       Effect.provideService(ZerospinApiUrl, env.USERNAME_SYSTEM_URL),

@@ -1,6 +1,7 @@
 import { makeAggregateActorRelease } from '@zerospin/core/aggregateActor/make/makeAggregateActorRelease/makeAggregateActorRelease';
 import { findFirst } from '@zerospin/core/contracts/findFirst';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
+import { prefixId } from '@zerospin/core/models/prefixId';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
@@ -42,7 +43,7 @@ export const teamMemberV1 = makeAggregateActorRelease(
             findFirst({
               db,
               model: db.models.membership,
-              where: { userId: { eq: userId } },
+              where: { id: { eq: prefixId(membershipV1, userId) } },
             }),
           );
           if (!member) {

@@ -1,3 +1,5 @@
+import { purchaseItemId } from '../../models/purchaseItem/purchaseItem';
+
 type IPaymentLine = {
   id: string;
   productId: string;
@@ -32,7 +34,7 @@ export function matchesPaymentCheckout({
     cart.items.every(item =>
       purchase.items.some(
         line =>
-          line.id === `pit_${purchase.id.slice(4)}_${item.id.slice(4)}` &&
+          line.id === purchaseItemId(purchase.id, item.id) &&
           line.productId === item.productId &&
           line.quantity === item.quantity,
       ),
