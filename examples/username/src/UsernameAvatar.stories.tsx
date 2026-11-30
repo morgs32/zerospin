@@ -18,6 +18,7 @@ import * as Layer from 'effect/Layer';
 import * as Redacted from 'effect/Redacted';
 import * as Schema from 'effect/Schema';
 
+import { asset } from './assets/asset';
 import sharedWorkerUrl from './avatar.worker?sharedworker&url';
 import { avatarSession } from './avatarSession';
 import { avatarId } from './avatarV1';
@@ -91,7 +92,11 @@ function Profile() {
           accept="image/jpeg,image/png,image/webp"
           onChange={event => {
             const file = event.currentTarget.files?.[0];
-            setUpload(file ? { file, id: 'ast_' + crypto.randomUUID() } : null);
+            setUpload(
+              file
+                ? { file, id: sdk.prefixId(asset, crypto.randomUUID()) }
+                : null,
+            );
             setMessage('');
           }}
         />

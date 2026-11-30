@@ -9,6 +9,7 @@ import { cartV1 } from '../models/cart/CartV1';
 import { cartItemV1 } from '../models/cartItem/CartItemV1';
 import { purchase } from '../models/purchase/purchase';
 import { purchaseV1 } from '../models/purchase/PurchaseV1';
+import { purchaseItemId } from '../models/purchaseItem/purchaseItem';
 import { purchaseItemV1 } from '../models/purchaseItem/PurchaseItemV1';
 
 import { getExternalPurchaseQuoteDefinitionV1 } from './getExternalPurchaseQuoteDefinitionV1';
@@ -171,7 +172,7 @@ export const checkoutV1 = sdk.makeAggregateContractRelease(
         cartId: payload.cartId,
         purchaseId: payload.purchaseId,
         items: cart.items.map(item => ({
-          id: `pit_${payload.purchaseId.slice(4)}_${item.id.slice(4)}` as const,
+          id: purchaseItemId(payload.purchaseId, item.id),
           productId: item.productId,
           quantity: item.quantity,
         })),
