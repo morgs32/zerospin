@@ -1,6 +1,8 @@
+import { prefixId } from '@zerospin/core/models/prefixId';
 import type { ISeedProgram } from '@zerospin/core/systemApi/ISeedProgram';
 import * as Effect from 'effect/Effect';
 
+import { messageV1 } from './models/messageV1.ts';
 import { teamV1 } from './teamV1.ts';
 
 export const seeds: ISeedProgram = api =>
@@ -18,21 +20,24 @@ export const seeds: ISeedProgram = api =>
     ] as const) {
       const result = yield* api.executeAggregateCommand(teamV1, {
         aggregateId,
-        contractName: 'setMembership',
-        payload: { userId, member: true },
+        contractName: 'addTeamMember',
+        payload: { userId },
       });
       if (result.result._tag === 'Failure') {
         return yield* Effect.fail(result.result.failure);
       }
     }
-    for (const assetId of ['sample.txt', 'sample.png']) {
-      const result = yield* api.executeAggregateCommand(teamV1, {
-        aggregateId: 'red',
-        contractName: 'setFileReference',
-        payload: { assetId, referenced: true },
-      });
-      if (result.result._tag === 'Failure') {
-        return yield* Effect.fail(result.result.failure);
-      }
+    const sent = yield* api.executeAggregateCommand(teamV1, {
+      aggregateId: 'red',
+      contractName: 'sendMessage',
+      payload: {
+        messageId: prefixId(messageV1, 'welcome'),
+        senderUserId: red,
+        body: 'Here are the notes and image for our team.',
+        attachments: [{ assetId: 'sample.txt' }, { assetId: 'sample.png' }],
+      },
+    });
+    if (sent.result._tag === 'Failure') {
+      return yield* Effect.fail(sent.result.failure);
     }
   });

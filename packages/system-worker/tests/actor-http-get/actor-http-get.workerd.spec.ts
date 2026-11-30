@@ -1,4 +1,5 @@
 import { getOwnerReleaseBindingName } from '@zerospin/core/system/ownerReleaseDeployment';
+import { prefixId } from '@zerospin/sdk/browser';
 import { createExecutionContext, SELF } from 'cloudflare:test';
 import { env, withEnv } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
@@ -22,37 +23,41 @@ const api = getNativeSystemApi('sys_teamchatfiles');
 const teamV1 = system.aggregates.team.releases[1];
 const assetId = 'sample.txt';
 
-function teamFile(team: string, cookie?: string) {
+function teamFile(team: string, cookie?: string, requestedAsset = assetId) {
   return new Request(
-    `https://team-chat.zerospin.localhost/zerospin/actor/team/1/${team}/teamMember/1/files/${assetId}`,
+    `https://team-chat.zerospin.localhost/zerospin/actor/team/1/${team}/teamMember/1/files/${requestedAsset}`,
     { headers: cookie ? { Cookie: cookie } : {} },
   );
 }
 
-async function setMembership(
+async function changeMembership(
+  contractName: 'addTeamMember' | 'removeTeamMember',
   aggregateId: string,
   userId: string,
-  member: boolean,
 ) {
   const outcome = await Effect.runPromise(
     api.executeAggregateCommand(teamV1, {
       aggregateId,
-      contractName: 'setMembership',
-      payload: { userId, member },
+      contractName,
+      payload: { userId },
     }),
   );
   expect(outcome.result._tag).toBe('Success');
 }
 
-async function setFileReference(referenced: boolean) {
-  const outcome = await Effect.runPromise(
+function sendMessage(senderUserId: string, body: string) {
+  return Effect.runPromise(
     api.executeAggregateCommand(teamV1, {
       aggregateId: 'red',
-      contractName: 'setFileReference',
-      payload: { assetId, referenced },
+      contractName: 'sendMessage',
+      payload: {
+        messageId: prefixId(teamV1.models.message, 'first-message'),
+        senderUserId,
+        body,
+        attachments: [{ assetId }, { assetId: 'sample.png' }],
+      },
     }),
   );
-  expect(outcome.result._tag).toBe('Success');
 }
 
 beforeAll(async () => {
@@ -88,25 +93,36 @@ it('denies signed-out, invalid, and expired sessions before opening the Media Li
   }
 });
 
-it('streams a referenced file only to current members of the addressed Team', async () => {
+it('streams a sent message’s attachment only to current members of the addressed Team', async () => {
   const { alice, bob } = env.TEST_CLERK_SESSIONS;
-  await setMembership('red', 'user_alice', true);
-  await setMembership('blue', 'user_bob', true);
-  await setFileReference(true);
+  await changeMembership('addTeamMember', 'red', 'user_alice');
+  await changeMembership('addTeamMember', 'red', 'user_alice');
+  await changeMembership('addTeamMember', 'blue', 'user_bob');
+  expect((await sendMessage('user_bob', 'Team files')).result._tag).toBe(
+    'Failure',
+  );
+  await expectDenied(teamFile('red', alice), 404);
+  expect((await sendMessage('user_alice', 'Team files')).result._tag).toBe(
+    'Success',
+  );
+  expect((await sendMessage('user_alice', 'Team files')).result._tag).toBe(
+    'Success',
+  );
+  expect(
+    (await sendMessage('user_alice', 'Different message')).result._tag,
+  ).toBe('Failure');
 
   const response = await SELF.fetch(teamFile('red', alice));
   expect(response.status).toBe(200);
   expect(response.headers.get('Content-Type')).toBe('text/plain');
   expect(response.headers.get('Cache-Control')).toBe('private, no-store');
   expect(await response.text()).toBe('A file for Red.');
+  await expectDenied(teamFile('red', alice, 'unattached.txt'), 404);
 
   for (const team of ['red', 'blue']) {
     await expectDenied(teamFile(team, bob), 404);
   }
 
-  await setFileReference(false);
-  await expectDenied(teamFile('red', alice), 404);
-  await setFileReference(true);
-  await setMembership('red', 'user_alice', false);
+  await changeMembership('removeTeamMember', 'red', 'user_alice');
   await expectDenied(teamFile('red', alice), 404);
 });

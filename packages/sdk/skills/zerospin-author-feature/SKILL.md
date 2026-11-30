@@ -23,9 +23,15 @@ Follow the [System registry rule](../zerospin-parallel-models/SKILL.md#system-re
 present exact before-and-after snippets and obtain the user's approval before
 changing `system.ts`.
 
-Before proposing models or coordination, trace the user action through existing
-models, commands, session selections and queries, and Agent behaviors. Identify
-what each consumer needs to observe and which actions must execute durably.
+**Start with the domain.** Describe one real action in the words of the person
+performing it. Name the models they would recognize, the command that records
+their intent, and any condition that should cause an Agent to stage a further
+command. If a proposed command only describes a storage operation, find the
+domain action that should own that operation.
+
+Trace that action through existing models, commands, session selections and
+queries, and Agent behaviors. Identify what each consumer needs to observe and
+which actions must execute durably.
 Session selections may already expose the required domain facts; verify which
 component owns subsequent execution rather than assuming observation supplies
 orchestration. Add fields, contracts or coordination only for demonstrated gaps.

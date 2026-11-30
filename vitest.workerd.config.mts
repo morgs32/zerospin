@@ -306,7 +306,7 @@ const fixturePlacements: Readonly<
       serviceRelease(
         'attachments',
         1,
-        '../../../../examples/team-chat/src/zerospin/attachmentsV1.ts',
+        '../../../../examples/team-chat/src/zerospin/modules/attachmentsV1.ts',
         'attachmentsV1',
       ),
     ],

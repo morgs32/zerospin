@@ -67,7 +67,9 @@ import { game } from './gameV1';
 const gameId = prefixId(game, 'example-game'); // gam_example-game
 ```
 
-It throws when the suffix already starts with that model's prefix. `makeId(model)` is an Effect for backend or general Effect code and requires `CuidFactory`; a live session can run it through `runSync` when appropriate. Do not obtain IDs by reaching into an exposed runtime: sessions do not expose one.
+Team Chat uses the Clerk user ID as the stable suffix for a Team membership. Both `addTeamMember` and `removeTeamMember` derive the row ID inside the contract with `prefixId(membershipV1, userId)`. Adding the same person twice and removing them once addresses the same membership.
+
+`prefixId` throws when the suffix already starts with that model's prefix. `makeId(model)` is an Effect for backend or general Effect code and requires `CuidFactory`; a live session can run it through `runSync` when appropriate. Do not obtain IDs by reaching into an exposed runtime: sessions do not expose one.
 
 ## Query against model declarations
 
