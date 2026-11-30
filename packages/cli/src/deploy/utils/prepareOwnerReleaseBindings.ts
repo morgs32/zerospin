@@ -21,6 +21,7 @@ import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
+import { compileWorker } from '../compileWorker.js';
 import type { ILoadedOwnerRelease } from '../loadReleaseSources.js';
 
 import { bootstrapRecord } from './bootstrapRecord.js';
@@ -62,9 +63,9 @@ const prepareOwnerReleaseWorker = makeFn('prepareOwnerReleaseWorker')(
       workspace.directory,
       `${binding.service}.json`,
     );
-    yield* Effect.tryPromise({
-      try: async () => {
-        const config = await prepareOwnerReleaseWranglerConfig({
+    const config = yield* Effect.tryPromise({
+      try: () =>
+        prepareOwnerReleaseWranglerConfig({
           ...loaded,
           directory: workspace.directory,
           frameworkMain:
@@ -73,14 +74,43 @@ const prepareOwnerReleaseWorker = makeFn('prepareOwnerReleaseWorker')(
               : project.serviceReleaseWorkerMain,
           stable: generatedConfig,
           config: { systemId, wrangler: project.applicationBindings },
-        });
+        }),
+      catch: cause =>
+        makeZerospinError({
+          code: 'zerospin-wrangler-temp-files-write-failed',
+          message: `Could not write the entrypoint for ${binding.service}.`,
+          cause: prettyUnknownFailure(cause),
+        }),
+    });
+    const javascript = yield* Effect.tryPromise({
+      try: () =>
+        compileWorker({
+          projectDirectory: project.cwd,
+          entrypoint: config.main,
+          workerName: binding.service,
+        }),
+      catch: cause =>
+        makeZerospinError({
+          code: 'zerospin-worker-build-failed',
+          message: `Could not compile ${binding.service}.`,
+          cause: prettyUnknownFailure(cause),
+        }),
+    });
+    yield* Effect.tryPromise({
+      try: async () => {
+        await fs.writeFile(config.main, javascript, { mode: 0o600 });
         const services =
           predecessorBinding === undefined
             ? config.services
             : [...config.services, predecessorBinding];
         await fs.writeFile(
           configPath,
-          JSON.stringify({ ...config, services }),
+          JSON.stringify({
+            ...config,
+            services,
+            no_bundle: true,
+            minify: false,
+          }),
           {
             mode: 0o600,
           },
