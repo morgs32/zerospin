@@ -398,12 +398,18 @@ importers:
       '@zerospin/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@zerospin/error':
+        specifier: workspace:*
+        version: link:../../packages/error
       '@zerospin/media-library':
         specifier: workspace:*
         version: link:../../packages/media-library
       '@zerospin/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk
+      '@zerospin/shapes':
+        specifier: workspace:*
+        version: link:../../packages/shapes
       effect:
         specifier: 4.0.2
         version: 4.0.2

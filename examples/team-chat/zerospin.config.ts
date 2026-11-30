@@ -5,7 +5,10 @@ import { system } from './src/zerospin/system.ts';
 export const ownerReleaseSources = {
   services: {
     attachments: {
-      1: { module: './src/zerospin/attachmentsV1.ts', export: 'attachmentsV1' },
+      1: {
+        module: './src/zerospin/modules/attachmentsV1.ts',
+        export: 'attachmentsV1',
+      },
     },
   },
   aggregates: {

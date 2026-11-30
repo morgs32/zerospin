@@ -14,8 +14,10 @@
     "@clerk/backend": "3.15.0",
     "@clerk/react": "^6.17.8",
     "@zerospin/core": "workspace:*",
+    "@zerospin/error": "workspace:*",
     "@zerospin/media-library": "workspace:*",
     "@zerospin/sdk": "workspace:*",
+    "@zerospin/shapes": "workspace:*",
     "effect": "4.0.2",
     "react": "19.2.7",
     "react-dom": "19.2.7"

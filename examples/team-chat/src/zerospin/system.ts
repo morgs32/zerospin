@@ -1,6 +1,6 @@
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 
-import { attachmentsV1 } from './attachmentsV1.ts';
+import { attachmentsV1 } from './modules/attachmentsV1.ts';
 import { teamV1 } from './teamV1.ts';
 
 export const system = makeSystem({

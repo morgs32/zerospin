@@ -4,9 +4,10 @@ import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersio
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import { attachmentsV1 } from './attachmentsV1.ts';
-import { fileReferenceV1 } from './fileReferenceV1.ts';
-import { membershipV1 } from './membershipV1.ts';
+import { membershipV1 } from './models/membershipV1.ts';
+import { messageAttachmentV1 } from './models/messageAttachmentV1.ts';
+import { messageV1 } from './models/messageV1.ts';
+import { attachmentsV1 } from './modules/attachmentsV1.ts';
 import { verifyClerkSession } from './verifyClerkSession.ts';
 
 const privateHeaders = { 'Cache-Control': 'private, no-store' };
@@ -16,7 +17,11 @@ export const teamMemberV1 = makeAggregateActorRelease(
   {
     version: 1,
     db: makeQueryDbVersion({
-      models: { membership: membershipV1, fileReference: fileReferenceV1 },
+      models: {
+        membership: membershipV1,
+        message: messageV1,
+        messageAttachment: messageAttachmentV1,
+      },
     }),
     exposedModels: {},
     selections: {},
@@ -43,17 +48,17 @@ export const teamMemberV1 = makeAggregateActorRelease(
           if (!member) {
             return new Response(null, { status: 404, headers: privateHeaders });
           }
-          const reference = Effect.runSync(
+          const attachment = Effect.runSync(
             findFirst({
               db,
-              model: db.models.fileReference,
+              model: db.models.messageAttachment,
               where: { assetId: { eq: params.assetId } },
             }),
           );
-          if (!reference) {
+          if (!attachment) {
             return new Response(null, { status: 404, headers: privateHeaders });
           }
-          return attachmentsV1.file(reference.assetId);
+          return attachmentsV1.file(attachment.assetId);
         },
       },
     },
