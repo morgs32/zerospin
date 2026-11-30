@@ -4,26 +4,28 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "PORTLESS_PORT=443 PORTLESS_HTTPS=1 PORTLESS_WILDCARD=1 portless",
-    "dev:app": "vite",
-    "zerospin:dev": "wrangler r2 object put team-chat-public-files/sample.txt --local --persist-to .wrangler/public-files --file public-file/sample.txt --content-type text/plain && PORTLESS_PORT=443 PORTLESS_HTTPS=1 PORTLESS_WILDCARD=1 portless api.team-chat.zerospin --app-port 12051 zerospin dev --port 12051 --shared-r2 .wrangler/public-files",
+    "dev": "PORTLESS_PORT=443 PORTLESS_HTTPS=1 PORTLESS_WILDCARD=1 portless team-chat.zerospin --app-port 12050 vite",
+    "zerospin:dev": "wrangler r2 object put team-chat-public-files/sample.txt --local --persist-to .wrangler/public-files --file public-file/sample.txt --content-type text/plain && wrangler r2 object put team-chat-public-files/sample.png --local --persist-to .wrangler/public-files --file public-file/sample.png --content-type image/png && PORTLESS_PORT=443 PORTLESS_HTTPS=1 PORTLESS_WILDCARD=1 portless api.team-chat.zerospin --app-port 12051 zerospin dev --port 12051 --shared-r2 .wrangler/public-files",
     "ts": "tsc --noEmit",
-    "build": "vite build"
+    "build": "vite build",
+    "seed": "zerospin seed src/zerospin/seedTeams.ts"
   },
   "dependencies": {
+    "@clerk/backend": "3.15.0",
+    "@clerk/react": "^6.17.8",
     "@zerospin/core": "workspace:*",
     "@zerospin/media-library": "workspace:*",
-    "effect": "4.0.2"
+    "@zerospin/sdk": "workspace:*",
+    "effect": "4.0.2",
+    "react": "19.2.7",
+    "react-dom": "19.2.7"
   },
   "devDependencies": {
     "@types/node": "^25.6.2",
+    "@types/react": "^19.2.14",
+    "@types/react-dom": "^19.2.3",
     "@zerospin/cli": "workspace:*",
     "vite": "^8.0.11",
     "wrangler": "4.135.0"
-  },
-  "portless": {
-    "name": "team-chat.zerospin",
-    "script": "dev:app",
-    "proxy": true
   }
 }

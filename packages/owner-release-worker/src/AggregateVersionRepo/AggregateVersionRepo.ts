@@ -1,3 +1,4 @@
+import type { IActorGetRoute } from '@zerospin/core/actorHttp/actorGet';
 import type { IAggregateSessionLock } from '@zerospin/core/aggregateSession/AggregateSessionLockSchema';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import type { IReadQuery } from '@zerospin/core/models/reads/ReadQuerySchema';
@@ -74,6 +75,7 @@ import { readPage } from './readPage.js';
 import type { replayCommand } from './replayCommands/replayCommand.js';
 import { replayCommands } from './replayCommands/replayCommands.js';
 import { replayCommandsFanoutSubscriber } from './replayCommandsFanoutSubscriber/replayCommandsFanoutSubscriber.js';
+import { resolveActorGet } from './resolveActorGet/resolveActorGet.js';
 
 const getAggregateChain = bindRepoNamespace(
   aggregateChainNameUtils,
@@ -420,6 +422,16 @@ export class AggregateVersionRepo
         });
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
     );
+  }
+
+  /** Run the Actor's HTTP policy against committed rows of this Aggregate instance. */
+  async resolveActorGet(route: IActorGetRoute, request: Request) {
+    return resolveActorGet({
+      db: this.db,
+      key: this.key,
+      route,
+      request,
+    });
   }
 
   /** Read the declared models from this version's current committed materialization. */

@@ -103,6 +103,8 @@
         "{workspaceRoot}/examples/tic-tac-toe/src/**/*.ts",
         "{workspaceRoot}/examples/tic-tac-toe/tests/**/*.ts",
         "{workspaceRoot}/examples/tic-tac-toe/package.json",
+        "{workspaceRoot}/examples/team-chat/src/zerospin/**/*.ts",
+        "{workspaceRoot}/examples/team-chat/package.json",
         "{workspaceRoot}/examples/shopping/src/zerospin/**/*.ts",
         "{workspaceRoot}/examples/shopping/src/cloudflare-workers.d.ts",
         "{workspaceRoot}/examples/shopping/tests/**/*.ts",

@@ -1,7 +1,11 @@
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import type { IActorHttp } from '../../../actorHttp/actorGet.ts';
+import {
+  captureActorHttp,
+  type IActorHttp,
+  type ICapturedActorHttp,
+} from '../../../actorHttp/actorGet.ts';
 import '@zerospin/server-only';
 
 import type { IAssertContractOperationsInModels } from '../../../contracts/assertOperationsUseModels.ts';
@@ -76,7 +80,13 @@ const AggregateActorReleasePropsSchema = Schema.Struct({
   authorize: Schema.optionalKey(FunctionSchema),
   http: Schema.optionalKey(
     Schema.Struct({
-      GET: Schema.Record(Schema.String, FunctionSchema),
+      GET: Schema.Record(
+        Schema.String,
+        Schema.declare(
+          (input: unknown): input is IActorHttp['GET'][string] =>
+            typeof input === 'function',
+        ),
+      ),
     }),
   ),
 });
@@ -128,7 +138,7 @@ export type IAggregateActorReleaseProps<
   PATTERNS extends string = string,
 > = {
   version: VERSION;
-  http?: IActorHttp<PATTERNS>;
+  http?: IActorHttp<PATTERNS, DB['models']>;
   authentication: IAggregateAuthentication<CREDENTIALS, EXTRA>;
   db: DB;
   exposedModels: MODELS;
@@ -164,7 +174,7 @@ export type IAggregateActorRelease<
       AUTHORIZE_REQUIREMENTS
     >,
 > = {
-  readonly http?: IActorHttp;
+  readonly http?: ICapturedActorHttp;
   readonly kind: 'aggregate';
   readonly name: NAME;
   readonly version: VERSION;
@@ -264,6 +274,7 @@ export function constructAggregateActorRelease(
   ) {
     assertInheritedActorClaims(previous.claimsSchema, claimsSchema);
   }
+  const capturedHttp = captureActorHttp(http, db.models, previous?.http);
   return Object.assign(new AggregateActorRelease(), {
     name,
     version,
@@ -279,7 +290,7 @@ export function constructAggregateActorRelease(
       previous,
     ),
     contracts,
-    ...(http ? { http } : {}),
+    ...(capturedHttp ? { http: capturedHttp } : {}),
     authorize: authorize ?? allowAggregateSession,
   });
 }

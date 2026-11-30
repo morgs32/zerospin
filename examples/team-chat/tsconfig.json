@@ -2,13 +2,18 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "module": "ESNext",
+    "jsx": "react-jsx",
     "moduleResolution": "Bundler",
     "target": "es2022",
     "strict": true,
     "skipLibCheck": true,
     "allowImportingTsExtensions": true,
     "noEmit": true,
-    "types": ["vite/client", "node"],
+    "types": [
+      "vite/client",
+      "node",
+      "../../packages/system-worker/worker-configuration.d.ts"
+    ],
     "lib": ["ES2022", "DOM", "DOM.Iterable"]
   },
   "include": ["src", "zerospin.config.ts", "vite.config.ts"]

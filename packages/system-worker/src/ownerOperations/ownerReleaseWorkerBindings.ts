@@ -1,7 +1,4 @@
-import type {
-  IActorGetAddress,
-  IMediaLibraryFile,
-} from '@zerospin/core/actorHttp/actorGet';
+import type { IMediaLibraryFile } from '@zerospin/core/actorHttp/actorGet';
 import type { IZerospinErrorJson } from '@zerospin/error';
 import type { IRpcEnvelope } from '@zerospin/logger';
 import type { Effect } from 'effect';
@@ -32,10 +29,6 @@ import type {
 
 export interface IOwnerReleaseWorkerBinding {
   serveMediaFile(systemId: string, file: IMediaLibraryFile): Promise<Response>;
-  resolveActorGetFile(
-    systemId: string,
-    address: IActorGetAddress,
-  ): Promise<IMediaLibraryFile | undefined>;
   authenticateAggregateActor(
     systemId: string,
     props: Parameters<typeof authenticateAggregate>[0],
