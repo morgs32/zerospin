@@ -4,7 +4,7 @@ import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelea
 
 export function makeMediaLibraryV1<const NAME extends string>(
   definition: IServiceDefinition<NAME>,
-  config: { bucketBinding: string },
+  config: { bucketBinding: string; cacheControl?: string },
 ) {
   const release = makeServiceRelease(definition, { version: 1, models: {} });
   return Object.assign(release, {

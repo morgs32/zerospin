@@ -18,29 +18,51 @@ export async function handleActorGet(request: Request, url: URL) {
   } catch {
     return new Response(null, { status: 400 });
   }
-  const [aggregateName, aggregateVersion, actorName, actorVersion, ...path] =
-    segments;
+  const [
+    aggregateName,
+    aggregateVersion,
+    aggregateId,
+    actorName,
+    actorVersion,
+    ...path
+  ] = segments;
   const decoded = Schema.decodeUnknownOption(
     Schema.Struct({
       aggregateName: Schema.NonEmptyString,
       aggregateVersion: VersionFromStringSchema,
+      aggregateId: Schema.NonEmptyString,
       actorName: Schema.NonEmptyString,
       actorVersion: VersionFromStringSchema,
     }),
-  )({ aggregateName, aggregateVersion, actorName, actorVersion });
+  )({ aggregateName, aggregateVersion, aggregateId, actorName, actorVersion });
   if (decoded._tag === 'None' || !path.length) {
     return new Response(null, { status: 404 });
   }
 
   const routeUrl = new URL(url);
   routeUrl.pathname = '/' + path.map(encodeURIComponent).join('/');
-  const address = { ...decoded.value, routeUrl: routeUrl.href };
   const systemId = getInstanceSystemId();
-  const aggregate = env[getOwnerReleaseBindingName(address)];
-  const file = await aggregate?.resolveActorGetFile(systemId, address);
-  if (!file) return new Response(null, { status: 404 });
+  const aggregate = env[getOwnerReleaseBindingName(decoded.value)];
+  if (!aggregate) return new Response(null, { status: 404 });
 
-  const service = env[getOwnerReleaseBindingName(file)];
+  const repo = await aggregate.getAggregateVersionRepo({
+    systemId,
+    aggregateName: decoded.value.aggregateName,
+    aggregateVersion: decoded.value.aggregateVersion,
+    aggregateId: decoded.value.aggregateId,
+  });
+  const result = await repo.resolveActorGet(
+    {
+      actorName: decoded.value.actorName,
+      actorVersion: decoded.value.actorVersion,
+      routeUrl: routeUrl.href,
+    },
+    request,
+  );
+  if (!result) return new Response(null, { status: 404 });
+  if (result instanceof Response) return result;
+
+  const service = env[getOwnerReleaseBindingName(result)];
   if (!service) throw new Error('Missing Media Library release binding');
-  return service.serveMediaFile(systemId, file);
+  return service.serveMediaFile(systemId, result);
 }

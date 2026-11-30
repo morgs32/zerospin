@@ -68,7 +68,7 @@ export function updateAggregateActorRelease<
   previous: PREVIOUS,
   changes: {
     version: VERSION;
-    http?: IActorHttp<PATTERNS>;
+    http?: IActorHttp<PATTERNS, DB['models']>;
     authentication?: IAggregateAuthentication<CREDENTIALS, EXTRA>;
     db?: DB;
     exposedModels?: MODELS;
@@ -134,7 +134,6 @@ export function updateAggregateActorRelease(
       exposedModels: actor.exposedModels,
       authentication: actor.authentication,
       authorize: actor.authorize,
-      ...(actor.http ? { http: actor.http } : {}),
       ...fields,
       selections: merge(
         actor.selections,

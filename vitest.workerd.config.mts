@@ -32,6 +32,7 @@ import {
 } from './packages/cli/src/deploy/utils/writeOwnerReleaseEntrypoint.ts';
 import { makeDevelopmentAgentEntrypoint } from './packages/cli/src/dev/makeDevelopmentAgentEntrypoint.ts';
 import { getOwnerReleaseDurableObjectClassNames } from './packages/cli/src/makeWranglerConfig.ts';
+import { makeClerkTestSessions } from './packages/system-worker/tests/actor-http-get/clerkTestSessions.ts';
 
 declare global {
   namespace Cloudflare {
@@ -294,6 +295,23 @@ const aggregateAgentReleases = [
 const fixturePlacements: Readonly<
   Record<string, IFixturePlacement | undefined>
 > = {
+  'actor-http-get': {
+    releases: [
+      aggregateRelease(
+        'team',
+        1,
+        '../../../../examples/team-chat/src/zerospin/teamV1.ts',
+        'teamV1',
+      ),
+      serviceRelease(
+        'attachments',
+        1,
+        '../../../../examples/team-chat/src/zerospin/attachmentsV1.ts',
+        'attachmentsV1',
+      ),
+    ],
+    runner: 'system',
+  },
   'native-system-api': { releases: nativeReleases, runner: 'system' },
   'native-system-api-aggregate': {
     releases: nativeReleases,
@@ -828,6 +846,8 @@ async function makeFixturePlacement(
     specHash: spec.hash,
   }));
   const snapshot = JSON.stringify({ spec, ownerReleases });
+  const fileSessions =
+    project === 'actor-http-get' ? makeClerkTestSessions() : undefined;
   const instrumentedAgent =
     project === 'agent-node-aggregate' || project === 'agent-node-service';
   const setupServingSystem = [
@@ -836,6 +856,10 @@ async function makeFixturePlacement(
     `const fixture = ${snapshot}; configureFixtureSnapshot(JSON.stringify({ ...fixture, ownerReleases: fixture.ownerReleases.map(pin => ({ ...pin, systemId: getInstanceSystemId() })) }));`,
   ].join('\n');
   const externalDelivery = project === 'service-external-delivery';
+  const fixtureBuckets =
+    pauseServiceOriginals || externalDelivery
+      ? ['BUCKET', 'PINNED_PROVIDER']
+      : ['BUCKET'];
   const externalDeliveryTestWorkers = resolve(
     dirname(configPath),
     'externalDeliveryTestWorkers.ts',
@@ -859,6 +883,7 @@ async function makeFixturePlacement(
     ...common,
     bindings: {
       ...bindings,
+      ...(fileSessions && { TEST_CLERK_SESSIONS: fileSessions.sessions }),
       // The dispatcher in these continuation tests is an ordinary single-build Service.
       ...(project === 'chain-command-delivery'
         ? { ZEROSPIN_HOSTED_SERVICE_BUILDS: true }
@@ -912,10 +937,7 @@ async function makeFixturePlacement(
           }
         : {}),
     },
-    r2Buckets:
-      pauseServiceOriginals || externalDelivery
-        ? ['BUCKET', 'PINNED_PROVIDER']
-        : ['BUCKET'],
+    r2Buckets: fileSessions ? ['BUCKET', 'PUBLIC_FILES'] : fixtureBuckets,
   };
   const agentOptions =
     agentName === undefined
@@ -965,6 +987,9 @@ async function makeFixturePlacement(
 
         ZEROSPIN_SYSTEM_NAME: system.systemName,
         ZEROSPIN_SYSTEM_SPEC_HASH: spec.hash,
+        ...(fileSessions &&
+          'aggregateName' in owner.release &&
+          fileSessions.clerk),
         ZEROSPIN_OWNER_RELEASE: owner.release,
         ZEROSPIN_VERSION_METADATA: { id: owner.name },
       },
@@ -992,9 +1017,9 @@ async function makeFixturePlacement(
         },
       },
       r2Buckets:
-        pauseServiceOriginals || externalDelivery
-          ? ['BUCKET', 'PINNED_PROVIDER']
-          : ['BUCKET'],
+        fileSessions && 'serviceName' in owner.release
+          ? ['BUCKET', 'PUBLIC_FILES']
+          : fixtureBuckets,
     };
   }
 

@@ -1,5 +1,3 @@
-import { createMultiMatcher } from '@remix-run/route-pattern/match';
-import type { IActorGetAddress } from '@zerospin/core/actorHttp/actorGet';
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
 import { provideReleaseLayer } from '@zerospin/core/execution/provideReleaseLayer';
 import { PREPARE_AGGREGATE_REPLAY_PATH } from '@zerospin/core/system/ownerReleaseDeployment';
@@ -134,19 +132,6 @@ export function makeAggregateReleaseWorker(
           'AggregateVersionRepo must belong to this System and owner release',
         );
       }
-    }
-
-    resolveActorGetFile(systemId: string, address: IActorGetAddress) {
-      this.#requireRelease({ ...address, systemId });
-      const actor = release.actors[address.actorName];
-      if (!actor?.http || actor.version !== address.actorVersion) return;
-
-      const matcher = createMultiMatcher<(typeof actor.http.GET)[string]>();
-      for (const pattern of Object.keys(actor.http.GET)) {
-        matcher.add(pattern, actor.http.GET[pattern]!);
-      }
-      const match = matcher.match(address.routeUrl);
-      return match?.data({ params: match.params });
     }
 
     authenticateAggregateActor(

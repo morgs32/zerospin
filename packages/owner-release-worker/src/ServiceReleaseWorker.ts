@@ -170,13 +170,16 @@ export function makeServiceReleaseWorker(
         throw new Error('Missing declared Media Library bucket');
       }
       const object = await bucket.get(file.assetId);
-      if (!object) return new Response(null, { status: 404 });
-      return new Response(object.body, {
-        headers: {
-          'Content-Type':
-            object.httpMetadata?.contentType ?? 'application/octet-stream',
-        },
-      });
+      const headers = new Headers();
+      if (release.mediaLibrary.cacheControl) {
+        headers.set('Cache-Control', release.mediaLibrary.cacheControl);
+      }
+      if (!object) return new Response(null, { status: 404, headers });
+      headers.set(
+        'Content-Type',
+        object.httpMetadata?.contentType ?? 'application/octet-stream',
+      );
+      return new Response(object.body, { headers });
     }
 
     async authenticateServiceActor(

@@ -1,4 +1,10 @@
-import type { IAggregateSessionLock } from '@zerospin/core/aggregateSession/AggregateSessionLockSchema';
+import type {
+  IActorGetResult,
+  IActorGetRoute,
+} from '@zerospin/core/actorHttp/actorGet';
+import type {
+  IAggregateSessionLock,
+} from '@zerospin/core/aggregateSession/AggregateSessionLockSchema';
 import type {
   IReadQuery,
   IReadQueryResult,
@@ -26,6 +32,10 @@ export type IAggregateOriginalCommandSubscriber = RpcTarget & {
 
 /** Native RPC surface of the Aggregate release's materialization. */
 export interface IAggregateVersionRepo {
+  resolveActorGet(
+    route: IActorGetRoute,
+    request: Request,
+  ): Promise<IActorGetResult | undefined>;
   readPage(
     cursor: IResourceBranchCursor | null,
     minimumAggregateIndex?: number,
