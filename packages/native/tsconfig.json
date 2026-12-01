@@ -10,5 +10,9 @@
     "allowImportingTsExtensions": true,
     "lib": ["ES2023", "DOM"]
   },
-  "include": ["src", "../../examples/tic-tac-toe/src/nativeGameSession.ts"]
+  "include": [
+    "src",
+    "../../examples/tic-tac-toe/src/cloudflare-workers.d.ts",
+    "../../examples/tic-tac-toe/src/nativeGameSession.ts"
+  ]
 }
