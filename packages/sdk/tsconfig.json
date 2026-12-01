@@ -41,7 +41,6 @@
   "include": ["src/**/*.ts"],
   "exclude": [],
   "references": [
-    { "path": "../system-worker" },
     {
       "path": "../shapes"
     },

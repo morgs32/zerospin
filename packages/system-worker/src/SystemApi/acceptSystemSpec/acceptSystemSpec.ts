@@ -70,22 +70,22 @@ export const acceptSystemSpec = rpcMethod({
           'Ordinary continuations require fresh command history storage before accepting this deployment.',
       });
     return yield* Effect.gen(function* () {
-      const agentStorageRequired = () =>
+      const attemptStorageRequired = () =>
         makeZerospinError({
-          code: 'agent-version-admission-storage-incompatible',
+          code: 'external-attempt-storage-incompatible',
           message:
-            'The serving SystemRepo must attest Chain and Agent Node storage for admission by agentVersion.',
+            'The serving SystemRepo must attest the Chain layout for external attempt reservations.',
         });
-      const agentVersionAdmission = yield* Effect.tryPromise({
-        try: () => systemRepo.hasAgentVersionAdmissionStorage(),
+      const externalAttemptStorage = yield* Effect.tryPromise({
+        try: () => systemRepo.hasForegroundAttemptStorage(),
         catch: error =>
           error instanceof Error &&
-          error.message.includes('hasAgentVersionAdmissionStorage')
-            ? agentStorageRequired()
+          error.message.includes('hasForegroundAttemptStorage')
+            ? attemptStorageRequired()
             : error,
       });
-      if (agentVersionAdmission !== true) {
-        return yield* agentStorageRequired();
+      if (externalAttemptStorage !== true) {
+        return yield* attemptStorageRequired();
       }
       const recordedCommandStorage = yield* Effect.tryPromise({
         try: () => systemRepo.hasOrdinaryContinuationStorage(),
@@ -186,7 +186,7 @@ export const acceptSystemSpec = rpcMethod({
           code !== 'system-spec-version-mismatch' &&
           code !== 'recorded-command-storage-reset-required' &&
           code !== 'aggregate-history-storage-incompatible' &&
-          code !== 'agent-version-admission-storage-incompatible'
+          code !== 'external-attempt-storage-incompatible'
         ) {
           return Effect.die(error);
         }

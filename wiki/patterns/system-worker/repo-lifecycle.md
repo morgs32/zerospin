@@ -328,14 +328,14 @@ an Actor projection after preflight. The CLI requires the serving deployment
 to attest this layout. `SystemRepo` repeats the check before provisioning its
 own schema and records the storage marker at the write boundary.
 
-Agent command admission uses a version-bound producer checkpoint in each Chain.
+Each Chain stores version-bound Agent producer checkpoints and absolute external attempt deadlines.
 Before staging or resuming promotion, the CLI requires the serving
-`SystemApi.preflightDeployment` to attest `supportsAgentVersionAdmission`.
+`SystemApi.preflightDeployment` to attest `supportsForegroundAttemptStorage`.
 The development CLI obtains the same attestation from its isolated SystemRepo
 snapshot before opening Workers against the selected history. SystemRepo checks
-the Agent admission storage marker before provisioning. An unmarked catalog
+the external attempt storage marker before provisioning. An unmarked catalog
 qualifies only if retained specs have no owners and there are no AggregateChain,
-ServiceChain, AggregateAgentNodeRepo or ServiceAgentNodeRepo registrations.
+ServiceChain, AgentNode, VersionRepo, VersionChain or VersionArchive registrations.
 A previously declared owner can open its first Chain after preflight.
 Before assigning traffic, the CLI reads the actual staged SystemWorker version's
 `ZEROSPIN_STORAGE_LAYOUT` binding. The generated entrypoint requires the

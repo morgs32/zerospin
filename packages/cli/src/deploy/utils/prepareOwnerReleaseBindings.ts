@@ -73,7 +73,10 @@ const prepareOwnerReleaseWorker = makeFn('prepareOwnerReleaseWorker')(
               ? project.aggregateReleaseWorkerMain
               : project.serviceReleaseWorkerMain,
           stable: generatedConfig,
-          config: { wrangler: project.applicationBindings },
+          config: {
+            wrangler: project.applicationBindings,
+            aggregateApiGrants: project.aggregateApiGrants,
+          },
         }),
       catch: cause =>
         makeZerospinError({

@@ -104,6 +104,7 @@ export function recordOriginalCommandOutcomeTx(
     }
     tx.update(commands)
       .set({
+        foreground: false,
         payloadFailure: null,
         outcome: Schema.encodeSync(Schema.fromJsonString(CommandOutcomeSchema))(
           command.outcome,
@@ -149,6 +150,11 @@ export function recordOriginalCommandOutcomeTx(
             externalContractVersion,
             payload,
             originCommandId: input.id,
+            foreground: row.foreground,
+            timeoutMs: operation.timeoutMs,
+            attemptDeadline: row.foreground
+              ? Date.now() + operation.timeoutMs
+              : null,
             aggregateVersion: input.aggregateVersion,
             externalOutcome: null,
             continuationFailure: null,

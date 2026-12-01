@@ -21,7 +21,7 @@ export const callOwnerRelease = Effect.fn('callOwnerRelease')(function* <
   local: Effect.Effect<A, E, R>;
   response: Schema.Codec<A, unknown>;
   path?: string;
-  timeout?: number;
+  callerOwnsDeadline?: true;
 }) {
   const { env, release, request, local, response } = props;
   const name = getOwnerReleaseBindingName(release);
@@ -50,7 +50,7 @@ export const callOwnerRelease = Effect.fn('callOwnerRelease')(function* <
     return yield* makeZerospinError('owner-operation-binding-unavailable');
   }
   const fetch = binding.fetch.bind(binding);
-  const result = yield* Effect.tryPromise({
+  const call = Effect.tryPromise({
     try: async signal => {
       const headers = new Headers();
       if (props.executionBuildId !== undefined) {
@@ -85,13 +85,16 @@ export const callOwnerRelease = Effect.fn('callOwnerRelease')(function* <
         code: 'owner-operation-call-failed',
         message: String(cause),
       }),
-  }).pipe(
-    Effect.timeoutOrElse({
-      duration: props.timeout ?? '30 seconds',
-      orElse: () =>
-        Effect.fail(makeZerospinError('owner-operation-call-timeout')),
-    }),
-  );
+  });
+  const result = yield* props.callerOwnsDeadline
+    ? call
+    : call.pipe(
+        Effect.timeoutOrElse({
+          duration: '30 seconds',
+          orElse: () =>
+            Effect.fail(makeZerospinError('owner-operation-call-timeout')),
+        }),
+      );
   return yield* Schema.decodeUnknownEffect(response)(result, {
     onExcessProperty: 'error',
   }).pipe(

@@ -8,7 +8,7 @@ import { AggregateReleaseSchema } from '../aggregate/make/makeAggregateRelease.t
 import { VersionSchema } from '../declaration/VersionSchema.ts';
 import { ServiceReleaseSchema } from '../service/make/makeServiceRelease.ts';
 
-import { SystemApiRouterSchema } from './SystemApiRouterSchema.ts';
+import { AggregateApiGrantSchema } from './aggregateApiGrants.ts';
 import { TelemetryConfigSchema } from './TelemetryConfigSchema.ts';
 import type {
   IAggregateRegistryEntry,
@@ -36,12 +36,14 @@ export const ZerospinConfigSchema = Schema.declare<ISystemConfig>(
       Schema.Struct({
         managedRuntime: Schema.declare(ManagedRuntime.isManagedRuntime),
         telemetry: Schema.optional(TelemetryConfigSchema),
+        aggregateApiGrants: Schema.optional(
+          Schema.Array(AggregateApiGrantSchema),
+        ),
         wrangler: Schema.optional(Schema.JsonObject),
         system: Schema.declare<ISystem>((value): value is ISystem =>
           Schema.is(
             Schema.Struct({
               name: Schema.String,
-              api: Schema.optionalKey(SystemApiRouterSchema),
               aggregateAgents: Schema.Record(
                 Schema.String,
                 Schema.Record(

@@ -7,7 +7,6 @@ import { assertSameCoreInstance } from '../../assertSameCoreInstance.ts';
 import '@zerospin/server-only';
 
 import { isAggregateContract } from '../../contracts/make/constructContractRelease.ts';
-import type { IContractReadDb } from '../../contracts/make/makeContractReadDb.ts';
 import {
   isAggregateContractExtension,
   type IAggregateContractExtension,
@@ -21,6 +20,11 @@ import type {
   IGrantedContracts,
 } from '../../contracts/types.ts';
 import { assembleOwnerContracts } from '../../declaration/assembleOwnerContracts.ts';
+import {
+  ReleaseApiSchema,
+  type IReleaseApi,
+  type IReleaseApiDefinition,
+} from '../../declaration/releaseApi.ts';
 import { validateContractExtensions } from '../../declaration/validateContractExtensions.ts';
 import { validateReleaseContinuations } from '../../declaration/validateReleaseContinuations.ts';
 import { VersionSchema } from '../../declaration/VersionSchema.ts';
@@ -39,7 +43,6 @@ import type {
   IAssertValidModels,
   IModel,
 } from '../../models/types.ts';
-import type { IAggregateQuery } from '../aggregateQuery.ts';
 import type {
   IAggregateRelease,
   IAggregateReleaseHistory,
@@ -63,20 +66,7 @@ const CanonicalContractSchema = Schema.declare(
 );
 
 const AggregateReleasePropsSchema = Schema.Struct({
-  queries: Schema.optionalKey(
-    Schema.Record(
-      Schema.String,
-      Schema.declare<IAggregateQuery>(
-        (value): value is IAggregateQuery =>
-          typeof value === 'object' &&
-          value !== null &&
-          'input' in value &&
-          Schema.isSchema(value.input) &&
-          'execute' in value &&
-          typeof value.execute === 'function',
-      ),
-    ),
-  ),
+  api: Schema.optionalKey(ReleaseApiSchema),
   layer: Schema.optionalKey(OwnerReleaseLayerSchema),
   contracts: Schema.optionalKey(
     Schema.Record(Schema.String, CanonicalContractSchema),
@@ -121,24 +111,15 @@ export function makeAggregateRelease<
   > = {},
   const BRANCH extends IAnyAggregateRelease &
     IAggregateReleaseIdentity<NoInfer<NAME>> = never,
-  const QUERIES extends Readonly<
-    Record<string, IAggregateQuery<NoInfer<MODELS>>>
-  > = {},
+  const API extends IReleaseApi<NoInfer<MODELS>> = {},
   const REBUILD extends IAnyAggregateRelease &
     IAggregateReleaseIdentity<NoInfer<NAME>> = never,
 >(
   identity: Readonly<{ name: NAME }>,
   props: {
     version: VERSION;
+    api?: IReleaseApiDefinition<MODELS, API>;
     contracts?: CONTRACTS;
-    queries?: QUERIES & {
-      [K in keyof QUERIES]: {
-        execute: (
-          db: IContractReadDb<NoInfer<MODELS>>,
-          input: NoInfer<QUERIES[K]['input']['Type']>,
-        ) => Effect.Effect<unknown, unknown>;
-      };
-    };
     models?: MODELS & IAssertValidModels<NoInfer<MODELS>>;
     system?: SYSTEM;
     external?: EXTERNAL;
@@ -192,7 +173,7 @@ export function makeAggregateRelease<
   SYSTEM,
   EXTERNAL,
   IAggregateReleaseHistory<NoInfer<BRANCH>, NoInfer<REBUILD>>,
-  QUERIES
+  API
 >;
 
 export function makeAggregateRelease(
@@ -250,7 +231,7 @@ export function makeAggregateRelease(
     external,
   );
   const fields = {
-    queries: { ...decodedRelease.queries },
+    api: { ...decodedRelease.api },
     guards: mapValues(decodedRelease.guards ?? {}, guards => ({ ...guards })),
     definition: identity,
     name,

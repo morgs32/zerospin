@@ -111,8 +111,11 @@ authorized storage isolation behind the existing URLs and follow this
 repository's storage rules. Use a different origin only when the user explicitly
 requests it.
 
-Application-specific URLs and browser-verification restrictions remain in each
-example's `AGENTS.md`.
+For Team Chatroom, [sign in as Red](https://team-chatroom.zerospin.localhost/__dev/log-me-in/red)
+or [sign in as Blue](https://team-chatroom.zerospin.localhost/__dev/log-me-in/blue).
+See the [Team Chatroom instructions](examples/team-chatroom/AGENTS.md) for the
+fixture accounts, seed configuration and attachment access each Team can verify.
+Other examples document their URLs and browser-verification restrictions in their `AGENTS.md`.
 
 ## Documentation ownership
 

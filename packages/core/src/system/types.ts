@@ -9,6 +9,7 @@ import type { IAggregateRegistry } from '../aggregate/types.ts';
 import type { IRef } from '../models/types.ts';
 import type { IServiceRegistry } from '../service/types.ts';
 
+import type { IAggregateApiGrant } from './aggregateApiGrants.ts';
 import type { RepoTypeSchema } from './RepoTypeSchema.ts';
 import type { SystemSpecSchema } from './SystemSpecSchema.ts';
 import type { ITelemetryConfig } from './TelemetryConfigSchema.ts';
@@ -21,6 +22,7 @@ export type ISystemConfig<SYSTEM = ISystem> = Readonly<{
   managedRuntime: ManagedRuntime.ManagedRuntime<unknown, never>;
   telemetry?: ITelemetryConfig;
   wrangler?: Schema.JsonObject;
+  aggregateApiGrants?: readonly IAggregateApiGrant[];
 }>;
 export type IRepoType = typeof RepoTypeSchema.Type;
 export type IRepoRegistration = Readonly<{
@@ -64,10 +66,6 @@ export type IServiceRegistryEntry<
   releases: RELEASES;
 }>;
 
-export interface ISystemApiRouter {
-  fetch(request: Request): Response | Promise<Response>;
-}
-
 export type ISystem<
   AGGREGATES extends Readonly<Record<string, IAggregateRegistryEntry>> =
     Readonly<Record<string, IAggregateRegistryEntry>>,
@@ -79,7 +77,6 @@ export type ISystem<
   SERVICE_AGENT_NODES extends IServiceAgents = IServiceAgents,
 > = {
   readonly name: SYSTEM_NAME;
-  readonly api?: ISystemApiRouter;
   readonly aggregates: AGGREGATES;
   readonly services: SERVICES;
   readonly aggregateAgents: AGGREGATE_AGENT_NODES;

@@ -39,6 +39,12 @@ continuation's guard or program. If the builder or admission fails, the Chain
 keeps the observation for retry. Admission commits one child at its stable ID.
 Execution refusal belongs to that child's own `outcome`.
 
+### Foreground execution and alarm recovery
+
+For an administrative seed invocation, AggregateChain or ServiceChain reserves each external attempt while writing its outbox row. The Chain starts those requests immediately and drives evaluation of each admitted continuation, including descendant work. The original command keeps its own outcome. A seed that needs a particular resource state can read it once after the call returns.
+
+Ordinary background dispatch runs from the Chain alarm in bounded batches. A durable attempt deadline covers dispatch and the owner release’s remaining request time. On recovery, a retained observation can admit its continuation immediately. An expired unresolved attempt can run again while an earlier provider write is still completing. For Team copies, an ambiguous transport or write result leaves the attachment pending. Retrying the same Team destination resolves whether the original write succeeded.
+
 ## The opponent in Tic Tac Toe
 
 The ordinary `playX` program records the board update and, while the game is in
@@ -113,6 +119,72 @@ reuse remote business idempotency keys across uncertain retries. Its recorded
 continuation returns to the originating owner; provider evidence grants no authority
 to bypass another owner's command rules.
 
+## Access an app-owned R2 bucket from a Team release
+
+The Team Chatroom app owns the personal upload POST and private attachment GET. The Team release’s external `request` copies a sender’s original into a Team attachment in the same bucket. The operation payload carries the verified sender ID, original asset ID and stable Team attachment identity recorded by `sendMessage`. The deployment supplies storage access.
+
+Team Chatroom’s deployment config grants one ownership read to the Team release.
+
+```ts
+aggregateApiGrants: [{
+  from: { aggregateName: 'team', aggregateVersion: 1 },
+  to: { aggregateName: 'user', aggregateVersion: 1, methods: ['ownsOriginal'] },
+}]
+```
+
+The Team release supplies the sender’s User Aggregate ID to its private `INSTANCE_ROUTER` binding and calls `ownsOriginal` on the returned capability. The binding carries the grant and the capability exposes only its granted methods.
+
+### Local development
+
+Team Chatroom configures the native R2 binding in Wrangler. The generated owner-release Worker inherits it. The app and seed must use the same local bucket and persistence directory (`.wrangler/public-files`) so a file the app uploads is visible to the Team release. [Local Media Library guide](/guides/media-library#run-team-chatroom-locally)
+
+```ts
+const wrangler = {
+  r2_buckets: [
+    { binding: 'PUBLIC_FILES', bucket_name: 'team-chatroom-public-files' },
+  ],
+};
+```
+
+The native destination lookup is `await env.PUBLIC_FILES.head(teamAttachmentKey)`. A native binding is also an option for a deployed Worker when it shares the bucket’s Cloudflare account. [Cloudflare R2 binding configuration](https://developers.cloudflare.com/workers/wrangler/configuration/#r2-buckets)
+
+### Customer bucket in Zerospin Cloud
+
+When the Team release runs in Zerospin’s Cloudflare account and the bucket lives in the customer’s account, the release can call the customer’s R2 S3 endpoint directly. The customer creates an R2 access key pair with **Object Read & Write** permission limited to their media bucket. The proposed Cloud flow stores it on the selected Zerospin Instance and grants it to the Team release. Each Instance can point the same release at its own bucket. [R2 credential setup](https://developers.cloudflare.com/r2/get-started/s3/)
+
+| Example binding | Customer supplies | Team release receives |
+| --- | --- | --- |
+| `R2_ENDPOINT` | R2 S3 endpoint shown by Cloudflare | Configuration |
+| `R2_BUCKET` | Customer’s media bucket name | Configuration |
+| `R2_ACCESS_KEY_ID` | R2 access key ID | Worker secret |
+| `R2_SECRET_ACCESS_KEY` | R2 secret access key | Worker secret |
+
+Customer-managed Instance secrets and per-release grants are planned Cloud features. The release bundle declares the binding names. At deployment, Cloud resolves the values for that Instance and installs the secret bindings on the authorized release Worker. `ZEROSPIN_SECRET_KEY` authenticates calls to Zerospin. R2 authenticates the outbound storage calls with its own key pair. [Worker secrets](https://developers.cloudflare.com/workers/configuration/secrets/)
+
+```ts
+import { AwsClient } from 'aws4fetch';
+
+const r2 = new AwsClient({
+  accessKeyId: env.R2_ACCESS_KEY_ID,
+  secretAccessKey: env.R2_SECRET_ACCESS_KEY,
+  region: 'auto',
+  service: 's3',
+  retries: 0,
+});
+const path = [env.R2_BUCKET, ...teamAttachmentKey.split('/')]
+  .map(encodeURIComponent).join('/');
+const destination = await r2.fetch(new URL('/' + path, env.R2_ENDPOINT), {
+  method: 'HEAD',
+  redirect: 'error',
+});
+```
+
+`@zerospin/media-library` uses this signed request when the release receives S3 settings. Its native binding and S3 implementations both handle a missing object and conditional creation. The Team release follows the same copy procedure with either transport.
+
+1. Inspect the destination first. A copy with matching source identity succeeds, even if the sender has since deleted the original. A conflicting source fails that attachment and leaves the existing object intact.
+2. If the destination is absent, query the sender’s User Aggregate to verify ownership before reading the original. Conditionally create the Team object with its source identity alongside its bytes. If another attempt created it first, inspect that object.
+3. If a write may have succeeded and its reply was lost, retry with the same identities. After a definitive observation, `AggregateChain` admits the continuation and the Team’s `AggregateVersionRepo` executes it to mark the attachment ready or failed. The private GET checks current Team membership and ready status before serving bytes.
+
 ## Freeze checkout lines before requesting a quote
 
 Shopping keeps the cart and purchase together in the user aggregate. Checked `checkoutV1` creates a preparing purchase and frozen purchase-item rows and links the cart. The same ordinary program records the pure aggregate-owned quotation operation from that snapshot.
@@ -158,8 +230,7 @@ contains the authored continuation payload for replay.
 
 Durable scheduling does not make an external API exactly-once. A connection can fail after a provider processed a request. Use provider idempotency and stable domain identities where the provider supports them; inspect the example's provider adapter before choosing the key. Do not invent a new purchase or payment identity each time a continuation is retried.
 
-The pure definition's `timeoutMs` bounds the complete backend request Effect,
-including authored retries and delays; it defaults to 30 seconds. The first
+The pure definition’s `timeoutMs` defaults to 30 seconds. The Chain sets one absolute deadline for each attempt, including dispatch, provider work and authored retries. The owner release receives the remaining time. An external implementation can set `retryUncertainRequests: true` when repeating the same provider operation can safely reconcile a missing response. Return definitive provider decisions in the declared response. A request error or timeout leaves that operation available for recovery. The first
 `externalOutcome` records either `{ _tag: 'Success', success, recordedAt }` or
 `{ _tag: 'Failure', failure, recordedAt }`. A successful JSON-null response has
 `success: null`; absence of an observation is a separate state. A request failure

@@ -1,5 +1,6 @@
 import type { IServiceContractExtension } from '../contracts/makeServiceContractExtension.ts';
 import type { IServiceContracts } from '../contracts/types.ts';
+import type { IReleaseApi } from '../declaration/releaseApi.ts';
 import type { IOwnerReleaseLayer } from '../execution/ownerReleaseLayer.ts';
 import type { IAnyModels } from '../models/types.ts';
 import type { IAnyServiceActorRelease } from '../serviceActor/types.ts';
@@ -30,7 +31,9 @@ export type IServiceRelease<
   EXTERNAL extends IServiceContracts = IServiceContracts,
   HISTORY extends IServiceReleaseHistory<IServiceReleaseIdentity<NAME>> =
     IServiceReleaseHistory<IServiceReleaseIdentity<NAME>>,
+  API extends IReleaseApi = IReleaseApi,
 > = {
+  readonly api: API;
   readonly extensions: Readonly<Record<string, IServiceContractExtension>>;
   readonly actors: Readonly<ACTORS>;
   readonly layer?: IOwnerReleaseLayer;
@@ -43,6 +46,7 @@ export type IServiceRelease<
   readonly external: Readonly<EXTERNAL>;
 } & HISTORY;
 export type IAnyServiceRelease = {
+  readonly api: IReleaseApi;
   readonly extensions: Readonly<Record<string, IServiceContractExtension>>;
   readonly actors: Readonly<Record<string, IAnyServiceActorRelease>>;
   readonly layer?: IOwnerReleaseLayer;

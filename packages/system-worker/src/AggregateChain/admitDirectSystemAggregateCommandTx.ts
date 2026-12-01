@@ -18,6 +18,7 @@ export const admitDirectSystemAggregateCommandTx = makeTx(
 )(function* (
   tx: ITx<typeof aggregateChainDbConfig>,
   props: {
+    foreground?: boolean;
     command: typeof DirectSystemAggregateCommandSchema.Type;
     key: { systemId: string; aggregateName: string; aggregateId: string };
     systemSpec: ISystemSpec;
@@ -58,5 +59,5 @@ export const admitDirectSystemAggregateCommandTx = makeTx(
   }
   yield* checkAdmissionGrant(command, props.systemSpec);
 
-  return yield* appendAggregateCommand(tx, command);
+  return yield* appendAggregateCommand(tx, command, null, props.foreground);
 });

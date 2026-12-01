@@ -1,5 +1,6 @@
-import { get, route } from '@remix-run/fetch-router/routes';
+import { get, post, route } from '@remix-run/fetch-router/routes';
 
 export const routes = route('/api', {
-  teamAttachment: get('/teams/:teamId/files/*assetId'),
+  personalUpload: post('/me/files'),
+  teamAttachment: get('/teams/:teamId/files/:assetId'),
 });

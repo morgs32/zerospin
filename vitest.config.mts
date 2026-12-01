@@ -40,6 +40,7 @@ export default defineConfig(props => {
             exclude: [...configDefaults.exclude, '**/*.workerd.spec.ts'],
             include: [
               'examples/shopping/tests/*.spec.ts',
+              'examples/team-chatroom/tests/*.spec.ts',
               'examples/tic-tac-toe/tests/*.spec.ts',
               'packages/core/tests/*.spec.ts',
               'packages/error/tests/*.spec.ts',

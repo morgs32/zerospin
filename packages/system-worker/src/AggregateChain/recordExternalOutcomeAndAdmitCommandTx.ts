@@ -17,6 +17,7 @@ import { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
 import { appendAggregateCommand } from './appendAggregateCommand.js';
 
 type IObservation = {
+  foreground?: boolean;
   externalCommandId: `cmd_${string}`;
   externalOutcome: IExternalOutcome;
   key: { aggregateId: string; aggregateName: string };
@@ -38,7 +39,10 @@ const retainExternalOutcomeTx = makeTx('AggregateChain.retainExternalOutcome')(
     const observed = { ...work, externalOutcome: props.externalOutcome };
     const encoded = yield* outbox.encodeRow(observed);
     tx.update(table)
-      .set({ externalOutcome: encoded.externalOutcome })
+      .set({
+        externalOutcome: encoded.externalOutcome,
+        ...(props.foreground ? {} : { attemptDeadline: null }),
+      })
       .where(position)
       .run();
     return observed;
@@ -52,11 +56,17 @@ const admitExternalContinuationTx = makeTx(
   tx: ITx<typeof aggregateChainDbConfig>,
   command: typeof RetainedSystemAggregateCommandSchema.Type,
   failure: typeof PublicFailureSchema.Type | null,
+  foreground: boolean,
 ) {
   const position = eq(table.externalCommandId, command.id);
   const pending = tx.select().from(table).where(position).get();
   if (pending === undefined) return;
-  const admitted = yield* appendAggregateCommand(tx, command, failure);
+  const admitted = yield* appendAggregateCommand(
+    tx,
+    command,
+    failure,
+    foreground,
+  );
   tx.delete(table).where(position).run();
   return admitted;
 });
@@ -113,5 +123,10 @@ export const recordExternalOutcomeAndAdmitCommandTx = Effect.fn(
     { onExcessProperty: 'error' },
   );
   if (props.producerLease !== undefined) yield* props.producerLease;
-  return yield* admitExternalContinuationTx(db, command, failure);
+  return yield* admitExternalContinuationTx(
+    db,
+    command,
+    failure,
+    props.foreground ?? false,
+  );
 });

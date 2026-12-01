@@ -66,6 +66,19 @@ export class ExternalDeliveryControls extends WorkerEntrypoint {
 export class ExternalDeliveryRepo extends ServiceVersionRepo {
   readonly #activation = crypto.randomUUID();
 
+  #holdParentEvaluation = false;
+
+  holdParentEvaluation(hold: boolean) {
+    this.#holdParentEvaluation = hold;
+  }
+
+  override async awaitEvaluatedCommand(props: { serviceIndex: number }) {
+    if (props.serviceIndex === 1) {
+      while (this.#holdParentEvaluation) await scheduler.wait(5);
+    }
+    return super.awaitEvaluatedCommand(props);
+  }
+
   getActivationId() {
     return this.#activation;
   }

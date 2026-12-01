@@ -68,7 +68,7 @@ declare global {
           | 'hasPageableServiceStorage'
           | 'hasUserBoundActorStorage'
           | 'hasArchiveBackedAggregateHistory'
-          | 'hasAgentVersionAdmissionStorage'
+          | 'hasForegroundAttemptStorage'
           | 'getSelectedAggregateAgentInstallations'
           | 'hasOrdinaryContinuationStorage'
           | 'createSessionWebSocketTicket'

@@ -533,7 +533,7 @@ export function constructExternalContract(
   definition: IExternalContractDefinition['definition'],
   implementation: Pick<
     IExternalContractDefinition,
-    'request' | 'onSuccess' | 'onFailure'
+    'request' | 'onSuccess' | 'onFailure' | 'retryUncertainRequests'
   >,
 ) {
   const aggregate = isAggregateExternalContractDefinition(definition);
@@ -549,6 +549,7 @@ export function constructExternalContract(
   });
   Schema.decodeUnknownSync(
     Schema.Struct({
+      retryUncertainRequests: Schema.optionalKey(Schema.Literal(true)),
       request: Schema.declare((value: unknown) => typeof value === 'function'),
       onSuccess: continuation,
       onFailure: continuation,

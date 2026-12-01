@@ -28,6 +28,7 @@
   },
   "include": [
     "examples/shopping/tests/**/*.ts",
+    "examples/team-chatroom/tests/**/*.ts",
     "examples/tic-tac-toe/tests/**/*.ts",
     "packages/core/tests/**/*.ts",
     "packages/error/tests/**/*.ts",

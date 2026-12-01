@@ -17,6 +17,14 @@ All of that removal's source/runtime/configuration/documentation checks remain
 explicitly deferred. Keep its verification separate from hosted-provider proof;
 perform no reset, deployed-data deletion or deployment without authorization.
 
+## Zerospin Cloud — Instance secrets for customer-owned R2 buckets
+
+**Deferred Cloud work.** Team Chatroom’s hosted Team release needs to copy attachments into a bucket in the customer’s Cloudflare account. The implementation belongs in the Cloud repository’s Instance settings and release deployment path. The [external work handbook](docs/content/handbook/external-work.md#access-an-app-owned-r2-bucket-from-a-team-release) describes the customer flow, local binding and signed S3 calls.
+
+- [ ] **Cloud Instance settings:** let a customer configure the R2 endpoint and bucket, set or replace the bucket-scoped access key pair as secrets, and grant the Team release access within that Instance. Retain secret values server-side and keep them out of browser reads, deployment bundles, logs and retained operation payloads.
+- [ ] **Cloud release deployment:** carry the Team release’s read grant for `user@1.ownsOriginal` into its private InstanceRouter binding. Resolve the declared names against the addressed Instance and install configuration and Worker secret bindings on the authorized release. Check for missing grants or values before activating the candidate. Report the missing name while the serving release stays usable.
+- [ ] **Hosted verification:** deploy the Team release with a test customer bucket in a separate Cloudflare account and download a completed Team copy through the app. Verify that a different Instance or an ungranted release cannot obtain the credentials.
+
 ## Other deferred work
 
 - Research whether Actor and Agent selection declarations should use read projections; contract read projections leave selection APIs and their model-version bindings unchanged.

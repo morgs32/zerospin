@@ -16,7 +16,9 @@ import { reservationService } from '../declarations/services/reservationService.
 import { externalProbeLayer } from './externalProbeControls.ts';
 import {
   completeReservationProbe,
+  failingProbeDefinition,
   failingProbeV1,
+  probeReservationWorkDefinitionV1,
   probeReservationWorkV1,
   recordFailedProbeV1,
   rejectProbeObservation,
@@ -34,15 +36,47 @@ export const reservationsV1 = makeServiceRelease(reservationService, {
     performReservationWork: performReservationWorkV1,
   },
   extensions: {
+    recordReservationObservation: makeServiceContractExtension(
+      recordReservationObservation,
+      {
+        models: {},
+        operations: {
+          record: recordReservationWorkDefinitionV1.externalOperation,
+        },
+        program: Effect.fn(function* ({ payload, operations }) {
+          if (payload.reservationId === 'rsv_foreground') {
+            yield* operations.record({
+              payload: { reservationId: 'rsv_foreground_child' },
+            });
+          }
+        }),
+      },
+    ),
     performReservationWork: makeServiceContractExtension(
       performReservationWorkV1,
       {
         models: {},
         operations: {
           record: recordReservationWorkDefinitionV1.externalOperation,
+          probe: probeReservationWorkDefinitionV1.externalOperation,
+          uncertain: failingProbeDefinition.externalOperation,
           update: reservationV1.operations.update,
         },
         program: Effect.fn(function* ({ operations, payload }) {
+          if (payload.reservationId === 'rsv_uncertain_disconnect_timeout') {
+            yield* operations.uncertain({
+              payload: { reservationId: payload.reservationId },
+            });
+          }
+          if (payload.reservationId === 'rsv_recovery_budget') {
+            yield* operations.probe({
+              payload: {
+                reservationId: payload.reservationId,
+                mode: 'success',
+                finalizer: true,
+              },
+            });
+          }
           if (payload.mode !== 'externalExtension') return;
           yield* operations.record({
             payload: { reservationId: payload.reservationId },

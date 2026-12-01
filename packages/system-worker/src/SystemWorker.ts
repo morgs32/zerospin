@@ -5,7 +5,6 @@ import { env, WorkerEntrypoint } from 'cloudflare:workers';
 
 import { BootstrapGatewayApi, GatewayApi } from './GatewayApi/GatewayApi.js';
 import { verifyOwnerReleaseBinding } from './verifyOwnerReleaseBinding.js';
-import { readServingSystemApi } from './workerConfiguration/workerConfiguration.js';
 
 if (!env.ZEROSPIN_SECRET_KEY || !env.ZEROSPIN_PUBLISHABLE_KEY) {
   throw new Error(
@@ -27,12 +26,6 @@ export default class SystemWorker extends WorkerEntrypoint {
     const versionId = env.ZEROSPIN_VERSION_METADATA?.id;
     if (!versionId) throw new Error('SystemWorker requires version metadata');
     const url = new URL(request.url);
-    if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
-      const api = readServingSystemApi();
-      return api && !env.ZEROSPIN_DEPLOYMENT_BOOTSTRAP
-        ? api.fetch(request)
-        : new Response(null, { status: 404 });
-    }
     if (env.ZEROSPIN_DEPLOYMENT_BOOTSTRAP === true) {
       const response = await newWorkersRpcResponse(
         request,

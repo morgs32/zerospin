@@ -578,7 +578,7 @@ it.each(['ambiguous', 'incompatible incumbent', 'incompatible staged version'])(
         versionId: staged.versions[0]!.version_id,
         incumbentSystemSpec: null,
         acceptedOwnerReleases: [],
-        supportsAgentVersionAdmission: state !== 'incompatible incumbent',
+        supportsForegroundAttemptStorage: state !== 'incompatible incumbent',
         supportsUserBoundActorStorage: true,
         supportsServiceBranchPaging: true,
         supportsAggregateBranchCheckpoints: true,
@@ -593,7 +593,7 @@ it.each(['ambiguous', 'incompatible incumbent', 'incompatible staged version'])(
           state === 'ambiguous'
             ? 'zerospin-system-traffic-write-pending'
             : state === 'incompatible staged version'
-              ? 'agent-version-admission-storage-incompatible'
+              ? 'external-attempt-storage-incompatible'
               : 'zerospin-deployment-preflight-rejected',
       },
     });
@@ -758,7 +758,7 @@ it.each([
                 {
                   type: 'plain_text',
                   name: 'ZEROSPIN_STORAGE_LAYOUT',
-                  text: 'checkpointed-agents-v1',
+                  text: 'foreground-external-attempts-v1',
                 },
                 ...['SystemRepo', 'AggregateChain', 'ServiceChain'].map(
                   (class_name, index) => ({
@@ -879,7 +879,7 @@ it('recognizes the promoted SystemWorker while owner pin acceptance is pending',
     bootstrap: false,
     supportsServiceBranchPaging: true,
     supportsUserBoundActorStorage: true,
-    supportsAgentVersionAdmission: true,
+    supportsForegroundAttemptStorage: true,
     supportsAggregateBranchPaging: true,
     incumbentSystemSpec: null,
     acceptedOwnerReleases: [],
@@ -891,7 +891,7 @@ it('recognizes the promoted SystemWorker while owner pin acceptance is pending',
         bootstrap: false,
         supportsAggregateBranchCheckpoints: true,
         supportsUserBoundActorStorage: true,
-        supportsAgentVersionAdmission: true,
+        supportsForegroundAttemptStorage: true,
         supportsServiceBranchPaging: true,
         incumbentSystemSpec: null,
         acceptedOwnerReleases: [],
@@ -903,7 +903,7 @@ it('recognizes the promoted SystemWorker while owner pin acceptance is pending',
         bootstrap: false,
         supportsAggregateBranchCheckpoints: true,
         supportsUserBoundActorStorage: true,
-        supportsAgentVersionAdmission: true,
+        supportsForegroundAttemptStorage: true,
         supportsServiceBranchPaging: true,
         incumbentSystemSpec: project.systemSpec,
         acceptedOwnerReleases: [pin],
@@ -1061,7 +1061,7 @@ it.each(['ready', 'stale version', 'wrong owner', 'older serving layout'])(
           bootstrap: false,
           supportsAggregateBranchCheckpoints: true,
           supportsUserBoundActorStorage: true,
-          supportsAgentVersionAdmission:
+          supportsForegroundAttemptStorage:
             state !== 'older serving layout' || calls.includes('promote'),
           supportsServiceBranchPaging: true,
           incumbentSystemSpec: null,

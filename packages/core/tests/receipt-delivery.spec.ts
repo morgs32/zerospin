@@ -8,6 +8,7 @@ import { defineServiceContract } from '@zerospin/core/contracts/defineServiceCon
 import { defineServiceExternalContract } from '@zerospin/core/contracts/defineServiceExternalContract';
 import { encodePayload } from '@zerospin/core/contracts/encodePayload';
 import { buildExternalContinuation } from '@zerospin/core/contracts/externalExecution/buildExternalContinuation';
+import { executeExternalRequest } from '@zerospin/core/contracts/externalExecution/executeExternalRequest';
 import { findFirst } from '@zerospin/core/contracts/findFirst';
 import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
 import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
@@ -60,6 +61,23 @@ import {
 } from './fixtures/receipts/sendExternalReceiptV1.ts';
 
 describe('Receipt delivery', () => {
+  it.effect(
+    'does not start the provider when dispatch has exhausted the Chain deadline',
+    () =>
+      Effect.gen(function* () {
+        const request = vi.fn(() => Effect.succeed(null));
+        const error = yield* Effect.flip(
+          executeExternalRequest({
+            external: { ...sendExternalReceiptV1.external, request },
+            payload: { receiptId: 'rct_expired', recipient: 'Morgan' },
+            deadline: Date.now(),
+          }),
+        );
+        expect(error).toMatchObject({ code: 'external-attempt-expired' });
+        expect(request).not.toHaveBeenCalled();
+      }).pipe(Effect.provideContext(Context.makeUnsafe<unknown>(new Map()))),
+  );
+
   it.effect('defers portable schema compilation until makeSystemSpec', () =>
     Effect.gen(function* () {
       let projections = 0;
@@ -306,8 +324,9 @@ describe('Receipt delivery', () => {
       const { payload: mappedPayload, failure, ...selected } = continuation;
       expect(selected.commandName).toBe('recordReceiptDelivery');
       expect(failure).toBeNull();
-      if (mappedPayload === null)
+      if (mappedPayload === null) {
         expect.fail('Expected an encoded continuation payload');
+      }
       const evaluated = yield* recordReceiptDelivery.evaluate({
         command: {
           ...selected,
@@ -454,8 +473,9 @@ describe('Receipt delivery', () => {
       const { payload: mappedPayload, failure, ...selected } = continuation;
       expect(selected.commandName).toBe('recordReceiptDelivery');
       expect(failure).toBeNull();
-      if (mappedPayload === null)
+      if (mappedPayload === null) {
         expect.fail('Expected an encoded continuation payload');
+      }
       const evaluated = yield* recordReceiptDelivery.evaluate({
         command: {
           ...selected,
@@ -1103,8 +1123,9 @@ describe('Ordinary continuation payloads', () => {
             failure: { code: 'external-continuation-payload-failed' },
           },
         });
-        if (result.outcome.result._tag !== 'Failure')
+        if (result.outcome.result._tag !== 'Failure') {
           expect.fail('The mapper did not fail');
+        }
         expect(
           yield* executor.executeContinuation(store, {
             id,

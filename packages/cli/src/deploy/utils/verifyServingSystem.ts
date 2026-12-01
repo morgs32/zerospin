@@ -98,11 +98,11 @@ export const verifyServingSystem = Effect.fn('verifyServingSystem')(function* (
             'The serving SystemRepo cannot verify that its retained Actor projections use authenticated user IDs.',
         });
       }
-      if (preflight.supportsAgentVersionAdmission !== true) {
+      if (preflight.supportsForegroundAttemptStorage !== true) {
         return yield* makeZerospinError({
-          code: 'agent-version-admission-storage-incompatible',
+          code: 'external-attempt-storage-incompatible',
           message:
-            'The serving SystemRepo cannot attest Chain and Agent Node storage for admission by agentVersion.',
+            'The serving SystemRepo cannot attest the Chain layout for external attempt reservations.',
         });
       }
       if (preflight.supportsAggregateBranchCheckpoints !== true) {

@@ -22,7 +22,7 @@ export class SystemRepos extends Context.Service<
         | 'hasPageableServiceStorage'
         | 'hasUserBoundActorStorage'
         | 'hasArchiveBackedAggregateHistory'
-        | 'hasAgentVersionAdmissionStorage'
+        | 'hasForegroundAttemptStorage'
         | 'getSelectedAggregateAgentInstallations'
         | 'hasOrdinaryContinuationStorage'
         | 'getAggregateIds'

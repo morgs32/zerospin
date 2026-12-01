@@ -131,13 +131,9 @@ async function prepareDevelopmentWorkers(
       };
     }),
   );
-  await fs.writeFile(
-    main,
-    makeSystemWorkerEntrypoint(frameworkMain, configModulePath),
-    {
-      mode: 0o600,
-    },
-  );
+  await fs.writeFile(main, makeSystemWorkerEntrypoint(frameworkMain), {
+    mode: 0o600,
+  });
   const systemVars = {
     ...stable.vars,
     ZEROSPIN_SECRET_KEY: 'sk_dev',
@@ -153,7 +149,6 @@ async function prepareDevelopmentWorkers(
       workers_dev: true,
       preview_urls: false,
       services: [
-        ...(stable.services ?? []),
         ...bindings,
         { binding: 'ZEROSPIN_AGENT_WORKER', service: agent.name },
       ],
@@ -400,11 +395,7 @@ export const openDevelopmentWorkspace = Effect.fn('openDevelopmentWorkspace')(
       try: async () => {
         await writeSpec(owners.map(({ pin }) => pin));
         return Promise.all([
-          writeConfig(
-            workers.system,
-            config.system.api ? secrets : telemetrySecrets,
-            randomUUID(),
-          ),
+          writeConfig(workers.system, telemetrySecrets, randomUUID()),
           writeConfig(workers.agent, secrets, randomUUID()),
           ...owners.map(({ worker, pin }) =>
             writeConfig(worker, secrets, pin.versionId, pin.specHash),

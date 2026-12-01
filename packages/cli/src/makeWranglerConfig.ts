@@ -1,6 +1,7 @@
 import path from 'node:path';
 
 import {
+  getOwnerReleaseBindingName,
   getOwnerReleaseWorkerName,
   OWNER_RELEASE_BINDING_PREFIX,
   SYSTEM_WORKER_STORAGE_LAYOUT,
@@ -217,10 +218,7 @@ export function makeWranglerConfig(
   );
   const { logs, traces } = config.telemetry?.cloudflare ?? {};
   return {
-    ...(!portable || config.system.api ? wrangler : {}),
-    ...(config.system.api && Array.isArray(wrangler.services)
-      ? { services: wrangler.services }
-      : {}),
+    ...(!portable ? wrangler : {}),
     name,
     main: path.resolve(main),
     compatibility_date: '2026-01-20',
@@ -267,7 +265,7 @@ export function makeWranglerConfig(
             },
     },
     vars: {
-      ...((!portable || config.system.api) &&
+      ...(!portable &&
       typeof wrangler.vars === 'object' &&
       wrangler.vars !== null
         ? wrangler.vars
@@ -308,8 +306,22 @@ function sqliteExports(bindings: readonly { class_name: string }[]) {
   );
 }
 
+export function makeInstanceRouterProps(
+  release: IOwnerRelease,
+  grants: ISystemConfig['aggregateApiGrants'],
+) {
+  const binding = getOwnerReleaseBindingName(release);
+  const aggregateApiGrants = grants
+    ?.filter(({ from }) => getOwnerReleaseBindingName(from) === binding)
+    .map(({ to }) => to);
+  return aggregateApiGrants?.length
+    ? { ...release, aggregateApiGrants }
+    : release;
+}
+
 /** Release and Agent declarations are bundled only into their execution hosts. */
 export function makeOwnerReleaseWranglerConfig(props: {
+  aggregateApiGrants?: ISystemConfig['aggregateApiGrants'];
   stable: ReturnType<typeof makeWranglerConfig>;
   release: IOwnerRelease;
   main: string;
@@ -338,7 +350,7 @@ export function makeOwnerReleaseWranglerConfig(props: {
         binding: 'INSTANCE_ROUTER',
         service: stable.name,
         entrypoint: 'InstanceRouter',
-        props: release,
+        props: makeInstanceRouterProps(release, props.aggregateApiGrants),
       },
     ],
     name: getOwnerReleaseWorkerName(stable.name, release),

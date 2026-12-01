@@ -38,9 +38,9 @@
     },
     "./agent-rules": "./skills/zerospin-parallel-models/SKILL.md",
     "./server": {
-      "types": "./dist/server/getAggregateApi.d.ts",
-      "import": "./dist/server/getAggregateApi.js",
-      "default": "./dist/server/getAggregateApi.js"
+      "types": "./dist/server/createServerClient.d.ts",
+      "import": "./dist/server/createServerClient.js",
+      "default": "./dist/server/createServerClient.js"
     }
   },
   "scripts": {
@@ -54,7 +54,6 @@
     "@zerospin/error": "workspace:*",
     "@zerospin/server-only": "workspace:*",
     "@zerospin/shapes": "workspace:*",
-    "@zerospin/system-worker": "workspace:*",
     "es-toolkit": "^1.52.0"
   },
   "devDependencies": {

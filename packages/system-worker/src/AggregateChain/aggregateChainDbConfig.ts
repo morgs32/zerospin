@@ -39,6 +39,7 @@ export const aggregateChainDbConfig = makeDbConfig({
     commands: makeTable({
       name: 'commands',
       shape: {
+        foreground: primitives.boolean({ defaultValue: false }),
         id: primitives.text(),
         commandName: primitives.text(),
         payload: primitives.text({ nullable: true }),
@@ -118,6 +119,9 @@ export const aggregateChainDbConfig = makeDbConfig({
     externalOperationOutbox: makeTable({
       name: 'externalOperationOutbox',
       shape: {
+        timeoutMs: primitives.integer(),
+        foreground: primitives.boolean({ defaultValue: false }),
+        attemptDeadline: primitives.integer({ nullable: true }),
         externalContractName: primitives.text(),
         continuationFailure: primitives.json({
           schema: FailedContinuationPayloadSchema,

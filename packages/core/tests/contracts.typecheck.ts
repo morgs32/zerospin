@@ -1039,7 +1039,7 @@ export function queryInputMustMatchDecoder() {
   makeAggregateRelease(defineAggregate({ name: 'queryTest' }), {
     version: 1,
     actors: {},
-    queries: {
+    api: {
       count: {
         input: Schema.String,
         // @ts-expect-error The decoder supplies a string to the release query.

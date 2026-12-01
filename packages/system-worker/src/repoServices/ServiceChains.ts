@@ -13,6 +13,7 @@ export class ServiceChains extends Context.Service<
       Pick<
         ServiceChain,
         | 'admitDirectSystemCommand'
+        | 'executeDirectSystemCommand'
         | 'admitFromAggregateChain'
         | 'admitFromServiceChain'
         | 'admitFromServiceAgentNode'

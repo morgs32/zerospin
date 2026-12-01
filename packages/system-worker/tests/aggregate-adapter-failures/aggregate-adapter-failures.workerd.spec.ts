@@ -516,7 +516,9 @@ it('replays an ordinary payment continuation across independently pinned Aggrega
   await expect
     .poll(() => ownerCalls('owner-reply/'), { timeout: 4_000 })
     .toBeGreaterThan(repliesBefore);
-  expect(await pendingRequests()).toEqual(pending);
+  expect(await pendingRequests()).toEqual(
+    pending.map(row => ({ ...row, attemptDeadline: expect.any(Number) })),
+  );
   expect(await readChain(nextIndex)).toEqual({
     _tag: 'Success',
     success: null,
@@ -614,7 +616,8 @@ it('replays an ordinary payment continuation across independently pinned Aggrega
     success: { aggregateIndex: nextIndex + 2 },
   });
   expect(
-    (await older.awaitEvaluatedCommand({ aggregateIndex: nextIndex + 2 })).result,
+    (await older.awaitEvaluatedCommand({ aggregateIndex: nextIndex + 2 }))
+      .result,
   ).toMatchObject({
     _tag: 'Success',
     success: {
@@ -1865,6 +1868,7 @@ describe('Aggregate external operation outbox', () => {
           operationName: 'external',
           operationIndex,
           externalCommandId: prepared.externalCommandId,
+          timeoutMs: prepared.timeoutMs,
           externalContractName: prepared.externalContractName,
           externalContractVersion: prepared.externalContractVersion,
           payload: prepared.payload,
@@ -1936,6 +1940,9 @@ describe('Aggregate external operation outbox', () => {
             pk: column.pk,
           })),
         ).toEqual([
+          { name: 'timeoutMs', type: 'INTEGER', required: 1, pk: 0 },
+          { name: 'foreground', type: 'INTEGER', required: 1, pk: 0 },
+          { name: 'attemptDeadline', type: 'INTEGER', required: 0, pk: 0 },
           { name: 'externalContractName', type: 'TEXT', required: 1, pk: 0 },
           { name: 'continuationFailure', type: 'TEXT', required: 0, pk: 0 },
           {
@@ -2020,6 +2027,9 @@ describe('Aggregate external operation outbox', () => {
               externalContractVersion: 1,
               payload: JSON.stringify(operation.payload),
               externalCommandId: operation.externalCommandId,
+              timeoutMs: operation.timeoutMs,
+              foreground: false,
+              attemptDeadline: null,
               originCommandId: original.id,
               aggregateVersion: 1,
               externalOutcome: null,
@@ -2231,6 +2241,7 @@ describe('Aggregate external operation outbox', () => {
               externalContractName: 'probeAggregateReservationWork',
               externalContractVersion: version,
               aggregateVersion: version,
+              timeoutMs: 500,
               originCommandId: 'cmd_external_parent',
               payload: JSON.stringify({
                 reservationId: `rsv_aggregate_queue_${version}`,
@@ -2255,6 +2266,10 @@ describe('Aggregate external operation outbox', () => {
         // The real empty original drain invokes its completion hook and starts external work.
         expect((await instance.executeCommandsThrough(0)).result._tag).toBe(
           'Success',
+        );
+        const alarm = instance.onAlarm().then(
+          () => undefined,
+          error => error,
         );
         await expect
           .poll(
@@ -2290,12 +2305,12 @@ describe('Aggregate external operation outbox', () => {
             .all()
             .some(row => row.id === firstId),
         ).toBe(false);
-        await instance.onAlarm();
         expect(await readAggregateExternalAttempts()).toHaveLength(2);
         db.run(
           sql`CREATE TRIGGER fixture_queue_settlement BEFORE DELETE ON externalOperationOutbox BEGIN SELECT RAISE(ABORT, 'fixture-queue-settlement'); END`,
         );
         await releaseAggregateExternalProbeFinalizers();
+        expect(await alarm).toBeDefined();
         // Await the actual request, recording failure and reconciliation before inspecting rollback.
         await waitOnExecutionContext(observed);
         expect(db.select().from(schema.externalOperationOutbox).all()).toEqual(
@@ -2384,6 +2399,7 @@ describe('Aggregate external operation outbox', () => {
         externalContractName: 'probeAggregateReservationWork',
         externalContractVersion: 1,
         aggregateVersion: 1,
+        timeoutMs: 500,
         originCommandId: 'cmd_external_parent',
         externalOutcome: null,
         payload: JSON.stringify({
@@ -2416,13 +2432,17 @@ describe('Aggregate external operation outbox', () => {
         nativeWaitUntil.call(state, promise);
       };
       try {
-        await instance.onAlarm();
+        await expect(instance.onAlarm()).rejects.toBeDefined();
         await waitOnExecutionContext(observed);
       } finally {
         state.waitUntil = nativeWaitUntil;
       }
       expect(db.select().from(schema.externalOperationOutbox).all()).toEqual(
-        pending,
+        pending.map(row => ({
+          ...row,
+          foreground: false,
+          attemptDeadline: expect.any(Number),
+        })),
       );
       expect(db.select().from(schema.commands).all()).toEqual([]);
       expect(await state.storage.getAlarm()).not.toBeNull();

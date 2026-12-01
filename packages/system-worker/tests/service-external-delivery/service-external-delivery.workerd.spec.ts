@@ -1,13 +1,16 @@
 import { makeNodeCommandId } from '@zerospin/core/contracts/commandIds';
 import { EncodedServiceCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
+import type { ISystemGatewayRpc } from '@zerospin/core/systemApi/ISystemGatewayRpc';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
+import { newWebSocketRpcSession } from 'capnweb';
 import {
   createExecutionContext,
   evictDurableObject,
   reset,
   runDurableObjectAlarm,
   runInDurableObject,
+  SELF,
   waitOnExecutionContext,
 } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
@@ -128,6 +131,424 @@ afterEach(async () => {
   await reset();
 });
 
+it('evaluates the original and each external descendant before the foreground call returns', async () => {
+  const source = env.SERVICE_CHAIN.getByName(
+    `sc_${getInstanceSystemId()}/reservations`,
+  );
+  const outcome = await source.executeDirectSystemCommand({
+    command: {
+      commandName: 'performReservationWork',
+      contractVersion: 1,
+      serviceName: 'reservations',
+      serviceVersion: 1,
+      kind: 'system',
+      payload: JSON.stringify({
+        reservationId: 'rsv_foreground',
+        expiresAt: 45,
+        mode: 'success',
+      }),
+    },
+  });
+  expect(outcome.result).toMatchObject({
+    _tag: 'Success',
+    success: { result: { _tag: 'Success' } },
+  });
+  expect(await getReservationWorkRequests()).toEqual([
+    'rsv_foreground',
+    'rsv_foreground_child',
+  ]);
+  expect(
+    (await source.getServiceCommand({ serviceIndex: 3 })).result,
+  ).toMatchObject({
+    _tag: 'Success',
+    success: {
+      commandName: 'recordReservationObservation',
+      outcome: { result: { _tag: 'Success' } },
+    },
+  });
+});
+
+it('follows the stable child when recovery finishes before the foreground caller reads the outbox', async () => {
+  const source = env.SERVICE_CHAIN.getByName(
+    `sc_${getInstanceSystemId()}/reservations`,
+  );
+  const repo = getRepoControl();
+  await repo.holdParentEvaluation(true);
+  const foreground = source.executeDirectSystemCommand({
+    command: {
+      commandName: 'performReservationWork',
+      contractVersion: 1,
+      serviceName: 'reservations',
+      serviceVersion: 1,
+      kind: 'system',
+      payload: JSON.stringify({
+        reservationId: 'rsv_recovered',
+        expiresAt: 45,
+        mode: 'success',
+      }),
+    },
+  });
+  try {
+    await expect
+      .poll(() =>
+        runInDurableObject(
+          source,
+          ({ db, schema }) =>
+            db.select().from(schema.externalOperationOutbox).all().length,
+        ),
+      )
+      .toBe(1);
+    await runInDurableObject(source, async chain => {
+      chain.db
+        .update(chain.schema.externalOperationOutbox)
+        .set({ attemptDeadline: Date.now() })
+        .run();
+      await chain.onAlarm();
+    });
+    expect((await source.executeCommandsThrough(2)).result._tag).toBe(
+      'Success',
+    );
+    expect(await getReservationWorkRequests()).toEqual(['rsv_recovered']);
+  } finally {
+    await repo.holdParentEvaluation(false);
+  }
+  expect((await foreground).result).toMatchObject({
+    _tag: 'Success',
+    success: { result: { _tag: 'Success' } },
+  });
+});
+
+it('an expired foreground call cannot reuse an in-flight recovery request’s later deadline', async () => {
+  const source = env.SERVICE_CHAIN.getByName(
+    `sc_${getInstanceSystemId()}/reservations`,
+  );
+  const repo = getRepoControl();
+  await repo.holdParentEvaluation(true);
+  const foreground = source.executeDirectSystemCommand({
+    command: {
+      commandName: 'performReservationWork',
+      contractVersion: 1,
+      serviceName: 'reservations',
+      serviceVersion: 1,
+      kind: 'system',
+      payload: JSON.stringify({
+        reservationId: 'rsv_recovery_budget',
+        expiresAt: 1,
+        mode: 'noop',
+      }),
+    },
+  });
+  try {
+    await expect
+      .poll(() =>
+        runInDurableObject(
+          source,
+          ({ db, schema }) =>
+            db.select().from(schema.externalOperationOutbox).all().length,
+        ),
+      )
+      .toBe(1);
+    const recovered = runInDurableObject(source, async chain => {
+      chain.db
+        .update(chain.schema.externalOperationOutbox)
+        .set({ attemptDeadline: Date.now(), timeoutMs: 60_000 })
+        .run();
+      await chain.onAlarm();
+    });
+    await expect
+      .poll(async () =>
+        (await readProbeAttempts()).some(({ finalizing }) => finalizing),
+      )
+      .toBe(true);
+    try {
+      await repo.holdParentEvaluation(false);
+      expect((await foreground).result).toMatchObject({
+        _tag: 'Failure',
+        failure: { code: 'external-foreground-attempt-expired' },
+      });
+      expect(await readProbeAttempts()).toHaveLength(1);
+    } finally {
+      await olderControls().releaseProbeFinalizer('rsv_recovery_budget');
+      await recovered;
+    }
+    expect((await source.executeCommandsThrough(2)).result._tag).toBe(
+      'Success',
+    );
+  } finally {
+    await repo.holdParentEvaluation(false);
+  }
+});
+
+it('recovers a disconnected administrative caller’s outstanding foreground request under the stable child ID', async () => {
+  const source = env.SERVICE_CHAIN.getByName(
+    `sc_${getInstanceSystemId()}/reservations`,
+  );
+  const response = await SELF.fetch('https://instance.test', {
+    headers: { Upgrade: 'websocket' },
+  });
+  const socket = response.webSocket;
+  if (!socket) throw new Error('Expected the administrative RPC WebSocket');
+  socket.accept();
+  using gateway = newWebSocketRpcSession<ISystemGatewayRpc>(socket);
+  using api = await gateway.getSystemApi({ zerospinSecretKey: 'sk_dev' });
+  const pendingCall = Promise.resolve(
+    api.executeServiceCommand({
+      traceContext: null,
+      args: [
+        {
+          command: {
+            commandName: 'performReservationWork',
+            contractVersion: 1,
+            serviceName: 'reservations',
+            serviceVersion: 1,
+            kind: 'system',
+            payload: JSON.stringify({
+              reservationId: 'rsv_uncertain_disconnect_timeout',
+              expiresAt: 1,
+              mode: 'noop',
+            }),
+          },
+        },
+      ],
+    }),
+  );
+  const disconnected = expect(pendingCall).rejects.toThrow();
+  await expect
+    .poll(async () =>
+      (await readProbeAttempts()).map(({ payload }) => payload.mode),
+    )
+    .toEqual(['timeout']);
+  const pending = await runInDurableObject(source, ({ db, schema }) =>
+    db.select().from(schema.externalOperationOutbox).get(),
+  );
+  if (!pending?.foreground || !pending.attemptDeadline) {
+    throw new Error('Expected a reserved foreground operation');
+  }
+  expect(pending.externalOutcome).toBeNull();
+  expect(pending.attemptDeadline).toBeGreaterThan(Date.now());
+  socket.close(1000, 'caller disconnected');
+  await disconnected;
+  await evictDurableObject(source);
+  const reservation = await runInDurableObject(
+    source,
+    async ({ db, schema }, { storage }) => ({
+      pending: db.select().from(schema.externalOperationOutbox).get(),
+      wake: await storage.getAlarm(),
+    }),
+  );
+  expect(reservation.wake).not.toBeNull();
+  expect(reservation.pending).toMatchObject({
+    externalCommandId: pending.externalCommandId,
+    externalOutcome: null,
+  });
+  await scheduler.wait(Math.max(0, pending.attemptDeadline - Date.now()));
+  await runDurableObjectAlarm(source);
+  await expect
+    .poll(
+      async () => (await source.getServiceCommand({ serviceIndex: 2 })).result,
+    )
+    .toMatchObject({
+      _tag: 'Success',
+      success: {
+        id: pending.externalCommandId,
+        commandName: 'rejectProbeObservation',
+        outcome: { result: { _tag: 'Failure' } },
+      },
+    });
+  expect(
+    (await source.getServiceCommand({ serviceIndex: 3 })).result,
+  ).toMatchObject({ _tag: 'Success', success: null });
+  expect(await readProbeAttempts()).toMatchObject([
+    { payload: { mode: 'timeout' } },
+    { payload: { mode: 'success' } },
+  ]);
+});
+
+it('preserves a recovery wake for appends during a batch and skips a live foreground reservation', async () => {
+  const source = env.SERVICE_CHAIN.getByName(
+    `sc_${getInstanceSystemId()}/reservations`,
+  );
+  await runInDurableObject(source, async (chain, { storage }) => {
+    const outbox = chain.schema.externalOperationOutbox;
+    const foregroundDeadline = Date.now() + 60_000;
+    chain.db
+      .insert(outbox)
+      .values([
+        {
+          externalCommandId: 'cmd_foreground',
+          externalContractName: 'probeReservationWork',
+          externalContractVersion: 1,
+          originCommandId: 'cmd_disconnected',
+          serviceVersion: 1,
+          timeoutMs: 500,
+          foreground: true,
+          attemptDeadline: foregroundDeadline,
+          payload: JSON.stringify({
+            reservationId: 'rsv_reserved',
+            mode: 'success',
+            finalizer: false,
+          }),
+        },
+        {
+          externalCommandId: 'cmd_held',
+          externalContractName: 'probeReservationWork',
+          externalContractVersion: 1,
+          originCommandId: 'cmd_before_alarm',
+          serviceVersion: 1,
+          timeoutMs: 60_000,
+          payload: JSON.stringify({
+            reservationId: 'rsv_held',
+            mode: 'success',
+            finalizer: true,
+          }),
+        },
+      ])
+      .run();
+    const batch = chain.onAlarm();
+    await expect
+      .poll(async () =>
+        (await readProbeAttempts()).some(attempt => attempt.finalizing),
+      )
+      .toBe(true);
+    const added = await chain.admitDirectSystemCommand({
+      command: {
+        commandName: 'performReservationWork',
+        contractVersion: 1,
+        serviceName: 'reservations',
+        serviceVersion: 1,
+        kind: 'system',
+        payload: JSON.stringify({
+          reservationId: 'rsv_appended',
+          expiresAt: 4,
+          mode: 'success',
+        }),
+      },
+    });
+    expect(added.result._tag).toBe('Success');
+    expect((await chain.executeCommandsThrough(1)).result._tag).toBe('Success');
+    await olderControls().releaseProbeFinalizer('rsv_held');
+    await batch;
+    expect(await getReservationWorkRequests()).toEqual([]);
+    expect(
+      (await readProbeAttempts()).map(attempt => attempt.payload.reservationId),
+    ).toEqual(['rsv_held']);
+    expect(await storage.getAlarm()).not.toBeNull();
+    await chain.onAlarm();
+    expect(await getReservationWorkRequests()).toEqual(['rsv_appended']);
+    expect(chain.db.select().from(outbox).all()).toMatchObject([
+      { externalCommandId: 'cmd_foreground' },
+    ]);
+    vi.spyOn(Date, 'now').mockReturnValue(foregroundDeadline);
+    await chain.onAlarm();
+    expect(
+      (await readProbeAttempts()).map(attempt => attempt.payload.reservationId),
+    ).toEqual(['rsv_held', 'rsv_reserved']);
+    expect(chain.db.select().from(outbox).all()).toEqual([]);
+  });
+});
+
+it('retries uncertain errors and timeouts under the same child IDs without recording a failure observation', async () => {
+  const source = env.SERVICE_CHAIN.getByName(
+    `sc_${getInstanceSystemId()}/reservations`,
+  );
+  await runInDurableObject(source, async chain => {
+    const outbox = chain.schema.externalOperationOutbox;
+    for (const mode of ['failure', 'timeout'] as const) {
+      chain.db
+        .insert(outbox)
+        .values({
+          externalCommandId: `cmd_uncertain_${mode}`,
+          externalContractName: 'failingProbe',
+          externalContractVersion: 1,
+          serviceVersion: 1,
+          timeoutMs: 350,
+          originCommandId: 'cmd_parent',
+          payload: JSON.stringify({ reservationId: `rsv_uncertain_${mode}` }),
+        })
+        .run();
+    }
+    await expect(chain.onAlarm()).rejects.toThrow();
+    const pending = chain.db.select().from(outbox).all();
+    expect(pending).toHaveLength(2);
+    expect(
+      pending.every(
+        row => row.externalOutcome === null && row.attemptDeadline !== null,
+      ),
+    ).toBe(true);
+    expect(
+      chain.db.select().from(chain.schema.admissionPosition).get()?.lastIndex ??
+        0,
+    ).toBe(0);
+    vi.spyOn(Date, 'now').mockReturnValue(
+      Math.max(...pending.map(row => row.attemptDeadline ?? 0)),
+    );
+    await chain.onAlarm();
+    expect(chain.db.select().from(outbox).all()).toEqual([]);
+  });
+  const attempts = await readProbeAttempts();
+  expect(attempts.map(({ payload }) => payload.mode).sort()).toEqual([
+    'failure',
+    'success',
+    'success',
+    'timeout',
+  ]);
+  for (const serviceIndex of [1, 2]) {
+    expect(
+      (await source.getServiceCommand({ serviceIndex })).result,
+    ).toMatchObject({
+      _tag: 'Success',
+      success: {
+        id: expect.stringMatching(/^cmd_uncertain_(failure|timeout)$/),
+        commandName: 'rejectProbeObservation',
+      },
+    });
+  }
+});
+
+it('advances past a full batch of blocked continuation admissions', async () => {
+  const source = env.SERVICE_CHAIN.getByName(
+    `sc_${getInstanceSystemId()}/reservations`,
+  );
+  await runInDurableObject(source, async chain => {
+    const outbox = chain.schema.externalOperationOutbox;
+    for (let i = 0; i < 9; i++) {
+      chain.db
+        .insert(outbox)
+        .values({
+          externalCommandId: `cmd_batch_${i}`,
+          externalContractName: 'recordReservationWork',
+          externalContractVersion: 1,
+          serviceVersion: 1,
+          timeoutMs: 500,
+          originCommandId: 'cmd_parent',
+          payload: JSON.stringify({ reservationId: `rsv_batch_${i}` }),
+          externalOutcome: JSON.stringify({
+            _tag: 'Success',
+            success: null,
+            recordedAt: new Date().toISOString(),
+          }),
+        })
+        .run();
+    }
+    chain.db
+      .run(sql`CREATE TRIGGER fixture_block_admission BEFORE DELETE ON externalOperationOutbox
+      WHEN OLD.externalCommandId <> 'cmd_batch_8' BEGIN SELECT RAISE(ABORT,'blocked'); END`);
+    try {
+      await expect(chain.onAlarm()).rejects.toBeDefined();
+      expect(chain.db.select().from(outbox).all()).toHaveLength(9);
+      await expect(chain.onAlarm()).rejects.toBeDefined();
+      const remaining = chain.db.select().from(outbox).all();
+      expect(remaining).toHaveLength(8);
+      expect(
+        remaining.some(row => row.externalCommandId === 'cmd_batch_8'),
+      ).toBe(false);
+    } finally {
+      chain.db.run(sql`DROP TRIGGER fixture_block_admission`);
+    }
+    expect(await getReservationWorkRequests()).toEqual([]);
+  });
+});
+
 it('records the ordinary continuation refusal as its own outcome', async () => {
   const source = env.SERVICE_CHAIN.getByName(
     `sc_${getInstanceSystemId()}/reservations`,
@@ -139,6 +560,7 @@ it('records the ordinary continuation refusal as its own outcome', async () => {
         externalContractName: 'failingProbe',
         externalContractVersion: 1,
         serviceVersion: 1,
+        timeoutMs: 500,
         originCommandId: 'cmd_external_failure_parent',
         payload: JSON.stringify({ reservationId: 'rsv_external_failure' }),
       })
@@ -190,6 +612,7 @@ it('recovers an invalid mapped payload without repeating its request or mapper',
         externalContractName: 'probeReservationWork',
         externalContractVersion: 1,
         serviceVersion: 1,
+        timeoutMs: 500,
         originCommandId: 'cmd_external_parent',
         payload: JSON.stringify({
           reservationId,
@@ -201,18 +624,7 @@ it('recovers an invalid mapped payload without repeating its request or mapper',
     db.run(
       sql`CREATE TRIGGER fixture_mapper_failure BEFORE DELETE ON externalOperationOutbox BEGIN SELECT RAISE(ABORT, 'fixture-mapper-failure-admission'); END`,
     );
-    const background = createExecutionContext();
-    const nativeWaitUntil = state.waitUntil;
-    state.waitUntil = promise => {
-      background.waitUntil(promise);
-      nativeWaitUntil.call(state, promise);
-    };
-    try {
-      await instance.onAlarm();
-      await waitOnExecutionContext(background);
-    } finally {
-      state.waitUntil = nativeWaitUntil;
-    }
+    await expect(instance.onAlarm()).rejects.toBeDefined();
     const pending = db.select().from(schema.externalOperationOutbox).get();
     expect(pending?.externalCommandId).toBe(id);
     expect(JSON.parse(pending?.externalOutcome ?? 'null')).toMatchObject({
@@ -295,6 +707,7 @@ it('settles independent requests after finalizers and retries retained observati
             externalContractName: 'probeReservationWork',
             externalContractVersion: version,
             serviceVersion: version,
+            timeoutMs: 500,
             originCommandId: 'cmd_external_parent',
             payload: JSON.stringify({
               reservationId: `rsv_external_${version}`,
@@ -312,7 +725,10 @@ it('settles independent requests after finalizers and retries retained observati
   expect(frozen.map(row => row.serviceVersion)).toEqual([1, 2]);
   await runInDurableObject(source, async (instance, { storage }) => {
     const { db, schema } = instance;
-    await instance.onAlarm();
+    let alarmSettled = false;
+    const alarm = instance.onAlarm().finally(() => {
+      alarmSettled = true;
+    });
     await expect
       .poll(
         async () =>
@@ -357,7 +773,10 @@ it('settles independent requests after finalizers and retries retained observati
       BEGIN SELECT RAISE(ABORT, 'fixture-settlement-delete'); END
     `);
     await storage.deleteAlarm();
+    const heldDuringRequest = !alarmSettled;
     await olderControls().releaseProbeFinalizer('rsv_external_1');
+    await alarm.catch(() => undefined);
+    expect(heldDuringRequest).toBe(true);
     await expect
       .poll(
         async () =>
@@ -425,7 +844,7 @@ it('settles independent requests after finalizers and retries retained observati
   expect(await readProbeAttempts()).toHaveLength(2);
 }, 20_000);
 
-it('records request, response and timeout failures only after request finalizers finish', async () => {
+it('records request, response and timeout failures at the attempt deadline', async () => {
   const source = env.SERVICE_CHAIN.getByName(
     `sc_${getInstanceSystemId()}/reservations`,
   );
@@ -441,6 +860,7 @@ it('records request, response and timeout failures only after request finalizers
             externalContractName: 'probeReservationWork',
             externalContractVersion: 1,
             serviceVersion: 1,
+            timeoutMs: 500,
             originCommandId: 'cmd_external_parent',
             payload: JSON.stringify({
               reservationId: `rsv_external_${mode}`,
@@ -454,7 +874,7 @@ it('records request, response and timeout failures only after request finalizers
   });
   await runInDurableObject(source, async instance => {
     const { db, schema } = instance;
-    await instance.onAlarm();
+    const alarm = instance.onAlarm();
     await expect
       .poll(
         async () =>
@@ -465,23 +885,19 @@ it('records request, response and timeout failures only after request finalizers
       .toBe(true);
     await expect
       .poll(() => db.select().from(schema.admissionPosition).get()?.lastIndex)
-      .toBe(2);
-    expect(db.select().from(schema.externalOperationOutbox).all()).toHaveLength(
-      1,
-    );
+      .toBe(3);
+
     const timeout = (await olderControls().getProbeAttempts()).find(
       attempt => attempt.payload.mode === 'timeout',
     );
     expect(timeout?.finished).toBe(false);
-    await instance.onAlarm();
+    await alarm;
     expect(await readProbeAttempts()).toHaveLength(3);
     await olderControls().releaseProbeFinalizer('rsv_external_timeout');
     await expect
       .poll(() => db.select().from(schema.externalOperationOutbox).all())
       .toEqual([]);
-    expect((await readProbeAttempts()).every(attempt => attempt.finished)).toBe(
-      true,
-    );
+
     const externalCommands = await Promise.all(
       [1, 2, 3].map(async serviceIndex => {
         const result = (await instance.getServiceCommand({ serviceIndex }))
@@ -524,6 +940,7 @@ it('retains unavailable exact release, contract and payload without falling back
         externalContractName: 'probeReservationWork',
         externalContractVersion: 1,
         serviceVersion: 3,
+        timeoutMs: 500,
         originCommandId: 'cmd_external_parent',
         payload: JSON.stringify({
           reservationId: 'rsv_external_exact',
@@ -546,14 +963,14 @@ it('retains unavailable exact release, contract and payload without falling back
       db.update(schema.externalOperationOutbox).set(pending).run();
     });
     await runInDurableObject(source, async (instance, { storage }) => {
-      await instance.onAlarm();
+      await expect(instance.onAlarm()).rejects.toBeDefined();
       expect(await storage.getAlarm()).toBe(now + 1_000);
     });
     expect(
       await runInDurableObject(source, ({ db, schema }) =>
         db.select().from(schema.externalOperationOutbox).all(),
       ),
-    ).toEqual([pending]);
+    ).toEqual([{ ...pending, attemptDeadline: now + pending.timeoutMs }]);
     expect(
       await runInDurableObject(source, ({ db, schema }) =>
         db.select().from(schema.commands).all(),
@@ -756,6 +1173,9 @@ it('recovers an authored external request across original receipt, observation a
           externalContractName: 'recordReservationWork',
           externalContractVersion: 1,
           payload: JSON.stringify(external.payload),
+          timeoutMs: external.timeoutMs,
+          foreground: false,
+          attemptDeadline: null,
           originCommandId: original.id,
           serviceVersion: 1,
           externalOutcome: null,
@@ -786,6 +1206,7 @@ it('recovers an authored external request across original receipt, observation a
       expect((await instance.executeCommandsThrough(1)).result._tag).toBe(
         'Success',
       );
+      await expect(instance.onAlarm()).rejects.toBeDefined();
       await waitOnExecutionContext(requestBackground);
       expect(db.select().from(schema.externalOperationOutbox).all()).toEqual([
         {
@@ -793,6 +1214,9 @@ it('recovers an authored external request across original receipt, observation a
           externalContractName: 'recordReservationWork',
           externalContractVersion: 1,
           payload: JSON.stringify(external.payload),
+          timeoutMs: external.timeoutMs,
+          foreground: false,
+          attemptDeadline: null,
           originCommandId: original.id,
           serviceVersion: 1,
           externalOutcome: expect.any(String),
@@ -823,6 +1247,7 @@ it('recovers an authored external request across original receipt, observation a
   source = env.SERVICE_CHAIN.getByName(
     `sc_${getInstanceSystemId()}/reservations`,
   );
+  await runInDurableObject(source, instance => instance.onAlarm());
   await expect
     .poll(
       async () => (await source.getServiceCommand({ serviceIndex: 2 })).result,
@@ -945,6 +1370,7 @@ it('admits a successful ordinary continuation for a recorded provider failure', 
       expect((await instance.executeCommandsThrough(1)).result._tag).toBe(
         'Success',
       );
+      await instance.onAlarm();
       await waitOnExecutionContext(observed);
     } finally {
       state.waitUntil = native;
@@ -1106,6 +1532,7 @@ test.skipIf(env.PINNED_OLDER_SERVICE_REPO === undefined)(
             externalContractName: 'probeReservationWork',
             externalContractVersion: 2,
             serviceVersion: 2,
+            timeoutMs: 500,
             originCommandId: 'cmd_pinned_parent',
             payload: JSON.stringify({ reservationId, mode, finalizer: false }),
           })

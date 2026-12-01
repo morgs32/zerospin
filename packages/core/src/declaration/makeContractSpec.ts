@@ -30,6 +30,9 @@ export function makeContractSpec(contract: IContractRelease): IContractSpec {
               contract.external.response,
             ),
             timeoutMs: contract.external.timeoutMs,
+            ...(contract.external.retryUncertainRequests
+              ? { retryUncertainRequests: true as const }
+              : {}),
             onSuccess: {
               commandName: contract.external.onSuccess.contract.commandName,
               version: contract.external.onSuccess.contract.version,

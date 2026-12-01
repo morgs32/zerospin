@@ -84,8 +84,7 @@ import { systemRepoName } from './systemRepoName.js';
 
 export const ARCHIVE_BACKED_AGGREGATE_HISTORY_KEY =
   'archive-backed-aggregate-history';
-export const AGENT_VERSION_ADMISSION_STORAGE_KEY =
-  'agent-version-admission-storage';
+export const FOREGROUND_ATTEMPT_STORAGE_KEY = 'foreground-external-attempt-storage';
 export const AGGREGATE_BRANCH_STORAGE_KEY =
   'aggregate-branch-final-page-checkpoint';
 export const USER_BOUND_ACTOR_STORAGE_KEY = 'user-bound-actor-projections';
@@ -154,7 +153,7 @@ function catalogHasNoOwners(
 }
 
 /** Retained owners can provision their first Chain between preflight and promotion. */
-function hasAgentVersionAdmissionStorage(
+function hasForegroundAttemptStorage(
   db: Parameters<typeof preflightAcceptedSystemSpec>[0]['db'],
   marked: boolean,
 ) {
@@ -162,7 +161,9 @@ function hasAgentVersionAdmissionStorage(
   const { repos } = systemRepoDbConfig.schema;
   return (
     db.get(sql`SELECT 1 FROM ${repos} WHERE repoType IN
-    ('AggregateChain', 'ServiceChain', 'AggregateAgentNodeRepo', 'ServiceAgentNodeRepo') LIMIT 1`) ===
+    ('AggregateChain', 'ServiceChain', 'AggregateAgentNodeRepo', 'ServiceAgentNodeRepo',
+     'AggregateVersionRepo', 'AggregateVersionChain', 'AggregateVersionArchive',
+     'ServiceVersionRepo', 'ServiceVersionChain', 'ServiceVersionArchive') LIMIT 1`) ===
       undefined && catalogHasNoOwners(db)
   );
 }
@@ -263,13 +264,13 @@ const SystemRepoBase: ReturnType<
             ),
       ),
       Effect.andThen(() =>
-        hasAgentVersionAdmissionStorage(
+        hasForegroundAttemptStorage(
           db,
-          storage.kv.get(AGENT_VERSION_ADMISSION_STORAGE_KEY) === true,
+          storage.kv.get(FOREGROUND_ATTEMPT_STORAGE_KEY) === true,
         )
           ? Effect.void
           : Effect.fail(
-              makeZerospinError('agent-version-admission-storage-incompatible'),
+              makeZerospinError('external-attempt-storage-incompatible'),
             ),
       ),
       Effect.andThen(
@@ -369,10 +370,8 @@ export class SystemRepo extends SystemRepoBase {
       if (this.ctx.storage.kv.get(SERVICE_BRANCH_STORAGE_KEY) !== true) {
         this.ctx.storage.kv.put(SERVICE_BRANCH_STORAGE_KEY, true);
       }
-      if (
-        this.ctx.storage.kv.get(AGENT_VERSION_ADMISSION_STORAGE_KEY) !== true
-      ) {
-        this.ctx.storage.kv.put(AGENT_VERSION_ADMISSION_STORAGE_KEY, true);
+      if (this.ctx.storage.kv.get(FOREGROUND_ATTEMPT_STORAGE_KEY) !== true) {
+        this.ctx.storage.kv.put(FOREGROUND_ATTEMPT_STORAGE_KEY, true);
       }
       if (
         this.ctx.storage.kv.get(ARCHIVE_BACKED_AGGREGATE_HISTORY_KEY) !== true
@@ -636,15 +635,15 @@ export class SystemRepo extends SystemRepoBase {
           });
         }
         if (
-          !hasAgentVersionAdmissionStorage(
+          !hasForegroundAttemptStorage(
             db,
-            kv.get(AGENT_VERSION_ADMISSION_STORAGE_KEY) === true,
+            kv.get(FOREGROUND_ATTEMPT_STORAGE_KEY) === true,
           )
         ) {
           return yield* makeZerospinError({
-            code: 'agent-version-admission-storage-incompatible',
+            code: 'external-attempt-storage-incompatible',
             message:
-              'The retained owners or registered Chains and Agent Nodes predate admission by agentVersion.',
+              'The retained owner releases or registered Chain storage predate external attempt reservations.',
           });
         }
         if (
@@ -711,10 +710,10 @@ export class SystemRepo extends SystemRepoBase {
     return this.ctx.storage.kv.get(ORDINARY_CONTINUATION_STORAGE_KEY) === true;
   }
 
-  async hasAgentVersionAdmissionStorage(): Promise<boolean> {
-    return hasAgentVersionAdmissionStorage(
+  async hasForegroundAttemptStorage(): Promise<boolean> {
+    return hasForegroundAttemptStorage(
       this.db,
-      this.ctx.storage.kv.get(AGENT_VERSION_ADMISSION_STORAGE_KEY) === true,
+      this.ctx.storage.kv.get(FOREGROUND_ATTEMPT_STORAGE_KEY) === true,
     );
   }
 

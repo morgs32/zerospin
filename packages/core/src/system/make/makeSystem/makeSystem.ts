@@ -9,7 +9,6 @@ import type {
   IServiceAgents,
   IServiceRegistryEntry,
   ISystem,
-  ISystemApiRouter,
 } from '../../types.ts';
 
 import { decodeSystemProps } from './decodeSystemProps/decodeSystemProps.ts';
@@ -42,7 +41,6 @@ export function makeSystem<
   const SERVICE_AGENT_NODES extends IServiceAgents = {},
 >(props: {
   name: SYSTEM_NAME;
-  api?: ISystemApiRouter;
   aggregates: AGGREGATES & {
     [N in keyof NoInfer<AGGREGATES> & string]: {
       releases: ICheckedAggregateReleases<N, AGGREGATES[N]['releases']>;

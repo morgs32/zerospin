@@ -1,10 +1,9 @@
-import type { IServiceDefinition } from '@zerospin/core/service/defineService';
-import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
 import * as Effect from 'effect/Effect';
 
 import { MediaLibraryStorage, requireBucket } from './storage.js';
-import { MediaInputError, readUpload } from './upload.js';
+import { MediaInputError } from './upload.js';
 
+export { readUpload, MediaInputError } from './upload.js';
 export { mediaLibraryStorage, MediaLibraryStorage } from './storage.js';
 
 interface IMediaLibraryConfig {
@@ -69,102 +68,136 @@ async function digest(bytes: ArrayBuffer) {
   ).join('');
 }
 
-export function makeMediaLibraryV1<const NAME extends string>(
-  definition: IServiceDefinition<NAME>,
-  config: IMediaLibraryConfig,
-) {
+interface IOriginal {
+  userId: string;
+  assetId: string;
+}
+interface ITeamAttachment {
+  teamId: string;
+  attachmentId: string;
+}
+
+function objectKey(prefix: string, ...ids: string[]) {
+  if (ids.some(id => !id || id === '.' || id === '..')) return null;
+  try {
+    const key = [prefix, ...ids.map(encodeURIComponent)].join('/');
+    return key.length <= 1024 ? key : null;
+  } catch (error) {
+    if (error instanceof URIError) return null;
+    throw error;
+  }
+}
+function originalKey({ userId, assetId }: IOriginal) {
+  return objectKey('originals', userId, assetId);
+}
+function teamKey({ teamId, attachmentId }: ITeamAttachment) {
+  return objectKey('teams', teamId, attachmentId);
+}
+
+export function makeMediaLibrary(config: IMediaLibraryConfig) {
   if (!Number.isSafeInteger(config.maxBytes) || config.maxBytes <= 0) {
     throw new Error('Media Library maxBytes must be a positive integer');
   }
-  const release = makeServiceRelease(definition, { version: 1, models: {} });
-
-  function store({
-    file,
-    assetId = crypto.randomUUID(),
-  }: {
-    file: File;
-    assetId?: string;
-  }) {
-    return Effect.gen(function* () {
-      const env = yield* MediaLibraryStorage;
-      return yield* Effect.tryPromise({
-        try: async () => {
-          if (
-            !assetId ||
-            assetId === '.' ||
-            assetId === '..' ||
-            /[/\\]/u.test(assetId)
-          ) {
-            throw new MediaInputError('Invalid asset ID', 400);
-          }
-          const bytes = await readValidatedFile(file, config);
-          const bucket = requireBucket(env, config.bucketBinding);
-          const sha256 = await digest(bytes);
-          const created = await bucket.put(assetId, bytes, {
-            onlyIf: new Headers({ 'If-None-Match': '*' }),
-            httpMetadata: { contentType: file.type },
-            sha256,
-          });
-          if (created) return assetId;
-          const existing = await bucket.get(assetId);
-          if (
-            existing?.size === file.size &&
-            (await digest(await existing.arrayBuffer())) === sha256
-          ) {
-            return assetId;
-          }
-          throw new MediaInputError(
-            `Conflicting bytes for asset ${assetId}`,
-            409,
-          );
-        },
+  const withBucket = <A>(
+    fn: (bucket: ReturnType<typeof requireBucket>) => Promise<A>,
+  ) =>
+    Effect.flatMap(MediaLibraryStorage, env =>
+      Effect.tryPromise({
+        try: () => fn(requireBucket(env, config.bucketBinding)),
         catch: asError,
-      });
-    });
-  }
-
-  function file(assetId: string) {
-    return Effect.gen(function* () {
-      const env = yield* MediaLibraryStorage;
-      return yield* Effect.tryPromise({
-        try: async () => {
-          const object = await requireBucket(env, config.bucketBinding).get(
-            assetId,
-          );
-          const headers = new Headers({ 'X-Content-Type-Options': 'nosniff' });
-          if (config.cacheControl) {
-            headers.set('Cache-Control', config.cacheControl);
-          }
-          if (!object) return new Response(null, { status: 404, headers });
-          headers.set(
-            'Content-Type',
-            object.httpMetadata?.contentType ?? 'application/octet-stream',
-          );
-          return new Response(object.body, { headers });
-        },
-        catch: asError,
-      });
-    });
-  }
-
-  function upload(request: Request) {
-    return Effect.gen(function* () {
-      const file = yield* Effect.tryPromise({
-        try: () => readUpload(request, config.maxBytes),
-        catch: asError,
-      });
-      const assetId = yield* store({ file });
-      return Response.json({ assetId }, { status: 201 });
-    }).pipe(
-      Effect.catch(error =>
-        error instanceof MediaInputError
-          ? Effect.succeed(
-              new Response(error.message, { status: error.status }),
-            )
-          : Effect.fail(error),
-      ),
+      }),
     );
-  }
-
-  return Object.assign(release, { store, file, upload });
+  return {
+    maxBytes: config.maxBytes,
+    storeOriginal(source: IOriginal, file: File) {
+      return withBucket(async bucket => {
+        const key = originalKey(source);
+        if (!key) {
+          throw new MediaInputError('Invalid original file identity', 400);
+        }
+        const bytes = await readValidatedFile(file, config);
+        const created = await bucket.put(key, bytes, {
+          onlyIf: new Headers({ 'If-None-Match': '*' }),
+          httpMetadata: { contentType: file.type },
+        });
+        if (!created) {
+          const existing = await bucket.get(key);
+          if (
+            !existing ||
+            existing.httpMetadata?.contentType !== file.type ||
+            (await digest(await existing.arrayBuffer())) !==
+              (await digest(bytes))
+          ) {
+            throw new MediaInputError('Conflicting original file', 409);
+          }
+        }
+        return source.assetId;
+      });
+    },
+    copyToTeam(
+      source: IOriginal,
+      destination: ITeamAttachment,
+      ownsOriginal: () => Promise<boolean>,
+    ) {
+      return withBucket(async bucket => {
+        const origin = originalKey(source);
+        const key = teamKey(destination);
+        if (!origin || !key) return 'failed' as const;
+        const storedCopyStatus = async () => {
+          const object = await bucket.head(key);
+          if (!object) return undefined;
+          return object.customMetadata?.source === origin
+            ? ('ready' as const)
+            : ('failed' as const);
+        };
+        const existing = await storedCopyStatus();
+        if (existing) return existing;
+        const original = (await ownsOriginal())
+          ? await bucket.get(origin)
+          : null;
+        if (!original) return (await storedCopyStatus()) ?? ('failed' as const);
+        const created = await bucket.put(key, await original.arrayBuffer(), {
+          onlyIf: new Headers({ 'If-None-Match': '*' }),
+          httpMetadata: {
+            contentType:
+              original.httpMetadata?.contentType ?? 'application/octet-stream',
+          },
+          customMetadata: { source: origin },
+        });
+        if (created) return 'ready' as const;
+        const winner = await storedCopyStatus();
+        if (!winner) {
+          throw new Error(
+            'Conditional Team copy has no observable destination',
+          );
+        }
+        return winner;
+      });
+    },
+    deleteOriginal(source: IOriginal) {
+      return withBucket(bucket => {
+        const key = originalKey(source);
+        if (!key) {
+          throw new MediaInputError('Invalid original file identity', 400);
+        }
+        return bucket.delete(key);
+      });
+    },
+    teamFile(destination: ITeamAttachment) {
+      return withBucket(async bucket => {
+        const key = teamKey(destination);
+        const object = key ? await bucket.get(key) : null;
+        const headers = new Headers({
+          'X-Content-Type-Options': 'nosniff',
+          'Cache-Control': config.cacheControl ?? 'private, no-store',
+        });
+        if (!object) return new Response(null, { status: 404, headers });
+        headers.set(
+          'Content-Type',
+          object.httpMetadata?.contentType ?? 'application/octet-stream',
+        );
+        return new Response(object.body, { headers });
+      });
+    },
+  };
 }

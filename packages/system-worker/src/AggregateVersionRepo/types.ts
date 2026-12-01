@@ -4,7 +4,8 @@ import type {
   IReadQueryResult,
 } from '@zerospin/core/models/reads/ReadQuerySchema';
 import type { IRepoTableData } from '@zerospin/core/system/types';
-import type { IZerospinErrorJson, IZerospinOutcome } from '@zerospin/error';
+import type { IReleaseApiRpc } from '@zerospin/core/systemApi/IReleaseApiRpc';
+import type { IZerospinErrorJson } from '@zerospin/error';
 import type { IRpcEnvelope } from '@zerospin/logger';
 import type { RpcTarget } from 'cloudflare:workers';
 
@@ -26,10 +27,7 @@ export type IAggregateOriginalCommandSubscriber = RpcTarget & {
 
 /** Native RPC surface of the Aggregate release's materialization. */
 export interface IAggregateVersionRepo {
-  executeNamedQuery(
-    name: string,
-    input: unknown,
-  ): Promise<IZerospinOutcome<unknown, unknown>>;
+  getReleaseApi(methods?: readonly string[]): IReleaseApiRpc;
   readPage(
     cursor: IResourceBranchCursor | null,
     minimumAggregateIndex?: number,

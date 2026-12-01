@@ -40,6 +40,7 @@ export type IExternalReleaseImplementation<
   SUCCESS_SERVICES = never,
   FAILURE_SERVICES = never,
 > = Readonly<{
+  retryUncertainRequests?: true;
   request: (input: {
     payload: IInferCommandPayload<P>;
   }) => Effect.Effect<X['Type'], IAnyError, SERVICES>;
@@ -62,6 +63,7 @@ export interface IExternalContractDefinition {
     | IServiceExternalContractDefinition;
   readonly response: Schema.Codec<unknown, unknown>;
   readonly timeoutMs: number;
+  readonly retryUncertainRequests?: true;
   readonly request: {
     bivarianceHack(props: {
       payload: unknown;

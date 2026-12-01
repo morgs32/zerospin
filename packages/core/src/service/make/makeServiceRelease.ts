@@ -12,9 +12,14 @@ import type {
   IGrantedContracts,
   IServiceContracts,
 } from '../../contracts/types.ts';
+import { assembleOwnerContracts } from '../../declaration/assembleOwnerContracts.ts';
 import '@zerospin/server-only';
 
-import { assembleOwnerContracts } from '../../declaration/assembleOwnerContracts.ts';
+import {
+  ReleaseApiSchema,
+  type IReleaseApi,
+  type IReleaseApiDefinition,
+} from '../../declaration/releaseApi.ts';
 import { validateContractExtensions } from '../../declaration/validateContractExtensions.ts';
 import { validateReleaseContinuations } from '../../declaration/validateReleaseContinuations.ts';
 import { VersionSchema } from '../../declaration/VersionSchema.ts';
@@ -50,6 +55,7 @@ export const ServiceReleaseSchema = Schema.declare(
     input instanceof ServiceRelease,
 );
 const ServiceReleasePropsSchema = Schema.Struct({
+  api: Schema.optionalKey(ReleaseApiSchema),
   layer: Schema.optionalKey(OwnerReleaseLayerSchema),
   contracts: Schema.optionalKey(
     Schema.Record(Schema.String, CanonicalContractSchema),
@@ -91,6 +97,7 @@ export function makeServiceRelease<
     {},
   const BRANCH extends IAnyServiceRelease &
     IServiceReleaseIdentity<NoInfer<NAME>> = never,
+  const API extends IReleaseApi<NoInfer<MODELS>> = {},
   const REBUILD extends IAnyServiceRelease &
     IServiceReleaseIdentity<NoInfer<NAME>> = never,
 >(
@@ -99,6 +106,7 @@ export function makeServiceRelease<
   }>,
   props: {
     version: VERSION;
+    api?: IReleaseApiDefinition<MODELS, API>;
     contracts?: CONTRACTS;
     models: MODELS;
     system?: SYSTEM;
@@ -136,7 +144,8 @@ export function makeServiceRelease<
   VERSION,
   SYSTEM,
   EXTERNAL,
-  IServiceReleaseHistory<NoInfer<BRANCH>, NoInfer<REBUILD>>
+  IServiceReleaseHistory<NoInfer<BRANCH>, NoInfer<REBUILD>>,
+  API
 >;
 export function makeServiceRelease(
   definition: Readonly<{
@@ -187,6 +196,7 @@ export function makeServiceRelease(
     external,
   );
   const fields = {
+    api: { ...decodedProps.api },
     extensions: { ...extensions },
     actors: { ...actors },
     definition,

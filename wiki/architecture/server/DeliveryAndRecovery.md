@@ -107,10 +107,14 @@ sequenceDiagram
   participant Queue as External operation queue
   participant Provider as Authored provider request
   participant Owner as Emitting release executable
-  Chain->>Queue: wake()
+  alt Administrative foreground execution
+    Chain->>Queue: runForeground(externalCommandId)
+  else Alarm
+    Chain->>Queue: Recover a bounded batch of due operations
+  end
   opt Pending operation has no observation
     Queue->>Provider: Run request with frozen payload
-    Provider-->>Queue: First usable response or request failure
+    Provider-->>Queue: Usable observation
     Queue->>Chain: Retain observation
   end
   Chain->>Owner: Build ordinary continuation from retained observation
@@ -121,7 +125,7 @@ sequenceDiagram
 
 ## Annotated workflow steps
 
-1. Arm recovery and reserve pending external command IDs through their background requests and settlement.
+1. Arm recovery whenever pending work exists. For an administrative invocation, the Chain commits each foreground reservation with its pending row. The foreground call drives those attempts and evaluates the admitted children recursively. The alarm selects up to eight due operations, reserves their deadlines and awaits settlement of the selected batch.
    - [External operation queue](../../../packages/system-worker/src/externalOperations/makeExternalOperationQueue.ts)
 2. The Chain resolves the emitting release's request declaration and runs the request with its existing runtime bindings. Its response codec and timeout determine whether the observation contains a usable response or request failure.
    - [Owner operation routing](../../../packages/system-worker/src/ownerOperations/runOwnerOperation.ts) · [External request](../../../packages/system-worker/src/externalOperations/runExternalOperation.ts)
@@ -139,7 +143,7 @@ Only original execution freezes outgoing IDs and exact portable input. Parallel 
 - [`prepareAggregateOutput.ts:25-58`](../../../packages/system-worker/src/AggregateVersionRepo/utils/prepareAggregateOutput.ts#L25-L58) — filters outgoing descriptions during fresh replay and prepares frozen original output.
 - [`prepareServiceOutput.ts:25-54`](../../../packages/owner-release-worker/src/ServiceVersionRepo/utils/prepareServiceOutput.ts#L25-L54) — preserves sparse model indexes while omitting replay command/external preparation.
 
-An external pending row stores six invocation fields: unique `externalCommandId`, exact `externalContractName`/`externalContractVersion`, frozen JSON `payload`, immediate `originCommandId` and original `aggregateVersion` or `serviceVersion`. Settlement adds the first observation and any mapper failure to the same row before admission. The row copies no Actor/Agent authority, claims, Node coordinates, initiating index or authored operation position. The parent evaluated command supplies repeated context at first original-outcome retention. An equal retained `outcome`, including `finalizedAt`, returns before pending insertion and cannot recreate settled work. Complete evaluated-output equality belongs to VersionChain history.
+An external pending row stores six invocation fields: unique `externalCommandId`, exact `externalContractName`/`externalContractVersion`, frozen JSON `payload`, immediate `originCommandId` and original `aggregateVersion` or `serviceVersion`. It also records the contract’s timeout, the absolute deadline of the current attempt and whether the foreground caller owns that reservation. Settlement adds the first observation and any mapper failure to the same row before admission. The row copies no Actor/Agent authority, claims, Node coordinates, initiating index or authored operation position. The parent evaluated command supplies repeated context at first original-outcome retention. An equal retained `outcome`, including `finalizedAt`, returns before pending insertion and cannot recreate settled work. Complete evaluated-output equality belongs to VersionChain history.
 
 - [`aggregateChainDbConfig.ts:67-80`](../../../packages/system-worker/src/AggregateChain/aggregateChainDbConfig.ts#L67-L80) — defines the frozen Aggregate pending request row.
 - [`serviceChainDbConfig.ts:64-77`](../../../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts#L64-L77) — defines the independent Service pending request row.
@@ -150,9 +154,9 @@ encoded input or SQL NULL when payload construction failed. The pending row's li
 provider observation support settlement. The ordinary command owns its own
 `outcome`, and its payload can evolve through ordinary version adapters.
 
-Authors own retry classification, attempt bounds/delays and provider idempotency inside `request`. Its timeout covers the whole authored Effect and finalizers settle before recording. Request failure, invalid response or timeout produces a terminal external Failure; declaration-resolution, malformed frozen payload and storage failure preserve infrastructure retry responsibility. Response and pending-row codecs run synchronously without application services; suspension is rejected. Process loss before observation commit can repeat a remote effect, including when no usable response was obtained. Historical implementations must remain available while pending work needs them. A reservation prevents overlap for one ID in the current instance through request finalizers, recording and recovery reconciliation; it is not an exactly-once provider guarantee.
+The Chain deadline covers dispatch, the owner release’s request and its authored retries. Once that deadline expires, a provider effect can still complete during recovery. Authors supply a stable provider identity when repeating the operation can reconcile a missing response. The ordinary implementation records a request failure, invalid response or timeout as an external Failure. A release that sets `retryUncertainRequests: true` leaves such attempts unobserved for recovery and returns definitive provider decisions as usable responses. A retained observation always supplies the continuation input on retry. Response and pending-row codecs run synchronously. Historical implementations must remain available while pending work needs them.
 
-- [`makeExternalOperationQueue.ts:95-121`](../../../packages/system-worker/src/externalOperations/makeExternalOperationQueue.ts#L95-L121) — reconciles pending recovery after requests and settlement.
+- [External operation queue](../../../packages/system-worker/src/externalOperations/makeExternalOperationQueue.ts) — reconciles pending recovery after requests and settlement.
 - [`syncCodec.ts:6-44`](../../../packages/shapes/src/utils/syncCodec.ts#L6-L44) — interrupts suspended codecs and preserves their synchronous failure meaning; asynchronous cleanup can outlive the call.
 
 ## Ordinary command delivery

@@ -32,4 +32,16 @@ export const system = makeSystem({
 });
 
 // oxlint-disable-next-line import/no-default-export -- The production config alias supplies this scenario's System.
-export default makeConfig({ system });
+export default makeConfig({
+  system,
+  aggregateApiGrants: [
+    {
+      from: { serviceName: 'reservations', serviceVersion: 1 },
+      to: {
+        aggregateName: 'account',
+        aggregateVersion: 1,
+        methods: ['countReservations'],
+      },
+    },
+  ],
+});

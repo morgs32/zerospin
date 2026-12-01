@@ -140,6 +140,7 @@ beforeEach(async () => {
           operationName: 'external',
           operationIndex,
           externalCommandId: prepared.externalCommandId,
+          timeoutMs: prepared.timeoutMs,
           externalContractName: prepared.externalContractName,
           externalContractVersion: prepared.externalContractVersion,
           payload: prepared.payload,
@@ -227,6 +228,9 @@ it('retains complete pending requests with the original outcome and does not rec
           externalContractVersion: recordReservationWork.version,
           payload: JSON.stringify(operation.payload),
           externalCommandId: operation.externalCommandId,
+          timeoutMs: operation.timeoutMs,
+          foreground: false,
+          attemptDeadline: null,
           originCommandId: original.id,
           serviceVersion: original.serviceVersion,
           externalOutcome: null,
@@ -410,6 +414,7 @@ it('admits each observation and deletes pending work atomically, with late callb
               operationName: 'external',
               operationIndex: prepared.operationIndex,
               externalCommandId: prepared.externalCommandId,
+              timeoutMs: prepared.timeoutMs,
               externalContractName: prepared.externalContractName,
               externalContractVersion: prepared.externalContractVersion,
               payload: prepared.payload,
@@ -424,6 +429,9 @@ it('admits each observation and deletes pending work atomically, with late callb
     ).toMatchObject([
       {
         externalCommandId: prepared.externalCommandId,
+        timeoutMs: prepared.timeoutMs,
+        foreground: false,
+        attemptDeadline: null,
         originCommandId: parent.id,
       },
     ]);

@@ -101,6 +101,7 @@ import { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
 import { aggregateChainMigratableDORepoConfig } from './aggregateChainMigratableDORepoConfig.js';
 import { compactAggregateHistory } from './compactAggregateHistory.js';
 import { executeCommandsThrough } from './executeCommandsThrough/executeCommandsThrough.js';
+import { executeDirectSystemCommand } from './executeDirectSystemCommand/executeDirectSystemCommand.js';
 import { initializeAgentNodes } from './initializeAgentNodes.js';
 import { onRepoStartup } from './onRepoStartup/onRepoStartup.js';
 import { readAdmittedAggregateCommand } from './readAdmittedAggregateCommand.js';
@@ -258,12 +259,7 @@ export class AggregateChain
     name: 'replayCommandsFanout',
     recoveryRegistry: this.recoveryRegistry,
     db: this.db,
-    readPage: page =>
-      readReplayPage(this.db, page, this.key).pipe(
-        Effect.provideService(AggregateVersionChains, {
-          getRepo: acquisition => getAggregateVersionChain(acquisition),
-        }),
-      ),
+    readPage: page => this.#readReplayPage(page),
     acknowledge: tx =>
       compactAggregateHistory(tx, this.#replayAggregateVersions),
     subscriberTable: this.schema.replaySubscribers,
@@ -383,7 +379,7 @@ export class AggregateChain
         yield* this.#replayCommandsFanout.producerLease;
         yield* this.#commandOperationQueue.producerLease;
         yield* this.#externalOperationQueue
-          .wake()
+          .reconcileRecovery()
           .pipe(
             Effect.ensuring(
               this.#replayCommandsFanout.wake().pipe(Effect.exit),
@@ -496,9 +492,14 @@ export class AggregateChain
     db: this.db,
     outboxTable: this.schema.externalOperationOutbox,
     operationCodec: aggregateChainDbConfig.tables.externalOperationOutbox.codec,
-    recordExternalOutcomeAndAdmitCommand: (operation, externalOutcome) =>
+    recordExternalOutcomeAndAdmitCommand: (
+      operation,
+      externalOutcome,
+      foreground,
+    ) =>
       Effect.gen({ self: this }, function* () {
         return yield* recordExternalOutcomeAndAdmitCommandTx(this.db, {
+          foreground,
           externalCommandId: operation.externalCommandId,
           externalOutcome,
           key: this.key,
@@ -520,7 +521,7 @@ export class AggregateChain
           Effect.ensuring(this.#finalizeCommandOutbox.wake().pipe(Effect.exit)),
         );
       }).pipe(Effect.scoped),
-    request: operation =>
+    request: (operation, deadline) =>
       requestExternalObservation(
         this.env,
         {
@@ -528,9 +529,8 @@ export class AggregateChain
           aggregateVersion: operation.aggregateVersion,
         },
         operation,
+        deadline,
       ),
-    run: program => runWorkerPromise(runWorkerInvocation(program)),
-    background: promise => this.ctx.waitUntil(promise),
   });
 
   async getAggregateCommand(props: {
@@ -775,7 +775,7 @@ export class AggregateChain
         key: this.key,
         recoveryRegistry: this.recoveryRegistry,
       });
-      yield* this.#externalOperationQueue.wake();
+      yield* this.#externalOperationQueue.reconcileRecovery();
       yield* this.#commandOperationQueue.wake();
     });
   }
@@ -970,26 +970,60 @@ export class AggregateChain
     command: typeof DirectSystemAggregateCommandSchema.Type;
   }) {
     return runWorkerPromise(
-      Effect.gen({ self: this }, function* () {
-        yield* this.#finalizeCommandOutbox.producerLease;
-        const command = yield* Schema.decodeUnknownEffect(
-          DirectSystemAggregateCommandSchema,
-        )(props.command, { onExcessProperty: 'error' }).pipe(
-          mapParseError({
-            code: 'system-command-input-invalid',
-            prefix: 'Invalid direct System input',
-          }),
-        );
-        yield* validateReleaseAdmission(command);
-        return yield* admitDirectSystemAggregateCommandTx(this.db, {
-          command,
-          key: this.key,
-          systemSpec: readExecutingSystemSpec(),
-        }).pipe(
-          Effect.ensuring(this.#finalizeCommandOutbox.wake().pipe(Effect.exit)),
-        );
-      }).pipe(Effect.scoped, effect => makeWorkerRpcEnvelope(effect)),
+      this.#admitDirectSystemCommand(props.command, false).pipe(effect =>
+        makeWorkerRpcEnvelope(effect),
+      ),
     );
+  }
+
+  #readReplayPage(page: { afterIndex: number; maxIndex?: number }) {
+    return readReplayPage(this.db, page, this.key).pipe(
+      Effect.provideService(AggregateVersionChains, {
+        getRepo: getAggregateVersionChain,
+      }),
+    );
+  }
+
+  /** The administrative caller drives the admitted command and its external continuations. */
+  async executeDirectSystemCommand(props: {
+    command: typeof DirectSystemAggregateCommandSchema.Type;
+  }) {
+    return runWorkerPromise(
+      executeDirectSystemCommand({
+        admission: this.#admitDirectSystemCommand(props.command, true),
+        db: this.db,
+        key: this.key,
+        finalizeCommandOutbox: this.#finalizeCommandOutbox,
+        runForeground: id => this.#externalOperationQueue.runForeground(id),
+        readPage: page => this.#readReplayPage(page),
+      }).pipe(effect => makeWorkerRpcEnvelope(effect)),
+    );
+  }
+
+  #admitDirectSystemCommand(
+    input: typeof DirectSystemAggregateCommandSchema.Type,
+    foreground: boolean,
+  ) {
+    return Effect.gen({ self: this }, function* () {
+      yield* this.#finalizeCommandOutbox.producerLease;
+      const command = yield* Schema.decodeUnknownEffect(
+        DirectSystemAggregateCommandSchema,
+      )(input, { onExcessProperty: 'error' }).pipe(
+        mapParseError({
+          code: 'system-command-input-invalid',
+          prefix: 'Invalid direct System input',
+        }),
+      );
+      yield* validateReleaseAdmission(command);
+      return yield* admitDirectSystemAggregateCommandTx(this.db, {
+        command,
+        foreground,
+        key: this.key,
+        systemSpec: readExecutingSystemSpec(),
+      }).pipe(
+        Effect.ensuring(this.#finalizeCommandOutbox.wake().pipe(Effect.exit)),
+      );
+    }).pipe(Effect.scoped);
   }
 
   override onAlarm(): Promise<void> {

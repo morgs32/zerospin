@@ -41,6 +41,9 @@ export const runHarnessExternal = Effect.fn('systemHarness.runExternal')(
       ),
     );
     if (Exit.isFailure(request)) {
+      if (work.contract.external.retryUncertainRequests) {
+        return yield* makeZerospinError('external-request-unobserved');
+      }
       const reason = request.cause.reasons[0];
       if (
         request.cause.reasons.length !== 1 ||

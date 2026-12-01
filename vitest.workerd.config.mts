@@ -17,7 +17,7 @@ import {
   type IOwnerRelease,
   type IOwnerReleaseIdentity,
 } from '@zerospin/core/system/ownerReleaseDeployment';
-import type { ISystemSpec } from '@zerospin/core/system/types';
+import type { ISystemConfig, ISystemSpec } from '@zerospin/core/system/types';
 import type {
   IAggregateVersionRepoInstance,
   IServiceVersionRepoInstance,
@@ -31,8 +31,11 @@ import {
   readPredecessorRelease,
 } from './packages/cli/src/deploy/utils/writeOwnerReleaseEntrypoint.ts';
 import { makeDevelopmentAgentEntrypoint } from './packages/cli/src/dev/makeDevelopmentAgentEntrypoint.ts';
-import { getOwnerReleaseDurableObjectClassNames } from './packages/cli/src/makeWranglerConfig.ts';
-import { makeClerkTestSessions } from './packages/system-worker/tests/system-http/clerkTestSessions.ts';
+import {
+  getOwnerReleaseDurableObjectClassNames,
+  makeInstanceRouterProps,
+} from './packages/cli/src/makeWranglerConfig.ts';
+import { makeClerkTestSessions } from './packages/system-worker/tests/team-chatroom-http/clerkTestSessions.ts';
 
 declare global {
   namespace Cloudflare {
@@ -295,15 +298,10 @@ const aggregateAgentReleases = [
 const fixturePlacements: Readonly<
   Record<string, IFixturePlacement | undefined>
 > = {
-  'system-http': {
+  'team-chatroom-http': {
     releases: [
       aggregateRelease('team', 1, './system.ts', 'teamV1'),
-      serviceRelease(
-        'attachments',
-        1,
-        '../../../../examples/team-chatroom/src/zerospin/modules/attachmentsV1.ts',
-        'attachmentsV1',
-      ),
+      aggregateRelease('user', 1, './system.ts', 'userV1'),
     ],
     runner: 'system',
   },
@@ -635,8 +633,9 @@ const isolateTestPatterns: Readonly<Record<string, RegExp | undefined>> = {
   'native-system-api':
     /reports escaping|reports a native|Native typed SystemApi/u,
   'native-system-api-aggregate':
-    /forwards retained Aggregate Actor admissions|imports an updated Aggregate resource|preserves authenticated Aggregate identity|preserves actual authorization command backpressure/u,
-  'native-system-api-service': /authenticates Service credentials/u,
+    /denies an owner release without a private Aggregate API grant|forwards retained Aggregate Actor admissions|imports an updated Aggregate resource|preserves authenticated Aggregate identity|preserves actual authorization command backpressure/u,
+  'native-system-api-service':
+    /authenticates Service credentials|reads an Aggregate release through the private Instance router/u,
   'repo-lifecycle':
     /^(?!.*(?:AggregateVersionRepo construction failure|PartyServer Actor alarm)).*$/u,
   'repo-lifecycle-aggregate': /AggregateVersionRepo construction failure/,
@@ -805,8 +804,11 @@ async function makeFixturePlacement(
   );
   const runnerWorker = runnerName(project);
   const systemName = runner === 'system' ? runnerWorker : 'test-system';
-  const { host: system, systemSpec: spec } =
-    await compileFixtureSystem(configPath);
+  const {
+    host: system,
+    systemSpec: spec,
+    aggregateApiGrants,
+  } = await compileFixtureSystem(configPath);
   const releasesWithHosts = releases.map(source => ({
     ...source,
     host: system,
@@ -842,16 +844,13 @@ async function makeFixturePlacement(
   }));
   const snapshot = JSON.stringify({ spec, ownerReleases });
   const fileSessions =
-    project === 'system-http' ? makeClerkTestSessions() : undefined;
+    project === 'team-chatroom-http' ? makeClerkTestSessions() : undefined;
   const instrumentedAgent =
     project === 'agent-node-aggregate' || project === 'agent-node-service';
   const setupServingSystem = [
-    fileSessions
-      ? `import fixtureConfig from ${JSON.stringify(resolve(configPath))};`
-      : '',
     "import { configureServingSystemSpec as configureFixtureSnapshot } from '@zerospin/system-worker/workerConfiguration/workerConfiguration';",
     "import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';",
-    `const fixture = ${snapshot}; configureFixtureSnapshot(JSON.stringify({ ...fixture, ownerReleases: fixture.ownerReleases.map(pin => ({ ...pin, systemId: getInstanceSystemId() })) })${fileSessions ? ', fixtureConfig.system.api' : ''});`,
+    `const fixture = ${snapshot}; configureFixtureSnapshot(JSON.stringify({ ...fixture, ownerReleases: fixture.ownerReleases.map(pin => ({ ...pin, systemId: getInstanceSystemId() })) }));`,
   ].join('\n');
   const externalDelivery = project === 'service-external-delivery';
   const fixtureBuckets =
@@ -1014,7 +1013,7 @@ async function makeFixturePlacement(
         INSTANCE_ROUTER: {
           name: systemName,
           entrypoint: 'InstanceRouter',
-          props: owner.release,
+          props: makeInstanceRouterProps(owner.release, aggregateApiGrants),
         },
       },
       r2Buckets:
@@ -1795,6 +1794,7 @@ async function compileFixtureSystem(
     export default {
       systemSpec,
       host: { systemName: systemSpec.systemName },
+      aggregateApiGrants: config.aggregateApiGrants,
     };
   `,
     },
@@ -1810,6 +1810,7 @@ async function compileFixtureSystem(
   }: {
     default: {
       systemSpec: ISystemSpec;
+      aggregateApiGrants: ISystemConfig['aggregateApiGrants'];
       host: Parameters<typeof makeOwnerReleaseEntrypoint>[0]['host'];
     };
   } = await import(/* @vite-ignore */ configUrl);

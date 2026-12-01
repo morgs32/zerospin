@@ -1,57 +1,49 @@
 import type { IExternalOutcome } from '@zerospin/core/contracts/ExternalOutcomeSchema';
 import type { IDb } from '@zerospin/core/drizzle/types';
-import { mapParseError } from '@zerospin/error';
+import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { decodeSync } from '@zerospin/shapes';
-import { sql } from 'drizzle-orm';
-import type { SQLiteTable } from 'drizzle-orm/sqlite-core';
+import { asc, eq, inArray, isNull, lte, or, sql } from 'drizzle-orm';
+import type { AnySQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core';
 import * as Effect from 'effect/Effect';
 import * as References from 'effect/References';
 import type * as Schema from 'effect/Schema';
 
 import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 
-import type { IPreparedExternalOperation } from './externalOperation.js';
+interface IPendingOperation {
+  readonly externalCommandId: string;
+  readonly externalOutcome: IExternalOutcome | null;
+  readonly attemptDeadline: number | null;
+  readonly foreground: boolean;
+}
 
-/** Registers lazy recovery; wake schedules independent requests and their observation settlement. */
+/** A foreground call owns its reservation until expiry. Only an alarm reserves recovery attempts. */
 export function makeExternalOperationQueue<
-  OPERATION extends Pick<
-    IPreparedExternalOperation,
-    | 'externalCommandId'
-    | 'externalContractName'
-    | 'externalContractVersion'
-    | 'payload'
-  > & { readonly externalOutcome: IExternalOutcome | null },
-  RECORD_ERROR,
-  RECORD_R,
-  REQUEST_ERROR,
-  REQUEST_R,
+  OPERATION extends IPendingOperation,
+  CHILD,
+  E,
+  R,
 >(props: {
   db: IDb;
-  outboxTable: SQLiteTable;
+  outboxTable: SQLiteTable & {
+    externalCommandId: AnySQLiteColumn;
+    attemptDeadline: AnySQLiteColumn;
+    timeoutMs: AnySQLiteColumn;
+    externalOutcome: AnySQLiteColumn;
+  };
   operationCodec: Schema.Codec<OPERATION, unknown>;
   recordExternalOutcomeAndAdmitCommand(
     operation: OPERATION,
-    outcome: IExternalOutcome,
-  ): Effect.Effect<unknown, RECORD_ERROR, RECORD_R>;
+    observation: IExternalOutcome,
+    foreground: boolean,
+  ): Effect.Effect<CHILD | undefined, E, R>;
   recoveryRegistry: IRecoveryRegistry;
   request(
     operation: OPERATION,
-  ): Effect.Effect<IExternalOutcome, REQUEST_ERROR, REQUEST_R>;
-  run<E>(program: Effect.Effect<void, E, unknown>): Promise<void>;
-  background(promise: Promise<void>): void;
+    deadline: number,
+  ): Effect.Effect<IExternalOutcome, E, R>;
 }) {
-  const {
-    db,
-    outboxTable,
-    operationCodec,
-    recordExternalOutcomeAndAdmitCommand,
-    recoveryRegistry,
-    request,
-    run,
-    background,
-  } = props;
-  const inFlightCommandIds = new Set<OPERATION['externalCommandId']>();
-  const arm = recoveryRegistry.hold('externalOperationQueue');
+  const { db, outboxTable, recoveryRegistry } = props;
   const reconcileRecovery = Effect.fn(
     'externalOperationQueue.reconcileRecovery',
   )(() =>
@@ -60,47 +52,104 @@ export function makeExternalOperationQueue<
         .select({ pending: sql`1` })
         .from(outboxTable)
         .limit(1)
-        .get() !== undefined
-        ? arm
+        .get()
+        ? recoveryRegistry.hold('externalOperationQueue')
         : recoveryRegistry.release('externalOperationQueue'),
-    ).pipe(Effect.provideService(References.PreventSchedulerYield, true)),
-  );
-  const executeExternalOperation = Effect.fn(
-    'externalOperationQueue.executeExternalOperation',
-  )((operation: OPERATION) =>
-    Effect.uninterruptibleMask(restore =>
-      Effect.gen(function* () {
-        const observation =
-          operation.externalOutcome ?? (yield* restore(request(operation)));
-        yield* recordExternalOutcomeAndAdmitCommand(operation, observation);
-      }).pipe(Effect.ensuring(reconcileRecovery())),
     ),
   );
-  const wake = Effect.fn('externalOperationQueue.wake')(function* () {
-    // Reestablish the scheduled wake-up before launching requests on a cold activation.
-    yield* reconcileRecovery();
-    yield* Effect.gen(function* () {
-      for (const row of db.select().from(outboxTable).all()) {
-        const operation = yield* decodeSync(operationCodec, row).pipe(
-          mapParseError({
-            code: 'external-operation-row-invalid',
-            prefix: 'Invalid external operation row',
-          }),
-        );
-        const externalCommandId = operation.externalCommandId;
-        if (inFlightCommandIds.has(externalCommandId)) continue;
-        // Checking, decoding and reservation stay synchronous. Retain the slot
-        // until request finalizers, outcome recording and recovery reconciliation settle.
-        const promise = Promise.resolve()
-          .then(() => run(executeExternalOperation(operation)))
-          .finally(() => {
-            inFlightCommandIds.delete(externalCommandId);
-          });
-        inFlightCommandIds.add(externalCommandId);
-        background(promise.catch(() => undefined));
+  const decode = (row: unknown) =>
+    decodeSync(props.operationCodec, row).pipe(
+      mapParseError({
+        code: 'external-operation-row-invalid',
+        prefix: 'Invalid external operation row',
+      }),
+    );
+  const settle = Effect.fn('externalOperationQueue.settle')(function* (
+    operation: OPERATION,
+    foreground: boolean,
+  ) {
+    let observation = operation.externalOutcome;
+    if (observation === null) {
+      if (operation.attemptDeadline === null) {
+        return yield* makeZerospinError('external-attempt-deadline-missing');
       }
-    }).pipe(Effect.provideService(References.PreventSchedulerYield, true));
+      observation = yield* props.request(operation, operation.attemptDeadline);
+    }
+    return yield* props.recordExternalOutcomeAndAdmitCommand(
+      operation,
+      observation,
+      foreground,
+    );
   });
-  recoveryRegistry.register('externalOperationQueue', wake());
-  return { wake };
+  const recover = Effect.fn('externalOperationQueue.recover')(function* () {
+    yield* reconcileRecovery();
+    const now = Date.now();
+    const eligible = db
+      .select({ id: outboxTable.externalCommandId })
+      .from(outboxTable)
+      .where(
+        or(
+          isNull(outboxTable.attemptDeadline),
+          lte(outboxTable.attemptDeadline, now),
+        ),
+      )
+      .orderBy(
+        asc(outboxTable.attemptDeadline),
+        asc(outboxTable.externalCommandId),
+      )
+      .limit(8);
+    // Claim and re-read together. A late foreground caller cannot use a recovery reservation.
+    // An observed row is due now. Moving its sort position lets other admissions run after a failure.
+    const batch = db
+      .update(outboxTable)
+      .set({
+        foreground: false,
+        attemptDeadline: sql`CASE WHEN ${outboxTable.externalOutcome} IS NULL THEN ${now} + ${outboxTable.timeoutMs} ELSE ${now} END`,
+      })
+      .where(inArray(outboxTable.externalCommandId, eligible))
+      .returning()
+      .all();
+    const exits = yield* Effect.forEach(
+      batch,
+      row =>
+        Effect.gen(function* () {
+          const operation = yield* decode(row);
+          yield* settle(operation, false);
+        }).pipe(Effect.exit),
+      { concurrency: 'unbounded' },
+    );
+    for (const exit of exits) {
+      if (exit._tag === 'Failure') return yield* Effect.failCause(exit.cause);
+    }
+  });
+  recoveryRegistry.register(
+    'externalOperationQueue',
+    recover().pipe(Effect.ensuring(reconcileRecovery())),
+  );
+  const runForeground = Effect.fn('externalOperationQueue.runForeground')(
+    function* (id: string) {
+      const row = db
+        .select()
+        .from(outboxTable)
+        .where(eq(outboxTable.externalCommandId, id))
+        .get();
+      if (!row) return;
+      const operation = yield* decode(row);
+      if (
+        !operation.foreground ||
+        operation.attemptDeadline === null ||
+        operation.attemptDeadline <= Date.now()
+      ) {
+        return yield* makeZerospinError('external-foreground-attempt-expired');
+      }
+      return yield* settle(operation, true);
+    },
+  );
+  return {
+    reconcileRecovery: () =>
+      reconcileRecovery().pipe(
+        Effect.provideService(References.PreventSchedulerYield, true),
+      ),
+    runForeground,
+  };
 }

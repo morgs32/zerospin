@@ -1,12 +1,14 @@
-export { defineService as defineMediaLibrary } from '@zerospin/core/service/defineService';
-
 export async function uploadFile(
   url: URL | string,
-  { file }: { file: File },
+  { file, assetId }: { file: File; assetId: string },
 ): Promise<string> {
   const body = new FormData();
   body.set('file', file);
-  const response = await fetch(url, { method: 'POST', body });
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'Idempotency-Key': assetId },
+    body,
+  });
   if (!response.ok) {
     throw new Error(`Media Library upload failed (HTTP ${response.status})`);
   }

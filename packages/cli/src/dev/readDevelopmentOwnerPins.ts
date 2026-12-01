@@ -89,11 +89,11 @@ export const readDevelopmentOwnerPins = Effect.fn('readDevelopmentOwnerPins')(
             ),
         }),
       );
-    if (response.supportsAgentVersionAdmission !== true) {
+    if (response.supportsForegroundAttemptStorage !== true) {
       return yield* makeZerospinError({
-        code: 'agent-version-admission-storage-incompatible',
+        code: 'external-attempt-storage-incompatible',
         message:
-          'The local SystemRepo could not attest Chain and Agent Node storage for admission by agentVersion.',
+          'The local SystemRepo could not attest the Chain layout for external attempt reservations.',
       });
     }
     if (response.supportsUserBoundActorStorage !== true) {

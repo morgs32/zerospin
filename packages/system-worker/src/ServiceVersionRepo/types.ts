@@ -5,6 +5,7 @@ import type {
 import type { IEncodedResourceShape } from '@zerospin/core/models/types';
 import type { IServiceSessionLock } from '@zerospin/core/serviceSession/ServiceSessionLockSchema';
 import type { IRepoTableData } from '@zerospin/core/system/types';
+import type { IReleaseApiRpc } from '@zerospin/core/systemApi/IReleaseApiRpc';
 import type { IZerospinErrorJson } from '@zerospin/error';
 import type { IRpcEnvelope } from '@zerospin/logger';
 import type { RpcTarget } from 'cloudflare:workers';
@@ -36,6 +37,7 @@ export interface IServiceOriginalCommandReceiver {
 
 /** Shared native RPC surface of the Service release's materialization. */
 export interface IServiceVersionRepo {
+  getReleaseApi(): IReleaseApiRpc;
   readActorResource(props: {
     actorName: string;
     actorVersion: number;

@@ -1,0 +1,48 @@
+import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
+import type { IReleaseApi } from '@zerospin/core/declaration/releaseApi';
+import type { IDb } from '@zerospin/core/drizzle/types';
+import type { IAnyModels } from '@zerospin/core/models/types';
+import type { IReleaseApiRpc } from '@zerospin/core/systemApi/IReleaseApiRpc';
+import { RpcTarget } from 'cloudflare:workers';
+import * as Effect from 'effect/Effect';
+import * as Schema from 'effect/Schema';
+import { mapValues } from 'es-toolkit';
+
+interface IReleaseApiProps {
+  methods?: readonly string[] | undefined;
+  release: { api: IReleaseApi; models: IAnyModels };
+  db: Pick<IDb, 'query'>;
+  storage: Pick<DurableObjectStorage, 'transactionSync'>;
+}
+
+/** Capture one exact Repo and expose only methods declared on its release. */
+export function makeReleaseApi(props: IReleaseApiProps): IReleaseApiRpc;
+export function makeReleaseApi({
+  release,
+  methods,
+  db,
+  storage,
+}: IReleaseApiProps): unknown {
+  class ReleaseApi extends RpcTarget {}
+  mapValues(release.api, (method, name) => {
+    if (methods && !methods.includes(name)) {
+      return;
+    }
+    Object.defineProperty(ReleaseApi.prototype, name, {
+      value(input: unknown) {
+        const args = Schema.decodeUnknownSync(method.input)(input);
+        return storage.transactionSync(() => {
+          const reader = makeContractReadDb({ db, models: release.models });
+          const result = Effect.runSync(
+            Effect.match(method.execute(reader, args), {
+              onSuccess: success => ({ _tag: 'Success' as const, success }),
+              onFailure: failure => ({ _tag: 'Failure' as const, failure }),
+            }),
+          );
+          return { result };
+        });
+      },
+    });
+  });
+  return new ReleaseApi();
+}

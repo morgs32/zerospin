@@ -11,21 +11,21 @@ The Team Chatroom seed uses administrative authority to create representative me
 
 For the welcome message, the seed stores `sample.txt` and `sample.png` as the author's personal originals, executes `registerAsset` for each on that user's User Aggregate, then executes `sendMessage` on the Team with both asset IDs. The ordinary attachment copy and continuation produce the Team copies and mark the attachments ready or failed.
 
-If a sender includes someone else’s asset ID, the message stays visible and the other attachments proceed independently. Before copying any bytes for an attachment, the app verifies that the original belongs to the signed-in sender. A failed ownership check causes only that attachment to be marked failed.
+If a sender includes someone else’s asset ID, the message stays visible and the other attachments proceed independently. Before copying any bytes for an attachment, the Team release’s external `request` queries the sender’s User Aggregate to verify ownership of the original. A failed ownership check causes only that attachment to be marked failed.
 
-In the agreed design, `@zerospin/media-library` is an app-side library for validating, storing, and serving files. Team Chatroom configures its bucket and drops the `attachments` Service registration. Alice has a private view in Zerospin of the asset IDs she owns, including uploads she has never attached to a message. The file bytes live in the app’s bucket. Implementation is pending.
+`@zerospin/media-library` validates, stores and serves files in the app-owned bucket. Team Chatroom binds the copy operation on its Team release. Alice has a private view in Zerospin of the asset IDs she owns, including uploads she has never attached to a message. The file bytes live in the app’s bucket.
 
 A completed upload has two durable facts: the original bytes exist in the app’s bucket, and `registerAsset` has succeeded on the uploader’s User Aggregate. The upload endpoint returns the asset ID after both steps. A retry uses the same asset ID and can recover an identical stored file or an existing registration. The User Actor projection can sync the committed asset later.
 
-A user owns the original uploaded asset. In the agreed design, sending it to a Team makes a separate Team attachment. Current Team members can still open that attachment after the user deletes the original. The message references the Team copy, and `senderUserId` identifies the message author.
+A user owns the original uploaded asset. Sending it to a Team creates a separate Team attachment. Current Team members can still open that attachment after the user deletes the original. The message references the Team copy, and `senderUserId` identifies the message author.
 
 Team Chatroom sends `sendMessage` through the member’s browser Aggregate Actor session. The sender may attach only originals they own. Reading a Team copy grants no permission to attach its ID to another message. The member can queue a message offline with asset IDs from completed uploads. A new file must finish uploading before it can be attached. On reconnect, the queued message reaches the addressed Team. Original command execution records the external work to copy each attachment.
 
 The message is visible when `AggregateVersionRepo` commits `sendMessage`. Each attachment starts pending. If the user deletes the original before the Team copy exists, the attachment may fail. The message and its other attachments stay visible. Once the Team copy exists, deleting the original has no effect on it. `AggregateVersionRepo` executes the continuation that marks the attachment ready or failed. Only ready attachments can be downloaded.
 
-A local seed supplies a storage layer connected to the example’s Wrangler persistence directory. In the agreed design, Team Chatroom’s app owns the attachment GET and verifies the Clerk session. The addressed AggregateVersionRepo checks membership and the message attachment together. The app streams the authorized file.
+A local seed supplies a storage layer connected to the example’s Wrangler persistence directory. Team Chatroom’s app owns the attachment GET and verifies the Clerk session. The addressed AggregateVersionRepo checks membership and the message attachment together. The app streams the authorized file.
 
-The Team checks membership when `sendMessage` executes. If the sender leaves after the message commits, pending copies still proceed using the sender identity established by the browser Actor session. The app checks original ownership before copying. The attachment GET checks current Team membership on every download.
+The Team checks membership when `sendMessage` executes. If the sender leaves after the message commits, pending copies still proceed using the sender identity established by the browser Actor session. The attachment GET checks current Team membership on every download.
 
 ## Service contract extension
 
@@ -600,7 +600,7 @@ once before promotion, then polls this read-only observation before initializati
 
 ## Authored Aggregate query
 
-A named read declared in an Aggregate release’s `queries` map. It takes declared input and reads the addressed Aggregate instance’s models in that release’s `AggregateVersionRepo`. For example, `teamV1.queries.findMemberAttachment` checks membership and attachment existence for one Team. The app endpoint supplies the verified user ID and decides how to respond to the query outcome. [Team release](../examples/team-chatroom/src/zerospin/teamV1.ts)
+A named read declared in an Aggregate release’s `api` map. It takes declared input and reads the addressed Aggregate instance’s models in that release’s `AggregateVersionRepo`. For example, `teamApi.findMemberAttachment` checks membership and ready attachment status for one Team. Service releases also declare read methods under `api`; their `ServiceVersionRepo` supplies the scoped read database. The app endpoint supplies the verified user ID and decides how to respond to the query outcome. [Team release](../examples/team-chatroom/src/zerospin/teamV1.ts)
 
 ## SystemApi
 

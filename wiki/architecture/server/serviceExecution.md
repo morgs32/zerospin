@@ -159,9 +159,13 @@ sequenceDiagram
   executeCommandOutbox->>ServiceVersionRepo: subscriber.receive(...)
   ServiceVersionRepo-->>executeCommandOutbox: complete evaluated original
   executeCommandOutbox->>ServiceChain: storage.acknowledge(...)
-  ServiceChain->>externalOperationQueue: externalOperationQueue.wake()
+  alt Foreground administrative invocation
+    ServiceChain->>externalOperationQueue: runForeground(externalCommandId)
+  else Ordinary background work
+    ServiceChain->>externalOperationQueue: alarm recovers an eligible batch
+  end
   externalOperationQueue->>external: external.request(...)
-  external-->>externalOperationQueue: observation after finalizers
+  external-->>externalOperationQueue: definitive provider observation
   externalOperationQueue->>ServiceChain: recordExternalOutcomeAndAdmitCommand(...)
   ServiceChain->>ServiceChain: retainExternalOutcomeTx(...)
   ServiceChain->>ServiceReleaseWorker: runOwnerOperation(...)
@@ -193,12 +197,12 @@ sequenceDiagram
    - [`retainEvaluatedCommandTx.ts:16-39`](../../../packages/owner-release-worker/src/ServiceVersionRepo/utils/retainEvaluatedCommandTx.ts#L16-L39) — inserts pending publication and advances the materialization head in the resource transaction.
 5. Acknowledge the reply with the original outcome and pending work.
    - [`recordOriginalCommandOutcomeTx.ts:49-139`](../../../packages/system-worker/src/ServiceChain/recordOriginalCommandOutcomeTx.ts#L49-L139) — checks identity and predecessor order before retaining the outcome and complete pending deliveries.
-6. Wake the external request queue from the original-completion hook.
-   - [`ServiceChain.ts:334-352`](../../../packages/system-worker/src/ServiceChain/ServiceChain.ts#L334-L352) — protects replay and command-delivery recovery while waking external work.
+6. The original-completion hook preserves the durable wake. A foreground invocation starts its reserved requests immediately. Ordinary background dispatch waits for the Chain alarm to select eligible work.
+   - [ServiceChain](../../../packages/system-worker/src/ServiceChain/ServiceChain.ts) · [External operation queue](../../../packages/system-worker/src/externalOperations/makeExternalOperationQueue.ts)
 7. Resolve the emitting release's exact external declaration and invoke the request outside the transaction.
    - [`ServiceChain.ts:515-523`](../../../packages/system-worker/src/ServiceChain/ServiceChain.ts#L515-L523) — supplies the release from the recorded `serviceVersion`.
    - [`runExternalOperation.ts:21-48`](../../../packages/system-worker/src/externalOperations/runExternalOperation.ts#L21-L48) — resolves the declaration and decodes its frozen payload before execution.
-8. Build the observation after request finalizers settle.
+8. Apply the Chain-owned deadline to the release call. The external implementation can keep an uncertain result pending for recovery.
    - [`executeExternalRequest.ts:14-22`](../../../packages/core/src/contracts/externalExecution/executeExternalRequest.ts#L14-L22) — invokes the authored request under its timeout and encodes the usable response.
 9. Hand the observation to ServiceChain for settlement.
    - [`makeExternalOperationQueue.ts:66-75`](../../../packages/system-worker/src/externalOperations/makeExternalOperationQueue.ts#L66-L75) — reuses the retained observation when available and reconciles recovery after settlement.
@@ -290,8 +294,8 @@ the public construction failure in that case. After admission and pending
 deletion commit, the continuation follows normal original execution. An absent
 pending row makes a late settlement callback a no-op.
 
-- [`serviceChainDbConfig.ts:130-151`](../../../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts#L130-L151) — defines complete request identity, external ID uniqueness and the two nullable recovery fields.
-- [`makeExternalOperationQueue.ts:66-98`](../../../packages/system-worker/src/externalOperations/makeExternalOperationQueue.ts#L66-L98) — skips already observed provider work and reserves each ID through the background settlement attempt.
+- [`serviceChainDbConfig.ts:130-151`](../../../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts#L130-L151) — defines complete request identity, external ID uniqueness and the durable attempt reservation and retained observation.
+- [`makeExternalOperationQueue.ts:66-98`](../../../packages/system-worker/src/externalOperations/makeExternalOperationQueue.ts#L66-L98) — skips already observed provider work and selects eligible rows and awaits the bounded batch.
 - [`ServiceChain.ts:572-582`](../../../packages/system-worker/src/ServiceChain/ServiceChain.ts#L572-L582) — wakes request recovery on activation.
 
 Public business Failure rolls back the business savepoint and retains an empty

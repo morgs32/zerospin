@@ -49,9 +49,9 @@ import {
   type ISessionAdmission,
 } from '../../src/SystemRepo/sessionWebSocketTickets/SessionAdmissionSchema.ts';
 import {
-  AGENT_VERSION_ADMISSION_STORAGE_KEY,
   AGGREGATE_BRANCH_STORAGE_KEY,
   ARCHIVE_BACKED_AGGREGATE_HISTORY_KEY,
+  FOREGROUND_ATTEMPT_STORAGE_KEY,
   ORDINARY_CONTINUATION_STORAGE_KEY,
   SERVICE_BRANCH_STORAGE_KEY,
   SystemRepo,
@@ -446,10 +446,7 @@ it.each([
   ],
   [AGGREGATE_BRANCH_STORAGE_KEY, 'aggregate-branch-storage-reset-required'],
   [SERVICE_BRANCH_STORAGE_KEY, 'service-branch-storage-reset-required'],
-  [
-    AGENT_VERSION_ADMISSION_STORAGE_KEY,
-    'agent-version-admission-storage-incompatible',
-  ],
+  [FOREGROUND_ATTEMPT_STORAGE_KEY, 'external-attempt-storage-incompatible'],
   [
     USER_BOUND_ACTOR_STORAGE_KEY,
     'actor-user-projection-storage-reset-required',
@@ -533,9 +530,9 @@ it('attests an unmarked catalog with no owners or affected registrations', async
   });
   expect((await repo.registerSystemSpec({ spec })).result._tag).toBe('Success');
   await runInDurableObject(repo, async (instance, { storage }) => {
-    storage.kv.delete(AGENT_VERSION_ADMISSION_STORAGE_KEY);
-    expect(await instance.hasAgentVersionAdmissionStorage()).toBe(true);
-    expect(storage.kv.get(AGENT_VERSION_ADMISSION_STORAGE_KEY)).toBeUndefined();
+    storage.kv.delete(FOREGROUND_ATTEMPT_STORAGE_KEY);
+    expect(await instance.hasForegroundAttemptStorage()).toBe(true);
+    expect(storage.kv.get(FOREGROUND_ATTEMPT_STORAGE_KEY)).toBeUndefined();
   });
 });
 
@@ -707,7 +704,7 @@ it('attests the serving runtime using the bound Instance catalog', async () => {
       bootstrap: false,
       supportsAggregateBranchCheckpoints: true,
       supportsServiceBranchPaging: true,
-      supportsAgentVersionAdmission: true,
+      supportsForegroundAttemptStorage: true,
       supportsUserBoundActorStorage: true,
       acceptedOwnerReleases: [],
       incumbentSystemSpec: systemSpec,

@@ -1,0 +1,34 @@
+import { makeAggregateSessionDefinition } from '@zerospin/browser';
+
+import { sendMessageV1 } from './contracts/sendMessageV1.ts';
+import { assetV1 } from './models/assetV1.ts';
+import { membershipV1 } from './models/membershipV1.ts';
+import { messageAttachmentV1 } from './models/messageAttachmentV1.ts';
+import { messageV1 } from './models/messageV1.ts';
+import type { system } from './system.ts';
+
+const defineSession = makeAggregateSessionDefinition<typeof system>();
+export const teamSession = defineSession({
+  systemName: 'team-chatroom',
+  aggregateName: 'team',
+  aggregateVersion: 1,
+  actorName: 'member',
+  actorVersion: 1,
+  sessionName: 'team',
+  models: {
+    membership: membershipV1,
+    message: messageV1,
+    messageAttachment: messageAttachmentV1,
+  },
+  contracts: { sendMessage: sendMessageV1 },
+});
+export const librarySession = defineSession({
+  systemName: 'team-chatroom',
+  aggregateName: 'user',
+  aggregateVersion: 1,
+  actorName: 'owner',
+  actorVersion: 1,
+  sessionName: 'library',
+  models: { asset: assetV1 },
+  contracts: {},
+});

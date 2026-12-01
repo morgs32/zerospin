@@ -15,6 +15,7 @@ export const OwnerExternalContinuationSchema = Schema.Struct({
 });
 
 export const OwnerExternalRequestSchema = Schema.Struct({
+  deadline: Schema.Int,
   externalContractName:
     PreparedExternalOperationSchema.fields.externalContractName,
   externalContractVersion:

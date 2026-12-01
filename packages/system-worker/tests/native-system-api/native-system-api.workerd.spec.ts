@@ -18,12 +18,14 @@ import {
   type ITelemetryBatch,
 } from '@zerospin/logger';
 import { authorizeAggregateSession } from '@zerospin/owner-release-worker/AggregateVersionRepo/authorizeAggregateSession/authorizeAggregateSession';
+import { createServerClient } from '@zerospin/sdk/server';
 import { makeDrizzleSchemaFromTable } from '@zerospin/shapes';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import {
   reset,
   runDurableObjectAlarm,
   runInDurableObject,
+  SELF,
 } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { inArray } from 'drizzle-orm';
@@ -131,6 +133,40 @@ it('reports a native API callback defect with its method name and original error
 });
 
 describe('Native typed SystemApi', () => {
+  it('selects exact release methods over one authenticated HTTP batch per call', async () => {
+    const seed = getNativeSystemApi(getInstanceSystemId());
+    await Effect.runPromise(seed.acceptSystemSpec());
+    await Effect.runPromise(seed.initialize());
+    const fetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation((input, init) => SELF.fetch(input, init));
+    const url = 'https://instance.test';
+    const client = createServerClient({ url, secretKey: 'sk_dev' });
+    const account = await client.getAggregateApi(
+      system.aggregates.account.releases[1],
+      'alice',
+    );
+    const reservations = await client.getServiceApi(
+      system.services.reservations.releases[1],
+    );
+    const expected = {
+      result: {
+        _tag: 'Success',
+        success: { count: 0, fields: ['models', 'read'] },
+      },
+    };
+    expect(await account.countReservations('all')).toEqual(expected);
+    expect(await reservations.countReservations('all')).toEqual(expected);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    // @ts-expect-error Exercise server input decoding with a mismatched wire payload.
+    await expect(account.countReservations(0)).rejects.toThrow();
+    const denied = createServerClient({ url, secretKey: 'pk_dev' });
+    await expect(
+      denied
+        .getServiceApi(system.services.reservations.releases[1])
+        .countReservations('all'),
+    ).rejects.toThrow();
+  });
   it('allocates distinct Aggregate and Service commands on every execution', async () =>
     Effect.runPromise(
       Effect.gen(function* () {
@@ -1060,6 +1096,44 @@ it('preserves authenticated Aggregate identity and later authorization when diag
       }),
     ]),
   );
+});
+
+it('denies an owner release without a private Aggregate API grant', async () => {
+  const spec = makeSystemSpec({ system });
+  expect(
+    (await env.SYSTEM_REPO.getByName('system').registerSystemSpec({ spec }))
+      .result._tag,
+  ).toBe('Success');
+  await expect(
+    async () =>
+      await env.INSTANCE_ROUTER.getAggregateApi({
+        aggregateName: 'account',
+        aggregateVersion: 1,
+        aggregateId: 'acc_private',
+      }),
+  ).rejects.toThrow('not granted');
+});
+
+it('reads an Aggregate release through the private Instance router from a Service release', async () => {
+  const spec = makeSystemSpec({ system });
+  expect(
+    (await env.SYSTEM_REPO.getByName('system').registerSystemSpec({ spec }))
+      .result._tag,
+  ).toBe('Success');
+  using account = await env.INSTANCE_ROUTER.getAggregateApi({
+    aggregateName: 'account',
+    aggregateVersion: 1,
+    aggregateId: 'acc_service_read',
+  });
+  await expect(async () => await account.accountSummary!({})).rejects.toThrow(
+    'does not implement',
+  );
+  expect(await account.countReservations!('all')).toEqual({
+    result: {
+      _tag: 'Success',
+      success: { count: 0, fields: ['models', 'read'] },
+    },
+  });
 });
 
 it('authenticates Service credentials and preserves owner authorization when diagnostic delivery fails', async () => {

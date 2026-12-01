@@ -13,6 +13,7 @@ import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { decodeSync, makeShapeCodecs } from '@zerospin/shapes';
 import * as Clock from 'effect/Clock';
 import * as Effect from 'effect/Effect';
+import * as Exit from 'effect/Exit';
 
 import { callOwnerRelease } from '../ownerOperations/callOwnerRelease.js';
 import { getEmittingSystemSpec } from '../ownerOperations/getEmittingSystemSpec.js';
@@ -27,7 +28,7 @@ export const runExternalRequest = Effect.fn('runExternalRequest')(function* (
   input: Pick<
     IPreparedExternalOperation,
     'externalContractName' | 'externalContractVersion' | 'payload'
-  >,
+  > & { deadline: number },
 ) {
   if (release === undefined) {
     return yield* makeZerospinError('external-operation-owner-unavailable');
@@ -51,9 +52,16 @@ export const runExternalRequest = Effect.fn('runExternalRequest')(function* (
   const exit = yield* provideReleaseLayer(
     release,
     Effect.exit(
-      executeExternalRequest({ external: contract.external, payload }),
+      executeExternalRequest({
+        external: contract.external,
+        payload,
+        deadline: input.deadline,
+      }),
     ),
   );
+  if (exit._tag === 'Failure' && contract.external.retryUncertainRequests) {
+    return yield* makeZerospinError('external-request-unobserved');
+  }
   const now = yield* Clock.currentTimeMillis;
   return makeExternalOutcome(exit, new Date(now));
 });
@@ -83,8 +91,18 @@ export const requestExternalObservation = Effect.fn(
     IPreparedExternalOperation,
     'externalContractName' | 'externalContractVersion' | 'payload'
   >,
+  deadline: number,
 ) {
-  const spec = yield* getEmittingSystemSpec(release);
+  const dispatchBudget = deadline - Date.now();
+  if (dispatchBudget <= 0) {
+    return yield* makeZerospinError('external-attempt-expired');
+  }
+  const spec = yield* getEmittingSystemSpec(release).pipe(
+    Effect.timeoutOrElse({
+      duration: dispatchBudget,
+      orElse: () => Effect.fail(makeZerospinError('external-attempt-expired')),
+    }),
+  );
   const { externalContractName, externalContractVersion, payload } = operation;
   const aggregate = 'aggregateName' in release;
   const owner = aggregate
@@ -102,19 +120,38 @@ export const requestExternalObservation = Effect.fn(
       'external-operation-definition-unavailable',
     );
   }
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) {
+    return yield* makeZerospinError('external-attempt-expired');
+  }
   return yield* callOwnerRelease({
     env,
     release,
-    request: { externalContractName, externalContractVersion, payload },
+    request: {
+      externalContractName,
+      externalContractVersion,
+      payload,
+      deadline,
+    },
     local: Effect.suspend(() => {
       const system = readAuthoredWorkerConfig()?.system;
       const authored = aggregate
         ? system?.aggregates[release.aggregateName]?.releases[version]
         : system?.services[release.serviceName]?.releases[version];
-      return runExternalRequest(authored, operation);
+      return runExternalRequest(authored, { ...operation, deadline });
     }),
     path: RUN_OWNER_OPERATION_PATH + '/request',
     response: ExternalOutcomeSchema,
-    timeout: contract.external.timeoutMs + 30_000,
-  });
+    callerOwnsDeadline: true,
+  }).pipe(
+    Effect.timeoutOrElse({
+      duration: remaining,
+      orElse: () =>
+        contract.external?.retryUncertainRequests
+          ? Effect.fail(makeZerospinError('external-request-unobserved'))
+          : Effect.succeed(
+              makeExternalOutcome(Exit.fail('timeout'), new Date(deadline)),
+            ),
+    }),
+  );
 });

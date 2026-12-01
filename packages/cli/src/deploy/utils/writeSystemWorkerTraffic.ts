@@ -33,11 +33,11 @@ export const writeSystemWorkerTraffic = makeFn('writeSystemWorkerTraffic')(
       );
       if (!hasCurrentSystemWorkerStorageLayout(bindings)) {
         return yield* makeZerospinError({
-          code: 'agent-version-admission-storage-incompatible',
+          code: 'external-attempt-storage-incompatible',
           message:
             'Staged SystemWorker version ' +
             candidate.version_id +
-            ' lacks the Chain layout for Agent admission by agentVersion.',
+            ' lacks the Chain layout for Agent external attempt reservations.',
         });
       }
     }

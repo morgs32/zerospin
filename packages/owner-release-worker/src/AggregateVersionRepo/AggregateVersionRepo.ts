@@ -1,5 +1,4 @@
 import type { IAggregateSessionLock } from '@zerospin/core/aggregateSession/AggregateSessionLockSchema';
-import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import type { IReadQuery } from '@zerospin/core/models/reads/ReadQuerySchema';
 import { OWNER_RELEASE_BINDING_PREFIX } from '@zerospin/core/system/ownerReleaseDeployment';
@@ -48,8 +47,8 @@ import { getAggregateVersionChain } from '@zerospin/system-worker/ownerOperation
 import { AggregateChains } from '@zerospin/system-worker/repoServices/AggregateChains';
 import { AggregateVersionChains } from '@zerospin/system-worker/repoServices/AggregateVersionChains';
 import { AggregateVersionRepos } from '@zerospin/system-worker/repoServices/AggregateVersionRepos';
-import '@zerospin/system-worker/SystemRepo/registerRepo/systemRepoNamespaces';
 import type { IResourceBranchCursor } from '@zerospin/system-worker/resourceBranch/resourceBranch';
+import '@zerospin/system-worker/SystemRepo/registerRepo/systemRepoNamespaces';
 import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
@@ -63,8 +62,9 @@ import { asc } from 'drizzle-orm';
 import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
-import * as Schema from 'effect/Schema';
 import * as Semaphore from 'effect/Semaphore';
+
+import { makeReleaseApi } from '../makeReleaseApi.js';
 
 import { authorizeAggregateSession } from './authorizeAggregateSession/authorizeAggregateSession.js';
 import { awaitEvaluatedCommand } from './awaitEvaluatedCommand/awaitEvaluatedCommand.js';
@@ -423,25 +423,23 @@ export class AggregateVersionRepo
     );
   }
 
-  async executeNamedQuery(name: string, input: unknown) {
+  /** Issue this materialization’s declared read capability. */
+  getReleaseApi(methods?: readonly string[]) {
     const { aggregateName, aggregateVersion } = this.key;
     const release =
       requireAuthoredWorkerConfig().system.aggregates[aggregateName]?.releases[
         aggregateVersion
       ];
-    if (!release || !Object.hasOwn(release.queries, name))
-      throw new Error('Unknown Aggregate query');
-    const query = release.queries[name]!;
-    const args = Schema.decodeUnknownSync(query.input)(input);
-    return this.ctx.storage.transactionSync(() => {
-      const db = makeContractReadDb({ db: this.db, models: release.models });
-      const result = Effect.runSync(
-        Effect.match(query.execute(db, args), {
-          onSuccess: success => ({ _tag: 'Success' as const, success }),
-          onFailure: failure => ({ _tag: 'Failure' as const, failure }),
-        }),
+    if (!release) {
+      throw new Error(
+        `Unknown Aggregate release: ${aggregateName}@${aggregateVersion}`,
       );
-      return { result };
+    }
+    return makeReleaseApi({
+      release,
+      db: this.db,
+      storage: this.ctx.storage,
+      methods,
     });
   }
 

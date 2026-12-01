@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import { LocalDevelopmentHistorySchema } from '@zerospin/core/Node/DevelopmentHistorySchema';
+import { SYSTEM_WORKER_STORAGE_LAYOUT } from '@zerospin/core/system/ownerReleaseDeployment';
 import * as Schema from 'effect/Schema';
 
 import {
@@ -10,7 +11,6 @@ import {
   resolveSharedDevelopmentR2,
 } from './sharedDevelopmentR2.js';
 
-const workerLayout = 'checkpointed-agents-v1';
 const decodeStoredHistory = Schema.decodeUnknownSync(
   Schema.fromJsonString(
     Schema.Struct({
@@ -23,16 +23,47 @@ const historyDirectoryName = '.zerospin-histories';
 
 async function readDevelopmentHistory(
   generation: string,
+  purpose: 'open' | 'replace',
 ): Promise<typeof LocalDevelopmentHistorySchema.Type> {
   const { workerLayout: storedLayout, ...history } = decodeStoredHistory(
     await fs.readFile(path.join(generation, 'history.json'), 'utf8'),
   );
-  if (storedLayout !== workerLayout) {
+  if (purpose === 'open' && storedLayout !== SYSTEM_WORKER_STORAGE_LAYOUT) {
     throw new Error(
-      'This directory uses an incompatible development Worker layout. Choose a fresh --state-dir to preserve existing state.',
+      'This directory uses an incompatible development Worker layout. Choose a fresh --state-dir to preserve existing state or use --clean to replace this System history.',
     );
   }
   return history;
+}
+
+/** The replacement carries the exact IDs of every generation it fences. */
+async function validateDevelopmentHistoryAncestry(
+  directory: string,
+  history: typeof LocalDevelopmentHistorySchema.Type,
+) {
+  const ids = [...history.replaced, history.id];
+  if (new Set(ids).size !== ids.length) {
+    throw new Error(
+      'The development System history ancestry contains a repeated ID.',
+    );
+  }
+  for (const [revision, id] of history.replaced.entries()) {
+    const generation = path.join(directory, String(revision));
+    await requireStorageDirectory(generation);
+    const predecessor = await readDevelopmentHistory(generation, 'replace');
+    if (
+      predecessor.systemName !== history.systemName ||
+      predecessor.id !== id ||
+      predecessor.replaced.length !== revision ||
+      predecessor.replaced.some(
+        (prior, index) => prior !== history.replaced[index],
+      )
+    ) {
+      throw new Error(
+        'The development System history ancestry does not match its retained generations.',
+      );
+    }
+  }
 }
 
 function isFileError(error: unknown, ...codes: string[]): boolean {
@@ -68,7 +99,10 @@ async function publishHistory(
     };
     await fs.writeFile(
       path.join(staged, 'history.json'),
-      JSON.stringify({ ...history, workerLayout }),
+      JSON.stringify({
+        ...history,
+        workerLayout: SYSTEM_WORKER_STORAGE_LAYOUT,
+      }),
       { mode: 0o600 },
     );
     if (previous !== undefined) {
@@ -87,7 +121,7 @@ async function publishHistory(
   } finally {
     await fs.rm(staged, { recursive: true, force: true });
   }
-  const history = await readDevelopmentHistory(generation);
+  const history = await readDevelopmentHistory(generation, 'open');
   if (
     history.systemName !== systemName ||
     history.replaced.length !== replaced.length ||
@@ -199,7 +233,9 @@ export async function openDevelopmentStorage({
     await requireStorageDirectory(generation);
   }
   const existingHistory =
-    revision < 0 ? undefined : await readDevelopmentHistory(generation);
+    revision < 0
+      ? undefined
+      : await readDevelopmentHistory(generation, clean ? 'replace' : 'open');
   if (
     existingHistory !== undefined &&
     (existingHistory.systemName !== systemName ||
@@ -208,6 +244,9 @@ export async function openDevelopmentStorage({
     throw new Error(
       'The development System history does not match its persistence directory.',
     );
+  }
+  if (clean && existingHistory !== undefined) {
+    await validateDevelopmentHistoryAncestry(directory, existingHistory);
   }
   const sharedR2Directory =
     sharedR2Root === undefined

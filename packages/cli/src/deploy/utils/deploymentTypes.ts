@@ -12,6 +12,7 @@ export interface IDeploymentProject {
   wranglerBinPath: string;
   generatedConfig: ReturnType<typeof makeWranglerConfig>;
   configModulePath: string;
+  aggregateApiGrants?: ISystemConfig['aggregateApiGrants'];
   applicationBindings: ISystemConfig['wrangler'];
   systemSpec: ISystemSpec;
   aggregateReleaseWorkerMain: string;

@@ -10,6 +10,7 @@ export const PreparedExternalOperationSchema = Schema.Struct({
     Schema.isGreaterThanOrEqualTo(0),
     Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER),
   ),
+  timeoutMs: Schema.Int.check(Schema.isGreaterThan(0)),
   externalContractName: Schema.String,
   externalContractVersion: VersionSchema,
   payload: Schema.Json,

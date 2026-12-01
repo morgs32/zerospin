@@ -36,8 +36,8 @@ import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
 } from '@zerospin/system-worker/runWorkerInvocation/runWorkerInvocation';
-import '@zerospin/system-worker/SystemRepo/registerRepo/systemRepoNamespaces';
 import { serviceChainNameUtils } from '@zerospin/system-worker/ServiceChain/serviceChainName';
+import '@zerospin/system-worker/SystemRepo/registerRepo/systemRepoNamespaces';
 import type { IServiceCommandOccurrence } from '@zerospin/system-worker/ServiceChain/types';
 import { readServiceResources } from '@zerospin/system-worker/serviceProjection/readServiceResources';
 import {
@@ -48,12 +48,17 @@ import type {
   IServiceOriginalCommandReceiver,
   IServiceVersionRepo,
 } from '@zerospin/system-worker/ServiceVersionRepo/types';
-import { authoredReleaseRepoRuntime } from '@zerospin/system-worker/workerConfiguration/workerConfiguration';
+import {
+  authoredReleaseRepoRuntime,
+  requireAuthoredWorkerConfig,
+} from '@zerospin/system-worker/workerConfiguration/workerConfiguration';
 import { DurableObject, RpcTarget } from 'cloudflare:workers';
 import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Semaphore from 'effect/Semaphore';
+
+import { makeReleaseApi } from '../makeReleaseApi.js';
 
 import { authorizeServiceSession } from './authorizeServiceSession/authorizeServiceSession.js';
 import { awaitEvaluatedCommand } from './awaitEvaluatedCommand/awaitEvaluatedCommand.js';
@@ -373,6 +378,21 @@ export class ServiceVersionRepo
         makeWorkerRpcEnvelope(effect),
       ),
     );
+  }
+
+  /** Issue this materialization’s declared read capability. */
+  getReleaseApi() {
+    const { serviceName, serviceVersion } = this.key;
+    const release =
+      requireAuthoredWorkerConfig().system.services[serviceName]?.releases[
+        serviceVersion
+      ];
+    if (!release) {
+      throw new Error(
+        `Unknown Service release: ${serviceName}@${serviceVersion}`,
+      );
+    }
+    return makeReleaseApi({ release, db: this.db, storage: this.ctx.storage });
   }
 
   /** Read the declared models from this version's current committed materialization. */

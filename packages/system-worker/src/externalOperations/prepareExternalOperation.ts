@@ -67,6 +67,7 @@ const freezeExternalOperation = Effect.fn('freezeExternalOperation')(function* (
     externalContractVersion,
     payload,
     externalCommandId,
+    timeoutMs: contract.external.timeoutMs,
   }).pipe(
     mapParseError({
       code: 'external-operation-invalid',

@@ -83,18 +83,15 @@ export const preflightDeployment = rpcMethod({
         'actor-user-projection-storage-reset-required',
       );
     }
-    const agentVersionAdmission = yield* Effect.tryPromise({
-      try: () => repo.hasAgentVersionAdmissionStorage(),
-      catch: () =>
-        makeZerospinError('agent-version-admission-storage-incompatible'),
+    const externalAttemptStorage = yield* Effect.tryPromise({
+      try: () => repo.hasForegroundAttemptStorage(),
+      catch: () => makeZerospinError('external-attempt-storage-incompatible'),
     });
-    if (!agentVersionAdmission) {
-      return yield* makeZerospinError(
-        'agent-version-admission-storage-incompatible',
-      );
+    if (!externalAttemptStorage) {
+      return yield* makeZerospinError('external-attempt-storage-incompatible');
     }
     return {
-      supportsAgentVersionAdmission: true as const,
+      supportsForegroundAttemptStorage: true as const,
       supportsUserBoundActorStorage: true as const,
       versionId: env.ZEROSPIN_VERSION_METADATA?.id ?? null,
       systemId: getInstanceSystemId(),

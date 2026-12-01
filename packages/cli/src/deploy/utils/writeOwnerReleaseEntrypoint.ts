@@ -75,7 +75,7 @@ export async function prepareOwnerReleaseWranglerConfig(
     directory: string;
     frameworkMain: string;
     stable: ReturnType<typeof makeWranglerConfig>;
-    config: Pick<ISystemConfig, 'wrangler'>;
+    config: Pick<ISystemConfig, 'wrangler' | 'aggregateApiGrants'>;
   },
 ) {
   const { directory, frameworkMain, stable, config, release, source } = props;
@@ -98,5 +98,6 @@ export async function prepareOwnerReleaseWranglerConfig(
     release,
     main,
     application: config.wrangler,
+    aggregateApiGrants: config.aggregateApiGrants,
   });
 }

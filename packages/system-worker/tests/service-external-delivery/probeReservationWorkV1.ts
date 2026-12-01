@@ -11,11 +11,12 @@ import { reservationV1 } from '../declarations/models/reservationV1.ts';
 
 import {
   ExternalProbe,
+  externalProbeControls,
   externalProbePayloadBuilds,
   requestExternalProbe,
 } from './externalProbeControls.ts';
 
-const probeReservationWorkDefinitionV1 = defineServiceExternalContract({
+export const probeReservationWorkDefinitionV1 = defineServiceExternalContract({
   name: 'probeReservationWork',
   version: 1,
   payload: {
@@ -103,15 +104,36 @@ export const rejectProbeObservation = makeServiceContractRelease(
   },
 );
 
+export const failingProbeDefinition = defineServiceExternalContract({
+  name: 'failingProbe',
+  timeoutMs: 1_500,
+  version: 1,
+  payload: { reservationId: primitives.id({ abbreviation: 'rsv' }) },
+  response: Schema.String,
+});
 export const failingProbeV1 = makeServiceExternalContractRelease(
-  defineServiceExternalContract({
-    name: 'failingProbe',
-    version: 1,
-    payload: { reservationId: primitives.id({ abbreviation: 'rsv' }) },
-    response: Schema.String,
-  }),
+  failingProbeDefinition,
   {
-    request: () => Effect.succeed('received'),
+    retryUncertainRequests: true,
+    request: Effect.fn(function* ({ payload }) {
+      if (payload.reservationId.startsWith('rsv_uncertain_')) {
+        const tried = externalProbeControls.some(
+          ({ attempt }) =>
+            attempt.payload.reservationId === payload.reservationId,
+        );
+        const mode = tried
+          ? 'success'
+          : payload.reservationId.endsWith('timeout')
+            ? 'timeout'
+            : 'failure';
+        yield* requestExternalProbe(1, {
+          reservationId: payload.reservationId,
+          mode,
+          finalizer: false,
+        });
+      }
+      return 'received';
+    }),
     onSuccess: {
       contract: rejectProbeObservation,
       payload: Effect.fn(function* ({ payload }) {

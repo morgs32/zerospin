@@ -13,13 +13,15 @@ import { message } from '../models/message.ts';
 import { messageAttachmentV1 } from '../models/messageAttachmentV1.ts';
 import { messageV1 } from '../models/messageV1.ts';
 
+import { copyAttachmentDefinitionV1 } from './copyAttachmentDefinitionV1.ts';
+
 export const sendMessageV1 = makeAggregateContractRelease(
   defineAggregateContract('sendMessage'),
   {
     version: 1,
     payload: {
       messageId: modelId({ model: message }),
-      senderUserId: primitives.text(),
+      senderUserId: primitives.text({ nullable: true, defaultValue: null }),
       body: primitives.text(),
       attachments: primitives.json({
         schema: Schema.Array(Schema.Struct({ assetId: Schema.NonEmptyString })),
@@ -38,20 +40,33 @@ export const sendMessageV1 = makeAggregateContractRelease(
       message: { model: messageV1, fields: ['senderUserId', 'body'] },
       messageAttachment: {
         model: messageAttachmentV1,
-        fields: ['messageId', 'assetId', 'position'],
+        fields: ['messageId', 'originalAssetId', 'position', 'status'],
       },
     },
     operations: {
       createMessage: messageV1.operations.create,
       attachFile: messageAttachmentV1.operations.create,
+      copyAttachment: copyAttachmentDefinitionV1.externalOperation,
     },
     program: Effect.fn('sendMessage')(function* ({
       payload,
+      claims,
+      aggregateId,
+      command,
       db,
       failures,
       operations,
     }) {
-      const { messageId, senderUserId, body, attachments } = payload;
+      const { messageId, body, attachments } = payload;
+      const senderUserId =
+        'kind' in command && command.kind === 'system'
+          ? payload.senderUserId
+          : claims?.userId;
+      if (typeof senderUserId !== 'string' || !senderUserId) {
+        return yield* failures.senderNotMember.make({
+          message: 'A verified sender is required.',
+        });
+      }
       const sender = yield* findFirst({
         db,
         model: db.models.membership,
@@ -75,7 +90,8 @@ export const sendMessageV1 = makeAggregateContractRelease(
           existing.body === body &&
           existing.attachments.length === attachments.length &&
           existing.attachments.every(
-            (file, index) => file.assetId === attachments[index]?.assetId,
+            (file, index) =>
+              file.originalAssetId === attachments[index]?.assetId,
           )
         ) {
           return;
@@ -91,9 +107,26 @@ export const sendMessageV1 = makeAggregateContractRelease(
         attributes: { senderUserId, body },
       });
       for (const [position, { assetId }] of attachments.entries()) {
+        const attachmentId = prefixId(
+          messageAttachmentV1,
+          `${messageId}-${position}`,
+        );
         yield* operations.attachFile({
-          resourceId: prefixId(messageAttachmentV1, `${messageId}-${position}`),
-          attributes: { messageId, assetId, position },
+          resourceId: attachmentId,
+          attributes: {
+            messageId,
+            originalAssetId: assetId,
+            position,
+            status: 'pending',
+          },
+        });
+        yield* operations.copyAttachment({
+          payload: {
+            teamId: aggregateId,
+            attachmentId,
+            userId: senderUserId,
+            assetId,
+          },
         });
       }
     }),

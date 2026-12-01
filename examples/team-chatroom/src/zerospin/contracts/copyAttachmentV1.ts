@@ -1,0 +1,55 @@
+import { makeAggregateExternalContractRelease } from '@zerospin/core/contracts/make/makeAggregateExternalContractRelease';
+import { makeZerospinError } from '@zerospin/error';
+import { mediaLibraryStorage } from '@zerospin/media-library/server';
+import * as Effect from 'effect/Effect';
+
+import { attachments } from '../modules/attachments.ts';
+import { userV1 } from '../userV1.ts';
+
+import { copyAttachmentDefinitionV1 } from './copyAttachmentDefinitionV1.ts';
+import { finishAttachmentV1 } from './finishAttachmentV1.ts';
+
+export const copyAttachmentV1 = makeAggregateExternalContractRelease(
+  copyAttachmentDefinitionV1,
+  {
+    retryUncertainRequests: true,
+    request: Effect.fn('copyAttachment')(function* ({ payload }) {
+      const { env } = yield* Effect.promise(() => import('cloudflare:workers'));
+      return yield* attachments
+        .copyToTeam(payload, payload, async () => {
+          using user = await env.INSTANCE_ROUTER.getAggregateApi({
+            aggregateName: userV1.name,
+            aggregateVersion: userV1.version,
+            aggregateId: payload.userId,
+          });
+          const { result } = await user.ownsOriginal!({
+            assetId: payload.assetId,
+          });
+          if (result._tag === 'Failure') {
+            throw new Error('Could not read User original ownership');
+          }
+          if (typeof result.success !== 'boolean') {
+            throw new Error('Invalid User ownership result');
+          }
+          return result.success;
+        })
+        .pipe(
+          Effect.provide(mediaLibraryStorage(env)),
+          Effect.mapError(() => makeZerospinError('team-copy-unobserved')),
+        );
+    }),
+    onSuccess: {
+      contract: finishAttachmentV1,
+      payload: ({ payload, response }) =>
+        Effect.succeed({
+          attachmentId: payload.attachmentId,
+          ready: response === 'ready',
+        }),
+    },
+    onFailure: {
+      contract: finishAttachmentV1,
+      payload: ({ payload }) =>
+        Effect.succeed({ attachmentId: payload.attachmentId, ready: false }),
+    },
+  },
+);

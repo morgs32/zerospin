@@ -85,6 +85,7 @@ export const loadDeploymentProject = makeFn('loadDeploymentProject')(
           instanceId,
           configModulePath,
           applicationBindings: config.wrangler,
+          aggregateApiGrants: config.aggregateApiGrants,
           systemSpec: Schema.decodeUnknownSync(SystemSpecSchema)(
             makeSystemSpec({ system: config.system }),
           ),

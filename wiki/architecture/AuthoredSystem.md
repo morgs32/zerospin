@@ -1996,7 +1996,11 @@ sequenceDiagram
   participant external
   AggregateVersionRepo-->>AggregateChain: evaluated parent A and frozen child B
   AggregateChain->>AggregateChain: recordOriginalCommandOutcomeTx(...)
-  AggregateChain->>externalOperationQueue: externalOperationQueue.wake()
+  alt Foreground administrative invocation
+    AggregateChain->>externalOperationQueue: runForeground(externalCommandId)
+  else Scheduled recovery
+    AggregateChain->>externalOperationQueue: alarm selects eligible batch
+  end
   externalOperationQueue->>external: external.request(...)
   external-->>externalOperationQueue: first Success or Failure observation
   externalOperationQueue->>AggregateChain: recordExternalOutcomeAndAdmitCommand(...)
@@ -2009,11 +2013,11 @@ sequenceDiagram
    - [`finalizeCommandRows.ts:19-39`](../../packages/owner-release-worker/src/AggregateVersionRepo/finalizeCommand/finalizeCommandRows.ts#L19-L39) — returns the complete evaluated command rather than reconstructing external work.
 2. Retain the first outcome and immediate-parent linkage atomically.
    - [`recordOriginalCommandOutcomeTx.ts:92-141`](../../packages/system-worker/src/AggregateChain/recordOriginalCommandOutcomeTx.ts#L92-L141) — stores `originCommandId: input.id` beside each already allocated external child ID.
-3. Start pending requests after parent acknowledgement.
-   - [`AggregateChain.ts:377-394`](../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L377-L394) — invokes the external queue from original completion while protecting replay and command delivery recovery.
+3. Arm recovery at parent acknowledgement. The administrative foreground call can start its reserved attempts immediately.
+   - [`AggregateChain.ts:377-394`](../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L377-L394) — reconciles the external alarm hold while protecting replay and command delivery recovery.
 4. Resolve the exact retained contract and invoke its request outside SQL.
    - [`makeExternalOperationQueue.ts:71-111`](../../packages/system-worker/src/externalOperations/makeExternalOperationQueue.ts#L71-L111) — validates the frozen definition/payload and executes the request.
-5. Observe the request after its finalizers settle, preserving successful JSON null.
+5. Apply the remaining deadline to the provider request and preserve successful JSON null.
    - [`executeExternalRequest.ts:14-22`](../../packages/core/src/contracts/externalExecution/executeExternalRequest.ts#L14-L22) — awaits the request under its timeout before encoding the response.
 6. Build the claims-free ordinary command from pending work and the observation.
    - [`recordExternalOutcomeAndAdmitCommandTx.ts:28-59`](../../packages/system-worker/src/AggregateChain/recordExternalOutcomeAndAdmitCommandTx.ts#L28-L59) — takes the frozen child ID and release from the exact pending row.
@@ -2029,7 +2033,7 @@ command emitted through `makeCommandOperation` remains `kind: 'system'`.
 
 Original delivery retains its alarm through acknowledgement and completion.
 AggregateChain and ServiceChain completion hooks acquire the scoped replay
-`producerLease`, run external recovery and explicitly wake replay on exit before
+`producerLease`, arm external recovery and explicitly wake replay on exit before
 original recovery can release. The revision prevents an older drain with a
 pre-finalization tip from clearing recovery before the queued replay pass starts.
 A restarted original drain repeats that hook even when every admitted command has a retained

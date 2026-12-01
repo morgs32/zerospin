@@ -72,7 +72,7 @@ export interface ISystemApiRpc extends RpcTarget {
         supportsAggregateBranchCheckpoints: true;
         supportsServiceBranchPaging: true;
         supportsUserBoundActorStorage: true;
-        supportsAgentVersionAdmission: true;
+        supportsForegroundAttemptStorage: true;
         incumbentSystemSpec: ISystemSpec | null;
         acceptedOwnerReleases: readonly IOwnerReleaseIdentity[];
       },

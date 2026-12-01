@@ -21,7 +21,7 @@
     "lib": "tsc -b tsconfig.json"
   },
   "dependencies": {
-    "@zerospin/core": "workspace:*",
+    "aws4fetch": "^1.0.20",
     "effect": "4.0.2",
     "miniflare": "5.20261019.2-beta"
   },

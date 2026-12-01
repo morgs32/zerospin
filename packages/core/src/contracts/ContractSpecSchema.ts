@@ -31,6 +31,7 @@ export const ContractSpecSchema = Schema.Struct({
     Schema.Struct({
       responseJsonSchema: jsonSchema,
       timeoutMs: Schema.Number,
+      retryUncertainRequests: Schema.optionalKey(Schema.Literal(true)),
       onSuccess: Schema.Struct({
         commandName: Schema.NonEmptyString,
         version: VersionSchema,

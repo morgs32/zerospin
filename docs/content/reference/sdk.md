@@ -154,7 +154,7 @@ timeout. Canonical IDs are opaque and must not be parsed.
 
 Both methods return `outcome: { result: Success | Failure, finalizedAt }`.
 Inspect `outcome.result._tag`: a business Failure is outcome data, while invocation
-failures use the Effect error channel. Every invocation awaits only its newly allocated command position. Authored programs own repeated-business behavior; the facade adds no implicit retry or outcome cache. HTTP and
+failures use the Effect error channel. A successful foreground invocation also drives evaluation of the admitted continuations and their descendants before returning the original command outcome. Authored programs own repeated-business behavior; the facade adds no implicit retry or outcome cache. HTTP and
 Native acquisition use this same typed facade. See [the server guide](/guides/server-and-external-work)
 for calls and [administrative owner reads](#administrative-owner-reads) for HTTP
 acquisition.
@@ -169,6 +169,10 @@ version; Contract and Agent read models use version bindings, and mutation metad
 uses `{ modelName, version }`. Actor exposed-model projections remain inline. Pass
 the normalized JSON directly to `SystemDiagrams`; it resolves the bindings. This
 metadata shape does not change native declaration APIs or browser session locks.
+
+## Release API reads
+
+Use `createServerClient({ url, secretKey })` from `@zerospin/sdk/server` in the app server. An Aggregate or Service release declares typed read methods in its `api` map. Select an exact Aggregate release and ID with `await instance.getAggregateApi(release, aggregateId)`. Select an exact Service release with `await instance.getServiceApi(release)`. The returned object exposes the declared methods directly. Each call returns the authored success or declared failure. A transport failure rejects the call.
 
 ## Administrative owner reads
 

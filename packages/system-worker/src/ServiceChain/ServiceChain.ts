@@ -93,6 +93,7 @@ import {
 import { admitServiceAgentCommandTx } from './admitServiceAgentCommandTx.js';
 import { compactServiceHistory } from './compactServiceHistory.js';
 import { executeCommandsThrough } from './executeCommandsThrough/executeCommandsThrough.js';
+import { executeDirectSystemCommand } from './executeDirectSystemCommand/executeDirectSystemCommand.js';
 import {
   enrollRegisteredServiceReleases,
   onRepoStartup,
@@ -300,12 +301,7 @@ export class ServiceChain
       serviceName: Schema.String,
       serviceVersion: VersionSchema,
     }),
-    readPage: page =>
-      readReplayCommandsPage(this.db, this.key, page).pipe(
-        Effect.provideService(ServiceVersionChains, {
-          getRepo: getServiceVersionChain,
-        }),
-      ),
+    readPage: page => this.#readReplayPage(page),
     openReceiver: (key, source) =>
       getServiceVersionRepo({ key }).pipe(
         Effect.flatMap(repo =>
@@ -393,7 +389,7 @@ export class ServiceChain
         yield* this.#replayCommandsFanout.producerLease;
         yield* this.#commandOperationQueue.producerLease;
         yield* this.#externalOperationQueue
-          .wake()
+          .reconcileRecovery()
           .pipe(
             Effect.ensuring(
               this.#replayCommandsFanout.wake().pipe(Effect.exit),
@@ -541,9 +537,14 @@ export class ServiceChain
     db: this.db,
     outboxTable: this.schema.externalOperationOutbox,
     operationCodec: serviceChainDbConfig.tables.externalOperationOutbox.codec,
-    recordExternalOutcomeAndAdmitCommand: (operation, externalOutcome) =>
+    recordExternalOutcomeAndAdmitCommand: (
+      operation,
+      externalOutcome,
+      foreground,
+    ) =>
       Effect.gen({ self: this }, function* () {
         return yield* recordExternalOutcomeAndAdmitCommandTx(this.db, {
+          foreground,
           externalCommandId: operation.externalCommandId,
           externalOutcome,
           key: this.key,
@@ -565,7 +566,7 @@ export class ServiceChain
           Effect.ensuring(this.#executeCommandOutbox.wake().pipe(Effect.exit)),
         );
       }).pipe(Effect.scoped),
-    request: operation =>
+    request: (operation, deadline) =>
       requestExternalObservation(
         this.env,
         {
@@ -573,9 +574,8 @@ export class ServiceChain
           serviceVersion: operation.serviceVersion,
         },
         operation,
+        deadline,
       ),
-    run: program => runWorkerPromise(runWorkerInvocation(program)),
-    background: promise => this.ctx.waitUntil(promise),
   });
 
   async getServiceCommand(props: {
@@ -634,7 +634,7 @@ export class ServiceChain
         key: this.key,
         recoveryRegistry: this.recoveryRegistry,
       });
-      yield* this.#externalOperationQueue.wake();
+      yield* this.#externalOperationQueue.reconcileRecovery();
       yield* this.#commandOperationQueue.wake();
     });
   }
@@ -902,29 +902,63 @@ export class ServiceChain
     command: typeof DirectSystemServiceCommandSchema.Type;
   }) {
     return runWorkerPromise(
-      Effect.gen({ self: this }, function* () {
-        yield* this.#executeCommandOutbox.producerLease;
-        const command = yield* Schema.decodeUnknownEffect(
-          DirectSystemServiceCommandSchema,
-        )(props.command, { onExcessProperty: 'error' }).pipe(
-          mapParseError({
-            code: 'system-command-input-invalid',
-            prefix: 'Invalid direct System input',
-          }),
-        );
-        const registered = yield* validateReleaseAdmission(command);
-        return yield* admitDirectSystemServiceCommandTx(
-          this.db,
-          {
-            command,
-            key: this.key,
-          },
-          registered,
-        ).pipe(
-          Effect.ensuring(this.#executeCommandOutbox.wake().pipe(Effect.exit)),
-        );
-      }).pipe(Effect.scoped, effect => makeWorkerRpcEnvelope(effect)),
+      this.#admitDirectSystemCommand(props.command, false).pipe(effect =>
+        makeWorkerRpcEnvelope(effect),
+      ),
     );
+  }
+
+  #readReplayPage(page: { afterIndex: number; maxIndex?: number }) {
+    return readReplayCommandsPage(this.db, this.key, page).pipe(
+      Effect.provideService(ServiceVersionChains, {
+        getRepo: getServiceVersionChain,
+      }),
+    );
+  }
+
+  /** The administrative caller drives the admitted command and its external continuations. */
+  async executeDirectSystemCommand(props: {
+    command: typeof DirectSystemServiceCommandSchema.Type;
+  }) {
+    return runWorkerPromise(
+      executeDirectSystemCommand({
+        admission: this.#admitDirectSystemCommand(props.command, true),
+        db: this.db,
+        key: this.key,
+        executeCommandOutbox: this.#executeCommandOutbox,
+        runForeground: id => this.#externalOperationQueue.runForeground(id),
+        readPage: page => this.#readReplayPage(page),
+      }).pipe(effect => makeWorkerRpcEnvelope(effect)),
+    );
+  }
+
+  #admitDirectSystemCommand(
+    input: typeof DirectSystemServiceCommandSchema.Type,
+    foreground: boolean,
+  ) {
+    return Effect.gen({ self: this }, function* () {
+      yield* this.#executeCommandOutbox.producerLease;
+      const command = yield* Schema.decodeUnknownEffect(
+        DirectSystemServiceCommandSchema,
+      )(input, { onExcessProperty: 'error' }).pipe(
+        mapParseError({
+          code: 'system-command-input-invalid',
+          prefix: 'Invalid direct System input',
+        }),
+      );
+      const registered = yield* validateReleaseAdmission(command);
+      return yield* admitDirectSystemServiceCommandTx(
+        this.db,
+        {
+          command,
+          foreground,
+          key: this.key,
+        },
+        registered,
+      ).pipe(
+        Effect.ensuring(this.#executeCommandOutbox.wake().pipe(Effect.exit)),
+      );
+    }).pipe(Effect.scoped);
   }
 
   override onAlarm(): Promise<void> {

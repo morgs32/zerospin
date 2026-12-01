@@ -2,10 +2,9 @@ import type { IAnyAggregateActorRelease } from '../aggregateActor/types.ts';
 import type { IAggregateContractExtension } from '../contracts/makeAggregateContractExtension.ts';
 import type { IAnyOwnerGuard, IOwnerGuards } from '../contracts/ownerGuards.ts';
 import type { IAggregateContracts } from '../contracts/types.ts';
+import type { IReleaseApi } from '../declaration/releaseApi.ts';
 import type { IOwnerReleaseLayer } from '../execution/ownerReleaseLayer.ts';
 import type { IAnyModels } from '../models/types.ts';
-
-import type { IAggregateQuery } from './aggregateQuery.ts';
 
 export type IAggregateReleaseIdentity<
   NAME extends string = string,
@@ -34,15 +33,13 @@ export type IAggregateRelease<
   EXTERNAL extends IAggregateContracts = IAggregateContracts,
   HISTORY extends IAggregateReleaseHistory<IAggregateReleaseIdentity<NAME>> =
     IAggregateReleaseHistory<IAggregateReleaseIdentity<NAME>>,
-  QUERIES extends Readonly<Record<string, IAggregateQuery>> = Readonly<
-    Record<string, IAggregateQuery>
-  >,
+  API extends IReleaseApi = IReleaseApi,
 > = {
   readonly layer?: IOwnerReleaseLayer;
   readonly definition: Readonly<{ name: NAME }>;
   readonly name: NAME;
   readonly version: VERSION;
-  readonly queries: QUERIES;
+  readonly api: API;
   readonly models: Readonly<MODELS>;
   readonly contracts: Readonly<CONTRACTS>;
   readonly system: Readonly<SYSTEM>;
@@ -65,7 +62,7 @@ export type IAnyAggregateRelease = {
   readonly definition: Readonly<{ name: string }>;
   readonly name: string;
   readonly version: number;
-  readonly queries: Readonly<Record<string, IAggregateQuery>>;
+  readonly api: IReleaseApi;
   readonly models: IAnyModels;
   readonly contracts: IAggregateContracts;
   readonly system: IAggregateContracts;

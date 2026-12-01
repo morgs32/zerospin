@@ -11,12 +11,11 @@ const readClerkBindings = Schema.decodeUnknownOption(
 );
 
 /** Clerk selects and verifies the session for its instance, including suffixed cookies. */
-export async function verifyClerkSession(request: Request) {
+export async function verifyClerkSession(request: Request, env: object) {
   if (!request.headers.has('cookie') && !request.headers.has('authorization')) {
     return;
   }
 
-  const { env } = await import('cloudflare:workers');
   const bindings = readClerkBindings(env);
   if (bindings._tag === 'None') {
     throw new Error(
@@ -34,7 +33,9 @@ export async function verifyClerkSession(request: Request) {
     .map(origin => origin.trim())
     .filter(Boolean);
   if (!authorizedParties.length) {
-    throw new Error('Set CLERK_AUTHORIZED_PARTIES on the Team Chatroom System.');
+    throw new Error(
+      'Set CLERK_AUTHORIZED_PARTIES on the Team Chatroom System.',
+    );
   }
 
   const clerk = createClerkClient({ publishableKey, secretKey });
