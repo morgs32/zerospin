@@ -37,6 +37,13 @@ export const deployCloud = Effect.fn('deployCloud')(function* (cwd: string) {
       message: 'Set ZEROSPIN_CLOUD_URL before deploying to Cloud.',
     });
   }
+  const secretKey = process.env['ZEROSPIN_SECRET_KEY'];
+  if (!secretKey?.trim()) {
+    return yield* makeZerospinError({
+      code: 'deploy-invalid-config',
+      message: 'Set ZEROSPIN_SECRET_KEY before deploying to Cloud.',
+    });
+  }
   const { config, agentReleases, ownerReleases } = yield* loadZerospinProject({
     cwd,
     resolveReleaseSources: true,
@@ -99,7 +106,7 @@ export const deployCloud = Effect.fn('deployCloud')(function* (cwd: string) {
           });
           modules.push({ ...selection, javascript });
         }
-        await sendCloudBundle(url, { systemSpec, modules });
+        await sendCloudBundle(url, { systemSpec, modules }, secretKey);
       } finally {
         await fs.rm(directory, { recursive: true, force: true });
       }

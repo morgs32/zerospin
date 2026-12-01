@@ -53,13 +53,15 @@ Keep secrets in your local environment or Cloudflare secrets. Restart
 
 ## Send a compiled System to the local Cloud prototype
 
-Start the Cloud prototype with `pnpm dev` in the Cloud repository. From Shopping, submit the authored System through its Portless route with the local certificate authority printed at startup.
+In the Cloud customer app’s server environment, set `CLOUD_SYSTEM_SECRET_KEY` to the administrative credential for Cloud’s own System (`sk_dev` in local development). Set `ZEROSPIN_API_URL` to that System’s gateway, or use the local app’s configured `VITE_ZEROSPIN_API_URL`. Start Cloud with `pnpm dev` in the Cloud repository.
+
+Register Shopping’s authored System name and create a personal Instance in the dashboard. Set `ZEROSPIN_SECRET_KEY` in Shopping’s local environment to the secret issued for that Instance. From Shopping, submit the System through the Portless route using the local certificate authority printed at startup.
 
 ```sh
 NODE_EXTRA_CA_CERTS="$HOME/.portless/ca.pem" ZEROSPIN_CLOUD_URL=https://cloud.zerospin.localhost/api/deploy pnpm exec zerospin cloud deploy
 ```
 
-The CLI sends the SystemSpec, one compiled module per Aggregate and Service release, and one per selected named Agent. `Bundle received` confirms that the receipt endpoint hashed the same bytes the CLI sent. Provisioning an Instance is a separate operation.
+The CLI sends the SystemSpec, one compiled module per Aggregate and Service release, and one per selected named Agent. Cloud verifies the bearer secret and the registered System name. The CLI prints `Bundle received` once the returned SHA-256 digest matches the submitted bytes.
 
 ## Use the existing workspace checks
 
@@ -222,9 +224,9 @@ handoff. [Owner Chain reuse and handoff](/handbook/versioning-and-deployment#reu
 
 ## Send a Cloud build to a receipt endpoint
 
-Set `ZEROSPIN_CLOUD_URL` to your local bundle-receipt endpoint and run `zerospin cloud deploy` from the directory containing `zerospin.config.ts`. The CLI sends the encoded SystemSpec and the compiled JavaScript for every declared owner release and selected Agent. The self-hosted and Cloud commands use the same Vite+ compiler. Each Agent module contains its selected version and the owner release it declares.
+Set `ZEROSPIN_CLOUD_URL` to your Cloud bundle-receipt endpoint and `ZEROSPIN_SECRET_KEY` to your issued Instance secret, then run `zerospin cloud deploy` from the directory containing `zerospin.config.ts`. The CLI sends the encoded SystemSpec and the compiled JavaScript for every declared owner release and selected Agent. The self-hosted and Cloud commands use the same Vite+ compiler. Each Agent module contains its selected version and the owner release it declares.
 
-The command prints `Bundle received` after the endpoint returns the SHA-256 digest of the request bytes. A digest mismatch reports both values. This prototype ends at receipt.
+The command prints `Bundle received` after the endpoint returns the SHA-256 digest of the request bytes. A digest mismatch reports the SHA-256 digest computed by the CLI. This prototype ends at receipt.
 
 ## Clean disposable local storage
 
