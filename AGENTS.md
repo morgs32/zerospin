@@ -54,6 +54,8 @@ See the central [parallel-models skill](packages/sdk/skills/zerospin-parallel-mo
 
 ## Working rules
 
+- Create commands and call the applicable execute, push, or send API directly at the call site. Never wrap command creation or any of these calls in a helper. Follow this rule in implementation code, seeds, tests, documentation examples, and design snippets.
+
 - When handing off a pull request for review, mark it ready for review and
   wait for the Codex code review of the current head commit to finish.
 
@@ -70,8 +72,6 @@ See the central [parallel-models skill](packages/sdk/skills/zerospin-parallel-mo
 - In testing, always prefer concision over comprehensiveness: use the smallest set of meaningful tests that proves the required behavior and failure paths, rather than exhaustive coverage.
 
 - Method profiles (`*.profiles.ts`) contain exactly one representative success profile and one representative rejection profile when those outcomes exist. Keep canonical declarations, seed rows, and lazy setup returning the invocation in that file. Capture with `profileUtils.capture` and put outcome/span-tree inline snapshots in the sibling `*.profiles.spec.ts`. Captures retain the native Exit and Effect failure stacks; successful spans do not promise authored source fields. Use `--mode profile` for bounded, redacted argument/result snapshots. Do not catalogue every error code or input permutation.
-
-- Do not create test files, test fixtures, test/check runners, or their configuration unless the user explicitly requests them in this chat. Preserve existing Storybook stories, configuration, and supporting UI fixtures; they are exempt from this rule.
 
 - NEVER iterate a record with `for (const [key, value] of Object.entries(record))`, including `for (const [contractName, binding] of Object.entries(agent.contracts))`. Use `mapValues` from `es-toolkit` with `(value, key)` callbacks for record traversal and validation.
 

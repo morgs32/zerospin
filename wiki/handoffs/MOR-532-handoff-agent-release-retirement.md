@@ -4,6 +4,14 @@
 
 **Decision recorded in [MOR-532](https://linear.app/morganatwork/issue/MOR-532).** Registration permanently retires a removed or replaced Agent version. The current SystemSpec hash identifies the selection after restart. Each Chain admits the prior version until its own producer transition commits. The notes below record the earlier proposal.
 
+## November 29 review against independently deployed AgentWorkers
+
+1. **Review goal.** Trace who calls the Chain when an AgentWorker is added, replaced, or removed under [MOR-535](https://linear.app/morganatwork/issue/MOR-535). Use local commits `b10e84d` (MOR-532) and `3a2dc3d` (MOR-535) and the current checkout. The [per-Agent deployment handoff](2026-11-29-handoff-self-hosted-agent-workers.md) records the earlier design.
+2. **What changed since the discussion.** Both Chains now expose `transitionAgentNodeProducer({ agentName, agentVersion, active })`. The Chain transaction preserves progress on a repeated activation and rejects reactivation of a locally retired version. On removal, `beginInstallation(db, removedAgentVersion)` persists the version and stopping status before the RPC. Review how deployment supplies that version and reaches the Node on retry. [Chain transaction](../../packages/system-worker/src/agentNodeProducer/transitionAgentNodeProducerTx.ts) · [Agent Node runtime](../../packages/agent-worker/src/runtime/makeAgentNodeRuntime.ts)
+3. **Interface proposal to evaluate.** This conversation proposed `activateAgentVersion({ agentName, agentVersion })` and `retireAgentVersion({ agentName, agentVersion })`. Decide whether these calls clarify ownership and retry behavior in the deployed design. Morgan accepted the per-Chain admission cutoff. The method split remains a proposal. Browser Nodes have their own fixed binding per `nodeId` and resume through `registerNode()`.
+4. **Walk through a redeploy with two Agents.** Follow the Agent that changes and verify what happens to the other Agent’s Worker and checkpoint. Trace an old push on either side of the local Chain transition, interrupted activation after registration, and removal with a lost Chain reply. Identify which AgentWorker or retained deployment can finish pending removal and which durable fact makes each retry safe. [Deployment plan](../../packages/cli/src/deploy/utils/planAgentWorkers.ts) · [Deployment workflow](../architecture/SelfHostedDeployment.md)
+5. **Review deliverable.** Use `$codebase-design` to give Morgan a source-linked verdict on the proposed interface. Identify guarantees already implemented, concrete gaps, and the smallest warranted change. Distinguish source or test evidence from live deployment verification.
+
 ## Original goal
 
 Decide whether retiring an active Agent release should permanently close its command sequence. MOR-532 currently requires the Agent generation fence. Replacing it with `agentVersion` would change the release lifecycle and needs an explicit decision.

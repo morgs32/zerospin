@@ -7,13 +7,25 @@ updated: 2026-11-28
 
 ## Media Library (design)
 
-A Media Library is a named Service whose release owns file validation and R2 storage. The release declares its bucket binding, maximum file size, and accepted content types. `attachmentsV1.store({ file, assetId? })` returns the asset ID after creating the object or verifying that the supplied ID already holds identical bytes. Different bytes under that ID fail. An asset becomes a Team message attachment when the Team executes `sendMessage` and records its reference.
+In the agreed design, `@zerospin/media-library` is an app-side library for validating, storing, and serving files. Team Chatroom configures its bucket and drops the `attachments` Service registration. Alice has a private view in Zerospin of the asset IDs she owns, including uploads she has never attached to a message. The file bytes live in the app’s bucket. Implementation is pending.
 
-A local seed supplies a storage layer connected to the example’s Wrangler persistence directory. The Team Chatroom System GET action verifies the Clerk session. The addressed AggregateVersionRepo checks membership and the message attachment together. The action streams the authorized file using its configured R2 binding. The message’s `senderUserId` identifies its author. Upload authority and uploader attribution remain open for public browser uploads.
+A completed upload has two durable facts: the original bytes exist in the app’s bucket, and `registerAsset` has succeeded on the uploader’s User Aggregate. The upload endpoint returns the asset ID after both steps. A retry uses the same asset ID and can recover an identical stored file or an existing registration. The User Actor projection can sync the committed asset later.
+
+A user owns the original uploaded asset. In the agreed design, sending it to a Team makes a separate Team attachment. Current Team members can still open that attachment after the user deletes the original. The message references the Team copy, and `senderUserId` identifies the message author.
+
+Team Chatroom sends `sendMessage` through the member’s browser Aggregate Actor session. The sender may attach only originals they own. Reading a Team copy grants no permission to attach its ID to another message. The member can queue a message offline with asset IDs from completed uploads. A new file must finish uploading before it can be attached. On reconnect, the queued message reaches the addressed Team. Original command execution records the external work to copy each attachment.
+
+The message is visible when `AggregateVersionRepo` commits `sendMessage`. Each attachment starts pending. If the user deletes the original before the Team copy exists, the attachment may fail. The message and its other attachments stay visible. Once the Team copy exists, deleting the original has no effect on it. `AggregateVersionRepo` executes the continuation that marks the attachment ready or failed. Only ready attachments can be downloaded.
+
+A local seed supplies a storage layer connected to the example’s Wrangler persistence directory. In the agreed design, Team Chatroom’s app owns the attachment GET and verifies the Clerk session. The addressed AggregateVersionRepo checks membership and the message attachment together. The app streams the authorized file.
 
 ## Service contract extension
 
 A Service contract extension is server-only behavior that a Service release binds to an exact ordinary Service contract. On original execution, `ServiceVersionRepo` runs the extension after the shared program for every caller, including direct system calls. The extension can update Service-owned models, issue commands, and request external work through the same operation definitions as an ordinary Service contract. An extension failure rolls back both programs’ model changes and pending outbound work. A replaying Service release runs its own extension only when the originating Service release also declared one for that command. Replay does not dispatch outbound work again. Implementation is tracked in [MOR-518](https://linear.app/morganatwork/issue/MOR-518/add-server-only-service-contract-extensions).
+
+## Instance
+
+An Instance is one deployed copy of the whole authored System. In the agreed Cloud and self-hosted design, each Instance owns every deployed Worker, every Repo and Chain, and their durable state. Redeploying the same Instance preserves its `SYSTEM_REPO` namespace. Within that namespace, `getByName("system")` addresses its catalog. Two Instances can run identical compiled JavaScript and retain independent histories.
 
 ## Hosted on ZeroSpinner
 
@@ -577,6 +589,10 @@ candidate routing and durable-object assignment are separate. Deployment accepts
 once before promotion, then polls this read-only observation before initialization.
 
 - [`awaitSystemRepoVersion.ts`](../packages/cli/src/deploy/utils/awaitSystemRepoVersion.ts) — waits for post-promotion assignment without repeating acceptance.
+
+## Authored Aggregate query
+
+A named read declared in an Aggregate release’s `queries` map. It takes declared input and reads the addressed Aggregate instance’s models in that release’s `AggregateVersionRepo`. For example, `teamV1.queries.findMemberAttachment` checks membership and attachment existence for one Team. The app endpoint supplies the verified user ID and decides how to respond to the query outcome. [Team release](../examples/team-chatroom/src/zerospin/teamV1.ts)
 
 ## SystemApi
 
