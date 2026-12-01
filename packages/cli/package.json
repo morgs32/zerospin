@@ -1,6 +1,6 @@
 {
   "name": "@zerospin/cli",
-  "version": "1.0.0-alpha.11",
+  "version": "1.0.0-alpha.12",
   "private": false,
   "bin": {
     "zerospin": "./dist/cli.js"

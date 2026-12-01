@@ -1,3 +1,7 @@
+## 1.0.0-alpha.12
+
+The CLI and Cloud installer share the compiled InstanceWorker from `@zerospin/system-worker/InstanceWorker`. Cloud deploy now requires verified InstanceWorker installation. Hosted application release uploads and SystemSpec registration will follow.
+
 ## 1.0.0-alpha.11 (2026-11-23)
 
 - The System Worker package is now `@zerospin/system-worker`. Update direct imports and dependencies to the scoped name.

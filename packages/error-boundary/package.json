@@ -1,6 +1,6 @@
 {
   "name": "@zerospin/error-boundary",
-  "version": "1.0.0-alpha.11",
+  "version": "1.0.0-alpha.12",
   "private": false,
   "type": "module",
   "sideEffects": false,

@@ -1,6 +1,6 @@
 {
   "name": "@zerospin/react",
-  "version": "1.0.0-alpha.11",
+  "version": "1.0.0-alpha.12",
   "private": false,
   "description": "Zerospin React session hooks and shape-generated forms",
   "type": "module",
