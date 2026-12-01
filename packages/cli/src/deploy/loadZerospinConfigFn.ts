@@ -18,8 +18,8 @@ import { createJiti } from 'jiti';
 import { jitiAliasesFromTsconfigPaths } from './jitiAliasesFromTsconfigPaths.js';
 import {
   loadReleaseSources,
-  type ILoadedOwnerRelease,
   type ILoadedAgentRelease,
+  type ILoadedOwnerRelease,
 } from './loadReleaseSources.js';
 
 interface ILoadedZerospinProject {

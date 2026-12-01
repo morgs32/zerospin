@@ -24,7 +24,9 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { expect, it } from 'vitest';
 
+// oxlint-disable-next-line eslint/no-restricted-imports -- Exercise the Shopping release's actual cross-owner command declaration.
 import { userAggregateReleaseV1 } from '../../../../examples/shopping/src/zerospin/aggregates/user/userAggregateReleaseV1.ts';
+// oxlint-disable-next-line eslint/no-restricted-imports -- Exercise the Shopping release's actual cross-owner command declaration.
 import { promotionServiceReleaseV1 } from '../../../../examples/shopping/src/zerospin/services/promotion/promotionServiceReleaseV1.ts';
 import {
   validateNativeAggregateAdmission,
@@ -454,8 +456,9 @@ it("admits Shopping's frozen commitPromotion once when AggregateChain repeats de
       });
     }),
   );
-  if (recorded.type !== 'service')
+  if (recorded.type !== 'service') {
     throw new Error('Expected a Service command');
+  }
   const command = recorded.command;
   expect(command).toMatchObject({
     serviceName: 'promotion',

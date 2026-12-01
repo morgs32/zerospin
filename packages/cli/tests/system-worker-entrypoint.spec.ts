@@ -1,7 +1,7 @@
 import { build } from 'esbuild';
 import { expect, it } from 'vitest';
 
-import { makeSystemWorkerEntrypoint } from '../src/deploy/utils/makeSystemWorkerEntrypoint.ts';
+import { makeSystemWorkerEntrypoint } from '../dist/deploy/utils/makeSystemWorkerEntrypoint.js';
 
 it('bundles the serving entrypoint with only the framework and System snapshot', async () => {
   const result = await build({

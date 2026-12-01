@@ -36,12 +36,14 @@ async function namedImports(modulePath: string) {
     if (
       !ts.isImportDeclaration(statement) ||
       !ts.isStringLiteral(statement.moduleSpecifier)
-    )
+    ) {
       return [];
+    }
     const clause = statement.importClause;
     const bindings = clause?.namedBindings;
-    if (clause?.isTypeOnly || !bindings || !ts.isNamedImports(bindings))
+    if (clause?.isTypeOnly || !bindings || !ts.isNamedImports(bindings)) {
       return [];
+    }
     const specifier = statement.moduleSpecifier.text;
     if (isBuiltin(specifier)) return [];
     return bindings.elements
@@ -64,8 +66,9 @@ export async function loadReleaseSources(props: {
   if (
     !Object.keys(system.aggregates).length &&
     !Object.keys(system.services).length
-  )
+  ) {
     return { ownerReleases: [], agentReleases: [] };
+  }
   let systemPath: string | undefined;
   for (const entry of await namedImports(configPath)) {
     if (entry.exportName !== 'system') continue;
@@ -80,11 +83,12 @@ export async function loadReleaseSources(props: {
       break;
     }
   }
-  if (!systemPath)
+  if (!systemPath) {
     throw makeZerospinError({
       code: 'deploy-invalid-config',
       message: `Import the configured System as a named system export in ${configPath}.`,
     });
+  }
   const sources = new Map<unknown, IReleaseSource>();
   for (const { specifier, exportName } of await namedImports(systemPath)) {
     const modulePath = resolveModule(specifier, systemPath);
@@ -102,11 +106,12 @@ export async function loadReleaseSources(props: {
   }
   function requireSource(release: unknown, identity: string) {
     const source = sources.get(release);
-    if (!source)
+    if (!source) {
       throw makeZerospinError({
         code: 'zerospin-release-source-missing',
         message: `Import the registered release ${identity} as a named export in ${systemPath}.`,
       });
+    }
     return source;
   }
   const ownerReleases: ILoadedOwnerRelease[] = [];

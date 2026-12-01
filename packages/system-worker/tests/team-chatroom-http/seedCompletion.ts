@@ -11,8 +11,9 @@ import { getInstanceSystemId } from '../../src/workerConfiguration/getInstanceSy
 import { teamV1 } from './system.ts';
 
 it('reports the failed welcome file after foreground continuations and retains the successful send', async () => {
-  if (!env.ZEROSPIN_SECRET_KEY)
+  if (!env.ZEROSPIN_SECRET_KEY) {
     throw new Error('Fixture Instance secret is missing');
+  }
   const url = 'https://api.team-chatroom.zerospin.localhost';
   const instance = createServerClient({
     url,

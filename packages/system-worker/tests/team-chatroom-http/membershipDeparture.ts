@@ -13,8 +13,9 @@ import { getInstanceSystemId } from '../../src/workerConfiguration/getInstanceSy
 import { teamV1, userV1 } from './system.ts';
 
 it('finishes a committed message copy after the sender leaves the Team', async () => {
-  if (!env.ZEROSPIN_SECRET_KEY)
+  if (!env.ZEROSPIN_SECRET_KEY) {
     throw new Error('Fixture Instance secret is missing');
+  }
   const teamId = 'departure',
     userId = 'leaving-member',
     assetId = 'before-departure';
