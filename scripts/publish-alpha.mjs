@@ -38,7 +38,6 @@ const commit = execFileSync('git', ['rev-parse', 'HEAD'], {
 }).trim();
 const group = readReleaseGroup();
 const version = group.version;
-const stagingTag = `staging-${commit.slice(0, 12)}`;
 
 function tarballPath(name) {
   return join(
@@ -177,7 +176,7 @@ async function stage(packages) {
         'publish',
         tarballPath(name),
         '--access=public',
-        `--tag=${stagingTag}`,
+        '--tag=alpha-pending',
         '--ignore-scripts',
         '--loglevel=warn',
       ]);
@@ -252,22 +251,19 @@ async function promote(packages) {
     console.log(
       `Skipping ${version}: ${newer.name}@alpha already resolves to ${newer.tags.alpha}.`,
     );
-  } else {
-    for (const { name, tags } of members) {
-      if (tags.alpha !== version)
-        npm(['dist-tag', 'add', `${name}@${version}`, 'alpha']);
-    }
-    const confirmed = await publishedGroup(packages);
-    for (const { name, tags } of confirmed) {
-      if (tags.alpha !== version)
-        throw new Error(
-          `${name}@alpha resolves to ${tags.alpha}; expected ${version}.`,
-        );
-      console.log(`${name}@alpha = ${version}`);
-    }
+    return;
   }
   for (const { name, tags } of members) {
-    if (tags[stagingTag] === version) npm(['dist-tag', 'rm', name, stagingTag]);
+    if (tags.alpha !== version)
+      npm(['dist-tag', 'add', `${name}@${version}`, 'alpha']);
+  }
+  const confirmed = await publishedGroup(packages);
+  for (const { name, tags } of confirmed) {
+    if (tags.alpha !== version)
+      throw new Error(
+        `${name}@alpha resolves to ${tags.alpha}; expected ${version}.`,
+      );
+    console.log(`${name}@alpha = ${version}`);
   }
 }
 

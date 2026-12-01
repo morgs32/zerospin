@@ -132,11 +132,12 @@ then commit them together.
 On a push to `main`, GitHub Actions tests each commit that introduces a
 group version and retains that commit's tarballs and SHA-512 integrities
 in the CI run. After required CI passes, it uploads the exact tarballs under
-a temporary tag. In an empty project it installs the exact SDK and CLI from
+the reusable `alpha-pending` tag. In an empty project it installs the exact SDK and CLI from
 public npm, imports `makeSystem` and runs the installed `zerospin --help`.
 Successful verification enables the serialized promotion job. npm updates
 one package at a time. The job reads all `alpha` tags before changing any
-and confirms them afterward. Ordinary pushes run CI without publishing.
+and confirms them afterward. Each new release reuses `alpha-pending`.
+Ordinary pushes run CI without publishing.
 
 Configure the GitHub Actions environment `npm-alpha` for the `main` branch
 with an `NPM_TOKEN` secret authorized to publish and manage dist-tags for
@@ -146,7 +147,7 @@ For an interrupted upload or promotion, rerun failed jobs in the original CI
 run. Matching tarballs are skipped, missing versions are uploaded, and a newer
 `alpha` on any member prevents an older run from moving tags backward. An
 integrity conflict or loss of the original tarballs requires a fresh group
-version. A failed consumer check leaves the previous tags in place. For live
+version. A failed consumer check leaves the previous `alpha` tags in place. For live
 acceptance, record the passing run, exact package versions, startup checks
 and tag readback on [MOR-531](https://linear.app/morganatwork/issue/MOR-531)
 when the next intended alpha is published.
