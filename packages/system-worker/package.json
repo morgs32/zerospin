@@ -4,7 +4,8 @@
   "private": false,
   "files": [
     "dist",
-    "src"
+    "src",
+    "InstanceWorker.d.ts"
   ],
   "description": "Zerospin internal APIs (merged library)",
   "type": "module",
@@ -660,11 +661,15 @@
       "workerd": "./src/ownerOperations/validateReleaseAdmission.ts",
       "import": "./src/ownerOperations/validateReleaseAdmission.ts",
       "default": "./src/ownerOperations/validateReleaseAdmission.ts"
+    },
+    "./InstanceWorker": {
+      "types": "./InstanceWorker.d.ts",
+      "default": "./dist/InstanceWorker.mjs"
     }
   },
   "scripts": {
     "clean": "rimraf dist tsconfig.tsbuildinfo",
-    "lib": "pnpm run clean && tsc -b tsconfig.json --emitDeclarationOnly",
+    "lib": "pnpm run clean && tsc -b tsconfig.json --emitDeclarationOnly && node build-instance-worker.mjs",
     "ts": "tsc -p tsconfig.json --noEmit",
     "types": "wrangler types -c ./wrangler.jsonc --include-env=false",
     "lint": "oxlint . --format stylish"

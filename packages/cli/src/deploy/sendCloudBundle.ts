@@ -7,6 +7,7 @@ import type { ISystemSpec } from '@zerospin/core/system/types';
 import type { IDeploymentAgent } from './utils/planAgentWorkers.js';
 
 export interface ICloudBundle {
+  bundleVersion: number;
   systemSpec: ISystemSpec;
   modules: readonly ((IOwnerRelease | IDeploymentAgent) & {
     javascript: string;
@@ -34,6 +35,12 @@ export async function sendCloudBundle(
     );
   });
   if (!response.ok) {
+    const detail = await response.text().catch(() => '');
+    const safe =
+      /^(?:Instance Worker installation unconfirmed\.|Installed Instance Worker requires a runtime upgrade\.|Unsupported bundle version\. Accepted: [0-9, ]+|(?:SYSTEM_REPO|AGGREGATE_CHAIN|SERVICE_CHAIN) expected [a-zA-Z0-9_/-]+, observed [a-zA-Z0-9_/-]+)$/.test(
+        detail,
+      ) && !/(?:sk_|pk_|Bearer )/.test(detail);
+    if (safe) throw new Error(detail);
     throw new Error(
       `Cloud bundle submission failed with HTTP ${response.status}.`,
     );
@@ -48,5 +55,13 @@ export async function sendCloudBundle(
   }
   if (sent !== received) {
     throw new Error(`Cloud bundle digest mismatch: sent ${sent}.`);
+  }
+  if (
+    !reply ||
+    typeof reply !== 'object' ||
+    !('installation' in reply) ||
+    reply.installation !== 'verified'
+  ) {
+    throw new Error('Cloud did not verify the Instance Worker installation.');
   }
 }

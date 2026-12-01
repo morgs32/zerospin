@@ -106,7 +106,11 @@ export const deployCloud = Effect.fn('deployCloud')(function* (cwd: string) {
           });
           modules.push({ ...selection, javascript });
         }
-        await sendCloudBundle(url, { systemSpec, modules }, secretKey);
+        await sendCloudBundle(
+          url,
+          { bundleVersion: 1, systemSpec, modules },
+          secretKey,
+        );
       } finally {
         await fs.rm(directory, { recursive: true, force: true });
       }

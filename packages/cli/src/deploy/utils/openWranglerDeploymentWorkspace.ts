@@ -4,6 +4,7 @@ import path from 'node:path';
 
 import { makeZerospinError, prettyUnknownFailure } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
+import { javascript } from '@zerospin/system-worker/InstanceWorker';
 import * as Effect from 'effect/Effect';
 
 import type {
@@ -63,14 +64,27 @@ export const openWranglerDeploymentWorkspace = makeFn(
     Object.keys(project.telemetrySecrets).length === 0
       ? undefined
       : path.join(directory, 'owner-telemetry-secrets.json');
-  const stableEntry = path.join(directory, 'SystemWorker.mjs');
-  const stableSpec = path.join(directory, 'system-spec.txt');
+  const moduleDirectory = path.join(directory, 'instance');
+  const stableEntry = path.join(moduleDirectory, 'SystemWorker.mjs');
+  const stableSpec = path.join(moduleDirectory, 'system-spec.txt');
   const { generatedConfig, systemSpec } = project;
+  // Keep the framework module byte-identical while Wrangler bundles the authored shim.
+  const sharedModuleRule = {
+    type: 'ESModule',
+    globs: ['InstanceWorker.mjs'],
+    fallthrough: true,
+  };
+  const packageConfig = {
+    ...generatedConfig,
+    base_dir: moduleDirectory,
+    rules: [sharedModuleRule],
+    find_additional_modules: true,
+  };
   const workspace: IWranglerDeploymentWorkspace = {
     project: {
       ...project,
       generatedConfig: {
-        ...generatedConfig,
+        ...packageConfig,
         main: stableEntry,
         preserve_file_names: true,
         minify: true,
@@ -92,6 +106,7 @@ export const openWranglerDeploymentWorkspace = makeFn(
   };
   yield* Effect.tryPromise({
     try: async () => {
+      await fs.mkdir(moduleDirectory);
       await Promise.all([
         fs.writeFile(
           workspace.configPath,
@@ -109,8 +124,12 @@ export const openWranglerDeploymentWorkspace = makeFn(
         ),
         fs.writeFile(workspace.envFilePath, '', { mode: 0o600 }),
         fs.writeFile(
+          path.join(moduleDirectory, 'InstanceWorker.mjs'),
+          javascript,
+        ),
+        fs.writeFile(
           stableEntry,
-          makeSystemWorkerEntrypoint(generatedConfig.main),
+          makeSystemWorkerEntrypoint('./InstanceWorker.mjs', true),
           { mode: 0o600 },
         ),
         fs.writeFile(

@@ -6,6 +6,7 @@ import { sendCloudBundle } from '../dist/deploy/sendCloudBundle.js';
 
 const url = new URL('https://cloud.zerospin.localhost/api/deploy');
 const bundle = {
+  bundleVersion: 1,
   systemSpec: {
     systemName: 'shopping',
     aggregates: {},
@@ -30,6 +31,7 @@ it('authenticates the submission and verifies the receipt for the bundle bytes',
     const body = await request.text();
     expect(body === JSON.stringify(bundle)).toBe(true);
     return Response.json({
+      installation: 'verified',
       sha256: createHash('sha256').update(body).digest('hex'),
     });
   });
@@ -56,4 +58,14 @@ it('authenticates the submission and verifies the receipt for the bundle bytes',
         'Cloud bundle receipt is missing a valid SHA-256 digest.',
   );
   expect(rejectedSafely).toBe(true);
+});
+
+it('rejects a matching digest from a receipt-only server', async () => {
+  const sha256 = createHash('sha256')
+    .update(JSON.stringify(bundle))
+    .digest('hex');
+  vi.stubGlobal('fetch', async () => Response.json({ sha256 }));
+  await expect(sendCloudBundle(url, bundle, 'test')).rejects.toThrow(
+    'installation',
+  );
 });
