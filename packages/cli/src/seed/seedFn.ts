@@ -23,13 +23,7 @@ export const seedFn = Effect.fn('seedFn')(function* (props: {
   cwd?: string;
 }): Effect.fn.Return<void, IAnyError, FileSystem.FileSystem | Path.Path> {
   const { cwd = process.cwd(), filePath } = props;
-  const { zerospinApiUrl: defaultApiUrl, zerospinSecretKey } =
-    yield* loadConfigFn(cwd);
-  const zerospinApiUrl =
-    process.env['ZEROSPIN_API_URL'] ??
-    process.env['VITE_ZEROSPIN_API_URL'] ??
-    process.env['NEXT_PUBLIC_ZEROSPIN_API_URL'] ??
-    defaultApiUrl;
+  const { zerospinSystemUrl, zerospinSecretKey } = yield* loadConfigFn(cwd);
   const path = yield* Path.Path;
   const fs = yield* FileSystem.FileSystem;
   const modulePath = path.resolve(cwd, filePath);
@@ -82,7 +76,7 @@ export const seedFn = Effect.fn('seedFn')(function* (props: {
           }),
     ),
   );
-  const rpc = yield* getApi<ISystemGatewayRpc>(zerospinApiUrl)(gateway =>
+  const rpc = yield* getApi<ISystemGatewayRpc>(zerospinSystemUrl)(gateway =>
     gateway.getSystemApi({ zerospinSecretKey }),
   );
   yield* Effect.suspend(() => {
@@ -100,7 +94,7 @@ export const seedFn = Effect.fn('seedFn')(function* (props: {
       Effect.fail(
         makeZerospinError({
           code: 'seed-submit-failed',
-          message: `Failed to run seeds against ${zerospinApiUrl}.`,
+          message: `Failed to run seeds against ${zerospinSystemUrl}.`,
           cause: prettyUnknownFailure(cause),
         }),
       ),

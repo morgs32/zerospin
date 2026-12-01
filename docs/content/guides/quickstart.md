@@ -23,7 +23,7 @@ pnpm install --frozen-lockfile
 cp examples/tic-tac-toe/.env.example examples/tic-tac-toe/.env.local
 ```
 
-The second install links the built workspace CLI executable on a fresh checkout. Review `examples/tic-tac-toe/.env.local`: `VITE_ZEROSPIN_API_URL` addresses the local backend and `VITE_ZEROSPIN_PUBLISHABLE_KEY` is the local publishable key. The example template supplies development defaults. Never put a secret key in a `VITE_` variable.
+The second install links the built workspace CLI executable on a fresh checkout. Review `examples/tic-tac-toe/.env.local`: `VITE_ZEROSPIN_SYSTEM_URL` addresses the local backend and `VITE_ZEROSPIN_PUBLISHABLE_KEY` is the local publishable key. The example template supplies development defaults. Never put a secret key in a `VITE_` variable.
 
 Before running the app, check the current example and its dependency build:
 

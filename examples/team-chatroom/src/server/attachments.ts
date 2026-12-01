@@ -30,7 +30,7 @@ export async function getTeamAttachment(
     if (!userId) return new Response(null, { status: 401, headers });
     const config = instanceSettings(env.bindings);
     const instance = createServerClient({
-      url: config.ZEROSPIN_API_URL,
+      url: config.ZEROSPIN_SYSTEM_URL,
       secretKey: config.ZEROSPIN_SECRET_KEY,
     });
     const team = await instance.getAggregateApi(teamV1, params.teamId);
@@ -91,7 +91,7 @@ export async function uploadPersonalAsset(
           Layer.mergeAll(
             env.storage,
             Layer.succeed(SecretKey, Redacted.make(config.ZEROSPIN_SECRET_KEY)),
-            Layer.succeed(ZerospinApiUrl, config.ZEROSPIN_API_URL),
+            Layer.succeed(ZerospinApiUrl, config.ZEROSPIN_SYSTEM_URL),
           ),
         ),
       ),

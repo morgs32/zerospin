@@ -72,7 +72,7 @@ export const seeds: ISeedProgram = api =>
     }
     const config = instanceSettings(process.env);
     const instance = createServerClient({
-      url: config.ZEROSPIN_API_URL,
+      url: config.ZEROSPIN_SYSTEM_URL,
       secretKey: config.ZEROSPIN_SECRET_KEY,
     });
     const team = instance.getAggregateApi(teamV1, 'red');

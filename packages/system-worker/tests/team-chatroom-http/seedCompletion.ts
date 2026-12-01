@@ -26,7 +26,7 @@ it('reports the failed welcome file after foreground continuations and retains t
   );
   vi.stubEnv('TEAM_RED_CLERK_USER_ID', 'user_alice');
   vi.stubEnv('TEAM_BLUE_CLERK_USER_ID', 'user_bob');
-  vi.stubEnv('ZEROSPIN_API_URL', url);
+  vi.stubEnv('ZEROSPIN_SYSTEM_URL', url);
   vi.stubEnv('ZEROSPIN_SECRET_KEY', env.ZEROSPIN_SECRET_KEY);
   // workerd provides the real fixture bucket. The two Node filesystem reads supply its sample files.
   vi.doMock('@zerospin/media-library/local', () => ({

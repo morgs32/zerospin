@@ -9,7 +9,7 @@ import { loadZerospinConfigFn } from './loadZerospinConfigFn.js';
 
 export type ILoadConfigResults = {
   zerospinSecretKey: string;
-  zerospinApiUrl: string;
+  zerospinSystemUrl: string;
   config: ISystemConfig;
 };
 
@@ -37,14 +37,22 @@ export const loadConfigFn = Effect.fn('loadConfigFn')(function* (
       }),
     );
   }
-  const zerospinApiUrl =
-    process.env['ZEROSPIN_API_URL'] ?? 'https://api.zerospin.dev';
+  const zerospinSystemUrl =
+    process.env['ZEROSPIN_SYSTEM_URL']?.trim() ||
+    process.env['VITE_ZEROSPIN_SYSTEM_URL']?.trim() ||
+    process.env['NEXT_PUBLIC_ZEROSPIN_SYSTEM_URL']?.trim();
+  if (!zerospinSystemUrl) {
+    return yield* makeZerospinError({
+      code: 'deploy-missing-env',
+      message: 'Set ZEROSPIN_SYSTEM_URL to the running System before seeding.',
+    });
+  }
 
   const config = yield* loadZerospinConfigFn(cwd);
 
   const results: ILoadConfigResults = {
     zerospinSecretKey,
-    zerospinApiUrl,
+    zerospinSystemUrl,
     config,
   };
 

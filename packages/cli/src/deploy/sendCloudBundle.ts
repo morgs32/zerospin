@@ -15,13 +15,13 @@ export interface ICloudBundle {
 }
 
 export async function sendCloudBundle(
-  url: URL,
+  deployUrl: URL,
   bundle: ICloudBundle,
   secretKey: string,
 ) {
   const body = Buffer.from(JSON.stringify(bundle));
   const sent = createHash('sha256').update(body).digest('hex');
-  const response = await fetch(url, {
+  const response = await fetch(deployUrl, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',

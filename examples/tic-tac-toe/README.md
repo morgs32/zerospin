@@ -165,10 +165,10 @@ xcodebuild test \
   -destination "platform=iOS Simulator,id=$IOS_VERIFICATION_SIMULATOR_ID" \
   -parallel-testing-enabled NO \
   -resultBundlePath "$(mktemp -d)/TicTacToe.xcresult" \
-  CODE_SIGNING_ALLOWED=NO ZEROSPIN_API_URL=http://127.0.0.1:14613
+  CODE_SIGNING_ALLOWED=NO ZEROSPIN_SYSTEM_URL=http://127.0.0.1:14613
 ```
 
-The `ZEROSPIN_API_URL` build setting configures the existing Bundle API URL;
+The `ZEROSPIN_SYSTEM_URL` build setting configures the existing Bundle API URL;
 ordinary app builds retain `http://localhost:12003`.
 
 ## Declaration Board

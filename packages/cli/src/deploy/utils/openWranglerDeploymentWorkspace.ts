@@ -53,6 +53,7 @@ export const openWranglerDeploymentWorkspace = makeFn(
   const environment = { ...process.env };
   for (const key of [
     'ZEROSPIN_API_URL',
+    'ZEROSPIN_SYSTEM_URL',
     'ZEROSPIN_PUBLISHABLE_KEY',
     'ZEROSPIN_SECRET_KEY',
     'CLERK_JWT_KEY',

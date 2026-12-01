@@ -148,7 +148,7 @@ For a local seed, start `zerospin dev` and set these values in the project’s
 Zerospin backend.
 
 ```dotenv
-ZEROSPIN_API_URL=<local-backend-url>
+ZEROSPIN_SYSTEM_URL=<local-backend-url>
 ZEROSPIN_SECRET_KEY=sk_dev
 ```
 
@@ -208,9 +208,10 @@ environment intentionally.
 | Variable or requirement                                 | Used for                                                                     |
 | ------------------------------------------------------- | ---------------------------------------------------------------------------- |
 | `ZEROSPIN_SECRET_KEY`                                   | Required by deploy and seed config loading; keep server-side                 |
-| `ZEROSPIN_API_URL`                                      | API endpoint for server CLI commands; defaults to `https://api.zerospin.dev` |
+| `ZEROSPIN_API_URL` | Cloud API base for `cloud deploy`. Defaults to `https://api.zerospin.dev`. |
+| `ZEROSPIN_SYSTEM_URL` | Runtime gateway for trusted calls and seed. |
 | `ZEROSPIN_PORT`                                         | Local backend port when `dev --port` is omitted                              |
-| `VITE_ZEROSPIN_API_URL`, `NEXT_PUBLIC_ZEROSPIN_API_URL` | Seed endpoint overrides after `ZEROSPIN_API_URL`, where configured           |
+| `VITE_ZEROSPIN_SYSTEM_URL`, `NEXT_PUBLIC_ZEROSPIN_SYSTEM_URL` | Seed endpoint overrides after `ZEROSPIN_SYSTEM_URL`, where configured           |
 | Wrangler/Cloudflare authentication                      | Uploads and traffic changes from the laptop                                  |
 | Browser publishable key and API URL                     | Separate frontend connection configuration, not a secret-key replacement     |
 

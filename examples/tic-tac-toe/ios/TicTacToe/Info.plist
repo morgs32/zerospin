@@ -9,7 +9,7 @@
 <key>CFBundleShortVersionString</key><string>1.0</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>UILaunchScreen</key><dict/>
-<key>ZerospinAPIURL</key><string>$(ZEROSPIN_API_URL)</string>
+<key>ZerospinAPIURL</key><string>$(ZEROSPIN_SYSTEM_URL)</string>
 <key>ZerospinPublishableKey</key><string>pk_local</string>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict></plist>

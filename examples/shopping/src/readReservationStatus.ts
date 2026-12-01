@@ -58,7 +58,7 @@ export async function readReservationStatus(request: Request, id: string) {
     Effect.result(
       Effect.gen(function* () {
         const actor = yield* getApi<GatewayApi>(
-          import.meta.env.VITE_ZEROSPIN_API_URL,
+          import.meta.env.VITE_ZEROSPIN_SYSTEM_URL,
         )(api =>
           api
             .service({
