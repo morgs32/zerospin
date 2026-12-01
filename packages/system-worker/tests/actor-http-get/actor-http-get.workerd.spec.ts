@@ -3,7 +3,7 @@ import { prefixId } from '@zerospin/sdk/browser';
 import { SELF } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
-import { beforeAll, expect, it } from 'vitest';
+import { beforeAll, expect, it, vi } from 'vitest';
 
 import { getNativeSystemApi } from '../../src/getNativeSystemApi/getNativeSystemApi.ts';
 
@@ -56,6 +56,27 @@ it('denies signed-out, invalid, and expired sessions before opening the Media Li
   ]) {
     await expectDenied(teamFile('red', session), 401);
   }
+});
+
+it('rejects a nonmember before resolving the R2 bucket', async () => {
+  const route = teamV1.actors.teamMember.http?.match(
+    'GET',
+    'https://team-chat.zerospin.localhost/files/sample.txt',
+  );
+  if (!route) throw new Error('Team file GET missing');
+  const bucket = vi.fn();
+  const response = await route.data({
+    params: route.params,
+    request: teamFile('red', env.TEST_CLERK_SESSIONS.bob),
+    db: { models: teamV1.models, read: () => Effect.succeed(undefined) },
+    env: {
+      get PUBLIC_FILES() {
+        return bucket();
+      },
+    },
+  });
+  expect(response.status).toBe(404);
+  expect(bucket).not.toHaveBeenCalled();
 });
 
 it('streams a sent message’s attachment only to current members of the addressed Team', async () => {

@@ -22,7 +22,7 @@ export interface IMediaBucket {
 export class MediaLibraryStorage extends Context.Service<
   MediaLibraryStorage,
   object
->()('@zerospin/media-library/Storage') {}
+>()('MediaLibraryStorage') {}
 
 export function mediaLibraryStorage(env: object) {
   return Layer.succeed(MediaLibraryStorage, env);

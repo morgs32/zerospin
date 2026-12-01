@@ -25,17 +25,27 @@ export async function readUpload(
   if (!request.body) throw new MediaInputError('Expected a file', 400);
   const reader = request.body.getReader();
   let size = 0;
-  const chunks: Uint8Array<ArrayBuffer>[] = [];
+  let bytes = new Uint8Array(0);
   try {
     for (;;) {
       const next = await reader.read();
       if (next.done) break;
-      size += next.value.byteLength;
-      if (size > limit) {
+      const required = size + next.value.byteLength;
+      if (required > limit) {
         await reader.cancel();
         throw new MediaInputError('Upload body too large', 413);
       }
-      chunks.push(new Uint8Array(next.value));
+      if (required > bytes.length) {
+        const capacity = Math.min(
+          limit,
+          Math.max(4096, required, bytes.length * 2),
+        );
+        const grown = new Uint8Array(capacity);
+        grown.set(bytes.subarray(0, size));
+        bytes = grown;
+      }
+      bytes.set(next.value, size);
+      size = required;
     }
   } finally {
     reader.releaseLock();
@@ -43,7 +53,7 @@ export async function readUpload(
 
   let form: FormData;
   try {
-    form = await new Response(new Blob(chunks), {
+    form = await new Response(bytes.subarray(0, size), {
       headers: { 'Content-Type': contentType },
     }).formData();
   } catch {
