@@ -131,7 +131,5 @@ jobs:
     needs: [checks, swift]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.checks.outputs.version != ''
     uses: ./.github/workflows/publish-alpha.yml
-    secrets:
-      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
     with:
       commit: ${{ inputs.commit }}
