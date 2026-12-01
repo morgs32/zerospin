@@ -130,7 +130,7 @@ Pass the stable user ID and credential callback to the connected-user provider. 
 
 `dispose()` releases the facade. To clear the saved user and revoke every offline resume reference for the origin, call `clearConnectedUser()`.
 
-A standalone session has local claims, backup identity, and optional seeded resources. Its `reset()` clears its standalone state and fences the earlier Node incarnation, including pending journal recovery. It has no server admission or server-confirmed execution. Aggregate and Service Agents execute on backend Nodes. Studio displays their declarations and Repo tables. [Studio guide](/guides/studio#inspect-an-agent)
+A standalone session has local claims, backup identity, and optional seeded resources. Its `reset()` clears its standalone state and fences the earlier Node incarnation, including pending journal recovery. It has no server admission or server-confirmed execution. Aggregate and Service Agents execute on backend Nodes. Local Studio displays their authored declarations. [Studio guide](/guides/studio#inspect-an-agent)
 
 Connected Aggregate and Service sessions recover retained-state and unexpected
 startup/synchronization failures in production and development. One bounded cycle

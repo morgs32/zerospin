@@ -3161,7 +3161,7 @@ Agent Repo identity omits release versions. Its installed checkpoint and pending
 command rows retain exact owner and Agent versions. Removal and replacement abandon the retired installation’s pending deliveries.
 The owner Chain retains admitted commands and checks the locally installed Agent version before acknowledging each push.
 
-Studio displays Agent declarations and exposes Repo table inspection. Shopping's reservations Agent rebuilds keyed
+Local Studio displays authored Agent declarations. Shopping's reservations Agent rebuilds keyed
 wakes from confirmed selected rows and refreshes them as selected history changes. Its wake callback stages the granted reservation release command.
 
 - [Agent declarations](../../packages/core/src/agent/compileAgentRelease.ts)
