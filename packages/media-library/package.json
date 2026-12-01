@@ -1,0 +1,25 @@
+{
+  "name": "@zerospin/media-library",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "exports": {
+    "./browser": {
+      "types": "./dist/browser.d.ts",
+      "import": "./dist/browser.js"
+    },
+    "./server": {
+      "types": "./dist/server.d.ts",
+      "import": "./dist/server.js"
+    }
+  },
+  "scripts": {
+    "lib": "tsc -b tsconfig.json"
+  },
+  "dependencies": {
+    "@zerospin/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^25.6.2"
+  }
+}

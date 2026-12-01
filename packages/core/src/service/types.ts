@@ -43,6 +43,10 @@ export type IServiceRelease<
   readonly external: Readonly<EXTERNAL>;
 } & HISTORY;
 export type IAnyServiceRelease = {
+  readonly mediaLibrary?: {
+    readonly bucketBinding: string;
+    readonly cacheControl?: string;
+  };
   readonly extensions: Readonly<Record<string, IServiceContractExtension>>;
   readonly actors: Readonly<Record<string, IAnyServiceActorRelease>>;
   readonly layer?: IOwnerReleaseLayer;

@@ -33,8 +33,8 @@ import {
 import {
   encodeReplayPreparation,
   handleOwnerReleaseRequest,
-  readOwnerReleaseIdentity,
   readOwnerReleaseDeclaration,
+  readOwnerReleaseIdentity,
 } from './OwnerReleaseWorker.js';
 
 export type { IOwnerReleaseWorkerConfig } from './ownerReleaseRuntime.js';

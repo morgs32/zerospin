@@ -10,4 +10,4 @@ export const avatarV1 = sdk.makeModelVersion(
     indexes: [],
   },
 );
-export const avatarId = 'avt_current';
+export const avatarId = sdk.prefixId(avatarV1, 'current');

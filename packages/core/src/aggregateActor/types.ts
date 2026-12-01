@@ -1,6 +1,7 @@
 import type { IAnyError } from '@zerospin/error';
 import type { Effect } from 'effect';
 
+import type { ICapturedActorHttp } from '../actorHttp/captureActorHttp.ts';
 import type { ICommandOutcome } from '../contracts/CommandOutcomeSchema.ts';
 import type { IAggregateContracts, ICommand } from '../contracts/types.ts';
 import type { IDb } from '../drizzle/types.ts';
@@ -35,6 +36,7 @@ export type IAggregateActorAuthorization<
 
 export type IAnyAggregateActorRelease = {
   readonly kind: 'aggregate';
+  readonly http?: ICapturedActorHttp;
   readonly name: string;
   readonly version: number;
   readonly db: IAnyQueryDbVersion;
