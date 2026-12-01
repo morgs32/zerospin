@@ -18,26 +18,32 @@ export async function sendCloudBundle(
   deployUrl: URL,
   bundle: ICloudBundle,
   secretKey: string,
+  attemptId: string,
 ) {
   const body = Buffer.from(JSON.stringify(bundle));
   const sent = createHash('sha256').update(body).digest('hex');
-  const response = await fetch(deployUrl, {
+  const options: RequestInit = {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
+      'Idempotency-Key': attemptId,
       Authorization: 'Bearer ' + secretKey,
     },
     body,
-    redirect: 'error',
-  }).catch(() => {
-    throw new Error(
-      'Cloud bundle submission failed before receiving a response.',
-    );
-  });
+    redirect: 'manual',
+  };
+  // Cloud may have accepted the first POST even when the reply was lost.
+  const response = await fetch(deployUrl, options)
+    .catch(() => fetch(deployUrl, options))
+    .catch(() => {
+      throw new Error(
+        'Cloud bundle submission failed before receiving a response.',
+      );
+    });
   if (!response.ok) {
     const detail = await response.text().catch(() => '');
     const safe =
-      /^(?:Instance Worker installation unconfirmed\.|Installed Instance Worker requires a runtime upgrade\.|Unsupported bundle version\. Accepted: [0-9, ]+|(?:SYSTEM_REPO|AGGREGATE_CHAIN|SERVICE_CHAIN) expected [a-zA-Z0-9_/-]+, observed [a-zA-Z0-9_/-]+)$/.test(
+      /^(?:Instance Worker installation unconfirmed\.|Cloudflare rejected the Instance Worker upload \(HTTP (?:400|401|403|413|422)\)\.|Installed Instance Worker requires a runtime upgrade\.|Unsupported bundle version\. Accepted: [0-9, ]+|(?:SYSTEM_REPO|AGGREGATE_CHAIN|SERVICE_CHAIN) expected [a-zA-Z0-9_/-]+, observed [a-zA-Z0-9_/-]+)$/.test(
         detail,
       ) && !/(?:sk_|pk_|Bearer )/.test(detail);
     if (safe) throw new Error(detail);
