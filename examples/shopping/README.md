@@ -81,12 +81,12 @@ cart models. `user@2` branches from `user@1`, and `user@3` rebuilds from
    pnpm zerospin:dev
    ```
 
-2. In a second terminal in `examples/shopping`, set `ZEROSPIN_API_URL` to the
+2. In a second terminal in `examples/shopping`, set `ZEROSPIN_SYSTEM_URL` to the
    Shopping backend URL printed by that process. Run the following command once
    after the backend reports ready.
 
    ```sh
-   ZEROSPIN_API_URL="${ZEROSPIN_API_URL:?Set the local Shopping backend URL}" ZEROSPIN_SECRET_KEY=sk_dev pnpm exec zerospin seed ./src/zerospin/addReleaseCartItem.ts
+   ZEROSPIN_SYSTEM_URL="${ZEROSPIN_SYSTEM_URL:?Set the local Shopping backend URL}" ZEROSPIN_SECRET_KEY=sk_dev pnpm exec zerospin seed ./src/zerospin/addReleaseCartItem.ts
    ```
 
 3. Stop the backend, set `latestUserRelease` to `2`, and run

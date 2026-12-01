@@ -25,18 +25,16 @@ import { makeOwnerReleaseEntrypoint } from './utils/writeOwnerReleaseEntrypoint.
 
 const require = createRequire(import.meta.url);
 
+export function getCloudDeployUrl() {
+  const base = process.env['ZEROSPIN_API_URL'] ?? 'https://api.zerospin.dev';
+  return new URL('deploy', base.endsWith('/') ? base : base + '/');
+}
+
 export const deployCloud = Effect.fn('deployCloud')(function* (cwd: string) {
   loadEnv({
     path: [path.join(cwd, '.env.local'), path.join(cwd, '.env')],
     quiet: true,
   });
-  const endpoint = process.env['ZEROSPIN_CLOUD_URL'];
-  if (!endpoint) {
-    return yield* makeZerospinError({
-      code: 'deploy-invalid-config',
-      message: 'Set ZEROSPIN_CLOUD_URL before deploying to Cloud.',
-    });
-  }
   const secretKey = process.env['ZEROSPIN_SECRET_KEY'];
   if (!secretKey?.trim()) {
     return yield* makeZerospinError({
@@ -50,7 +48,7 @@ export const deployCloud = Effect.fn('deployCloud')(function* (cwd: string) {
   }).pipe(Effect.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer)));
   yield* Effect.tryPromise({
     try: async () => {
-      const url = new URL(endpoint);
+      const deployUrl = getCloudDeployUrl();
       const systemSpec = Schema.decodeUnknownSync(SystemSpecSchema)(
         makeSystemSpec({ system: config.system }),
       );
@@ -107,7 +105,7 @@ export const deployCloud = Effect.fn('deployCloud')(function* (cwd: string) {
           modules.push({ ...selection, javascript });
         }
         await sendCloudBundle(
-          url,
+          deployUrl,
           { bundleVersion: 1, systemSpec, modules },
           secretKey,
         );

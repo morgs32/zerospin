@@ -2628,11 +2628,11 @@ roles with deployed ownership and local bindings.
 ## Seeds
 
 After loading `.env.local` and `.env`, the seed CLI selects its endpoint from
-`ZEROSPIN_API_URL`, then `VITE_ZEROSPIN_API_URL`, then
-`NEXT_PUBLIC_ZEROSPIN_API_URL`, falling back to `https://api.zerospin.dev`.
+`ZEROSPIN_SYSTEM_URL`, then `VITE_ZEROSPIN_SYSTEM_URL`, then
+`NEXT_PUBLIC_ZEROSPIN_SYSTEM_URL`. Seed requires a configured System URL.
 
 - [`seedFn.ts:23-29`](../../packages/cli/src/seed/seedFn.ts#L23-L29) — applies seed endpoint precedence after configuration loading.
-- [`loadConfigFn.ts`](../../packages/cli/src/deploy/loadConfigFn.ts) — loads environment files and supplies the hosted default.
+- [`loadConfigFn.ts`](../../packages/cli/src/deploy/loadConfigFn.ts) — loads environment files and resolves the configured System URL.
 
 `zerospin seed <file>` loads the specified TypeScript or JavaScript module using
 project aliases. Relative paths resolve from the working directory. Its named

@@ -78,7 +78,7 @@ import { reservationsV1 } from '../declarations/services/reservationsV1.ts';
 
 const seedMocks = vi.hoisted(() => {
   const state: {
-    config?: Pick<ILoadConfigResults, 'zerospinApiUrl' | 'zerospinSecretKey'>;
+    config?: Pick<ILoadConfigResults, 'zerospinSystemUrl' | 'zerospinSecretKey'>;
     rpc?: IApi<ISystemApiRpc>;
   } = {};
   return state;
@@ -1804,7 +1804,7 @@ it.effect(
           Effect.sync(() => readFileSync(filePath, 'utf8')),
       });
       seedMocks.config = {
-        zerospinApiUrl: 'https://seeds.example',
+        zerospinSystemUrl: 'https://seeds.example',
         zerospinSecretKey: 'seed-secret',
       };
       const commands: { payload: string }[] = [];

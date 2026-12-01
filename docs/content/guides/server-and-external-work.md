@@ -177,7 +177,7 @@ Use this same separation for payment and shipping. Network I/O must happen outsi
 
 Shopping stages an ordinary authenticated user-aggregate `checkout({ cartId, purchaseId, reservationId })`. The shared program creates a preparing purchase, freezes product IDs and quantities in purchase items, and links the cart to that purchase. That same program records `getExternalPurchaseQuoteDefinitionV1.externalOperation` alongside those model writes. It does not charge prices supplied by the browser.
 
-The external request uses the backend `ShoppingSystemApi` capability to call a typed read-only Marketplace product selection and derives the quote. Configure backend `SHOPPING_ZEROSPIN_API_URL` and `ZEROSPIN_SECRET_KEY`; neither belongs in browser configuration or external-operation payloads. Clerk verification and owner authorization remain in the ordinary session boundary. A dedicated checkout HTTP endpoint is unnecessary.
+The external request uses the backend `ShoppingSystemApi` capability to call a typed read-only Marketplace product selection and derives the quote. Configure backend `ZEROSPIN_SYSTEM_URL` and `ZEROSPIN_SECRET_KEY`; neither belongs in browser configuration or external-operation payloads. Clerk verification and owner authorization remain in the ordinary session boundary. A dedicated checkout HTTP endpoint is unnecessary.
 
 The quotation continuation validates line identities, product IDs, quantities, nonnegative prices and the safe total before recording authoritative prices. A purchase with a selected reservation takes the commitment path above. A purchase without one queues `processExternalPayment` immediately. An unusable quote records `refused` and leaves the cart editable before payment begins.
 

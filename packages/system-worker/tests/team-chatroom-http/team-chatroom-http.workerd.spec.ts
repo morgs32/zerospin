@@ -34,7 +34,7 @@ const appOrigin = 'https://team-chatroom.zerospin.localhost';
 const apiUrl = 'https://api.team-chatroom.zerospin.localhost';
 function appEnvironment() {
   return {
-    bindings: { ...env, ZEROSPIN_API_URL: apiUrl },
+    bindings: { ...env, ZEROSPIN_SYSTEM_URL: apiUrl },
     storage: mediaLibraryStorage(env),
   };
 }

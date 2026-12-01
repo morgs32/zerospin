@@ -53,15 +53,15 @@ Keep secrets in your local environment or Cloudflare secrets. Restart
 
 ## Send a compiled System to the local Cloud prototype
 
-In the Cloud customer app’s server environment, set `CLOUD_SYSTEM_SECRET_KEY` to the administrative credential for Cloud’s own System (`sk_dev` in local development). Set `ZEROSPIN_API_URL` to that System’s gateway, or use the local app’s configured `VITE_ZEROSPIN_API_URL`. Start Cloud with `pnpm dev` in the Cloud repository.
+In the Cloud API app’s server environment, set `CLOUD_SYSTEM_SECRET_KEY` to the administrative credential for Cloud’s own System (`sk_dev` in local development). Set `ZEROSPIN_SYSTEM_URL` to that System’s gateway. Start Cloud with `pnpm dev` in the Cloud repository.
 
 Register Shopping’s authored System name and create a personal Instance in the dashboard. Set `ZEROSPIN_SECRET_KEY` in Shopping’s local environment to the secret issued for that Instance. From Shopping, submit the System through the Portless route using the local certificate authority printed at startup.
 
 ```sh
-NODE_EXTRA_CA_CERTS="$HOME/.portless/ca.pem" ZEROSPIN_CLOUD_URL=https://cloud.zerospin.localhost/api/deploy pnpm exec zerospin cloud deploy
+NODE_EXTRA_CA_CERTS="$HOME/.portless/ca.pem" ZEROSPIN_API_URL=https://api.zerospin.localhost pnpm exec zerospin cloud deploy
 ```
 
-The CLI sends the SystemSpec, one compiled module per Aggregate and Service release, and one per selected named Agent. Cloud verifies the bearer secret and the registered System name. The CLI prints `Bundle received` once the returned SHA-256 digest matches the submitted bytes.
+The CLI sends the SystemSpec, one compiled module per Aggregate and Service release, and one per selected named Agent. Cloud verifies the bearer secret and the registered System name. The CLI confirms Instance Worker installation once the returned SHA-256 digest matches the submitted bytes.
 
 ## Use the existing workspace checks
 
@@ -91,7 +91,7 @@ pnpm nx run tic-tac-toe:dev
 
 Shopping's backend defaults to port `12002`. Portless serves the app at
 `https://shopping.zerospin.localhost`. The app requires
-`VITE_ZEROSPIN_API_URL` pointing to the local backend and a matching
+`VITE_ZEROSPIN_SYSTEM_URL` pointing to the local backend and a matching
 `VITE_ZEROSPIN_PUBLISHABLE_KEY`. Configure the Shopping Clerk development
 application before signing in. `ZEROSPIN_PORT` changes the example backend
 port. An explicit CLI `--port` takes precedence.
@@ -120,8 +120,8 @@ Wait for accepted System and successful initialization before using it. A Worker
 
 | Environment value                                        | Where it belongs                                                |
 | -------------------------------------------------------- | --------------------------------------------------------------- |
-| `VITE_ZEROSPIN_API_URL`, `VITE_ZEROSPIN_PUBLISHABLE_KEY` | Vite browser build, addressing the deployed/local System        |
-| `ZEROSPIN_API_URL`                                       | CLI tooling and trusted app-worker backend calls                |
+| `VITE_ZEROSPIN_SYSTEM_URL`, `VITE_ZEROSPIN_PUBLISHABLE_KEY` | Vite browser build, addressing the deployed/local System        |
+| `ZEROSPIN_SYSTEM_URL`                                       | CLI tooling and trusted app-worker backend calls                |
 | `ZEROSPIN_PUBLISHABLE_KEY`                               | Backend deployment configuration; public browser key must match |
 | `ZEROSPIN_SECRET_KEY`                                    | Backend deployment/tooling/trusted app server only              |
 | `CLERK_JWT_KEY`, `CLERK_AUTHORIZED_PARTIES`              | Shopping backend/app worker verification only                   |
@@ -223,9 +223,9 @@ handoff. [Owner Chain reuse and handoff](/handbook/versioning-and-deployment#reu
 
 ## Send a Cloud build to a receipt endpoint
 
-Set `ZEROSPIN_CLOUD_URL` to your Cloud bundle-receipt endpoint and `ZEROSPIN_SECRET_KEY` to your issued Instance secret, then run `zerospin cloud deploy` from the directory containing `zerospin.config.ts`. The CLI sends the encoded SystemSpec and the compiled JavaScript for every declared owner release and selected Agent. The self-hosted and Cloud commands use the same Vite+ compiler. Each Agent module contains its selected version and the owner release it declares.
+The Cloud API base defaults to `https://api.zerospin.dev`. Override it with `ZEROSPIN_API_URL` for a local API. Set `ZEROSPIN_SECRET_KEY` to your issued Instance secret, then run `zerospin cloud deploy` from the directory containing `zerospin.config.ts`. The CLI sends the encoded SystemSpec and the compiled JavaScript for every declared owner release and selected Agent. The self-hosted and Cloud commands use the same Vite+ compiler. Each Agent module contains its selected version and the owner release it declares.
 
-The command prints `Bundle received` after the endpoint returns the SHA-256 digest of the request bytes. A digest mismatch reports the SHA-256 digest computed by the CLI. This prototype ends at receipt.
+The command confirms installation after the endpoint verifies the Instance Worker and returns the matching digest. A digest mismatch reports the SHA-256 digest computed by the CLI.
 
 ## Clean disposable local storage
 

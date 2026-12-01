@@ -5,7 +5,7 @@ import * as Redacted from 'effect/Redacted';
 export const applicationLayer = Layer.mergeAll(
   Layer.succeed(
     sdk.ZerospinApiUrl,
-    import.meta.env.VITE_ZEROSPIN_API_URL ?? 'http://localhost:12003',
+    import.meta.env.VITE_ZEROSPIN_SYSTEM_URL ?? 'http://localhost:12003',
   ),
   Layer.succeed(
     sdk.PublishableKey,

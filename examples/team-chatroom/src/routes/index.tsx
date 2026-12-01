@@ -38,7 +38,7 @@ export const Route = createFileRoute('/')({ ssr: false, component: App });
 const layer = Layer.mergeAll(
   Layer.succeed(
     ZerospinApiUrl,
-    import.meta.env.VITE_ZEROSPIN_API_URL ??
+    import.meta.env.VITE_ZEROSPIN_SYSTEM_URL ??
       'https://api.team-chatroom.zerospin.localhost',
   ),
   Layer.succeed(

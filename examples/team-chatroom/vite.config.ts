@@ -11,7 +11,7 @@ export default defineConfig(({ mode, command }) => {
     'CLERK_JWT_KEY',
     'VITE_CLERK_PUBLISHABLE_KEY',
     'CLERK_AUTHORIZED_PARTIES',
-    'ZEROSPIN_API_URL',
+    'ZEROSPIN_SYSTEM_URL',
     'ZEROSPIN_SECRET_KEY',
   ]) {
     if (settings[key] !== undefined) process.env[key] ??= settings[key];
@@ -19,7 +19,7 @@ export default defineConfig(({ mode, command }) => {
   if (mode === 'development') {
     process.env.CLERK_AUTHORIZED_PARTIES ??=
       'https://team-chatroom.zerospin.localhost';
-    process.env.ZEROSPIN_API_URL ??=
+    process.env.ZEROSPIN_SYSTEM_URL ??=
       'https://api.team-chatroom.zerospin.localhost';
     process.env.ZEROSPIN_SECRET_KEY ??= 'sk_dev';
   }
