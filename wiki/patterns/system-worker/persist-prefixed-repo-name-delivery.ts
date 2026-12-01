@@ -26,7 +26,7 @@ export const dispatch = Effect.fn('AggregateChain.dispatch')(function* (props: {
     key: props.key,
   });
   return yield* Effect.promise(() =>
-    aggregateVersionRepo.awaitCommandResult({
+    aggregateVersionRepo.awaitEvaluatedCommand({
       aggregateIndex: props.aggregateIndex,
     }),
   );
@@ -40,5 +40,5 @@ declare function getAggregateVersionRepo(props: {
     aggregateVersion: number;
   };
 }): Effect.Effect<{
-  awaitCommandResult(props: { aggregateIndex: number }): Promise<unknown>;
+  awaitEvaluatedCommand(props: { aggregateIndex: number }): Promise<unknown>;
 }>;

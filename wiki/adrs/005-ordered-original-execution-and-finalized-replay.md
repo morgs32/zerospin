@@ -34,7 +34,7 @@ its exact committed outcome with command ID and `serviceIndex`, governed by
 [ADR 015](015-service-delivery-history-and-projection-ownership.md). Both
 validate immutable identity and preserve durable replay recovery. Replay exposes only the contiguous finalized prefix and evaluates
 each receiving version's own program. Lost receipts and duplicate delivery
-recover retained output without reevaluation. `awaitCommandResult` requests
+recover retained output without reevaluation. `awaitEvaluatedCommand` requests
 bounded original progress, catches up replay, and recovers the requested
 version's result. Reading replay pages cannot execute originals.
 

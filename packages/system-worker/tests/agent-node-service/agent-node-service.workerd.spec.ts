@@ -53,7 +53,7 @@ async function awaitOwnerCommandResult(serviceIndex: number) {
   const repo = await Effect.runPromise(
     getServiceVersionRepo({ key: ownerKey }),
   );
-  return repo.awaitCommandResult({ serviceIndex });
+  return repo.awaitEvaluatedCommand({ serviceIndex });
 }
 let position = 0;
 beforeEach(async () => {

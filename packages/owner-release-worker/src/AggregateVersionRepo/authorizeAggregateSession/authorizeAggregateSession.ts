@@ -39,7 +39,7 @@ export const authorizeAggregateSession = Effect.fn(
   db: IDb;
   // Only actual admission backpressure from this framework callback escapes
   // authored-refusal normalization; an authored error code grants no exemption.
-  executeDirectSystemAggregateCommand(props: {
+  executeSystemAggregateCommand(props: {
     systemId: string;
     command: typeof DirectSystemAggregateCommandSchema.Type;
   }): Effect.Effect<
@@ -56,7 +56,7 @@ export const authorizeAggregateSession = Effect.fn(
     aggregateSessionLock,
     db,
     claims: suppliedClaims,
-    executeDirectSystemAggregateCommand,
+    executeSystemAggregateCommand,
     systemId,
   } = props;
 
@@ -166,7 +166,7 @@ export const authorizeAggregateSession = Effect.fn(
           version: command.contractVersion,
           payload: command.payload,
         });
-        return yield* executeDirectSystemAggregateCommand({
+        return yield* executeSystemAggregateCommand({
           systemId,
           command: {
             ...command,

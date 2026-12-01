@@ -129,7 +129,7 @@ ServiceVersionRepo evaluates admitted commands and commits current resources,
 ServiceVersionChain retains that immutable evaluated history across local command rows and ServiceVersionArchive ranges. ServiceChain owns
 the local admitted-input suffix, original finalization, complete pending command
 deliveries and external requests. It reads compacted commands from a ServiceVersionChain with acknowledged publication coverage. In a split deployment the stable System Worker hosts ServiceChain, and each registered `ServiceReleaseWorker` hosts its ServiceVersionRepo, ServiceVersionChain and ServiceVersionArchive.
-Only ServiceChain invokes external request code. Its original-command outbox is the sole sender to `ServiceVersionRepo.executeCommandSubscriber`. A continuation uses the shared Repo handle to call `awaitCommandResult`.
+Only ServiceChain invokes external request code. Its original-command outbox is the sole sender to `ServiceVersionRepo.executeCommandSubscriber`. A continuation uses the shared Repo handle to call `awaitEvaluatedCommand`.
 
 - [`types.ts:15-33`](../../../packages/system-worker/src/ServiceVersionRepo/types.ts#L15-L33) — declares the subscriber’s retry contract and the ordinary Repo interface separately.
 - [`admitRecordedCommand.ts:127-139`](../../../packages/system-worker/src/commandOperations/admitRecordedCommand.ts#L127-L139) — waits for the destination release’s evaluated command at the admitted `serviceIndex` and checks its `id`.

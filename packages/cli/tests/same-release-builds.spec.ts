@@ -636,7 +636,7 @@ it('retains a live Service build for in-flight work while queued work starts on 
       (
         await (
           await repo('reservations')
-        ).awaitCommandResult({ serviceIndex: 4 })
+        ).awaitEvaluatedCommand({ serviceIndex: 4 })
       ).result,
     ).toEqual(bob);
     await expect.poll(rows, poll).toEqual(

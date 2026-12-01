@@ -126,7 +126,7 @@ it('keeps original Service delivery off shared release handles', () => {
   expectTypeOf<
     ReturnType<Cloudflare.Env['SERVICE_VERSION_REPO']['getByName']>
   >().not.toHaveProperty('executeCommandSubscriber');
-  expectTypeOf<IOrdinaryRepo['awaitCommandResult']>().toBeCallableWith({
+  expectTypeOf<IOrdinaryRepo['awaitEvaluatedCommand']>().toBeCallableWith({
     serviceIndex: 1,
   });
 });
@@ -1603,7 +1603,7 @@ describe('SDK query responses', () => {
           initialize: unexpected,
           executeServiceQuery: () => Effect.succeed(response),
           executeAggregateQuery: () => Effect.succeed(response),
-          executeAggregateCommand: unexpected,
+          executeSystemAggregateCommand: unexpected,
           executeServiceCommand: unexpected,
           getRepoRegistrations: unexpected,
           getRepoTableRows: unexpected,
@@ -1618,7 +1618,7 @@ describe('SDK query responses', () => {
         const administrative = makeSystemApi({
           rpc: {
             ...rpc,
-            executeAggregateCommand: ({ command }) => {
+            executeSystemAggregateCommand: ({ command }) => {
               commands.push(command);
               return Effect.succeed({
                 result: { _tag: 'Success' as const, success: null },
@@ -1666,7 +1666,7 @@ describe('SDK query responses', () => {
             recipient: 'original@example.com',
           }),
         });
-        yield* administrative.executeAggregateCommand(accountV1, {
+        yield* administrative.executeSystemAggregateCommand(accountV1, {
           aggregateId: 'acc_one',
           contractName: 'receiveCommand',
           payload: {},
@@ -1815,7 +1815,7 @@ it.effect(
         initialize: unexpected,
         executeServiceQuery: unexpected,
         executeAggregateQuery: unexpected,
-        executeAggregateCommand: unexpected,
+        executeSystemAggregateCommand: unexpected,
         executeServiceCommand: ({ command }) =>
           Effect.suspend(() => {
             commands.push(command);

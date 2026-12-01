@@ -147,7 +147,7 @@ describe('Native typed SystemApi', () => {
         });
         expect(resolveAgentCommand(grant, aggregate.contracts)).toBe(contract);
         expect(aggregate.system.expireAggregateReservation).toBe(contract);
-        yield* api.executeAggregateCommand(aggregate, {
+        yield* api.executeSystemAggregateCommand(aggregate, {
           aggregateId: 'acc_outcomes',
           contractName: 'changeAggregateReservation',
           payload: {
@@ -158,7 +158,7 @@ describe('Native typed SystemApi', () => {
         });
         for (const { execution, result } of [
           {
-            execution: api.executeAggregateCommand(aggregate, {
+            execution: api.executeSystemAggregateCommand(aggregate, {
               aggregateId: 'acc_outcomes',
               contractName: 'changeAggregateReservation',
               payload: {
@@ -170,7 +170,7 @@ describe('Native typed SystemApi', () => {
             result: { _tag: 'Success' },
           },
           {
-            execution: api.executeAggregateCommand(aggregate, {
+            execution: api.executeSystemAggregateCommand(aggregate, {
               aggregateId: 'acc_outcomes',
               contractName: 'expireAggregateReservation',
               payload: { reservationId: 'arv_missing' },
@@ -363,7 +363,7 @@ describe('Native typed SystemApi', () => {
         serviceVersion: 1,
       };
       const aggregateResponse = await Reflect.apply(
-        api.executeAggregateCommand,
+        api.executeSystemAggregateCommand,
         api,
         [
           {
@@ -1288,7 +1288,7 @@ it('preserves actual authorization command backpressure while normalizing author
           sessionName: 'reader',
           claims: { aggregateId: key.aggregateId, userId: 'one' },
           aggregateSessionLock: lock,
-          executeDirectSystemAggregateCommand: ({ command }) => {
+          executeSystemAggregateCommand: ({ command }) => {
             expect(command).not.toHaveProperty('id');
             return Effect.fail(backpressure);
           },

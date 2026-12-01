@@ -409,11 +409,11 @@
       "import": "./src/aggregateReplayAdapter/AggregateReplayAdapterRequestSchema.ts",
       "default": "./src/aggregateReplayAdapter/AggregateReplayAdapterRequestSchema.ts"
     },
-    "./executeDirectSystemAggregateCommand/executeDirectSystemAggregateCommand": {
-      "types": "./dist/executeDirectSystemAggregateCommand/executeDirectSystemAggregateCommand.d.ts",
-      "workerd": "./src/executeDirectSystemAggregateCommand/executeDirectSystemAggregateCommand.ts",
-      "import": "./src/executeDirectSystemAggregateCommand/executeDirectSystemAggregateCommand.ts",
-      "default": "./src/executeDirectSystemAggregateCommand/executeDirectSystemAggregateCommand.ts"
+    "./executeSystemAggregateCommand/executeSystemAggregateCommand": {
+      "types": "./dist/executeSystemAggregateCommand/executeSystemAggregateCommand.d.ts",
+      "workerd": "./src/executeSystemAggregateCommand/executeSystemAggregateCommand.ts",
+      "import": "./src/executeSystemAggregateCommand/executeSystemAggregateCommand.ts",
+      "default": "./src/executeSystemAggregateCommand/executeSystemAggregateCommand.ts"
     },
     "./externalOperations/prepareExternalOperation": {
       "types": "./dist/externalOperations/prepareExternalOperation.d.ts",

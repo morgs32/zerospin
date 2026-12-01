@@ -39,7 +39,7 @@ export const executeDirectServiceCommand = Effect.fn(
     },
   });
   const evaluatedCommand = yield* Effect.promise(() =>
-    repo.awaitCommandResult({ serviceIndex: admittedCommand.serviceIndex }),
+    repo.awaitEvaluatedCommand({ serviceIndex: admittedCommand.serviceIndex }),
   ).pipe(Effect.flatMap(readRpcEnvelope));
   return yield* Schema.decodeUnknownEffect(Schema.toType(CommandOutcomeSchema))(
     evaluatedCommand.outcome,

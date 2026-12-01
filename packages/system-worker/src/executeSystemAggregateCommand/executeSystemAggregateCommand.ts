@@ -10,8 +10,8 @@ import { AggregateChains } from '../repoServices/AggregateChains.js';
 import { AggregateVersionRepos } from '../repoServices/AggregateVersionRepos.js';
 
 /** Admit a fresh invocation and await only its allocated position. */
-export const executeDirectSystemAggregateCommand = Effect.fn(
-  'executeDirectSystemAggregateCommand',
+export const executeSystemAggregateCommand = Effect.fn(
+  'executeSystemAggregateCommand',
 )(function* (props: {
   systemId: string;
   command: typeof DirectSystemAggregateCommandSchema.Type;
@@ -44,7 +44,7 @@ export const executeDirectSystemAggregateCommand = Effect.fn(
     },
   });
   const evaluatedCommand = yield* Effect.promise(() =>
-    repo.awaitCommandResult({ aggregateIndex: admittedCommand.aggregateIndex }),
+    repo.awaitEvaluatedCommand({ aggregateIndex: admittedCommand.aggregateIndex }),
   ).pipe(Effect.flatMap(readRpcEnvelope));
   return yield* Schema.decodeUnknownEffect(Schema.toType(CommandOutcomeSchema))(
     evaluatedCommand.outcome,

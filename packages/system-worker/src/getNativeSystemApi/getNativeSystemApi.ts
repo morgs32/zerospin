@@ -89,9 +89,9 @@ export function getNativeSystemApi(systemId: ISystemId): ISystemApi {
         invoke('executeAggregateQuery', traceContext =>
           api.executeAggregateQuery({ args: [query], traceContext }),
         ),
-      executeAggregateCommand: command =>
-        invoke('executeAggregateCommand', traceContext =>
-          api.executeAggregateCommand({ args: [command], traceContext }),
+      executeSystemAggregateCommand: command =>
+        invoke('executeSystemAggregateCommand', traceContext =>
+          api.executeSystemAggregateCommand({ args: [command], traceContext }),
         ),
       executeServiceCommand: command =>
         invoke('executeServiceCommand', traceContext =>

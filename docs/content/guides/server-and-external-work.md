@@ -33,7 +33,7 @@ Re-executing the Effect creates another command, including after an ambiguous ti
 Inspect `outcome.result._tag`; business Failure is finalized outcome data and invocation
 failures use the Effect error channel. Authored programs must handle repeated business
 attempts; the facade adds no implicit retry or outcome cache. Aggregate execution uses
-`api.executeAggregateCommand(release, { aggregateId, contractName, payload })`.
+`api.executeSystemAggregateCommand(release, { aggregateId, contractName, payload })`.
 The [SDK reference](/reference/sdk#administrative-owner-reads) shows server-only HTTP
 acquisition; Native acquisition uses the same typed facade. An ordinary release
 may also have an explicit Actor or Agent grant, without acquiring a fixed category.

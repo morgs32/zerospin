@@ -56,7 +56,7 @@ import * as Exit from 'effect/Exit';
 import * as Semaphore from 'effect/Semaphore';
 
 import { authorizeServiceSession } from './authorizeServiceSession/authorizeServiceSession.js';
-import { awaitCommandResult } from './awaitCommandResult/awaitCommandResult.js';
+import { awaitEvaluatedCommand } from './awaitEvaluatedCommand/awaitEvaluatedCommand.js';
 import { catchupMaterialization } from './catchupMaterialization/catchupMaterialization.js';
 import { executeCommandRows } from './executeCommand/executeCommandRows.js';
 import { executeServiceQuery } from './executeServiceQuery/executeServiceQuery.js';
@@ -287,17 +287,17 @@ export class ServiceVersionRepo
     return Effect.runSync(Effect.failCause(exit.cause));
   }
 
-  async awaitCommandResult(props: {
+  async awaitEvaluatedCommand(props: {
     serviceIndex: number;
   }): Promise<
     IRpcEnvelope<
-      Effect.Success<ReturnType<typeof awaitCommandResult>>,
-      IErrorJson<Effect.Error<ReturnType<typeof awaitCommandResult>>>
+      Effect.Success<ReturnType<typeof awaitEvaluatedCommand>>,
+      IErrorJson<Effect.Error<ReturnType<typeof awaitEvaluatedCommand>>>
     >
   > {
     const { serviceIndex } = props;
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
-      awaitCommandResult({
+      awaitEvaluatedCommand({
         serviceIndex,
         db: this.db,
         key: this.key,

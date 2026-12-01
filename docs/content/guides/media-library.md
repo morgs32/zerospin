@@ -40,7 +40,7 @@ Import `localMediaLibraryStorage` from `@zerospin/media-library/local` in the No
 const assetId = yield * attachmentsV1.store({ file, assetId: 'sample.png' });
 const outcome =
   yield *
-  api.executeAggregateCommand(teamV1, {
+  api.executeSystemAggregateCommand(teamV1, {
     aggregateId: 'red',
     contractName: 'sendMessage',
     payload: { messageId, senderUserId, body, attachments: [{ assetId }] },

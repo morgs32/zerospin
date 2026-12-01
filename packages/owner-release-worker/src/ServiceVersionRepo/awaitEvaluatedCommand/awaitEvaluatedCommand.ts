@@ -19,8 +19,8 @@ type IReplaySubscriber = Effect.Success<
 >;
 
 /** Progress originals to one checkpoint, replay this version, and recover its exact result. */
-export const awaitCommandResult = makeFn(
-  'ServiceVersionRepo.awaitCommandResult',
+export const awaitEvaluatedCommand = makeFn(
+  'ServiceVersionRepo.awaitEvaluatedCommand',
 )((
   props: Parameters<typeof readEvaluatedCommand>[0] & {
     replayThrough(index: number): ReturnType<IReplaySubscriber['catchup']>;

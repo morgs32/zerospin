@@ -69,7 +69,7 @@ it('streams a sent message’s attachment only to current members of the address
     ['blue', 'user_bob'],
   ] as const) {
     const membership = await Effect.runPromise(
-      api.executeAggregateCommand(teamV1, {
+      api.executeSystemAggregateCommand(teamV1, {
         aggregateId,
         contractName: 'addTeamMember',
         payload: { userId },
@@ -86,7 +86,7 @@ it('streams a sent message’s attachment only to current members of the address
     ['user_alice', 'Different message', 'Failure'],
   ] as const) {
     const outcome = await Effect.runPromise(
-      api.executeAggregateCommand(teamV1, {
+      api.executeSystemAggregateCommand(teamV1, {
         aggregateId: 'red',
         contractName: 'sendMessage',
         payload: {
@@ -111,7 +111,7 @@ it('streams a sent message’s attachment only to current members of the address
   }
 
   const removal = await Effect.runPromise(
-    api.executeAggregateCommand(teamV1, {
+    api.executeSystemAggregateCommand(teamV1, {
       aggregateId: 'red',
       contractName: 'removeTeamMember',
       payload: { userId: 'user_alice' },

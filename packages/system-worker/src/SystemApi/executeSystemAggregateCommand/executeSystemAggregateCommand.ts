@@ -1,13 +1,13 @@
 import { DirectSystemAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import * as Schema from 'effect/Schema';
 
-import { executeDirectSystemAggregateCommand } from '../../executeDirectSystemAggregateCommand/executeDirectSystemAggregateCommand.js';
+import { executeSystemAggregateCommand as executeCommand } from '../../executeSystemAggregateCommand/executeSystemAggregateCommand.js';
 import { rpcMethod, rpcRequestSchema } from '../../makeRpcApi/makeRpcApi.js';
 import { Initialized } from '../Initialized.js';
 
-/** Schema-backed SystemApi.executeAggregateCommand boundary; domain work starts after decoding. */
-export const executeAggregateCommand = rpcMethod({
-  name: 'SystemApi.executeAggregateCommand',
+/** Schema-backed SystemApi.executeSystemAggregateCommand boundary; domain work starts after decoding. */
+export const executeSystemAggregateCommand = rpcMethod({
+  name: 'SystemApi.executeSystemAggregateCommand',
   schema: rpcRequestSchema(
     Schema.mutable(
       Schema.Tuple([
@@ -19,7 +19,7 @@ export const executeAggregateCommand = rpcMethod({
   ),
   parseError: {
     code: 'system-api-arguments-invalid',
-    prefix: 'SystemApi.executeAggregateCommand received invalid arguments',
+    prefix: 'SystemApi.executeSystemAggregateCommand received invalid arguments',
   },
   linked: true,
 })(
@@ -27,7 +27,7 @@ export const executeAggregateCommand = rpcMethod({
     const [{ command }] = args;
     const authResults = yield* Initialized;
     // Admit the original administrative command and recover its canonical result.
-    return yield* executeDirectSystemAggregateCommand({
+    return yield* executeCommand({
       systemId: authResults.systemId,
       command,
     });

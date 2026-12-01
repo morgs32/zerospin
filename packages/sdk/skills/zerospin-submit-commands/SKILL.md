@@ -92,7 +92,7 @@ map does not grant System execution. A seed module exports one named `seeds`
 program of type `ISeedProgram`; it owns sequential execution and must fail on a
 business Failure before submitting the next command.
 
-Administrative `executeAggregateCommand`, `executeServiceCommand` and aggregate
+Administrative `executeSystemAggregateCommand`, `executeServiceCommand` and aggregate
 authorization’s `executeCommand` return the retained `ICommandOutcome` directly,
 with `{ result: Success | Failure, finalizedAt }`. Both administrative methods
 accept only ordinary System commands. Inspect `outcome.result._tag`;

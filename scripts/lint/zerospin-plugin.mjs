@@ -101,7 +101,7 @@ const rpcDeclaredMethods = {
         'healthcheck',
         'initialize',
         'executeServiceQuery',
-        'executeAggregateCommand',
+        'executeSystemAggregateCommand',
         'executeAggregateQuery',
         'executeServiceCommand',
         'preflightDeployment',

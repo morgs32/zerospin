@@ -144,7 +144,7 @@ In synchronous tab/server evaluation, suspension is refused and the owning savep
 
 Acquire a typed `ISystemApi` and call
 `api.executeServiceCommand(serviceRelease, { contractName, payload })` or
-`api.executeAggregateCommand(aggregateRelease, { aggregateId, contractName, payload })`.
+`api.executeSystemAggregateCommand(aggregateRelease, { aggregateId, contractName, payload })`.
 Names and payloads infer from the selected release's readonly `system` map; an
 Actor or Agent grant alone does not make a command eligible. The facade derives
 owner/contract coordinates and `kind: 'system'`, validates the payload and freezes

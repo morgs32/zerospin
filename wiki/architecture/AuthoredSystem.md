@@ -316,7 +316,7 @@ sources:
   - path: packages/owner-release-worker/src/AggregateVersionRepo/authorizeAggregateSession/authorizeAggregateSession.ts
     sha: 0bcb42103a61a2c1f26bac6c1d15f515c3fbfb9a
     lines: 1-215
-  - path: packages/owner-release-worker/src/AggregateVersionRepo/awaitCommandResult/awaitCommandResult.ts
+  - path: packages/owner-release-worker/src/AggregateVersionRepo/awaitEvaluatedCommand/awaitEvaluatedCommand.ts
     sha: 7d26bd32b31a274f497231de3d48cc4564e4130b
     lines: 1-43
   - path: packages/owner-release-worker/src/AggregateVersionRepo/finalizeCommand/finalizeCommand.ts
@@ -3006,7 +3006,7 @@ and canonical implementation classes remain internal.
 - [`index.ts`](../../packages/sdk/src/browser/index.ts) — defines the shared allowlist without server factories.
 
 Administrative callers use `api.executeServiceCommand(serviceRelease, input)` or
-`api.executeAggregateCommand(aggregateRelease, input)`. Names and payloads infer
+`api.executeSystemAggregateCommand(aggregateRelease, input)`. Names and payloads infer
 from the selected readonly `release.system`; Aggregate input also requires
 `aggregateId`. Preparation validates and freezes ID-less input with exact owner/contract
 versions. AggregateChain or ServiceChain validates fresh admission, allocates the
