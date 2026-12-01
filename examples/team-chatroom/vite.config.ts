@@ -1,3 +1,5 @@
+import { fileURLToPath } from 'node:url';
+
 import { tanstackStart } from '@tanstack/react-start/plugin/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig, loadEnv } from 'vite';
@@ -21,13 +23,24 @@ export default defineConfig(({ mode, command }) => {
       'https://api.team-chatroom.zerospin.localhost';
     process.env.ZEROSPIN_SECRET_KEY ??= 'sk_dev';
   }
+  const productionRouteTree = fileURLToPath(
+    new URL('./.tanstack/routeTree.gen.ts', import.meta.url),
+  );
   return {
+    resolve: {
+      alias:
+        command === 'build'
+          ? { './routeTree.gen': productionRouteTree }
+          : undefined,
+    },
     environments: {
       ssr: { build: { rolldownOptions: { external: ['cloudflare:workers'] } } },
     },
     plugins: [
       tanstackStart({
         router: {
+          generatedRouteTree:
+            command === 'build' ? productionRouteTree : undefined,
           routeFileIgnorePattern:
             command === 'build' ? '^\\[__dev\\]' : undefined,
         },
