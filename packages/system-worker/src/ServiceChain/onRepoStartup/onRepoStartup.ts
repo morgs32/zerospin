@@ -99,7 +99,8 @@ export const onRepoStartup = Effect.fn('ServiceChain.onRepoStartup')(
     // Arm recovery before enrollment can leave durable work behind.
     yield* recoveryRegistry.hold('initializeServiceBranches');
     const pending = yield* enrollRegisteredServiceReleases(db, key);
-    if (pending.length === 0)
+    if (pending.length === 0) {
       yield* recoveryRegistry.release('initializeServiceBranches');
+    }
   },
 );

@@ -32,8 +32,9 @@ export const admitFromAggregateNodeTx = makeTx(
       return yield* makeZerospinError('aggregate-command-scope-mismatch');
     }
     const lastPushIndex = yield* readAggregateNodePushIndex(tx, command);
-    if (!(yield* isNextNodePushIndex(lastPushIndex, command.pushIndex)))
+    if (!(yield* isNextNodePushIndex(lastPushIndex, command.pushIndex))) {
       continue;
+    }
     yield* checkAdmissionGrant(command, readExecutingSystemSpec());
     yield* appendAggregateCommand(tx, command);
     yield* advanceAggregateNodePushIndex(tx, command);

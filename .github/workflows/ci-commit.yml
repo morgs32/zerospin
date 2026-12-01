@@ -68,13 +68,13 @@ jobs:
         run: nx-cloud start-workers --config .nx/pipelines/ci.yaml
 
       - name: Lint
-        run: nx run-many -t lint --all
+        run: nx run-many -t lint --all --exclude=zerospin
 
       - name: Typecheck
-        run: nx run-many -t ts --all --nxBail
+        run: nx run-many -t ts --all --exclude=zerospin --nxBail
 
       - name: Build libraries and applications
-        run: nx run-many -t lib build --all
+        run: nx run-many -t lib build --all --exclude=zerospin,zerospin-swift
 
       - name: Validate published skills
         run: pnpm skills:check
@@ -112,8 +112,23 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+  swift:
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      NX_NO_CLOUD: 'true'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.commit }}
+      - uses: ./.github/actions/release-tools
+        with:
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec nx run zerospin-swift:build
+
   publish-alpha:
-    needs: checks
+    needs: [checks, swift]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.checks.outputs.version != ''
     uses: ./.github/workflows/publish-alpha.yml
     secrets:
