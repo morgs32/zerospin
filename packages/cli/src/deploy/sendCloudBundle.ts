@@ -18,26 +18,41 @@ export async function sendCloudBundle(
   deployUrl: URL,
   bundle: ICloudBundle,
   secretKey: string,
+  attemptId: string,
 ) {
   const body = Buffer.from(JSON.stringify(bundle));
   const sent = createHash('sha256').update(body).digest('hex');
-  const response = await fetch(deployUrl, {
+  const options: RequestInit = {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
+      'Idempotency-Key': attemptId,
       Authorization: 'Bearer ' + secretKey,
     },
     body,
-    redirect: 'error',
-  }).catch(() => {
-    throw new Error(
-      'Cloud bundle submission failed before receiving a response.',
-    );
-  });
+    redirect: 'manual',
+  };
+  // Cloud may have accepted the first POST even when the reply was lost.
+  const submit = async () => {
+    const response = await fetch(deployUrl, options);
+    if (!response.ok) return { response, reply: undefined };
+    const reply: unknown = await response.json().catch((error: unknown) => {
+      if (error instanceof SyntaxError) return undefined;
+      throw error;
+    });
+    return { response, reply };
+  };
+  const { response, reply } = await submit()
+    .catch(submit)
+    .catch(() => {
+      throw new Error(
+        'Cloud bundle submission failed before receiving a response.',
+      );
+    });
   if (!response.ok) {
     const detail = await response.text().catch(() => '');
     const safe =
-      /^(?:Instance Worker installation unconfirmed\.|Installed Instance Worker requires a runtime upgrade\.|Unsupported bundle version\. Accepted: [0-9, ]+|(?:SYSTEM_REPO|AGGREGATE_CHAIN|SERVICE_CHAIN) expected [a-zA-Z0-9_/-]+, observed [a-zA-Z0-9_/-]+)$/.test(
+      /^(?:Instance Worker installation unconfirmed\.|Cloudflare rejected the Instance Worker upload \(HTTP (?:400|401|403|413|422)\)\.|Installed Instance Worker requires a runtime upgrade\.|Unsupported bundle version\. Accepted: [0-9, ]+|(?:SYSTEM_REPO|AGGREGATE_CHAIN|SERVICE_CHAIN) expected [a-zA-Z0-9_/-]+, observed [a-zA-Z0-9_/-]+)$/.test(
         detail,
       ) && !/(?:sk_|pk_|Bearer )/.test(detail);
     if (safe) throw new Error(detail);
@@ -45,7 +60,6 @@ export async function sendCloudBundle(
       `Cloud bundle submission failed with HTTP ${response.status}.`,
     );
   }
-  const reply: unknown = await response.json().catch(() => null);
   const received =
     reply && typeof reply === 'object' && 'sha256' in reply
       ? reply.sha256

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -31,6 +32,7 @@ export function getCloudDeployUrl() {
 }
 
 export const deployCloud = Effect.fn('deployCloud')(function* (cwd: string) {
+  const attemptId = randomUUID();
   loadEnv({
     path: [path.join(cwd, '.env.local'), path.join(cwd, '.env')],
     quiet: true,
@@ -108,6 +110,7 @@ export const deployCloud = Effect.fn('deployCloud')(function* (cwd: string) {
           deployUrl,
           { bundleVersion: 1, systemSpec, modules },
           secretKey,
+          attemptId,
         );
       } finally {
         await fs.rm(directory, { recursive: true, force: true });
