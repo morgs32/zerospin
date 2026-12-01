@@ -110,7 +110,7 @@ it.each(['headers', 'body'] as const)(
       .mockImplementationOnce(async () => {
         if (phase === 'headers') throw new TypeError('connection reset');
         return new Response(
-          new ReadableStream({
+          new globalThis.ReadableStream({
             start(controller) {
               controller.error(new TypeError('connection reset'));
             },
