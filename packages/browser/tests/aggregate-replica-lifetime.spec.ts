@@ -1,4 +1,5 @@
 import { describe, expect, it } from '@effect/vitest';
+import { makeConnectedAggregateSession } from '@zerospin/browser/makeConnectedAggregateSession';
 import { makeSessionFailureObserver } from '@zerospin/browser/Node/makeSessionFailureObserver';
 import { makeAggregatePendingReader } from '@zerospin/browser/sessionReplica/makeAggregatePendingReader';
 import { makeAggregateReplicaReceiver } from '@zerospin/browser/sessionReplica/makeAggregateReplicaReceiver';
@@ -23,6 +24,8 @@ import { defineModel } from '@zerospin/core/models/defineModel';
 import { makeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
 import { sessionSubmissionKey } from '@zerospin/core/Node/sessionSubmissionKey';
 import { MonotonicFactory } from '@zerospin/core/services/MonotonicFactory';
+import { PublishableKey } from '@zerospin/core/services/PublishableKey';
+import { ZerospinApiUrl } from '@zerospin/core/services/ZerospinApiUrl';
 import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
 import type { ISessionFailureReport } from '@zerospin/core/sessionFailure/types';
 import { encodeError, makeZerospinError } from '@zerospin/error';
@@ -33,6 +36,8 @@ import * as Cause from 'effect/Cause';
 import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
+import * as Layer from 'effect/Layer';
+import * as Redacted from 'effect/Redacted';
 import * as Schema from 'effect/Schema';
 
 import { openTestDb } from '../../../tests/support/openTestDb.ts';
@@ -749,4 +754,30 @@ describe('Aggregate browser replica claims, notifications and lifetimes', () => 
         expect(fixture.reports).toEqual([]);
       }),
   );
+});
+
+it('addresses the selected Aggregate instance and exact Actor release on the app origin', () => {
+  const session = makeConnectedAggregateSession({
+    definition: makeAggregateSessionDefinition({
+      systemName: 'chat',
+      aggregateName: 'team',
+      aggregateVersion: 2,
+      actorName: 'member',
+      actorVersion: 3,
+      sessionName: 'chat',
+      contracts: {},
+      models: {},
+    }),
+    layer: Layer.merge(
+      Layer.succeed(ZerospinApiUrl, 'https://api.team-chat.zerospin.localhost'),
+      Layer.succeed(PublishableKey, Redacted.make('public')),
+    ),
+    connectedUser: { userId: 'viewer', revision: 1 },
+    sharedWorkerUrl: '/worker.js',
+    aggregateId: 'red/blue',
+  });
+  expect(session.makeActorUrl('/files')).toBe(
+    '/zerospin/actor/team/2/red%2Fblue/member/3/files',
+  );
+  expect(() => session.makeActorUrl('/../files')).toThrow();
 });

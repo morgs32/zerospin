@@ -30,7 +30,6 @@
     "packages/core/tests/**/*.ts",
     "packages/error/tests/**/*.ts",
     "packages/browser/tests/**/*.ts",
-    "packages/media-library/tests/**/*.ts",
     "packages/cli/tests/**/*.ts",
     "packages/react/tests/**/*.ts",
     "packages/react/tests/**/*.tsx",

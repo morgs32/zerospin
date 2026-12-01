@@ -42,6 +42,31 @@ beforeAll(async () => {
   expect(storedId).toBe(assetId);
 });
 
+it('reuses a stable fixture ID and preserves its bytes after a conflict', async () => {
+  const attachments = system.services.attachments.releases[1];
+  const fixture = new File(['A file for Red.'], assetId, {
+    type: 'text/plain',
+  });
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      expect(yield* attachments.store({ file: fixture, assetId })).toBe(
+        assetId,
+      );
+      const changed = new File(['A different file.'], assetId, {
+        type: fixture.type,
+      });
+      const error = yield* Effect.flip(
+        attachments.store({ file: changed, assetId }),
+      );
+      expect(error.message).toMatch(/conflict/i);
+      const original = yield* attachments.file(assetId);
+      expect(yield* Effect.promise(() => original.text())).toBe(
+        'A file for Red.',
+      );
+    }).pipe(Effect.provide(mediaLibraryStorage(env))),
+  );
+});
+
 async function expectDenied(request: Request, status: 401 | 404) {
   const response = await SELF.fetch(request);
   expect(response.status).toBe(status);
