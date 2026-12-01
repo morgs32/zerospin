@@ -324,11 +324,13 @@ export function makeConnectedAggregateSession<
         definition.actorVersion,
       ].map(segment => encodeURIComponent(segment));
       const prefix = `/zerospin/actor/${address.join('/')}/`;
-      if (!path.startsWith('/'))
+      if (!path.startsWith('/')) {
         throw new Error('Expected an Actor route starting with /');
+      }
       const url = new URL(prefix + path.slice(1), 'https://actor.invalid');
-      if (!url.pathname.startsWith(prefix))
+      if (!url.pathname.startsWith(prefix)) {
         throw new Error('Route leaves the addressed Actor');
+      }
       return url.pathname + url.search + url.hash;
     },
     initialize,
