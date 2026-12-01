@@ -100,32 +100,44 @@ it('rejects a matching digest from a receipt-only server', async () => {
   ).rejects.toThrow('installation');
 });
 
-it('resends the same bytes and attempt ID once after a lost response', async () => {
-  const body = JSON.stringify(bundle);
-  const attemptId = randomUUID();
-  const fetch = vi
-    .fn<typeof globalThis.fetch>()
-    .mockRejectedValueOnce(new TypeError('connection reset'))
-    .mockResolvedValueOnce(
-      Response.json({
-        installation: 'verified',
-        sha256: createHash('sha256').update(body).digest('hex'),
-      }),
+it.each(['headers', 'body'] as const)(
+  'resends the same bytes and attempt ID once after losing the response %s',
+  async phase => {
+    const body = JSON.stringify(bundle);
+    const attemptId = randomUUID();
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockImplementationOnce(async () => {
+        if (phase === 'headers') throw new TypeError('connection reset');
+        return new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.error(new TypeError('connection reset'));
+            },
+          }),
+        );
+      })
+      .mockResolvedValueOnce(
+        Response.json({
+          installation: 'verified',
+          sha256: createHash('sha256').update(body).digest('hex'),
+        }),
+      );
+    vi.stubGlobal('fetch', fetch);
+    await sendCloudBundle(
+      new URL('http://localhost/deploy'),
+      bundle,
+      'test',
+      attemptId,
     );
-  vi.stubGlobal('fetch', fetch);
-  await sendCloudBundle(
-    new URL('http://localhost/deploy'),
-    bundle,
-    'test',
-    attemptId,
-  );
-  expect(fetch).toHaveBeenCalledTimes(2);
-  for (const [input, init] of fetch.mock.calls) {
-    const request = new Request(input, init);
-    expect(await request.text()).toBe(body);
-    expect(request.headers.get('Idempotency-Key')).toBe(attemptId);
-  }
-});
+    expect(fetch).toHaveBeenCalledTimes(2);
+    for (const [input, init] of fetch.mock.calls) {
+      const request = new Request(input, init);
+      expect(await request.text()).toBe(body);
+      expect(request.headers.get('Idempotency-Key')).toBe(attemptId);
+    }
+  },
+);
 
 it('stops after the second transport failure', async () => {
   const fetch = vi
@@ -174,3 +186,19 @@ it.each([
     expect(fetch).toHaveBeenCalledTimes(1);
   },
 );
+
+it('does not retry a complete malformed receipt', async () => {
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValue(new Response('{'));
+  vi.stubGlobal('fetch', fetch);
+  await expect(
+    sendCloudBundle(
+      new URL('http://localhost/deploy'),
+      bundle,
+      'test',
+      randomUUID(),
+    ),
+  ).rejects.toThrow('missing a valid SHA-256 digest');
+  expect(fetch).toHaveBeenCalledTimes(1);
+});

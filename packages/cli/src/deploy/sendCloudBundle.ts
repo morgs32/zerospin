@@ -33,8 +33,17 @@ export async function sendCloudBundle(
     redirect: 'manual',
   };
   // Cloud may have accepted the first POST even when the reply was lost.
-  const response = await fetch(deployUrl, options)
-    .catch(() => fetch(deployUrl, options))
+  const submit = async () => {
+    const response = await fetch(deployUrl, options);
+    if (!response.ok) return { response, reply: undefined };
+    const reply: unknown = await response.json().catch((error: unknown) => {
+      if (error instanceof SyntaxError) return undefined;
+      throw error;
+    });
+    return { response, reply };
+  };
+  const { response, reply } = await submit()
+    .catch(submit)
     .catch(() => {
       throw new Error(
         'Cloud bundle submission failed before receiving a response.',
@@ -51,7 +60,6 @@ export async function sendCloudBundle(
       `Cloud bundle submission failed with HTTP ${response.status}.`,
     );
   }
-  const reply: unknown = await response.json().catch(() => null);
   const received =
     reply && typeof reply === 'object' && 'sha256' in reply
       ? reply.sha256
