@@ -78,7 +78,10 @@ import { reservationsV1 } from '../declarations/services/reservationsV1.ts';
 
 const seedMocks = vi.hoisted(() => {
   const state: {
-    config?: Pick<ILoadConfigResults, 'zerospinSystemUrl' | 'zerospinSecretKey'>;
+    config?: Pick<
+      ILoadConfigResults,
+      'zerospinSystemUrl' | 'zerospinSecretKey'
+    >;
     rpc?: IApi<ISystemApiRpc>;
   } = {};
   return state;

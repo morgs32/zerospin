@@ -205,15 +205,15 @@ environment intentionally.
 
 ## Environment and deployment
 
-| Variable or requirement                                 | Used for                                                                     |
-| ------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| `ZEROSPIN_SECRET_KEY`                                   | Required by deploy and seed config loading; keep server-side                 |
-| `ZEROSPIN_API_URL` | Cloud API base for `cloud deploy`. Defaults to `https://api.zerospin.dev`. |
-| `ZEROSPIN_SYSTEM_URL` | Runtime gateway for trusted calls and seed. |
-| `ZEROSPIN_PORT`                                         | Local backend port when `dev --port` is omitted                              |
-| `VITE_ZEROSPIN_SYSTEM_URL`, `NEXT_PUBLIC_ZEROSPIN_SYSTEM_URL` | Seed endpoint overrides after `ZEROSPIN_SYSTEM_URL`, where configured           |
-| Wrangler/Cloudflare authentication                      | Uploads and traffic changes from the laptop                                  |
-| Browser publishable key and API URL                     | Separate frontend connection configuration, not a secret-key replacement     |
+| Variable or requirement                                       | Used for                                                                   |
+| ------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `ZEROSPIN_SECRET_KEY`                                         | Required by deploy and seed config loading; keep server-side               |
+| `ZEROSPIN_API_URL`                                            | Cloud API base for `cloud deploy`. Defaults to `https://api.zerospin.dev`. |
+| `ZEROSPIN_SYSTEM_URL`                                         | Runtime gateway for trusted calls and seed.                                |
+| `ZEROSPIN_PORT`                                               | Local backend port when `dev --port` is omitted                            |
+| `VITE_ZEROSPIN_SYSTEM_URL`, `NEXT_PUBLIC_ZEROSPIN_SYSTEM_URL` | Seed endpoint overrides after `ZEROSPIN_SYSTEM_URL`, where configured      |
+| Wrangler/Cloudflare authentication                            | Uploads and traffic changes from the laptop                                |
+| Browser publishable key and API URL                           | Separate frontend connection configuration, not a secret-key replacement   |
 
 For self-hosted Cloudflare deployments, the CLI loads the authored config and deploys a private Worker for each newly registered Aggregate or Service release. It stages a version of the stable Worker with the new service bindings and carries forward earlier release bindings from the serving version. Before promotion it checks that the stable candidate retains the Aggregate and Service Chain namespace IDs and can call each new release Worker through its own binding. The probe verifies the System, owner release, and deployed Worker version.
 

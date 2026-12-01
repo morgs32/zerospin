@@ -118,13 +118,13 @@ Wait for accepted System and successful initialization before using it. A Worker
 
 ## Name environment values by audience
 
-| Environment value                                        | Where it belongs                                                |
-| -------------------------------------------------------- | --------------------------------------------------------------- |
+| Environment value                                           | Where it belongs                                                |
+| ----------------------------------------------------------- | --------------------------------------------------------------- |
 | `VITE_ZEROSPIN_SYSTEM_URL`, `VITE_ZEROSPIN_PUBLISHABLE_KEY` | Vite browser build, addressing the deployed/local System        |
 | `ZEROSPIN_SYSTEM_URL`                                       | CLI tooling and trusted app-worker backend calls                |
-| `ZEROSPIN_PUBLISHABLE_KEY`                               | Backend deployment configuration; public browser key must match |
-| `ZEROSPIN_SECRET_KEY`                                    | Backend deployment/tooling/trusted app server only              |
-| `CLERK_JWT_KEY`, `CLERK_AUTHORIZED_PARTIES`              | Shopping backend/app worker verification only                   |
+| `ZEROSPIN_PUBLISHABLE_KEY`                                  | Backend deployment configuration; public browser key must match |
+| `ZEROSPIN_SECRET_KEY`                                       | Backend deployment/tooling/trusted app server only              |
+| `CLERK_JWT_KEY`, `CLERK_AUTHORIZED_PARTIES`                 | Shopping backend/app worker verification only                   |
 
 For local development, `zerospin dev` uses the publishable key `pk_dev` and the secret key `sk_dev`. Use `pk_dev` in the browser and `sk_dev` for trusted local calls. Use the deployment’s own keys for hosted environments. See [Run a named seed program](../reference/cli.md#run-a-named-seed-program) for local seed configuration.
 
