@@ -29,7 +29,9 @@ export default defineConfig(({ mode, command }) => {
   return {
     resolve: {
       alias:
-        command === 'build' ? { './routeTree.gen': productionRouteTree } : {},
+        command === 'build'
+          ? { './routeTree.gen': productionRouteTree }
+          : undefined,
     },
     environments: {
       ssr: { build: { rolldownOptions: { external: ['cloudflare:workers'] } } },
