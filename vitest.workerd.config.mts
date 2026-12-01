@@ -297,12 +297,7 @@ const fixturePlacements: Readonly<
 > = {
   'actor-http-get': {
     releases: [
-      aggregateRelease(
-        'team',
-        1,
-        '../../../../examples/team-chat/src/zerospin/teamV1.ts',
-        'teamV1',
-      ),
+      aggregateRelease('team', 1, './system.ts', 'teamV1'),
       serviceRelease(
         'attachments',
         1,
@@ -1017,7 +1012,7 @@ async function makeFixturePlacement(
         },
       },
       r2Buckets:
-        fileSessions && 'serviceName' in owner.release
+        fileSessions && 'aggregateName' in owner.release
           ? ['BUCKET', 'PUBLIC_FILES']
           : fixtureBuckets,
     };

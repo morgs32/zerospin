@@ -4,7 +4,7 @@ import { newWorkersRpcResponse } from 'capnweb';
 import { env, WorkerEntrypoint } from 'cloudflare:workers';
 
 import { BootstrapGatewayApi, GatewayApi } from './GatewayApi/GatewayApi.js';
-import { handleActorGet } from './handleActorGet.js';
+import { handleActorHttp } from './handleActorHttp.js';
 import { verifyOwnerReleaseBinding } from './verifyOwnerReleaseBinding.js';
 
 if (!env.ZEROSPIN_SECRET_KEY || !env.ZEROSPIN_PUBLISHABLE_KEY) {
@@ -37,7 +37,7 @@ export default class SystemWorker extends WorkerEntrypoint {
     }
     if (url.pathname.startsWith('/zerospin/actor/')) {
       try {
-        return await handleActorGet(request, url);
+        return await handleActorHttp(request, url);
       } catch (error) {
         console.error('Actor HTTP request failed', error);
         return new Response(null, {

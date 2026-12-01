@@ -5,10 +5,7 @@ import * as Schema from 'effect/Schema';
 
 import { getInstanceSystemId } from './workerConfiguration/getInstanceSystemId.js';
 
-export async function handleActorGet(request: Request, url: URL) {
-  if (request.method !== 'GET') {
-    return new Response(null, { status: 405, headers: { Allow: 'GET' } });
-  }
+export async function handleActorHttp(request: Request, url: URL) {
   let segments: string[];
   try {
     segments = url.pathname
@@ -51,7 +48,7 @@ export async function handleActorGet(request: Request, url: URL) {
     aggregateVersion: decoded.value.aggregateVersion,
     aggregateId: decoded.value.aggregateId,
   });
-  const result = await repo.resolveActorGet(
+  return repo.handleActorHttp(
     {
       actorName: decoded.value.actorName,
       actorVersion: decoded.value.actorVersion,
@@ -59,10 +56,4 @@ export async function handleActorGet(request: Request, url: URL) {
     },
     request,
   );
-  if (!result) return new Response(null, { status: 404 });
-  if (result instanceof Response) return result;
-
-  const service = env[getOwnerReleaseBindingName(result)];
-  if (!service) throw new Error('Missing Media Library release binding');
-  return service.serveMediaFile(systemId, result);
 }

@@ -2,6 +2,7 @@ import { makeAggregateActorRelease } from '@zerospin/core/aggregateActor/make/ma
 import { findFirst } from '@zerospin/core/contracts/findFirst';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { prefixId } from '@zerospin/core/models/prefixId';
+import { mediaLibraryStorage } from '@zerospin/media-library/server';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
@@ -33,7 +34,7 @@ export const teamMemberV1 = makeAggregateActorRelease(
     },
     http: {
       GET: {
-        '/files/:assetId': async ({ params, request, db }) => {
+        '/files/:assetId': async ({ params, request, db, env }) => {
           const userId = await verifyClerkSession(request);
           if (!userId) {
             return new Response(null, { status: 401, headers: privateHeaders });
@@ -59,7 +60,11 @@ export const teamMemberV1 = makeAggregateActorRelease(
           if (!attachment) {
             return new Response(null, { status: 404, headers: privateHeaders });
           }
-          return attachmentsV1.file(attachment.assetId);
+          return Effect.runPromise(
+            attachmentsV1.file(attachment.assetId).pipe(
+              Effect.provide(mediaLibraryStorage(env)),
+            ),
+          );
         },
       },
     },

@@ -11,13 +11,19 @@
     "./server": {
       "types": "./dist/server.d.ts",
       "import": "./dist/server.js"
+    },
+    "./local": {
+      "types": "./dist/local.d.ts",
+      "import": "./dist/local.js"
     }
   },
   "scripts": {
     "lib": "tsc -b tsconfig.json"
   },
   "dependencies": {
-    "@zerospin/core": "workspace:*"
+    "@zerospin/core": "workspace:*",
+    "effect": "4.0.2",
+    "miniflare": "5.20261019.2-beta"
   },
   "devDependencies": {
     "@types/node": "^25.6.2"

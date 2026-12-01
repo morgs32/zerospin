@@ -101,7 +101,7 @@ const entryV1 = makeModelVersion(
     ],
   },
 );
-it('inherits a GET while its original database models remain available', () => {
+it('matches Actor HTTP routes by method while retaining their original model scope', () => {
   const actor = makeAggregateActorRelease(
     { name: 'member' },
     {
@@ -114,7 +114,10 @@ it('inherits a GET while its original database models remain available', () => {
         credentialsSchema: Schema.Never,
         authenticate: () => Effect.die('unused'),
       },
-      http: { GET: { '/files/:id': () => new Response(null) } },
+      http: {
+        GET: { '/files/:id': () => new Response(null) },
+        POST: { '/files': ({ request }) => new Response(request.body) },
+      },
     },
   );
   const extended = updateAggregateActorRelease(actor, {
@@ -122,14 +125,18 @@ it('inherits a GET while its original database models remain available', () => {
     db: makeQueryDbVersion({ models: { folder: folderV1, entry: entryV1 } }),
   });
   expect(
-    extended.http?.match('https://example.org/files/file-1')?.params,
+    extended.http?.match('GET', 'https://example.org/files/file-1')?.params,
   ).toEqual({ id: 'file-1' });
+  expect(
+    extended.http?.match('POST', 'https://example.org/files'),
+  ).toBeDefined();
+  expect(extended.http?.match('GET', 'https://example.org/files')).toBeNull();
   expect(() =>
     updateAggregateActorRelease(extended, {
       version: 3,
       db: makeQueryDbVersion({ models: {} }),
     }),
-  ).toThrow('Inherited Actor GET requires its original model folder');
+  ).toThrow('Inherited Actor HTTP requires its original model folder');
 });
 
 it('binds Service extensions to the exact contract and owned mutation model', () => {
