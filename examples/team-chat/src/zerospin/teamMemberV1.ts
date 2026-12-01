@@ -61,9 +61,9 @@ export const teamMemberV1 = makeAggregateActorRelease(
             return new Response(null, { status: 404, headers: privateHeaders });
           }
           return Effect.runPromise(
-            attachmentsV1.file(attachment.assetId).pipe(
-              Effect.provide(mediaLibraryStorage(env)),
-            ),
+            attachmentsV1
+              .file(attachment.assetId)
+              .pipe(Effect.provide(mediaLibraryStorage(env))),
           );
         },
       },

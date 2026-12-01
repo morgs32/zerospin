@@ -18,8 +18,9 @@ export async function handleActorHttp(props: {
     requireAuthoredWorkerConfig().system.aggregates[key.aggregateName]
       ?.releases[key.aggregateVersion];
   const actor = release?.actors[route.actorName];
-  if (!actor?.http || actor.version !== route.actorVersion)
+  if (!actor?.http || actor.version !== route.actorVersion) {
     return new Response(null, { status: 404 });
+  }
   const match = actor.http.match(request.method, route.routeUrl);
   if (!match) return new Response(null, { status: 404 });
   return match.data({
