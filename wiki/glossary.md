@@ -7,6 +7,12 @@ updated: 2026-11-28
 
 ## Media Library (design)
 
+The Team Chatroom seed uses administrative authority to create representative messages with explicit authors. Browser sends use the member’s Actor session to establish `senderUserId`, and the Team checks that sender’s membership. Verification of the signed-in send flow uses an Actor session.
+
+For the welcome message, the seed stores `sample.txt` and `sample.png` as the author's personal originals, executes `registerAsset` for each on that user's User Aggregate, then executes `sendMessage` on the Team with both asset IDs. The ordinary attachment copy and continuation produce the Team copies and mark the attachments ready or failed.
+
+If a sender includes someone else’s asset ID, the message stays visible and the other attachments proceed independently. Before copying any bytes for an attachment, the app verifies that the original belongs to the signed-in sender. A failed ownership check causes only that attachment to be marked failed.
+
 In the agreed design, `@zerospin/media-library` is an app-side library for validating, storing, and serving files. Team Chatroom configures its bucket and drops the `attachments` Service registration. Alice has a private view in Zerospin of the asset IDs she owns, including uploads she has never attached to a message. The file bytes live in the app’s bucket. Implementation is pending.
 
 A completed upload has two durable facts: the original bytes exist in the app’s bucket, and `registerAsset` has succeeded on the uploader’s User Aggregate. The upload endpoint returns the asset ID after both steps. A retry uses the same asset ID and can recover an identical stored file or an existing registration. The User Actor projection can sync the committed asset later.
@@ -18,6 +24,8 @@ Team Chatroom sends `sendMessage` through the member’s browser Aggregate Actor
 The message is visible when `AggregateVersionRepo` commits `sendMessage`. Each attachment starts pending. If the user deletes the original before the Team copy exists, the attachment may fail. The message and its other attachments stay visible. Once the Team copy exists, deleting the original has no effect on it. `AggregateVersionRepo` executes the continuation that marks the attachment ready or failed. Only ready attachments can be downloaded.
 
 A local seed supplies a storage layer connected to the example’s Wrangler persistence directory. In the agreed design, Team Chatroom’s app owns the attachment GET and verifies the Clerk session. The addressed AggregateVersionRepo checks membership and the message attachment together. The app streams the authorized file.
+
+The Team checks membership when `sendMessage` executes. If the sender leaves after the message commits, pending copies still proceed using the sender identity established by the browser Actor session. The app checks original ownership before copying. The attachment GET checks current Team membership on every download.
 
 ## Service contract extension
 

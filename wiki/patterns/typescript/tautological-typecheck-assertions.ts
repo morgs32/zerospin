@@ -8,13 +8,13 @@ import { assert, type Equals } from 'tsafe';
  * @bad assert<Equals<typeof promise, ReturnType<typeof fn>>> right after calling fn.
  */
 const finalizeListPromise =
-  systemApi.executeAggregateCommand(encodedListCommand);
+  systemApi.executeSystemAggregateCommand(encodedListCommand);
 
 assert<
   Equals<typeof finalizeListPromise, Promise<IResult<IChainedCommand, unknown>>>
 >();
 
 declare const systemApi: {
-  executeAggregateCommand: (command: unknown) => Promise<unknown>;
+  executeSystemAggregateCommand: (command: unknown) => Promise<unknown>;
 };
 declare const encodedListCommand: unknown;

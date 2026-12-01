@@ -157,7 +157,7 @@ ServiceVersionRepo. A retry compares those same immutable input fields against
 the locally committed or published command before returning its recorded result.
 ServiceChain checks the returned command against its retained input before
 finalizing the outcome and recording outgoing work.
-`ServiceVersionRepo.awaitCommandResult` calls `executeCommandsThrough(serviceIndex)` before replaying to the index
+`ServiceVersionRepo.awaitEvaluatedCommand` calls `executeCommandsThrough(serviceIndex)` before replaying to the index
 and reading its pending or published outcome. Finalized replay reads the
 captured prefix with `readReplayPage(afterIndex, maxIndex)`. When an older
 release's input needs adapting, `prepareServiceReplayInput(serviceIndex, commandId)`

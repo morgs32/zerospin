@@ -17,7 +17,7 @@ sources:
   - path: packages/system-worker/src/ServiceChain/appendServiceCommand.ts
     sha: 3e9448f834f3e5da13428bb60a9868760ada841e
     lines: 1-31
-  - path: packages/owner-release-worker/src/ServiceVersionRepo/awaitCommandResult/awaitCommandResult.ts
+  - path: packages/owner-release-worker/src/ServiceVersionRepo/awaitEvaluatedCommand/awaitEvaluatedCommand.ts
     sha: e0be9f933ae3c8c89a183acf20e8cfcaa726b402
     lines: 1-48
   - path: packages/core/src/contracts/CommandSchema.ts
@@ -88,7 +88,7 @@ sequenceDiagram
   executeDirectServiceCommand->>ServiceChain: chain.getServiceCommand(...)
   ServiceChain-->>executeDirectServiceCommand: retained command with nullable original outcome
   alt Original outcome is still null
-    executeDirectServiceCommand->>ServiceVersionRepo: repo.awaitCommandResult(...)
+    executeDirectServiceCommand->>ServiceVersionRepo: repo.awaitEvaluatedCommand(...)
     ServiceVersionRepo->>ServiceChain: chain.executeCommandsThrough(...)
     ServiceVersionRepo-->>executeDirectServiceCommand: release-local evaluated command
     executeDirectServiceCommand->>ServiceChain: chain.getServiceCommand(...)
@@ -111,11 +111,11 @@ sequenceDiagram
 6. Return an existing original outcome immediately when present.
    - [`executeDirectServiceCommand.ts:43-47`](../../../packages/system-worker/src/executeDirectServiceCommand/executeDirectServiceCommand.ts#L37-L41) — decodes the non-null retained `outcome` with `CommandOutcomeSchema` without waiting for new work.
 7. If the original outcome is absent, acquire its exact admitted release's ServiceVersionRepo.
-   - [`executeDirectServiceCommand.ts:49-58`](../../../packages/system-worker/src/executeDirectServiceCommand/executeDirectServiceCommand.ts#L43-L52) — requests `awaitCommandResult` using the command's Service release and position.
+   - [`executeDirectServiceCommand.ts:49-58`](../../../packages/system-worker/src/executeDirectServiceCommand/executeDirectServiceCommand.ts#L43-L52) — requests `awaitEvaluatedCommand` using the command's Service release and position.
 8. Progress originals through that bounded position.
-   - [`awaitCommandResult.ts:33-42`](../../../packages/owner-release-worker/src/ServiceVersionRepo/awaitCommandResult/awaitCommandResult.ts#L33-L42) — acquires the source ServiceChain and calls `executeCommandsThrough(serviceIndex)`.
+   - [`awaitEvaluatedCommand.ts:33-42`](../../../packages/owner-release-worker/src/ServiceVersionRepo/awaitEvaluatedCommand/awaitEvaluatedCommand.ts#L33-L42) — acquires the source ServiceChain and calls `executeCommandsThrough(serviceIndex)`.
 9. Catch up the receiving release and recover its full evaluated command.
-   - [`awaitCommandResult.ts:43-46`](../../../packages/owner-release-worker/src/ServiceVersionRepo/awaitCommandResult/awaitCommandResult.ts#L43-L46) — waits for bounded replay and reads the exact retained evaluation.
+   - [`awaitEvaluatedCommand.ts:43-46`](../../../packages/owner-release-worker/src/ServiceVersionRepo/awaitEvaluatedCommand/awaitEvaluatedCommand.ts#L43-L46) — waits for bounded replay and reads the exact retained evaluation.
 10. Read ServiceChain again after original progress; release-local evaluation is not substituted for the original command.
     - [`executeDirectServiceCommand.ts:59-61`](../../../packages/system-worker/src/executeDirectServiceCommand/executeDirectServiceCommand.ts#L53-L55) — validates a fresh `readRetainedCommand()` result rather than returning the VersionRepo result.
 11. Decode a non-null original `outcome` from the final ServiceChain read.

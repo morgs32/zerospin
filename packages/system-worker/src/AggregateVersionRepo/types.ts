@@ -60,7 +60,7 @@ export interface IAggregateVersionRepo {
       IZerospinErrorJson
     >
   >;
-  awaitCommandResult(props: {
+  awaitEvaluatedCommand(props: {
     aggregateIndex: number;
   }): Promise<IRpcEnvelope<IEvaluatedAggregateCommand, IZerospinErrorJson>>;
   executeAggregateQuery(

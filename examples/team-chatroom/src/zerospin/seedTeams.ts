@@ -22,7 +22,7 @@ export const seeds: ISeedProgram = api =>
       ['red', red],
       ['blue', blue],
     ] as const) {
-      const result = yield* api.executeAggregateCommand(teamV1, {
+      const result = yield* api.executeSystemAggregateCommand(teamV1, {
         aggregateId,
         contractName: 'addTeamMember',
         payload: { userId },
@@ -45,7 +45,7 @@ export const seeds: ISeedProgram = api =>
       });
       attachments.push({ assetId });
     }
-    const sent = yield* api.executeAggregateCommand(teamV1, {
+    const sent = yield* api.executeSystemAggregateCommand(teamV1, {
       aggregateId: 'red',
       contractName: 'sendMessage',
       payload: {

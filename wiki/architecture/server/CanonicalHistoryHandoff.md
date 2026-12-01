@@ -50,7 +50,7 @@ sources:
   - path: packages/system-worker/src/AggregateChain/readAggregateCommand.ts
     sha: c2a8585536d2bffc02f68ae59e08513c29150359
     lines: 1-59
-  - path: packages/system-worker/src/executeDirectSystemAggregateCommand/executeDirectSystemAggregateCommand.ts
+  - path: packages/system-worker/src/executeSystemAggregateCommand/executeSystemAggregateCommand.ts
     sha: 06ec51b7e51828f690de26526c96c261921e5fe2
     lines: 1-51
   - path: packages/system-worker/src/executeDirectServiceCommand/executeDirectServiceCommand.ts
@@ -259,7 +259,7 @@ inherited history through its final page checkpoint or the rebuild’s inputs
 through its deployment watermark.
 
 - [`readAggregateCommand.ts:24-55`](../../../packages/system-worker/src/AggregateChain/readAggregateCommand.ts#L24-L55) — resolves a compacted position through a VersionChain with durable acknowledgement coverage and reads newer positions locally.
-- [`executeDirectSystemAggregateCommand.ts:37-50`](../../../packages/system-worker/src/executeDirectSystemAggregateCommand/executeDirectSystemAggregateCommand.ts#L37-L50) — awaits the addressed AggregateVersionRepo's evaluated result.
+- [`executeSystemAggregateCommand.ts:37-50`](../../../packages/system-worker/src/executeSystemAggregateCommand/executeSystemAggregateCommand.ts#L37-L50) — awaits the addressed AggregateVersionRepo's evaluated result.
 
 ServiceChain reads compacted positions from a ServiceVersionChain whose publication acknowledgement covers the requested index. It reads later commands from its local rows.
 

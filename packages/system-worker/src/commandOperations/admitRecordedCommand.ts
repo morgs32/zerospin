@@ -121,7 +121,7 @@ const observeDestinationOutcome = Effect.fn('observeRecordedCommandOutcome')(
               },
             });
             return yield* Effect.promise(() =>
-              repo.awaitCommandResult({ aggregateIndex: destinationIndex }),
+              repo.awaitEvaluatedCommand({ aggregateIndex: destinationIndex }),
             ).pipe(Effect.flatMap(readRpcEnvelope));
           })
         : yield* Effect.gen(function* () {
@@ -133,7 +133,7 @@ const observeDestinationOutcome = Effect.fn('observeRecordedCommandOutcome')(
               },
             });
             return yield* Effect.promise(() =>
-              repo.awaitCommandResult({ serviceIndex: destinationIndex }),
+              repo.awaitEvaluatedCommand({ serviceIndex: destinationIndex }),
             ).pipe(Effect.flatMap(readRpcEnvelope));
           });
     if (evaluated.id !== recorded.command.id) {

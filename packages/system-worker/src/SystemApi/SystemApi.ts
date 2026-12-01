@@ -5,7 +5,7 @@ import * as Layer from 'effect/Layer';
 import { makeRpcApi } from '../makeRpcApi/makeRpcApi.js';
 
 import { acceptSystemSpec } from './acceptSystemSpec/acceptSystemSpec.js';
-import { executeAggregateCommand } from './executeAggregateCommand/executeAggregateCommand.js';
+import { executeSystemAggregateCommand } from './executeSystemAggregateCommand/executeSystemAggregateCommand.js';
 import { executeAggregateQuery } from './executeAggregateQuery/executeAggregateQuery.js';
 import { executeServiceCommand } from './executeServiceCommand/executeServiceCommand.js';
 import { executeServiceQuery } from './executeServiceQuery/executeServiceQuery.js';
@@ -24,7 +24,7 @@ export class SystemApi
     healthcheck,
     initialize,
     executeServiceQuery,
-    executeAggregateCommand,
+    executeSystemAggregateCommand,
     executeAggregateQuery,
     executeServiceCommand,
     getRepoRegistrations,

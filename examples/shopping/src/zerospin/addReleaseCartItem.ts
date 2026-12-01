@@ -10,7 +10,7 @@ export const seeds: sdk.ISeedProgram = api =>
     const release = system.aggregates.user.releases[latestUserRelease];
     if (!release) throw new Error(`Missing Shopping user@${latestUserRelease}`);
     const aggregateId = 'user_release_demo';
-    const outcome = yield* api.executeAggregateCommand(release, {
+    const outcome = yield* api.executeSystemAggregateCommand(release, {
       aggregateId,
       contractName: 'addReleaseCartItem',
       payload: {

@@ -242,7 +242,7 @@ it('replays an ordinary payment continuation across independently pinned Aggrega
       },
     });
   expect(
-    (await newer.awaitCommandResult({ aggregateIndex: 4 })).result,
+    (await newer.awaitEvaluatedCommand({ aggregateIndex: 4 })).result,
   ).toMatchObject({
     _tag: 'Success',
     success: { outcome: { result: { _tag: 'Success' } } },
@@ -259,7 +259,7 @@ it('replays an ordinary payment continuation across independently pinned Aggrega
       success: { aggregateIndex: parentIndex },
     });
     const parent = (
-      await newer.awaitCommandResult({ aggregateIndex: parentIndex })
+      await newer.awaitEvaluatedCommand({ aggregateIndex: parentIndex })
     ).result;
     if (parent._tag !== 'Success') {
       expect.fail('Payment request did not finalize');
@@ -292,7 +292,7 @@ it('replays an ordinary payment continuation across independently pinned Aggrega
       expect.fail('AggregateChain lost the failed child');
     }
     expect(
-      (await older.awaitCommandResult({ aggregateIndex })).result._tag,
+      (await older.awaitEvaluatedCommand({ aggregateIndex })).result._tag,
     ).toBe('Success');
     for (const history of [olderHistory, newerHistory]) {
       await expect
@@ -370,7 +370,7 @@ it('replays an ordinary payment continuation across independently pinned Aggrega
     });
     for (const aggregateIndex of [1, 2, 3, 4]) {
       expect(
-        (await repo.awaitCommandResult({ aggregateIndex })).result._tag,
+        (await repo.awaitEvaluatedCommand({ aggregateIndex })).result._tag,
       ).toBe('Success');
     }
   }
@@ -381,7 +381,7 @@ it('replays an ordinary payment continuation across independently pinned Aggrega
     _tag: 'Success',
     success: { aggregateIndex: 9 },
   });
-  const pulled = await older.awaitCommandResult({ aggregateIndex: 9 });
+  const pulled = await older.awaitEvaluatedCommand({ aggregateIndex: 9 });
   expect(pulled.result).toMatchObject({
     _tag: 'Failure',
     failure: { code: 'aggregate-replay-adapter-failed' },
@@ -417,7 +417,7 @@ it('replays an ordinary payment continuation across independently pinned Aggrega
   });
   await env.PINNED_PROVIDER.delete('replay-source-unavailable');
   expect(
-    (await older.awaitCommandResult({ aggregateIndex: 9 })).result,
+    (await older.awaitEvaluatedCommand({ aggregateIndex: 9 })).result,
   ).toMatchObject({
     _tag: 'Success',
     success: {
@@ -483,7 +483,7 @@ it('replays an ordinary payment continuation across independently pinned Aggrega
   ).toMatchObject({ _tag: 'Success', success: { aggregateIndex: 10 } });
   expect((await chain.executeCommandsThrough(10)).result._tag).toBe('Success');
   const finalizedRequest = (
-    await newer.awaitCommandResult({ aggregateIndex: 10 })
+    await newer.awaitEvaluatedCommand({ aggregateIndex: 10 })
   ).result;
   if (finalizedRequest._tag !== 'Success') {
     expect.fail('The recovery request did not finalize');
@@ -534,7 +534,7 @@ it('replays an ordinary payment continuation across independently pinned Aggrega
       },
     });
   expect(
-    (await newer.awaitCommandResult({ aggregateIndex: nextIndex })).result,
+    (await newer.awaitEvaluatedCommand({ aggregateIndex: nextIndex })).result,
   ).toMatchObject({
     _tag: 'Success',
     success: { outcome: { result: { _tag: 'Success' } } },
@@ -614,7 +614,7 @@ it('replays an ordinary payment continuation across independently pinned Aggrega
     success: { aggregateIndex: nextIndex + 2 },
   });
   expect(
-    (await older.awaitCommandResult({ aggregateIndex: nextIndex + 2 })).result,
+    (await older.awaitEvaluatedCommand({ aggregateIndex: nextIndex + 2 })).result,
   ).toMatchObject({
     _tag: 'Success',
     success: {

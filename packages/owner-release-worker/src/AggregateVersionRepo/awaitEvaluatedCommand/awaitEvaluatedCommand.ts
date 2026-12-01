@@ -18,8 +18,8 @@ type IReplaySubscriber = Effect.Success<
 >;
 
 /** Progress originals, replay the finalized prefix, and recover the requested version's output. */
-export const awaitCommandResult = makeFn(
-  'AggregateVersionRepo.awaitCommandResult',
+export const awaitEvaluatedCommand = makeFn(
+  'AggregateVersionRepo.awaitEvaluatedCommand',
 )((
   props: Parameters<typeof readEvaluatedCommand>[0] & {
     replayThrough(index: number): ReturnType<IReplaySubscriber['catchup']>;

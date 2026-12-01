@@ -87,20 +87,20 @@ export function makeSystemApi(props: { rpc: IApi<ISystemApiRpc> }) {
         ),
       );
     }),
-    executeAggregateCommand<
+    executeSystemAggregateCommand<
       RELEASE extends IAnyAggregateRelease,
       NAME extends keyof RELEASE['system'] & string,
     >(release: RELEASE, input: ISystemAggregateCommandInput<RELEASE, NAME>) {
       const prepared = prepareSystemAggregateCommand(release, input);
       return Effect.flatMap(prepared, command =>
-        rpc.executeAggregateCommand({ command }),
+        rpc.executeSystemAggregateCommand({ command }),
       ).pipe(
         Effect.catch(failure =>
           isZerospinError(failure)
             ? encodeError(failure).pipe(Effect.flatMap(Effect.fail))
             : Effect.fail(failure),
         ),
-        Effect.withSpan('SystemApi.executeAggregateCommand'),
+        Effect.withSpan('SystemApi.executeSystemAggregateCommand'),
       );
     },
     executeServiceCommand<

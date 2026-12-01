@@ -5,7 +5,7 @@ sources:
   - path: packages/system-worker/src/AggregateVersionRepo/readAggregateMaterializationHead.ts
     sha: 88098a7318aeb053b66d3e8a3a170011fd1069c6
     lines: 1-24
-  - path: packages/system-worker/src/SystemApi/executeAggregateCommand/executeAggregateCommand.ts
+  - path: packages/system-worker/src/SystemApi/executeSystemAggregateCommand/executeSystemAggregateCommand.ts
     sha: 4da85234c33b3dfb9da038039ee58845616c77cf
     lines: 1-39
   - path: packages/system-worker/src/AggregateVersionRepo/utils/executeAggregateCommandTx.ts
@@ -80,7 +80,7 @@ sources:
   - path: packages/owner-release-worker/src/AggregateVersionRepo/AggregateVersionRepo.ts
     sha: ac122cda355a2583006bddfac4a28b85e0b70e4e
     lines: 1-487
-  - path: packages/owner-release-worker/src/AggregateVersionRepo/awaitCommandResult/awaitCommandResult.ts
+  - path: packages/owner-release-worker/src/AggregateVersionRepo/awaitEvaluatedCommand/awaitEvaluatedCommand.ts
     sha: 4fb1a513f60426684576b52d2a89080f9cba8c4b
     lines: 1-43
   - path: packages/owner-release-worker/src/AggregateVersionRepo/catchupMaterialization/catchupMaterialization.ts
@@ -119,7 +119,7 @@ sources:
   - path: packages/system-worker/src/AggregateChain/getPublishedAggregateHistory.ts
     sha: 8775ec91ccb2c4ec4616ed1c1a4588dc28ae3322
     lines: 18-32
-  - path: packages/system-worker/src/executeDirectSystemAggregateCommand/executeDirectSystemAggregateCommand.ts
+  - path: packages/system-worker/src/executeSystemAggregateCommand/executeSystemAggregateCommand.ts
     sha: 06ec51b7e51828f690de26526c96c261921e5fe2
     lines: 1-51
 ---
@@ -210,7 +210,7 @@ and compaction.
 - [`compactAggregateHistory.ts:14-54`](../../../packages/system-worker/src/AggregateChain/compactAggregateHistory.ts#L14-L54) — bounds deletion by finalization, durable publication and every listed release's replay obligation.
 - [`readAggregateCommand.ts:30-57`](../../../packages/system-worker/src/AggregateChain/readAggregateCommand.ts#L30-L57) — reads a command at its original position from the compacted prefix or the local suffix.
 - [`getPublishedAggregateHistory.ts:18-32`](../../../packages/system-worker/src/AggregateChain/getPublishedAggregateHistory.ts#L18-L32) — selects a VersionChain using its durable `acknowledgedAggregateIndex`.
-- [`executeDirectSystemAggregateCommand.ts:37-50`](../../../packages/system-worker/src/executeDirectSystemAggregateCommand/executeDirectSystemAggregateCommand.ts#L37-L50) — returns the addressed AggregateVersionRepo's evaluated outcome.
+- [`executeSystemAggregateCommand.ts:37-50`](../../../packages/system-worker/src/executeSystemAggregateCommand/executeSystemAggregateCommand.ts#L37-L50) — returns the addressed AggregateVersionRepo's evaluated outcome.
 - [`validateCommandIdentity.ts:39-62`](../../../packages/owner-release-worker/src/AggregateVersionRepo/validateCommandIdentity.ts#L39-L62) — compares decoded admitted fields and finalizedAt separately from release-local results.
 
 ## History, projections and failures

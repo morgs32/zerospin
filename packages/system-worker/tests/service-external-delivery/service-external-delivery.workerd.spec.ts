@@ -1066,14 +1066,14 @@ test.skipIf(env.PINNED_OLDER_SERVICE_REPO === undefined)(
       success: { serviceIndex: 1, serviceVersion: 2 },
     });
     expect(
-      (await newer.awaitCommandResult({ serviceIndex: 1 })).result,
+      (await newer.awaitEvaluatedCommand({ serviceIndex: 1 })).result,
     ).toMatchObject({
       _tag: 'Success',
       success: { serviceVersion: 2, operations: [expect.any(Object)] },
     });
 
     expect(
-      (await older.awaitCommandResult({ serviceIndex: 1 })).result,
+      (await older.awaitEvaluatedCommand({ serviceIndex: 1 })).result,
     ).toMatchObject({
       _tag: 'Failure',
       failure: { code: 'service-replay-adapter-source-failed' },
@@ -1084,7 +1084,7 @@ test.skipIf(env.PINNED_OLDER_SERVICE_REPO === undefined)(
     });
     await env.PINNED_PROVIDER.delete('replay-source-unavailable');
     expect(
-      (await older.awaitCommandResult({ serviceIndex: 1 })).result._tag,
+      (await older.awaitEvaluatedCommand({ serviceIndex: 1 })).result._tag,
     ).toBe('Success');
 
     for (const [
@@ -1166,7 +1166,7 @@ test.skipIf(env.PINNED_OLDER_SERVICE_REPO === undefined)(
         ).result,
       ).toMatchObject({ _tag: 'Success', success: { serviceIndex } });
       expect(
-        (await newer.awaitCommandResult({ serviceIndex })).result,
+        (await newer.awaitEvaluatedCommand({ serviceIndex })).result,
       ).toMatchObject({
         _tag: 'Success',
         success: { outcome: { result: { _tag: 'Success' } } },

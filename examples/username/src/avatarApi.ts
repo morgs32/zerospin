@@ -192,7 +192,7 @@ async function uploadAvatar(
   if (ready.result._tag === 'Failure')
     return new Response(ready.result.failure.message, { status: 503 });
   const selected = await Effect.runPromise(
-    api.executeAggregateCommand(userAggregateV2, {
+    api.executeSystemAggregateCommand(userAggregateV2, {
       aggregateId,
       contractName: 'setAvatar',
       payload: { assetId: id },

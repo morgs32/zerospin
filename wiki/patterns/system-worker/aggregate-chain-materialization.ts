@@ -80,7 +80,7 @@
  * commit together. Infrastructure failure aborts the enclosing transaction.
  * Every version queues its final output for AVC. Model publication material survives
  * until AVC acknowledges, including after restart; pending external work is independent of
- * history publication and deleted atomically with ordinary continuation admission. awaitCommandResult requests bounded original progress,
+ * history publication and deleted atomically with ordinary continuation admission. awaitEvaluatedCommand requests bounded original progress,
  * catches up replay, and recovers results from pending output or AVC. Replay page
  * reads never execute originals.
  * Actor repos project committed AVC operations; sessions replay pending local

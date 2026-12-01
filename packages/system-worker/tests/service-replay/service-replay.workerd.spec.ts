@@ -128,7 +128,7 @@ it('restores remote retained output without evaluation and evaluates a parallel 
   ).toBe('Success');
   const evaluated = await Effect.runPromise(
     readRpcEnvelope(
-      await repo.awaitCommandResult({ serviceIndex: admitted.serviceIndex }),
+      await repo.awaitEvaluatedCommand({ serviceIndex: admitted.serviceIndex }),
     ),
   );
   await expect

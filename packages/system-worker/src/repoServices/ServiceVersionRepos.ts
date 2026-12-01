@@ -16,7 +16,7 @@ export class ServiceVersionRepos extends Context.Service<
         | 'getRepoTableRows'
         | 'awaitStartup'
         | 'authorizeServiceSession'
-        | 'awaitCommandResult'
+        | 'awaitEvaluatedCommand'
         | 'executeServiceQuery'
       >,
       Effect.Error<ReturnType<typeof getServiceVersionRepo>>

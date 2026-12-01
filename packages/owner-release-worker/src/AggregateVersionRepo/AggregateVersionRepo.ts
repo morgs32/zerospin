@@ -25,7 +25,7 @@ import { aggregateVersionRepoName } from '@zerospin/system-worker/AggregateVersi
 import { getAggregateVersionRepo } from '@zerospin/system-worker/AggregateVersionRepo/getAggregateVersionRepo';
 import { readAggregateMaterializationHead } from '@zerospin/system-worker/AggregateVersionRepo/readAggregateMaterializationHead';
 import type { IAggregateVersionRepo } from '@zerospin/system-worker/AggregateVersionRepo/types';
-import { executeDirectSystemAggregateCommand } from '@zerospin/system-worker/executeDirectSystemAggregateCommand/executeDirectSystemAggregateCommand';
+import { executeSystemAggregateCommand } from '@zerospin/system-worker/executeSystemAggregateCommand/executeSystemAggregateCommand';
 import { bindRepoNamespace } from '@zerospin/system-worker/makeDORepo/bindRepoNamespace';
 import {
   type IFanoutDelivery,
@@ -67,7 +67,7 @@ import * as Schema from 'effect/Schema';
 import * as Semaphore from 'effect/Semaphore';
 
 import { authorizeAggregateSession } from './authorizeAggregateSession/authorizeAggregateSession.js';
-import { awaitCommandResult } from './awaitCommandResult/awaitCommandResult.js';
+import { awaitEvaluatedCommand } from './awaitEvaluatedCommand/awaitEvaluatedCommand.js';
 import { catchupMaterialization } from './catchupMaterialization/catchupMaterialization.js';
 import { executeAggregateQuery } from './executeAggregateQuery/executeAggregateQuery.js';
 import { finalizeCommandRows } from './finalizeCommand/finalizeCommandRows.js';
@@ -375,12 +375,12 @@ export class AggregateVersionRepo
   }
 
   /** Request bounded originals, then recover this version's replayed result. */
-  async awaitCommandResult(props: {
+  async awaitEvaluatedCommand(props: {
     aggregateIndex: number;
   }): Promise<IRpcEnvelope<IEvaluatedAggregateCommand, IZerospinErrorJson>> {
     const { aggregateIndex } = props;
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
-      awaitCommandResult({
+      awaitEvaluatedCommand({
         aggregateIndex,
         db: this.db,
         key: this.key,
@@ -478,7 +478,7 @@ export class AggregateVersionRepo
     // 3 — authoredReleaseRepoRuntime.managedRuntime.runPromise(...pipe(makeWorkerRpcEnvelope))
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       authorizeAggregateSession({
-        executeDirectSystemAggregateCommand,
+        executeSystemAggregateCommand,
         sessionName,
         claims,
         aggregateSessionLock,

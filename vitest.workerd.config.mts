@@ -1896,7 +1896,7 @@ async function bundleTestWorker(
                   ? `
                 import { ServiceVersionRepo as ReleaseRepo } from 'pinned-owner';
                 export class ServiceVersionRepo extends ReleaseRepo {
-                  async awaitCommandResult(input) {
+                  async awaitEvaluatedCommand(input) {
                     const marker = await env.BUCKET.get('chain-delivery/destination-outcome');
                     const mode = await marker?.text();
                     if (mode === 'blocked') {
@@ -1905,7 +1905,7 @@ async function bundleTestWorker(
                     if (mode === 'observe') {
                       await env.BUCKET.put('chain-delivery/destination-observation/' + crypto.randomUUID(), '');
                     }
-                    return super.awaitCommandResult(input);
+                    return super.awaitEvaluatedCommand(input);
                   }
                 }
               `

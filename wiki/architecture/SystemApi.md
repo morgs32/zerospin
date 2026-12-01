@@ -41,7 +41,7 @@ sources:
   - path: packages/system-worker/src/SystemApi/getRepoTableRows/getRepoTableRows.ts
     sha: 21a7f93c96cd4a9ac17eb565cd284d0e33ade5c3
     lines: 1-63
-  - path: packages/system-worker/src/SystemApi/executeAggregateCommand/executeAggregateCommand.ts
+  - path: packages/system-worker/src/SystemApi/executeSystemAggregateCommand/executeSystemAggregateCommand.ts
     sha: 4da85234c33b3dfb9da038039ee58845616c77cf
     lines: 1-39
   - path: packages/system-worker/src/SystemApi/executeServiceCommand/executeServiceCommand.ts
@@ -212,7 +212,7 @@ sources:
   - path: packages/system-worker/src/ServiceChain/admitDirectSystemServiceCommandTx.ts
     sha: 2a19ef0a0c9d655e0143689fa38f9f1a91dd4d0d
     lines: 1-43
-  - path: packages/system-worker/src/executeDirectSystemAggregateCommand/executeDirectSystemAggregateCommand.ts
+  - path: packages/system-worker/src/executeSystemAggregateCommand/executeSystemAggregateCommand.ts
     sha: a34fd27c9738a28b668cb4cefd71fa772f678607
     lines: 1-68
   - path: packages/core/src/declaration/makeContractSpec.ts
@@ -436,7 +436,7 @@ Owner-local definition registries and numeric release bindings change `SystemRep
 
 ## Administrative command execution
 
-The typed administrative methods are `api.executeServiceCommand(serviceRelease, { contractName, payload })` and `api.executeAggregateCommand(aggregateRelease, { aggregateId, contractName, payload })`. Names and payloads infer only from `release.system`. Preparation freezes ID-less encoded input. Strict direct RPC schemas reject caller IDs. Every Effect execution invokes explicit fresh System admission in AggregateChain or ServiceChain: validate current support/payload, allocate the shared logical position, derive the canonical ID, retain the admitted command and advance the position in one synchronous transaction. Recorded System commands keep their separate retained-ID recovery path.
+The typed administrative methods are `api.executeServiceCommand(serviceRelease, { contractName, payload })` and `api.executeSystemAggregateCommand(aggregateRelease, { aggregateId, contractName, payload })`. Names and payloads infer only from `release.system`. Preparation freezes ID-less encoded input. Strict direct RPC schemas reject caller IDs. Every Effect execution invokes explicit fresh System admission in AggregateChain or ServiceChain: validate current support/payload, allocate the shared logical position, derive the canonical ID, retain the admitted command and advance the position in one synchronous transaction. Recorded System commands keep their separate retained-ID recovery path.
 
 The raw RPC methods receive `{ command }`; the encoded command carries the exact owner version, while the capability retains systemId. They require the System branch and return the owning Chain's original `ICommandOutcome`. Success remains encoded JSON for caller-side decoding. Preparation/transport failures use the Effect/RPC channel, separately from canonical business Failure in `outcome.result`.
 
@@ -448,7 +448,7 @@ Trusted ingress binds Actor claims/session capabilities and produces permitted A
 
 Service execution validates one matching admitted command and waits on its retained `serviceVersion`/`serviceIndex`. Aggregate execution uses the retained admitted command and `aggregateIndex`. Both then read and return the retained `ICommandOutcome` directly. Admission survives a later await transport failure, but repeating a direct System invocation allocates another command. Only authored business behavior can make those attempts converge. Execution does not wait for later external work.
 
-- [`executeAggregateCommand.ts:27-37`](../../packages/system-worker/src/SystemApi/executeAggregateCommand/executeAggregateCommand.ts#L26-L33) — refuses non-System aggregate input before delegating through canonical admission.
+- [`executeSystemAggregateCommand.ts:27-37`](../../packages/system-worker/src/SystemApi/executeSystemAggregateCommand/executeSystemAggregateCommand.ts#L26-L33) — refuses non-System aggregate input before delegating through canonical admission.
 - [`executeServiceCommand.ts:27-33`](../../packages/system-worker/src/SystemApi/executeServiceCommand/executeServiceCommand.ts#L26-L29) — applies the same System-only check before direct Service execution.
 - [`CommandSchema.ts:38-60`](../../packages/core/src/contracts/CommandSchema.ts#L38-L60) — requires the complete Actor Node tuple and defines ordinary Agent/System envelopes without Actor metadata.
 - [`CommandSchema.ts:62-67`](../../packages/core/src/contracts/CommandSchema.ts#L62-L67) — requires a non-null observation and immediate `originCommandId` only on the external command branch.

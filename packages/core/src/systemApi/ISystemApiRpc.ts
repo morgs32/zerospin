@@ -31,7 +31,7 @@ export interface ISystemApiRpc extends RpcTarget {
   executeServiceQuery(
     request: IRpcRequest<[IServiceQuery]>,
   ): Promise<ILinkedRpcEnvelope<IReadQueryResult, IZerospinErrorJson>>;
-  executeAggregateCommand(
+  executeSystemAggregateCommand(
     request: IRpcRequest<
       [{ command: typeof DirectSystemAggregateCommandSchema.Encoded }]
     >,

@@ -183,7 +183,7 @@ async function invoke(
   );
   expect(
     (
-      await owner.awaitCommandResult({
+      await owner.awaitEvaluatedCommand({
         aggregateIndex: admitted.result.success.destinationIndex,
       })
     ).result._tag,

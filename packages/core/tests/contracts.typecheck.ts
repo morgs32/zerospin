@@ -278,7 +278,7 @@ export function admissionCommandInputExamples({
 /** Authored execution APIs return only the retained original outcome. */
 export function directExecutionOutcomeExamples(
   aggregateOutcome: Effect.Success<
-    ReturnType<ISystemApi['executeAggregateCommand']>
+    ReturnType<ISystemApi['executeSystemAggregateCommand']>
   >,
   serviceOutcome: Effect.Success<
     ReturnType<ISystemApi['executeServiceCommand']>
@@ -700,13 +700,13 @@ export function systemGrantExecutionExamples(api: ISystemApi) {
       quantity: 1,
     },
   } as const;
-  api.executeAggregateCommand(userAggregateReleaseV1, cartInput);
-  api.executeAggregateCommand(userAggregateReleaseV1, {
+  api.executeSystemAggregateCommand(userAggregateReleaseV1, cartInput);
+  api.executeSystemAggregateCommand(userAggregateReleaseV1, {
     ...cartInput,
     // @ts-expect-error An Actor grant alone does not grant System execution.
     contractName: 'removeFromCart',
   });
-  api.executeAggregateCommand(userAggregateReleaseV1, {
+  api.executeSystemAggregateCommand(userAggregateReleaseV1, {
     ...cartInput,
     // @ts-expect-error An Agent grant alone does not grant System execution.
     contractName: 'createTrackingLabel',

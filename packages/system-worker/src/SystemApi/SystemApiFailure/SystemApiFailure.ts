@@ -37,8 +37,8 @@ export class SystemApiFailure<E extends IZerospinErrorJson = IZerospinErrorJson>
     };
   }
 
-  async executeAggregateCommand(
-    _request: Parameters<ISystemApiRpc['executeAggregateCommand']>[0],
+  async executeSystemAggregateCommand(
+    _request: Parameters<ISystemApiRpc['executeSystemAggregateCommand']>[0],
   ) {
     return {
       result: { _tag: 'Failure' as const, failure: this.#error },

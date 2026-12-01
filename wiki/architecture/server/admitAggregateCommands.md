@@ -122,7 +122,7 @@ sources:
   - path: packages/system-worker/src/AggregateChain/admitDirectSystemAggregateCommandTx.ts
     sha: 0aeebe38e4aaca9380bd3b12422a3fd623dcc0a6
     lines: 1-54
-  - path: packages/system-worker/src/executeDirectSystemAggregateCommand/executeDirectSystemAggregateCommand.ts
+  - path: packages/system-worker/src/executeSystemAggregateCommand/executeSystemAggregateCommand.ts
     sha: a34fd27c9738a28b668cb4cefd71fa772f678607
     lines: 1-68
   - path: packages/system-worker/src/AggregateChain/aggregateChainDbConfig.ts
@@ -143,7 +143,7 @@ model and external operations. Actor projection Repos apply model operations onl
 1. Ordinary session or administrative input reaches the bound AggregateChain.
    - [`admitFromAggregateNode.ts:1-28`](../../../packages/system-worker/src/AggregateChain/admitFromAggregateNode/admitFromAggregateNode.ts#L1-L28) — decodes the ordinary input page before local admission.
 2. Direct execution uses that same admission order and requested command result.
-   - [`AggregateChain.admitDirectSystemCommand`](../../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L902) admits the ordinary command at the next position. [`AggregateVersionRepo.awaitCommandResult`](../../../packages/owner-release-worker/src/AggregateVersionRepo/AggregateVersionRepo.ts) recovers the requested result from the addressed release.
+   - [`AggregateChain.admitDirectSystemCommand`](../../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L902) admits the ordinary command at the next position. [`AggregateVersionRepo.awaitEvaluatedCommand`](../../../packages/owner-release-worker/src/AggregateVersionRepo/AggregateVersionRepo.ts) recovers the requested result from the addressed release.
 
 ```mermaid
 sequenceDiagram
@@ -312,4 +312,4 @@ Node admission no longer searches command history for producer continuity or exa
 `AggregateChain.admitDirectSystemCommand` strictly decodes ID-less input and invokes `admitDirectSystemAggregateCommandTx` under the original-delivery lease. Its synchronous transaction validates scope/support/payload, derives `['system-aggregate', systemId, aggregateName, aggregateId, aggregateIndex]`, retains the admitted command and advances the logical position. Every invocation allocates anew; frozen recorded authorization and command-operation delivery retain their existing recovery path.
 
 - [`admitDirectSystemAggregateCommandTx.ts`](../../../packages/system-worker/src/AggregateChain/admitDirectSystemAggregateCommandTx.ts) — owns fresh direct allocation and retention.
-- [`executeDirectSystemAggregateCommand.ts`](../../../packages/system-worker/src/executeDirectSystemAggregateCommand/executeDirectSystemAggregateCommand.ts) — validates the allocation and awaits only its admitted position's original outcome.
+- [`executeSystemAggregateCommand.ts`](../../../packages/system-worker/src/executeSystemAggregateCommand/executeSystemAggregateCommand.ts) — validates the allocation and awaits only its admitted position's original outcome.

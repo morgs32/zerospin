@@ -322,14 +322,14 @@ it('restores the branch predecessor through enrollment and evaluates the next co
       },
     });
     expect(
-      (await child.awaitCommandResult({ serviceIndex: 1 })).result,
+      (await child.awaitEvaluatedCommand({ serviceIndex: 1 })).result,
     ).toMatchObject({
       _tag: 'Success',
       success: { outcome: { result: { _tag: 'Success', success: null } } },
     });
     expect((await admit(2)).result._tag).toBe('Success');
     expect(
-      (await child.awaitCommandResult({ serviceIndex: 2 })).result,
+      (await child.awaitEvaluatedCommand({ serviceIndex: 2 })).result,
     ).toMatchObject({
       _tag: 'Success',
       success: {
