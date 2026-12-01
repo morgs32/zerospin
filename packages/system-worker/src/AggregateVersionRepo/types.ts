@@ -1,7 +1,7 @@
 import type {
   IActorGetResult,
   IActorGetRoute,
-} from '@zerospin/core/actorHttp/actorGet';
+} from '@zerospin/core/actorHttp/captureActorHttp';
 import type {
   IAggregateActorSessionLock,
   IAggregateSessionLock,

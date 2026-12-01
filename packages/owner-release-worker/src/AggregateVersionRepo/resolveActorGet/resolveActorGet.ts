@@ -1,4 +1,4 @@
-import type { IActorGetRoute } from '@zerospin/core/actorHttp/actorGet';
+import type { IActorGetRoute } from '@zerospin/core/actorHttp/captureActorHttp';
 import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { requireAuthoredWorkerConfig } from '@zerospin/system-worker/workerConfiguration/workerConfiguration';

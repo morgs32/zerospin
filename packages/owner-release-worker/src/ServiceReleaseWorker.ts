@@ -1,4 +1,4 @@
-import type { IMediaLibraryFile } from '@zerospin/core/actorHttp/actorGet';
+import type { IMediaLibraryFile } from '@zerospin/core/actorHttp/captureActorHttp';
 import { provideReleaseLayer } from '@zerospin/core/execution/provideReleaseLayer';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import { PREPARE_SERVICE_REPLAY_PATH } from '@zerospin/core/system/ownerReleaseDeployment';

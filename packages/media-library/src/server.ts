@@ -1,4 +1,4 @@
-import type { IMediaLibraryFile } from '@zerospin/core/actorHttp/actorGet';
+import type { IMediaLibraryFile } from '@zerospin/core/actorHttp/captureActorHttp';
 import type { IServiceDefinition } from '@zerospin/core/service/defineService';
 import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
 
