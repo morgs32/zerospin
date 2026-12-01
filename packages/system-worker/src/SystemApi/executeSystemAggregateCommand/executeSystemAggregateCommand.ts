@@ -19,7 +19,8 @@ export const executeSystemAggregateCommand = rpcMethod({
   ),
   parseError: {
     code: 'system-api-arguments-invalid',
-    prefix: 'SystemApi.executeSystemAggregateCommand received invalid arguments',
+    prefix:
+      'SystemApi.executeSystemAggregateCommand received invalid arguments',
   },
   linked: true,
 })(

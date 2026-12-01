@@ -5,10 +5,10 @@ import * as Layer from 'effect/Layer';
 import { makeRpcApi } from '../makeRpcApi/makeRpcApi.js';
 
 import { acceptSystemSpec } from './acceptSystemSpec/acceptSystemSpec.js';
-import { executeSystemAggregateCommand } from './executeSystemAggregateCommand/executeSystemAggregateCommand.js';
 import { executeAggregateQuery } from './executeAggregateQuery/executeAggregateQuery.js';
 import { executeServiceCommand } from './executeServiceCommand/executeServiceCommand.js';
 import { executeServiceQuery } from './executeServiceQuery/executeServiceQuery.js';
+import { executeSystemAggregateCommand } from './executeSystemAggregateCommand/executeSystemAggregateCommand.js';
 import { getExecutingWorkerVersion } from './getExecutingWorkerVersion/getExecutingWorkerVersion.js';
 import { getRepoRegistrations } from './getRepoRegistrations/getRepoRegistrations.js';
 import { getRepoTableRows } from './getRepoTableRows/getRepoTableRows.js';

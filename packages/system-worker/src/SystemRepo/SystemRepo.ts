@@ -84,7 +84,8 @@ import { systemRepoName } from './systemRepoName.js';
 
 export const ARCHIVE_BACKED_AGGREGATE_HISTORY_KEY =
   'archive-backed-aggregate-history';
-export const FOREGROUND_ATTEMPT_STORAGE_KEY = 'foreground-external-attempt-storage';
+export const FOREGROUND_ATTEMPT_STORAGE_KEY =
+  'foreground-external-attempt-storage';
 export const AGGREGATE_BRANCH_STORAGE_KEY =
   'aggregate-branch-final-page-checkpoint';
 export const USER_BOUND_ACTOR_STORAGE_KEY = 'user-bound-actor-projections';

@@ -3,22 +3,26 @@ import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/m
 import { makeNodeCommandId } from '@zerospin/core/contracts/commandIds';
 import { encodePayload } from '@zerospin/core/contracts/encodePayload';
 import { SELF } from 'cloudflare:test';
+import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { expect, it } from 'vitest';
-import { env } from 'cloudflare:workers';
-import { getNativeSystemApi } from '../../src/getNativeSystemApi/getNativeSystemApi.ts';
-import { getInstanceSystemId } from '../../src/workerConfiguration/getInstanceSystemId.ts';
 
 import { AggregateApi } from '../../src/AggregateApi/AggregateApi.ts';
+import { getNativeSystemApi } from '../../src/getNativeSystemApi/getNativeSystemApi.ts';
+import { getInstanceSystemId } from '../../src/workerConfiguration/getInstanceSystemId.ts';
 
 import { teamV1 } from './system.ts';
 
 it('admits a verified member command over its session WebSocket and projects the signed-in author', async () => {
   const api = getNativeSystemApi(getInstanceSystemId());
-  const membership = await Effect.runPromise(api.executeSystemAggregateCommand(teamV1, {
-    aggregateId: 'actor-team', contractName: 'addTeamMember', payload: { userId: 'user_alice' },
-  }));
+  const membership = await Effect.runPromise(
+    api.executeSystemAggregateCommand(teamV1, {
+      aggregateId: 'actor-team',
+      contractName: 'addTeamMember',
+      payload: { userId: 'user_alice' },
+    }),
+  );
   expect(membership.result._tag).toBe('Success');
   const cookie = env.TEST_CLERK_SESSIONS.alice;
   const token = /^__session[^=]*=([^;]+)/u.exec(cookie)?.[1];

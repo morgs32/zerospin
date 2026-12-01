@@ -10,7 +10,7 @@ Proposed application code for a System GET:
 
 ```ts
 // Browser-safe application module
-export const teamAttachmentPath = '/teams/:teamId/files/:assetId'
+export const teamAttachmentPath = '/teams/:teamId/files/:assetId';
 ```
 
 ```ts
@@ -20,11 +20,15 @@ http: { GET: { [teamAttachmentPath]: serveTeamAttachment } }
 
 ```tsx
 // TeamFiles
-import { createHref } from '@remix-run/route-pattern/href'
-import { teamAttachmentPath } from './teamAttachmentPath'
+import { createHref } from '@remix-run/route-pattern/href';
+import { teamAttachmentPath } from './teamAttachmentPath';
 
 function attachmentLink(teamId: string, assetId: string) {
-  return <a href={createHref(teamAttachmentPath, { teamId, assetId })}>Open attachment</a>
+  return (
+    <a href={createHref(teamAttachmentPath, { teamId, assetId })}>
+      Open attachment
+    </a>
+  );
 }
 ```
 

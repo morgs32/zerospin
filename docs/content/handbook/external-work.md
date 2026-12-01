@@ -152,12 +152,12 @@ The native destination lookup is `await env.PUBLIC_FILES.head(teamAttachmentKey)
 
 When the Team release runs in Zerospin’s Cloudflare account and the bucket lives in the customer’s account, the release can call the customer’s R2 S3 endpoint directly. The customer creates an R2 access key pair with **Object Read & Write** permission limited to their media bucket. The proposed Cloud flow stores it on the selected Zerospin Instance and grants it to the Team release. Each Instance can point the same release at its own bucket. [R2 credential setup](https://developers.cloudflare.com/r2/get-started/s3/)
 
-| Example binding | Customer supplies | Team release receives |
-| --- | --- | --- |
-| `R2_ENDPOINT` | R2 S3 endpoint shown by Cloudflare | Configuration |
-| `R2_BUCKET` | Customer’s media bucket name | Configuration |
-| `R2_ACCESS_KEY_ID` | R2 access key ID | Worker secret |
-| `R2_SECRET_ACCESS_KEY` | R2 secret access key | Worker secret |
+| Example binding        | Customer supplies                  | Team release receives |
+| ---------------------- | ---------------------------------- | --------------------- |
+| `R2_ENDPOINT`          | R2 S3 endpoint shown by Cloudflare | Configuration         |
+| `R2_BUCKET`            | Customer’s media bucket name       | Configuration         |
+| `R2_ACCESS_KEY_ID`     | R2 access key ID                   | Worker secret         |
+| `R2_SECRET_ACCESS_KEY` | R2 secret access key               | Worker secret         |
 
 Customer-managed Instance secrets and per-release grants are planned Cloud features. The release bundle declares the binding names. At deployment, Cloud resolves the values for that Instance and installs the secret bindings on the authorized release Worker. `ZEROSPIN_SECRET_KEY` authenticates calls to Zerospin. R2 authenticates the outbound storage calls with its own key pair. [Worker secrets](https://developers.cloudflare.com/workers/configuration/secrets/)
 

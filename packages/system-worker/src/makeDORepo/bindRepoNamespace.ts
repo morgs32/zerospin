@@ -10,9 +10,7 @@ export function bindRepoNamespace<
 >(
   nameUtils: IRepoNameUtils<KEY>,
   namespaceBinding: BINDING,
-  resolvePlacement?: (
-    key: KEY,
-  ) =>
+  resolvePlacement?: (key: KEY) =>
     | {
         getByName(
           name: string,

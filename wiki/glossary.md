@@ -1220,7 +1220,6 @@ resolves those selections through its exact bound Actor release. Actor disposal
 reclaims its row, and activation prunes orphan rows only after complete surviving
 socket enumeration, preserving hibernating connections.
 
-
 - [`connectionCapabilities.ts`](../packages/system-worker/src/aggregateSessionChain/connectionCapabilities.ts) — projects selected models and exact lock contract versions.
 - [`readAggregateConnectionCapabilities.ts`](../packages/system-worker/src/aggregateSessionChain/readAggregateConnectionCapabilities.ts) — reads the capabilities retained for the authenticated Actor attachment.
 - [`reconcileConnectionLocks.ts`](../packages/system-worker/src/aggregateSessionChain/reconcileConnectionLocks.ts) — prunes Actor connection rows only after enumerating surviving sockets.

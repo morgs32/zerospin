@@ -86,12 +86,12 @@ identity, full Actor claims, Node and session. Canonical
 
 A definition factory validates and captures executable declarations; it does not open storage or start connections. Independently versioned Agent declarations use `makeAggregateAgentRelease` or `makeServiceAgentRelease`.
 
-| Export from `@zerospin/browser`  | Configuration                                                                                            | Instance use                                                                                                                |
-| -------------------------------- | -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `makeAggregateSessionDefinition` | Pure System/session name, aggregate name/version, actor name/version, models/contracts and claims schema | Shared executable session definition for tab, Node and worker                                                               |
-| `makeServiceSessionDefinition`   | Pure System/session name, service name/version, actor name/version, models/contracts and claims schema   | Shared executable service session definition for tab, Node and worker                                                       |
-| `makeAggregateAgentRelease`      | `{ agentName, agentVersion, db, selections, contracts, ...ownerBinding }`                   | Register in `aggregateAgents` with its exact Aggregate name/version |
-| `makeServiceAgentRelease`        | `{ agentName, agentVersion, db, selections, contracts, ...ownerBinding }`                   | Register in `serviceAgents` with its exact Service name/version       |
+| Export from `@zerospin/browser`  | Configuration                                                                                            | Instance use                                                          |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `makeAggregateSessionDefinition` | Pure System/session name, aggregate name/version, actor name/version, models/contracts and claims schema | Shared executable session definition for tab, Node and worker         |
+| `makeServiceSessionDefinition`   | Pure System/session name, service name/version, actor name/version, models/contracts and claims schema   | Shared executable service session definition for tab, Node and worker |
+| `makeAggregateAgentRelease`      | `{ agentName, agentVersion, db, selections, contracts, ...ownerBinding }`                                | Register in `aggregateAgents` with its exact Aggregate name/version   |
+| `makeServiceAgentRelease`        | `{ agentName, agentVersion, db, selections, contracts, ...ownerBinding }`                                | Register in `serviceAgents` with its exact Service name/version       |
 
 Aggregate, service, and standalone session definitions can compose explicit declaration modules where supported; duplicate names or invalid emitted model scope are rejected. Keep each authored definition in its own file and its application Layer in a separate module.
 
@@ -435,13 +435,13 @@ own storage lifecycles.
 
 The same store publishes `status` and `failure: IZerospinError | null`:
 
-| Status         | Meaning                                                                                            |
-| -------------- | -------------------------------------------------------------------------------------------------- |
-| `idle`         | Constructed; lazy runtime acquisition alone does not initialize it                                 |
-| `initializing` | Initialization is admitted and resources are being acquired                                        |
-| `ready`        | The session publishes a usable `initialized` capability |
-| `disposed`     | Explicit disposal synchronously revoked capability; await disposal for cleanup                     |
-| `failed`       | A terminal error fenced execution and permanently revoked this instance                            |
+| Status         | Meaning                                                                        |
+| -------------- | ------------------------------------------------------------------------------ |
+| `idle`         | Constructed; lazy runtime acquisition alone does not initialize it             |
+| `initializing` | Initialization is admitted and resources are being acquired                    |
+| `ready`        | The session publishes a usable `initialized` capability                        |
+| `disposed`     | Explicit disposal synchronously revoked capability; await disposal for cleanup |
+| `failed`       | A terminal error fenced execution and permanently revoked this instance        |
 
 `session.reportFailure({ origin: 'command', error })` accepts a recognized command
 refusal and updates the latest failure without changing readiness. The framework

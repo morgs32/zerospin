@@ -16,9 +16,9 @@ During promotion, deployment may return once the selected Agent version is servi
 
 Suppose the evaluated command at Aggregate index 121 marks a purchase paid while a user’s rewards projection is importing resources. The final page carries an inclusive checkpoint with the index (`caughtUpThrough`) and its `dispositionChainHash`. The projection installs the imported resources and checkpoint together. AgentWorker then initializes the Agent VersionChain and enrolls delivery on the owner VersionChain from that position.
 
-| Final page covers | What the rewards projection receives |
-| --- | --- |
-| Through 120 | Evaluated command 121 arrives through the subscription, even if the owner published it before enrollment finished. |
-| Through 121 | The paid purchase is part of the initial view. Delivery begins at 122. The import produces no separate “became paid” change for 121. |
+| Final page covers | What the rewards projection receives                                                                                                 |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Through 120       | Evaluated command 121 arrives through the subscription, even if the owner published it before enrollment finished.                   |
+| Through 121       | The paid purchase is part of the initial view. Delivery begins at 122. The import produces no separate “became paid” change for 121. |
 
 The Agent Node then installs selected resources from the ready projection. Its own snapshot checkpoint determines which selected changes it receives next. If that snapshot already includes the paid purchase, the Node starts with it in view.

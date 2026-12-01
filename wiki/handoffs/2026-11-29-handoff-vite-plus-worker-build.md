@@ -41,7 +41,11 @@ const {
 });
 
 export default AgentWorker;
-export { AggregateAgentNodeRepo, AggregateAgentVersionRepo, AggregateAgentVersionChain };
+export {
+  AggregateAgentNodeRepo,
+  AggregateAgentVersionRepo,
+  AggregateAgentVersionChain,
+};
 ```
 
 1. The compiler passes the selected pair directly to the factory. The generated module requires no release registry, version selector, config sibling, Wrangler alias, or global `configureAuthoredWorker` call. The accepted SystemSpec and durable Instance catalog still govern deployment and admission. Supplying the complete accepted SystemSpec hash through the deployment binding for Repo registration remains proposed. [Current runtime configuration](../../packages/system-worker/src/workerConfiguration/workerConfiguration.ts)

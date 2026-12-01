@@ -190,7 +190,6 @@ Selections retain authored options, identity references and explicit SQL express
 
 The pinned upstream Drizzle release and its `durable-sqlite/codecs` define the executable SQLite compilation and row mapping. Drizzle compiles nested to-one relation filters into a correlated `EXISTS` for each hop. Plan 236 retains its own runtime verification requirements.
 
-
 ## Release-authored Aggregate and Service APIs
 
 An app server configures its server client with the Instance URL and secret, selects the exact release using `getAggregateApi(release, aggregateId)` or `getServiceApi(release)`, and calls a declared method directly. The gateway resolves the addressed AggregateVersionRepo or ServiceVersionRepo. The Repo decodes the method input and passes an `IContractReadDb` built by `makeContractReadDb` into the synchronous transaction. Scoped `findFirst` and `findMany` reads see a consistent view. The writable Drizzle handle stays private to the Repo. Team Chatroom checks current membership and ready attachment status in that transaction before the app opens the R2 object.

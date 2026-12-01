@@ -11,9 +11,11 @@ Catch a mismatch where the developer writes the session definition. Given the Sy
 Morgan chose the curried constructor. The System is a type-only dependency. The second call infers the session’s literal selections. The example’s System declaration and session definition should both use `team-chatroom`.
 
 ```ts
-import type { system } from './system'
+import type { system } from './system';
 
-const teamMemberSessionDefinition = makeAggregateSessionDefinition<typeof system>()({
+const teamMemberSessionDefinition = makeAggregateSessionDefinition<
+  typeof system
+>()({
   systemName: 'team-chatroom',
   sessionName: 'teamMemberSession',
   aggregateName: 'team',
@@ -23,7 +25,7 @@ const teamMemberSessionDefinition = makeAggregateSessionDefinition<typeof system
   models: {},
   contracts: {},
   http: { GET: ['/files/:assetId'] },
-})
+});
 ```
 
 The intended lookup is `system.aggregates.team.releases[1].actors.teamMember`. The Actor version must match that binding. The intended caller example is `session.url('/files/:assetId', { assetId })`.
