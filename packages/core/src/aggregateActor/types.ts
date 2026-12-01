@@ -1,7 +1,7 @@
 import type { IAnyError } from '@zerospin/error';
 import type { Effect } from 'effect';
 
-import type { ICapturedActorHttp } from '../actorHttp/actorHttp.ts';
+import type { ICapturedActorHttp } from '../actorHttp/captureActorHttp.ts';
 import type { ICommandOutcome } from '../contracts/CommandOutcomeSchema.ts';
 import type { IAggregateContracts, ICommand } from '../contracts/types.ts';
 import type { IDb } from '../drizzle/types.ts';

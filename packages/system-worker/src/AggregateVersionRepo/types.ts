@@ -1,4 +1,4 @@
-import type { IActorHttpRoute } from '@zerospin/core/actorHttp/actorHttp';
+import type { IActorHttpRoute } from '@zerospin/core/actorHttp/captureActorHttp';
 import type {
   IAggregateActorSessionLock,
   IAggregateSessionLock,

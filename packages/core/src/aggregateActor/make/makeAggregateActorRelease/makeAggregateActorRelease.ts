@@ -6,7 +6,7 @@ import {
   type IActorHttp,
   type IActorHttpHandler,
   type ICapturedActorHttp,
-} from '../../../actorHttp/actorHttp.ts';
+} from '../../../actorHttp/captureActorHttp.ts';
 import '@zerospin/server-only';
 
 import type { IAssertContractOperationsInModels } from '../../../contracts/assertOperationsUseModels.ts';

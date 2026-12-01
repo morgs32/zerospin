@@ -1,4 +1,4 @@
-import type { IActorHttpRoute } from '@zerospin/core/actorHttp/actorHttp';
+import type { IActorHttpRoute } from '@zerospin/core/actorHttp/captureActorHttp';
 import type { IAggregateSessionLock } from '@zerospin/core/aggregateSession/AggregateSessionLockSchema';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import type { IReadQuery } from '@zerospin/core/models/reads/ReadQuerySchema';

@@ -1,7 +1,7 @@
 import type * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import type { IActorHttp } from '../actorHttp/actorHttp.ts';
+import type { IActorHttp } from '../actorHttp/captureActorHttp.ts';
 import type { IAggregateContracts } from '../contracts/types.ts';
 import type {
   IAggregateActorClaimsSchema,
