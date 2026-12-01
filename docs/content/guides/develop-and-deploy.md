@@ -187,8 +187,7 @@ changes fixed storage or its compatibility is unknown.
    release notes. Check changes to SQL, migration ledgers, and serialized
    records such as `SystemRepo.acceptedSystemSpecs.spec`.
 2. **Inspect the affected storage.** List the live namespace bindings and
-   registered Repos. On Cloud instances, [Studio](/guides/studio#inspect-a-cloud-instance)
-   exposes Repo and table inspection. The authenticated System API also exposes
+   registered Repos. The authenticated System API exposes
    `getRepoRegistrations` and `getRepoTableRows`. A zero registration count
    describes the catalog. To establish whether a namespace has objects, list
    them by namespace ID and follow pagination to completion. An existing
@@ -250,4 +249,4 @@ For a fresh catalog and command history, see
 
 A package/typecheck error indicates mismatched source or build dependencies. A config-loading error concerns the current project/config. Authentication failure concerns credentials and verified claims. A promoted-but-uninitialized deployment requires the CLI's actual failure evidence; repeated fresh releases do not repair it. Record the worker/version and command identity before investigating.
 
-See [Versioning and deployment](/handbook/versioning-and-deployment), [Releases and systems](/handbook/releases-and-systems), and [Studio](/guides/studio) for inspecting the running System.
+For deployment behavior, see [Versioning and deployment](/handbook/versioning-and-deployment) and [Releases and systems](/handbook/releases-and-systems). To inspect the project's authored declarations, see [Studio](/guides/studio).

@@ -115,9 +115,6 @@ HTTPS URL while the Vite listener remains on loopback HTTP. Only serialized decl
 metadata crosses the server/client boundary. Restart the command after changing
 declarations; unmounting the command cancels startup and disposes its server.
 
-Repo/table inspection lives in the Zerospin Cloud customer console under an
-Instance. Trace pages and external provider links are deferred.
-
 Application diagnostic export has a bounded execution-owned lifetime. Delivery
 does not acknowledge provider indexing or retention, and failures preserve the
 domain result. There is no local diagnostic SQL fallback or admission-audit

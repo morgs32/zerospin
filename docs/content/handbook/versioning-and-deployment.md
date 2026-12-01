@@ -242,7 +242,7 @@ fresh-state tests. See
 Export `makeConfig({ system, systemId })` from `zerospin.config.ts`. The CLI loads that config and discovers release modules from named imports in the System declaration module. It compiles the complete portable SystemSpec, then generates an entrypoint and Wrangler configuration for each release that needs a new executable.
 
 - `zerospin dev` pins the authored SystemSpec at startup and checks it against local history before serving. Reloads continue while its hash matches. When the hash changes, finish editing the declarations and restart `zerospin dev` to check the new spec.
-- `zerospin studio` opens the local Declaration Board from that config, without an API connection or secret key. Zerospin Cloud provides active-instance Repo/table inspection.
+- `zerospin studio` opens the local Declaration Board from that config, without an API connection or secret key.
 - `zerospin seed <file>` runs the named `seeds` Effect program through the typed administrative API; the program checks each command outcome and owns sequential order.
 - Run `zerospin deploy` from your laptop to verify and promote a staged
   candidate. The CLI reports **Live** after the System initializes.

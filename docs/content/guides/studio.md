@@ -1,6 +1,6 @@
 ---
-title: Inspect declarations and Cloud instances
-description: Open the local Declaration Board and inspect active Cloud instance repositories.
+title: Inspect declarations with local Studio
+description: Open the Declaration Board to explore the Aggregates, Services, Actors, Agents, Models, and Contracts in your project.
 order: 12
 ---
 
@@ -31,22 +31,6 @@ uses the docs app's typography and styling. Model **Fields** and
 contract **Payload** disclosures provide compact lists; **View all** opens the
 full field table.
 
-## Inspect a Cloud instance
-
-In the Zerospin Cloud customer console, select Organization → System → Instance
-→ Studio. Its Declaration Board imports the same `@zerospin/system-diagrams`
-package and displays the active deployment's artifact metadata.
-
-Open Repos to browse registered repositories and their table rows. CloudApi
-resolves the active deployment and keeps its credentials inside `apis`.
-Development instances retain their Clerk-user ownership restriction. Historical
-deployment definitions remain available separately; they do not represent a
-historical snapshot of current Repo rows.
-
-Opening Studio does not create model rows or start Agent callbacks. Those rows
-come from domain command execution and replay. Trace pages and external
-trace-provider links are deferred.
-
 ## Reuse the Declaration Board
 
 Follow [Render system diagrams](/guides/system-diagrams) to import
@@ -54,15 +38,13 @@ Follow [Render system diagrams](/guides/system-diagrams) to import
 `sdk.makeSystemSpec({ system })` outside the browser and pass the metadata from
 the application's server component or existing data-loading path.
 
-Register independent Agent releases in `aggregateAgents` or `serviceAgents`,
-scoped by owner and Agent name, with a `releases` registry and an optional `active` version. Omit `active` to stop automation. Each release binds
-one exact owner name/version. Studio
-displays the registered declarations.
-See [Shopping's registration](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/system.ts).
-
 ## Inspect an Agent
 
-The Declaration Board shows the Agent’s selected release and its owner. In Cloud Studio’s Repos tab, open the corresponding Agent VersionRepo to inspect its materialized resources and checkpoint. The Agent Node Repo owns execution and pending wakes. [Checkpointed Agent initialization](/handbook/checkpointed-agent-initialization)
+Register independent Agent releases in `aggregateAgents` or `serviceAgents`,
+scoped by owner and Agent name, with a `releases` registry and an optional `active` version. Omit `active` to stop automation. Each release binds
+one exact owner name/version. Open the owning Aggregate or Service on the
+Declaration Board to find the Agent and its selected release.
+See [Shopping's registration](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/system.ts).
 
 ## Project Studio commands
 
@@ -75,6 +57,5 @@ Portless origins are:
 - Stackshirts: `11030`, `studio.stackshirts.localhost`.
 - Shopping: `12030`, `studio.shopping.localhost`.
 - Tic-tac-toe: `12031`, `studio.tic-tac-toe.localhost`.
-- Zerospin Cloud: `13030`, `studio.cloud.localhost`.
 - Mentor Mailbox: `14030`, `studio.mentormailbox.localhost`.
 - Red Rope Parking: `15030`, `studio.redropeparking.localhost`.

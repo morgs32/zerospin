@@ -135,7 +135,7 @@ A “Ready … (system spec accepted)” message confirms acceptance of the star
 
 The command accepts `--port <number>` with an integer from 1 to 65535. Port selection uses `--port`, then `PORT`, then `5555`. Studio binds to `127.0.0.1` with a strict port and fails if that port is occupied. When Portless supplies `PORTLESS_URL`, Studio opens and prints that public URL; otherwise it uses the direct localhost URL. Keep the CLI process running while using the board, and restart it after changing declarations. CLI cancellation owns server teardown.
 
-Repo/table inspection is available in the Zerospin Cloud customer console under the selected Instance. Cloud imports the same `@zerospin/system-diagrams` package for its board. Trace pages and provider links are deferred. See [the Studio guide](/guides/studio).
+For the project commands and a walkthrough of the board, see [the Studio guide](/guides/studio).
 
 ## Run a named seed program
 

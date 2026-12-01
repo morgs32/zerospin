@@ -39,15 +39,6 @@ optional `publicUrl`,
 and returns `{ url, dispose }`. It has no deployment-authentication inputs or
 local Repo HTTP broker.
 
-## Cloud inspection
-
-The local declaration board uses owner-page routing. Zerospin Cloud's Instance
-Studio is the live Repo/table inspector; its deprecated board panel has been
-removed. Its authenticated CloudApi resolves the active deployment's artifact
-and private credentials for live Repo/table reads.
-Historical deployment definitions remain separate from active-instance data.
-Trace pages and external provider navigation are deferred.
-
 ## Storybook
 
 Existing Storybook configuration and supporting fixtures remain in this

@@ -450,9 +450,7 @@ lookup guarantee. Detailed Causes remain in captured failed spans.
 SystemSpec metadata through a React Server Component to
 `@zerospin/system-diagrams`. Restart the CLI to refresh declarations.
 
-Zerospin Cloud's customer console provides active-instance Repo and table
-inspection and imports the same Declaration Board package. Local Studio requires
-neither a running backend nor a Zerospin secret key. Trace-provider navigation
+Local Studio runs without a backend connection or a Zerospin secret key. Trace-provider navigation
 is deferred; applications can display `getBackendTrace(error)` identifiers for
 investigation in their configured provider.
 
