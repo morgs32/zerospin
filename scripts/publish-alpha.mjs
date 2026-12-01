@@ -11,6 +11,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve, sep } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import {
   compareAlphaVersions,
@@ -188,13 +189,30 @@ async function stage(packages) {
   }
 }
 
-async function publishedGroup(packages) {
-  const members = await Promise.all(packages.map(registryState));
-  for (const { name, exists } of members) {
-    if (!exists)
-      throw new Error(`${name}@${version} is missing from ${registry.href}`);
+// Allow 15 minutes of propagation waits after publication or tag updates.
+async function publishedGroup(packages, confirmAlpha = false) {
+  for (let attempt = 0; ; attempt++) {
+    const members = await Promise.all(packages.map(registryState));
+    const pending = members.filter(
+      member =>
+        !member.exists || (confirmAlpha && member.tags.alpha !== version),
+    );
+    if (!pending.length) return members;
+    const details = pending
+      .map(({ name, exists, tags }) =>
+        exists
+          ? name + '@alpha resolves to ' + (tags.alpha ?? 'no version')
+          : name + '@' + version + ' is missing',
+      )
+      .join(', ');
+    if (attempt === 30) {
+      throw new Error(
+        'Registry readback timed out for ' + version + ': ' + details,
+      );
+    }
+    console.log('Waiting for npm propagation: ' + details);
+    await delay(30_000);
   }
-  return members;
 }
 
 async function verify(packages) {
@@ -257,12 +275,8 @@ async function promote(packages) {
     if (tags.alpha !== version)
       npm(['dist-tag', 'add', `${name}@${version}`, 'alpha']);
   }
-  const confirmed = await publishedGroup(packages);
-  for (const { name, tags } of confirmed) {
-    if (tags.alpha !== version)
-      throw new Error(
-        `${name}@alpha resolves to ${tags.alpha}; expected ${version}.`,
-      );
+  const confirmed = await publishedGroup(packages, true);
+  for (const { name } of confirmed) {
     console.log(`${name}@alpha = ${version}`);
   }
 }

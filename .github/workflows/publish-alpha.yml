@@ -1,8 +1,6 @@
 name: Publish npm alpha
 
 on:
-  # Resume alpha.13 from its tested main-push artifact.
-  workflow_dispatch:
   workflow_call:
     inputs:
       commit:
@@ -14,19 +12,17 @@ permissions:
   actions: read
 
 env:
-  RELEASE_COMMIT: ${{ inputs.commit || '426cf842a1ba91cbdf0bbf1a4e5edfcd82632ffa' }}
-  ARTIFACT_RUN: ${{ github.event_name == 'workflow_dispatch' && '46721596354' || github.run_id }}
   REGISTRY: https://registry.npmjs.org/
 
 jobs:
   stage-and-verify:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: ubuntu-latest
     environment: npm-alpha
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ env.RELEASE_COMMIT }}
+          ref: ${{ inputs.commit }}
           persist-credentials: false
       - uses: ./.github/actions/release-tools
         with:
@@ -34,8 +30,8 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           github-token: ${{ github.token }}
-          run-id: ${{ env.ARTIFACT_RUN }}
-          name: alpha-${{ env.RELEASE_COMMIT }}
+          run-id: ${{ github.run_id }}
+          name: alpha-${{ inputs.commit }}
           path: ${{ runner.temp }}/alpha
       - name: Stage original tarballs
         env:
@@ -54,7 +50,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ env.RELEASE_COMMIT }}
+          ref: ${{ inputs.commit }}
           persist-credentials: false
       - uses: ./.github/actions/release-tools
         with:
@@ -62,8 +58,8 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           github-token: ${{ github.token }}
-          run-id: ${{ env.ARTIFACT_RUN }}
-          name: alpha-${{ env.RELEASE_COMMIT }}
+          run-id: ${{ github.run_id }}
+          name: alpha-${{ inputs.commit }}
           path: ${{ runner.temp }}/alpha
       - name: Advance and confirm alpha tags
         env:
