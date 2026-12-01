@@ -64,6 +64,7 @@ export function makeConnectedAggregateSession<
 ): IAggregateSession<D, ISessionRuntimeServices | Layer.Success<L>> & {
   readonly systemName: D['systemName'];
   readonly claimsSchema: D['claimsSchema'];
+  makeActorUrl(path: string): string;
   initialize(options?: IBrowserSessionInitializeOptions): Promise<void>;
   dispose(): Promise<void>;
 } {
@@ -314,6 +315,24 @@ export function makeConnectedAggregateSession<
   return Object.assign(coreSession, {
     systemName,
     claimsSchema,
+    makeActorUrl(path: string) {
+      const address = [
+        definition.aggregateName,
+        definition.aggregateVersion,
+        aggregateId,
+        definition.actorName,
+        definition.actorVersion,
+      ].map(segment => encodeURIComponent(segment));
+      const prefix = `/zerospin/actor/${address.join('/')}/`;
+      if (!path.startsWith('/')) {
+        throw new Error('Expected an Actor route starting with /');
+      }
+      const url = new URL(prefix + path.slice(1), 'https://actor.invalid');
+      if (!url.pathname.startsWith(prefix)) {
+        throw new Error('Route leaves the addressed Actor');
+      }
+      return url.pathname + url.search + url.hash;
+    },
     initialize,
     dispose,
   });

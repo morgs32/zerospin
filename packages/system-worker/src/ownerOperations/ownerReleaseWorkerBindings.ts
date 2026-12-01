@@ -1,4 +1,3 @@
-import type { IMediaLibraryFile } from '@zerospin/core/actorHttp/captureActorHttp';
 import type { IZerospinErrorJson } from '@zerospin/error';
 import type { IRpcEnvelope } from '@zerospin/logger';
 import type { Effect } from 'effect';
@@ -28,7 +27,6 @@ import type {
 } from './validateReleaseAdmission.js';
 
 export interface IOwnerReleaseWorkerBinding {
-  serveMediaFile(systemId: string, file: IMediaLibraryFile): Promise<Response>;
   authenticateAggregateActor(
     systemId: string,
     props: Parameters<typeof authenticateAggregate>[0],

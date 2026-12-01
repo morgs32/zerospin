@@ -1,4 +1,4 @@
-import type { IActorGetRoute } from '@zerospin/core/actorHttp/captureActorHttp';
+import type { IActorHttpRoute } from '@zerospin/core/actorHttp/captureActorHttp';
 import type { IAggregateSessionLock } from '@zerospin/core/aggregateSession/AggregateSessionLockSchema';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import type { IReadQuery } from '@zerospin/core/models/reads/ReadQuerySchema';
@@ -70,12 +70,12 @@ import { awaitCommandResult } from './awaitCommandResult/awaitCommandResult.js';
 import { catchupMaterialization } from './catchupMaterialization/catchupMaterialization.js';
 import { executeAggregateQuery } from './executeAggregateQuery/executeAggregateQuery.js';
 import { finalizeCommandRows } from './finalizeCommand/finalizeCommandRows.js';
+import { handleActorHttp } from './handleActorHttp/handleActorHttp.js';
 import { initializeAggregatePredecessor } from './initializeAggregatePredecessor.js';
 import { readPage } from './readPage.js';
 import type { replayCommand } from './replayCommands/replayCommand.js';
 import { replayCommands } from './replayCommands/replayCommands.js';
 import { replayCommandsFanoutSubscriber } from './replayCommandsFanoutSubscriber/replayCommandsFanoutSubscriber.js';
-import { resolveActorGet } from './resolveActorGet/resolveActorGet.js';
 
 const getAggregateChain = bindRepoNamespace(
   aggregateChainNameUtils,
@@ -425,8 +425,8 @@ export class AggregateVersionRepo
   }
 
   /** Run the Actor's HTTP policy against committed rows of this Aggregate instance. */
-  async resolveActorGet(route: IActorGetRoute, request: Request) {
-    return resolveActorGet({
+  async handleActorHttp(route: IActorHttpRoute, request: Request) {
+    return handleActorHttp({
       db: this.db,
       key: this.key,
       route,

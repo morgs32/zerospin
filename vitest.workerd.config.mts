@@ -295,12 +295,7 @@ const fixturePlacements: Readonly<
 > = {
   'actor-http-get': {
     releases: [
-      aggregateRelease(
-        'team',
-        1,
-        '../../../../examples/team-chat/src/zerospin/teamV1.ts',
-        'teamV1',
-      ),
+      aggregateRelease('team', 1, './system.ts', 'teamV1'),
       serviceRelease(
         'attachments',
         1,
@@ -881,7 +876,10 @@ async function makeFixturePlacement(
     ...common,
     bindings: {
       ...bindings,
-      ...(fileSessions && { TEST_CLERK_SESSIONS: fileSessions.sessions }),
+      ...(fileSessions && {
+        ...fileSessions.clerk,
+        TEST_CLERK_SESSIONS: fileSessions.sessions,
+      }),
       // The dispatcher in these continuation tests is an ordinary single-build Service.
       ...(project === 'chain-command-delivery'
         ? { ZEROSPIN_HOSTED_SERVICE_BUILDS: true }
@@ -1014,7 +1012,7 @@ async function makeFixturePlacement(
           ? {}
           : { [predecessorBinding]: predecessorName },
       r2Buckets:
-        fileSessions && 'serviceName' in owner.release
+        fileSessions && 'aggregateName' in owner.release
           ? ['BUCKET', 'PUBLIC_FILES']
           : fixtureBuckets,
     };
