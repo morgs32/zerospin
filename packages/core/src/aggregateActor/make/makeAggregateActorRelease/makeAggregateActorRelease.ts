@@ -4,8 +4,9 @@ import * as Schema from 'effect/Schema';
 import {
   captureActorHttp,
   type IActorHttp,
+  type IActorHttpHandler,
   type ICapturedActorHttp,
-} from '../../../actorHttp/actorGet.ts';
+} from '../../../actorHttp/actorHttp.ts';
 import '@zerospin/server-only';
 
 import type { IAssertContractOperationsInModels } from '../../../contracts/assertOperationsUseModels.ts';
@@ -59,6 +60,15 @@ const FunctionSchema = Schema.declare(
   (input: unknown): input is (...args: never[]) => unknown =>
     typeof input === 'function',
 );
+const ActorHttpMethodSchema = Schema.optionalKey(
+  Schema.Record(
+    Schema.String,
+    Schema.declare(
+      (input: unknown): input is IActorHttpHandler =>
+        typeof input === 'function',
+    ),
+  ),
+);
 const AggregateActorReleasePropsSchema = Schema.Struct({
   version: VersionSchema,
   db: QueryDbSchema,
@@ -80,13 +90,8 @@ const AggregateActorReleasePropsSchema = Schema.Struct({
   authorize: Schema.optionalKey(FunctionSchema),
   http: Schema.optionalKey(
     Schema.Struct({
-      GET: Schema.Record(
-        Schema.String,
-        Schema.declare(
-          (input: unknown): input is IActorHttp['GET'][string] =>
-            typeof input === 'function',
-        ),
-      ),
+      GET: ActorHttpMethodSchema,
+      POST: ActorHttpMethodSchema,
     }),
   ),
 });
@@ -136,9 +141,10 @@ export type IAggregateActorReleaseProps<
     unknown
   >,
   PATTERNS extends string = string,
+  POST_PATTERNS extends string = string,
 > = {
   version: VERSION;
-  http?: IActorHttp<PATTERNS, DB['models']>;
+  http?: IActorHttp<PATTERNS, DB['models'], POST_PATTERNS>;
   authentication: IAggregateAuthentication<CREDENTIALS, EXTRA>;
   db: DB;
   exposedModels: MODELS;
@@ -207,6 +213,7 @@ export function makeAggregateActorRelease<
   const EXTRA extends IClaimsSchema = Schema.Struct<{}>,
   AUTHORIZE_REQUIREMENTS = never,
   const PATTERNS extends string = string,
+  const POST_PATTERNS extends string = string,
 >(
   actorDefinition: { name: NAME },
   props: IAggregateActorReleaseProps<
@@ -218,7 +225,8 @@ export function makeAggregateActorRelease<
     CONTRACTS,
     AUTHORIZE_REQUIREMENTS,
     CREDENTIALS,
-    PATTERNS
+    PATTERNS,
+    POST_PATTERNS
   >,
 ): NoInfer<
   IAggregateActorRelease<

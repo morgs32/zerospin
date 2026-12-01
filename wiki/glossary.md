@@ -7,51 +7,9 @@ updated: 2026-11-28
 
 ## Media Library (design)
 
-A Media Library is a named Zerospin Service for uploading media. An app
-declares `avatars = defineMediaLibrary({ name: 'avatars' })` using
-`@zerospin/media-library/browser`. On the server it imports
-`makeMediaLibraryV1` from `@zerospin/media-library/server` and creates
-`avatarsV1 = makeMediaLibraryV1(avatars, uploadConfig)` with
-`bucketBinding: 'AVATARS'`, `maxBytes`, and
-`acceptedContentTypes`. These limits belong to each Service release. For
-example, username’s `avatars@1` checks the 5 MiB limit and accepts PNG, JPEG,
-and WebP after checking the image signature and before reserving the asset.
-It registers the release in the ordinary `makeSystem` registry with
-`services: { avatars: { releases: { 1: avatarsV1 } } }`. The Wrangler
-`r2_buckets` entry for `AVATARS` supplies the physical bucket name per
-deployment. A separately declared `attachments` Service has its own release,
-binding, and upload grant.
+A Media Library is a named Service whose release owns file validation and R2 storage. The release declares its bucket binding, maximum file size, and accepted content types. `attachmentsV1.store({ file, assetId? })` returns the asset ID after creating the object or verifying that the supplied ID already holds identical bytes. Different bytes under that ID fail. An asset becomes a Team message attachment when the Team executes `sendMessage` and records its reference.
 
-An Actor release grants access to the exact upload RPC with
-`capabilities: [avatarsV1.rpcs.upload]`. The app-authored picker calls
-`avatars.upload({ session, file })` through the System API URL supplied by
-`ZerospinApiUrl`. The authenticated session’s Actor grant resolves that call
-to `avatars@1`. Its `ServiceReleaseWorker` reserves the asset with
-`uploadedByUserId` from the verified session’s `userId`, writes the bytes
-through `env.AVATARS`, and marks the asset ready before returning its
-`assetId`. The upload produces an unattached asset in that library.
-
-`avatars.upload` accepts an optional `assetId`. When omitted, the browser
-generates one ID per call and reuses it for internal retries. A picker can
-generate the ID when the user chooses a file and pass it on each attempt.
-A matching retry then returns the same ready asset even if the earlier
-response was lost. Different bytes under the same ID produce a conflict.
-
-The same `avatars` definition can be a `makeCommandOperation` destination.
-The app author chooses the Service release, calls the library’s versioned
-metadata contract, and writes the continuation. The contract reports
-`uploadedByUserId`, readiness, and content type. Every assignment, including
-reuse, requires the authenticated caller to match `uploadedByUserId` and
-have permission to change the receiving Aggregate or Service. Its authored
-command records the `assetId` reference in its own model. For example, Alice
-can assign her earlier upload as a workspace logo if she can edit that
-workspace. Bob can view the logo if the app’s read policy permits him.
-
-Apps open the Zerospin session and serve private images through the same
-first-party host. Each private media URL identifies an asset.
-When a recipient opens a copied URL, their own cookie authenticates the request
-and the app’s read policy determines whether they may receive the bytes.
-[Private read design](handoffs/2026-11-27-handoff-media-library-read-urls.md)
+A local seed supplies a storage layer connected to the example’s Wrangler persistence directory. An Actor HTTP handler supplies a layer backed by its configured R2 binding. The Team member Actor authenticates each GET and checks membership and the message attachment before streaming the object. The message’s `senderUserId` identifies its author. Upload authority and uploader attribution remain open for public browser uploads.
 
 ## Service contract extension
 

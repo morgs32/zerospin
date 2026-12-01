@@ -1,7 +1,7 @@
 import type * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import type { IActorHttp } from '../actorHttp/actorGet.ts';
+import type { IActorHttp } from '../actorHttp/actorHttp.ts';
 import type { IAggregateContracts } from '../contracts/types.ts';
 import type {
   IAggregateActorClaimsSchema,
@@ -64,11 +64,12 @@ export function updateAggregateActorRelease<
   AUTHORIZE_REQUIREMENTS = never,
   const CREDENTIALS extends Schema.Codec<unknown, unknown> = never,
   const PATTERNS extends string = string,
+  const POST_PATTERNS extends string = string,
 >(
   previous: PREVIOUS,
   changes: {
     version: VERSION;
-    http?: IActorHttp<PATTERNS, DB['models']>;
+    http?: IActorHttp<PATTERNS, DB['models'], POST_PATTERNS>;
     authentication?: IAggregateAuthentication<CREDENTIALS, EXTRA>;
     db?: DB;
     exposedModels?: MODELS;

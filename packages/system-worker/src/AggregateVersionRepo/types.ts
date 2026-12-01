@@ -1,7 +1,4 @@
-import type {
-  IActorGetResult,
-  IActorGetRoute,
-} from '@zerospin/core/actorHttp/actorGet';
+import type { IActorHttpRoute } from '@zerospin/core/actorHttp/actorHttp';
 import type {
   IAggregateActorSessionLock,
   IAggregateSessionLock,
@@ -33,10 +30,7 @@ export type IAggregateOriginalCommandSubscriber = RpcTarget & {
 
 /** Native RPC surface of the Aggregate release's materialization. */
 export interface IAggregateVersionRepo {
-  resolveActorGet(
-    route: IActorGetRoute,
-    request: Request,
-  ): Promise<IActorGetResult | undefined>;
+  handleActorHttp(route: IActorHttpRoute, request: Request): Promise<Response>;
   readPage(
     cursor: IResourceBranchCursor | null,
     minimumAggregateIndex?: number,
