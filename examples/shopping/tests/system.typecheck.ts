@@ -1,5 +1,6 @@
 /** Compile-only checks for Agent grants, command results and selected rows. */
 import { expectTypeOf } from '@effect/vitest';
+import { makeAggregateSessionDefinition } from '@zerospin/browser';
 import type { IAgentWakeCapabilities } from '@zerospin/core/agent/makeAgentWake';
 import * as sdk from '@zerospin/sdk';
 import { makeSystemHarness } from '@zerospin/sdk/testing';
@@ -8,6 +9,7 @@ import * as Effect from 'effect/Effect';
 import { reservationsAgentV1 } from '../src/zerospin/agents/reservationsAgentV1.ts';
 import type { PromotionDecisionSchema } from '../src/zerospin/services/promotion/promotionDecision.ts';
 import { promotionServiceReleaseV1 } from '../src/zerospin/services/promotion/promotionServiceReleaseV1.ts';
+import { shopperSessionDefinition } from '../src/zerospin/shopperSessionDefinition.ts';
 import { system } from '../src/zerospin/system.ts';
 
 export function agentReleaseInferenceExamples() {
@@ -113,3 +115,18 @@ export const systemHarnessExamples = Effect.gen(function* () {
   }
   return undefined;
 });
+
+export function shopperSessionDefinitionExamples() {
+  const defineSession = makeAggregateSessionDefinition<typeof system>();
+  defineSession(shopperSessionDefinition);
+  // @ts-expect-error The user Aggregate release binds no Actor named stranger.
+  defineSession({ ...shopperSessionDefinition, actorName: 'stranger' });
+  defineSession({
+    ...shopperSessionDefinition,
+    contracts: {
+      // @ts-expect-error The release grants addReleaseCartItem to the System only.
+      addReleaseCartItem:
+        system.aggregates.user.releases[3].system.addReleaseCartItem,
+    },
+  });
+}

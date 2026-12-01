@@ -17,6 +17,7 @@ import { sessionKey } from '@zerospin/core/Node/sessionKey';
 import { PublishableKey } from '@zerospin/core/services/PublishableKey';
 import { ZerospinApiUrl } from '@zerospin/core/services/ZerospinApiUrl';
 import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
+import type { ISystem } from '@zerospin/core/system/types';
 import { makeDrizzleSchemaFromTable } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import * as Layer from 'effect/Layer';
@@ -543,7 +544,7 @@ export async function verifyAggregatePublicDefinitionRefusal(
   prepared: IAggregateHostPrepared,
   workerUrl: string,
 ) {
-  const other = makeAggregateSessionDefinition({
+  const other = makeAggregateSessionDefinition<ISystem>()({
     systemName: definition.systemName,
     aggregateName: definition.aggregateName,
     aggregateVersion: definition.aggregateVersion,

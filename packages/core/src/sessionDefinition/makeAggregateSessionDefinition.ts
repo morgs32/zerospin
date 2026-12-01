@@ -25,6 +25,7 @@ import type {
   IAssertValidModels,
   IModel,
 } from '../models/types.ts';
+import type { ISystem } from '../system/types.ts';
 
 const CanonicalModelSchema = Schema.declare((input: unknown): input is IModel =>
   isModel(input),
@@ -70,122 +71,159 @@ type IAggregateSessionDefinitionProps = {
   contracts: IAggregateContracts;
 };
 
-export function makeAggregateSessionDefinition<
-  const P extends IAggregateSessionDefinitionProps,
->(
-  props: P & {
-    models: IAssertValidModels<NoInfer<P['models']>>;
-    contracts: {
-      [K in keyof P['contracts'] &
-        string]: K extends P['contracts'][K]['commandName']
-        ? IAssertContractOperationsInModels<P['contracts'][K], P['models']>
-        : ITypeError<'Contract keys must match commandName'>;
-    };
-  },
-): IAggregateSessionDefinition<
-  P['systemName'],
-  P['aggregateName'],
-  P['sessionName'],
-  P['contracts'],
-  P['models'],
-  P['aggregateVersion'],
-  'claimsSchema' extends keyof P
-    ?
-        | Extract<P['claimsSchema'], IClaimsSchema>
-        | (undefined extends P['claimsSchema']
-            ? typeof aggregateActorClaimsSchema
-            : never)
-    : typeof aggregateActorClaimsSchema
-> & {
-  readonly actorName: P['actorName'];
-  readonly actorVersion: P['actorVersion'];
+type ICheckedSession<
+  S extends ISystem,
+  P extends IAggregateSessionDefinitionProps,
+> = P['aggregateName'] extends keyof S['aggregates']
+  ? P['aggregateVersion'] extends keyof S['aggregates'][P['aggregateName']]['releases']
+    ? ICheckedActor<
+        S,
+        P,
+        S['aggregates'][P['aggregateName']]['releases'][P['aggregateVersion']]['actors']
+      >
+    : never
+  : never;
+
+type ICheckedBindings<Selected, Bound> = {
+  [K in keyof Selected]: K extends keyof Bound ? Bound[K] : never;
 };
-export function makeAggregateSessionDefinition(
-  props: IAggregateSessionDefinitionProps,
-): unknown {
-  const {
-    claimsSchema = aggregateActorClaimsSchema,
-    sessionName,
-    actorName,
-    actorVersion,
-    models,
-    systemName,
-    aggregateName,
-    aggregateVersion,
-    contracts,
-  } = props;
-  for (const model of Object.values(models)) {
-    assertSameCoreInstance({ value: model, expected: Model, kind: 'Model' });
-  }
-  for (const contract of Object.values(contracts ?? {})) {
-    Schema.decodeUnknownSync(Schema.declare(isAggregateContract))(contract);
-  }
-  assertValidModels({ models, context: 'makeAggregateSessionDefinition' });
-  if (
-    aggregateName === undefined ||
-    aggregateVersion === undefined ||
-    contracts === undefined
-  ) {
-    throw new Error(
-      'Aggregate sessions require aggregateName, aggregateVersion, and contracts',
-    );
-  }
-  const decodedProps = Schema.decodeUnknownSync(AggregateSessionPropsSchema)(
-    {
+
+type ICheckedActor<
+  S extends ISystem,
+  P extends IAggregateSessionDefinitionProps,
+  Actors,
+> = P['actorName'] extends keyof Actors
+  ? Actors[P['actorName']] extends {
+      version: infer Version;
+      exposedModels: infer Models;
+      contracts: infer Contracts;
+    }
+    ? {
+        systemName: S['name'];
+        actorVersion: Version;
+        models: ICheckedBindings<P['models'], Models>;
+        contracts: ICheckedBindings<P['contracts'], Contracts>;
+      }
+    : never
+  : never;
+
+export function makeAggregateSessionDefinition<SYSTEM extends ISystem>() {
+  function defineSession<const P extends IAggregateSessionDefinitionProps>(
+    props: P &
+      ICheckedSession<SYSTEM, NoInfer<P>> & {
+        http?: never;
+        models: IAssertValidModels<NoInfer<P['models']>>;
+        contracts: {
+          [K in keyof P['contracts'] &
+            string]: K extends P['contracts'][K]['commandName']
+            ? IAssertContractOperationsInModels<P['contracts'][K], P['models']>
+            : ITypeError<'Contract keys must match commandName'>;
+        };
+      },
+  ): IAggregateSessionDefinition<
+    P['systemName'],
+    P['aggregateName'],
+    P['sessionName'],
+    P['contracts'],
+    P['models'],
+    P['aggregateVersion'],
+    'claimsSchema' extends keyof P
+      ?
+          | Extract<P['claimsSchema'], IClaimsSchema>
+          | (undefined extends P['claimsSchema']
+              ? typeof aggregateActorClaimsSchema
+              : never)
+      : typeof aggregateActorClaimsSchema
+  > & {
+    readonly actorName: P['actorName'];
+    readonly actorVersion: P['actorVersion'];
+  };
+  function defineSession(props: IAggregateSessionDefinitionProps): unknown {
+    const {
+      claimsSchema = aggregateActorClaimsSchema,
       sessionName,
       actorName,
       actorVersion,
       models,
-      claimsSchema,
+      systemName,
       aggregateName,
       aggregateVersion,
       contracts,
-    },
-    { onExcessProperty: 'error' },
-  );
-  assertOrdinaryContracts(
-    decodedProps.contracts,
-    `Aggregate session ${sessionName}`,
-  );
-  mapValues(decodedProps.contracts, (contract, name) => {
-    if (contract.claims !== undefined) {
-      assertClaimsRequirements(claimsSchema, contract.claims);
+    } = props;
+    for (const model of Object.values(models)) {
+      assertSameCoreInstance({ value: model, expected: Model, kind: 'Model' });
     }
-    if (name !== contract.commandName) {
+    for (const contract of Object.values(contracts ?? {})) {
+      Schema.decodeUnknownSync(Schema.declare(isAggregateContract))(contract);
+    }
+    assertValidModels({ models, context: 'makeAggregateSessionDefinition' });
+    if (
+      aggregateName === undefined ||
+      aggregateVersion === undefined ||
+      contracts === undefined
+    ) {
       throw new Error(
-        `Contract key ${name} must match ${contract.commandName}`,
+        'Aggregate sessions require aggregateName, aggregateVersion, and contracts',
       );
     }
-    validateContractModels({
-      entry: contract,
-      models,
-      context: `Aggregate session ${sessionName}`,
-    });
-  });
-  const field = claimsSchema.fields.aggregateId;
-  const ast = field === undefined ? undefined : SchemaAST.toType(field.ast);
-  if (
-    ast === undefined ||
-    ast.context?.isOptional ||
-    (ast._tag !== 'String' &&
-      !(ast._tag === 'Literal' && typeof ast.literal === 'string'))
-  ) {
-    throw new Error(
-      'Aggregate session identity must contain a required string aggregateId',
+    const decodedProps = Schema.decodeUnknownSync(AggregateSessionPropsSchema)(
+      {
+        sessionName,
+        actorName,
+        actorVersion,
+        models,
+        claimsSchema,
+        aggregateName,
+        aggregateVersion,
+        contracts,
+      },
+      { onExcessProperty: 'error' },
     );
+    assertOrdinaryContracts(
+      decodedProps.contracts,
+      `Aggregate session ${sessionName}`,
+    );
+    mapValues(decodedProps.contracts, (contract, name) => {
+      if (contract.claims !== undefined) {
+        assertClaimsRequirements(claimsSchema, contract.claims);
+      }
+      if (name !== contract.commandName) {
+        throw new Error(
+          `Contract key ${name} must match ${contract.commandName}`,
+        );
+      }
+      validateContractModels({
+        entry: contract,
+        models,
+        context: `Aggregate session ${sessionName}`,
+      });
+    });
+    const field = claimsSchema.fields.aggregateId;
+    const ast = field === undefined ? undefined : SchemaAST.toType(field.ast);
+    if (
+      ast === undefined ||
+      ast.context?.isOptional ||
+      (ast._tag !== 'String' &&
+        !(ast._tag === 'Literal' && typeof ast.literal === 'string'))
+    ) {
+      throw new Error(
+        'Aggregate session identity must contain a required string aggregateId',
+      );
+    }
+    const { claimsSchema: _, ...definition } = decodedProps;
+    return Object.freeze({
+      ...definition,
+      aggregateName,
+      aggregateVersion,
+      actorName,
+      actorVersion,
+      sessionName,
+      systemName,
+      claimsSchema,
+      contracts: Object.freeze({ ...contracts }),
+      models: Object.freeze({ ...models }),
+      modelNames: Object.freeze(Object.keys(models)),
+    });
   }
-  const { claimsSchema: _, ...definition } = decodedProps;
-  return Object.freeze({
-    ...definition,
-    aggregateName,
-    aggregateVersion,
-    actorName,
-    actorVersion,
-    sessionName,
-    systemName,
-    claimsSchema,
-    contracts: Object.freeze({ ...contracts }),
-    models: Object.freeze({ ...models }),
-    modelNames: Object.freeze(Object.keys(models)),
-  });
+  return defineSession;
 }

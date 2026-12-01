@@ -4,8 +4,6 @@ import { makeServiceAgentRelease } from '@zerospin/core/agent/makeServiceAgentRe
 import { makeAgentViewMaterialization } from '@zerospin/core/agent/materializeAgentView';
 import { pendingAgentWakesDbConfig } from '@zerospin/core/agent/pendingAgentWakesDbConfig';
 import type { IAgentStagedCommand } from '@zerospin/core/agent/runAgentWake';
-import { makeAggregateActorRelease } from '@zerospin/core/aggregateActor/make/makeAggregateActorRelease/makeAggregateActorRelease';
-import { updateAggregateActorRelease } from '@zerospin/core/aggregateActor/updateAggregateActorRelease';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
 import { findFirst } from '@zerospin/core/contracts/findFirst';
 import { makeActorContractReadDb } from '@zerospin/core/contracts/make/makeActorContractReadDb';
@@ -101,44 +99,6 @@ const entryV1 = makeModelVersion(
     ],
   },
 );
-it('matches Actor HTTP routes by method while retaining their original model scope', () => {
-  const actor = makeAggregateActorRelease(
-    { name: 'member' },
-    {
-      version: 1,
-      db: makeQueryDbVersion({ models: { folder: folderV1 } }),
-      exposedModels: {},
-      selections: {},
-      contracts: {},
-      authentication: {
-        credentialsSchema: Schema.Never,
-        authenticate: () => Effect.die('unused'),
-      },
-      http: {
-        GET: { '/files/:id': () => new Response(null) },
-        POST: { '/files': ({ request }) => new Response(request.body) },
-      },
-    },
-  );
-  const extended = updateAggregateActorRelease(actor, {
-    version: 2,
-    db: makeQueryDbVersion({ models: { folder: folderV1, entry: entryV1 } }),
-  });
-  expect(
-    extended.http?.match('GET', 'https://example.org/files/file-1')?.params,
-  ).toEqual({ id: 'file-1' });
-  expect(
-    extended.http?.match('POST', 'https://example.org/files'),
-  ).toBeDefined();
-  expect(extended.http?.match('GET', 'https://example.org/files')).toBeNull();
-  expect(() =>
-    updateAggregateActorRelease(extended, {
-      version: 3,
-      db: makeQueryDbVersion({ models: {} }),
-    }),
-  ).toThrow('Inherited Actor HTTP requires its original model folder');
-});
-
 it('binds Service extensions to the exact contract and owned mutation model', () => {
   const source = makeServiceContractRelease(
     defineServiceContract('changeFolder'),

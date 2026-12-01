@@ -5,9 +5,12 @@ import { playX } from './contracts/playXV1';
 import { savePositionV2 } from './contracts/savePositionV2';
 import { claimsSchema, game } from './gameV1';
 import { savedPositionV2 } from './savedPositionV2';
+import type { system } from './system';
 
 /** Both hosts and the application worker import this one checked session definition. */
-export const gameSessionDefinition = makeAggregateSessionDefinition({
+export const gameSessionDefinition = makeAggregateSessionDefinition<
+  typeof system
+>()({
   systemName: 'tic-tac-toe',
   sessionName: 'gameSession',
   aggregateName: 'game',

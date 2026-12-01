@@ -5,6 +5,7 @@ import { MonotonicFactory } from '@zerospin/core/services/MonotonicFactory';
 import { makeServiceSession } from '@zerospin/core/serviceSession/make/makeServiceSession';
 import { makeServiceSessionDefinition } from '@zerospin/core/serviceSession/make/makeServiceSessionDefinition';
 import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
+import type { ISystem } from '@zerospin/core/system/types';
 import {
   captureTelemetry,
   makeFn,
@@ -124,7 +125,7 @@ it.effect(
         runPromise: Effect.runPromiseWith(context),
       };
       const aggregate = makeAggregateSession({
-        sessionDefinition: makeAggregateSessionDefinition({
+        sessionDefinition: makeAggregateSessionDefinition<ISystem>()({
           systemName: 'telemetry',
           aggregateName: 'account',
           aggregateVersion: 1,

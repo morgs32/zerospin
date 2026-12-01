@@ -153,6 +153,7 @@ async function prepareDevelopmentWorkers(
       workers_dev: true,
       preview_urls: false,
       services: [
+        ...(stable.services ?? []),
         ...bindings,
         { binding: 'ZEROSPIN_AGENT_WORKER', service: agent.name },
       ],
@@ -399,7 +400,11 @@ export const openDevelopmentWorkspace = Effect.fn('openDevelopmentWorkspace')(
       try: async () => {
         await writeSpec(owners.map(({ pin }) => pin));
         return Promise.all([
-          writeConfig(workers.system, telemetrySecrets, randomUUID()),
+          writeConfig(
+            workers.system,
+            config.system.api ? secrets : telemetrySecrets,
+            randomUUID(),
+          ),
           writeConfig(workers.agent, secrets, randomUUID()),
           ...owners.map(({ worker, pin }) =>
             writeConfig(worker, secrets, pin.versionId, pin.specHash),

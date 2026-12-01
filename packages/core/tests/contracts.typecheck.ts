@@ -38,6 +38,7 @@ import { type stageServiceSessionCommand } from '@zerospin/core/serviceSession/s
 import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
 import type { IServiceSessionReplayRequirements } from '@zerospin/core/sessionExecution/requirements';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
+import type { ISystem } from '@zerospin/core/system/types';
 import type { ISystemApi } from '@zerospin/core/systemApi/ISystemApi';
 import type { ISystemHarnessApi } from '@zerospin/core/testing/systemHarness/types';
 import type { IApiFailure } from '@zerospin/core/utils/getApi/getApi';
@@ -916,7 +917,7 @@ export function compatibleAggregateCommandSessionExamples(
       payload: { title: primitives.text() },
     },
   );
-  const definition = makeAggregateSessionDefinition({
+  const definition = makeAggregateSessionDefinition<ISystem>()({
     systemName: 'test',
     aggregateName: 'user',
     aggregateVersion: 1,
@@ -1032,4 +1033,18 @@ export function knownCommandInference(command: IServiceCommand) {
       }>();
     }
   }
+}
+
+export function queryInputMustMatchDecoder() {
+  makeAggregateRelease(defineAggregate({ name: 'queryTest' }), {
+    version: 1,
+    actors: {},
+    queries: {
+      count: {
+        input: Schema.String,
+        // @ts-expect-error The decoder supplies a string to the release query.
+        execute: (_db, input: number) => Effect.succeed(input),
+      },
+    },
+  });
 }

@@ -30,6 +30,7 @@ import { replayServiceCommandTx } from '@zerospin/core/sessionExecution/replaySe
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
+import type { ISystem } from '@zerospin/core/system/types';
 import { makeHarnessExecutor } from '@zerospin/core/testing/systemHarness/makeHarnessExecutor';
 import { makeHarnessStores } from '@zerospin/core/testing/systemHarness/makeHarnessStores';
 import { makeHarnessAgents } from '@zerospin/core/testing/systemHarness/reconcileHarnessAgents';
@@ -589,17 +590,19 @@ describe('Shared ordinary program optimism', () => {
           );
           const models = { receipt: receiptV1 };
           const claimsSchema = Schema.Struct({ aggregateId: Schema.String });
-          const aggregateDefinition = makeAggregateSessionDefinition({
-            systemName: 'receipt',
-            aggregateName: 'receipt',
-            aggregateVersion: 1,
-            actorName: 'reader',
-            actorVersion: 1,
-            sessionName: 'receipt',
-            claimsSchema,
-            models,
-            contracts: { mixedReceipt: aggregateContract },
-          });
+          const aggregateDefinition = makeAggregateSessionDefinition<ISystem>()(
+            {
+              systemName: 'receipt',
+              aggregateName: 'receipt',
+              aggregateVersion: 1,
+              actorName: 'reader',
+              actorVersion: 1,
+              sessionName: 'receipt',
+              claimsSchema,
+              models,
+              contracts: { mixedReceipt: aggregateContract },
+            },
+          );
           const serviceDefinition = makeServiceSessionDefinition({
             systemName: 'receipt',
             serviceName: 'receipts',

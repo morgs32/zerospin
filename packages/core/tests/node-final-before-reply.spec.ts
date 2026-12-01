@@ -47,6 +47,7 @@ import { makeServiceSessionLock } from '@zerospin/core/serviceSession/make/makeS
 import { serviceSessionRepoDbConfig } from '@zerospin/core/serviceSession/serviceSessionRepoTables';
 import { stageServiceSessionCommandTx } from '@zerospin/core/serviceSession/stageServiceSessionCommandTx';
 import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
+import type { ISystem } from '@zerospin/core/system/types';
 import { CuidFactory, primitives, type IAnyTables } from '@zerospin/shapes';
 import { durableSQLiteCodecs } from 'drizzle-orm/durable-sqlite/codecs';
 import { drizzle } from 'drizzle-orm/sqlite-proxy';
@@ -220,7 +221,7 @@ describe('Final resolution before the retention reply reaches a replica', () => 
             actors: {},
           },
         );
-        const definition = makeAggregateSessionDefinition({
+        const definition = makeAggregateSessionDefinition<ISystem>()({
           systemName: 'finalReply',
           aggregateName: release.name,
           aggregateVersion: release.version,

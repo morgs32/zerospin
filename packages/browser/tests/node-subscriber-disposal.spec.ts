@@ -26,6 +26,7 @@ import type {
 } from '@zerospin/core/ServiceNode/ServiceNode';
 import type { IServiceNodeCommand } from '@zerospin/core/ServiceNode/types';
 import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
+import type { ISystem } from '@zerospin/core/system/types';
 import { makeZerospinError, type IAnyError } from '@zerospin/error';
 import { RpcStub, RpcTarget } from 'capnweb';
 import * as Effect from 'effect/Effect';
@@ -566,7 +567,7 @@ describe('Node storage owner cleanup', () => {
               import('@zerospin/browser/AggregateNode/makeAggregateSharedWorker'),
               import('@zerospin/browser/AggregateNode/AggregateSharedWorkerApi'),
             ]);
-          const definition = makeAggregateSessionDefinition({
+          const definition = makeAggregateSessionDefinition<ISystem>()({
             systemName: 'cleanup',
             aggregateName: 'account',
             aggregateVersion: 1,

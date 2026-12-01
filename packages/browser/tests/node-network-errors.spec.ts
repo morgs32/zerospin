@@ -45,6 +45,7 @@ import type { IServiceNodeSnapshot } from '@zerospin/core/ServiceNode/ServiceNod
 import { makeServiceSessionDefinition } from '@zerospin/core/serviceSession/make/makeServiceSessionDefinition';
 import { makeServiceSessionLock } from '@zerospin/core/serviceSession/make/makeServiceSessionLock';
 import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
+import type { ISystem } from '@zerospin/core/system/types';
 import {
   encodeError,
   makeZerospinError,
@@ -157,7 +158,7 @@ describe('Node network errors', () => {
       newHttpBatchRpcResponse(new Request(input, init), new Gateway()),
     );
     try {
-      const aggregate = makeAggregateSessionDefinition({
+      const aggregate = makeAggregateSessionDefinition<ISystem>()({
         systemName: 'test',
         aggregateName: 'account',
         aggregateVersion: 1,

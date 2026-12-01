@@ -10,9 +10,12 @@ import { cartV1 } from './aggregates/user/models/cart/CartV1';
 import { cartItemV1 } from './aggregates/user/models/cartItem/CartItemV1';
 import { purchaseV1 } from './aggregates/user/models/purchase/PurchaseV1';
 import { purchaseItemV1 } from './aggregates/user/models/purchaseItem/PurchaseItemV1';
+import type { system } from './system';
 import { latestUserRelease } from './userReleaseSelection';
 
-export const shopperSessionDefinition = makeAggregateSessionDefinition({
+export const shopperSessionDefinition = makeAggregateSessionDefinition<
+  typeof system
+>()({
   actorName: 'user',
   actorVersion: 1,
   aggregateName: 'user',

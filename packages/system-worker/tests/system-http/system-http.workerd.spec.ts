@@ -1,5 +1,6 @@
 import { mediaLibraryStorage } from '@zerospin/media-library/server';
 import { prefixId } from '@zerospin/sdk/browser';
+import * as serverSdk from '@zerospin/sdk/server';
 import { SELF } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
@@ -24,7 +25,7 @@ const assetId = 'sample.txt';
 
 function teamFile(team: string, cookie?: string, requestedAsset = assetId) {
   return new Request(
-    `https://team-chat.zerospin.localhost/zerospin/actor/team/1/${team}/teamMember/1/files/${requestedAsset}`,
+    `https://team-chat.zerospin.localhost/api/teams/${team}/files/${requestedAsset}`,
     { headers: cookie ? { Cookie: cookie } : {} },
   );
 }
@@ -57,27 +58,6 @@ it('denies signed-out, invalid, and expired sessions before opening the Media Li
   ]) {
     await expectDenied(teamFile('red', session), 401);
   }
-});
-
-it('rejects a nonmember before resolving the R2 bucket', async () => {
-  const route = teamV1.actors.teamMember.http?.match(
-    'GET',
-    'https://team-chat.zerospin.localhost/files/sample.txt',
-  );
-  if (!route) throw new Error('Team file GET missing');
-  const bucket = vi.fn();
-  const response = await route.data({
-    params: route.params,
-    request: teamFile('red', env.TEST_CLERK_SESSIONS.bob),
-    db: { models: teamV1.models, read: () => Effect.succeed(undefined) },
-    env: {
-      get PUBLIC_FILES() {
-        return bucket();
-      },
-    },
-  });
-  expect(response.status).toBe(404);
-  expect(bucket).not.toHaveBeenCalled();
 });
 
 it('streams a sent message’s attachment only to current members of the addressed Team', async () => {
@@ -143,9 +123,9 @@ it('streams a sent message’s attachment only to current members of the address
 
 it('forwards multipart bytes to an authored POST while the Team member route stays closed', async () => {
   const url =
-    'https://team-chat.zerospin.localhost/zerospin/actor/team/1/red/teamMember/1/files';
+    'https://team-chat.zerospin.localhost/api/teams/red/files/sample.txt';
   const response = await SELF.fetch(url, { method: 'POST' });
-  expect(response.status).toBe(404);
+  expect([404, 405]).toContain(response.status);
   const body = new FormData();
   body.append(
     'file',
@@ -162,4 +142,30 @@ it('forwards multipart bytes to an authored POST while the Team member route sta
   expect(await (await env.PUBLIC_FILES.get(assetId))?.text()).toBe(
     'Uploaded through the System API.',
   );
+});
+
+it('preserves the session socket handshake and retires the old attachment URL', async () => {
+  const origin = 'https://team-chat.zerospin.localhost';
+  expect(
+    (await SELF.fetch(origin + '/ws-aggregate-session-commands')).status,
+  ).toBe(426);
+  expect((await SELF.fetch(origin + '/api/teams/red/files/')).status).toBe(404);
+  const retired = await SELF.fetch(
+    origin + '/zerospin/actor/team/1/red/teamMember/1/files/sample.txt',
+  );
+  expect(await retired.text()).not.toBe('A file for Red.');
+});
+
+it('returns 500 if the addressed AggregateVersionRepo is unavailable', async () => {
+  const unavailable = vi
+    .spyOn(serverSdk, 'getAggregateApi')
+    .mockRejectedValue(new Error('Repo unavailable'));
+  try {
+    const response = await system.api!.fetch(
+      teamFile('red', env.TEST_CLERK_SESSIONS.alice),
+    );
+    expect(response.status).toBe(500);
+  } finally {
+    unavailable.mockRestore();
+  }
 });

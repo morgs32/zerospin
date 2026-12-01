@@ -36,7 +36,12 @@
       "import": "./dist/testing/index.js",
       "default": "./dist/testing/index.js"
     },
-    "./agent-rules": "./skills/zerospin-parallel-models/SKILL.md"
+    "./agent-rules": "./skills/zerospin-parallel-models/SKILL.md",
+    "./server": {
+      "types": "./dist/server/getAggregateApi.d.ts",
+      "import": "./dist/server/getAggregateApi.js",
+      "default": "./dist/server/getAggregateApi.js"
+    }
   },
   "scripts": {
     "clean": "rimraf dist tsconfig.tsbuildinfo",
@@ -47,7 +52,10 @@
   "dependencies": {
     "@zerospin/core": "workspace:*",
     "@zerospin/error": "workspace:*",
-    "@zerospin/shapes": "workspace:*"
+    "@zerospin/server-only": "workspace:*",
+    "@zerospin/shapes": "workspace:*",
+    "@zerospin/system-worker": "workspace:*",
+    "es-toolkit": "^1.52.0"
   },
   "devDependencies": {
     "@effect/language-service": "^0.87.2",

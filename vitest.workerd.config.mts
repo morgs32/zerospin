@@ -32,7 +32,7 @@ import {
 } from './packages/cli/src/deploy/utils/writeOwnerReleaseEntrypoint.ts';
 import { makeDevelopmentAgentEntrypoint } from './packages/cli/src/dev/makeDevelopmentAgentEntrypoint.ts';
 import { getOwnerReleaseDurableObjectClassNames } from './packages/cli/src/makeWranglerConfig.ts';
-import { makeClerkTestSessions } from './packages/system-worker/tests/actor-http-get/clerkTestSessions.ts';
+import { makeClerkTestSessions } from './packages/system-worker/tests/system-http/clerkTestSessions.ts';
 
 declare global {
   namespace Cloudflare {
@@ -295,7 +295,7 @@ const aggregateAgentReleases = [
 const fixturePlacements: Readonly<
   Record<string, IFixturePlacement | undefined>
 > = {
-  'actor-http-get': {
+  'system-http': {
     releases: [
       aggregateRelease('team', 1, './system.ts', 'teamV1'),
       serviceRelease(
@@ -842,7 +842,7 @@ async function makeFixturePlacement(
   }));
   const snapshot = JSON.stringify({ spec, ownerReleases });
   const fileSessions =
-    project === 'actor-http-get' ? makeClerkTestSessions() : undefined;
+    project === 'system-http' ? makeClerkTestSessions() : undefined;
   const instrumentedAgent =
     project === 'agent-node-aggregate' || project === 'agent-node-service';
   const setupServingSystem = [

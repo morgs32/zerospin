@@ -9,7 +9,7 @@ updated: 2026-11-28
 
 A Media Library is a named Service whose release owns file validation and R2 storage. The release declares its bucket binding, maximum file size, and accepted content types. `attachmentsV1.store({ file, assetId? })` returns the asset ID after creating the object or verifying that the supplied ID already holds identical bytes. Different bytes under that ID fail. An asset becomes a Team message attachment when the Team executes `sendMessage` and records its reference.
 
-A local seed supplies a storage layer connected to the example’s Wrangler persistence directory. An Actor HTTP handler supplies a layer backed by its configured R2 binding. The Team member Actor authenticates each GET and checks membership and the message attachment before streaming the object. The message’s `senderUserId` identifies its author. Upload authority and uploader attribution remain open for public browser uploads.
+A local seed supplies a storage layer connected to the example’s Wrangler persistence directory. The Team Chat System GET action verifies the Clerk session. The addressed AggregateVersionRepo checks membership and the message attachment together. The action streams the authorized file using its configured R2 binding. The message’s `senderUserId` identifies its author. Upload authority and uploader attribution remain open for public browser uploads.
 
 ## Service contract extension
 

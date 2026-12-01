@@ -19,7 +19,7 @@ export default defineConfig({
       ],
     },
     proxy: {
-      '/zerospin/actor/': {
+      '^/api(?:/|$)': {
         target: 'https://api.team-chat.zerospin.localhost',
         changeOrigin: true,
       },

@@ -15,11 +15,14 @@ Stackshirts is a concrete product use case: visitors build a design before signi
 This small example reuses Tic Tac Toe's real `game` model and `createGame` contract to demonstrate a standalone creation, without a backend opponent. Place it alongside those definitions in the example if experimenting:
 
 ```ts title="src/guestGameSessionDefinition.ts — pure standalone session definition"
+import type { system } from './system';
 import { makeAggregateSessionDefinition } from '@zerospin/browser';
 import { createGame } from './contracts/createGameV1';
 import { claimsSchema, game } from './gameV1';
 
-export const guestGameSessionDefinition = makeAggregateSessionDefinition({
+export const guestGameSessionDefinition = makeAggregateSessionDefinition<
+  typeof system
+>()({
   systemName: 'standalone',
   aggregateName: 'game',
   aggregateVersion: 1,

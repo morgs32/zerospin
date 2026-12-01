@@ -1,11 +1,10 @@
-import type { IActorHttpRoute } from '@zerospin/core/actorHttp/actorHttp';
 import type { IAggregateSessionLock } from '@zerospin/core/aggregateSession/AggregateSessionLockSchema';
 import type {
   IReadQuery,
   IReadQueryResult,
 } from '@zerospin/core/models/reads/ReadQuerySchema';
 import type { IRepoTableData } from '@zerospin/core/system/types';
-import type { IZerospinErrorJson } from '@zerospin/error';
+import type { IZerospinErrorJson, IZerospinOutcome } from '@zerospin/error';
 import type { IRpcEnvelope } from '@zerospin/logger';
 import type { RpcTarget } from 'cloudflare:workers';
 
@@ -27,7 +26,10 @@ export type IAggregateOriginalCommandSubscriber = RpcTarget & {
 
 /** Native RPC surface of the Aggregate release's materialization. */
 export interface IAggregateVersionRepo {
-  handleActorHttp(route: IActorHttpRoute, request: Request): Promise<Response>;
+  executeNamedQuery(
+    name: string,
+    input: unknown,
+  ): Promise<IZerospinOutcome<unknown, unknown>>;
   readPage(
     cursor: IResourceBranchCursor | null,
     minimumAggregateIndex?: number,

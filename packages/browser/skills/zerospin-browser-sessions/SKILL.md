@@ -202,12 +202,15 @@ When choosing family inputs or adding worker assets, read
 
 ```ts
 // gameSessionDefinition.ts: one complete pure declaration, checked at its owner.
+import type { system } from './system';
 import { makeAggregateSessionDefinition } from '@zerospin/browser';
 import { createGameV1 } from './contracts/createGameV1';
 import { playXV1 } from './contracts/playXV1';
 import { claimsSchema, gameV1 } from './gameV1';
 
-export const gameSessionDefinition = makeAggregateSessionDefinition({
+export const gameSessionDefinition = makeAggregateSessionDefinition<
+  typeof system
+>()({
   systemName: 'tic-tac-toe',
   sessionName: 'gameSession',
   aggregateName: 'game',
@@ -226,10 +229,13 @@ the tab supplies its host configuration separately.
 
 ```ts
 // @bad Split the declaration between an exported props object and this wrapper.
+import type { system } from './system';
 import { makeAggregateSessionDefinition } from '@zerospin/browser';
 import { gameSessionDefinitionProps } from './gameSessionDefinitionProps';
 
-export const gameSessionDefinition = makeAggregateSessionDefinition({
+export const gameSessionDefinition = makeAggregateSessionDefinition<
+  typeof system
+>()({
   ...gameSessionDefinitionProps,
   systemName: 'tic-tac-toe',
 });
@@ -267,7 +273,9 @@ context-free; adding the system identity to authoring does not add it to a lock.
 ```ts
 // @bad Registries and reconstruction hide the authored declaration's owner.
 export const sessions = { catalog: catalogSessionDefinition };
-export const storySessionDefinition = makeAggregateSessionDefinition({
+export const storySessionDefinition = makeAggregateSessionDefinition<
+  typeof system
+>()({
   ...connectedSessionDefinition,
   systemName: 'standalone',
 });

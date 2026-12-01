@@ -1,12 +1,5 @@
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
-
-import {
-  captureActorHttp,
-  type IActorHttp,
-  type IActorHttpHandler,
-  type ICapturedActorHttp,
-} from '../../../actorHttp/actorHttp.ts';
 import '@zerospin/server-only';
 
 import type { IAssertContractOperationsInModels } from '../../../contracts/assertOperationsUseModels.ts';
@@ -60,15 +53,6 @@ const FunctionSchema = Schema.declare(
   (input: unknown): input is (...args: never[]) => unknown =>
     typeof input === 'function',
 );
-const ActorHttpMethodSchema = Schema.optionalKey(
-  Schema.Record(
-    Schema.String,
-    Schema.declare(
-      (input: unknown): input is IActorHttpHandler =>
-        typeof input === 'function',
-    ),
-  ),
-);
 const AggregateActorReleasePropsSchema = Schema.Struct({
   version: VersionSchema,
   db: QueryDbSchema,
@@ -88,12 +72,6 @@ const AggregateActorReleasePropsSchema = Schema.Struct({
     ),
   ),
   authorize: Schema.optionalKey(FunctionSchema),
-  http: Schema.optionalKey(
-    Schema.Struct({
-      GET: ActorHttpMethodSchema,
-      POST: ActorHttpMethodSchema,
-    }),
-  ),
 });
 
 type IValidActorContractOperations<
@@ -140,11 +118,8 @@ export type IAggregateActorReleaseProps<
     unknown,
     unknown
   >,
-  PATTERNS extends string = string,
-  POST_PATTERNS extends string = string,
 > = {
   version: VERSION;
-  http?: IActorHttp<PATTERNS, DB['models'], POST_PATTERNS>;
   authentication: IAggregateAuthentication<CREDENTIALS, EXTRA>;
   db: DB;
   exposedModels: MODELS;
@@ -180,7 +155,6 @@ export type IAggregateActorRelease<
       AUTHORIZE_REQUIREMENTS
     >,
 > = {
-  readonly http?: ICapturedActorHttp;
   readonly kind: 'aggregate';
   readonly name: NAME;
   readonly version: VERSION;
@@ -212,8 +186,6 @@ export function makeAggregateActorRelease<
   const CONTRACTS extends IAggregateContracts,
   const EXTRA extends IClaimsSchema = Schema.Struct<{}>,
   AUTHORIZE_REQUIREMENTS = never,
-  const PATTERNS extends string = string,
-  const POST_PATTERNS extends string = string,
 >(
   actorDefinition: { name: NAME },
   props: IAggregateActorReleaseProps<
@@ -224,9 +196,7 @@ export function makeAggregateActorRelease<
     SELECTIONS,
     CONTRACTS,
     AUTHORIZE_REQUIREMENTS,
-    CREDENTIALS,
-    PATTERNS,
-    POST_PATTERNS
+    CREDENTIALS
   >,
 ): NoInfer<
   IAggregateActorRelease<
@@ -266,7 +236,6 @@ export function constructAggregateActorRelease(
     selections,
     contracts,
     authorize,
-    http,
   } = Schema.decodeUnknownSync(AggregateActorReleasePropsSchema, {
     onExcessProperty: 'error',
   })(props);
@@ -282,7 +251,6 @@ export function constructAggregateActorRelease(
   ) {
     assertInheritedActorClaims(previous.claimsSchema, claimsSchema);
   }
-  const capturedHttp = captureActorHttp(http, db.models, previous?.http);
   return Object.assign(new AggregateActorRelease(), {
     name,
     version,
@@ -298,7 +266,6 @@ export function constructAggregateActorRelease(
       previous,
     ),
     contracts,
-    ...(capturedHttp ? { http: capturedHttp } : {}),
     authorize: authorize ?? allowAggregateSession,
   });
 }

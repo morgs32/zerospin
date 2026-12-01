@@ -1,6 +1,5 @@
-// @vitest-environment jsdom
-
 import { act, Component, StrictMode, useState, type ReactNode } from 'react';
+// @vitest-environment jsdom
 
 import { aggregateSessionRepoDbConfig } from '@zerospin/core/aggregateSession/aggregateSessionRepoDbConfig';
 import { makeAggregateSession } from '@zerospin/core/aggregateSession/make/makeAggregateSession';
@@ -17,6 +16,7 @@ import type {
   ISessionFailureReport,
   ISessionLifecycleState,
 } from '@zerospin/core/sessionFailure/types';
+import type { ISystem } from '@zerospin/core/system/types';
 import {
   ensureZerospinError,
   makeZerospinError,
@@ -60,7 +60,7 @@ vi.mock('@zerospin/browser/makeMockAggregateSession', () => ({
   makeMockAggregateSession: constructors.mock,
 }));
 
-const accountDefinition = makeAggregateSessionDefinition({
+const accountDefinition = makeAggregateSessionDefinition<ISystem>()({
   systemName: 'react-lifetime',
   sessionName: 'account',
   aggregateName: 'account',
@@ -71,7 +71,7 @@ const accountDefinition = makeAggregateSessionDefinition({
   models: {},
   contracts: {},
 });
-const guestDefinition = makeAggregateSessionDefinition({
+const guestDefinition = makeAggregateSessionDefinition<ISystem>()({
   systemName: 'react-lifetime',
   sessionName: 'guest',
   aggregateName: 'guest',

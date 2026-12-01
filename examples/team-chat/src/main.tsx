@@ -1,7 +1,7 @@
 import { ClerkProvider, SignIn, useAuth, UserButton } from '@clerk/react';
 import { createRoot } from 'react-dom/client';
 
-const files = '/zerospin/actor/team/1/red/teamMember/1/files';
+import { routes } from './routes.ts';
 
 function TeamFiles() {
   const { isLoaded, isSignedIn } = useAuth();
@@ -13,11 +13,26 @@ function TeamFiles() {
       <UserButton />
       <h1>Team Red files</h1>
       <p>
-        <a href={files + '/sample.txt'}>Open sample text</a>
+        <a
+          href={routes.teamAttachment.href({
+            teamId: 'red',
+            assetId: 'sample.txt',
+          })}
+        >
+          Open sample text
+        </a>
       </p>
-      <a href={files + '/sample.png'}>
+      <a
+        href={routes.teamAttachment.href({
+          teamId: 'red',
+          assetId: 'sample.png',
+        })}
+      >
         <img
-          src={files + '/sample.png'}
+          src={routes.teamAttachment.href({
+            teamId: 'red',
+            assetId: 'sample.png',
+          })}
           alt="Team Red sample"
           width="96"
           height="64"

@@ -25,6 +25,7 @@ import { sessionSubmissionKey } from '@zerospin/core/Node/sessionSubmissionKey';
 import { MonotonicFactory } from '@zerospin/core/services/MonotonicFactory';
 import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
 import type { ISessionFailureReport } from '@zerospin/core/sessionFailure/types';
+import type { ISystem } from '@zerospin/core/system/types';
 import { encodeError, makeZerospinError } from '@zerospin/error';
 import { makeTelemetryCollector, TelemetryCollector } from '@zerospin/logger';
 import { CuidFactory, primitives } from '@zerospin/shapes';
@@ -85,7 +86,7 @@ const release = makeAggregateRelease(defineAggregate({ name: 'account' }), {
   system: { increment },
   actors: {},
 });
-const definition = makeAggregateSessionDefinition({
+const definition = makeAggregateSessionDefinition<ISystem>()({
   systemName: 'replica',
   aggregateName: release.name,
   aggregateVersion: release.version,

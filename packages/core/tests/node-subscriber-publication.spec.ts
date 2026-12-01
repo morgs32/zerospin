@@ -44,6 +44,7 @@ import type { IServiceNodeCommand } from '@zerospin/core/ServiceNode/types';
 import { makeServiceSessionDefinition } from '@zerospin/core/serviceSession/make/makeServiceSessionDefinition';
 import { makeServiceSessionLock } from '@zerospin/core/serviceSession/make/makeServiceSessionLock';
 import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
+import type { ISystem } from '@zerospin/core/system/types';
 import { primitives } from '@zerospin/shapes';
 import { durableSQLiteCodecs } from 'drizzle-orm/durable-sqlite/codecs';
 import { drizzle } from 'drizzle-orm/sqlite-proxy';
@@ -207,7 +208,7 @@ describe('Node subscriber publication and coalescing', () => {
           defineAggregate({ name: 'publication' }),
           { version: 1, models, system: { increment }, actors: {} },
         );
-        const definition = makeAggregateSessionDefinition({
+        const definition = makeAggregateSessionDefinition<ISystem>()({
           systemName: 'publication',
           aggregateName: release.name,
           aggregateVersion: release.version,

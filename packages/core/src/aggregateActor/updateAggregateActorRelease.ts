@@ -1,7 +1,6 @@
 import type * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import type { IActorHttp } from '../actorHttp/actorHttp.ts';
 import type { IAggregateContracts } from '../contracts/types.ts';
 import type {
   IAggregateActorClaimsSchema,
@@ -39,7 +38,6 @@ const ChangesSchema = Schema.Struct({
   authentication: Schema.optionalKey(Schema.Unknown),
   selections: Schema.optionalKey(Schema.Unknown),
   contracts: Schema.optionalKey(Schema.Unknown),
-  http: Schema.optionalKey(Schema.Unknown),
   authorize: Schema.optionalKey(Schema.Unknown),
 });
 
@@ -63,13 +61,10 @@ export function updateAggregateActorRelease<
     PREVIOUS['authorize'],
   AUTHORIZE_REQUIREMENTS = never,
   const CREDENTIALS extends Schema.Codec<unknown, unknown> = never,
-  const PATTERNS extends string = string,
-  const POST_PATTERNS extends string = string,
 >(
   previous: PREVIOUS,
   changes: {
     version: VERSION;
-    http?: IActorHttp<PATTERNS, DB['models'], POST_PATTERNS>;
     authentication?: IAggregateAuthentication<CREDENTIALS, EXTRA>;
     db?: DB;
     exposedModels?: MODELS;

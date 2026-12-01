@@ -66,6 +66,7 @@ import { makeServiceSessionDefinition } from '@zerospin/core/serviceSession/make
 import { makeServiceSessionLock } from '@zerospin/core/serviceSession/make/makeServiceSessionLock';
 import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
 import { executeStandaloneNext } from '@zerospin/core/StandaloneNode/executeStandaloneNext';
+import type { ISystem } from '@zerospin/core/system/types';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError } from '@zerospin/error';
 import { primitives } from '@zerospin/shapes';
@@ -286,7 +287,7 @@ describe('Immutable Node history and gap recovery', () => {
           defineAggregate({ name: 'history' }),
           { version: 1, models, system: { record: contract }, actors: {} },
         );
-        const definition = makeAggregateSessionDefinition({
+        const definition = makeAggregateSessionDefinition<ISystem>()({
           systemName: 'history',
           aggregateName: release.name,
           aggregateVersion: release.version,
@@ -2111,7 +2112,7 @@ describe('Standalone authoritative execution controls', () => {
             actors: {},
           },
         );
-        const definition = makeAggregateSessionDefinition({
+        const definition = makeAggregateSessionDefinition<ISystem>()({
           systemName: 'standalone',
           aggregateName: release.name,
           aggregateVersion: release.version,
@@ -2247,7 +2248,7 @@ describe('Standalone authoritative execution controls', () => {
     'discards unreadable standalone state only when opted in and only once per owner',
     () =>
       Effect.gen(function* () {
-        const definition = makeAggregateSessionDefinition({
+        const definition = makeAggregateSessionDefinition<ISystem>()({
           systemName: 'standalone',
           aggregateName: 'draft',
           aggregateVersion: 1,
@@ -2381,7 +2382,7 @@ describe('Standalone authoritative execution controls', () => {
                 : Effect.succeed(null),
           },
         );
-        const definition = makeAggregateSessionDefinition({
+        const definition = makeAggregateSessionDefinition<ISystem>()({
           systemName: 'standalone',
           aggregateName: 'draft',
           aggregateVersion: 1,

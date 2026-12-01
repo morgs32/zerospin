@@ -189,3 +189,8 @@ Selections retain authored options, identity references and explicit SQL express
 - [`makeQueryDbVersion.ts:207-326`](../../packages/core/src/models/make/makeQueryDbVersion.ts#L207-L326) — captures authored selection identity and separately freezes compiled SQL and bindings.
 
 The pinned upstream Drizzle release and its `durable-sqlite/codecs` define the executable SQLite compilation and row mapping. Drizzle compiles nested to-one relation filters into a correlated `EXISTS` for each hop. Plan 236 retains its own runtime verification requirements.
+
+
+## Release-authored Aggregate queries
+
+A System HTTP action can call `getAggregateApi(release, aggregateId)` from `@zerospin/sdk/server`. The serving Worker obtains its Instance’s System ID and calls `getAggregateVersionRepo({ key })` with the release name, version and Aggregate ID. Calling a method on the handle’s `queries` object dispatches the declared query name and arguments to that Repo. The Repo decodes the arguments, runs the release implementation with its read-only model database inside a synchronous storage transaction, and returns `{ result }`. A typed failure returns a Failure result. A defect or unavailable Repo rejects the RPC. Team Chat checks membership and attachment ownership within this transaction before opening R2.

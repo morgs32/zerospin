@@ -5,6 +5,8 @@ import type { IAggregateContracts } from '../contracts/types.ts';
 import type { IOwnerReleaseLayer } from '../execution/ownerReleaseLayer.ts';
 import type { IAnyModels } from '../models/types.ts';
 
+import type { IAggregateQuery } from './aggregateQuery.ts';
+
 export type IAggregateReleaseIdentity<
   NAME extends string = string,
   VERSION extends number = number,
@@ -32,11 +34,15 @@ export type IAggregateRelease<
   EXTERNAL extends IAggregateContracts = IAggregateContracts,
   HISTORY extends IAggregateReleaseHistory<IAggregateReleaseIdentity<NAME>> =
     IAggregateReleaseHistory<IAggregateReleaseIdentity<NAME>>,
+  QUERIES extends Readonly<Record<string, IAggregateQuery>> = Readonly<
+    Record<string, IAggregateQuery>
+  >,
 > = {
   readonly layer?: IOwnerReleaseLayer;
   readonly definition: Readonly<{ name: NAME }>;
   readonly name: NAME;
   readonly version: VERSION;
+  readonly queries: QUERIES;
   readonly models: Readonly<MODELS>;
   readonly contracts: Readonly<CONTRACTS>;
   readonly system: Readonly<SYSTEM>;
@@ -59,6 +65,7 @@ export type IAnyAggregateRelease = {
   readonly definition: Readonly<{ name: string }>;
   readonly name: string;
   readonly version: number;
+  readonly queries: Readonly<Record<string, IAggregateQuery>>;
   readonly models: IAnyModels;
   readonly contracts: IAggregateContracts;
   readonly system: IAggregateContracts;

@@ -13,6 +13,7 @@
   "dependencies": {
     "@clerk/backend": "3.15.0",
     "@clerk/react": "^6.17.8",
+    "@remix-run/fetch-router": "^1.0.1",
     "@zerospin/core": "workspace:*",
     "@zerospin/error": "workspace:*",
     "@zerospin/media-library": "workspace:*",

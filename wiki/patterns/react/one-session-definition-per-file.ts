@@ -40,12 +40,13 @@
  */
 // gameSessionDefinition.ts
 import { makeAggregateSessionDefinition } from '@zerospin/browser';
+import type { ISystem } from '@zerospin/core/system/types';
 
 import { createGameV1 } from './contracts/createGameV1';
 import { playXV1 } from './contracts/playXV1';
 import { claimsSchema, gameV1 } from './gameV1';
 
-export const gameSessionDefinition = makeAggregateSessionDefinition({
+export const gameSessionDefinition = makeAggregateSessionDefinition<ISystem>()({
   systemName: 'tic-tac-toe',
   sessionName: 'gameSession',
   aggregateName: 'game',

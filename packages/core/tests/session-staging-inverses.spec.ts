@@ -44,6 +44,7 @@ import type { ISessionLifecycleState } from '@zerospin/core/sessionFailure/types
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
+import type { ISystem } from '@zerospin/core/system/types';
 import { makeSystemHarness } from '@zerospin/core/testing/systemHarness/makeSystemHarness';
 import { makeZerospinError } from '@zerospin/error';
 import { makeTelemetryCollector } from '@zerospin/logger';
@@ -496,7 +497,7 @@ describe('Staging rollback, retained delete/move inverses and allocation exhaust
             actors: {},
           },
         );
-        const definition = makeAggregateSessionDefinition({
+        const definition = makeAggregateSessionDefinition<ISystem>()({
           systemName: 'staging',
           aggregateName: release.name,
           aggregateVersion: release.version,
@@ -1213,7 +1214,7 @@ const readGreeting = makeAggregateContractRelease(
     }),
   },
 );
-const greetingSessionDefinition = makeAggregateSessionDefinition({
+const greetingSessionDefinition = makeAggregateSessionDefinition<ISystem>()({
   systemName: 'test',
   aggregateName: 'user',
   aggregateVersion: 1,

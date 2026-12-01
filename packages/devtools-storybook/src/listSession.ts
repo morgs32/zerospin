@@ -1,4 +1,5 @@
 import { makeAggregateSessionDefinition } from '@zerospin/browser';
+import type { ISystem } from '@zerospin/core/system/types';
 import * as sdk from '@zerospin/sdk/browser';
 import * as Schema from 'effect/Schema';
 
@@ -32,7 +33,7 @@ const addListItem = sdk.makeAggregateContractRelease(
   },
 );
 
-export const listSession = makeAggregateSessionDefinition({
+export const listSession = makeAggregateSessionDefinition<ISystem>()({
   systemName: 'standalone',
   aggregateName: 'list',
   aggregateVersion: 1,

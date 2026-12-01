@@ -1,5 +1,5 @@
-import type { IActorHttpRoute } from '@zerospin/core/actorHttp/actorHttp';
 import type { IAggregateSessionLock } from '@zerospin/core/aggregateSession/AggregateSessionLockSchema';
+import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import type { IReadQuery } from '@zerospin/core/models/reads/ReadQuerySchema';
 import { OWNER_RELEASE_BINDING_PREFIX } from '@zerospin/core/system/ownerReleaseDeployment';
@@ -47,8 +47,8 @@ import { makeRecoveryRegistry } from '@zerospin/system-worker/makeRecoveryRegist
 import { getAggregateVersionChain } from '@zerospin/system-worker/ownerOperations/releaseRepoNamespaces';
 import { AggregateChains } from '@zerospin/system-worker/repoServices/AggregateChains';
 import { AggregateVersionChains } from '@zerospin/system-worker/repoServices/AggregateVersionChains';
-import '@zerospin/system-worker/SystemRepo/registerRepo/systemRepoNamespaces';
 import { AggregateVersionRepos } from '@zerospin/system-worker/repoServices/AggregateVersionRepos';
+import '@zerospin/system-worker/SystemRepo/registerRepo/systemRepoNamespaces';
 import type { IResourceBranchCursor } from '@zerospin/system-worker/resourceBranch/resourceBranch';
 import {
   makeWorkerRpcEnvelope,
@@ -63,6 +63,7 @@ import { asc } from 'drizzle-orm';
 import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
+import * as Schema from 'effect/Schema';
 import * as Semaphore from 'effect/Semaphore';
 
 import { authorizeAggregateSession } from './authorizeAggregateSession/authorizeAggregateSession.js';
@@ -70,7 +71,6 @@ import { awaitCommandResult } from './awaitCommandResult/awaitCommandResult.js';
 import { catchupMaterialization } from './catchupMaterialization/catchupMaterialization.js';
 import { executeAggregateQuery } from './executeAggregateQuery/executeAggregateQuery.js';
 import { finalizeCommandRows } from './finalizeCommand/finalizeCommandRows.js';
-import { handleActorHttp } from './handleActorHttp/handleActorHttp.js';
 import { initializeAggregatePredecessor } from './initializeAggregatePredecessor.js';
 import { readPage } from './readPage.js';
 import type { replayCommand } from './replayCommands/replayCommand.js';
@@ -423,13 +423,25 @@ export class AggregateVersionRepo
     );
   }
 
-  /** Run the Actor's HTTP policy against committed rows of this Aggregate instance. */
-  async handleActorHttp(route: IActorHttpRoute, request: Request) {
-    return handleActorHttp({
-      db: this.db,
-      key: this.key,
-      route,
-      request,
+  async executeNamedQuery(name: string, input: unknown) {
+    const { aggregateName, aggregateVersion } = this.key;
+    const release =
+      requireAuthoredWorkerConfig().system.aggregates[aggregateName]?.releases[
+        aggregateVersion
+      ];
+    if (!release || !Object.hasOwn(release.queries, name))
+      throw new Error('Unknown Aggregate query');
+    const query = release.queries[name]!;
+    const args = Schema.decodeUnknownSync(query.input)(input);
+    return this.ctx.storage.transactionSync(() => {
+      const db = makeContractReadDb({ db: this.db, models: release.models });
+      const result = Effect.runSync(
+        Effect.match(query.execute(db, args), {
+          onSuccess: success => ({ _tag: 'Success' as const, success }),
+          onFailure: failure => ({ _tag: 'Failure' as const, failure }),
+        }),
+      );
+      return { result };
     });
   }
 

@@ -29,6 +29,7 @@ import {
 import { makeServiceSessionDefinition } from '@zerospin/core/serviceSession/make/makeServiceSessionDefinition';
 import { makeServiceSessionLock } from '@zerospin/core/serviceSession/make/makeServiceSessionLock';
 import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
+import type { ISystem } from '@zerospin/core/system/types';
 import { durableSQLiteCodecs } from 'drizzle-orm/durable-sqlite/codecs';
 import { drizzle } from 'drizzle-orm/sqlite-proxy';
 import * as Effect from 'effect/Effect';
@@ -259,7 +260,7 @@ describe('Real Node subscriber disposal and reset fences', () => {
     'Aggregate retires slow state/view deliveries across detach, reset and close',
     () =>
       Effect.gen(function* () {
-        const definition = makeAggregateSessionDefinition({
+        const definition = makeAggregateSessionDefinition<ISystem>()({
           systemName: 'disposal',
           aggregateName: 'account',
           aggregateVersion: 1,

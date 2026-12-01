@@ -217,7 +217,10 @@ export function makeWranglerConfig(
   );
   const { logs, traces } = config.telemetry?.cloudflare ?? {};
   return {
-    ...(portable ? {} : wrangler),
+    ...(!portable || config.system.api ? wrangler : {}),
+    ...(config.system.api && Array.isArray(wrangler.services)
+      ? { services: wrangler.services }
+      : {}),
     name,
     main: path.resolve(main),
     compatibility_date: '2026-01-20',
@@ -264,7 +267,7 @@ export function makeWranglerConfig(
             },
     },
     vars: {
-      ...(!portable &&
+      ...((!portable || config.system.api) &&
       typeof wrangler.vars === 'object' &&
       wrangler.vars !== null
         ? wrangler.vars

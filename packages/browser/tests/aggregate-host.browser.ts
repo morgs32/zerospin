@@ -32,6 +32,7 @@ import { defineModel } from '@zerospin/core/models/defineModel';
 import { makeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
 import { sessionKey } from '@zerospin/core/Node/sessionKey';
 import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
+import type { ISystem } from '@zerospin/core/system/types';
 import { isZerospinError } from '@zerospin/error';
 import { makeDrizzleSchemaFromTable, primitives } from '@zerospin/shapes';
 import {
@@ -80,7 +81,7 @@ export const increment = makeAggregateContractRelease(
     }),
   },
 );
-export const definition = makeAggregateSessionDefinition({
+export const definition = makeAggregateSessionDefinition<ISystem>()({
   systemName: 'hostVerification',
   aggregateName: 'account',
   aggregateVersion: 1,
@@ -98,7 +99,7 @@ export const definition = makeAggregateSessionDefinition({
 export const sqliteWasmUrl = new URL('../dist/sqlite.wasm', import.meta.url)
   .href;
 
-export const standaloneDefinition = makeAggregateSessionDefinition({
+export const standaloneDefinition = makeAggregateSessionDefinition<ISystem>()({
   systemName: 'standalone',
   aggregateName: 'draft',
   aggregateVersion: 1,
