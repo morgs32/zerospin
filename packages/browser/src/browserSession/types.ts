@@ -33,7 +33,7 @@ export type IBrowserSession<
 > = (D extends IServiceSessionDefinition
   ? IServiceSession<D, D['models'], SERVICES>
   : D extends IAggregateSessionDefinition
-    ? IAggregateSession<D, SERVICES>
+    ? IAggregateSession<D, SERVICES> & { makeActorUrl?(path: string): string }
     : never) & {
   readonly systemName: D['systemName'];
   readonly claimsSchema: D['claimsSchema'];

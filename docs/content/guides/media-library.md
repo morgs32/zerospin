@@ -75,7 +75,7 @@ The example uses `Cache-Control: private, no-store`. Removing a Team member take
 
 1. Configure Team Chat’s Clerk development instance for `https://team-chat.zerospin.localhost`. In the example’s ignored `.env`, set `VITE_CLERK_PUBLISHABLE_KEY` and the server-only `CLERK_SECRET_KEY`. The Team release allows the configured Team Chat origin by default.
 2. Start the local API with `pnpm --filter team-chat zerospin:dev` and the app with `pnpm --filter team-chat dev`. The API uses the shared R2 persistence directory at `.wrangler/public-files`.
-3. Run `pnpm --filter team-chat seed` with the local `ZEROSPIN_API_URL`, development `ZEROSPIN_SECRET_KEY`, and two distinct, existing Clerk user IDs in `TEAM_RED_CLERK_USER_ID` and `TEAM_BLUE_CLERK_USER_ID`. The seed calls `addTeamMember` for each Team. It stores the sample text and PNG in the local bucket, then calls `sendMessage` on Red with the Red member as sender, the message body, and both returned asset IDs. The trusted seed supplies the sender ID. The command checks membership and records the message and its attachments together.
+3. Run `pnpm --filter team-chat seed` with the development `ZEROSPIN_SECRET_KEY`, and two distinct, existing Clerk user IDs in `TEAM_RED_CLERK_USER_ID` and `TEAM_BLUE_CLERK_USER_ID`. The seed calls `addTeamMember` for each Team. It stores the sample text and PNG in the local bucket, then calls `sendMessage` on Red with the Red member as sender, the message body, and both returned asset IDs. The trusted seed supplies the sender ID. The command checks membership and records the message and its attachments together.
 4. Open [Team Chat](https://team-chat.zerospin.localhost), sign in as Red’s member, and open the text link or view the inline image. Open the same link in a separate session signed in as Blue’s member to see the denial.
 
 ## Store an attachment from a local seed
@@ -98,6 +98,6 @@ The release validates the size, content type and bytes before conditionally crea
 
 ## Browser uploads
 
-The browser entry exports `uploadFile`. Its interface for a connected Aggregate session is `await uploadFile(session.makeActorUrl('/files'), { file })`. The session builds the first-party path for its selected Aggregate instance and Actor release. An authored Actor POST handler can pass the multipart request to `attachmentsV1.upload(request)` with the same storage layer used by the GET handler.
+The browser entry exports `uploadFile`. Its interface for a connected Aggregate session is `await uploadFile(session.makeActorUrl('/files'), { file })`. In a portable React component using `useSession`, check that `session.makeActorUrl` is available because the component can also run with a mock or standalone session. The connected session builds the first-party path for its selected Aggregate instance and Actor release. An authored Actor POST handler can pass the multipart request to `attachmentsV1.upload(request)` with the same storage layer used by the GET handler.
 
 Team Chat exposes only the authorized GET. Public POST exposure awaits an upload-authority decision. Direct seed storage for hosted R2 is a follow-up covering credentials and bucket selection.

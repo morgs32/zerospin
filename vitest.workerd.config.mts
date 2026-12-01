@@ -878,7 +878,10 @@ async function makeFixturePlacement(
     ...common,
     bindings: {
       ...bindings,
-      ...(fileSessions && { TEST_CLERK_SESSIONS: fileSessions.sessions }),
+      ...(fileSessions && {
+        ...fileSessions.clerk,
+        TEST_CLERK_SESSIONS: fileSessions.sessions,
+      }),
       // The dispatcher in these continuation tests is an ordinary single-build Service.
       ...(project === 'chain-command-delivery'
         ? { ZEROSPIN_HOSTED_SERVICE_BUILDS: true }
