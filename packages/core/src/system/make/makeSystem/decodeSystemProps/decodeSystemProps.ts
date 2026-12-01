@@ -6,10 +6,12 @@ import { ServiceAgentReleaseSchema } from '../../../../agent/ServiceAgentRelease
 import { AggregateReleaseSchema } from '../../../../aggregate/make/makeAggregateRelease.ts';
 import { VersionSchema } from '../../../../declaration/VersionSchema.ts';
 import { ServiceReleaseSchema } from '../../../../service/make/makeServiceRelease.ts';
+import { SystemApiRouterSchema } from '../../../SystemApiRouterSchema.ts';
 import type { ISystem } from '../../../types.ts';
 
 const SystemPropsSchema = Schema.Struct({
   name: Schema.NonEmptyString,
+  api: Schema.optionalKey(SystemApiRouterSchema),
   aggregateAgents: Schema.optionalKey(
     Schema.Record(
       Schema.String,
@@ -56,6 +58,7 @@ export function decodeSystemProps(props: unknown): ISystem {
   })(props);
   return {
     name: decodedProps.name,
+    ...(decodedProps.api && { api: decodedProps.api }),
     aggregateAgents: mapValues(decodedProps.aggregateAgents ?? {}, nodes => ({
       ...nodes,
     })),

@@ -10,6 +10,7 @@ import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
 import type {
   ISystem,
   ISystemConfig,
+  ISystemApiRouter,
   ISystemSpec,
 } from '@zerospin/core/system/types';
 import { NanoIdFactory } from '@zerospin/core/utils/NanoIdFactory';
@@ -38,6 +39,7 @@ export const frameworkWorkerRuntime = ManagedRuntime.make(
 
 let authoredConfig: ISystemConfig | undefined;
 let registrationSpecHash: string | undefined;
+let servingApi: ISystemApiRouter | undefined;
 let servingSpec: ISystemSpec | undefined;
 let pinnedOwnerReleases: ReadonlyMap<string, IOwnerReleaseIdentity> = new Map();
 
@@ -78,7 +80,10 @@ export const authoredReleaseRepoRuntime = {
 };
 
 /** The CLI attaches one immutable text module to the serving Worker version. */
-export function configureServingSystemSpec(text: string) {
+export function configureServingSystemSpec(
+  text: string,
+  api?: ISystemApiRouter,
+) {
   const { spec, ownerReleases } = decodeDeploymentData(JSON.parse(text), {
     onExcessProperty: 'error',
   });
@@ -124,8 +129,13 @@ export function configureServingSystemSpec(text: string) {
   ) {
     throw new Error('SystemWorker deployment does not pin every owner release');
   }
+  servingApi = api;
   servingSpec = spec;
   pinnedOwnerReleases = pins;
+}
+
+export function readServingSystemApi() {
+  return servingSpec === undefined ? authoredConfig?.system.api : servingApi;
 }
 
 export function listPinnedOwnerReleases() {

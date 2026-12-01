@@ -8,6 +8,7 @@ import { AggregateReleaseSchema } from '../aggregate/make/makeAggregateRelease.t
 import { VersionSchema } from '../declaration/VersionSchema.ts';
 import { ServiceReleaseSchema } from '../service/make/makeServiceRelease.ts';
 
+import { SystemApiRouterSchema } from './SystemApiRouterSchema.ts';
 import { TelemetryConfigSchema } from './TelemetryConfigSchema.ts';
 import type {
   IAggregateRegistryEntry,
@@ -40,6 +41,7 @@ export const ZerospinConfigSchema = Schema.declare<ISystemConfig>(
           Schema.is(
             Schema.Struct({
               name: Schema.String,
+              api: Schema.optionalKey(SystemApiRouterSchema),
               aggregateAgents: Schema.Record(
                 Schema.String,
                 Schema.Record(

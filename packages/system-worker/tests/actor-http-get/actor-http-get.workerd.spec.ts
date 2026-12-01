@@ -149,15 +149,17 @@ it('forwards multipart bytes to an authored POST while the Team member route sta
   const body = new FormData();
   body.append(
     'file',
-    new File(['Uploaded at the Actor.'], 'note.txt', { type: 'text/plain' }),
+    new File(['Uploaded through the System API.'], 'note.txt', {
+      type: 'text/plain',
+    }),
   );
   const uploaded = await SELF.fetch(
-    url.replace('/teamMember/', '/uploadTest/'),
+    'https://team-chat.zerospin.localhost/api/upload',
     { method: 'POST', body },
   );
   expect(uploaded.status).toBe(201);
   const { assetId } = await uploaded.json<{ assetId: string }>();
   expect(await (await env.PUBLIC_FILES.get(assetId))?.text()).toBe(
-    'Uploaded at the Actor.',
+    'Uploaded through the System API.',
   );
 });

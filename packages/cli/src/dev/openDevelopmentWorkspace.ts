@@ -131,9 +131,13 @@ async function prepareDevelopmentWorkers(
       };
     }),
   );
-  await fs.writeFile(main, makeSystemWorkerEntrypoint(frameworkMain), {
-    mode: 0o600,
-  });
+  await fs.writeFile(
+    main,
+    makeSystemWorkerEntrypoint(frameworkMain, configModulePath),
+    {
+      mode: 0o600,
+    },
+  );
   const systemVars = {
     ...stable.vars,
     ZEROSPIN_SECRET_KEY: 'sk_dev',

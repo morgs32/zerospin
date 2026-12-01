@@ -64,6 +64,10 @@ export type IServiceRegistryEntry<
   releases: RELEASES;
 }>;
 
+export interface ISystemApiRouter {
+  fetch(request: Request): Response | Promise<Response>;
+}
+
 export type ISystem<
   AGGREGATES extends Readonly<Record<string, IAggregateRegistryEntry>> =
     Readonly<Record<string, IAggregateRegistryEntry>>,
@@ -75,6 +79,7 @@ export type ISystem<
   SERVICE_AGENT_NODES extends IServiceAgents = IServiceAgents,
 > = {
   readonly name: SYSTEM_NAME;
+  readonly api?: ISystemApiRouter;
   readonly aggregates: AGGREGATES;
   readonly services: SERVICES;
   readonly aggregateAgents: AGGREGATE_AGENT_NODES;

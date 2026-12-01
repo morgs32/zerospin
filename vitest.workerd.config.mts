@@ -846,9 +846,12 @@ async function makeFixturePlacement(
   const instrumentedAgent =
     project === 'agent-node-aggregate' || project === 'agent-node-service';
   const setupServingSystem = [
+    fileSessions
+      ? `import fixtureConfig from ${JSON.stringify(resolve(configPath))};`
+      : '',
     "import { configureServingSystemSpec as configureFixtureSnapshot } from '@zerospin/system-worker/workerConfiguration/workerConfiguration';",
     "import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';",
-    `const fixture = ${snapshot}; configureFixtureSnapshot(JSON.stringify({ ...fixture, ownerReleases: fixture.ownerReleases.map(pin => ({ ...pin, systemId: getInstanceSystemId() })) }));`,
+    `const fixture = ${snapshot}; configureFixtureSnapshot(JSON.stringify({ ...fixture, ownerReleases: fixture.ownerReleases.map(pin => ({ ...pin, systemId: getInstanceSystemId() })) })${fileSessions ? ', fixtureConfig.system.api' : ''});`,
   ].join('\n');
   const externalDelivery = project === 'service-external-delivery';
   const fixtureBuckets =

@@ -110,7 +110,10 @@ export const openWranglerDeploymentWorkspace = makeFn(
         fs.writeFile(workspace.envFilePath, '', { mode: 0o600 }),
         fs.writeFile(
           stableEntry,
-          makeSystemWorkerEntrypoint(generatedConfig.main),
+          makeSystemWorkerEntrypoint(
+            generatedConfig.main,
+            project.configModulePath,
+          ),
           { mode: 0o600 },
         ),
         fs.writeFile(
