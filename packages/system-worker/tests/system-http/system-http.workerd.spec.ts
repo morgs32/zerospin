@@ -25,7 +25,7 @@ const assetId = 'sample.txt';
 
 function teamFile(team: string, cookie?: string, requestedAsset = assetId) {
   return new Request(
-    `https://team-chat.zerospin.localhost/api/teams/${team}/files/${requestedAsset}`,
+    `https://team-chatroom.zerospin.localhost/api/teams/${team}/files/${requestedAsset}`,
     { headers: cookie ? { Cookie: cookie } : {} },
   );
 }
@@ -123,7 +123,7 @@ it('streams a sent message’s attachment only to current members of the address
 
 it('forwards multipart bytes to an authored POST while the Team member route stays closed', async () => {
   const url =
-    'https://team-chat.zerospin.localhost/api/teams/red/files/sample.txt';
+    'https://team-chatroom.zerospin.localhost/api/teams/red/files/sample.txt';
   const response = await SELF.fetch(url, { method: 'POST' });
   expect([404, 405]).toContain(response.status);
   const body = new FormData();
@@ -134,7 +134,7 @@ it('forwards multipart bytes to an authored POST while the Team member route sta
     }),
   );
   const uploaded = await SELF.fetch(
-    'https://team-chat.zerospin.localhost/api/upload',
+    'https://team-chatroom.zerospin.localhost/api/upload',
     { method: 'POST', body },
   );
   expect(uploaded.status).toBe(201);
@@ -145,7 +145,7 @@ it('forwards multipart bytes to an authored POST while the Team member route sta
 });
 
 it('preserves the session socket handshake and retires the old attachment URL', async () => {
-  const origin = 'https://team-chat.zerospin.localhost';
+  const origin = 'https://team-chatroom.zerospin.localhost';
   expect(
     (await SELF.fetch(origin + '/ws-aggregate-session-commands')).status,
   ).toBe(426);

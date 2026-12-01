@@ -5,8 +5,8 @@ export function makeClerkTestSessions() {
   const { privateKey, publicKey } = generateKeyPairSync('rsa', {
     modulusLength: 2048,
   });
-  const origin = 'https://team-chat.zerospin.localhost';
-  const issuer = 'clerk.team-chat.example';
+  const origin = 'https://team-chatroom.zerospin.localhost';
+  const issuer = 'clerk.team-chatroom.example';
   const publishableKey =
     'pk_live_' + Buffer.from(issuer + '$').toString('base64');
   const suffix = createHash('sha1')

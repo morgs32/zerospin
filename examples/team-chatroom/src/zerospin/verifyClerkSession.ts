@@ -20,7 +20,7 @@ export async function verifyClerkSession(request: Request) {
   const bindings = readClerkBindings(env);
   if (bindings._tag === 'None') {
     throw new Error(
-      'Configure the Team Chat System with its Clerk keys and allowed app origin.',
+      'Configure the Team Chatroom System with its Clerk keys and allowed app origin.',
     );
   }
   const {
@@ -34,7 +34,7 @@ export async function verifyClerkSession(request: Request) {
     .map(origin => origin.trim())
     .filter(Boolean);
   if (!authorizedParties.length) {
-    throw new Error('Set CLERK_AUTHORIZED_PARTIES on the Team Chat System.');
+    throw new Error('Set CLERK_AUTHORIZED_PARTIES on the Team Chatroom System.');
   }
 
   const clerk = createClerkClient({ publishableKey, secretKey });

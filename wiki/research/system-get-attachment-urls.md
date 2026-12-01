@@ -1,8 +1,8 @@
-# Typed attachment links for Team Chat
+# Typed attachment links for Team Chatroom
 
 **2026-11-30** · Design research
 
-Team Chat currently builds an anchor and an image URL by appending filenames to a hardcoded Actor address. For a proposed System GET, the browser needs only a public path pattern and its parameter values. Zerospin already uses Remix’s `createHref` and `createMatcher` on the same pattern to construct and recognize SharedWorker names. Core also imports Remix’s matcher for Actor HTTP. [TeamFiles](../../examples/team-chat/src/main.tsx) · [SharedWorker names](../../packages/browser/src/sharedWorkerNames.ts) · [Actor HTTP](../../packages/core/src/actorHttp/actorHttp.ts)
+Team Chatroom currently builds an anchor and an image URL by appending filenames to a hardcoded Actor address. For a proposed System GET, the browser needs only a public path pattern and its parameter values. Zerospin already uses Remix’s `createHref` and `createMatcher` on the same pattern to construct and recognize SharedWorker names. Core also imports Remix’s matcher for Actor HTTP. [TeamFiles](../../examples/team-chatroom/src/main.tsx) · [SharedWorker names](../../packages/browser/src/sharedWorkerNames.ts) · [Actor HTTP](../../packages/core/src/actorHttp/actorHttp.ts)
 
 ## Use the same literal in both places
 
@@ -28,7 +28,7 @@ function attachmentLink(teamId: string, assetId: string) {
 }
 ```
 
-Remix infers the required parameter names from the literal. Sharing the constant keeps a path edit local. The handler can still verify the request, address the Team instance, and call the proposed `team.queries.findMemberAttachment({ userId, assetId })`. A standalone constant can outlive its registration, so this design provides parameter checking. Proof that a running System serves the path requires a registry check or an HTTP test. [Remix route-pattern](https://docs.remix.run/route-pattern/) · [Existing request checks](../../examples/team-chat/src/zerospin/teamMemberV1.ts)
+Remix infers the required parameter names from the literal. Sharing the constant keeps a path edit local. The handler can still verify the request, address the Team instance, and call the proposed `team.queries.findMemberAttachment({ userId, assetId })`. A standalone constant can outlive its registration, so this design provides parameter checking. Proof that a running System serves the path requires a registry check or an HTTP test. [Remix route-pattern](https://docs.remix.run/route-pattern/) · [Existing request checks](../../examples/team-chatroom/src/zerospin/teamMemberV1.ts)
 
 I checked the repository’s installed `0.22.1` with `createHref`, then passed each result through `new URL` and `createMatcher`. Team `red` and asset `sample.png` produced `/teams/red/files/sample.png`. Team `red/blue` and asset `draft #1.png` also matched their original values. A whole segment of `.` or `..` normalized away before matching. These are observations of the locked version. Use a string literal for the computed registration key to keep its type precise; this version’s parsed pattern declares `toString(): string`. [Workspace lockfile](../../pnpm-lock.yaml) · [Versioned Remix source](https://unpkg.com/@remix-run/route-pattern@0.22.1/dist/lib/route-pattern.d.ts) · [URL path parsing](https://url.spec.whatwg.org/#path-state)
 

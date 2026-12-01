@@ -57,7 +57,7 @@ does not register or grant its destination contract.
 ## Recommended file structure
 
 Keep the System declaration under `src/zerospin/` alongside the releases it
-registers. Team Chat uses this layout:
+registers. Team Chatroom uses this layout:
 
 ```text
 zerospin.config.ts
@@ -68,7 +68,7 @@ src/zerospin/
 ```
 
 In `system.ts`, import the release values and export
-`const system = makeSystem({ ... })`. Team Chat registers `teamV1` as version 1
+`const system = makeSystem({ ... })`. Team Chatroom registers `teamV1` as version 1
 of the Team Aggregate and `attachmentsV1` as version 1 of the Attachments Service.
 
 In the root `zerospin.config.ts`, import `system` and pass it to `makeConfig`

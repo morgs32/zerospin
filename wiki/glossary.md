@@ -9,7 +9,7 @@ updated: 2026-11-28
 
 A Media Library is a named Service whose release owns file validation and R2 storage. The release declares its bucket binding, maximum file size, and accepted content types. `attachmentsV1.store({ file, assetId? })` returns the asset ID after creating the object or verifying that the supplied ID already holds identical bytes. Different bytes under that ID fail. An asset becomes a Team message attachment when the Team executes `sendMessage` and records its reference.
 
-A local seed supplies a storage layer connected to the example’s Wrangler persistence directory. The Team Chat System GET action verifies the Clerk session. The addressed AggregateVersionRepo checks membership and the message attachment together. The action streams the authorized file using its configured R2 binding. The message’s `senderUserId` identifies its author. Upload authority and uploader attribution remain open for public browser uploads.
+A local seed supplies a storage layer connected to the example’s Wrangler persistence directory. The Team Chatroom System GET action verifies the Clerk session. The addressed AggregateVersionRepo checks membership and the message attachment together. The action streams the authorized file using its configured R2 binding. The message’s `senderUserId` identifies its author. Upload authority and uploader attribution remain open for public browser uploads.
 
 ## Service contract extension
 
@@ -2321,7 +2321,7 @@ runtime authorization.
 - [`ReleaseSpecSchemas.ts`](../packages/core/src/declaration/ReleaseSpecSchemas.ts) — retained Actor and Agent model and contract facts.
 - [`makeDeclarationBoard.ts`](../packages/system-diagrams/src/makeDeclarationBoard.ts) — projects exact-version scopes for Studio.
 
-## Team (team-chat example)
+## Team (team-chatroom example)
 
 The Team example declares a public `/files/:assetId` GET on the
 `teamMember@1` Actor of `team@1`. Its handler returns

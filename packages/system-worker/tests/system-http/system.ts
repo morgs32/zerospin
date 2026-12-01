@@ -3,16 +3,16 @@ import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { mediaLibraryStorage } from '@zerospin/media-library/server';
 import * as Effect from 'effect/Effect';
 
-// oxlint-disable-next-line eslint/no-restricted-imports -- Run the actual Team Chat System in this Workerd fixture.
-import { system as teamChat } from '../../../../examples/team-chat/src/zerospin/system.ts';
+// oxlint-disable-next-line eslint/no-restricted-imports -- Run the actual Team Chatroom System in this Workerd fixture.
+import { system as teamChatroom } from '../../../../examples/team-chatroom/src/zerospin/system.ts';
 
-export const teamV1 = teamChat.aggregates.team.releases[1];
-const attachments = teamChat.services.attachments.releases[1];
+export const teamV1 = teamChatroom.aggregates.team.releases[1];
+const attachments = teamChatroom.services.attachments.releases[1];
 
 export const system = makeSystem({
-  name: teamChat.name,
-  services: teamChat.services,
-  aggregates: teamChat.aggregates,
+  name: teamChatroom.name,
+  services: teamChatroom.services,
+  aggregates: teamChatroom.aggregates,
   api: {
     async fetch(request) {
       if (
@@ -27,7 +27,7 @@ export const system = makeSystem({
         );
       }
       return (
-        teamChat.api?.fetch(request) ?? new Response(null, { status: 404 })
+        teamChatroom.api?.fetch(request) ?? new Response(null, { status: 404 })
       );
     },
   },

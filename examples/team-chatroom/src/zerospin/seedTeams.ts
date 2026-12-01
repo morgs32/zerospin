@@ -62,7 +62,7 @@ export const seeds: ISeedProgram = api =>
     Effect.provide(
       localMediaLibraryStorage({
         bucketBinding: 'PUBLIC_FILES',
-        bucketName: 'team-chat-public-files',
+        bucketName: 'team-chatroom-public-files',
         persistTo: '.wrangler/public-files',
       }),
     ),

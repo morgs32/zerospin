@@ -3,7 +3,7 @@ import { defineConfig } from 'vite';
 export default defineConfig({
   server: {
     port: Number(process.env.PORT ?? 12050),
-    allowedHosts: ['team-chat.zerospin.localhost'],
+    allowedHosts: ['team-chatroom.zerospin.localhost'],
     fs: {
       deny: [
         '.env',
@@ -20,7 +20,7 @@ export default defineConfig({
     },
     proxy: {
       '^/api(?:/|$)': {
-        target: 'https://api.team-chat.zerospin.localhost',
+        target: 'https://api.team-chatroom.zerospin.localhost',
         changeOrigin: true,
       },
     },

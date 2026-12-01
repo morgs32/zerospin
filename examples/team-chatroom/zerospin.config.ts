@@ -7,10 +7,10 @@ export default makeConfig({
     vars: {
       CLERK_AUTHORIZED_PARTIES:
         process.env.CLERK_AUTHORIZED_PARTIES ??
-        'https://team-chat.zerospin.localhost',
+        'https://team-chatroom.zerospin.localhost',
     },
     r2_buckets: [
-      { binding: 'PUBLIC_FILES', bucket_name: 'team-chat-public-files' },
+      { binding: 'PUBLIC_FILES', bucket_name: 'team-chatroom-public-files' },
     ],
   },
   system,
