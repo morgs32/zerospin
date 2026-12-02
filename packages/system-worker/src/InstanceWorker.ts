@@ -4,7 +4,10 @@ import { env } from 'cloudflare:workers';
 
 import type { IHostedReleaseScope } from './SystemRepo/hostedCatalog.js';
 import SystemWorker, { configureServingSystemSpec } from './SystemWorker.js';
-import { getInstanceSystemId } from './workerConfiguration/getInstanceSystemId.js';
+import {
+  getHostedBindingProofs,
+  getInstanceSystemId,
+} from './workerConfiguration/getInstanceSystemId.js';
 
 export {
   InstanceRouter,
@@ -17,6 +20,55 @@ export {
 export default class InstanceWorker extends SystemWorker {
   getInstanceSystemId() {
     return getInstanceSystemId();
+  }
+
+  getHostedBindingProofs(challenge: string) {
+    return getHostedBindingProofs(challenge, [
+      'ZEROSPIN_HOSTED_INSTANCE_ROUTING',
+    ]);
+  }
+
+  /** Private dispatch RPC. The Instance deployment key never leaves this Worker. */
+  async signHostedBinding(input: {
+    challenge: string;
+    entrypoint: string;
+    scope: {
+      instanceScriptName: string;
+      release?: object;
+      buildSha256?: string;
+      installationId?: string;
+    };
+  }) {
+    const credential = this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY;
+    if (!credential || !/^[a-f0-9-]{36}$/u.test(input.challenge)) {
+      throw new Error('Invalid hosted binding challenge');
+    }
+    // The provisioned scope contains scalar fields and one flat release descriptor.
+    const keys = Object.keys({ ...input.scope, ...input.scope.release }).sort();
+    const scope = JSON.stringify(input.scope, keys);
+    const encoder = new TextEncoder();
+    const key = await crypto.subtle.importKey(
+      'raw',
+      encoder.encode(credential),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['sign'],
+    );
+    const proof = await crypto.subtle.sign(
+      'HMAC',
+      key,
+      encoder.encode(
+        JSON.stringify([
+          'hosted-binding-v1',
+          input.challenge,
+          input.entrypoint,
+          scope,
+        ]),
+      ),
+    );
+    return Array.from(new Uint8Array(proof), byte =>
+      byte.toString(16).padStart(2, '0'),
+    ).join('');
   }
 
   registerHostedRepo(

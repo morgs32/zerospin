@@ -21,6 +21,7 @@ import {
 import { ServiceVersionArchive } from '@zerospin/system-worker/ServiceVersionArchive/ServiceVersionArchive';
 import { ServiceVersionChain } from '@zerospin/system-worker/ServiceVersionChain/ServiceVersionChain';
 import {
+  getHostedBindingProofs,
   getHostedReleaseIdentity,
   resolveReleaseSystemId,
 } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
@@ -56,6 +57,7 @@ export function makeServiceReleaseWorker(
   ServiceReleaseWorker: new (
     ...args: ConstructorParameters<typeof WorkerEntrypoint<Cloudflare.Env>>
   ) => WorkerEntrypoint & {
+    getHostedBindingProofs(challenge: string): Promise<Record<string, string>>;
     getHostedReleaseIdentity(): ReturnType<typeof getHostedReleaseIdentity>;
     fetch(request: Request): Promise<Response>;
     getOwnerReleaseDeclaration(): Promise<
@@ -84,6 +86,13 @@ export function makeServiceReleaseWorker(
     availableBuilds,
   );
   class ServiceReleaseWorker extends WorkerEntrypoint {
+    getHostedBindingProofs(challenge: string) {
+      return getHostedBindingProofs(challenge, [
+        'ZEROSPIN_HOSTED_REGISTRATION',
+        'INSTANCE_ROUTER',
+      ]);
+    }
+
     getHostedReleaseIdentity() {
       return getHostedReleaseIdentity(expectedRelease);
     }
