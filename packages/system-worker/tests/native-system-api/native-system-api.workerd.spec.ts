@@ -173,7 +173,7 @@ describe('Native typed SystemApi', () => {
         const api = getNativeSystemApi(getInstanceSystemId());
         yield* api.acceptSystemSpec();
         yield* api.initialize();
-        const aggregate = system.aggregates.agentAccount.releases[1];
+        const aggregate = system.aggregates['agent-account'].releases[1];
         const service = system.services.reservations.releases[1];
         const grant = aggregateExpiry1.contracts.expireAggregateReservation;
         const contract = aggregate.contracts.expireAggregateReservation;
@@ -276,7 +276,7 @@ describe('Native typed SystemApi', () => {
             Effect.retry({ times: 1 }),
           );
         const aggregateChain = env.AGGREGATE_CHAIN.getByName(
-          `ac_${getInstanceSystemId()}/acc_outcomes/agentAccount`,
+          `ac_${getInstanceSystemId()}/acc_outcomes/agent-account`,
         );
         const serviceChain = env.SERVICE_CHAIN.getByName(
           `sc_${getInstanceSystemId()}/reservations`,
@@ -298,7 +298,7 @@ describe('Native typed SystemApi', () => {
               [1, 2, 3, 4, 5].map(index =>
                 makeSystemAggregateCommandId(
                   getInstanceSystemId(),
-                  'agentAccount',
+                  'agent-account',
                   'acc_outcomes',
                   index,
                 ),

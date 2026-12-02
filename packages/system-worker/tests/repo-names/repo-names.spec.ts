@@ -775,7 +775,7 @@ describe('Actor Release specs', () => {
       });
       const spec = makeSystemSpec({
         system: makeSystem({
-          name: 'actorMetadata',
+          name: 'actor-metadata',
           aggregates: {
             account: { releases: { 2: aggregateRelease } },
           },
@@ -878,7 +878,7 @@ describe('Actor Release specs', () => {
       actors: { metadataFailure: actor },
     });
     const system = makeSystem({
-      name: 'metadataFailure',
+      name: 'metadata-failure',
       aggregates: {},
       services: { reservations: { releases: { 2: release } } },
     });
@@ -1106,7 +1106,7 @@ describe('Complete SystemSpec', () => {
 
   it('retains Actor metadata and projects explicit System and external grants', () => {
     const system = makeSystem({
-      name: 'actorMetadata',
+      name: 'actor-metadata',
       aggregates: { account: { releases: { 1: accountV1 } } },
       services: {
         reservations: { releases: { 1: reservationsV1 } },
@@ -1192,7 +1192,7 @@ describe('Complete SystemSpec', () => {
     expect(() =>
       Reflect.apply(makeSystem, null, [
         {
-          name: 'obsoleteAggregateCanonical',
+          name: 'obsolete-aggregate-canonical',
           aggregates: { account: { releases: { 1: accountV1 }, canonical: 1 } },
         },
       ]),
@@ -1227,7 +1227,7 @@ describe('Complete SystemSpec', () => {
   it('validates contract references in unbound Actor and Agent definitions', () => {
     const spec = makeSystemSpec({
       system: makeSystem({
-        name: 'unboundDefinitions',
+        name: 'unbound-definitions',
         aggregates: {},
         services: {
           reservations: { releases: { 1: reservationsV1 } },
@@ -1318,20 +1318,20 @@ describe('Complete SystemSpec', () => {
       },
     );
     const invalidSystemGrant = makeServiceRelease(
-      { name: 'receiptHistory' },
+      { name: 'receipt-history' },
       { version: 1, models: {}, system: { recordReceipt: v2 } },
     );
     expect(() =>
       makeSystem({
-        name: 'invalidGrant',
+        name: 'invalid-grant',
         aggregates: {},
         services: {
-          receiptHistory: { releases: { 1: invalidSystemGrant } },
+          'receipt-history': { releases: { 1: invalidSystemGrant } },
         },
       }),
     ).toThrow(/claims-free/);
     const oldRelease = makeServiceRelease(
-      { name: 'receiptHistory' },
+      { name: 'receipt-history' },
       {
         version: 2,
         models: {},
@@ -1339,7 +1339,7 @@ describe('Complete SystemSpec', () => {
       },
     );
     const invalidAgent = makeServiceAgentRelease({
-      serviceName: 'receiptHistory',
+      serviceName: 'receipt-history',
       serviceVersion: 2,
       agentName: 'invalid',
       agentVersion: 1,
@@ -1352,13 +1352,13 @@ describe('Complete SystemSpec', () => {
     });
     expect(() =>
       makeSystem({
-        name: 'invalidAgentGrant',
+        name: 'invalid-agent-grant',
         aggregates: {},
         services: {
-          receiptHistory: { releases: { 2: oldRelease } },
+          'receipt-history': { releases: { 2: oldRelease } },
         },
         serviceAgents: {
-          receiptHistory: {
+          'receipt-history': {
             invalid: { releases: { 1: invalidAgent }, active: 1 },
           },
         },
@@ -1366,7 +1366,7 @@ describe('Complete SystemSpec', () => {
     ).toThrow(/recordReceipt@2 must be a claims-free ordinary contract/);
     const v3 = upgradeServiceContractRelease(v2, { version: 3 });
     const release = makeServiceRelease(
-      { name: 'receiptHistory' },
+      { name: 'receipt-history' },
       {
         version: 3,
         models: {},
@@ -1381,10 +1381,10 @@ describe('Complete SystemSpec', () => {
     const system = makeSystem({
       name: 'history',
       aggregates: {},
-      services: { receiptHistory: { releases: { 3: release } } },
+      services: { 'receipt-history': { releases: { 3: release } } },
     });
     const spec = makeSystemSpec({ system });
-    const owner = spec.services.receiptHistory;
+    const owner = spec.services['receipt-history'];
     const versions = owner?.contractVersions.recordReceipt;
     const historical = versions?.[1];
     const selected = versions?.[3];
@@ -1417,11 +1417,11 @@ describe('Complete SystemSpec', () => {
         name: 'history',
         aggregates: {},
         services: {
-          receiptHistory: { releases: { 2: oldRelease } },
+          'receipt-history': { releases: { 2: oldRelease } },
         },
       }),
     });
-    const olderOwner = older.services.receiptHistory;
+    const olderOwner = older.services['receipt-history'];
     const olderVersions = olderOwner?.contractVersions.recordReceipt;
     if (olderVersions === undefined) {
       throw new Error('Expected descendant codecs for the older release');
@@ -1441,19 +1441,19 @@ describe('Complete SystemSpec', () => {
       { version: 1, payload: {} },
     );
     const release = makeServiceRelease(
-      { name: 'prototypeNames' },
+      { name: 'prototype-names' },
       { version: 1, models: {}, system: { ['__proto__']: contract } },
     );
     const spec = makeSystemSpec({
       system: makeSystem({
-        name: 'prototypeNames',
+        name: 'prototype-names',
         aggregates: {},
         services: {
-          prototypeNames: { releases: { 1: release } },
+          'prototype-names': { releases: { 1: release } },
         },
       }),
     });
-    const owner = spec.services.prototypeNames;
+    const owner = spec.services['prototype-names'];
     if (owner === undefined) expect.fail('Missing prototypeNames metadata');
     expect(Object.hasOwn(owner.contractVersions, '__proto__')).toBe(true);
     expect(owner.contractVersions['__proto__']?.[1]?.commandName).toBe(
@@ -1474,7 +1474,7 @@ describe('Complete SystemSpec', () => {
   it('hashes canonical complete JSON and preserves external schema facts', () => {
     const spec = makeSystemSpec({
       system: makeSystem({
-        name: 'receiptMetadata',
+        name: 'receipt-metadata',
         aggregates: {},
         services: {
           receipts: { releases: { 1: receiptsServiceReleaseV1 } },
@@ -1558,13 +1558,13 @@ describe('Complete SystemSpec', () => {
       },
     );
     const release = makeServiceRelease(
-      { name: 'receiptHistory' },
+      { name: 'receipt-history' },
       { version: 1, models: {}, system: { recordReceipt: contract } },
     );
     const unfinalized = {
       name: 'history',
       aggregates: {},
-      services: { receiptHistory: { releases: { 1: release } } },
+      services: { 'receipt-history': { releases: { 1: release } } },
       aggregateAgents: {},
       serviceAgents: {},
     };

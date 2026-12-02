@@ -76,7 +76,7 @@ it.each(['actor', 'agent'] as const)(
             Effect.runSync(serviceActorVersionRepoNameUtils.makeName(actorKey)),
           )
         : env.SERVICE_AGENT_VERSION_REPO.getByName(
-            `sagr_${getInstanceSystemId()}/reservations/1/projectionReader/1`,
+            `sagr_${getInstanceSystemId()}/reservations/1/projection-reader/1`,
           );
     const selectedHistory =
       recipient === 'actor'
@@ -86,7 +86,7 @@ it.each(['actor', 'agent'] as const)(
             ),
           )
         : env.SERVICE_AGENT_VERSION_CHAIN.getByName(
-            `sagc_${getInstanceSystemId()}/reservations/1/projectionReader/1`,
+            `sagc_${getInstanceSystemId()}/reservations/1/projection-reader/1`,
           );
     const history = await Effect.runPromise(
       getServiceVersionChain({ key: owner }),
@@ -245,7 +245,7 @@ it.each(['actor', 'agent'] as const)(
             Effect.runSync(serviceActorVersionRepoNameUtils.makeName(actorKey)),
           ).actorVersionRepoFanoutSubscriber(owner)
         : await env.SERVICE_AGENT_VERSION_REPO.getByName(
-            `sagr_${getInstanceSystemId()}/reservations/1/projectionReader/1`,
+            `sagr_${getInstanceSystemId()}/reservations/1/projection-reader/1`,
           ).agentVersionRepoFanoutSubscriber(owner);
     expect(
       (await subscriber.receive({ rows: [command], lastIndex: 1 })).result._tag,

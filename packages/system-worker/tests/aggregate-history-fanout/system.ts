@@ -4,7 +4,7 @@ import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { accountV1 } from '../declarations/aggregates/accountV1.ts';
 
 export const system = makeSystem({
-  name: 'servicePublication',
+  name: 'service-publication',
 
   aggregates: { account: { releases: { 1: accountV1 } } },
   services: {},

@@ -34,7 +34,7 @@ import { accountV1 } from './accountV1.ts';
 import { accountV2 } from './accountV2.ts';
 
 export const system = makeSystem({
-  name: 'servicePublication',
+  name: 'service-publication',
 
   aggregates: {
     account: { releases: { 1: accountV1, 2: accountV2 } },
@@ -118,7 +118,7 @@ function makePinnedOlderRelease(
 export function pinnedOlderConfig() {
   return makeConfig({
     system: makeSystem({
-      name: 'servicePublication',
+      name: 'service-publication',
       aggregates: { checkout: { releases: { 1: pinnedOlderRelease } } },
       services: { reservations },
     }),
@@ -281,7 +281,7 @@ export function pinnedStableConfig() {
   const paymentReviewer = makeAggregateAgentRelease({
     aggregateName: 'checkout',
     aggregateVersion: 2,
-    agentName: 'paymentReviewer',
+    agentName: 'payment-reviewer',
     agentVersion: 1,
     db: makeQueryDbVersion({ models: {} }),
     contracts: {
@@ -293,7 +293,7 @@ export function pinnedStableConfig() {
   });
   return makeConfig({
     system: makeSystem({
-      name: 'servicePublication',
+      name: 'service-publication',
       aggregates: {
         checkout: {
           releases: { 1: stableOlderRelease, 2: pinnedNewerRelease },
@@ -301,7 +301,7 @@ export function pinnedStableConfig() {
       },
       aggregateAgents: {
         checkout: {
-          paymentReviewer: { releases: { 1: paymentReviewer }, active: 1 },
+          'payment-reviewer': { releases: { 1: paymentReviewer }, active: 1 },
         },
       },
       services: { reservations },

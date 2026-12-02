@@ -133,7 +133,7 @@ it.each([
       },
     );
     const localSystem = makeSystem({
-      name: 'replayResolution',
+      name: 'replay-resolution',
       aggregates: {},
       services: {
         reservations: {
@@ -330,7 +330,7 @@ it.each(['guard', 'program'] as const)(
       },
     );
     const localSystem = makeSystem({
-      name: 'replayRefusals',
+      name: 'replay-refusals',
       aggregates: {},
       services: {
         reservations: {
@@ -446,7 +446,7 @@ for (const failure of [
         },
       );
       const localSystem = makeSystem({
-        name: 'adapterFailures',
+        name: 'adapter-failures',
         aggregates: {},
         services: {
           reservations: { releases: { 1: serviceRelease } },

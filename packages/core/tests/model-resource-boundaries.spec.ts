@@ -653,7 +653,7 @@ describe('Model rows, resource envelopes and query boundaries', () => {
           system: { openFolder },
         });
         const system = makeSystem({
-          name: 'datedAgent',
+          name: 'dated-agent',
           aggregates: {},
           services: { files: { releases: { 1: owner } } },
           serviceAgents: {
@@ -736,7 +736,7 @@ describe('Model rows, resource envelopes and query boundaries', () => {
                 selection: 'folder',
                 wakeAt: ({ row }) => {
                   observed.push(row.label);
-                  if (name === 'secondObserver' && failSecond) {
+                  if (name === 'second-observer' && failSecond) {
                     throw new Error('simulated deadline failure');
                   }
                   return null;
@@ -754,17 +754,17 @@ describe('Model rows, resource envelopes and query boundaries', () => {
           system: { writeFolder },
         });
         const system = makeSystem({
-          name: 'confirmInOrder',
+          name: 'confirm-in-order',
           aggregates: {},
           services: { files: { releases: { 1: owner } } },
           serviceAgents: {
             files: {
-              firstObserver: {
-                releases: { 1: watch('firstObserver', firstConfirmed) },
+              'first-observer': {
+                releases: { 1: watch('first-observer', firstConfirmed) },
                 active: 1,
               },
-              secondObserver: {
-                releases: { 1: watch('secondObserver', secondConfirmed) },
+              'second-observer': {
+                releases: { 1: watch('second-observer', secondConfirmed) },
                 active: 1,
               },
             },
@@ -1109,7 +1109,7 @@ describe('Model rows, resource envelopes and query boundaries', () => {
         contracts,
       });
       return makeSystem({
-        name: 'grantModels',
+        name: 'grant-models',
         aggregates: {},
         services: { files: { releases: { 1: owner } } },
         serviceAgents: {

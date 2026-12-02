@@ -547,7 +547,7 @@ it('replays an ordinary payment continuation across independently pinned Aggrega
     olderSystem.aggregates.checkout.releases[1].system.finishCheckout.next,
   ).toBeUndefined();
   expect(olderSystem.aggregateAgents).toEqual({});
-  const agentName = 'paymentReviewer';
+  const agentName = 'payment-reviewer';
   const agentVersion = 1;
   expect(
     (
@@ -1260,7 +1260,7 @@ it.each([
       },
     );
     const localSystem = makeSystem({
-      name: 'replayResolution',
+      name: 'replay-resolution',
       aggregates: {
         account: {
           releases: { 1: sourceRelease, 2: aggregateRelease },
@@ -1453,7 +1453,7 @@ it.each(['accept', 'refuse'] as const)(
       },
     );
     const localSystem = makeSystem({
-      name: 'claimsFreeExternalCommands',
+      name: 'claims-free-external-commands',
       aggregates: {
         account: { releases: { 1: aggregateRelease } },
       },
@@ -1554,7 +1554,7 @@ it.each(['guard', 'program'] as const)(
       },
     );
     const localSystem = makeSystem({
-      name: 'replayRefusals',
+      name: 'replay-refusals',
       aggregates: {
         account: {
           releases: { 1: sourceRelease, 2: aggregateRelease },
@@ -1668,7 +1668,7 @@ for (const failure of [
         },
       );
       const localSystem = makeSystem({
-        name: 'adapterFailures',
+        name: 'adapter-failures',
         aggregates: {
           account: { releases: { 1: aggregateRelease } },
         },

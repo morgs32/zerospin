@@ -7,10 +7,10 @@ import { agentReservationsV2 } from './agentReservationsV2.ts';
 import { serviceExpiryV1 } from './serviceExpiryV1.ts';
 import { serviceExpiryV2 } from './serviceExpiryV2.ts';
 export const system = makeSystem({
-  name: 'servicePublication',
+  name: 'service-publication',
   serviceAgents: {
-    agentReservations: {
-      serviceExpiry: {
+    'agent-reservations': {
+      'service-expiry': {
         releases: { 1: serviceExpiryV1, 2: serviceExpiryV2 },
         active: 1,
       },
@@ -18,7 +18,7 @@ export const system = makeSystem({
   },
   aggregates: {},
   services: {
-    agentReservations: {
+    'agent-reservations': {
       releases: { 1: agentReservationsV1, 2: agentReservationsV2 },
     },
   },

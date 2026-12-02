@@ -13,9 +13,9 @@ const db = makeQueryDbVersion({
   models: { agentReservation: agentReservationV1 },
 });
 export const aggregateExpiryV1 = makeAggregateAgentRelease({
-  aggregateName: 'agentAccount',
+  aggregateName: 'agent-account',
   aggregateVersion: 1,
-  agentName: 'aggregateExpiry',
+  agentName: 'aggregate-expiry',
   agentVersion: 1,
   db,
   contracts: { expireAggregateReservation },

@@ -1,5 +1,7 @@
+import * as Schema from 'effect/Schema';
 import { mapValues } from 'es-toolkit';
 
+import { AuthoredNameSchema } from '../declaration/AuthoredNameSchema.ts';
 import {
   QuerySelection,
   type IAnyQueryDbVersion,
@@ -29,13 +31,12 @@ export function compileAgentRelease<const PROPS extends IAgentReleaseProps>(
   if ('callbacks' in props || 'initialize' in props || 'onWake' in props) {
     throw new Error('Agent releases declare wake behavior in wakeRules');
   }
-  if (
-    !props.agentName ||
-    !Number.isSafeInteger(props.agentVersion) ||
-    props.agentVersion < 1
-  ) {
+  Schema.decodeUnknownSync(Schema.Struct({ agentName: AuthoredNameSchema }))(
+    props,
+  );
+  if (!Number.isSafeInteger(props.agentVersion) || props.agentVersion < 1) {
     throw new Error(
-      'Agent declarations require names and a positive safe integer version',
+      'Agent declarations require a positive safe integer version',
     );
   }
   mapValues(props.contracts, (contract, name) => {

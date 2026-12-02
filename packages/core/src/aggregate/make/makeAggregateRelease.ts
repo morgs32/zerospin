@@ -4,9 +4,9 @@ import { mapValues } from 'es-toolkit';
 
 import { AggregateActorReleaseSchema } from '../../aggregateActor/make/makeAggregateActorRelease/makeAggregateActorRelease.ts';
 import { assertSameCoreInstance } from '../../assertSameCoreInstance.ts';
+import { isAggregateContract } from '../../contracts/make/constructContractRelease.ts';
 import '@zerospin/server-only';
 
-import { isAggregateContract } from '../../contracts/make/constructContractRelease.ts';
 import {
   isAggregateContractExtension,
   type IAggregateContractExtension,
@@ -20,6 +20,7 @@ import type {
   IGrantedContracts,
 } from '../../contracts/types.ts';
 import { assembleOwnerContracts } from '../../declaration/assembleOwnerContracts.ts';
+import { AuthoredNameSchema } from '../../declaration/AuthoredNameSchema.ts';
 import {
   ReleaseApiSchema,
   type IReleaseApi,
@@ -197,7 +198,7 @@ export function makeAggregateRelease(
     ...decodedProps,
     ...Schema.decodeUnknownSync(
       Schema.Struct({
-        name: Schema.NonEmptyString,
+        name: AuthoredNameSchema,
       }),
       { onExcessProperty: 'error' },
     )(identity),

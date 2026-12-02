@@ -6,7 +6,7 @@ import { agentReservationV1 } from '../declarations/models/agentReservationV1.ts
 import { agentReservationsV1 } from '../declarations/services/agentReservationsV1.ts';
 
 export const agentReservationsV2 = makeServiceRelease(
-  { name: 'agentReservations' },
+  { name: 'agent-reservations' },
   {
     version: 2,
     rebuildFrom: agentReservationsV1,

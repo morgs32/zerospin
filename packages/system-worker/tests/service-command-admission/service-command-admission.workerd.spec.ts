@@ -617,12 +617,12 @@ it('requires exact fresh versions while replay adapts omitted historical version
     },
   });
   const replaySystem = makeSystem({
-    name: 'historicalAdmission',
+    name: 'historical-admission',
     aggregates: {
-      historicalAggregate: {
+      'historical-aggregate': {
         releases: {
           2: makeAggregateRelease(
-            { name: 'historicalAggregate' },
+            { name: 'historical-aggregate' },
             {
               version: 2,
               models: {},
@@ -635,10 +635,10 @@ it('requires exact fresh versions while replay adapts omitted historical version
       },
     },
     services: {
-      historicalService: {
+      'historical-service': {
         releases: {
           2: makeServiceRelease(
-            { name: 'historicalService' },
+            { name: 'historical-service' },
             {
               version: 2,
               models: {},
@@ -665,7 +665,7 @@ it('requires exact fresh versions while replay adapts omitted historical version
     kind: 'system',
     payload: JSON.stringify({ value: 7 }),
     aggregateId: 'hag_history',
-    aggregateName: 'historicalAggregate',
+    aggregateName: 'historical-aggregate',
     aggregateVersion: 2,
   });
   const serviceCommand = Schema.decodeUnknownSync(EncodedServiceCommandSchema)({
@@ -674,7 +674,7 @@ it('requires exact fresh versions while replay adapts omitted historical version
     contractVersion: 1,
     kind: 'system',
     payload: JSON.stringify({ value: 7 }),
-    serviceName: 'historicalService',
+    serviceName: 'historical-service',
     serviceVersion: 2,
   });
   expect(
@@ -740,7 +740,7 @@ it('requires exact fresh versions while replay adapts omitted historical version
   ).toEqual({ value: 'future' });
   expect(
     Object.keys(
-      spec.services.historicalService?.contractVersions.recordValue ?? {},
+      spec.services['historical-service']?.contractVersions.recordValue ?? {},
     ),
   ).toEqual(['1', '2', '3']);
 });

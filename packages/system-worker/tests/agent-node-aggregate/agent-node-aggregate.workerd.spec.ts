@@ -48,24 +48,28 @@ type ITransition = Parameters<AggregateChain['transitionAgentNodeProducer']>[0];
 const chainControl = 'aggregate-agent-test/';
 const ownerKey = {
   systemId: getInstanceSystemId(),
-  aggregateName: 'agentAccount',
+  aggregateName: 'agent-account',
   aggregateId: 'acc_agent',
   aggregateVersion: 1,
 };
 const now = Date.UTC(2030, 0, 1);
 const node = () =>
   env.AGGREGATE_AGENT_NODE_REPO.getByName(
-    `aanr_${getInstanceSystemId()}/agentAccount/acc_agent/aggregateExpiry`,
+    `aanr_${getInstanceSystemId()}/agent-account/acc_agent/aggregate-expiry`,
   );
 const source = () =>
   env.AGGREGATE_CHAIN.getByName(
-    `ac_${getInstanceSystemId()}/acc_agent/agentAccount`,
+    `ac_${getInstanceSystemId()}/acc_agent/agent-account`,
   );
 let position = 0;
 beforeEach(async () => {
   await reset();
   resetAggregateExpirySelectorState();
-  Reflect.set(system.aggregateAgents.agentAccount.aggregateExpiry, 'active', 1);
+  Reflect.set(
+    system.aggregateAgents['agent-account']['aggregate-expiry'],
+    'active',
+    1,
+  );
   position = 0;
   vi.spyOn(Date, 'now').mockReturnValue(now);
   expect(
@@ -79,7 +83,11 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.restoreAllMocks();
   resetAggregateExpirySelectorState();
-  Reflect.set(system.aggregateAgents.agentAccount.aggregateExpiry, 'active', 1);
+  Reflect.set(
+    system.aggregateAgents['agent-account']['aggregate-expiry'],
+    'active',
+    1,
+  );
   await reset();
 });
 function chainInputRecords(kind: 'admission' | 'transition') {
@@ -103,8 +111,9 @@ async function clearChainInputs(kind: 'admission' | 'transition') {
 }
 
 function projection(
-  agentName = 'aggregateExpiry',
-  agentVersion = system.aggregateAgents.agentAccount.aggregateExpiry.active,
+  agentName = 'aggregate-expiry',
+  agentVersion = system.aggregateAgents['agent-account']['aggregate-expiry']
+    .active,
 ) {
   if (agentVersion === undefined) throw new Error('No selected Agent');
   return env.AGGREGATE_AGENT_VERSION_REPO.getByName(
@@ -160,7 +169,7 @@ async function invoke(
   const admitted = await source().admitFromAggregateChain({
     source: {
       systemId: getInstanceSystemId(),
-      aggregateName: 'agentAccount',
+      aggregateName: 'agent-account',
       aggregateId: 'acc_agent',
     },
     position: { sourceIndex: index, operationIndex: 0 },
@@ -169,7 +178,7 @@ async function invoke(
       commandName,
       contractVersion: 1,
       payload: JSON.stringify(payload),
-      aggregateName: 'agentAccount',
+      aggregateName: 'agent-account',
       aggregateVersion: 1,
       aggregateId: 'acc_agent',
       kind: 'system',
@@ -266,7 +275,7 @@ it('installs the imported owner checkpoint and delivers only its evaluated suffi
       aggregateAgentVersionChainNameUtils.makeName({
         ...ownerKey,
         agentVersion: 1,
-        agentName: 'aggregateExpiry',
+        agentName: 'aggregate-expiry',
       }),
     ),
   );
@@ -344,7 +353,7 @@ it('initializes existing rows, replaces keyed deadlines, and stages under its ow
   });
   expect(admitted.command).toMatchObject({
     kind: 'agent',
-    agentName: 'aggregateExpiry',
+    agentName: 'aggregate-expiry',
     agentVersion: 1,
     aggregateVersion: 1,
     commandName: 'expireAggregateReservation',
@@ -427,10 +436,10 @@ it('preserves an Aggregate wake and frozen command across eviction', async () =>
 it('bounds pending Agent publications and resumes the offered page after Chain recovery', async () => {
   const key = {
     systemId: getInstanceSystemId(),
-    aggregateName: 'agentAccount',
+    aggregateName: 'agent-account',
     aggregateId: 'acc_agent',
     aggregateVersion: 1,
-    agentName: 'aggregateExpiry',
+    agentName: 'aggregate-expiry',
     agentVersion: 1,
   };
   const repo = env.AGGREGATE_AGENT_VERSION_REPO.getByName(
@@ -601,13 +610,13 @@ it('processes the captured command backlog before firing an obsolete wake', asyn
 it('resumes a stopped Aggregate producer after its transition acknowledgement is lost', async () => {
   await change('arv_1', now + 1000);
   expect((await initialize()).result._tag).toBe('Success');
-  const registry = system.aggregateAgents.agentAccount;
-  const declaration = registry.aggregateExpiry;
+  const registry = system.aggregateAgents['agent-account'];
+  const declaration = registry['aggregate-expiry'];
   const deployedCatalog = env.AGENT_TEST_SYSTEM_REPO.getByName('system');
   await clearChainInputs('transition');
   await env.BUCKET.put(chainControl + 'lose-transition-reply', '');
   try {
-    Reflect.deleteProperty(registry, 'aggregateExpiry');
+    Reflect.deleteProperty(registry, 'aggregate-expiry');
     expect(
       (
         await deployedCatalog.acceptFixtureSystemSpec(
@@ -637,7 +646,7 @@ it('resumes a stopped Aggregate producer after its transition acknowledgement is
       await runInDurableObject(node(), (_, ctx) => ctx.storage.getAlarm()),
     ).toBeNull();
   } finally {
-    Reflect.set(registry, 'aggregateExpiry', declaration);
+    Reflect.set(registry, 'aggregate-expiry', declaration);
   }
 }, 20000);
 
@@ -665,19 +674,19 @@ it('recovers deployment scheduling for every registered Aggregate and schedules 
     _tag: 'Success',
     success: [
       {
-        repoName: `aanr_${ownerKey.systemId}/agentAccount/acc_agent/aggregateExpiry`,
+        repoName: `aanr_${ownerKey.systemId}/agent-account/acc_agent/aggregate-expiry`,
       },
     ],
   });
-  const agents = system.aggregateAgents.agentAccount;
-  const newName = 'additionalExpiry';
+  const agents = system.aggregateAgents['agent-account'];
+  const newName = 'additional-expiry';
   Reflect.set(agents, newName, {
     active: 1,
     releases: {
-      1: { ...agents.aggregateExpiry.releases[1], agentName: newName },
+      1: { ...agents['aggregate-expiry'].releases[1], agentName: newName },
     },
   });
-  Reflect.set(agents.aggregateExpiry, 'active', 2);
+  Reflect.set(agents['aggregate-expiry'], 'active', 2);
   try {
     const candidate = makeSystemSpec({ system });
     expect(
@@ -743,17 +752,20 @@ it('recovers deployment scheduling for every registered Aggregate and schedules 
     }
     const installation = async (aggregateId: string, agentName: string) => {
       const stub = env.AGGREGATE_AGENT_NODE_REPO.getByName(
-        `aanr_${ownerKey.systemId}/agentAccount/${aggregateId}/${agentName}`,
+        `aanr_${ownerKey.systemId}/agent-account/${aggregateId}/${agentName}`,
       );
       return runInDurableObject(stub, ({ db, schema }) =>
         db.select().from(schema.initializationState).get(),
       );
     };
     for (const aggregateId of [ownerKey.aggregateId, second.aggregateId]) {
-      expect(await installation(aggregateId, 'aggregateExpiry')).toMatchObject({
-        status: aggregateId === ownerKey.aggregateId ? 'ready' : 'initializing',
-        agentVersion: 2,
-      });
+      expect(await installation(aggregateId, 'aggregate-expiry')).toMatchObject(
+        {
+          status:
+            aggregateId === ownerKey.aggregateId ? 'ready' : 'initializing',
+          agentVersion: 2,
+        },
+      );
       expect(await installation(aggregateId, newName)).toMatchObject({
         status: 'initializing',
         agentVersion: 1,
@@ -799,7 +811,7 @@ it('recovers deployment scheduling for every registered Aggregate and schedules 
       },
     });
     const { result } = await history.enrollAgentFromImportedCheckpoint({
-      agentName: 'aggregateExpiry',
+      agentName: 'aggregate-expiry',
       agentVersion: 1,
       checkpoint: {
         caughtUpThrough: 0,
@@ -812,11 +824,11 @@ it('recovers deployment scheduling for every registered Aggregate and schedules 
     });
     const third = 'acc_registered_later';
     const chain = env.AGGREGATE_CHAIN.getByName(
-      `ac_${ownerKey.systemId}/${third}/agentAccount`,
+      `ac_${ownerKey.systemId}/${third}/agent-account`,
     );
     expect((await chain.awaitStartup()).result._tag).toBe('Success');
     await chain.onAlarm();
-    expect(await installation(third, 'aggregateExpiry')).toMatchObject({
+    expect(await installation(third, 'aggregate-expiry')).toMatchObject({
       agentVersion: 2,
     });
     expect(await installation(third, newName)).toMatchObject({
@@ -824,6 +836,6 @@ it('recovers deployment scheduling for every registered Aggregate and schedules 
     });
   } finally {
     Reflect.deleteProperty(agents, newName);
-    Reflect.set(agents.aggregateExpiry, 'active', 1);
+    Reflect.set(agents['aggregate-expiry'], 'active', 1);
   }
 }, 20000);

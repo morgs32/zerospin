@@ -39,16 +39,16 @@ const rootControl = 'service-agent-test/';
 const admissionFault = rootControl + 'admission-fault';
 const ownerKey = {
   systemId: getInstanceSystemId(),
-  serviceName: 'agentReservations',
+  serviceName: 'agent-reservations',
   serviceVersion: 1,
 };
 const now = Date.UTC(2030, 0, 1);
 const node = () =>
   env.SERVICE_AGENT_NODE_REPO.getByName(
-    `sanr_${getInstanceSystemId()}/agentReservations/serviceExpiry`,
+    `sanr_${getInstanceSystemId()}/agent-reservations/service-expiry`,
   );
 const source = () =>
-  env.SERVICE_CHAIN.getByName(`sc_${getInstanceSystemId()}/agentReservations`);
+  env.SERVICE_CHAIN.getByName(`sc_${getInstanceSystemId()}/agent-reservations`);
 async function awaitOwnerCommandResult(serviceIndex: number) {
   const repo = await Effect.runPromise(
     getServiceVersionRepo({ key: ownerKey }),
@@ -60,7 +60,7 @@ beforeEach(async () => {
   await reset();
   resetServiceExpirySelectorState();
   Reflect.set(
-    system.serviceAgents.agentReservations.serviceExpiry,
+    system.serviceAgents['agent-reservations']['service-expiry'],
     'active',
     1,
   );
@@ -80,7 +80,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
   resetServiceExpirySelectorState();
   Reflect.set(
-    system.serviceAgents.agentReservations.serviceExpiry,
+    system.serviceAgents['agent-reservations']['service-expiry'],
     'active',
     1,
   );
@@ -114,13 +114,13 @@ async function firstAdmission() {
 
 function projection() {
   const agentVersion =
-    system.serviceAgents.agentReservations.serviceExpiry.active;
+    system.serviceAgents['agent-reservations']['service-expiry'].active;
   if (agentVersion === undefined) throw new Error('No selected Agent');
   return env.SERVICE_AGENT_VERSION_REPO.getByName(
     Effect.runSync(
       serviceAgentVersionRepoNameUtils.makeName({
         ...ownerKey,
-        agentName: 'serviceExpiry',
+        agentName: 'service-expiry',
         agentVersion,
       }),
     ),
@@ -180,7 +180,7 @@ async function invoke(
   const admitted = await source().admitFromServiceChain({
     source: {
       systemId: getInstanceSystemId(),
-      serviceName: 'agentReservations',
+      serviceName: 'agent-reservations',
     },
     position: { sourceIndex: index, operationIndex: 0 },
     command: {
@@ -188,7 +188,7 @@ async function invoke(
       commandName,
       contractVersion: 1,
       payload: JSON.stringify(payload),
-      serviceName: 'agentReservations',
+      serviceName: 'agent-reservations',
       serviceVersion: 1,
       kind: 'system',
     },
@@ -266,7 +266,7 @@ it('initializes existing rows, replaces keyed deadlines, and stages under its ow
   const admitted = await firstAdmission();
   expect(admitted.command).toMatchObject({
     kind: 'agent',
-    agentName: 'serviceExpiry',
+    agentName: 'service-expiry',
     agentVersion: 1,
     serviceVersion: 1,
     commandName: 'expireServiceReservation',
@@ -324,7 +324,7 @@ it('completes Agent wake delivery through ServiceChain and the addressed owner r
       _tag: 'Success',
       success: {
         kind: 'agent',
-        agentName: 'serviceExpiry',
+        agentName: 'service-expiry',
         agentVersion: 1,
         serviceVersion: 1,
         commandName: 'expireServiceReservation',
@@ -342,9 +342,9 @@ it('completes Agent wake delivery through ServiceChain and the addressed owner r
 it('bounds pending Agent publications and resumes the offered page after Chain recovery', async () => {
   const key = {
     systemId: getInstanceSystemId(),
-    serviceName: 'agentReservations',
+    serviceName: 'agent-reservations',
     serviceVersion: 1,
-    agentName: 'serviceExpiry',
+    agentName: 'service-expiry',
     agentVersion: 1,
   };
   const repo = env.SERVICE_AGENT_VERSION_REPO.getByName(
@@ -731,8 +731,8 @@ it('preserves a pending wake on reopening the same declared release', async () =
 it.each(['replace', 'remove'] as const)(
   '%s abandons the old installation and fences delayed admissions',
   async transition => {
-    const registry = system.serviceAgents.agentReservations;
-    const declaration = registry.serviceExpiry;
+    const registry = system.serviceAgents['agent-reservations'];
+    const declaration = registry['service-expiry'];
     const systemRepo = env.SYSTEM_REPO.getByName('system');
     const deployedCatalog = env.AGENT_TEST_SYSTEM_REPO.getByName('system');
     const register = async () => {
@@ -750,7 +750,7 @@ it.each(['replace', 'remove'] as const)(
         _tag: 'Success',
         success: [],
       });
-      if (registry.serviceExpiry) {
+      if (registry['service-expiry']) {
         expect((await state()).initialization?.status).toBe('initializing');
         await finishScheduledInitialization();
       }
@@ -770,7 +770,7 @@ it.each(['replace', 'remove'] as const)(
     await clearRootInputs('admission');
     try {
       if (transition === 'remove') {
-        Reflect.deleteProperty(registry, 'serviceExpiry');
+        Reflect.deleteProperty(registry, 'service-expiry');
       } else {
         Reflect.set(declaration, 'active', 2);
       }
@@ -810,7 +810,7 @@ it.each(['replace', 'remove'] as const)(
         expect(await alarm()).toBe(true);
         expect(await readRootInputs<IAdmission>('admission')).toEqual([]);
         Reflect.set(declaration, 'active', 2);
-        Reflect.set(registry, 'serviceExpiry', declaration);
+        Reflect.set(registry, 'service-expiry', declaration);
         await register();
         await reconcile();
       } else {
@@ -860,7 +860,7 @@ it.each(['replace', 'remove'] as const)(
         expect(
           (
             await source().transitionAgentNodeProducer({
-              agentName: 'serviceExpiry',
+              agentName: 'service-expiry',
               agentVersion: 1,
               active,
             })
@@ -870,7 +870,7 @@ it.each(['replace', 'remove'] as const)(
       expect(
         (
           await source().transitionAgentNodeProducer({
-            agentName: 'serviceExpiry',
+            agentName: 'service-expiry',
             agentVersion: 2,
             active: true,
           })
@@ -884,7 +884,7 @@ it.each(['replace', 'remove'] as const)(
       });
       expect((await state()).pending).toEqual([]);
     } finally {
-      Reflect.set(registry, 'serviceExpiry', declaration);
+      Reflect.set(registry, 'service-expiry', declaration);
       Reflect.set(declaration, 'active', 1);
     }
   },

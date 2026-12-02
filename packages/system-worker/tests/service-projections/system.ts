@@ -7,10 +7,10 @@ import { accountV1 } from './accountV1.ts';
 import { projectionReader } from './projectionReader.ts';
 
 export const system = makeSystem({
-  name: 'servicePublication',
+  name: 'service-publication',
   serviceAgents: {
     reservations: {
-      projectionReader: { releases: { 1: projectionReader }, active: 1 },
+      'projection-reader': { releases: { 1: projectionReader }, active: 1 },
     },
   },
   aggregates: { account: { releases: { 1: accountV1 } } },

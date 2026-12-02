@@ -4,17 +4,19 @@ import { mapValues } from 'es-toolkit';
 import { AggregateAgentReleaseSchema } from '../../../../agent/AggregateAgentReleaseSchema.ts';
 import { ServiceAgentReleaseSchema } from '../../../../agent/ServiceAgentReleaseSchema.ts';
 import { AggregateReleaseSchema } from '../../../../aggregate/make/makeAggregateRelease.ts';
+import {
+  AuthoredNameSchema,
+  makeAuthoredNameRegistry,
+} from '../../../../declaration/AuthoredNameSchema.ts';
 import { VersionSchema } from '../../../../declaration/VersionSchema.ts';
 import { ServiceReleaseSchema } from '../../../../service/make/makeServiceRelease.ts';
 import type { ISystem } from '../../../types.ts';
 
 const SystemPropsSchema = Schema.Struct({
-  name: Schema.NonEmptyString,
+  name: AuthoredNameSchema,
   aggregateAgents: Schema.optionalKey(
-    Schema.Record(
-      Schema.String,
-      Schema.Record(
-        Schema.String,
+    makeAuthoredNameRegistry(
+      makeAuthoredNameRegistry(
         Schema.Struct({
           releases: Schema.Record(Schema.String, AggregateAgentReleaseSchema),
           active: Schema.optionalKey(VersionSchema),
@@ -23,10 +25,8 @@ const SystemPropsSchema = Schema.Struct({
     ),
   ),
   serviceAgents: Schema.optionalKey(
-    Schema.Record(
-      Schema.String,
-      Schema.Record(
-        Schema.String,
+    makeAuthoredNameRegistry(
+      makeAuthoredNameRegistry(
         Schema.Struct({
           releases: Schema.Record(Schema.String, ServiceAgentReleaseSchema),
           active: Schema.optionalKey(VersionSchema),
@@ -34,15 +34,13 @@ const SystemPropsSchema = Schema.Struct({
       ),
     ),
   ),
-  aggregates: Schema.Record(
-    Schema.String,
+  aggregates: makeAuthoredNameRegistry(
     Schema.Struct({
       releases: Schema.Record(Schema.String, AggregateReleaseSchema),
     }),
   ),
   services: Schema.optionalKey(
-    Schema.Record(
-      Schema.String,
+    makeAuthoredNameRegistry(
       Schema.Struct({
         releases: Schema.Record(Schema.String, ServiceReleaseSchema),
       }),

@@ -634,8 +634,9 @@ it.each([
     const baseline = { ...retainedBody, hash: hashSystemSpec(retainedBody) };
     if (conflict === 'owner-row Agent selections') {
       expect(
-        candidate.aggregates.agentAccount?.agentVersions.aggregateExpiry?.[1]
-          ?.selectionSemantics,
+        candidate.aggregates['agent-account']?.agentVersions[
+          'aggregate-expiry'
+        ]?.[1]?.selectionSemantics,
       ).toBe('selected-rows');
       expect(baseline.hash).not.toBe(candidate.hash);
     }
@@ -1132,7 +1133,7 @@ it('accepts and rereads normalized metadata whose repeated Actor bodies would ex
       selections: { largeNote: queries.query.largeNote.findMany({}) },
     },
   );
-  const definition = { name: 'largeDeclarations' } as const;
+  const definition = { name: 'large-declarations' } as const;
   const models = { largeNote: note };
   const actors = { viewer };
   const first = makeServiceRelease(definition, { version: 1, models, actors });
@@ -1152,10 +1153,10 @@ it('accepts and rereads normalized metadata whose repeated Actor bodies would ex
   const authored = makeSystem({
     name: system.name,
     aggregates: {},
-    services: { largeDeclarations: { releases } },
+    services: { 'large-declarations': { releases } },
   });
   const spec = makeSystemSpec({ system: authored });
-  const owner = spec.services.largeDeclarations;
+  const owner = spec.services['large-declarations'];
   if (owner === undefined) throw new Error('Expected large owner metadata');
   const actor = owner.actorVersions.viewer?.[1];
   if (actor === undefined) {
@@ -1190,16 +1191,16 @@ it('accepts and rereads normalized metadata whose repeated Actor bodies would ex
 });
 
 it('registers independent Agents and rejects an unavailable owner binding', () => {
-  const registry = system.aggregateAgents.agentAccount.aggregateExpiry;
+  const registry = system.aggregateAgents['agent-account']['aggregate-expiry'];
   expect(registry.releases[1].aggregateVersion).toBe(1);
-  expect(system.aggregates.agentAccount.releases[1]).not.toHaveProperty(
+  expect(system.aggregates['agent-account'].releases[1]).not.toHaveProperty(
     'agents',
   );
   expect(() =>
     makeSystem({
       ...system,
       // @ts-expect-error An Agent cannot register beneath a different Aggregate.
-      aggregateAgents: { anotherAccount: { aggregateExpiry: registry } },
+      aggregateAgents: { 'another-account': { 'aggregate-expiry': registry } },
     }),
   ).toThrow('exact registered owner release');
 });
@@ -1207,9 +1208,9 @@ it('registers independent Agents and rejects an unavailable owner binding', () =
 it('locks Agent versions while allowing replacement independently of the owner', async () => {
   const systemRepo = exports.SystemRepo.getByName('system');
   const spec = makeSystemSpec({ system });
-  const bundle = spec.aggregates.agentAccount;
+  const bundle = spec.aggregates['agent-account'];
   const owner = bundle?.releases[1];
-  const first = bundle?.agentVersions.aggregateExpiry?.[1];
+  const first = bundle?.agentVersions['aggregate-expiry']?.[1];
   if (bundle === undefined || owner === undefined || first === undefined) {
     throw new Error('Expected independent Agent declarations');
   }
@@ -1221,21 +1222,21 @@ it('locks Agent versions while allowing replacement independently of the owner',
     ...spec,
     aggregates: {
       ...spec.aggregates,
-      agentAccount: {
+      'agent-account': {
         ...bundle,
         releases: { 1: owner },
         agentVersions: {
           ...bundle.agentVersions,
-          aggregateExpiry: {
-            ...bundle.agentVersions.aggregateExpiry,
+          'aggregate-expiry': {
+            ...bundle.agentVersions['aggregate-expiry'],
             2: second,
           },
         },
       },
     },
     aggregateAgents: {
-      agentAccount: {
-        aggregateExpiry: { aggregateVersion: 1, agentVersion: 2 },
+      'agent-account': {
+        'aggregate-expiry': { aggregateVersion: 1, agentVersion: 2 },
       },
     },
   };
@@ -1274,12 +1275,14 @@ it('locks Agent versions while allowing replacement independently of the owner',
     ...upgraded,
     aggregates: {
       ...upgraded.aggregates,
-      agentAccount: {
+      'agent-account': {
         ...bundle,
         agentVersions: {
-          ...upgraded.aggregates.agentAccount.agentVersions,
-          aggregateExpiry: {
-            ...upgraded.aggregates.agentAccount.agentVersions.aggregateExpiry,
+          ...upgraded.aggregates['agent-account'].agentVersions,
+          'aggregate-expiry': {
+            ...upgraded.aggregates['agent-account'].agentVersions[
+              'aggregate-expiry'
+            ],
             2: { ...second, wakeRules: {} },
           },
         },
@@ -1304,8 +1307,8 @@ it('locks Agent versions while allowing replacement independently of the owner',
         spec: {
           ...upgraded,
           aggregateAgents: {
-            agentAccount: {
-              aggregateExpiry: { aggregateVersion: 99, agentVersion: 2 },
+            'agent-account': {
+              'aggregate-expiry': { aggregateVersion: 99, agentVersion: 2 },
             },
           },
         },
@@ -1689,7 +1692,7 @@ it('gates physical registration by hash and records Aggregate membership during 
 it('issues hash-only tickets for both Actor families and validates before generating a secret', async () => {
   const systemRepo = exports.SystemRepo.getByName('system');
   const candidate = makeSystemSpec({
-    system: makeSystem({ name: 'otherCandidate', aggregates: {} }),
+    system: makeSystem({ name: 'other-candidate', aggregates: {} }),
   });
   expect(
     (await systemRepo.registerSystemSpec({ spec: candidate })).result._tag,

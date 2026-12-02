@@ -180,7 +180,7 @@ const editItem = makeAggregateContractRelease(
 );
 const db = makeQueryDbVersion({ models: { item, flag } });
 export const positiveItems = makeAggregateAgentRelease({
-  agentName: 'positiveItems',
+  agentName: 'positive-items',
   agentVersion: 1,
   aggregateName: 'fixture',
   aggregateVersion: 1,
@@ -203,4 +203,4 @@ export const positiveItems = makeAggregateAgentRelease({
     flag: db.query.flag.findMany({}),
   },
 });
-export const agents = { positiveItems };
+export const agents = { 'positive-items': positiveItems };

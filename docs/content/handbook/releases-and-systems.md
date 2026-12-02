@@ -80,6 +80,8 @@ the exact owner release each Agent binds to.
 
 ## Build the system registry
 
+Use lowercase ASCII letters and digits for System, Aggregate, Service and Agent names. Separate words with a single hyphen, as in `purchase-history`. These names appear verbatim in hosted Worker addresses.
+
 A system registers owner releases under their names and exact integer versions.
 
 ```ts title="src/system.ts"

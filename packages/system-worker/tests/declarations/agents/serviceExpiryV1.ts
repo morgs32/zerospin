@@ -13,9 +13,9 @@ const db = makeQueryDbVersion({
   models: { agentReservation: agentReservationV1 },
 });
 export const serviceExpiryV1 = makeServiceAgentRelease({
-  serviceName: 'agentReservations',
+  serviceName: 'agent-reservations',
   serviceVersion: 1,
-  agentName: 'serviceExpiry',
+  agentName: 'service-expiry',
   agentVersion: 1,
   db,
   contracts: { expireServiceReservation },
