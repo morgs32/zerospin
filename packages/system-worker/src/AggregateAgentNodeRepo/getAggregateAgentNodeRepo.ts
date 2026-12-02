@@ -1,11 +1,11 @@
 import { getAgentNamespaceBindingName } from '@zerospin/core/system/ownerReleaseDeployment';
 import { env } from 'cloudflare:workers';
 
-import { bindRepoNamespace } from '../makeDORepo/bindRepoNamespace.js';
+import { bindAgentRepoNamespace } from '../ownerOperations/bindAgentRepoNamespace.js';
 
 import { aggregateAgentNodeRepoMigratableDORepoConfig } from './aggregateAgentNodeRepoMigratableDORepoConfig.js';
 
-export const getAggregateAgentNodeRepo = bindRepoNamespace(
+export const getAggregateAgentNodeRepo = bindAgentRepoNamespace(
   aggregateAgentNodeRepoMigratableDORepoConfig.nameUtils,
   'AGGREGATE_AGENT_NODE_REPO',
   key =>

@@ -19,6 +19,7 @@ import {
 import { checkAgentSelections } from './registerSystemSpec/checkAgentSelections.js';
 import { checkSystemSpecCompatibility } from './registerSystemSpec/checkSystemSpecCompatibility.js';
 import { readAcceptedSystemSpecs } from './registerSystemSpec/readAcceptedSystemSpecs.js';
+import { recordAgentRetirements } from './registerSystemSpec/recordAgentRetirements.js';
 import { readCurrentSystemSpecHash } from './requireAcceptedSystemSpec.js';
 import type { systemRepoDbConfig } from './systemRepoDbConfig.js';
 
@@ -44,6 +45,7 @@ const build = {
 const moduleIntent = Schema.Struct(build);
 const pin = Schema.Struct({
   ...build,
+  installationId: Schema.String.check(Schema.isUUID()),
   versionId: Schema.NonEmptyString,
   namespaceIds: Schema.Record(Schema.NonEmptyString, Schema.NonEmptyString),
 });
@@ -284,32 +286,39 @@ export async function hostedDeployment(props: {
   const reused =
     serving.specHash === pending.intent.spec.hash &&
     sameManifest(serving.pins, pins);
-  if (!pending.verifiedPins && !reused) {
-    const prepared = await Effect.runPromise(
-      prepareHostedCatalog(
-        db,
-        kv,
-        systemId,
-        pending.intent.spec,
-        pins.map(({ release, versionId, buildSha256 }) => ({
-          release,
-          versionId,
-          buildSha256,
-        })),
-      ),
-    );
-    await props.scheduleRecovery();
+  if (pending.verifiedPins && !sameManifest(pending.verifiedPins, pins))
+    throw new Error('hosted-deployment-conflict');
+  const prepared = reused
+    ? undefined
+    : await Effect.runPromise(
+        prepareHostedCatalog(
+          db,
+          kv,
+          systemId,
+          pending.intent.spec,
+          pins.map(({ release, versionId, buildSha256, installationId }) => ({
+            release,
+            versionId,
+            buildSha256,
+            installationId,
+          })),
+        ),
+      );
+  if (prepared && !pending.verifiedPins) {
     db.transaction(tx => {
       const current = kv.get<IPending>(pendingKey);
       if (!isEqual(current, pending))
         throw new Error('hosted-deployment-conflict');
-      commitHostedCatalog(tx, kv, prepared);
+      const previous = prepared.registration?.previous;
+      if (previous) recordAgentRetirements(tx, previous, prepared.spec);
       kv.put<IPending>(pendingKey, { ...pending, verifiedPins: pins });
     });
-  } else if (pending.verifiedPins && !sameManifest(pending.verifiedPins, pins))
-    throw new Error('hosted-deployment-conflict');
-  if (!reused) await props.retireProducers();
-  return db.transaction(() => {
+  }
+  if (prepared) {
+    await props.retireProducers();
+    await props.scheduleRecovery();
+  }
+  return db.transaction(tx => {
     const current = kv.get<IPending>(pendingKey);
     const completed = kv.get<{ order: number; result: IReceipt }>(key);
     if (completed) return result(completed.result);
@@ -318,6 +327,16 @@ export async function hostedDeployment(props: {
       (!reused && !sameManifest(current.verifiedPins ?? [], pins))
     )
       throw new Error('hosted-deployment-conflict');
+    if (prepared) {
+      // Retirement was journaled before contacting the Chains. Publish the catalog with its serving order.
+      commitHostedCatalog(tx, kv, {
+        ...prepared,
+        registration: prepared.registration && {
+          ...prepared.registration,
+          previous: undefined,
+        },
+      });
+    }
     const deploymentId = reused
       ? serving.servingDeploymentId
       : crypto.randomUUID();

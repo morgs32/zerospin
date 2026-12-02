@@ -1,4 +1,3 @@
-import { openHostedOwner } from './hostedInstanceRouting.js';
 import {
   DirectSystemAggregateCommandSchema,
   DirectSystemServiceCommandSchema,
@@ -29,6 +28,7 @@ import { getInstanceSystemId } from '../workerConfiguration/getInstanceSystemId.
 import { readAuthoredWorkerConfig } from '../workerConfiguration/workerConfiguration.js';
 
 import { checkAdmissionGrant } from './admissionGrant.js';
+import { openHostedOwner } from './hostedInstanceRouting.js';
 import { validateSubmittedPayload } from './validateSubmittedPayload.js';
 import './ownerReleaseWorkerBindings.js';
 
@@ -121,7 +121,9 @@ export const validateReleaseAdmission = Effect.fn('validateReleaseAdmission')(
   ) {
     const bindingName = getOwnerReleaseBindingName(command);
     const hosted = openHostedOwner(command);
-    const release = (hosted ? yield* Effect.promise(() => hosted) : env[bindingName]);
+    const release = hosted
+      ? yield* Effect.promise(() => hosted)
+      : env[bindingName];
     const aggregate = 'aggregateName' in command;
     const serviceWorker = env.ZEROSPIN_HOSTED_SERVICE_DISPATCH ?? release;
     // A staged executor can already answer RPC while its release is still unpublished.

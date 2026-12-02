@@ -1,4 +1,3 @@
-import { openHostedOwner } from './hostedInstanceRouting.js';
 import {
   getOwnerReleaseBindingName,
   OwnerReleaseSchema,
@@ -11,6 +10,8 @@ import * as Schema from 'effect/Schema';
 
 import { bindRepoNamespace } from '../makeDORepo/bindRepoNamespace.js';
 import type { IRepoNameUtils } from '../makeDORepo/makeRepoNameUtils.js';
+
+import { openHostedOwner } from './hostedInstanceRouting.js';
 import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
 
 import type { IOwnerReleaseWorkerBinding } from './ownerReleaseWorkerBindings.js';

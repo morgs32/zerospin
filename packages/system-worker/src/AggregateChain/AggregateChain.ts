@@ -1,4 +1,3 @@
-import { openHostedOwner } from '../ownerOperations/hostedInstanceRouting.js';
 import { buildCommandContinuation } from '@zerospin/core/contracts/buildCommandContinuation';
 import {
   DirectSystemAggregateCommandSchema,
@@ -65,6 +64,7 @@ import {
   type IWorkerOutboxQueue,
 } from '../makeOutboxQueue/makeOutboxQueue.js';
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
+import { openHostedOwner } from '../ownerOperations/hostedInstanceRouting.js';
 import {
   CommandContinuationResponseSchema,
   ExternalContinuationResponseSchema,
@@ -187,7 +187,9 @@ export class AggregateChain
         aggregateName,
         aggregateVersion,
       });
-      const service: unknown = await openHostedOwner({ aggregateName, aggregateVersion }) ?? Reflect.get(this.env, name);
+      const service: unknown =
+        (await openHostedOwner({ aggregateName, aggregateVersion })) ??
+        Reflect.get(this.env, name);
       if (
         typeof service !== 'object' ||
         service === null ||

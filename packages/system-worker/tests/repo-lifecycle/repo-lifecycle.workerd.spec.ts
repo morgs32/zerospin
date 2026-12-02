@@ -42,16 +42,16 @@ import { ServiceActorVersionChain } from '../../src/ServiceActorVersionChain/Ser
 import { serviceActorVersionChainNameUtils } from '../../src/ServiceActorVersionChain/serviceActorVersionChainName.ts';
 import { ServiceChain } from '../../src/ServiceChain/ServiceChain.ts';
 import { SystemApi } from '../../src/SystemApi/SystemApi.ts';
+import { isAgentWakePaused } from '../../src/SystemRepo/hostedAgentWakeGate.ts';
 import {
   commitHostedCatalog,
   prepareHostedCatalog,
 } from '../../src/SystemRepo/hostedCatalog.ts';
-import { registerHostedRepo } from '../../src/SystemRepo/registerHostedRepo.ts';
-import { isAgentWakePaused } from '../../src/SystemRepo/hostedAgentWakeGate.ts';
 import {
   decodeHostedDeployment,
   hostedDeployment,
 } from '../../src/SystemRepo/hostedDeployment.ts';
+import { registerHostedRepo } from '../../src/SystemRepo/registerHostedRepo.ts';
 import { consumeSessionWebSocketTicket } from '../../src/SystemRepo/sessionWebSocketTickets/consumeSessionWebSocketTicket.ts';
 import {
   sessionAdmissionFamily,
@@ -119,20 +119,29 @@ it('admits the hosted release at its exact Repo address and fences a removed Age
         );
       const active = await prepare(spec, [owner, agent]);
       db.transaction(tx => commitHostedCatalog(tx, storage.kv, active));
-      const admit = (name: string, versionId: string, installationId = agent.installationId) =>
+      const admit = (
+        name: string,
+        versionId: string,
+        installationId = agent.installationId,
+      ) =>
         config.managedRuntime.runPromise(
           registerHostedRepo(
             db,
             storage.kv,
             systemId,
-            { release: agent.release, buildSha256: agent.buildSha256, installationId },
+            {
+              release: agent.release,
+              buildSha256: agent.buildSha256,
+              installationId,
+            },
             { ...registration, repoName: name },
             versionId,
           ),
         );
       expect(await admit(registration.repoName, 'agent-v1')).toBeUndefined();
-      await expect(admit(registration.repoName, 'agent-v1', crypto.randomUUID()))
-        .rejects.toMatchObject({ code: 'agent-node-deployment-pending' });
+      await expect(
+        admit(registration.repoName, 'agent-v1', crypto.randomUUID()),
+      ).rejects.toMatchObject({ code: 'agent-node-deployment-pending' });
       await expect(
         admit(registration.repoName, 'unknown-version'),
       ).rejects.toMatchObject({ code: 'agent-node-deployment-pending' });
@@ -175,6 +184,7 @@ it('keeps the successful reuse order and resumes a cutover interrupted after cat
   }));
   const pins = modules.map((m, i) => ({
     ...m,
+    installationId: crypto.randomUUID(),
     versionId: 'version-' + i,
     namespaceIds: { Repo: 'namespace-' + i },
   }));
@@ -203,6 +213,7 @@ it('keeps the successful reuse order and resumes a cutover interrupted after cat
     await expect(execute({ action: 'commit', ...first, pins })).rejects.toThrow(
       'lost retirement reply',
     );
+    expect(await instance.hasAcceptedSystemSpec(spec.hash)).toBe(false);
     await expect(
       execute({ action: 'begin', ...later, spec, modules }),
     ).rejects.toThrow('hosted-deployment-busy');

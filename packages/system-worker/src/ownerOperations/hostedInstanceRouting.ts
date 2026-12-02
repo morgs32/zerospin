@@ -1,20 +1,43 @@
 import type { IOwnerRelease } from '@zerospin/core/system/ownerReleaseDeployment';
 import { env } from 'cloudflare:workers';
 
+import type { IServiceOriginalCommandReceiver } from '../ServiceVersionRepo/types.js';
+
 import type { IOwnerReleaseWorkerBinding } from './ownerReleaseWorkerBindings.js';
 
+// The trusted Instance also delivers original commands to the owner's ServiceVersionRepo.
+interface HostedOwner extends IOwnerReleaseWorkerBinding, Fetcher {
+  getServiceVersionRepo(
+    key: Parameters<IOwnerReleaseWorkerBinding['getServiceVersionRepo']>[0],
+  ): Promise<
+    Awaited<ReturnType<IOwnerReleaseWorkerBinding['getServiceVersionRepo']>> &
+      DurableObjectStub<
+        Rpc.DurableObjectBranded & IServiceOriginalCommandReceiver
+      >
+  >;
+}
+
 type AgentOwner = { aggregateName: string } | { serviceName: string };
-type AgentNamespace = Extract<keyof Cloudflare.IDORepoNamespaces, `${string}_AGENT_${string}`>;
+type AgentNamespace = Extract<
+  keyof Cloudflare.IDORepoNamespaces,
+  `${string}_AGENT_${string}`
+>;
 
 declare global {
   namespace Cloudflare {
     interface Env {
       ZEROSPIN_HOSTED_INSTANCE_ROUTING?: {
-        openOwner(release: IOwnerRelease): Promise<IOwnerReleaseWorkerBinding & Fetcher>;
-        openAgent(agent: AgentOwner & { agentName: string }): Promise<{
-          openHostedAgentRepo<N extends AgentNamespace>(namespace: N, name: string):
-            Promise<ReturnType<Cloudflare.IDORepoNamespaces[N]['getByName']>>;
-        }>;
+        openOwner(release: IOwnerRelease): Promise<HostedOwner>;
+        openAgent(agent: AgentOwner & { agentName: string }): Promise<
+          Disposable & {
+            openHostedAgentRepo<N extends AgentNamespace>(
+              namespace: N,
+              name: string,
+            ): Promise<
+              ReturnType<Cloudflare.IDORepoNamespaces[N]['getByName']>
+            >;
+          }
+        >;
       };
     }
   }
@@ -22,8 +45,15 @@ declare global {
 
 /** Only the platform Instance has a binding that can select any owner in its System. */
 export function openHostedOwner(release: IOwnerRelease) {
-  const owner = 'aggregateName' in release
-    ? { aggregateName: release.aggregateName, aggregateVersion: release.aggregateVersion }
-    : { serviceName: release.serviceName, serviceVersion: release.serviceVersion };
+  const owner =
+    'aggregateName' in release
+      ? {
+          aggregateName: release.aggregateName,
+          aggregateVersion: release.aggregateVersion,
+        }
+      : {
+          serviceName: release.serviceName,
+          serviceVersion: release.serviceVersion,
+        };
   return env.ZEROSPIN_HOSTED_INSTANCE_ROUTING?.openOwner(owner);
 }

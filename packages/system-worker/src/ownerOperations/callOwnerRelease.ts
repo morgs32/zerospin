@@ -1,4 +1,3 @@
-import { openHostedOwner } from './hostedInstanceRouting.js';
 import {
   getOwnerReleaseBindingName,
   RUN_OWNER_OPERATION_PATH,
@@ -8,6 +7,8 @@ import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { deserialize, serialize } from 'capnweb';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
+
+import { openHostedOwner } from './hostedInstanceRouting.js';
 
 /** Call authored code on the release that owns it, using the local runner when colocated. */
 export const callOwnerRelease = Effect.fn('callOwnerRelease')(function* <
@@ -31,7 +32,9 @@ export const callOwnerRelease = Effect.fn('callOwnerRelease')(function* <
       ? Reflect.get(env, 'ZEROSPIN_HOSTED_SERVICE_DISPATCH')
       : undefined;
   const routed = openHostedOwner(release);
-  const binding: unknown = routed ? yield* Effect.promise(() => routed) : hosted ?? Reflect.get(env, name);
+  const binding: unknown = routed
+    ? yield* Effect.promise(() => routed)
+    : (hosted ?? Reflect.get(env, name));
   const localRepoBinding =
     'aggregateName' in release
       ? 'AGGREGATE_VERSION_REPO'

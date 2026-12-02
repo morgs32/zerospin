@@ -8,7 +8,6 @@ import { aggregateAgentVersionChainNameUtils } from '../AggregateAgentVersionCha
 import { aggregateAgentVersionRepoNameUtils } from '../AggregateAgentVersionRepo/aggregateAgentVersionRepoName.js';
 import { aggregateVersionArchiveNameUtils } from '../AggregateVersionArchive/aggregateVersionArchiveName.js';
 import { aggregateVersionChainNameUtils } from '../AggregateVersionChain/aggregateVersionChainName.js';
-import { bindRepoNamespace } from '../makeDORepo/bindRepoNamespace.js';
 import { serviceActorVersionArchiveNameUtils } from '../ServiceActorVersionArchive/serviceActorVersionArchiveName.js';
 import { serviceActorVersionChainNameUtils } from '../ServiceActorVersionChain/serviceActorVersionChainName.js';
 import { serviceActorVersionRepoNameUtils } from '../ServiceActorVersionRepo/serviceActorVersionRepoName.js';
@@ -17,6 +16,7 @@ import { serviceAgentVersionRepoNameUtils } from '../ServiceAgentVersionRepo/ser
 import { serviceVersionArchiveNameUtils } from '../ServiceVersionArchive/serviceVersionArchiveName.js';
 import { serviceVersionChainNameUtils } from '../ServiceVersionChain/serviceVersionChainName.js';
 
+import { bindAgentRepoNamespace } from './bindAgentRepoNamespace.js';
 import { bindReleaseRepoNamespace } from './bindReleaseRepoNamespace.js';
 
 export const getAggregateVersionChain = bindReleaseRepoNamespace(
@@ -49,7 +49,7 @@ export const getAggregateActorVersionArchive = bindReleaseRepoNamespace(
   (worker, key) => worker.getAggregateActorVersionArchive(key),
 );
 
-export const getAggregateAgentVersionRepo = bindRepoNamespace(
+export const getAggregateAgentVersionRepo = bindAgentRepoNamespace(
   aggregateAgentVersionRepoNameUtils,
   'AGGREGATE_AGENT_VERSION_REPO',
   key =>
@@ -62,7 +62,7 @@ export const getAggregateAgentVersionRepo = bindRepoNamespace(
     ],
 );
 
-export const getAggregateAgentVersionChain = bindRepoNamespace(
+export const getAggregateAgentVersionChain = bindAgentRepoNamespace(
   aggregateAgentVersionChainNameUtils,
   'AGGREGATE_AGENT_VERSION_CHAIN',
   key =>
@@ -107,7 +107,7 @@ export const getServiceActorVersionArchive = bindReleaseRepoNamespace(
   (worker, key) => worker.getServiceActorVersionArchive(key),
 );
 
-export const getServiceAgentVersionRepo = bindRepoNamespace(
+export const getServiceAgentVersionRepo = bindAgentRepoNamespace(
   serviceAgentVersionRepoNameUtils,
   'SERVICE_AGENT_VERSION_REPO',
   key =>
@@ -120,7 +120,7 @@ export const getServiceAgentVersionRepo = bindRepoNamespace(
     ],
 );
 
-export const getServiceAgentVersionChain = bindRepoNamespace(
+export const getServiceAgentVersionChain = bindAgentRepoNamespace(
   serviceAgentVersionChainNameUtils,
   'SERVICE_AGENT_VERSION_CHAIN',
   key =>

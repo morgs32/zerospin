@@ -205,9 +205,11 @@ export class ServiceAgentNodeRepo extends makeMigratableDORepo(
     return agentNodeOperation(
       removedAgentVersion === undefined
         ? this.wakeRegistry.reconcile()
-        : this.#runtime
-            .initialize(false, null, removedAgentVersion)
-            .pipe(Effect.asVoid),
+        : Effect.promise(() =>
+            this.#config.managedRuntime.runPromise(
+              this.#runtime.initialize(false, null, removedAgentVersion),
+            ),
+          ).pipe(Effect.asVoid),
     );
   }
 

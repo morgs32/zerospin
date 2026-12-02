@@ -1,4 +1,3 @@
-import { openHostedOwner } from '../ownerOperations/hostedInstanceRouting.js';
 import { buildCommandContinuation } from '@zerospin/core/contracts/buildCommandContinuation';
 import {
   DirectSystemServiceCommandSchema,
@@ -47,6 +46,7 @@ import {
 } from '../makeOutboxQueue/makeOutboxQueue.js';
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { bindReleaseRepo } from '../ownerOperations/bindReleaseRepoNamespace.js';
+import { openHostedOwner } from '../ownerOperations/hostedInstanceRouting.js';
 import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
 import {
   CommandContinuationResponseSchema,
@@ -210,7 +210,8 @@ export class ServiceChain
           .makeName(key)
           .pipe(Effect.map(name => env.SERVICE_VERSION_REPO.getByName(name))),
       (bindingName, key) => env[bindingName]?.getServiceVersionRepo(key),
-      key => env.ZEROSPIN_HOSTED_SERVICE_DISPATCH?.getServiceVersionRepo(key) ??
+      key =>
+        env.ZEROSPIN_HOSTED_SERVICE_DISPATCH?.getServiceVersionRepo(key) ??
         openHostedOwner(key)?.then(worker => worker.getServiceVersionRepo(key)),
     );
     this.recoveryRegistry.register(

@@ -1,4 +1,3 @@
-import { openHostedOwner } from './hostedInstanceRouting.js';
 import {
   getOwnerReleaseBindingName,
   type IOwnerRelease,
@@ -17,6 +16,7 @@ import * as Effect from 'effect/Effect';
 import { getInstanceSystemId } from '../workerConfiguration/getInstanceSystemId.js';
 import { readAuthoredWorkerConfig } from '../workerConfiguration/workerConfiguration.js';
 
+import { openHostedOwner } from './hostedInstanceRouting.js';
 import type { IOwnerReleaseWorkerBinding } from './ownerReleaseWorkerBindings.js';
 
 /** Use the exact release binding, or the native runtime when dev co-locates the release. */
@@ -35,7 +35,9 @@ export const callActorRelease = Effect.fn('callActorRelease')(function* <
   const { release, local, remote } = props;
   const bindingName = getOwnerReleaseBindingName(release);
   const hosted = openHostedOwner(release);
-    const worker = (hosted ? yield* Effect.promise(() => hosted) : env[bindingName]);
+  const worker = hosted
+    ? yield* Effect.promise(() => hosted)
+    : env[bindingName];
   if (worker !== undefined) {
     const envelope = yield* Effect.tryPromise({
       try: () => remote(worker, getInstanceSystemId()),
