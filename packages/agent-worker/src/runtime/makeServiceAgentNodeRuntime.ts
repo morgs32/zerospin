@@ -32,6 +32,7 @@ export function makeServiceAgentNodeRuntime<E, R>(props: {
   ownerRelease:
     | Pick<IServiceRelease, 'version' | 'contracts' | 'layer'>
     | undefined;
+  authorizeWake?: () => Effect.Effect<void | number, unknown>;
   wakeRegistry: IWakeRegistry;
   captureSnapshot(): Effect.Effect<
     Extract<IAgentNodeSnapshot, { serviceVersion: number }>,
@@ -160,6 +161,7 @@ export function makeServiceAgentNodeRuntime<E, R>(props: {
     wakeRegistry,
     subscribe,
     catchup,
+    ...(props.authorizeWake && { authorizeWake: props.authorizeWake }),
     transitionProducer: props.transitionProducer,
     source,
     storage,

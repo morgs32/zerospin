@@ -74,6 +74,7 @@ export function makeAgentNodeRuntime<
   source: SOURCE | undefined;
   storage: IAgentNodeStorage<SOURCE, R>;
   wakeRegistry: IWakeRegistry;
+  authorizeWake?: () => Effect.Effect<void | number, unknown>;
   transitionProducer(
     agentVersion: number,
     active: boolean,
@@ -367,6 +368,11 @@ export function makeAgentNodeRuntime<
     if (agentVersion === undefined) return;
     const synchronization = yield* Effect.exit(synchronize(agentVersion));
     if (getReadyAgentVersion() !== agentVersion) return;
+    const removed = yield* props.authorizeWake?.() ?? Effect.void;
+    if (typeof removed === 'number') {
+      yield* scheduleInstallation(false, removed);
+      return;
+    }
     const delivery = yield* Effect.exit(storage.drain(agentVersion));
     if (Exit.isFailure(synchronization)) {
       return yield* Effect.failCause(
@@ -405,6 +411,11 @@ export function makeAgentNodeRuntime<
         : Math.min(deadline, retry ?? Infinity);
     },
     run: Effect.gen(function* () {
+      const removed = yield* props.authorizeWake?.() ?? Effect.void;
+      if (typeof removed === 'number') {
+        yield* scheduleInstallation(false, removed);
+        return;
+      }
       if (pendingTransition()) {
         const state = readState();
         yield* scheduleInstallation(

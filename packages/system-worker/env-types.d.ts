@@ -11,6 +11,7 @@
  */
 declare namespace Cloudflare {
   interface Env extends IDORepoNamespaces {
+    ZEROSPIN_HOSTED_DEPLOYMENT_KEY?: string;
     ZEROSPIN_AGENT_WORKER: Pick<
       import('./src/projection/AgentEnrollmentWorker.js').AgentEnrollmentWorker,
       'advanceAggregateAgentEnrollment' | 'advanceServiceAgentEnrollment'

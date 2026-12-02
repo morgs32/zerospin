@@ -54,6 +54,7 @@ declare global {
         ): Pick<
           SystemRepo,
           | 'fetch'
+          | 'hostedDeployment'
           | 'initialize'
           | 'preflightDeployment'
           | 'registerSystemSpec'

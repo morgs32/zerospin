@@ -59,10 +59,15 @@ import { handleFetch } from './handleFetch/handleFetch.js';
 import { makeFetchFailureResponse } from './handleFetch/makeFetchFailureResponse.js';
 import { hasAggregate } from './hasAggregate/hasAggregate.js';
 import type { IHostedReleaseScope } from './hostedCatalog.js';
+import {
+  decodeHostedDeployment,
+  hostedDeployment,
+} from './hostedDeployment.js';
 import { initialize, initializeOwners } from './initialize/initialize.js';
 import {
   hasPendingAgentRetirements,
   retireAgentSubscriptions,
+  retireAgentProducers,
 } from './initialize/retireAgents.js';
 import {
   preflightAcceptedSystemSpec,
@@ -445,6 +450,26 @@ export class SystemRepo extends SystemRepoBase {
         admission,
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
     );
+  }
+
+  /** Only the private Instance entrypoint can attest the provider state of a hosted deployment. */
+  async hostedDeployment(key: string, input: unknown) {
+    if (
+      !this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY ||
+      key !== this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY
+    ) {
+      throw new Error('hosted-deployment-unauthorized');
+    }
+    return hostedDeployment({
+      command: decodeHostedDeployment(input),
+      db: this.db,
+      kv: this.ctx.storage.kv,
+      systemId: this.key.systemId,
+      scheduleRecovery: () =>
+        runWorkerPromise(this.recoveryRegistry.hold('initializeOwners')),
+      retireProducers: () =>
+        runWorkerPromise(retireAgentProducers(this.db, this.key.systemId)),
+    });
   }
 
   /** Register the candidate declaration and verified owner pins together. */

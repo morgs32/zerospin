@@ -1,5 +1,6 @@
 import { SYSTEM_WORKER_STORAGE_LAYOUT } from '@zerospin/core/system/ownerReleaseDeployment';
 import type { IRepoRegistration } from '@zerospin/core/system/types';
+import { env } from 'cloudflare:workers';
 
 import type { IHostedReleaseScope } from './SystemRepo/hostedCatalog.js';
 import SystemWorker, { configureServingSystemSpec } from './SystemWorker.js';
@@ -41,6 +42,13 @@ export default class InstanceWorker extends SystemWorker {
       scope,
       versionId,
     );
+  }
+
+  /** Native dispatch RPC for Cloud. The public fetch entrypoint has no deployment route. */
+  hostedDeployment(command: unknown) {
+    const key = env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY;
+    if (!key) throw new Error('hosted-deployment-unauthorized');
+    return env.SYSTEM_REPO.getByName('system').hostedDeployment(key, command);
   }
 
   static storageLayout = SYSTEM_WORKER_STORAGE_LAYOUT;

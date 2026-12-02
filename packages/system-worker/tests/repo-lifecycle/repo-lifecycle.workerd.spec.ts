@@ -30,6 +30,8 @@ import * as Fiber from 'effect/Fiber';
 import * as Schema from 'effect/Schema';
 import { afterEach, expect, it, vi } from 'vitest';
 
+import { decodeHostedDeployment, hostedDeployment } from '../../src/SystemRepo/hostedDeployment.ts';
+import { isAgentWakePaused } from '../../src/SystemRepo/hostedAgentWakeGate.ts';
 import type { AggregateChain } from '../../src/AggregateChain/AggregateChain.ts';
 import { aggregateVersionChainNameUtils } from '../../src/AggregateVersionChain/aggregateVersionChainName.ts';
 import { aggregateVersionRepoNameUtils } from '../../src/AggregateVersionRepo/aggregateVersionRepoName.ts';
@@ -66,6 +68,8 @@ import {
   PENDING_OWNER_INITIALIZATION,
   systemRepoDbConfig,
 } from '../../src/SystemRepo/systemRepoDbConfig.ts';
+import { agentReservationsV1 } from '../declarations/services/agentReservationsV1.ts';
+import { serviceExpiryV1 } from '../declarations/agents/serviceExpiryV1.ts';
 import { reservationV1 } from '../declarations/models/reservationV1.ts';
 
 import config, { system } from './system.ts';
@@ -138,6 +142,38 @@ it('admits the hosted release at its exact Repo address and fences a removed Age
       ).rejects.toMatchObject({ code: 'agent-node-deployment-pending' });
     },
   );
+});
+
+it('keeps the successful reuse order and resumes a cutover interrupted after catalog persistence', async () => {
+  const repo=exports.SystemRepo.getByName('system');
+  await expect(repo.hostedDeployment('invalid', {action:'read'})).rejects.toThrow('hosted-deployment-unauthorized');
+  const spec=makeSystemSpec({system:makeSystem({
+    name:'shopping', aggregates:{}, services:{'agent-reservations':{releases:{1:agentReservationsV1}}},
+    serviceAgents:{'agent-reservations':{'service-expiry':{active:1,releases:{1:serviceExpiryV1}}}},
+  })});
+  const owner={serviceName:'agent-reservations',serviceVersion:1};
+  const agent={...owner,agentName:'service-expiry',agentVersion:1};
+  const modules=[owner,agent].map(release=>({release,buildSha256:'a'.repeat(64)}));
+  const pins=modules.map((m,i)=>({...m,versionId:'version-'+i,namespaceIds:{Repo:'namespace-'+i}}));
+  const first={attemptId:crypto.randomUUID(),acceptanceOrder:1};
+  const later={attemptId:crypto.randomUUID(),acceptanceOrder:3};
+  await runInDurableObject(repo, async (instance, state) => {
+    const retire=vi.fn(async()=>{}).mockRejectedValueOnce(new Error('lost retirement reply'));
+    const execute=(command:unknown)=>hostedDeployment({command:decodeHostedDeployment(command),db:instance.db,kv:state.storage.kv,systemId:getInstanceSystemId(),scheduleRecovery:async()=>{},retireProducers:retire});
+    expect(await execute({action:'begin',...first,spec,modules})).toEqual({status:'ready'});
+    expect(isAgentWakePaused(state.storage.kv,agent)).toBe(true);
+    await expect(execute({action:'commit',...first,pins})).rejects.toThrow('lost retirement reply');
+    await expect(execute({action:'begin',...later,spec,modules})).rejects.toThrow('hosted-deployment-busy');
+    expect(isAgentWakePaused(state.storage.kv,agent)).toBe(true);
+    const result=await execute({action:'commit',...first,pins});
+    expect(result).toMatchObject({outcome:'activated',servingOrder:1});
+    expect(isAgentWakePaused(state.storage.kv,agent)).toBe(false);
+    await execute({action:'begin',...later,spec,modules});
+    const reuse=await execute({action:'commit',...later,pins});
+    expect(reuse).toMatchObject({outcome:'reused',servingAttemptId:first.attemptId,servingOrder:3});
+    expect(await execute({action:'begin',attemptId:crypto.randomUUID(),acceptanceOrder:2,spec,modules})).toMatchObject({outcome:'superseded',servingOrder:3});
+    expect(await execute({action:'commit',...first,pins})).toMatchObject({outcome:'activated',servingOrder:3});
+  });
 });
 
 it('prints complete escaping invocation failures without changing their values', async () => {

@@ -36,6 +36,7 @@ import type * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Struct from 'effect/Struct';
 
+import { checkHostedAgentWake } from './runtime/checkHostedAgentWake.js';
 import { makeServiceAgentNodeRuntime } from './runtime/makeServiceAgentNodeRuntime.js';
 import { readPublishedOwnerIndex } from './runtime/readPublishedOwnerIndex.js';
 
@@ -101,6 +102,8 @@ export class ServiceAgentNodeRepo extends makeMigratableDORepo(
       getServiceAgentInstallation(this.key, this.#config.system),
     ),
     ownerRelease: this.#release,
+    authorizeWake: () =>
+      checkHostedAgentWake('ServiceAgentNodeRepo', this.name, this.schema),
     wakeRegistry: this.wakeRegistry,
     captureSnapshot: () =>
       agentNodeOperation(
