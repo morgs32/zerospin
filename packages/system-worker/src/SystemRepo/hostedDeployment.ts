@@ -11,7 +11,11 @@ import {
   hostedPlacement,
   pendingHostedCutoverKey,
 } from './hostedAgentWakeGate.js';
-import { commitHostedCatalog, prepareHostedCatalog } from './hostedCatalog.js';
+import {
+  commitHostedCatalog,
+  prepareHostedCatalog,
+  readHostedPins,
+} from './hostedCatalog.js';
 import { checkAgentSelections } from './registerSystemSpec/checkAgentSelections.js';
 import { checkSystemSpecCompatibility } from './registerSystemSpec/checkSystemSpecCompatibility.js';
 import { readAcceptedSystemSpecs } from './registerSystemSpec/readAcceptedSystemSpecs.js';
@@ -204,6 +208,18 @@ export async function hostedDeployment(props: {
       return { status: 'ready' } as const;
     }
     validateIntent(command);
+    const previouslyPinned = readHostedPins(kv, command.spec.hash);
+    if (
+      previouslyPinned.length &&
+      !sameManifest(
+        command.modules,
+        previouslyPinned.map(({ release, buildSha256 }) => ({
+          release,
+          buildSha256,
+        })),
+      )
+    )
+      throw new Error('hosted-deployment-pin-conflict');
     const { retained } = Effect.runSync(readAcceptedSystemSpecs(db));
     Effect.runSync(checkSystemSpecCompatibility(command.spec, retained));
     Effect.runSync(

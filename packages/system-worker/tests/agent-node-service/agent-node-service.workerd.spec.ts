@@ -298,7 +298,9 @@ it('wakes the last selected hosted Node after eviction solely to stop', async ()
   const previous = services.ZEROSPIN_HOSTED_REGISTRATION;
   const metadata = services.ZEROSPIN_VERSION_METADATA;
   const systemId = ownerKey.systemId;
+  const priorSystemId = services.ZEROSPIN_SYSTEM_ID;
   try {
+    services.ZEROSPIN_SYSTEM_ID = systemId;
     services.ZEROSPIN_VERSION_METADATA = { id: 'last' };
     services.ZEROSPIN_HOSTED_REGISTRATION = {
       getInstanceSystemId: async () => systemId,
@@ -317,6 +319,8 @@ it('wakes the last selected hosted Node after eviction solely to stop', async ()
     expect(stopped.pending).toEqual([]);
     expect((await rootInputRecords('admission')).objects).toHaveLength(0);
   } finally {
+    if (priorSystemId === undefined) delete services.ZEROSPIN_SYSTEM_ID;
+    else services.ZEROSPIN_SYSTEM_ID = priorSystemId;
     if (previous === undefined) delete services.ZEROSPIN_HOSTED_REGISTRATION;
     else services.ZEROSPIN_HOSTED_REGISTRATION = previous;
     if (metadata === undefined) delete services.ZEROSPIN_VERSION_METADATA;
