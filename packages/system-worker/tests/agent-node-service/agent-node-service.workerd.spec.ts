@@ -304,7 +304,7 @@ it('wakes the last selected hosted Node after eviction solely to stop', async ()
       getInstanceSystemId: async () => systemId,
       registerRepo: async () => ({
         result: { _tag: 'Success', success: 1 },
-        telemetry: { spans: [], logs: [] },
+        telemetry: { spans: [], logs: [], links: [] },
       }),
     };
     await repo.onAlarm();
