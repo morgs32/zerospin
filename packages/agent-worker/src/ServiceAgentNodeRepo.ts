@@ -118,6 +118,7 @@ export class ServiceAgentNodeRepo extends makeMigratableDORepo(
       agentNodeOperation(
         Effect.gen({ self: this }, function* () {
           const through = yield* readPublishedOwnerIndex(
+            this.#sourceKey,
             getServiceVersionChain({ key: this.#sourceKey }),
           );
           yield* Effect.promise(() =>
@@ -129,6 +130,7 @@ export class ServiceAgentNodeRepo extends makeMigratableDORepo(
       agentNodeOperation(
         Effect.gen({ self: this }, function* () {
           const through = yield* readPublishedOwnerIndex(
+            this.#sourceKey,
             getServiceVersionChain({ key: this.#sourceKey }),
           );
           yield* Effect.promise(() =>

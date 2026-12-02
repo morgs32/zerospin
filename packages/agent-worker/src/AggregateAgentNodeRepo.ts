@@ -118,6 +118,7 @@ export class AggregateAgentNodeRepo extends makeMigratableDORepo(
       agentNodeOperation(
         Effect.gen({ self: this }, function* () {
           const through = yield* readPublishedOwnerIndex(
+            this.#sourceKey,
             getAggregateVersionChain({ key: this.#sourceKey }),
           );
           yield* Effect.promise(() =>
@@ -129,6 +130,7 @@ export class AggregateAgentNodeRepo extends makeMigratableDORepo(
       agentNodeOperation(
         Effect.gen({ self: this }, function* () {
           const through = yield* readPublishedOwnerIndex(
+            this.#sourceKey,
             getAggregateVersionChain({ key: this.#sourceKey }),
           );
           yield* Effect.promise(() =>

@@ -47,6 +47,10 @@ type IPageSource = {
   ): Promise<IRpcEnvelope<IResourceBranchPage, IZerospinErrorJson>>;
 };
 type IEnrollmentChain = {
+  getEvaluatedCommandPage(input: {
+    afterIndex: 0;
+    maxIndex: 0;
+  }): Promise<IRpcEnvelope<{ lastIndex: number }, IZerospinErrorJson>>;
   enrollAgentFromImportedCheckpoint(
     input: IAgent & { checkpoint: IResourceBranchCheckpoint },
   ): Promise<IRpcEnvelope<void, IZerospinErrorJson>>;
