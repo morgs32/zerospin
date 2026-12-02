@@ -1,3 +1,4 @@
+import { openHostedOwner } from './hostedInstanceRouting.js';
 import {
   getOwnerReleaseBindingName,
   RUN_OWNER_OPERATION_PATH,
@@ -29,7 +30,8 @@ export const callOwnerRelease = Effect.fn('callOwnerRelease')(function* <
     'serviceName' in release
       ? Reflect.get(env, 'ZEROSPIN_HOSTED_SERVICE_DISPATCH')
       : undefined;
-  const binding: unknown = hosted ?? Reflect.get(env, name);
+  const routed = openHostedOwner(release);
+  const binding: unknown = routed ? yield* Effect.promise(() => routed) : hosted ?? Reflect.get(env, name);
   const localRepoBinding =
     'aggregateName' in release
       ? 'AGGREGATE_VERSION_REPO'

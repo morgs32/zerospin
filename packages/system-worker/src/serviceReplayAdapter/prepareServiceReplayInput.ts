@@ -1,3 +1,4 @@
+import { openHostedOwner } from '../ownerOperations/hostedInstanceRouting.js';
 import { SystemServiceCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
 import {
@@ -93,7 +94,8 @@ export const prepareServiceReplayInput = Effect.fn(
       : owner?.contractVersions[command.commandName]?.[
           receivingContractVersion
         ];
-  const hosted: unknown = Reflect.get(env, 'ZEROSPIN_HOSTED_SERVICE_DISPATCH');
+  const routed = openHostedOwner(command);
+  const hosted: unknown = routed ? yield* Effect.promise(() => routed) : Reflect.get(env, 'ZEROSPIN_HOSTED_SERVICE_DISPATCH');
   const binding: unknown =
     hosted ?? Reflect.get(env, getOwnerReleaseBindingName(command));
   if (

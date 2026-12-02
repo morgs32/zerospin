@@ -1,3 +1,4 @@
+import { openHostedOwner } from '../ownerOperations/hostedInstanceRouting.js';
 import { buildCommandContinuation } from '@zerospin/core/contracts/buildCommandContinuation';
 import {
   DirectSystemAggregateCommandSchema,
@@ -185,7 +186,7 @@ export class AggregateChain
         aggregateName,
         aggregateVersion,
       });
-      const service: unknown = Reflect.get(this.env, name);
+      const service: unknown = await openHostedOwner({ aggregateName, aggregateVersion }) ?? Reflect.get(this.env, name);
       if (
         typeof service !== 'object' ||
         service === null ||

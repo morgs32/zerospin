@@ -1,3 +1,4 @@
+import { openHostedOwner } from './hostedInstanceRouting.js';
 import {
   getOwnerReleaseBindingName,
   OwnerReleaseSchema,
@@ -38,7 +39,9 @@ export function bindReleaseRepoNamespace<
     bindRepoNamespace(nameUtils, namespace),
     (bindingName, key) => {
       const worker = env[bindingName];
-      return worker === undefined ? undefined : open(worker, key);
+      return worker === undefined
+        ? openHostedOwner(key)?.then(owner => open(owner, key))
+        : open(worker, key);
     },
     openHosted,
   );
