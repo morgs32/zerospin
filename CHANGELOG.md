@@ -1,3 +1,7 @@
+## 1.0.0-alpha.14
+
+Move the System gateway address to `ZEROSPIN_SYSTEM_URL` (or its Vite or Next.js public form) for runtime clients and seeding. For Cloud deploy, move the base URL to `ZEROSPIN_API_URL` and remove the trailing `/deploy` from the former `ZEROSPIN_CLOUD_URL` endpoint. The CLI retries a lost deploy response once using the same attempt ID.
+
 ## 1.0.0-alpha.13
 
 The CLI and Cloud installer share the compiled InstanceWorker from `@zerospin/system-worker/InstanceWorker`. Cloud deploy now requires verified InstanceWorker installation. Hosted application release uploads and SystemSpec registration will follow.
