@@ -42,6 +42,11 @@ import { ServiceActorVersionChain } from '../../src/ServiceActorVersionChain/Ser
 import { serviceActorVersionChainNameUtils } from '../../src/ServiceActorVersionChain/serviceActorVersionChainName.ts';
 import { ServiceChain } from '../../src/ServiceChain/ServiceChain.ts';
 import { SystemApi } from '../../src/SystemApi/SystemApi.ts';
+import {
+  prepareHostedCatalog,
+  commitHostedCatalog,
+} from '../../src/SystemRepo/hostedCatalog.ts';
+import { registerHostedRepo } from '../../src/SystemRepo/registerHostedRepo.ts';
 import { consumeSessionWebSocketTicket } from '../../src/SystemRepo/sessionWebSocketTickets/consumeSessionWebSocketTicket.ts';
 import {
   sessionAdmissionFamily,
@@ -64,6 +69,76 @@ import {
 import { reservationV1 } from '../declarations/models/reservationV1.ts';
 
 import config, { system } from './system.ts';
+
+it('admits the hosted release at its exact Repo address and fences a removed Agent', async () => {
+  const serviceName = 'agent-reservations';
+  const agentName = 'service-expiry';
+  const owner = {
+    release: { serviceName, serviceVersion: 1 },
+    buildSha256: '1'.repeat(64),
+    versionId: 'owner-v1',
+  };
+  const agent = {
+    release: { ...owner.release, agentName, agentVersion: 1 },
+    buildSha256: '2'.repeat(64),
+    versionId: 'agent-v1',
+  };
+  const spec = makeSystemSpec({
+    system: makeSystem({
+      name: 'shopping',
+      services: { [serviceName]: system.services[serviceName]! },
+      aggregates: {},
+      aggregateAgents: {},
+      serviceAgents: { [serviceName]: system.serviceAgents[serviceName]! },
+    }),
+  });
+  const systemId = getInstanceSystemId();
+  const registration = {
+    repoType: 'ServiceAgentNodeRepo' as const,
+    repoName: `sanr_${systemId}/${serviceName}/${agentName}`,
+    tableNames: ['wakes'],
+  };
+  await runInDurableObject(
+    exports.SystemRepo.getByName('system'),
+    async ({ db }, { storage }) => {
+      const prepare = (
+        candidate: typeof spec,
+        pins: (typeof owner | typeof agent)[],
+      ) =>
+        config.managedRuntime.runPromise(
+          prepareHostedCatalog(db, storage.kv, systemId, candidate, pins),
+        );
+      const active = await prepare(spec, [owner, agent]);
+      db.transaction(tx => commitHostedCatalog(tx, storage.kv, active));
+      const admit = (name: string, versionId: string) =>
+        config.managedRuntime.runPromise(
+          registerHostedRepo(
+            db,
+            storage.kv,
+            systemId,
+            { release: agent.release, buildSha256: agent.buildSha256 },
+            { ...registration, repoName: name },
+            versionId,
+          ),
+        );
+      expect(await admit(registration.repoName, 'agent-v1')).toBeUndefined();
+      await expect(
+        admit(registration.repoName, 'unknown-version'),
+      ).rejects.toMatchObject({ code: 'agent-node-deployment-pending' });
+      await expect(
+        admit(registration.repoName + '-other', 'agent-v1'),
+      ).rejects.toMatchObject({ code: 'system-spec-not-accepted' });
+      const removed = { ...spec, serviceAgents: {} };
+      removed.hash = hashSystemSpec(removed);
+      const next = await prepare(removed, [owner]);
+      db.transaction(tx => commitHostedCatalog(tx, storage.kv, next));
+      expect(await admit(registration.repoName, 'agent-v1')).toBe(1);
+      await expect(
+        admit(registration.repoName, 'unknown-version'),
+      ).rejects.toMatchObject({ code: 'agent-node-deployment-pending' });
+    },
+  );
+});
 
 it('prints complete escaping invocation failures without changing their values', async () => {
   const output = vi.spyOn(console, 'error').mockImplementation(() => {});

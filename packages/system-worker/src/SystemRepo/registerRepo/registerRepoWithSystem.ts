@@ -17,10 +17,18 @@ export const registerRepoWithSystem = Effect.fn(
   name: string;
   schema: Readonly<Record<string, SQLiteTable>>;
   agentInstallation?: IExpectedAgentInstallation;
-  systemSpecHash: string;
+  systemSpecHash: string | undefined;
 }) {
   const { repoType, name, schema, systemSpecHash } = props;
   const tableNames = Object.values(schema).map(getTableName);
+  if (env.ZEROSPIN_HOSTED_REGISTRATION) {
+    const issuer = env.ZEROSPIN_HOSTED_REGISTRATION;
+    const versionId = env.ZEROSPIN_VERSION_METADATA?.id;
+    if (!versionId) throw new Error('Missing hosted Worker version');
+    return yield* Effect.promise(() =>
+      issuer.registerRepo({ repoType, repoName: name, tableNames }, versionId),
+    ).pipe(Effect.flatMap(readRpcEnvelope));
+  }
   const issuer = env.ZEROSPIN_HOSTED_RELEASE_RPC;
   if (
     issuer !== undefined &&
@@ -34,6 +42,7 @@ export const registerRepoWithSystem = Effect.fn(
     }).pipe(Effect.flatMap(readRpcEnvelope));
     return;
   }
+  if (!systemSpecHash) throw new Error('Missing accepted SystemSpec hash');
   const registration: IRepoRegistration = {
     repoType,
     repoName: name,

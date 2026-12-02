@@ -94,34 +94,36 @@ export const prepareSystemSpecRegistration = Effect.fn(
   return { previous, row, spec };
 });
 
+export function writeSystemSpecRegistration(
+  tx: ITx<typeof systemRepoDbConfig>,
+  kv: DurableObjectStorage['kv'],
+  {
+    previous,
+    row,
+    spec,
+  }: NonNullable<
+    Effect.Success<ReturnType<typeof prepareSystemSpecRegistration>>
+  >,
+) {
+  if (row) {
+    tx.insert(systemRepoDbConfig.schema.acceptedSystemSpecs).values(row).run();
+  }
+  if (previous) recordAgentRetirements(tx, previous, spec);
+  const current = systemRepoDbConfig.schema.currentSystemSpec;
+  tx.insert(current)
+    .values({ singletonId: 1, currentSystemSpecHash: spec.hash })
+    .onConflictDoUpdate({
+      target: current.singletonId,
+      set: {
+        currentSystemSpecHash: spec.hash,
+      },
+    })
+    .run();
+  kv.put(PENDING_OWNER_INITIALIZATION, true);
+}
+
 export const registerSystemSpecTx = makeTx('SystemRepo.registerSystemSpecTx')(
-  function* (
-    tx: ITx<typeof systemRepoDbConfig>,
-    kv: DurableObjectStorage['kv'],
-    {
-      previous,
-      row,
-      spec,
-    }: NonNullable<
-      Effect.Success<ReturnType<typeof prepareSystemSpecRegistration>>
-    >,
-  ) {
-    if (row) {
-      tx.insert(systemRepoDbConfig.schema.acceptedSystemSpecs)
-        .values(row)
-        .run();
-    }
-    if (previous) recordAgentRetirements(tx, previous, spec);
-    const current = systemRepoDbConfig.schema.currentSystemSpec;
-    tx.insert(current)
-      .values({ singletonId: 1, currentSystemSpecHash: spec.hash })
-      .onConflictDoUpdate({
-        target: current.singletonId,
-        set: {
-          currentSystemSpecHash: spec.hash,
-        },
-      })
-      .run();
-    kv.put(PENDING_OWNER_INITIALIZATION, true);
+  function* (...args: Parameters<typeof writeSystemSpecRegistration>) {
+    writeSystemSpecRegistration(...args);
   },
 );

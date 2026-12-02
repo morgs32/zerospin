@@ -72,6 +72,8 @@ declare global {
           | 'getSelectedAggregateAgentInstallations'
           | 'hasOrdinaryContinuationStorage'
           | 'createSessionWebSocketTicket'
+          | 'registerHostedRepo'
+          | 'getHostedSystemSpec'
           | 'registerRepo'
           | 'registerAggregate'
           | 'getAggregateIds'

@@ -31,6 +31,10 @@ import * as Schema from 'effect/Schema';
 
 import type { IOwnerReleaseWorkerConfig } from './ownerReleaseRuntime.js';
 
+type IAnsweringOwner = Omit<IOwnerReleaseIdentity, 'specHash'> & {
+  specHash?: string;
+};
+
 const decodeRelease = Schema.decodeUnknownOption(OwnerReleaseSchema);
 const decodeOwnerOperation = Schema.decodeUnknownSync(
   OwnerOperationRequestSchema,
@@ -40,7 +44,7 @@ export function readOwnerReleaseIdentity(
   config: IOwnerReleaseWorkerConfig,
   expectedRelease: IOwnerRelease,
   systemId = getInstanceSystemId(),
-): IOwnerReleaseIdentity | undefined {
+): IAnsweringOwner | undefined {
   const { systemSpecHash } = config;
   const release = decodeRelease(Reflect.get(env, 'ZEROSPIN_OWNER_RELEASE'), {
     onExcessProperty: 'error',
@@ -48,7 +52,8 @@ export function readOwnerReleaseIdentity(
   const versionId = env.ZEROSPIN_VERSION_METADATA?.id;
   if (
     !systemId ||
-    !/^[a-f0-9]{64}$/u.test(systemSpecHash) ||
+    (!env.ZEROSPIN_HOSTED_REGISTRATION &&
+      (!systemSpecHash || !/^[a-f0-9]{64}$/u.test(systemSpecHash))) ||
     release._tag === 'None' ||
     !versionId
   ) {
@@ -64,12 +69,17 @@ export function readOwnerReleaseIdentity(
         actualRelease.serviceName === expectedRelease.serviceName &&
         actualRelease.serviceVersion === expectedRelease.serviceVersion;
   return matches
-    ? { systemId, release: actualRelease, versionId, specHash: systemSpecHash }
+    ? {
+        systemId,
+        release: actualRelease,
+        versionId,
+        ...(systemSpecHash === undefined ? {} : { specHash: systemSpecHash }),
+      }
     : undefined;
 }
 
 export function readOwnerReleaseDeclaration(
-  identity: IOwnerReleaseIdentity,
+  identity: IAnsweringOwner,
   release: IAnyAggregateRelease | IAnyServiceRelease,
 ) {
   const deploymentId = Reflect.get(env, 'ZEROSPIN_DEPLOYMENT_ID');
@@ -82,7 +92,7 @@ export function readOwnerReleaseDeclaration(
 
 export async function handleOwnerReleaseRequest(
   request: Request,
-  identity: IOwnerReleaseIdentity | undefined,
+  identity: IAnsweringOwner | undefined,
   release: IAnyAggregateRelease | IAnyServiceRelease,
   runtime: ISystemConfig,
   prepareReplay: (request: Request, pathname: string) => Promise<Response>,

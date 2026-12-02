@@ -17,7 +17,7 @@ export const preflightAcceptedSystemSpec = Effect.fn(
   'SystemRepo.preflightAcceptedSystemSpec',
 )(function* (props: {
   db: IDb<typeof systemRepoDbConfig>;
-  candidate: () => ISystemSpec;
+  candidate: (() => ISystemSpec) | undefined;
   hasAggregateBranchStorage: boolean;
   hasServiceBranchStorage: boolean;
 }) {
@@ -63,8 +63,6 @@ export const preflightAcceptedSystemSpec = Effect.fn(
     }
   }
   if (retained.length > 0) {
-    const incoming = candidate();
-    yield* checkSystemSpecCompatibility(incoming, retained);
     const columns = db.all<{ name: string }>(
       sql`PRAGMA table_info(currentSystemSpec)`,
     );
@@ -77,10 +75,16 @@ export const preflightAcceptedSystemSpec = Effect.fn(
         message: 'The retained catalog predates the current SystemSpec hash.',
       });
     }
+    const currentHash = readCurrentSystemSpecHash(db);
+    const incoming = candidate
+      ? candidate()
+      : retained.find(snapshot => snapshot.hash === currentHash);
+    if (!incoming) return yield* makeZerospinError('system-spec-not-accepted');
+    yield* checkSystemSpecCompatibility(incoming, retained);
     const incumbent = yield* checkAgentSelections(
       incoming,
       retained,
-      readCurrentSystemSpecHash(db),
+      currentHash,
     );
     return {
       acceptedOwnerReleases: [...acceptedPins.values()],

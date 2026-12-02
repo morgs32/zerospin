@@ -26,6 +26,7 @@ import type * as ManagedRuntime from 'effect/ManagedRuntime';
 import invariant from 'tiny-invariant';
 
 import type { IExpectedAgentInstallation } from '../agentNodeRepo/agentNodeRuntimeTypes.js';
+import { getSystemSpec } from '../getSystemSpec/getSystemSpec.js';
 import { reportWorkerFailure } from '../reportWorkerFailure/reportWorkerFailure.js';
 import type {
   IWorkerInvocationRunner,
@@ -62,7 +63,7 @@ export function requireAgentWorkerConfig(
   return config;
 }
 export type IAgentWorkerConfig = ISystemConfig & {
-  readonly systemSpecHash: string;
+  readonly systemSpecHash: string | undefined;
 };
 
 const IS_BOOTSTRAPPED_KV_KEY = '_isBootstrapped';
@@ -227,7 +228,11 @@ export function makeDORepo<
     invariant(name, 'DORepo must be accessed via getByName');
 
     const key = yield* nameUtils.parseName(name);
-    if (repoType !== undefined && !env.ZEROSPIN_HOSTED_RELEASE_RPC) {
+    if (
+      repoType !== undefined &&
+      !env.ZEROSPIN_HOSTED_REGISTRATION &&
+      !env.ZEROSPIN_HOSTED_RELEASE_RPC
+    ) {
       yield* validateRepoSystemId({
         key,
         configuredSystemId: getInstanceSystemId(),
@@ -318,7 +323,11 @@ export function makeDORepo<
         await Promise.resolve();
 
         const startup = Effect.gen({ self: this }, function* () {
-          if (repoType !== undefined && env.ZEROSPIN_HOSTED_RELEASE_RPC) {
+          if (
+            repoType !== undefined &&
+            (env.ZEROSPIN_HOSTED_RELEASE_RPC ||
+              env.ZEROSPIN_HOSTED_REGISTRATION)
+          ) {
             yield* validateRepoSystemId({
               key,
               configuredSystemId: yield* Effect.promise(resolveReleaseSystemId),
@@ -340,12 +349,17 @@ export function makeDORepo<
               name,
               schema,
               repoType,
-              systemSpecHash:
-                'getSystemSpecHash' in props
-                  ? props.getSystemSpecHash()
-                  : 'system' in props
-                    ? getAuthoredSystemSpecHash(props.system)
-                    : requireAgentWorkerConfig(boundConfig).systemSpecHash,
+              systemSpecHash: env.ZEROSPIN_HOSTED_REGISTRATION
+                ? undefined
+                : env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY &&
+                    (repoType === 'AggregateChain' ||
+                      repoType === 'ServiceChain')
+                  ? (yield* getSystemSpec()).hash
+                  : 'getSystemSpecHash' in props
+                    ? props.getSystemSpecHash()
+                    : 'system' in props
+                      ? getAuthoredSystemSpecHash(props.system)
+                      : requireAgentWorkerConfig(boundConfig).systemSpecHash,
               ...(agentInstallation === undefined ? {} : { agentInstallation }),
             });
           }

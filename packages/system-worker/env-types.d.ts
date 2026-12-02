@@ -23,6 +23,25 @@ declare namespace Cloudflare {
     ZEROSPIN_SERVICE_AGENT_NOTIFY?: {
       serviceHistoryAdvanced(serviceIndex: number): Promise<void>;
     };
+    ZEROSPIN_HOSTED_DEPLOYMENT_KEY?: string;
+    ZEROSPIN_SYSTEM_ID?: import('@zerospin/core/system/types').ISystemId;
+    ZEROSPIN_BUILD_SHA256?: string;
+    ZEROSPIN_HOSTED_REGISTRATION?: {
+      registerRepo(
+        registration: import('@zerospin/core/system/types').IRepoRegistration,
+        versionId: string,
+      ): ReturnType<
+        import('./src/InstanceWorker.js').default['registerHostedRepo']
+      >;
+      getAcceptedSystemSpec(
+        versionId: string,
+      ): ReturnType<
+        import('./src/InstanceWorker.js').default['getHostedSystemSpec']
+      >;
+      getInstanceSystemId(): Promise<
+        import('@zerospin/core/system/types').ISystemId
+      >;
+    };
     /** The platform binds this issuer to one Service release in one Instance. */
     ZEROSPIN_HOSTED_RELEASE_RPC?: {
       getInstanceSystemId(): Promise<

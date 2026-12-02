@@ -1,10 +1,12 @@
 import type { ISystemSpec } from '@zerospin/core/system/types';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
+import type { IZerospinErrorJson } from '@zerospin/error';
 import {
   ensureZerospinError,
   makeZerospinError,
   type IAnyError,
 } from '@zerospin/error';
+import type { IRpcEnvelope } from '@zerospin/logger';
 import { makeFn } from '@zerospin/logger';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
@@ -18,10 +20,19 @@ export const getSystemSpec = makeFn('SystemWorker.getSystemSpec', {
   systemId?: string,
   release?: { serviceName: string; serviceVersion: number },
 ): Effect.Effect<ISystemSpec, IAnyError> => {
-  if (systemId !== undefined && env.ZEROSPIN_HOSTED_SERVICE_DISPATCH) {
+  const issuer = env.ZEROSPIN_HOSTED_REGISTRATION;
+  if (
+    issuer ||
+    env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY ||
+    (systemId !== undefined && env.ZEROSPIN_HOSTED_SERVICE_DISPATCH)
+  ) {
     return Effect.tryPromise({
-      try: () =>
-        env.SYSTEM_REPO.getByName('system').getAcceptedSystemSpec(release),
+      try: (): Promise<IRpcEnvelope<ISystemSpec | null, IZerospinErrorJson>> =>
+        issuer
+          ? issuer.getAcceptedSystemSpec(
+              env.ZEROSPIN_VERSION_METADATA?.id ?? '',
+            )
+          : env.SYSTEM_REPO.getByName('system').getAcceptedSystemSpec(release),
       catch: error =>
         ensureZerospinError({
           code: 'zerospin-deployment-system-repo-unavailable',

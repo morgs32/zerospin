@@ -20,6 +20,7 @@ import {
 } from '@zerospin/system-worker/serviceReplayAdapter/prepareServiceReplaySource';
 import { ServiceVersionArchive } from '@zerospin/system-worker/ServiceVersionArchive/ServiceVersionArchive';
 import { ServiceVersionChain } from '@zerospin/system-worker/ServiceVersionChain/ServiceVersionChain';
+import { getHostedReleaseIdentity } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import { resolveReleaseSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import { deserialize } from 'capnweb';
 import { WorkerEntrypoint } from 'cloudflare:workers';
@@ -53,6 +54,7 @@ export function makeServiceReleaseWorker(
   ServiceReleaseWorker: new (
     ...args: ConstructorParameters<typeof WorkerEntrypoint<Cloudflare.Env>>
   ) => WorkerEntrypoint & {
+    getHostedReleaseIdentity(): ReturnType<typeof getHostedReleaseIdentity>;
     fetch(request: Request): Promise<Response>;
     getOwnerReleaseDeclaration(): Promise<
       ReturnType<typeof readOwnerReleaseDeclaration>
@@ -80,6 +82,10 @@ export function makeServiceReleaseWorker(
     availableBuilds,
   );
   class ServiceReleaseWorker extends WorkerEntrypoint {
+    getHostedReleaseIdentity() {
+      return getHostedReleaseIdentity(expectedRelease);
+    }
+
     async getOwnerReleaseIdentity() {
       const identity = readOwnerReleaseIdentity(
         config,

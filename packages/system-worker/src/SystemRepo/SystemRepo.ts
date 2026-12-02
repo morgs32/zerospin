@@ -19,6 +19,7 @@ import {
   type IAnyError,
   type IZerospinErrorJson,
 } from '@zerospin/error';
+import { env } from 'cloudflare:workers';
 import { DurableObject } from 'cloudflare:workers';
 import { eq, sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
@@ -57,6 +58,7 @@ import { getRepoRegistrations } from './getRepoRegistrations/getRepoRegistration
 import { handleFetch } from './handleFetch/handleFetch.js';
 import { makeFetchFailureResponse } from './handleFetch/makeFetchFailureResponse.js';
 import { hasAggregate } from './hasAggregate/hasAggregate.js';
+import type { IHostedReleaseScope } from './hostedCatalog.js';
 import { initialize, initializeOwners } from './initialize/initialize.js';
 import {
   hasPendingAgentRetirements,
@@ -67,6 +69,10 @@ import {
   SYSTEM_REPO_PREFLIGHT_PREFIX,
 } from './preflightAcceptedSystemSpec.js';
 import { registerAggregate } from './registerAggregate/registerAggregate.js';
+import {
+  registerHostedRepo,
+  getHostedSystemSpec,
+} from './registerHostedRepo.js';
 import { registerRepo } from './registerRepo/registerRepo.js';
 import { readAcceptedSystemSpecs } from './registerSystemSpec/readAcceptedSystemSpecs.js';
 import { registerSystemSpec } from './registerSystemSpec/registerSystemSpec.js';
@@ -277,7 +283,9 @@ const SystemRepoBase: ReturnType<
       Effect.andThen(
         preflightAcceptedSystemSpec({
           db,
-          candidate: readExecutingSystemSpec,
+          candidate: env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY
+            ? undefined
+            : readExecutingSystemSpec,
           hasAggregateBranchStorage:
             storage.kv.get(AGGREGATE_BRANCH_STORAGE_KEY) === true,
           hasServiceBranchStorage:
@@ -447,6 +455,8 @@ export class SystemRepo extends SystemRepoBase {
     if (this.env.ZEROSPIN_DEPLOYMENT_BOOTSTRAP === true) {
       await this.awaitStartup();
     }
+    if (this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY)
+      throw new Error('Hosted registration requires an ordered deployment');
     const { spec, ownerReleases = [] } = props;
     return this.ctx.blockConcurrencyWhile(() =>
       runWorkerPromise(
@@ -741,6 +751,48 @@ export class SystemRepo extends SystemRepoBase {
     return runWorkerPromise(
       getAcceptedSystemSpec({ db: this.db, selection }).pipe(effect =>
         makeWorkerRpcEnvelope(effect),
+      ),
+    );
+  }
+
+  registerHostedRepo(
+    credential: string,
+    scope: IHostedReleaseScope,
+    registration: IRepoRegistration,
+    versionId: string,
+  ) {
+    if (
+      !this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY ||
+      credential !== this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY
+    )
+      throw new Error('Unrecognized hosted registration issuer');
+    return runWorkerPromise(
+      makeWorkerRpcEnvelope(
+        registerHostedRepo(
+          this.db,
+          this.ctx.storage.kv,
+          this.key.systemId,
+          scope,
+          registration,
+          versionId,
+        ),
+      ),
+    );
+  }
+
+  getHostedSystemSpec(
+    credential: string,
+    scope: IHostedReleaseScope,
+    versionId: string,
+  ) {
+    if (
+      !this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY ||
+      credential !== this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY
+    )
+      throw new Error('Unrecognized hosted registration issuer');
+    return runWorkerPromise(
+      makeWorkerRpcEnvelope(
+        getHostedSystemSpec(this.db, this.ctx.storage.kv, scope, versionId),
       ),
     );
   }
