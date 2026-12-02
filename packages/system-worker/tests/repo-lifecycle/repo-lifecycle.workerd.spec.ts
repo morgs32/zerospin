@@ -51,7 +51,6 @@ import {
   decodeHostedDeployment,
   hostedDeployment,
 } from '../../src/SystemRepo/hostedDeployment.ts';
-import { registerHostedRepo } from '../../src/SystemRepo/registerHostedRepo.ts';
 import { consumeSessionWebSocketTicket } from '../../src/SystemRepo/sessionWebSocketTickets/consumeSessionWebSocketTicket.ts';
 import {
   sessionAdmissionFamily,
@@ -109,7 +108,13 @@ it('admits the hosted release at its exact Repo address and fences a removed Age
   };
   await runInDurableObject(
     exports.SystemRepo.getByName('system'),
-    async ({ db }, { storage }) => {
+    async ({ db }, state) => {
+      const { storage } = state;
+      const credential = 'hosted-test-issuer';
+      const hostedRepo = new SystemRepo(state, {
+        ...env,
+        ZEROSPIN_HOSTED_DEPLOYMENT_KEY: credential,
+      });
       const prepare = (
         candidate: typeof spec,
         pins: (typeof owner | typeof agent)[],
@@ -119,43 +124,138 @@ it('admits the hosted release at its exact Repo address and fences a removed Age
         );
       const active = await prepare(spec, [owner, agent]);
       db.transaction(tx => commitHostedCatalog(tx, storage.kv, active));
+      const scope = {
+        release: agent.release,
+        buildSha256: agent.buildSha256,
+        installationId: agent.installationId,
+      };
+      expect(
+        (
+          await hostedRepo.getHostedSystemSpec(
+            credential,
+            scope,
+            agent.versionId,
+          )
+        ).result,
+      ).toEqual({
+        _tag: 'Success',
+        success: spec,
+      });
+      expect(
+        (
+          await hostedRepo.getHostedSystemSpec(
+            credential,
+            scope,
+            'unknown-version',
+          )
+        ).result,
+      ).toMatchObject({
+        _tag: 'Failure',
+        failure: { code: 'system-spec-not-accepted' },
+      });
       const admit = (
         name: string,
         versionId: string,
         installationId = agent.installationId,
       ) =>
-        config.managedRuntime.runPromise(
-          registerHostedRepo(
-            db,
-            storage.kv,
-            systemId,
-            {
-              release: agent.release,
-              buildSha256: agent.buildSha256,
-              installationId,
-            },
+        hostedRepo
+          .registerHostedRepo(
+            credential,
+            { ...scope, installationId },
             { ...registration, repoName: name },
             versionId,
-          ),
-        );
-      expect(await admit(registration.repoName, 'agent-v1')).toBeUndefined();
-      await expect(
-        admit(registration.repoName, 'agent-v1', crypto.randomUUID()),
-      ).rejects.toMatchObject({ code: 'agent-node-deployment-pending' });
-      await expect(
-        admit(registration.repoName, 'unknown-version'),
-      ).rejects.toMatchObject({ code: 'agent-node-deployment-pending' });
-      await expect(
-        admit(registration.repoName + '-other', 'agent-v1'),
-      ).rejects.toMatchObject({ code: 'system-spec-not-accepted' });
+          )
+          .then(envelope => envelope.result);
+      expect(await admit(registration.repoName, 'agent-v1')).toMatchObject({
+        _tag: 'Success',
+      });
+      expect(
+        await admit(registration.repoName, 'agent-v1', crypto.randomUUID()),
+      ).toMatchObject({
+        _tag: 'Failure',
+        failure: { code: 'agent-node-deployment-pending' },
+      });
+      expect(
+        await admit(registration.repoName, 'unknown-version'),
+      ).toMatchObject({
+        _tag: 'Failure',
+        failure: { code: 'agent-node-deployment-pending' },
+      });
+      expect(
+        await admit(registration.repoName + '-other', 'agent-v1'),
+      ).toMatchObject({
+        _tag: 'Failure',
+        failure: { code: 'system-spec-not-accepted' },
+      });
       const removed = { ...spec, serviceAgents: {} };
       removed.hash = hashSystemSpec(removed);
       const next = await prepare(removed, [owner]);
       db.transaction(tx => commitHostedCatalog(tx, storage.kv, next));
-      expect(await admit(registration.repoName, 'agent-v1')).toBe(1);
-      await expect(
-        admit(registration.repoName, 'unknown-version'),
-      ).rejects.toMatchObject({ code: 'agent-node-deployment-pending' });
+      expect(await admit(registration.repoName, 'agent-v1')).toMatchObject({
+        _tag: 'Success',
+        success: 1,
+      });
+      expect(
+        await admit(registration.repoName, 'unknown-version'),
+      ).toMatchObject({
+        _tag: 'Failure',
+        failure: { code: 'agent-node-deployment-pending' },
+      });
+    },
+  );
+});
+
+it('returns typed RPC failures for malformed hosted registrations and SystemSpec requests', async () => {
+  const credential = 'hosted-test-issuer';
+  const scope = {
+    release: { serviceName: 'reservations', serviceVersion: 1 },
+    buildSha256: 'a'.repeat(64),
+    installationId: crypto.randomUUID(),
+  };
+  const registration = {
+    repoType: 'ServiceVersionRepo',
+    repoName: 'service',
+    tableNames: [],
+  };
+  const failure = {
+    result: { _tag: 'Failure', failure: { code: 'system-spec-invalid' } },
+  };
+  await runInDurableObject(
+    exports.SystemRepo.getByName('system'),
+    async (_, state) => {
+      const repo = new SystemRepo(state, {
+        ...env,
+        ZEROSPIN_HOSTED_DEPLOYMENT_KEY: credential,
+      });
+      for (const [inputScope, versionId] of [
+        [null, 'version'],
+        [{ ...scope, installationId: 'invalid' }, 'version'],
+        [scope, ''],
+        [scope, 1],
+      ]) {
+        expect(
+          await repo.registerHostedRepo(
+            credential,
+            inputScope,
+            registration,
+            versionId,
+          ),
+        ).toMatchObject(failure);
+        expect(
+          await repo.getHostedSystemSpec(credential, inputScope, versionId),
+        ).toMatchObject(failure);
+      }
+      expect(
+        await repo.registerHostedRepo(credential, scope, null, 'version'),
+      ).toMatchObject(failure);
+      expect(
+        await repo.registerHostedRepo(
+          credential,
+          scope,
+          { ...registration, tableNames: [1] },
+          'version',
+        ),
+      ).toMatchObject(failure);
     },
   );
 });

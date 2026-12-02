@@ -53,11 +53,11 @@ import {
 
 import { getAcceptedSystemSpec } from './getAcceptedSystemSpec/getAcceptedSystemSpec.js';
 import { getAggregateIds } from './getAggregateIds/getAggregateIds.js';
+import { getHostedSystemSpec } from './getHostedSystemSpec/getHostedSystemSpec.js';
 import { getRepoRegistrations } from './getRepoRegistrations/getRepoRegistrations.js';
 import { handleFetch } from './handleFetch/handleFetch.js';
 import { makeFetchFailureResponse } from './handleFetch/makeFetchFailureResponse.js';
 import { hasAggregate } from './hasAggregate/hasAggregate.js';
-import type { IHostedReleaseScope } from './hostedCatalog.js';
 import {
   decodeHostedDeployment,
   hostedDeployment,
@@ -73,10 +73,7 @@ import {
   SYSTEM_REPO_PREFLIGHT_PREFIX,
 } from './preflightAcceptedSystemSpec.js';
 import { registerAggregate } from './registerAggregate/registerAggregate.js';
-import {
-  getHostedSystemSpec,
-  registerHostedRepo,
-} from './registerHostedRepo.js';
+import { registerHostedRepo } from './registerHostedRepo/registerHostedRepo.js';
 import { registerRepo } from './registerRepo/registerRepo.js';
 import { readAcceptedSystemSpecs } from './registerSystemSpec/readAcceptedSystemSpecs.js';
 import { registerSystemSpec } from './registerSystemSpec/registerSystemSpec.js';
@@ -782,9 +779,9 @@ export class SystemRepo extends SystemRepoBase {
 
   registerHostedRepo(
     credential: string,
-    scope: IHostedReleaseScope,
-    registration: IRepoRegistration,
-    versionId: string,
+    scope: unknown,
+    registration: unknown,
+    versionId: unknown,
   ) {
     if (
       !this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY ||
@@ -794,23 +791,16 @@ export class SystemRepo extends SystemRepoBase {
     }
     return runWorkerPromise(
       makeWorkerRpcEnvelope(
-        registerHostedRepo(
-          this.db,
-          this.ctx.storage.kv,
-          this.key.systemId,
+        registerHostedRepo(this.db, this.ctx.storage.kv, this.key.systemId, {
           scope,
           registration,
           versionId,
-        ),
+        }),
       ),
     );
   }
 
-  getHostedSystemSpec(
-    credential: string,
-    scope: IHostedReleaseScope,
-    versionId: string,
-  ) {
+  getHostedSystemSpec(credential: string, scope: unknown, versionId: unknown) {
     if (
       !this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY ||
       credential !== this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY
@@ -819,7 +809,7 @@ export class SystemRepo extends SystemRepoBase {
     }
     return runWorkerPromise(
       makeWorkerRpcEnvelope(
-        getHostedSystemSpec(this.db, this.ctx.storage.kv, scope, versionId),
+        getHostedSystemSpec(this.db, this.ctx.storage.kv, { scope, versionId }),
       ),
     );
   }

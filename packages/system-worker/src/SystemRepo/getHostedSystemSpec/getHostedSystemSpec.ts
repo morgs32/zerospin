@@ -1,0 +1,39 @@
+import type { IDb } from '@zerospin/core/drizzle/types';
+import { makeZerospinError, mapParseError } from '@zerospin/error';
+import * as Effect from 'effect/Effect';
+import * as Schema from 'effect/Schema';
+
+import { getAcceptedSystemSpec } from '../getAcceptedSystemSpec/getAcceptedSystemSpec.js';
+import {
+  hasHostedPin,
+  HostedReleaseRequestSchema,
+  readHostedPins,
+} from '../hostedCatalog.js';
+import { readCurrentSystemSpecHash } from '../requireAcceptedSystemSpec.js';
+import type { systemRepoDbConfig } from '../systemRepoDbConfig.js';
+
+export const getHostedSystemSpec = Effect.fn('SystemRepo.getHostedSystemSpec')(
+  function* (
+    db: IDb<typeof systemRepoDbConfig>,
+    kv: DurableObjectStorage['kv'],
+    input: { scope: unknown; versionId: unknown },
+  ) {
+    const { scope, versionId } = yield* Schema.decodeUnknownEffect(
+      HostedReleaseRequestSchema,
+    )(input, {
+      onExcessProperty: 'error',
+    }).pipe(
+      mapParseError({
+        code: 'system-spec-invalid',
+        prefix: 'Invalid hosted SystemSpec request',
+      }),
+    );
+    const hash = readCurrentSystemSpecHash(db);
+    if (!hash || !hasHostedPin(scope, versionId, readHostedPins(kv, hash))) {
+      return yield* makeZerospinError('system-spec-not-accepted');
+    }
+    const spec = yield* getAcceptedSystemSpec({ db, selection: hash });
+    if (!spec) return yield* makeZerospinError('system-spec-not-accepted');
+    return spec;
+  },
+);

@@ -43,6 +43,10 @@ export const HostedReleaseScopeSchema = Schema.Struct({
   buildSha256: digest,
   installationId: Schema.String.check(Schema.isUUID(4)),
 });
+export const HostedReleaseRequestSchema = Schema.Struct({
+  scope: HostedReleaseScopeSchema,
+  versionId: Schema.NonEmptyString,
+});
 const pin = Schema.Struct({
   ...HostedReleaseScopeSchema.fields,
   versionId: Schema.NonEmptyString,
@@ -76,6 +80,21 @@ export function readLastAgentPin(
 
 export function readHostedPins(kv: DurableObjectStorage['kv'], hash: string) {
   return kv.get<IHostedReleasePin[]>('hosted-pins:' + hash) ?? [];
+}
+
+export function hasHostedPin(
+  scope: IHostedReleaseScope,
+  versionId: string,
+  pins: ReturnType<typeof readHostedPins>,
+) {
+  return pins.some(
+    pin =>
+      typeof pin.installationId === 'string' &&
+      pin.installationId === scope.installationId &&
+      pin.buildSha256 === scope.buildSha256 &&
+      pin.versionId === versionId &&
+      isEqual(pin.release, scope.release),
+  );
 }
 
 /** Check the complete provider manifest before any serving state changes. */
