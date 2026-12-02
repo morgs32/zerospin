@@ -662,6 +662,10 @@
       "import": "./src/ownerOperations/validateReleaseAdmission.ts",
       "default": "./src/ownerOperations/validateReleaseAdmission.ts"
     },
+    "./hostedBundleManifest": {
+      "types": "./dist/hostedBundleManifest.d.ts",
+      "default": "./src/hostedBundleManifest.ts"
+    },
     "./InstanceWorker": {
       "types": "./InstanceWorker.d.ts",
       "default": "./dist/InstanceWorker.mjs"

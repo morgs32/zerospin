@@ -1,19 +1,19 @@
 import { AuthoredNameSchema } from '@zerospin/core/declaration/AuthoredNameSchema';
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
 import type { IDb } from '@zerospin/core/drizzle/types';
-import { hashSystemSpec } from '@zerospin/core/system/hashSystemSpec';
 import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
 import * as Effect from 'effect/Effect';
+import * as Result from 'effect/Result';
 import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
+import { validateHostedBundleManifest } from '../../hostedBundleManifest.js';
 import {
   hostedPlacement,
   pendingHostedCutoverKey,
 } from '../hostedAgentWakeGate.js';
 import {
   commitHostedCatalog,
-  getHostedReleases,
   prepareHostedCatalog,
   readHostedPins,
 } from '../hostedCatalog.js';
@@ -153,24 +153,6 @@ function sameManifest<T extends IModule>(a: readonly T[], b: readonly T[]) {
   );
 }
 
-function validateIntent(command: Pick<IBegin, 'spec' | 'modules'>) {
-  const { spec, modules } = command;
-  if (hashSystemSpec(spec) !== spec.hash) {
-    throw new Error('hosted-deployment-invalid');
-  }
-  const expected = getHostedReleases(spec);
-  const byPlacement = new Map(
-    modules.map(m => [hostedPlacement(m.release), m.release]),
-  );
-  if (
-    byPlacement.size !== modules.length ||
-    expected.length !== modules.length ||
-    expected.some(r => !isEqual(r, byPlacement.get(hostedPlacement(r))))
-  ) {
-    throw new Error('hosted-deployment-invalid');
-  }
-}
-
 export const decodeHostedDeployment = (input: unknown): ICommand =>
   Schema.decodeUnknownSync(deploymentCommand)(input, {
     onExcessProperty: 'error',
@@ -235,7 +217,10 @@ export async function hostedDeployment(props: {
     ) {
       throw new Error('hosted-deployment-conflict');
     }
-    validateIntent(command);
+    validateHostedBundleManifest(
+      command.spec,
+      command.modules.map(m => m.release),
+    );
     const pinned = readHostedPins(kv, command.spec.hash);
     const changedOwner = serving.pins.find(old => {
       if ('agentName' in old.release) return false;
@@ -250,14 +235,36 @@ export async function hostedDeployment(props: {
         command.modules,
         pinned.map(({ release, buildSha256 }) => ({ release, buildSha256 })),
       );
-    if (changedOwner || changedSnapshot) {
+    const { retained } = Effect.runSync(readAcceptedSystemSpecs(db));
+    const compatibility = Effect.runSync(
+      checkSystemSpecCompatibility(command.spec, retained).pipe(
+        Effect.andThen(() =>
+          checkAgentSelections(
+            command.spec,
+            retained,
+            readCurrentSystemSpecHash(db),
+          ),
+        ),
+        Effect.result,
+      ),
+    );
+    let reason: string | undefined;
+    if (changedOwner)
+      reason = 'Cannot change the executable of an accepted owner release.';
+    else if (changedSnapshot)
+      reason =
+        'The submitted executables differ from the accepted pins for this SystemSpec.';
+    else if (Result.isFailure(compatibility)) {
+      if (compatibility.failure.code !== 'system-spec-version-mismatch')
+        throw compatibility.failure;
+      reason = compatibility.failure.message;
+    }
+    if (reason) {
       const receipt: IReceipt = {
         status: 'complete',
         outcome: 'failed',
         deploymentId: '',
-        reason: changedOwner
-          ? 'Cannot change the executable of an accepted owner release.'
-          : 'The submitted executables differ from the accepted pins for this SystemSpec.',
+        reason,
       };
       kv.put(key, { order: acceptanceOrder, result: receipt });
       return result(receipt);
@@ -286,15 +293,6 @@ export async function hostedDeployment(props: {
         ? ({ status: 'rejected' } as const)
         : ({ status: 'ready' } as const);
     }
-    const { retained } = Effect.runSync(readAcceptedSystemSpecs(db));
-    Effect.runSync(checkSystemSpecCompatibility(command.spec, retained));
-    Effect.runSync(
-      checkAgentSelections(
-        command.spec,
-        retained,
-        readCurrentSystemSpecHash(db),
-      ),
-    );
     const next = new Map(
       command.modules.map(m => [hostedPlacement(m.release), m]),
     );

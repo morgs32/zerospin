@@ -11,7 +11,9 @@ import type { ISystemSpec } from '@zerospin/core/system/types';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
-import { isEqual, mapValues } from 'es-toolkit';
+import { isEqual } from 'es-toolkit';
+
+import { getHostedReleases } from '../hostedBundleManifest.js';
 
 import { readAcceptedSystemSpecs } from './registerSystemSpec/readAcceptedSystemSpecs.js';
 import {
@@ -53,31 +55,6 @@ const pin = Schema.Struct({
 });
 export type IHostedReleasePin = typeof pin.Type;
 export type IHostedReleaseScope = typeof HostedReleaseScopeSchema.Type;
-
-export function getHostedReleases(spec: ISystemSpec) {
-  const releases: IHostedReleaseScope['release'][] = [];
-  mapValues(spec.aggregates, (owner, aggregateName) =>
-    mapValues(owner.releases, ({ version }) =>
-      releases.push({ aggregateName, aggregateVersion: version }),
-    ),
-  );
-  mapValues(spec.services, (owner, serviceName) =>
-    mapValues(owner.releases, ({ version }) =>
-      releases.push({ serviceName, serviceVersion: version }),
-    ),
-  );
-  mapValues(spec.aggregateAgents, (agents, aggregateName) =>
-    mapValues(agents, (selection, agentName) =>
-      releases.push({ aggregateName, agentName, ...selection }),
-    ),
-  );
-  mapValues(spec.serviceAgents, (agents, serviceName) =>
-    mapValues(agents, (selection, agentName) =>
-      releases.push({ serviceName, agentName, ...selection }),
-    ),
-  );
-  return releases;
-}
 
 function releaseKey(release: IHostedReleaseScope['release']) {
   const owner = getOwnerReleaseBindingName(release);
