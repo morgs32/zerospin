@@ -11,7 +11,6 @@ import {
   agentWorkerConfig,
   type IAgentWorkerConfig,
 } from '@zerospin/system-worker/makeDORepo/makeDORepo';
-import { getHostedReleaseIdentity } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import { env } from 'cloudflare:workers';
 
 import { AggregateAgentNodeRepo } from './AggregateAgentNodeRepo.js';
@@ -66,13 +65,13 @@ export function makeAggregateAgentWorker({
   return {
     ...bindAggregateAgentWorker(config),
     AgentWorker: class extends AgentEnrollmentWorker {
-      getHostedReleaseIdentity() {
-        return getHostedReleaseIdentity({
+      protected override get hostedRelease() {
+        return {
           aggregateName: agentRelease.aggregateName,
           aggregateVersion: agentRelease.aggregateVersion,
           agentName: agentRelease.agentName,
           agentVersion: agentRelease.agentVersion,
-        });
+        };
       }
     },
   };

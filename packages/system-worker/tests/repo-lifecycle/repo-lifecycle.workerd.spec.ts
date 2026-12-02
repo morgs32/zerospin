@@ -43,8 +43,8 @@ import { serviceActorVersionChainNameUtils } from '../../src/ServiceActorVersion
 import { ServiceChain } from '../../src/ServiceChain/ServiceChain.ts';
 import { SystemApi } from '../../src/SystemApi/SystemApi.ts';
 import {
-  prepareHostedCatalog,
   commitHostedCatalog,
+  prepareHostedCatalog,
 } from '../../src/SystemRepo/hostedCatalog.ts';
 import { registerHostedRepo } from '../../src/SystemRepo/registerHostedRepo.ts';
 import { isAgentWakePaused } from '../../src/SystemRepo/hostedAgentWakeGate.ts';

@@ -77,8 +77,9 @@ export const getHostedSystemSpec = Effect.fn('SystemRepo.getHostedSystemSpec')(
     versionId: string,
   ) {
     const hash = readCurrentSystemSpecHash(db);
-    if (!hash || !exactPin(scope, versionId, readHostedPins(kv, hash)))
+    if (!hash || !exactPin(scope, versionId, readHostedPins(kv, hash))) {
       return yield* makeZerospinError('system-spec-not-accepted');
+    }
     const spec = yield* getAcceptedSystemSpec({ db, selection: hash });
     if (!spec) return yield* makeZerospinError('system-spec-not-accepted');
     return spec;
@@ -111,8 +112,9 @@ export const registerHostedRepo = Effect.fn('SystemRepo.registerHostedRepo')(
     if (
       !repoType.startsWith(aggregate ? 'Aggregate' : 'Service') ||
       repoType.includes('Agent') !== isAgent
-    )
+    ) {
       return yield* makeZerospinError('system-spec-not-accepted');
+    }
     const utils = names[repoType as keyof typeof names];
     const key: Readonly<Record<string, unknown>> =
       yield* utils.parseName(repoName);
@@ -132,8 +134,9 @@ export const registerHostedRepo = Effect.fn('SystemRepo.registerHostedRepo')(
     }
     const hash = readCurrentSystemSpecHash(db);
     if (!hash) return yield* makeZerospinError('system-spec-not-accepted');
-    if (isAgent && isAgentWakePaused(kv, release))
+    if (isAgent && isAgentWakePaused(kv, release)) {
       return yield* makeZerospinError('agent-node-deployment-pending');
+    }
     const pins = readHostedPins(kv, hash);
     if (!exactPin(scope, versionId, pins)) {
       if (node && isAgent) {
@@ -148,8 +151,9 @@ export const registerHostedRepo = Effect.fn('SystemRepo.registerHostedRepo')(
               : 'serviceName' in other &&
                 other.serviceName === release.serviceName),
         );
-        if (!selected && latest && exactPin(scope, versionId, [latest]))
+        if (!selected && latest && exactPin(scope, versionId, [latest])) {
           return release.agentVersion;
+        }
       }
       return yield* makeZerospinError(
         isAgent ? 'agent-node-deployment-pending' : 'system-spec-not-accepted',

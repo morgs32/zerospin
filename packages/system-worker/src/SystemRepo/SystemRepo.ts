@@ -19,8 +19,7 @@ import {
   type IAnyError,
   type IZerospinErrorJson,
 } from '@zerospin/error';
-import { env } from 'cloudflare:workers';
-import { DurableObject } from 'cloudflare:workers';
+import { DurableObject, env } from 'cloudflare:workers';
 import { eq, sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import type * as ManagedRuntime from 'effect/ManagedRuntime';
@@ -75,8 +74,8 @@ import {
 } from './preflightAcceptedSystemSpec.js';
 import { registerAggregate } from './registerAggregate/registerAggregate.js';
 import {
-  registerHostedRepo,
   getHostedSystemSpec,
+  registerHostedRepo,
 } from './registerHostedRepo.js';
 import { registerRepo } from './registerRepo/registerRepo.js';
 import { readAcceptedSystemSpecs } from './registerSystemSpec/readAcceptedSystemSpecs.js';
@@ -480,8 +479,9 @@ export class SystemRepo extends SystemRepoBase {
     if (this.env.ZEROSPIN_DEPLOYMENT_BOOTSTRAP === true) {
       await this.awaitStartup();
     }
-    if (this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY)
+    if (this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY) {
       throw new Error('Hosted registration requires an ordered deployment');
+    }
     const { spec, ownerReleases = [] } = props;
     return this.ctx.blockConcurrencyWhile(() =>
       runWorkerPromise(
@@ -789,8 +789,9 @@ export class SystemRepo extends SystemRepoBase {
     if (
       !this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY ||
       credential !== this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY
-    )
+    ) {
       throw new Error('Unrecognized hosted registration issuer');
+    }
     return runWorkerPromise(
       makeWorkerRpcEnvelope(
         registerHostedRepo(
@@ -813,8 +814,9 @@ export class SystemRepo extends SystemRepoBase {
     if (
       !this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY ||
       credential !== this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY
-    )
+    ) {
       throw new Error('Unrecognized hosted registration issuer');
+    }
     return runWorkerPromise(
       makeWorkerRpcEnvelope(
         getHostedSystemSpec(this.db, this.ctx.storage.kv, scope, versionId),

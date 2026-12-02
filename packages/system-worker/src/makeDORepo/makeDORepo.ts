@@ -396,6 +396,13 @@ export function makeDORepo<
             Cause.isFailReason(reason) &&
             reason.error.code === 'agent-node-deployment-pending'
           ) {
+            if (
+              env.ZEROSPIN_HOSTED_REGISTRATION &&
+              (repoType === 'AggregateAgentNodeRepo' ||
+                repoType === 'ServiceAgentNodeRepo')
+            ) {
+              await ctx.storage.setAlarm(Date.now() + 1000);
+            }
             throw new Error(reason.error.code);
           }
           throw new Error(prettyUnknownFailure(exit.cause));

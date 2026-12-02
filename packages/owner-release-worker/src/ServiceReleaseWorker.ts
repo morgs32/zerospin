@@ -20,8 +20,10 @@ import {
 } from '@zerospin/system-worker/serviceReplayAdapter/prepareServiceReplaySource';
 import { ServiceVersionArchive } from '@zerospin/system-worker/ServiceVersionArchive/ServiceVersionArchive';
 import { ServiceVersionChain } from '@zerospin/system-worker/ServiceVersionChain/ServiceVersionChain';
-import { getHostedReleaseIdentity } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
-import { resolveReleaseSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
+import {
+  getHostedReleaseIdentity,
+  resolveReleaseSystemId,
+} from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import { deserialize } from 'capnweb';
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';

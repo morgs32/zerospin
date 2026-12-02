@@ -11,7 +11,6 @@ import {
   agentWorkerConfig,
   type IAgentWorkerConfig,
 } from '@zerospin/system-worker/makeDORepo/makeDORepo';
-import { getHostedReleaseIdentity } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import { env } from 'cloudflare:workers';
 
 import { ServiceAgentNodeRepo } from './ServiceAgentNodeRepo.js';
@@ -66,13 +65,13 @@ export function makeServiceAgentWorker({
   return {
     ...bindServiceAgentWorker(config),
     AgentWorker: class extends AgentEnrollmentWorker {
-      getHostedReleaseIdentity() {
-        return getHostedReleaseIdentity({
+      protected override get hostedRelease() {
+        return {
           serviceName: agentRelease.serviceName,
           serviceVersion: agentRelease.serviceVersion,
           agentName: agentRelease.agentName,
           agentVersion: agentRelease.agentVersion,
-        });
+        };
       }
     },
   };

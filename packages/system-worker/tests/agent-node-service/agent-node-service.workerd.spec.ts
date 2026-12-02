@@ -2,7 +2,12 @@ import { ServiceAgentNodeRepo } from '@zerospin/agent-worker/AgentNodeRepos';
 import { makeAgentCommandRef } from '@zerospin/core/agent/makeAgentCommandRef';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
-import { evictDurableObject, reset, runInDurableObject } from 'cloudflare:test';
+import {
+  createExecutionContext,
+  evictDurableObject,
+  reset,
+  runInDurableObject,
+} from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { sql } from 'drizzle-orm';
 import * as Cause from 'effect/Cause';
@@ -11,6 +16,7 @@ import * as Schema from 'effect/Schema';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { getServiceVersionChain } from '../../src/ownerOperations/releaseRepoNamespaces.ts';
+import { AgentEnrollmentWorker } from '../../src/projection/AgentEnrollmentWorker.ts';
 import { ServiceAgentVersionChain } from '../../src/ServiceAgentVersionChain/ServiceAgentVersionChain.ts';
 import { serviceAgentVersionChainNameUtils } from '../../src/ServiceAgentVersionChain/serviceAgentVersionChainName.ts';
 import { serviceAgentVersionRepoNameUtils } from '../../src/ServiceAgentVersionRepo/serviceAgentVersionRepoName.ts';
@@ -86,6 +92,38 @@ afterEach(async () => {
   );
   await reset();
 });
+it('opens only the bound hosted Agent namespace and projection', async () => {
+  const agent = { agentName: 'service-expiry', agentVersion: 1 };
+  class ReservationsWorker extends AgentEnrollmentWorker {
+    protected override get hostedRelease() {
+      return {
+        ...agent,
+        serviceName: ownerKey.serviceName,
+        serviceVersion: ownerKey.serviceVersion,
+      };
+    }
+  }
+  const worker = new ReservationsWorker(createExecutionContext(), env);
+  const name = Effect.runSync(
+    serviceAgentVersionRepoNameUtils.makeName({ ...ownerKey, ...agent }),
+  );
+  const repo = await worker.openHostedAgentRepo(
+    'SERVICE_AGENT_VERSION_REPO',
+    name,
+  );
+  expect((await repo.awaitStartup()).result._tag).toBe('Success');
+  await worker.openServiceAgentProjection(ownerKey, agent);
+  await expect(
+    worker.openServiceAgentProjection(ownerKey, { ...agent, agentVersion: 2 }),
+  ).rejects.toThrow('Hosted Agent address mismatch');
+  await expect(
+    worker.openHostedAgentRepo(
+      'SERVICE_AGENT_VERSION_REPO',
+      name.replace('service-expiry', 'other'),
+    ),
+  ).rejects.toThrow('Hosted Agent address mismatch');
+});
+
 function rootInputRecords(kind: 'admission' | 'registration') {
   return env.BUCKET.list({ prefix: rootControl + kind + '/' });
 }

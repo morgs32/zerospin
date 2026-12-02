@@ -97,8 +97,9 @@ export const prepareHostedCatalog = Effect.fn(
   const pins = yield* Schema.decodeUnknownEffect(Schema.Array(pin))(input, {
     onExcessProperty: 'error',
   }).pipe(invalid);
-  if (hashSystemSpec(spec) !== spec.hash)
+  if (hashSystemSpec(spec) !== spec.hash) {
     return yield* makeZerospinError('system-spec-hash-mismatch');
+  }
   const required = new Set<string>();
   mapValues(spec.services, (owner, serviceName) =>
     mapValues(owner.releases, ({ version }) =>
@@ -123,8 +124,9 @@ export const prepareHostedCatalog = Effect.fn(
   const { acceptedPins } = yield* readAcceptedSystemSpecs(db);
   const ownerReleases: IOwnerReleaseIdentity[] = [];
   for (const entry of pins) {
-    if (!required.delete(releaseKey(entry.release)))
+    if (!required.delete(releaseKey(entry.release))) {
       return yield* makeZerospinError('zerospin-owner-release-pins-invalid');
+    }
     if ('agentName' in entry.release) continue;
     const existing = acceptedPins.get(
       getOwnerReleaseBindingName(entry.release),
@@ -136,8 +138,9 @@ export const prepareHostedCatalog = Effect.fn(
       specHash: existing?.specHash ?? spec.hash,
     });
   }
-  if (required.size)
+  if (required.size) {
     return yield* makeZerospinError('zerospin-owner-release-pins-invalid');
+  }
   const prior = kv.get<IHostedReleasePin[]>('hosted-pins:' + spec.hash);
   if (
     prior &&
@@ -159,11 +162,13 @@ export function commitHostedCatalog(
   kv: DurableObjectStorage['kv'],
   catalog: Effect.Success<ReturnType<typeof prepareHostedCatalog>>,
 ) {
-  if (catalog.registration)
+  if (catalog.registration) {
     writeSystemSpecRegistration(tx, kv, catalog.registration);
+  }
   kv.put('hosted-pins:' + catalog.spec.hash, catalog.pins);
   for (const entry of catalog.pins) {
-    if ('agentName' in entry.release)
+    if ('agentName' in entry.release) {
       kv.put(latestAgentKey(entry.release), entry);
+    }
   }
 }

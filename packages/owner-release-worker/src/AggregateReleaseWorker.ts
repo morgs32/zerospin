@@ -20,8 +20,10 @@ import {
   validateNativeAggregateAdmission,
 } from '@zerospin/system-worker/ownerOperations/validateReleaseAdmission';
 import { makeWorkerRpcEnvelope } from '@zerospin/system-worker/runWorkerInvocation/runWorkerInvocation';
-import { getHostedReleaseIdentity } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
-import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
+import {
+  getHostedReleaseIdentity,
+  getInstanceSystemId,
+} from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import { deserialize } from 'capnweb';
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
