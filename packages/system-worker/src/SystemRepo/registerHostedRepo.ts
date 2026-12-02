@@ -63,6 +63,8 @@ function exactPin(
 ) {
   return pins.some(
     pin =>
+      typeof pin.installationId === 'string' &&
+      pin.installationId === scope.installationId &&
       pin.buildSha256 === scope.buildSha256 &&
       pin.versionId === versionId &&
       isEqual(pin.release, scope.release),

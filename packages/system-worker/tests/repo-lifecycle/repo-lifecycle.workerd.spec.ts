@@ -84,11 +84,13 @@ it('admits the hosted release at its exact Repo address and fences a removed Age
     release: { serviceName, serviceVersion: 1 },
     buildSha256: '1'.repeat(64),
     versionId: 'owner-v1',
+    installationId: crypto.randomUUID(),
   };
   const agent = {
     release: { ...owner.release, agentName, agentVersion: 1 },
     buildSha256: '2'.repeat(64),
     versionId: 'agent-v1',
+    installationId: crypto.randomUUID(),
   };
   const spec = makeSystemSpec({
     system: makeSystem({
@@ -117,18 +119,20 @@ it('admits the hosted release at its exact Repo address and fences a removed Age
         );
       const active = await prepare(spec, [owner, agent]);
       db.transaction(tx => commitHostedCatalog(tx, storage.kv, active));
-      const admit = (name: string, versionId: string) =>
+      const admit = (name: string, versionId: string, installationId = agent.installationId) =>
         config.managedRuntime.runPromise(
           registerHostedRepo(
             db,
             storage.kv,
             systemId,
-            { release: agent.release, buildSha256: agent.buildSha256 },
+            { release: agent.release, buildSha256: agent.buildSha256, installationId },
             { ...registration, repoName: name },
             versionId,
           ),
         );
       expect(await admit(registration.repoName, 'agent-v1')).toBeUndefined();
+      await expect(admit(registration.repoName, 'agent-v1', crypto.randomUUID()))
+        .rejects.toMatchObject({ code: 'agent-node-deployment-pending' });
       await expect(
         admit(registration.repoName, 'unknown-version'),
       ).rejects.toMatchObject({ code: 'agent-node-deployment-pending' });

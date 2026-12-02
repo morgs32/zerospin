@@ -41,6 +41,7 @@ const digest = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u));
 export const HostedReleaseScopeSchema = Schema.Struct({
   release,
   buildSha256: digest,
+  installationId: Schema.String.check(Schema.isUUID(4)),
 });
 const pin = Schema.Struct({
   ...HostedReleaseScopeSchema.fields,
