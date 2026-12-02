@@ -27,6 +27,7 @@ declare global {
   namespace Cloudflare {
     interface Env {
       ZEROSPIN_HOSTED_INSTANCE_ROUTING?: {
+        proveHostedBinding(challenge: string): Promise<string>;
         openOwner(release: IOwnerRelease): Promise<HostedOwner>;
         openAgent(agent: AgentOwner & { agentName: string }): Promise<
           Disposable & {

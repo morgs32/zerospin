@@ -21,7 +21,6 @@ import {
 } from '@zerospin/system-worker/ownerOperations/validateReleaseAdmission';
 import { makeWorkerRpcEnvelope } from '@zerospin/system-worker/runWorkerInvocation/runWorkerInvocation';
 import {
-  getHostedBindingProofs,
   getHostedReleaseIdentity,
   getInstanceSystemId,
 } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
@@ -56,7 +55,6 @@ export function makeAggregateReleaseWorker(
   AggregateReleaseWorker: new (
     ...args: ConstructorParameters<typeof WorkerEntrypoint<Cloudflare.Env>>
   ) => WorkerEntrypoint & {
-    getHostedBindingProofs(challenge: string): Promise<Record<string, string>>;
     getHostedReleaseIdentity(): ReturnType<typeof getHostedReleaseIdentity>;
     fetch(request: Request): Promise<Response>;
     getOwnerReleaseDeclaration(): ReturnType<
@@ -79,13 +77,6 @@ export function makeAggregateReleaseWorker(
   };
   const runtime = configureOwnerReleaseRuntime(config, release);
   class AggregateReleaseWorker extends WorkerEntrypoint {
-    getHostedBindingProofs(challenge: string) {
-      return getHostedBindingProofs(challenge, [
-        'ZEROSPIN_HOSTED_REGISTRATION',
-        'INSTANCE_ROUTER',
-      ]);
-    }
-
     getHostedReleaseIdentity() {
       return getHostedReleaseIdentity(expectedRelease);
     }

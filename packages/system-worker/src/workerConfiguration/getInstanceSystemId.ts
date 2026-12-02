@@ -32,28 +32,3 @@ export function getHostedReleaseIdentity<R extends IOwnerRelease>(release: R) {
   }
   return { release, buildSha256, versionId };
 }
-
-type BindingName =
-  | 'ZEROSPIN_HOSTED_INSTANCE_ROUTING'
-  | 'ZEROSPIN_HOSTED_REGISTRATION'
-  | 'INSTANCE_ROUTER'
-  | 'ZEROSPIN_AGENT_OWNER'
-  | 'ZEROSPIN_AGENT_WORKER';
-
-/** Each native service binding proves its provisioned scope to the Cloud installer. */
-export async function getHostedBindingProofs(
-  challenge: string,
-  names: readonly BindingName[],
-): Promise<Record<string, string>> {
-  const bindings = env as unknown as Record<
-    BindingName,
-    { proveHostedBinding(value: string): Promise<string> }
-  >;
-  const proofs = await Promise.all(
-    names.map(
-      async name =>
-        [name, await bindings[name].proveHostedBinding(challenge)] as const,
-    ),
-  );
-  return Object.fromEntries(proofs);
-}

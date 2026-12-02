@@ -4,10 +4,7 @@ import { env } from 'cloudflare:workers';
 
 import type { IHostedReleaseScope } from './SystemRepo/hostedCatalog.js';
 import SystemWorker, { configureServingSystemSpec } from './SystemWorker.js';
-import {
-  getHostedBindingProofs,
-  getInstanceSystemId,
-} from './workerConfiguration/getInstanceSystemId.js';
+import { getInstanceSystemId } from './workerConfiguration/getInstanceSystemId.js';
 
 export {
   InstanceRouter,
@@ -22,10 +19,13 @@ export default class InstanceWorker extends SystemWorker {
     return getInstanceSystemId();
   }
 
-  getHostedBindingProofs(challenge: string) {
-    return getHostedBindingProofs(challenge, [
-      'ZEROSPIN_HOSTED_INSTANCE_ROUTING',
-    ]);
+  async getHostedBindingProofs(challenge: string) {
+    const router = this.env.ZEROSPIN_HOSTED_INSTANCE_ROUTING;
+    if (!router) throw new Error('Missing hosted Instance routing');
+    return {
+      ZEROSPIN_HOSTED_INSTANCE_ROUTING:
+        await router.proveHostedBinding(challenge),
+    };
   }
 
   /** Private dispatch RPC. The Instance deployment key never leaves this Worker. */

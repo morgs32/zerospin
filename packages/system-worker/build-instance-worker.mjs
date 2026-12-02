@@ -8,7 +8,9 @@ const { outputFiles } = await build({
   entryPoints: ['src/InstanceWorker.ts'],
   banner: {
     js:
-      '// zerospin-bundle-versions=' + JSON.stringify(supportedBundleVersions),
+      '// zerospin-bundle-versions=' +
+      JSON.stringify(supportedBundleVersions) +
+      '\n// zerospin-hosted-binding-proofs=1',
   },
   bundle: true,
   write: false,

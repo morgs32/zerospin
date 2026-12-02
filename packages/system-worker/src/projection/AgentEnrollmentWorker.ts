@@ -35,7 +35,6 @@ import {
 } from '../ServiceAgentVersionRepo/serviceAgentVersionRepoName.js';
 import { getServiceVersionRepo } from '../ServiceVersionRepo/getServiceVersionRepo.js';
 import {
-  getHostedBindingProofs,
   getHostedReleaseIdentity,
   getInstanceSystemId,
 } from '../workerConfiguration/getInstanceSystemId.js';
@@ -126,14 +125,6 @@ const advanceEnrollment = Effect.fn('AgentWorker.advanceEnrollment')(
 export class AgentEnrollmentWorker extends WorkerEntrypoint<Cloudflare.Env> {
   protected get hostedRelease(): IHostedAgentRelease {
     throw new Error('Hosted Agent requires its compiled release');
-  }
-
-  getHostedBindingProofs(challenge: string) {
-    return getHostedBindingProofs(challenge, [
-      'ZEROSPIN_HOSTED_REGISTRATION',
-      'ZEROSPIN_AGENT_OWNER',
-      'ZEROSPIN_AGENT_WORKER',
-    ]);
   }
 
   getHostedReleaseIdentity() {
