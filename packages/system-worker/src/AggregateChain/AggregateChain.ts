@@ -231,6 +231,7 @@ export class AggregateChain
   });
 
   readonly #listedReleases: { aggregateVersion: number }[] = [];
+
   get #replayAggregateVersions() {
     return this.#listedReleases.map(release => release.aggregateVersion);
   }
@@ -726,23 +727,28 @@ export class AggregateChain
     IRpcEnvelope<IPreparedAggregateReplayPayload, IZerospinErrorJson>
   > {
     return runWorkerPromise(
-      dispatchAggregateReplayAdapter({
-        request,
-        key: this.key,
-        system: readExecutingSystemSpec(),
-        readFinalizedCommand: aggregateIndex =>
-          readReplayPage(
-            this.db,
-            { afterIndex: aggregateIndex - 1, maxIndex: aggregateIndex },
-            this.key,
-          ).pipe(
-            Effect.map(page => page.rows[0]?.row ?? null),
-            Effect.provideService(AggregateVersionChains, {
-              getRepo: acquisition => getAggregateVersionChain(acquisition),
-            }),
-          ),
-        callSourceAdapter: this.callAggregateReplaySourceAdapter,
-      }).pipe(effect => makeWorkerRpcEnvelope(effect)),
+      getSystemSpec(this.key.systemId).pipe(
+        Effect.flatMap(system =>
+          dispatchAggregateReplayAdapter({
+            request,
+            key: this.key,
+            system,
+            readFinalizedCommand: aggregateIndex =>
+              readReplayPage(
+                this.db,
+                { afterIndex: aggregateIndex - 1, maxIndex: aggregateIndex },
+                this.key,
+              ).pipe(
+                Effect.map(page => page.rows[0]?.row ?? null),
+                Effect.provideService(AggregateVersionChains, {
+                  getRepo: acquisition => getAggregateVersionChain(acquisition),
+                }),
+              ),
+            callSourceAdapter: this.callAggregateReplaySourceAdapter,
+          }),
+        ),
+        makeWorkerRpcEnvelope,
+      ),
     );
   }
 
@@ -877,9 +883,12 @@ export class AggregateChain
           }),
         )(props, { onExcessProperty: 'error' });
         yield* this.#finalizeCommandOutbox.producerLease;
-        yield* this.#validateUnrecordedCommand(decoded.command);
+        const registered = yield* this.#validateUnrecordedCommand(
+          decoded.command,
+        );
         return yield* admitFromAggregateChainTx(this.db, {
           ...decoded,
+          registered: registered ?? undefined,
           key: this.key,
         }).pipe(
           Effect.ensuring(this.#finalizeCommandOutbox.wake().pipe(Effect.exit)),
@@ -906,9 +915,12 @@ export class AggregateChain
           }),
         )(props, { onExcessProperty: 'error' });
         yield* this.#finalizeCommandOutbox.producerLease;
-        yield* this.#validateUnrecordedCommand(decoded.command);
+        const registered = yield* this.#validateUnrecordedCommand(
+          decoded.command,
+        );
         return yield* admitFromServiceChainTx(this.db, {
           ...decoded,
+          registered: registered ?? undefined,
           key: this.key,
         }).pipe(
           Effect.ensuring(this.#finalizeCommandOutbox.wake().pipe(Effect.exit)),
@@ -961,11 +973,13 @@ export class AggregateChain
           decoded.source.agentName,
           decoded.command.agentVersion,
         );
-        if (decoded.pushIndex === lastPushIndex + 1) {
-          yield* validateReleaseAdmission(decoded.command);
-        }
+        const registered =
+          decoded.pushIndex === lastPushIndex + 1
+            ? yield* validateReleaseAdmission(decoded.command)
+            : undefined;
         return yield* admitAggregateAgentCommandTx(this.db, {
           ...decoded,
+          registered: registered ?? undefined,
           key: this.key,
         }).pipe(
           Effect.ensuring(this.#finalizeCommandOutbox.wake().pipe(Effect.exit)),
@@ -1023,12 +1037,12 @@ export class AggregateChain
           prefix: 'Invalid direct System input',
         }),
       );
-      yield* validateReleaseAdmission(command);
+      const registered = yield* validateReleaseAdmission(command);
       return yield* admitDirectSystemAggregateCommandTx(this.db, {
         command,
         foreground,
         key: this.key,
-        systemSpec: readExecutingSystemSpec(),
+        systemSpec: registered ?? readExecutingSystemSpec(),
       }).pipe(
         Effect.ensuring(this.#finalizeCommandOutbox.wake().pipe(Effect.exit)),
       );

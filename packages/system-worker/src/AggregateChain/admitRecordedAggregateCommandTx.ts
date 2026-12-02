@@ -1,6 +1,7 @@
 import { EncodedSystemAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { ITx } from '@zerospin/core/drizzle/types';
+import type { ISystemSpec } from '@zerospin/core/system/types';
 import { makeZerospinError } from '@zerospin/error';
 import { and, eq, or } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
@@ -26,6 +27,7 @@ const admitNewRecordedCommand = Effect.fn(
   tx: ITx<typeof aggregateChainDbConfig>,
   command: unknown,
   key: IAggregateKey,
+  registered: ISystemSpec | undefined,
 ) {
   const decoded = yield* Schema.decodeUnknownEffect(
     EncodedSystemAggregateCommandSchema,
@@ -36,7 +38,7 @@ const admitNewRecordedCommand = Effect.fn(
   ) {
     return yield* makeZerospinError('aggregate-command-owner-mismatch');
   }
-  yield* checkAdmissionGrant(decoded, readExecutingSystemSpec());
+  yield* checkAdmissionGrant(decoded, registered ?? readExecutingSystemSpec());
   return yield* appendAggregateCommand(tx, decoded);
 });
 
@@ -47,6 +49,7 @@ const admitOnce = Effect.fn('AggregateChain.admitRecordedOnce')(function* (
     key: IAggregateKey;
     source: string;
     position: IDeliveryPosition;
+    registered?: ISystemSpec | undefined;
     command: unknown;
   },
 ) {
@@ -89,7 +92,12 @@ const admitOnce = Effect.fn('AggregateChain.admitRecordedOnce')(function* (
       destinationIndex: retained.destinationIndex,
     };
   }
-  const admitted = yield* admitNewRecordedCommand(tx, command, key);
+  const admitted = yield* admitNewRecordedCommand(
+    tx,
+    command,
+    key,
+    props.registered,
+  );
   const encoded =
     yield* aggregateChainDbConfig.tables.recordedCommandAdmissions.encodeRow({
       commandId: command.id,
@@ -114,6 +122,7 @@ export const admitFromAggregateChainTx = makeTx(
   props: {
     source: IAggregateKey;
     position: IDeliveryPosition;
+    registered?: ISystemSpec | undefined;
     command: unknown;
     key: IAggregateKey;
   },
@@ -124,6 +133,7 @@ export const admitFromAggregateChainTx = makeTx(
   }
   return yield* admitOnce(tx, {
     key,
+    registered: props.registered,
     source: JSON.stringify([
       source.systemId,
       source.aggregateName,
@@ -142,6 +152,7 @@ export const admitFromServiceChainTx = makeTx(
   props: {
     source: { systemId: string; serviceName: string };
     position: IDeliveryPosition;
+    registered?: ISystemSpec | undefined;
     command: unknown;
     key: IAggregateKey;
   },
@@ -152,6 +163,7 @@ export const admitFromServiceChainTx = makeTx(
   }
   return yield* admitOnce(tx, {
     key,
+    registered: props.registered,
     source: JSON.stringify([source.systemId, source.serviceName]),
     position,
     command,

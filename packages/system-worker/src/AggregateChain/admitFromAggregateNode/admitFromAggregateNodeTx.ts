@@ -1,6 +1,7 @@
 import type { EncodedActorAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { ITx } from '@zerospin/core/drizzle/types';
+import type { ISystemSpec } from '@zerospin/core/system/types';
 import { makeZerospinError } from '@zerospin/error';
 
 import { isNextNodePushIndex } from '../../nextNodePushIndex.js';
@@ -19,6 +20,7 @@ export const admitFromAggregateNodeTx = makeTx(
 )(function* (
   tx: ITx<typeof aggregateChainDbConfig>,
   props: {
+    registered?: ISystemSpec | undefined;
     commands: readonly (typeof EncodedActorAggregateCommandSchema.Type)[];
     key: { systemId: string; aggregateId: string; aggregateName: string };
   },
@@ -35,7 +37,10 @@ export const admitFromAggregateNodeTx = makeTx(
     if (!(yield* isNextNodePushIndex(lastPushIndex, command.pushIndex))) {
       continue;
     }
-    yield* checkAdmissionGrant(command, readExecutingSystemSpec());
+    yield* checkAdmissionGrant(
+      command,
+      props.registered ?? readExecutingSystemSpec(),
+    );
     yield* appendAggregateCommand(tx, command);
     yield* advanceAggregateNodePushIndex(tx, command);
   }

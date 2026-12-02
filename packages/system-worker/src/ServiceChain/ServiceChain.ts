@@ -389,7 +389,10 @@ export class ServiceChain
       }),
     afterAcknowledge: () =>
       Effect.gen({ self: this }, function* () {
-        if (this.env.ZEROSPIN_HOSTED_SERVICE_DISPATCH) {
+        if (
+          this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY ||
+          this.env.ZEROSPIN_HOSTED_SERVICE_DISPATCH
+        ) {
           yield* this.recoveryRegistry.hold('initializeServiceBranches');
           yield* enrollRegisteredServiceReleases(this.db, this.key);
         }

@@ -127,14 +127,15 @@ export const validateReleaseAdmission = Effect.fn('validateReleaseAdmission')(
     const aggregate = 'aggregateName' in command;
     const serviceWorker = env.ZEROSPIN_HOSTED_SERVICE_DISPATCH ?? release;
     // A staged executor can already answer RPC while its release is still unpublished.
-    const registered =
-      !aggregate && env.ZEROSPIN_HOSTED_SERVICE_DISPATCH
+    const registered = hosted
+      ? yield* getSystemSpec(getInstanceSystemId())
+      : !aggregate && env.ZEROSPIN_HOSTED_SERVICE_DISPATCH
         ? yield* getSystemSpec(getInstanceSystemId(), {
             serviceName: command.serviceName,
             serviceVersion: command.serviceVersion,
           })
         : undefined;
-    if (registered && !aggregate) {
+    if (registered) {
       yield* checkAdmissionGrant(command, registered);
     }
     const validate = aggregate
