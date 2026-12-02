@@ -53,6 +53,7 @@ import {
   requestExternalObservation,
   runExternalContinuation,
 } from '../externalOperations/runExternalOperation.js';
+import { getSystemSpec } from '../getSystemSpec/getSystemSpec.js';
 import {
   makeFanoutQueue,
   type IFanoutQueue,
@@ -227,10 +228,10 @@ export class AggregateChain
     this.#scheduledAgentsInitialized = true;
   });
 
-  readonly #replayAggregateVersions = Object.values(
-    readExecutingSystemSpec().aggregates[this.key.aggregateName]?.releases ??
-      {},
-  ).map(release => release.version);
+  readonly #listedReleases: { aggregateVersion: number }[] = [];
+  get #replayAggregateVersions() {
+    return this.#listedReleases.map(release => release.aggregateVersion);
+  }
 
   /**
    * Fanout: AggregateChain → AggregateVersionRepo.
@@ -278,9 +279,7 @@ export class AggregateChain
       Effect.succeed({ aggregateVersion: key.aggregateVersion }),
     subscriberKeyFromIdentity: identity =>
       Effect.succeed({ ...this.key, ...identity }),
-    availableSubscriberIdentities: this.#replayAggregateVersions.map(
-      aggregateVersion => ({ aggregateVersion }),
-    ),
+    availableSubscriberIdentities: this.#listedReleases,
     subscriberKeySchema: Schema.Struct({
       systemId: Schema.String,
       aggregateId: Schema.String,
@@ -771,7 +770,14 @@ export class AggregateChain
           aggregateId: this.key.aggregateId,
         }),
       ).pipe(Effect.flatMap(readRpcEnvelope));
+      const system = yield* getSystemSpec(this.key.systemId);
+      this.#listedReleases.push(
+        ...Object.values(
+          system.aggregates[this.key.aggregateName]?.releases ?? {},
+        ).map(release => ({ aggregateVersion: release.version })),
+      );
       yield* onRepoStartup({
+        system,
         db: this.db,
         key: this.key,
         recoveryRegistry: this.recoveryRegistry,

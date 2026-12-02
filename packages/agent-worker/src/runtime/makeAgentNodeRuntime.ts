@@ -330,6 +330,12 @@ export function makeAgentNodeRuntime<
           yield* props.catchup();
         }
         for (const scheduled of materialization.dueWakes(db, Date.now())) {
+          // Projection catch-up can span cutover. Recheck before consuming the durable wake.
+          const removed = yield* props.authorizeWake?.() ?? Effect.void;
+          if (typeof removed === 'number') {
+            yield* scheduleInstallation(false, removed);
+            return;
+          }
           yield* makeTx('AgentNodeRepo.consumeWake')(function* (tx) {
             if (getReadyAgentVersion(tx) !== agentVersion) return;
             const pending = tx

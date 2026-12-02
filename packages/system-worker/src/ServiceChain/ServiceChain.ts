@@ -276,7 +276,10 @@ export class ServiceChain
     acknowledge: compactServiceHistory,
     subscriberIdentityFromKey: key =>
       Effect.gen({ self: this }, function* () {
-        if (this.env.ZEROSPIN_HOSTED_SERVICE_DISPATCH) {
+        if (
+          this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY ||
+          this.env.ZEROSPIN_HOSTED_SERVICE_DISPATCH
+        ) {
           yield* getSystemSpec(key.systemId, {
             serviceName: key.serviceName,
             serviceVersion: key.serviceVersion,
@@ -290,7 +293,8 @@ export class ServiceChain
       }),
     subscriberKeyFromIdentity: identity =>
       Effect.succeed({ ...this.key, ...identity }),
-    ...(this.env.ZEROSPIN_HOSTED_SERVICE_DISPATCH
+    ...(this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY ||
+    this.env.ZEROSPIN_HOSTED_SERVICE_DISPATCH
       ? {}
       : {
           availableSubscriberIdentities: Object.values(

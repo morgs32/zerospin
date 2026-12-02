@@ -1,6 +1,8 @@
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
+import { makeZerospinError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
+import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import { mapValues } from 'es-toolkit';
 
@@ -8,6 +10,7 @@ import { getSystemSpec } from '../../getSystemSpec/getSystemSpec.js';
 import type { IRecoveryRegistry } from '../../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { ServiceChains } from '../../repoServices/ServiceChains.js';
 import { ServiceVersionRepos } from '../../repoServices/ServiceVersionRepos.js';
+import { getAcceptedSystemSpec } from '../getAcceptedSystemSpec/getAcceptedSystemSpec.js';
 import { requireCurrentSystemSpec } from '../requireAcceptedSystemSpec.js';
 import {
   PENDING_OWNER_INITIALIZATION,
@@ -20,6 +23,15 @@ import {
   retireAgentProducers,
 } from './retireAgents.js';
 
+const readInitializationSpec = Effect.fn('SystemRepo.readInitializationSpec')(
+  function* (db: IDb<typeof systemRepoDbConfig>) {
+    if (!env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY) return yield* getSystemSpec();
+    const spec = yield* getAcceptedSystemSpec({ db, selection: undefined });
+    if (!spec) return yield* makeZerospinError('system-spec-not-accepted');
+    return spec;
+  },
+);
+
 /** Recover owners and registered Agent Node Repos in declaration order and release the lease only after completion. */
 export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
   function* (props: {
@@ -30,7 +42,7 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
     retryFailed?: boolean;
   }) {
     const { systemId, recoveryRegistry } = props;
-    const system = yield* getSystemSpec();
+    const system = yield* readInitializationSpec(props.db);
     yield* requireCurrentSystemSpec(props.db, system.hash);
     const serviceChains = yield* ServiceChains;
     const serviceVersionRepos = yield* ServiceVersionRepos;
@@ -89,7 +101,7 @@ export const initialize = makeFn('SystemRepo.initialize')(function* (props: {
   recoveryRegistry: Pick<IRecoveryRegistry, 'hold' | 'release'>;
 }) {
   const { recoveryRegistry } = props;
-  const system = yield* getSystemSpec();
+  const system = yield* readInitializationSpec(props.db);
   yield* requireCurrentSystemSpec(props.db, system.hash);
   yield* recoveryRegistry.hold('initializeOwners');
   props.kv.put(PENDING_OWNER_INITIALIZATION, true);

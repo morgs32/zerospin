@@ -216,6 +216,76 @@ async function alarm() {
   );
 }
 
+it('rearms a paused hosted wake on a warm Node, then checks the reservation and admits it only once', async () => {
+  await change('arv_1', now + 1000);
+  await initialize();
+  vi.mocked(Date.now).mockReturnValue(now + 1000);
+  await runInDurableObject(node(), async (instance, ctx) => {
+    const before = await ctx.storage.getAlarm();
+    const services = env as unknown as Record<string, unknown>;
+    const previous = services.ZEROSPIN_HOSTED_REGISTRATION;
+    const metadata = services.ZEROSPIN_VERSION_METADATA;
+    try {
+      services.ZEROSPIN_VERSION_METADATA = { id: 'v1' };
+      services.ZEROSPIN_HOSTED_REGISTRATION = {
+        registerRepo: async () => {
+          throw new Error('agent-node-deployment-pending');
+        },
+      };
+      await expect(instance.onAlarm()).rejects.toThrow();
+      expect(await ctx.storage.getAlarm()).toBeGreaterThan(Number(before));
+      expect(
+        instance.db.select().from(instance.schema.pendingAgentWakes).all(),
+      ).toHaveLength(1);
+    } finally {
+      if (previous === undefined) delete services.ZEROSPIN_HOSTED_REGISTRATION;
+      else services.ZEROSPIN_HOSTED_REGISTRATION = previous;
+      if (metadata === undefined) delete services.ZEROSPIN_VERSION_METADATA;
+      else services.ZEROSPIN_VERSION_METADATA = metadata;
+    }
+  });
+  expect((await rootInputRecords('admission')).objects).toHaveLength(0);
+  expect(await alarm()).toBe(true);
+  expect((await state()).wakes).toEqual([]);
+  expect((await rootInputRecords('admission')).objects).toHaveLength(1);
+});
+
+it('wakes the last selected hosted Node after eviction solely to stop', async () => {
+  await change('arv_1', now + 1000);
+  await initialize();
+  const repo = node();
+  await evictDurableObject(repo);
+  vi.mocked(Date.now).mockReturnValue(now + 1000);
+  const services = env as unknown as Record<string, unknown>;
+  const previous = services.ZEROSPIN_HOSTED_REGISTRATION;
+  const metadata = services.ZEROSPIN_VERSION_METADATA;
+  const systemId = ownerKey.systemId;
+  try {
+    services.ZEROSPIN_VERSION_METADATA = { id: 'last' };
+    services.ZEROSPIN_HOSTED_REGISTRATION = {
+      getInstanceSystemId: async () => systemId,
+      registerRepo: async () => ({
+        result: { _tag: 'Success', success: 1 },
+        telemetry: { spans: [], logs: [] },
+      }),
+    };
+    await repo.onAlarm();
+    const stopped = await state();
+    expect(stopped.initialization).toMatchObject({
+      agentVersion: 1,
+      status: 'stopped',
+    });
+    expect(stopped.wakes).toEqual([]);
+    expect(stopped.pending).toEqual([]);
+    expect((await rootInputRecords('admission')).objects).toHaveLength(0);
+  } finally {
+    if (previous === undefined) delete services.ZEROSPIN_HOSTED_REGISTRATION;
+    else services.ZEROSPIN_HOSTED_REGISTRATION = previous;
+    if (metadata === undefined) delete services.ZEROSPIN_VERSION_METADATA;
+    else services.ZEROSPIN_VERSION_METADATA = metadata;
+  }
+});
+
 it('applies structured selection changes to the Agent view and wake schedule', async () => {
   const publication = vi.spyOn(
     ServiceAgentVersionChain.prototype,
