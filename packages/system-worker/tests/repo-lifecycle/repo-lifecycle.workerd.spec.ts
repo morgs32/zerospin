@@ -160,6 +160,66 @@ it('admits the hosted release at its exact Repo address and fences a removed Age
   );
 });
 
+it('waits for every overlapping provider write to settle before reopening a rejected cutover', async () => {
+  const repo = exports.SystemRepo.getByName('system');
+  const spec = makeSystemSpec({
+    system: makeSystem({
+      name: 'shopping',
+      aggregates: {},
+      services: {
+        'agent-reservations': { releases: { 1: agentReservationsV1 } },
+      },
+    }),
+  });
+  const release = { serviceName: 'agent-reservations', serviceVersion: 1 };
+  const modules = [{ release, buildSha256: 'a'.repeat(64) }];
+  const rejected = { attemptId: crypto.randomUUID(), acceptanceOrder: 1 };
+  const corrected = { attemptId: crypto.randomUUID(), acceptanceOrder: 2 };
+  await runInDurableObject(repo, async (instance, state) => {
+    const call = (command: unknown) =>
+      hostedDeployment({
+        command: decodeHostedDeployment(command),
+        systemId: getInstanceSystemId(),
+        kv: state.storage.kv,
+        db: instance.db,
+        scheduleRecovery: async () => {},
+        retireProducers: async () => {},
+      });
+    await call({ action: 'begin', ...rejected, spec, modules });
+    const first = crypto.randomUUID(),
+      second = crypto.randomUUID();
+    const claim = (writeId: string) =>
+      call({
+        action: 'claimWrite',
+        ...rejected,
+        writeId,
+        release,
+        revision: null,
+      });
+    await claim(first);
+    await claim(second);
+    await call({ action: 'rejectWrite', ...rejected, writeId: first });
+    expect(await claim(crypto.randomUUID())).toEqual({ status: 'rejected' });
+    await expect(
+      call({ action: 'abort', ...rejected, pins: [] }),
+    ).rejects.toThrow('hosted-deployment-busy');
+    await expect(
+      call({ action: 'begin', ...corrected, spec, modules }),
+    ).rejects.toThrow('hosted-deployment-busy');
+    await call({ action: 'rejectWrite', ...rejected, writeId: second });
+    expect(
+      await call({ action: 'abort', ...rejected, pins: [] }),
+    ).toMatchObject({ outcome: 'failed' });
+    expect(
+      await call({ action: 'begin', ...corrected, spec, modules }),
+    ).toEqual({ status: 'ready' });
+    expect(await claim(crypto.randomUUID())).toMatchObject({
+      status: 'complete',
+      outcome: 'failed',
+    });
+  });
+});
+
 it('keeps the successful reuse order and resumes a cutover interrupted after catalog persistence', async () => {
   const repo = exports.SystemRepo.getByName('system');
   const spec = makeSystemSpec({

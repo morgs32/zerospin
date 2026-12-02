@@ -64,9 +64,24 @@ const begin = Schema.Struct({
 const deploymentCommand = Schema.Union([
   Schema.Struct({ action: Schema.Literal('read') }),
   begin,
-  Schema.Struct({action:Schema.Literal('claimWrite'), ...attempt, writeId:Schema.String.check(Schema.isUUID()), release, revision:Schema.NullOr(Schema.NonEmptyString)}),
-  Schema.Struct({action:Schema.Literal('rejectWrite'), ...attempt, writeId:Schema.String.check(Schema.isUUID())}),
-  Schema.Struct({action:Schema.Literal('observePin'), ...attempt, pin, revision:Schema.NonEmptyString}),
+  Schema.Struct({
+    action: Schema.Literal('claimWrite'),
+    ...attempt,
+    writeId: Schema.String.check(Schema.isUUID()),
+    release,
+    revision: Schema.NullOr(Schema.NonEmptyString),
+  }),
+  Schema.Struct({
+    action: Schema.Literal('rejectWrite'),
+    ...attempt,
+    writeId: Schema.String.check(Schema.isUUID()),
+  }),
+  Schema.Struct({
+    action: Schema.Literal('observePin'),
+    ...attempt,
+    pin,
+    revision: Schema.NonEmptyString,
+  }),
   Schema.Struct({
     action: Schema.Literal('commit'),
     ...attempt,
@@ -99,7 +114,11 @@ interface IPending {
   intent: IBegin;
   paused: readonly string[];
   verifiedPins?: readonly IPin[];
-  writes?: readonly {writeId:string; placement:string; revision:string|null}[];
+  writes?: readonly {
+    writeId: string;
+    placement: string;
+    revision: string | null;
+  }[];
   observed?: readonly IPin[];
   rejected?: boolean;
 }
@@ -182,7 +201,19 @@ export async function hostedDeployment(props: {
   const serving = readHostedServing(kv);
   const pending = kv.get<IPending>(pendingKey);
   if (command.action === 'read')
-    return { ...serving, pendingAttemptId: pending?.intent.attemptId ?? '', rejected:pending?.rejected === true, repairPins: pending?.observed ?? [], pendingWrites: pending?.writes?.length ?? 0 };
+    return {
+      ...serving,
+      pendingAttemptId: pending?.intent.attemptId ?? '',
+      pendingOrder: pending?.intent.acceptanceOrder ?? 0,
+      rejected: pending?.rejected === true,
+      repairPins: pending?.observed ?? [],
+      outstanding:
+        pending?.intent.modules.filter(m =>
+          pending.writes?.some(
+            write => write.placement === hostedPlacement(m.release),
+          ),
+        ) ?? [],
+    };
   const { attemptId, acceptanceOrder } = command;
   const key = receiptKey(attemptId);
   const stored = kv.get<{ order: number; result: IReceipt }>(key);
@@ -207,13 +238,27 @@ export async function hostedDeployment(props: {
     kv.put(key, { order: acceptanceOrder, result: receipt });
     return result(receipt);
   }
-  const transferring = pending !== undefined && pending.intent.attemptId !== attemptId;
-  if (transferring && !(command.action==='begin' && pending.rejected && !pending.writes?.length && !pending.verifiedPins && acceptanceOrder>pending.intent.acceptanceOrder && kv.get(receiptKey(pending.intent.attemptId)))) throw new Error('hosted-deployment-busy');
+  const transferring =
+    pending !== undefined && pending.intent.attemptId !== attemptId;
+  if (
+    transferring &&
+    !(
+      command.action === 'begin' &&
+      pending.rejected &&
+      !pending.writes?.length &&
+      !pending.verifiedPins &&
+      acceptanceOrder > pending.intent.acceptanceOrder &&
+      kv.get(receiptKey(pending.intent.attemptId))
+    )
+  )
+    throw new Error('hosted-deployment-busy');
   if (command.action === 'begin') {
     if (pending && !transferring) {
       if (!isEqual(pending.intent, command))
         throw new Error('hosted-deployment-conflict');
-      return pending.rejected ? {status:'rejected'} as const : { status: 'ready' } as const;
+      return pending.rejected
+        ? ({ status: 'rejected' } as const)
+        : ({ status: 'ready' } as const);
     }
     validateIntent(command);
     const previouslyPinned = readHostedPins(kv, command.spec.hash);
@@ -241,9 +286,13 @@ export async function hostedDeployment(props: {
       command.modules.map(m => [hostedPlacement(m.release), m]),
     );
     const paused = new Set<string>(pending?.paused);
-    for(const changed of pending?.observed ?? []) {
+    for (const changed of pending?.observed ?? []) {
       const address = hostedPlacement(changed.release);
-      if(serving.pins.some(p=>hostedPlacement(p.release)===address) && !next.has(address)) throw new Error('hosted-deployment-repair-required');
+      if (
+        serving.pins.some(p => hostedPlacement(p.release) === address) &&
+        !next.has(address)
+      )
+        throw new Error('hosted-deployment-repair-required');
     }
     for (const old of serving.pins) {
       const addr = hostedPlacement(old.release);
@@ -265,58 +314,95 @@ export async function hostedDeployment(props: {
       )
         paused.add(hostedPlacement(m.release));
     }
-    kv.put<IPending>(pendingKey, { intent: command, paused: [...paused], observed:pending?.observed ?? [] });
+    kv.put<IPending>(pendingKey, {
+      intent: command,
+      paused: [...paused],
+      observed: pending?.observed ?? [],
+    });
     return { status: 'ready' } as const;
   }
   if (pending?.intent.acceptanceOrder !== acceptanceOrder)
     throw new Error('hosted-deployment-conflict');
-  if(command.action==='claimWrite') {
-    if(pending.verifiedPins) throw new Error('hosted-deployment-conflict');
-    if(pending.rejected) return {status:'rejected'} as const;
-    if(!pending.intent.modules.some(m=>isEqual(m.release,command.release))) throw new Error('hosted-deployment-conflict');
-    const claim={writeId:command.writeId,placement:hostedPlacement(command.release),revision:command.revision};
-    const writes=pending.writes ?? [];
-    const duplicate=writes.find(w=>w.writeId===claim.writeId);
-    if(duplicate && !isEqual(duplicate,claim)) throw new Error('hosted-deployment-conflict');
-    if(!duplicate) kv.put<IPending>(pendingKey,{...pending,writes:[...writes,claim]});
-    return {status:'ready'} as const;
+  if (command.action === 'claimWrite') {
+    if (pending.verifiedPins) throw new Error('hosted-deployment-conflict');
+    if (pending.rejected) return { status: 'rejected' } as const;
+    if (!pending.intent.modules.some(m => isEqual(m.release, command.release)))
+      throw new Error('hosted-deployment-conflict');
+    const claim = {
+      writeId: command.writeId,
+      placement: hostedPlacement(command.release),
+      revision: command.revision,
+    };
+    const writes = pending.writes ?? [];
+    const duplicate = writes.find(w => w.writeId === claim.writeId);
+    if (duplicate && !isEqual(duplicate, claim))
+      throw new Error('hosted-deployment-conflict');
+    if (!duplicate)
+      kv.put<IPending>(pendingKey, { ...pending, writes: [...writes, claim] });
+    return { status: 'ready' } as const;
   }
-  if(command.action==='rejectWrite') {
-    const writes=pending.writes ?? [];
+  if (command.action === 'rejectWrite') {
+    const writes = pending.writes ?? [];
     // A sibling may already have proven this conditional request impossible via newer provider bytes.
-    if(writes.some(w=>w.writeId===command.writeId)) {
-      kv.put<IPending>(pendingKey,{...pending,rejected:true,writes:writes.filter(w=>w.writeId!==command.writeId)});
+    if (writes.some(w => w.writeId === command.writeId)) {
+      kv.put<IPending>(pendingKey, {
+        ...pending,
+        rejected: true,
+        writes: writes.filter(w => w.writeId !== command.writeId),
+      });
     }
-    return {status:'ready'} as const;
+    return { status: 'ready' } as const;
   }
-  if(command.action==='observePin') {
-    if(!pending.intent.modules.some(m=>isEqual(m.release,command.pin.release) && m.buildSha256===command.pin.buildSha256)) throw new Error('hosted-deployment-conflict');
-    const address=hostedPlacement(command.pin.release);
-    const writes=(pending.writes ?? []).filter(w=>w.placement!==address || w.revision===command.revision);
-    const observed=(pending.observed ?? []).filter(p=>hostedPlacement(p.release)!==address);
-    if(!serving.pins.some(p=>isEqual(p,command.pin))) observed.push(command.pin);
-    kv.put<IPending>(pendingKey,{...pending,writes,observed});
-    return {status:'ready'} as const;
+  if (command.action === 'observePin') {
+    if (
+      !pending.intent.modules.some(
+        m =>
+          isEqual(m.release, command.pin.release) &&
+          m.buildSha256 === command.pin.buildSha256,
+      )
+    )
+      throw new Error('hosted-deployment-conflict');
+    const address = hostedPlacement(command.pin.release);
+    const writes = (pending.writes ?? []).filter(
+      w => w.placement !== address || w.revision === command.revision,
+    );
+    const observed = (pending.observed ?? []).filter(
+      p => hostedPlacement(p.release) !== address,
+    );
+    if (!serving.pins.some(p => isEqual(p, command.pin)))
+      observed.push(command.pin);
+    kv.put<IPending>(pendingKey, { ...pending, writes, observed });
+    return { status: 'ready' } as const;
   }
   if (command.action === 'abort') {
-    if (!pending.rejected || pending.verifiedPins || pending.writes?.length) throw new Error('hosted-deployment-busy');
-    const actualServing=serving.pins.map(p=>pending.observed?.find(observed=>hostedPlacement(observed.release)===hostedPlacement(p.release)) ?? p);
-    if(!sameManifest(actualServing,command.pins)) throw new Error('hosted-deployment-conflict');
-    const restored=sameManifest(serving.pins,command.pins);
+    if (!pending.rejected || pending.verifiedPins || pending.writes?.length)
+      throw new Error('hosted-deployment-busy');
+    const actualServing = serving.pins.map(
+      p =>
+        pending.observed?.find(
+          observed =>
+            hostedPlacement(observed.release) === hostedPlacement(p.release),
+        ) ?? p,
+    );
+    if (!sameManifest(actualServing, command.pins))
+      throw new Error('hosted-deployment-conflict');
+    const restored = sameManifest(serving.pins, command.pins);
     const receipt: IReceipt = {
       status: 'complete',
       outcome: 'failed',
       deploymentId: '',
-      reason: restored ? 'The provider rejected a release. The serving deployment was verified.' : 'The provider rejected a release after a partial update. A corrected deployment must reconcile the affected Workers.',
+      reason: restored
+        ? 'The provider rejected a release. The serving deployment was verified.'
+        : 'The provider rejected a release after a partial update. A corrected deployment must reconcile the affected Workers.',
     };
     db.transaction(() => {
-      if(restored) kv.delete(pendingKey);
+      if (restored) kv.delete(pendingKey);
       kv.put(key, { order: acceptanceOrder, result: receipt });
     });
     return result(receipt);
   }
-  if(pending.rejected) return {status:'rejected'} as const;
-  if(pending.writes?.length) throw new Error('hosted-deployment-busy');
+  if (pending.rejected) return { status: 'rejected' } as const;
+  if (pending.writes?.length) throw new Error('hosted-deployment-busy');
   const { pins } = command;
   if (
     !sameManifest(
