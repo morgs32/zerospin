@@ -20,9 +20,7 @@ export function bindAgentRepoNamespace<
 >(
   names: IRepoNameUtils<KEY>,
   namespace: N,
-  resolvePlacement: (
-    key: KEY,
-  ) =>
+  resolvePlacement: (key: KEY) =>
     | {
         getByName(
           name: string,

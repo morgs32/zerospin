@@ -65,8 +65,8 @@ import {
 import { initialize, initializeOwners } from './initialize/initialize.js';
 import {
   hasPendingAgentRetirements,
-  retireAgentSubscriptions,
   retireAgentProducers,
+  retireAgentSubscriptions,
 } from './initialize/retireAgents.js';
 import {
   preflightAcceptedSystemSpec,
