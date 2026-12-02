@@ -56,15 +56,20 @@ const attempt = {
   ),
   acceptanceOrder: VersionSchema,
 };
-const begin = Schema.Struct({
-  action: Schema.Literal('begin'),
+const candidate = {
   ...attempt,
   spec: SystemSpecSchema,
   modules: Schema.Array(moduleIntent),
+};
+const begin = Schema.Struct({ action: Schema.Literal('begin'), ...candidate });
+const inspect = Schema.Struct({
+  action: Schema.Literal('inspect'),
+  ...candidate,
 });
 const deploymentCommand = Schema.Union([
   Schema.Struct({ action: Schema.Literal('read') }),
   begin,
+  inspect,
   Schema.Struct({
     action: Schema.Literal('claimWrite'),
     ...attempt,
@@ -148,7 +153,7 @@ function sameManifest<T extends IModule>(a: readonly T[], b: readonly T[]) {
   );
 }
 
-function validateIntent(command: IBegin) {
+function validateIntent(command: Pick<IBegin, 'spec' | 'modules'>) {
   const { spec, modules } = command;
   if (hashSystemSpec(spec) !== spec.hash) {
     throw new Error('hosted-deployment-invalid');
@@ -183,21 +188,20 @@ export async function hostedDeployment(props: {
   const { db, kv, command, systemId } = props;
   const serving = readHostedServing(kv);
   const pending = kv.get<IPending>(pendingKey);
-  if (command.action === 'read') {
-    return {
-      ...serving,
-      pendingAttemptId: pending?.intent.attemptId ?? '',
-      pendingOrder: pending?.intent.acceptanceOrder ?? 0,
-      rejected: pending?.rejected === true,
-      repairPins: pending?.observed ?? [],
-      outstanding:
-        pending?.intent.modules.filter(m =>
-          pending.writes?.some(
-            write => write.placement === hostedPlacement(m.release),
-          ),
-        ) ?? [],
-    };
-  }
+  const snapshot = () => ({
+    ...serving,
+    pendingAttemptId: pending?.intent.attemptId ?? '',
+    pendingOrder: pending?.intent.acceptanceOrder ?? 0,
+    rejected: pending?.rejected === true,
+    repairPins: pending?.observed ?? [],
+    outstanding:
+      pending?.intent.modules.filter(m =>
+        pending.writes?.some(
+          write => write.placement === hostedPlacement(m.release),
+        ),
+      ) ?? [],
+  });
+  if (command.action === 'read') return snapshot();
   const { attemptId, acceptanceOrder } = command;
   const key = receiptKey(attemptId);
   const stored = kv.get<{ order: number; result: IReceipt }>(key);
@@ -224,6 +228,43 @@ export async function hostedDeployment(props: {
     kv.put(key, { order: acceptanceOrder, result: receipt });
     return result(receipt);
   }
+  if (command.action === 'inspect' || command.action === 'begin') {
+    if (
+      pending?.intent.attemptId === attemptId &&
+      !isEqual(pending.intent, { ...command, action: 'begin' })
+    ) {
+      throw new Error('hosted-deployment-conflict');
+    }
+    validateIntent(command);
+    const pinned = readHostedPins(kv, command.spec.hash);
+    const changedOwner = serving.pins.find(old => {
+      if ('agentName' in old.release) return false;
+      return command.modules.some(
+        m =>
+          isEqual(m.release, old.release) && m.buildSha256 !== old.buildSha256,
+      );
+    });
+    const changedSnapshot =
+      pinned.length > 0 &&
+      !sameManifest(
+        command.modules,
+        pinned.map(({ release, buildSha256 }) => ({ release, buildSha256 })),
+      );
+    if (changedOwner || changedSnapshot) {
+      const receipt: IReceipt = {
+        status: 'complete',
+        outcome: 'failed',
+        deploymentId: '',
+        reason: changedOwner
+          ? 'Cannot change the executable of an accepted owner release.'
+          : 'The submitted executables differ from the accepted pins for this SystemSpec.',
+      };
+      kv.put(key, { order: acceptanceOrder, result: receipt });
+      return result(receipt);
+    }
+    if (command.action === 'inspect')
+      return { status: 'inspected' as const, snapshot: snapshot() };
+  }
   const transferring =
     pending !== undefined && pending.intent.attemptId !== attemptId;
   if (
@@ -241,26 +282,9 @@ export async function hostedDeployment(props: {
   }
   if (command.action === 'begin') {
     if (pending && !transferring) {
-      if (!isEqual(pending.intent, command)) {
-        throw new Error('hosted-deployment-conflict');
-      }
       return pending.rejected
         ? ({ status: 'rejected' } as const)
         : ({ status: 'ready' } as const);
-    }
-    validateIntent(command);
-    const previouslyPinned = readHostedPins(kv, command.spec.hash);
-    if (
-      previouslyPinned.length &&
-      !sameManifest(
-        command.modules,
-        previouslyPinned.map(({ release, buildSha256 }) => ({
-          release,
-          buildSha256,
-        })),
-      )
-    ) {
-      throw new Error('hosted-deployment-pin-conflict');
     }
     const { retained } = Effect.runSync(readAcceptedSystemSpecs(db));
     Effect.runSync(checkSystemSpecCompatibility(command.spec, retained));
@@ -294,7 +318,6 @@ export async function hostedDeployment(props: {
         continue;
       }
       if ('agentName' in old.release) paused.add(addr);
-      else if (m) throw new Error('hosted-owner-release-pin-conflict');
     }
     for (const m of command.modules) {
       if (
