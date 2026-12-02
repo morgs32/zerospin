@@ -5,23 +5,24 @@ import { hashSystemSpec } from '@zerospin/core/system/hashSystemSpec';
 import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
-import { isEqual, mapValues } from 'es-toolkit';
+import { isEqual } from 'es-toolkit';
 
 import {
   hostedPlacement,
   pendingHostedCutoverKey,
-} from './hostedAgentWakeGate.js';
+} from '../hostedAgentWakeGate.js';
 import {
   commitHostedCatalog,
+  getHostedReleases,
   prepareHostedCatalog,
   readHostedPins,
-} from './hostedCatalog.js';
-import { checkAgentSelections } from './registerSystemSpec/checkAgentSelections.js';
-import { checkSystemSpecCompatibility } from './registerSystemSpec/checkSystemSpecCompatibility.js';
-import { readAcceptedSystemSpecs } from './registerSystemSpec/readAcceptedSystemSpecs.js';
-import { recordAgentRetirements } from './registerSystemSpec/recordAgentRetirements.js';
-import { readCurrentSystemSpecHash } from './requireAcceptedSystemSpec.js';
-import type { systemRepoDbConfig } from './systemRepoDbConfig.js';
+} from '../hostedCatalog.js';
+import { checkAgentSelections } from '../registerSystemSpec/checkAgentSelections.js';
+import { checkSystemSpecCompatibility } from '../registerSystemSpec/checkSystemSpecCompatibility.js';
+import { readAcceptedSystemSpecs } from '../registerSystemSpec/readAcceptedSystemSpecs.js';
+import { recordAgentRetirements } from '../registerSystemSpec/recordAgentRetirements.js';
+import { readCurrentSystemSpecHash } from '../requireAcceptedSystemSpec.js';
+import type { systemRepoDbConfig } from '../systemRepoDbConfig.js';
 
 const aggregate = {
   aggregateName: AuthoredNameSchema,
@@ -149,29 +150,10 @@ function sameManifest<T extends IModule>(a: readonly T[], b: readonly T[]) {
 
 function validateIntent(command: IBegin) {
   const { spec, modules } = command;
-  if (hashSystemSpec(spec) !== spec.hash)
+  if (hashSystemSpec(spec) !== spec.hash) {
     throw new Error('hosted-deployment-invalid');
-  const expected: IModule['release'][] = [];
-  mapValues(spec.aggregates, (owner, aggregateName) =>
-    mapValues(owner.releases, ({ version }) =>
-      expected.push({ aggregateName, aggregateVersion: version }),
-    ),
-  );
-  mapValues(spec.services, (owner, serviceName) =>
-    mapValues(owner.releases, ({ version }) =>
-      expected.push({ serviceName, serviceVersion: version }),
-    ),
-  );
-  mapValues(spec.aggregateAgents, (agents, aggregateName) =>
-    mapValues(agents, (selection, agentName) =>
-      expected.push({ aggregateName, agentName, ...selection }),
-    ),
-  );
-  mapValues(spec.serviceAgents, (agents, serviceName) =>
-    mapValues(agents, (selection, agentName) =>
-      expected.push({ serviceName, agentName, ...selection }),
-    ),
-  );
+  }
+  const expected = getHostedReleases(spec);
   const byPlacement = new Map(
     modules.map(m => [hostedPlacement(m.release), m.release]),
   );
@@ -179,8 +161,9 @@ function validateIntent(command: IBegin) {
     byPlacement.size !== modules.length ||
     expected.length !== modules.length ||
     expected.some(r => !isEqual(r, byPlacement.get(hostedPlacement(r))))
-  )
+  ) {
     throw new Error('hosted-deployment-invalid');
+  }
 }
 
 export const decodeHostedDeployment = (input: unknown): ICommand =>
@@ -200,7 +183,7 @@ export async function hostedDeployment(props: {
   const { db, kv, command, systemId } = props;
   const serving = readHostedServing(kv);
   const pending = kv.get<IPending>(pendingKey);
-  if (command.action === 'read')
+  if (command.action === 'read') {
     return {
       ...serving,
       pendingAttemptId: pending?.intent.attemptId ?? '',
@@ -214,6 +197,7 @@ export async function hostedDeployment(props: {
           ),
         ) ?? [],
     };
+  }
   const { attemptId, acceptanceOrder } = command;
   const key = receiptKey(attemptId);
   const stored = kv.get<{ order: number; result: IReceipt }>(key);
@@ -223,13 +207,15 @@ export async function hostedDeployment(props: {
     return { ...receipt, servingOrder, servingDeploymentId, servingAttemptId };
   };
   if (stored) {
-    if (stored.order !== acceptanceOrder)
+    if (stored.order !== acceptanceOrder) {
       throw new Error('hosted-deployment-conflict');
+    }
     return result(stored.result);
   }
   if (acceptanceOrder <= serving.servingOrder) {
-    if (acceptanceOrder === serving.servingOrder)
+    if (acceptanceOrder === serving.servingOrder) {
       throw new Error('hosted-deployment-conflict');
+    }
     const receipt: IReceipt = {
       status: 'complete',
       outcome: 'superseded',
@@ -250,12 +236,14 @@ export async function hostedDeployment(props: {
       acceptanceOrder > pending.intent.acceptanceOrder &&
       kv.get(receiptKey(pending.intent.attemptId))
     )
-  )
+  ) {
     throw new Error('hosted-deployment-busy');
+  }
   if (command.action === 'begin') {
     if (pending && !transferring) {
-      if (!isEqual(pending.intent, command))
+      if (!isEqual(pending.intent, command)) {
         throw new Error('hosted-deployment-conflict');
+      }
       return pending.rejected
         ? ({ status: 'rejected' } as const)
         : ({ status: 'ready' } as const);
@@ -271,8 +259,9 @@ export async function hostedDeployment(props: {
           buildSha256,
         })),
       )
-    )
+    ) {
       throw new Error('hosted-deployment-pin-conflict');
+    }
     const { retained } = Effect.runSync(readAcceptedSystemSpecs(db));
     Effect.runSync(checkSystemSpecCompatibility(command.spec, retained));
     Effect.runSync(
@@ -291,8 +280,9 @@ export async function hostedDeployment(props: {
       if (
         serving.pins.some(p => hostedPlacement(p.release) === address) &&
         !next.has(address)
-      )
+      ) {
         throw new Error('hosted-deployment-repair-required');
+      }
     }
     for (const old of serving.pins) {
       const addr = hostedPlacement(old.release);
@@ -300,8 +290,9 @@ export async function hostedDeployment(props: {
       if (
         isEqual(m?.release, old.release) &&
         m?.buildSha256 === old.buildSha256
-      )
+      ) {
         continue;
+      }
       if ('agentName' in old.release) paused.add(addr);
       else if (m) throw new Error('hosted-owner-release-pin-conflict');
     }
@@ -311,8 +302,9 @@ export async function hostedDeployment(props: {
         !serving.pins.some(
           old => hostedPlacement(old.release) === hostedPlacement(m.release),
         )
-      )
+      ) {
         paused.add(hostedPlacement(m.release));
+      }
     }
     kv.put<IPending>(pendingKey, {
       intent: command,
@@ -321,13 +313,17 @@ export async function hostedDeployment(props: {
     });
     return { status: 'ready' } as const;
   }
-  if (pending?.intent.acceptanceOrder !== acceptanceOrder)
+  if (pending?.intent.acceptanceOrder !== acceptanceOrder) {
     throw new Error('hosted-deployment-conflict');
+  }
   if (command.action === 'claimWrite') {
     if (pending.verifiedPins) throw new Error('hosted-deployment-conflict');
     if (pending.rejected) return { status: 'rejected' } as const;
-    if (!pending.intent.modules.some(m => isEqual(m.release, command.release)))
+    if (
+      !pending.intent.modules.some(m => isEqual(m.release, command.release))
+    ) {
       throw new Error('hosted-deployment-conflict');
+    }
     const claim = {
       writeId: command.writeId,
       placement: hostedPlacement(command.release),
@@ -335,10 +331,12 @@ export async function hostedDeployment(props: {
     };
     const writes = pending.writes ?? [];
     const duplicate = writes.find(w => w.writeId === claim.writeId);
-    if (duplicate && !isEqual(duplicate, claim))
+    if (duplicate && !isEqual(duplicate, claim)) {
       throw new Error('hosted-deployment-conflict');
-    if (!duplicate)
+    }
+    if (!duplicate) {
       kv.put<IPending>(pendingKey, { ...pending, writes: [...writes, claim] });
+    }
     return { status: 'ready' } as const;
   }
   if (command.action === 'rejectWrite') {
@@ -360,8 +358,9 @@ export async function hostedDeployment(props: {
           isEqual(m.release, command.pin.release) &&
           m.buildSha256 === command.pin.buildSha256,
       )
-    )
+    ) {
       throw new Error('hosted-deployment-conflict');
+    }
     const address = hostedPlacement(command.pin.release);
     const writes = (pending.writes ?? []).filter(
       w => w.placement !== address || w.revision === command.revision,
@@ -369,14 +368,16 @@ export async function hostedDeployment(props: {
     const observed = (pending.observed ?? []).filter(
       p => hostedPlacement(p.release) !== address,
     );
-    if (!serving.pins.some(p => isEqual(p, command.pin)))
+    if (!serving.pins.some(p => isEqual(p, command.pin))) {
       observed.push(command.pin);
+    }
     kv.put<IPending>(pendingKey, { ...pending, writes, observed });
     return { status: 'ready' } as const;
   }
   if (command.action === 'abort') {
-    if (!pending.rejected || pending.verifiedPins || pending.writes?.length)
+    if (!pending.rejected || pending.verifiedPins || pending.writes?.length) {
       throw new Error('hosted-deployment-busy');
+    }
     const actualServing = serving.pins.map(
       p =>
         pending.observed?.find(
@@ -384,8 +385,9 @@ export async function hostedDeployment(props: {
             hostedPlacement(observed.release) === hostedPlacement(p.release),
         ) ?? p,
     );
-    if (!sameManifest(actualServing, command.pins))
+    if (!sameManifest(actualServing, command.pins)) {
       throw new Error('hosted-deployment-conflict');
+    }
     const restored = sameManifest(serving.pins, command.pins);
     const receipt: IReceipt = {
       status: 'complete',
@@ -409,13 +411,15 @@ export async function hostedDeployment(props: {
       pending.intent.modules,
       pins.map(({ release, buildSha256 }) => ({ release, buildSha256 })),
     )
-  )
+  ) {
     throw new Error('hosted-deployment-conflict');
+  }
   const reused =
     serving.specHash === pending.intent.spec.hash &&
     sameManifest(serving.pins, pins);
-  if (pending.verifiedPins && !sameManifest(pending.verifiedPins, pins))
+  if (pending.verifiedPins && !sameManifest(pending.verifiedPins, pins)) {
     throw new Error('hosted-deployment-conflict');
+  }
   const prepared = reused
     ? undefined
     : await Effect.runPromise(
@@ -435,8 +439,9 @@ export async function hostedDeployment(props: {
   if (prepared && !pending.verifiedPins) {
     db.transaction(tx => {
       const current = kv.get<IPending>(pendingKey);
-      if (!isEqual(current, pending))
+      if (!isEqual(current, pending)) {
         throw new Error('hosted-deployment-conflict');
+      }
       const previous = prepared.registration?.previous;
       if (previous) recordAgentRetirements(tx, previous, prepared.spec);
       kv.put<IPending>(pendingKey, { ...pending, verifiedPins: pins });
@@ -453,8 +458,9 @@ export async function hostedDeployment(props: {
     if (
       current?.intent.attemptId !== attemptId ||
       (!reused && !sameManifest(current.verifiedPins ?? [], pins))
-    )
+    ) {
       throw new Error('hosted-deployment-conflict');
+    }
     if (prepared) {
       // Retirement was journaled before contacting the Chains. Publish the catalog with its serving order.
       commitHostedCatalog(tx, kv, {

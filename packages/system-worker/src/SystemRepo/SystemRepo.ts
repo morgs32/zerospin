@@ -61,7 +61,7 @@ import { hasAggregate } from './hasAggregate/hasAggregate.js';
 import {
   decodeHostedDeployment,
   hostedDeployment,
-} from './hostedDeployment.js';
+} from './hostedDeployment/hostedDeployment.js';
 import { initialize, initializeOwners } from './initialize/initialize.js';
 import {
   hasPendingAgentRetirements,

@@ -50,7 +50,7 @@ import {
 import {
   decodeHostedDeployment,
   hostedDeployment,
-} from '../../src/SystemRepo/hostedDeployment.ts';
+} from '../../src/SystemRepo/hostedDeployment/hostedDeployment.ts';
 import { consumeSessionWebSocketTicket } from '../../src/SystemRepo/sessionWebSocketTickets/consumeSessionWebSocketTicket.ts';
 import {
   sessionAdmissionFamily,

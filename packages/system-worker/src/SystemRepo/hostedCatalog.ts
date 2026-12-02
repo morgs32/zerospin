@@ -54,6 +54,31 @@ const pin = Schema.Struct({
 export type IHostedReleasePin = typeof pin.Type;
 export type IHostedReleaseScope = typeof HostedReleaseScopeSchema.Type;
 
+export function getHostedReleases(spec: ISystemSpec) {
+  const releases: IHostedReleaseScope['release'][] = [];
+  mapValues(spec.aggregates, (owner, aggregateName) =>
+    mapValues(owner.releases, ({ version }) =>
+      releases.push({ aggregateName, aggregateVersion: version }),
+    ),
+  );
+  mapValues(spec.services, (owner, serviceName) =>
+    mapValues(owner.releases, ({ version }) =>
+      releases.push({ serviceName, serviceVersion: version }),
+    ),
+  );
+  mapValues(spec.aggregateAgents, (agents, aggregateName) =>
+    mapValues(agents, (selection, agentName) =>
+      releases.push({ aggregateName, agentName, ...selection }),
+    ),
+  );
+  mapValues(spec.serviceAgents, (agents, serviceName) =>
+    mapValues(agents, (selection, agentName) =>
+      releases.push({ serviceName, agentName, ...selection }),
+    ),
+  );
+  return releases;
+}
+
 function releaseKey(release: IHostedReleaseScope['release']) {
   const owner = getOwnerReleaseBindingName(release);
   return 'agentName' in release
@@ -120,27 +145,7 @@ export const prepareHostedCatalog = Effect.fn(
   if (hashSystemSpec(spec) !== spec.hash) {
     return yield* makeZerospinError('system-spec-hash-mismatch');
   }
-  const required = new Set<string>();
-  mapValues(spec.services, (owner, serviceName) =>
-    mapValues(owner.releases, ({ version }) =>
-      required.add(releaseKey({ serviceName, serviceVersion: version })),
-    ),
-  );
-  mapValues(spec.aggregates, (owner, aggregateName) =>
-    mapValues(owner.releases, ({ version }) =>
-      required.add(releaseKey({ aggregateName, aggregateVersion: version })),
-    ),
-  );
-  mapValues(spec.serviceAgents, (agents, serviceName) =>
-    mapValues(agents, (selection, agentName) =>
-      required.add(releaseKey({ serviceName, agentName, ...selection })),
-    ),
-  );
-  mapValues(spec.aggregateAgents, (agents, aggregateName) =>
-    mapValues(agents, (selection, agentName) =>
-      required.add(releaseKey({ aggregateName, agentName, ...selection })),
-    ),
-  );
+  const required = new Set(getHostedReleases(spec).map(releaseKey));
   const { acceptedPins } = yield* readAcceptedSystemSpecs(db);
   const ownerReleases: IOwnerReleaseIdentity[] = [];
   for (const entry of pins) {
