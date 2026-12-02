@@ -5,8 +5,6 @@ import * as Effect from 'effect/Effect';
 import { bindRepoNamespace } from '../makeDORepo/bindRepoNamespace.js';
 import type { IRepoNameUtils } from '../makeDORepo/makeRepoNameUtils.js';
 
-import './hostedInstanceRouting.js';
-
 type AgentAddress = ({ aggregateName: string } | { serviceName: string }) & {
   agentName: string;
 };
