@@ -47,6 +47,7 @@ jobs:
     uses: ./.github/workflows/ci-commit.yml
     secrets:
       NX_CLOUD_ACCESS_TOKEN: ${{ secrets.NX_CLOUD_ACCESS_TOKEN }}
+      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
     with:
       commit: ${{ matrix.commit }}
 

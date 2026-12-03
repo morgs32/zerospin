@@ -1,7 +1,12 @@
 name: Publish npm alpha
 
 on:
+  # Recover alpha.14 from the original tested main-push tarballs.
+  workflow_dispatch:
   workflow_call:
+    secrets:
+      NPM_TOKEN:
+        required: true
     inputs:
       commit:
         required: true
@@ -12,17 +17,19 @@ permissions:
   actions: read
 
 env:
+  RELEASE_COMMIT: ${{ github.event_name == 'workflow_dispatch' && 'ae8c15e223249147a6f3ee5dba487ebe1d21c74c' || inputs.commit }}
+  ARTIFACT_RUN: ${{ github.event_name == 'workflow_dispatch' && '46908191863' || github.run_id }}
   REGISTRY: https://registry.npmjs.org/
 
 jobs:
   stage-and-verify:
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     environment: npm-alpha
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.commit }}
+          ref: ${{ env.RELEASE_COMMIT }}
           persist-credentials: false
       - uses: ./.github/actions/release-tools
         with:
@@ -30,8 +37,8 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           github-token: ${{ github.token }}
-          run-id: ${{ github.run_id }}
-          name: alpha-${{ inputs.commit }}
+          run-id: ${{ env.ARTIFACT_RUN }}
+          name: alpha-${{ env.RELEASE_COMMIT }}
           path: ${{ runner.temp }}/alpha
       - name: Stage original tarballs
         env:
@@ -50,7 +57,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.commit }}
+          ref: ${{ env.RELEASE_COMMIT }}
           persist-credentials: false
       - uses: ./.github/actions/release-tools
         with:
@@ -58,8 +65,8 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           github-token: ${{ github.token }}
-          run-id: ${{ github.run_id }}
-          name: alpha-${{ inputs.commit }}
+          run-id: ${{ env.ARTIFACT_RUN }}
+          name: alpha-${{ env.RELEASE_COMMIT }}
           path: ${{ runner.temp }}/alpha
       - name: Advance and confirm alpha tags
         env:
