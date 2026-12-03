@@ -24,6 +24,7 @@ import * as Schema from 'effect/Schema';
 
 import { checkAdmission } from '../checkAdmission.js';
 import { getSystemSpec } from '../getSystemSpec/getSystemSpec.js';
+import type { IAgentCatalogSelection } from '../SystemRepo/getAcceptedSystemSpec/getAcceptedSystemSpec.js';
 import { getInstanceSystemId } from '../workerConfiguration/getInstanceSystemId.js';
 import { readAuthoredWorkerConfig } from '../workerConfiguration/workerConfiguration.js';
 
@@ -117,6 +118,7 @@ export const validateReleaseAdmission = Effect.fn('validateReleaseAdmission')(
       | IEncodedCommand<IAggregateCommand | IServiceCommand>
       | typeof DirectSystemAggregateCommandSchema.Type
       | typeof DirectSystemServiceCommandSchema.Type,
+    activeProducer?: IAgentCatalogSelection,
   ) {
     const bindingName = getOwnerReleaseBindingName(command);
     const release = env[bindingName];
@@ -124,13 +126,28 @@ export const validateReleaseAdmission = Effect.fn('validateReleaseAdmission')(
     const serviceWorker = env.ZEROSPIN_HOSTED_SERVICE_DISPATCH ?? release;
     // A staged executor can already answer RPC while its release is still unpublished.
     const registered =
-      !aggregate && env.ZEROSPIN_HOSTED_SERVICE_DISPATCH
-        ? yield* getSystemSpec(getInstanceSystemId(), {
-            serviceName: command.serviceName,
-            serviceVersion: command.serviceVersion,
-          })
-        : undefined;
-    if (registered && !aggregate) {
+      activeProducer !== undefined
+        ? yield* Effect.promise(() =>
+            env.SYSTEM_REPO.getByName('system').getAcceptedSystemSpec(
+              activeProducer,
+            ),
+          ).pipe(
+            Effect.flatMap(readRpcEnvelope),
+            Effect.flatMap(spec =>
+              spec === null
+                ? Effect.fail(
+                    makeZerospinError('command-admission-grant-invalid'),
+                  )
+                : Effect.succeed(spec),
+            ),
+          )
+        : !aggregate && env.ZEROSPIN_HOSTED_SERVICE_DISPATCH
+          ? yield* getSystemSpec(getInstanceSystemId(), {
+              serviceName: command.serviceName,
+              serviceVersion: command.serviceVersion,
+            })
+          : undefined;
+    if (registered && (!aggregate || command.kind === 'agent')) {
       yield* checkAdmissionGrant(command, registered);
     }
     const validate = aggregate
@@ -158,7 +175,7 @@ export const validateReleaseAdmission = Effect.fn('validateReleaseAdmission')(
       } else {
         yield* validateNativeServiceAdmission(command, local.system);
       }
-      return undefined;
+      return registered;
     }
     const result = yield* Effect.tryPromise({
       try: validate,

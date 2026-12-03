@@ -154,6 +154,12 @@ export class ServiceAgentVersionRepo extends makeMigratableDORepo(
     });
   }
 
+  finishEnrollment() {
+    return this.#config.managedRuntime.runPromise(
+      this.#enrollment.finish.pipe(effect => makeWorkerRpcEnvelope(effect)),
+    );
+  }
+
   getNodeSnapshot(): Promise<
     IRpcEnvelope<
       Extract<IAgentNodeSnapshot, { serviceVersion: number }>,

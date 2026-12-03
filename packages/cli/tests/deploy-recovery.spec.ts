@@ -1090,13 +1090,29 @@ it.each(['ready', 'stale version', 'wrong owner', 'older serving layout'])(
     systemApi.getExecutingWorkerVersion.mockReturnValue(
       Effect.succeed(versionId),
     );
+    const initializing = Promise.withResolvers<void>();
+    const activated = Promise.withResolvers<void>();
     systemApi.initialize.mockImplementation(() =>
-      Effect.sync(() => {
+      Effect.promise(async () => {
         calls.push('initialize');
+        initializing.resolve();
+        await activated.promise;
       }),
     );
 
-    const result = await runDeployment(Effect.result(deployWranglerFn()));
+    let completed = false;
+    const deploying = runDeployment(Effect.result(deployWranglerFn())).then(
+      result => {
+        completed = true;
+        return result;
+      },
+    );
+    if (state === 'ready') {
+      await initializing.promise;
+      expect(completed).toBe(false);
+    }
+    activated.resolve();
+    const result = await deploying;
     if (state === 'older serving layout') {
       expect(result).toMatchObject({
         failure: { code: 'zerospin-deployment-preflight-rejected' },

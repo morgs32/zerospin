@@ -19,7 +19,7 @@ import type {
   IExpectedAgentInstallation,
 } from '@zerospin/system-worker/agentNodeRepo/agentNodeRuntimeTypes';
 import type { IWakeRegistry } from '@zerospin/system-worker/makeWakeRegistry/makeWakeRegistry';
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
@@ -74,10 +74,7 @@ export function makeAgentNodeRuntime<
   source: SOURCE | undefined;
   storage: IAgentNodeStorage<SOURCE, R>;
   wakeRegistry: IWakeRegistry;
-  transitionProducer(
-    agentVersion: number,
-    active: boolean,
-  ): Effect.Effect<void, E, R>;
+  activateAgentVersion(agentVersion: number): Effect.Effect<void, E, R>;
   captureSnapshot(): Effect.Effect<
     IAgentNodeHead<SOURCE> & { resources: readonly IEncodedResourceShape[] },
     E,
@@ -181,10 +178,6 @@ export function makeAgentNodeRuntime<
           .run();
       }
       enrolled = false;
-      yield* props.transitionProducer(
-        state.agentVersion,
-        state.status !== 'stopping',
-      );
       if (state.status === 'stopping') {
         db.update(schema.initializationState)
           .set({ status: 'stopped' })
@@ -207,56 +200,72 @@ export function makeAgentNodeRuntime<
         return;
       }
       const { agentVersion } = state;
-      const snapshot = yield* props.captureSnapshot();
-      if (!matches(snapshot.source)) {
-        return yield* makeZerospinError('agent-node-source-version-mismatch');
-      }
-      yield* makeTx('AgentNodeRepo.installSnapshot')(function* (tx) {
-        const current = readState(tx);
-        if (
-          current?.agentVersion !== agentVersion ||
-          current.status !== 'initializing' ||
-          !isCurrent(current)
-        ) {
-          return yield* makeZerospinError('agent-node-checkpoint-conflict');
+      // A matching head records the completed snapshot transaction across RPC retries.
+      const head = storage.readHead();
+      if (!head || !matches(head.source)) {
+        const snapshot = yield* props.captureSnapshot();
+        if (!matches(snapshot.source)) {
+          return yield* makeZerospinError('agent-node-source-version-mismatch');
         }
-        const installation = yield* Effect.exit(
-          withSavepoint({
-            tx,
-            program: ({ tx }) =>
-              Effect.sync(() =>
-                materialization.install(tx, snapshot.resources),
-              ),
-          }),
-        );
-        if (Exit.isFailure(installation)) {
-          const error = installation.cause.reasons.find(
-            reason =>
-              Cause.isDieReason(reason) &&
-              reason.defect instanceof AgentWakeDeadlineError,
-          );
-          if (error === undefined || !Cause.isDieReason(error)) {
-            return yield* Effect.failCause(installation.cause);
+        yield* makeTx('AgentNodeRepo.installSnapshot')(function* (tx) {
+          const current = readState(tx);
+          if (
+            current?.agentVersion !== agentVersion ||
+            current.status !== 'initializing' ||
+            !isCurrent(current)
+          ) {
+            return yield* makeZerospinError('agent-node-checkpoint-conflict');
           }
-          tx.update(schema.initializationState)
-            .set({
-              status: 'initializationFailed',
-              error: String(error.defect),
-            })
-            .run();
-          return;
-        }
-        storage.writeHead(tx, snapshot);
-        const installed = yield* tables.initializationState.encodeRow({
-          singletonId: 1,
-          agentVersion,
-          binding: Schema.decodeUnknownSync(Schema.Json)(binding),
-          status: 'ready',
-          error: null,
-          materializedTables: materialization.definitions,
-        });
-        tx.update(schema.initializationState).set(installed).run();
-      })(db);
+          const installation = yield* Effect.exit(
+            withSavepoint({
+              tx,
+              program: ({ tx }) =>
+                Effect.sync(() =>
+                  materialization.install(tx, snapshot.resources),
+                ),
+            }),
+          );
+          if (Exit.isFailure(installation)) {
+            const error = installation.cause.reasons.find(
+              reason =>
+                Cause.isDieReason(reason) &&
+                reason.defect instanceof AgentWakeDeadlineError,
+            );
+            if (error === undefined || !Cause.isDieReason(error)) {
+              return yield* Effect.failCause(installation.cause);
+            }
+            tx.update(schema.initializationState)
+              .set({
+                status: 'initializationFailed',
+                error: String(error.defect),
+              })
+              .run();
+            return;
+          }
+          storage.writeHead(tx, snapshot);
+          const installed = yield* tables.initializationState.encodeRow({
+            singletonId: 1,
+            agentVersion,
+            binding: Schema.decodeUnknownSync(Schema.Json)(binding),
+            status: 'initializing',
+            error: null,
+            materializedTables: materialization.definitions,
+          });
+          tx.update(schema.initializationState).set(installed).run();
+        })(db);
+      }
+      const pending = readState();
+      if (!isCurrent(pending) || pending?.status !== 'initializing') return;
+      yield* props.activateAgentVersion(agentVersion);
+      db.update(schema.initializationState)
+        .set({ status: 'ready' })
+        .where(
+          and(
+            eq(schema.initializationState.agentVersion, agentVersion),
+            eq(schema.initializationState.status, 'initializing'),
+          ),
+        )
+        .run();
       enrolled = false;
     },
   );
@@ -411,7 +420,7 @@ export function makeAgentNodeRuntime<
           false,
           state?.status === 'stopping' ? state.agentVersion : undefined,
         );
-        yield* install();
+        yield* install().pipe(advanceGate.withPermits(1));
       }
       yield* advance().pipe(advanceGate.withPermits(1));
     }),
@@ -434,6 +443,8 @@ export function makeAgentNodeRuntime<
           return yield* makeZerospinError('agent-node-deployment-pending');
         }
         yield* scheduleInstallation(retryFailed, removedAgentVersion).pipe(
+          Effect.andThen(install()),
+          advanceGate.withPermits(1),
           Effect.ensuring(wakeRegistry.reconcile().pipe(Effect.orDie)),
         );
         return readState()?.error ?? null;

@@ -7,21 +7,19 @@ import * as Schema from 'effect/Schema';
 
 import { agentNodeProducerDbConfig } from './agentNodeProducerDbConfig.js';
 
-const AgentNodeProducerTransitionSchema = Schema.Struct({
+const AgentNodeVersionSchema = Schema.Struct({
   agentName: Schema.NonEmptyString,
   agentVersion: VersionSchema,
-  active: Schema.Boolean,
 });
 
-export type IAgentNodeProducerTransition =
-  typeof AgentNodeProducerTransitionSchema.Type;
+export type IAgentNodeVersion = typeof AgentNodeVersionSchema.Type;
 
 /** Repeating the same transition preserves every command admitted since it committed. */
 export const transitionAgentNodeProducerTx = makeTx(
   'AgentNodeProducer.transition',
-)(function* (tx: ITx, input: IAgentNodeProducerTransition) {
-  const { agentName, agentVersion, active } = yield* Schema.decodeUnknownEffect(
-    AgentNodeProducerTransitionSchema,
+)(function* (tx: ITx, input: IAgentNodeVersion, active: boolean) {
+  const { agentName, agentVersion } = yield* Schema.decodeUnknownEffect(
+    AgentNodeVersionSchema,
   )(input, { onExcessProperty: 'error' });
   const table = agentNodeProducerDbConfig.schema.agentNodeProducers;
   const previous = tx

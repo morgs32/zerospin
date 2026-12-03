@@ -27,10 +27,10 @@ import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
 
-import { readActiveProducerPosition } from '../agentNodeProducer/agentNodeProducerPosition.js';
+import { readActiveAgentProducer } from '../agentNodeProducer/agentNodeProducerPosition.js';
 import {
   transitionAgentNodeProducerTx,
-  type IAgentNodeProducerTransition,
+  type IAgentNodeVersion,
 } from '../agentNodeProducer/transitionAgentNodeProducerTx.js';
 import type { IAggregateReplayAdapterRequest } from '../aggregateReplayAdapter/AggregateReplayAdapterRequestSchema.js';
 import {
@@ -908,9 +908,17 @@ export class AggregateChain
     );
   }
 
-  transitionAgentNodeProducer(props: IAgentNodeProducerTransition) {
+  activateAgentVersion(props: IAgentNodeVersion) {
     return runWorkerPromise(
-      transitionAgentNodeProducerTx(this.db, props).pipe(effect =>
+      transitionAgentNodeProducerTx(this.db, props, true).pipe(effect =>
+        makeWorkerRpcEnvelope(effect),
+      ),
+    );
+  }
+
+  retireAgentVersion(props: IAgentNodeVersion) {
+    return runWorkerPromise(
+      transitionAgentNodeProducerTx(this.db, props, false).pipe(effect =>
         makeWorkerRpcEnvelope(effect),
       ),
     );
@@ -947,18 +955,28 @@ export class AggregateChain
           }),
         )(props, { onExcessProperty: 'error' });
         yield* this.#finalizeCommandOutbox.producerLease;
-        const lastPushIndex = yield* readActiveProducerPosition(
+        const { lastPushIndex, agentName, agentVersion } =
+          yield* readActiveAgentProducer(
+            this.db,
+            decoded.source.agentName,
+            decoded.command.agentVersion,
+          );
+        const registered =
+          decoded.pushIndex === lastPushIndex + 1
+            ? yield* validateReleaseAdmission(decoded.command, {
+                aggregateName: this.key.aggregateName,
+                agentName,
+                agentVersion,
+              })
+            : undefined;
+        return yield* admitAggregateAgentCommandTx(
           this.db,
-          decoded.source.agentName,
-          decoded.command.agentVersion,
-        );
-        if (decoded.pushIndex === lastPushIndex + 1) {
-          yield* validateReleaseAdmission(decoded.command);
-        }
-        return yield* admitAggregateAgentCommandTx(this.db, {
-          ...decoded,
-          key: this.key,
-        }).pipe(
+          {
+            ...decoded,
+            key: this.key,
+          },
+          registered,
+        ).pipe(
           Effect.ensuring(this.#finalizeCommandOutbox.wake().pipe(Effect.exit)),
         );
       }).pipe(Effect.scoped, effect => makeWorkerRpcEnvelope(effect)),

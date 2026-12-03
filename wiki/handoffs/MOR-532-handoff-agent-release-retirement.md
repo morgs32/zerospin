@@ -1,5 +1,7 @@
 # Agent release retirement and admission retries
 
+**December 3 decision.** [MOR-578](https://linear.app/morganatwork/issue/MOR-578) is the canonical spec. Each installing Agent Node activates its version after committing its snapshot. Until activation commits, its Chain admits valid pushes under the previously accepted grant. Promotion completes when every affected Chain has committed activation.
+
 2026-11-28 · Planning follow-up to [MOR-532](https://linear.app/morganatwork/issue/MOR-532).
 
 **Decision recorded in [MOR-532](https://linear.app/morganatwork/issue/MOR-532).** Registration permanently retires a removed or replaced Agent version. The current SystemSpec hash identifies the selection after restart. Each Chain admits the prior version until its own producer transition commits. The notes below record the earlier proposal.

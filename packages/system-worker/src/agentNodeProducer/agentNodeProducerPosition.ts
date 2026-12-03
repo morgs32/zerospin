@@ -8,8 +8,8 @@ import { agentNodeProducerDbConfig } from './agentNodeProducerDbConfig.js';
 const table = agentNodeProducerDbConfig.schema.agentNodeProducers;
 
 /** Admission and acknowledgement use the installed version even for repeated positions. */
-export const readActiveProducerPosition = Effect.fn(
-  'AgentNodeProducer.readActivePosition',
+export const readActiveAgentProducer = Effect.fn(
+  'AgentNodeProducer.readActive',
 )(function* (tx: Pick<ITx, 'select'>, agentName: string, agentVersion: number) {
   const producer = tx
     .select()
@@ -22,7 +22,11 @@ export const readActiveProducerPosition = Effect.fn(
   ) {
     return yield* makeZerospinError('agent-node-producer-version-conflict');
   }
-  return producer.lastPushIndex;
+  return {
+    agentName: producer.agentName,
+    agentVersion: producer.agentVersion,
+    lastPushIndex: producer.lastPushIndex,
+  };
 });
 
 /** The Chain appends the admitted command and advances this position in one transaction. */

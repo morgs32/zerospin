@@ -551,10 +551,9 @@ it('replays an ordinary payment continuation across independently pinned Aggrega
   const agentVersion = 1;
   expect(
     (
-      await chain.transitionAgentNodeProducer({
+      await chain.activateAgentVersion({
         agentName,
         agentVersion,
-        active: true,
       })
     ).result._tag,
   ).toBe('Success');

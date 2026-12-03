@@ -61,7 +61,7 @@ Agent must exceed every previously selected version. Declaring an inactive
 version leaves it available for future selection.
 
 Each AggregateChain or ServiceChain admits pushes from its locally installed
-`agentVersion` until its producer transition commits. An earlier version may
+`agentVersion` until its local `activateAgentVersion` or `retireAgentVersion` transaction commits. The installing Node activates after committing its snapshot and checkpoint. Deployment waits for every affected Chain to confirm activation. An earlier version may
 still append after registration and before that transition. The Chain checks
 the installed version even on a covered retry. A fresh append advances
 `pushIndex` in the same transaction. Replacement and removal preserve previously

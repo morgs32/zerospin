@@ -6,10 +6,9 @@ import { makeZerospinError } from '@zerospin/error';
 
 import {
   acknowledgeAgentNodeCommand,
-  readActiveProducerPosition,
+  readActiveAgentProducer,
 } from '../agentNodeProducer/agentNodeProducerPosition.js';
 import { checkAdmissionGrant } from '../ownerOperations/admissionGrant.js';
-import { readExecutingSystemSpec } from '../workerConfiguration/workerConfiguration.js';
 
 import { appendServiceCommand } from './appendServiceCommand.js';
 import type { serviceChainDbConfig } from './serviceChainDbConfig.js';
@@ -37,7 +36,7 @@ export const admitServiceAgentCommandTx = makeTx(
     return yield* makeZerospinError('service-command-producer-mismatch');
   }
   const { agentVersion } = command;
-  const lastPushIndex = yield* readActiveProducerPosition(
+  const { lastPushIndex } = yield* readActiveAgentProducer(
     tx,
     source.agentName,
     agentVersion,
@@ -48,7 +47,10 @@ export const admitServiceAgentCommandTx = makeTx(
   if (pushIndex !== lastPushIndex + 1) {
     return yield* makeZerospinError('service-agent-producer-index-mismatch');
   }
-  yield* checkAdmissionGrant(command, registered ?? readExecutingSystemSpec());
+  if (!registered) {
+    return yield* makeZerospinError('command-admission-grant-invalid');
+  }
+  yield* checkAdmissionGrant(command, registered);
   yield* appendServiceCommand(tx, command);
   acknowledgeAgentNodeCommand(tx, source.agentName, pushIndex);
   return { agentVersion, acknowledgedPushIndex: pushIndex };
