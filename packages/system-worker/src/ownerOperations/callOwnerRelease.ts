@@ -74,7 +74,7 @@ export const callOwnerRelease = Effect.fn('callOwnerRelease')(function* <
           {
             method: 'POST',
             body: serialize(request),
-            signal,
+            signal: routed ? null : signal,
             headers,
           },
         ),

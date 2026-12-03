@@ -190,9 +190,8 @@ export class AggregateChain
         aggregateName,
         aggregateVersion,
       });
-      const service: unknown =
-        (await openHostedOwner({ aggregateName, aggregateVersion })) ??
-        Reflect.get(this.env, name);
+      const routed = openHostedOwner({ aggregateName, aggregateVersion });
+      const service: unknown = (await routed) ?? Reflect.get(this.env, name);
       if (!isOwnerReleaseFetcher(service)) {
         throw makeZerospinError({
           code: 'aggregate-replay-adapter-source-unavailable',
@@ -205,7 +204,11 @@ export class AggregateChain
             PREPARE_AGGREGATE_REPLAY_PATH,
             'https://owner-release.internal',
           ),
-          { method: 'POST', body: serialize(request), signal },
+          {
+            method: 'POST',
+            body: serialize(request),
+            signal: routed ? null : signal,
+          },
         ),
       );
       if (!response.ok) {

@@ -5,6 +5,7 @@ import type { IServiceOriginalCommandReceiver } from '../ServiceVersionRepo/type
 
 import type { IOwnerReleaseWorkerBinding } from './ownerReleaseWorkerBindings.js';
 
+/** RPC can transfer a Request; the caller retains its AbortSignal for the operation deadline. */
 interface IOwnerReleaseFetcher {
   fetch(request: Request): Promise<Response>;
 }

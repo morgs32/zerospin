@@ -134,7 +134,7 @@ export const prepareServiceReplayInput = Effect.fn(
           {
             method: 'POST',
             body: serialize(sourceRequest),
-            signal,
+            signal: routed ? null : signal,
             ...(hosted
               ? {
                   headers: {
