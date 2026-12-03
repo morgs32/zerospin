@@ -73,7 +73,7 @@ After catching up, the Node scans due wakes. Inside each wake transaction it del
 
 A successful callback commits wake consumption, the original command inputs for optimistic replay and the frozen outbox entries together. Admission acknowledgment removes the delivery. Confirmed selected history removes the optimistic input by command ID, even on an empty delta or owner refusal. Pending inputs replay in producer order against the current confirmed view. These acknowledgments can arrive in either order.
 
-Each fresh Agent VersionRepo imports the exact owner release's resources. The final page supplies the inclusive checkpoint for its owner VersionChain subscription. If it covers 120, the first eligible command is 121. Each Agent Node separately installs its selected resources, snapshot checkpoint and ready state before running wakes. [Checkpointed Agent initialization](../../../docs/content/handbook/checkpointed-agent-initialization.md)
+Each fresh Agent VersionRepo imports the exact owner release's resources. The final page supplies the inclusive checkpoint for its owner VersionChain subscription. If it covers 120, the first eligible command is 121. Each Agent Node commits its selected resources, snapshot checkpoint and wake schedule before activating its version on the owner Chain. [Checkpointed Agent initialization](../../../docs/content/handbook/checkpointed-agent-initialization.md)
 
 Before checking due wakes, the Node reads the published index of its exact owner VersionChain with `getEvaluatedCommandPage({ afterIndex: 0, maxIndex: 0 })`. It catches up through that index from the Agent VersionChain. If the owner has published a cancellation at 41 and the Agent VersionChain is still at 40, the due wake waits for the selected change at 41. Commands published after the captured index can still race with the wake.
 
@@ -92,7 +92,7 @@ Replacing or removing a selected version permanently retires it for future
 selection. Restoring that Agent's behavior requires a higher version. The
 Agent Node Repo clears retired materialization, pending wakes and outstanding
 deliveries. Each AggregateChain or ServiceChain switches admission when
-`transitionAgentNodeProducer` commits locally. Until then a delayed push from
+`activateAgentVersion` or `retireAgentVersion` commits locally. SystemRepo retains each installation until the Node confirms activation and records the predecessor subscription for cleanup. Until then a delayed push from
 the former version can still append. Afterward even a covered retry from that
 version fails. Admission of the next `pushIndex` advances the installed
 version's checkpoint in the append transaction.

@@ -1,14 +1,14 @@
 import type { EncodedAgentAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { ITx } from '@zerospin/core/drizzle/types';
+import type { ISystemSpec } from '@zerospin/core/system/types';
 import { makeZerospinError } from '@zerospin/error';
 
 import {
   acknowledgeAgentNodeCommand,
-  readActiveProducerPosition,
+  readActiveAgentProducer,
 } from '../agentNodeProducer/agentNodeProducerPosition.js';
 import { checkAdmissionGrant } from '../ownerOperations/admissionGrant.js';
-import { readExecutingSystemSpec } from '../workerConfiguration/workerConfiguration.js';
 
 import type { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
 import { appendAggregateCommand } from './appendAggregateCommand.js';
@@ -29,6 +29,7 @@ export const admitAggregateAgentCommandTx = makeTx(
     command: typeof EncodedAgentAggregateCommandSchema.Type;
     key: { systemId: string; aggregateName: string; aggregateId: string };
   },
+  registered?: ISystemSpec,
 ) {
   const { source, pushIndex, command, key } = props;
   if (
@@ -42,7 +43,7 @@ export const admitAggregateAgentCommandTx = makeTx(
     return yield* makeZerospinError('aggregate-producer-binding-invalid');
   }
   const { agentVersion } = props.command;
-  const lastPushIndex = yield* readActiveProducerPosition(
+  const { lastPushIndex } = yield* readActiveAgentProducer(
     tx,
     source.agentName,
     agentVersion,
@@ -53,7 +54,10 @@ export const admitAggregateAgentCommandTx = makeTx(
   if (pushIndex !== lastPushIndex + 1) {
     return yield* makeZerospinError('aggregate-agent-producer-index-invalid');
   }
-  yield* checkAdmissionGrant(command, readExecutingSystemSpec());
+  if (!registered) {
+    return yield* makeZerospinError('command-admission-grant-invalid');
+  }
+  yield* checkAdmissionGrant(command, registered);
   yield* appendAggregateCommand(tx, command);
   acknowledgeAgentNodeCommand(tx, source.agentName, pushIndex);
   return { agentVersion, acknowledgedPushIndex: pushIndex };

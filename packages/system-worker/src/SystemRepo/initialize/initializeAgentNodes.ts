@@ -2,22 +2,22 @@ import type { IDb } from '@zerospin/core/drizzle/types';
 import type { ISystemSpec } from '@zerospin/core/system/types';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError } from '@zerospin/error';
-import { asc, eq, or } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
+import * as Exit from 'effect/Exit';
 import * as Schedule from 'effect/Schedule';
 
 import type { IExpectedAgentInstallation } from '../../agentNodeRepo/agentNodeRuntimeTypes.js';
-import { aggregateAgentNodeRepoMigratableDORepoConfig } from '../../AggregateAgentNodeRepo/aggregateAgentNodeRepoMigratableDORepoConfig.js';
 import { getAggregateAgentNodeRepo } from '../../AggregateAgentNodeRepo/getAggregateAgentNodeRepo.js';
+import type { IRecoveryRegistry } from '../../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { getServiceAgentNodeRepo } from '../../ServiceAgentNodeRepo/getServiceAgentNodeRepo.js';
-import { serviceAgentNodeRepoMigratableDORepoConfig } from '../../ServiceAgentNodeRepo/serviceAgentNodeRepoMigratableDORepoConfig.js';
-import { highestSelectedAgentVersions } from '../registerSystemSpec/checkAgentSelections.js';
-import { readAcceptedSystemSpecs } from '../registerSystemSpec/readAcceptedSystemSpecs.js';
+import {
+  installationPrefix,
+  type IAgentInstallation,
+} from '../registerSystemSpec/recordAgentInstallations.js';
 import { requireCurrentSystemSpec } from '../requireAcceptedSystemSpec.js';
-import { systemRepoDbConfig } from '../systemRepoDbConfig.js';
+import type { systemRepoDbConfig } from '../systemRepoDbConfig.js';
 
-type IAggregateNodeKey = Parameters<typeof getAggregateAgentNodeRepo>[0]['key'];
-type IServiceNodeKey = Parameters<typeof getServiceAgentNodeRepo>[0]['key'];
+import { acknowledgeAgentRetirements } from './retireAgents.js';
 
 /** Resolve a fresh Node stub on retry. Cloudflare can assign the new SystemRepo before the Node. */
 const initializeNode = Effect.fn('SystemRepo.initializeNode')(function* <E>(
@@ -31,23 +31,12 @@ const initializeNode = Effect.fn('SystemRepo.initializeNode')(function* <E>(
   binding: IExpectedAgentInstallation,
   retryFailed: boolean,
   checkCurrentSelection: ReturnType<typeof requireCurrentSystemSpec>,
-  removedAgentVersion: number | undefined,
-  kv: DurableObjectStorage['kv'],
-  stoppedVersionKey: string,
 ) {
-  // A later deployment may retire the private binding after the Node confirms
-  // its producer transition. A re-added installation always has a higher version.
-  if (
-    removedAgentVersion !== undefined &&
-    kv.get<number>(stoppedVersionKey) === removedAgentVersion
-  ) {
-    return null;
-  }
   const attempt = Effect.gen(function* () {
     const node = yield* getRepo;
     yield* checkCurrentSelection;
     return yield* Effect.promise(() =>
-      node.initialize(retryFailed, binding, removedAgentVersion),
+      node.initialize(retryFailed, binding),
     ).pipe(
       Effect.catchDefect(error =>
         error instanceof Error &&
@@ -71,146 +60,80 @@ const initializeNode = Effect.fn('SystemRepo.initializeNode')(function* <E>(
         error.code === 'agent-node-deployment-pending',
     }),
   );
-  if (error === null && removedAgentVersion !== undefined) {
-    yield* checkCurrentSelection;
-    kv.put(stoppedVersionKey, removedAgentVersion);
-  }
   return error;
 });
 
-/** Initialize every selected Agent and retained Node Repo, stopping installations whose declarations were deleted. */
+/** Finish the installations frozen by catalog selection and release each predecessor subscription for cleanup. */
 export const initializeAgentNodes = Effect.fn(
   'SystemRepo.initializeAgentNodes',
 )(function* (props: {
   systemId: string;
   db: IDb<typeof systemRepoDbConfig>;
   kv: DurableObjectStorage['kv'];
+  recoveryRegistry: Pick<IRecoveryRegistry, 'hold'>;
   retryFailed?: boolean;
   system: ISystemSpec;
 }) {
   const { db, systemId, system } = props;
   const checkCurrentSelection = requireCurrentSystemSpec(db, system.hash);
   yield* checkCurrentSelection;
-  const serviceNodes = new Map<string, IServiceNodeKey>();
-  const aggregateNodes = new Map<string, IAggregateNodeKey>();
-  const aggregates = db
-    .select()
-    .from(systemRepoDbConfig.schema.aggregates)
-    .orderBy(
-      asc(systemRepoDbConfig.schema.aggregates.aggregateName),
-      asc(systemRepoDbConfig.schema.aggregates.aggregateId),
-    )
-    .all();
-
-  const serviceKeys = Object.entries(system.serviceAgents).flatMap(
-    ([serviceName, agents]) =>
-      Object.keys(agents).map(agentName => ({
-        systemId,
-        serviceName,
-        agentName,
-      })),
+  const pending = Array.from(
+    props.kv.list<IAgentInstallation>({ prefix: installationPrefix }),
   );
-  for (const key of serviceKeys) {
-    const name =
-      yield* serviceAgentNodeRepoMigratableDORepoConfig.nameUtils.makeName(key);
-    serviceNodes.set(name, key);
-  }
-  for (const aggregate of aggregates) {
-    const agents = system.aggregateAgents[aggregate.aggregateName] ?? {};
-    for (const agentName of Object.keys(agents)) {
-      const key = { systemId, ...aggregate, agentName };
-      const name =
-        yield* aggregateAgentNodeRepoMigratableDORepoConfig.nameUtils.makeName(
-          key,
+  const errors = yield* Effect.forEach(
+    pending,
+    ([key, installation]) =>
+      Effect.gen(function* () {
+        const { agentName, agentVersion } = installation;
+        const service = 'serviceName' in installation;
+        const binding = service
+          ? { serviceVersion: installation.serviceVersion, agentVersion }
+          : { aggregateVersion: installation.aggregateVersion, agentVersion };
+        const node = service
+          ? getServiceAgentNodeRepo({
+              key: {
+                systemId,
+                serviceName: installation.serviceName,
+                agentName,
+              },
+            })
+          : getAggregateAgentNodeRepo({
+              key: {
+                systemId,
+                aggregateName: installation.aggregateName,
+                aggregateId: installation.aggregateId,
+                agentName,
+              },
+            });
+        const error = yield* initializeNode(
+          node,
+          binding,
+          props.retryFailed ?? false,
+          checkCurrentSelection,
         );
-      aggregateNodes.set(name, key);
-    }
-  }
-
-  const registeredNodes = db
-    .select()
-    .from(systemRepoDbConfig.schema.repos)
-    .where(
-      or(
-        eq(systemRepoDbConfig.schema.repos.repoType, 'AggregateAgentNodeRepo'),
-        eq(systemRepoDbConfig.schema.repos.repoType, 'ServiceAgentNodeRepo'),
-      ),
-    )
-    .orderBy(asc(systemRepoDbConfig.schema.repos.repoName))
-    .all();
-  for (const registration of registeredNodes) {
-    if (registration.repoType === 'AggregateAgentNodeRepo') {
-      const key =
-        yield* aggregateAgentNodeRepoMigratableDORepoConfig.nameUtils.parseName(
-          registration.repoName,
-        );
-      if (key.systemId !== systemId) {
-        return yield* makeZerospinError('agent-owner-unavailable');
-      }
-      aggregateNodes.set(registration.repoName, key);
-    } else if (registration.repoType === 'ServiceAgentNodeRepo') {
-      const key =
-        yield* serviceAgentNodeRepoMigratableDORepoConfig.nameUtils.parseName(
-          registration.repoName,
-        );
-      if (key.systemId !== systemId) {
-        return yield* makeZerospinError('agent-owner-unavailable');
-      }
-      serviceNodes.set(registration.repoName, key);
-    }
-  }
-
-  // Only removals need retained selections. All instances of an Aggregate share
-  // one owner-scoped Agent version, so read and index its history once per initialization.
-  const removedVersions = yield* Effect.cached(
-    readAcceptedSystemSpecs(db).pipe(
-      Effect.map(({ retained }) => ({
-        aggregates: highestSelectedAgentVersions(
-          retained.map(spec => spec.aggregateAgents),
-        ),
-        services: highestSelectedAgentVersions(
-          retained.map(spec => spec.serviceAgents),
-        ),
-      })),
-    ),
+        if (error !== null) return `${JSON.stringify(installation)}: ${error}`;
+        yield* checkCurrentSelection;
+        const retireSubscriptions = db.transaction(tx => {
+          const retired = acknowledgeAgentRetirements(
+            tx,
+            installation,
+            agentVersion - 1,
+            props.kv,
+          );
+          props.kv.delete(key);
+          return retired;
+        });
+        if (retireSubscriptions) {
+          yield* props.recoveryRegistry.hold('retireAgentSubscriptions');
+        }
+        return null;
+      }).pipe(Effect.exit),
+    { concurrency: 8 },
   );
-
   const failures: string[] = [];
-  for (const [repoName, key] of serviceNodes) {
-    const binding =
-      system.serviceAgents[key.serviceName]?.[key.agentName] ?? null;
-    const error = yield* initializeNode(
-      getServiceAgentNodeRepo({ key }),
-      binding,
-      props.retryFailed ?? false,
-      checkCurrentSelection,
-      binding === null
-        ? (yield* removedVersions).services
-            .get(key.serviceName)
-            ?.get(key.agentName)
-        : undefined,
-      props.kv,
-      'stopped-ServiceAgentNodeRepo:' + repoName,
-    );
-    if (error !== null) failures.push(`${key.agentName}: ${error}`);
-  }
-  for (const [repoName, key] of aggregateNodes) {
-    const binding =
-      system.aggregateAgents[key.aggregateName]?.[key.agentName] ?? null;
-    const error = yield* initializeNode(
-      getAggregateAgentNodeRepo({ key }),
-      binding,
-      props.retryFailed ?? false,
-      checkCurrentSelection,
-      binding === null
-        ? (yield* removedVersions).aggregates
-            .get(key.aggregateName)
-            ?.get(key.agentName)
-        : undefined,
-      props.kv,
-      'stopped-AggregateAgentNodeRepo:' + repoName,
-    );
-    if (error !== null) failures.push(`${key.agentName}: ${error}`);
+  for (const result of errors) {
+    if (Exit.isFailure(result)) return yield* Effect.failCause(result.cause);
+    if (result.value !== null) failures.push(result.value);
   }
   return failures;
 });

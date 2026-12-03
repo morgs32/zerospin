@@ -155,6 +155,12 @@ export class AggregateAgentVersionRepo extends makeMigratableDORepo(
     });
   }
 
+  finishEnrollment() {
+    return this.#config.managedRuntime.runPromise(
+      this.#enrollment.finish.pipe(effect => makeWorkerRpcEnvelope(effect)),
+    );
+  }
+
   getNodeSnapshot(): Promise<
     IRpcEnvelope<
       Extract<IAgentNodeSnapshot, { aggregateVersion: number }>,

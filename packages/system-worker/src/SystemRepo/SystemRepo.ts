@@ -51,7 +51,10 @@ import {
   runWorkerPromise,
 } from '../workerConfiguration/workerConfiguration.js';
 
-import { getAcceptedSystemSpec } from './getAcceptedSystemSpec/getAcceptedSystemSpec.js';
+import {
+  getAcceptedSystemSpec,
+  type IAgentCatalogSelection,
+} from './getAcceptedSystemSpec/getAcceptedSystemSpec.js';
 import { getAggregateIds } from './getAggregateIds/getAggregateIds.js';
 import { getRepoRegistrations } from './getRepoRegistrations/getRepoRegistrations.js';
 import { handleFetch } from './handleFetch/handleFetch.js';
@@ -736,7 +739,10 @@ export class SystemRepo extends SystemRepoBase {
 
   /** Read the current SystemSpec, an exact hash, or retained declarations for a Service release. */
   getAcceptedSystemSpec(
-    selection?: string | { serviceName: string; serviceVersion: number },
+    selection?:
+      | string
+      | IAgentCatalogSelection
+      | { serviceName: string; serviceVersion: number },
   ) {
     return runWorkerPromise(
       getAcceptedSystemSpec({ db: this.db, selection }).pipe(effect =>

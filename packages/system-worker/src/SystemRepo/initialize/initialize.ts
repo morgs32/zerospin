@@ -69,7 +69,7 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
       ),
       { concurrency: 1 },
     );
-    yield* retireAgentProducers(props.db, systemId);
+    yield* retireAgentProducers(props.db, systemId, props.kv, system);
     if (hasPendingAgentRetirements(props.db)) {
       yield* recoveryRegistry.hold('retireAgentSubscriptions');
     }

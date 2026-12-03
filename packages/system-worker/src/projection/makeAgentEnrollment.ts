@@ -5,6 +5,7 @@ import { makeZerospinError, type IZerospinErrorJson } from '@zerospin/error';
 import type { IRpcEnvelope } from '@zerospin/logger';
 import type { AnySQLiteColumn } from 'drizzle-orm/sqlite-core';
 import * as Effect from 'effect/Effect';
+import * as Semaphore from 'effect/Semaphore';
 
 import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import {
@@ -28,25 +29,27 @@ export function makeAgentEnrollment<R>(props: {
   const { db, recoveryRegistry } = props;
   const name = 'initializeAgentProjection';
   const ready = () => readBranchImport(db).acknowledged;
-  recoveryRegistry.register(
-    name,
-    Effect.gen(function* () {
-      if (ready()) return;
-      yield* recoveryRegistry.hold(name);
-      const enrolled = yield* Effect.promise(props.advance).pipe(
-        Effect.flatMap(readRpcEnvelope),
-      );
-      if (!enrolled) return;
-      db.transaction(tx => {
-        tx.update(resourceBranchDbConfig.schema.branchImport)
-          .set({ acknowledged: true })
-          .run();
-        tx.delete(resourceBranchDbConfig.schema.resourceChangeIndex).run();
-      });
-      yield* recoveryRegistry.release(name);
-    }),
-  );
+  const enrollment = Semaphore.makeUnsafe(1);
+  const advance = Effect.gen(function* () {
+    if (ready()) return;
+    yield* recoveryRegistry.hold(name);
+    const enrolled = yield* Effect.promise(props.advance).pipe(
+      Effect.flatMap(readRpcEnvelope),
+    );
+    if (!enrolled) return;
+    db.transaction(tx => {
+      tx.update(resourceBranchDbConfig.schema.branchImport)
+        .set({ acknowledged: true })
+        .run();
+      tx.delete(resourceBranchDbConfig.schema.resourceChangeIndex).run();
+    });
+    yield* recoveryRegistry.release(name);
+  }).pipe(enrollment.withPermits(1));
+  recoveryRegistry.register(name, advance);
   return {
+    finish: Effect.gen(function* () {
+      while (!ready()) yield* advance;
+    }),
     start: () => (ready() ? Effect.void : recoveryRegistry.hold(name)),
     importOwnerPage: Effect.fn('AgentVersionRepo.importOwnerPage')(function* (
       cursor: IResourceBranchCursor | null,

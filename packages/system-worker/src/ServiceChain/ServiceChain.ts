@@ -21,10 +21,10 @@ import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
 
-import { readActiveProducerPosition } from '../agentNodeProducer/agentNodeProducerPosition.js';
+import { readActiveAgentProducer } from '../agentNodeProducer/agentNodeProducerPosition.js';
 import {
   transitionAgentNodeProducerTx,
-  type IAgentNodeProducerTransition,
+  type IAgentNodeVersion,
 } from '../agentNodeProducer/transitionAgentNodeProducerTx.js';
 import { admitRecordedCommandFromServiceChain } from '../commandOperations/admitRecordedCommand.js';
 import { makeCommandDeliveryQueue } from '../commandOperations/makeCommandDeliveryQueue.js';
@@ -767,9 +767,17 @@ export class ServiceChain
     );
   }
 
-  transitionAgentNodeProducer(props: IAgentNodeProducerTransition) {
+  activateAgentVersion(props: IAgentNodeVersion) {
     return runWorkerPromise(
-      transitionAgentNodeProducerTx(this.db, props).pipe(effect =>
+      transitionAgentNodeProducerTx(this.db, props, true).pipe(effect =>
+        makeWorkerRpcEnvelope(effect),
+      ),
+    );
+  }
+
+  retireAgentVersion(props: IAgentNodeVersion) {
+    return runWorkerPromise(
+      transitionAgentNodeProducerTx(this.db, props, false).pipe(effect =>
         makeWorkerRpcEnvelope(effect),
       ),
     );
@@ -797,11 +805,12 @@ export class ServiceChain
           }),
         );
         yield* this.#executeCommandOutbox.producerLease;
-        const lastPushIndex = yield* readActiveProducerPosition(
-          this.db,
-          props.source.agentName,
-          props.command.agentVersion,
-        );
+        const { lastPushIndex, agentName, agentVersion } =
+          yield* readActiveAgentProducer(
+            this.db,
+            props.source.agentName,
+            props.command.agentVersion,
+          );
         if (props.pushIndex > lastPushIndex + 1) {
           return yield* makeZerospinError(
             'service-agent-producer-index-mismatch',
@@ -809,7 +818,11 @@ export class ServiceChain
         }
         const registered =
           props.pushIndex === lastPushIndex + 1
-            ? yield* validateReleaseAdmission(props.command)
+            ? yield* validateReleaseAdmission(props.command, {
+                serviceName: this.key.serviceName,
+                agentName,
+                agentVersion,
+              })
             : undefined;
         return yield* admitServiceAgentCommandTx(
           this.db,

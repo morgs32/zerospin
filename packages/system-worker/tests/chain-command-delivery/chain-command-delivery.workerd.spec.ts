@@ -1496,10 +1496,9 @@ it('separates Node and recorded Aggregate admissions and rejects malformed RPC i
   ).toBe('Failure');
   expect(
     (
-      await source.transitionAgentNodeProducer({
+      await source.activateAgentVersion({
         agentName: 'background',
         agentVersion: 1,
-        active: true,
       })
     ).result._tag,
   ).toBe('Success');

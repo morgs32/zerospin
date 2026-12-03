@@ -18,6 +18,7 @@ import {
 import { checkAgentSelections } from './checkAgentSelections.js';
 import { checkSystemSpecCompatibility } from './checkSystemSpecCompatibility.js';
 import { readAcceptedSystemSpecs } from './readAcceptedSystemSpecs.js';
+import { recordAgentInstallations } from './recordAgentInstallations.js';
 import { recordAgentRetirements } from './recordAgentRetirements.js';
 
 /** Compare all immutable facts before retaining one complete accepted SystemSpec. */
@@ -111,7 +112,8 @@ export const registerSystemSpecTx = makeTx('SystemRepo.registerSystemSpecTx')(
         .values(row)
         .run();
     }
-    if (previous) recordAgentRetirements(tx, previous, spec);
+    recordAgentInstallations(tx, kv, previous, spec);
+    if (previous) recordAgentRetirements(tx, kv, previous, spec);
     const current = systemRepoDbConfig.schema.currentSystemSpec;
     tx.insert(current)
       .values({ singletonId: 1, currentSystemSpecHash: spec.hash })

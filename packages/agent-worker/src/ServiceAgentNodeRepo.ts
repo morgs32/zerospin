@@ -106,6 +106,9 @@ export class ServiceAgentNodeRepo extends makeMigratableDORepo(
       agentNodeOperation(
         Effect.gen({ self: this }, function* () {
           const repo = yield* getSnapshotRepo({ key: this.#sourceKey });
+          yield* Effect.promise(() => repo.finishEnrollment()).pipe(
+            Effect.flatMap(readRpcEnvelope),
+          );
           return yield* Effect.promise(() => repo.getNodeSnapshot()).pipe(
             Effect.flatMap(readRpcEnvelope),
           );
@@ -133,22 +136,31 @@ export class ServiceAgentNodeRepo extends makeMigratableDORepo(
           ).pipe(Effect.flatMap(readRpcEnvelope));
         }),
       ),
-    transitionProducer: (agentVersion, active) =>
+    activateAgentVersion: agentVersion =>
       agentNodeOperation(
         Effect.gen({ self: this }, function* () {
+          const catalog = this.env.SYSTEM_REPO.getByName('system');
+          const accepted = yield* Effect.promise(() =>
+            catalog.getAcceptedSystemSpec(),
+          ).pipe(Effect.flatMap(readRpcEnvelope));
+          if (
+            accepted?.serviceAgents[this.key.serviceName]?.[this.key.agentName]
+              ?.agentVersion !== agentVersion
+          ) {
+            return yield* makeZerospinError(
+              'agent-node-producer-version-conflict',
+            );
+          }
           const chain = yield* getChain({
             key: {
               systemId: this.key.systemId,
               serviceName: this.key.serviceName,
             },
           });
-          yield* Effect.promise(() =>
-            chain.transitionAgentNodeProducer({
-              agentName: this.key.agentName,
-              agentVersion,
-              active,
-            }),
-          ).pipe(Effect.flatMap(readRpcEnvelope));
+          const version = { agentName: this.key.agentName, agentVersion };
+          yield* Effect.promise(() => chain.activateAgentVersion(version)).pipe(
+            Effect.flatMap(readRpcEnvelope),
+          );
         }),
       ),
     admit: delivery =>
