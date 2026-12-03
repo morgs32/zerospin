@@ -190,8 +190,8 @@ export class AggregateChain
         aggregateName,
         aggregateVersion,
       });
-      const routed = openHostedOwner({ aggregateName, aggregateVersion });
-      const service: unknown = (await routed) ?? Reflect.get(this.env, name);
+      using routed = await openHostedOwner({ aggregateName, aggregateVersion });
+      const service: unknown = routed ?? Reflect.get(this.env, name);
       if (!isOwnerReleaseFetcher(service)) {
         throw makeZerospinError({
           code: 'aggregate-replay-adapter-source-unavailable',

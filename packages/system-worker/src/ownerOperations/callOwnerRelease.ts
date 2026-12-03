@@ -10,7 +10,8 @@ import * as Schema from 'effect/Schema';
 
 import {
   isOwnerReleaseFetcher,
-  openHostedOwner,
+  acquireHostedOwner,
+  finishOwnerCall,
 } from './hostedInstanceRouting.js';
 
 /** Call authored code on the release that owns it, using the local runner when colocated. */
@@ -34,10 +35,8 @@ export const callOwnerRelease = Effect.fn('callOwnerRelease')(function* <
     'serviceName' in release
       ? Reflect.get(env, 'ZEROSPIN_HOSTED_SERVICE_DISPATCH')
       : undefined;
-  const routed = openHostedOwner(release);
-  const binding: unknown = routed
-    ? yield* Effect.promise(() => routed)
-    : (hosted ?? Reflect.get(env, name));
+  const routed = yield* acquireHostedOwner(release);
+  const binding: unknown = routed ?? hosted ?? Reflect.get(env, name);
   const localRepoBinding =
     'aggregateName' in release
       ? 'AGGREGATE_VERSION_REPO'
@@ -47,7 +46,7 @@ export const callOwnerRelease = Effect.fn('callOwnerRelease')(function* <
     props.executionBuildId === undefined &&
     Reflect.get(env, localRepoBinding) !== undefined
   ) {
-    return yield* local;
+    return local;
   }
   if (!isOwnerReleaseFetcher(binding)) {
     return yield* makeZerospinError('owner-operation-binding-unavailable');
@@ -99,7 +98,7 @@ export const callOwnerRelease = Effect.fn('callOwnerRelease')(function* <
             Effect.fail(makeZerospinError('owner-operation-call-timeout')),
         }),
       );
-  return yield* Schema.decodeUnknownEffect(response)(result, {
+  const decoded = yield* Schema.decodeUnknownEffect(response)(result, {
     onExcessProperty: 'error',
   }).pipe(
     mapParseError({
@@ -107,4 +106,5 @@ export const callOwnerRelease = Effect.fn('callOwnerRelease')(function* <
       prefix: 'Invalid owner operation response',
     }),
   );
-});
+  return Effect.succeed(decoded);
+}, finishOwnerCall);

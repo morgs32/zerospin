@@ -14,6 +14,7 @@ import { System } from '@zerospin/core/system/System';
 import { makeZerospinError } from '@zerospin/error';
 import {
   captureTelemetry,
+  emptyTelemetryBatch,
   type ISpanLinkRecord,
   type ITelemetryBatch,
 } from '@zerospin/logger';
@@ -27,7 +28,7 @@ import {
   runInDurableObject,
   SELF,
 } from 'cloudflare:test';
-import { env } from 'cloudflare:workers';
+import { env, RpcStub, RpcTarget, withEnv } from 'cloudflare:workers';
 import { inArray } from 'drizzle-orm';
 import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
@@ -42,6 +43,11 @@ import { aggregateActorVersionRepoNameUtils } from '../../src/AggregateActorVers
 import { AggregateApi } from '../../src/AggregateApi/AggregateApi.ts';
 import { getNativeSystemApi } from '../../src/getNativeSystemApi/getNativeSystemApi.ts';
 import { makeRpcApi, rpcMethod } from '../../src/makeRpcApi/makeRpcApi.ts';
+import { callOwnerRelease } from '../../src/ownerOperations/callOwnerRelease.ts';
+import {
+  acquireHostedOwner,
+  withHostedOwner,
+} from '../../src/ownerOperations/hostedInstanceRouting.ts';
 import { WorkerTelemetryLive } from '../../src/repoServices/WorkerTelemetryLive.ts';
 import { makeWorkerRpcEnvelope } from '../../src/runWorkerInvocation/runWorkerInvocation.ts';
 import { ServiceActorVersionRepo } from '../../src/ServiceActorVersionRepo/ServiceActorVersionRepo.ts';
@@ -133,6 +139,100 @@ it('reports a native API callback defect with its method name and original error
 });
 
 describe('Native typed SystemApi', () => {
+  const release = { serviceName: 'reservations', serviceVersion: 1 };
+  const page = { rows: [], checkpoint: null };
+  class Repo extends RpcTarget {
+    readPage() {
+      return {
+        result: { _tag: 'Success', success: page },
+        telemetry: emptyTelemetryBatch(),
+      };
+    }
+  }
+  class Owner extends RpcTarget {
+    fetch() {
+      return new Response('owner response');
+    }
+    getServiceVersionRepo() {
+      return new Repo();
+    }
+  }
+  async function withOwnerStub(
+    run: (original: RpcStub<Owner>) => Promise<void>,
+  ) {
+    using original = new RpcStub(new Owner());
+    // Retain this exact stub to verify explicit disposal independent of garbage collection.
+    await withEnv(
+      {
+        ...env,
+        ZEROSPIN_HOSTED_INSTANCE_ROUTING: { openOwner: async () => original },
+      },
+      () => run(original),
+    );
+  }
+
+  it('disposes a hosted owner while its response body and child repo remain usable', () =>
+    withOwnerStub(async original => {
+      const returned = await withHostedOwner(release, async owner => ({
+        response: await owner.fetch(new Request('https://owner.test/')),
+        repo: await owner.getServiceVersionRepo({
+          ...release,
+          systemId: getInstanceSystemId(),
+        }),
+      }));
+      if (!returned) throw new Error('Expected a routed owner.');
+      using repo = returned.repo as typeof returned.repo & Disposable;
+      await expect(async () => await original.fetch()).rejects.toThrow(
+        /dispos/i,
+      );
+      expect(await returned.response.text()).toBe('owner response');
+      expect((await repo.readPage(null)).result).toEqual({
+        _tag: 'Success',
+        success: page,
+      });
+    }));
+
+  it('disposes a hosted owner when the scoped operation fails', () =>
+    withOwnerStub(async original => {
+      const exit = await Effect.runPromiseExit(
+        Effect.scoped(
+          Effect.gen(function* () {
+            yield* acquireHostedOwner(release);
+            return yield* Effect.fail('owner operation failed');
+          }),
+        ),
+      );
+      expect(Exit.isFailure(exit)).toBe(true);
+      await expect(async () => await original.fetch()).rejects.toThrow(
+        /dispos/i,
+      );
+    }));
+
+  it('keeps a colocated owner operation in its caller scope', async () => {
+    let released = false;
+    const local = Effect.acquireRelease(Effect.succeed('local'), () =>
+      Effect.sync(() => {
+        released = true;
+      }),
+    );
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const value = yield* callOwnerRelease({
+            env: { SERVICE_VERSION_REPO: {} },
+            release,
+            local,
+            request: {},
+            response: Schema.String,
+          });
+          expect(value).toBe('local');
+          expect(released).toBe(false);
+        }),
+      ),
+    );
+    expect(released).toBe(true);
+  });
+
   it('selects exact release methods over one authenticated HTTP batch per call', async () => {
     const seed = getNativeSystemApi(getInstanceSystemId());
     await Effect.runPromise(seed.acceptSystemSpec());

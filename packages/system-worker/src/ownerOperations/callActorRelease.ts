@@ -16,7 +16,10 @@ import * as Effect from 'effect/Effect';
 import { getInstanceSystemId } from '../workerConfiguration/getInstanceSystemId.js';
 import { readAuthoredWorkerConfig } from '../workerConfiguration/workerConfiguration.js';
 
-import { openHostedOwner } from './hostedInstanceRouting.js';
+import {
+  acquireHostedOwner,
+  finishOwnerCall,
+} from './hostedInstanceRouting.js';
 import type { IOwnerReleaseWorkerBinding } from './ownerReleaseWorkerBindings.js';
 
 /** Use the exact release binding, or the native runtime when dev co-locates the release. */
@@ -34,17 +37,15 @@ export const callActorRelease = Effect.fn('callActorRelease')(function* <
 }) {
   const { release, local, remote } = props;
   const bindingName = getOwnerReleaseBindingName(release);
-  const hosted = openHostedOwner(release);
-  const worker = hosted
-    ? yield* Effect.promise(() => hosted)
-    : env[bindingName];
+  const hosted = yield* acquireHostedOwner(release);
+  const worker = hosted ?? env[bindingName];
   if (worker !== undefined) {
     const envelope = yield* Effect.tryPromise({
       try: () => remote(worker, getInstanceSystemId()),
       catch: error =>
         ensureZerospinError({ code: 'actor-release-unavailable', error }),
     });
-    return yield* readRpcEnvelope(envelope);
+    return Effect.succeed(yield* readRpcEnvelope(envelope));
   }
 
   const authored = readAuthoredWorkerConfig();
@@ -55,5 +56,5 @@ export const callActorRelease = Effect.fn('callActorRelease')(function* <
   if (authored === undefined || namespace === undefined) {
     return yield* makeZerospinError('actor-release-unavailable');
   }
-  return yield* local.pipe(Effect.provideService(System, authored.system));
-});
+  return local.pipe(Effect.provideService(System, authored.system));
+}, finishOwnerCall);

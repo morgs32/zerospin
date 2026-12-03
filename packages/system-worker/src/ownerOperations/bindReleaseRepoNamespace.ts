@@ -11,7 +11,7 @@ import * as Schema from 'effect/Schema';
 import { bindRepoNamespace } from '../makeDORepo/bindRepoNamespace.js';
 import type { IRepoNameUtils } from '../makeDORepo/makeRepoNameUtils.js';
 
-import { openHostedOwner } from './hostedInstanceRouting.js';
+import { withHostedOwner } from './hostedInstanceRouting.js';
 import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
 
 import type { IOwnerReleaseWorkerBinding } from './ownerReleaseWorkerBindings.js';
@@ -41,7 +41,7 @@ export function bindReleaseRepoNamespace<
     (bindingName, key) => {
       const worker = env[bindingName];
       return worker === undefined
-        ? openHostedOwner(key)?.then(owner => open(owner, key))
+        ? withHostedOwner(key, owner => open(owner, key))
         : open(worker, key);
     },
     openHosted,

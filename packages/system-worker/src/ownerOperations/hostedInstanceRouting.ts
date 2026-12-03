@@ -1,5 +1,6 @@
 import type { IOwnerRelease } from '@zerospin/core/system/ownerReleaseDeployment';
 import { env } from 'cloudflare:workers';
+import * as Effect from 'effect/Effect';
 
 import type { IServiceOriginalCommandReceiver } from '../ServiceVersionRepo/types.js';
 
@@ -23,7 +24,8 @@ export function isOwnerReleaseFetcher(
 }
 
 // The trusted Instance also delivers original commands to the owner's ServiceVersionRepo.
-interface HostedOwner extends IOwnerReleaseWorkerBinding, IOwnerReleaseFetcher {
+interface HostedOwner
+  extends Disposable, IOwnerReleaseWorkerBinding, IOwnerReleaseFetcher {
   getServiceVersionRepo(
     key: Parameters<IOwnerReleaseWorkerBinding['getServiceVersionRepo']>[0],
   ): Promise<
@@ -61,17 +63,47 @@ declare global {
   }
 }
 
+function ownerKey(release: IOwnerRelease): IOwnerRelease {
+  return 'aggregateName' in release
+    ? {
+        aggregateName: release.aggregateName,
+        aggregateVersion: release.aggregateVersion,
+      }
+    : {
+        serviceName: release.serviceName,
+        serviceVersion: release.serviceVersion,
+      };
+}
+
 /** Only the platform Instance has a binding that can select any owner in its System. */
 export function openHostedOwner(release: IOwnerRelease) {
-  const owner =
-    'aggregateName' in release
-      ? {
-          aggregateName: release.aggregateName,
-          aggregateVersion: release.aggregateVersion,
-        }
-      : {
-          serviceName: release.serviceName,
-          serviceVersion: release.serviceVersion,
-        };
-  return env.ZEROSPIN_HOSTED_INSTANCE_ROUTING?.openOwner(owner);
+  return env.ZEROSPIN_HOSTED_INSTANCE_ROUTING?.openOwner(ownerKey(release));
+}
+
+/** Release a routed owner on completion, failure or fiber interruption. */
+export function acquireHostedOwner(release: IOwnerRelease) {
+  const routing = env.ZEROSPIN_HOSTED_INSTANCE_ROUTING;
+  if (!routing) return Effect.succeed(undefined);
+  return Effect.acquireRelease(
+    Effect.promise(() => routing.openOwner(ownerKey(release))),
+    owner => Effect.sync(() => owner[Symbol.dispose]()),
+  );
+}
+
+/** The caller owns any child handle returned by the completed owner call. */
+export function withHostedOwner<T>(
+  release: IOwnerRelease,
+  use: (owner: HostedOwner) => Promise<T>,
+) {
+  return openHostedOwner(release)?.then(async owner => {
+    using stub = owner;
+    return await use(stub);
+  });
+}
+
+/** Release the routed owner before running a colocated operation in the caller's scope. */
+export function finishOwnerCall<A, E, R, E2, R2>(
+  call: Effect.Effect<Effect.Effect<A, E, R>, E2, R2>,
+) {
+  return call.pipe(Effect.scoped, Effect.flatten);
 }

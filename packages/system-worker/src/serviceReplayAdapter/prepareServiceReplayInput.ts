@@ -16,7 +16,7 @@ import * as Schema from 'effect/Schema';
 import { getSystemSpec } from '../getSystemSpec/getSystemSpec.js';
 import {
   isOwnerReleaseFetcher,
-  openHostedOwner,
+  acquireHostedOwner,
 } from '../ownerOperations/hostedInstanceRouting.js';
 import { readServiceCommand } from '../ServiceChain/readServiceCommand.js';
 import { serviceChainName } from '../ServiceChain/serviceChainName.js';
@@ -97,10 +97,9 @@ export const prepareServiceReplayInput = Effect.fn(
       : owner?.contractVersions[command.commandName]?.[
           receivingContractVersion
         ];
-  const routed = openHostedOwner(command);
-  const hosted: unknown = routed
-    ? yield* Effect.promise(() => routed)
-    : Reflect.get(env, 'ZEROSPIN_HOSTED_SERVICE_DISPATCH');
+  const routed = yield* acquireHostedOwner(command);
+  const hosted: unknown =
+    routed ?? Reflect.get(env, 'ZEROSPIN_HOSTED_SERVICE_DISPATCH');
   const binding: unknown =
     hosted ?? Reflect.get(env, getOwnerReleaseBindingName(command));
   if (!isOwnerReleaseFetcher(binding)) {
@@ -174,4 +173,4 @@ export const prepareServiceReplayInput = Effect.fn(
       prefix: 'Invalid Service replay adapter output',
     }),
   );
-});
+}, Effect.scoped);

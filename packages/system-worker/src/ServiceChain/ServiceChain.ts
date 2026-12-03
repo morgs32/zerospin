@@ -46,7 +46,7 @@ import {
 } from '../makeOutboxQueue/makeOutboxQueue.js';
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { bindReleaseRepo } from '../ownerOperations/bindReleaseRepoNamespace.js';
-import { openHostedOwner } from '../ownerOperations/hostedInstanceRouting.js';
+import { withHostedOwner } from '../ownerOperations/hostedInstanceRouting.js';
 import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
 import {
   CommandContinuationResponseSchema,
@@ -212,7 +212,7 @@ export class ServiceChain
       (bindingName, key) => env[bindingName]?.getServiceVersionRepo(key),
       key =>
         env.ZEROSPIN_HOSTED_SERVICE_DISPATCH?.getServiceVersionRepo(key) ??
-        openHostedOwner(key)?.then(worker => worker.getServiceVersionRepo(key)),
+        withHostedOwner(key, worker => worker.getServiceVersionRepo(key)),
     );
     this.recoveryRegistry.register(
       'initializeServiceBranches',
