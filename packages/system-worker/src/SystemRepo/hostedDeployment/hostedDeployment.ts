@@ -153,6 +153,16 @@ function sameManifest<T extends IModule>(a: readonly T[], b: readonly T[]) {
   );
 }
 
+function matchesPinnedBuilds(
+  modules: readonly IModule[],
+  pins: readonly IModule[],
+) {
+  return sameManifest(
+    modules,
+    pins.map(({ release, buildSha256 }) => ({ release, buildSha256 })),
+  );
+}
+
 export const decodeHostedDeployment = (input: unknown): ICommand =>
   Schema.decodeUnknownSync(deploymentCommand)(input, {
     onExcessProperty: 'error',
@@ -230,11 +240,7 @@ export async function hostedDeployment(props: {
       );
     });
     const changedSnapshot =
-      pinned.length > 0 &&
-      !sameManifest(
-        command.modules,
-        pinned.map(({ release, buildSha256 }) => ({ release, buildSha256 })),
-      );
+      pinned.length > 0 && !matchesPinnedBuilds(command.modules, pinned);
     const { retained } = Effect.runSync(readAcceptedSystemSpecs(db));
     const compatibility = Effect.runSync(
       checkSystemSpecCompatibility(command.spec, retained).pipe(
@@ -274,18 +280,23 @@ export async function hostedDeployment(props: {
   }
   const transferring =
     pending !== undefined && pending.intent.attemptId !== attemptId;
-  if (
-    transferring &&
-    !(
-      command.action === 'begin' &&
-      pending.rejected &&
-      !pending.writes?.length &&
-      !pending.verifiedPins &&
-      acceptanceOrder > pending.intent.acceptanceOrder &&
-      kv.get(receiptKey(pending.intent.attemptId))
-    )
-  ) {
-    throw new Error('hosted-deployment-busy');
+  if (transferring) {
+    if (
+      command.action !== 'begin' ||
+      acceptanceOrder <= pending.intent.acceptanceOrder ||
+      pending.writes?.length ||
+      pending.verifiedPins
+    ) {
+      throw new Error('hosted-deployment-busy');
+    }
+    // A newer reuse may take the guard before the old attempt changes any Worker.
+    // Only its verified commit advances the serving order and supersedes the old attempt.
+    const canTransfer = pending.rejected
+      ? kv.get(receiptKey(pending.intent.attemptId))
+      : !pending.observed?.length &&
+        command.spec.hash === serving.specHash &&
+        matchesPinnedBuilds(command.modules, serving.pins);
+    if (!canTransfer) throw new Error('hosted-deployment-busy');
   }
   if (command.action === 'begin') {
     if (pending && !transferring) {
@@ -296,7 +307,7 @@ export async function hostedDeployment(props: {
     const next = new Map(
       command.modules.map(m => [hostedPlacement(m.release), m]),
     );
-    const paused = new Set<string>(pending?.paused);
+    const paused = new Set<string>(pending?.rejected ? pending.paused : []);
     for (const changed of pending?.observed ?? []) {
       const address = hostedPlacement(changed.release);
       if (
@@ -427,12 +438,7 @@ export async function hostedDeployment(props: {
   if (pending.rejected) return { status: 'rejected' } as const;
   if (pending.writes?.length) throw new Error('hosted-deployment-busy');
   const { pins } = command;
-  if (
-    !sameManifest(
-      pending.intent.modules,
-      pins.map(({ release, buildSha256 }) => ({ release, buildSha256 })),
-    )
-  ) {
+  if (!matchesPinnedBuilds(pending.intent.modules, pins)) {
     throw new Error('hosted-deployment-conflict');
   }
   const reused =
