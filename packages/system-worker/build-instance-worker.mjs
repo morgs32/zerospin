@@ -10,7 +10,7 @@ const { outputFiles } = await build({
     js:
       '// zerospin-bundle-versions=' +
       JSON.stringify(supportedBundleVersions) +
-      '\n// zerospin-hosted-binding-proofs=1',
+      '\n// zerospin-hosted-binding-proofs=2',
   },
   bundle: true,
   write: false,
