@@ -14,7 +14,10 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { getSystemSpec } from '../getSystemSpec/getSystemSpec.js';
-import { openHostedOwner } from '../ownerOperations/hostedInstanceRouting.js';
+import {
+  isOwnerReleaseFetcher,
+  openHostedOwner,
+} from '../ownerOperations/hostedInstanceRouting.js';
 import { readServiceCommand } from '../ServiceChain/readServiceCommand.js';
 import { serviceChainName } from '../ServiceChain/serviceChainName.js';
 
@@ -100,12 +103,7 @@ export const prepareServiceReplayInput = Effect.fn(
     : Reflect.get(env, 'ZEROSPIN_HOSTED_SERVICE_DISPATCH');
   const binding: unknown =
     hosted ?? Reflect.get(env, getOwnerReleaseBindingName(command));
-  if (
-    typeof binding !== 'object' ||
-    binding === null ||
-    !('fetch' in binding) ||
-    typeof binding.fetch !== 'function'
-  ) {
+  if (!isOwnerReleaseFetcher(binding)) {
     return yield* makeZerospinError(
       'service-replay-adapter-source-unavailable',
     );
@@ -125,24 +123,30 @@ export const prepareServiceReplayInput = Effect.fn(
         : null,
     finalizedAt: outcome.finalizedAt,
   } satisfies typeof ServiceReplaySourceRequestSchema.Type;
-  const fetch = binding.fetch.bind(binding);
   const result = yield* Effect.tryPromise({
     try: async signal => {
-      const response: Response = await fetch(
-        new URL(PREPARE_SERVICE_REPLAY_PATH, 'https://owner-release.internal'),
-        {
-          method: 'POST',
-          body: serialize(sourceRequest),
-          signal,
-          ...(hosted
-            ? {
-                headers: {
-                  'X-Zerospin-Service-Name': command.serviceName,
-                  'X-Zerospin-Service-Version': String(command.serviceVersion),
-                },
-              }
-            : {}),
-        },
+      const response: Response = await binding.fetch(
+        new Request(
+          new URL(
+            PREPARE_SERVICE_REPLAY_PATH,
+            'https://owner-release.internal',
+          ),
+          {
+            method: 'POST',
+            body: serialize(sourceRequest),
+            signal,
+            ...(hosted
+              ? {
+                  headers: {
+                    'X-Zerospin-Service-Name': command.serviceName,
+                    'X-Zerospin-Service-Version': String(
+                      command.serviceVersion,
+                    ),
+                  },
+                }
+              : {}),
+          },
+        ),
       );
       if (!response.ok) {
         throw new Error('Service replay source returned ' + response.status);

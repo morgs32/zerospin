@@ -64,7 +64,10 @@ import {
   type IWorkerOutboxQueue,
 } from '../makeOutboxQueue/makeOutboxQueue.js';
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
-import { openHostedOwner } from '../ownerOperations/hostedInstanceRouting.js';
+import {
+  isOwnerReleaseFetcher,
+  openHostedOwner,
+} from '../ownerOperations/hostedInstanceRouting.js';
 import {
   CommandContinuationResponseSchema,
   ExternalContinuationResponseSchema,
@@ -190,23 +193,20 @@ export class AggregateChain
       const service: unknown =
         (await openHostedOwner({ aggregateName, aggregateVersion })) ??
         Reflect.get(this.env, name);
-      if (
-        typeof service !== 'object' ||
-        service === null ||
-        !('fetch' in service) ||
-        typeof service.fetch !== 'function'
-      ) {
+      if (!isOwnerReleaseFetcher(service)) {
         throw makeZerospinError({
           code: 'aggregate-replay-adapter-source-unavailable',
           message: `No registered release binding for ${aggregateName}@${aggregateVersion}`,
         });
       }
       const response: Response = await service.fetch(
-        new URL(
-          PREPARE_AGGREGATE_REPLAY_PATH,
-          'https://owner-release.internal',
+        new Request(
+          new URL(
+            PREPARE_AGGREGATE_REPLAY_PATH,
+            'https://owner-release.internal',
+          ),
+          { method: 'POST', body: serialize(request), signal },
         ),
-        { method: 'POST', body: serialize(request), signal },
       );
       if (!response.ok) {
         throw makeZerospinError({

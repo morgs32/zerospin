@@ -8,7 +8,10 @@ import { deserialize, serialize } from 'capnweb';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import { openHostedOwner } from './hostedInstanceRouting.js';
+import {
+  isOwnerReleaseFetcher,
+  openHostedOwner,
+} from './hostedInstanceRouting.js';
 
 /** Call authored code on the release that owns it, using the local runner when colocated. */
 export const callOwnerRelease = Effect.fn('callOwnerRelease')(function* <
@@ -46,15 +49,9 @@ export const callOwnerRelease = Effect.fn('callOwnerRelease')(function* <
   ) {
     return yield* local;
   }
-  if (
-    typeof binding !== 'object' ||
-    binding === null ||
-    !('fetch' in binding) ||
-    typeof binding.fetch !== 'function'
-  ) {
+  if (!isOwnerReleaseFetcher(binding)) {
     return yield* makeZerospinError('owner-operation-binding-unavailable');
   }
-  const fetch = binding.fetch.bind(binding);
   const call = Effect.tryPromise({
     try: async signal => {
       const headers = new Headers();
@@ -68,17 +65,19 @@ export const callOwnerRelease = Effect.fn('callOwnerRelease')(function* <
           String(release.serviceVersion),
         );
       }
-      const result: Response = await fetch(
-        new URL(
-          props.path ?? RUN_OWNER_OPERATION_PATH,
-          'https://owner-release.internal',
+      const result: Response = await binding.fetch(
+        new Request(
+          new URL(
+            props.path ?? RUN_OWNER_OPERATION_PATH,
+            'https://owner-release.internal',
+          ),
+          {
+            method: 'POST',
+            body: serialize(request),
+            signal,
+            headers,
+          },
         ),
-        {
-          method: 'POST',
-          body: serialize(request),
-          signal,
-          headers,
-        },
       );
       if (!result.ok) {
         throw new Error('Owner operation returned ' + result.status);

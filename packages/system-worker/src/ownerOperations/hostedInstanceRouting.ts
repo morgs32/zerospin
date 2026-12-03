@@ -5,8 +5,24 @@ import type { IServiceOriginalCommandReceiver } from '../ServiceVersionRepo/type
 
 import type { IOwnerReleaseWorkerBinding } from './ownerReleaseWorkerBindings.js';
 
+interface IOwnerReleaseFetcher {
+  fetch(request: Request): Promise<Response>;
+}
+
+/** Native service bindings are objects, and forwarded Worker RPC handles are callable stubs. */
+export function isOwnerReleaseFetcher(
+  value: unknown,
+): value is IOwnerReleaseFetcher {
+  return (
+    (typeof value === 'object' || typeof value === 'function') &&
+    value !== null &&
+    'fetch' in value &&
+    typeof value.fetch === 'function'
+  );
+}
+
 // The trusted Instance also delivers original commands to the owner's ServiceVersionRepo.
-interface HostedOwner extends IOwnerReleaseWorkerBinding, Fetcher {
+interface HostedOwner extends IOwnerReleaseWorkerBinding, IOwnerReleaseFetcher {
   getServiceVersionRepo(
     key: Parameters<IOwnerReleaseWorkerBinding['getServiceVersionRepo']>[0],
   ): Promise<
