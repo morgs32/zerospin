@@ -1,6 +1,5 @@
 import {
   encodeError,
-  isZerospinError,
   makeZerospinError,
   PublicFailureSchema,
   recognizeZerospinError,
@@ -54,8 +53,8 @@ export const makeSessionResult =
           return (
             contract === undefined
               ? recognizeSessionFrameworkFailure(failure)
-              : (Schema.is(PublicFailureSchema)(failure) &&
-                !isZerospinError(failure)
+              : (!(failure instanceof Error) &&
+                Schema.is(PublicFailureSchema)(failure)
                   ? Effect.succeed(failure)
                   : encodeFailure(contract, failure)
                 ).pipe(
