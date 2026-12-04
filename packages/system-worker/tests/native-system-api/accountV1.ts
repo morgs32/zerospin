@@ -4,6 +4,7 @@ import { defineAggregateExternalContract } from '@zerospin/core/contracts/define
 import { findMany } from '@zerospin/core/contracts/findMany';
 import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
 import { makeAggregateExternalContractRelease } from '@zerospin/core/contracts/make/makeAggregateExternalContractRelease';
+import { primitives } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
@@ -17,15 +18,25 @@ import { viewerV1 } from './viewerV1.ts';
 
 const completeCount = makeAggregateContractRelease(
   defineAggregateContract('completeCount'),
-  { version: 1, payload: {} },
+  { version: 1, payload: { count: primitives.integer() } },
 );
-const countReservations = makeAggregateExternalContractRelease(
-  defineAggregateExternalContract({
-    name: 'countReservations',
+const countDefinition = defineAggregateExternalContract({
+  name: 'countReservations',
+  version: 1,
+  payload: {},
+  response: Schema.Number,
+});
+const requestCount = makeAggregateContractRelease(
+  defineAggregateContract('requestCount'),
+  {
     version: 1,
     payload: {},
-    response: Schema.Number,
-  }),
+    operations: { countReservations: countDefinition.externalOperation },
+    program: ({ operations }) => operations.countReservations({ payload: {} }),
+  },
+);
+const countReservations = makeAggregateExternalContractRelease(
+  countDefinition,
   {
     serviceApis: {
       reservations: { release: reservationsV1, methods: ['countReservations'] },
@@ -34,8 +45,11 @@ const countReservations = makeAggregateExternalContractRelease(
       serviceApis.reservations
         .countReservations('all')
         .pipe(Effect.map(result => result.count)),
-    onSuccess: { contract: completeCount, payload: () => ({}) },
-    onFailure: { contract: completeCount, payload: () => ({}) },
+    onSuccess: {
+      contract: completeCount,
+      payload: ({ response }) => ({ count: response }),
+    },
+    onFailure: { contract: completeCount, payload: () => ({ count: -1 }) },
   },
 );
 
@@ -60,6 +74,7 @@ export const accountV1 = makeAggregateRelease(accountAggregate, {
   },
   actors: { viewer: viewerV1 },
   system: {
+    requestCount,
     changeAggregateReservation: changeAggregateReservationV1,
     expireAggregateReservation: expireAggregateReservationV1,
   },

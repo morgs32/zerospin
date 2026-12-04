@@ -7,7 +7,6 @@ import {
   makeSystemAggregateCommandId,
   makeSystemServiceCommandId,
 } from '@zerospin/core/contracts/commandIds';
-import { executeExternalRequest } from '@zerospin/core/contracts/externalExecution/executeExternalRequest';
 import { makeServiceSessionLock } from '@zerospin/core/serviceSession/make/makeServiceSessionLock';
 import { getReleaseDependencies } from '@zerospin/core/system/getReleaseDependencies';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
@@ -42,7 +41,6 @@ import { aggregateActorVersionChainNameUtils } from '../../src/AggregateActorVer
 import { AggregateActorVersionRepo } from '../../src/AggregateActorVersionRepo/AggregateActorVersionRepo.ts';
 import { aggregateActorVersionRepoNameUtils } from '../../src/AggregateActorVersionRepo/aggregateActorVersionRepoName.ts';
 import { AggregateApi } from '../../src/AggregateApi/AggregateApi.ts';
-import { readExternalServiceApi } from '../../src/externalOperations/readExternalServiceApi.ts';
 import { getNativeSystemApi } from '../../src/getNativeSystemApi/getNativeSystemApi.ts';
 import { makeRpcApi, rpcMethod } from '../../src/makeRpcApi/makeRpcApi.ts';
 import { WorkerTelemetryLive } from '../../src/repoServices/WorkerTelemetryLive.ts';
@@ -1107,17 +1105,33 @@ it('executes the declared Service read through the pinned release RPC', async ()
     (await env.SYSTEM_REPO.getByName('system').registerSystemSpec({ spec }))
       .result._tag,
   ).toBe('Success');
-  const external =
-    system.aggregates.account.releases[1].external.countReservations.external;
+  const chain = env.AGGREGATE_CHAIN.getByName(
+    `ac_${getInstanceSystemId()}/acc_count/account`,
+  );
+  const result = await chain.executeDirectSystemCommand({
+    command: {
+      kind: 'system',
+      aggregateName: 'account',
+      aggregateId: 'acc_count',
+      aggregateVersion: 1,
+      commandName: 'requestCount',
+      contractVersion: 1,
+      payload: '{}',
+    },
+  });
+  expect(result.result).toMatchObject({
+    _tag: 'Success',
+    success: { result: { _tag: 'Success' } },
+  });
   expect(
-    await Effect.runPromise(
-      executeExternalRequest({
-        external,
-        payload: {},
-        readServiceApi: readExternalServiceApi('countReservations'),
-      }),
-    ),
-  ).toBe(0);
+    (await chain.getAggregateCommand({ aggregateIndex: 2 })).result,
+  ).toMatchObject({
+    success: {
+      commandName: 'completeCount',
+      payload: '{"count":0}',
+      outcome: { result: { _tag: 'Success' } },
+    },
+  });
   await expect(
     async () =>
       await env.INSTANCE_ROUTER.getExternalServiceApi(

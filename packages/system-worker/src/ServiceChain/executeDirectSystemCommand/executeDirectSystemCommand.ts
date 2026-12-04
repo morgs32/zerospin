@@ -4,6 +4,7 @@ import { eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 
 import {
+  awaitInvocationDelivery,
   evaluateForegroundCommand,
   findPublishedExternalCommand,
 } from '../../externalOperations/evaluateForegroundCommand.js';
@@ -26,9 +27,6 @@ export const executeDirectSystemCommand = Effect.fn(
   executeCommandOutbox: Parameters<
     typeof executeCommandsThrough
   >[0]['executeCommandOutbox'];
-  runForeground: (
-    id: string,
-  ) => Effect.Effect<ICommandPosition | undefined, E, R>;
   readPage: (page: {
     afterIndex: number;
     maxIndex: number;
@@ -55,22 +53,48 @@ export const executeDirectSystemCommand = Effect.fn(
       repo.awaitEvaluatedCommand({ serviceIndex }),
     ).pipe(Effect.flatMap(readRpcEnvelope));
   });
-  const settle = Effect.fn(function* (id: string, parent: ICommandPosition) {
-    const admitted = yield* props.runForeground(id);
-    if (admitted) return admitted;
-    const { commands, finalizedPosition } = serviceChainDbConfig.schema;
+  const settle = Effect.fn(function* (
+    id: `cmd_${string}`,
+    parent: ICommandPosition,
+  ) {
+    const repo = yield* getServiceVersionRepo({
+      key: { ...props.key, serviceVersion: parent.serviceVersion },
+    });
+    yield* awaitInvocationDelivery(
+      () =>
+        props.db
+          .select({
+            admitted:
+              serviceChainDbConfig.schema.externalOperationOutbox
+                .continuationAdmitted,
+          })
+          .from(serviceChainDbConfig.schema.externalOperationOutbox)
+          .where(
+            eq(
+              serviceChainDbConfig.schema.externalOperationOutbox
+                .externalCommandId,
+              id,
+            ),
+          )
+          .get()?.admitted === false,
+      Effect.promise(() => repo.inspectInvocation(id)).pipe(
+        Effect.flatMap(readRpcEnvelope),
+      ),
+    );
     const retained = props.db
       .select({
-        serviceIndex: commands.serviceIndex,
-        serviceVersion: commands.serviceVersion,
+        serviceIndex: serviceChainDbConfig.schema.commands.serviceIndex,
+        serviceVersion: serviceChainDbConfig.schema.commands.serviceVersion,
       })
-      .from(commands)
-      .where(eq(commands.id, id))
+      .from(serviceChainDbConfig.schema.commands)
+      .where(eq(serviceChainDbConfig.schema.commands.id, id))
       .get();
     if (retained) return retained;
     const compactedThrough =
-      props.db.select().from(finalizedPosition).get()?.compactedThroughIndex ??
-      0;
+      props.db
+        .select()
+        .from(serviceChainDbConfig.schema.finalizedPosition)
+        .get()?.compactedThroughIndex ?? 0;
     return yield* findPublishedExternalCommand(
       id,
       parent.serviceIndex,

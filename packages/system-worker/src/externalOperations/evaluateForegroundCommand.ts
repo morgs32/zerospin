@@ -1,12 +1,13 @@
 import type { ICommandOutcome } from '@zerospin/core/contracts/CommandOutcomeSchema';
 import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
-import * as Exit from 'effect/Exit';
 
 import type { IEvaluatedAggregateOperation } from '../AggregateVersionChain/evaluatedAggregateCommand.js';
 import type { IEvaluatedServiceOperation } from '../ServiceVersionChain/evaluatedServiceCommand.js';
 
-/** Every child already has a stable Chain position. Evaluate its descendants before returning. */
+import type { IInvocationInspection } from './invocationStorage.js';
+
+/** A conflict interrupts sibling waits. Each release repo continues its durable work independently. */
 export function evaluateForegroundCommand<C, E, R, SE, SR>(
   command: C,
   evaluate: (command: C) => Effect.Effect<
@@ -20,31 +21,46 @@ export function evaluateForegroundCommand<C, E, R, SE, SR>(
     E,
     R
   >,
-  settle: (externalCommandId: string, parent: C) => Effect.Effect<C, SE, SR>,
+  settle: (
+    externalCommandId: `cmd_${string}`,
+    parent: C,
+  ) => Effect.Effect<C, SE, SR>,
 ): Effect.Effect<ICommandOutcome, E | SE, R | SR> {
   return Effect.gen(function* () {
     const evaluated = yield* evaluate(command);
     const external = evaluated.operations.filter(
       operation => operation.operationName === 'external',
     );
-    const exits = yield* Effect.forEach(
+    yield* Effect.forEach(
       external,
       operation =>
         settle(operation.externalCommandId, command).pipe(
           Effect.flatMap(child =>
             evaluateForegroundCommand(child, evaluate, settle),
           ),
-          Effect.asVoid,
-          Effect.exit,
         ),
-      { concurrency: 'unbounded' },
+      { concurrency: 'unbounded', discard: true },
     );
-    for (const exit of exits) {
-      if (Exit.isFailure(exit)) return yield* Effect.failCause(exit.cause);
-    }
     return evaluated.outcome;
   });
 }
+
+/** An existing Chain command with this ID can differ from the executor's stored submission. */
+export const awaitInvocationDelivery = Effect.fn(
+  'Chain.awaitInvocationDelivery',
+)(function* <E, R>(
+  pendingAssignment: () => boolean,
+  inspect: Effect.Effect<IInvocationInspection, E, R>,
+) {
+  while (true) {
+    // Read the handoff first: an empty executor row also occurs before enqueue.
+    const pending = pendingAssignment();
+    const { invocation } = yield* inspect;
+    if (invocation?.conflict) return yield* Effect.fail(invocation.conflict);
+    if (!pending && invocation === null) return;
+    yield* Effect.sleep('100 millis');
+  }
+});
 
 /** A concurrent admission may already have been compacted into published release history. */
 export const findPublishedExternalCommand = Effect.fn(
