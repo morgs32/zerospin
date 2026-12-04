@@ -284,6 +284,7 @@ it('retains a live Service build for in-flight work while queued work starts on 
   const specSource = await bundle(
     `
     import * as sdk from '@zerospin/sdk';
+    import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
     import { inventory, reservations, reservation, hold } from 'original-artifact';
     const spec = sdk.makeSystemSpec({ system: sdk.makeSystem({
       name: 'compatiblePatch', aggregates: {}, services: {
@@ -295,6 +296,7 @@ it('retains a live Service build for in-flight work while queued work starts on 
     export class SystemRepo extends DurableObject {}
     export default { fetch(request, env) { return Response.json({ spec, systemId: 'sys_' + env.SYSTEM_REPO.idFromName('system').toString(),
       reservationTable: reservation.table.name, holdTable: hold.table.name,
+      query: makeQueryDbVersion({ models: { reservation } }).query.reservation.findMany({}).prepareRead().request,
     }); } };
   `,
     baseline,
@@ -355,10 +357,14 @@ it('retains a live Service build for in-flight work while queued work starts on 
   let startThrough = 1;
   let holdReplies = true;
   let dropAck = true;
+  const readGrant = Promise.withResolvers<void>();
   let lostAcks = 0;
   let heldReplies = 0;
   const faults = (request: Request) => {
     const path = new URL(request.url).pathname;
+    if (path === '/read-grant') {
+      return readGrant.promise.then(() => new Response(null, { status: 204 }));
+    }
     if (path === '/ack' && dropAck) {
       lostAcks++;
       return new Response(null, { status: 503 });
@@ -774,6 +780,33 @@ it('retains a live Service build for in-flight work while queued work starts on 
     ).toEqual(publishedRows);
     expect(scoped.SYSTEM_REPO).toBeUndefined();
     expect(scoped.SERVICE_CHAIN).toBeUndefined();
+    const projectionRead = recovered.executeServiceQuery(definitions.query);
+    try {
+      await expect
+        .poll(
+          async () =>
+            (await (await catalog()).reconcileReleaseUse(service)).result
+              .success,
+          poll,
+        )
+        .toEqual([
+          {
+            release: service,
+            repoType: 'ServiceVersionRepo',
+            repoName: projectionName,
+            durableObjectId: (await recovered.inspectPinnedReads('')).result
+              .success.durableObjectId,
+            registrationId: expect.any(String),
+            status: 'unreachable',
+          },
+        ]);
+    } finally {
+      readGrant.resolve();
+    }
+    expect((await projectionRead).result._tag).toBe('Success');
+    expect(
+      (await (await catalog()).reconcileReleaseUse(service)).result.success,
+    ).toEqual([]);
     const subscriber = await recovered.replayCommandsFanoutSubscriber({
       systemId,
       serviceName: 'reservations',

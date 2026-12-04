@@ -17,6 +17,7 @@ import type {
 } from '../resourceBranch/resourceBranch.js';
 import type { IServiceCommandOccurrence } from '../ServiceChain/types.js';
 import type { IEvaluatedServiceCommand } from '../ServiceVersionChain/evaluatedServiceCommand.js';
+import type { IPinnedReadCount } from '../SystemRepo/releaseUse/releaseUse.js';
 
 /**
  * The owning ServiceChain's outbox is the sole sender. After a lost
@@ -37,6 +38,14 @@ export interface IServiceOriginalCommandReceiver {
 
 /** Shared native RPC surface of the Service release's materialization. */
 export interface IServiceVersionRepo {
+  inspectPinnedReads(
+    registrationId: string,
+  ): Promise<
+    IRpcEnvelope<
+      { durableObjectId: string; reads: readonly IPinnedReadCount[] },
+      never
+    >
+  >;
   getReleaseApi(): IReleaseApiRpc;
   readActorResource(props: {
     actorName: string;

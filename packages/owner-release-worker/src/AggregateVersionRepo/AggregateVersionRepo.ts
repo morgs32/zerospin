@@ -64,6 +64,7 @@ import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Semaphore from 'effect/Semaphore';
 
+import { makePinnedReads } from '../makePinnedReads.js';
 import { makeReleaseApi } from '../makeReleaseApi.js';
 
 import { authorizeAggregateSession } from './authorizeAggregateSession/authorizeAggregateSession.js';
@@ -163,6 +164,24 @@ export class AggregateVersionRepo
           );
         }
       : undefined;
+
+  readonly #pinnedReads = makePinnedReads({
+    durableObjectId: this.ctx.id.toString(),
+    repoName: this.name,
+    repoType: 'AggregateVersionRepo',
+    release: {
+      aggregateName: this.key.aggregateName,
+      aggregateVersion: this.key.aggregateVersion,
+    },
+  });
+
+  inspectPinnedReads(registrationId: string) {
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      makeWorkerRpcEnvelope(
+        Effect.sync(() => this.#pinnedReads.inspect(registrationId)),
+      ),
+    );
+  }
 
   readonly #execution = Effect.runSync(Semaphore.make(1));
   readonly #aggregateVersionChainOutbox: IWorkerOutboxQueue<
@@ -434,6 +453,7 @@ export class AggregateVersionRepo
       );
     }
     return makeReleaseApi({
+      pinnedReads: this.#pinnedReads,
       release,
       db: this.db,
       storage: this.ctx.storage,
@@ -443,13 +463,15 @@ export class AggregateVersionRepo
 
   /** Read the declared models from this version's current committed materialization. */
   async executeAggregateQuery(query: IReadQuery) {
-    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
-      executeAggregateQuery({
-        query,
-        db: this.db,
-        key: this.key,
-        execution: this.#execution,
-      }).pipe(effect => makeWorkerRpcEnvelope(effect)),
+    return this.#pinnedReads.run('executeAggregateQuery', () =>
+      authoredReleaseRepoRuntime.managedRuntime.runPromise(
+        executeAggregateQuery({
+          query,
+          db: this.db,
+          key: this.key,
+          execution: this.#execution,
+        }).pipe(effect => makeWorkerRpcEnvelope(effect)),
+      ),
     );
   }
 

@@ -43,7 +43,7 @@ export const OwnerReleaseDeclarationSchema = Schema.Struct({
   deploymentId: Schema.optionalKey(Schema.NonEmptyString),
 });
 
-function ownerReleaseKey(release: IOwnerRelease): string {
+export function ownerReleaseKey(release: IOwnerRelease): string {
   return JSON.stringify(
     'aggregateName' in release
       ? ['aggregate', release.aggregateName, release.aggregateVersion]

@@ -494,6 +494,12 @@
       "import": "./src/makeDORepo/bindRepoNamespace.ts",
       "default": "./src/makeDORepo/bindRepoNamespace.ts"
     },
+    "./SystemRepo/releaseUse/releaseUse": {
+      "types": "./dist/SystemRepo/releaseUse/releaseUse.d.ts",
+      "workerd": "./src/SystemRepo/releaseUse/releaseUse.ts",
+      "import": "./src/SystemRepo/releaseUse/releaseUse.ts",
+      "default": "./src/SystemRepo/releaseUse/releaseUse.ts"
+    },
     "./makeWakeRegistry/makeWakeRegistry": {
       "types": "./dist/makeWakeRegistry/makeWakeRegistry.d.ts",
       "workerd": "./src/makeWakeRegistry/makeWakeRegistry.ts",

@@ -9,6 +9,9 @@ import { ServicePositiveIndexSchema } from '@zerospin/core/serviceSession/Servic
 import { hashSystemSpec } from '@zerospin/core/system/hashSystemSpec';
 import {
   SYSTEM_WORKER_STORAGE_LAYOUT,
+  ownerReleaseKey,
+  OwnerReleaseSchema,
+  type IOwnerRelease,
   type IOwnerReleaseIdentity,
 } from '@zerospin/core/system/ownerReleaseDeployment';
 import type {
@@ -31,14 +34,15 @@ import { isEqual, mapValues } from 'es-toolkit';
 
 import type { IExpectedAgentInstallation } from '../agentNodeRepo/agentNodeRuntimeTypes.js';
 import { aggregateAgentNodeRepoMigratableDORepoConfig } from '../AggregateAgentNodeRepo/aggregateAgentNodeRepoMigratableDORepoConfig.js';
+import { aggregateVersionRepoNameUtils } from '../AggregateVersionRepo/aggregateVersionRepoName.js';
 import { makeMigratableDORepo } from '../makeMigratableDORepo/makeMigratableDORepo.js';
 import { makeMigratableDORepoConfig } from '../makeMigratableDORepo/makeMigratableDORepoConfig.js';
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { getAggregateActorVersionChain } from '../ownerOperations/releaseRepoNamespaces.js';
 import { AggregateActorVersionChains } from '../repoServices/AggregateActorVersionChains.js';
+import { ServiceChains } from '../repoServices/ServiceChains.js';
 
 import './registerRepo/systemRepoNamespaces.js';
-import { ServiceChains } from '../repoServices/ServiceChains.js';
 import { ServiceVersionRepos } from '../repoServices/ServiceVersionRepos.js';
 import {
   makeWorkerRpcEnvelope,
@@ -47,6 +51,7 @@ import {
 import { serviceAgentNodeRepoMigratableDORepoConfig } from '../ServiceAgentNodeRepo/serviceAgentNodeRepoMigratableDORepoConfig.js';
 import { ServiceChain } from '../ServiceChain/ServiceChain.js';
 import { getServiceVersionRepo } from '../ServiceVersionRepo/getServiceVersionRepo.js';
+import { serviceVersionRepoNameUtils } from '../ServiceVersionRepo/serviceVersionRepoName.js';
 import { requireWorkerVersion } from '../workerConfiguration/requireWorkerVersion.js';
 import {
   frameworkWorkerRuntime,
@@ -73,6 +78,12 @@ import { registerAggregate } from './registerAggregate/registerAggregate.js';
 import { registerRepo } from './registerRepo/registerRepo.js';
 import { readAcceptedSystemSpecs } from './registerSystemSpec/readAcceptedSystemSpecs.js';
 import { registerSystemSpec } from './registerSystemSpec/registerSystemSpec.js';
+import { reconcileReleaseUse } from './releaseUse/reconcileReleaseUse.js';
+import {
+  releaseUseKey,
+  ReleaseUseRegistration,
+  type IReleaseUseRegistration,
+} from './releaseUse/releaseUse.js';
 import {
   hasAcceptedSystemSpec,
   readCurrentSystemSpecHash,
@@ -468,6 +479,52 @@ export class SystemRepo extends SystemRepoBase {
             this.recoveryRegistry.hold('initializeOwners'),
         }).pipe(effect => makeWorkerRpcEnvelope(effect)),
       ),
+    );
+  }
+
+  registerReleaseUse(registration: IReleaseUseRegistration) {
+    return runWorkerPromise(
+      Effect.gen({ self: this }, function* () {
+        if (!Schema.is(ReleaseUseRegistration)(registration)) {
+          return yield* makeZerospinError('release-use-registration-invalid');
+        }
+        const { release, repoName, repoType } = registration;
+        const key =
+          repoType === 'AggregateVersionRepo'
+            ? yield* aggregateVersionRepoNameUtils.parseName(repoName)
+            : yield* serviceVersionRepoNameUtils.parseName(repoName);
+        if (
+          key.systemId !== this.key.systemId ||
+          ownerReleaseKey(key) !== ownerReleaseKey(release)
+        ) {
+          return yield* makeZerospinError('release-use-registration-invalid');
+        }
+        this.ctx.storage.transactionSync(() => {
+          this.ctx.storage.kv.put(releaseUseKey(registration), registration);
+        });
+      }).pipe(effect => makeWorkerRpcEnvelope(effect)),
+    );
+  }
+
+  releaseReleaseUse(registration: IReleaseUseRegistration) {
+    return runWorkerPromise(
+      Effect.gen({ self: this }, function* () {
+        if (!Schema.is(ReleaseUseRegistration)(registration)) {
+          return yield* makeZerospinError('release-use-registration-invalid');
+        }
+        this.ctx.storage.kv.delete(releaseUseKey(registration));
+      }).pipe(effect => makeWorkerRpcEnvelope(effect)),
+    );
+  }
+
+  reconcileReleaseUse(release: IOwnerRelease) {
+    return runWorkerPromise(
+      Effect.gen({ self: this }, function* () {
+        if (!Schema.is(OwnerReleaseSchema)(release)) {
+          return yield* makeZerospinError('release-use-registration-invalid');
+        }
+        return yield* reconcileReleaseUse(this.ctx.storage, release);
+      }).pipe(effect => makeWorkerRpcEnvelope(effect)),
     );
   }
 

@@ -8,7 +8,10 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { mapValues } from 'es-toolkit';
 
+import type { makePinnedReads } from './makePinnedReads.js';
+
 interface IReleaseApiProps {
+  pinnedReads: ReturnType<typeof makePinnedReads>;
   methods?: readonly string[] | undefined;
   release: { api: IReleaseApi; models: IAnyModels };
   db: Pick<IDb, 'query'>;
@@ -19,6 +22,7 @@ interface IReleaseApiProps {
 export function makeReleaseApi(props: IReleaseApiProps): IReleaseApiRpc;
 export function makeReleaseApi({
   release,
+  pinnedReads,
   methods,
   db,
   storage,
@@ -31,16 +35,18 @@ export function makeReleaseApi({
     Object.defineProperty(ReleaseApi.prototype, name, {
       value(input: unknown) {
         const args = Schema.decodeUnknownSync(method.input)(input);
-        return storage.transactionSync(() => {
-          const reader = makeContractReadDb({ db, models: release.models });
-          const result = Effect.runSync(
-            Effect.match(method.execute(reader, args), {
-              onSuccess: success => ({ _tag: 'Success' as const, success }),
-              onFailure: failure => ({ _tag: 'Failure' as const, failure }),
-            }),
-          );
-          return { result };
-        });
+        return pinnedReads.run(name, () =>
+          storage.transactionSync(() => {
+            const reader = makeContractReadDb({ db, models: release.models });
+            const result = Effect.runSync(
+              Effect.match(method.execute(reader, args), {
+                onSuccess: success => ({ _tag: 'Success' as const, success }),
+                onFailure: failure => ({ _tag: 'Failure' as const, failure }),
+              }),
+            );
+            return { result };
+          }),
+        );
       },
     });
   });

@@ -58,6 +58,7 @@ import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Semaphore from 'effect/Semaphore';
 
+import { makePinnedReads } from '../makePinnedReads.js';
 import { makeReleaseApi } from '../makeReleaseApi.js';
 
 import { authorizeServiceSession } from './authorizeServiceSession/authorizeServiceSession.js';
@@ -117,6 +118,24 @@ export class ServiceVersionRepo
     | undefined;
 
   readonly recoveryRegistry = makeRecoveryRegistry(this.repoAlarms);
+
+  readonly #pinnedReads = makePinnedReads({
+    durableObjectId: this.ctx.id.toString(),
+    repoName: this.name,
+    repoType: 'ServiceVersionRepo',
+    release: {
+      serviceName: this.key.serviceName,
+      serviceVersion: this.key.serviceVersion,
+    },
+  });
+
+  inspectPinnedReads(registrationId: string) {
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      makeWorkerRpcEnvelope(
+        Effect.sync(() => this.#pinnedReads.inspect(registrationId)),
+      ),
+    );
+  }
 
   readonly #execution = Semaphore.makeUnsafe(1);
 
@@ -390,18 +409,25 @@ export class ServiceVersionRepo
         `Unknown Service release: ${serviceName}@${serviceVersion}`,
       );
     }
-    return makeReleaseApi({ release, db: this.db, storage: this.ctx.storage });
+    return makeReleaseApi({
+      pinnedReads: this.#pinnedReads,
+      release,
+      db: this.db,
+      storage: this.ctx.storage,
+    });
   }
 
   /** Read the declared models from this version's current committed materialization. */
   async executeServiceQuery(query: IReadQuery) {
-    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
-      executeServiceQuery({
-        query,
-        db: this.db,
-        key: this.key,
-        execution: this.#execution,
-      }).pipe(effect => makeWorkerRpcEnvelope(effect)),
+    return this.#pinnedReads.run('executeServiceQuery', () =>
+      authoredReleaseRepoRuntime.managedRuntime.runPromise(
+        executeServiceQuery({
+          query,
+          db: this.db,
+          key: this.key,
+          execution: this.#execution,
+        }).pipe(effect => makeWorkerRpcEnvelope(effect)),
+      ),
     );
   }
 

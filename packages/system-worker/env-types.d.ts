@@ -30,6 +30,8 @@ declare namespace Cloudflare {
       >;
       getReleaseRpc(): Promise<
         Disposable & {
+          registerReleaseUse: import('./src/SystemRepo/SystemRepo.js').SystemRepo['registerReleaseUse'];
+          releaseReleaseUse: import('./src/SystemRepo/SystemRepo.js').SystemRepo['releaseReleaseUse'];
           registerRepo(
             registration: import('@zerospin/core/system/types').IRepoRegistration & {
               repoType:

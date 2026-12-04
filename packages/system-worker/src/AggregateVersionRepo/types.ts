@@ -16,6 +16,7 @@ import type {
   IResourceBranchCursor,
   IResourceBranchPage,
 } from '../resourceBranch/resourceBranch.js';
+import type { IPinnedReadCount } from '../SystemRepo/releaseUse/releaseUse.js';
 
 export type IAggregateOriginalCommandSubscriber = RpcTarget & {
   receive(
@@ -27,6 +28,14 @@ export type IAggregateOriginalCommandSubscriber = RpcTarget & {
 
 /** Native RPC surface of the Aggregate release's materialization. */
 export interface IAggregateVersionRepo {
+  inspectPinnedReads(
+    registrationId: string,
+  ): Promise<
+    IRpcEnvelope<
+      { durableObjectId: string; reads: readonly IPinnedReadCount[] },
+      never
+    >
+  >;
   getReleaseApi(methods?: readonly string[]): IReleaseApiRpc;
   readPage(
     cursor: IResourceBranchCursor | null,

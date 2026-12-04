@@ -99,6 +99,18 @@ export class ReservationReplay extends WorkerEntrypoint {
       }
       replayBoundary = tip.result.success.lastIndex;
     }
+    const faults = this.env.FAULTS;
+    function checkReadOwner(registration) {
+      if (
+        registration.repoType !== 'ServiceVersionRepo' ||
+        registration.repoName !== 'svr_' + releaseName ||
+        registration.release.serviceName !== serviceName ||
+        registration.release.serviceVersion !== serviceVersion ||
+        'aggregateName' in registration.release
+      ) {
+        throw new Error('Pinned read outside owner release');
+      }
+    }
     return new (class extends RpcTarget {
       async registerRepo(registration) {
         const { repoType, repoName } = registration;
@@ -132,6 +144,18 @@ export class ReservationReplay extends WorkerEntrypoint {
           coldRegistrations++;
         }
         return reply;
+      }
+
+      async registerReleaseUse(registration) {
+        checkReadOwner(registration);
+        const grant = await catalog.registerReleaseUse(registration);
+        await faults.fetch('https://faults.invalid/read-grant');
+        return grant;
+      }
+
+      releaseReleaseUse(registration) {
+        checkReadOwner(registration);
+        return catalog.releaseReleaseUse(registration);
       }
 
       async executeCommandsThrough(serviceIndex) {
