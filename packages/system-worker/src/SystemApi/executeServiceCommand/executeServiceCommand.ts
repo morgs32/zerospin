@@ -25,8 +25,12 @@ export const executeServiceCommand = rpcMethod({
 })(
   function* (args) {
     const [{ command }] = args;
-    const { systemId } = yield* Initialized;
-    return yield* executeDirectServiceCommand({ systemId, command });
+    const { systemId, callerSignal } = yield* Initialized;
+    return yield* executeDirectServiceCommand({
+      systemId,
+      command,
+      callerSignal,
+    });
   },
   {
     onSuccess: success => ({ _tag: 'Success' as const, success }),

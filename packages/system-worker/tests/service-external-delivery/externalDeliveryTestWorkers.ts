@@ -1,11 +1,9 @@
+import type { IReleaseApiMethods } from '@zerospin/core/systemApi/IReleaseApiRpc';
 import { ServiceVersionRepo } from '@zerospin/owner-release-worker/ServiceVersionRepo/ServiceVersionRepo';
-import { WorkerEntrypoint } from 'cloudflare:workers';
+import { env, RpcTarget, WorkerEntrypoint } from 'cloudflare:workers';
 import { sql } from 'drizzle-orm';
+import * as Schema from 'effect/Schema';
 
-import {
-  reservationWorkEvaluations,
-  resetReservationWorkEvaluations,
-} from '../declarations/contracts/performReservationWorkV1.ts';
 import {
   recordReservationWorkFailures,
   recordReservationWorkRequests,
@@ -13,42 +11,70 @@ import {
 } from '../declarations/contracts/recordReservationWorkV1.ts';
 
 import {
-  externalProbeControls,
+  externalProbeAttempts,
+  externalProbeFailurePayloadBuilds,
   externalProbePayloadBuilds,
-  holdExternalProbeDeadlines,
   resetExternalProbeControls,
 } from './externalProbeControls.ts';
+
+const isLookup42 = Schema.is(
+  Schema.Struct({ userId: Schema.Literal('usr_42') }),
+);
+
+/** Delay one Users RPC reply after the release method and its pinned read have finished. */
+export class HeldUsernameReplyRepo extends ServiceVersionRepo {
+  override getReleaseApi(methods?: readonly string[]) {
+    const api = super.getReleaseApi(methods);
+    const findUsername = api.findUsername;
+    if (!findUsername) return api;
+    return new (class extends RpcTarget {
+      readonly [method: string]: IReleaseApiMethods[string];
+
+      async findUsername(input: unknown) {
+        const reply = await findUsername.call(api, input);
+        if (reply.result._tag === 'Failure' || !isLookup42(input)) return reply;
+        const username = Schema.decodeUnknownSync(Schema.String)(
+          reply.result.success,
+        );
+        const key = 'held-findUsername/usr_42/' + crypto.randomUUID();
+        await env.PINNED_PROVIDER.put(key, '', {
+          customMetadata: { username },
+        });
+        try {
+          const deadline = Date.now() + 70_000;
+          while (
+            !(await env.PINNED_PROVIDER.head('release/findUsername/usr_42'))
+          ) {
+            if (Date.now() >= deadline) {
+              throw new Error('Timed out holding findUsername for usr_42');
+            }
+            await scheduler.wait(100);
+          }
+          return reply;
+        } finally {
+          await env.PINNED_PROVIDER.delete(key);
+        }
+      }
+    })();
+  }
+}
 
 /** Control only the synthetic provider and authored programs in this release. */
 export class ExternalDeliveryControls extends WorkerEntrypoint {
   getProbeAttempts() {
-    return externalProbeControls.map(({ attempt }) => attempt);
+    return externalProbeAttempts;
   }
 
   getProbePayloadBuilds() {
     return externalProbePayloadBuilds;
   }
 
-  holdProbeDeadlines() {
-    holdExternalProbeDeadlines();
-  }
-
-  releaseProbeFinalizer(reservationId: string) {
-    const control = externalProbeControls.find(
-      ({ attempt }) => attempt.payload.reservationId === reservationId,
-    );
-    if (control === undefined || !control.attempt.finalizing) {
-      throw new Error('Probe finalizer is not waiting');
-    }
-    control.finalizerReleased = true;
+  getProbeFailurePayloadBuilds() {
+    return externalProbeFailurePayloadBuilds;
   }
 
   getReservationWorkRequests() {
     return recordReservationWorkRequests;
-  }
-
-  getReservationWorkEvaluations() {
-    return reservationWorkEvaluations;
   }
 
   refuseReservationWork(reservationId: string) {
@@ -58,7 +84,6 @@ export class ExternalDeliveryControls extends WorkerEntrypoint {
   resetExternalDelivery() {
     resetExternalProbeControls();
     resetRecordReservationWork();
-    resetReservationWorkEvaluations();
   }
 }
 
@@ -66,32 +91,122 @@ export class ExternalDeliveryControls extends WorkerEntrypoint {
 export class ExternalDeliveryRepo extends ServiceVersionRepo {
   readonly #activation = crypto.randomUUID();
 
+  readonly #backgroundErrors: string[] = [];
+
+  constructor(...args: ConstructorParameters<typeof ServiceVersionRepo>) {
+    super(...args);
+    const waitUntil = this.ctx.waitUntil.bind(this.ctx);
+    this.ctx.waitUntil = promise =>
+      waitUntil(
+        promise.catch(error => {
+          this.#backgroundErrors.push(String(error));
+          throw error;
+        }),
+      );
+  }
+
+  readBackgroundErrors() {
+    return this.#backgroundErrors;
+  }
+
   #holdParentEvaluation = false;
+  readonly #completedEvaluations: number[] = [];
 
   holdParentEvaluation(hold: boolean) {
     this.#holdParentEvaluation = hold;
   }
 
+  getCompletedEvaluations() {
+    return this.#completedEvaluations;
+  }
+
   override async awaitEvaluatedCommand(props: { serviceIndex: number }) {
-    if (props.serviceIndex === 1) {
-      while (this.#holdParentEvaluation) await scheduler.wait(5);
+    const result = await super.awaitEvaluatedCommand(props);
+    while (props.serviceIndex === 1 && this.#holdParentEvaluation) {
+      await scheduler.wait(10);
     }
-    return super.awaitEvaluatedCommand(props);
+    this.#completedEvaluations.push(props.serviceIndex);
+    return result;
+  }
+
+  readonly #inspectionCounts = new Map<string, number>();
+
+  override inspectInvocation(externalCommandId: string) {
+    const count = this.getInspectionCount(externalCommandId);
+    this.#inspectionCounts.set(externalCommandId, count + 1);
+    return super.inspectInvocation(externalCommandId);
+  }
+
+  getInspectionCount(externalCommandId: string) {
+    return this.#inspectionCounts.get(externalCommandId) ?? 0;
+  }
+
+  #heldEnqueueIndex: number | null = null;
+  #lostEnqueueReplyIndex: number | null = null;
+  readonly #deliveries: {
+    assignment: Parameters<ServiceVersionRepo['enqueueInvocation']>[0];
+    result: Awaited<
+      ReturnType<ServiceVersionRepo['enqueueInvocation']>
+    >['result'];
+  }[] = [];
+
+  holdEnqueue(index: number | null) {
+    this.#heldEnqueueIndex = index;
+  }
+
+  setLostEnqueueReplyIndex(index: number | null) {
+    this.#lostEnqueueReplyIndex = index;
+  }
+
+  getEnqueueDeliveries() {
+    return this.#deliveries;
+  }
+
+  override async enqueueInvocation(
+    input: Parameters<ServiceVersionRepo['enqueueInvocation']>[0],
+  ) {
+    while (input.enqueueIndex === this.#heldEnqueueIndex) {
+      await scheduler.wait(10);
+    }
+    const reply = await super.enqueueInvocation(input);
+    this.#deliveries.push({
+      assignment: input,
+      result: reply.result,
+    });
+    if (
+      reply.result._tag === 'Success' &&
+      input.enqueueIndex === this.#lostEnqueueReplyIndex
+    ) {
+      throw new Error('Lost enqueue reply');
+    }
+    return reply;
   }
 
   getActivationId() {
     return this.#activation;
   }
 
-  setObservationCommitFault(enabled: boolean) {
-    if (enabled) {
-      this.db.run(sql`
-        CREATE TRIGGER fixture_external_commit BEFORE INSERT ON serviceVersionChainOutbox
-        WHEN NEW.commandName = 'recordReservationObservation'
-        BEGIN SELECT RAISE(ABORT, 'fixture-external-commit'); END
-      `);
-    } else {
-      this.db.run(sql`DROP TRIGGER fixture_external_commit`);
-    }
+  setInvocationFault(boundary: 'claim' | 'outcome' | 'submission' | null) {
+    this.db.run(sql`DROP TRIGGER IF EXISTS fixture_invocation_fault`);
+    if (boundary === null) return;
+    const operation = {
+      claim:
+        "BEFORE UPDATE OF status ON externalInvocations WHEN OLD.status = 'queued' AND NEW.status = 'running'",
+      outcome:
+        "BEFORE UPDATE OF externalOutcome ON externalInvocations WHEN NEW.status = 'observed'",
+      submission:
+        "BEFORE UPDATE OF submission ON externalInvocations WHEN NEW.status = 'submitting'",
+    }[boundary];
+    this.db.run(
+      sql`CREATE TRIGGER fixture_invocation_fault ${sql.raw(operation)} BEGIN SELECT RAISE(ABORT, 'fixture-invocation-fault'); END`,
+    );
+  }
+
+  runInvocationAlarm() {
+    return this.alarm();
+  }
+
+  readInvocationAlarm() {
+    return this.ctx.storage.getAlarm();
   }
 }

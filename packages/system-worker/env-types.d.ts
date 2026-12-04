@@ -17,7 +17,9 @@ declare namespace Cloudflare {
     >;
     INSTANCE_ROUTER: Pick<
       import('./src/InstanceRouter.js').InstanceRouter,
-      'openAggregateAgentProjection' | 'openServiceAgentProjection'
+      | 'openAggregateAgentProjection'
+      | 'openServiceAgentProjection'
+      | 'getExternalServiceApi'
     > &
       import('@zerospin/core/systemApi/IReleaseApiGatewayRpc').IInstanceAggregateApiBinding;
     ZEROSPIN_SERVICE_AGENT_NOTIFY?: {
@@ -30,6 +32,8 @@ declare namespace Cloudflare {
       >;
       getReleaseRpc(): Promise<
         Disposable & {
+          registerReleaseUse: import('./src/SystemRepo/SystemRepo.js').SystemRepo['registerReleaseUse'];
+          releaseReleaseUse: import('./src/SystemRepo/SystemRepo.js').SystemRepo['releaseReleaseUse'];
           registerRepo(
             registration: import('@zerospin/core/system/types').IRepoRegistration & {
               repoType:

@@ -1,3 +1,4 @@
+import { SYSTEM_WORKER_STORAGE_LAYOUT } from '@zerospin/core/system/ownerReleaseDeployment';
 import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { ensureZerospinError, makeZerospinError } from '@zerospin/error';
@@ -83,15 +84,18 @@ export const preflightDeployment = rpcMethod({
         'actor-user-projection-storage-reset-required',
       );
     }
-    const externalAttemptStorage = yield* Effect.tryPromise({
-      try: () => repo.hasForegroundAttemptStorage(),
-      catch: () => makeZerospinError('external-attempt-storage-incompatible'),
+    const storageLayout = yield* Effect.tryPromise({
+      try: () => repo.getSystemWorkerStorageLayout(),
+      catch: () =>
+        makeZerospinError('external-invocation-storage-incompatible'),
     });
-    if (!externalAttemptStorage) {
-      return yield* makeZerospinError('external-attempt-storage-incompatible');
+    if (storageLayout !== SYSTEM_WORKER_STORAGE_LAYOUT) {
+      return yield* makeZerospinError(
+        'external-invocation-storage-incompatible',
+      );
     }
     return {
-      supportsForegroundAttemptStorage: true as const,
+      storageLayout,
       supportsUserBoundActorStorage: true as const,
       versionId: env.ZEROSPIN_VERSION_METADATA?.id ?? null,
       systemId: getInstanceSystemId(),

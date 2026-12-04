@@ -15,6 +15,13 @@ import { reservationService } from '../declarations/services/reservationService.
 import { operatorV1 } from './operatorV1.ts';
 
 export const reservationsV1 = makeServiceRelease(reservationService, {
+  aggregateApiGrants: [
+    {
+      aggregateName: 'account',
+      aggregateVersion: 1,
+      methods: ['countReservations'],
+    },
+  ],
   version: 1,
   models: { reservation: reservationV1 },
   api: {

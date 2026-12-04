@@ -20,6 +20,8 @@ import {
   UnknownAggregateCommandSchema,
   UnknownServiceCommandSchema,
 } from '../../contracts/CommandSchema.ts';
+import { makeContractReadDb } from '../../contracts/make/makeContractReadDb.ts';
+import type { IServiceApiRead } from '../../contracts/serviceApiDependencies.ts';
 import { makeOwnerReleaseLayerProvider } from '../../execution/provideReleaseLayer.ts';
 import type { QuerySelection } from '../../models/make/makeQueryDbVersion.ts';
 import { executeQuerySelection } from '../../models/reads/executeQuerySelection.ts';
@@ -192,6 +194,27 @@ export function makeSystemHarness(
         return execution.exit.value;
       }).pipe(Effect.provide(context));
 
+    const readServiceApi: IServiceApiRead = (_alias, release, name, input) =>
+      Effect.gen(function* () {
+        const store = yield* stores.get({ release });
+        const method = release.api[name];
+        if (!method) {
+          return yield* makeZerospinError('service-api-method-unavailable');
+        }
+        const args = Schema.decodeUnknownSync(method.input)(input);
+        const exit = store.db.transaction(tx => {
+          const reader = makeContractReadDb({ db: tx, models: release.models });
+          return Effect.runSyncExit(method.execute(reader, args));
+        });
+        if (Exit.isFailure(exit)) return yield* Effect.failCause(exit.cause);
+        return exit.value;
+      }).pipe(
+        Effect.mapError(error =>
+          ensureZerospinError({ code: 'service-api-read-failed', error }),
+        ),
+        Effect.provide(context),
+      );
+
     const flush = () =>
       flushing
         .withPermits(1)(
@@ -209,6 +232,7 @@ export function makeSystemHarness(
                 if (work.kind === 'external') {
                   yield* runHarnessExternal({
                     work,
+                    readServiceApi,
                     executor,
                     countExecution,
                     provideReleaseLayer,

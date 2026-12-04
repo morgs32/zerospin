@@ -16,7 +16,7 @@ observe model operations recorded earlier in the same batch.
 
 Keep pure model/contract/owner/external definitions in browser-safe defining files.
 Backend external implementations import those exact definitions and supply request
-callbacks and recorded continuation programs. The example combines the modules
+callbacks and synchronous continuation payload mappers. The example combines the modules
 for type checking. In the application, split them at the file comments and
 import each declaration from its defining file. Provider authorization, bounded
 retries and business idempotency remain application responsibilities.
@@ -108,21 +108,18 @@ export const processExternalPaymentV1 = sdk.makeServiceExternalContractRelease(
     }),
     onSuccess: {
       contract: applyPaymentObservationV1,
-      payload: Effect.fn('applyPaymentObservation.payload')(function* (input) {
-        return yield* Effect.succeed({
-          paymentId: input.payload.id,
-          requestKey: input.payload.key,
-          reference: input.response.reference,
-        });
+      payload: input => ({
+        paymentId: input.payload.id,
+        requestKey: input.payload.key,
+        reference: input.response.reference,
       }),
     },
     onFailure: {
       contract: markPaymentForReconciliationV1,
-      payload: ({ payload }) =>
-        Effect.succeed({
-          paymentId: payload.id,
-          requestKey: payload.key,
-        }),
+      payload: ({ payload }) => ({
+        paymentId: payload.id,
+        requestKey: payload.key,
+      }),
     },
   },
 );
@@ -138,11 +135,12 @@ Aggregate and service external emissions supply `{ payload }`. Each external ope
 captures the exact pure external definition whose same-family backend
 implementation is registered in the emitting owner's `external` map. Original preparation
 checks `implementation.external.definition` by object identity before allocating
-work. The Chain retains the first `externalOutcome` on its pending row.
-The pinned emitting release decodes the request payload and response or takes
-the recorded request failure. Its branch builder encodes the chosen ordinary
-contract's payload. The Chain appends that command under the frozen child ID
-and consumes pending work in one transaction.
+work. The originating Chain enqueues the assignment on the pinned
+AggregateVersionRepo or ServiceVersionRepo in contiguous enqueue order. That
+version repo executes `request`, retains the first `externalOutcome`, and runs
+the selected mapper. It stores the ordinary continuation and submits it to the
+Chain under the frozen externalCommandId. The Chain returns the original index
+on exact redelivery.
 
 The ordinary continuation's declaration owns any required fields. Its guard
 and program check current owner state. Replay uses the admitted command's
@@ -221,6 +219,12 @@ with authored retry, idempotency and response evidence.
 
 ## Private observations
 
+For a release API read inside an external `request`, declare the exact Service
+release and methods on the implementation. For example,
+`serviceApis: { users: { release: usersV1, methods: ['findUsername'] } }`
+provides `serviceApis.users.findUsername(name)` in the request callback.
+The declaration records the pinned dependency in the SystemSpec.
+
 Use the existing administrative `getSystemApi` facade for backend reads of
 declared service models. Keep the exact release and typed selection explicit:
 
@@ -261,20 +265,19 @@ model changes only through their registered continuation.
 
 ## Retry and completion
 
-| Retained state                        | Consequence                                                                                                 |
-| ------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| No `externalOutcome` recorded         | Alarm recovery may invoke the request again after uncertain process loss.                                   |
-| Recorded Failure                      | Request production stops; the same originating Chain builds and admits the declared failure-branch command. |
-| Recorded Success, including JSON null | The success builder uses the retained response. Recovery reuses that observation.                           |
+| Version repo state                           | Recovery                                                                                      |
+| -------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| Queued or running without a recorded outcome | A new activation executes the frozen request. The current activation skips a live ID.         |
+| Recorded outcome                             | Build the continuation from the saved success or failure.                                     |
+| Stored submission                            | Resend the exact ordinary command and payload failure until the Chain acknowledges admission. |
+| Verified content conflict                    | Retain the conflict and allow independent IDs to proceed.                                     |
 
-`timeoutMs` defaults to 30 seconds and includes authored retry waits. There is no
-framework retry-delay setting or persisted authored attempt counter. A process lost
-before outcome recording permits blind recovery with a fresh authored budget;
-exactly-once remote effects are not guaranteed. Use provider idempotency or reconcile
-uncertain results. Continuation admission does not establish its execution or
-domain success. Pending delivery acknowledgement is separate from retained Chain
-history. Validate stale evidence inside the continuation, and expose domain state
-for eventual success/refusal.
+The authored Effect owns provider retry schedules and deadlines. An interrupted
+request can repeat after the provider finished but before the version repo
+recorded its outcome. Reads can observe a new value. Writes must carry the same
+stable logical identity on every call and the provider must honor it, including
+during overlapping attempts. The admitted continuation runs its ordinary guard
+and program against current domain state.
 
 Source basis: SDK root/browser exports;
 [pre-consolidation contract notes](https://github.com/morgs32/zerospin/blob/79c1824b1a0353f770211851c0bfe1cc54d0ba46/packages/core/src/contracts/README.md), ordinary/external constructors and external operation definitions under

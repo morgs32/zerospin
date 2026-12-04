@@ -5,10 +5,8 @@ import {
   isAggregateExternalContractDefinition,
   type IAggregateExternalContractDefinition,
 } from '../defineAggregateExternalContract.ts';
-import type {
-  IExternalContractDefinition,
-  IExternalReleaseImplementation,
-} from '../externalContract.ts';
+import type { IExternalReleaseImplementation } from '../externalContract.ts';
+import type { IServiceApiDependencies } from '../serviceApiDependencies.ts';
 import type { IAggregateContractRelease, IContractRelease } from '../types.ts';
 
 import {
@@ -26,8 +24,7 @@ export function makeAggregateExternalContractRelease<
   const SUCCESS extends IAggregateContractRelease = IAggregateContractRelease,
   const FAILURE extends IAggregateContractRelease = IAggregateContractRelease,
   SERVICES = never,
-  SUCCESS_SERVICES = never,
-  FAILURE_SERVICES = never,
+  const DEPENDENCIES extends IServiceApiDependencies = {},
 >(
   definition: IAggregateExternalContractDefinition<
     NAME,
@@ -41,8 +38,7 @@ export function makeAggregateExternalContractRelease<
     SUCCESS,
     FAILURE,
     SERVICES,
-    SUCCESS_SERVICES,
-    FAILURE_SERVICES
+    DEPENDENCIES
   >,
 ) {
   if (!isAggregateExternalContractDefinition(definition)) {
@@ -55,10 +51,8 @@ export function makeAggregateExternalContractRelease<
   return readConstructedContract<
     IAggregateContractRelease<
       Omit<IContractRelease<NAME, Readonly<PAYLOAD>, VERSION>, 'external'> & {
-        readonly external: Omit<
-          IExternalContractDefinition,
-          'definition' | 'response' | 'request' | 'onSuccess' | 'onFailure'
-        > & {
+        readonly external: {
+          readonly serviceApis?: DEPENDENCIES;
           readonly definition: typeof definition;
           readonly response: RESPONSE;
           readonly request: typeof implementation.request;

@@ -1,31 +1,28 @@
 ---
 title: Delivery and recovery
-updated: 2026-11-14
+updated: 2026-12-04
 sources:
   - path: packages/system-worker/src/AggregateChain/recordOriginalCommandOutcomeTx.ts
-    sha: 31a0db60ffb141208202ae2d9da630b3d7bf3a29
+    sha: fbe2c24aa298b7064eab6896535685213547200d
     lines: 49-143
   - path: packages/system-worker/src/ServiceChain/recordOriginalCommandOutcomeTx.ts
-    sha: 5c58e072acfae9f0a6727fb344ab4dc01595e8c5
+    sha: a7027d2037e1643020b1f9cdbf3c1363a52690e7
     lines: 49-140
-  - path: packages/system-worker/src/externalOperations/makeExternalOperationQueue.ts
-    sha: ce5f7505fda3961f6ae7f2d4b4cebc23ad3199c2
-    lines: 71-153
+  - path: packages/system-worker/src/externalOperations/makeInvocationDispatch.ts
+    sha: 7008eab5ec9dafab1d3f69be79aa57e731e07e04
+    lines: 1-129
   - path: packages/core/src/contracts/externalExecution/executeExternalRequest.ts
-    sha: 11e9c2e28faa138b3dff424fb40e9c4b45bcd167
-    lines: 14-22
-  - path: packages/core/src/contracts/externalExecution/makeExternalOutcome.ts
-    sha: 551097f223a60b1ee0a02278aafde581292bb5e8
-    lines: 11-21
+    sha: 6fbe146b858fa4254a5350ab1e01d8386502d45c
+    lines: 14-52
   - path: packages/system-worker/src/ServiceChain/ServiceChain.ts
-    sha: a74d192d8f6f847885c2b70ebb8b385a21ab3c37
+    sha: 8509828ebbf66c757307683035577e3f28590bfa
     lines: 213-275
-  - path: packages/system-worker/src/ServiceChain/recordExternalOutcomeAndAdmitCommandTx.ts
-    sha: 5072bb906b3a60d8986e65352dc89c8a5cd90f86
-    lines: 26-64
-  - path: packages/system-worker/src/AggregateChain/recordExternalOutcomeAndAdmitCommandTx.ts
-    sha: 0df35d6f664c3a18601af19fc3854f50743936f5
-    lines: 26-65
+  - path: packages/system-worker/src/ServiceChain/admitExternalContinuation.ts
+    sha: 8b656095558562323aeec91daa0674f3aa805540
+    lines: 1-191
+  - path: packages/system-worker/src/AggregateChain/admitExternalContinuation.ts
+    sha: e3ade435ac6bc32e0d3d98898da60a90d9a614f2
+    lines: 1-194
   - path: packages/system-worker/src/AggregateVersionRepo/utils/prepareAggregateOutput.ts
     sha: 2e4264f884f094d848f9a387b8d4628daada1fce
     lines: 25-58
@@ -33,10 +30,10 @@ sources:
     sha: ddd6c1539fef0dbb90aecbeaa983c8307f805d7b
     lines: 25-54
   - path: packages/system-worker/src/AggregateChain/aggregateChainDbConfig.ts
-    sha: 02d7c4fba55fb2feb960c70051f3c52cb790383a
+    sha: dd37d7d3f6ec32aa77082df2517b7f52ecdedc48
     lines: 67-80
   - path: packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts
-    sha: 0317b87c9931a980177a0fcb3548fbeb1fb26bdd
+    sha: e0573bacadae731bef48cc837a3670586cb9a797
     lines: 64-77
   - path: packages/owner-release-worker/src/ServiceVersionRepo/utils/resolveServiceExecution.ts
     sha: 29b08a1b640438db75ac4408de3be2a9123d453f
@@ -48,7 +45,7 @@ sources:
     sha: 72e61c9e02fba1a66d8bef7149668e09edfc6b23
     lines: 42-84
   - path: packages/system-worker/src/AggregateChain/AggregateChain.ts
-    sha: 2aa3bbd932ed2495896b3eb12af9464ef767483b
+    sha: 1d669105f0b8375e7e66b08c43771bebfed403e8
     lines: 260-298
   - path: packages/system-worker/src/makeFanoutQueue/makeFanoutQueue.ts
     sha: 47200bd8244595baa6467f6187c9647d27455b39
@@ -89,6 +86,12 @@ sources:
   - path: packages/system-worker/src/ServiceActorVersionChain/ServiceActorHistory.ts
     sha: 539973e120dde48a5a6b2d1d6a5b230e00b66e73
     lines: 1-630
+  - path: packages/system-worker/src/externalOperations/invocationDbConfig.ts
+    sha: b9ed68a0707a1c4f7cd8401489ee5b96847da5fa
+    lines: 1-50
+  - path: packages/system-worker/src/externalOperations/invocationRunner.ts
+    sha: 1a2d3839b0a6657835e5c99f9073efc2c0049daf
+    lines: 1-312
 ---
 
 # Delivery and recovery
@@ -104,37 +107,38 @@ Admission Chains retain original outcomes and pending outgoing work; VersionChai
 ```mermaid
 sequenceDiagram
   participant Chain as AggregateChain or ServiceChain
-  participant Queue as External operation queue
+  participant Repo as Pinned AggregateVersionRepo or ServiceVersionRepo
   participant Provider as Authored provider request
-  participant Owner as Emitting release executable
-  alt Administrative foreground execution
-    Chain->>Queue: runForeground(externalCommandId)
-  else Alarm
-    Chain->>Queue: Recover a bounded batch of due operations
-  end
-  opt Pending operation has no observation
-    Queue->>Provider: Run request with frozen payload
-    Provider-->>Queue: Usable observation
-    Queue->>Chain: Retain observation
-  end
-  Chain->>Owner: Build ordinary continuation from retained observation
-  Owner-->>Chain: Ordinary contract identity and encoded payload
-  Chain->>Chain: Append stable-ID command and delete pending row
-  Chain->>Chain: Wake original execution
+  Chain->>Repo: repo.enqueueInvocation(assignment)
+  Repo-->>Chain: acknowledgedEnqueueIndex
+  Repo->>Provider: external.request({ payload, serviceApis })
+  Provider-->>Repo: response or failure
+  Repo->>Repo: buildExternalContinuation(release, { ...assignment, externalOutcome })
+  Repo->>Chain: chain.admitExternalContinuation(submission)
+  Chain-->>Repo: original aggregateIndex or serviceIndex
+  Repo->>Repo: verify index follows parent, then delete submission
 ```
 
 ## Annotated workflow steps
 
-1. Arm recovery whenever pending work exists. For an administrative invocation, the Chain commits each foreground reservation with its pending row. The foreground call drives those attempts and evaluates the admitted children recursively. The alarm selects up to eight due operations, reserves their deadlines and awaits settlement of the selected batch.
-   - [External operation queue](../../../packages/system-worker/src/externalOperations/makeExternalOperationQueue.ts)
-2. The Chain resolves the emitting release's request declaration and runs the request with its existing runtime bindings. Its response codec and timeout determine whether the observation contains a usable response or request failure.
-   - [Owner operation routing](../../../packages/system-worker/src/ownerOperations/runOwnerOperation.ts) · [External request](../../../packages/system-worker/src/externalOperations/runExternalOperation.ts)
-3. The Chain retains the first observation before calling the emitting release's branch builder. The builder selects an ordinary continuation contract and encodes its authored payload. A failed builder or invalid encoded payload also records the selected contract and failure on pending work. Recovery reuses the retained observation and any recorded mapper failure.
-   - [External continuation builder](../../../packages/core/src/contracts/externalExecution/buildExternalContinuation.ts)
-4. The Chain appends the ordinary command under the original owner release and stable ID and deletes pending work in the same transaction. The Chain treats a missing pending row as settled.
-   - [Aggregate settlement](../../../packages/system-worker/src/AggregateChain/recordExternalOutcomeAndAdmitCommandTx.ts) · [Service settlement](../../../packages/system-worker/src/ServiceChain/recordExternalOutcomeAndAdmitCommandTx.ts)
-5. Original delivery runs the command's guard and program in the addressed VersionRepo. Replay uses the receiving release's ordinary contract rules for encoded payloads. A SQL NULL payload finalizes with the recorded mapper failure and zero operations. Original execution and replay advance the materialization and publication positions without resolving the contract or running its adapter, guard, or program.
-   - [Aggregate invocation resolution](../../../packages/system-worker/src/AggregateVersionRepo/utils/resolveAggregateExecution.ts) · [Service invocation resolution](../../../packages/owner-release-worker/src/ServiceVersionRepo/utils/resolveServiceExecution.ts)
+1. The originating Chain delivers the next contiguous assignment to the pinned release.
+   - [`deliver`](../../../packages/system-worker/src/externalOperations/makeInvocationDispatch.ts#L91-L106) — reads and sends the first unacknowledged enqueue index for that release.
+2. The pinned version repo acknowledges durable enqueue and starts that ID independently of other invocations.
+   - [`enqueueInvocation`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L284-L300) — checks the release cursor, commits the invocation and starts it in the background.
+3. Claim the ID and invoke the authored request with the frozen payload and declared Service API methods.
+   - [`requestInvocation`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L96-L116) — selects the exact external declaration and provides its release Layer and pinned read capability.
+4. `executeExternalRequest` returns the encoded response or request failure with its observation time. An interrupted request leaves recovery pending. The version repo writes the returned outcome before mapping.
+   - [`executeExternalRequest`](../../../packages/core/src/contracts/externalExecution/executeExternalRequest.ts#L23-L52) — encodes a usable response, propagates interruption and constructs the observed success or failure.
+   - [`run`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L175-L192) — persists the response or request failure and marks the row observed.
+5. Select the registered branch and store the complete ordinary System command and any payload failure.
+   - [`run`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L194-L223) — maps the saved observation, binds the parent position and persists the exact submission.
+6. The pinned version repo calls `admitExternalContinuation` with the stored submission.
+   - [`run`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L226-L256) — sends the saved command and retains a verified content conflict for this ID.
+7. AggregateVersionRepo or ServiceVersionRepo validates the returned Chain index against the stored parent before deleting the submission. A malformed reply or a position at or before the parent leaves the exact submission available for recovery.
+   - [`AggregateChain.admitExternalContinuation`](../../../packages/system-worker/src/AggregateChain/admitExternalContinuation.ts#L135-L194) — returns the admitted index, recovers an exact duplicate from local or published history and rejects different content.
+   - [`ServiceChain.admitExternalContinuation`](../../../packages/system-worker/src/ServiceChain/admitExternalContinuation.ts#L133-L191) — returns the admitted index, recovers an exact duplicate from local or published history and rejects different content.
+
+Original delivery evaluates the admitted continuation using its ordinary contract. A mapper or encoding failure retains a null payload and its original `payloadFailure`. Evaluation records that failure with zero operations.
 
 ## Frozen work, observations and uncertainty
 
@@ -143,21 +147,15 @@ Only original execution freezes outgoing IDs and exact portable input. Parallel 
 - [`prepareAggregateOutput.ts:25-58`](../../../packages/system-worker/src/AggregateVersionRepo/utils/prepareAggregateOutput.ts#L25-L58) — filters outgoing descriptions during fresh replay and prepares frozen original output.
 - [`prepareServiceOutput.ts:25-54`](../../../packages/owner-release-worker/src/ServiceVersionRepo/utils/prepareServiceOutput.ts#L25-L54) — preserves sparse model indexes while omitting replay command/external preparation.
 
-An external pending row stores six invocation fields: unique `externalCommandId`, exact `externalContractName`/`externalContractVersion`, frozen JSON `payload`, immediate `originCommandId` and original `aggregateVersion` or `serviceVersion`. It also records the contract’s timeout, the absolute deadline of the current attempt and whether the foreground caller owns that reservation. Settlement adds the first observation and any mapper failure to the same row before admission. The row copies no Actor/Agent authority, claims, Node coordinates, initiating index or authored operation position. The parent evaluated command supplies repeated context at first original-outcome retention. An equal retained `outcome`, including `finalizedAt`, returns before pending insertion and cannot recreate settled work. Complete evaluated-output equality belongs to VersionChain history.
+Each Chain assignment records the stable `externalCommandId`, pinned release, parent Chain position, `enqueueIndex`, exact external contract name/version and frozen payload. If continuation admission arrives before the enqueue acknowledgement, the Chain retains the handoff until the acknowledgement covers it. Independent invocations can finish in any order.
 
-- [`aggregateChainDbConfig.ts:67-80`](../../../packages/system-worker/src/AggregateChain/aggregateChainDbConfig.ts#L67-L80) — defines the frozen Aggregate pending request row.
-- [`serviceChainDbConfig.ts:64-77`](../../../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts#L64-L77) — defines the independent Service pending request row.
+- [Aggregate assignment storage](../../../packages/system-worker/src/AggregateChain/aggregateChainDbConfig.ts)
+- [Service assignment storage](../../../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts)
 
-The admitted continuation has `kind: 'system'`, its frozen child ID and the
-chosen ordinary contract's name and version. Its payload is the authored
-encoded input or SQL NULL when payload construction failed. The pending row's lineage and
-provider observation support settlement. The ordinary command owns its own
-`outcome`, and its payload can evolve through ordinary version adapters.
+The version repo owns provider progress. The authored Effect controls retry schedules and deadlines. Before an outcome is stored, recovery may repeat a write that already succeeded at the provider. Every attempt must use the same repeat-safe identity from the frozen payload. Once a submission is stored, the version repo resends it verbatim. Its stable command ID identifies the admitted continuation after publication or compaction.
 
-The Chain deadline covers dispatch, the owner release’s request and its authored retries. Once that deadline expires, a provider effect can still complete during recovery. Authors supply a stable provider identity when repeating the operation can reconcile a missing response. The ordinary implementation records a request failure, invalid response or timeout as an external Failure. A release that sets `retryUncertainRequests: true` leaves such attempts unobserved for recovery and returns definitive provider decisions as usable responses. A retained observation always supplies the continuation input on retry. Response and pending-row codecs run synchronously. Historical implementations must remain available while pending work needs them.
-
-- [External operation queue](../../../packages/system-worker/src/externalOperations/makeExternalOperationQueue.ts) — reconciles pending recovery after requests and settlement.
-- [`syncCodec.ts:6-44`](../../../packages/shapes/src/utils/syncCodec.ts#L6-L44) — interrupts suspended codecs and preserves their synchronous failure meaning; asynchronous cleanup can outlive the call.
+- [Invocation storage](../../../packages/system-worker/src/externalOperations/invocationDbConfig.ts)
+- [Invocation recovery](../../../packages/system-worker/src/externalOperations/invocationRunner.ts)
 
 ## Ordinary command delivery
 
@@ -243,9 +241,9 @@ A drain captures one finite source tip; every subscriber receives its own immuta
 
 - [`makeFanoutQueue.ts:321-397`](../../../packages/system-worker/src/makeFanoutQueue/makeFanoutQueue.ts#L321-L397) — protects producer revisions and durable alarms, registers the internal drain and exposes independently owned wake/drain execution.
 
-RecoveryRegistry keeps in-memory names requiring recovery and one durable one-second wake-up. Every hold rereads/rearms the alarm and preserves an earlier one. Releasing one queue cannot remove another queue's hold. Each alarm runs every registered procedure against durable state after reconstruction, captures independent exits and combines failures. Pending external work uses the same registry but schedules requests independently. Original delivery retains recovery through outcome/pending retention and completion hooks, including empty drains after a commit-before-hook interruption. Agent business deadlines use [WakeRegistry](./AgentExecution.md#rebinding-removal-and-recovery) instead.
+RecoveryRegistry keeps in-memory names requiring recovery. The shared Repo alarm reconciles its one-second recovery wake with Agent deadlines. Every hold rereads/rearms the alarm and preserves an earlier one. Releasing one queue cannot remove another queue's hold. Each alarm runs every registered procedure against durable state after reconstruction, captures independent exits and combines failures. Pending external work uses the same registry but schedules requests independently. Original delivery retains recovery through outcome/pending retention and completion hooks, including empty drains after a commit-before-hook interruption. Agent business deadlines use [WakeRegistry](./AgentExecution.md#rebinding-removal-and-recovery) instead.
 
-- [`makeRecoveryRegistry.ts:26-81`](../../../packages/system-worker/src/makeRecoveryRegistry/makeRecoveryRegistry.ts#L26-L81) — reconciles one durable alarm and settles all registered operations independently.
+- [Repo alarms](../../../packages/system-worker/src/makeDORepo/makeRepoAlarms.ts) reconcile the physical alarm and settle all registered operations independently.
 - [`makeOutboxQueue.ts:330-342`](../../../packages/system-worker/src/makeOutboxQueue/makeOutboxQueue.ts#L330-L342) — invokes completion recovery even if the original queue is already empty.
 
 ## Historical evidence

@@ -1,4 +1,3 @@
-import type { ISystemSpec } from '@zerospin/core/system/types';
 import {
   ensureZerospinError,
   makeZerospinError,
@@ -11,6 +10,7 @@ import * as Schema from 'effect/Schema';
 
 import type { IAdmittedAggregateCommand } from '../AggregateChain/types.js';
 import { PreparedAggregateReplayPayloadSchema } from '../AggregateVersionRepo/utils/resolveAggregateExecution.js';
+import { getEmittingSystemSpec } from '../ownerOperations/getEmittingSystemSpec.js';
 
 import {
   AggregateReplayAdapterRequestSchema,
@@ -29,7 +29,6 @@ export const dispatchAggregateReplayAdapter = Effect.fn(
 )(function* (props: {
   request: IAggregateReplayAdapterRequest;
   key: { systemId: string; aggregateName: string; aggregateId: string };
-  system: ISystemSpec;
   readFinalizedCommand: (
     aggregateIndex: number,
   ) => Effect.Effect<
@@ -38,7 +37,7 @@ export const dispatchAggregateReplayAdapter = Effect.fn(
   >;
   callSourceAdapter: ICallAggregateReplaySourceAdapter | undefined;
 }) {
-  const { key, system, readFinalizedCommand, callSourceAdapter } = props;
+  const { key, readFinalizedCommand, callSourceAdapter } = props;
   const request = yield* Schema.decodeUnknownEffect(
     AggregateReplayAdapterRequestSchema,
   )(props.request, { onExcessProperty: 'error' }).pipe(
@@ -63,15 +62,6 @@ export const dispatchAggregateReplayAdapter = Effect.fn(
   if (command.payload === null) {
     return yield* makeZerospinError('aggregate-replay-adapter-payload-missing');
   }
-  const registry = system.aggregates[command.aggregateName];
-  const receivingRelease =
-    registry?.releases[request.receivingAggregateVersion];
-  if (
-    receivingRelease === undefined ||
-    request.receivingAggregateVersion === command.aggregateVersion
-  ) {
-    return yield* makeZerospinError('aggregate-replay-adapter-binding-invalid');
-  }
   const {
     aggregateIndex,
     outcome,
@@ -85,6 +75,25 @@ export const dispatchAggregateReplayAdapter = Effect.fn(
     command.aggregateId !== key.aggregateId
   ) {
     return yield* makeZerospinError('aggregate-command-identity-mismatch');
+  }
+  if (request.receivingAggregateVersion === command.aggregateVersion) {
+    return yield* makeZerospinError('aggregate-replay-adapter-binding-invalid');
+  }
+  const system = yield* getEmittingSystemSpec({
+    aggregateName: command.aggregateName,
+    aggregateVersion: request.receivingAggregateVersion,
+  }).pipe(
+    Effect.mapError(error =>
+      error.code === 'system-spec-not-accepted'
+        ? makeZerospinError('aggregate-replay-adapter-binding-invalid')
+        : error,
+    ),
+  );
+  const registry = system.aggregates[command.aggregateName];
+  const receivingRelease =
+    registry?.releases[request.receivingAggregateVersion];
+  if (!receivingRelease) {
+    return yield* makeZerospinError('aggregate-replay-adapter-binding-invalid');
   }
   const actorVersion =
     command.kind === 'actor'

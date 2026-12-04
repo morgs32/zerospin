@@ -1,33 +1,54 @@
-import { makeZerospinError } from '@zerospin/error';
+import * as Cause from 'effect/Cause';
+import * as Clock from 'effect/Clock';
 import * as Effect from 'effect/Effect';
+import * as Exit from 'effect/Exit';
 
-import { runAuthoredCallback } from '../../execution/runAuthoredCallback.ts';
 import type { IExternalContractDefinition } from '../externalContract.ts';
+import type { IExternalOutcome } from '../ExternalOutcomeSchema.ts';
+import {
+  bindServiceApiReads,
+  type IServiceApiRead,
+} from '../serviceApiDependencies.ts';
 
 import { encodeExternalResponse } from './encodeExternalResponse.ts';
 
-/** Execute the authored request within its timeout and encode a usable response. */
+/** Observe the encoded provider response or a request failure. An interrupted invocation can recover. */
 export const executeExternalRequest = Effect.fn('executeExternalRequest')(
-  function* (props: {
-    external: IExternalContractDefinition;
+  function* <SERVICES>(props: {
+    external: IExternalContractDefinition<SERVICES>;
     payload: unknown;
-    deadline?: number;
+    readServiceApi: IServiceApiRead;
   }) {
     const { external, payload } = props;
-    const remaining =
-      props.deadline === undefined
-        ? external.timeoutMs
-        : props.deadline - Date.now();
-    if (remaining <= 0) {
-      return yield* makeZerospinError('external-attempt-expired');
-    }
-    const response = yield* runAuthoredCallback({
-      program: Effect.suspend(() => external.request({ payload })),
-      code: 'external-request-failed',
-    }).pipe(
-      // Timeout interrupts and awaits request finalizers before outcome recording.
-      Effect.timeout(remaining),
+    const request = yield* Effect.suspend(() =>
+      external.request({
+        payload,
+        serviceApis: bindServiceApiReads(
+          external.serviceApis ?? {},
+          props.readServiceApi,
+        ),
+      }),
+    ).pipe(
+      Effect.flatMap(response =>
+        encodeExternalResponse(external.response, response),
+      ),
+      Effect.exit,
     );
-    return yield* encodeExternalResponse(external.response, response);
+    if (Exit.isFailure(request) && Cause.hasInterrupts(request.cause)) {
+      return yield* Effect.failCause(request.cause);
+    }
+    const recordedAt = new Date(yield* Clock.currentTimeMillis);
+    const outcome: IExternalOutcome = Exit.isSuccess(request)
+      ? { _tag: 'Success', success: request.value, recordedAt }
+      : {
+          _tag: 'Failure',
+          failure: {
+            _tag: 'ExternalRequestFailure',
+            code: 'external-request-failed',
+            message: 'External request ended without a usable response',
+          },
+          recordedAt,
+        };
+    return outcome;
   },
 );

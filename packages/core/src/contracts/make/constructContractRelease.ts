@@ -533,7 +533,7 @@ export function constructExternalContract(
   definition: IExternalContractDefinition['definition'],
   implementation: Pick<
     IExternalContractDefinition,
-    'request' | 'onSuccess' | 'onFailure' | 'retryUncertainRequests'
+    'serviceApis' | 'request' | 'onSuccess' | 'onFailure'
   >,
 ) {
   const aggregate = isAggregateExternalContractDefinition(definition);
@@ -549,20 +549,31 @@ export function constructExternalContract(
   });
   Schema.decodeUnknownSync(
     Schema.Struct({
-      retryUncertainRequests: Schema.optionalKey(Schema.Literal(true)),
+      serviceApis: Schema.optionalKey(
+        Schema.Record(
+          Schema.NonEmptyString,
+          Schema.Struct({
+            release: Schema.declare(
+              (value: unknown) =>
+                typeof value === 'object' && value !== null && 'api' in value,
+            ),
+            methods: Schema.NonEmptyArray(Schema.NonEmptyString),
+          }),
+        ),
+      ),
       request: Schema.declare((value: unknown) => typeof value === 'function'),
       onSuccess: continuation,
       onFailure: continuation,
     }),
     { onExcessProperty: 'error' },
   )(implementation);
-  const { commandName, version, payload, response, timeoutMs } = definition;
+  const { commandName, version, payload, response } = definition;
   return finishContractDefinition(
     aggregate
       ? defineAggregateContract(commandName)
       : defineServiceContract(commandName),
     { models: {}, operations: {}, failures: {}, version, payload },
-    { definition, response, timeoutMs, ...implementation },
+    { definition, response, ...implementation },
   );
 }
 

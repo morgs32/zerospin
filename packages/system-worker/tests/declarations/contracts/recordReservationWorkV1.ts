@@ -46,14 +46,16 @@ export const recordReservationWorkV1 = makeServiceExternalContractRelease(
       }),
     onSuccess: {
       contract: recordReservationObservation,
-      payload: Effect.fn(function* ({ payload }) {
-        return { ...payload, observation: 'Success' as const };
+      payload: ({ payload }) => ({
+        ...payload,
+        observation: 'Success' as const,
       }),
     },
     onFailure: {
       contract: recordReservationObservation,
-      payload: Effect.fn(function* ({ payload }) {
-        return { ...payload, observation: 'Failure' as const };
+      payload: ({ payload }) => ({
+        ...payload,
+        observation: 'Failure' as const,
       }),
     },
   },

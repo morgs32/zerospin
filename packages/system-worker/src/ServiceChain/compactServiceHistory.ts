@@ -1,5 +1,5 @@
 import type { ITx } from '@zerospin/core/drizzle/types';
-import { eq, lte } from 'drizzle-orm';
+import { eq, isNotNull, lte, or } from 'drizzle-orm';
 
 import { serviceChainDbConfig } from './serviceChainDbConfig.js';
 
@@ -9,14 +9,19 @@ export function compactServiceHistory(tx: ITx) {
     serviceChainDbConfig.schema;
   const progress = tx.select().from(finalizedPosition).get();
   if (progress === undefined) return;
-  const listed = tx
+  const subscribers = tx
     .select()
     .from(replaySubscribers)
-    .where(eq(replaySubscribers.listed, true))
+    .where(
+      or(
+        eq(replaySubscribers.listed, true),
+        isNotNull(replaySubscribers.pendingBranchFloor),
+      ),
+    )
     .all();
   let coveredThrough = progress.lastIndex;
   let publishedThrough = 0;
-  for (const subscriber of listed) {
+  for (const subscriber of subscribers) {
     coveredThrough = Math.min(
       coveredThrough,
       subscriber.pendingBranchFloor ??
@@ -25,10 +30,12 @@ export function compactServiceHistory(tx: ITx) {
           subscriber.acknowledgedServiceIndex,
         ),
     );
-    publishedThrough = Math.max(
-      publishedThrough,
-      subscriber.acknowledgedServiceIndex,
-    );
+    if (subscriber.listed) {
+      publishedThrough = Math.max(
+        publishedThrough,
+        subscriber.acknowledgedServiceIndex,
+      );
+    }
   }
   const compactedThroughIndex = Math.min(coveredThrough, publishedThrough);
   if (compactedThroughIndex <= progress.compactedThroughIndex) return;

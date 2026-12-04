@@ -38,14 +38,14 @@ export const executeAggregateCommandTx = makeFn(
   mode: 'original' | 'replay',
   preparedReplayPayload?: IPreparedAggregateReplayPayload,
 ) {
-  const { command, payloadFailure } = commandContext;
+  const { command } = commandContext;
   if (command.payload === null) {
-    if (payloadFailure === undefined) {
+    if (command.payloadFailure === undefined) {
       return yield* makeZerospinError(
         'aggregate-command-payload-failure-missing',
       );
     }
-    return { kind: 'failure' as const, failure: payloadFailure };
+    return { kind: 'failure' as const, failure: command.payloadFailure };
   }
   let executionContract:
     | Effect.Success<

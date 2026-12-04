@@ -15,24 +15,20 @@ affected persistent storage and keeps verification deferred.
 
 **Agent Node Repos use `makeMigratableDORepo`.** Both Agent Node classes retain a stable physical identity across installations. On first use the constructor provisions the operational tables and stamps the migration baseline. On later activations it validates those tables together with the installed model table definitions. The Agent runtime replaces the installed model tables within its synchronous snapshot or stop transaction. The former installation's pending deliveries and wakes belong to that transaction.
 
-**Each concrete Repo explicitly owns one alarm registry.** Construct its registry
-before dependent queues/runtime fields. Construction and registration remain
-inert until schema initialization. Recovery-owning Repos use RecoveryRegistry;
-AggregateAgentNodeRepo and ServiceAgentNodeRepo use the separate WakeRegistry.
-Never install both on one Durable Object. `makeMigratableDORepo` constructs
-neither registry. Each concrete `onAlarm(): Promise<void>` runs its registry Effect
-through config.managedRuntime and its invocation wrapper once. The factory routes
-native alarm dispatch directly to onAlarm, or lets PartyServer's initialized
-alarm path invoke that hook; never dispatch both paths.
+**Each Durable Object has one physical alarm.** `makeDORepo` owns `repoAlarms`
+and dispatches attached operations through the configured runtime. A concrete Repo
+attaches `makeRecoveryRegistry(this.repoAlarms)` before its queues and
+`makeWakeRegistry(this.repoAlarms)` before its Agent runtime wherever needed.
+Registration is inert. PartyServer invokes the same base `onAlarm` hook after
+its own initialization.
 
-RecoveryRegistry owns only interrupted/backlog recovery. Its recoveryHolds Set
-protects queue work with a shared one-second alarm; hold checks durable alarm
-state even when already held, preserves an earlier alarm and rearms an absent
-one. Release removes the alarm only after the last hold. Alarm dispatch runs all
-registered recovery Effects against durable state, independently of the Set, and
-settles every outcome before propagating combined failures. Queue holds release
-only after recoverable work settles with no active producer or newer revision.
-Subscriptions belong to onRepoStartup, not recovery registrations.
+RecoveryRegistry holds names with pending work. A hold rearms the one-second
+alarm and preserves earlier scheduled work. Releasing the final hold reconciles
+all Agent deadlines. Alarm dispatch runs every registered recovery Effect
+against durable state, including after cold activation, and settles all outcomes
+before propagating failures. Queue holds release only after recoverable work
+settles with no active producer or newer revision. Subscriptions belong to
+`onRepoStartup`.
 
 WakeRegistry owns named Agent passes and synchronous durable next-wake readers.
 Establish a one-second retry alarm before invoking readers or executing passes;
@@ -264,27 +260,24 @@ ServiceChain atomically retains only its first nullable `commands.outcome` and c
 pending external requests. It retains no original-output table, operation history or
 disposition hash. Compare exact retained outcome before request insertion on repeat;
 ServiceVersionChain owns whole-output equality and release-local hash validation.
-Service pending requests store complete frozen invocation context: unique
-externalCommandId, externalContractName, externalContractVersion, payload,
-immediate originCommandId and original serviceVersion, plus separately nullable
-externalOutcome and continuationFailure. Original finalization projects external members into this
-invocation without pending initiatingCommandId, operationIndex or a composite
-lineage index. Equal retained-outcome retries return before request insertion,
-including after settlement has deleted pending work. First observation commits
-on the existing pending row before the emitting release builds and encodes the
-ordinary continuation payload. Mapper or encoding failure commits as
-continuationFailure before admission. Admission backpressure
-retries that retained result without reinvoking the provider. Successful admission
-appends the stable-ID ordinary command and deletes pending work atomically;
-missing pending rows make late callbacks no-ops. Request/settlement queues,
-exact declaration resolution, reservations, alarms and authored retry rules remain.
-Observation admission does not prove continuation execution or a retained outcome.
-The admitted command survives an execution-commit failure for ordinary original
-delivery to retry; once observation admission deletes pending work, that recovery
-must not repeat the provider request. Hold original recovery through receipt
-retention and the completion hook, which reconciles external recovery from durable
-pending rows. An empty original drain must run that hook after interruption between
-receipt commit and request launch.
+ServiceChain commits each frozen external assignment with its parent’s outcome.
+Include externalCommandId, external contract name and version, payload,
+parentServiceIndex, serviceVersion and the next contiguous enqueueIndex for that
+release. Equal retained outcomes return before assignment. Keep the assignment
+until ServiceVersionRepo acknowledges enqueue and ServiceChain admits the
+continuation. Record an early callback on the assignment if the enqueue reply
+is still outstanding.
+
+ServiceVersionRepo records the external outcome, then stores the ordinary
+continuation and any payload construction failure before calling
+ServiceChain.admitExternalContinuation. Recover each invocation from its
+durable phase. Keep a conflicting submission available for inspection. Exact
+redelivery recovers the original serviceIndex from retained or published
+history. The executor clears its pending delivery after acknowledgement.
+ServiceChain evaluates the admitted continuation and retains its own outcome.
+Reconcile assignment dispatch on startup and after original finalization,
+including recovery after the outcome commits and before dispatch begins.
+
 Service output uses one ordered model/command/external `operations` union, deriving
 repeated member context from parent command ID/Origin and the bound executing release.
 Keep exact versions, stable external IDs and sparse authored `operationIndex`. Preserve the activation-owned fixed finalized prefix and
@@ -328,12 +321,13 @@ an Actor projection after preflight. The CLI requires the serving deployment
 to attest this layout. `SystemRepo` repeats the check before provisioning its
 own schema and records the storage marker at the write boundary.
 
-Each Chain stores version-bound Agent producer checkpoints and absolute external attempt deadlines.
-Before staging or resuming promotion, the CLI requires the serving
-`SystemApi.preflightDeployment` to attest `supportsForegroundAttemptStorage`.
-The development CLI obtains the same attestation from its isolated SystemRepo
-snapshot before opening Workers against the selected history. SystemRepo checks
-the external attempt storage marker before provisioning. An unmarked catalog
+Service and Aggregate command histories preserve the original continuation command
+and its payloadFailure through publication and compaction. Before staging or
+resuming promotion, the CLI compares the serving `SystemApi.preflightDeployment`
+response’s `storageLayout` to `SYSTEM_WORKER_STORAGE_LAYOUT`.
+The development CLI checks the selected history’s layout and obtains the same
+attestation from its isolated SystemRepo snapshot before opening serving Workers.
+SystemRepo checks its durable layout marker before provisioning. An unmarked catalog
 qualifies only if retained specs have no owners and there are no AggregateChain,
 ServiceChain, AgentNode, VersionRepo, VersionChain or VersionArchive registrations.
 A previously declared owner can open its first Chain after preflight.

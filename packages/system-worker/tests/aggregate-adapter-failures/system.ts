@@ -130,13 +130,6 @@ function makePinnedNewerRelease(
   recordPayment: ReturnType<typeof makeRecordPayment>,
   finishCheckout: ReturnType<typeof makeFinishCheckout>,
 ) {
-  const assertPaymentOwner = Effect.sync(() => {
-    if (!('ZEROSPIN_OWNER_RELEASE' in env)) {
-      throw new Error(
-        'Payment operations must run in the pinned owner executable',
-      );
-    }
-  });
   const recordPaymentV2 = upgradeAggregateContractRelease(recordPayment, {
     version: 2,
     operations: { create: payment.operations.create, reserve },
@@ -233,27 +226,21 @@ function makePinnedNewerRelease(
         }),
         onSuccess: {
           contract: recordPaymentV2,
-          payload: Effect.fn(function* ({ payload, response }) {
-            yield* assertPaymentOwner;
-            const { releaseVersion } = yield* PaymentProvider;
-            if (releaseVersion !== 2) {
-              yield* Effect.die(new Error('Expected the checkout@2 Layer'));
-            }
+          payload: ({ payload, response }) => {
             if (payload.paymentId === 'pay_mapper_failure') {
               throw new Error('Payment continuation mapper threw');
             }
             return { paymentId: payload.paymentId, providerDecision: response };
-          }),
+          },
         },
         onFailure: {
           contract: reviewPayment,
-          payload: Effect.fn(function* ({ payload, failure }) {
-            yield* assertPaymentOwner;
+          payload: ({ payload, failure }) => {
             if (payload.paymentId === 'pay_review_mapper_failure') {
               throw new Error('Review continuation mapper threw');
             }
             return { paymentId: payload.paymentId, reason: failure.code };
-          }),
+          },
         },
       }),
     },

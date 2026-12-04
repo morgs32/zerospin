@@ -1,7 +1,7 @@
 import { CommandOutcomeSchema } from '@zerospin/core/contracts/CommandOutcomeSchema';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { makeZerospinError } from '@zerospin/error';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
@@ -55,11 +55,7 @@ export function recordOriginalCommandOutcomeTx(
       throw makeZerospinError('aggregate-original-receipt-identity-mismatch');
     }
     const input = readAdmittedAggregateCommand(row, key);
-    const {
-      outcome: originalOutcome,
-      payloadFailure,
-      ...admittedInput
-    } = input;
+    const { outcome: originalOutcome, ...admittedInput } = input;
     const {
       outcome: _evaluatedOutcome,
       operations: _operations,
@@ -80,9 +76,9 @@ export function recordOriginalCommandOutcomeTx(
     }
     if (
       command.payload === null &&
-      (payloadFailure === undefined ||
+      (input.payloadFailure === undefined ||
         command.outcome.result._tag !== 'Failure' ||
-        !isEqual(command.outcome.result.failure, payloadFailure))
+        !isEqual(command.outcome.result.failure, input.payloadFailure))
     ) {
       throw makeZerospinError('aggregate-original-output-mismatch');
     }
@@ -104,8 +100,6 @@ export function recordOriginalCommandOutcomeTx(
     }
     tx.update(commands)
       .set({
-        foreground: false,
-        payloadFailure: null,
         outcome: Schema.encodeSync(Schema.fromJsonString(CommandOutcomeSchema))(
           command.outcome,
         ),
@@ -124,6 +118,7 @@ export function recordOriginalCommandOutcomeTx(
               aggregateChainDbConfig.tables.commandOperationOutbox.codec,
             )({
               aggregateIndex: command.aggregateIndex,
+              aggregateVersion: input.aggregateVersion,
               operationIndex: operation.operationIndex,
               command: operation.command,
               destinationOutcome: null,
@@ -140,6 +135,27 @@ export function recordOriginalCommandOutcomeTx(
         externalContractVersion,
         payload,
       } = operation;
+      const { enqueueIndex } = tx
+        .insert(aggregateChainDbConfig.schema.externalInvocationProgress)
+        .values({
+          aggregateVersion: input.aggregateVersion,
+          lastEnqueueIndex: 1,
+          acknowledgedEnqueueIndex: 0,
+        })
+        .onConflictDoUpdate({
+          target:
+            aggregateChainDbConfig.schema.externalInvocationProgress
+              .aggregateVersion,
+          set: {
+            lastEnqueueIndex: sql`${aggregateChainDbConfig.schema.externalInvocationProgress.lastEnqueueIndex} + 1`,
+          },
+        })
+        .returning({
+          enqueueIndex:
+            aggregateChainDbConfig.schema.externalInvocationProgress
+              .lastEnqueueIndex,
+        })
+        .get();
       tx.insert(externalOperationOutbox)
         .values(
           Schema.encodeSync(
@@ -149,15 +165,10 @@ export function recordOriginalCommandOutcomeTx(
             externalContractName,
             externalContractVersion,
             payload,
-            originCommandId: input.id,
-            foreground: row.foreground,
-            timeoutMs: operation.timeoutMs,
-            attemptDeadline: row.foreground
-              ? Date.now() + operation.timeoutMs
-              : null,
+            parentAggregateIndex: input.aggregateIndex,
+            enqueueIndex,
             aggregateVersion: input.aggregateVersion,
-            externalOutcome: null,
-            continuationFailure: null,
+            continuationAdmitted: false,
           }),
         )
         .run();

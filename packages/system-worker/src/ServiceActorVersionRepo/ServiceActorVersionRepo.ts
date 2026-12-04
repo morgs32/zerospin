@@ -39,6 +39,7 @@ import {
 import type { IServiceProjectionSubscriber } from '../serviceProjection/types.js';
 import type { ServiceVersionChain } from '../ServiceVersionChain/ServiceVersionChain.js';
 import { getServiceVersionRepo } from '../ServiceVersionRepo/getServiceVersionRepo.js';
+import { makePinnedReads } from '../SystemRepo/releaseUse/makePinnedReads.js';
 import { authoredReleaseRepoRuntime } from '../workerConfiguration/workerConfiguration.js';
 
 import { serviceActorVersionRepoMigratableDORepoConfig } from './serviceActorVersionRepoMigratableDORepoConfig.js';
@@ -58,9 +59,25 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
     migratableDORepoConfig: serviceActorVersionRepoMigratableDORepoConfig,
   },
 ) {
-  readonly recoveryRegistry = makeRecoveryRegistry<unknown>({
-    storage: this.ctx.storage,
+  readonly recoveryRegistry = makeRecoveryRegistry(this.repoAlarms);
+
+  readonly #pinnedReads = makePinnedReads({
+    release: {
+      serviceName: this.key.serviceName,
+      serviceVersion: this.key.serviceVersion,
+    },
+    repoType: 'ServiceActorVersionRepo',
+    repoName: this.name,
+    durableObjectId: this.ctx.id.toString(),
   });
+
+  inspectPinnedReads(registrationId: string) {
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      makeWorkerRpcEnvelope(
+        Effect.sync(() => this.#pinnedReads.inspect(registrationId)),
+      ),
+    );
+  }
 
   readonly #exposedCommandOutbox: IExposedCommandOutbox =
     makeExposedCommandOutbox({
@@ -161,26 +178,22 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
   getSnapshot(
     request: IServiceSnapshotRequest,
   ): Promise<IRpcEnvelope<IServiceSessionSnapshot, IZerospinErrorJson>> {
-    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
-      this.#enrollment.requireReady().pipe(
-        Effect.andThen(
-          captureServiceSnapshot({
-            db: this.db,
-            key: this.key,
-            request,
-            publishThrough: serviceIndex =>
-              this.#exposedCommandOutbox.drain(serviceIndex),
-          }),
+    return this.#pinnedReads.run('getSnapshot', () =>
+      authoredReleaseRepoRuntime.managedRuntime.runPromise(
+        this.#enrollment.requireReady().pipe(
+          Effect.andThen(
+            captureServiceSnapshot({
+              db: this.db,
+              key: this.key,
+              request,
+              publishThrough: serviceIndex =>
+                this.#exposedCommandOutbox.drain(serviceIndex),
+            }),
+          ),
+          Effect.provide(ServiceProjectionReposLive),
+          effect => makeWorkerRpcEnvelope(effect),
         ),
-        Effect.provide(ServiceProjectionReposLive),
-        effect => makeWorkerRpcEnvelope(effect),
       ),
-    );
-  }
-
-  override onAlarm(): Promise<void> {
-    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
-      runWorkerInvocation(this.recoveryRegistry.run()),
     );
   }
 }

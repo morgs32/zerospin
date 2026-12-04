@@ -4,8 +4,8 @@ import { ReleaseSpecSchema } from '../declaration/ReleaseSpecSchemas.ts';
 import { VersionSchema } from '../declaration/VersionSchema.ts';
 import { sha256 } from '../utils/sha256.ts';
 
-/** SystemWorker layout with durable ownership and deadlines for foreground external requests. */
-export const SYSTEM_WORKER_STORAGE_LAYOUT = 'foreground-external-attempts-v1';
+/** Fixed storage for pinned external invocations and their original continuation commands. */
+export const SYSTEM_WORKER_STORAGE_LAYOUT = 'pinned-external-invocations-v4';
 export const OWNER_RELEASE_BINDING_PREFIX = 'ZEROSPIN_RELEASE_';
 export const VERIFY_OWNER_RELEASE_BINDING_PATH =
   '/__zerospin/verify-owner-release-binding';
@@ -43,7 +43,7 @@ export const OwnerReleaseDeclarationSchema = Schema.Struct({
   deploymentId: Schema.optionalKey(Schema.NonEmptyString),
 });
 
-function ownerReleaseKey(release: IOwnerRelease): string {
+export function ownerReleaseKey(release: IOwnerRelease): string {
   return JSON.stringify(
     'aggregateName' in release
       ? ['aggregate', release.aggregateName, release.aggregateVersion]

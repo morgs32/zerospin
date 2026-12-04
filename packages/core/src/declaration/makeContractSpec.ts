@@ -26,13 +26,21 @@ export function makeContractSpec(contract: IContractRelease): IContractSpec {
       ? {}
       : {
           external: {
+            ...(contract.external.serviceApis === undefined
+              ? {}
+              : {
+                  serviceApis: projectSortedRecord(
+                    contract.external.serviceApis,
+                    ({ release, methods }) => ({
+                      serviceName: release.name,
+                      serviceVersion: release.version,
+                      methods: [...methods].sort(),
+                    }),
+                  ),
+                }),
             responseJsonSchema: Schema.toJsonSchemaDocument(
               contract.external.response,
             ),
-            timeoutMs: contract.external.timeoutMs,
-            ...(contract.external.retryUncertainRequests
-              ? { retryUncertainRequests: true as const }
-              : {}),
             onSuccess: {
               commandName: contract.external.onSuccess.contract.commandName,
               version: contract.external.onSuccess.contract.version,

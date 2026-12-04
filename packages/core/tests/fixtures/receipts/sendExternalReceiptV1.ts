@@ -72,22 +72,18 @@ export const sendExternalReceiptV1 = makeServiceExternalContractRelease(
     request: ({ payload }) => ReceiptDelivery.use(deliver => deliver(payload)),
     onSuccess: {
       contract: recordReceiptDelivery,
-      payload: Effect.fn(function* ({ payload, response }) {
-        return {
-          ...payload,
-          providerReference: response.reference,
-          failureMessage: null,
-        };
+      payload: ({ payload, response }) => ({
+        ...payload,
+        providerReference: response.reference,
+        failureMessage: null,
       }),
     },
     onFailure: {
       contract: recordReceiptDelivery,
-      payload: Effect.fn(function* ({ payload, failure }) {
-        return {
-          ...payload,
-          providerReference: null,
-          failureMessage: failure.message,
-        };
+      payload: ({ payload, failure }) => ({
+        ...payload,
+        providerReference: null,
+        failureMessage: failure.message,
       }),
     },
   },

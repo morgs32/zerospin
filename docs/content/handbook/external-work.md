@@ -14,36 +14,47 @@ Pure external declarations and their backend implementations preserve that bound
    only the batch's model operations.
 2. Original canonical execution resolves its exact owner-local backend
    implementation and freezes work with source changes and `outcome`.
-3. AggregateChain or ServiceChain invokes the emitting release's backend
-   `request` after commit and retains the first provider observation on the
-   pending operation.
-4. The pinned emitting release selects `onSuccess` for a usable response and
-   `onFailure` for a recorded request failure. The selected Effect builds the
-   payload of a claims-free ordinary contract registered in the emitting release’s `contracts` inventory.
-   The Chain appends that command and deletes pending work in one transaction.
+3. AggregateChain or ServiceChain records the frozen assignment with its next
+   `enqueueIndex` for the addressed release and calls its version repo's
+   `enqueueInvocation`. The pinned AggregateVersionRepo or ServiceVersionRepo
+   commits the assignment, acknowledges the index and runs the authored request.
+4. The version repo records the first usable response or request failure. It
+   selects `onSuccess` or `onFailure` from that observation and stores the
+   resulting ordinary command and any payload failure before delivery. The
+   originating Chain admits the continuation under its stable `externalCommandId`.
 5. The ordinary command runs its guard and program against current owner
    state. Every replaying release consumes the admitted contract and encoded
    payload through ordinary replay and adaptation rules.
 
 Import `defineAggregateExternalContract` and `defineServiceExternalContract` from
-`@zerospin/sdk/browser` for pure name, version, payload, response and timeout
+`@zerospin/sdk/browser` for pure name, version, payload and response
 declarations. Supply the backend implementation using
 `makeAggregateExternalContractRelease(definition, { request, onSuccess, onFailure })`
 or its Service equivalent. Each branch supplies `{ contract, payload }`.
-Its Effect receives `{ payload, response }` on success or
+Its synchronous mapper receives `{ payload, response }` on success or
 `{ payload, failure }` on request failure, using the decoded frozen request
-payload. A usable declined payment response selects `onSuccess`.
+payload. Rebuilding from the same frozen payload and recorded outcome must produce the same continuation payload. A usable declined payment response selects `onSuccess`.
 
-Keep provider services in `request`. Model reads belong in the ordinary
-continuation's guard or program. If the builder or admission fails, the Chain
-keeps the observation for retry. Admission commits one child at its stable ID.
-Execution refusal belongs to that child's own `outcome`.
+Keep provider calls in `request`. To read another Service, declare the exact
+Service release and methods on the external implementation. For example,
+`serviceApis: { users: { release: usersV1, methods: ['findUsername'] } }` supplies
+`serviceApis.users.findUsername(name)` inside `request`. The ordinary continuation's guard or
+program checks the current owner state before applying model changes.
 
 ### Foreground execution and alarm recovery
 
-For an administrative seed invocation, AggregateChain or ServiceChain reserves each external attempt while writing its outbox row. The Chain starts those requests immediately and drives evaluation of each admitted continuation, including descendant work. The original command keeps its own outcome. A seed that needs a particular resource state can read it once after the call returns.
+`executeDirectSystemCommand` waits for exact admission of each external continuation
+and recursively drives evaluation of its external descendants. It returns the
+parent command’s outcome when those evaluations finish. Disconnecting ends the
+caller’s wait. The Chain continues to deliver outstanding assignments, and
+the version repo continues outstanding invocations.
 
-Ordinary background dispatch runs from the Chain alarm in bounded batches. A durable attempt deadline covers dispatch and the owner release’s remaining request time. On recovery, a retained observation can admit its continuation immediately. An expired unresolved attempt can run again while an earlier provider write is still completing. For Team copies, an ambiguous transport or write result leaves the attachment pending. Retrying the same Team destination resolves whether the original write succeeded.
+A version repo starts each newly enqueued ID immediately. Its alarm skips a
+request already running in that activation. After a restart it repeats an
+unfinished request with the frozen payload, rebuilds a continuation from a
+recorded response, or resends the exact stored command. An exact resend returns
+the original Chain index. A content conflict stops that delivery, surfaces to
+the waiting caller, and leaves other invocations free to finish.
 
 ## The opponent in Tic Tac Toe
 
@@ -123,16 +134,17 @@ to bypass another owner's command rules.
 
 The Team Chatroom app owns the personal upload POST and private attachment GET. The Team release’s external `request` copies a sender’s original into a Team attachment in the same bucket. The operation payload carries the verified sender ID, original asset ID and stable Team attachment identity recorded by `sendMessage`. The deployment supplies storage access.
 
-Team Chatroom’s deployment config grants one ownership read to the Team release.
+Team Chatroom declares its ownership read on the Team release.
 
 ```ts
 aggregateApiGrants: [{
-  from: { aggregateName: 'team', aggregateVersion: 1 },
-  to: { aggregateName: 'user', aggregateVersion: 1, methods: ['ownsOriginal'] },
+  aggregateName: 'user',
+  aggregateVersion: 1,
+  methods: ['ownsOriginal'],
 }]
 ```
 
-The Team release supplies the sender’s User Aggregate ID to its private `INSTANCE_ROUTER` binding and calls `ownsOriginal` on the returned capability. The binding carries the grant and the capability exposes only its granted methods.
+The Team release supplies the sender’s User Aggregate ID to its private `INSTANCE_ROUTER` binding and calls `ownsOriginal` on the returned capability. InstanceRouter loads the Team release's accepted grant and the capability exposes its declared methods.
 
 ### Local development
 
@@ -183,7 +195,7 @@ const destination = await r2.fetch(new URL('/' + path, env.R2_ENDPOINT), {
 
 1. Inspect the destination first. A copy with matching source identity succeeds, even if the sender has since deleted the original. A conflicting source fails that attachment and leaves the existing object intact.
 2. If the destination is absent, query the sender’s User Aggregate to verify ownership before reading the original. Conditionally create the Team object with its source identity alongside its bytes. If another attempt created it first, inspect that object.
-3. If a write may have succeeded and its reply was lost, retry with the same identities. After a definitive observation, `AggregateChain` admits the continuation and the Team’s `AggregateVersionRepo` executes it to mark the attachment ready or failed. The private GET checks current Team membership and ready status before serving bytes.
+3. If a write may have succeeded and its reply was lost, `copyAttachmentV1.request` retries the same copy with `Effect.retry(Schedule.spaced('5 seconds'))`. A definitive `ready` or `failed` response finishes the request. The Team’s `AggregateVersionRepo` maps that response to `finishAttachment`. `AggregateChain` admits the command and delivers it to `AggregateVersionRepo` to mark the attachment ready or failed. The private GET checks current Team membership and ready status before serving bytes.
 
 ## Freeze checkout lines before requesting a quote
 
@@ -206,12 +218,11 @@ bind exact versions from their owner release.
 Each backend external implementation is registered in `release.external`. The
 implementation retains its pure object as `contract.external.definition`. Every emitted definition must resolve to that
 same-family implementation. Actor claims checks inspect the resolved implementation.
-Recorded continuations retain the originating owner/release and immediate
-`originCommandId`, with `claims: null` in their guard/program. Backend external
-implementations cannot declare a claims codec. The retained work occurrence
-provides continuation authority; the continuation has no Actor claims or Node
-submission position. It uses canonical owner reads and its own guard/program,
-without an Actor-specific guard or browser command allowlist entry.
+The pinned version repo submits the selected ordinary System command with
+`id: externalCommandId` and the parent Chain position. The Chain validates
+the submitted release, parent position and branch against its frozen assignment.
+The admitted continuation uses its own guard and program with canonical owner
+reads and no Actor claims.
 
 The ordinary program receives decoded payload, claims, declared failures, scoped
 reads, named recording methods and aggregate instance identity where applicable.
@@ -221,24 +232,30 @@ check the complete batch/result, while only original canonical execution prepare
 outgoing work. Escaping failure discards the complete evaluation, and whole-evaluation
 retries use a fresh collector. Result encoding finishes before operation application.
 
-Fresh settlement invokes the emitting release to select and encode the
-ordinary continuation. Recovery reuses the first retained observation until
-the child command and pending-row deletion commit. The admitted command
-contains the authored continuation payload for replay.
+The pinned version repo maps its recorded external outcome to the declared
+ordinary continuation and retains the complete submission through Chain
+acknowledgement. Replay consumes the admitted command's encoded payload.
 
 ## Design retries at the provider boundary
 
-Durable scheduling does not make an external API exactly-once. A connection can fail after a provider processed a request. Use provider idempotency and stable domain identities where the provider supports them; inspect the example's provider adapter before choosing the key. Do not invent a new purchase or payment identity each time a continuation is retried.
+**Every external `request` must be safe to repeat with its frozen payload.**
+A provider can finish and its reply can be lost before AggregateVersionRepo or
+ServiceVersionRepo records the response. Recovery can then call `request` again.
 
-The pure definition’s `timeoutMs` defaults to 30 seconds. The Chain sets one absolute deadline for each attempt, including dispatch, provider work and authored retries. The owner release receives the remaining time. An external implementation can set `retryUncertainRequests: true` when repeating the same provider operation can safely reconcile a missing response. Return definitive provider decisions in the declared response. A request error or timeout leaves that operation available for recovery. The first
-`externalOutcome` records either `{ _tag: 'Success', success, recordedAt }` or
-`{ _tag: 'Failure', failure, recordedAt }`. A successful JSON-null response has
-`success: null`; absence of an observation is a separate state. A request failure
-means no usable response was obtained and can still leave the provider's result
-uncertain. Storage failure belongs to infrastructure recovery, not to a fabricated
-provider observation. An admitted continuation retry uses the retained observation
-without repeating the request. The continuation can handle either observation
-branch and still commit a successful command `outcome.result`.
+A repeated read, such as a username lookup, can return the current value. A
+write needs a stable identity for that logical write in its frozen payload and
+a provider that honors it on every attempt. Use the same payment idempotency
+key, or conditionally create a Team attachment at the same destination and
+recognize an existing copy from the same source. Overlapping attempts must
+produce at most one charge or attachment.
+
+The authored Effect owns its provider retries, schedule and deadline. A
+recorded `externalOutcome` is either `{ _tag: 'Success', success, recordedAt }`
+or `{ _tag: 'Failure', failure, recordedAt }`. A usable JSON-null response has
+`success: null`. A failure means the request ended without a usable response.
+If saving the outcome fails, the version repo keeps recovery armed and retries
+from its last durable step. Once the outcome is stored, recovery can complete
+delivery without repeating the provider request.
 
 An originating command's retained `outcome` is independent of the continuation's
 later `outcome`. Represent payment state, delivery status, or a tracking label in domain resources and make the UI observe that state. Shopping permits tracking only for paid purchases. Avoid a generic “done” toast that combines all those stages.

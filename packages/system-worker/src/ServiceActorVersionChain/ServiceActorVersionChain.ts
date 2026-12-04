@@ -48,9 +48,7 @@ export class ServiceActorVersionChain extends makeMigratableDORepo(
   },
 ) {
   static options = { hibernate: true };
-  readonly recoveryRegistry = makeRecoveryRegistry({
-    storage: this.ctx.storage,
-  });
+  readonly recoveryRegistry = makeRecoveryRegistry(this.repoAlarms);
   readonly #history = new ServiceActorHistory({
     db: this.db,
     key: this.key,
@@ -104,12 +102,6 @@ export class ServiceActorVersionChain extends makeMigratableDORepo(
     return reconcileConnectionLocks(this.db, <T>() =>
       this.getConnections<T>(),
     ).pipe(Effect.andThen(this.#history.archiveFanout.wake()));
-  }
-
-  override onAlarm(): Promise<void> {
-    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
-      runWorkerInvocation(this.recoveryRegistry.run()),
-    );
   }
 
   /** Commit complete selected history before acknowledgement; sockets follow that durable append. */

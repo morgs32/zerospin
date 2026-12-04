@@ -1,13 +1,16 @@
-import type { IDb } from '@zerospin/core/drizzle/types';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 
 import { getAggregateVersionRepo } from '../../AggregateVersionRepo/getAggregateVersionRepo.js';
 import {
+  awaitInvocationDelivery,
   evaluateForegroundCommand,
-  findPublishedExternalCommand,
 } from '../../externalOperations/evaluateForegroundCommand.js';
+import {
+  type IAggregateContinuationHistory,
+  readAdmittedExternalContinuation,
+} from '../admitExternalContinuation.js';
 import { aggregateChainDbConfig } from '../aggregateChainDbConfig.js';
 import { executeCommandsThrough } from '../executeCommandsThrough/executeCommandsThrough.js';
 import type { IAdmittedAggregateCommand } from '../types.js';
@@ -19,25 +22,15 @@ type ICommandPosition = Pick<
 
 export const executeDirectSystemCommand = Effect.fn(
   'AggregateChain.executeDirectSystemCommand',
-)(function* <E, R>(props: {
-  admission: Effect.Effect<ICommandPosition, E, R>;
-  db: IDb<typeof aggregateChainDbConfig>;
-  key: { aggregateName: string; aggregateId: string; systemId: string };
-  finalizeCommandOutbox: Parameters<
-    typeof executeCommandsThrough
-  >[0]['finalizeCommandOutbox'];
-  runForeground: (
-    id: string,
-  ) => Effect.Effect<ICommandPosition | undefined, E, R>;
-  readPage: (page: {
-    afterIndex: number;
-    maxIndex: number;
-  }) => Effect.Effect<
-    { rows: readonly { row: IAdmittedAggregateCommand; index: number }[] },
-    E,
-    R
-  >;
-}) {
+)(function* <E, R>(
+  props: IAggregateContinuationHistory<E, R> & {
+    admission: Effect.Effect<ICommandPosition, E, R>;
+    callerLifetime?: ReadableStream<Uint8Array> | undefined;
+    finalizeCommandOutbox: Parameters<
+      typeof executeCommandsThrough
+    >[0]['finalizeCommandOutbox'];
+  },
+) {
   const command = yield* props.admission;
   const evaluate = Effect.fn(function* ({
     aggregateIndex,
@@ -55,27 +48,39 @@ export const executeDirectSystemCommand = Effect.fn(
       repo.awaitEvaluatedCommand({ aggregateIndex }),
     ).pipe(Effect.flatMap(readRpcEnvelope));
   });
-  const settle = Effect.fn(function* (id: string, parent: ICommandPosition) {
-    const admitted = yield* props.runForeground(id);
-    if (admitted) return admitted;
-    const { commands, commandProgress } = aggregateChainDbConfig.schema;
-    const retained = props.db
-      .select({
-        aggregateIndex: commands.aggregateIndex,
-        aggregateVersion: commands.aggregateVersion,
-      })
-      .from(commands)
-      .where(eq(commands.id, id))
-      .get();
-    if (retained) return retained;
-    const compactedThrough =
-      props.db.select().from(commandProgress).get()?.compactedThroughIndex ?? 0;
-    return yield* findPublishedExternalCommand(
+  const settle = Effect.fn(function* (
+    id: `cmd_${string}`,
+    parent: ICommandPosition,
+  ) {
+    const { externalOperationOutbox } = aggregateChainDbConfig.schema;
+    const repo = yield* getAggregateVersionRepo({
+      key: { ...props.key, aggregateVersion: parent.aggregateVersion },
+    });
+    const submission = yield* awaitInvocationDelivery(
+      () =>
+        props.db
+          .select({
+            enqueueIndex: externalOperationOutbox.enqueueIndex,
+            continuationAdmitted: externalOperationOutbox.continuationAdmitted,
+          })
+          .from(externalOperationOutbox)
+          .where(eq(externalOperationOutbox.externalCommandId, id))
+          .get(),
+      Effect.promise(() => repo.inspectInvocation(id)).pipe(
+        Effect.flatMap(readRpcEnvelope),
+      ),
+    );
+    return yield* readAdmittedExternalContinuation(
+      props,
       id,
       parent.aggregateIndex,
-      compactedThrough,
-      props.readPage,
+      submission,
     );
   });
-  return yield* evaluateForegroundCommand(command, evaluate, settle);
+  return yield* evaluateForegroundCommand(
+    command,
+    evaluate,
+    settle,
+    props.callerLifetime,
+  );
 });

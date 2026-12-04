@@ -11,24 +11,12 @@ import { reservationV1 } from '../declarations/models/reservationV1.ts';
 
 import {
   ExternalProbe,
-  externalProbeControls,
+  externalProbeFailurePayloadBuilds,
   externalProbePayloadBuilds,
   requestExternalProbe,
 } from './externalProbeControls.ts';
-
-export const probeReservationWorkDefinitionV1 = defineServiceExternalContract({
-  name: 'probeReservationWork',
-  version: 1,
-  payload: {
-    reservationId: primitives.id({ abbreviation: 'rsv' }),
-    mode: primitives.enum({
-      values: ['success', 'failure', 'invalid-response', 'timeout'],
-    }),
-    finalizer: primitives.boolean(),
-  },
-  response: Schema.Unknown,
-  timeoutMs: 500,
-});
+import { probeReservationWorkDefinitionV1 } from './probeReservationWorkDefinitionV1.ts';
+import { usersV1 } from './usersV1.ts';
 
 export const completeReservationProbe = makeServiceContractRelease(
   defineServiceContract('completeReservationProbe'),
@@ -44,31 +32,45 @@ export const completeReservationProbe = makeServiceContractRelease(
 export const probeReservationWorkV1 = makeServiceExternalContractRelease(
   probeReservationWorkDefinitionV1,
   {
-    request: Effect.fn(function* ({ payload }) {
+    serviceApis: { users: { release: usersV1, methods: ['findUsername'] } },
+    request: Effect.fn(function* ({ payload, serviceApis }) {
       const { version } = yield* ExternalProbe;
-      return yield* requestExternalProbe(version, payload);
+      const { reservationId, mode, userId } = payload;
+      const response = yield* requestExternalProbe(version, {
+        reservationId,
+        mode,
+      });
+      if (userId === null) return response;
+      return yield* serviceApis.users.findUsername({
+        userId,
+        aggregateId: reservationId,
+      });
     }),
     onSuccess: {
       contract: completeReservationProbe,
-      payload: Effect.fn(function* ({ payload }) {
+      payload: ({ payload, response }) => {
         externalProbePayloadBuilds.push(payload.reservationId);
+        if (payload.reservationId === 'rsv_mapper_failure') {
+          throw new Error('Cannot map reservation probe result');
+        }
         return {
           reservationId: payload.reservationId,
-          observation: 'completed',
-          ...(payload.reservationId === 'rsv_invalid_mapped_payload'
-            ? { unexpected: true }
-            : {}),
+          observation:
+            payload.userId === null
+              ? 'completed'
+              : Schema.decodeUnknownSync(Schema.String)(response),
         };
-      }),
+      },
     },
     onFailure: {
       contract: completeReservationProbe,
-      payload: Effect.fn(function* ({ payload, failure }) {
+      payload: ({ payload, failure }) => {
+        externalProbeFailurePayloadBuilds.push(payload.reservationId);
         return {
           reservationId: payload.reservationId,
           observation: failure.code,
         };
-      }),
+      },
     },
   },
 );
@@ -106,7 +108,6 @@ export const rejectProbeObservation = makeServiceContractRelease(
 
 export const failingProbeDefinition = defineServiceExternalContract({
   name: 'failingProbe',
-  timeoutMs: 1_500,
   version: 1,
   payload: { reservationId: primitives.id({ abbreviation: 'rsv' }) },
   response: Schema.String,
@@ -114,37 +115,14 @@ export const failingProbeDefinition = defineServiceExternalContract({
 export const failingProbeV1 = makeServiceExternalContractRelease(
   failingProbeDefinition,
   {
-    retryUncertainRequests: true,
-    request: Effect.fn(function* ({ payload }) {
-      if (payload.reservationId.startsWith('rsv_uncertain_')) {
-        const tried = externalProbeControls.some(
-          ({ attempt }) =>
-            attempt.payload.reservationId === payload.reservationId,
-        );
-        const mode = tried
-          ? 'success'
-          : payload.reservationId.endsWith('timeout')
-            ? 'timeout'
-            : 'failure';
-        yield* requestExternalProbe(1, {
-          reservationId: payload.reservationId,
-          mode,
-          finalizer: false,
-        });
-      }
-      return 'received';
-    }),
+    request: () => Effect.succeed('received'),
     onSuccess: {
       contract: rejectProbeObservation,
-      payload: Effect.fn(function* ({ payload }) {
-        return { reservationId: payload.reservationId };
-      }),
+      payload: ({ payload }) => ({ reservationId: payload.reservationId }),
     },
     onFailure: {
       contract: recordFailedProbeV1,
-      payload: Effect.fn(function* ({ payload }) {
-        return { reservationId: payload.reservationId };
-      }),
+      payload: ({ payload }) => ({ reservationId: payload.reservationId }),
     },
   },
 );

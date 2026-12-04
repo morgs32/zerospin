@@ -1,7 +1,9 @@
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
-import { buildCommandContinuation } from '@zerospin/core/contracts/buildCommandContinuation';
+import {
+  buildCommandContinuation,
+  CommandContinuationInputSchema,
+} from '@zerospin/core/contracts/buildCommandContinuation';
 import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
-import { ExternalOutcomeSchema } from '@zerospin/core/contracts/ExternalOutcomeSchema';
 import { makeReleaseSpec } from '@zerospin/core/declaration/makeReleaseSpec';
 import { provideReleaseLayer } from '@zerospin/core/execution/provideReleaseLayer';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
@@ -13,14 +15,6 @@ import {
 } from '@zerospin/core/system/ownerReleaseDeployment';
 import type { ISystemConfig } from '@zerospin/core/system/types';
 import { isZerospinError } from '@zerospin/error';
-import {
-  runExternalContinuation,
-  runExternalRequest,
-} from '@zerospin/system-worker/externalOperations/runExternalOperation';
-import {
-  OwnerExternalRequestSchema,
-  OwnerOperationRequestSchema,
-} from '@zerospin/system-worker/ownerOperations/ownerOperationSchema';
 import { runWorkerInvocation } from '@zerospin/system-worker/runWorkerInvocation/runWorkerInvocation';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import { deserialize, serialize } from 'capnweb';
@@ -32,8 +26,8 @@ import * as Schema from 'effect/Schema';
 import type { IOwnerReleaseWorkerConfig } from './ownerReleaseRuntime.js';
 
 const decodeRelease = Schema.decodeUnknownOption(OwnerReleaseSchema);
-const decodeOwnerOperation = Schema.decodeUnknownSync(
-  OwnerOperationRequestSchema,
+const decodeCommandContinuation = Schema.decodeUnknownSync(
+  CommandContinuationInputSchema,
 );
 
 export function readOwnerReleaseIdentity(
@@ -96,11 +90,10 @@ export async function handleOwnerReleaseRequest(
   }
   const { pathname } = new URL(request.url);
   if (request.method !== 'POST') return new Response(null, { status: 404 });
-  if (
-    builds !== undefined &&
-    (pathname === RUN_OWNER_OPERATION_PATH ||
-      pathname === RUN_OWNER_OPERATION_PATH + '/request')
-  ) {
+  if (pathname !== RUN_OWNER_OPERATION_PATH) {
+    return prepareReplay(request, pathname);
+  }
+  if (builds !== undefined) {
     const buildId = request.headers.get('X-Zerospin-Execution-Build');
     const build = buildId === null ? undefined : builds.get(buildId);
     if (build === undefined) {
@@ -111,38 +104,9 @@ export async function handleOwnerReleaseRequest(
     }
     release = build;
   }
-  if (pathname === RUN_OWNER_OPERATION_PATH + '/request') {
-    let input: typeof OwnerExternalRequestSchema.Type;
-    try {
-      input = Schema.decodeUnknownSync(OwnerExternalRequestSchema)(
-        deserialize(await request.text()),
-        { onExcessProperty: 'error' },
-      );
-    } catch {
-      return Response.json(
-        { code: 'owner-external-request-invalid' },
-        { status: 400 },
-      );
-    }
-    const result = await runtime.managedRuntime.runPromiseExit(
-      runWorkerInvocation(runExternalRequest(release, input)),
-      { signal: request.signal },
-    );
-    return Exit.isSuccess(result)
-      ? new Response(
-          serialize(Schema.encodeSync(ExternalOutcomeSchema)(result.value)),
-        )
-      : Response.json(
-          { code: 'owner-external-request-failed' },
-          { status: 422 },
-        );
-  }
-  if (pathname !== RUN_OWNER_OPERATION_PATH) {
-    return prepareReplay(request, pathname);
-  }
-  let input: ReturnType<typeof decodeOwnerOperation>;
+  let input: typeof CommandContinuationInputSchema.Type;
   try {
-    input = decodeOwnerOperation(deserialize(await request.text()), {
+    input = decodeCommandContinuation(deserialize(await request.text()), {
       onExcessProperty: 'error',
     });
   } catch {
@@ -153,12 +117,7 @@ export async function handleOwnerReleaseRequest(
   }
   const result = await runtime.managedRuntime.runPromiseExit(
     runWorkerInvocation(
-      input._tag === 'ExternalContinuation'
-        ? runExternalContinuation(release, input)
-        : provideReleaseLayer(
-            release,
-            buildCommandContinuation(release, input),
-          ),
+      provideReleaseLayer(release, buildCommandContinuation(release, input)),
     ),
     { signal: request.signal },
   );

@@ -89,10 +89,14 @@ sources:
 ---
 
 AggregateVersionArchive and ServiceVersionArchive retain complete evaluated
-commands with their admitted input, original release, `outcome`, operations,
+commands with their admitted input, original `payloadFailure` when a continuation mapper failed, original release, `outcome`, operations,
 `dispositionChainHash` and global position. AggregateVersionChain routes reads and
 writes through its Archive directory and owns the published head.
 ServiceVersionChain publishes a local suffix and archives it independently.
+After compaction, `AggregateChain.admitExternalContinuation` and
+`ServiceChain.admitExternalContinuation` search published commands after the supplied
+parent index. An identical command and mapper failure recover the original Chain
+index. A content conflict reports the original release, command ID and index.
 
 [Canonical History Handoff](./CanonicalHistoryHandoff.md) governs when an
 admission Chain can adopt a published prefix.
@@ -264,7 +268,7 @@ projection subscribers still have pending history. Each queue releases only its
 own hold; the registry removes the alarm only after no named holds remain.
 
 - [`ServiceVersionChain.ts:330-357`](../../../packages/system-worker/src/ServiceVersionChain/ServiceVersionChain.ts#L330-L357) — arms both projection recovery holds before waking the Archive queue.
-- [`makeRecoveryRegistry.ts:28-41`](../../../packages/system-worker/src/makeRecoveryRegistry/makeRecoveryRegistry.ts#L28-L41) — deletes the shared alarm only when the recovery-hold set is empty.
+- [Shared Repo alarm](../../../packages/system-worker/src/makeDORepo/makeRepoAlarms.ts) schedules the earliest remaining recovery or Agent wake after a hold clears.
 
 ## Actor exposed-command Archives
 

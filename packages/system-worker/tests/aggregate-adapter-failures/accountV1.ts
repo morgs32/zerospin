@@ -7,12 +7,17 @@ import {
   probeAggregateReservationWorkV1,
   recordAggregateProbe,
 } from './probeAggregateReservationWorkV1.ts';
+import { requestProbeV1 } from './requestProbeV1.ts';
+import { retryAggregateProbeV1 } from './retryAggregateProbeV1.ts';
 
 export const accountV1 = makeAggregateRelease(accountAggregate, {
   version: 1,
   models: {},
   actors: { viewer: viewerV1 },
-  system: {},
+  system: { requestProbe: requestProbeV1 },
   external: { probeAggregateReservationWork: probeAggregateReservationWorkV1 },
-  contracts: { recordAggregateProbe },
+  contracts: {
+    recordAggregateProbe,
+    retryAggregateProbe: retryAggregateProbeV1,
+  },
 });

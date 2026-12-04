@@ -238,7 +238,7 @@ it('places Repo namespaces on the configured System, owner and Agent Workers', a
         ...(environment === 'production'
           ? {
               ZEROSPIN_SYSTEM_SPEC_HASH: '',
-              ZEROSPIN_STORAGE_LAYOUT: 'foreground-external-attempts-v1',
+              ZEROSPIN_STORAGE_LAYOUT: 'pinned-external-invocations-v4',
             }
           : {}),
       });
@@ -1490,7 +1490,6 @@ describe('Complete SystemSpec', () => {
       responseJsonSchema: Schema.toJsonSchemaDocument(
         sendExternalReceiptV1.external.response,
       ),
-      timeoutMs: sendExternalReceiptV1.external.timeoutMs,
       onSuccess: { commandName: 'recordReceiptDelivery', version: 1 },
       onFailure: { commandName: 'recordReceiptDelivery', version: 1 },
     });

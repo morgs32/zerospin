@@ -2,6 +2,7 @@ import { makeAggregateExternalContractRelease } from '@zerospin/core/contracts/m
 import { makeZerospinError } from '@zerospin/error';
 import { mediaLibraryStorage } from '@zerospin/media-library/server';
 import * as Effect from 'effect/Effect';
+import * as Schedule from 'effect/Schedule';
 
 import { attachments } from '../modules/attachments.ts';
 import { userV1 } from '../userV1.ts';
@@ -12,7 +13,6 @@ import { finishAttachmentV1 } from './finishAttachmentV1.ts';
 export const copyAttachmentV1 = makeAggregateExternalContractRelease(
   copyAttachmentDefinitionV1,
   {
-    retryUncertainRequests: true,
     request: Effect.fn('copyAttachment')(function* ({ payload }) {
       const { env } = yield* Effect.promise(() => import('cloudflare:workers'));
       return yield* attachments
@@ -36,20 +36,22 @@ export const copyAttachmentV1 = makeAggregateExternalContractRelease(
         .pipe(
           Effect.provide(mediaLibraryStorage(env)),
           Effect.mapError(() => makeZerospinError('team-copy-unobserved')),
+          Effect.retry(Schedule.spaced('5 seconds')),
         );
     }),
     onSuccess: {
       contract: finishAttachmentV1,
-      payload: ({ payload, response }) =>
-        Effect.succeed({
-          attachmentId: payload.attachmentId,
-          ready: response === 'ready',
-        }),
+      payload: ({ payload, response }) => ({
+        attachmentId: payload.attachmentId,
+        ready: response === 'ready',
+      }),
     },
     onFailure: {
       contract: finishAttachmentV1,
-      payload: ({ payload }) =>
-        Effect.succeed({ attachmentId: payload.attachmentId, ready: false }),
+      payload: ({ payload }) => ({
+        attachmentId: payload.attachmentId,
+        ready: false,
+      }),
     },
   },
 );

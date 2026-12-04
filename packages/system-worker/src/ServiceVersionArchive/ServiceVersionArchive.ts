@@ -18,7 +18,7 @@ import {
   runWorkerInvocation,
 } from '../runWorkerInvocation/runWorkerInvocation.js';
 import {
-  encodeServiceCommandProvenance,
+  encodeServiceEvaluatedCommandRow,
   EvaluatedServiceCommandSchema,
   type IEvaluatedServiceCommand,
 } from '../ServiceVersionChain/evaluatedServiceCommand.js';
@@ -133,7 +133,7 @@ export class ServiceVersionArchive extends makeMigratableDORepo(
                 }
                 const row = Schema.encodeSync(
                   serviceVersionArchiveDbConfig.tables.commands.codec,
-                )({ ...command, ...encodeServiceCommandProvenance(command) });
+                )(encodeServiceEvaluatedCommandRow(command));
                 tx.insert(this.schema.commands).values(row).run();
                 tip = command.serviceIndex;
               }

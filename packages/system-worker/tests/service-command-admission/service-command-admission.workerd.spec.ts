@@ -125,16 +125,24 @@ it('registers a Service Node before its first admitted command', async () => {
         id: makeNodeCommandId('node_stale', 1),
       };
       const missing = await config.managedRuntime.runPromise(
-        admitFromServiceNode({ db, key, commands: [stale] }).pipe(
-          Effect.result,
-        ),
+        admitFromServiceNode({
+          admission: () => Effect.void,
+          db,
+          key,
+          commands: [stale],
+        }).pipe(Effect.result),
       );
       expect(missing).toMatchObject({
         _tag: 'Failure',
         failure: { code: 'node-producer-not-registered' },
       });
       const admitted = await config.managedRuntime.runPromise(
-        admitFromServiceNode({ db, key, commands: [command] }),
+        admitFromServiceNode({
+          admission: () => Effect.void,
+          db,
+          key,
+          commands: [command],
+        }),
       );
       expect(admitted[0]).toMatchObject({
         id: command.id,
@@ -268,7 +276,12 @@ it('binds each Node push once while independent producers survive history prunin
       pushIndex,
     }));
     const admitted = await config.managedRuntime.runPromise(
-      admitFromServiceNode({ db, key, commands: inputs }),
+      admitFromServiceNode({
+        admission: () => Effect.void,
+        db,
+        key,
+        commands: inputs,
+      }),
     );
     await storage.deleteAlarm();
     expect(admitted).toEqual(
@@ -316,9 +329,12 @@ it('binds each Node push once while independent producers survive history prunin
       },
     ]) {
       const rejected = await config.managedRuntime.runPromise(
-        admitFromServiceNode({ db, key, commands: [command] }).pipe(
-          Effect.flip,
-        ),
+        admitFromServiceNode({
+          admission: () => Effect.void,
+          db,
+          key,
+          commands: [command],
+        }).pipe(Effect.flip),
       );
       expect(rejected).toMatchObject({
         code: 'service-admission-encode-failed',
@@ -333,6 +349,7 @@ it('binds each Node push once while independent producers survive history prunin
     ).toEqual(before);
     const conflict = await config.managedRuntime.runPromise(
       admitFromServiceNode({
+        admission: () => Effect.void,
         db,
         key,
         commands: [{ ...inputs[0], id: 'cmd_conflict' }],
@@ -350,6 +367,7 @@ it('binds each Node push once while independent producers survive history prunin
     ]) {
       const failure = await config.managedRuntime.runPromise(
         admitFromServiceNode({
+          admission: () => Effect.void,
           db,
           key,
           commands: [{ ...actorInput, ...changed }],
@@ -388,6 +406,7 @@ it('binds each Node push once while independent producers survive history prunin
     };
     const failed = await config.managedRuntime.runPromise(
       admitFromServiceNode({
+        admission: () => Effect.void,
         db,
         key,
         commands: [
@@ -407,6 +426,7 @@ it('binds each Node push once while independent producers survive history prunin
     db.delete(schema.commands).run();
     const acknowledgements = await config.managedRuntime.runPromise(
       admitFromServiceNode({
+        admission: () => Effect.void,
         db,
         key,
         commands: [{ ...actorInput, payload: 'invalid fresh payload' }, next],
@@ -494,10 +514,10 @@ it("admits Shopping's frozen commitPromotion once when AggregateChain repeats de
 it('admits out-of-order recorded commands once even after local history is removed', async () => {
   await reset();
   const systemRepo = env.SYSTEM_REPO.getByName('system');
-  expect(
-    (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
-      .result._tag,
-  ).toBe('Success');
+  const spec = makeSystemSpec({ system });
+  expect((await systemRepo.registerSystemSpec({ spec })).result._tag).toBe(
+    'Success',
+  );
   const source = env.SERVICE_CHAIN.getByName(
     `sc_${getInstanceSystemId()}/reservations`,
   );
@@ -520,12 +540,16 @@ it('admits out-of-order recorded commands once even after local history is remov
     );
     for (let index = 1; index <= 64; index += 1) {
       await config.managedRuntime.runPromise(
-        admitFromServiceChainTx(db, {
-          key,
-          source: producer,
-          position: { sourceIndex: (65 - index) * 3, operationIndex: 2 },
-          command: { ...command, id: `cmd_recorded_${index}` },
-        }),
+        admitFromServiceChainTx(
+          db,
+          {
+            key,
+            source: producer,
+            position: { sourceIndex: (65 - index) * 3, operationIndex: 2 },
+            command: { ...command, id: `cmd_recorded_${index}` },
+          },
+          spec,
+        ),
       );
     }
     const admitted = db.select().from(schema.admissionPosition).get();
@@ -533,12 +557,16 @@ it('admits out-of-order recorded commands once even after local history is remov
     expect(retained).toHaveLength(64);
     expect(
       await config.managedRuntime.runPromise(
-        admitFromServiceChainTx(db, {
-          key,
-          source: producer,
-          position: { sourceIndex: 195, operationIndex: 0 },
-          command: { ...command, id: 'cmd_recorded_65' },
-        }).pipe(Effect.flip),
+        admitFromServiceChainTx(
+          db,
+          {
+            key,
+            source: producer,
+            position: { sourceIndex: 195, operationIndex: 0 },
+            command: { ...command, id: 'cmd_recorded_65' },
+          },
+          spec,
+        ).pipe(Effect.flip),
       ),
     ).toMatchObject({ code: 'service-admission-backlog-full' });
     expect(db.select().from(schema.admissionPosition).get()).toEqual(admitted);
@@ -548,12 +576,16 @@ it('admits out-of-order recorded commands once even after local history is remov
     db.delete(schema.commands).run();
     expect(
       await config.managedRuntime.runPromise(
-        admitFromServiceChainTx(db, {
-          key,
-          source: producer,
-          position: { sourceIndex: 3, operationIndex: 2 },
-          command: { ...command, id: 'cmd_recorded_64' },
-        }),
+        admitFromServiceChainTx(
+          db,
+          {
+            key,
+            source: producer,
+            position: { sourceIndex: 3, operationIndex: 2 },
+            command: { ...command, id: 'cmd_recorded_64' },
+          },
+          undefined,
+        ),
       ),
     ).toEqual({
       acknowledgedSourceIndex: 3,
@@ -562,12 +594,20 @@ it('admits out-of-order recorded commands once even after local history is remov
     });
     expect(
       await config.managedRuntime.runPromise(
-        admitFromServiceChainTx(db, {
-          key,
-          source: producer,
-          position: { sourceIndex: 3, operationIndex: 2 },
-          command: { ...command, id: 'cmd_recorded_64', payload: '{changed}' },
-        }).pipe(Effect.flip),
+        admitFromServiceChainTx(
+          db,
+          {
+            key,
+            source: producer,
+            position: { sourceIndex: 3, operationIndex: 2 },
+            command: {
+              ...command,
+              id: 'cmd_recorded_64',
+              payload: '{changed}',
+            },
+          },
+          undefined,
+        ).pipe(Effect.flip),
       ),
     ).toMatchObject({ code: 'service-recorded-command-conflict' });
     expect(db.select().from(schema.admissionPosition).get()).toEqual(admitted);

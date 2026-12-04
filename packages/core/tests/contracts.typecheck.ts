@@ -59,6 +59,7 @@ import {
 } from '../../../examples/tic-tac-toe/src/contracts/playExternalOMoveV1.ts';
 import { aggregateRelease } from '../../../examples/tic-tac-toe/src/gameAggregateReleaseV1.ts';
 
+import { acknowledgeV1 } from './fixtures/receipts/acknowledgeV1.ts';
 import { ReceiptDelivery } from './fixtures/receipts/ReceiptDelivery.ts';
 import { receiptsServiceReleaseV1 } from './fixtures/receipts/receiptsServiceReleaseV1.ts';
 import {
@@ -330,7 +331,7 @@ export function acceptedExternalContractExamples() {
     },
     onSuccess: {
       contract: applyComputerMove,
-      payload: Effect.fn(function* (input) {
+      payload: input => {
         expectTypeOf<keyof typeof input>().toEqualTypeOf<
           'payload' | 'response'
         >();
@@ -341,11 +342,11 @@ export function acceptedExternalContractExamples() {
           square: input.response.square,
           requestFailure: null,
         };
-      }),
+      },
     },
     onFailure: {
       contract: applyComputerMove,
-      payload: Effect.fn(function* (input) {
+      payload: input => {
         expectTypeOf<keyof typeof input>().toEqualTypeOf<
           'payload' | 'failure'
         >();
@@ -358,7 +359,7 @@ export function acceptedExternalContractExamples() {
           square: null,
           requestFailure: input.failure.message,
         };
-      }),
+      },
     },
   });
   expectTypeOf(next.external.definition).toEqualTypeOf<typeof nextDefinition>();
@@ -378,11 +379,23 @@ export function rejectedExternalContractExamples() {
   makeServiceExternalContractRelease(
     sendExternalReceiptV1.external.definition,
     {
+      request: sendExternalReceiptV1.external.request,
+      onSuccess: {
+        contract: acknowledgeV1,
+        // @ts-expect-error An empty continuation payload must also be returned synchronously.
+        payload: () => Effect.succeed({}),
+      },
+      onFailure: { contract: acknowledgeV1, payload: () => ({}) },
+    },
+  );
+  makeServiceExternalContractRelease(
+    sendExternalReceiptV1.external.definition,
+    {
       request: () => Effect.succeed({ reference: 'mail_one' }),
       onSuccess: {
         contract: recordReceiptDelivery,
         // @ts-expect-error A builder must return the continuation contract's declared payload.
-        payload: () => Effect.succeed({ receiptId: 'rcp_one' }),
+        payload: () => ({ receiptId: 'rcp_one' }),
       },
       onFailure: sendExternalReceiptV1.external.onFailure,
     },

@@ -28,11 +28,7 @@ import {
 } from '../agentNodeProducer/transitionAgentNodeProducerTx.js';
 import { admitRecordedCommandFromServiceChain } from '../commandOperations/admitRecordedCommand.js';
 import { makeCommandDeliveryQueue } from '../commandOperations/makeCommandDeliveryQueue.js';
-import { makeExternalOperationQueue } from '../externalOperations/makeExternalOperationQueue.js';
-import {
-  requestExternalObservation,
-  runExternalContinuation,
-} from '../externalOperations/runExternalOperation.js';
+import { makeInvocationDispatch } from '../externalOperations/makeInvocationDispatch.js';
 import { getSystemSpec } from '../getSystemSpec/getSystemSpec.js';
 import {
   makeFanoutQueue,
@@ -47,13 +43,13 @@ import {
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { bindReleaseRepo } from '../ownerOperations/bindReleaseRepoNamespace.js';
 import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
-import {
-  CommandContinuationResponseSchema,
-  ExternalContinuationResponseSchema,
-} from '../ownerOperations/ownerOperationSchema.js';
+import { getEmittingSystemSpec } from '../ownerOperations/getEmittingSystemSpec.js';
 import { getServiceVersionChain } from '../ownerOperations/releaseRepoNamespaces.js';
 import { runOwnerOperation } from '../ownerOperations/runOwnerOperation.js';
-import { validateReleaseAdmission } from '../ownerOperations/validateReleaseAdmission.js';
+import {
+  validateReleaseAdmission,
+  type ServiceAdmissionInputSchema,
+} from '../ownerOperations/validateReleaseAdmission.js';
 import { ServiceVersionChains } from '../repoServices/ServiceVersionChains.js';
 import type {
   IResourceBranchCursor,
@@ -76,6 +72,10 @@ import type {
   IServiceVersionRepo,
 } from '../ServiceVersionRepo/types.js';
 import {
+  makeChainReleaseWork,
+  type IChainWorkStep,
+} from '../SystemRepo/releaseUse/makeChainReleaseWork.js';
+import {
   frameworkWorkerRuntime,
   readAuthoredWorkerConfig,
   readExecutingSystemSpec,
@@ -85,6 +85,10 @@ import {
 import { acknowledgeServiceBranch } from './acknowledgeServiceBranch.js';
 import { admitCommandContinuation } from './admitCommandContinuation.js';
 import { admitDirectSystemServiceCommandTx } from './admitDirectSystemServiceCommandTx.js';
+import {
+  admitExternalContinuation,
+  type IServiceExternalContinuation,
+} from './admitExternalContinuation.js';
 import { admitFromServiceNode } from './admitFromServiceNode/admitFromServiceNode.js';
 import {
   admitFromAggregateChainTx,
@@ -94,15 +98,20 @@ import { admitServiceAgentCommandTx } from './admitServiceAgentCommandTx.js';
 import { compactServiceHistory } from './compactServiceHistory.js';
 import { executeCommandsThrough } from './executeCommandsThrough/executeCommandsThrough.js';
 import { executeDirectSystemCommand } from './executeDirectSystemCommand/executeDirectSystemCommand.js';
+import { inspectWork } from './inspectWork.js';
 import {
   enrollRegisteredServiceReleases,
   onRepoStartup,
 } from './onRepoStartup/onRepoStartup.js';
+import {
+  aggregateCommandProducer,
+  prepareRecordedServiceDelivery,
+  serviceCommandProducer,
+} from './prepareRecordedServiceDelivery.js';
 import { readPendingServiceCommand } from './readPendingServiceCommand.js';
 import { readReplayCommandsPage } from './readReplayCommandsPage.js';
 import { readServiceCommand } from './readServiceCommand.js';
 import { readServiceCommandOccurrence } from './readServiceCommandOccurrence.js';
-import { recordExternalOutcomeAndAdmitCommandTx } from './recordExternalOutcomeAndAdmitCommandTx.js';
 import { recordOriginalCommandOutcomeTx } from './recordOriginalCommandOutcomeTx.js';
 import { registerServiceNodeTx } from './registerServiceNodeTx.js';
 import { serviceChainDbConfig } from './serviceChainDbConfig.js';
@@ -142,7 +151,10 @@ export class ServiceChain
         if (!Schema.is(VersionSchema)(props.serviceVersion)) {
           return yield* makeZerospinError('service-input-cursor-invalid');
         }
-        const spec = yield* getSystemSpec(this.key.systemId);
+        const spec = yield* getEmittingSystemSpec({
+          serviceName: this.key.serviceName,
+          serviceVersion: props.serviceVersion,
+        });
         const predecessor =
           spec.services[this.key.serviceName]?.releases[props.serviceVersion]
             ?.branchFrom;
@@ -166,9 +178,26 @@ export class ServiceChain
         const repo = yield* getServiceVersionRepo({
           key: { ...this.key, serviceVersion: predecessor },
         });
-        return yield* Effect.promise(() =>
+        const readPage = Effect.promise(() =>
           repo.readPage(props.cursor, readFloor),
         ).pipe(Effect.flatMap(readRpcEnvelope));
+        return yield* readPage.pipe(
+          Effect.catch(error => {
+            if (
+              error.code !== 'service-branch-predecessor-pending' ||
+              readFloor === 0
+            ) {
+              return Effect.fail(error);
+            }
+            // An omitted predecessor can pull the branch floor after ordinary fanout stops.
+            return Effect.promise(async () => {
+              using subscriber = await repo.replayCommandsFanoutSubscriber(
+                this.key,
+              );
+              return await subscriber.catchup(readFloor);
+            }).pipe(Effect.flatMap(readRpcEnvelope), Effect.andThen(readPage));
+          }),
+        );
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
     );
   }
@@ -186,9 +215,35 @@ export class ServiceChain
     );
   }
 
-  readonly recoveryRegistry = makeRecoveryRegistry<unknown>({
-    storage: this.ctx.storage,
+  readonly recoveryRegistry = makeRecoveryRegistry(this.repoAlarms);
+
+  readonly #releaseWork = makeChainReleaseWork({
+    repoType: 'ServiceChain',
+    repoName: this.name,
+    durableObjectId: this.ctx.id.toString(),
+    release: serviceVersion => ({
+      serviceName: this.key.serviceName,
+      serviceVersion,
+    }),
+    inspectWork: serviceVersion =>
+      inspectWork(this.db, this.key, serviceVersion),
   });
+
+  inspectReleaseWork(
+    serviceVersion: number,
+    registrationId: string,
+  ): Promise<
+    IRpcEnvelope<
+      { durableObjectId: string; work: readonly IChainWorkStep[] },
+      IZerospinErrorJson
+    >
+  > {
+    return runWorkerPromise(
+      makeWorkerRpcEnvelope(
+        this.#releaseWork.inspect(serviceVersion, registrationId),
+      ),
+    );
+  }
 
   constructor(
     ctx: DurableObjectState,
@@ -217,12 +272,12 @@ export class ServiceChain
         const pending = yield* enrollRegisteredServiceReleases(
           this.db,
           this.key,
+          this.recoveryRegistry,
         );
         if (pending.length === 0) {
           yield* this.recoveryRegistry.release('initializeServiceBranches');
           return;
         }
-        yield* this.recoveryRegistry.hold('initializeServiceBranches');
         // Opening the child lets its startup resume the resource import. Child
         // RPCs can enter this Chain while the alarm awaits startup.
         const outcomes = yield* Effect.forEach(
@@ -384,12 +439,16 @@ export class ServiceChain
       Effect.gen({ self: this }, function* () {
         if (this.env.ZEROSPIN_HOSTED_SERVICE_DISPATCH) {
           yield* this.recoveryRegistry.hold('initializeServiceBranches');
-          yield* enrollRegisteredServiceReleases(this.db, this.key);
+          yield* enrollRegisteredServiceReleases(
+            this.db,
+            this.key,
+            this.recoveryRegistry,
+          );
         }
         yield* this.#replayCommandsFanout.producerLease;
         yield* this.#commandOperationQueue.producerLease;
-        yield* this.#externalOperationQueue
-          .reconcileRecovery()
+        yield* this.#invocationDispatch
+          .wake()
           .pipe(
             Effect.ensuring(
               this.#replayCommandsFanout.wake().pipe(Effect.exit),
@@ -433,6 +492,7 @@ export class ServiceChain
       return rows.map(row => {
         const {
           serviceIndex: sourceIndex,
+          serviceVersion: _emittingVersion,
           continuationFailure,
           ...delivery
         } = Schema.decodeUnknownSync(
@@ -449,6 +509,12 @@ export class ServiceChain
       Effect.gen({ self: this }, function* () {
         const recorded = delivery.command;
         const prepared = recorded.continuation;
+        if (prepared !== undefined) {
+          yield* this.#releaseWork.admission(
+            prepared.ownerVersion,
+            prepared.id,
+          );
+        }
         // The emitting command's first execution fixes its mapper across patches.
         let executionBuildId: string | undefined;
         if (
@@ -494,11 +560,7 @@ export class ServiceChain
                     serviceName: this.key.serviceName,
                     serviceVersion: prepared.ownerVersion,
                   },
-                  request: {
-                    _tag: 'CommandContinuation',
-                    recorded,
-                    outcome,
-                  },
+                  request: { recorded, outcome },
                   local: Effect.gen({ self: this }, function* () {
                     const config = readAuthoredWorkerConfig();
                     const release =
@@ -516,7 +578,6 @@ export class ServiceChain
                       buildCommandContinuation(release, { recorded, outcome }),
                     ).pipe(Effect.provideContext(context));
                   }),
-                  response: CommandContinuationResponseSchema,
                 });
         if (continuation !== null && continuation.id !== prepared?.id) {
           return yield* makeZerospinError('command-continuation-id-mismatch');
@@ -532,50 +593,30 @@ export class ServiceChain
       }).pipe(Effect.scoped),
   });
 
-  readonly #externalOperationQueue = makeExternalOperationQueue({
-    recoveryRegistry: this.recoveryRegistry,
+  readonly #invocationDispatch = makeInvocationDispatch({
     db: this.db,
-    outboxTable: this.schema.externalOperationOutbox,
-    operationCodec: serviceChainDbConfig.tables.externalOperationOutbox.codec,
-    recordExternalOutcomeAndAdmitCommand: (
-      operation,
-      externalOutcome,
-      foreground,
-    ) =>
+    recoveryRegistry: this.recoveryRegistry,
+    background: effect => this.ctx.waitUntil(runWorkerPromise(effect)),
+    progress: this.schema.externalInvocationProgress,
+    progressVersion: this.schema.externalInvocationProgress.serviceVersion,
+    outbox: this.schema.externalOperationOutbox,
+    outboxVersion: this.schema.externalOperationOutbox.serviceVersion,
+    enqueue: (serviceVersion, row) =>
       Effect.gen({ self: this }, function* () {
-        return yield* recordExternalOutcomeAndAdmitCommandTx(this.db, {
-          foreground,
-          externalCommandId: operation.externalCommandId,
-          externalOutcome,
-          key: this.key,
-          producerLease: this.#executeCommandOutbox.producerLease,
-          build: (serviceVersion, input) => {
-            const { serviceName } = this.key;
-            const release =
-              readAuthoredWorkerConfig()?.system.services[serviceName]
-                ?.releases[serviceVersion];
-            return runOwnerOperation({
-              env: this.env,
-              release: { serviceName, serviceVersion },
-              request: input,
-              local: runExternalContinuation(release, input),
-              response: ExternalContinuationResponseSchema,
-            });
-          },
-        }).pipe(
-          Effect.ensuring(this.#executeCommandOutbox.wake().pipe(Effect.exit)),
+        const {
+          serviceVersion: _version,
+          continuationAdmitted: _admitted,
+          ...assignment
+        } = yield* serviceChainDbConfig.tables.externalOperationOutbox.decodeRow(
+          row,
         );
-      }).pipe(Effect.scoped),
-    request: (operation, deadline) =>
-      requestExternalObservation(
-        this.env,
-        {
-          serviceName: this.key.serviceName,
-          serviceVersion: operation.serviceVersion,
-        },
-        operation,
-        deadline,
-      ),
+        const repo = yield* getServiceVersionRepo({
+          key: { ...this.key, serviceVersion },
+        });
+        return yield* Effect.promise(() =>
+          repo.enqueueInvocation(assignment),
+        ).pipe(Effect.flatMap(readRpcEnvelope));
+      }),
   });
 
   async getServiceCommand(props: {
@@ -634,7 +675,7 @@ export class ServiceChain
         key: this.key,
         recoveryRegistry: this.recoveryRegistry,
       });
-      yield* this.#externalOperationQueue.reconcileRecovery();
+      yield* this.#invocationDispatch.wake();
       yield* this.#commandOperationQueue.wake();
     });
   }
@@ -670,6 +711,7 @@ export class ServiceChain
           commands,
           db: this.db,
           key: this.key,
+          admission: this.#releaseWork.admission,
         }).pipe(
           Effect.ensuring(this.#executeCommandOutbox.wake().pipe(Effect.exit)),
         );
@@ -705,20 +747,16 @@ export class ServiceChain
     );
   }
 
-  #validateUnrecordedCommand(
-    command: Parameters<typeof admitFromAggregateChainTx>[1]['command'],
-  ) {
-    const table = this.schema.recordedCommandAdmissions;
-    const admitted = this.db
-      .select()
-      .from(table)
-      .where(eq(table.commandId, command.id))
-      .get();
-    if (admitted !== undefined) return Effect.succeed(undefined);
+  #validateFreshCommand(command: typeof ServiceAdmissionInputSchema.Type) {
     if (command.serviceName !== this.key.serviceName) {
       return Effect.fail(makeZerospinError('service-command-scope-mismatch'));
     }
-    return validateReleaseAdmission(command);
+    return this.#releaseWork
+      .admission(
+        command.serviceVersion,
+        'id' in command ? command.id : undefined,
+      )
+      .pipe(Effect.andThen(validateReleaseAdmission(command)));
   }
 
   async admitFromAggregateChain(
@@ -726,14 +764,18 @@ export class ServiceChain
   ) {
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
-        yield* this.#executeCommandOutbox.producerLease;
-        const registered = yield* this.#validateUnrecordedCommand(
-          props.command,
+        const { delivery, registered } = yield* prepareRecordedServiceDelivery(
+          this.db,
+          this.key,
+          aggregateCommandProducer,
+          props,
+          command => this.#validateFreshCommand(command),
         );
+        yield* this.#executeCommandOutbox.producerLease;
         return yield* admitFromAggregateChainTx(
           this.db,
           {
-            ...props,
+            ...delivery,
             key: this.key,
           },
           registered,
@@ -749,14 +791,18 @@ export class ServiceChain
   ) {
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
-        yield* this.#executeCommandOutbox.producerLease;
-        const registered = yield* this.#validateUnrecordedCommand(
-          props.command,
+        const { delivery, registered } = yield* prepareRecordedServiceDelivery(
+          this.db,
+          this.key,
+          serviceCommandProducer,
+          props,
+          command => this.#validateFreshCommand(command),
         );
+        yield* this.#executeCommandOutbox.producerLease;
         return yield* admitFromServiceChainTx(
           this.db,
           {
-            ...props,
+            ...delivery,
             key: this.key,
           },
           registered,
@@ -776,7 +822,7 @@ export class ServiceChain
   }
 
   async admitFromServiceAgentNode(
-    input: Omit<Parameters<typeof admitServiceAgentCommandTx>[1], 'key'>,
+    input: Parameters<typeof admitServiceAgentCommandTx>[1],
   ) {
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
@@ -796,12 +842,23 @@ export class ServiceChain
             prefix: 'Invalid Service Agent push',
           }),
         );
+        const { source, command } = props;
+        if (
+          source.systemId !== this.key.systemId ||
+          source.serviceName !== this.key.serviceName ||
+          command.serviceName !== source.serviceName ||
+          command.agentName !== source.agentName
+        ) {
+          return yield* makeZerospinError('service-command-producer-mismatch');
+        }
         yield* this.#executeCommandOutbox.producerLease;
-        const lastPushIndex = yield* readActiveProducerPosition(
-          this.db,
-          props.source.agentName,
-          props.command.agentVersion,
-        );
+        const readPosition = () =>
+          readActiveProducerPosition(
+            this.db,
+            props.source.agentName,
+            props.command.agentVersion,
+          );
+        const lastPushIndex = yield* readPosition();
         if (props.pushIndex > lastPushIndex + 1) {
           return yield* makeZerospinError(
             'service-agent-producer-index-mismatch',
@@ -809,14 +866,21 @@ export class ServiceChain
         }
         const registered =
           props.pushIndex === lastPushIndex + 1
-            ? yield* validateReleaseAdmission(props.command)
+            ? yield* this.#validateFreshCommand(props.command).pipe(
+                Effect.catch(error =>
+                  readPosition().pipe(
+                    Effect.flatMap(position =>
+                      props.pushIndex <= position
+                        ? Effect.succeed(undefined)
+                        : Effect.fail(error),
+                    ),
+                  ),
+                ),
+              )
             : undefined;
         return yield* admitServiceAgentCommandTx(
           this.db,
-          {
-            ...props,
-            key: this.key,
-          },
+          props,
           registered,
         ).pipe(
           Effect.ensuring(this.#executeCommandOutbox.wake().pipe(Effect.exit)),
@@ -844,6 +908,7 @@ export class ServiceChain
         yield* enrollRegisteredServiceReleases(
           this.db,
           this.key,
+          this.recoveryRegistry,
           serviceVersion,
         );
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
@@ -872,7 +937,10 @@ export class ServiceChain
               prefix: 'Invalid Service branch checkpoint',
             }),
           );
-        const spec = yield* getSystemSpec(this.key.systemId);
+        const spec = yield* getEmittingSystemSpec({
+          serviceName: this.key.serviceName,
+          serviceVersion,
+        });
         const releases = spec.services[this.key.serviceName]?.releases ?? {};
         if (releases[serviceVersion]?.branchFrom === undefined) {
           return yield* makeZerospinError('service-branch-predecessor-missing');
@@ -902,9 +970,25 @@ export class ServiceChain
     command: typeof DirectSystemServiceCommandSchema.Type;
   }) {
     return runWorkerPromise(
-      this.#admitDirectSystemCommand(props.command, false).pipe(effect =>
+      this.#admitDirectSystemCommand(props.command).pipe(effect =>
         makeWorkerRpcEnvelope(effect),
       ),
+    );
+  }
+
+  async admitExternalContinuation(
+    submission: IServiceExternalContinuation,
+  ): Promise<IRpcEnvelope<{ serviceIndex: number }, IZerospinErrorJson>> {
+    return runWorkerPromise(
+      admitExternalContinuation({
+        db: this.db,
+        key: this.key,
+        submission,
+        admission: this.#releaseWork.admission,
+        producerLease: this.#executeCommandOutbox.producerLease,
+        wake: () => this.#executeCommandOutbox.wake(),
+        readPage: page => this.#readReplayPage(page),
+      }).pipe(Effect.scoped, effect => makeWorkerRpcEnvelope(effect)),
     );
   }
 
@@ -919,14 +1003,15 @@ export class ServiceChain
   /** The administrative caller drives the admitted command and its external continuations. */
   async executeDirectSystemCommand(props: {
     command: typeof DirectSystemServiceCommandSchema.Type;
+    callerLifetime?: ReadableStream<Uint8Array>;
   }) {
     return runWorkerPromise(
       executeDirectSystemCommand({
-        admission: this.#admitDirectSystemCommand(props.command, true),
+        admission: this.#admitDirectSystemCommand(props.command),
+        callerLifetime: props.callerLifetime,
         db: this.db,
         key: this.key,
         executeCommandOutbox: this.#executeCommandOutbox,
-        runForeground: id => this.#externalOperationQueue.runForeground(id),
         readPage: page => this.#readReplayPage(page),
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
     );
@@ -934,7 +1019,6 @@ export class ServiceChain
 
   #admitDirectSystemCommand(
     input: typeof DirectSystemServiceCommandSchema.Type,
-    foreground: boolean,
   ) {
     return Effect.gen({ self: this }, function* () {
       yield* this.#executeCommandOutbox.producerLease;
@@ -946,12 +1030,11 @@ export class ServiceChain
           prefix: 'Invalid direct System input',
         }),
       );
-      const registered = yield* validateReleaseAdmission(command);
+      const registered = yield* this.#validateFreshCommand(command);
       return yield* admitDirectSystemServiceCommandTx(
         this.db,
         {
           command,
-          foreground,
           key: this.key,
         },
         registered,
@@ -959,10 +1042,6 @@ export class ServiceChain
         Effect.ensuring(this.#executeCommandOutbox.wake().pipe(Effect.exit)),
       );
     }).pipe(Effect.scoped);
-  }
-
-  override onAlarm(): Promise<void> {
-    return runWorkerPromise(runWorkerInvocation(this.recoveryRegistry.run()));
   }
 
   async readPredecessorHistoryPage(props: {
@@ -999,7 +1078,7 @@ export class ServiceChain
               prefix: 'Invalid inherited Service history page',
             }),
           );
-        const spec = yield* getSystemSpec(this.key.systemId, {
+        const spec = yield* getEmittingSystemSpec({
           serviceName: this.key.serviceName,
           serviceVersion,
         });

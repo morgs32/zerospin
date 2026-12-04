@@ -25,6 +25,12 @@ import { getAggregateVersionRepo } from '@zerospin/system-worker/AggregateVersio
 import { readAggregateMaterializationHead } from '@zerospin/system-worker/AggregateVersionRepo/readAggregateMaterializationHead';
 import type { IAggregateVersionRepo } from '@zerospin/system-worker/AggregateVersionRepo/types';
 import { executeSystemAggregateCommand } from '@zerospin/system-worker/executeSystemAggregateCommand/executeSystemAggregateCommand';
+import { makeInvocationRunner } from '@zerospin/system-worker/externalOperations/invocationRunner';
+import {
+  AggregateExternalContinuationSchema,
+  AggregateInvocation,
+  makeAggregateContinuationAcknowledgementSchema,
+} from '@zerospin/system-worker/externalOperations/invocationStorage';
 import { bindRepoNamespace } from '@zerospin/system-worker/makeDORepo/bindRepoNamespace';
 import {
   type IFanoutDelivery,
@@ -53,6 +59,7 @@ import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
 } from '@zerospin/system-worker/runWorkerInvocation/runWorkerInvocation';
+import { makePinnedReads } from '@zerospin/system-worker/SystemRepo/releaseUse/makePinnedReads';
 import {
   authoredReleaseRepoRuntime,
   requireAuthoredWorkerConfig,
@@ -143,9 +150,48 @@ export class AggregateVersionRepo
       readonly name: 'replayCommandsFanout';
     }>
 {
-  readonly recoveryRegistry = makeRecoveryRegistry<unknown>({
-    storage: this.ctx.storage,
+  readonly recoveryRegistry = makeRecoveryRegistry(this.repoAlarms);
+
+  readonly #invocations = makeInvocationRunner({
+    db: this.db,
+    recoveryRegistry: this.recoveryRegistry,
+    background: promise => this.ctx.waitUntil(promise),
+    getRelease: () => this.#getRelease(),
+    assignment: AggregateInvocation,
+    submission: AggregateExternalContinuationSchema,
+    acknowledgementSchema: makeAggregateContinuationAcknowledgementSchema,
+    destination: {
+      aggregateName: this.key.aggregateName,
+      aggregateVersion: this.key.aggregateVersion,
+      aggregateId: this.key.aggregateId,
+    },
+    admit: async submission => {
+      const chain = await Effect.runPromise(
+        getAggregateChain({ key: this.key }),
+      );
+      return chain.admitExternalContinuation(submission);
+    },
   });
+
+  inspectPendingInvocations() {
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      this.#invocations.inspectPendingInvocations().pipe(makeWorkerRpcEnvelope),
+    );
+  }
+
+  inspectInvocation(externalCommandId: string) {
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      this.#invocations
+        .inspectInvocation(externalCommandId)
+        .pipe(makeWorkerRpcEnvelope),
+    );
+  }
+
+  enqueueInvocation(input: typeof AggregateInvocation.Type) {
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      this.#invocations.enqueueInvocation(input).pipe(makeWorkerRpcEnvelope),
+    );
+  }
 
   protected readonly prepareReplayPayload: Parameters<
     typeof replayCommand
@@ -165,6 +211,24 @@ export class AggregateVersionRepo
           );
         }
       : undefined;
+
+  readonly #pinnedReads = makePinnedReads({
+    durableObjectId: this.ctx.id.toString(),
+    repoName: this.name,
+    repoType: 'AggregateVersionRepo',
+    release: {
+      aggregateName: this.key.aggregateName,
+      aggregateVersion: this.key.aggregateVersion,
+    },
+  });
+
+  inspectPinnedReads(registrationId: string) {
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      makeWorkerRpcEnvelope(
+        Effect.sync(() => this.#pinnedReads.inspect(registrationId)),
+      ),
+    );
+  }
 
   readonly #execution = Effect.runSync(Semaphore.make(1));
   readonly #aggregateVersionChainOutbox: IWorkerOutboxQueue<
@@ -330,6 +394,7 @@ export class AggregateVersionRepo
         );
       }
       yield* catchupMaterialization({ repo: this, key: this.key });
+      yield* this.#invocations.recover;
     }).pipe(
       Effect.scoped,
       Effect.ensuring(
@@ -423,8 +488,7 @@ export class AggregateVersionRepo
     );
   }
 
-  /** Issue this materialization’s declared read capability. */
-  getReleaseApi(methods?: readonly string[]) {
+  #getRelease() {
     const { aggregateName, aggregateVersion } = this.key;
     const release =
       requireAuthoredWorkerConfig().system.aggregates[aggregateName]?.releases[
@@ -435,7 +499,14 @@ export class AggregateVersionRepo
         `Unknown Aggregate release: ${aggregateName}@${aggregateVersion}`,
       );
     }
+    return release;
+  }
+
+  /** Issue this materialization’s declared read capability. */
+  getReleaseApi(methods?: readonly string[]) {
+    const release = this.#getRelease();
     return makeReleaseApi({
+      pinnedReads: this.#pinnedReads,
       release,
       db: this.db,
       storage: this.ctx.storage,
@@ -444,14 +515,18 @@ export class AggregateVersionRepo
   }
 
   /** Read the declared models from this version's current committed materialization. */
-  async executeAggregateQuery(query: IReadQuery) {
-    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
-      executeAggregateQuery({
-        query,
-        db: this.db,
-        key: this.key,
-        execution: this.#execution,
-      }).pipe(effect => makeWorkerRpcEnvelope(effect)),
+  async executeAggregateQuery(
+    query: IReadQuery,
+  ): ReturnType<IAggregateVersionRepo['executeAggregateQuery']> {
+    return this.#pinnedReads.run('executeAggregateQuery', () =>
+      authoredReleaseRepoRuntime.managedRuntime.runPromise(
+        executeAggregateQuery({
+          query,
+          db: this.db,
+          key: this.key,
+          execution: this.#execution,
+        }).pipe(effect => makeWorkerRpcEnvelope(effect)),
+      ),
     );
   }
 
@@ -467,42 +542,38 @@ export class AggregateVersionRepo
   }): Promise<
     IRpcEnvelope<
       Effect.Success<ReturnType<typeof authorizeAggregateSession>>,
-      IErrorJson<Effect.Error<ReturnType<typeof authorizeAggregateSession>>>
+      IZerospinErrorJson
     >
   > {
     const { sessionName, claims, aggregateSessionLock } = props;
     // 1 — retain only session input; aggregate identity comes from this Repo
     // 2 — authorizeAggregateSession(...)
     // 3 — authoredReleaseRepoRuntime.managedRuntime.runPromise(...pipe(makeWorkerRpcEnvelope))
-    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
-      authorizeAggregateSession({
-        executeSystemAggregateCommand,
-        sessionName,
-        claims,
-        aggregateSessionLock,
-        db: this.db,
-        systemId: this.key.systemId,
-        aggregateId: this.key.aggregateId,
-        aggregateName: this.key.aggregateName,
-        aggregateVersion: this.key.aggregateVersion,
-      }).pipe(
-        Effect.provideService(AggregateVersionChains, {
-          getRepo: getAggregateVersionChain,
-        }),
-        Effect.provideService(AggregateChains, {
-          getRepo: getAggregateChain,
-        }),
-        Effect.provideService(AggregateVersionRepos, {
-          getRepo: getAggregateVersionRepo,
-        }),
-        effect => makeWorkerRpcEnvelope(effect),
+    return this.#pinnedReads.run('authorizeAggregateSession', () =>
+      authoredReleaseRepoRuntime.managedRuntime.runPromise(
+        authorizeAggregateSession({
+          executeSystemAggregateCommand,
+          sessionName,
+          claims,
+          aggregateSessionLock,
+          db: this.db,
+          systemId: this.key.systemId,
+          aggregateId: this.key.aggregateId,
+          aggregateName: this.key.aggregateName,
+          aggregateVersion: this.key.aggregateVersion,
+        }).pipe(
+          Effect.provideService(AggregateVersionChains, {
+            getRepo: getAggregateVersionChain,
+          }),
+          Effect.provideService(AggregateChains, {
+            getRepo: getAggregateChain,
+          }),
+          Effect.provideService(AggregateVersionRepos, {
+            getRepo: getAggregateVersionRepo,
+          }),
+          effect => makeWorkerRpcEnvelope(effect),
+        ),
       ),
-    );
-  }
-
-  override onAlarm(): Promise<void> {
-    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
-      runWorkerInvocation(this.recoveryRegistry.run()),
     );
   }
 }

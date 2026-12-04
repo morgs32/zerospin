@@ -1,6 +1,6 @@
 ---
 title: Authored System and Worker Topology
-updated: 2026-11-29
+updated: 2026-12-04
 sources:
   - path: packages/cli/src/deploy/utils/makeSystemWorkerEntrypoint.ts
     sha: 2ad202edc88c4c0d65dc3decad9d2769cecc0662
@@ -314,7 +314,7 @@ sources:
     sha: ee887c5cf59c5058d436eecb0bb651742c9c94f3
     lines: 1-21
   - path: packages/owner-release-worker/src/AggregateVersionRepo/authorizeAggregateSession/authorizeAggregateSession.ts
-    sha: 0bcb42103a61a2c1f26bac6c1d15f515c3fbfb9a
+    sha: 6a6a5dc9de276704159138c15006c24f7f2d8917
     lines: 1-215
   - path: packages/owner-release-worker/src/AggregateVersionRepo/awaitEvaluatedCommand/awaitEvaluatedCommand.ts
     sha: 7d26bd32b31a274f497231de3d48cc4564e4130b
@@ -355,9 +355,9 @@ sources:
   - path: packages/shapes/src/utils/syncCodec.ts
     sha: 3e07a3d77c9d7df3c1c17ba0e5b11799e91e6636
     lines: 1-44
-  - path: packages/system-worker/src/externalOperations/makeExternalOperationQueue.ts
-    sha: ce5f7505fda3961f6ae7f2d4b4cebc23ad3199c2
-    lines: 1-160
+  - path: packages/system-worker/src/externalOperations/makeInvocationDispatch.ts
+    sha: 7008eab5ec9dafab1d3f69be79aa57e731e07e04
+    lines: 1-129
   - path: packages/system-worker/src/checkAdmission.ts
     sha: c2d60c551a7360af0a4336876416371569ba7ab4
     lines: 1-41
@@ -407,14 +407,14 @@ sources:
     sha: 0b36ad01d62e5c1c71330d194bc425d37758ef4f
     lines: 1-221
   - path: packages/core/src/contracts/make/makeAggregateExternalContractRelease.ts
-    sha: 585ed2cc56890ec672e7e65bb2967499b1bbb66b
-    lines: 1-165
+    sha: 0813a01d4c23991b749ef42f9cbbd0a8e0cf7e6e
+    lines: 19-65
   - path: packages/core/src/contracts/defineServiceContract.ts
     sha: dbe58540e6282d46849bcf6df43a82fdb076c445
     lines: 1-7
   - path: packages/core/src/contracts/make/constructContractRelease.ts
-    sha: 67c9f8f993eec7eb66cffc448293414b19fd1953
-    lines: 1-743
+    sha: 897839b1191872e3c9cfbcdc3ac24fbe8d2aa8f5
+    lines: 1-686
   - path: packages/browser/src/StandaloneNode/makeStandaloneSharedWorker.ts
     sha: 27703a2ea7d64ab9b9613efb0c3ebc12318aa701
     lines: 1-61
@@ -470,7 +470,7 @@ sources:
     sha: 7f42f28f5597b61ada50967716916fd8bb20ae13
     lines: 1-202
   - path: packages/core/src/contracts/externalExecution/executeExternalRequest.ts
-    sha: 11e9c2e28faa138b3dff424fb40e9c4b45bcd167
+    sha: 6fbe146b858fa4254a5350ab1e01d8386502d45c
     lines: 1-24
   - path: packages/browser/src/sessionLifecycle/SessionLifetime.ts
     sha: 75f5608397e40f2db6c9d6fb3093758de68d3869
@@ -524,7 +524,7 @@ sources:
     sha: 41f5eb4a876880dcfb9b1fdcd5754b9b59dbdb14
     lines: 1-14
   - path: packages/core/src/contracts/externalContract.ts
-    sha: 6f694e0293cab02bd078a56c3850749285f6e809
+    sha: 8d4bf1ae59f63258b98aa49e86476d36dfbc2ddd
     lines: 1-41
   - path: packages/core/src/declaration/validateActorContracts.ts
     sha: 36c332dbcfd3ebe0f3ccfa991cfd38c01a9544df
@@ -581,14 +581,14 @@ sources:
     sha: 878c4887bde0145e58f8afaa9908030820c73d43
     lines: 1-165
   - path: packages/system-worker/src/externalOperations/prepareExternalOperation.ts
-    sha: fb8b3c97960ae25ed72b50323dbd6a161ac6989d
+    sha: a43ff05834756b5ce88efe68067d5f1de90411a0
     lines: 1-146
-  - path: packages/system-worker/src/AggregateChain/recordExternalOutcomeAndAdmitCommandTx.ts
-    sha: c499c93eae952b3cff3a436e36acab186b4b0b95
-    lines: 1-67
-  - path: packages/system-worker/src/ServiceChain/recordExternalOutcomeAndAdmitCommandTx.ts
-    sha: c6cf0a16cda54dcb251c3064c17581b600d13387
-    lines: 1-88
+  - path: packages/system-worker/src/AggregateChain/admitExternalContinuation.ts
+    sha: e3ade435ac6bc32e0d3d98898da60a90d9a614f2
+    lines: 1-176
+  - path: packages/system-worker/src/ServiceChain/admitExternalContinuation.ts
+    sha: 8b656095558562323aeec91daa0674f3aa805540
+    lines: 1-173
   - path: packages/core/src/contracts/operationCodecs.ts
     sha: d958351e9252bb468214df8f122ae93e646f3575
     lines: 1-270
@@ -608,7 +608,7 @@ sources:
     sha: 38a9391f20bd4d7aa641fd4c85f8667edb2a6bc2
     lines: 1-173
   - path: packages/system-worker/src/ServiceChain/recordOriginalCommandOutcomeTx.ts
-    sha: 3025b872742349cf9f043c302a135d802c6fd5ba
+    sha: a7027d2037e1643020b1f9cdbf3c1363a52690e7
     lines: 1-142
   - path: packages/core/src/system/TelemetryConfigSchema.ts
     sha: 8ac8b6dd5e7e7359290e7bf67424b25962e909fa
@@ -647,16 +647,16 @@ sources:
     sha: 172f7d57e57db5b94e9e036f45fcc3e31ce045b8
     lines: 1-104
   - path: packages/system-worker/src/AggregateChain/AggregateChain.ts
-    sha: 2a75c0d711bfbf447ec436150c1c3b80dcf32cbb
+    sha: 1d669105f0b8375e7e66b08c43771bebfed403e8
     lines: 1-1007
   - path: packages/system-worker/src/ServiceChain/ServiceChain.ts
-    sha: df5e23dfbde9f95c1835dfe6643a1e2b91fd84a1
+    sha: 8509828ebbf66c757307683035577e3f28590bfa
     lines: 2-504
   - path: packages/system-worker/src/ServiceChain/onRepoStartup/onRepoStartup.ts
     sha: ee1e8c0866cdb2fe6d666f1f7a3ca3601bb0556d
     lines: 1-47
   - path: packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts
-    sha: d0b7e33f381e0b8b958a32e973f96e9ab61ac0e8
+    sha: e0573bacadae731bef48cc837a3670586cb9a797
     lines: 1-132
   - path: packages/system-worker/src/exportTelemetryBatch/makeOtlpTelemetryBatch.ts
     sha: e8a69cd4eee02c3947eab1b6d9a0ecb054a38db0
@@ -689,7 +689,7 @@ sources:
     sha: 6a62f687307ad0f036aba04bb592d22d420dcaf0
     lines: 1-66
   - path: packages/system-worker/src/AggregateChain/aggregateChainDbConfig.ts
-    sha: 5b7ab5fd4002271b1def1a3ed8257d1c5b57c156
+    sha: dd37d7d3f6ec32aa77082df2517b7f52ecdedc48
     lines: 1-132
   - path: packages/owner-release-worker/src/ServiceVersionRepo/serviceVersionRepoDbConfig.ts
     sha: 036352f89b159efe43028f2bd1d7824095839450
@@ -704,8 +704,8 @@ sources:
     sha: bdef83f2e0b96560d8e516a41354fa197520eb8e
     lines: 1-251
   - path: packages/system-worker/src/AggregateChain/recordOriginalCommandOutcomeTx.ts
-    sha: 43750339d5549be00f8225d031b02becffa26eb8
-    lines: 1-146
+    sha: fbe2c24aa298b7064eab6896535685213547200d
+    lines: 1-175
   - path: packages/owner-release-worker/src/AggregateVersionRepo/finalizeCommand/finalizeCommandRows.ts
     sha: c06e980e8961fbb5b8e543a7f486fd69e8de99ee
     lines: 1-40
@@ -980,11 +980,11 @@ sources:
     sha: 71a2d2510439a5ab37a7213789e866d7977ae0b5
     lines: 1-86
   - path: packages/core/src/contracts/defineAggregateExternalContract.ts
-    sha: 153a773fdbbb4dfa06bbe97e966de1cf3df4c845
-    lines: 1-210
+    sha: a2d6bdeceda2798d38432a2ca073acf0e2fbde0e
+    lines: 1-202
   - path: packages/core/src/contracts/defineServiceExternalContract.ts
-    sha: 78232940164948604d3c94cae3412d8b33008c1a
-    lines: 1-210
+    sha: 6d6516cd905d80915d293aa903ef4bd1fef08301
+    lines: 1-202
   - path: packages/system-worker/src/AggregateChain/admitAggregateCommands/validateNewAggregateCommand.ts
     sha: 1d03390a57f00c36db31f4e07a4736915ca152a7
     lines: 1-72
@@ -1019,8 +1019,8 @@ sources:
     sha: 64bad38058d1057ca9b83e17d07f35cda64c1b44
     lines: 1-215
   - path: packages/core/src/contracts/make/makeServiceExternalContractRelease.ts
-    sha: d078e42ab858148d36a78a06c3d3e8039b921caa
-    lines: 1-162
+    sha: f91606bf549fbbc1e46fabe04a4a9d9a71255ec2
+    lines: 1-65
   - path: packages/react/src/useConnectedAggregateSession.ts
     sha: 5589843651dd7f138a120524bccbb9f149691633
     lines: 1-40
@@ -1043,7 +1043,7 @@ sources:
     sha: 1b881d4275ae34a3bdd330e567d4130681600782
     lines: 1-45
   - path: packages/core/src/contracts/ContractSpecSchema.ts
-    sha: cfc6fc022f399feb835f98eeef28f3c9348223c0
+    sha: 9433395dc8fba0673c3a66c184dceb925f57c41b
     lines: 1-30
   - path: packages/core/src/system/hashSystemSpec.ts
     sha: 8fce4ed6b833ec60927dc9fc229cac6ba0758d61
@@ -1126,6 +1126,9 @@ sources:
   - path: packages/core/src/contracts/readProjection.ts
     sha: 8de8599fb359bb0b259fac7a77cbe967fff9690e
     lines: 1-262
+  - path: packages/system-worker/src/externalOperations/invocationRunner.ts
+    sha: 1a2d3839b0a6657835e5c99f9073efc2c0049daf
+    lines: 1-312
 ---
 
 # Authored System and Static Worker
@@ -1485,12 +1488,10 @@ sequenceDiagram
 11. Finish the constructor gate after the complete activation Effect; outgoing delivery remains independently recoverable.
     - [`makeDORepo.ts:304-308`](../../packages/system-worker/src/makeDORepo/makeDORepo.ts#L304-L308) — awaits the supplied runtime/invocation startup before `blockConcurrencyWhile` resolves.
 
-AggregateChain and ServiceChain restore pending external requests during their own
-activation. Each Chain holds original delivery and replay recovery before authored
-release enrollment, then starts its own external recovery without awaiting requests.
+AggregateChain and ServiceChain resume dispatch of their unacknowledged assignments on activation. AggregateVersionRepo and ServiceVersionRepo recover running invocations and stored continuations.
 
-- [`AggregateChain.ts:772-778`](../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L772-L778) — completes Aggregate enrollment before invoking its local external recovery.
-- [`ServiceChain.ts:321-329`](../../packages/system-worker/src/ServiceChain/ServiceChain.ts#L321-L329) — completes Service enrollment before invoking its local external recovery.
+- [Ordered assignment delivery](../../packages/system-worker/src/externalOperations/makeInvocationDispatch.ts)
+- [Per-ID invocation recovery](../../packages/system-worker/src/externalOperations/invocationRunner.ts)
 
 Ordinary snapshots, queries and session authorization read current committed
 materialization after activation and live subscription progress. They do not force
@@ -1511,7 +1512,7 @@ Fanout catch-up invokes `runFanoutCatchup` directly. Subscription invokes `subsc
 
 ## Explicit alarm ownership and asynchronous recovery
 
-Concrete Repos construct their own registry before dependent queues. RecoveryRegistry protects pending delivery; WakeRegistry schedules durable Agent deadlines and frozen Agent command delivery. Registration remains inert. The lifecycle factory dispatches either the inherited initialized alarm path or the concrete native-compatible hook exactly once through the supplied runtime/invocation policy.
+Concrete Repos attach RecoveryRegistry and WakeRegistry to `makeDORepo` before constructing their dependent queues. RecoveryRegistry protects pending delivery. WakeRegistry supplies durable Agent deadlines and frozen Agent command delivery. Registration remains inert. The base Repo reconciles both sources on the same physical alarm and dispatches their operations through its configured runtime.
 
 - [`makeDORepo.ts:339-350`](../../packages/system-worker/src/makeDORepo/makeDORepo.ts#L339-L350) — chooses inherited alarm or concrete hook without constructing a registry.
 
@@ -1864,7 +1865,7 @@ that contract supplies a durable boundary for private derivation.
 `models` grants read access; named operation definitions grant recording permission
 independently. Model operation definitions expose `.schema` and lazy `.make`; program
 props receive corresponding recording methods, while guards receive none. Ordinary
-programs and recorded external commands may record command and external operation
+programs, including continuations, may record command and external operation
 definitions of their own family. `operationsSchema` validates the complete
 batch independently of local method names. Reads see pre-application state.
 Browser staging and optimistic replay apply only model members without allocating
@@ -1890,15 +1891,14 @@ commit together. Failure retains no successful output or dispatchable work.
 - [`prepareCommandOperation.ts:27-58`](../../packages/core/src/contracts/prepareCommandOperation.ts#L27-L58) — requires the exact destination System grant before allocating and freezing the original System command.
 
 `defineAggregateExternalContract` and `defineServiceExternalContract` own pure
-name/version/payload/response/timeout declarations and `.externalOperation`.
-Backend `make*ExternalContract(definition, { request, program, ... })` consumes the
-same definition without repeating codecs. Request callbacks, external guards,
-models, secrets and Layers stay in backend modules. External operation recording takes
-payload alone; provider destinations remain opaque application data. Owner
-validation resolves the implementation by name and version and compares its
-external operation definition by identity. External implementation constructors accept no `claims` option;
-external guards and programs receive `claims: null`. Original preparation
-checks the binding again under the emitting owner/release.
+name/version/payload/response declarations and `.externalOperation`.
+The backend passes the same definition to `makeAggregateExternalContractRelease`
+or `makeServiceExternalContractRelease` with `request`, `onSuccess` and `onFailure`.
+`request` receives the decoded payload and the typed methods declared in
+`serviceApis`. Its Effect owns provider calls and retry schedules. Each branch
+binds an ordinary claims-free contract and a synchronous payload mapper.
+Original preparation checks the exact definition against the emitting release’s
+registered implementation.
 
 - [`defineAggregateExternalContract.ts:120-210`](../../packages/core/src/contracts/defineAggregateExternalContract.ts#L120-L210) — creates the pure aggregate definition and its exact-definition-bound external operation definition without provider callbacks.
 - [`defineServiceExternalContract.ts:120-210`](../../packages/core/src/contracts/defineServiceExternalContract.ts#L120-L210) — creates the same pure declaration and operation definition for service work.
@@ -1910,7 +1910,7 @@ descriptions before preparation while preserving model operations' authored
 indexes, including gaps. AggregateVersionRepo and ServiceVersionRepo commit the
 frozen descriptions in their complete Aggregate and Service evaluated commands; their
 VersionChains retain those descriptions as immutable history. AggregateChain and
-ServiceChain own pending external requests and invoke the authored request code.
+ServiceChain deliver assignments to their pinned version repos. Those repos invoke the authored request code.
 
 - [`prepareAggregateOutput.ts:27-55`](../../packages/system-worker/src/AggregateVersionRepo/utils/prepareAggregateOutput.ts#L27-L55) — preserves model positions and prepares command/external descriptions only in original Aggregate execution.
 - [`prepareServiceOutput.ts:26-57`](../../packages/owner-release-worker/src/ServiceVersionRepo/utils/prepareServiceOutput.ts#L26-L57) — omits replay command/external descriptions before identity allocation while preserving Service model positions.
@@ -1923,113 +1923,25 @@ model members retain create/update/delete/move. Every member retains its authore
 `operationIndex`; replay removes external emissions without renumbering the remaining
 model positions. Aggregate projections select model members, while AggregateChain
 selects the external command ID, exact contract name/version and frozen payload
-from external members, and supplies `originCommandId: input.id` and original
-`aggregateVersion` before retaining complete pending requests plus a nullable first external observation. The
-immediate parent ID is retained for causality; sparse `operationIndex` remains in
-evaluated-command history rather than pending storage.
-The evaluated command's `aggregateVersion` always retains the
-original admission release, independently of the release that evaluated replay.
-Service retains the corresponding full admitted `IEvaluatedServiceCommand` with
-canonical `id`, original `serviceVersion` and one ordered union. Its own `id`
-supplies the next child's `originCommandId`, even when this parent is itself a
-external command; the bound original release supplies emitting release context.
-Replay preserves
-the admitted `serviceVersion`; source and projection writes use the retained
-`outcome.finalizedAt` without an execution-start clock.
+from external members, and records the parent Aggregate index, original release
+and enqueueIndex in the durable assignment. ServiceChain records the corresponding
+parent Service index. VersionChains retain the parent’s complete evaluated
+command, original release and ordered operations for history and replay.
 
 - [`evaluatedAggregateCommand.ts:13-43`](../../packages/system-worker/src/AggregateVersionChain/evaluatedAggregateCommand.ts#L13-L43) — defines full admitted input, the outer outcome and the ordered Aggregate operation union.
 - [`applyAggregateOperationsTx.ts:21-43`](../../packages/system-worker/src/AggregateVersionRepo/utils/applyAggregateOperationsTx.ts#L21-L43) — appends both encoded variants in prepared authored order while applying only model mutations.
 - [`prepareEvaluatedCommandForReplay.ts:45-73`](../../packages/system-worker/src/aggregateProjection/applyEvaluatedCommands/prepareEvaluatedCommandForReplay.ts#L45-L73) — validates increasing mixed positions and maps only model variants for projection application.
-- [`recordOriginalCommandOutcomeTx.ts:122-141`](../../packages/system-worker/src/AggregateChain/recordOriginalCommandOutcomeTx.ts#L122-L141) — supplies the producing command's own `id` as `originCommandId` and its original Aggregate release for each pending row.
+- [`recordOriginalCommandOutcomeTx`](../../packages/system-worker/src/AggregateChain/recordOriginalCommandOutcomeTx.ts#L153-L175) — records the pending assignment’s parent Aggregate index, emitting release and enqueue index.
 
-AggregateChain's `externalOperationOutbox` contains complete pending invocation
-fields: stable `externalCommandId`, exact external contract name/version, frozen
-payload, immediate `originCommandId`, original `aggregateVersion` and nullable
-retained `externalOutcome`. The external
-command ID remains unique; no pending parent/index pair or composite index remains.
-ServiceChain retains the corresponding fields with `serviceVersion`. Neither
-pending format copies Actor/Agent identity, claims or Node metadata.
-AggregateChain acknowledgement atomically sets
-`commands.outcome` and inserts these pending requests. ServiceChain
-acknowledgement likewise sets `commands.outcome` and inserts complete pending
-requests. Both Chains compare exact retained `outcome`, including finalizedAt,
-before any repeated request insertion; equal outcomes ignore operation/hash
-differences and never recreate requests that already produced an observation.
-ServiceChain retains no original operation history or hash. ServiceVersionChain
-`commands` owns complete Service output equality and release-local hash validation.
-AggregateVersionChain owns complete Aggregate evaluated-command history and validates full
-duplicate equality there.
+Each Chain commits its original `outcome` and frozen assignments together. If an
+admitted continuation creates more work, its own index becomes the new parent
+position. Each pinned version repo retains its invocation through provider
+execution, outcome storage, mapping and delivery to the Chain. The admitted
+ordinary command retains the same `externalCommandId` and owns its own outcome.
 
-- [`aggregateChainDbConfig.ts:110-123`](../../packages/system-worker/src/AggregateChain/aggregateChainDbConfig.ts#L110-L123) — declares complete Aggregate pending invocation and nullable first observation with immediate parent ID and unique external command ID.
-- [`serviceChainDbConfig.ts:110-123`](../../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts#L110-L123) — declares the same claims-free pending context with its emitting Service release.
-- [`recordOriginalCommandOutcomeTx.ts:59-63`](../../packages/system-worker/src/AggregateChain/recordOriginalCommandOutcomeTx.ts#L59-L63) — compares the exact retained `outcome` and returns before pending requests can be inserted again.
-- [`recordOriginalCommandOutcomeTx.ts`](../../packages/system-worker/src/ServiceChain/recordOriginalCommandOutcomeTx.ts) — compares the exact retained Service outcome before returning without pending-request insertion.
-- [`recordOriginalCommandOutcomeTx.ts:82-143`](../../packages/system-worker/src/AggregateChain/recordOriginalCommandOutcomeTx.ts#L82-L143) — validates authored operation positions, then updates `commands.outcome` and inserts complete Aggregate requests with no retained observation yet with the immediate parent ID in one synchronous transaction.
-- [`recordOriginalCommandOutcomeTx.ts:88-139`](../../packages/system-worker/src/ServiceChain/recordOriginalCommandOutcomeTx.ts#L88-L139) — sets Service commands.outcome and retains complete pending requests with no retained observation yet with `originCommandId: input.id` and the original bound release atomically.
-- [`AggregateVersionChain.ts:451-467`](../../packages/system-worker/src/AggregateVersionChain/AggregateVersionChain.ts#L451-L467) — compares duplicate publications with the complete immutable command in AggregateVersionArchive.
-
-The first `externalOutcome` commits on the pending row. The pinned emitting
-release uses the observation and frozen payload to build an ordinary
-continuation. Recovery reuses the observation. The owning Chain appends one
-ordinary command at its next aggregateIndex or serviceIndex and deletes pending
-work in the same transaction. The admitted command carries the stable child ID,
-emitting owner release and selected ordinary contract's name, version and
-encoded payload. Original execution finalizes the continuation's own outcome.
-
-- [Aggregate external settlement](../../packages/system-worker/src/AggregateChain/recordExternalOutcomeAndAdmitCommandTx.ts)
-- [Service external settlement](../../packages/system-worker/src/ServiceChain/recordExternalOutcomeAndAdmitCommandTx.ts)
-
-### External command causality
-
-## Trigger
-
-1. Original execution returns the complete evaluated parent; the owning Chain retains its outcome and pending work before any request.
-   - [`recordOriginalCommandOutcomeTx.ts:92-141`](../../packages/system-worker/src/AggregateChain/recordOriginalCommandOutcomeTx.ts#L92-L141) — commits the parent outcome and pending child IDs with `originCommandId: input.id`.
-2. Pending-work recovery performs the exact request, then records its first observation through that retained work occurrence.
-   - [`makeExternalOperationQueue.ts:95-128`](../../packages/system-worker/src/externalOperations/makeExternalOperationQueue.ts#L95-L128) — converts the settled request Exit to an observation and invokes the Chain-owned recorder.
-
-```mermaid
-sequenceDiagram
-  participant AggregateVersionRepo
-  participant AggregateChain
-  participant externalOperationQueue
-  participant external
-  AggregateVersionRepo-->>AggregateChain: evaluated parent A and frozen child B
-  AggregateChain->>AggregateChain: recordOriginalCommandOutcomeTx(...)
-  alt Foreground administrative invocation
-    AggregateChain->>externalOperationQueue: runForeground(externalCommandId)
-  else Scheduled recovery
-    AggregateChain->>externalOperationQueue: alarm selects eligible batch
-  end
-  externalOperationQueue->>external: external.request(...)
-  external-->>externalOperationQueue: first Success or Failure observation
-  externalOperationQueue->>AggregateChain: recordExternalOutcomeAndAdmitCommand(...)
-  AggregateChain-->>externalOperationQueue: B admitted as external command emitted by A; pending B deleted
-```
-
-## Annotated workflow steps
-
-1. Return the parent's complete frozen output to its admission Chain.
-   - [`finalizeCommandRows.ts:19-39`](../../packages/owner-release-worker/src/AggregateVersionRepo/finalizeCommand/finalizeCommandRows.ts#L19-L39) — returns the complete evaluated command rather than reconstructing external work.
-2. Retain the first outcome and immediate-parent linkage atomically.
-   - [`recordOriginalCommandOutcomeTx.ts:92-141`](../../packages/system-worker/src/AggregateChain/recordOriginalCommandOutcomeTx.ts#L92-L141) — stores `originCommandId: input.id` beside each already allocated external child ID.
-3. Arm recovery at parent acknowledgement. The administrative foreground call can start its reserved attempts immediately.
-   - [`AggregateChain.ts:377-394`](../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L377-L394) — reconciles the external alarm hold while protecting replay and command delivery recovery.
-4. Resolve the exact retained contract and invoke its request outside SQL.
-   - [`makeExternalOperationQueue.ts:71-111`](../../packages/system-worker/src/externalOperations/makeExternalOperationQueue.ts#L71-L111) — validates the frozen definition/payload and executes the request.
-5. Apply the remaining deadline to the provider request and preserve successful JSON null.
-   - [`executeExternalRequest.ts:14-22`](../../packages/core/src/contracts/externalExecution/executeExternalRequest.ts#L14-L22) — awaits the request under its timeout before encoding the response.
-6. Build the claims-free ordinary command from pending work and the observation.
-   - [`recordExternalOutcomeAndAdmitCommandTx.ts:28-59`](../../packages/system-worker/src/AggregateChain/recordExternalOutcomeAndAdmitCommandTx.ts#L28-L59) — takes the frozen child ID and release from the exact pending row.
-7. Commit admission and deletion together; a missing pending occurrence produces no command.
-   - [`recordExternalOutcomeAndAdmitCommandTx.ts:60-67`](../../packages/system-worker/src/AggregateChain/recordExternalOutcomeAndAdmitCommandTx.ts#L60-L67) — appends the ordinary command and deletes its pending occurrence in one transaction.
-
-If B emits child C, the same parent-outcome path stores `originCommandId: B.id`.
-Execution needs neither parent traversal nor Actor claims hydration. An ordinary
-command emitted through `makeCommandOperation` remains `kind: 'system'`.
-
-- [`recordOriginalCommandOutcomeTx.ts:118-137`](../../packages/system-worker/src/ServiceChain/recordOriginalCommandOutcomeTx.ts#L118-L137) — derives the next child's immediate parent from the currently acknowledged command's own ID.
-- [`prepareCommandOperation.ts:49-56`](../../packages/core/src/contracts/prepareCommandOperation.ts#L49-L56) — freezes ordinary destination commands with scalar System kind and null external outcome.
+The [delivery and recovery workflow](server/DeliveryAndRecovery.md) describes
+ordered enqueue, independent completion, exact redelivery after compaction,
+verified conflicts and recovery at each durable boundary.
 
 Original delivery retains its alarm through acknowledgement and completion.
 AggregateChain and ServiceChain completion hooks acquire the scoped replay
@@ -2037,16 +1949,12 @@ AggregateChain and ServiceChain completion hooks acquire the scoped replay
 original recovery can release. The revision prevents an older drain with a
 pre-finalization tip from clearing recovery before the queued replay pass starts.
 A restarted original drain repeats that hook even when every admitted command has a retained
-`outcome`, preserving a wake lost after acknowledgement commit. External
-observation admission separately arms the normal original queue before deleting
-its pending request; an empty external queue therefore cannot lose external command
-execution recovery.
+`outcome`, preserving a wake lost after acknowledgement commit. Before appending the external continuation, the Chain acquires the original
+execution queue’s producer lease. It wakes that queue after the transaction,
+including when the continuation arrived before enqueue acknowledgement.
 
-- [`AggregateChain.ts:382-392`](../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L382-L392) — acquires replay's producer lease and restores pending external requests after original acknowledgement.
-- [`ServiceChain.ts:212-222`](../../packages/system-worker/src/ServiceChain/ServiceChain.ts#L212-L222) — performs the corresponding Service replay/external recovery handoff.
-- [`makeOutboxQueue.ts:330-342`](../../packages/system-worker/src/makeOutboxQueue/makeOutboxQueue.ts#L330-L342) — repeats the completion hook before original alarm release even when no pending original remains.
-- [`AggregateChain.ts:498-505`](../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L498-L505) — holds original queue recovery around Aggregate observation admission.
-- [`ServiceChain.ts:241-251`](../../packages/system-worker/src/ServiceChain/ServiceChain.ts#L241-L251) — holds original queue recovery around Service observation admission.
+- [`AggregateChain.admitExternalContinuation`](../../packages/system-worker/src/AggregateChain/admitExternalContinuation.ts#L135-L140) — holds the producer lease around admission and wakes original Aggregate execution.
+- [`ServiceChain.admitExternalContinuation`](../../packages/system-worker/src/ServiceChain/admitExternalContinuation.ts#L133-L138) — applies the corresponding Service execution handoff.
 
 Changing an actor's database requires rebuilding its selections against that definition. Selections have no independent identity or version; the actor version locks their compiled SQL and parameter bindings along with selected model declarations.
 
@@ -2059,8 +1967,8 @@ application layers supply any required capabilities.
 - [`makeAggregateActorRelease.ts`](../../packages/core/src/aggregateActor/make/makeAggregateActorRelease/makeAggregateActorRelease.ts) — validates actor contract, selection, and identity composition.
 - [`makeQueryDbVersion.ts`](../../packages/core/src/models/make/makeQueryDbVersion.ts) — constructs native relational queries and captures transaction-local execution.
 - [`makeGuard.ts`](../../packages/core/src/guards/make/makeGuard.ts) — scopes reusable checks to declared models and retains decoded inputs, failures, and service requirements.
-- [`makeAggregateExternalContractRelease.ts:131-159`](../../packages/core/src/contracts/make/makeAggregateExternalContractRelease.ts#L131-L159) — binds backend request/external-command code to the exact pure definition and its payload/response codecs and timeout.
-- [`executeExternalRequest.ts`](../../packages/core/src/contracts/externalExecution/executeExternalRequest.ts) — executes the authored external request within its timeout and encodes a usable response independently of command output.
+- [`makeAggregateExternalContractRelease.ts:43-62`](../../packages/core/src/contracts/make/makeAggregateExternalContractRelease.ts#L43-L62) — binds the request and both ordinary continuation branches to the pure Aggregate definition.
+- [`executeExternalRequest.ts`](../../packages/core/src/contracts/externalExecution/executeExternalRequest.ts) — constructs the external outcome from the authored request and response codec, and propagates an interruption for recovery.
 - [`runContractGuard.ts`](../../packages/core/src/contracts/runContractGuard.ts) — supplies declared failures and scoped reads, enforces void success, and validates declared failures. Guards remain Effects and contribute no operation output; defects retain their original cause.
 
 Declare a shared identity with `defineAggregate({ name: 'user' })`, which
@@ -2090,10 +1998,10 @@ Aggregate contracts resolve only through the recorded actor name/version and tha
 
 Each Aggregate or Service release supplies its authored Effect dependencies through
 `layer`. Its execution host acquires and reuses the release runtime lazily within
-the Worker isolate. AggregateChain and ServiceChain route external requests to
-their exact emitting release in split deployments. The addressed owner Worker
-runs the request and its continuation mapper with the imported release's Layer.
-Co-located dev invokes the same callbacks using the addressed release's Layer. Framework services and
+the Worker isolate. AggregateChain or ServiceChain calls the pinned version
+repo's `enqueueInvocation` in split and co-located deployments. That version
+repo runs the authored request with the release Layer, records its outcome and
+builds the ordinary continuation locally. Framework services and
 deployment bindings come from the host. The synchronous SQL transaction encloses
 the same writes as before. The portable SystemSpec excludes executable Layers.
 Browser sessions acquire their own application Layer.
@@ -2769,7 +2677,7 @@ encoding validates that exact version and does not adapt historical resources.
 
 ## Contract upgrades
 
-`defineAggregateContract(name)` and `defineServiceContract(name)` construct separate canonical concrete definition families with the literal command name. Aggregate/service ordinary and external declarations preserve nominal family provenance through construction, registries and lineage; contracts and contract specs have no `ownerKind` field. Wrong-family declarations are rejected even when authored callbacks take no arguments. Aggregate callbacks require `aggregateId: string`; service callback inputs exclude framework aggregate scope. External requests remain payload-only.
+`defineAggregateContract(name)` and `defineServiceContract(name)` construct separate canonical concrete definition families with the literal command name. Aggregate/service ordinary and external declarations preserve nominal family provenance through construction, registries and lineage; contracts and contract specs have no `ownerKind` field. Wrong-family declarations are rejected even when authored callbacks take no arguments. Aggregate callbacks require `aggregateId: string`; service callback inputs exclude framework aggregate scope. Recording an external operation takes only its payload. The backend request also receives the declared `serviceApis` methods.
 
 - [`definition.ts:1-38`](../../packages/core/src/contracts/definition.ts#L1-L38) — keeps separate internal family symbols, classes and completed definition sets.
 - [`constructContractRelease.ts:107-134`](../../packages/core/src/contracts/make/constructContractRelease.ts#L107-L134) — recognizes exact completed aggregate/service contracts and distinguishes ordinary contracts from external implementations.
@@ -2973,7 +2881,7 @@ fields. That command need not appear in the Actor's public contract map. Service
 authorization retains its query-only capability.
 
 - [`getAggregateActorVersion.ts`](../../packages/core/src/aggregateActor/getAggregateActorVersion.ts) — exact supported-version lookup and conflict rejection.
-- [`authorizeAggregateSession.ts:116-190`](../../packages/owner-release-worker/src/AggregateVersionRepo/authorizeAggregateSession/authorizeAggregateSession.ts#L116-L190) — accepts only caller-owned command ID/name/version/payload and stamps the Aggregate-bound System envelope before direct execution.
+- [`authorizeAggregateSession.ts:116-190`](../../packages/owner-release-worker/src/AggregateVersionRepo/authorizeAggregateSession/authorizeAggregateSession.ts#L116-L190) — accepts only command name/version/payload and supplies the Aggregate-bound System envelope for fresh direct execution.
 - [`types.ts:16-25`](../../packages/core/src/serviceActor/types.ts#L16-L25) — limits Service authorization to claims, session name and query access.
 - [`makeConfig.ts`](../../packages/core/src/system/make/makeConfig.ts) — shared server capability runtime.
 - [`authenticateAggregate.ts`](../../packages/system-worker/src/AggregateApi/authenticate/authenticateAggregate/authenticateAggregate.ts) — exact Aggregate/Actor resolution, authentication and validation of the requested Aggregate ID.
@@ -3114,7 +3022,7 @@ Backend Agent Nodes receive selected public history through their versioned Chai
 
 ## Contract result codecs
 
-Each contract release owns its optional `result` codec. `IInferContractResult` derives from that codec, and evaluated operation types derive from `operationsSchema['Type'][number]`. Public specs and session locks include alias-independent operation specifications for the same ordinary program. System specs add historical payload shapes and failures plus external response/timeout facts. Public session and Agent projection selects ordinary declarations and excludes external command implementations.
+Each contract release owns its optional `result` codec. `IInferContractResult` derives from that codec, and evaluated operation types derive from `operationsSchema['Type'][number]`. Public specs and session locks include alias-independent operation specifications for the same ordinary program. System specs add historical payload shapes and failures plus external response facts. Public session and Agent projection selects ordinary declarations and excludes external command implementations.
 
 - [`externalContract.ts:25-36`](../../packages/core/src/contracts/externalContract.ts#L25-L36) — rejects external or mismatched-key entries in selected ordinary contract maps.
 
@@ -3193,8 +3101,8 @@ their owning plans. Source citations below identify the governing modules.
 [Plan 256](../archive/plans/256-plan-service-evaluated-commands.md) supersedes the
 selected input representation from Plan 214. Original replies, pending publication,
 ServiceVersionChain `commands` and actor/Agent delivery retain the same full
-`IEvaluatedServiceCommand`, including canonical `id`, encoded payload, external
-observation, contract version, Service identity and original `serviceVersion`.
+`IEvaluatedServiceCommand`, including canonical `id`, encoded payload,
+contract version, Service identity and original `serviceVersion`.
 The bound VersionRepo/VersionChain identifies the evaluating release; selected
 browser publication remains explicit. The changed fixed schemas require empty
 affected storage; no reset or compatibility path is supplied. Plan 256 records
@@ -3248,6 +3156,6 @@ Projection execution produces one nullable `ICommandResolution` containing Node,
 
 ## Documentation workflows
 
-[SelectedViews](./server/SelectedViews.md) owns exact Actor/Agent resource identities, selection compilation bindings, captured resource/checkpoint publication, private resolution and connection recovery. [QueriesAndTransactions](./QueriesAndTransactions.md) owns row/envelope codecs, selection SQL compilation and synchronous transaction/savepoint mechanics. [RepoLifecycle](./server/RepoLifecycle.md) owns physical registration, accepted whole-SystemSpec gating, current schema/bootstrap and fallible activation. [AgentExecution](./server/AgentExecution.md) owns automatic Agent production; [DeliveryAndRecovery](./server/DeliveryAndRecovery.md) owns pending command/request delivery and permanent-history subscriber acknowledgement. Application concepts and public API examples belong to [the docs app](../../docs/README.md), with Actor authoring in its [handbook](../../docs/content/handbook/actors-and-authorization.md).
+[SelectedViews](./server/SelectedViews.md) owns exact Actor/Agent resource identities, selection compilation bindings, captured resource/checkpoint publication, private resolution and connection recovery. [QueriesAndTransactions](./QueriesAndTransactions.md) owns row/envelope codecs, selection SQL compilation and synchronous transaction/savepoint mechanics. [RepoLifecycle](./server/RepoLifecycle.md) owns physical registration, accepted whole-SystemSpec gating, current schema/bootstrap and fallible activation. [AgentExecution](./server/AgentExecution.md) owns automatic Agent production; [DeliveryAndRecovery](./server/DeliveryAndRecovery.md) owns command delivery, version-repo invocation recovery and retained-history subscriber acknowledgement. Application concepts and public API examples belong to [the docs app](../../docs/README.md), with Actor authoring in its [handbook](../../docs/content/handbook/actors-and-authorization.md).
 
 The current constructor behavior remains source-owned: Actor factories capture selections and eager immutable portable specs without opening a runtime/transaction; owner Releases embed those facts, and successful `makeSystem` composition finalizes reachable contract lineage. Public exposure is separate from canonical query authority. Older README claims that Agent definitions lack versions or that browser observers produce automatic commands are superseded by the exact source-owned bindings documented above. Historical verification stays dated in its plans and commit-pinned README evidence; no other active plan is closed by this consolidation.

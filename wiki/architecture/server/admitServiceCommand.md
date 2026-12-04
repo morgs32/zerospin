@@ -1,16 +1,16 @@
 ---
 title: Service Command Admission
-updated: 2026-11-28
+updated: 2026-12-04
 sources:
   - path: packages/system-worker/src/ServiceChain/ServiceChain.ts
-    sha: a74d192d8f6f847885c2b70ebb8b385a21ab3c37
-    lines: 2-407
+    sha: 8509828ebbf66c757307683035577e3f28590bfa
+    lines: 2-920
   - path: packages/system-worker/src/ServiceChain/admitFromServiceNode/admitFromServiceNode.ts
     sha: 4f5bcc47e64c69492cd25d28c7ddb644d7dcc7c1
     lines: 1-39
   - path: packages/system-worker/src/executeDirectServiceCommand/executeDirectServiceCommand.ts
-    sha: aa38acb2b99ef477705c74e2ba610e1b9d5de9c3
-    lines: 1-61
+    sha: abddb73818da867a65fe01d8dee4523c4196a9d8
+    lines: 1-26
   - path: packages/system-worker/src/ServiceChain/admitFromServiceNode/admitFromServiceNodeTx.ts
     sha: d98d8af170808d8be0574b27eff70725dbacd9ac
     lines: 1-41
@@ -27,11 +27,11 @@ sources:
     sha: 3e1928e285efe963d146f3a6a8591b6a23fead13
     lines: 1-55
   - path: packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts
-    sha: aba4ad9306c93cb034e464f1c0c83c5138168f9c
+    sha: e0573bacadae731bef48cc837a3670586cb9a797
     lines: 130-151
-  - path: packages/system-worker/src/ServiceChain/recordExternalOutcomeAndAdmitCommandTx.ts
-    sha: 54ed682607960a55b93196b20e121af661737b7c
-    lines: 27-114
+  - path: packages/system-worker/src/ServiceChain/admitExternalContinuation.ts
+    sha: 8b656095558562323aeec91daa0674f3aa805540
+    lines: 1-191
   - path: packages/system-worker/src/ServiceActorVersionChain/onMessage/admitServiceSocketCommand.ts
     sha: 4c10a999be0f487d8e2c4893689ada4778211eba
     lines: 1-107
@@ -48,17 +48,26 @@ sources:
     sha: c19213272996d8f07bf79fe53943ddf691f3b8f3
     lines: 114-174
   - path: packages/system-worker/src/ServiceChain/recordOriginalCommandOutcomeTx.ts
-    sha: 5c58e072acfae9f0a6727fb344ab4dc01595e8c5
+    sha: a7027d2037e1643020b1f9cdbf3c1363a52690e7
     lines: 49-140
   - path: packages/system-worker/src/externalOperations/resolveWorkContract.ts
     sha: 5746d5b653948378f462a85501e7f2c3619059cb
     lines: 1-30
   - path: packages/system-worker/src/ServiceChain/admitDirectSystemServiceCommandTx.ts
-    sha: 2a19ef0a0c9d655e0143689fa38f9f1a91dd4d0d
+    sha: 0419546220d7c16902b482e6d5a5470eb6f1e7d4
     lines: 1-43
   - path: packages/system-worker/src/ServiceVersionRepo/utils/findServiceExecutionContract.ts
     sha: 655886f86ab7e71613a6488ce0bf165299c87158
     lines: 1-17
+  - path: packages/system-worker/src/ServiceChain/executeDirectSystemCommand/executeDirectSystemCommand.ts
+    sha: 799f539488709d189ed4526a2d00fb6c4edf30ec
+    lines: 1-80
+  - path: packages/system-worker/src/externalOperations/evaluateForegroundCommand.ts
+    sha: fba96bb56bf257f9897bf9856dab08b6d9c650a9
+    lines: 1-101
+  - path: packages/system-worker/src/externalOperations/invocationRunner.ts
+    sha: 1a2d3839b0a6657835e5c99f9073efc2c0049daf
+    lines: 1-312
 ---
 
 ServiceChain durably orders complete admitted commands. Admission assigns
@@ -71,55 +80,45 @@ retention and selected publication follow through separate durable boundaries.
 1. Actor sessions, automatic Agents and administrative callers submit ordinary input to the ServiceChain bound to `serviceName`.
    - [`ServiceChain.ts:341-375`](../../../packages/system-worker/src/ServiceChain/ServiceChain.ts#L343-L377) — decodes the RPC page, holds original-delivery recovery and wakes execution after admission.
    - [`admitFromServiceNode.ts:17-37`](../../../packages/system-worker/src/ServiceChain/admitFromServiceNode/admitFromServiceNode.ts#L17-L37) — decodes the Service Node batch, checks the bound Service name and validates fresh admissions before one transaction.
-2. Direct administrative execution uses explicit fresh System admission, then awaits that invocation's original outcome from ServiceChain.
-   - [`executeDirectServiceCommand.ts:20-66`](../../../packages/system-worker/src/executeDirectServiceCommand/executeDirectServiceCommand.ts#L18-L60) — validates the admitted command, reads retained original progress and requests execution only while the outcome is absent.
+2. Administrative Service execution sends the ID-less command to the bound ServiceChain.
+   - [`executeDirectServiceCommand`](../../../packages/system-worker/src/executeDirectServiceCommand/executeDirectServiceCommand.ts#L15-L26) — calls `chain.executeDirectSystemCommand({ command })` and decodes the returned outcome.
 
 ```mermaid
 sequenceDiagram
   autonumber
-  participant executeDirectServiceCommand
-  participant ServiceChain
-  participant admitDirectSystemServiceCommandTx
-  participant ServiceVersionRepo
-  executeDirectServiceCommand->>ServiceChain: chain.admitDirectSystemCommand(...)
-  ServiceChain->>admitDirectSystemServiceCommandTx: admitDirectSystemServiceCommandTx(...)
-  admitDirectSystemServiceCommandTx-->>ServiceChain: newly admitted command with serviceIndex
-  ServiceChain-->>executeDirectServiceCommand: newly admitted command
-  executeDirectServiceCommand->>ServiceChain: chain.getServiceCommand(...)
-  ServiceChain-->>executeDirectServiceCommand: retained command with nullable original outcome
-  alt Original outcome is still null
-    executeDirectServiceCommand->>ServiceVersionRepo: repo.awaitEvaluatedCommand(...)
-    ServiceVersionRepo->>ServiceChain: chain.executeCommandsThrough(...)
-    ServiceVersionRepo-->>executeDirectServiceCommand: release-local evaluated command
-    executeDirectServiceCommand->>ServiceChain: chain.getServiceCommand(...)
-    ServiceChain-->>executeDirectServiceCommand: retained command with original outcome
+  participant Caller as executeDirectServiceCommand
+  participant Chain as ServiceChain
+  participant Repo as ServiceVersionRepo
+  Caller->>Chain: executeDirectSystemCommand({ command })
+  Chain->>Chain: admitDirectSystemServiceCommandTx(...)
+  Chain->>Repo: awaitEvaluatedCommand({ serviceIndex })
+  Repo-->>Chain: evaluated parent and external operations
+  loop Each external continuation and its external descendants
+    Chain->>Repo: inspectInvocation(externalCommandId)
+    Chain->>Chain: find admitted continuation by ID
+    Chain->>Repo: awaitEvaluatedCommand({ serviceIndex })
   end
+  Chain-->>Caller: parent outcome
 ```
 
 ## Annotated workflow steps
 
-1. Submit ID-less direct System input to its named ServiceChain.
-   - [`executeDirectServiceCommand.ts`](../../../packages/system-worker/src/executeDirectServiceCommand/executeDirectServiceCommand.ts) — acquires the Chain and invokes `admitDirectSystemCommand`.
-2. Strictly decode and validate fresh admission in one synchronous transaction.
-   - [`admitDirectSystemServiceCommandTx.ts`](../../../packages/system-worker/src/ServiceChain/admitDirectSystemServiceCommandTx.ts) — rejects caller IDs and checks bound Service identity, exact support/grant and payload.
-3. Derive the canonical ID from the next logical position and retain it atomically.
-   - [`admitDirectSystemServiceCommandTx.ts`](../../../packages/system-worker/src/ServiceChain/admitDirectSystemServiceCommandTx.ts) — constructs the System Service tuple before calling the shared append procedure.
-4. Return the newly admitted command and its position; its original outcome may still be absent.
-   - [`appendServiceCommand.ts`](../../../packages/system-worker/src/ServiceChain/appendServiceCommand.ts) — commits complete input and logical admission progress with null `outcome`.
-5. Read the exact command position from ServiceChain.
-   - [`executeDirectServiceCommand.ts:39-43`](../../../packages/system-worker/src/executeDirectServiceCommand/executeDirectServiceCommand.ts#L33-L37) — reads the retained command position through `getServiceCommand`.
-6. Return an existing original outcome immediately when present.
-   - [`executeDirectServiceCommand.ts:43-47`](../../../packages/system-worker/src/executeDirectServiceCommand/executeDirectServiceCommand.ts#L37-L41) — decodes the non-null retained `outcome` with `CommandOutcomeSchema` without waiting for new work.
-7. If the original outcome is absent, acquire its exact admitted release's ServiceVersionRepo.
-   - [`executeDirectServiceCommand.ts:49-58`](../../../packages/system-worker/src/executeDirectServiceCommand/executeDirectServiceCommand.ts#L43-L52) — requests `awaitEvaluatedCommand` using the command's Service release and position.
-8. Progress originals through that bounded position.
-   - [`awaitEvaluatedCommand.ts:33-42`](../../../packages/owner-release-worker/src/ServiceVersionRepo/awaitEvaluatedCommand/awaitEvaluatedCommand.ts#L33-L42) — acquires the source ServiceChain and calls `executeCommandsThrough(serviceIndex)`.
-9. Catch up the receiving release and recover its full evaluated command.
-   - [`awaitEvaluatedCommand.ts:43-46`](../../../packages/owner-release-worker/src/ServiceVersionRepo/awaitEvaluatedCommand/awaitEvaluatedCommand.ts#L43-L46) — waits for bounded replay and reads the exact retained evaluation.
-10. Read ServiceChain again after original progress; release-local evaluation is not substituted for the original command.
-    - [`executeDirectServiceCommand.ts:59-61`](../../../packages/system-worker/src/executeDirectServiceCommand/executeDirectServiceCommand.ts#L53-L55) — validates a fresh `readRetainedCommand()` result rather than returning the VersionRepo result.
-11. Decode a non-null original `outcome` from the final ServiceChain read.
-    - [`executeDirectServiceCommand.ts:59-65`](../../../packages/system-worker/src/executeDirectServiceCommand/executeDirectServiceCommand.ts#L53-L59) — decodes the original outcome and reports pending original acknowledgement when it is absent or invalid.
+1. ServiceChain starts foreground execution for this direct call.
+   - [`ServiceChain.executeDirectSystemCommand`](../../../packages/system-worker/src/ServiceChain/ServiceChain.ts#L909-L920) — supplies fresh admission, the Chain’s execution outbox and published-history reader.
+2. Validate the command and commit its new ID and `serviceIndex` with admission progress.
+   - [`admitDirectSystemServiceCommandTx`](../../../packages/system-worker/src/ServiceChain/admitDirectSystemServiceCommandTx.ts) — derives the ID from the next position and appends the command in one transaction.
+3. Drive execution through the admitted index and wait on the addressed release.
+   - [`executeDirectSystemCommand`](../../../packages/system-worker/src/ServiceChain/executeDirectSystemCommand/executeDirectSystemCommand.ts#L31-L46) — calls `executeCommandsThrough`, obtains the pinned ServiceVersionRepo and calls `awaitEvaluatedCommand`.
+4. Inspect the returned evaluation for external assignments.
+   - [`evaluateForegroundCommand`](../../../packages/system-worker/src/externalOperations/evaluateForegroundCommand.ts#L29-L38) — selects external operations and starts a wait for each frozen ID.
+5. Wait for delivery of the exact stored submission. A verified content conflict fails the caller’s wait.
+   - [`awaitInvocationDelivery`](../../../packages/system-worker/src/externalOperations/evaluateForegroundCommand.ts#L57-L72) — checks the Chain assignment, the executor’s acknowledged enqueue index and any stored conflict.
+6. Recover the admitted child’s position in the retained suffix or published history.
+   - [`readAdmittedExternalContinuation`](../../../packages/system-worker/src/ServiceChain/admitExternalContinuation.ts#L148-L191) — locates the command by ID in retained or published history and compares any stored submission with the admitted content and original payload failure.
+7. Evaluate the admitted child and recursively wait for the external continuations it emits.
+   - [`evaluateForegroundCommand`](../../../packages/system-worker/src/externalOperations/evaluateForegroundCommand.ts#L34-L43) — recurses on the settled child and waits for sibling branches concurrently.
+8. Return the parent’s own outcome after those evaluations. A disconnected caller leaves durable deliveries and execution recoverable.
+   - [`evaluateForegroundCommand`](../../../packages/system-worker/src/externalOperations/evaluateForegroundCommand.ts#L41-L45) — returns the saved parent evaluation’s outcome.
 
 ## Authority and producer binding
 
@@ -151,27 +150,15 @@ requirements or introduce asynchronous declaration lookup inside transactions.
 
 ## External continuation admission
 
-ServiceChain retains the first `externalOutcome` on its pending request. The
-exact emitting `OwnerReleaseWorker` maps the frozen input and recorded response
-or failure to an ordinary continuation. ServiceChain appends that System command
-with the pending request's `externalCommandId` and original `serviceVersion` at
-the next `serviceIndex` and deletes the pending request in one synchronous
-transaction. A mapping or encoding failure commits as `continuationFailure` on
-the pending request before ServiceChain admits the command with a SQL `NULL`
-payload and public failure.
-An already-consumed pending request makes a late callback a no-op.
+The pinned ServiceVersionRepo records the external outcome, builds the ordinary
+continuation, and persists its submission and any payload failure before calling
+`admitExternalContinuation`. ServiceChain validates the parent position, release
+and selected contract against its assignment, then admits the command under its
+stable ID. Exact redelivery recovers the original index from its retained suffix
+or published history. Different content under that ID returns a verified conflict.
 
-- [`admitFromServiceNode.ts:17-29`](../../../packages/system-worker/src/ServiceChain/admitFromServiceNode/admitFromServiceNode.ts#L17-L29) — checks ordinary ingress and rejects excess fields.
-- [`serviceChainDbConfig.ts`](../../../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts) — retains the frozen invocation, first observation and any construction failure on the pending request.
-- [`recordExternalOutcomeAndAdmitCommandTx.ts:27-45`](../../../packages/system-worker/src/ServiceChain/recordExternalOutcomeAndAdmitCommandTx.ts#L27-L45) — records the first observation before running the mapper.
-- [`recordExternalOutcomeAndAdmitCommandTx.ts:75-99`](../../../packages/system-worker/src/ServiceChain/recordExternalOutcomeAndAdmitCommandTx.ts#L75-L99) — retains a mapper or encoding failure on the pending row before admission.
-- [`recordExternalOutcomeAndAdmitCommandTx.ts:47-61`](../../../packages/system-worker/src/ServiceChain/recordExternalOutcomeAndAdmitCommandTx.ts#L47-L61) — appends the ordinary System command and deletes pending work atomically.
-- [`resolveWorkContract.ts:9-30`](../../../packages/system-worker/src/externalOperations/resolveWorkContract.ts#L9-L30) — requires the frozen emitting release’s exact `external` registration and contract version.
-
-These workflows describe current source behavior. Authentication and ticket
-transport retain their independent verification boundaries. Changed fixed schemas
-require empty affected storage; the implementation supplies no automatic reset,
-translation or compatibility path.
+- [Service continuation admission](../../../packages/system-worker/src/ServiceChain/admitExternalContinuation.ts)
+- [Version repo execution and delivery](../../../packages/system-worker/src/externalOperations/invocationRunner.ts)
 
 ## Service retention and focused workflows
 
@@ -180,9 +167,9 @@ ServiceChain is bound to `{ systemId, serviceName }` and stores admitted input/`
 - [`admitFromServiceNodeTx.ts:24-52`](../../../packages/system-worker/src/ServiceChain/admitFromServiceNode/admitFromServiceNodeTx.ts#L24-L41) — rechecks Node checkpoints, appends fresh commands, and returns the submitted positions.
 - [`evaluatedServiceCommand.ts:114-174`](../../../packages/system-worker/src/ServiceVersionChain/evaluatedServiceCommand.ts#L114-L174) — restores concrete provenance branches while rejecting contradictory inactive columns.
 
-The first original-outcome transaction compares complete immutable admitted input, requires finalized predecessor order, and freezes pending command/external work with `commands.outcome`. A repeated equal whole outcome returns before pending insertion; it cannot recreate settled delivery. ServiceVersionChain owns full evaluated-output equality. Direct Service execution returns retained `ICommandOutcome` after its independent command-specific wait, not an admitted-command wrapper, and waits for no later external work.
+The first original-outcome transaction compares complete immutable admitted input, requires finalized predecessor order, and freezes pending command/external work with `commands.outcome`. A repeated equal whole outcome returns before pending insertion; it cannot recreate settled delivery. ServiceVersionChain owns full evaluated-output equality. `ServiceChain.executeDirectSystemCommand` waits for the matched external continuations and their external descendants to be evaluated before returning the original command’s `outcome`.
 
 - [`recordOriginalCommandOutcomeTx.ts:49-140`](../../../packages/system-worker/src/ServiceChain/recordOriginalCommandOutcomeTx.ts#L49-L140) — commits original outcome with complete pending output and treats equal original retries as no-ops.
-- [`executeDirectServiceCommand.ts:39-65`](../../../packages/system-worker/src/executeDirectServiceCommand/executeDirectServiceCommand.ts#L33-L59) — recovers the original retained outcome before or after the release-specific result wait.
+- [`evaluateForegroundCommand`](../../../packages/system-worker/src/externalOperations/evaluateForegroundCommand.ts#L29-L45) — recursively evaluates each matched continuation and returns the parent outcome.
 
 [serviceExecution](./serviceExecution.md) owns exact evaluation/time/history recovery, [SelectedViews](./SelectedViews.md) owns Actor/Agent publication and privacy, and [DeliveryAndRecovery](./DeliveryAndRecovery.md) owns request settlement, command delivery and subscriber recovery. The [pre-consolidation ServiceChain report](https://github.com/morgs32/zerospin/blob/79c1824b1a0353f770211851c0bfe1cc54d0ba46/packages/system-worker/src/ServiceChain/README.md) preserves dated Plans 196/219 evidence without making those fixtures current acceptance.

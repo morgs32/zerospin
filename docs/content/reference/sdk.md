@@ -74,8 +74,8 @@ Actor capabilities, without unrelated System or external grant maps.
 | `defineAggregateContract` / `defineServiceContract`                           | Command name string                                                                                                             | Canonical immutable definition in the concrete aggregate or service family                                                               |
 | `makeAggregateContractRelease` / `makeServiceContractRelease`                 | Definition; `{ version, payload, models?, operations?, claims?, failures?, guard?, result?, program? }`                         | Canonical version with checked `evaluate(input)`, `operationsSchema` and result codec; one shared program returns only its domain result |
 | `upgradeAggregateContractRelease` / `upgradeServiceContractRelease`           | Previous contract; version, payload/model patches, `up`, optional `down`, current named operation map, result codec and program | New declaration and explicit Effect-returned payload conversion edge                                                                     |
-| `defineAggregateExternalContract` / `defineServiceExternalContract`           | `{ name, version, payload, response, timeoutMs? }`                                                                              | Pure browser-safe external definition with an exact `.externalOperation` operation definition                                            |
-| `makeAggregateExternalContractRelease` / `makeServiceExternalContractRelease` | Exact pure definition; `{ request, onSuccess, onFailure }`                                                                      | Backend provider request and ordinary continuation branches using the definition's codecs                                                |
+| `defineAggregateExternalContract` / `defineServiceExternalContract`           | `{ name, version, payload, response }`                                                                                          | Pure browser-safe external definition with an exact `.externalOperation` operation definition                                            |
+| `makeAggregateExternalContractRelease` / `makeServiceExternalContractRelease` | Exact pure definition; `{ serviceApis?, request, onSuccess, onFailure }`                                                        | Backend provider request and ordinary continuation branches using the definition's codecs                                                |
 | `makeCommandOperation`                                                        | `{ destination: { aggregate: definition, version } or { service: definition, version }, contract, onSuccess?, onFailure? }`     | Browser-safe operation definition for an exact `system`-granted claims-free ordinary command                                             |
 | `findFirst` / `findMany`                                                      | `{ db, model, where?, with?, ...queryOptions }`                                                                                 | Read Effects scoped to declared model fields; optional row or row array                                                                  |
 | `ZerospinSuccess.schema`                                                      | `{ code, data: Schema }`                                                                                                        | Typed domain outcome codec; `.make({ data })` constructs its value                                                                       |
@@ -85,9 +85,17 @@ Actor capabilities, without unrelated System or external grant maps.
 
 Programs yield the injected recording-method Effects and return only their domain result. Omit the result codec only when that result is undefined; persistence records null. Ordinary upgrades inherit omitted declaration fields, including operation maps and result codecs; supplied operation entries replace matching keys. Payload/model patches use `null` to remove an entry. Omitted `up` is an identity edge with source/destination validation; reverse `down` adapters remain explicit. A payload-only public contract can omit `program`; checked evaluation then returns an empty batch with an undefined result.
 
+An external request can read a Service release's declared API methods. Bind
+`serviceApis: { users: { release: usersV1, methods: ['findUsername'] } }`
+on the external implementation, then call
+`serviceApis.users.findUsername({ userId, aggregateId })` inside `request`.
+`makeSystem` validates the exact Service release and method against the
+System's registry. The accepted SystemSpec retains that dependency while the
+calling release can execute or recover.
+
 External backend implementations declare a provider `request` and
 `onSuccess` and `onFailure` branches. Each branch names an ordinary
-continuation contract and an Effect payload builder. The emitting release
+continuation contract and a synchronous payload mapper. The emitting release
 constructs the ordinary payload from the frozen request and the first retained
 observation. Register each branch's exact ordinary version in the emitting
 release's `contracts` inventory. The recorded operation and selected branch
@@ -154,7 +162,7 @@ timeout. Canonical IDs are opaque and must not be parsed.
 
 Both methods return `outcome: { result: Success | Failure, finalizedAt }`.
 Inspect `outcome.result._tag`: a business Failure is outcome data, while invocation
-failures use the Effect error channel. A successful foreground invocation also drives evaluation of the admitted continuations and their descendants before returning the original command outcome. Authored programs own repeated-business behavior; the facade adds no implicit retry or outcome cache. HTTP and
+failures use the Effect error channel. A foreground invocation waits for exact admission and evaluation of each external continuation and its external descendants before returning the original command outcome. A verified content conflict fails the wait and preserves the parent outcome. Authored programs own repeated-business behavior; the facade adds no implicit retry or outcome cache. HTTP and
 Native acquisition use this same typed facade. See [the server guide](/guides/server-and-external-work)
 for calls and [administrative owner reads](#administrative-owner-reads) for HTTP
 acquisition.

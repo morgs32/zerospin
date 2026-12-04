@@ -40,6 +40,8 @@ import config, { system } from './system.ts';
 
 type ISourceChain = ServiceChain | AggregateChain;
 
+const registered = makeSystemSpec({ system });
+
 afterEach(async () => {
   vi.restoreAllMocks();
   await reset();
@@ -156,7 +158,7 @@ it('registers an Aggregate Node before its first admitted command', async () => 
       };
       const missing = await config.managedRuntime.runPromise(
         admitFromAggregateNodeTx(db, {
-          commands: [stale],
+          entries: [{ command: stale, registered }],
           key,
         }).pipe(Effect.result),
       );
@@ -166,7 +168,7 @@ it('registers an Aggregate Node before its first admitted command', async () => 
       });
       const admitted = await config.managedRuntime.runPromise(
         admitFromAggregateNodeTx(db, {
-          commands: [command],
+          entries: [{ command, registered }],
           key,
         }),
       );
@@ -1571,7 +1573,10 @@ it('retains Aggregate producer checkpoints independently and rolls back ordered 
     };
     const submit = (commands: readonly (typeof command)[]) =>
       config.managedRuntime.runPromise(
-        admitFromAggregateNodeTx(db, { commands, key }),
+        admitFromAggregateNodeTx(db, {
+          entries: commands.map(command => ({ command, registered })),
+          key,
+        }),
       );
     const firstAck = { id: command.id, pushIndex: 1 };
     expect(await submit([command])).toEqual([firstAck]);
@@ -1602,9 +1607,10 @@ it('retains Aggregate producer checkpoints independently and rolls back ordered 
       ],
     ] as const) {
       const failed = await config.managedRuntime.runPromise(
-        admitFromAggregateNodeTx(db, { commands: [changed], key }).pipe(
-          Effect.flip,
-        ),
+        admitFromAggregateNodeTx(db, {
+          entries: [{ command: changed, registered }],
+          key,
+        }).pipe(Effect.flip),
       );
       expect(failed).toMatchObject({ code });
     }
@@ -1638,12 +1644,16 @@ it('retains Aggregate producer checkpoints independently and rolls back ordered 
     };
     expect(
       await config.managedRuntime.runPromise(
-        admitFromServiceChainTx(db, {
-          key,
-          source: { systemId: key.systemId, serviceName: 'dispatcher' },
-          position: { sourceIndex: 1, operationIndex: 0 },
-          command: systemCommand,
-        }),
+        admitFromServiceChainTx(
+          db,
+          {
+            key,
+            source: { systemId: key.systemId, serviceName: 'dispatcher' },
+            position: { sourceIndex: 1, operationIndex: 0 },
+            command: systemCommand,
+          },
+          registered,
+        ),
       ),
     ).toEqual({
       acknowledgedSourceIndex: 1,
@@ -1690,24 +1700,32 @@ it('admits out-of-order recorded Aggregate commands once at capacity', async () 
     const producer = { systemId: key.systemId, serviceName: 'dispatcher' };
     for (let index = 1; index <= 64; index += 1) {
       await config.managedRuntime.runPromise(
-        admitFromServiceChainTx(db, {
-          key,
-          source: producer,
-          position: { sourceIndex: (65 - index) * 2, operationIndex: 3 },
-          command: { ...command, id: `cmd_capacity_${index}` },
-        }),
+        admitFromServiceChainTx(
+          db,
+          {
+            key,
+            source: producer,
+            position: { sourceIndex: (65 - index) * 2, operationIndex: 3 },
+            command: { ...command, id: `cmd_capacity_${index}` },
+          },
+          registered,
+        ),
       );
     }
     const before = db.select().from(schema.recordedCommandAdmissions).all();
     expect(before).toHaveLength(64);
     expect(
       await config.managedRuntime.runPromise(
-        admitFromServiceChainTx(db, {
-          key,
-          source: producer,
-          position: { sourceIndex: 2, operationIndex: 3 },
-          command: { ...command, id: 'cmd_capacity_64' },
-        }),
+        admitFromServiceChainTx(
+          db,
+          {
+            key,
+            source: producer,
+            position: { sourceIndex: 2, operationIndex: 3 },
+            command: { ...command, id: 'cmd_capacity_64' },
+          },
+          undefined,
+        ),
       ),
     ).toEqual({
       acknowledgedSourceIndex: 2,
@@ -1716,26 +1734,34 @@ it('admits out-of-order recorded Aggregate commands once at capacity', async () 
     });
     await expect(
       config.managedRuntime.runPromise(
-        admitFromServiceChainTx(db, {
-          key,
-          source: producer,
-          position: { sourceIndex: 2, operationIndex: 3 },
-          command: {
-            ...command,
-            id: 'cmd_capacity_64',
-            payload: '{"changed":true}',
+        admitFromServiceChainTx(
+          db,
+          {
+            key,
+            source: producer,
+            position: { sourceIndex: 2, operationIndex: 3 },
+            command: {
+              ...command,
+              id: 'cmd_capacity_64',
+              payload: '{"changed":true}',
+            },
           },
-        }),
+          undefined,
+        ),
       ),
     ).rejects.toMatchObject({ code: 'aggregate-recorded-command-conflict' });
     await expect(
       config.managedRuntime.runPromise(
-        admitFromServiceChainTx(db, {
-          key,
-          source: producer,
-          position: { sourceIndex: 130, operationIndex: 3 },
-          command,
-        }),
+        admitFromServiceChainTx(
+          db,
+          {
+            key,
+            source: producer,
+            position: { sourceIndex: 130, operationIndex: 3 },
+            command,
+          },
+          registered,
+        ),
       ),
     ).rejects.toMatchObject({ code: 'aggregate-admission-backlog-full' });
     expect(db.select().from(schema.recordedCommandAdmissions).all()).toEqual(

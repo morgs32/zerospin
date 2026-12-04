@@ -36,7 +36,7 @@ export class SystemApi
   })
   implements ISystemApiRpc
 {
-  constructor(systemId: ISystemId) {
-    super(Layer.succeed(Initialized, { systemId }));
+  constructor(systemId: ISystemId, callerSignal?: AbortSignal) {
+    super(Layer.succeed(Initialized, { systemId, callerSignal }));
   }
 }

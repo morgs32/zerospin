@@ -68,7 +68,7 @@ export const registerSystemSpec = makeFn('SystemRepo.registerSystemSpec')(
         message: 'An owner Worker pin belongs to a different System.',
       });
     }
-    const registration = yield* prepareSystemSpecRegistration(db, {
+    const registration = yield* prepareSystemSpecRegistration(db, props.kv, {
       spec,
       ownerReleases,
     });

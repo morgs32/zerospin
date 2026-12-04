@@ -10,6 +10,7 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import { makeRecoveryRegistry } from '../../src/makeRecoveryRegistry/makeRecoveryRegistry.ts';
 import { getServiceVersionChain } from '../../src/ownerOperations/releaseRepoNamespaces.ts';
 import { ServiceAgentVersionChain } from '../../src/ServiceAgentVersionChain/ServiceAgentVersionChain.ts';
 import { serviceAgentVersionChainNameUtils } from '../../src/ServiceAgentVersionChain/serviceAgentVersionChainName.ts';
@@ -248,22 +249,38 @@ it('applies structured selection changes to the Agent view and wake schedule', a
   });
 });
 
-it('initializes existing rows, replaces keyed deadlines, and stages under its own Agent identity', async () => {
-  await change('arv_1', now + 1000);
+it('restores the 10:00 wake after a 9:59 recovery hold and admits the Service Agent command', async () => {
+  const ten = Date.UTC(2030, 0, 1, 10);
+  const nineFiftyNine = ten - 60_000;
+  vi.mocked(Date.now).mockReturnValue(nineFiftyNine);
+  await change('arv_1', ten + 60_000);
   expect((await initialize()).result).toMatchObject({ _tag: 'Success' });
   expect((await state()).wakes.map(wake => [wake.resourceId, wake.at])).toEqual(
-    [['arv_1', now + 1000]],
+    [['arv_1', ten + 60_000]],
   );
-  await change('arv_1', now + 2000, 'update');
+  await change('arv_1', ten, 'update');
   expect((await initialize()).result).toMatchObject({ _tag: 'Success' });
   expect((await state()).wakes.map(wake => [wake.resourceId, wake.at])).toEqual(
-    [['arv_1', now + 2000]],
+    [['arv_1', ten]],
   );
-  vi.mocked(Date.now).mockReturnValue(now + 2000);
-  expect(await alarm()).toBe(true);
+  await runInDurableObject(node(), async (repo, { storage }) => {
+    const recovery = makeRecoveryRegistry(repo.repoAlarms);
+    await Effect.runPromise(recovery.hold('delivery'));
+    expect(await storage.getAlarm()).toBe(nineFiftyNine + 1_000);
+    await Effect.runPromise(recovery.release('delivery'));
+    expect(await storage.getAlarm()).toBe(ten);
+  });
+  vi.mocked(Date.now).mockReturnValue(ten);
+  await runInDurableObject(node(), repo => repo.alarm());
   expect((await state()).wakes).toEqual([]);
   expect((await state()).producer).toBe(1);
   const admitted = await firstAdmission();
+  expect(
+    (await source().getServiceCommand({ serviceIndex: 3 })).result,
+  ).toMatchObject({
+    _tag: 'Success',
+    success: { id: admitted.command.id },
+  });
   expect(admitted.command).toMatchObject({
     kind: 'agent',
     agentName: 'serviceExpiry',

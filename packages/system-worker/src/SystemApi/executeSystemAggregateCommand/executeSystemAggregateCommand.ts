@@ -30,6 +30,7 @@ export const executeSystemAggregateCommand = rpcMethod({
     // Admit the original administrative command and recover its canonical result.
     return yield* executeCommand({
       systemId: authResults.systemId,
+      callerSignal: authResults.callerSignal,
       command,
     });
   },

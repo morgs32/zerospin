@@ -163,6 +163,88 @@ afterEach(async () => {
   await reset();
 });
 
+it('holds a Service session snapshot through its history reply and refuses another read on the issued handle after retirement', async () => {
+  using _servingSpec = vi
+    .spyOn(workerConfiguration, 'readExecutingSystemSpec')
+    .mockReturnValue(makeSystemSpec({ system }));
+  const release = {
+    serviceName: key.serviceName,
+    serviceVersion: key.serviceVersion,
+  };
+  const api = new ServiceApi({ systemName: system.name, ...release });
+  const access = await api.admit({
+    actorName: key.actorName,
+    actorVersion: key.actorVersion,
+    credentials: { token: 'reader' },
+  });
+  const session = await access.authorize({
+    sessionName: lock.sessionName,
+    serviceSessionLock: lock,
+  });
+  const catalog = env.SYSTEM_REPO.getByName('system');
+  const repoName = Effect.runSync(
+    serviceActorVersionRepoNameUtils.makeName(key),
+  );
+  const durableObjectId =
+    env.SERVICE_ACTOR_VERSION_REPO.idFromName(repoName).toString();
+  const historyReply = Promise.withResolvers<void>();
+  const getResolvedThrough =
+    ServiceActorVersionChain.prototype.getResolvedThrough;
+  const history = vi
+    .spyOn(ServiceActorVersionChain.prototype, 'getResolvedThrough')
+    .mockImplementationOnce(
+      async function (this: ServiceActorVersionChain, request) {
+        const reply = await getResolvedThrough.call(this, request);
+        await historyReply.promise;
+        return reply;
+      },
+    );
+  const snapshot = session.getSnapshot({
+    args: [{ nodeId: null }],
+    traceContext: null,
+  });
+  try {
+    await expect.poll(() => history.mock.calls.length).toBe(1);
+    expect((await catalog.retireRelease(release)).result).toMatchObject({
+      _tag: 'Success',
+      success: {
+        status: 'blocked',
+        blockers: [
+          {
+            status: 'active',
+            release,
+            repoName,
+            durableObjectId,
+            repoType: 'ServiceActorVersionRepo',
+            reads: [{ method: 'getSnapshot', count: 1 }],
+          },
+        ],
+      },
+    });
+  } finally {
+    historyReply.resolve();
+  }
+  expect((await snapshot).result).toMatchObject({
+    _tag: 'Success',
+    success: { serviceIndex: 0, resources: [] },
+  });
+  expect((await catalog.retireRelease(release)).result).toEqual({
+    _tag: 'Success',
+    success: { status: 'retired', release },
+  });
+  expect(
+    (
+      await session.getSnapshot({
+        args: [{ nodeId: null }],
+        traceContext: null,
+      })
+    ).result,
+  ).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'owner-release-retired' },
+  });
+});
+
 it('delivers initializing before a pending status read and retries through a fresh socket after transport failure', async () => {
   const statusRead = Promise.withResolvers<never>();
   const interrupted = vi

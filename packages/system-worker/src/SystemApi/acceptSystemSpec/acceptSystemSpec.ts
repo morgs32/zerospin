@@ -1,3 +1,4 @@
+import { SYSTEM_WORKER_STORAGE_LAYOUT } from '@zerospin/core/system/ownerReleaseDeployment';
 import { DeploymentWorkerVersionArgsSchema } from '@zerospin/core/systemApi/DeploymentWorkerVersionArgsSchema';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { isZerospinError, makeZerospinError } from '@zerospin/error';
@@ -70,22 +71,22 @@ export const acceptSystemSpec = rpcMethod({
           'Ordinary continuations require fresh command history storage before accepting this deployment.',
       });
     return yield* Effect.gen(function* () {
-      const attemptStorageRequired = () =>
+      const invocationStorageRequired = () =>
         makeZerospinError({
-          code: 'external-attempt-storage-incompatible',
+          code: 'external-invocation-storage-incompatible',
           message:
-            'The serving SystemRepo must attest the Chain layout for external attempt reservations.',
+            'The serving SystemRepo must attest the storage layout for pinned external invocations.',
         });
-      const externalAttemptStorage = yield* Effect.tryPromise({
-        try: () => systemRepo.hasForegroundAttemptStorage(),
+      const storageLayout = yield* Effect.tryPromise({
+        try: () => systemRepo.getSystemWorkerStorageLayout(),
         catch: error =>
           error instanceof Error &&
-          error.message.includes('hasForegroundAttemptStorage')
-            ? attemptStorageRequired()
+          error.message.includes('getSystemWorkerStorageLayout')
+            ? invocationStorageRequired()
             : error,
       });
-      if (externalAttemptStorage !== true) {
-        return yield* attemptStorageRequired();
+      if (storageLayout !== SYSTEM_WORKER_STORAGE_LAYOUT) {
+        return yield* invocationStorageRequired();
       }
       const recordedCommandStorage = yield* Effect.tryPromise({
         try: () => systemRepo.hasOrdinaryContinuationStorage(),
@@ -186,7 +187,7 @@ export const acceptSystemSpec = rpcMethod({
           code !== 'system-spec-version-mismatch' &&
           code !== 'recorded-command-storage-reset-required' &&
           code !== 'aggregate-history-storage-incompatible' &&
-          code !== 'external-attempt-storage-incompatible'
+          code !== 'external-invocation-storage-incompatible'
         ) {
           return Effect.die(error);
         }

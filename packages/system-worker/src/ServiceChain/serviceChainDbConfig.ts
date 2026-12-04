@@ -1,6 +1,5 @@
 import { CommandOutcomeSchema } from '@zerospin/core/contracts/CommandOutcomeSchema';
 import { FailedContinuationPayloadSchema } from '@zerospin/core/contracts/ContinuationPayloadSchema';
-import { ExternalOutcomeSchema } from '@zerospin/core/contracts/ExternalOutcomeSchema';
 import { RecordedCommandSchema } from '@zerospin/core/contracts/RecordedCommandSchema';
 import { makeDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { PublicFailureSchema } from '@zerospin/error';
@@ -44,7 +43,6 @@ export const serviceChainDbConfig = makeDbConfig({
     commands: makeTable({
       name: 'commands',
       shape: {
-        foreground: primitives.boolean({ defaultValue: false }),
         id: primitives.text({ unique: true }),
         commandName: primitives.text(),
         payload: primitives.text({ nullable: true }),
@@ -101,6 +99,7 @@ export const serviceChainDbConfig = makeDbConfig({
     commandOperationOutbox: makeTable({
       name: 'commandOperationOutbox',
       shape: {
+        serviceVersion: primitives.integer(),
         serviceIndex: primitives.integer(),
         operationIndex: primitives.integer(),
         command: primitives.json({ schema: RecordedCommandSchema }),
@@ -121,30 +120,33 @@ export const serviceChainDbConfig = makeDbConfig({
         },
       ],
     }),
+    externalInvocationProgress: makeTable({
+      name: 'externalInvocationProgress',
+      shape: {
+        serviceVersion: primitives.integer({ primaryKey: true }),
+        lastEnqueueIndex: primitives.integer(),
+        acknowledgedEnqueueIndex: primitives.integer(),
+      },
+    }),
     externalOperationOutbox: makeTable({
       name: 'externalOperationOutbox',
       shape: {
-        timeoutMs: primitives.integer(),
-        foreground: primitives.boolean({ defaultValue: false }),
-        attemptDeadline: primitives.integer({ nullable: true }),
+        serviceVersion: primitives.integer(),
+        enqueueIndex: primitives.integer(),
+        externalCommandId: primitives.id({ abbreviation: 'cmd', unique: true }),
         externalContractName: primitives.text(),
-        continuationFailure: primitives.json({
-          schema: FailedContinuationPayloadSchema,
-          nullable: true,
-        }),
         externalContractVersion: primitives.integer(),
         payload: primitives.json({ schema: Schema.Json }),
-        externalCommandId: primitives.id({
-          abbreviation: 'cmd',
-          unique: true,
-        }),
-        originCommandId: primitives.text(),
-        serviceVersion: primitives.integer(),
-        externalOutcome: primitives.json({
-          schema: ExternalOutcomeSchema,
-          nullable: true,
-        }),
+        parentServiceIndex: primitives.integer(),
+        continuationAdmitted: primitives.boolean({ defaultValue: false }),
       },
+      indexes: [
+        {
+          name: 'external_invocation_enqueue_order',
+          columns: ['serviceVersion', 'enqueueIndex'],
+          unique: true,
+        },
+      ],
     }),
     replaySubscribers: makeTable({
       name: 'replaySubscribers',

@@ -10,6 +10,12 @@ import type { IZerospinErrorJson } from '@zerospin/error';
 import type { IRpcEnvelope } from '@zerospin/logger';
 import type { RpcTarget } from 'cloudflare:workers';
 
+import type {
+  ServiceExternalContinuationSchema,
+  ServiceInvocation,
+  IEnqueueAcknowledgement,
+  IInvocationInspection,
+} from '../externalOperations/invocationStorage.js';
 import type { IFanoutDelivery } from '../makeFanoutQueue/makeFanoutQueue.js';
 import type {
   IResourceBranchCursor,
@@ -17,6 +23,8 @@ import type {
 } from '../resourceBranch/resourceBranch.js';
 import type { IServiceCommandOccurrence } from '../ServiceChain/types.js';
 import type { IEvaluatedServiceCommand } from '../ServiceVersionChain/evaluatedServiceCommand.js';
+import type { IChainWorkStep } from '../SystemRepo/releaseUse/makeChainReleaseWork.js';
+import type { IPinnedReadCount } from '../SystemRepo/releaseUse/releaseUse.js';
 
 /**
  * The owning ServiceChain's outbox is the sole sender. After a lost
@@ -37,7 +45,29 @@ export interface IServiceOriginalCommandReceiver {
 
 /** Shared native RPC surface of the Service release's materialization. */
 export interface IServiceVersionRepo {
-  getReleaseApi(): IReleaseApiRpc;
+  inspectPendingInvocations(): Promise<
+    IRpcEnvelope<readonly IChainWorkStep[], IZerospinErrorJson>
+  >;
+  inspectInvocation(
+    externalCommandId: string,
+  ): Promise<
+    IRpcEnvelope<
+      IInvocationInspection<typeof ServiceExternalContinuationSchema.Type>,
+      IZerospinErrorJson
+    >
+  >;
+  enqueueInvocation(
+    input: typeof ServiceInvocation.Type,
+  ): Promise<IRpcEnvelope<IEnqueueAcknowledgement, IZerospinErrorJson>>;
+  inspectPinnedReads(
+    registrationId: string,
+  ): Promise<
+    IRpcEnvelope<
+      { durableObjectId: string; reads: readonly IPinnedReadCount[] },
+      never
+    >
+  >;
+  getReleaseApi(methods?: readonly string[]): IReleaseApiRpc;
   readActorResource(props: {
     actorName: string;
     actorVersion: number;

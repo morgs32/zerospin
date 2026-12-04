@@ -12,12 +12,11 @@ import {
   getOwnerReleaseWorkerName,
   PREPARE_AGGREGATE_REPLAY_PATH,
   PREPARE_SERVICE_REPLAY_PATH,
-  RUN_OWNER_OPERATION_PATH,
   SYSTEM_WORKER_STORAGE_LAYOUT,
   type IOwnerRelease,
   type IOwnerReleaseIdentity,
 } from '@zerospin/core/system/ownerReleaseDeployment';
-import type { ISystemConfig, ISystemSpec } from '@zerospin/core/system/types';
+import type { ISystemSpec } from '@zerospin/core/system/types';
 import type {
   IAggregateVersionRepoInstance,
   IServiceVersionRepoInstance,
@@ -25,16 +24,14 @@ import type {
 import { build } from 'esbuild';
 import { defineProject } from 'vitest/config';
 
-// oxlint-disable-next-line eslint/no-restricted-imports -- Build pinned fixtures with the production CLI entrypoint generator.
+/* oxlint-disable eslint/no-restricted-imports -- Workerd fixtures use the CLI's production entrypoint and Durable Object binding generators. */
 import {
   makeOwnerReleaseEntrypoint,
   readPredecessorRelease,
 } from './packages/cli/src/deploy/utils/writeOwnerReleaseEntrypoint.ts';
 import { makeDevelopmentAgentEntrypoint } from './packages/cli/src/dev/makeDevelopmentAgentEntrypoint.ts';
-import {
-  getOwnerReleaseDurableObjectClassNames,
-  makeInstanceRouterProps,
-} from './packages/cli/src/makeWranglerConfig.ts';
+import { getOwnerReleaseDurableObjectClassNames } from './packages/cli/src/makeWranglerConfig.ts';
+/* oxlint-enable eslint/no-restricted-imports */
 import { makeClerkTestSessions } from './packages/system-worker/tests/team-chatroom-http/clerkTestSessions.ts';
 
 declare global {
@@ -65,6 +62,7 @@ const serviceOwnerMain =
 const rootRepos = new Set(['SystemRepo', 'AggregateChain', 'ServiceChain']);
 
 interface IFixtureRelease {
+  retained?: true;
   release: IOwnerRelease;
   source: string;
   exportName: string;
@@ -94,6 +92,13 @@ function aggregateRelease(
 ): IFixtureRelease {
   return { release: { aggregateName, aggregateVersion }, source, exportName };
 }
+
+const alarmDispatcher = serviceRelease(
+  'dispatcher',
+  1,
+  '../declarations/services/dispatcherV1.ts',
+  'dispatcherV1',
+);
 
 const nativeAccount = aggregateRelease(
   'account',
@@ -169,6 +174,16 @@ const aggregateHistoryRelease = aggregateRelease(
 const aggregateTimeRelease = (version: number) =>
   aggregateRelease('account', version, 'system.ts', 'accountV' + version);
 const aggregateTimeReleases = [1, 2, 3, 4, 5, 6, 7].map(aggregateTimeRelease);
+const retirementAccountV1 = aggregateRelease(
+  'account',
+  1,
+  '../aggregate-time/accountV1.ts',
+  'accountV1',
+);
+const retirementReleases = [
+  retirementAccountV1,
+  aggregateRelease('account', 2, '../aggregate-time/accountV2.ts', 'accountV2'),
+];
 
 const queryRelease = serviceRelease(
   'reservations',
@@ -247,6 +262,16 @@ const serviceAdapterReleases = [serviceAdapterV1, serviceAdapterV2];
 const publicationReleases = [
   queryRelease,
   serviceRelease('reservations', 2, 'reservationsV2.ts', 'reservationsV2'),
+];
+const externalDeliveryUsers = serviceRelease(
+  'users',
+  1,
+  'usersV1.ts',
+  'usersV1',
+);
+const externalDeliveryReleases = [
+  ...publicationReleases,
+  externalDeliveryUsers,
 ];
 
 const subscriberHistoryV1 = serviceRelease(
@@ -373,15 +398,8 @@ const fixturePlacements: Readonly<
   },
   'service-queries': { releases: [queryRelease], runner: queryRelease.release },
   'alarm-registries': {
-    releases: [
-      serviceRelease(
-        'dispatcher',
-        1,
-        '../declarations/services/dispatcherV1.ts',
-        'dispatcherV1',
-      ),
-    ],
-    runner: 'system',
+    releases: [alarmDispatcher],
+    runner: alarmDispatcher.release,
   },
   'agent-node-service': { releases: splitAgentReleases, runner: 'agent' },
   'agent-node-service-split': {
@@ -457,6 +475,25 @@ const fixturePlacements: Readonly<
     runner: 'system',
   },
   'repo-lifecycle': { releases: lifecycleReleases, runner: 'system' },
+  'retire-release-dependencies': {
+    releases: lifecycleReleases,
+    runner: 'system',
+  },
+  'retire-recorded-command': {
+    releases: [
+      serviceRelease('dispatcher', 2, 'dispatcherV2.ts', 'dispatcherV2'),
+      historyRelease,
+    ],
+    runner: 'system',
+  },
+  'retire-release-registrations': {
+    releases: retirementReleases,
+    runner: 'system',
+  },
+  'retire-release-reads': {
+    releases: retirementReleases,
+    runner: retirementAccountV1.release,
+  },
   'repo-lifecycle-aggregate': {
     releases: lifecycleReleases,
     runner: lifecycleAggregate.release,
@@ -466,19 +503,40 @@ const fixturePlacements: Readonly<
     runner: lifecycleService.release,
   },
   'service-command-admission': { releases: [historyRelease], runner: 'system' },
+  'retained-command-admission': {
+    releases: [
+      ...retirementReleases.map(source => ({
+        ...source,
+        retained: true as const,
+      })),
+      aggregateRelease('account', 3, 'accountV3.ts', 'accountV3'),
+      { ...historyRelease, retained: true },
+      serviceRelease(
+        'reservations',
+        2,
+        '../chain-command-delivery/reservationsV2.ts',
+        'reservationsV2',
+      ),
+    ],
+    runner: 'system',
+  },
   'service-external-settlement': {
     releases: [historyRelease],
     runner: 'system',
   },
   'service-external-delivery': {
-    releases: publicationReleases,
+    releases: externalDeliveryReleases,
+    runner: 'system',
+  },
+  'service-external-delivery-disconnect': {
+    releases: externalDeliveryReleases,
     runner: 'system',
   },
 };
 
 const workerOptions = {
   compatibilityDate: '2026-10-19',
-  compatibilityFlags: ['nodejs_compat'],
+  compatibilityFlags: ['nodejs_compat', 'enable_request_signal'],
   bindings: {
     ZEROSPIN_ENVIRONMENT: 'dev',
     ZEROSPIN_PUBLISHABLE_KEY: 'pk_dev',
@@ -593,7 +651,10 @@ const projectVariants: Readonly<Record<string, readonly string[] | undefined>> =
     ],
     'repo-lifecycle': ['repo-lifecycle-aggregate', 'repo-lifecycle-service'],
     'service-adapter-failures': ['service-adapter-failures-v1'],
-    'service-external-delivery': ['service-external-delivery-pinned'],
+    'service-external-delivery': [
+      'service-external-delivery-disconnect',
+      'service-external-delivery-pinned',
+    ],
     'service-history-subscribers': ['service-history-subscribers-v2'],
     'service-projections': ['service-projections-agent'],
     'service-publication': [
@@ -608,7 +669,7 @@ const isolateTestPatterns: Readonly<Record<string, RegExp | undefined>> = {
   'agent-node-service-split':
     /Agent wake delivery|retains one hosted admission receipt/u,
   'aggregate-adapter-account-v1':
-    /records the ordinary continuation|payload adaptation during/u,
+    /holds Aggregate release work|records the ordinary continuation|payload adaptation during|rejects unavailable Aggregate invocation input/u,
   'aggregate-adapter-account-v2':
     /retains Aggregate support refusals|retains an evaluated Aggregate/u,
   'aggregate-adapter-failures': /Aggregate external operation outbox/u,
@@ -633,7 +694,7 @@ const isolateTestPatterns: Readonly<Record<string, RegExp | undefined>> = {
   'native-system-api':
     /reports escaping|reports a native|Native typed SystemApi/u,
   'native-system-api-aggregate':
-    /denies an owner release without a private Aggregate API grant|forwards retained Aggregate Actor admissions|imports an updated Aggregate resource|preserves authenticated Aggregate identity|preserves actual authorization command backpressure/u,
+    /executes the declared Service read|denies an owner release without a private Aggregate API grant|forwards retained Aggregate Actor admissions|imports an updated Aggregate resource|preserves authenticated Aggregate identity|preserves actual authorization command backpressure/u,
   'native-system-api-service':
     /authenticates Service credentials|reads an Aggregate release through the private Instance router/u,
   'repo-lifecycle':
@@ -643,7 +704,8 @@ const isolateTestPatterns: Readonly<Record<string, RegExp | undefined>> = {
   'service-adapter-failures':
     /retains Service support refusals|retains an evaluated Service/u,
   'service-adapter-failures-v1': /payload adaptation during/u,
-  'service-external-delivery-pinned': /pinned/iu,
+  'service-external-delivery-pinned':
+    /across independently pinned Service releases/u,
   'service-history-subscribers':
     /^(?!.*(?:materializes a separate release view|starts future release projections)).*$/u,
   'service-history-subscribers-v2':
@@ -804,14 +866,15 @@ async function makeFixturePlacement(
   );
   const runnerWorker = runnerName(project);
   const systemName = runner === 'system' ? runnerWorker : 'test-system';
-  const {
-    host: system,
-    systemSpec: spec,
-    aggregateApiGrants,
-  } = await compileFixtureSystem(configPath);
+  const { host: system, systemSpec: spec } =
+    await compileFixtureSystem(configPath);
+  const olderSpec = releases.some(source => source.retained)
+    ? (await compileFixtureSystem(configPath, 'pinnedOlderConfig')).systemSpec
+    : undefined;
   const releasesWithHosts = releases.map(source => ({
     ...source,
     host: system,
+    spec: source.retained && olderSpec ? olderSpec : spec,
     binding: getOwnerReleaseBindingName(source.release),
   }));
   const agentName =
@@ -840,7 +903,7 @@ async function makeFixturePlacement(
   const ownerReleases = owners.map(owner => ({
     release: owner.release,
     versionId: owner.name,
-    specHash: spec.hash,
+    specHash: owner.spec.hash,
   }));
   const snapshot = JSON.stringify({ spec, ownerReleases });
   const fileSessions =
@@ -852,7 +915,9 @@ async function makeFixturePlacement(
     "import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';",
     `const fixture = ${snapshot}; configureFixtureSnapshot(JSON.stringify({ ...fixture, ownerReleases: fixture.ownerReleases.map(pin => ({ ...pin, systemId: getInstanceSystemId() })) }));`,
   ].join('\n');
-  const externalDelivery = project === 'service-external-delivery';
+  const externalDelivery =
+    project === 'service-external-delivery' ||
+    project === 'service-external-delivery-disconnect';
   const fixtureBuckets =
     pauseServiceOriginals || externalDelivery
       ? ['BUCKET', 'PINNED_PROVIDER']
@@ -864,13 +929,17 @@ async function makeFixturePlacement(
   const externalDeliveryOlder = externalDelivery
     ? owners.find(
         ({ release }) =>
-          'serviceVersion' in release && release.serviceVersion === 1,
+          'serviceName' in release &&
+          release.serviceName === 'reservations' &&
+          release.serviceVersion === 1,
       )
     : undefined;
   const externalDeliveryNewer = externalDelivery
     ? owners.find(
         ({ release }) =>
-          'serviceVersion' in release && release.serviceVersion === 2,
+          'serviceName' in release &&
+          release.serviceName === 'reservations' &&
+          release.serviceVersion === 2,
       )
     : undefined;
   if (externalDelivery && (!externalDeliveryOlder || !externalDeliveryNewer)) {
@@ -880,6 +949,13 @@ async function makeFixturePlacement(
     ...common,
     bindings: {
       ...bindings,
+      // Separate Miniflare storage keeps the long disconnect case's idle release archives isolated.
+      ...(externalDelivery && {
+        EXTERNAL_DELIVERY_SCENARIO:
+          project === 'service-external-delivery-disconnect'
+            ? 'disconnect'
+            : 'delivery',
+      }),
       ...(fileSessions && {
         ...fileSessions.clerk,
         TEST_CLERK_SESSIONS: fileSessions.sessions,
@@ -965,7 +1041,7 @@ async function makeFixturePlacement(
           r2Buckets: ['BUCKET'],
         };
   function ownerOptions(owner: (typeof owners)[number]) {
-    const predecessor = readPredecessorRelease(spec, owner.release);
+    const predecessor = readPredecessorRelease(owner.spec, owner.release);
     const predecessorBinding =
       predecessor === undefined
         ? undefined
@@ -986,7 +1062,7 @@ async function makeFixturePlacement(
         ...bindings,
 
         ZEROSPIN_SYSTEM_NAME: system.systemName,
-        ZEROSPIN_SYSTEM_SPEC_HASH: spec.hash,
+        ZEROSPIN_SYSTEM_SPEC_HASH: owner.spec.hash,
         ...(fileSessions &&
           'aggregateName' in owner.release &&
           fileSessions.clerk),
@@ -1013,7 +1089,7 @@ async function makeFixturePlacement(
         INSTANCE_ROUTER: {
           name: systemName,
           entrypoint: 'InstanceRouter',
-          props: makeInstanceRouterProps(owner.release, aggregateApiGrants),
+          props: owner.release,
         },
       },
       r2Buckets:
@@ -1027,7 +1103,7 @@ async function makeFixturePlacement(
     owners
       .filter(owner => owner.name !== runnerWorker)
       .map(async owner => {
-        const contents = makeOwnerReleaseEntrypoint({
+        let contents = makeOwnerReleaseEntrypoint({
           frameworkMain: resolve(
             'aggregateName' in owner.release
               ? aggregateOwnerMain
@@ -1041,13 +1117,23 @@ async function makeFixturePlacement(
           host: owner.host,
         });
         const options = ownerOptions(owner);
-        if (owner === externalDeliveryOlder) {
+        const holdUsernameReply =
+          project === 'service-external-delivery-disconnect' &&
+          'serviceName' in owner.release &&
+          owner.release.serviceName === 'users' &&
+          owner.release.serviceVersion === 1;
+        if (owner === externalDeliveryOlder || holdUsernameReply) {
           Object.assign(options.durableObjects, {
             SERVICE_VERSION_REPO: {
               ...workerOptions.durableObjects.SERVICE_VERSION_REPO,
-              className: 'ExternalDeliveryRepo',
+              className: holdUsernameReply
+                ? 'HeldUsernameReplyRepo'
+                : 'ExternalDeliveryRepo',
             },
           });
+        }
+        if (holdUsernameReply) {
+          contents += `\nexport { HeldUsernameReplyRepo } from ${JSON.stringify(externalDeliveryTestWorkers)};`;
         }
         const gameWriter =
           project === 'aggregate-adapter-game-replay' &&
@@ -1072,7 +1158,8 @@ async function makeFixturePlacement(
                   ? `${contents}\nexport { HistoricalActorConnectionTestChain } from ${JSON.stringify(resolve(dirname(configPath), 'actorConnectionTestWorkers.ts'))};`
                   : gameWriter
                     ? `${contents}\nexport { GameReplayWriter } from ${JSON.stringify(resolve(dirname(configPath), 'gameReplayWriter.ts'))};`
-                    : externalDelivery
+                    : owner === externalDeliveryOlder ||
+                        owner === externalDeliveryNewer
                       ? contents +
                         '\n' +
                         `export { ExternalDeliveryControls${owner === externalDeliveryOlder ? ', ExternalDeliveryRepo' : ''} } from ${JSON.stringify(externalDeliveryTestWorkers)};`
@@ -1297,19 +1384,14 @@ async function makeFixturePlacement(
       "import { env as ownerEnvironment } from 'cloudflare:workers';",
       `import { ${owner.exportName} as fixtureRelease } from ${JSON.stringify(owner.sourcePath)};`,
       `const { ${family}ReleaseWorker: FixtureReleaseWorker } = make${family}ReleaseWorker(fixtureRelease, { ...${JSON.stringify(owner.host)}, systemSpecHash: ownerEnvironment.ZEROSPIN_SYSTEM_SPEC_HASH });`,
+      'export default FixtureReleaseWorker;',
       ...(project === 'service-replay'
         ? [
-            `export default class extends FixtureReleaseWorker {
-              async fetch(request) {
-                if (new URL(request.url).pathname === ${JSON.stringify(RUN_OWNER_OPERATION_PATH + '/request')}) {
-                  return new Response(null, { status: 503 });
-                }
-                return super.fetch(request);
-              }
-            }`,
+            'class PausedEnqueueRepo extends ServiceVersionRepo { async enqueueInvocation() { throw new Error("Pause replay fixture assignment"); } }',
+            'export { PausedEnqueueRepo as ServiceVersionRepo };',
+            `export { ${releaseClasses.filter(name => name !== 'ServiceVersionRepo').join(', ')} };`,
           ]
-        : ['export default FixtureReleaseWorker;']),
-      `export { ${releaseClasses.join(', ')} };`,
+        : [`export { ${releaseClasses.join(', ')} };`]),
     ].join('\n'),
     miniflare: { ...options, workers },
   };
@@ -1684,21 +1766,27 @@ async function pinnedServiceWorkers(configPath: string, project: string) {
     },
     r2Buckets: { PINNED_PROVIDER: bucket },
   });
-  const snapshot = JSON.stringify({
-    spec: systemSpec,
-    ownerReleases: [
-      {
-        release: olderRelease,
-        versionId: older,
-        specHash: olderSpec.hash,
-      },
-      {
-        release: newerRelease,
-        versionId: newer,
-        specHash: systemSpec.hash,
-      },
-    ],
-  });
+  const owners = [
+    pinnedOwner(older, olderRelease, olderScript, olderSpec.hash),
+    pinnedOwner(newer, newerRelease, newerScript, systemSpec.hash),
+  ];
+  if (project === 'service-external-delivery-pinned') {
+    const { release, source, exportName } = externalDeliveryUsers;
+    const script = await bundlePinnedOwner({
+      configPath,
+      sourcePath: join(dirname(configPath), source),
+      exportName,
+      release,
+      host: olderHost,
+    });
+    owners.push(pinnedOwner('pinned-users', release, script, olderSpec.hash));
+  }
+  const ownerReleases = owners.map(({ name, bindings }) => ({
+    release: bindings.ZEROSPIN_OWNER_RELEASE,
+    versionId: name,
+    specHash: bindings.ZEROSPIN_SYSTEM_SPEC_HASH,
+  }));
+  const snapshot = JSON.stringify({ spec: systemSpec, ownerReleases });
   return {
     setup: [
       "import { configureServingSystemSpec as configureFixtureSnapshot } from '@zerospin/system-worker/workerConfiguration/workerConfiguration';",
@@ -1739,20 +1827,20 @@ async function pinnedServiceWorkers(configPath: string, project: string) {
       serviceBindings: {
         PINNED_OLDER_OWNER: older,
         PINNED_NEWER_OWNER: newer,
-        [getOwnerReleaseBindingName(olderRelease)]: older,
-        [getOwnerReleaseBindingName(newerRelease)]: newer,
+        ...Object.fromEntries(
+          ownerReleases.map(({ release, versionId }) => [
+            getOwnerReleaseBindingName(release),
+            versionId,
+          ]),
+        ),
       },
-      workers: [
-        pinnedOwner(older, olderRelease, olderScript, olderSpec.hash),
-        pinnedOwner(newer, newerRelease, newerScript, systemSpec.hash),
-      ],
+      workers: owners,
     },
   };
 }
 
 async function bundlePinnedOwner({
   configPath,
-  configFactory,
   sourcePath,
   exportName,
   release,
@@ -1760,7 +1848,6 @@ async function bundlePinnedOwner({
   withOwnerFaults = false,
 }: {
   configPath: string;
-  configFactory?: string;
   sourcePath: string;
   exportName: string;
   release: IOwnerRelease;
@@ -1794,7 +1881,6 @@ async function compileFixtureSystem(
     export default {
       systemSpec,
       host: { systemName: systemSpec.systemName },
-      aggregateApiGrants: config.aggregateApiGrants,
     };
   `,
     },
@@ -1810,7 +1896,6 @@ async function compileFixtureSystem(
   }: {
     default: {
       systemSpec: ISystemSpec;
-      aggregateApiGrants: ISystemConfig['aggregateApiGrants'];
       host: Parameters<typeof makeOwnerReleaseEntrypoint>[0]['host'];
     };
   } = await import(/* @vite-ignore */ configUrl);
@@ -1943,20 +2028,7 @@ async function bundleTestWorker(
                     && await bucket.head('replay-source-unavailable')) {
                     return new Response(null, { status: 503 });
                   }
-                  if (path !== ${JSON.stringify(RUN_OWNER_OPERATION_PATH)}) {
-                    return super.fetch(request);
-                  }
-                  const attempt = crypto.randomUUID();
-                  await bucket.put('owner-attempt/' + attempt, '');
-                  const fault = await bucket.get('owner-fault');
-                  const mode = await fault?.text();
-                  if (mode === 'unavailable') {
-                    return new Response(null, { status: 503 });
-                  }
-                  const response = await super.fetch(request);
-                  await bucket.put('owner-reply/' + attempt, String(response.status));
-                  if (mode === 'lost-reply') throw new Error('Lost owner operation reply');
-                  return response;
+                  return super.fetch(request);
                 }
               }
               `

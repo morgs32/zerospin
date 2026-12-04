@@ -66,9 +66,9 @@ apply its model-data invariant throughout this task.
 
 Canonical commands have scalar `kind` and applicable fields at the command
 root. Actor submissions require their complete Node tuple. Automatic Agent and
-System commands omit that tuple. External observations produce claims-free
-external commands with their own frozen ID and immediate `originCommandId`; callers
-cannot submit those through ordinary or administrative APIs.
+System commands omit that tuple. An external invocation produces a claims-free
+System continuation with the frozen `externalCommandId`. The pinned version
+repo submits it to the originating Chain with the parent Chain position.
 
 ## Administrative execution
 
@@ -99,8 +99,9 @@ accept only ordinary System commands. Inspect `outcome.result._tag`;
 a finalized business rejection remains in `outcome.result`, while API/framework
 failures use the Effect/RPC failure channel. Success remains JSON: use the
 ordinary contract codec and the submitted command’s name/version to decode a
-business value. Direct System retries create new commands; business programs must handle repeated attempts. Recorded commands retain their separate immutable-ID recovery path. These calls wait for the original command’s outcome, not later
-external work. Admission acknowledgements still carry retention and position.
+business value. Direct System retries create new commands; business programs must handle repeated attempts. Recorded commands retain their separate immutable-ID recovery path. The two administrative calls wait for exact admission and evaluation of the
+original command’s external continuations and their external descendants. A
+verified content conflict fails the wait and preserves the parent outcome. Admission acknowledgements still carry retention and position.
 
 For failure presentation, confirmation, or uncertain delivery, read
 [completion boundaries](references/completion-boundaries.md).

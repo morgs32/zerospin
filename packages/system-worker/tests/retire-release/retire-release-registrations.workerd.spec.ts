@@ -1,0 +1,96 @@
+import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
+import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
+import { getAggregateVersionRepo } from '@zerospin/system-worker/AggregateVersionRepo/getAggregateVersionRepo';
+import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
+import { evictDurableObject } from 'cloudflare:test';
+import { env, exports } from 'cloudflare:workers';
+import * as Effect from 'effect/Effect';
+import { expect, it, vi } from 'vitest';
+
+import { SystemRepo } from '../../src/SystemRepo/SystemRepo.ts';
+import { listPinnedOwnerReleases } from '../../src/workerConfiguration/workerConfiguration.ts';
+
+import { system } from './system.ts';
+
+it('rejects the first Aggregate read and admission when retirement commits before their registrations', async () => {
+  const release = { aggregateName: 'account', aggregateVersion: 1 };
+  const systemId = getInstanceSystemId();
+  const catalog = exports.SystemRepo.getByName('system');
+  expect(
+    (
+      await catalog.registerSystemSpec({
+        spec: makeSystemSpec({ system }),
+        ownerReleases: listPinnedOwnerReleases(),
+      })
+    ).result._tag,
+  ).toBe('Success');
+
+  const aggregateId = 'acc_first_command';
+  const chain = env.AGGREGATE_CHAIN.getByName(
+    `ac_${systemId}/${aggregateId}/account`,
+  );
+  const readId = 'acc_first_read';
+  const repo = await Effect.runPromise(
+    getAggregateVersionRepo({
+      key: { ...release, systemId, aggregateId: readId },
+    }),
+  );
+  const command = {
+    ...release,
+    kind: 'system',
+    aggregateId,
+    commandName: 'observeTime',
+    contractVersion: 1,
+    payload: '{}',
+  } as const;
+  const query = makeQueryDbVersion({
+    models: system.aggregates.account.releases[1].models,
+  })
+    .query.reservation.findMany({})
+    .prepareRead().request;
+
+  const grant = Promise.withResolvers<void>();
+  const register = SystemRepo.prototype.registerReleaseUse;
+  using registrations = vi
+    .spyOn(SystemRepo.prototype, 'registerReleaseUse')
+    .mockImplementation(async function (this: SystemRepo, registration) {
+      await grant.promise;
+      return register.call(this, registration);
+    });
+  const admission = chain.admitDirectSystemCommand({ command });
+  const read = repo.executeAggregateQuery(query);
+  const retired = { _tag: 'Success', success: { release, status: 'retired' } };
+  try {
+    await expect
+      .poll(() =>
+        registrations.mock.calls.map(([owner]) => owner.repoName).sort(),
+      )
+      .toEqual([
+        `ac_${systemId}/${aggregateId}/account`,
+        `avr_${systemId}/${readId}/account/1`,
+      ]);
+    expect((await catalog.retireRelease(release)).result).toEqual(retired);
+  } finally {
+    grant.resolve();
+  }
+
+  const rejection = {
+    _tag: 'Failure',
+    failure: { code: 'owner-release-retired' },
+  };
+  expect((await admission).result).toMatchObject(rejection);
+  expect(await read).toMatchObject({ result: rejection });
+  expect(
+    (
+      await chain.admitDirectSystemCommand({
+        command: { ...command, aggregateVersion: 2, contractVersion: 2 },
+      })
+    ).result,
+  ).toMatchObject({ _tag: 'Success', success: { aggregateIndex: 1 } });
+
+  await evictDurableObject(catalog);
+  expect(
+    (await exports.SystemRepo.getByName('system').retireRelease(release))
+      .result,
+  ).toEqual(retired);
+});

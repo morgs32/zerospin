@@ -1,18 +1,16 @@
 import type { IDb } from '@zerospin/core/drizzle/types';
+import type { IOwnerRelease } from '@zerospin/core/system/ownerReleaseDeployment';
 import { makeFn } from '@zerospin/logger';
 import { eq, sql } from 'drizzle-orm';
 
 import { readCurrentSystemSpecHash } from '../requireAcceptedSystemSpec.js';
 import { systemRepoDbConfig } from '../systemRepoDbConfig.js';
 
-/** Read the current SystemSpec, an exact snapshot, or the newest snapshot declaring the requested Service. */
+/** Read the current SystemSpec, an exact snapshot, or the newest snapshot declaring the requested owner release. */
 export const getAcceptedSystemSpec = makeFn('SystemRepo.getAcceptedSystemSpec')(
   function* (props: {
     db: IDb<typeof systemRepoDbConfig>;
-    selection:
-      | string
-      | { serviceName: string; serviceVersion: number }
-      | undefined;
+    selection: string | IOwnerRelease | undefined;
   }) {
     const { db, selection } = props;
     const table = systemRepoDbConfig.schema.acceptedSystemSpecs;
@@ -24,10 +22,16 @@ export const getAcceptedSystemSpec = makeFn('SystemRepo.getAcceptedSystemSpec')(
     } else if (typeof selection === 'string') {
       filter = eq(table.hash, selection);
     } else {
+      const aggregate = 'aggregateName' in selection;
+      const registry = aggregate ? '$.aggregates' : '$.services';
+      const name = aggregate ? selection.aggregateName : selection.serviceName;
+      const version = aggregate
+        ? selection.aggregateVersion
+        : selection.serviceVersion;
       filter = sql`EXISTS (
-        SELECT 1 FROM json_each(${table.spec}, '$.services') AS service,
-                      json_each(service.value, '$.releases') AS release
-        WHERE service.key = ${selection.serviceName} AND release.key = ${String(selection.serviceVersion)}
+        SELECT 1 FROM json_each(${table.spec}, ${registry}) AS owner,
+                      json_each(owner.value, '$.releases') AS release
+        WHERE owner.key = ${name} AND release.key = ${String(version)}
       )`;
     }
     const row = db

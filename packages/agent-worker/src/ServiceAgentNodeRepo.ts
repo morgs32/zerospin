@@ -67,9 +67,7 @@ export class ServiceAgentNodeRepo extends makeMigratableDORepo(
   get #config() {
     return requireAgentWorkerConfig(this[agentWorkerConfig]);
   }
-  readonly wakeRegistry = makeWakeRegistry<unknown>({
-    storage: this.ctx.storage,
-  });
+  readonly wakeRegistry = makeWakeRegistry(this.repoAlarms);
   readonly #agentRelease = getSelectedAgentRelease(
     this.#config.system.serviceAgents[this.key.serviceName]?.[
       this.key.agentName
@@ -189,12 +187,6 @@ export class ServiceAgentNodeRepo extends makeMigratableDORepo(
         }),
       ),
   });
-
-  override onAlarm(): Promise<void> {
-    return this.#config.managedRuntime.runPromise(
-      runWorkerInvocation(this.wakeRegistry.run()),
-    );
-  }
 
   override onRepoStartup(removedAgentVersion?: number) {
     return agentNodeOperation(

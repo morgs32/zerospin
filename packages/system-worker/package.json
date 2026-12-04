@@ -1,6 +1,6 @@
 {
   "name": "@zerospin/system-worker",
-  "version": "1.0.0-alpha.14",
+  "version": "1.0.0-alpha.15",
   "private": false,
   "files": [
     "dist",
@@ -187,12 +187,6 @@
       "workerd": "./src/ServiceVersionRepo/serviceVersionRepoName.ts",
       "import": "./src/ServiceVersionRepo/serviceVersionRepoName.ts",
       "default": "./src/ServiceVersionRepo/serviceVersionRepoName.ts"
-    },
-    "./externalOperations/runExternalOperation": {
-      "types": "./dist/externalOperations/runExternalOperation.d.ts",
-      "workerd": "./src/externalOperations/runExternalOperation.ts",
-      "import": "./src/externalOperations/runExternalOperation.ts",
-      "default": "./src/externalOperations/runExternalOperation.ts"
     },
     "./ownerOperations/ownerOperationSchema": {
       "types": "./dist/ownerOperations/ownerOperationSchema.d.ts",
@@ -422,12 +416,6 @@
       "import": "./src/externalOperations/prepareExternalOperation.ts",
       "default": "./src/externalOperations/prepareExternalOperation.ts"
     },
-    "./getCommandPayloadFailure": {
-      "types": "./dist/getCommandPayloadFailure.d.ts",
-      "workerd": "./src/getCommandPayloadFailure.ts",
-      "import": "./src/getCommandPayloadFailure.ts",
-      "default": "./src/getCommandPayloadFailure.ts"
-    },
     "./makeFanoutQueue/makeFanoutQueue": {
       "types": "./dist/makeFanoutQueue/makeFanoutQueue.d.ts",
       "workerd": "./src/makeFanoutQueue/makeFanoutQueue.ts",
@@ -499,6 +487,24 @@
       "workerd": "./src/makeDORepo/bindRepoNamespace.ts",
       "import": "./src/makeDORepo/bindRepoNamespace.ts",
       "default": "./src/makeDORepo/bindRepoNamespace.ts"
+    },
+    "./SystemRepo/releaseUse/makeChainReleaseWork": {
+      "types": "./dist/SystemRepo/releaseUse/makeChainReleaseWork.d.ts",
+      "workerd": "./src/SystemRepo/releaseUse/makeChainReleaseWork.ts",
+      "import": "./src/SystemRepo/releaseUse/makeChainReleaseWork.ts",
+      "default": "./src/SystemRepo/releaseUse/makeChainReleaseWork.ts"
+    },
+    "./SystemRepo/releaseUse/makePinnedReads": {
+      "types": "./dist/SystemRepo/releaseUse/makePinnedReads.d.ts",
+      "workerd": "./src/SystemRepo/releaseUse/makePinnedReads.ts",
+      "import": "./src/SystemRepo/releaseUse/makePinnedReads.ts",
+      "default": "./src/SystemRepo/releaseUse/makePinnedReads.ts"
+    },
+    "./SystemRepo/releaseUse/releaseUse": {
+      "types": "./dist/SystemRepo/releaseUse/releaseUse.d.ts",
+      "workerd": "./src/SystemRepo/releaseUse/releaseUse.ts",
+      "import": "./src/SystemRepo/releaseUse/releaseUse.ts",
+      "default": "./src/SystemRepo/releaseUse/releaseUse.ts"
     },
     "./makeWakeRegistry/makeWakeRegistry": {
       "types": "./dist/makeWakeRegistry/makeWakeRegistry.d.ts",
@@ -665,6 +671,24 @@
     "./InstanceWorker": {
       "types": "./InstanceWorker.d.ts",
       "default": "./dist/InstanceWorker.mjs"
+    },
+    "./externalOperations/invocationDbConfig": {
+      "types": "./dist/externalOperations/invocationDbConfig.d.ts",
+      "workerd": "./src/externalOperations/invocationDbConfig.ts",
+      "import": "./src/externalOperations/invocationDbConfig.ts",
+      "default": "./src/externalOperations/invocationDbConfig.ts"
+    },
+    "./externalOperations/invocationStorage": {
+      "types": "./dist/externalOperations/invocationStorage.d.ts",
+      "workerd": "./src/externalOperations/invocationStorage.ts",
+      "import": "./src/externalOperations/invocationStorage.ts",
+      "default": "./src/externalOperations/invocationStorage.ts"
+    },
+    "./externalOperations/invocationRunner": {
+      "types": "./dist/externalOperations/invocationRunner.d.ts",
+      "workerd": "./src/externalOperations/invocationRunner.ts",
+      "import": "./src/externalOperations/invocationRunner.ts",
+      "default": "./src/externalOperations/invocationRunner.ts"
     }
   },
   "scripts": {

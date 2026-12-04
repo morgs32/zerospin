@@ -9,7 +9,7 @@ import {
   readAggregateArchiveTip,
 } from '../AggregateVersionChain/aggregateHistoryStorage.js';
 import {
-  encodeAggregateCommandProvenance,
+  encodeAggregateEvaluatedCommandRow,
   type IEvaluatedAggregateCommand,
 } from '../AggregateVersionChain/evaluatedAggregateCommand.js';
 
@@ -63,7 +63,7 @@ export function appendEvaluatedCommandsTx(
       }
       const row = Schema.encodeSync(
         aggregateVersionArchiveDbConfig.tables.commands.codec,
-      )({ ...command, ...encodeAggregateCommandProvenance(command) });
+      )(encodeAggregateEvaluatedCommandRow(command));
       tx.insert(commands).values(row).run();
       tip = command.aggregateIndex;
     }

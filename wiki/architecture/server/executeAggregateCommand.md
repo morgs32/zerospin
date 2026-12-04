@@ -1,6 +1,6 @@
 ---
 title: Aggregate Command Execution
-updated: 2026-11-27
+updated: 2026-12-04
 sources:
   - path: packages/system-worker/src/AggregateVersionRepo/readAggregateMaterializationHead.ts
     sha: 88098a7318aeb053b66d3e8a3a170011fd1069c6
@@ -36,11 +36,11 @@ sources:
     sha: 05ada0625e10d68db5657bfb5984b0e3c6e9238c
     lines: 1-56
   - path: packages/system-worker/src/externalOperations/prepareExternalOperation.ts
-    sha: fb8b3c97960ae25ed72b50323dbd6a161ac6989d
+    sha: a43ff05834756b5ce88efe68067d5f1de90411a0
     lines: 1-128
-  - path: packages/system-worker/src/externalOperations/makeExternalOperationQueue.ts
-    sha: ce5f7505fda3961f6ae7f2d4b4cebc23ad3199c2
-    lines: 1-158
+  - path: packages/system-worker/src/externalOperations/makeInvocationDispatch.ts
+    sha: 7008eab5ec9dafab1d3f69be79aa57e731e07e04
+    lines: 1-129
   - path: packages/system-worker/src/AggregateChain/readAdmittedAggregateCommand.ts
     sha: 457726d3b42c80a29d4657b916338853a406d2b9
     lines: 1-28
@@ -63,7 +63,7 @@ sources:
     sha: b0b0d11c07e37480058695769107ba769397ad08
     lines: 1-15
   - path: packages/system-worker/src/AggregateChain/recordOriginalCommandOutcomeTx.ts
-    sha: cb49da1def99237500ef00cc1548169f35739181
+    sha: fbe2c24aa298b7064eab6896535685213547200d
     lines: 1-144
   - path: packages/owner-release-worker/src/AggregateVersionRepo/finalizeCommand/finalizeCommandRows.ts
     sha: ee3c73cff8144491e44428ef0e067829ce9023af
@@ -75,7 +75,7 @@ sources:
     sha: 1d88a6f82c5b13ea85492cd7b951f84b4f61c060
     lines: 1-349
   - path: packages/system-worker/src/AggregateChain/AggregateChain.ts
-    sha: 2a75c0d711bfbf447ec436150c1c3b80dcf32cbb
+    sha: 1d669105f0b8375e7e66b08c43771bebfed403e8
     lines: 1-1007
   - path: packages/owner-release-worker/src/AggregateVersionRepo/AggregateVersionRepo.ts
     sha: ac122cda355a2583006bddfac4a28b85e0b70e4e
@@ -86,9 +86,9 @@ sources:
   - path: packages/owner-release-worker/src/AggregateVersionRepo/catchupMaterialization/catchupMaterialization.ts
     sha: 08815a0e33e8b7f8c77c5589433cd5286daa064d
     lines: 1-18
-  - path: packages/system-worker/src/AggregateChain/recordExternalOutcomeAndAdmitCommandTx.ts
-    sha: c499c93eae952b3cff3a436e36acab186b4b0b95
-    lines: 1-67
+  - path: packages/system-worker/src/AggregateChain/admitExternalContinuation.ts
+    sha: e3ade435ac6bc32e0d3d98898da60a90d9a614f2
+    lines: 1-194
   - path: packages/system-worker/src/AggregateVersionRepo/utils/readAggregateCommandTx.ts
     sha: c8b5abf229386244597bad820a86bdad74f45566
     lines: 1-81
@@ -122,12 +122,15 @@ sources:
   - path: packages/system-worker/src/executeSystemAggregateCommand/executeSystemAggregateCommand.ts
     sha: 06ec51b7e51828f690de26526c96c261921e5fe2
     lines: 1-51
+  - path: packages/system-worker/src/externalOperations/invocationRunner.ts
+    sha: 1a2d3839b0a6657835e5c99f9073efc2c0049daf
+    lines: 1-312
 ---
 
 AggregateVersionRepo evaluates synchronous command guards/programs and applies model
 operations. Its single complete VersionChain publication contains **all operations**:
-model mutations and frozen external descriptions in one ordered `operations` union. The original finalization reply
-returns this same full admitted `IEvaluatedAggregateCommand` to AggregateChain; only that admission Chain runs requests.
+model mutations, command deliveries and external assignments in one ordered `operations` union. The original finalization reply
+returns this same full admitted `IEvaluatedAggregateCommand` to AggregateChain, which enqueues each external assignment on the pinned AggregateVersionRepo.
 
 ## Trigger
 
@@ -152,9 +155,13 @@ sequenceDiagram
   end
   AggregateVersionRepo-->>AggregateChain: complete original output
   AggregateChain->>AggregateChain: recordOriginalCommandOutcomeTx(...)
-  AggregateChain->>external: external.request(...)
-  external-->>AggregateChain: first request observation for frozen child ID
-  AggregateChain->>AggregateChain: recordExternalOutcomeAndAdmitCommandTx(...)
+  AggregateChain->>AggregateVersionRepo: repo.enqueueInvocation(assignment)
+  AggregateVersionRepo-->>AggregateChain: acknowledgedEnqueueIndex
+  AggregateVersionRepo->>external: external.request({ payload, serviceApis })
+  external-->>AggregateVersionRepo: provider response or failure
+  AggregateVersionRepo->>AggregateVersionRepo: buildExternalContinuation(release, { ...assignment, externalOutcome })
+  AggregateVersionRepo->>AggregateChain: chain.admitExternalContinuation(submission)
+  AggregateChain-->>AggregateVersionRepo: aggregateIndex
 ```
 
 ## Annotated workflow steps
@@ -173,16 +180,22 @@ sequenceDiagram
    - [`AggregateVersionRepo.ts:1-373`](../../../packages/owner-release-worker/src/AggregateVersionRepo/AggregateVersionRepo.ts#L1-L373) — arms publication before production and schedules delivery without awaiting it in original return.
 7. Return full committed output to the calling admission Chain.
    - [`finalizeCommandRows.ts:1-28`](../../../packages/owner-release-worker/src/AggregateVersionRepo/finalizeCommand/finalizeCommandRows.ts#L1-L28) — preserves the complete finalization result.
-8. Set `commands.outcome`, advance only `commandProgress.finalizedThroughIndex` and retain complete pending command/external rows with the immediate producing command ID atomically before any invocation. Preserve `commandProgress.admittedThroughIndex`.
+8. Set `commands.outcome`, advance only `commandProgress.finalizedThroughIndex` and retain pending command deliveries and external assignments with the parent Aggregate position atomically before dispatch. Preserve `commandProgress.admittedThroughIndex`.
    - [`recordOriginalCommandOutcomeTx.ts:74-144`](../../../packages/system-worker/src/AggregateChain/recordOriginalCommandOutcomeTx.ts#L74-L144) — validates the immediate predecessor, retains outcome and finalization progress, then freezes complete pending deliveries without changing admission progress; equal outcomes return before these writes.
-9. Execute the frozen request only from the admission Chain, outside SQL and permits.
-   - [`makeExternalOperationQueue.ts:1-151`](../../../packages/system-worker/src/externalOperations/makeExternalOperationQueue.ts#L1-L151) — resolves exact frozen declarations and holds one live reservation through invocation/finalizers/recording.
-10. Encode Success, terminal Failure or successful JSON null with its recording time.
-    - [`makeExternalOperationQueue.ts:95-128`](../../../packages/system-worker/src/externalOperations/makeExternalOperationQueue.ts#L95-L128) — separates request/response failure from declaration/storage failure and records the observed branch.
-
-11. Retain the first observation on pending work. The pinned emitting release uses its exact external declaration to build and encode the ordinary continuation. AggregateChain appends the stable-ID command and deletes pending work together. Admission backpressure preserves the observation for retry.
-    - [Aggregate continuation admission](../../../packages/system-worker/src/AggregateChain/recordExternalOutcomeAndAdmitCommandTx.ts)
-    - [External continuation builder](../../../packages/core/src/contracts/externalExecution/buildExternalContinuation.ts)
+9. AggregateChain delivers the next contiguous assignment to the pinned release.
+   - [`deliver`](../../../packages/system-worker/src/externalOperations/makeInvocationDispatch.ts#L91-L106) — reads and sends the first unacknowledged enqueue index for that release.
+10. AggregateVersionRepo acknowledges durable enqueue and starts that ID independently of other invocations.
+    - [`enqueueInvocation`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L284-L300) — checks the release cursor, commits the invocation and starts it in the background.
+11. Claim the ID and invoke the authored request with the frozen payload and declared Service API methods.
+    - [`requestInvocation`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L96-L116) — selects the exact external declaration and provides its release Layer and pinned read capability.
+12. Record the external outcome. Recovery uses this observation if execution stops before mapping.
+    - [`run`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L175-L192) — persists the response or request failure and marks the row observed.
+13. Select the registered branch and store the complete ordinary System command and any payload failure.
+    - [`run`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L194-L223) — maps the saved observation, binds the parent position and persists the exact submission.
+14. AggregateVersionRepo calls `admitExternalContinuation` with the stored submission.
+    - [`run`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L226-L256) — sends the saved command and retains a verified content conflict for this ID.
+15. AggregateVersionRepo deletes the stored submission after validating the returned `aggregateIndex` exceeds `parentAggregateIndex`. An invalid acknowledgement leaves the submission available for redelivery.
+    - [`AggregateChain.admitExternalContinuation`](../../../packages/system-worker/src/AggregateChain/admitExternalContinuation.ts#L135-L194) — returns the admitted index, recovers an exact duplicate from local or published history and rejects different content.
 
 AggregateVersionRepo reads its current materializationHead before catch-up and fresh
 evaluation. The head contains only singletonId, aggregateIndex and dispositionChainHash;
@@ -232,11 +245,11 @@ History, publication and identity RPCs run outside SQL transactions.
 AggregateVersionChain holds its append permit across Archive writes and the
 published-head transaction.
 
-`IEvaluatedAggregateCommand` preserves every admitted field with canonical `id`, including
-payload, external observation, source contract/release, aggregate identity, full
-scalar kind, applicable flat variant fields and position. Actor commands retain a
-complete Node tuple; external commands retain only their immediate `originCommandId`
-and observation, without Actor claims, Agent identity or Node fields. Its `aggregateVersion` stays the original
+`IEvaluatedAggregateCommand` preserves the admitted command’s canonical `id`,
+payload, contract version, Aggregate identity, kind, applicable provenance and
+position. Actor commands retain the complete Node tuple. An external continuation
+is an ordinary System command with the mapped payload or the original
+`payloadFailure` when mapping failed. Its `aggregateVersion` stays the original
 admission release; the bound AggregateVersionRepo/AggregateVersionChain identifies
 the evaluating release. `outcome` is `{ result: Success | Failure, finalizedAt }`.
 Source model writes and projection model writes use that one `outcome.finalizedAt`;

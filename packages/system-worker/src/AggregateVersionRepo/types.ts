@@ -11,11 +11,19 @@ import type { RpcTarget } from 'cloudflare:workers';
 
 import type { IAdmittedAggregateCommand } from '../AggregateChain/types.js';
 import type { IEvaluatedAggregateCommand } from '../AggregateVersionChain/evaluatedAggregateCommand.js';
+import type {
+  AggregateExternalContinuationSchema,
+  AggregateInvocation,
+  IEnqueueAcknowledgement,
+  IInvocationInspection,
+} from '../externalOperations/invocationStorage.js';
 import type { IFanoutDelivery } from '../makeFanoutQueue/makeFanoutQueue.js';
 import type {
   IResourceBranchCursor,
   IResourceBranchPage,
 } from '../resourceBranch/resourceBranch.js';
+import type { IChainWorkStep } from '../SystemRepo/releaseUse/makeChainReleaseWork.js';
+import type { IPinnedReadCount } from '../SystemRepo/releaseUse/releaseUse.js';
 
 export type IAggregateOriginalCommandSubscriber = RpcTarget & {
   receive(
@@ -27,6 +35,28 @@ export type IAggregateOriginalCommandSubscriber = RpcTarget & {
 
 /** Native RPC surface of the Aggregate release's materialization. */
 export interface IAggregateVersionRepo {
+  inspectPendingInvocations(): Promise<
+    IRpcEnvelope<readonly IChainWorkStep[], IZerospinErrorJson>
+  >;
+  inspectInvocation(
+    externalCommandId: string,
+  ): Promise<
+    IRpcEnvelope<
+      IInvocationInspection<typeof AggregateExternalContinuationSchema.Type>,
+      IZerospinErrorJson
+    >
+  >;
+  enqueueInvocation(
+    input: typeof AggregateInvocation.Type,
+  ): Promise<IRpcEnvelope<IEnqueueAcknowledgement, IZerospinErrorJson>>;
+  inspectPinnedReads(
+    registrationId: string,
+  ): Promise<
+    IRpcEnvelope<
+      { durableObjectId: string; reads: readonly IPinnedReadCount[] },
+      never
+    >
+  >;
   getReleaseApi(methods?: readonly string[]): IReleaseApiRpc;
   readPage(
     cursor: IResourceBranchCursor | null,

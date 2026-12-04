@@ -8,7 +8,7 @@ import {
   newSyncRpcSession,
   type ISyncTargetApi,
 } from '@zerospin/core/utils/getApi/newSyncRpcSession/newSyncRpcSession';
-import type { IZerospinOutcome } from '@zerospin/error';
+import type { IZerospinErrorJson, IZerospinOutcome } from '@zerospin/error';
 import type * as Effect from 'effect/Effect';
 import { mapValues } from 'es-toolkit';
 
@@ -18,7 +18,7 @@ type IServerReleaseApi<API extends IReleaseApi> = {
   ) => Promise<
     IZerospinOutcome<
       Effect.Success<ReturnType<API[K]['execute']>>,
-      Effect.Error<ReturnType<API[K]['execute']>>
+      Effect.Error<ReturnType<API[K]['execute']>> | IZerospinErrorJson
     >
   >;
 };

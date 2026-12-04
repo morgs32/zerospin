@@ -7,7 +7,6 @@ import * as Clock from 'effect/Clock';
 import * as Schema from 'effect/Schema';
 
 import type { IAdmittedAggregateCommand } from '../../AggregateChain/types.js';
-import { getCommandPayloadFailure } from '../../getCommandPayloadFailure.js';
 import { type aggregateVersionRepoDbConfig } from '../aggregateVersionRepoDbConfig.js';
 import { readAggregateMaterializationHead } from '../readAggregateMaterializationHead.js';
 
@@ -66,12 +65,9 @@ export const readAggregateCommandTx = makeFn(
   if (finalizedAt === undefined) {
     return yield* makeZerospinError('aggregate-replay-command-pending');
   }
-  const { payloadFailure: _payloadFailure, ...sourceCommand } =
-    decodedSourceCommand;
   return {
-    command: { ...sourceCommand, outcome: null },
+    command: { ...decodedSourceCommand, outcome: null },
     materializationHead,
     finalizedAt,
-    payloadFailure: getCommandPayloadFailure(decodedSourceCommand),
   };
 });

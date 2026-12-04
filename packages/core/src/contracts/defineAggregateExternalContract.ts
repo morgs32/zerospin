@@ -40,7 +40,6 @@ export interface IAggregateExternalContractDefinition<
   readonly version: VERSION;
   readonly payload: Readonly<PAYLOAD>;
   readonly response: RESPONSE;
-  readonly timeoutMs: number;
   readonly externalOperation: IAggregateExternalOperationDefinition<
     IAggregateExternalContractDefinition<NAME, VERSION, PAYLOAD, RESPONSE>
   >;
@@ -88,7 +87,6 @@ export function defineAggregateExternalContract<
   version: VERSION;
   payload: PAYLOAD;
   response: RESPONSE;
-  timeoutMs?: number;
 }): IAggregateExternalContractDefinition<NAME, VERSION, PAYLOAD, RESPONSE> {
   Schema.decodeUnknownSync(
     Schema.Struct({
@@ -107,13 +105,10 @@ export function defineAggregateExternalContract<
         (value: unknown): value is Schema.Codec<unknown, unknown> =>
           Schema.isSchema(value),
       ),
-      timeoutMs: Schema.optionalKey(
-        Schema.Number.check(Schema.isFinite(), Schema.isGreaterThan(0)),
-      ),
     }),
     { onExcessProperty: 'error' },
   )(props);
-  const { name, version, payload, response, timeoutMs } = props;
+  const { name, version, payload, response } = props;
 
   type IExternalContract = IAggregateExternalContractDefinition<
     NAME,
@@ -200,7 +195,6 @@ export function defineAggregateExternalContract<
     version,
     payload: capturedPayload,
     response,
-    timeoutMs: timeoutMs ?? 30_000,
     externalOperation,
   };
   definitions.add(definition);

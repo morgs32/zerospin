@@ -7,7 +7,14 @@ import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
 import type { IAggregateId } from '@zerospin/core/models/types';
 import { ServicePositiveIndexSchema } from '@zerospin/core/serviceSession/ServiceSocketProtocolSchema';
 import { hashSystemSpec } from '@zerospin/core/system/hashSystemSpec';
-import type { IOwnerReleaseIdentity } from '@zerospin/core/system/ownerReleaseDeployment';
+import {
+  OwnerReleaseIdentitySchema,
+  OwnerReleaseSchema,
+  SYSTEM_WORKER_STORAGE_LAYOUT,
+  type IOwnerRelease,
+  type IOwnerReleaseIdentity,
+} from '@zerospin/core/system/ownerReleaseDeployment';
+import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
 import type {
   IRepoRegistration,
   IRepoType,
@@ -33,9 +40,9 @@ import { makeMigratableDORepoConfig } from '../makeMigratableDORepo/makeMigratab
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { getAggregateActorVersionChain } from '../ownerOperations/releaseRepoNamespaces.js';
 import { AggregateActorVersionChains } from '../repoServices/AggregateActorVersionChains.js';
+import { ServiceChains } from '../repoServices/ServiceChains.js';
 
 import './registerRepo/systemRepoNamespaces.js';
-import { ServiceChains } from '../repoServices/ServiceChains.js';
 import { ServiceVersionRepos } from '../repoServices/ServiceVersionRepos.js';
 import {
   makeWorkerRpcEnvelope,
@@ -53,6 +60,7 @@ import {
 
 import { getAcceptedSystemSpec } from './getAcceptedSystemSpec/getAcceptedSystemSpec.js';
 import { getAggregateIds } from './getAggregateIds/getAggregateIds.js';
+import { getExecutableOwnerSpec } from './getExecutableOwnerSpec/getExecutableOwnerSpec.js';
 import { getRepoRegistrations } from './getRepoRegistrations/getRepoRegistrations.js';
 import { handleFetch } from './handleFetch/handleFetch.js';
 import { makeFetchFailureResponse } from './handleFetch/makeFetchFailureResponse.js';
@@ -70,10 +78,20 @@ import { registerAggregate } from './registerAggregate/registerAggregate.js';
 import { registerRepo } from './registerRepo/registerRepo.js';
 import { readAcceptedSystemSpecs } from './registerSystemSpec/readAcceptedSystemSpecs.js';
 import { registerSystemSpec } from './registerSystemSpec/registerSystemSpec.js';
+import { reconcileReleaseUse } from './releaseUse/reconcileReleaseUse.js';
+import {
+  matchesReleaseUseOwner,
+  registeredReleaseUses,
+  releaseUseKey,
+  ReleaseUseRegistration,
+  type IReleaseUseRegistration,
+} from './releaseUse/releaseUse.js';
 import {
   hasAcceptedSystemSpec,
   readCurrentSystemSpecHash,
 } from './requireAcceptedSystemSpec.js';
+import { isReleaseRetired } from './retireRelease/retiredRelease.js';
+import { retireRelease } from './retireRelease/retireRelease.js';
 import { createSessionWebSocketTicket } from './sessionWebSocketTickets/createSessionWebSocketTicket.js';
 import type { ISessionAdmission } from './sessionWebSocketTickets/SessionAdmissionSchema.js';
 import {
@@ -82,10 +100,14 @@ import {
 } from './systemRepoDbConfig.js';
 import { systemRepoName } from './systemRepoName.js';
 
+export type {
+  IReleaseRetirementBlocker,
+  IReleaseRetirementResult,
+} from './retireRelease/retireRelease.js';
+
 export const ARCHIVE_BACKED_AGGREGATE_HISTORY_KEY =
   'archive-backed-aggregate-history';
-export const FOREGROUND_ATTEMPT_STORAGE_KEY =
-  'foreground-external-attempt-storage';
+export const SYSTEM_WORKER_STORAGE_LAYOUT_KEY = 'system-worker-storage-layout';
 export const AGGREGATE_BRANCH_STORAGE_KEY =
   'aggregate-branch-final-page-checkpoint';
 export const USER_BOUND_ACTOR_STORAGE_KEY = 'user-bound-actor-projections';
@@ -107,6 +129,22 @@ const serviceExecution = Schema.Struct({
   ...serviceBuildRelease.fields,
   serviceIndex: ServicePositiveIndexSchema,
 });
+const acceptedSystemSpecSelection = Schema.Union([
+  Schema.Undefined,
+  OwnerReleaseIdentitySchema.fields.specHash,
+  OwnerReleaseSchema,
+]);
+
+function decodeReleaseUseRegistration(input: IReleaseUseRegistration) {
+  return Schema.decodeUnknownEffect(ReleaseUseRegistration)(input, {
+    onExcessProperty: 'error',
+  }).pipe(
+    mapParseError({
+      code: 'release-use-registration-invalid',
+      prefix: 'Invalid release use registration',
+    }),
+  );
+}
 
 function hasRetainedCatalogRows(
   db: Parameters<typeof preflightAcceptedSystemSpec>[0]['db'],
@@ -154,11 +192,16 @@ function catalogHasNoOwners(
 }
 
 /** Retained owners can provision their first Chain between preflight and promotion. */
-function hasForegroundAttemptStorage(
+function hasCurrentSystemWorkerStorage(
   db: Parameters<typeof preflightAcceptedSystemSpec>[0]['db'],
-  marked: boolean,
+  storage: DurableObjectStorage,
 ) {
-  if (marked || !hasRetainedCatalogRows(db)) return true;
+  if (
+    storage.kv.get(SYSTEM_WORKER_STORAGE_LAYOUT_KEY) ===
+      SYSTEM_WORKER_STORAGE_LAYOUT ||
+    !hasRetainedCatalogRows(db)
+  )
+    return true;
   const { repos } = systemRepoDbConfig.schema;
   return (
     db.get(sql`SELECT 1 FROM ${repos} WHERE repoType IN
@@ -265,18 +308,16 @@ const SystemRepoBase: ReturnType<
             ),
       ),
       Effect.andThen(() =>
-        hasForegroundAttemptStorage(
-          db,
-          storage.kv.get(FOREGROUND_ATTEMPT_STORAGE_KEY) === true,
-        )
+        hasCurrentSystemWorkerStorage(db, storage)
           ? Effect.void
           : Effect.fail(
-              makeZerospinError('external-attempt-storage-incompatible'),
+              makeZerospinError('external-invocation-storage-incompatible'),
             ),
       ),
       Effect.andThen(
         preflightAcceptedSystemSpec({
           db,
+          kv: storage.kv,
           candidate: readExecutingSystemSpec,
           hasAggregateBranchStorage:
             storage.kv.get(AGGREGATE_BRANCH_STORAGE_KEY) === true,
@@ -303,9 +344,7 @@ const SystemRepoBase: ReturnType<
 });
 
 export class SystemRepo extends SystemRepoBase {
-  readonly recoveryRegistry = makeRecoveryRegistry<unknown>({
-    storage: this.ctx.storage,
-  });
+  readonly recoveryRegistry = makeRecoveryRegistry(this.repoAlarms);
 
   /** Require the configured singleton identity before common Repo initialization. */
   constructor(ctx: DurableObjectState, workerEnv: Cloudflare.Env) {
@@ -371,8 +410,14 @@ export class SystemRepo extends SystemRepoBase {
       if (this.ctx.storage.kv.get(SERVICE_BRANCH_STORAGE_KEY) !== true) {
         this.ctx.storage.kv.put(SERVICE_BRANCH_STORAGE_KEY, true);
       }
-      if (this.ctx.storage.kv.get(FOREGROUND_ATTEMPT_STORAGE_KEY) !== true) {
-        this.ctx.storage.kv.put(FOREGROUND_ATTEMPT_STORAGE_KEY, true);
+      if (
+        this.ctx.storage.kv.get(SYSTEM_WORKER_STORAGE_LAYOUT_KEY) !==
+        SYSTEM_WORKER_STORAGE_LAYOUT
+      ) {
+        this.ctx.storage.kv.put(
+          SYSTEM_WORKER_STORAGE_LAYOUT_KEY,
+          SYSTEM_WORKER_STORAGE_LAYOUT,
+        );
       }
       if (
         this.ctx.storage.kv.get(ARCHIVE_BACKED_AGGREGATE_HISTORY_KEY) !== true
@@ -459,6 +504,79 @@ export class SystemRepo extends SystemRepoBase {
           scheduleRecovery: () =>
             this.recoveryRegistry.hold('initializeOwners'),
         }).pipe(effect => makeWorkerRpcEnvelope(effect)),
+      ),
+    );
+  }
+
+  registerReleaseUse(input: IReleaseUseRegistration) {
+    return runWorkerPromise(
+      Effect.gen({ self: this }, function* () {
+        const registration = yield* decodeReleaseUseRegistration(input);
+        if (
+          !(yield* matchesReleaseUseOwner(
+            this.env,
+            this.key.systemId,
+            registration,
+          ))
+        ) {
+          return yield* makeZerospinError('release-use-registration-invalid');
+        }
+        const { storage } = this.ctx;
+        return yield* storage.transactionSync(() => {
+          if (isReleaseRetired(storage.kv, registration.release)) {
+            return Effect.fail(makeZerospinError('owner-release-retired'));
+          }
+          storage.kv.put(releaseUseKey(registration), registration);
+          return Effect.void;
+        });
+      }).pipe(effect => makeWorkerRpcEnvelope(effect)),
+    );
+  }
+
+  releaseReleaseUse(input: IReleaseUseRegistration) {
+    return runWorkerPromise(
+      Effect.gen({ self: this }, function* () {
+        const registration = yield* decodeReleaseUseRegistration(input);
+        // Chains keep using their acknowledged grant until inspectReleaseWork
+        // fences that generation. Only pinned reads end by explicit release.
+        if (
+          registration.repoType === 'AggregateChain' ||
+          registration.repoType === 'ServiceChain' ||
+          !(yield* matchesReleaseUseOwner(
+            this.env,
+            this.key.systemId,
+            registration,
+          ))
+        ) {
+          return yield* makeZerospinError('release-use-registration-invalid');
+        }
+        this.ctx.storage.transactionSync(() => {
+          this.ctx.storage.kv.delete(releaseUseKey(registration));
+        });
+      }).pipe(effect => makeWorkerRpcEnvelope(effect)),
+    );
+  }
+
+  reconcileReleaseUse(release: IOwnerRelease) {
+    return runWorkerPromise(
+      Effect.gen({ self: this }, function* () {
+        if (!Schema.is(OwnerReleaseSchema)(release)) {
+          return yield* makeZerospinError('release-use-registration-invalid');
+        }
+        const { storage } = this.ctx;
+        return yield* reconcileReleaseUse(
+          storage,
+          registeredReleaseUses(storage.kv, release),
+        );
+      }).pipe(effect => makeWorkerRpcEnvelope(effect)),
+    );
+  }
+
+  /** Commit retirement of one accepted Aggregate or Service release across all its owners. */
+  retireRelease(release: IOwnerRelease) {
+    return runWorkerPromise(
+      retireRelease(this.db, this.ctx.storage, release).pipe(
+        makeWorkerRpcEnvelope,
       ),
     );
   }
@@ -605,10 +723,21 @@ export class SystemRepo extends SystemRepoBase {
   }
 
   /** Compare the proposed SystemSpec to serving storage without accepting it. */
-  preflightDeployment(spec: ISystemSpec) {
+  preflightDeployment(input: ISystemSpec) {
     const { db, ctx } = this;
     return runWorkerPromise(
       Effect.gen(function* () {
+        const spec = yield* Schema.decodeUnknownEffect(SystemSpecSchema)(
+          input,
+          {
+            onExcessProperty: 'error',
+          },
+        ).pipe(
+          mapParseError({
+            code: 'system-spec-invalid',
+            prefix: 'SystemRepo received an invalid deployment candidate',
+          }),
+        );
         if (hashSystemSpec(spec) !== spec.hash) {
           return yield* makeZerospinError({
             code: 'system-spec-invalid',
@@ -635,16 +764,11 @@ export class SystemRepo extends SystemRepoBase {
               'The serving SystemRepo lacks archive-backed Aggregate history storage.',
           });
         }
-        if (
-          !hasForegroundAttemptStorage(
-            db,
-            kv.get(FOREGROUND_ATTEMPT_STORAGE_KEY) === true,
-          )
-        ) {
+        if (!hasCurrentSystemWorkerStorage(db, ctx.storage)) {
           return yield* makeZerospinError({
-            code: 'external-attempt-storage-incompatible',
+            code: 'external-invocation-storage-incompatible',
             message:
-              'The retained owner releases or registered Chain storage predate external attempt reservations.',
+              'Pinned external invocations require a compatible Chain and release storage layout. The retained owner releases or registered Repos use an earlier layout.',
           });
         }
         if (
@@ -659,6 +783,7 @@ export class SystemRepo extends SystemRepoBase {
         }
         return yield* preflightAcceptedSystemSpec({
           db,
+          kv,
           candidate: () => spec,
           hasAggregateBranchStorage:
             kv.get(AGGREGATE_BRANCH_STORAGE_KEY) === true,
@@ -711,11 +836,10 @@ export class SystemRepo extends SystemRepoBase {
     return this.ctx.storage.kv.get(ORDINARY_CONTINUATION_STORAGE_KEY) === true;
   }
 
-  async hasForegroundAttemptStorage(): Promise<boolean> {
-    return hasForegroundAttemptStorage(
-      this.db,
-      this.ctx.storage.kv.get(FOREGROUND_ATTEMPT_STORAGE_KEY) === true,
-    );
+  async getSystemWorkerStorageLayout() {
+    return hasCurrentSystemWorkerStorage(this.db, this.ctx.storage)
+      ? SYSTEM_WORKER_STORAGE_LAYOUT
+      : null;
   }
 
   /** Newly created Aggregates resolve automatic Agents from the serving SystemRepo. */
@@ -734,14 +858,32 @@ export class SystemRepo extends SystemRepoBase {
     );
   }
 
-  /** Read the current SystemSpec, an exact hash, or retained declarations for a Service release. */
-  getAcceptedSystemSpec(
-    selection?: string | { serviceName: string; serviceVersion: number },
-  ) {
+  /** Read the current SystemSpec, an exact hash, or a retained declaration for either owner family. */
+  getAcceptedSystemSpec(input?: string | IOwnerRelease) {
     return runWorkerPromise(
-      getAcceptedSystemSpec({ db: this.db, selection }).pipe(effect =>
-        makeWorkerRpcEnvelope(effect),
+      Schema.decodeUnknownEffect(acceptedSystemSpecSelection)(input, {
+        onExcessProperty: 'error',
+      }).pipe(
+        mapParseError({
+          code: 'system-spec-invalid',
+          prefix: 'Invalid accepted SystemSpec selection',
+        }),
+        Effect.flatMap(selection =>
+          getAcceptedSystemSpec({ db: this.db, selection }),
+        ),
+        makeWorkerRpcEnvelope,
       ),
+    );
+  }
+
+  /** Look up the accepted declaration for fresh use of one exact owner release. */
+  getExecutableOwnerSpec(release: IOwnerRelease) {
+    return runWorkerPromise(
+      getExecutableOwnerSpec({
+        db: this.db,
+        kv: this.ctx.storage.kv,
+        release,
+      }).pipe(makeWorkerRpcEnvelope),
     );
   }
 
@@ -897,9 +1039,5 @@ export class SystemRepo extends SystemRepoBase {
         systemId: this.key.systemId,
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
     );
-  }
-
-  override onAlarm(): Promise<void> {
-    return runWorkerPromise(runWorkerInvocation(this.recoveryRegistry.run()));
   }
 }

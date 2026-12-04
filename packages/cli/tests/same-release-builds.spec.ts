@@ -14,7 +14,10 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
-import { getOwnerReleaseBindingName } from '@zerospin/core/system/ownerReleaseDeployment';
+import {
+  getOwnerReleaseBindingName,
+  SYSTEM_WORKER_STORAGE_LAYOUT,
+} from '@zerospin/core/system/ownerReleaseDeployment';
 import { build } from 'esbuild';
 import { expect, it } from 'vitest';
 
@@ -284,6 +287,7 @@ it('retains a live Service build for in-flight work while queued work starts on 
   const specSource = await bundle(
     `
     import * as sdk from '@zerospin/sdk';
+    import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
     import { inventory, reservations, reservation, hold } from 'original-artifact';
     const spec = sdk.makeSystemSpec({ system: sdk.makeSystem({
       name: 'compatiblePatch', aggregates: {}, services: {
@@ -295,6 +299,7 @@ it('retains a live Service build for in-flight work while queued work starts on 
     export class SystemRepo extends DurableObject {}
     export default { fetch(request, env) { return Response.json({ spec, systemId: 'sys_' + env.SYSTEM_REPO.idFromName('system').toString(),
       reservationTable: reservation.table.name, holdTable: hold.table.name,
+      query: makeQueryDbVersion({ models: { reservation } }).query.reservation.findMany({}).prepareRead().request,
     }); } };
   `,
     baseline,
@@ -355,10 +360,17 @@ it('retains a live Service build for in-flight work while queued work starts on 
   let startThrough = 1;
   let holdReplies = true;
   let dropAck = true;
+  const readGrant = Promise.withResolvers<void>();
+  const heldReadGrants = new Set<string>();
+  let holdReadGrants = false;
   let lostAcks = 0;
   let heldReplies = 0;
   const faults = (request: Request) => {
     const path = new URL(request.url).pathname;
+    if (holdReadGrants && path.startsWith('/read-grant/')) {
+      heldReadGrants.add(path.slice('/read-grant/'.length));
+      return readGrant.promise.then(() => new Response(null, { status: 204 }));
+    }
     if (path === '/ack' && dropAck) {
       lostAcks++;
       return new Response(null, { status: 503 });
@@ -382,7 +394,7 @@ it('retains a live Service build for in-flight work while queued work starts on 
     bindings: {
       ZEROSPIN_SYSTEM_NAME: spec.systemName,
       ZEROSPIN_SYSTEM_SPEC_HASH: spec.hash,
-      ZEROSPIN_STORAGE_LAYOUT: 'foreground-external-attempts-v1',
+      ZEROSPIN_STORAGE_LAYOUT: SYSTEM_WORKER_STORAGE_LAYOUT,
       ZEROSPIN_VERSION_METADATA: { id: 'stable' },
       ZEROSPIN_HOSTED_SERVICE_BUILDS: true,
       SNAPSHOT: { spec, ownerReleases: pins },
@@ -416,7 +428,7 @@ it('retains a live Service build for in-flight work while queued work starts on 
     bindings: {
       ZEROSPIN_OWNER_RELEASE: pin.release,
       ZEROSPIN_VERSION_METADATA: { id: pin.versionId },
-      ZEROSPIN_STORAGE_LAYOUT: 'foreground-external-attempts-v1',
+      ZEROSPIN_STORAGE_LAYOUT: SYSTEM_WORKER_STORAGE_LAYOUT,
       ZEROSPIN_SYSTEM_NAME: spec.systemName,
       ZEROSPIN_SYSTEM_SPEC_HASH: spec.hash,
       FAIL_BOOKING: true,
@@ -745,19 +757,13 @@ it('retains a live Service build for in-flight work while queued work starts on 
     expect((await registrations()).result.success).toContainEqual(
       originalRegistration,
     );
-    const sentinel = {
-      repoType: 'ServiceVersionRepo',
-      repoName: projectionName,
-      tableNames: ['waiting_for_alarm'],
-    };
-    expect(
+    // Other deployments can register the same logical repoName during recovery.
+    // Only the cold projection has the read-only issuer observed by this counter.
+    const coldRegistrations = async () =>
       (
-        await (
-          await catalog()
-        ).registerRepo({ systemSpecHash: spec.hash, registration: sentinel })
-      ).result._tag,
-    ).toBe('Success');
-    expect((await registrations()).result.success).toContainEqual(sentinel);
+        await flare.getBindings('cold-reservations')
+      ).ZEROSPIN_HOSTED_RELEASE_RPC.getColdRegistrations();
+    expect(await coldRegistrations()).toBeGreaterThan(0);
     await cold.scheduleAlarmForProof(Date.now() + 2500);
     await flare.dispose();
 
@@ -768,6 +774,7 @@ it('retains a live Service build for in-flight work while queued work starts on 
     flare = new Miniflare(withProjection());
     await flare.ready;
     await expect.poll(() => alarmReceipts, poll).toBeGreaterThan(0);
+    expect(await coldRegistrations()).toBeGreaterThan(0);
     expect((await registrations()).result.success).toContainEqual(
       originalRegistration,
     );
@@ -779,6 +786,63 @@ it('retains a live Service build for in-flight work while queued work starts on 
     ).toEqual(publishedRows);
     expect(scoped.SYSTEM_REPO).toBeUndefined();
     expect(scoped.SERVICE_CHAIN).toBeUndefined();
+    const canonical = await repo('reservations');
+    const coldId = (
+      await scoped.SERVICE_VERSION_REPO.idFromName(projectionName)
+    ).toString();
+    expect(coldId).not.toBe(repoId);
+    holdReadGrants = true;
+    const reads = Promise.all([
+      canonical.executeServiceQuery(definitions.query),
+      recovered.executeServiceQuery(definitions.query),
+    ]);
+    const systemRepo = await catalog();
+    try {
+      await expect
+        .poll(() => heldReadGrants, poll)
+        .toEqual(new Set([repoId, coldId]));
+      const { result } = await systemRepo.retireRelease(service);
+      const owner = {
+        release: service,
+        repoType: 'ServiceVersionRepo',
+        repoName: projectionName,
+        registrationId: expect.any(String),
+      };
+      expect(result).toEqual({
+        _tag: 'Success',
+        success: {
+          status: 'blocked',
+          release: service,
+          blockers: expect.arrayContaining([
+            {
+              ...owner,
+              durableObjectId: repoId,
+              status: 'active',
+              reads: [{ method: 'executeServiceQuery', count: 1 }],
+            },
+            { ...owner, durableObjectId: coldId, status: 'unreachable' },
+          ]),
+        },
+      });
+      expect(result.success.blockers).toHaveLength(2);
+    } finally {
+      readGrant.resolve();
+    }
+    for (const read of await reads) {
+      expect(read.result._tag).toBe('Success');
+    }
+    expect((await systemRepo.retireRelease(service)).result).toEqual({
+      _tag: 'Success',
+      success: { status: 'retired', release: service },
+    });
+    for (const projection of [canonical, recovered]) {
+      expect(
+        (await projection.executeServiceQuery(definitions.query)).result,
+      ).toMatchObject({
+        _tag: 'Failure',
+        failure: { code: 'owner-release-retired' },
+      });
+    }
     const subscriber = await recovered.replayCommandsFanoutSubscriber({
       systemId,
       serviceName: 'reservations',

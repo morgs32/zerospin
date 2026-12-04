@@ -43,6 +43,7 @@ import { awaitStartup } from './awaitStartup/awaitStartup.js';
 import { bindRepoNamespace } from './bindRepoNamespace.js';
 import { getRepoTableRows } from './getRepoTableRows/getRepoTableRows.js';
 import { makeDurableDb } from './makeDurableDb.js';
+import { makeRepoAlarms, type IRepoAlarms } from './makeRepoAlarms.js';
 import type { IRepoNameUtils } from './makeRepoNameUtils.js';
 import type { IDORepoConfig } from './types.js';
 
@@ -80,6 +81,7 @@ type IDORepoInstance<KEY extends object, CONFIG extends IDbConfig, SERVICES> = {
   readonly db: IDb<CONFIG>;
   readonly dbConfig: CONFIG;
   readonly schema: IDbConfigSchema<CONFIG>;
+  readonly repoAlarms: IRepoAlarms<SERVICES>;
   alarm(): Promise<void>;
   onAlarm(): Promise<void>;
   onRepoStartup(
@@ -274,6 +276,7 @@ export function makeDORepo<
     readonly db: IDb<CONFIG>;
     readonly dbConfig: CONFIG;
     readonly schema: IDbConfigSchema<CONFIG>;
+    readonly repoAlarms: IRepoAlarms<SERVICES>;
     readonly #activate: () => Promise<void>;
 
     static get [agentWorkerConfig](): IAgentWorkerConfig | undefined {
@@ -284,6 +287,7 @@ export function makeDORepo<
 
     constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
       super(ctx, env);
+      this.repoAlarms = makeRepoAlarms<SERVICES>(ctx.storage);
       const boundConfig = new.target[agentWorkerConfig];
       this[agentWorkerConfig] = boundConfig;
       this.#runtime =
@@ -401,7 +405,7 @@ export function makeDORepo<
     }
 
     onAlarm(): Promise<void> {
-      return Promise.resolve();
+      return this.#runtime.runPromise(runInvocation(this.repoAlarms.run()));
     }
 
     /** Preserve superclass initialization before its native-compatible alarm hook. */

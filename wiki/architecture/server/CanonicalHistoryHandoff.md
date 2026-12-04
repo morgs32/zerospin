@@ -1,6 +1,6 @@
 ---
 title: Canonical History Handoff
-updated: 2026-11-28
+updated: 2026-12-04
 sources:
   - path: packages/owner-release-worker/src/ServiceVersionRepo/replayCommands/replayCommand.ts
     sha: f316f968dc6f5541684dce8c8cbf1507620e3433
@@ -18,10 +18,10 @@ sources:
     sha: 3d39e8d294ba27a905cf029a18db3ea003df7057
     lines: 1-101
   - path: packages/system-worker/src/AggregateChain/AggregateChain.ts
-    sha: 2a75c0d711bfbf447ec436150c1c3b80dcf32cbb
+    sha: 1d669105f0b8375e7e66b08c43771bebfed403e8
     lines: 1-1007
   - path: packages/system-worker/src/ServiceChain/ServiceChain.ts
-    sha: ceab16e7e444aabd641c230377c698950b606b90
+    sha: 8509828ebbf66c757307683035577e3f28590bfa
     lines: 1-889
   - path: packages/system-worker/src/makeFanoutQueue/makeFanoutQueue.ts
     sha: 8d3fdd39975c954bf3348e5859e16c31c175e9aa
@@ -86,12 +86,12 @@ sources:
   - path: packages/system-worker/src/AggregateChain/admitAggregateAgentCommandTx.ts
     sha: f7798156bcf81725c1135837da62227b6bf6592a
     lines: 1-73
-  - path: packages/system-worker/src/ServiceChain/recordExternalOutcomeAndAdmitCommandTx.ts
-    sha: edd74e04976e1610194dee3876ba94a6452e633e
-    lines: 1-96
-  - path: packages/system-worker/src/AggregateChain/recordExternalOutcomeAndAdmitCommandTx.ts
-    sha: 6dc23661f778826b2abe87275f49f86acccadaf8
-    lines: 1-97
+  - path: packages/system-worker/src/ServiceChain/admitExternalContinuation.ts
+    sha: 8b656095558562323aeec91daa0674f3aa805540
+    lines: 1-173
+  - path: packages/system-worker/src/AggregateChain/admitExternalContinuation.ts
+    sha: e3ade435ac6bc32e0d3d98898da60a90d9a614f2
+    lines: 1-176
   - path: packages/owner-release-worker/src/AggregateVersionRepo/authorizeAggregateSession/authorizeAggregateSession.ts
     sha: 6ea4d758390e5208fb276cd0aaba0141a025387a
     lines: 1-214
@@ -303,14 +303,14 @@ allocate a fresh command identity; they do not provide arbitrary lifetime ID loo
 - [`admitServiceAgentCommandTx.ts:68-92`](../../../packages/system-worker/src/ServiceChain/admitServiceAgentCommandTx.ts#L68-L92) — checks dense Agent progress and commits it with fresh admission.
 - [`admitAggregateAgentCommandTx.ts:41-70`](../../../packages/system-worker/src/AggregateChain/admitAggregateAgentCommandTx.ts#L41-L70) — commits Agent admission and its producer checkpoint together.
 
-An external request's first observation is retained on its existing pending row
-before completion admission. If admission is backpressured, retry uses the stored
-observation without reinvoking request code. Successful admission deletes that row
-atomically with the external command append. A late callback finds no pending
-row and cannot reconstruct or overwrite settled work.
+The pinned version repo records the first external outcome and stores the full
+continuation before calling its Chain. After a lost acknowledgement the Chain
+looks up the admitted command and original payload failure in its retained
+suffix or published history. An exact redelivery returns the original index.
+Different content under the same ID produces a conflict.
 
-- [`recordExternalOutcomeAndAdmitCommandTx.ts:21-95`](../../../packages/system-worker/src/ServiceChain/recordExternalOutcomeAndAdmitCommandTx.ts#L21-L95) — retains first observation separately, then appends from retained pending authority and deletes it transactionally.
-- [`recordExternalOutcomeAndAdmitCommandTx.ts:21-109`](../../../packages/system-worker/src/AggregateChain/recordExternalOutcomeAndAdmitCommandTx.ts#L21-L109) — preserves the first Aggregate observation across append failure and treats missing pending work as settled.
+- [Service continuation admission](../../../packages/system-worker/src/ServiceChain/admitExternalContinuation.ts)
+- [Aggregate continuation admission](../../../packages/system-worker/src/AggregateChain/admitExternalContinuation.ts)
 
 No storage reset or deployed cutover follows from these source changes. Fixed-schema
 rollout requires separately authorized empty affected storage, including

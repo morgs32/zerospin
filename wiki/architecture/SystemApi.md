@@ -1,6 +1,6 @@
 ---
 title: System API
-updated: 2026-11-27
+updated: 2026-12-04
 sources:
   - path: packages/core/src/utils/getSystemApi/getSystemApi.ts
     sha: 79a4fc84c099ef7d06b7e4205cdf3df39f00191c
@@ -165,7 +165,7 @@ sources:
     sha: a0e5b74eadab8851699bfa912359b15280b40a9d
     lines: 1-215
   - path: packages/core/src/contracts/ContractSpecSchema.ts
-    sha: e8f59f9ec4fb4d0866105e838e38b891769cb1d2
+    sha: 9433395dc8fba0673c3a66c184dceb925f57c41b
     lines: 1-30
   - path: packages/core/src/system/hashSystemSpec.ts
     sha: 8fce4ed6b833ec60927dc9fc229cac6ba0758d61
@@ -180,7 +180,7 @@ sources:
     sha: 2d909cf049aef9c8f097765aaf6a836ada705dff
     lines: 102-350
   - path: packages/system-worker/src/AggregateChain/AggregateChain.ts
-    sha: 2aa3bbd932ed2495896b3eb12af9464ef767483b
+    sha: 1d669105f0b8375e7e66b08c43771bebfed403e8
     lines: 1-503
   - path: packages/system-worker/src/SystemRepo/registerAggregate/registerAggregate.ts
     sha: 691c7bc4654a15d4c720c40b0d5e02f75bafd297
@@ -207,16 +207,16 @@ sources:
     sha: 07a1cfba30ee6ad7c5533d399d4f6189091d916b
     lines: 1-72
   - path: packages/system-worker/src/AggregateChain/admitDirectSystemAggregateCommandTx.ts
-    sha: 65cfabafd0b3ddbb398db097dd6f9adb65f72d1f
+    sha: 8cbd1bb7c59fee54cdce74bf367920220f3500ef
     lines: 1-47
   - path: packages/system-worker/src/ServiceChain/admitDirectSystemServiceCommandTx.ts
-    sha: 2a19ef0a0c9d655e0143689fa38f9f1a91dd4d0d
+    sha: 0419546220d7c16902b482e6d5a5470eb6f1e7d4
     lines: 1-43
   - path: packages/system-worker/src/executeSystemAggregateCommand/executeSystemAggregateCommand.ts
     sha: a34fd27c9738a28b668cb4cefd71fa772f678607
     lines: 1-68
   - path: packages/core/src/declaration/makeContractSpec.ts
-    sha: bfcb0eb61d11e79b30389722c0faf594f70ae83e
+    sha: 41bf85f1ae8442438f0eaaca19c1a0ec32e39fb8
     lines: 1-43
   - path: packages/core/src/system/make/makeSystem/validateDeclarationMetadata.ts
     sha: dc5a3978bd9e97ba9ad1ca40e240e9805d21f5d4
@@ -224,6 +224,15 @@ sources:
   - path: packages/core/src/declaration/makeActorSpec.ts
     sha: 779a4341ae368e1748ef6f537b27ee1b7802f828
     lines: 19-37
+  - path: packages/system-worker/src/AggregateChain/executeDirectSystemCommand/executeDirectSystemCommand.ts
+    sha: 5c804efd287d00cc26b2f5f5a070ed83fc4c5f96
+    lines: 1-80
+  - path: packages/system-worker/src/ServiceChain/executeDirectSystemCommand/executeDirectSystemCommand.ts
+    sha: 799f539488709d189ed4526a2d00fb6c4edf30ec
+    lines: 1-80
+  - path: packages/system-worker/src/externalOperations/evaluateForegroundCommand.ts
+    sha: fba96bb56bf257f9897bf9856dab08b6d9c650a9
+    lines: 1-101
 ---
 
 # System API
@@ -444,15 +453,22 @@ The raw RPC methods receive `{ command }`; the encoded command carries the exact
 - [`prepareSystemAggregateCommand.ts:24-79`](../../packages/core/src/utils/getSystemApi/prepareSystemAggregateCommand.ts#L21-L75) — validates the Aggregate release's exact System grant, nonempty Aggregate ID and payload before freezing the encoded command.
 - [`prepareSystemServiceCommand.ts:23-76`](../../packages/core/src/utils/getSystemApi/prepareSystemServiceCommand.ts#L20-L72) — applies the corresponding Service preparation and exact System-grant check.
 
-Trusted ingress binds Actor claims/session capabilities and produces permitted Agent commands. Canonical admission validates a new command against the exact Actor/Agent identity, version and contract grant, or the owner release's explicit `system` grant, before checking submitted-version payload and producer structure; non-Actor ordinary grants require claims-free contracts; VersionRepos retain Actor-aware execution and guards. Actor commands require a complete nonempty Node/session identity and positive safe-integer push position. External commands require the exact owner `external` registration and are accepted only by the owning pending-work observation path and carry their immediate parent command ID without Actor claims. Node producers validate independent progress/bindings; recorded non-Node commands recover exact retained input before fresh checks. Direct System invocations always perform fresh admission and allocate new identities. Admitted-command recovery does not make a removed historical release executable: a pending original still needs its retained VersionRepo and preserves that execution path’s framework failures.
+Trusted ingress binds Actor claims/session capabilities and produces permitted Agent commands. Canonical admission validates a new command against the exact Actor/Agent identity, version and contract grant, or the owner release's explicit `system` grant, before checking submitted-version payload and producer structure; non-Actor ordinary grants require claims-free contracts; VersionRepos retain Actor-aware execution and guards. Actor commands require a complete nonempty Node/session identity and positive safe-integer push position. For an external continuation, the pinned version repo submits an ordinary System command to `admitExternalContinuation`. The Chain checks its pending assignment and the registered branch contract before appending it. Node producers validate independent progress/bindings; recorded non-Node commands recover exact retained input before fresh checks. Direct System invocations always perform fresh admission and allocate new identities. Admitted-command recovery does not make a removed historical release executable: a pending original still needs its retained VersionRepo and preserves that execution path’s framework failures.
 
-Service execution validates one matching admitted command and waits on its retained `serviceVersion`/`serviceIndex`. Aggregate execution uses the retained admitted command and `aggregateIndex`. Both then read and return the retained `ICommandOutcome` directly. Admission survives a later await transport failure, but repeating a direct System invocation allocates another command. Only authored business behavior can make those attempts converge. Execution does not wait for later external work.
+For a direct System call, AggregateChain or ServiceChain drives original execution
+through the admitted position, then calls the addressed version repo’s
+`awaitEvaluatedCommand`. For each external operation in that evaluation it waits
+for exact continuation admission, finds the child by `externalCommandId`, and
+evaluates the child and any external descendants before returning the parent's
+`outcome`. A verified content conflict fails the caller's wait. Disconnecting
+leaves the committed work recoverable. Repeating the direct call admits a new
+command.
 
 - [`executeSystemAggregateCommand.ts:27-37`](../../packages/system-worker/src/SystemApi/executeSystemAggregateCommand/executeSystemAggregateCommand.ts#L26-L33) — refuses non-System aggregate input before delegating through canonical admission.
 - [`executeServiceCommand.ts:27-33`](../../packages/system-worker/src/SystemApi/executeServiceCommand/executeServiceCommand.ts#L26-L29) — applies the same System-only check before direct Service execution.
 - [`CommandSchema.ts:38-60`](../../packages/core/src/contracts/CommandSchema.ts#L38-L60) — requires the complete Actor Node tuple and defines ordinary Agent/System envelopes without Actor metadata.
-- [`CommandSchema.ts:62-67`](../../packages/core/src/contracts/CommandSchema.ts#L62-L67) — requires a non-null observation and immediate `originCommandId` only on the external command branch.
-- [`executeDirectServiceCommand.ts:23-47`](../../packages/system-worker/src/executeDirectServiceCommand/executeDirectServiceCommand.ts#L21-L41) — validates the single admitted command’s identity and `serviceIndex` before reading its retained outcome.
+- [`evaluateForegroundCommand`](../../packages/system-worker/src/externalOperations/evaluateForegroundCommand.ts#L29-L45) — waits on sibling external continuations concurrently and evaluates each child's external descendants.
+- [`awaitInvocationDelivery`](../../packages/system-worker/src/externalOperations/evaluateForegroundCommand.ts#L57-L72) — checks the executor's stored conflict and acknowledgement against the Chain's assignment.
 
 ## Registered Repo inspection
 
@@ -492,10 +508,11 @@ SystemApi encoding; they do not fabricate an internal RPC caller context.
 - [`runWorkerInvocation.ts:46-55`](../../packages/system-worker/src/runWorkerInvocation/runWorkerInvocation.ts#L46-L55) — gives the Repo outcome to reportRpcTelemetry without adding a public method name or caller request.
 - [`reportRpcTelemetry.ts:17-25`](../../packages/system-worker/src/reportRpcTelemetry/reportRpcTelemetry.ts#L17-L25) — chooses an own root and omits the causal edge when no public method context exists.
 
-Direct aggregate and service execution return the original `ICommandOutcome` retained by AggregateChain or ServiceChain: `{ result: Success | Failure, finalizedAt }`. The result is `{ _tag: 'Success', success }` or `{ _tag: 'Failure', failure }`; `finalizedAt` sits outside both branches. Each direct call awaits its own allocated position; it never looks up an earlier invocation by caller-selected ID. Recorded authorization commands retain their distinct recovery path. Pending originals progress through their retained release and delivery path before the Chain is reread. Admission, history and delivery continue to carry admitted commands, `aggregateIndex`/`serviceIndex` and session coordinates. `makeSystemApi` and the native adapter forward the same outcome; aggregate authorization’s injected `executeCommand` also returns it directly. Success remains encoded JSON, decoded with the ordinary contract codec and submitted command name/version when a caller needs a typed business value. Method refusal stays on the Effect/RPC failure channel; a finalized business rejection remains in `outcome.result`. Selected browser sessions expose private completion only to the historical session/producer identity; source payload and claims are never public replay data.
+Direct aggregate and service execution return the original `ICommandOutcome` retained by AggregateChain or ServiceChain: `{ result: Success | Failure, finalizedAt }`. The result is `{ _tag: 'Success', success }` or `{ _tag: 'Failure', failure }`; `finalizedAt` sits outside both branches. Each direct call awaits its own allocated position; it never looks up an earlier invocation by caller-selected ID. Both direct System methods await the evaluated original and its external continuation descendants. Admission, history and delivery continue to carry admitted commands, `aggregateIndex`/`serviceIndex` and session coordinates. `makeSystemApi` and the native adapter forward the same outcome; aggregate authorization’s injected `executeCommand` also returns it directly. Success remains encoded JSON, decoded with the ordinary contract codec and submitted command name/version when a caller needs a typed business value. Method refusal stays on the Effect/RPC failure channel; a finalized business rejection remains in `outcome.result`. Selected browser sessions expose private completion only to the historical session/producer identity; source payload and claims are never public replay data.
 
-- [`executeAggregateCommand.ts:54-78`](../../packages/system-worker/src/AggregateChain/executeAggregateCommand/executeAggregateCommand.ts#L54-L78) — decodes the retained original outcome immediately or after awaiting its original AggregateVersionRepo.
-- [`executeDirectServiceCommand.ts:39-65`](../../packages/system-worker/src/executeDirectServiceCommand/executeDirectServiceCommand.ts#L33-L59) — reads ServiceChain history and decodes the retained outcome immediately or after awaiting its original ServiceVersionRepo.
+- [`AggregateChain.executeDirectSystemCommand`](../../packages/system-worker/src/AggregateChain/executeDirectSystemCommand/executeDirectSystemCommand.ts#L30-L46) — drives the original Aggregate through its admitted index and awaits its pinned release evaluation.
+- [`ServiceChain.executeDirectSystemCommand`](../../packages/system-worker/src/ServiceChain/executeDirectSystemCommand/executeDirectSystemCommand.ts#L31-L46) — drives the corresponding Service command through its `serviceIndex` and awaits its pinned release evaluation.
+
 - [`ISystemApiRpc.ts:34-43`](../../packages/core/src/systemApi/ISystemApiRpc.ts#L34-L43) — declares `ICommandOutcome` as both public execution methods’ linked success value.
 - [`types.ts:30-32`](../../packages/core/src/aggregateActor/types.ts#L30-L32) — gives aggregate authorization’s `executeCommand` the same direct outcome return type.
 - [`makeSystemApi.ts:89-120`](../../packages/core/src/utils/getSystemApi/makeSystemApi.ts#L89-L120) — captures prepared Aggregate/Service envelopes before transport and forwards their outcomes without a result projection.

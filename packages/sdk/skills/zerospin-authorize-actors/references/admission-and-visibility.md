@@ -37,12 +37,11 @@ query object does not prove a resource exists.
 
 If admission requires a User row, read it, execute an ordinary owner-registered
 creation command explicitly granted by `release.system` only when absent, inspect the returned `outcome.result._tag`, then
-read again before granting access. Create a command occurrence using the public
-SDK `CuidFactory` and `prefixId({ abbreviation: 'cmd' }, suffix)`, then pass only
-`{ id, commandName, contractVersion, payload }` to `executeCommand`. Use the exact
+read again before granting access. Pass only
+`{ commandName, contractVersion, payload }` to `executeCommand`. Use the exact
 ordinary contract's name/version; the bound owner's `system` map grants execution, validates and encodes the payload,
-and supplies `kind: 'system'`. The callback rejects external
-continuations, claims-requiring contracts and extra provenance fields. Keep this
+and supplies `kind: 'system'`. The callback accepts ordinary claims-free System grants and checks the permitted
+fields before admission. Keep this
 provisioning command out of public actor and session contract maps. Never create
 an actor solely to issue an authorization command or to keep that command out of
 another actor’s public contract map; use a claims-free system command instead.
@@ -50,14 +49,12 @@ another actor’s public contract map; use a claims-free system command instead.
 The creation command's own transaction owns uniqueness. Accept only its declared
 already-existing outcome when a concurrent creation wins; propagate other
 refusals. `outcome.result.failure` is a serialized value; convert an unaccepted
-refusal with public `makeZerospinError` before failing the authorizer. Construct
-the occurrence once within an invocation before any authored
-execution retry. Do not overwrite existing profiles or permissions to make
+refusal with public `makeZerospinError` before failing the authorizer. Do not overwrite existing profiles or permissions to make
 admission succeed. `executeCommand` returns the retained `ICommandOutcome` directly:
 `{ result: Success | Failure, finalizedAt }`. Its success value is JSON; decode it
-with the ordinary contract codec when needed. Retrying the same immutable command
-returns its first result and `finalizedAt`; execution does not wait for later
-external work. API/framework failures use the Effect failure channel, while a
+with the ordinary contract codec when needed. Each call admits a fresh System command. AggregateChain waits for its external
+continuations and their external descendants and returns the original command’s
+outcome. API/framework failures use the Effect failure channel, while a
 finalized business refusal remains in `outcome.result`. Authorizer completion is
 `void`, not an uninspected command outcome.
 

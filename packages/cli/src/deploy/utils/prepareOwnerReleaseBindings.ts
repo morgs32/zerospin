@@ -75,7 +75,6 @@ const prepareOwnerReleaseWorker = makeFn('prepareOwnerReleaseWorker')(
           stable: generatedConfig,
           config: {
             wrangler: project.applicationBindings,
-            aggregateApiGrants: project.aggregateApiGrants,
           },
         }),
       catch: cause =>

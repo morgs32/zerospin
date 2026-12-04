@@ -133,8 +133,8 @@ selecting that exact release. See
 
 Use `aggregate-contract-unsupported` and `service-contract-unsupported` as the
 consistent public codes when an executing release does not support a command's
-contract. The contract-support category applies to ordinary commands and
-recorded external commands. Describe the missing support in the diagnostic
+contract. The same codes apply to the ordinary continuation admitted after an
+external invocation. Describe the missing support in the diagnostic
 message rather than introducing separate public names for administrative,
 external or lineage support failures.
 
@@ -146,11 +146,11 @@ change the original supporting release's `outcome`. Missing or invalid source
 history, invalid authority, malformed input and adapter failures remain distinct
 failures; the contract-support category must not conceal them.
 
-AggregateVersionRepo and ServiceVersionRepo validate an unsupported recorded
-external command against its exact source declaration, including the frozen
-payload and provider observation, before retaining the refusal. Source
-validation does not call the provider request. An unavailable source declaration
-or invalid observation still stops replay; it is not a local support refusal.
+AggregateVersionRepo and ServiceVersionRepo replay an external continuation
+using its admitted ordinary contract and payload. Its source release already
+mapped the recorded response or failure. A mapper or encoding failure travels
+as `payloadFailure` with a null payload and produces zero operations.
+
 Administrative invocation authority remains a separate check: having a contract
 in a release does not grant its System or Actor entry point.
 

@@ -2,10 +2,10 @@ import type { EncodedActorServiceCommandSchema } from '@zerospin/core/contracts/
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { ITx } from '@zerospin/core/drizzle/types';
 import type { ISystemSpec } from '@zerospin/core/system/types';
+import { makeZerospinError } from '@zerospin/error';
 
 import { isNextNodePushIndex } from '../../nextNodePushIndex.js';
 import { checkAdmissionGrant } from '../../ownerOperations/admissionGrant.js';
-import { readExecutingSystemSpec } from '../../workerConfiguration/workerConfiguration.js';
 import { appendServiceCommand } from '../appendServiceCommand.js';
 import { type serviceChainDbConfig } from '../serviceChainDbConfig.js';
 
@@ -27,10 +27,12 @@ export const admitFromServiceNodeTx = makeTx(
   for (const { command, registered } of entries) {
     const lastPushIndex = yield* readServiceNodePushIndex(tx, command);
     if (yield* isNextNodePushIndex(lastPushIndex, command.pushIndex)) {
-      yield* checkAdmissionGrant(
-        command,
-        registered ?? readExecutingSystemSpec(),
-      );
+      if (registered === undefined) {
+        return yield* makeZerospinError(
+          'command-admission-contract-unavailable',
+        );
+      }
+      yield* checkAdmissionGrant(command, registered);
       yield* appendServiceCommand(tx, command);
       yield* advanceServiceNodePushIndex(tx, command);
     }

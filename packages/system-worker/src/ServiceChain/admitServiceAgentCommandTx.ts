@@ -9,7 +9,6 @@ import {
   readActiveProducerPosition,
 } from '../agentNodeProducer/agentNodeProducerPosition.js';
 import { checkAdmissionGrant } from '../ownerOperations/admissionGrant.js';
-import { readExecutingSystemSpec } from '../workerConfiguration/workerConfiguration.js';
 
 import { appendServiceCommand } from './appendServiceCommand.js';
 import type { serviceChainDbConfig } from './serviceChainDbConfig.js';
@@ -20,22 +19,13 @@ export const admitServiceAgentCommandTx = makeTx(
 )(function* (
   tx: ITx<typeof serviceChainDbConfig>,
   props: {
-    key: { systemId: string; serviceName: string };
     source: { systemId: string; serviceName: string; agentName: string };
     pushIndex: number;
     command: typeof EncodedAgentServiceCommandSchema.Type;
   },
-  registered?: ISystemSpec,
+  registered: ISystemSpec | undefined,
 ) {
   const { source, pushIndex, command } = props;
-  if (
-    source.systemId !== props.key.systemId ||
-    source.serviceName !== props.key.serviceName ||
-    command.serviceName !== source.serviceName ||
-    command.agentName !== source.agentName
-  ) {
-    return yield* makeZerospinError('service-command-producer-mismatch');
-  }
   const { agentVersion } = command;
   const lastPushIndex = yield* readActiveProducerPosition(
     tx,
@@ -48,7 +38,10 @@ export const admitServiceAgentCommandTx = makeTx(
   if (pushIndex !== lastPushIndex + 1) {
     return yield* makeZerospinError('service-agent-producer-index-mismatch');
   }
-  yield* checkAdmissionGrant(command, registered ?? readExecutingSystemSpec());
+  if (registered === undefined) {
+    return yield* makeZerospinError('command-admission-contract-unavailable');
+  }
+  yield* checkAdmissionGrant(command, registered);
   yield* appendServiceCommand(tx, command);
   acknowledgeAgentNodeCommand(tx, source.agentName, pushIndex);
   return { agentVersion, acknowledgedPushIndex: pushIndex };

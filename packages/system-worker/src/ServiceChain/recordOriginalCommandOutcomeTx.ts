@@ -1,7 +1,7 @@
 import { CommandOutcomeSchema } from '@zerospin/core/contracts/CommandOutcomeSchema';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { makeZerospinError } from '@zerospin/error';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
@@ -47,11 +47,7 @@ export function recordOriginalCommandOutcomeTx(
       throw makeZerospinError('service-original-receipt-identity-mismatch');
     }
     const input = readServiceCommandOccurrence(row, key);
-    const {
-      outcome: originalOutcome,
-      payloadFailure,
-      ...admittedInput
-    } = input;
+    const { outcome: originalOutcome, ...admittedInput } = input;
     const {
       outcome: _evaluatedOutcome,
       operations: _operations,
@@ -75,9 +71,9 @@ export function recordOriginalCommandOutcomeTx(
     }
     if (
       command.payload === null &&
-      (payloadFailure === undefined ||
+      (input.payloadFailure === undefined ||
         command.outcome.result._tag !== 'Failure' ||
-        !isEqual(command.outcome.result.failure, payloadFailure))
+        !isEqual(command.outcome.result.failure, input.payloadFailure))
     ) {
       throw makeZerospinError('service-original-output-mismatch');
     }
@@ -99,8 +95,6 @@ export function recordOriginalCommandOutcomeTx(
     }
     tx.update(commands)
       .set({
-        foreground: false,
-        payloadFailure: null,
         outcome: Schema.encodeSync(Schema.fromJsonString(CommandOutcomeSchema))(
           command.outcome,
         ),
@@ -125,6 +119,7 @@ export function recordOriginalCommandOutcomeTx(
             Schema.encodeSync(
               serviceChainDbConfig.tables.commandOperationOutbox.codec,
             )({
+              serviceVersion: input.serviceVersion,
               serviceIndex: command.serviceIndex,
               operationIndex: operation.operationIndex,
               command: operation.command,
@@ -142,6 +137,27 @@ export function recordOriginalCommandOutcomeTx(
         externalContractVersion,
         payload,
       } = operation;
+      const { enqueueIndex } = tx
+        .insert(serviceChainDbConfig.schema.externalInvocationProgress)
+        .values({
+          serviceVersion: input.serviceVersion,
+          lastEnqueueIndex: 1,
+          acknowledgedEnqueueIndex: 0,
+        })
+        .onConflictDoUpdate({
+          target:
+            serviceChainDbConfig.schema.externalInvocationProgress
+              .serviceVersion,
+          set: {
+            lastEnqueueIndex: sql`${serviceChainDbConfig.schema.externalInvocationProgress.lastEnqueueIndex} + 1`,
+          },
+        })
+        .returning({
+          enqueueIndex:
+            serviceChainDbConfig.schema.externalInvocationProgress
+              .lastEnqueueIndex,
+        })
+        .get();
       tx.insert(externalOperationOutbox)
         .values(
           Schema.encodeSync(
@@ -151,15 +167,10 @@ export function recordOriginalCommandOutcomeTx(
             externalContractName,
             externalContractVersion,
             payload,
-            originCommandId: input.id,
-            foreground: row.foreground,
-            timeoutMs: operation.timeoutMs,
-            attemptDeadline: row.foreground
-              ? Date.now() + operation.timeoutMs
-              : null,
+            parentServiceIndex: input.serviceIndex,
+            enqueueIndex,
             serviceVersion: input.serviceVersion,
-            externalOutcome: null,
-            continuationFailure: null,
+            continuationAdmitted: false,
           }),
         )
         .run();

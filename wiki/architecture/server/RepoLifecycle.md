@@ -1,6 +1,6 @@
 ---
 title: Repo construction, activation and storage lifecycle
-updated: 2026-11-02
+updated: 2026-12-04
 sources:
   - path: packages/system-worker/src/runWorkerInvocation/runWorkerInvocation.ts
     sha: 19a63143ab16acb4e6d18fd56b126fd6c17ad793
@@ -30,7 +30,7 @@ sources:
     sha: b6417c63016febfa170d77b37e24a1fd4e3ccc0e
     lines: 17-43
   - path: packages/system-worker/src/SystemRepo/registerSystemSpec/registerSystemSpecTx.ts
-    sha: fb1a09e8ddd294551d6c0933916a926f7714cf06
+    sha: fd2cb5861833defc0b695fb9c53adf6105f68fa6
     lines: 71-122
   - path: packages/system-worker/src/SystemRepo/registerAggregate/registerAggregate.ts
     sha: 691c7bc4654a15d4c720c40b0d5e02f75bafd297
@@ -56,6 +56,27 @@ sources:
   - path: packages/owner-release-worker/src/ServiceVersionRepo/catchupMaterialization/catchupMaterialization.ts
     sha: 60312bc610486165df9bd57889c778b140af442d
     lines: 13-16
+  - path: packages/system-worker/src/SystemRepo/retireRelease/retireRelease.ts
+    sha: d64ed483e10455e173fbd1fd14431ddc1cad1112
+    lines: 51-89
+  - path: packages/system-worker/src/SystemRepo/releaseUse/reconcileReleaseUse.ts
+    sha: 31ef92d6c972b2bc17cec12c042017ee24e67dec
+    lines: 73-106
+  - path: packages/system-worker/src/SystemRepo/releaseUse/makeChainReleaseWork.ts
+    sha: 5e9a75fe9385587dfd86f2f49b1b2d28738e033b
+    lines: 112-123
+  - path: packages/system-worker/src/SystemRepo/SystemRepo.ts
+    sha: 69278f45f9ee285cc3aaa7e39bf05c169970f6f0
+    lines: 526-527
+  - path: packages/system-worker/src/ServiceChain/admitExternalContinuation.ts
+    sha: 9abda9103da8f1bcf0db9d8018e6c14fa780f01b
+    lines: 107-115
+  - path: packages/system-worker/src/AggregateChain/admitExternalContinuation.ts
+    sha: fd77d44f8bedca629c8ff94ad4493d7ffe8f0638
+    lines: 109-116
+  - path: packages/system-worker/src/SystemRepo/preflightAcceptedSystemSpec.ts
+    sha: 1606f0b54b708c2be9f9a86f3763da4c843ff434
+    lines: 68-69
 ---
 
 # Repo construction, activation and storage lifecycle
@@ -182,8 +203,48 @@ VersionRepo activation catches up one captured finalized prefix and leaves origi
 
 ## Explicit alarm ownership
 
-Recovery-owning Repos construct RecoveryRegistry before queues; automatic Agent Node Repos construct WakeRegistry before their runtime. Registration is inert, and concrete native-compatible `onAlarm(): Promise<void>` enters the configured runtime/invocation once. The base factory creates neither registry and defaults `onAlarm` to no work. Its `alarm` delegates to an inherited initialized base alarm (PartyServer) when present, otherwise directly to the concrete hook; it never dispatches both. Queue registrations do not create nested runtimes/invocations. [DeliveryAndRecovery](./DeliveryAndRecovery.md#independent-failures-and-durable-recovery) owns producer recovery and [AgentExecution](./AgentExecution.md#rebinding-removal-and-recovery) owns business deadlines.
+`makeDORepo` owns the physical alarm. Recovery-owning Repos attach RecoveryRegistry before constructing queues. Agent Node Repos attach WakeRegistry before constructing their runtime. Each registry supplies its pending deadlines and operations. Releasing the last recovery hold preserves the earliest Agent deadline. For each delivery, the base `onAlarm` arms a one-second recovery alarm before invoking operations and reconciles every source after they settle. PartyServer calls this same hook through its initialized alarm path. [Delivery and recovery](./DeliveryAndRecovery.md#independent-failures-and-durable-recovery) · [Agent execution](./AgentExecution.md#rebinding-removal-and-recovery)
 
-- [`makeDORepo.ts:339-346`](../../../packages/system-worker/src/makeDORepo/makeDORepo.ts#L339-L346) — selects inherited native alarm versus direct `onAlarm` dispatch.
+- [Repo alarm scheduling](../../../packages/system-worker/src/makeDORepo/makeRepoAlarms.ts)
 
 The [pre-consolidation lifecycle README](https://github.com/morgs32/zerospin/blob/79c1824b1a0353f770211851c0bfe1cc54d0ba46/packages/system-worker/src/makeMigratableDORepo/README.md) preserves historical mechanics and context. Its blanket instruction to append a migration for framework table changes is superseded by current pre-release hard-cutover policy; it is not carried forward as a project requirement.
+
+## Explicit owner release retirement
+
+An explicit retirement covers one Service release or every instance of one Aggregate release. A newer release can already serve unpinned calls while the older release still has executable callers or outstanding work. The Service path below shows the decision for one release. Each registered AggregateChain is inspected separately for an Aggregate release.
+
+```mermaid
+sequenceDiagram
+  participant Caller
+  participant SystemRepo
+  participant ServiceChain
+  participant ServiceVersionRepo
+  participant decideRetirementTx
+  Caller->>SystemRepo: systemRepo.retireRelease(...)
+  SystemRepo->>ServiceChain: chain.inspectReleaseWork(...)
+  SystemRepo->>ServiceVersionRepo: repo.inspectPinnedReads(...)
+  SystemRepo->>decideRetirementTx: decideRetirementTx(...)
+  SystemRepo-->>Caller: blocked with evidence, or retired
+```
+
+## Annotated workflow steps
+
+1. SystemRepo validates the release and looks up its accepted declaration. A repeated call for a retired release returns its recorded status.
+   - [`retireRelease.ts:84–89`](../../../packages/system-worker/src/SystemRepo/retireRelease/retireRelease.ts#L84-L89) — checks the durable marker before resolving the accepted declaration.
+2. ServiceChain reports active admission, admitted commands awaiting an outcome, pending deliveries and executor state. An idle inspection fences its own registration generation before replying.
+   - [`reconcileReleaseUse.ts:73–76`](../../../packages/system-worker/src/SystemRepo/releaseUse/reconcileReleaseUse.ts#L73-L76) — calls the addressed Chain with the release version and registration ID.
+   - [`makeChainReleaseWork.ts:112–123`](../../../packages/system-worker/src/SystemRepo/releaseUse/makeChainReleaseWork.ts#L112-L123) — rechecks the admission revision before dropping an idle local grant.
+3. Each registered read owner reports overlapping reads by method. SystemRepo checks the physical Durable Object ID. An unreachable owner remains a blocker, including a projection with the same logical name in a different namespace.
+   - [`reconcileReleaseUse.ts:80–82`](../../../packages/system-worker/src/SystemRepo/releaseUse/reconcileReleaseUse.ts#L80-L82) — inspects the registration generation on the addressed read owner.
+   - [`reconcileReleaseUse.ts:105–106`](../../../packages/system-worker/src/SystemRepo/releaseUse/reconcileReleaseUse.ts#L105-L106) — preserves the registration when the physical owner cannot be verified.
+4. SystemRepo rechecks the current registrations and executable dependencies in one synchronous transaction. A still-executable extension can pin a command destination. An authored read can pin an exact method even when the active read count is zero.
+   - [`retireRelease.ts:51–66`](../../../packages/system-worker/src/SystemRepo/retireRelease/retireRelease.ts#L51-L66) — combines observed blockers with currently registered generations before the marker write.
+5. A blocked release stays available. Once retirement commits, a Chain or read owner requesting a fresh grant receives `owner-release-retired`. A completed admission remains available through retained or published history.
+   - [`SystemRepo.ts:526–527`](../../../packages/system-worker/src/SystemRepo/SystemRepo.ts#L526-L527) — checks the marker inside registration before accepting a new use.
+   - [`admitExternalContinuation.ts:107–115`](../../../packages/system-worker/src/ServiceChain/admitExternalContinuation.ts#L107-L115) — resolves the original serviceIndex when the pending assignment is absent or its continuation is already admitted.
+   - [`admitExternalContinuation.ts:109–116`](../../../packages/system-worker/src/AggregateChain/admitExternalContinuation.ts#L109-L116) — resolves the original aggregateIndex on the equivalent Aggregate path.
+
+Deployment preflight rejects a candidate that would let an executable caller issue a command or read against a retired release. Catalog acceptance checks the candidate again before retaining its snapshot or changing the selected hash. An older accepted snapshot stays available for historical lookup.
+
+- [`preflightAcceptedSystemSpec.ts:68–69`](../../../packages/system-worker/src/SystemRepo/preflightAcceptedSystemSpec.ts#L68-L69) — checks the candidate against durable retirement markers during read-only preflight.
+- [`registerSystemSpecTx.ts:100–115`](../../../packages/system-worker/src/SystemRepo/registerSystemSpec/registerSystemSpecTx.ts#L100-L115) — checks executable dependencies in the same transaction that can retain a new catalog row.

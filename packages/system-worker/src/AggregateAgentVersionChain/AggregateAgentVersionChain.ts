@@ -41,9 +41,7 @@ export class AggregateAgentVersionChain extends makeMigratableDORepo(
   get #config() {
     return requireAgentWorkerConfig(this[agentWorkerConfig]);
   }
-  readonly recoveryRegistry = makeRecoveryRegistry<unknown>({
-    storage: this.ctx.storage,
-  });
+  readonly recoveryRegistry = makeRecoveryRegistry(this.repoAlarms);
   readonly #nodeFanout = makeAgentNodeFanout({
     RpcTarget,
     managedRuntime: this.#config.managedRuntime,
@@ -104,12 +102,6 @@ export class AggregateAgentVersionChain extends makeMigratableDORepo(
 
   override onRepoStartup() {
     return this.#nodeFanout.wake();
-  }
-
-  override onAlarm(): Promise<void> {
-    return this.#config.managedRuntime.runPromise(
-      runWorkerInvocation(this.recoveryRegistry.run()),
-    );
   }
 
   appendExposedCommands(props: {

@@ -4,9 +4,9 @@ import { mapValues } from 'es-toolkit';
 
 import { AggregateActorReleaseSchema } from '../../aggregateActor/make/makeAggregateActorRelease/makeAggregateActorRelease.ts';
 import { assertSameCoreInstance } from '../../assertSameCoreInstance.ts';
+import { isAggregateContract } from '../../contracts/make/constructContractRelease.ts';
 import '@zerospin/server-only';
 
-import { isAggregateContract } from '../../contracts/make/constructContractRelease.ts';
 import {
   isAggregateContractExtension,
   type IAggregateContractExtension,
@@ -43,6 +43,10 @@ import type {
   IAssertValidModels,
   IModel,
 } from '../../models/types.ts';
+import {
+  AggregateApiGrantSchema,
+  type IAggregateApiGrant,
+} from '../../system/aggregateApiGrants.ts';
 import type {
   IAggregateRelease,
   IAggregateReleaseHistory,
@@ -66,6 +70,7 @@ const CanonicalContractSchema = Schema.declare(
 );
 
 const AggregateReleasePropsSchema = Schema.Struct({
+  aggregateApiGrants: Schema.optionalKey(Schema.Array(AggregateApiGrantSchema)),
   api: Schema.optionalKey(ReleaseApiSchema),
   layer: Schema.optionalKey(OwnerReleaseLayerSchema),
   contracts: Schema.optionalKey(
@@ -118,6 +123,7 @@ export function makeAggregateRelease<
   identity: Readonly<{ name: NAME }>,
   props: {
     version: VERSION;
+    aggregateApiGrants?: readonly IAggregateApiGrant[];
     api?: IReleaseApiDefinition<MODELS, API>;
     contracts?: CONTRACTS;
     models?: MODELS & IAssertValidModels<NoInfer<MODELS>>;
@@ -231,6 +237,7 @@ export function makeAggregateRelease(
     external,
   );
   const fields = {
+    aggregateApiGrants: decodedRelease.aggregateApiGrants ?? [],
     api: { ...decodedRelease.api },
     guards: mapValues(decodedRelease.guards ?? {}, guards => ({ ...guards })),
     definition: identity,

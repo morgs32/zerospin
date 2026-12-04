@@ -3,27 +3,23 @@ import { makeShapeCodecs } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import { VersionSchema } from '../../declaration/VersionSchema.ts';
-import type { IContinuationServices } from '../../execution/ownerReleaseLayer.ts';
 import { encodeContinuationPayload } from '../encodeContinuationPayload.ts';
-import { ExternalOutcomeSchema } from '../ExternalOutcomeSchema.ts';
+import type { IExternalOutcome } from '../ExternalOutcomeSchema.ts';
 import type { IContractRelease } from '../types.ts';
 
-export const ExternalContinuationInputSchema = Schema.Struct({
-  externalContractName: Schema.NonEmptyString,
-  externalContractVersion: VersionSchema,
-  payload: Schema.Json,
-  externalOutcome: Schema.toType(ExternalOutcomeSchema),
-});
-export type IExternalContinuationInput =
-  typeof ExternalContinuationInputSchema.Type;
+interface IExternalContinuationInput {
+  readonly externalContractName: string;
+  readonly externalContractVersion: number;
+  readonly payload: typeof Schema.Json.Type;
+  readonly externalOutcome: IExternalOutcome;
+}
 
 type IExternalContinuationRelease = {
   external: Readonly<Record<string, IContractRelease>>;
   contracts: Readonly<Record<string, IContractRelease>>;
 };
 
-const mapExternalObservation = Effect.fn('buildExternalContinuation')(
+export const buildExternalContinuation = Effect.fn('buildExternalContinuation')(
   function* (
     release: IExternalContinuationRelease,
     work: IExternalContinuationInput,
@@ -78,28 +74,8 @@ const mapExternalObservation = Effect.fn('buildExternalContinuation')(
             });
     return yield* encodeContinuationPayload({
       contract: continuation,
-      build,
+      payload: Effect.sync(build),
       mapperFailureCode: 'external-continuation-payload-failed',
     });
   },
 );
-
-/** Interpret the retained observation in the executable that emitted the request. */
-export function buildExternalContinuation<
-  RELEASE extends IExternalContinuationRelease,
->(
-  release: RELEASE,
-  work: IExternalContinuationInput,
-): Effect.Effect<
-  Effect.Success<ReturnType<typeof mapExternalObservation>>,
-  Effect.Error<ReturnType<typeof mapExternalObservation>>,
-  IContinuationServices<
-    NonNullable<RELEASE['external'][keyof RELEASE['external']]['external']>
-  >
->;
-export function buildExternalContinuation(
-  release: IExternalContinuationRelease,
-  work: IExternalContinuationInput,
-) {
-  return mapExternalObservation(release, work);
-}

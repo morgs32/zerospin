@@ -6,7 +6,8 @@ import * as Schema from 'effect/Schema';
 
 import { AggregateApi } from '../../AggregateApi/AggregateApi.js';
 import { AggregateApiFailure } from '../../AggregateApi/AggregateApiFailure/AggregateApiFailure.js';
-import { getSystemSpec } from '../../getSystemSpec/getSystemSpec.js';
+import { requireDevelopmentSystemReady } from '../../developmentHistory.js';
+import { findExecutableOwnerSpec } from '../../getSystemSpec/getSystemSpec.js';
 import { rpcMethod } from '../../makeRpcApi/makeRpcApi.js';
 import { checkPublishableApiKey } from '../checkPublishableApiKey/checkPublishableApiKey.js';
 
@@ -44,8 +45,7 @@ export const aggregate = rpcMethod({
       apiKey: publishableKey,
       policy,
     });
-    const system = yield* getSystemSpec();
-    if (systemName !== system.systemName) {
+    if (systemName !== env.ZEROSPIN_SYSTEM_NAME) {
       return yield* Effect.fail(
         makeZerospinError({
           code: 'identity-system-name-mismatch',
@@ -53,10 +53,12 @@ export const aggregate = rpcMethod({
         }),
       );
     }
-    if (
-      !Object.hasOwn(system.aggregates, name) ||
-      system.aggregates[name]?.releases[version] === undefined
-    ) {
+    const spec = yield* findExecutableOwnerSpec({
+      aggregateName: name,
+      aggregateVersion: version,
+    });
+    if (spec === null) {
+      yield* requireDevelopmentSystemReady();
       return yield* Effect.fail(
         makeZerospinError('identity-aggregate-unavailable'),
       );

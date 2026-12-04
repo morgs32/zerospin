@@ -4,7 +4,8 @@ import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import { getSystemSpec } from '../../getSystemSpec/getSystemSpec.js';
+import { requireDevelopmentSystemReady } from '../../developmentHistory.js';
+import { findExecutableOwnerSpec } from '../../getSystemSpec/getSystemSpec.js';
 import { rpcMethod } from '../../makeRpcApi/makeRpcApi.js';
 import { ServiceApi } from '../../ServiceApi/ServiceApi.js';
 import { ServiceApiFailure } from '../../ServiceApi/ServiceApiFailure/ServiceApiFailure.js';
@@ -35,8 +36,7 @@ export const service = rpcMethod({
       apiKey: publishableKey,
       policy,
     });
-    const system = yield* getSystemSpec();
-    if (systemName !== system.systemName) {
+    if (systemName !== env.ZEROSPIN_SYSTEM_NAME) {
       return yield* Effect.fail(
         makeZerospinError({
           code: 'identity-system-name-mismatch',
@@ -44,10 +44,12 @@ export const service = rpcMethod({
         }),
       );
     }
-    if (
-      !Object.hasOwn(system.services, name) ||
-      system.services[name]?.releases[version] === undefined
-    ) {
+    const spec = yield* findExecutableOwnerSpec({
+      serviceName: name,
+      serviceVersion: version,
+    });
+    if (spec === null) {
+      yield* requireDevelopmentSystemReady();
       return yield* Effect.fail(
         makeZerospinError({
           code: 'identity-service-unavailable',

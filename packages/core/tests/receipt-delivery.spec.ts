@@ -8,7 +8,6 @@ import { defineServiceContract } from '@zerospin/core/contracts/defineServiceCon
 import { defineServiceExternalContract } from '@zerospin/core/contracts/defineServiceExternalContract';
 import { encodePayload } from '@zerospin/core/contracts/encodePayload';
 import { buildExternalContinuation } from '@zerospin/core/contracts/externalExecution/buildExternalContinuation';
-import { executeExternalRequest } from '@zerospin/core/contracts/externalExecution/executeExternalRequest';
 import { findFirst } from '@zerospin/core/contracts/findFirst';
 import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
 import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
@@ -20,6 +19,7 @@ import { assembleOwnerContracts } from '@zerospin/core/declaration/assembleOwner
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import { makeOwnerReleaseLayerProvider } from '@zerospin/core/execution/provideReleaseLayer';
 import { applyInverseOperationTx } from '@zerospin/core/models/applyInverseOperationTx';
+import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { defineService } from '@zerospin/core/service/defineService';
 import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
 import { evaluateServiceSessionCommandTx } from '@zerospin/core/serviceSession/evaluateServiceSessionCommandTx';
@@ -34,6 +34,7 @@ import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
 import type { ISystem } from '@zerospin/core/system/types';
 import { makeHarnessExecutor } from '@zerospin/core/testing/systemHarness/makeHarnessExecutor';
 import { makeHarnessStores } from '@zerospin/core/testing/systemHarness/makeHarnessStores';
+import { makeSystemHarness } from '@zerospin/core/testing/systemHarness/makeSystemHarness';
 import { makeHarnessAgents } from '@zerospin/core/testing/systemHarness/reconcileHarnessAgents';
 import { runHarnessExternal } from '@zerospin/core/testing/systemHarness/runHarnessExternal';
 import { makeZerospinError } from '@zerospin/error';
@@ -42,6 +43,7 @@ import * as Cause from 'effect/Cause';
 import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
+import * as Layer from 'effect/Layer';
 import * as Schema from 'effect/Schema';
 import { vi } from 'vitest';
 
@@ -62,20 +64,43 @@ import {
 
 describe('Receipt delivery', () => {
   it.effect(
-    'does not start the provider when dispatch has exhausted the Chain deadline',
+    'runs the failure continuation for an unusable provider response',
     () =>
       Effect.gen(function* () {
-        const request = vi.fn(() => Effect.succeed(null));
-        const error = yield* Effect.flip(
-          executeExternalRequest({
-            external: { ...sendExternalReceiptV1.external, request },
-            payload: { receiptId: 'rct_expired', recipient: 'Morgan' },
-            deadline: Date.now(),
+        const release = receiptsServiceReleaseV1;
+        const harness = yield* makeSystemHarness({
+          system: makeSystem({
+            name: 'receipts',
+            aggregates: {},
+            services: { receipts: { releases: { 1: release } } },
           }),
-        );
-        expect(error).toMatchObject({ code: 'external-attempt-expired' });
-        expect(request).not.toHaveBeenCalled();
-      }).pipe(Effect.provideContext(Context.makeUnsafe<unknown>(new Map()))),
+          layer: () =>
+            Layer.succeed(ReceiptDelivery, () =>
+              Effect.succeed({ reference: 'delivered', undeclared: true }),
+            ),
+        });
+        yield* harness.push({
+          kind: 'system',
+          id: 'cmd_unusable_response',
+          serviceName: release.name,
+          serviceVersion: release.version,
+          commandName: requestReceiptV1.commandName,
+          contractVersion: requestReceiptV1.version,
+          payload: { receiptId: 'rcp_one', recipient: 'reader@example.com' },
+        });
+        yield* harness.flush();
+        const db = makeQueryDbVersion({ models: release.models });
+        expect(
+          yield* harness.query({ release }, db.query.receipt.findFirst({})),
+        ).toMatchObject({
+          deliveryState: 'failed',
+          providerReference: null,
+          failureMessage: 'External request ended without a usable response',
+        });
+      }).pipe(
+        Effect.scoped,
+        Effect.provideService(CuidFactory, () => Effect.succeed('unusable')),
+      ),
   );
 
   it.effect('defers portable schema compilation until makeSystemSpec', () =>
@@ -289,6 +314,7 @@ describe('Receipt delivery', () => {
       ) => ReturnType<typeof sendExternalReceiptV1.external.request> =
         sendExternalReceiptV1.external.request;
       const externalOutcome = yield* requestDelivery({
+        serviceApis: {},
         payload: send.payload,
       }).pipe(
         Effect.provideService(ReceiptDelivery, input => {
@@ -433,6 +459,7 @@ describe('Receipt delivery', () => {
       ) => ReturnType<typeof sendExternalReceiptV1.external.request> =
         sendExternalReceiptV1.external.request;
       const externalOutcome = yield* requestDelivery({
+        serviceApis: {},
         payload: send.payload,
       }).pipe(
         Effect.provideService(ReceiptDelivery, input => {
@@ -975,7 +1002,7 @@ describe('Exact command destination registration', () => {
 
 describe('Ordinary continuation payloads', () => {
   it.effect(
-    'builds a continuation from the decoded outgoing payload and provider response',
+    'rebuilds identical encoded payloads from the frozen request and saved outcome',
     () =>
       Effect.gen(function* () {
         const continuation = makeServiceContractRelease(
@@ -999,47 +1026,56 @@ describe('Ordinary continuation payloads', () => {
             request: () => Effect.succeed(12),
             onSuccess: {
               contract: continuation,
-              payload: Effect.fn(function* ({ payload, response }) {
-                return {
-                  observedAt: payload.requestedAt.toISOString(),
-                  count: response,
-                };
+              payload: ({ payload, response }) => ({
+                observedAt: payload.requestedAt.toISOString(),
+                count: response,
               }),
             },
             onFailure: {
               contract: continuation,
-              payload: Effect.fn(function* ({ payload }) {
-                return {
-                  observedAt: payload.requestedAt.toISOString(),
-                  count: 0,
-                };
+              payload: ({ payload }) => ({
+                observedAt: payload.requestedAt.toISOString(),
+                count: 0,
               }),
             },
           },
         );
         const observedAt = '2026-11-01T12:00:00.000Z';
-        const ordinary = yield* buildExternalContinuation(
-          {
-            external: { loadExternalCount: source },
-            contracts: { recordExternalResponse: continuation },
-          },
-          {
+        const recordedAt = new Date(observedAt);
+        const release = {
+          external: { loadExternalCount: source },
+          contracts: { recordExternalResponse: continuation },
+        };
+        for (const [externalOutcome, count] of [
+          [{ _tag: 'Success', success: '12', recordedAt }, 12],
+          [
+            {
+              _tag: 'Failure',
+              failure: {
+                _tag: 'ExternalRequestFailure',
+                code: 'external-request-failed',
+                message: 'Unavailable',
+              },
+              recordedAt,
+            },
+            0,
+          ],
+        ] as const) {
+          const build = buildExternalContinuation(release, {
             externalContractName: 'loadExternalCount',
             externalContractVersion: 1,
             payload: { requestedAt: observedAt },
-            externalOutcome: {
-              _tag: 'Success',
-              success: '12',
-              recordedAt: new Date(),
-            },
-          },
-        );
-        expect(ordinary).toEqual({
-          commandName: 'recordExternalResponse',
-          contractVersion: 1,
-          failure: null,
-          payload: JSON.stringify({ observedAt, count: 12 }),
-        });
+            externalOutcome,
+          });
+          for (const ordinary of [yield* build, yield* build]) {
+            expect(ordinary).toEqual({
+              commandName: 'recordExternalResponse',
+              contractVersion: 1,
+              failure: null,
+              payload: JSON.stringify({ observedAt, count }),
+            });
+          }
+        }
       }),
   );
 
@@ -1047,8 +1083,9 @@ describe('Ordinary continuation payloads', () => {
     'retains the failed harness continuation under its reserved command ID',
     () =>
       Effect.gen(function* () {
-        const failMapping = () =>
-          Effect.fail(makeZerospinError('mapper-refused'));
+        const failMapping = () => {
+          throw new Error('mapper-refused');
+        };
         const request = makeServiceExternalContractRelease(
           sendExternalReceiptDefinitionV1,
           {
@@ -1095,6 +1132,7 @@ describe('Ordinary continuation payloads', () => {
         });
         const id = 'cmd_receipt_delivery';
         const result = yield* runHarnessExternal({
+          readServiceApi: () => Effect.die('Unexpected read'),
           executor,
           countExecution,
           provideReleaseLayer,

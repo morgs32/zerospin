@@ -77,7 +77,7 @@ Each fresh Agent VersionRepo imports the exact owner release's resources. The fi
 
 Before checking due wakes, the Node reads the published index of its exact owner VersionChain with `getEvaluatedCommandPage({ afterIndex: 0, maxIndex: 0 })`. It catches up through that index from the Agent VersionChain. If the owner has published a cancellation at 41 and the Agent VersionChain is still at 40, the due wake waits for the selected change at 41. Commands published after the captured index can still race with the wake.
 
-WakeRegistry schedules one physical alarm from pending work. Recording a command, durable admission by the owner Chain and execution by the addressed owner release are separate steps. Commands should validate occurrence identity and eligibility at execution time when stale or repeated invocations matter.
+WakeRegistry supplies Agent deadlines and due work to the shared Repo alarm. Recording a command, durable admission by the owner Chain and execution by the addressed owner release are separate steps. Commands should validate occurrence identity and eligibility at execution time when stale or repeated invocations matter.
 
 ## Initialization and replacement
 
@@ -107,4 +107,4 @@ A fresh installation derives wakes solely from selected state. Business obligati
 
 - [Node execution and installation](../../../packages/agent-worker/src/runtime/makeAgentNodeRuntime.ts)
 - [Fanout subscription and catchup](../../../packages/system-worker/src/makeFanoutSubscriber/subscribe.ts)
-- [Physical alarm scheduling](../../../packages/system-worker/src/makeWakeRegistry/makeWakeRegistry.ts)
+- [Physical alarm scheduling](../../../packages/system-worker/src/makeDORepo/makeRepoAlarms.ts)

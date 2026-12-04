@@ -6,6 +6,7 @@ import type { IRecoveryRegistry } from '../../makeRecoveryRegistry/makeRecoveryR
 import { readExecutingSystemSpec } from '../../workerConfiguration/workerConfiguration.js';
 import { aggregateChainDbConfig } from '../aggregateChainDbConfig.js';
 import { compactAggregateHistory } from '../compactAggregateHistory.js';
+import { enrollAggregateRelease } from '../enrollAggregateRelease.js';
 
 /** Reserve the retained suffix for each new branch and fix the prefix for each rebuild. */
 export const onRepoStartup = Effect.fn('AggregateChain.onRepoStartup')(
@@ -25,8 +26,7 @@ export const onRepoStartup = Effect.fn('AggregateChain.onRepoStartup')(
     yield* Effect.try({
       try: () =>
         db.transaction(tx => {
-          const { commandProgress, replaySubscribers } =
-            aggregateChainDbConfig.schema;
+          const { commandProgress } = aggregateChainDbConfig.schema;
           tx.insert(commandProgress)
             .values({
               singleton: 1,
@@ -37,26 +37,9 @@ export const onRepoStartup = Effect.fn('AggregateChain.onRepoStartup')(
             })
             .onConflictDoNothing()
             .run();
-          const { admittedThroughIndex, compactedThroughIndex } = tx
-            .select()
-            .from(commandProgress)
-            .get()!;
+          const progress = tx.select().from(commandProgress).get()!;
           for (const release of releases) {
-            tx.insert(replaySubscribers)
-              .values({
-                aggregateVersion: release.version,
-                acknowledgedAggregateIndex: 0,
-                branchFrom: release.branchFrom ?? null,
-                rebuildFrom: release.rebuildFrom ?? null,
-                initializationThroughIndex:
-                  release.rebuildFrom === undefined ? 0 : admittedThroughIndex,
-                pendingBranchFloor:
-                  release.branchFrom === undefined
-                    ? null
-                    : compactedThroughIndex,
-              })
-              .onConflictDoNothing()
-              .run();
+            enrollAggregateRelease(tx, release, progress);
           }
           compactAggregateHistory(
             tx,

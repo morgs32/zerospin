@@ -6,7 +6,6 @@ import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import type { IAdmittedAggregateCommand } from '@zerospin/system-worker/AggregateChain/types';
 import type { IEvaluatedAggregateCommand } from '@zerospin/system-worker/AggregateVersionChain/evaluatedAggregateCommand';
-import { getCommandPayloadFailure } from '@zerospin/system-worker/getCommandPayloadFailure';
 import { AggregateChains } from '@zerospin/system-worker/repoServices/AggregateChains';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
@@ -63,10 +62,7 @@ export const validateCommandIdentity = Effect.fn(
     );
   if (
     !isEqual(yield* decodeInput(retained), yield* decodeInput(input)) ||
-    !isEqual(
-      getCommandPayloadFailure(retained),
-      getCommandPayloadFailure(input),
-    )
+    !isEqual(retained.payloadFailure, input.payloadFailure)
   ) {
     return yield* makeZerospinError('aggregate-command-identity-mismatch');
   }

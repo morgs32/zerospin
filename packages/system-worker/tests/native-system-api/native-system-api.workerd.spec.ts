@@ -7,7 +7,9 @@ import {
   makeSystemAggregateCommandId,
   makeSystemServiceCommandId,
 } from '@zerospin/core/contracts/commandIds';
+import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { makeServiceSessionLock } from '@zerospin/core/serviceSession/make/makeServiceSessionLock';
+import { getReleaseDependencies } from '@zerospin/core/system/getReleaseDependencies';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { System } from '@zerospin/core/system/System';
@@ -32,6 +34,7 @@ import { inArray } from 'drizzle-orm';
 import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
+import * as Layer from 'effect/Layer';
 import * as Schema from 'effect/Schema';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -40,7 +43,10 @@ import { aggregateActorVersionChainNameUtils } from '../../src/AggregateActorVer
 import { AggregateActorVersionRepo } from '../../src/AggregateActorVersionRepo/AggregateActorVersionRepo.ts';
 import { aggregateActorVersionRepoNameUtils } from '../../src/AggregateActorVersionRepo/aggregateActorVersionRepoName.ts';
 import { AggregateApi } from '../../src/AggregateApi/AggregateApi.ts';
+import { GatewayApi } from '../../src/GatewayApi/GatewayApi.ts';
+import { GatewayRequest } from '../../src/GatewayApi/GatewayRequest.ts';
 import { getNativeSystemApi } from '../../src/getNativeSystemApi/getNativeSystemApi.ts';
+import { getSystemSpec } from '../../src/getSystemSpec/getSystemSpec.ts';
 import { makeRpcApi, rpcMethod } from '../../src/makeRpcApi/makeRpcApi.ts';
 import { WorkerTelemetryLive } from '../../src/repoServices/WorkerTelemetryLive.ts';
 import { makeWorkerRpcEnvelope } from '../../src/runWorkerInvocation/runWorkerInvocation.ts';
@@ -50,6 +56,7 @@ import { ServiceApi } from '../../src/ServiceApi/ServiceApi.ts';
 import { SystemApi } from '../../src/SystemApi/SystemApi.ts';
 import { SessionAdmissionSchema } from '../../src/SystemRepo/sessionWebSocketTickets/SessionAdmissionSchema.ts';
 import type { SystemRepo } from '../../src/SystemRepo/SystemRepo.ts';
+import * as workerConfiguration from '../../src/workerConfiguration/workerConfiguration.ts';
 import { WorkerTelemetry } from '../../src/WorkerTelemetry/WorkerTelemetry.ts';
 import { aggregateExpiryV1 as aggregateExpiry1 } from '../declarations/agents/aggregateExpiryV1.ts';
 import { agentReservationV1 } from '../declarations/models/agentReservationV1.ts';
@@ -166,6 +173,81 @@ describe('Native typed SystemApi', () => {
         .getServiceApi(system.services.reservations.releases[1])
         .countReservations('all'),
     ).rejects.toThrow();
+  });
+  it('serves explicit historical Aggregate and Service releases until retirement', async () => {
+    const catalog = env.SYSTEM_REPO.getByName('system');
+    const historical = makeSystemSpec({ system });
+    const current = makeSystemSpec({
+      system: makeSystem({
+        name: system.name,
+        aggregates: { account: system.aggregates.account },
+        services: { reservations: system.services.reservations },
+      }),
+    });
+    for (const spec of [historical, current]) {
+      expect((await catalog.registerSystemSpec({ spec })).result._tag).toBe(
+        'Success',
+      );
+    }
+    using _serving = vi
+      .spyOn(workerConfiguration, 'readExecutingSystemSpec')
+      .mockReturnValue(current);
+    const aggregate = { aggregateName: 'agentAccount', aggregateVersion: 1 };
+    const service = { serviceName: 'agentReservations', serviceVersion: 1 };
+    const db = makeQueryDbVersion({
+      models: { agentReservation: agentReservationV1 },
+    });
+    const query = db.query.agentReservation.findMany({});
+    const api = getNativeSystemApi(getInstanceSystemId());
+    const aggregateRead = api.executeAggregateQuery({
+      ...aggregate,
+      aggregateId: 'historical',
+      query,
+    });
+    const serviceRead = api.executeServiceQuery({ ...service, query });
+    expect(await Effect.runPromise(aggregateRead)).toEqual([]);
+    expect(await Effect.runPromise(serviceRead)).toEqual([]);
+
+    const gateway = new GatewayApi(
+      Layer.succeed(GatewayRequest, { signal: undefined }),
+    );
+    const gatewayAddress = {
+      publishableKey: 'pk_dev',
+      systemName: system.name,
+      version: 1,
+    };
+    const aggregateAddress = {
+      ...gatewayAddress,
+      name: aggregate.aggregateName,
+      actorName: 'viewer',
+      actorVersion: 1,
+    };
+    const serviceAddress = { ...gatewayAddress, name: service.serviceName };
+    expect(await gateway.aggregate(aggregateAddress)).toBeInstanceOf(
+      AggregateApi,
+    );
+    expect(await gateway.service(serviceAddress)).toBeInstanceOf(ServiceApi);
+    for (const release of [aggregate, service]) {
+      expect((await catalog.retireRelease(release)).result).toEqual({
+        _tag: 'Success',
+        success: { status: 'retired', release },
+      });
+      expect(
+        await Effect.runPromise(getSystemSpec(getInstanceSystemId(), release)),
+      ).toEqual(historical);
+    }
+    expect(await Effect.runPromise(Effect.flip(aggregateRead))).toMatchObject({
+      code: 'owner-release-retired',
+    });
+    expect(await Effect.runPromise(Effect.flip(serviceRead))).toMatchObject({
+      code: 'owner-release-retired',
+    });
+    expect(await gateway.aggregate(aggregateAddress)).not.toBeInstanceOf(
+      AggregateApi,
+    );
+    expect(await gateway.service(serviceAddress)).not.toBeInstanceOf(
+      ServiceApi,
+    );
   });
   it('allocates distinct Aggregate and Service commands on every execution', async () =>
     Effect.runPromise(
@@ -1098,6 +1180,74 @@ it('preserves authenticated Aggregate identity and later authorization when diag
   );
 });
 
+it('executes the declared Service read and returns its Aggregate command outcome while the callback still awaits cleanup', async () => {
+  const spec = makeSystemSpec({ system });
+  expect(
+    (await env.SYSTEM_REPO.getByName('system').registerSystemSpec({ spec }))
+      .result._tag,
+  ).toBe('Success');
+  const chain = env.AGGREGATE_CHAIN.getByName(
+    `ac_${getInstanceSystemId()}/acc_count/account`,
+  );
+  const repo = env.AGGREGATE_VERSION_REPO.getByName(
+    `avr_${getInstanceSystemId()}/acc_count/account/1`,
+  );
+  // Preserve the same submitting row that survives a lost admission reply.
+  await runInDurableObject(repo, (_, { storage }) => {
+    storage.sql.exec(
+      'CREATE TRIGGER hold_submission BEFORE DELETE ON externalInvocations BEGIN SELECT RAISE(IGNORE); END',
+    );
+  });
+  try {
+    const result = await chain.executeDirectSystemCommand({
+      command: {
+        kind: 'system',
+        aggregateName: 'account',
+        aggregateId: 'acc_count',
+        aggregateVersion: 1,
+        commandName: 'requestCount',
+        contractVersion: 1,
+        payload: '{}',
+      },
+    });
+    expect(result.result).toMatchObject({
+      _tag: 'Success',
+      success: { result: { _tag: 'Success' } },
+    });
+    const child = (await chain.getAggregateCommand({ aggregateIndex: 2 }))
+      .result;
+    if (child._tag !== 'Success' || !child.success) {
+      throw new Error('Expected the admitted completeCount command');
+    }
+    expect(child.success).toMatchObject({
+      commandName: 'completeCount',
+      payload: '{"count":0}',
+      outcome: { result: { _tag: 'Success' } },
+    });
+    expect(
+      (await repo.inspectInvocation(child.success.id)).result,
+    ).toMatchObject({
+      success: {
+        invocation: {
+          status: 'submitting',
+          submission: { command: { id: child.success.id }, failure: null },
+        },
+      },
+    });
+  } finally {
+    await runInDurableObject(repo, (_, { storage }) => {
+      storage.sql.exec('DROP TRIGGER hold_submission');
+    });
+  }
+  await expect(
+    async () =>
+      await env.INSTANCE_ROUTER.getExternalServiceApi(
+        'countReservations',
+        'undeclared',
+      ),
+  ).rejects.toThrow('not granted');
+});
+
 it('denies an owner release without a private Aggregate API grant', async () => {
   const spec = makeSystemSpec({ system });
   expect(
@@ -1116,6 +1266,16 @@ it('denies an owner release without a private Aggregate API grant', async () => 
 
 it('reads an Aggregate release through the private Instance router from a Service release', async () => {
   const spec = makeSystemSpec({ system });
+  expect(
+    getReleaseDependencies(spec, {
+      serviceName: 'reservations',
+      serviceVersion: 1,
+    }),
+  ).toContainEqual({
+    binding: 'read',
+    release: { aggregateName: 'account', aggregateVersion: 1 },
+    method: 'countReservations',
+  });
   expect(
     (await env.SYSTEM_REPO.getByName('system').registerSystemSpec({ spec }))
       .result._tag,
@@ -1331,13 +1491,16 @@ it('preserves actual authorization command backpressure while normalizing author
     const release = makeAggregateRelease(original.definition, {
       version: 1,
       models: original.models,
+      api: original.api,
       actors: { viewer },
       system: original.system,
+      contracts: { completeCount: original.contracts.completeCount },
       external: original.external,
     });
     const localSystem = makeSystem({
       name: system.name,
       aggregates: { account: { releases: { 1: release } } },
+      services: { reservations: system.services.reservations },
     });
     const lock = makeAggregateSessionLock({
       aggregateName: 'account',

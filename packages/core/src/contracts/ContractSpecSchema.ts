@@ -29,9 +29,17 @@ export const ContractSpecSchema = Schema.Struct({
   operationsJsonSchema: jsonSchema,
   external: Schema.optionalKey(
     Schema.Struct({
+      serviceApis: Schema.optionalKey(
+        Schema.Record(
+          Schema.NonEmptyString,
+          Schema.Struct({
+            serviceName: Schema.NonEmptyString,
+            serviceVersion: VersionSchema,
+            methods: Schema.Array(Schema.NonEmptyString),
+          }),
+        ),
+      ),
       responseJsonSchema: jsonSchema,
-      timeoutMs: Schema.Number,
-      retryUncertainRequests: Schema.optionalKey(Schema.Literal(true)),
       onSuccess: Schema.Struct({
         commandName: Schema.NonEmptyString,
         version: VersionSchema,

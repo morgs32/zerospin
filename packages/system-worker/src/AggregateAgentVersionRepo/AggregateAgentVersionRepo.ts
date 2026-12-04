@@ -63,9 +63,7 @@ export class AggregateAgentVersionRepo extends makeMigratableDORepo(
   get #config() {
     return requireAgentWorkerConfig(this[agentWorkerConfig]);
   }
-  readonly recoveryRegistry = makeRecoveryRegistry<unknown>({
-    storage: this.ctx.storage,
-  });
+  readonly recoveryRegistry = makeRecoveryRegistry(this.repoAlarms);
 
   readonly #exposedCommandOutbox: IExposedCommandOutbox =
     makeExposedCommandOutbox({
@@ -174,12 +172,6 @@ export class AggregateAgentVersionRepo extends makeMigratableDORepo(
         Effect.provide(RepoServicesLive),
         effect => makeWorkerRpcEnvelope(effect),
       ),
-    );
-  }
-
-  override onAlarm(): Promise<void> {
-    return this.#config.managedRuntime.runPromise(
-      runWorkerInvocation(this.recoveryRegistry.run()),
     );
   }
 }
