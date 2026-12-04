@@ -1,7 +1,7 @@
 import { CommandOutcomeSchema } from '@zerospin/core/contracts/CommandOutcomeSchema';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { makeZerospinError } from '@zerospin/error';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
@@ -95,7 +95,6 @@ export function recordOriginalCommandOutcomeTx(
     }
     tx.update(commands)
       .set({
-        foreground: false,
         outcome: Schema.encodeSync(Schema.fromJsonString(CommandOutcomeSchema))(
           command.outcome,
         ),
@@ -137,6 +136,27 @@ export function recordOriginalCommandOutcomeTx(
         externalContractVersion,
         payload,
       } = operation;
+      const { enqueueIndex } = tx
+        .insert(serviceChainDbConfig.schema.externalInvocationProgress)
+        .values({
+          serviceVersion: input.serviceVersion,
+          lastEnqueueIndex: 1,
+          acknowledgedEnqueueIndex: 0,
+        })
+        .onConflictDoUpdate({
+          target:
+            serviceChainDbConfig.schema.externalInvocationProgress
+              .serviceVersion,
+          set: {
+            lastEnqueueIndex: sql`${serviceChainDbConfig.schema.externalInvocationProgress.lastEnqueueIndex} + 1`,
+          },
+        })
+        .returning({
+          enqueueIndex:
+            serviceChainDbConfig.schema.externalInvocationProgress
+              .lastEnqueueIndex,
+        })
+        .get();
       tx.insert(externalOperationOutbox)
         .values(
           Schema.encodeSync(
@@ -147,14 +167,9 @@ export function recordOriginalCommandOutcomeTx(
             externalContractVersion,
             payload,
             parentServiceIndex: input.serviceIndex,
-            foreground: row.foreground,
-            timeoutMs: operation.timeoutMs,
-            attemptDeadline: row.foreground
-              ? Date.now() + operation.timeoutMs
-              : null,
+            enqueueIndex,
             serviceVersion: input.serviceVersion,
-            externalOutcome: null,
-            continuationFailure: null,
+            continuationAdmitted: false,
           }),
         )
         .run();

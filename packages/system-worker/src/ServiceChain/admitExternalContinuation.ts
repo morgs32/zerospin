@@ -35,9 +35,27 @@ const admitPendingContinuationTx = makeTx(
     .from(externalOperationOutbox)
     .where(position)
     .get();
-  if (pending === undefined) return;
+  if (pending === undefined || pending.continuationAdmitted) return;
   const admitted = yield* appendServiceCommand(tx, command, failure);
-  tx.delete(externalOperationOutbox).where(position).run();
+  const progress = tx
+    .select()
+    .from(serviceChainDbConfig.schema.externalInvocationProgress)
+    .where(
+      eq(
+        serviceChainDbConfig.schema.externalInvocationProgress.serviceVersion,
+        pending.serviceVersion,
+      ),
+    )
+    .get();
+  if (progress === undefined)
+    return yield* makeZerospinError('external-invocation-progress-missing');
+  if (pending.enqueueIndex <= progress.acknowledgedEnqueueIndex)
+    tx.delete(externalOperationOutbox).where(position).run();
+  else
+    tx.update(externalOperationOutbox)
+      .set({ continuationAdmitted: true })
+      .where(position)
+      .run();
   return { serviceIndex: admitted.serviceIndex };
 });
 
@@ -73,7 +91,7 @@ export const admitExternalContinuation = Effect.fn(
     .from(externalOperationOutbox)
     .where(eq(externalOperationOutbox.externalCommandId, command.id))
     .get();
-  if (pending !== undefined) {
+  if (pending !== undefined && !pending.continuationAdmitted) {
     if (
       command.serviceName !== key.serviceName ||
       pending.serviceVersion !== command.serviceVersion ||

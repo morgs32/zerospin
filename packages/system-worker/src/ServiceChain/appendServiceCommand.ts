@@ -14,7 +14,6 @@ export const appendServiceCommand = Effect.fn(function* <
   tx: ITx<typeof serviceChainDbConfig>,
   command: COMMAND,
   payloadFailure: typeof PublicFailureSchema.Type | null = null,
-  foreground = false,
 ) {
   if ((command.payload === null) !== (payloadFailure !== null)) {
     return yield* makeZerospinError('service-command-payload-failure-invalid');
@@ -40,7 +39,6 @@ export const appendServiceCommand = Effect.fn(function* <
     ...input,
     ...encodeServiceCommandProvenance(command),
     serviceIndex,
-    foreground,
     outcome: null,
     payloadFailure,
   });

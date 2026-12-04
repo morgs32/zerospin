@@ -13,7 +13,6 @@ export const appendAggregateCommand = makeFn('appendAggregateCommand')(
     tx: ITx<typeof aggregateChainDbConfig>,
     command: COMMAND,
     payloadFailure: typeof PublicFailureSchema.Type | null = null,
-    foreground = false,
   ) {
     if ((command.payload === null) !== (payloadFailure !== null)) {
       return yield* makeZerospinError(
@@ -50,7 +49,6 @@ export const appendAggregateCommand = makeFn('appendAggregateCommand')(
     const row = yield* aggregateChainDbConfig.tables.commands.encodeRow({
       ...stored,
       ...encodeAggregateCommandProvenance(command),
-      foreground,
       outcome: null,
       payloadFailure,
     });

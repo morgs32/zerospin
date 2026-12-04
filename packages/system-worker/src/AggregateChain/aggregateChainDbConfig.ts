@@ -1,6 +1,5 @@
 import { CommandOutcomeSchema } from '@zerospin/core/contracts/CommandOutcomeSchema';
 import { FailedContinuationPayloadSchema } from '@zerospin/core/contracts/ContinuationPayloadSchema';
-import { ExternalOutcomeSchema } from '@zerospin/core/contracts/ExternalOutcomeSchema';
 import { RecordedCommandSchema } from '@zerospin/core/contracts/RecordedCommandSchema';
 import { makeDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { PublicFailureSchema } from '@zerospin/error';
@@ -39,7 +38,6 @@ export const aggregateChainDbConfig = makeDbConfig({
     commands: makeTable({
       name: 'commands',
       shape: {
-        foreground: primitives.boolean({ defaultValue: false }),
         id: primitives.text(),
         commandName: primitives.text(),
         payload: primitives.text({ nullable: true }),
@@ -116,30 +114,33 @@ export const aggregateChainDbConfig = makeDbConfig({
         },
       ],
     }),
+    externalInvocationProgress: makeTable({
+      name: 'externalInvocationProgress',
+      shape: {
+        aggregateVersion: primitives.integer({ primaryKey: true }),
+        lastEnqueueIndex: primitives.integer(),
+        acknowledgedEnqueueIndex: primitives.integer(),
+      },
+    }),
     externalOperationOutbox: makeTable({
       name: 'externalOperationOutbox',
       shape: {
-        timeoutMs: primitives.integer(),
-        foreground: primitives.boolean({ defaultValue: false }),
-        attemptDeadline: primitives.integer({ nullable: true }),
+        aggregateVersion: primitives.integer(),
+        enqueueIndex: primitives.integer(),
+        externalCommandId: primitives.id({ abbreviation: 'cmd', unique: true }),
         externalContractName: primitives.text(),
-        continuationFailure: primitives.json({
-          schema: FailedContinuationPayloadSchema,
-          nullable: true,
-        }),
         externalContractVersion: primitives.integer(),
         payload: primitives.json({ schema: Schema.Json }),
-        externalCommandId: primitives.id({
-          abbreviation: 'cmd',
-          unique: true,
-        }),
         parentAggregateIndex: primitives.integer(),
-        aggregateVersion: primitives.integer(),
-        externalOutcome: primitives.json({
-          schema: ExternalOutcomeSchema,
-          nullable: true,
-        }),
+        continuationAdmitted: primitives.boolean({ defaultValue: false }),
       },
+      indexes: [
+        {
+          name: 'external_invocation_enqueue_order',
+          columns: ['aggregateVersion', 'enqueueIndex'],
+          unique: true,
+        },
+      ],
     }),
     replaySubscribers: makeTable({
       name: 'replaySubscribers',

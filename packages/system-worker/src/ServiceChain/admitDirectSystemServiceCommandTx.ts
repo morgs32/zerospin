@@ -18,7 +18,6 @@ export const admitDirectSystemServiceCommandTx = makeTx(
 )(function* (
   tx: ITx<typeof serviceChainDbConfig>,
   props: {
-    foreground?: boolean;
     command: typeof DirectSystemServiceCommandSchema.Type;
     key: { systemId: string; serviceName: string };
   },
@@ -44,5 +43,5 @@ export const admitDirectSystemServiceCommandTx = makeTx(
   if (command.serviceName !== key.serviceName) {
     return yield* makeZerospinError('service-command-scope-mismatch');
   }
-  return yield* appendServiceCommand(tx, command, null, props.foreground);
+  return yield* appendServiceCommand(tx, command);
 });

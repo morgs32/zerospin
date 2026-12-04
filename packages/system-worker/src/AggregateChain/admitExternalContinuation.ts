@@ -35,9 +35,28 @@ const admitPendingContinuationTx = makeTx(
     .from(externalOperationOutbox)
     .where(position)
     .get();
-  if (pending === undefined) return;
+  if (pending === undefined || pending.continuationAdmitted) return;
   const admitted = yield* appendAggregateCommand(tx, command, failure);
-  tx.delete(externalOperationOutbox).where(position).run();
+  const progress = tx
+    .select()
+    .from(aggregateChainDbConfig.schema.externalInvocationProgress)
+    .where(
+      eq(
+        aggregateChainDbConfig.schema.externalInvocationProgress
+          .aggregateVersion,
+        pending.aggregateVersion,
+      ),
+    )
+    .get();
+  if (progress === undefined)
+    return yield* makeZerospinError('external-invocation-progress-missing');
+  if (pending.enqueueIndex <= progress.acknowledgedEnqueueIndex)
+    tx.delete(externalOperationOutbox).where(position).run();
+  else
+    tx.update(externalOperationOutbox)
+      .set({ continuationAdmitted: true })
+      .where(position)
+      .run();
   return { aggregateIndex: admitted.aggregateIndex };
 });
 
@@ -73,7 +92,7 @@ export const admitExternalContinuation = Effect.fn(
     .from(externalOperationOutbox)
     .where(eq(externalOperationOutbox.externalCommandId, command.id))
     .get();
-  if (pending !== undefined) {
+  if (pending !== undefined && !pending.continuationAdmitted) {
     if (
       command.aggregateName !== key.aggregateName ||
       command.aggregateId !== key.aggregateId ||

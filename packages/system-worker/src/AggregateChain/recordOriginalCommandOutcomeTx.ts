@@ -1,7 +1,7 @@
 import { CommandOutcomeSchema } from '@zerospin/core/contracts/CommandOutcomeSchema';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { makeZerospinError } from '@zerospin/error';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
@@ -100,7 +100,6 @@ export function recordOriginalCommandOutcomeTx(
     }
     tx.update(commands)
       .set({
-        foreground: false,
         outcome: Schema.encodeSync(Schema.fromJsonString(CommandOutcomeSchema))(
           command.outcome,
         ),
@@ -135,6 +134,27 @@ export function recordOriginalCommandOutcomeTx(
         externalContractVersion,
         payload,
       } = operation;
+      const { enqueueIndex } = tx
+        .insert(aggregateChainDbConfig.schema.externalInvocationProgress)
+        .values({
+          aggregateVersion: input.aggregateVersion,
+          lastEnqueueIndex: 1,
+          acknowledgedEnqueueIndex: 0,
+        })
+        .onConflictDoUpdate({
+          target:
+            aggregateChainDbConfig.schema.externalInvocationProgress
+              .aggregateVersion,
+          set: {
+            lastEnqueueIndex: sql`${aggregateChainDbConfig.schema.externalInvocationProgress.lastEnqueueIndex} + 1`,
+          },
+        })
+        .returning({
+          enqueueIndex:
+            aggregateChainDbConfig.schema.externalInvocationProgress
+              .lastEnqueueIndex,
+        })
+        .get();
       tx.insert(externalOperationOutbox)
         .values(
           Schema.encodeSync(
@@ -145,14 +165,9 @@ export function recordOriginalCommandOutcomeTx(
             externalContractVersion,
             payload,
             parentAggregateIndex: input.aggregateIndex,
-            foreground: row.foreground,
-            timeoutMs: operation.timeoutMs,
-            attemptDeadline: row.foreground
-              ? Date.now() + operation.timeoutMs
-              : null,
+            enqueueIndex,
             aggregateVersion: input.aggregateVersion,
-            externalOutcome: null,
-            continuationFailure: null,
+            continuationAdmitted: false,
           }),
         )
         .run();
