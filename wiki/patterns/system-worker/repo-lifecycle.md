@@ -260,27 +260,24 @@ ServiceChain atomically retains only its first nullable `commands.outcome` and c
 pending external requests. It retains no original-output table, operation history or
 disposition hash. Compare exact retained outcome before request insertion on repeat;
 ServiceVersionChain owns whole-output equality and release-local hash validation.
-Service pending requests store complete frozen invocation context: unique
-externalCommandId, externalContractName, externalContractVersion, payload,
-immediate originCommandId and original serviceVersion, plus separately nullable
-externalOutcome and continuationFailure. Original finalization projects external members into this
-invocation without pending initiatingCommandId, operationIndex or a composite
-lineage index. Equal retained-outcome retries return before request insertion,
-including after settlement has deleted pending work. First observation commits
-on the existing pending row before the emitting release builds and encodes the
-ordinary continuation payload. Mapper or encoding failure commits as
-continuationFailure before admission. Admission backpressure
-retries that retained result without reinvoking the provider. Successful admission
-appends the stable-ID ordinary command and deletes pending work atomically;
-missing pending rows make late callbacks no-ops. Request/settlement queues,
-exact declaration resolution, reservations, alarms and authored retry rules remain.
-Observation admission does not prove continuation execution or a retained outcome.
-The admitted command survives an execution-commit failure for ordinary original
-delivery to retry; once observation admission deletes pending work, that recovery
-must not repeat the provider request. Hold original recovery through receipt
-retention and the completion hook, which reconciles external recovery from durable
-pending rows. An empty original drain must run that hook after interruption between
-receipt commit and request launch.
+ServiceChain commits each frozen external assignment with its parent’s outcome.
+Include externalCommandId, external contract name and version, payload,
+parentServiceIndex, serviceVersion and the next contiguous enqueueIndex for that
+release. Equal retained outcomes return before assignment. Keep the assignment
+until ServiceVersionRepo acknowledges enqueue and ServiceChain admits the
+continuation. Record an early callback on the assignment if the enqueue reply
+is still outstanding.
+
+ServiceVersionRepo records the external outcome, then stores the ordinary
+continuation and any payload construction failure before calling
+ServiceChain.admitExternalContinuation. Recover each invocation from its
+durable phase. Keep a conflicting submission available for inspection. Exact
+redelivery recovers the original serviceIndex from retained or published
+history. The executor clears its pending delivery after acknowledgement.
+ServiceChain evaluates the admitted continuation and retains its own outcome.
+Reconcile assignment dispatch on startup and after original finalization,
+including recovery after the outcome commits and before dispatch begins.
+
 Service output uses one ordered model/command/external `operations` union, deriving
 repeated member context from parent command ID/Origin and the bound executing release.
 Keep exact versions, stable external IDs and sparse authored `operationIndex`. Preserve the activation-owned fixed finalized prefix and

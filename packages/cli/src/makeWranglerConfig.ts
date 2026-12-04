@@ -221,7 +221,7 @@ export function makeWranglerConfig(
     name,
     main: path.resolve(main),
     compatibility_date: '2026-01-20',
-    compatibility_flags: ['nodejs_compat'],
+    compatibility_flags: ['nodejs_compat', 'enable_request_signal'],
     ...(!portable ? { alias: { config: path.resolve(configModulePath) } } : {}),
     durable_objects: { bindings },
     exports: Object.fromEntries(

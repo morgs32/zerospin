@@ -43,12 +43,13 @@ export const AggregateExternalContinuationSchema = Schema.Struct({
 });
 export type IEnqueueAcknowledgement = { acknowledgedEnqueueIndex: number };
 
-export interface IInvocationInspection {
+export interface IInvocationInspection<SUBMISSION> {
   acknowledgedEnqueueIndex: number;
   invocation: {
     externalCommandId: string;
     enqueueIndex: number;
     status: typeof InvocationStatus.Type;
+    submission: SUBMISSION | null;
     conflict: typeof PublicFailureSchema.Type | null;
   } | null;
 }

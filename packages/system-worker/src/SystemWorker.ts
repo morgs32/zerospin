@@ -1,9 +1,11 @@
 /* eslint-disable perfectionist/sort-exports */
 import { VERIFY_OWNER_RELEASE_BINDING_PATH } from '@zerospin/core/system/ownerReleaseDeployment';
-import { newWorkersRpcResponse } from 'capnweb';
+import { newWebSocketRpcSession, newWorkersRpcResponse } from 'capnweb';
 import { env, WorkerEntrypoint } from 'cloudflare:workers';
+import * as Layer from 'effect/Layer';
 
 import { BootstrapGatewayApi, GatewayApi } from './GatewayApi/GatewayApi.js';
+import { GatewayRequest } from './GatewayApi/GatewayRequest.js';
 import { verifyOwnerReleaseBinding } from './verifyOwnerReleaseBinding.js';
 
 if (!env.ZEROSPIN_SECRET_KEY || !env.ZEROSPIN_PUBLISHABLE_KEY) {
@@ -19,6 +21,31 @@ export { SystemRepo } from './SystemRepo/SystemRepo.js';
 export { SYSTEM_WORKER_STORAGE_LAYOUT } from '@zerospin/core/system/ownerReleaseDeployment';
 export { configureServingSystemSpec } from './workerConfiguration/workerConfiguration.js';
 
+function serveGateway(
+  request: Request,
+  Gateway: typeof GatewayApi | typeof BootstrapGatewayApi,
+) {
+  if (
+    request.method !== 'POST' &&
+    request.headers.get('Upgrade')?.toLowerCase() === 'websocket'
+  ) {
+    const { 0: server, 1: client } = new WebSocketPair();
+    const disconnected = new AbortController();
+    server.accept();
+    newWebSocketRpcSession(
+      server,
+      new Gateway(
+        Layer.succeed(GatewayRequest, { signal: disconnected.signal }),
+      ),
+    ).onRpcBroken(() => disconnected.abort());
+    return new Response(null, { status: 101, webSocket: client });
+  }
+  return newWorkersRpcResponse(
+    request,
+    new Gateway(Layer.succeed(GatewayRequest, { signal: request.signal })),
+  );
+}
+
 // oxlint-disable-next-line import/no-default-export -- Cloudflare Worker entrypoints are default exports.
 export default class SystemWorker extends WorkerEntrypoint {
   override async fetch(request: Request): Promise<Response> {
@@ -27,10 +54,7 @@ export default class SystemWorker extends WorkerEntrypoint {
     if (!versionId) throw new Error('SystemWorker requires version metadata');
     const url = new URL(request.url);
     if (env.ZEROSPIN_DEPLOYMENT_BOOTSTRAP === true) {
-      const response = await newWorkersRpcResponse(
-        request,
-        new BootstrapGatewayApi(),
-      );
+      const response = await serveGateway(request, BootstrapGatewayApi);
       response.headers.set(versionHeader, versionId);
       return response;
     }
@@ -65,7 +89,7 @@ export default class SystemWorker extends WorkerEntrypoint {
     const response =
       url.pathname === VERIFY_OWNER_RELEASE_BINDING_PATH
         ? await verifyOwnerReleaseBinding(request)
-        : await newWorkersRpcResponse(request, new GatewayApi());
+        : await serveGateway(request, GatewayApi);
     response.headers.set(versionHeader, versionId);
     return response;
   }

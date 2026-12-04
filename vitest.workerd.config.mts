@@ -12,7 +12,6 @@ import {
   getOwnerReleaseWorkerName,
   PREPARE_AGGREGATE_REPLAY_PATH,
   PREPARE_SERVICE_REPLAY_PATH,
-  RUN_OWNER_OPERATION_PATH,
   SYSTEM_WORKER_STORAGE_LAYOUT,
   type IOwnerRelease,
   type IOwnerReleaseIdentity,
@@ -471,11 +470,15 @@ const fixturePlacements: Readonly<
     releases: publicationReleases,
     runner: 'system',
   },
+  'service-external-delivery-disconnect': {
+    releases: publicationReleases,
+    runner: 'system',
+  },
 };
 
 const workerOptions = {
   compatibilityDate: '2026-10-19',
-  compatibilityFlags: ['nodejs_compat'],
+  compatibilityFlags: ['nodejs_compat', 'enable_request_signal'],
   bindings: {
     ZEROSPIN_ENVIRONMENT: 'dev',
     ZEROSPIN_PUBLISHABLE_KEY: 'pk_dev',
@@ -590,7 +593,10 @@ const projectVariants: Readonly<Record<string, readonly string[] | undefined>> =
     ],
     'repo-lifecycle': ['repo-lifecycle-aggregate', 'repo-lifecycle-service'],
     'service-adapter-failures': ['service-adapter-failures-v1'],
-    'service-external-delivery': ['service-external-delivery-pinned'],
+    'service-external-delivery': [
+      'service-external-delivery-disconnect',
+      'service-external-delivery-pinned',
+    ],
     'service-history-subscribers': ['service-history-subscribers-v2'],
     'service-projections': ['service-projections-agent'],
     'service-publication': [
@@ -605,7 +611,7 @@ const isolateTestPatterns: Readonly<Record<string, RegExp | undefined>> = {
   'agent-node-service-split':
     /Agent wake delivery|retains one hosted admission receipt/u,
   'aggregate-adapter-account-v1':
-    /records the ordinary continuation|payload adaptation during/u,
+    /records the ordinary continuation|payload adaptation during|rejects unavailable Aggregate invocation input/u,
   'aggregate-adapter-account-v2':
     /retains Aggregate support refusals|retains an evaluated Aggregate/u,
   'aggregate-adapter-failures': /Aggregate external operation outbox/u,
@@ -640,7 +646,8 @@ const isolateTestPatterns: Readonly<Record<string, RegExp | undefined>> = {
   'service-adapter-failures':
     /retains Service support refusals|retains an evaluated Service/u,
   'service-adapter-failures-v1': /payload adaptation during/u,
-  'service-external-delivery-pinned': /pinned/iu,
+  'service-external-delivery-pinned':
+    /across independently pinned Service releases/u,
   'service-history-subscribers':
     /^(?!.*(?:materializes a separate release view|starts future release projections)).*$/u,
   'service-history-subscribers-v2':
@@ -846,7 +853,9 @@ async function makeFixturePlacement(
     "import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';",
     `const fixture = ${snapshot}; configureFixtureSnapshot(JSON.stringify({ ...fixture, ownerReleases: fixture.ownerReleases.map(pin => ({ ...pin, systemId: getInstanceSystemId() })) }));`,
   ].join('\n');
-  const externalDelivery = project === 'service-external-delivery';
+  const externalDelivery =
+    project === 'service-external-delivery' ||
+    project === 'service-external-delivery-disconnect';
   const fixtureBuckets =
     pauseServiceOriginals || externalDelivery
       ? ['BUCKET', 'PINNED_PROVIDER']
@@ -874,6 +883,13 @@ async function makeFixturePlacement(
     ...common,
     bindings: {
       ...bindings,
+      // Separate Miniflare storage keeps the long disconnect case's idle release archives isolated.
+      ...(externalDelivery && {
+        EXTERNAL_DELIVERY_SCENARIO:
+          project === 'service-external-delivery-disconnect'
+            ? 'disconnect'
+            : 'delivery',
+      }),
       ...(fileSessions && {
         ...fileSessions.clerk,
         TEST_CLERK_SESSIONS: fileSessions.sessions,
@@ -1291,19 +1307,14 @@ async function makeFixturePlacement(
       "import { env as ownerEnvironment } from 'cloudflare:workers';",
       `import { ${owner.exportName} as fixtureRelease } from ${JSON.stringify(owner.sourcePath)};`,
       `const { ${family}ReleaseWorker: FixtureReleaseWorker } = make${family}ReleaseWorker(fixtureRelease, { ...${JSON.stringify(owner.host)}, systemSpecHash: ownerEnvironment.ZEROSPIN_SYSTEM_SPEC_HASH });`,
+      'export default FixtureReleaseWorker;',
       ...(project === 'service-replay'
         ? [
-            `export default class extends FixtureReleaseWorker {
-              async fetch(request) {
-                if (new URL(request.url).pathname === ${JSON.stringify(RUN_OWNER_OPERATION_PATH + '/request')}) {
-                  return new Response(null, { status: 503 });
-                }
-                return super.fetch(request);
-              }
-            }`,
+            'class PausedEnqueueRepo extends ServiceVersionRepo { async enqueueInvocation() { throw new Error("Pause replay fixture assignment"); } }',
+            'export { PausedEnqueueRepo as ServiceVersionRepo };',
+            `export { ${releaseClasses.filter(name => name !== 'ServiceVersionRepo').join(', ')} };`,
           ]
-        : ['export default FixtureReleaseWorker;']),
-      `export { ${releaseClasses.join(', ')} };`,
+        : [`export { ${releaseClasses.join(', ')} };`]),
     ].join('\n'),
     miniflare: { ...options, workers },
   };
@@ -1935,20 +1946,7 @@ async function bundleTestWorker(
                     && await bucket.head('replay-source-unavailable')) {
                     return new Response(null, { status: 503 });
                   }
-                  if (path !== ${JSON.stringify(RUN_OWNER_OPERATION_PATH)}) {
-                    return super.fetch(request);
-                  }
-                  const attempt = crypto.randomUUID();
-                  await bucket.put('owner-attempt/' + attempt, '');
-                  const fault = await bucket.get('owner-fault');
-                  const mode = await fault?.text();
-                  if (mode === 'unavailable') {
-                    return new Response(null, { status: 503 });
-                  }
-                  const response = await super.fetch(request);
-                  await bucket.put('owner-reply/' + attempt, String(response.status));
-                  if (mode === 'lost-reply') throw new Error('Lost owner operation reply');
-                  return response;
+                  return super.fetch(request);
                 }
               }
               `

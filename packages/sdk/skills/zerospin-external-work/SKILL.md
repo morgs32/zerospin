@@ -2,7 +2,7 @@
 name: zerospin-external-work
 description: >-
   Use when an ordinary Zerospin program records destination commands or provider
-  requests, or when authoring recorded external commands. Model-only commands
+  requests, or when authoring their ordinary continuations. Model-only commands
   and client submission are separate tasks.
 metadata:
   purpose: Record ordered commands and external work from one shared program and finalize provider evidence through owned continuations.
@@ -71,8 +71,8 @@ requirement; external contracts do not guarantee exactly-once provider effects.
    and does not invoke a continuation. Destination execution refusal does not
    rewrite source success. Interrupted delivery reuses the frozen command ID.
 4. Declare provider work with browser-safe `defineAggregateExternalContract` or
-   `defineServiceExternalContract`, supplying name, version, payload, response
-   codec and optional timeout. Declare its exact `.externalOperation` in the
+   `defineServiceExternalContract`, supplying name, version, payload and response
+   codec. Declare its exact `.externalOperation` in the
    initiating program and record payload alone. Keep the pure definition in a
    provider-free module. The backend consumes it with
    `makeAggregateExternalContractRelease(definition, { request, onSuccess, onFailure })` or the
@@ -83,15 +83,17 @@ requirement; external contracts do not guarantee exactly-once provider effects.
    recorded outcome must produce identical payloads. The success builder receives the frozen
    outgoing `payload` and decoded `response`. The failure builder receives
    that payload and `failure` from the retained request observation. A usable
-   business decline selects success. The owning Chain persists the first
-   observation before invoking the builder in the exact emitting release.
-   It appends one ordinary command at a stable ID and consumes pending work
-   atomically. Model reads and mutations belong in the ordinary command.
-6. Author bounded retries and business idempotency inside `request`. The
-   definition's timeout defaults to 30 seconds and covers the full invocation.
-   A request failure may admit a reconciliation command. Uncertain process
-   loss before recording an observation can repeat the request. Recovery
-   with a retained observation retries completion admission with that observation.
+   business decline selects success. The pinned AggregateVersionRepo or ServiceVersionRepo records the
+   observation before invoking the builder. It stores the ordinary command and
+   submits it to the originating Chain under its stable `externalCommandId`.
+   For a pinned Service read during `request`, declare the release and permitted
+   methods in `serviceApis`, then call the supplied method. Apply model changes
+   in the ordinary continuation.
+6. Author provider retries, schedules and deadlines inside `request`. Every request
+   must support repetition. A read can return the current value on another call.
+   A write must reuse a stable logical identity from the frozen payload with a
+   repeat-safe provider. The version repo can repeat a request after losing a
+   provider reply. Once the outcome is recorded, recovery uses that outcome.
 7. Use the same branch form on `makeCommandOperation` for a destination
    command result. `onSuccess.payload` accepts `{ payload, success }` and
    `onFailure.payload` accepts `{ payload, failure }`. These command-operation payload builders return Effects. The frozen payload

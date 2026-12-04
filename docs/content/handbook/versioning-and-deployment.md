@@ -116,8 +116,7 @@ Use the supported authoring functions for each declaration:
 
 An ordinary contract upgrade inherits an omitted result codec. Declare a new result codec when the domain result changes; a new contract without a result codec returns void completion. Payload conversion callbacks describe a declared version edge, not a catch-all fallback decoder. Keep each authored version in its own file and update all in-scope callers, owner releases, and session bindings together.
 
-A new external request version declares its pure payload, response codec and
-timeout. Its backend implementation supplies the request and both continuation
+A new external request version declares its pure payload and response codec. Its backend implementation supplies the request and both continuation
 branches. The emitting release interprets its retained observation before
 admitting an ordinary command. Evolve the admitted payload with ordinary
 contract upgrades and adapters. [External work](/handbook/external-work)
@@ -139,13 +138,13 @@ release that previously selected contract 1 automatically.
    existing `canonical` selection while validating the candidate. Keep existing
    invocation and session bindings until the candidate is ready.
 3. Materialize the new release against the retained history and inspect its
-   outcomes, progress, and application invariants. Verify required payload and
-   recorded-external-outcome adaptation paths and cross-owner destinations.
+   outcomes, progress, and application invariants. Verify payload adaptation for ordinary commands, including admitted external
+   continuations, and verify cross-owner destinations.
    Older registered releases also consume newer admitted commands. When an
    older release continues supporting an evolved contract, provide the required
    reverse adapters, including explicit identity adapters when the payload is
    unchanged. If a valid newer input cannot be represented by the older
-   contract, the ordinary or recorded external `down` adapter can return
+   contract, the ordinary contract’s `down` adapter can return
    `DownAdapterRefused` from the SDK. After validating the
    source command, replay records the executing release's unsupported outcome
    and advances. Missing adapters, unexpected failures and invalid output

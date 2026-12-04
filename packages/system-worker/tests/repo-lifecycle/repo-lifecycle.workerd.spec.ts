@@ -52,9 +52,9 @@ import {
 import {
   AGGREGATE_BRANCH_STORAGE_KEY,
   ARCHIVE_BACKED_AGGREGATE_HISTORY_KEY,
-  SYSTEM_WORKER_STORAGE_LAYOUT_KEY,
   ORDINARY_CONTINUATION_STORAGE_KEY,
   SERVICE_BRANCH_STORAGE_KEY,
+  SYSTEM_WORKER_STORAGE_LAYOUT_KEY,
   SystemRepo,
   USER_BOUND_ACTOR_STORAGE_KEY,
 } from '../../src/SystemRepo/SystemRepo.ts';
@@ -346,6 +346,7 @@ it('dispatches the native ServiceChain alarm once after schema and activation', 
           'commands',
           'recordedCommandAdmissions',
           'commandOperationOutbox',
+          'externalInvocationProgress',
           'externalOperationOutbox',
           'replaySubscribers',
         ],
@@ -483,7 +484,7 @@ it.each([
         .toArray();
       storage.kv.delete(storageKey);
       if (storageKey === SYSTEM_WORKER_STORAGE_LAYOUT_KEY) {
-        storage.kv.put(storageKey, 'pinned-external-invocations-v1');
+        storage.kv.put(storageKey, 'pinned-external-invocations-v2');
       }
       if (storageKey === AGGREGATE_BRANCH_STORAGE_KEY) {
         storage.kv.put('aggregate-branch-resource-paging', true);
@@ -512,7 +513,7 @@ it.each([
       ).toEqual(schema);
       expect(storage.kv.get(storageKey)).toBe(
         storageKey === SYSTEM_WORKER_STORAGE_LAYOUT_KEY
-          ? 'pinned-external-invocations-v1'
+          ? 'pinned-external-invocations-v2'
           : undefined,
       );
       const aggregate = {

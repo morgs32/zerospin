@@ -8,7 +8,6 @@ import { defineServiceContract } from '@zerospin/core/contracts/defineServiceCon
 import { defineServiceExternalContract } from '@zerospin/core/contracts/defineServiceExternalContract';
 import { encodePayload } from '@zerospin/core/contracts/encodePayload';
 import { buildExternalContinuation } from '@zerospin/core/contracts/externalExecution/buildExternalContinuation';
-import { executeExternalRequest } from '@zerospin/core/contracts/externalExecution/executeExternalRequest';
 import { findFirst } from '@zerospin/core/contracts/findFirst';
 import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
 import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
@@ -20,6 +19,7 @@ import { assembleOwnerContracts } from '@zerospin/core/declaration/assembleOwner
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import { makeOwnerReleaseLayerProvider } from '@zerospin/core/execution/provideReleaseLayer';
 import { applyInverseOperationTx } from '@zerospin/core/models/applyInverseOperationTx';
+import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { defineService } from '@zerospin/core/service/defineService';
 import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
 import { evaluateServiceSessionCommandTx } from '@zerospin/core/serviceSession/evaluateServiceSessionCommandTx';
@@ -34,6 +34,7 @@ import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
 import type { ISystem } from '@zerospin/core/system/types';
 import { makeHarnessExecutor } from '@zerospin/core/testing/systemHarness/makeHarnessExecutor';
 import { makeHarnessStores } from '@zerospin/core/testing/systemHarness/makeHarnessStores';
+import { makeSystemHarness } from '@zerospin/core/testing/systemHarness/makeSystemHarness';
 import { makeHarnessAgents } from '@zerospin/core/testing/systemHarness/reconcileHarnessAgents';
 import { runHarnessExternal } from '@zerospin/core/testing/systemHarness/runHarnessExternal';
 import { makeZerospinError } from '@zerospin/error';
@@ -42,6 +43,7 @@ import * as Cause from 'effect/Cause';
 import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
+import * as Layer from 'effect/Layer';
 import * as Schema from 'effect/Schema';
 import { vi } from 'vitest';
 
@@ -62,21 +64,43 @@ import {
 
 describe('Receipt delivery', () => {
   it.effect(
-    'does not start the provider when dispatch has exhausted the Chain deadline',
+    'runs the failure continuation for an unusable provider response',
     () =>
       Effect.gen(function* () {
-        const request = vi.fn(() => Effect.succeed(null));
-        const error = yield* Effect.flip(
-          executeExternalRequest({
-            readServiceApi: () => Effect.die('Unexpected read'),
-            external: { ...sendExternalReceiptV1.external, request },
-            payload: { receiptId: 'rct_expired', recipient: 'Morgan' },
-            deadline: Date.now(),
+        const release = receiptsServiceReleaseV1;
+        const harness = yield* makeSystemHarness({
+          system: makeSystem({
+            name: 'receipts',
+            aggregates: {},
+            services: { receipts: { releases: { 1: release } } },
           }),
-        );
-        expect(error).toMatchObject({ code: 'external-attempt-expired' });
-        expect(request).not.toHaveBeenCalled();
-      }).pipe(Effect.provideContext(Context.makeUnsafe<unknown>(new Map()))),
+          layer: () =>
+            Layer.succeed(ReceiptDelivery, () =>
+              Effect.succeed({ reference: 'delivered', undeclared: true }),
+            ),
+        });
+        yield* harness.push({
+          kind: 'system',
+          id: 'cmd_unusable_response',
+          serviceName: release.name,
+          serviceVersion: release.version,
+          commandName: requestReceiptV1.commandName,
+          contractVersion: requestReceiptV1.version,
+          payload: { receiptId: 'rcp_one', recipient: 'reader@example.com' },
+        });
+        yield* harness.flush();
+        const db = makeQueryDbVersion({ models: release.models });
+        expect(
+          yield* harness.query({ release }, db.query.receipt.findFirst({})),
+        ).toMatchObject({
+          deliveryState: 'failed',
+          providerReference: null,
+          failureMessage: 'External request ended without a usable response',
+        });
+      }).pipe(
+        Effect.scoped,
+        Effect.provideService(CuidFactory, () => Effect.succeed('unusable')),
+      ),
   );
 
   it.effect('defers portable schema compilation until makeSystemSpec', () =>

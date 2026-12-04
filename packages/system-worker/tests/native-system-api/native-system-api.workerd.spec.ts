@@ -1099,7 +1099,7 @@ it('preserves authenticated Aggregate identity and later authorization when diag
   );
 });
 
-it('executes the declared Service read through the pinned release RPC', async () => {
+it('executes the declared Service read and returns its Aggregate command outcome while the callback still awaits cleanup', async () => {
   const spec = makeSystemSpec({ system });
   expect(
     (await env.SYSTEM_REPO.getByName('system').registerSystemSpec({ spec }))
@@ -1108,30 +1108,55 @@ it('executes the declared Service read through the pinned release RPC', async ()
   const chain = env.AGGREGATE_CHAIN.getByName(
     `ac_${getInstanceSystemId()}/acc_count/account`,
   );
-  const result = await chain.executeDirectSystemCommand({
-    command: {
-      kind: 'system',
-      aggregateName: 'account',
-      aggregateId: 'acc_count',
-      aggregateVersion: 1,
-      commandName: 'requestCount',
-      contractVersion: 1,
-      payload: '{}',
-    },
+  const repo = env.AGGREGATE_VERSION_REPO.getByName(
+    `avr_${getInstanceSystemId()}/acc_count/account/1`,
+  );
+  // Preserve the same submitting row that survives a lost admission reply.
+  await runInDurableObject(repo, (_, { storage }) => {
+    storage.sql.exec(
+      'CREATE TRIGGER hold_submission BEFORE DELETE ON externalInvocations BEGIN SELECT RAISE(IGNORE); END',
+    );
   });
-  expect(result.result).toMatchObject({
-    _tag: 'Success',
-    success: { result: { _tag: 'Success' } },
-  });
-  expect(
-    (await chain.getAggregateCommand({ aggregateIndex: 2 })).result,
-  ).toMatchObject({
-    success: {
+  try {
+    const result = await chain.executeDirectSystemCommand({
+      command: {
+        kind: 'system',
+        aggregateName: 'account',
+        aggregateId: 'acc_count',
+        aggregateVersion: 1,
+        commandName: 'requestCount',
+        contractVersion: 1,
+        payload: '{}',
+      },
+    });
+    expect(result.result).toMatchObject({
+      _tag: 'Success',
+      success: { result: { _tag: 'Success' } },
+    });
+    const child = (await chain.getAggregateCommand({ aggregateIndex: 2 }))
+      .result;
+    if (child._tag !== 'Success' || !child.success)
+      throw new Error('Expected the admitted completeCount command');
+    expect(child.success).toMatchObject({
       commandName: 'completeCount',
       payload: '{"count":0}',
       outcome: { result: { _tag: 'Success' } },
-    },
-  });
+    });
+    expect(
+      (await repo.inspectInvocation(child.success.id)).result,
+    ).toMatchObject({
+      success: {
+        invocation: {
+          status: 'submitting',
+          submission: { command: { id: child.success.id }, failure: null },
+        },
+      },
+    });
+  } finally {
+    await runInDurableObject(repo, (_, { storage }) => {
+      storage.sql.exec('DROP TRIGGER hold_submission');
+    });
+  }
   await expect(
     async () =>
       await env.INSTANCE_ROUTER.getExternalServiceApi(
@@ -1384,12 +1409,16 @@ it('preserves actual authorization command backpressure while normalizing author
     const release = makeAggregateRelease(original.definition, {
       version: 1,
       models: original.models,
+      api: original.api,
       actors: { viewer },
       system: original.system,
+      contracts: { completeCount: original.contracts.completeCount },
+      external: original.external,
     });
     const localSystem = makeSystem({
       name: system.name,
       aggregates: { account: { releases: { 1: release } } },
+      services: { reservations: system.services.reservations },
     });
     const lock = makeAggregateSessionLock({
       aggregateName: 'account',

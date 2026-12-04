@@ -1,4 +1,3 @@
-import type { IDb } from '@zerospin/core/drizzle/types';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
@@ -7,8 +6,11 @@ import { getAggregateVersionRepo } from '../../AggregateVersionRepo/getAggregate
 import {
   awaitInvocationDelivery,
   evaluateForegroundCommand,
-  findPublishedExternalCommand,
 } from '../../externalOperations/evaluateForegroundCommand.js';
+import {
+  type IAggregateContinuationHistory,
+  readAdmittedExternalContinuation,
+} from '../admitExternalContinuation.js';
 import { aggregateChainDbConfig } from '../aggregateChainDbConfig.js';
 import { executeCommandsThrough } from '../executeCommandsThrough/executeCommandsThrough.js';
 import type { IAdmittedAggregateCommand } from '../types.js';
@@ -20,22 +22,15 @@ type ICommandPosition = Pick<
 
 export const executeDirectSystemCommand = Effect.fn(
   'AggregateChain.executeDirectSystemCommand',
-)(function* <E, R>(props: {
-  admission: Effect.Effect<ICommandPosition, E, R>;
-  db: IDb<typeof aggregateChainDbConfig>;
-  key: { aggregateName: string; aggregateId: string; systemId: string };
-  finalizeCommandOutbox: Parameters<
-    typeof executeCommandsThrough
-  >[0]['finalizeCommandOutbox'];
-  readPage: (page: {
-    afterIndex: number;
-    maxIndex: number;
-  }) => Effect.Effect<
-    { rows: readonly { row: IAdmittedAggregateCommand; index: number }[] },
-    E,
-    R
-  >;
-}) {
+)(function* <E, R>(
+  props: IAggregateContinuationHistory<E, R> & {
+    admission: Effect.Effect<ICommandPosition, E, R>;
+    callerLifetime?: ReadableStream<Uint8Array> | undefined;
+    finalizeCommandOutbox: Parameters<
+      typeof executeCommandsThrough
+    >[0]['finalizeCommandOutbox'];
+  },
+) {
   const command = yield* props.admission;
   const evaluate = Effect.fn(function* ({
     aggregateIndex,
@@ -57,51 +52,35 @@ export const executeDirectSystemCommand = Effect.fn(
     id: `cmd_${string}`,
     parent: ICommandPosition,
   ) {
+    const { externalOperationOutbox } = aggregateChainDbConfig.schema;
     const repo = yield* getAggregateVersionRepo({
       key: { ...props.key, aggregateVersion: parent.aggregateVersion },
     });
-    yield* awaitInvocationDelivery(
+    const submission = yield* awaitInvocationDelivery(
       () =>
         props.db
           .select({
-            admitted:
-              aggregateChainDbConfig.schema.externalOperationOutbox
-                .continuationAdmitted,
+            enqueueIndex: externalOperationOutbox.enqueueIndex,
+            continuationAdmitted: externalOperationOutbox.continuationAdmitted,
           })
-          .from(aggregateChainDbConfig.schema.externalOperationOutbox)
-          .where(
-            eq(
-              aggregateChainDbConfig.schema.externalOperationOutbox
-                .externalCommandId,
-              id,
-            ),
-          )
-          .get()?.admitted === false,
+          .from(externalOperationOutbox)
+          .where(eq(externalOperationOutbox.externalCommandId, id))
+          .get(),
       Effect.promise(() => repo.inspectInvocation(id)).pipe(
         Effect.flatMap(readRpcEnvelope),
       ),
     );
-    const retained = props.db
-      .select({
-        aggregateIndex: aggregateChainDbConfig.schema.commands.aggregateIndex,
-        aggregateVersion:
-          aggregateChainDbConfig.schema.commands.aggregateVersion,
-      })
-      .from(aggregateChainDbConfig.schema.commands)
-      .where(eq(aggregateChainDbConfig.schema.commands.id, id))
-      .get();
-    if (retained) return retained;
-    const compactedThrough =
-      props.db
-        .select()
-        .from(aggregateChainDbConfig.schema.commandProgress)
-        .get()?.compactedThroughIndex ?? 0;
-    return yield* findPublishedExternalCommand(
+    return yield* readAdmittedExternalContinuation(
+      props,
       id,
       parent.aggregateIndex,
-      compactedThrough,
-      props.readPage,
+      submission,
     );
   });
-  return yield* evaluateForegroundCommand(command, evaluate, settle);
+  return yield* evaluateForegroundCommand(
+    command,
+    evaluate,
+    settle,
+    props.callerLifetime,
+  );
 });

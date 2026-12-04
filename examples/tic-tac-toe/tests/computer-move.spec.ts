@@ -15,10 +15,8 @@ import * as Cause from 'effect/Cause';
 import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
-import * as Fiber from 'effect/Fiber';
 import * as Layer from 'effect/Layer';
 import * as Schema from 'effect/Schema';
-import * as TestClock from 'effect/testing/TestClock';
 import { vi } from 'vitest';
 
 import { openTestDb } from '../../../tests/support/openTestDb.ts';
@@ -396,7 +394,7 @@ describe('Tic-Tac-Toe board and computer move', () => {
   );
 
   it.effect(
-    'retains a handled chooser Failure without moving or scheduling a retry',
+    'records an unusable chooser response without moving or issuing another request',
     () =>
       Effect.gen(function* () {
         let requests = 0;
@@ -406,7 +404,8 @@ describe('Tic-Tac-Toe board and computer move', () => {
             Layer.succeed(ChooseComputerMove, () =>
               Effect.sync(() => {
                 requests++;
-              }).pipe(Effect.andThen(Effect.never)),
+                return 0.5;
+              }),
             ),
         });
         const owner = {
@@ -444,9 +443,7 @@ describe('Tic-Tac-Toe board and computer move', () => {
           pushIndex: 2,
           payload: { id: 'gam_failure', board: '.........', square: 0 },
         });
-        const flushing = yield* harness.flush().pipe(Effect.forkChild);
-        yield* TestClock.adjust('30 seconds');
-        yield* Fiber.join(flushing);
+        yield* harness.flush();
         yield* harness.flush();
         expect(requests).toBe(1);
         expect(

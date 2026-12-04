@@ -2,7 +2,9 @@ import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregat
 import { defineAggregateExternalContract } from '@zerospin/core/contracts/defineAggregateExternalContract';
 import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
 import { makeAggregateExternalContractRelease } from '@zerospin/core/contracts/make/makeAggregateExternalContractRelease';
+import { ContractError } from '@zerospin/error';
 import { primitives } from '@zerospin/shapes';
+import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { requestAggregateExternalProbe } from './aggregateExternalProbeControls.ts';
@@ -15,6 +17,13 @@ export const recordAggregateProbe = makeAggregateContractRelease(
       reservationId: primitives.id({ abbreviation: 'rsv' }),
       observation: primitives.text(),
     },
+    failures: {
+      refused: ContractError.schema({ code: 'aggregate-probe-refused' }),
+    },
+    guard: ({ payload, failures }) =>
+      payload.reservationId === 'rsv_refused'
+        ? Effect.fail(failures.refused.make({ message: 'Probe refused' }))
+        : Effect.void,
   },
 );
 
@@ -24,7 +33,6 @@ export const probeAggregateReservationWorkDefinitionV1 =
     version: 1,
     payload: {
       reservationId: primitives.id({ abbreviation: 'rsv' }),
-      finalizer: primitives.boolean(),
     },
     response: Schema.Unknown,
   });

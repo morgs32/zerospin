@@ -188,12 +188,6 @@
       "import": "./src/ServiceVersionRepo/serviceVersionRepoName.ts",
       "default": "./src/ServiceVersionRepo/serviceVersionRepoName.ts"
     },
-    "./externalOperations/runExternalOperation": {
-      "types": "./dist/externalOperations/runExternalOperation.d.ts",
-      "workerd": "./src/externalOperations/runExternalOperation.ts",
-      "import": "./src/externalOperations/runExternalOperation.ts",
-      "default": "./src/externalOperations/runExternalOperation.ts"
-    },
     "./ownerOperations/ownerOperationSchema": {
       "types": "./dist/ownerOperations/ownerOperationSchema.d.ts",
       "workerd": "./src/ownerOperations/ownerOperationSchema.ts",

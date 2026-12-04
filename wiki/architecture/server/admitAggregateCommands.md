@@ -1,6 +1,6 @@
 ---
 title: Aggregate Command Admission
-updated: 2026-11-28
+updated: 2026-12-04
 sources:
   - path: packages/system-worker/src/aggregateSessionChain/disposeConnection.ts
     sha: c3c3acd316d0ac02bf885e567ba4009d879b0691
@@ -15,7 +15,7 @@ sources:
     sha: 2f51314497565f3c1c5f91fab23baf6fc6cdac55
     lines: 1-43
   - path: packages/system-worker/src/AggregateChain/AggregateChain.ts
-    sha: 2aa3bbd932ed2495896b3eb12af9464ef767483b
+    sha: 1d669105f0b8375e7e66b08c43771bebfed403e8
     lines: 1-495
   - path: packages/system-worker/src/AggregateChain/admitFromAggregateNode/admitFromAggregateNode.ts
     sha: f8187dc94a3b51353214d6839835fca4dbb6c28f
@@ -75,7 +75,7 @@ sources:
     sha: 2965ad8e0e49b0751ec2daaecaa660d4c025d5d6
     lines: 1-33
   - path: packages/system-worker/src/AggregateChain/recordOriginalCommandOutcomeTx.ts
-    sha: 7a1451a6b84feece28584f6f0623521fc3b932d0
+    sha: fbe2c24aa298b7064eab6896535685213547200d
     lines: 45-144
   - path: packages/owner-release-worker/src/AggregateVersionRepo/finalizeCommand/finalizeCommandRows.ts
     sha: ee3c73cff8144491e44428ef0e067829ce9023af
@@ -92,9 +92,9 @@ sources:
   - path: packages/system-worker/src/AggregateChain/onRepoStartup/onRepoStartup.ts
     sha: 5e4b8456f692d5628e31643873127e16edbd1f8f
     lines: 26-39
-  - path: packages/system-worker/src/AggregateChain/recordExternalOutcomeAndAdmitCommandTx.ts
-    sha: 4be6e631b6830e88c5800231b5f357c7fa75b075
-    lines: 27-115
+  - path: packages/system-worker/src/AggregateChain/admitExternalContinuation.ts
+    sha: e3ade435ac6bc32e0d3d98898da60a90d9a614f2
+    lines: 1-176
   - path: packages/system-worker/src/AggregateVersionChain/evaluatedAggregateCommand.ts
     sha: 89662fbdfe4f2b4fc84d9a15cdf4baf5881cc43c
     lines: 1-190
@@ -120,17 +120,23 @@ sources:
     sha: 5746d5b653948378f462a85501e7f2c3619059cb
     lines: 1-30
   - path: packages/system-worker/src/AggregateChain/admitDirectSystemAggregateCommandTx.ts
-    sha: 0aeebe38e4aaca9380bd3b12422a3fd623dcc0a6
+    sha: 8cbd1bb7c59fee54cdce74bf367920220f3500ef
     lines: 1-54
   - path: packages/system-worker/src/executeSystemAggregateCommand/executeSystemAggregateCommand.ts
-    sha: a34fd27c9738a28b668cb4cefd71fa772f678607
-    lines: 1-68
+    sha: 63662b30755bf27cddbbc64d77c4e4a357816fb1
+    lines: 1-30
   - path: packages/system-worker/src/AggregateChain/aggregateChainDbConfig.ts
-    sha: 0a86e2ef231082a3f7dd4691eef9104132b54eb6
+    sha: dd37d7d3f6ec32aa77082df2517b7f52ecdedc48
     lines: 14-22
   - path: packages/system-worker/src/AggregateChain/compactAggregateHistory.ts
     sha: 9d203ded826484272ba110e074fc096b760866e6
     lines: 24-54
+  - path: packages/system-worker/src/AggregateChain/executeDirectSystemCommand/executeDirectSystemCommand.ts
+    sha: 5c804efd287d00cc26b2f5f5a070ed83fc4c5f96
+    lines: 1-80
+  - path: packages/system-worker/src/externalOperations/invocationRunner.ts
+    sha: 1a2d3839b0a6657835e5c99f9073efc2c0049daf
+    lines: 1-312
 ---
 
 AggregateChain owns admitted input, nullable original outcome and complete pending
@@ -143,7 +149,7 @@ model and external operations. Actor projection Repos apply model operations onl
 1. Ordinary session or administrative input reaches the bound AggregateChain.
    - [`admitFromAggregateNode.ts:1-28`](../../../packages/system-worker/src/AggregateChain/admitFromAggregateNode/admitFromAggregateNode.ts#L1-L28) — decodes the ordinary input page before local admission.
 2. Direct execution uses that same admission order and requested command result.
-   - [`AggregateChain.admitDirectSystemCommand`](../../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L902) admits the ordinary command at the next position. [`AggregateVersionRepo.awaitEvaluatedCommand`](../../../packages/owner-release-worker/src/AggregateVersionRepo/AggregateVersionRepo.ts) recovers the requested result from the addressed release.
+   - [`AggregateChain.executeDirectSystemCommand`](../../../packages/system-worker/src/AggregateChain/executeDirectSystemCommand/executeDirectSystemCommand.ts#L30-L46) — waits for the addressed release to evaluate the admitted command at its Aggregate index.
 
 ```mermaid
 sequenceDiagram
@@ -221,21 +227,16 @@ AggregateAgentVersionChain delivers its retained public history to the backend A
 
 ## External work and recovery
 
-AggregateChain invokes the provider after the original `commands.outcome` and
-pending request commit. It records the first observation as `externalOutcome`
-on the pending row. The emitting `OwnerReleaseWorker` maps the frozen input
-and observation to an ordinary System command. If mapping or encoding fails,
-AggregateChain retains `continuationFailure` on the pending row before admission.
-The ordinary command keeps the pending `externalCommandId` and emitting
-`aggregateVersion`. In one transaction AggregateChain admits that command at
-the next position and deletes the pending row. A construction failure uses SQL
-`NULL` as its payload and carries the retained public failure. Later execution
-and `outcome` retention are separate steps.
+AggregateChain freezes each assignment with the parent's original outcome and
+delivers it to the pinned AggregateVersionRepo. The version repo records the
+external outcome, builds and stores the ordinary continuation, and calls
+`admitExternalContinuation`. AggregateChain validates the assignment and admits
+the command at the next Aggregate index. An exact redelivery obtains its original
+index even when the local command suffix has been compacted. The version repo
+retains a verified conflict for inspection.
 
-- [`recordExternalOutcomeAndAdmitCommandTx.ts:27-45`](../../../packages/system-worker/src/AggregateChain/recordExternalOutcomeAndAdmitCommandTx.ts#L27-L45) — records the first observation and returns the existing value on retry.
-- [`recordExternalOutcomeAndAdmitCommandTx.ts:75-99`](../../../packages/system-worker/src/AggregateChain/recordExternalOutcomeAndAdmitCommandTx.ts#L75-L99) — skips an already recorded mapper failure and persists a new construction failure before admission.
-- [`recordExternalOutcomeAndAdmitCommandTx.ts:47-61`](../../../packages/system-worker/src/AggregateChain/recordExternalOutcomeAndAdmitCommandTx.ts#L47-L61) — appends the selected ordinary command and deletes the pending row atomically.
-- [`resolveWorkContract.ts:9-30`](../../../packages/system-worker/src/externalOperations/resolveWorkContract.ts#L9-L30) — matches the frozen emitting release's exact external contract registration and version.
+- [Invocation execution and recovery](../../../packages/system-worker/src/externalOperations/invocationRunner.ts)
+- [Aggregate continuation admission](../../../packages/system-worker/src/AggregateChain/admitExternalContinuation.ts)
 
 Lost original replies recover complete pending VersionChain publication or immutable
 VersionChain history after publication deletion. Both contain the same frozen external
@@ -263,10 +264,10 @@ and public wire values are unchanged.
 
 The complete Aggregate value is `IEvaluatedAggregateCommand`, with canonical `id`, full
 admitted input, `outcome: { result: Success | Failure, finalizedAt }`, ordered
-operations and `dispositionChainHash`. AggregateChain keeps only its original
-outcome and complete pending requests. Model members derive association from
-parent `id`; external pending work records `originCommandId: input.id` from that
-immediate parent and its emitting release from the bound original execution.
+operations and `dispositionChainHash`. AggregateChain records its original
+outcome and complete pending assignments. Each external assignment retains
+the immediate parent's `parentAggregateIndex` and its `aggregateVersion`.
+
 A continuation that emits more work becomes the immediate parent of that work. Replay
 preserves the admitted source release while producing release-local output.
 
@@ -280,7 +281,7 @@ AggregateChain is bound to `{ systemId, aggregateName, aggregateId }`. Its synch
 - [`admitFromAggregateNodeTx.ts:24-52`](../../../packages/system-worker/src/AggregateChain/admitFromAggregateNode/admitFromAggregateNodeTx.ts#L24-L41) — rechecks Node producer progress and appends fresh commands within the same transaction.
 - [`evaluatedAggregateCommand.ts:106-165`](../../../packages/system-worker/src/AggregateVersionChain/evaluatedAggregateCommand.ts#L106-L165) — reconstructs canonical provenance branches and refuses contradictory inactive columns.
 
-Admission, AggregateVersionRepo resource/output commitment, AggregateChain original outcome retention, destination admission acknowledgement and selected-history publication remain independent durable facts. Direct execution returns retained `ICommandOutcome` and waits for no later external work. Finalized-prefix replay preserves the admitted source release while each receiving release materializes its own evaluation; it starts no provider request. [executeAggregateCommand](./executeAggregateCommand.md) owns exact evaluation/history recovery, [SelectedViews](./SelectedViews.md) owns projection/session publication, and [DeliveryAndRecovery](./DeliveryAndRecovery.md) owns external observations, frozen command delivery and durable fanout. The [pre-consolidation AggregateChain report](https://github.com/morgs32/zerospin/blob/79c1824b1a0353f770211851c0bfe1cc54d0ba46/packages/system-worker/src/AggregateChain/README.md) preserves dated Plan 213 evidence and its fixture/provider/authentication limits.
+Admission, AggregateVersionRepo resource/output commitment, AggregateChain original outcome retention, destination admission acknowledgement and selected-history publication remain independent durable facts. `AggregateChain.executeDirectSystemCommand` waits for each external continuation and its external descendants to be evaluated before returning the original command’s `outcome`. Finalized-prefix replay preserves the admitted source release while each receiving release materializes its own evaluation; it starts no provider request. [executeAggregateCommand](./executeAggregateCommand.md) owns exact evaluation/history recovery, [SelectedViews](./SelectedViews.md) owns projection/session publication, and [DeliveryAndRecovery](./DeliveryAndRecovery.md) owns external observations, frozen command delivery and durable fanout. The [pre-consolidation AggregateChain report](https://github.com/morgs32/zerospin/blob/79c1824b1a0353f770211851c0bfe1cc54d0ba46/packages/system-worker/src/AggregateChain/README.md) preserves dated Plan 213 evidence and its fixture/provider/authentication limits.
 
 ## Aggregate command progress
 
@@ -309,7 +310,7 @@ Node admission no longer searches command history for producer continuity or exa
 
 ## Direct System invocation
 
-`AggregateChain.admitDirectSystemCommand` strictly decodes ID-less input and invokes `admitDirectSystemAggregateCommandTx` under the original-delivery lease. Its synchronous transaction validates scope/support/payload, derives `['system-aggregate', systemId, aggregateName, aggregateId, aggregateIndex]`, retains the admitted command and advances the logical position. Every invocation allocates anew; frozen recorded authorization and command-operation delivery retain their existing recovery path.
+`AggregateChain.executeDirectSystemCommand` obtains fresh admission through its private `#admitDirectSystemCommand`, which strictly decodes ID-less input and invokes `admitDirectSystemAggregateCommandTx` under the original-delivery lease. Its synchronous transaction validates scope/support/payload, derives `['system-aggregate', systemId, aggregateName, aggregateId, aggregateIndex]`, retains the admitted command and advances the logical position. Every invocation allocates anew; recorded command-operation delivery reuses its frozen command ID.
 
 - [`admitDirectSystemAggregateCommandTx.ts`](../../../packages/system-worker/src/AggregateChain/admitDirectSystemAggregateCommandTx.ts) — owns fresh direct allocation and retention.
-- [`executeSystemAggregateCommand.ts`](../../../packages/system-worker/src/executeSystemAggregateCommand/executeSystemAggregateCommand.ts) — validates the allocation and awaits only its admitted position's original outcome.
+- [`executeSystemAggregateCommand.ts`](../../../packages/system-worker/src/executeSystemAggregateCommand/executeSystemAggregateCommand.ts) — calls the bound AggregateChain’s `executeDirectSystemCommand` and decodes the returned parent outcome.

@@ -3,52 +3,29 @@ import { WorkerEntrypoint } from 'cloudflare:workers';
 import { sql } from 'drizzle-orm';
 
 import {
-  reservationWorkEvaluations,
-  resetReservationWorkEvaluations,
-} from '../declarations/contracts/performReservationWorkV1.ts';
-import {
   recordReservationWorkFailures,
   recordReservationWorkRequests,
   resetRecordReservationWork,
 } from '../declarations/contracts/recordReservationWorkV1.ts';
 
 import {
-  externalProbeControls,
+  externalProbeAttempts,
   externalProbePayloadBuilds,
-  holdExternalProbeDeadlines,
   resetExternalProbeControls,
 } from './externalProbeControls.ts';
 
 /** Control only the synthetic provider and authored programs in this release. */
 export class ExternalDeliveryControls extends WorkerEntrypoint {
   getProbeAttempts() {
-    return externalProbeControls.map(({ attempt }) => attempt);
+    return externalProbeAttempts;
   }
 
   getProbePayloadBuilds() {
     return externalProbePayloadBuilds;
   }
 
-  holdProbeDeadlines() {
-    holdExternalProbeDeadlines();
-  }
-
-  releaseProbeFinalizer(reservationId: string) {
-    const control = externalProbeControls.find(
-      ({ attempt }) => attempt.payload.reservationId === reservationId,
-    );
-    if (control === undefined || !control.attempt.finalizing) {
-      throw new Error('Probe finalizer is not waiting');
-    }
-    control.finalizerReleased = true;
-  }
-
   getReservationWorkRequests() {
     return recordReservationWorkRequests;
-  }
-
-  getReservationWorkEvaluations() {
-    return reservationWorkEvaluations;
   }
 
   refuseReservationWork(reservationId: string) {
@@ -58,7 +35,6 @@ export class ExternalDeliveryControls extends WorkerEntrypoint {
   resetExternalDelivery() {
     resetExternalProbeControls();
     resetRecordReservationWork();
-    resetReservationWorkEvaluations();
   }
 }
 
@@ -66,7 +42,6 @@ export class ExternalDeliveryControls extends WorkerEntrypoint {
 export class ExternalDeliveryRepo extends ServiceVersionRepo {
   readonly #activation = crypto.randomUUID();
 
-  #holdParentEvaluation = false;
   readonly #backgroundErrors: string[] = [];
 
   constructor(...args: ConstructorParameters<typeof ServiceVersionRepo>) {
@@ -85,15 +60,69 @@ export class ExternalDeliveryRepo extends ServiceVersionRepo {
     return this.#backgroundErrors;
   }
 
+  #holdParentEvaluation = false;
+  readonly #completedEvaluations: number[] = [];
+
   holdParentEvaluation(hold: boolean) {
     this.#holdParentEvaluation = hold;
   }
 
+  getCompletedEvaluations() {
+    return this.#completedEvaluations;
+  }
+
   override async awaitEvaluatedCommand(props: { serviceIndex: number }) {
-    if (props.serviceIndex === 1) {
-      while (this.#holdParentEvaluation) await scheduler.wait(5);
+    const result = await super.awaitEvaluatedCommand(props);
+    while (props.serviceIndex === 1 && this.#holdParentEvaluation) {
+      await scheduler.wait(10);
     }
-    return super.awaitEvaluatedCommand(props);
+    this.#completedEvaluations.push(props.serviceIndex);
+    return result;
+  }
+
+  readonly #inspectionCounts = new Map<string, number>();
+
+  override inspectInvocation(externalCommandId: string) {
+    const count = this.getInspectionCount(externalCommandId);
+    this.#inspectionCounts.set(externalCommandId, count + 1);
+    return super.inspectInvocation(externalCommandId);
+  }
+
+  getInspectionCount(externalCommandId: string) {
+    return this.#inspectionCounts.get(externalCommandId) ?? 0;
+  }
+
+  #lostEnqueueReplyIndex: number | null = null;
+  readonly #deliveries: {
+    assignment: Parameters<ServiceVersionRepo['enqueueInvocation']>[0];
+    result: Awaited<
+      ReturnType<ServiceVersionRepo['enqueueInvocation']>
+    >['result'];
+  }[] = [];
+
+  setLostEnqueueReplyIndex(index: number | null) {
+    this.#lostEnqueueReplyIndex = index;
+  }
+
+  getEnqueueDeliveries() {
+    return this.#deliveries;
+  }
+
+  override async enqueueInvocation(
+    input: Parameters<ServiceVersionRepo['enqueueInvocation']>[0],
+  ) {
+    const reply = await super.enqueueInvocation(input);
+    this.#deliveries.push({
+      assignment: input,
+      result: reply.result,
+    });
+    if (
+      reply.result._tag === 'Success' &&
+      input.enqueueIndex === this.#lostEnqueueReplyIndex
+    ) {
+      throw new Error('Lost enqueue reply');
+    }
+    return reply;
   }
 
   getActivationId() {
@@ -122,17 +151,5 @@ export class ExternalDeliveryRepo extends ServiceVersionRepo {
 
   readInvocationAlarm() {
     return this.ctx.storage.getAlarm();
-  }
-
-  setObservationCommitFault(enabled: boolean) {
-    if (enabled) {
-      this.db.run(sql`
-        CREATE TRIGGER fixture_external_commit BEFORE INSERT ON serviceVersionChainOutbox
-        WHEN NEW.commandName = 'recordReservationObservation'
-        BEGIN SELECT RAISE(ABORT, 'fixture-external-commit'); END
-      `);
-    } else {
-      this.db.run(sql`DROP TRIGGER fixture_external_commit`);
-    }
   }
 }

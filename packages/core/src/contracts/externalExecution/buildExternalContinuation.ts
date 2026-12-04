@@ -3,19 +3,16 @@ import { makeShapeCodecs } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import { VersionSchema } from '../../declaration/VersionSchema.ts';
 import { encodeContinuationPayload } from '../encodeContinuationPayload.ts';
-import { ExternalOutcomeSchema } from '../ExternalOutcomeSchema.ts';
+import type { IExternalOutcome } from '../ExternalOutcomeSchema.ts';
 import type { IContractRelease } from '../types.ts';
 
-export const ExternalContinuationInputSchema = Schema.Struct({
-  externalContractName: Schema.NonEmptyString,
-  externalContractVersion: VersionSchema,
-  payload: Schema.Json,
-  externalOutcome: Schema.toType(ExternalOutcomeSchema),
-});
-export type IExternalContinuationInput =
-  typeof ExternalContinuationInputSchema.Type;
+interface IExternalContinuationInput {
+  readonly externalContractName: string;
+  readonly externalContractVersion: number;
+  readonly payload: typeof Schema.Json.Type;
+  readonly externalOutcome: IExternalOutcome;
+}
 
 type IExternalContinuationRelease = {
   external: Readonly<Record<string, IContractRelease>>;

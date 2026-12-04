@@ -1,3 +1,4 @@
+import type { ICommandContinuationInput } from '@zerospin/core/contracts/buildCommandContinuation';
 import {
   getOwnerReleaseBindingName,
   RUN_OWNER_OPERATION_PATH,
@@ -8,22 +9,21 @@ import { deserialize, serialize } from 'capnweb';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-/** Call authored code on the release that owns it, using the local runner when colocated. */
-export const callOwnerRelease = Effect.fn('callOwnerRelease')(function* <
-  A,
-  E,
-  R,
->(props: {
+import { CommandContinuationResponseSchema } from './ownerOperationSchema.js';
+
+export type ICommandContinuationCall<E, R> = {
   env: object;
   release: IOwnerRelease;
-  request: unknown;
+  request: ICommandContinuationInput;
   executionBuildId?: string;
-  local: Effect.Effect<A, E, R>;
-  response: Schema.Codec<A, unknown>;
-  path?: string;
-  callerOwnsDeadline?: true;
-}) {
-  const { env, release, request, local, response } = props;
+  local: Effect.Effect<typeof CommandContinuationResponseSchema.Type, E, R>;
+};
+
+/** Call the ordinary command-continuation mapper on its release, locally or through the owner binding. */
+export const callOwnerRelease = Effect.fn('callOwnerRelease')(function* <E, R>(
+  props: ICommandContinuationCall<E, R>,
+) {
+  const { env, release, request, local } = props;
   const name = getOwnerReleaseBindingName(release);
   const hosted: unknown =
     'serviceName' in release
@@ -64,10 +64,7 @@ export const callOwnerRelease = Effect.fn('callOwnerRelease')(function* <
         );
       }
       const result: Response = await fetch(
-        new URL(
-          props.path ?? RUN_OWNER_OPERATION_PATH,
-          'https://owner-release.internal',
-        ),
+        new URL(RUN_OWNER_OPERATION_PATH, 'https://owner-release.internal'),
         {
           method: 'POST',
           body: serialize(request),
@@ -86,18 +83,17 @@ export const callOwnerRelease = Effect.fn('callOwnerRelease')(function* <
         message: String(cause),
       }),
   });
-  const result = yield* props.callerOwnsDeadline
-    ? call
-    : call.pipe(
-        Effect.timeoutOrElse({
-          duration: '30 seconds',
-          orElse: () =>
-            Effect.fail(makeZerospinError('owner-operation-call-timeout')),
-        }),
-      );
-  return yield* Schema.decodeUnknownEffect(response)(result, {
-    onExcessProperty: 'error',
-  }).pipe(
+  const result = yield* call.pipe(
+    Effect.timeoutOrElse({
+      duration: '30 seconds',
+      orElse: () =>
+        Effect.fail(makeZerospinError('owner-operation-call-timeout')),
+    }),
+  );
+  return yield* Schema.decodeUnknownEffect(CommandContinuationResponseSchema)(
+    result,
+    { onExcessProperty: 'error' },
+  ).pipe(
     mapParseError({
       code: 'owner-operation-response-invalid',
       prefix: 'Invalid owner operation response',

@@ -59,14 +59,9 @@ const admitPendingContinuationTx = makeTx(
   return { serviceIndex: admitted.serviceIndex };
 });
 
-export const admitExternalContinuation = Effect.fn(
-  'ServiceChain.admitExternalContinuation',
-)(function* <E, R>(props: {
+export interface IServiceContinuationHistory<E, R> {
   db: IDb<typeof serviceChainDbConfig>;
   key: { systemId: string; serviceName: string };
-  submission: IServiceExternalContinuation;
-  producerLease: Effect.Effect<unknown, E, R>;
-  wake: () => Effect.Effect<unknown, E, R>;
   readPage: (page: {
     afterIndex: number;
     maxIndex: number;
@@ -75,7 +70,17 @@ export const admitExternalContinuation = Effect.fn(
     E,
     R
   >;
-}) {
+}
+
+export const admitExternalContinuation = Effect.fn(
+  'ServiceChain.admitExternalContinuation',
+)(function* <E, R>(
+  props: IServiceContinuationHistory<E, R> & {
+    submission: IServiceExternalContinuation;
+    producerLease: Effect.Effect<unknown, E, R>;
+    wake: () => Effect.Effect<unknown, E, R>;
+  },
+) {
   const { db, key } = props;
   const submission = yield* Schema.decodeUnknownEffect(
     Schema.toType(ServiceExternalContinuationSchema),
@@ -85,7 +90,7 @@ export const admitExternalContinuation = Effect.fn(
       prefix: 'Invalid external continuation',
     }),
   );
-  const { command, failure, parentServiceIndex } = submission;
+  const { command, parentServiceIndex } = submission;
   const pending = db
     .select()
     .from(externalOperationOutbox)
@@ -131,18 +136,31 @@ export const admitExternalContinuation = Effect.fn(
     );
     if (admitted !== undefined) return admitted;
   }
-  const row = db
-    .select()
-    .from(commands)
-    .where(eq(commands.id, command.id))
-    .get();
+  const { serviceIndex } = yield* readAdmittedExternalContinuation(
+    props,
+    command.id,
+    parentServiceIndex,
+    submission,
+  );
+  return { serviceIndex };
+});
+
+export const readAdmittedExternalContinuation = Effect.fn(
+  'ServiceChain.readAdmittedExternalContinuation',
+)(function* <E, R>(
+  { db, key, readPage }: IServiceContinuationHistory<E, R>,
+  id: `cmd_${string}`,
+  parentServiceIndex: number,
+  submission?: IServiceExternalContinuation,
+) {
+  const row = db.select().from(commands).where(eq(commands.id, id)).get();
   const retained =
     row === undefined
       ? yield* findPublishedExternalCommand(
-          command.id,
+          id,
           parentServiceIndex,
           db.select().from(finalizedPosition).get()?.compactedThroughIndex ?? 0,
-          props.readPage,
+          readPage,
         )
       : readServiceCommandOccurrence(row, key);
   const {
@@ -156,18 +174,19 @@ export const admitExternalContinuation = Effect.fn(
       'external-continuation-assignment-mismatch',
     );
   if (
-    !isEqual(command, retainedCommand) ||
-    !isEqual(failure, payloadFailure ?? null)
+    submission &&
+    (!isEqual(submission.command, retainedCommand) ||
+      !isEqual(submission.failure, payloadFailure ?? null))
   ) {
     return yield* makeZerospinError({
       code: 'external-continuation-content-conflict',
       extra: {
         serviceName: retainedCommand.serviceName,
         serviceVersion: retainedCommand.serviceVersion,
-        externalCommandId: command.id,
+        externalCommandId: id,
         serviceIndex,
       },
     });
   }
-  return { serviceIndex };
+  return { serviceIndex, serviceVersion: retainedCommand.serviceVersion };
 });

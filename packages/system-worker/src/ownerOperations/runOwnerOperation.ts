@@ -1,21 +1,17 @@
+import type { ICommandContinuationInput } from '@zerospin/core/contracts/buildCommandContinuation';
 import type { IOwnerRelease } from '@zerospin/core/system/ownerReleaseDeployment';
 import type { ISystemSpec } from '@zerospin/core/system/types';
 import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
-import type * as Schema from 'effect/Schema';
 
-import { callOwnerRelease } from './callOwnerRelease.js';
+import {
+  callOwnerRelease,
+  type ICommandContinuationCall,
+} from './callOwnerRelease.js';
 import { getEmittingSystemSpec } from './getEmittingSystemSpec.js';
-import type {
-  CommandContinuationResponseSchema,
-  ExternalContinuationResponseSchema,
-  OwnerOperationRequestSchema,
-} from './ownerOperationSchema.js';
+import type { CommandContinuationResponseSchema } from './ownerOperationSchema.js';
 
-type IOwnerOperationRequest = typeof OwnerOperationRequestSchema.Type;
-type IOwnerOperationReply =
-  | typeof CommandContinuationResponseSchema.Type
-  | typeof ExternalContinuationResponseSchema.Type;
+type IOwnerOperationReply = typeof CommandContinuationResponseSchema.Type;
 
 function matchesBranch(
   branch: { commandName: string; version: number } | undefined,
@@ -32,7 +28,7 @@ function matchesBranch(
 function checkOwnerOperationReply(
   spec: ISystemSpec,
   release: IOwnerRelease,
-  request: IOwnerOperationRequest,
+  request: ICommandContinuationInput,
   reply: IOwnerOperationReply,
 ): boolean {
   const version =
@@ -58,32 +54,12 @@ function checkOwnerOperationReply(
     }
   }
 
-  if (request._tag === 'ExternalContinuation') {
-    const { externalContractName, externalContractVersion, externalOutcome } =
-      request;
-    const external =
-      owner.contractVersions[externalContractName]?.[externalContractVersion]
-        ?.external;
-    if (
-      declaration.external[externalContractName] !== externalContractVersion ||
-      external === undefined
-    ) {
-      return false;
-    }
-    return matchesBranch(
-      externalOutcome._tag === 'Success'
-        ? external.onSuccess
-        : external.onFailure,
-      reply,
-    );
-  }
-
   const { recorded, outcome } = request;
   const continuation = recorded.continuation;
   if (
     continuation === undefined ||
     continuation.ownerVersion !== version ||
-    (reply !== null && (!('id' in reply) || reply.id !== continuation.id))
+    (reply !== null && reply.id !== continuation.id)
   ) {
     return false;
   }
@@ -119,19 +95,11 @@ function checkOwnerOperationReply(
   );
 }
 
-/** Run authored code on the pinned release and verify its follow-up against SystemSpec. */
+/** Map the ordinary command continuation on the emitting release and verify its declared branch. */
 export const runOwnerOperation = Effect.fn('runOwnerOperation')(function* <
-  A extends IOwnerOperationReply,
   E,
   R,
->(props: {
-  env: object;
-  release: IOwnerRelease;
-  request: IOwnerOperationRequest;
-  executionBuildId?: string;
-  local: Effect.Effect<A, E, R>;
-  response: Schema.Codec<A, unknown>;
-}) {
+>(props: ICommandContinuationCall<E, R>) {
   const { release, request } = props;
   const spec = yield* getEmittingSystemSpec(release);
   const reply = yield* callOwnerRelease(props);

@@ -533,11 +533,7 @@ export function constructExternalContract(
   definition: IExternalContractDefinition['definition'],
   implementation: Pick<
     IExternalContractDefinition,
-    | 'serviceApis'
-    | 'request'
-    | 'onSuccess'
-    | 'onFailure'
-    | 'retryUncertainRequests'
+    'serviceApis' | 'request' | 'onSuccess' | 'onFailure'
   >,
 ) {
   const aggregate = isAggregateExternalContractDefinition(definition);
@@ -565,20 +561,19 @@ export function constructExternalContract(
           }),
         ),
       ),
-      retryUncertainRequests: Schema.optionalKey(Schema.Literal(true)),
       request: Schema.declare((value: unknown) => typeof value === 'function'),
       onSuccess: continuation,
       onFailure: continuation,
     }),
     { onExcessProperty: 'error' },
   )(implementation);
-  const { commandName, version, payload, response, timeoutMs } = definition;
+  const { commandName, version, payload, response } = definition;
   return finishContractDefinition(
     aggregate
       ? defineAggregateContract(commandName)
       : defineServiceContract(commandName),
     { models: {}, operations: {}, failures: {}, version, payload },
-    { definition, response, timeoutMs, ...implementation },
+    { definition, response, ...implementation },
   );
 }
 

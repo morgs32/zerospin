@@ -43,7 +43,6 @@ import {
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { bindReleaseRepo } from '../ownerOperations/bindReleaseRepoNamespace.js';
 import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
-import { CommandContinuationResponseSchema } from '../ownerOperations/ownerOperationSchema.js';
 import { getServiceVersionChain } from '../ownerOperations/releaseRepoNamespaces.js';
 import { runOwnerOperation } from '../ownerOperations/runOwnerOperation.js';
 import { validateReleaseAdmission } from '../ownerOperations/validateReleaseAdmission.js';
@@ -488,11 +487,7 @@ export class ServiceChain
                     serviceName: this.key.serviceName,
                     serviceVersion: prepared.ownerVersion,
                   },
-                  request: {
-                    _tag: 'CommandContinuation',
-                    recorded,
-                    outcome,
-                  },
+                  request: { recorded, outcome },
                   local: Effect.gen({ self: this }, function* () {
                     const config = readAuthoredWorkerConfig();
                     const release =
@@ -510,7 +505,6 @@ export class ServiceChain
                       buildCommandContinuation(release, { recorded, outcome }),
                     ).pipe(Effect.provideContext(context));
                   }),
-                  response: CommandContinuationResponseSchema,
                 });
         if (continuation !== null && continuation.id !== prepared?.id) {
           return yield* makeZerospinError('command-continuation-id-mismatch');
@@ -908,10 +902,12 @@ export class ServiceChain
   /** The administrative caller drives the admitted command and its external continuations. */
   async executeDirectSystemCommand(props: {
     command: typeof DirectSystemServiceCommandSchema.Type;
+    callerLifetime?: ReadableStream<Uint8Array>;
   }) {
     return runWorkerPromise(
       executeDirectSystemCommand({
         admission: this.#admitDirectSystemCommand(props.command),
+        callerLifetime: props.callerLifetime,
         db: this.db,
         key: this.key,
         executeCommandOutbox: this.#executeCommandOutbox,

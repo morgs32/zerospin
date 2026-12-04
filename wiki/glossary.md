@@ -479,7 +479,7 @@ are separate from those functions' behavior.
 
 The portable JSON facts of an authored declaration. Each contract release owns a
 complete singular spec: name/version, payload, contract claims, failures, result,
-read models, operations and external response/timeout metadata. Runtime lineage,
+read models, operations and external response codecs and declared read dependencies. Runtime lineage,
 programs, authentication, authorization and executable codec/adapter bodies are
 outside those facts. Exact equality protects declared metadata, not executable
 behavior.
@@ -896,12 +896,12 @@ schedules background progress. Its completion proves neither external observatio
 recording nor admitted-command execution. A local `drain(...)` Effect awaits the
 requested delivery and acknowledgement, honoring the queue's numeric bound or
 captured fanout tip. Both methods are lazy until run. Queue construction registers
-recovery without starting work. The external-operation queue exposes `wake`;
+recovery without starting work. Invocation dispatch exposes `wake`;
 outbox and fanout queues also expose awaited `drain`. Fanout delivery remains
 queue-owned when a caller stops waiting. Alarm registrations retain their own
 completion semantics so delivery failures remain visible to the recovery registry.
 
-- [`makeExternalOperationQueue.ts`](../packages/system-worker/src/externalOperations/makeExternalOperationQueue.ts) — schedules independent external requests and reconciles pending-work recovery.
+- [`makeInvocationDispatch.ts`](../packages/system-worker/src/externalOperations/makeInvocationDispatch.ts) — dispatches each release’s assignments in enqueue order.
 - [`makeOutboxQueue.ts`](../packages/system-worker/src/makeOutboxQueue/makeOutboxQueue.ts), [`makeFanoutQueue.ts`](../packages/system-worker/src/makeFanoutQueue/makeFanoutQueue.ts) — separate background wake from awaited delivery.
 
 ## command chain
@@ -1119,7 +1119,7 @@ Aggregate and service snapshot reconciliation use a Node identity and contiguous
 
 ## aggregate and service Repos
 
-Release-specific canonical resource and result owners. AggregateVersionRepo and ServiceVersionRepo evaluate their own authored guards/programs and commit each original or replay result with its operations and checkpoint. Original evaluation freezes external operations; AggregateChain and ServiceChain alone start their requests. Selected actor and agent Repos apply those retained operations without reexecuting authored programs and own projection resources/progress/complete pending publication. Their Chains own selected histories and sockets; only Actor Chains own private producer completion.
+Release-specific canonical resource and result owners. AggregateVersionRepo and ServiceVersionRepo evaluate their own authored guards/programs and commit each original or replay result with its operations and checkpoint. Original evaluation freezes external operations. AggregateChain and ServiceChain assign them to the pinned AggregateVersionRepo or ServiceVersionRepo, which executes and recovers the request. Selected actor and agent Repos apply those retained operations without reexecuting authored programs and own projection resources/progress/complete pending publication. Their Chains own selected histories and sockets; only Actor Chains own private producer completion.
 
 - [`materializeCommandTx.ts`](../packages/system-worker/src/AggregateVersionRepo/materializeCommandTx.ts) — owns atomic aggregate materialization.
 - [`materializeCommandTx.ts`](../packages/owner-release-worker/src/ServiceVersionRepo/materializeCommandTx.ts) — owns service materialization.
@@ -1169,7 +1169,7 @@ AC and SC assign one shared admission order per aggregate or service. Each Chain
 
 ## original execution
 
-Evaluation of an admitted command by the version retained on the command. Before evaluating command n, that version replays through n - 1. Only original evaluation freezes external operations. AggregateChain runs Aggregate requests after atomically retaining `commands.outcome` and complete pending requests; ServiceChain runs Service requests after retaining its first original outcome and complete pending requests. Neither VersionRepo runs external requests. A lost acknowledgement recovers its committed final command and does not evaluate the program again.
+Evaluation of an admitted command by the release addressed on the command. The release replays through the preceding position before evaluating the command. Original execution freezes outgoing external operations. AggregateChain or ServiceChain retains its original outcome and assigns each invocation to that release’s VersionRepo.
 
 ## command replay
 
@@ -1455,10 +1455,7 @@ without evaluation or resampling time. Projection Repos apply model operations o
 
 ## external outcome
 
-The immutable first observation of an external request, retained as `{ _tag: 'Success', success, recordedAt }` or `{ _tag: 'Failure', failure, recordedAt }`. `success` is encoded with the originating contract's response codec in storage and decoded before authored continuation evaluation. `failure` is a distinct public `ExternalRequestFailure`, meaning the request stopped without a usable response; the remote operation may have succeeded. `null` outside this union means no external observation. JSON-null success remains an explicit success object. Either recorded branch atomically enqueues a continuation, and retries preserve its first recording time. Handling external failure can commit model changes and a successful command outcome.
-
-- [`ExternalOutcomeSchema.ts`](../packages/core/src/contracts/ExternalOutcomeSchema.ts) — defines the recorded observation and distinct external request failure.
-- [`makeExternalOperationQueue.ts`](../packages/system-worker/src/externalOperations/makeExternalOperationQueue.ts) — runs requests and delegates atomic observation/admission to the containing Chain.
+The first durably recorded observation of an external request on its pinned AggregateVersionRepo or ServiceVersionRepo. It contains the observation time and either a usable response or an external request failure. The provider may have completed a write even when the request failed to return a usable response.
 
 ## main-thread session database
 
@@ -1570,7 +1567,7 @@ The singleton `serviceSessionMetadata` retains `lastSessionIndex`, `afterNodeInd
 
 ## Chain admission position and Node producer binding
 
-Each AggregateChain/ServiceChain retains one logical admission position independently of command rows. Every ordinary or external-observation append advances it in the retention transaction, sharing dense `aggregateIndex`/`serviceIndex` order. A `nodeId` producer row freezes owner release, Session name, Actor name/version and complete encoded claims, plus `lastPushIndex`. For each command, the Chain verifies the derived canonical ID and binding. A covered position returns the submitted `{ id, pushIndex }` from the producer checkpoint. A gap reports `node-admission-index-mismatch` with `expectedPushIndex`. For the next position, the Chain validates fresh admission and rechecks producer progress in the transaction that appends the command and advances both checkpoints. An ordered batch commits together. Agent Nodes retry using the Chain's locally installed `agentVersion` and the command's `pushIndex`.
+Each AggregateChain/ServiceChain retains one logical admission position independently of command rows. Every admitted command advances it in the retention transaction, sharing dense `aggregateIndex`/`serviceIndex` order. A `nodeId` producer row freezes owner release, Session name, Actor name/version and complete encoded claims, plus `lastPushIndex`. For each command, the Chain verifies the derived canonical ID and binding. A covered position returns the submitted `{ id, pushIndex }` from the producer checkpoint. A gap reports `node-admission-index-mismatch` with `expectedPushIndex`. For the next position, the Chain validates fresh admission and rechecks producer progress in the transaction that appends the command and advances both checkpoints. An ordered batch commits together. Agent Nodes retry using the Chain's locally installed `agentVersion` and the command's `pushIndex`.
 
 In local development, a connected Node registers that binding at `lastPushIndex: 0` before installing its initial baseline. A transition recorded by the local CLI and returned by authenticated discovery identifies a replaced System history. The browser parks the previous database and journal, then opens a new producer. A missing binding alone leaves saved commands intact. The local admission fence refuses an unregistered Actor command. Remote and production Systems retain their existing admission behavior.
 
@@ -2019,32 +2016,7 @@ unresolved original payloads against the updated baseline.
 
 ## external contract
 
-An exact pure browser-safe definition made with `defineAggregateExternalContract`
-or `defineServiceExternalContract`, paired with a same-family backend implementation
-made with `makeAggregateExternalContractRelease(definition, implementation)` or its service
-equivalent. The definition owns name, version, payload/response codecs, timeout and
-`.externalOperation`. The implementation supplies `request`, continuation guard,
-program and read/operation permissions; it retains the exact definition through
-`external.definition`. Matching names do not confer that authority.
-
-The backend `request({ payload })` performs opaque external work. Its result is
-checked by the definition's response codec. `executeExternalRequest` permits
-suspension and contributes no command operations; `encodeExternalResponse` checks
-the response and `makeExternalOutcome` records usable response or request failure.
-AggregateChain and ServiceChain retain the first observation on
-`externalOperationOutbox`. The emitting release maps the frozen input and
-observation into the ordinary continuation payload. The Chain admits that
-command and deletes the pending row atomically. Its own program and result
-follow the ordinary contract.
-
-Authors own request retries, remote idempotency and reconciliation. A recorded
-request failure reaches the continuation and establishes no remote-effect failure.
-Successful JSON null remains explicit. Work with no recorded outcome is recoverable;
-recorded command delivery never restarts the request. Browser sessions neither
-supply nor receive external observations.
-
-- [`makeAggregateExternalContractRelease.ts`](../packages/core/src/contracts/make/makeAggregateExternalContractRelease.ts), [`makeServiceExternalContractRelease.ts`](../packages/core/src/contracts/make/makeServiceExternalContractRelease.ts) — bind exact pure definitions to backend requests and continuations.
-- [`makeExternalOperationQueue.ts`](../packages/system-worker/src/externalOperations/makeExternalOperationQueue.ts) — wakes independent pending requests while each Chain's command outbox owns admitted-command execution.
+A versioned declaration of a repeat-safe external request, its payload and response, and the ordinary commands that handle success and failure. The pinned release supplies the request implementation, including its retry schedule and deadlines, and synchronous functions that map the frozen input and recorded external outcome to continuation payloads.
 
 ## command operation continuation
 
@@ -2065,61 +2037,18 @@ guard or program is the continuation command’s own outcome.
 
 ## external operation
 
-A deferred payload-only invocation recorded through an external declaration's
-`.externalOperation` operation definition. Optimistic evaluation checks the complete batch
-without producing external work. Original canonical preparation resolves the exact
-local backend implementation and creates a prepared external operation containing
-the frozen payload, external contract name and version, stable external command ID, authored
-operation index, and emitting release version. AggregateChain's complete pending request has six
-required fields: `externalCommandId`, `externalContractName`,
-`externalContractVersion`, `payload`, immediate `originCommandId` and original `aggregateVersion`.
-ServiceChain's pending request has the same six required fields with original
-`serviceVersion` instead of `aggregateVersion`. Neither pending table retains
-`initiatingCommandId`, `operationIndex` or a composite lineage index. Aggregate and Service
-execution-operation members derive parent context from their command and bound
-executing release instead of repeating it. Replay drops external descriptions; model indexes
-remain sparse.
-
-AggregateChain retains only complete pending requests in externalOperationOutbox
-alongside commands.outcome. ServiceChain likewise retains its first original
-commands.outcome and complete pending requests, without retained operation history.
-Both families publish and retain model/frozen external members in one ordered compact
-`operations` union. Service publication/history/fanout retains the full admitted
-`IEvaluatedServiceCommand`, including canonical `id` and original `serviceVersion`.
-Complete retained evaluated commands recover exact original replies after
-publication deletion. Each admission Chain selects `operationName: 'external'`
-members and omits the discriminator and `operationIndex` from pending-request rows.
-It supplies `originCommandId` from parent `id` and `aggregateVersion` or `serviceVersion`
-from the admitted command's bound original release. The pending row's
-`externalCommandId` remains unique; shared prepared descriptions and full
-VersionChain history retain parent context and sparse `operationIndex`. Original
-receipt commits `commands.outcome` with these requests atomically; equal retained
-outcome retries return before insertion and cannot recreate settled work. The
-admission Chain runs requests and records the first observation on the pending
-row. The pinned emitting Worker builds the ordinary continuation. Admission at
-the next position and pending deletion commit together. Missing work makes late
-callbacks no-ops. The ordinary continuation owns its own execution and
-`outcome`. Exact request code must remain available while work is pending.
-
-- [`externalOperation.ts`](../packages/system-worker/src/externalOperations/externalOperation.ts) — portable frozen invocation schemas with immediate parent ID and emitting version.
-- [`recordExternalOutcomeAndAdmitCommandTx.ts`](../packages/system-worker/src/ServiceChain/recordExternalOutcomeAndAdmitCommandTx.ts) — records the first observation, then commits Service continuation admission and request deletion together.
+A deferred request emitted through a declared external contract. Original execution freezes its payload and identity. AggregateChain or ServiceChain assigns it an enqueueIndex for the addressed release and dispatches it to the pinned AggregateVersionRepo or ServiceVersionRepo, which owns execution and recovery.
 
 ## external continuation
 
-An ordinary System command selected by the first recorded `externalOutcome` of
-a pending external request. The pinned emitting release maps the frozen outgoing
-payload and response or failure. The originating Chain admits the command with
-the pending request's stable ID and original owner version, then deletes that
-pending row in the same transaction. A construction failure admits the selected
-contract with a null payload and the public failure. Each release evaluates or
-replays through that position using the resulting ordinary command.
+The ordinary System command derived from a pending external invocation’s first recorded outcome under the pinned release. Its command ID is the externalCommandId. Exact redelivery to AggregateChain or ServiceChain recovers its original Chain position. A different command or payload construction failure under the same ID is a content conflict.
 
 ## evaluated command
 
 `IEvaluatedAggregateCommand` and `IEvaluatedServiceCommand` are the full admitted Aggregate
 and Service commands with canonical `id`,
 non-null release-local `outcome`, `dispositionChainHash` and ordered `operations`.
-Each retains encoded payload, external observation, contract version, Aggregate or Service
+Each retains encoded payload, any payload construction failure, contract version, Aggregate or Service
 identity, original `aggregateVersion` or `serviceVersion`, scalar Origin and its
 applicable flat provenance, and `aggregateIndex` or `serviceIndex`. The bound VersionRepo/VersionChain identifies
 the evaluating release; replay never overwrites the original admission release.
@@ -2161,10 +2090,7 @@ output: one ordered compact `operations` union in both families. Aggregate origi
 and fanout use the same full `IEvaluatedAggregateCommand` representation. Service uses its
 corresponding full `IEvaluatedServiceCommand` at the same boundaries. There is no separate
 admission-Chain output queue or reverse confirmation.
-externalOperationOutbox belongs to each admission Chain. The first observation
-transaction directly admits the external command and deletes its pending request;
-no observed-command outbox or FIFO allocator remains. Failure preserves pending
-work and alarm recovery; successful admission does not establish continuation execution.
+AggregateChain and ServiceChain retain each frozen assignment through durable enqueue acknowledgement and continuation admission. The pinned AggregateVersionRepo or ServiceVersionRepo retains the stored continuation through acknowledgement of its Chain position. The admitted command then has its own execution and outcome.
 
 Browser `stagedCommandOutbox` selects unresolved local commands without Node coordinates. Recording a minimal retention reply stops handoff while keeping the local overlay until a covering Node view installs. The in-memory overlay belongs to that session; connected browser and Standalone sessions also attempt synchronous staged-command journal writes for recovery after closure. Receiving Nodes retain their independent persistent browser SQLite history.
 
@@ -2288,7 +2214,7 @@ keeping both values private to their own calls.
 
 ## ordinary and recorded-continuation admission
 
-Ordinary aggregate and service ingress decodes a complete page once and processes commands in order in one synchronous transaction. Exact retained retries recover before fresh declaration/claims/payload checks. New ordinary inputs require the current owner and actor allowance. AggregateChain records/adopts the observation from its own pending external operation atomically. ServiceChain also records/adopts directly from its frozen pending operation in that local transaction. Missing work makes late callbacks no-ops. It does not borrow the actor's ordinary browser allowlist. System commands carry scalar `kind: 'system'`. External admission stamps the claims-free External variant from exact pending work, including its immediate `originCommandId`, without rerunning the initiating program.
+Ordinary aggregate and service ingress decodes a complete page once and processes commands in order in one synchronous transaction. Exact retained retries recover before fresh declaration/claims/payload checks. New ordinary inputs require the current owner and actor allowance. The pinned AggregateVersionRepo or ServiceVersionRepo submits its stored ordinary System command and any payload construction failure to the originating Chain. The Chain validates its pending assignment and admits the command at the next position. Retained or published history supplies the original position for exact redelivery and the evidence for a content conflict.
 
 ## transport retry and durable redelivery
 

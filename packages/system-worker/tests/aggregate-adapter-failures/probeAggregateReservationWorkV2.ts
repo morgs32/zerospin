@@ -24,7 +24,6 @@ const probeAggregateReservationWorkDefinitionV2 =
     version: 2,
     payload: {
       reservationId: primitives.id({ abbreviation: 'rsv' }),
-      finalizer: primitives.boolean(),
     },
     response: Schema.Unknown,
   });

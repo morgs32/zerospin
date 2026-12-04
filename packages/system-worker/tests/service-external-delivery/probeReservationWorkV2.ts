@@ -38,12 +38,10 @@ const probeReservationWorkDefinitionV2 = defineServiceExternalContract({
   payload: {
     reservationId: primitives.id({ abbreviation: 'rsv' }),
     mode: primitives.enum({
-      values: ['success', 'failure', 'invalid-response', 'timeout'],
+      values: ['success', 'failure', 'invalid-response'],
     }),
-    finalizer: primitives.boolean(),
   },
   response: Schema.Unknown,
-  timeoutMs: 500,
 });
 
 export const probeReservationWorkV2 = makeServiceExternalContractRelease(

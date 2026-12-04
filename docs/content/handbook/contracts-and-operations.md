@@ -85,8 +85,8 @@ contract or recording its operation does not grant an invocation path.
 ## Version identity and historical decoding
 
 Each contract release owns complete immutable portable metadata: its name/version,
-singular payload shape, claims, failures, result, readable models, operations and
-external response/timeout facts. Runtime `previous`/`next` and executable callback
+singular payload shape, claims, failures, result, readable models, operations,
+external response codecs and declared read dependencies. Runtime `previous`/`next` and executable callback
 bodies are not serialized. An upgrade changes the declaration; payload adapters
 validate the source and every intermediate decoded value during replay. Ordinary
 upgrades inherit omitted declaration fields and patch payload/model maps by key
@@ -165,9 +165,9 @@ map; composition and original preparation verify that binding. Durable destinati
 its execution and retained `outcome`.
 
 Declare provider work with browser-safe `defineAggregateExternalContract` or
-`defineServiceExternalContract`. The pure definition owns payload/response codecs,
-timeout and `.externalOperation`. The backend consumes the same object with
-`makeAggregateExternalContractRelease(definition, { request, program, ... })` or the service
+`defineServiceExternalContract`. The pure definition owns the payload and response codecs
+and `.externalOperation`. The backend consumes the same object with
+`makeAggregateExternalContractRelease(definition, { request, onSuccess, onFailure })` or the service
 equivalent. Keep provider callbacks, credentials, Layers and recorded continuation
 models outside browser modules. Each emitted definition must resolve to its exact
 same-family implementation in the originating release's `external` map; Actor

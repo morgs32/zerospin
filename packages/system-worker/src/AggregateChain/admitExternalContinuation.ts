@@ -60,14 +60,9 @@ const admitPendingContinuationTx = makeTx(
   return { aggregateIndex: admitted.aggregateIndex };
 });
 
-export const admitExternalContinuation = Effect.fn(
-  'AggregateChain.admitExternalContinuation',
-)(function* <E, R>(props: {
+export interface IAggregateContinuationHistory<E, R> {
   db: IDb<typeof aggregateChainDbConfig>;
   key: { systemId: string; aggregateName: string; aggregateId: string };
-  submission: IAggregateExternalContinuation;
-  producerLease: Effect.Effect<unknown, E, R>;
-  wake: () => Effect.Effect<unknown, E, R>;
   readPage: (page: {
     afterIndex: number;
     maxIndex: number;
@@ -76,7 +71,17 @@ export const admitExternalContinuation = Effect.fn(
     E,
     R
   >;
-}) {
+}
+
+export const admitExternalContinuation = Effect.fn(
+  'AggregateChain.admitExternalContinuation',
+)(function* <E, R>(
+  props: IAggregateContinuationHistory<E, R> & {
+    submission: IAggregateExternalContinuation;
+    producerLease: Effect.Effect<unknown, E, R>;
+    wake: () => Effect.Effect<unknown, E, R>;
+  },
+) {
   const { db, key } = props;
   const submission = yield* Schema.decodeUnknownEffect(
     Schema.toType(AggregateExternalContinuationSchema),
@@ -86,7 +91,7 @@ export const admitExternalContinuation = Effect.fn(
       prefix: 'Invalid external continuation',
     }),
   );
-  const { command, failure, parentAggregateIndex } = submission;
+  const { command, parentAggregateIndex } = submission;
   const pending = db
     .select()
     .from(externalOperationOutbox)
@@ -133,18 +138,31 @@ export const admitExternalContinuation = Effect.fn(
     );
     if (admitted !== undefined) return admitted;
   }
-  const row = db
-    .select()
-    .from(commands)
-    .where(eq(commands.id, command.id))
-    .get();
+  const { aggregateIndex } = yield* readAdmittedExternalContinuation(
+    props,
+    command.id,
+    parentAggregateIndex,
+    submission,
+  );
+  return { aggregateIndex };
+});
+
+export const readAdmittedExternalContinuation = Effect.fn(
+  'AggregateChain.readAdmittedExternalContinuation',
+)(function* <E, R>(
+  { db, key, readPage }: IAggregateContinuationHistory<E, R>,
+  id: `cmd_${string}`,
+  parentAggregateIndex: number,
+  submission?: IAggregateExternalContinuation,
+) {
+  const row = db.select().from(commands).where(eq(commands.id, id)).get();
   const retained =
     row === undefined
       ? yield* findPublishedExternalCommand(
-          command.id,
+          id,
           parentAggregateIndex,
           db.select().from(commandProgress).get()?.compactedThroughIndex ?? 0,
-          props.readPage,
+          readPage,
         )
       : readAdmittedAggregateCommand(row, key);
   const {
@@ -158,8 +176,9 @@ export const admitExternalContinuation = Effect.fn(
       'external-continuation-assignment-mismatch',
     );
   if (
-    !isEqual(command, retainedCommand) ||
-    !isEqual(failure, payloadFailure ?? null)
+    submission &&
+    (!isEqual(submission.command, retainedCommand) ||
+      !isEqual(submission.failure, payloadFailure ?? null))
   ) {
     return yield* makeZerospinError({
       code: 'external-continuation-content-conflict',
@@ -167,10 +186,10 @@ export const admitExternalContinuation = Effect.fn(
         aggregateName: retainedCommand.aggregateName,
         aggregateVersion: retainedCommand.aggregateVersion,
         aggregateId: retainedCommand.aggregateId,
-        externalCommandId: command.id,
+        externalCommandId: id,
         aggregateIndex,
       },
     });
   }
-  return { aggregateIndex };
+  return { aggregateIndex, aggregateVersion: retainedCommand.aggregateVersion };
 });

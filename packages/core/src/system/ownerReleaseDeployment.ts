@@ -5,7 +5,7 @@ import { VersionSchema } from '../declaration/VersionSchema.ts';
 import { sha256 } from '../utils/sha256.ts';
 
 /** Fixed storage for pinned external invocations and their original continuation commands. */
-export const SYSTEM_WORKER_STORAGE_LAYOUT = 'pinned-external-invocations-v2';
+export const SYSTEM_WORKER_STORAGE_LAYOUT = 'pinned-external-invocations-v3';
 export const OWNER_RELEASE_BINDING_PREFIX = 'ZEROSPIN_RELEASE_';
 export const VERIFY_OWNER_RELEASE_BINDING_PATH =
   '/__zerospin/verify-owner-release-binding';

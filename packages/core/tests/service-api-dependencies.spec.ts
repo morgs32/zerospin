@@ -80,7 +80,7 @@ it.effect(
           method: 'findUsername',
         },
       ]);
-      const response = yield* executeExternalRequest({
+      const observation = yield* executeExternalRequest({
         external: lookup.external,
         payload: {},
         readServiceApi: (alias, release, name, input) => {
@@ -95,7 +95,7 @@ it.effect(
           );
         },
       });
-      expect(response).toBe('morgan');
+      expect(observation).toMatchObject({ _tag: 'Success', success: 'morgan' });
     }),
 );
 

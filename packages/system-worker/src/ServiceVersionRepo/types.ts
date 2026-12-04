@@ -11,6 +11,7 @@ import type { IRpcEnvelope } from '@zerospin/logger';
 import type { RpcTarget } from 'cloudflare:workers';
 
 import type {
+  ServiceExternalContinuationSchema,
   ServiceInvocation,
   IEnqueueAcknowledgement,
   IInvocationInspection,
@@ -45,7 +46,12 @@ export interface IServiceOriginalCommandReceiver {
 export interface IServiceVersionRepo {
   inspectInvocation(
     externalCommandId: string,
-  ): Promise<IRpcEnvelope<IInvocationInspection, IZerospinErrorJson>>;
+  ): Promise<
+    IRpcEnvelope<
+      IInvocationInspection<typeof ServiceExternalContinuationSchema.Type>,
+      IZerospinErrorJson
+    >
+  >;
   enqueueInvocation(
     input: typeof ServiceInvocation.Type,
   ): Promise<IRpcEnvelope<IEnqueueAcknowledgement, IZerospinErrorJson>>;

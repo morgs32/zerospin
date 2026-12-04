@@ -22,7 +22,7 @@ requires explicit authorization covering the affected stored history; a
 pre-release label is not that authorization.
 
 Each contract release owns complete singular portable facts: payload, claims,
-failures, result, read models, operations and external response/timeout metadata.
+failures, result, read models, operations and external response codecs and declared read dependencies.
 Aggregate, Service and Agent Release factories retain native declarations.
 `makeSystemSpec` compiles their detached portable metadata after System validation
 and contract-lineage finalization. Public session locks still contain
@@ -139,8 +139,8 @@ least one registered release's actual contract lineage.
 ## External request versions
 
 Declare each external request version with its exact pure definition and
-backend implementation. The definition owns the payload, response codec and
-timeout. The pinned emitting release interprets the retained observation with
+backend implementation. The definition owns the payload and response codecs.
+The pinned emitting release interprets the retained observation with
 that declaration and encodes an ordinary continuation. To evolve the authored
 continuation payload, upgrade the ordinary contract and supply its payload
 adapters. Replay reads ordinary command history and produces no provider work.
@@ -179,7 +179,7 @@ contract. Completed releases retain that owner definition as `definition`.
 System construction and original preparation both resolve and check those objects;
 portable family/name/version facts do not reconstruct authority. Rebind operation definitions
 when changing a destination contract or release. Pure external definitions retain
-payload/response codecs and timeout independently of provider code. Replace their
+payload and response codecs independently of provider code. Replace their
 external operation definitions and the exact same-family backend implementation in the owner
 release together; matching names cannot substitute for definition identity.
 

@@ -12,6 +12,7 @@ import type { RpcTarget } from 'cloudflare:workers';
 import type { IAdmittedAggregateCommand } from '../AggregateChain/types.js';
 import type { IEvaluatedAggregateCommand } from '../AggregateVersionChain/evaluatedAggregateCommand.js';
 import type {
+  AggregateExternalContinuationSchema,
   AggregateInvocation,
   IEnqueueAcknowledgement,
   IInvocationInspection,
@@ -35,7 +36,12 @@ export type IAggregateOriginalCommandSubscriber = RpcTarget & {
 export interface IAggregateVersionRepo {
   inspectInvocation(
     externalCommandId: string,
-  ): Promise<IRpcEnvelope<IInvocationInspection, IZerospinErrorJson>>;
+  ): Promise<
+    IRpcEnvelope<
+      IInvocationInspection<typeof AggregateExternalContinuationSchema.Type>,
+      IZerospinErrorJson
+    >
+  >;
   enqueueInvocation(
     input: typeof AggregateInvocation.Type,
   ): Promise<IRpcEnvelope<IEnqueueAcknowledgement, IZerospinErrorJson>>;

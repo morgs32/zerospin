@@ -65,7 +65,7 @@ export function configureOwnerReleaseRuntime(
       ) {
         throw new Error('Service build must belong to the configured release');
       }
-      // External rows retain the source ID. Canonical adoption removes its local index lookup.
+      // An external invocation pins a Service release and carries no execution build ID.
       if (Object.keys(build.external).length !== 0) {
         throw new Error('service-build-external-operations-unsupported');
       }

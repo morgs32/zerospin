@@ -5,10 +5,7 @@ import {
   isServiceExternalContractDefinition,
   type IServiceExternalContractDefinition,
 } from '../defineServiceExternalContract.ts';
-import type {
-  IExternalContractDefinition,
-  IExternalReleaseImplementation,
-} from '../externalContract.ts';
+import type { IExternalReleaseImplementation } from '../externalContract.ts';
 import type { IServiceApiDependencies } from '../serviceApiDependencies.ts';
 import type { IContractRelease, IServiceContractRelease } from '../types.ts';
 
@@ -54,15 +51,7 @@ export function makeServiceExternalContractRelease<
   return readConstructedContract<
     IServiceContractRelease<
       Omit<IContractRelease<NAME, Readonly<PAYLOAD>, VERSION>, 'external'> & {
-        readonly external: Omit<
-          IExternalContractDefinition,
-          | 'serviceApis'
-          | 'definition'
-          | 'response'
-          | 'request'
-          | 'onSuccess'
-          | 'onFailure'
-        > & {
+        readonly external: {
           readonly serviceApis?: DEPENDENCIES;
           readonly definition: typeof definition;
           readonly response: RESPONSE;

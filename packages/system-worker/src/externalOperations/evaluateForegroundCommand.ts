@@ -25,39 +25,72 @@ export function evaluateForegroundCommand<C, E, R, SE, SR>(
     externalCommandId: `cmd_${string}`,
     parent: C,
   ) => Effect.Effect<C, SE, SR>,
-): Effect.Effect<ICommandOutcome, E | SE, R | SR> {
-  return Effect.gen(function* () {
-    const evaluated = yield* evaluate(command);
-    const external = evaluated.operations.filter(
-      operation => operation.operationName === 'external',
-    );
-    yield* Effect.forEach(
-      external,
-      operation =>
-        settle(operation.externalCommandId, command).pipe(
-          Effect.flatMap(child =>
-            evaluateForegroundCommand(child, evaluate, settle),
+  callerLifetime?: ReadableStream<Uint8Array>,
+) {
+  const evaluateTree = (
+    command: C,
+  ): Effect.Effect<ICommandOutcome, E | SE, R | SR> =>
+    Effect.gen(function* () {
+      const evaluated = yield* evaluate(command);
+      const external = evaluated.operations.filter(
+        operation => operation.operationName === 'external',
+      );
+      yield* Effect.forEach(
+        external,
+        operation =>
+          Effect.flatMap(
+            settle(operation.externalCommandId, command),
+            evaluateTree,
           ),
+        { concurrency: 'unbounded', discard: true },
+      );
+      return evaluated.outcome;
+    });
+  if (callerLifetime === undefined) return evaluateTree(command);
+  return Effect.acquireUseRelease(
+    Effect.sync(() => callerLifetime.getReader()),
+    reader => {
+      const disconnected = Effect.tryPromise(() => reader.read()).pipe(
+        Effect.repeat({ until: read => read.done === true }),
+        Effect.ignore,
+        Effect.andThen(() =>
+          Effect.fail(makeZerospinError('foreground-caller-disconnected')),
         ),
-      { concurrency: 'unbounded', discard: true },
-    );
-    return evaluated.outcome;
-  });
+      );
+      return Effect.raceFirst(disconnected, evaluateTree(command));
+    },
+    reader =>
+      Effect.tryPromise(() => reader.cancel()).pipe(
+        Effect.ignore,
+        Effect.ensuring(Effect.sync(() => reader.releaseLock())),
+      ),
+  );
 }
 
 /** An existing Chain command with this ID can differ from the executor's stored submission. */
 export const awaitInvocationDelivery = Effect.fn(
   'Chain.awaitInvocationDelivery',
-)(function* <E, R>(
-  pendingAssignment: () => boolean,
-  inspect: Effect.Effect<IInvocationInspection, E, R>,
+)(function* <Submission, E, R>(
+  readAssignment: () =>
+    | { enqueueIndex: number; continuationAdmitted: boolean }
+    | undefined,
+  inspect: Effect.Effect<IInvocationInspection<Submission>, E, R>,
 ) {
   while (true) {
-    // Read the handoff first: an empty executor row also occurs before enqueue.
-    const pending = pendingAssignment();
-    const { invocation } = yield* inspect;
+    // Read the Chain first so the executor inspection is at least as recent.
+    const assignment = readAssignment();
+    const { invocation, acknowledgedEnqueueIndex } = yield* inspect;
     if (invocation?.conflict) return yield* Effect.fail(invocation.conflict);
-    if (!pending && invocation === null) return;
+    // A competing callback can be admitted before this assignment reaches the repo.
+    if (
+      assignment === undefined ||
+      (assignment.continuationAdmitted &&
+        acknowledgedEnqueueIndex >= assignment.enqueueIndex)
+    ) {
+      if (invocation === null) return;
+      // The Chain can verify its admission while the repo still awaits a reply.
+      if (invocation.submission !== null) return invocation.submission;
+    }
     yield* Effect.sleep('100 millis');
   }
 });

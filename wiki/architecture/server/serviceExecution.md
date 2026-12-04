@@ -1,9 +1,9 @@
 ---
 title: Service Command Execution
-updated: 2026-11-22
+updated: 2026-12-04
 sources:
   - path: packages/system-worker/src/ServiceChain/ServiceChain.ts
-    sha: 2b54dd9b09f202af34655f95e9ed55988fea950b
+    sha: 8509828ebbf66c757307683035577e3f28590bfa
     lines: 150-846
   - path: packages/system-worker/src/ServiceChain/readPendingServiceCommand.ts
     sha: d4f2b7be266794dd2c9044d793a968f163e6c4f4
@@ -21,20 +21,20 @@ sources:
     sha: 9dcdc5a1a32fa089101ad7b6dd719ae282d72c22
     lines: 1-43
   - path: packages/system-worker/src/ServiceChain/recordOriginalCommandOutcomeTx.ts
-    sha: 3025b872742349cf9f043c302a135d802c6fd5ba
+    sha: a7027d2037e1643020b1f9cdbf3c1363a52690e7
     lines: 1-142
   - path: packages/system-worker/src/makeOutboxQueue/makeOutboxQueue.ts
     sha: 1d88a6f82c5b13ea85492cd7b951f84b4f61c060
     lines: 1-349
-  - path: packages/system-worker/src/externalOperations/makeExternalOperationQueue.ts
-    sha: 20fa32610b963d447480768c090bfde3a413d386
-    lines: 35-104
+  - path: packages/system-worker/src/externalOperations/makeInvocationDispatch.ts
+    sha: 7008eab5ec9dafab1d3f69be79aa57e731e07e04
+    lines: 1-129
   - path: packages/core/src/contracts/externalExecution/executeExternalRequest.ts
-    sha: 11e9c2e28faa138b3dff424fb40e9c4b45bcd167
+    sha: 6fbe146b858fa4254a5350ab1e01d8386502d45c
     lines: 1-24
-  - path: packages/system-worker/src/ServiceChain/recordExternalOutcomeAndAdmitCommandTx.ts
-    sha: 54ed682607960a55b93196b20e121af661737b7c
-    lines: 27-114
+  - path: packages/system-worker/src/ServiceChain/admitExternalContinuation.ts
+    sha: 8b656095558562323aeec91daa0674f3aa805540
+    lines: 1-191
   - path: packages/owner-release-worker/src/ServiceVersionRepo/utils/resolveServiceExecution.ts
     sha: abdf5a5e3a8db5f6aab959be240e0fe85ffff07e
     lines: 1-159
@@ -72,7 +72,7 @@ sources:
     sha: b328bfb26e068633956372faee054c2fd9339747
     lines: 1-70
   - path: packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts
-    sha: aba4ad9306c93cb034e464f1c0c83c5138168f9c
+    sha: e0573bacadae731bef48cc837a3670586cb9a797
     lines: 130-151
   - path: packages/system-worker/src/ServiceVersionChain/ServiceVersionChain.ts
     sha: 22cc2385b16e2f4a688fdbfd0ea9fc178906f327
@@ -101,11 +101,11 @@ sources:
   - path: packages/system-worker/src/executeDirectServiceCommand/executeDirectServiceCommand.ts
     sha: 74293521842cec50537072d64460bd2873922b9b
     lines: 1-46
-  - path: packages/system-worker/src/externalOperations/runExternalOperation.ts
-    sha: da3bd551b8c318f85e5cd1725fcc9b68f9b3f6b7
-    lines: 21-48
+  - path: packages/system-worker/src/externalOperations/invocationRunner.ts
+    sha: 1a2d3839b0a6657835e5c99f9073efc2c0049daf
+    lines: 1-312
   - path: packages/owner-release-worker/src/OwnerReleaseWorker.ts
-    sha: c551d93588092f34cdbacc824435c56a2f3b1fe4
+    sha: 3372cd2bfa3ccec5cf5553bfde176998e5d45820
     lines: 39-112
   - path: packages/owner-release-worker/src/ServiceReleaseWorker.ts
     sha: 72b86bdcbaa314d88061b75e34385b3933af19af
@@ -114,7 +114,7 @@ sources:
     sha: 3d7588e3006b6598bb9ce8f1142b18a1e1bcaafc
     lines: 7-13
   - path: packages/system-worker/src/ServiceVersionRepo/types.ts
-    sha: 11655bdb47d230a0bc5ae5f12f3567701d7084e5
+    sha: cafdf6b448dd30ccf209592222eda520f4fca854
     lines: 15-59
   - path: packages/system-worker/src/ownerOperations/bindReleaseRepoNamespace.ts
     sha: 8ca0dd7de0248860ad75b63280610efe5014336b
@@ -128,8 +128,8 @@ ServiceVersionRepo evaluates admitted commands and commits current resources,
 `materializationHead` and one complete pending evaluated command together.
 ServiceVersionChain retains that immutable evaluated history across local command rows and ServiceVersionArchive ranges. ServiceChain owns
 the local admitted-input suffix, original finalization, complete pending command
-deliveries and external requests. It reads compacted commands from a ServiceVersionChain with acknowledged publication coverage. In a split deployment the stable System Worker hosts ServiceChain, and each registered `ServiceReleaseWorker` hosts its ServiceVersionRepo, ServiceVersionChain and ServiceVersionArchive.
-Only ServiceChain invokes external request code. Its original-command outbox is the sole sender to `ServiceVersionRepo.executeCommandSubscriber`. A continuation uses the shared Repo handle to call `awaitEvaluatedCommand`.
+deliveries and ordered external assignments. It reads compacted commands from a ServiceVersionChain with acknowledged publication coverage. In a split deployment the stable System Worker hosts ServiceChain, and each registered `ServiceReleaseWorker` hosts its ServiceVersionRepo, ServiceVersionChain and ServiceVersionArchive.
+The pinned ServiceVersionRepo executes and recovers its external invocations. ServiceChain’s original-command outbox is the sole sender to `ServiceVersionRepo.executeCommandSubscriber`. A continuation uses the shared Repo handle to call `awaitEvaluatedCommand`.
 
 - [`types.ts:15-33`](../../../packages/system-worker/src/ServiceVersionRepo/types.ts#L15-L33) — declares the subscriber’s retry contract and the ordinary Repo interface separately.
 - [`admitRecordedCommand.ts:127-139`](../../../packages/system-worker/src/commandOperations/admitRecordedCommand.ts#L127-L139) — waits for the destination release’s evaluated command at the admitted `serviceIndex` and checks its `id`.
@@ -151,7 +151,6 @@ sequenceDiagram
   participant executeCommandOutbox
   participant ServiceReleaseWorker
   participant ServiceVersionRepo
-  participant externalOperationQueue
   participant external
   Note over ServiceChain,executeCommandOutbox: Only the original-command outbox acquires the subscriber
   ServiceChain->>executeCommandOutbox: executeCommandOutbox.drain(...)
@@ -159,22 +158,14 @@ sequenceDiagram
   executeCommandOutbox->>ServiceVersionRepo: subscriber.receive(...)
   ServiceVersionRepo-->>executeCommandOutbox: complete evaluated original
   executeCommandOutbox->>ServiceChain: storage.acknowledge(...)
-  alt Foreground administrative invocation
-    ServiceChain->>externalOperationQueue: runForeground(externalCommandId)
-  else Ordinary background work
-    ServiceChain->>externalOperationQueue: alarm recovers an eligible batch
-  end
-  externalOperationQueue->>external: external.request(...)
-  external-->>externalOperationQueue: definitive provider observation
-  externalOperationQueue->>ServiceChain: recordExternalOutcomeAndAdmitCommand(...)
-  ServiceChain->>ServiceChain: retainExternalOutcomeTx(...)
-  ServiceChain->>ServiceReleaseWorker: runOwnerOperation(...)
-  ServiceReleaseWorker-->>ServiceChain: encoded payload or construction failure
-  opt Mapper or encoding failure
-    ServiceChain->>ServiceChain: db.update(...)
-  end
-  ServiceChain->>ServiceChain: admitExternalContinuationTx(...)
+  ServiceChain->>ServiceVersionRepo: repo.enqueueInvocation(assignment)
+  ServiceVersionRepo-->>ServiceChain: acknowledgedEnqueueIndex
+  ServiceVersionRepo->>external: external.request({ payload, serviceApis })
+  external-->>ServiceVersionRepo: provider response or failure
+  ServiceVersionRepo->>ServiceVersionRepo: buildExternalContinuation(release, { ...assignment, externalOutcome })
+  ServiceVersionRepo->>ServiceChain: chain.admitExternalContinuation(submission)
   ServiceChain->>executeCommandOutbox: executeCommandOutbox.wake()
+  ServiceChain-->>ServiceVersionRepo: serviceIndex
   executeCommandOutbox->>ServiceReleaseWorker: binding.getServiceVersionRepo(...)
   executeCommandOutbox->>ServiceVersionRepo: subscriber.receive(...)
   ServiceVersionRepo-->>executeCommandOutbox: evaluated ordinary continuation
@@ -197,34 +188,30 @@ sequenceDiagram
    - [`retainEvaluatedCommandTx.ts:16-39`](../../../packages/owner-release-worker/src/ServiceVersionRepo/utils/retainEvaluatedCommandTx.ts#L16-L39) — inserts pending publication and advances the materialization head in the resource transaction.
 5. Acknowledge the reply with the original outcome and pending work.
    - [`recordOriginalCommandOutcomeTx.ts:49-139`](../../../packages/system-worker/src/ServiceChain/recordOriginalCommandOutcomeTx.ts#L49-L139) — checks identity and predecessor order before retaining the outcome and complete pending deliveries.
-6. The original-completion hook preserves the durable wake. A foreground invocation starts its reserved requests immediately. Ordinary background dispatch waits for the Chain alarm to select eligible work.
-   - [ServiceChain](../../../packages/system-worker/src/ServiceChain/ServiceChain.ts) · [External operation queue](../../../packages/system-worker/src/externalOperations/makeExternalOperationQueue.ts)
-7. Resolve the emitting release's exact external declaration and invoke the request outside the transaction.
-   - [`ServiceChain.ts:515-523`](../../../packages/system-worker/src/ServiceChain/ServiceChain.ts#L515-L523) — supplies the release from the recorded `serviceVersion`.
-   - [`runExternalOperation.ts:21-48`](../../../packages/system-worker/src/externalOperations/runExternalOperation.ts#L21-L48) — resolves the declaration and decodes its frozen payload before execution.
-8. Apply the Chain-owned deadline to the release call. The external implementation can keep an uncertain result pending for recovery.
-   - [`executeExternalRequest.ts:14-22`](../../../packages/core/src/contracts/externalExecution/executeExternalRequest.ts#L14-L22) — invokes the authored request under its timeout and encodes the usable response.
-9. Hand the observation to ServiceChain for settlement.
-   - [`makeExternalOperationQueue.ts:66-75`](../../../packages/system-worker/src/externalOperations/makeExternalOperationQueue.ts#L66-L75) — reuses the retained observation when available and reconciles recovery after settlement.
-10. Retain the first `externalOutcome` on the pending request before mapping.
-    - [`recordExternalOutcomeAndAdmitCommandTx.ts:27-45`](../../../packages/system-worker/src/ServiceChain/recordExternalOutcomeAndAdmitCommandTx.ts#L27-L45) — records the first observation and reads it back unchanged on retry.
-11. Call the emitting release's `ServiceReleaseWorker` with the frozen request input and its retained observation.
-    - [`ServiceChain.ts:498-509`](../../../packages/system-worker/src/ServiceChain/ServiceChain.ts#L498-L509) — builds the release-specific mapper call and supplies its reply schema.
-12. Return the selected ordinary contract and either an encoded payload or a public construction failure.
-    - [`OwnerReleaseWorker.ts:78-111`](../../../packages/owner-release-worker/src/OwnerReleaseWorker.ts#L78-L111) — the shared Worker implementation decodes the operation request, invokes the pinned continuation mapper and serializes the reply.
-13. Persist a mapper or encoding failure as `continuationFailure` before attempting admission.
-    - [`recordExternalOutcomeAndAdmitCommandTx.ts:75-99`](../../../packages/system-worker/src/ServiceChain/recordExternalOutcomeAndAdmitCommandTx.ts#L75-L99) — reuses an already recorded failure and writes a new failure while the request remains pending.
-14. Admit the ordinary System command at the next position and delete the pending request in one transaction.
-    - [`recordExternalOutcomeAndAdmitCommandTx.ts:47-61`](../../../packages/system-worker/src/ServiceChain/recordExternalOutcomeAndAdmitCommandTx.ts#L47-L61) — appends and deletes together, leaving both changes rolled back on failure.
-15. Wake original execution for the continuation.
-    - [`ServiceChain.ts:511-513`](../../../packages/system-worker/src/ServiceChain/ServiceChain.ts#L511-L513) — wakes the original outbox after the settlement attempt.
-16. Resolve the continuation's emitting Service release and obtain its `ServiceVersionRepo`.
+6. ServiceChain delivers the next contiguous assignment to the pinned release.
+   - [`deliver`](../../../packages/system-worker/src/externalOperations/makeInvocationDispatch.ts#L91-L106) — reads and sends the first unacknowledged enqueue index for that release.
+7. ServiceVersionRepo acknowledges durable enqueue and starts that ID independently of other invocations.
+   - [`enqueueInvocation`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L256-L268) — checks the release cursor, commits the invocation and starts it in the background.
+8. Claim the ID and invoke the authored request with the frozen payload and declared Service API methods.
+   - [`requestInvocation`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L88-L103) — selects the exact external declaration and provides its release Layer and pinned read capability.
+9. Record the external outcome. Recovery uses this observation if execution stops before mapping.
+   - [`run`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L164-L179) — persists the response or request failure and marks the row observed.
+10. Select the registered branch and store the complete ordinary System command and any payload failure.
+    - [`run`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L180-L207) — maps the saved observation, binds the parent position and persists the exact submission.
+11. ServiceVersionRepo calls `admitExternalContinuation` with the stored submission.
+    - [`run`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L208-L228) — sends the saved command and retains a verified content conflict for this ID.
+12. Wake original execution after the admission transaction.
+    - [`admitExternalContinuation`](../../../packages/system-worker/src/ServiceChain/admitExternalContinuation.ts#L133-L138) — holds the original outbox producer lease and schedules the wake around admission.
+13. Return the admitted position. The version repo deletes the delivered invocation after acknowledgement.
+    - [`ServiceChain.admitExternalContinuation`](../../../packages/system-worker/src/ServiceChain/admitExternalContinuation.ts#L133-L191) — returns the admitted index, recovers an exact duplicate from local or published history and rejects different content.
+
+14. Resolve the continuation's emitting Service release and obtain its `ServiceVersionRepo`.
     - [`ServiceChain.ts:321-332`](../../../packages/system-worker/src/ServiceChain/ServiceChain.ts#L321-L332) — uses the same private lookup for the continuation’s admitted `serviceVersion`.
-17. Deliver the ordinary continuation for original execution.
+15. Deliver the ordinary continuation for original execution.
     - [`executeServiceOccurrence.ts:45-67`](../../../packages/owner-release-worker/src/ServiceVersionRepo/utils/executeServiceOccurrence.ts#L45-L67) — returns a construction failure before invocation lookup when the payload is SQL `NULL`.
-18. Return the evaluated continuation with its own outcome and operations.
+16. Return the evaluated continuation with its own outcome and operations.
     - [`makeEvaluatedServiceCommand.ts:20-42`](../../../packages/owner-release-worker/src/ServiceVersionRepo/utils/makeEvaluatedServiceCommand.ts#L20-L42) — preserves admitted input and adds the release-local outcome and disposition hash.
-19. Retain the continuation's original outcome in ServiceChain.
+17. Retain the continuation's original outcome in ServiceChain.
     - [`ServiceChain.ts:302-312`](../../../packages/system-worker/src/ServiceChain/ServiceChain.ts#L302-L312) — records each execution reply through `recordOriginalCommandOutcomeTx`.
 
 ## Complete output, time and publication
@@ -236,8 +223,9 @@ bound by the VersionRepo/VersionChain identity. `outcome` contains
 `{ result: Success | Failure, finalizedAt }`; its tag is `outcome.result._tag`.
 Sparse authored `operationIndex` values remain unchanged when replay omits outgoing
 command/external emissions. Model members derive command identity from the parent;
-external pending rows derive immediate `originCommandId` from the parent's own
-`id` and retain the bound original emitting release. A continuation that emits more work supplies its own admitted command ID as `originCommandId`.
+each external assignment records the parent’s `serviceIndex` as `parentServiceIndex`
+and the emitting `serviceVersion`. If a continuation emits further work, its own
+admitted position becomes the parent of that assignment.
 
 - [`evaluatedServiceCommand.ts:13-45`](../../../packages/system-worker/src/ServiceVersionChain/evaluatedServiceCommand.ts#L13-L45) — declares the three operation branches and the complete evaluated-command envelope.
 - [`CommandOutcomeSchema.ts:5-17`](../../../packages/core/src/contracts/CommandOutcomeSchema.ts#L5-L17) — retains the tagged result separately from the shared outer finalization timestamp.
@@ -281,22 +269,15 @@ of the command again.
 - [`findEvaluatedCommand.ts:30-67`](../../../packages/owner-release-worker/src/ServiceVersionRepo/findEvaluatedCommand.ts#L30-L67) — selects pending output or exact history and validates its association with admitted input outside SQL/permits.
 - [`readReplayCommandsPage.ts:22-70`](../../../packages/system-worker/src/ServiceChain/readReplayCommandsPage.ts#L22-L70) — bounds replay by the oldest command whose original outcome is still null.
 
-Each `externalOperationOutbox` row retains `externalCommandId`,
-`externalContractName`, `externalContractVersion`, frozen JSON `payload`,
-the immediate `originCommandId` and emitting `serviceVersion`. Two nullable
-fields record separate steps. ServiceChain stores the first `externalOutcome`
-before calling the mapper. If mapping or encoding fails, ServiceChain retains
-`continuationFailure` before attempting admission. Recovery resumes from the
-values already retained. It can repeat an uncertain provider request if no
-observation committed, and reuse a committed failure without rerunning the
-mapper. The admitted ordinary command carries SQL `NULL` as its payload and
-the public construction failure in that case. After admission and pending
-deletion commit, the continuation follows normal original execution. An absent
-pending row makes a late settlement callback a no-op.
+Each ServiceChain assignment freezes the payload, release, external contract
+name/version, stable ID, parent serviceIndex and next enqueueIndex. A callback
+can arrive before its enqueue acknowledgement. In that case the Chain retains
+the handoff until that acknowledgement covers it. The pinned ServiceVersionRepo
+retains its invocation until the Chain acknowledges the exact stored submission.
 
-- [`serviceChainDbConfig.ts:130-151`](../../../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts#L130-L151) — defines complete request identity, external ID uniqueness and the durable attempt reservation and retained observation.
-- [`makeExternalOperationQueue.ts:66-98`](../../../packages/system-worker/src/externalOperations/makeExternalOperationQueue.ts#L66-L98) — skips already observed provider work and selects eligible rows and awaits the bounded batch.
-- [`ServiceChain.ts:572-582`](../../../packages/system-worker/src/ServiceChain/ServiceChain.ts#L572-L582) — wakes request recovery on activation.
+- [Service assignment storage](../../../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts)
+- [Ordered enqueue acknowledgements](../../../packages/system-worker/src/externalOperations/makeInvocationDispatch.ts)
+- [Per-ID execution](../../../packages/system-worker/src/externalOperations/invocationRunner.ts)
 
 Public business Failure rolls back the business savepoint and retains an empty
 operations union. An ordinary program refusal retains the valid encoded payload.

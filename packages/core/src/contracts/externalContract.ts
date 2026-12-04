@@ -42,7 +42,6 @@ export type IExternalReleaseImplementation<
   DEPENDENCIES extends IServiceApiDependencies = {},
 > = Readonly<{
   serviceApis?: DEPENDENCIES & ICheckedServiceApiMethods<NoInfer<DEPENDENCIES>>;
-  retryUncertainRequests?: true;
   request: {
     bivarianceHack(input: {
       payload: IInferCommandPayload<P>;
@@ -66,8 +65,6 @@ export interface IExternalContractDefinition<SERVICES = unknown> {
     | IServiceExternalContractDefinition;
   readonly serviceApis?: IServiceApiDependencies;
   readonly response: Schema.Codec<unknown, unknown>;
-  readonly timeoutMs: number;
-  readonly retryUncertainRequests?: true;
   readonly request: {
     bivarianceHack(props: {
       payload: unknown;
