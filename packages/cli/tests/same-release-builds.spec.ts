@@ -745,19 +745,13 @@ it('retains a live Service build for in-flight work while queued work starts on 
     expect((await registrations()).result.success).toContainEqual(
       originalRegistration,
     );
-    const sentinel = {
-      repoType: 'ServiceVersionRepo',
-      repoName: projectionName,
-      tableNames: ['waiting_for_alarm'],
-    };
-    expect(
+    // Other deployments can register the same logical repoName during recovery.
+    // Only the cold projection has the read-only issuer observed by this counter.
+    const coldRegistrations = async () =>
       (
-        await (
-          await catalog()
-        ).registerRepo({ systemSpecHash: spec.hash, registration: sentinel })
-      ).result._tag,
-    ).toBe('Success');
-    expect((await registrations()).result.success).toContainEqual(sentinel);
+        await flare.getBindings('cold-reservations')
+      ).ZEROSPIN_HOSTED_RELEASE_RPC.getColdRegistrations();
+    expect(await coldRegistrations()).toBeGreaterThan(0);
     await cold.scheduleAlarmForProof(Date.now() + 2500);
     await flare.dispose();
 
@@ -768,6 +762,7 @@ it('retains a live Service build for in-flight work while queued work starts on 
     flare = new Miniflare(withProjection());
     await flare.ready;
     await expect.poll(() => alarmReceipts, poll).toBeGreaterThan(0);
+    expect(await coldRegistrations()).toBeGreaterThan(0);
     expect((await registrations()).result.success).toContainEqual(
       originalRegistration,
     );

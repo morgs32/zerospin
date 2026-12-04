@@ -66,7 +66,13 @@ export class ReservationExecution extends WorkerEntrypoint {
 }
 
 // The platform supplies the Instance, release and permitted history prefix on this binding.
+let coldRegistrations = 0;
+
 export class ReservationReplay extends WorkerEntrypoint {
+  getColdRegistrations() {
+    return coldRegistrations;
+  }
+
   getInstanceSystemId() {
     return getInstanceSystemId();
   }
@@ -94,7 +100,7 @@ export class ReservationReplay extends WorkerEntrypoint {
       replayBoundary = tip.result.success.lastIndex;
     }
     return new (class extends RpcTarget {
-      registerRepo(registration) {
+      async registerRepo(registration) {
         const { repoType, repoName } = registration;
         const archivePrefix = 'sva_' + releaseName + '/';
         const archiveIndex = repoName.slice(archivePrefix.length);
@@ -118,10 +124,14 @@ export class ReservationReplay extends WorkerEntrypoint {
         ) {
           throw new Error('Registration outside owner release');
         }
-        return catalog.registerRepo({
+        const reply = await catalog.registerRepo({
           systemSpecHash: spec.hash,
           registration,
         });
+        if (!writable && reply.result._tag === 'Success') {
+          coldRegistrations++;
+        }
+        return reply;
       }
 
       async executeCommandsThrough(serviceIndex) {
