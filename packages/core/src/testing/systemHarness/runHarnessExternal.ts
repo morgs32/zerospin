@@ -62,15 +62,12 @@ export const runHarnessExternal = Effect.fn('systemHarness.runExternal')(
       request,
       new Date(yield* Clock.currentTimeMillis),
     );
-    const continuation = yield* provideReleaseLayer(
-      work.store.release,
-      buildExternalContinuation(work.store.release, {
-        externalContractName: work.contract.commandName,
-        externalContractVersion: work.contract.version,
-        payload: work.payload,
-        externalOutcome,
-      }),
-    );
+    const continuation = yield* buildExternalContinuation(work.store.release, {
+      externalContractName: work.contract.commandName,
+      externalContractVersion: work.contract.version,
+      payload: work.payload,
+      externalOutcome,
+    });
     return yield* executor.executeContinuation(work.store, {
       ...continuation,
       id: work.id,

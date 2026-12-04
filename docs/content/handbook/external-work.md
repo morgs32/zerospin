@@ -18,7 +18,7 @@ Pure external declarations and their backend implementations preserve that bound
    `request` after commit and retains the first provider observation on the
    pending operation.
 4. The pinned emitting release selects `onSuccess` for a usable response and
-   `onFailure` for a recorded request failure. The selected Effect builds the
+   `onFailure` for a recorded request failure. The selected mapper returns the
    payload of a claims-free ordinary contract registered in the emitting release’s `contracts` inventory.
    The Chain appends that command and deletes pending work in one transaction.
 5. The ordinary command runs its guard and program against current owner
@@ -30,9 +30,9 @@ Import `defineAggregateExternalContract` and `defineServiceExternalContract` fro
 declarations. Supply the backend implementation using
 `makeAggregateExternalContractRelease(definition, { request, onSuccess, onFailure })`
 or its Service equivalent. Each branch supplies `{ contract, payload }`.
-Its Effect receives `{ payload, response }` on success or
+Its synchronous mapper receives `{ payload, response }` on success or
 `{ payload, failure }` on request failure, using the decoded frozen request
-payload. A usable declined payment response selects `onSuccess`.
+payload. Rebuilding from the same frozen payload and recorded outcome must produce the same continuation payload. A usable declined payment response selects `onSuccess`.
 
 Keep provider services in `request`. Model reads belong in the ordinary
 continuation's guard or program. If the builder or admission fails, the Chain

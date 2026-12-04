@@ -26,8 +26,6 @@ export function makeAggregateExternalContractRelease<
   const SUCCESS extends IAggregateContractRelease = IAggregateContractRelease,
   const FAILURE extends IAggregateContractRelease = IAggregateContractRelease,
   SERVICES = never,
-  SUCCESS_SERVICES = never,
-  FAILURE_SERVICES = never,
 >(
   definition: IAggregateExternalContractDefinition<
     NAME,
@@ -40,9 +38,7 @@ export function makeAggregateExternalContractRelease<
     RESPONSE,
     SUCCESS,
     FAILURE,
-    SERVICES,
-    SUCCESS_SERVICES,
-    FAILURE_SERVICES
+    SERVICES
   >,
 ) {
   if (!isAggregateExternalContractDefinition(definition)) {

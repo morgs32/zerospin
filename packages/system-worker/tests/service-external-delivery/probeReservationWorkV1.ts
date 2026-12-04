@@ -50,7 +50,7 @@ export const probeReservationWorkV1 = makeServiceExternalContractRelease(
     }),
     onSuccess: {
       contract: completeReservationProbe,
-      payload: Effect.fn(function* ({ payload }) {
+      payload: ({ payload }) => {
         externalProbePayloadBuilds.push(payload.reservationId);
         return {
           reservationId: payload.reservationId,
@@ -59,15 +59,13 @@ export const probeReservationWorkV1 = makeServiceExternalContractRelease(
             ? { unexpected: true }
             : {}),
         };
-      }),
+      },
     },
     onFailure: {
       contract: completeReservationProbe,
-      payload: Effect.fn(function* ({ payload, failure }) {
-        return {
-          reservationId: payload.reservationId,
-          observation: failure.code,
-        };
+      payload: ({ payload, failure }) => ({
+        reservationId: payload.reservationId,
+        observation: failure.code,
       }),
     },
   },
@@ -136,15 +134,11 @@ export const failingProbeV1 = makeServiceExternalContractRelease(
     }),
     onSuccess: {
       contract: rejectProbeObservation,
-      payload: Effect.fn(function* ({ payload }) {
-        return { reservationId: payload.reservationId };
-      }),
+      payload: ({ payload }) => ({ reservationId: payload.reservationId }),
     },
     onFailure: {
       contract: recordFailedProbeV1,
-      payload: Effect.fn(function* ({ payload }) {
-        return { reservationId: payload.reservationId };
-      }),
+      payload: ({ payload }) => ({ reservationId: payload.reservationId }),
     },
   },
 );

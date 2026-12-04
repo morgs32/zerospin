@@ -3,7 +3,6 @@ import { defineAggregateExternalContract } from '@zerospin/core/contracts/define
 import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
 import { makeAggregateExternalContractRelease } from '@zerospin/core/contracts/make/makeAggregateExternalContractRelease';
 import { primitives } from '@zerospin/shapes';
-import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { requestAggregateExternalProbe } from './aggregateExternalProbeControls.ts';
@@ -37,20 +36,16 @@ export const probeAggregateReservationWorkV1 =
       request: ({ payload }) => requestAggregateExternalProbe(1, payload),
       onSuccess: {
         contract: recordAggregateProbe,
-        payload: Effect.fn(function* ({ payload }) {
-          return {
-            reservationId: payload.reservationId,
-            observation: 'completed',
-          };
+        payload: ({ payload }) => ({
+          reservationId: payload.reservationId,
+          observation: 'completed',
         }),
       },
       onFailure: {
         contract: recordAggregateProbe,
-        payload: Effect.fn(function* ({ payload, failure }) {
-          return {
-            reservationId: payload.reservationId,
-            observation: failure.code,
-          };
+        payload: ({ payload, failure }) => ({
+          reservationId: payload.reservationId,
+          observation: failure.code,
         }),
       },
     },

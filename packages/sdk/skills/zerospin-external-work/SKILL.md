@@ -79,7 +79,8 @@ requirement; external contracts do not guarantee exactly-once provider effects.
    Service equivalent. Give each branch `{ contract, payload }` and register
    the exact claims-free ordinary contract in the emitting release's
    `contracts` inventory. Keep the provider implementation in backend files.
-5. Use an Effect payload builder. The success builder receives the frozen
+5. Return the continuation payload synchronously. Identical frozen input and
+   recorded outcome must produce identical payloads. The success builder receives the frozen
    outgoing `payload` and decoded `response`. The failure builder receives
    that payload and `failure` from the retained request observation. A usable
    business decline selects success. The owning Chain persists the first
@@ -93,7 +94,7 @@ requirement; external contracts do not guarantee exactly-once provider effects.
    with a retained observation retries completion admission with that observation.
 7. Use the same branch form on `makeCommandOperation` for a destination
    command result. `onSuccess.payload` accepts `{ payload, success }` and
-   `onFailure.payload` accepts `{ payload, failure }`. The frozen payload
+   `onFailure.payload` accepts `{ payload, failure }`. These command-operation payload builders return Effects. The frozen payload
    is the destination command input. The pinned source release builds and
    encodes the branch command in its ordinary contract.
 8. Select a command-operation branch from the destination's finalized

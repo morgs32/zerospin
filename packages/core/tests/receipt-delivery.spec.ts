@@ -975,7 +975,7 @@ describe('Exact command destination registration', () => {
 
 describe('Ordinary continuation payloads', () => {
   it.effect(
-    'builds a continuation from the decoded outgoing payload and provider response',
+    'rebuilds identical encoded payloads from the frozen request and saved outcome',
     () =>
       Effect.gen(function* () {
         const continuation = makeServiceContractRelease(
@@ -999,47 +999,56 @@ describe('Ordinary continuation payloads', () => {
             request: () => Effect.succeed(12),
             onSuccess: {
               contract: continuation,
-              payload: Effect.fn(function* ({ payload, response }) {
-                return {
-                  observedAt: payload.requestedAt.toISOString(),
-                  count: response,
-                };
+              payload: ({ payload, response }) => ({
+                observedAt: payload.requestedAt.toISOString(),
+                count: response,
               }),
             },
             onFailure: {
               contract: continuation,
-              payload: Effect.fn(function* ({ payload }) {
-                return {
-                  observedAt: payload.requestedAt.toISOString(),
-                  count: 0,
-                };
+              payload: ({ payload }) => ({
+                observedAt: payload.requestedAt.toISOString(),
+                count: 0,
               }),
             },
           },
         );
         const observedAt = '2026-11-01T12:00:00.000Z';
-        const ordinary = yield* buildExternalContinuation(
-          {
-            external: { loadExternalCount: source },
-            contracts: { recordExternalResponse: continuation },
-          },
-          {
+        const recordedAt = new Date(observedAt);
+        const release = {
+          external: { loadExternalCount: source },
+          contracts: { recordExternalResponse: continuation },
+        };
+        for (const [externalOutcome, count] of [
+          [{ _tag: 'Success', success: '12', recordedAt }, 12],
+          [
+            {
+              _tag: 'Failure',
+              failure: {
+                _tag: 'ExternalRequestFailure',
+                code: 'external-request-failed',
+                message: 'Unavailable',
+              },
+              recordedAt,
+            },
+            0,
+          ],
+        ] as const) {
+          const build = buildExternalContinuation(release, {
             externalContractName: 'loadExternalCount',
             externalContractVersion: 1,
             payload: { requestedAt: observedAt },
-            externalOutcome: {
-              _tag: 'Success',
-              success: '12',
-              recordedAt: new Date(),
-            },
-          },
-        );
-        expect(ordinary).toEqual({
-          commandName: 'recordExternalResponse',
-          contractVersion: 1,
-          failure: null,
-          payload: JSON.stringify({ observedAt, count: 12 }),
-        });
+            externalOutcome,
+          });
+          for (const ordinary of [yield* build, yield* build]) {
+            expect(ordinary).toEqual({
+              commandName: 'recordExternalResponse',
+              contractVersion: 1,
+              failure: null,
+              payload: JSON.stringify({ observedAt, count }),
+            });
+          }
+        }
       }),
   );
 
@@ -1047,8 +1056,9 @@ describe('Ordinary continuation payloads', () => {
     'retains the failed harness continuation under its reserved command ID',
     () =>
       Effect.gen(function* () {
-        const failMapping = () =>
-          Effect.fail(makeZerospinError('mapper-refused'));
+        const failMapping = () => {
+          throw new Error('mapper-refused');
+        };
         const request = makeServiceExternalContractRelease(
           sendExternalReceiptDefinitionV1,
           {

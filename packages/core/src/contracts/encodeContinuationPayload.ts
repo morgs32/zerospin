@@ -18,7 +18,7 @@ import type { IContractRelease } from './types.ts';
 export const encodeContinuationPayload = Effect.fn('encodeContinuationPayload')(
   function* <SERVICES>(props: {
     contract: IContractRelease;
-    build: () => Effect.Effect<unknown, unknown, SERVICES>;
+    payload: Effect.Effect<unknown, unknown, SERVICES>;
     mapperFailureCode: string;
   }): Effect.fn.Return<
     | typeof EncodedContinuationPayloadSchema.Type
@@ -26,13 +26,13 @@ export const encodeContinuationPayload = Effect.fn('encodeContinuationPayload')(
     IAnyError,
     SERVICES
   > {
-    const { contract, build, mapperFailureCode } = props;
+    const { contract, payload, mapperFailureCode } = props;
     const mapperFailure = makeZerospinError({
       code: mapperFailureCode,
       message: `Failed to build payload for continuation "${contract.commandName}" at version "${contract.version}"`,
     });
     const exit = yield* Effect.exit(
-      Effect.suspend(build).pipe(
+      payload.pipe(
         Effect.mapError(() => mapperFailure),
         Effect.flatMap(payload =>
           encodePayload(contract, { version: contract.version, payload }),

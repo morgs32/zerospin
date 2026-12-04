@@ -104,7 +104,7 @@ export const buildCommandContinuation = Effect.fn('buildCommandContinuation')(
       id: continuation.id,
       ...(yield* encodeContinuationPayload({
         contract: branch.contract,
-        build,
+        payload: Effect.suspend(build),
         mapperFailureCode: 'command-continuation-payload-builder-failed',
       })),
     };

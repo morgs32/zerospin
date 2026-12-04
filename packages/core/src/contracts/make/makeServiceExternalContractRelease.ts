@@ -26,8 +26,6 @@ export function makeServiceExternalContractRelease<
   const SUCCESS extends IServiceContractRelease = IServiceContractRelease,
   const FAILURE extends IServiceContractRelease = IServiceContractRelease,
   SERVICES = never,
-  SUCCESS_SERVICES = never,
-  FAILURE_SERVICES = never,
 >(
   definition: IServiceExternalContractDefinition<
     NAME,
@@ -40,9 +38,7 @@ export function makeServiceExternalContractRelease<
     RESPONSE,
     SUCCESS,
     FAILURE,
-    SERVICES,
-    SUCCESS_SERVICES,
-    FAILURE_SERVICES
+    SERVICES
   >,
 ) {
   if (!isServiceExternalContractDefinition(definition)) {

@@ -74,10 +74,7 @@ export const runExternalContinuation = Effect.fn('runExternalContinuation')(
     if (release === undefined) {
       return yield* makeZerospinError('external-operation-owner-unavailable');
     }
-    return yield* provideReleaseLayer(
-      release,
-      buildExternalContinuation(release, input),
-    );
+    return yield* buildExternalContinuation(release, input);
   },
 );
 

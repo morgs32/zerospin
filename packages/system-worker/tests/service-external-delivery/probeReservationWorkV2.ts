@@ -55,12 +55,8 @@ export const probeReservationWorkV2 = makeServiceExternalContractRelease(
     }),
     onSuccess: {
       contract: completeReservationProbeV2,
-      payload: Effect.fn(function* ({ payload, response }) {
-        const { version } = yield* ExternalProbe;
-        if (version !== 2) {
-          yield* Effect.die(new Error('Expected the reservations@2 Layer'));
-        }
-        const { providerVersion } = yield* Schema.decodeUnknownEffect(
+      payload: ({ payload, response }) => {
+        const { providerVersion } = Schema.decodeUnknownSync(
           Schema.Struct({ providerVersion: Schema.Number }),
         )(response);
         return {
@@ -68,17 +64,15 @@ export const probeReservationWorkV2 = makeServiceExternalContractRelease(
           observation: `provider ${providerVersion}`,
           providerVersion,
         };
-      }),
+      },
     },
     onFailure: {
       contract: recordPinnedProbe,
-      payload: Effect.fn(function* ({ payload }) {
-        return {
-          reservationId: payload.reservationId,
-          ...(payload.reservationId === 'rsv_pinned_mapping_failure'
-            ? { unexpected: true }
-            : {}),
-        };
+      payload: ({ payload }) => ({
+        reservationId: payload.reservationId,
+        ...(payload.reservationId === 'rsv_pinned_mapping_failure'
+          ? { unexpected: true }
+          : {}),
       }),
     },
   },

@@ -85,14 +85,18 @@ export const playExternalOMove = makeAggregateExternalContractRelease(
       ChooseComputerMove.use(choose => choose(payload.board)),
     onSuccess: {
       contract: applyComputerMove,
-      payload: Effect.fn(function* ({ payload, response }) {
-        return { ...payload, square: response, requestFailure: null };
+      payload: ({ payload, response }) => ({
+        ...payload,
+        square: response,
+        requestFailure: null,
       }),
     },
     onFailure: {
       contract: applyComputerMove,
-      payload: Effect.fn(function* ({ payload, failure }) {
-        return { ...payload, square: null, requestFailure: failure.message };
+      payload: ({ payload, failure }) => ({
+        ...payload,
+        square: null,
+        requestFailure: failure.message,
       }),
     },
   },

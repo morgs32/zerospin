@@ -75,17 +75,10 @@ const recordSentCounter = makeAggregateContractRelease(
   defineAggregateContract('recordSentCounter'),
   { version: 1, payload: external.payload },
 );
-const recordSentCounterPayload = Effect.fn(function* ({
-  payload,
-}: {
-  payload: { id: `ctr_${string}` };
-}) {
-  return payload;
-});
 const sendCounter = makeAggregateExternalContractRelease(external, {
   request: () => Effect.succeed('ok'),
-  onSuccess: { contract: recordSentCounter, payload: recordSentCounterPayload },
-  onFailure: { contract: recordSentCounter, payload: recordSentCounterPayload },
+  onSuccess: { contract: recordSentCounter, payload: ({ payload }) => payload },
+  onFailure: { contract: recordSentCounter, payload: ({ payload }) => payload },
 });
 const extendCounterV6 = makeAggregateContractExtension(createCounter, {
   models: { counter: { model: counter, fields: ['value'] } },

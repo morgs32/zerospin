@@ -72,23 +72,14 @@ export const getExternalPurchaseQuoteV1 =
         }),
       onSuccess: {
         contract: applyPurchaseQuoteV1,
-        payload: Effect.fn('getExternalPurchaseQuoteV1.onSuccess')(function* ({
-          payload,
-          response,
-        }) {
-          return {
-            snapshot: payload.snapshot,
-            quote: response.state === 'quoted' ? response.quote : null,
-          };
+        payload: ({ payload, response }) => ({
+          snapshot: payload.snapshot,
+          quote: response.state === 'quoted' ? response.quote : null,
         }),
       },
       onFailure: {
         contract: applyPurchaseQuoteV1,
-        payload: Effect.fn('getExternalPurchaseQuoteV1.onFailure')(function* ({
-          payload,
-        }) {
-          return { snapshot: payload.snapshot, quote: null };
-        }),
+        payload: ({ payload }) => ({ snapshot: payload.snapshot, quote: null }),
       },
     },
   );

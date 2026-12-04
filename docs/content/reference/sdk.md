@@ -87,7 +87,7 @@ Programs yield the injected recording-method Effects and return only their domai
 
 External backend implementations declare a provider `request` and
 `onSuccess` and `onFailure` branches. Each branch names an ordinary
-continuation contract and an Effect payload builder. The emitting release
+continuation contract and a synchronous payload mapper. The emitting release
 constructs the ordinary payload from the frozen request and the first retained
 observation. Register each branch's exact ordinary version in the emitting
 release's `contracts` inventory. The recorded operation and selected branch

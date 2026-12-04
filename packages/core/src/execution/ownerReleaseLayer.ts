@@ -31,7 +31,7 @@ type ICallbackServices<CALLBACK> = CALLBACK extends (
   ? R
   : never;
 
-export type IContinuationServices<DECLARATION> = DECLARATION extends {
+type IContinuationServices<DECLARATION> = DECLARATION extends {
   readonly onSuccess?: { readonly payload: infer SUCCESS };
   readonly onFailure?: { readonly payload: infer FAILURE };
 }
@@ -42,9 +42,7 @@ export type IOwnerContractRequirements<CONTRACTS> = {
   [K in keyof CONTRACTS]-?: CONTRACTS[K] extends {
     readonly external: infer EXTERNAL extends { readonly request: unknown };
   }
-    ?
-        | IRequiredOwnerServices<ICallbackServices<EXTERNAL['request']>>
-        | IRequiredOwnerServices<IContinuationServices<EXTERNAL>>
+    ? IRequiredOwnerServices<ICallbackServices<EXTERNAL['request']>>
     : CONTRACTS[K] extends IContractRelease
       ?
           | IRequiredOwnerServices<

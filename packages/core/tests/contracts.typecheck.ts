@@ -330,7 +330,7 @@ export function acceptedExternalContractExamples() {
     },
     onSuccess: {
       contract: applyComputerMove,
-      payload: Effect.fn(function* (input) {
+      payload: input => {
         expectTypeOf<keyof typeof input>().toEqualTypeOf<
           'payload' | 'response'
         >();
@@ -341,11 +341,11 @@ export function acceptedExternalContractExamples() {
           square: input.response.square,
           requestFailure: null,
         };
-      }),
+      },
     },
     onFailure: {
       contract: applyComputerMove,
-      payload: Effect.fn(function* (input) {
+      payload: input => {
         expectTypeOf<keyof typeof input>().toEqualTypeOf<
           'payload' | 'failure'
         >();
@@ -358,7 +358,7 @@ export function acceptedExternalContractExamples() {
           square: null,
           requestFailure: input.failure.message,
         };
-      }),
+      },
     },
   });
   expectTypeOf(next.external.definition).toEqualTypeOf<typeof nextDefinition>();
@@ -375,6 +375,25 @@ export function rejectedExternalContractExamples() {
     onSuccess: playExternalOMove.external.onSuccess,
     onFailure: playExternalOMove.external.onFailure,
   });
+  const acknowledge = makeServiceContractRelease(
+    defineServiceContract('acknowledge'),
+    {
+      version: 1,
+      payload: {},
+    },
+  );
+  makeServiceExternalContractRelease(
+    sendExternalReceiptV1.external.definition,
+    {
+      request: sendExternalReceiptV1.external.request,
+      onSuccess: {
+        contract: acknowledge,
+        // @ts-expect-error An empty continuation payload must also be returned synchronously.
+        payload: () => Effect.succeed({}),
+      },
+      onFailure: { contract: acknowledge, payload: () => ({}) },
+    },
+  );
   makeServiceExternalContractRelease(
     sendExternalReceiptV1.external.definition,
     {
@@ -382,7 +401,7 @@ export function rejectedExternalContractExamples() {
       onSuccess: {
         contract: recordReceiptDelivery,
         // @ts-expect-error A builder must return the continuation contract's declared payload.
-        payload: () => Effect.succeed({ receiptId: 'rcp_one' }),
+        payload: () => ({ receiptId: 'rcp_one' }),
       },
       onFailure: sendExternalReceiptV1.external.onFailure,
     },

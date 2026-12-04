@@ -14,7 +14,6 @@ import type { IContractRelease } from './types.ts';
 export type IExternalContinuation<
   CONTRACT extends IContractRelease = IContractRelease,
   INPUT = { payload: unknown },
-  SERVICES = unknown,
 > = Readonly<{
   contract: CONTRACT & {
     readonly external?: undefined;
@@ -23,11 +22,9 @@ export type IExternalContinuation<
   payload: {
     bivarianceHack(
       input: INPUT,
-    ): Effect.Effect<
-      IInferCommandPayload<NoInfer<CONTRACT['payload']>>,
-      unknown,
-      SERVICES
-    >;
+    ): keyof CONTRACT['payload'] extends never
+      ? Record<string, never>
+      : IInferCommandPayload<NoInfer<CONTRACT['payload']>>;
   }['bivarianceHack'];
 }>;
 
@@ -37,8 +34,6 @@ export type IExternalReleaseImplementation<
   SUCCESS extends IContractRelease,
   FAILURE extends IContractRelease,
   SERVICES,
-  SUCCESS_SERVICES = never,
-  FAILURE_SERVICES = never,
 > = Readonly<{
   retryUncertainRequests?: true;
   request: (input: {
@@ -46,13 +41,11 @@ export type IExternalReleaseImplementation<
   }) => Effect.Effect<X['Type'], IAnyError, SERVICES>;
   onSuccess: IExternalContinuation<
     SUCCESS,
-    { payload: IInferCommandPayload<P>; response: X['Type'] },
-    SUCCESS_SERVICES
+    { payload: IInferCommandPayload<P>; response: X['Type'] }
   >;
   onFailure: IExternalContinuation<
     FAILURE,
-    { payload: IInferCommandPayload<P>; failure: IExternalRequestFailure },
-    FAILURE_SERVICES
+    { payload: IInferCommandPayload<P>; failure: IExternalRequestFailure }
   >;
 }>;
 

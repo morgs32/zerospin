@@ -3,7 +3,6 @@ import { defineAggregateExternalContract } from '@zerospin/core/contracts/define
 import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
 import { makeAggregateExternalContractRelease } from '@zerospin/core/contracts/make/makeAggregateExternalContractRelease';
 import { primitives } from '@zerospin/shapes';
-import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { requestAggregateExternalProbe } from './aggregateExternalProbeControls.ts';
@@ -37,23 +36,21 @@ export const probeAggregateReservationWorkV2 =
       request: ({ payload }) => requestAggregateExternalProbe(2, payload),
       onSuccess: {
         contract: recordVersionedAggregateProbe,
-        payload: Effect.fn(function* ({ payload, response }) {
-          const observation = yield* Schema.decodeUnknownEffect(
+        payload: ({ payload, response }) => {
+          const observation = Schema.decodeUnknownSync(
             Schema.Struct({ providerVersion: Schema.Number }),
           )(response);
           return {
             reservationId: payload.reservationId,
             observation: `provider ${observation.providerVersion}`,
           };
-        }),
+        },
       },
       onFailure: {
         contract: recordVersionedAggregateProbe,
-        payload: Effect.fn(function* ({ payload, failure }) {
-          return {
-            reservationId: payload.reservationId,
-            observation: failure.code,
-          };
+        payload: ({ payload, failure }) => ({
+          reservationId: payload.reservationId,
+          observation: failure.code,
         }),
       },
     },

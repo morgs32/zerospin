@@ -108,21 +108,18 @@ export const processExternalPaymentV1 = sdk.makeServiceExternalContractRelease(
     }),
     onSuccess: {
       contract: applyPaymentObservationV1,
-      payload: Effect.fn('applyPaymentObservation.payload')(function* (input) {
-        return yield* Effect.succeed({
-          paymentId: input.payload.id,
-          requestKey: input.payload.key,
-          reference: input.response.reference,
-        });
+      payload: input => ({
+        paymentId: input.payload.id,
+        requestKey: input.payload.key,
+        reference: input.response.reference,
       }),
     },
     onFailure: {
       contract: markPaymentForReconciliationV1,
-      payload: ({ payload }) =>
-        Effect.succeed({
-          paymentId: payload.id,
-          requestKey: payload.key,
-        }),
+      payload: ({ payload }) => ({
+        paymentId: payload.id,
+        requestKey: payload.key,
+      }),
     },
   },
 );

@@ -1,6 +1,5 @@
 /* oxlint-disable react-hooks/rules-of-hooks -- Effect Context service use is not a React hook. */
 import * as sdk from '@zerospin/sdk';
-import * as Effect from 'effect/Effect';
 
 import { ShoppingProviders } from '../../../ShoppingProviders';
 
@@ -15,19 +14,14 @@ export const refreshExternalTrackingInfoV1 =
         ShoppingProviders.use(provider => provider.refresh(payload)),
       onSuccess: {
         contract: applyTrackingRefreshV1,
-        payload: Effect.fn('refreshExternalTrackingInfoV1.onSuccess')(
-          function* ({ payload, response }) {
-            return { ...payload, tracking: response };
-          },
-        ),
+        payload: ({ payload, response }) => ({
+          ...payload,
+          tracking: response,
+        }),
       },
       onFailure: {
         contract: applyTrackingRefreshV1,
-        payload: Effect.fn('refreshExternalTrackingInfoV1.onFailure')(
-          function* ({ payload }) {
-            return { ...payload, tracking: null };
-          },
-        ),
+        payload: ({ payload }) => ({ ...payload, tracking: null }),
       },
     },
   );

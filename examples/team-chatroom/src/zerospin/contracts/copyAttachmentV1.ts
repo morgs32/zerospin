@@ -40,16 +40,17 @@ export const copyAttachmentV1 = makeAggregateExternalContractRelease(
     }),
     onSuccess: {
       contract: finishAttachmentV1,
-      payload: ({ payload, response }) =>
-        Effect.succeed({
-          attachmentId: payload.attachmentId,
-          ready: response === 'ready',
-        }),
+      payload: ({ payload, response }) => ({
+        attachmentId: payload.attachmentId,
+        ready: response === 'ready',
+      }),
     },
     onFailure: {
       contract: finishAttachmentV1,
-      payload: ({ payload }) =>
-        Effect.succeed({ attachmentId: payload.attachmentId, ready: false }),
+      payload: ({ payload }) => ({
+        attachmentId: payload.attachmentId,
+        ready: false,
+      }),
     },
   },
 );
