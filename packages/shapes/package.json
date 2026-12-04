@@ -1,6 +1,6 @@
 {
   "name": "@zerospin/shapes",
-  "version": "1.0.0-alpha.14",
+  "version": "1.0.0-alpha.15",
   "private": false,
   "description": "Zerospin primitive, table, Effect Schema, and Drizzle mappings",
   "type": "module",
