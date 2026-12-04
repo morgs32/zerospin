@@ -175,6 +175,8 @@ it('replays an ordinary payment continuation across independently pinned Aggrega
   const readChain = async (aggregateIndex: number) =>
     (await chain.getAggregateCommand({ aggregateIndex })).result;
 
+  // A recovery alarm can take a full second before any pending delivery starts.
+  const recoveryWindow = { timeout: 5_000 };
   const parent = (await admitNewer('requestPayment', { paymentId })).result;
   expect(parent).toMatchObject({
     _tag: 'Success',
@@ -182,7 +184,7 @@ it('replays an ordinary payment continuation across independently pinned Aggrega
   });
   expect((await chain.executeCommandsThrough(1)).result._tag).toBe('Success');
   await expect
-    .poll(() => readChain(2), { timeout: 5_000 })
+    .poll(() => readChain(2), recoveryWindow)
     .toMatchObject({
       _tag: 'Success',
       success: {
@@ -211,7 +213,7 @@ it('replays an ordinary payment continuation across independently pinned Aggrega
   const readDestination = async (serviceIndex: number) =>
     (await destination.getServiceCommand({ serviceIndex })).result;
   await expect
-    .poll(() => readDestination(1))
+    .poll(() => readDestination(1), recoveryWindow)
     .toMatchObject({
       _tag: 'Success',
       success: {
@@ -231,7 +233,7 @@ it('replays an ordinary payment continuation across independently pinned Aggrega
   });
   expect((await chain.executeCommandsThrough(3)).result._tag).toBe('Success');
   await expect
-    .poll(() => readChain(4))
+    .poll(() => readChain(4), recoveryWindow)
     .toMatchObject({
       _tag: 'Success',
       success: {
@@ -270,7 +272,7 @@ it('replays an ordinary payment continuation across independently pinned Aggrega
     }
 
     await expect
-      .poll(() => readChain(aggregateIndex))
+      .poll(() => readChain(aggregateIndex), recoveryWindow)
       .toMatchObject({
         _tag: 'Success',
         success: {
@@ -319,6 +321,7 @@ it('replays an ordinary payment continuation across independently pinned Aggrega
     .poll(
       async () =>
         (await olderHistory.getEvaluatedCommand({ aggregateIndex: 2 })).result,
+      recoveryWindow,
     )
     .toMatchObject({
       _tag: 'Success',
@@ -331,6 +334,7 @@ it('replays an ordinary payment continuation across independently pinned Aggrega
     .poll(
       async () =>
         (await olderHistory.getEvaluatedCommand({ aggregateIndex: 4 })).result,
+      recoveryWindow,
     )
     .toMatchObject({
       _tag: 'Success',
