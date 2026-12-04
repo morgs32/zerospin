@@ -1,10 +1,3 @@
-import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
-import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
-import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
-import { makeCommandOperation } from '@zerospin/core/contracts/makeCommandOperation';
-import { makeServiceContractExtension } from '@zerospin/core/contracts/makeServiceContractExtension';
-import { defineService } from '@zerospin/core/service/defineService';
-import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
@@ -13,46 +6,13 @@ import { env, exports } from 'cloudflare:workers';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { ServiceChain } from '../../src/ServiceChain/ServiceChain.ts';
-import { createReservationV1 } from '../declarations/contracts/createReservationV1.ts';
-import { reservationService } from '../declarations/services/reservationService.ts';
-import { accountV1 } from '../native-system-api/accountV1.ts';
 import { reservationsV1 } from '../native-system-api/reservationsV1.ts';
 
+import { accountV1 } from './accountV1.ts';
+import { bookingsV1 } from './bookingsV1.ts';
+import { bookingsV2 } from './bookingsV2.ts';
+import { reportsV1 } from './reportsV1.ts';
 import { system } from './system.ts';
-
-const bookingService = defineService({ name: 'bookings' });
-const book = makeServiceContractRelease(defineServiceContract('book'), {
-  version: 1,
-  payload: createReservationV1.payload,
-});
-function bookingExtension(reservationVersion: 1 | 2) {
-  return makeServiceContractExtension(book, {
-    models: {},
-    operations: {
-      reserve: makeCommandOperation({
-        destination: {
-          service: reservationService,
-          version: reservationVersion,
-        },
-        contract: createReservationV1,
-      }),
-    },
-    program: ({ operations, payload }) => operations.reserve({ payload }),
-  });
-}
-const bookingsV1 = makeServiceRelease(bookingService, {
-  version: 1,
-  models: {},
-  system: { book },
-  extensions: { book: bookingExtension(1) },
-});
-const bookingsV2 = makeServiceRelease(bookingService, {
-  version: 2,
-  rebuildFrom: bookingsV1,
-  models: {},
-  system: { book },
-  extensions: { book: bookingExtension(2) },
-});
 
 const original = makeSystemSpec({ system });
 const withBookings = makeSystemSpec({
@@ -245,29 +205,12 @@ it('rejects an extension whose destination retires between deployment preflight 
 it('identifies both the external contract and the exact Service API method it reads', async () => {
   const catalog = exports.SystemRepo.getByName('system');
   // Reservations reads Account; Reports alone can call into Reservations.
-  const accounts = makeAggregateRelease(accountV1.definition, {
-    version: 1,
-    models: accountV1.models,
-    actors: {},
-    api: accountV1.api,
-  });
-  const reports = makeAggregateRelease(
-    { name: 'reports' },
-    {
-      version: 1,
-      models: {},
-      actors: {},
-      system: { requestCount: accountV1.system.requestCount },
-      external: accountV1.external,
-      contracts: { completeCount: accountV1.contracts.completeCount },
-    },
-  );
   const spec = makeSystemSpec({
     system: makeSystem({
       name: system.name,
       aggregates: {
-        account: { releases: { 1: accounts } },
-        reports: { releases: { 1: reports } },
+        account: { releases: { 1: accountV1 } },
+        reports: { releases: { 1: reportsV1 } },
       },
       services: { reservations: { releases: { 1: reservationsV1 } } },
     }),
