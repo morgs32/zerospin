@@ -59,6 +59,7 @@ import {
 } from '../../../examples/tic-tac-toe/src/contracts/playExternalOMoveV1.ts';
 import { aggregateRelease } from '../../../examples/tic-tac-toe/src/gameAggregateReleaseV1.ts';
 
+import { acknowledgeV1 } from './fixtures/receipts/acknowledgeV1.ts';
 import { ReceiptDelivery } from './fixtures/receipts/ReceiptDelivery.ts';
 import { receiptsServiceReleaseV1 } from './fixtures/receipts/receiptsServiceReleaseV1.ts';
 import {
@@ -375,23 +376,16 @@ export function rejectedExternalContractExamples() {
     onSuccess: playExternalOMove.external.onSuccess,
     onFailure: playExternalOMove.external.onFailure,
   });
-  const acknowledge = makeServiceContractRelease(
-    defineServiceContract('acknowledge'),
-    {
-      version: 1,
-      payload: {},
-    },
-  );
   makeServiceExternalContractRelease(
     sendExternalReceiptV1.external.definition,
     {
       request: sendExternalReceiptV1.external.request,
       onSuccess: {
-        contract: acknowledge,
+        contract: acknowledgeV1,
         // @ts-expect-error An empty continuation payload must also be returned synchronously.
         payload: () => Effect.succeed({}),
       },
-      onFailure: { contract: acknowledge, payload: () => ({}) },
+      onFailure: { contract: acknowledgeV1, payload: () => ({}) },
     },
   );
   makeServiceExternalContractRelease(

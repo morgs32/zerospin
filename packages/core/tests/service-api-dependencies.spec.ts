@@ -1,11 +1,5 @@
 import { expect, it } from '@effect/vitest';
-import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
-import { defineServiceExternalContract } from '@zerospin/core/contracts/defineServiceExternalContract';
 import { executeExternalRequest } from '@zerospin/core/contracts/externalExecution/executeExternalRequest';
-import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
-import { makeServiceExternalContractRelease } from '@zerospin/core/contracts/make/makeServiceExternalContractRelease';
-import { defineService } from '@zerospin/core/service/defineService';
-import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
 import { getReleaseDependencies } from '@zerospin/core/system/getReleaseDependencies';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
@@ -13,45 +7,15 @@ import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-const users = defineService({ name: 'users' });
-const findUsername = {
-  input: Schema.String,
-  execute: (_db: unknown, id: string) => Effect.succeed(id.toLowerCase()),
-};
-const usersV1 = makeServiceRelease(users, {
-  version: 1,
-  models: {},
-  api: { findUsername },
-});
-const usersV2 = makeServiceRelease(users, {
-  version: 2,
-  models: {},
-  rebuildFrom: usersV1,
-  api: { findUsername },
-});
-const domains = defineService({ name: 'domains' });
-const completeLookup = makeServiceContractRelease(
-  defineServiceContract('completeLookup'),
-  { version: 1, payload: {} },
-);
-const definition = defineServiceExternalContract({
-  name: 'lookupUsername',
-  version: 1,
-  payload: {},
-  response: Schema.String,
-});
-const lookup = makeServiceExternalContractRelease(definition, {
-  serviceApis: { users: { release: usersV1, methods: ['findUsername'] } },
-  request: ({ serviceApis }) => serviceApis.users.findUsername('MORGAN'),
-  onSuccess: { contract: completeLookup, payload: () => ({}) },
-  onFailure: { contract: completeLookup, payload: () => ({}) },
-});
-const domainsV1 = makeServiceRelease(domains, {
-  version: 1,
-  models: {},
-  contracts: { completeLookup },
-  external: { lookupUsername: lookup },
-});
+import { domainsV1 } from './fixtures/service-api-dependencies/domainsV1.ts';
+import { domainsWithMissingMethodV1 } from './fixtures/service-api-dependencies/domainsWithMissingMethodV1.ts';
+import { lookupUsernameV1 } from './fixtures/service-api-dependencies/lookupUsernameV1.ts';
+import { unregisteredUsersV1 } from './fixtures/service-api-dependencies/unregisteredUsersV1.ts';
+import {
+  usersV1,
+  findUsername,
+} from './fixtures/service-api-dependencies/usersV1.ts';
+import { usersV2 } from './fixtures/service-api-dependencies/usersV2.ts';
 
 it.effect(
   'executes a selected method and retains its exact release pin with v2 registered',
@@ -81,7 +45,7 @@ it.effect(
         },
       ]);
       const observation = yield* executeExternalRequest({
-        external: lookup.external,
+        external: lookupUsernameV1.external,
         payload: {},
         readServiceApi: (alias, release, name, input) => {
           expect([alias, release, name]).toEqual([
@@ -114,45 +78,22 @@ it('rejects an unregistered release object and an unbound read method', () => {
       },
     }),
   ).toThrow(/exact users@1/);
-  const badMethod = makeServiceExternalContractRelease(definition, {
-    serviceApis: {
-      users: {
-        release: usersV1,
-        // @ts-expect-error Users v1 only declares findUsername.
-        methods: ['findEmail'],
-      },
-    },
-    request: () => Effect.succeed(''),
-    onSuccess: lookup.external.onSuccess,
-    onFailure: lookup.external.onFailure,
-  });
-  const badDomains = makeServiceRelease(domains, {
-    version: 1,
-    models: {},
-    contracts: { completeLookup },
-    external: { lookupUsername: badMethod },
-  });
   expect(() =>
     makeSystem({
       name: 'directory',
       aggregates: {},
       services: {
         users: { releases: { 1: usersV1 } },
-        domains: { releases: { 1: badDomains } },
+        domains: { releases: { 1: domainsWithMissingMethodV1 } },
       },
     }),
   ).toThrow(/exact users@1/);
-  const lookalike = makeServiceRelease(users, {
-    version: 1,
-    models: {},
-    api: { findUsername },
-  });
   expect(() =>
     makeSystem({
       name: 'directory',
       aggregates: {},
       services: {
-        users: { releases: { 1: lookalike } },
+        users: { releases: { 1: unregisteredUsersV1 } },
         domains: { releases: { 1: domainsV1 } },
       },
     }),
