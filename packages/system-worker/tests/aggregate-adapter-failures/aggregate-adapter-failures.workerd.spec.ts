@@ -61,7 +61,7 @@ import { prepareAggregateExternalOperation } from '../../src/externalOperations/
 
 import { readAggregateExternalAttempts } from './aggregateExternalProbeControls.ts';
 import type { GameReplayWriter } from './gameReplayWriter.ts';
-import { probeAggregateReservationWorkDefinitionV1 as aggregateExternalProbeDefinition1 } from './probeAggregateReservationWorkV1.ts';
+import { probeAggregateReservationWorkDefinitionV1 as aggregateExternalProbeDefinition1 } from './probeAggregateReservationWorkDefinitionV1.ts';
 import config, {
   payment,
   pinnedOlderConfig,

@@ -1,13 +1,13 @@
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
-import { defineAggregateExternalContract } from '@zerospin/core/contracts/defineAggregateExternalContract';
 import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
 import { makeAggregateExternalContractRelease } from '@zerospin/core/contracts/make/makeAggregateExternalContractRelease';
 import { ContractError, makeZerospinError } from '@zerospin/error';
 import { primitives } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
-import * as Schema from 'effect/Schema';
 
 import { requestAggregateExternalProbe } from './aggregateExternalProbeControls.ts';
+import { probeAggregateReservationWorkDefinitionV1 } from './probeAggregateReservationWorkDefinitionV1.ts';
+import { retryAggregateProbeV1 } from './retryAggregateProbeV1.ts';
 
 export const recordAggregateProbe = makeAggregateContractRelease(
   defineAggregateContract('recordAggregateProbe'),
@@ -24,28 +24,6 @@ export const recordAggregateProbe = makeAggregateContractRelease(
       payload.reservationId === 'rsv_refused'
         ? Effect.fail(failures.refused.make({ message: 'Probe refused' }))
         : Effect.void,
-  },
-);
-
-export const probeAggregateReservationWorkDefinitionV1 =
-  defineAggregateExternalContract({
-    name: 'probeAggregateReservationWork',
-    version: 1,
-    payload: {
-      reservationId: primitives.id({ abbreviation: 'rsv' }),
-    },
-    response: Schema.Unknown,
-  });
-
-export const retryAggregateProbe = makeAggregateContractRelease(
-  defineAggregateContract('retryAggregateProbe'),
-  {
-    version: 1,
-    payload: probeAggregateReservationWorkDefinitionV1.payload,
-    operations: {
-      probe: probeAggregateReservationWorkDefinitionV1.externalOperation,
-    },
-    program: ({ payload, operations }) => operations.probe({ payload }),
   },
 );
 
@@ -70,7 +48,7 @@ export const probeAggregateReservationWorkV1 =
         },
       },
       onFailure: {
-        contract: retryAggregateProbe,
+        contract: retryAggregateProbeV1,
         payload: () => ({ reservationId: 'rsv_alternate' as const }),
       },
     },

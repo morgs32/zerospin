@@ -15,34 +15,8 @@ import {
   externalProbePayloadBuilds,
   requestExternalProbe,
 } from './externalProbeControls.ts';
+import { probeReservationWorkDefinitionV1 } from './probeReservationWorkDefinitionV1.ts';
 import { usersV1 } from './usersV1.ts';
-
-export const probeReservationWorkDefinitionV1 = defineServiceExternalContract({
-  name: 'probeReservationWork',
-  version: 1,
-  payload: {
-    reservationId: primitives.id({ abbreviation: 'rsv' }),
-    userId: primitives.id({ abbreviation: 'usr', nullable: true }),
-    mode: primitives.enum({
-      values: ['success', 'failure', 'invalid-response', 'held'],
-    }),
-  },
-  response: Schema.Unknown,
-});
-
-export const requestReservationUsername = makeServiceContractRelease(
-  defineServiceContract('requestReservationUsername'),
-  {
-    version: 1,
-    payload: {
-      reservationId: primitives.id({ abbreviation: 'rsv' }),
-      userId: primitives.id({ abbreviation: 'usr' }),
-    },
-    operations: { probe: probeReservationWorkDefinitionV1.externalOperation },
-    program: ({ operations, payload }) =>
-      operations.probe({ payload: { ...payload, mode: 'success' } }),
-  },
-);
 
 export const completeReservationProbe = makeServiceContractRelease(
   defineServiceContract('completeReservationProbe'),

@@ -14,16 +14,16 @@ import { operatorV1 } from '../declarations/serviceActors/operatorV1.ts';
 import { reservationService } from '../declarations/services/reservationService.ts';
 
 import { externalProbeLayer } from './externalProbeControls.ts';
+import { probeReservationWorkDefinitionV1 } from './probeReservationWorkDefinitionV1.ts';
 import {
   completeReservationProbe,
   failingProbeDefinition,
   failingProbeV1,
-  probeReservationWorkDefinitionV1,
   probeReservationWorkV1,
   recordFailedProbeV1,
   rejectProbeObservation,
-  requestReservationUsername,
 } from './probeReservationWorkV1.ts';
+import { requestReservationUsernameV1 } from './requestReservationUsernameV1.ts';
 
 export const reservationsV1 = makeServiceRelease(reservationService, {
   version: 1,
@@ -35,7 +35,7 @@ export const reservationsV1 = makeServiceRelease(reservationService, {
   system: {
     createReservation: createReservationV1,
     performReservationWork: performReservationWorkV1,
-    requestReservationUsername,
+    requestReservationUsername: requestReservationUsernameV1,
   },
   extensions: {
     recordReservationObservation: makeServiceContractExtension(
