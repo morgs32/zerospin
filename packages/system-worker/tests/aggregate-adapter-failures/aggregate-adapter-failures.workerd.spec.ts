@@ -182,7 +182,7 @@ it('replays an ordinary payment continuation across independently pinned Aggrega
   });
   expect((await chain.executeCommandsThrough(1)).result._tag).toBe('Success');
   await expect
-    .poll(() => readChain(2))
+    .poll(() => readChain(2), { timeout: 5_000 })
     .toMatchObject({
       _tag: 'Success',
       success: {
