@@ -26,6 +26,18 @@ export function makeContractSpec(contract: IContractRelease): IContractSpec {
       ? {}
       : {
           external: {
+            ...(contract.external.serviceApis === undefined
+              ? {}
+              : {
+                  serviceApis: projectSortedRecord(
+                    contract.external.serviceApis,
+                    ({ release, methods }) => ({
+                      serviceName: release.name,
+                      serviceVersion: release.version,
+                      methods: [...methods].sort(),
+                    }),
+                  ),
+                }),
             responseJsonSchema: Schema.toJsonSchemaDocument(
               contract.external.response,
             ),

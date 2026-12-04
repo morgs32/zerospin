@@ -5,6 +5,7 @@ import type { IAggregateContracts } from '../contracts/types.ts';
 import type { IReleaseApi } from '../declaration/releaseApi.ts';
 import type { IOwnerReleaseLayer } from '../execution/ownerReleaseLayer.ts';
 import type { IAnyModels } from '../models/types.ts';
+import type { IAggregateApiGrant } from '../system/aggregateApiGrants.ts';
 
 export type IAggregateReleaseIdentity<
   NAME extends string = string,
@@ -39,6 +40,7 @@ export type IAggregateRelease<
   readonly definition: Readonly<{ name: NAME }>;
   readonly name: NAME;
   readonly version: VERSION;
+  readonly aggregateApiGrants?: readonly IAggregateApiGrant[];
   readonly api: API;
   readonly models: Readonly<MODELS>;
   readonly contracts: Readonly<CONTRACTS>;
@@ -62,6 +64,7 @@ export type IAnyAggregateRelease = {
   readonly definition: Readonly<{ name: string }>;
   readonly name: string;
   readonly version: number;
+  readonly aggregateApiGrants?: readonly IAggregateApiGrant[];
   readonly api: IReleaseApi;
   readonly models: IAnyModels;
   readonly contracts: IAggregateContracts;

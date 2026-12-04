@@ -1,7 +1,6 @@
 import path from 'node:path';
 
 import {
-  getOwnerReleaseBindingName,
   getOwnerReleaseWorkerName,
   OWNER_RELEASE_BINDING_PREFIX,
   SYSTEM_WORKER_STORAGE_LAYOUT,
@@ -306,22 +305,8 @@ function sqliteExports(bindings: readonly { class_name: string }[]) {
   );
 }
 
-export function makeInstanceRouterProps(
-  release: IOwnerRelease,
-  grants: ISystemConfig['aggregateApiGrants'],
-) {
-  const binding = getOwnerReleaseBindingName(release);
-  const aggregateApiGrants = grants
-    ?.filter(({ from }) => getOwnerReleaseBindingName(from) === binding)
-    .map(({ to }) => to);
-  return aggregateApiGrants?.length
-    ? { ...release, aggregateApiGrants }
-    : release;
-}
-
 /** Release and Agent declarations are bundled only into their execution hosts. */
 export function makeOwnerReleaseWranglerConfig(props: {
-  aggregateApiGrants?: ISystemConfig['aggregateApiGrants'];
   stable: ReturnType<typeof makeWranglerConfig>;
   release: IOwnerRelease;
   main: string;
@@ -350,7 +335,7 @@ export function makeOwnerReleaseWranglerConfig(props: {
         binding: 'INSTANCE_ROUTER',
         service: stable.name,
         entrypoint: 'InstanceRouter',
-        props: makeInstanceRouterProps(release, props.aggregateApiGrants),
+        props: release,
       },
     ],
     name: getOwnerReleaseWorkerName(stable.name, release),

@@ -22,11 +22,13 @@ import { projectSortedRecord } from '../system/project/projectSortedRecord.ts';
 
 type IAggregateSpecDeclaration = Pick<
   IAnyAggregateRelease,
+  | 'api'
   | 'name'
   | 'version'
   | 'branchFrom'
   | 'rebuildFrom'
   | 'models'
+  | 'aggregateApiGrants'
   | 'actors'
   | 'system'
   | 'external'
@@ -35,11 +37,13 @@ type IAggregateSpecDeclaration = Pick<
 
 type IServiceSpecDeclaration = Pick<
   IAnyServiceRelease,
+  | 'api'
   | 'name'
   | 'version'
   | 'branchFrom'
   | 'rebuildFrom'
   | 'models'
+  | 'aggregateApiGrants'
   | 'actors'
   | 'system'
   | 'external'
@@ -56,6 +60,7 @@ export function makeAggregateSpec(
   release: IAggregateSpecDeclaration,
 ): IAggregateSpec {
   return {
+    ...projectReleaseApi(release),
     name: release.name,
     version: release.version,
     ...(release.branchFrom === undefined
@@ -83,6 +88,7 @@ export function makeServiceSpec(
   release: IServiceSpecDeclaration,
 ): IServiceSpec {
   return {
+    ...projectReleaseApi(release),
     name: release.name,
     version: release.version,
     ...(release.branchFrom === undefined
@@ -103,6 +109,27 @@ export function makeServiceSpec(
     ),
     actors: projectSortedRecord(release.actors, actor => actor.version),
     ...projectExtensions(release.extensions),
+  };
+}
+
+function projectReleaseApi(
+  release: IAggregateSpecDeclaration | IServiceSpecDeclaration,
+) {
+  const apiMethods = Object.keys(release.api).sort();
+  const aggregateApiGrants = release.aggregateApiGrants
+    ?.map(grant => {
+      const methods: [string, ...string[]] = [...grant.methods];
+      return { ...grant, methods: methods.sort() };
+    })
+    .sort(
+      (a, b) =>
+        a.aggregateName.localeCompare(b.aggregateName) ||
+        a.aggregateVersion - b.aggregateVersion ||
+        JSON.stringify(a.methods).localeCompare(JSON.stringify(b.methods)),
+    );
+  return {
+    ...(apiMethods.length ? { apiMethods } : {}),
+    ...(aggregateApiGrants?.length ? { aggregateApiGrants } : {}),
   };
 }
 

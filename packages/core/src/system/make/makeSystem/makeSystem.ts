@@ -20,12 +20,19 @@ import {
 import { validateAggregateContractVersions } from './validateAggregateContractVersions.ts';
 import { validateCommandOperations } from './validateCommandOperations.ts';
 import { validateDeclarationMetadata } from './validateDeclarationMetadata.ts';
+import {
+  validatePinnedApiReads,
+  type ICheckedServiceApiDependencies,
+} from './validatePinnedApiReads.ts';
 import { validateReleaseRegistries } from './validateReleaseRegistries.ts';
 import { validateServiceContractVersions } from './validateServiceContractVersions.ts';
 import { validateServiceModelOwnership } from './validateServiceModelOwnership.ts';
 
-type ICheckedAggregateReleases<NAME extends string, RELEASES> = {
-  [V in keyof RELEASES]: {
+type ICheckedAggregateReleases<NAME extends string, RELEASES, SERVICES> = {
+  [V in keyof RELEASES]: ICheckedServiceApiDependencies<
+    RELEASES[V],
+    SERVICES
+  > & {
     name: NAME;
     version: V extends number ? V : never;
     branchFrom?: IAggregateReleaseIdentity<NAME, keyof RELEASES & number>;
@@ -43,13 +50,20 @@ export function makeSystem<
   name: SYSTEM_NAME;
   aggregates: AGGREGATES & {
     [N in keyof NoInfer<AGGREGATES> & string]: {
-      releases: ICheckedAggregateReleases<N, AGGREGATES[N]['releases']>;
+      releases: ICheckedAggregateReleases<
+        N,
+        AGGREGATES[N]['releases'],
+        NoInfer<SERVICES>
+      >;
     } & Record<Exclude<keyof AGGREGATES[N], 'releases'>, never>;
   };
   services?: SERVICES & {
     [N in keyof NoInfer<SERVICES> & string]: {
       releases: {
-        [V in keyof SERVICES[N]['releases']]: {
+        [V in keyof SERVICES[N]['releases']]: ICheckedServiceApiDependencies<
+          SERVICES[N]['releases'][V],
+          NoInfer<SERVICES>
+        > & {
           name: N;
           version: V extends number ? V : never;
         };
@@ -82,6 +96,7 @@ export function makeSystem(props: unknown): ISystem {
   validateAggregateContractVersions(system);
   validateServiceContractVersions(system);
   validateCommandOperations(system);
+  validatePinnedApiReads(system);
   validateActorVersions(system);
   validateServiceModelOwnership(system);
   validateAgentReleases(system);

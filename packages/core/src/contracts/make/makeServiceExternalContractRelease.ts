@@ -9,6 +9,7 @@ import type {
   IExternalContractDefinition,
   IExternalReleaseImplementation,
 } from '../externalContract.ts';
+import type { IServiceApiDependencies } from '../serviceApiDependencies.ts';
 import type { IContractRelease, IServiceContractRelease } from '../types.ts';
 
 import {
@@ -26,6 +27,7 @@ export function makeServiceExternalContractRelease<
   const SUCCESS extends IServiceContractRelease = IServiceContractRelease,
   const FAILURE extends IServiceContractRelease = IServiceContractRelease,
   SERVICES = never,
+  const DEPENDENCIES extends IServiceApiDependencies = {},
 >(
   definition: IServiceExternalContractDefinition<
     NAME,
@@ -38,7 +40,8 @@ export function makeServiceExternalContractRelease<
     RESPONSE,
     SUCCESS,
     FAILURE,
-    SERVICES
+    SERVICES,
+    DEPENDENCIES
   >,
 ) {
   if (!isServiceExternalContractDefinition(definition)) {
@@ -53,8 +56,14 @@ export function makeServiceExternalContractRelease<
       Omit<IContractRelease<NAME, Readonly<PAYLOAD>, VERSION>, 'external'> & {
         readonly external: Omit<
           IExternalContractDefinition,
-          'definition' | 'response' | 'request' | 'onSuccess' | 'onFailure'
+          | 'serviceApis'
+          | 'definition'
+          | 'response'
+          | 'request'
+          | 'onSuccess'
+          | 'onFailure'
         > & {
+          readonly serviceApis?: DEPENDENCIES;
           readonly definition: typeof definition;
           readonly response: RESPONSE;
           readonly request: typeof implementation.request;

@@ -68,6 +68,7 @@ describe('Receipt delivery', () => {
         const request = vi.fn(() => Effect.succeed(null));
         const error = yield* Effect.flip(
           executeExternalRequest({
+            readServiceApi: () => Effect.die('Unexpected read'),
             external: { ...sendExternalReceiptV1.external, request },
             payload: { receiptId: 'rct_expired', recipient: 'Morgan' },
             deadline: Date.now(),
@@ -289,6 +290,7 @@ describe('Receipt delivery', () => {
       ) => ReturnType<typeof sendExternalReceiptV1.external.request> =
         sendExternalReceiptV1.external.request;
       const externalOutcome = yield* requestDelivery({
+        serviceApis: {},
         payload: send.payload,
       }).pipe(
         Effect.provideService(ReceiptDelivery, input => {
@@ -433,6 +435,7 @@ describe('Receipt delivery', () => {
       ) => ReturnType<typeof sendExternalReceiptV1.external.request> =
         sendExternalReceiptV1.external.request;
       const externalOutcome = yield* requestDelivery({
+        serviceApis: {},
         payload: send.payload,
       }).pipe(
         Effect.provideService(ReceiptDelivery, input => {
@@ -1105,6 +1108,7 @@ describe('Ordinary continuation payloads', () => {
         });
         const id = 'cmd_receipt_delivery';
         const result = yield* runHarnessExternal({
+          readServiceApi: () => Effect.die('Unexpected read'),
           executor,
           countExecution,
           provideReleaseLayer,

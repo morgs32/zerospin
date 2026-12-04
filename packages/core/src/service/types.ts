@@ -4,6 +4,7 @@ import type { IReleaseApi } from '../declaration/releaseApi.ts';
 import type { IOwnerReleaseLayer } from '../execution/ownerReleaseLayer.ts';
 import type { IAnyModels } from '../models/types.ts';
 import type { IAnyServiceActorRelease } from '../serviceActor/types.ts';
+import type { IAggregateApiGrant } from '../system/aggregateApiGrants.ts';
 
 export type IServiceReleaseIdentity<
   NAME extends string = string,
@@ -33,6 +34,7 @@ export type IServiceRelease<
     IServiceReleaseHistory<IServiceReleaseIdentity<NAME>>,
   API extends IReleaseApi = IReleaseApi,
 > = {
+  readonly aggregateApiGrants?: readonly IAggregateApiGrant[];
   readonly api: API;
   readonly extensions: Readonly<Record<string, IServiceContractExtension>>;
   readonly actors: Readonly<ACTORS>;
@@ -46,6 +48,7 @@ export type IServiceRelease<
   readonly external: Readonly<EXTERNAL>;
 } & HISTORY;
 export type IAnyServiceRelease = {
+  readonly aggregateApiGrants?: readonly IAggregateApiGrant[];
   readonly api: IReleaseApi;
   readonly extensions: Readonly<Record<string, IServiceContractExtension>>;
   readonly actors: Readonly<Record<string, IAnyServiceActorRelease>>;

@@ -21,6 +21,7 @@ import type { OwnerExternalContinuationSchema } from '../ownerOperations/ownerOp
 import { readAuthoredWorkerConfig } from '../workerConfiguration/workerConfiguration.js';
 
 import type { IPreparedExternalOperation } from './externalOperation.js';
+import { readExternalServiceApi } from './readExternalServiceApi.js';
 import { resolveWorkContract } from './resolveWorkContract.js';
 
 export const runExternalRequest = Effect.fn('runExternalRequest')(function* (
@@ -56,6 +57,7 @@ export const runExternalRequest = Effect.fn('runExternalRequest')(function* (
         external: contract.external,
         payload,
         deadline: input.deadline,
+        readServiceApi: readExternalServiceApi(input.externalContractName),
       }),
     ),
   );

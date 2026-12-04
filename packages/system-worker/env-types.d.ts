@@ -17,7 +17,9 @@ declare namespace Cloudflare {
     >;
     INSTANCE_ROUTER: Pick<
       import('./src/InstanceRouter.js').InstanceRouter,
-      'openAggregateAgentProjection' | 'openServiceAgentProjection'
+      | 'openAggregateAgentProjection'
+      | 'openServiceAgentProjection'
+      | 'getExternalServiceApi'
     > &
       import('@zerospin/core/systemApi/IReleaseApiGatewayRpc').IInstanceAggregateApiBinding;
     ZEROSPIN_SERVICE_AGENT_NOTIFY?: {

@@ -46,7 +46,7 @@ export interface IServiceVersionRepo {
       never
     >
   >;
-  getReleaseApi(): IReleaseApiRpc;
+  getReleaseApi(methods?: readonly string[]): IReleaseApiRpc;
   readActorResource(props: {
     actorName: string;
     actorVersion: number;

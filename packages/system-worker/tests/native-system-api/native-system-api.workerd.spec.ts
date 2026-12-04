@@ -7,7 +7,9 @@ import {
   makeSystemAggregateCommandId,
   makeSystemServiceCommandId,
 } from '@zerospin/core/contracts/commandIds';
+import { executeExternalRequest } from '@zerospin/core/contracts/externalExecution/executeExternalRequest';
 import { makeServiceSessionLock } from '@zerospin/core/serviceSession/make/makeServiceSessionLock';
+import { getReleaseDependencies } from '@zerospin/core/system/getReleaseDependencies';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { System } from '@zerospin/core/system/System';
@@ -40,6 +42,7 @@ import { aggregateActorVersionChainNameUtils } from '../../src/AggregateActorVer
 import { AggregateActorVersionRepo } from '../../src/AggregateActorVersionRepo/AggregateActorVersionRepo.ts';
 import { aggregateActorVersionRepoNameUtils } from '../../src/AggregateActorVersionRepo/aggregateActorVersionRepoName.ts';
 import { AggregateApi } from '../../src/AggregateApi/AggregateApi.ts';
+import { readExternalServiceApi } from '../../src/externalOperations/readExternalServiceApi.ts';
 import { getNativeSystemApi } from '../../src/getNativeSystemApi/getNativeSystemApi.ts';
 import { makeRpcApi, rpcMethod } from '../../src/makeRpcApi/makeRpcApi.ts';
 import { WorkerTelemetryLive } from '../../src/repoServices/WorkerTelemetryLive.ts';
@@ -1098,6 +1101,32 @@ it('preserves authenticated Aggregate identity and later authorization when diag
   );
 });
 
+it('executes the declared Service read through the pinned release RPC', async () => {
+  const spec = makeSystemSpec({ system });
+  expect(
+    (await env.SYSTEM_REPO.getByName('system').registerSystemSpec({ spec }))
+      .result._tag,
+  ).toBe('Success');
+  const external =
+    system.aggregates.account.releases[1].external.countReservations.external;
+  expect(
+    await Effect.runPromise(
+      executeExternalRequest({
+        external,
+        payload: {},
+        readServiceApi: readExternalServiceApi('countReservations'),
+      }),
+    ),
+  ).toBe(0);
+  await expect(
+    async () =>
+      await env.INSTANCE_ROUTER.getExternalServiceApi(
+        'countReservations',
+        'undeclared',
+      ),
+  ).rejects.toThrow('not granted');
+});
+
 it('denies an owner release without a private Aggregate API grant', async () => {
   const spec = makeSystemSpec({ system });
   expect(
@@ -1116,6 +1145,16 @@ it('denies an owner release without a private Aggregate API grant', async () => 
 
 it('reads an Aggregate release through the private Instance router from a Service release', async () => {
   const spec = makeSystemSpec({ system });
+  expect(
+    getReleaseDependencies(spec, {
+      serviceName: 'reservations',
+      serviceVersion: 1,
+    }),
+  ).toContainEqual({
+    binding: 'read',
+    release: { aggregateName: 'account', aggregateVersion: 1 },
+    method: 'countReservations',
+  });
   expect(
     (await env.SYSTEM_REPO.getByName('system').registerSystemSpec({ spec }))
       .result._tag,
@@ -1333,7 +1372,6 @@ it('preserves actual authorization command backpressure while normalizing author
       models: original.models,
       actors: { viewer },
       system: original.system,
-      external: original.external,
     });
     const localSystem = makeSystem({
       name: system.name,

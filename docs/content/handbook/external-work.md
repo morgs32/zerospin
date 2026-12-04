@@ -123,16 +123,17 @@ to bypass another owner's command rules.
 
 The Team Chatroom app owns the personal upload POST and private attachment GET. The Team release’s external `request` copies a sender’s original into a Team attachment in the same bucket. The operation payload carries the verified sender ID, original asset ID and stable Team attachment identity recorded by `sendMessage`. The deployment supplies storage access.
 
-Team Chatroom’s deployment config grants one ownership read to the Team release.
+Team Chatroom declares its ownership read on the Team release.
 
 ```ts
 aggregateApiGrants: [{
-  from: { aggregateName: 'team', aggregateVersion: 1 },
-  to: { aggregateName: 'user', aggregateVersion: 1, methods: ['ownsOriginal'] },
+  aggregateName: 'user',
+  aggregateVersion: 1,
+  methods: ['ownsOriginal'],
 }]
 ```
 
-The Team release supplies the sender’s User Aggregate ID to its private `INSTANCE_ROUTER` binding and calls `ownsOriginal` on the returned capability. The binding carries the grant and the capability exposes only its granted methods.
+The Team release supplies the sender’s User Aggregate ID to its private `INSTANCE_ROUTER` binding and calls `ownsOriginal` on the returned capability. InstanceRouter loads the Team release's accepted grant and the capability exposes its declared methods.
 
 ### Local development
 

@@ -3,15 +3,20 @@ import * as Effect from 'effect/Effect';
 
 import { runAuthoredCallback } from '../../execution/runAuthoredCallback.ts';
 import type { IExternalContractDefinition } from '../externalContract.ts';
+import {
+  bindServiceApiReads,
+  type IServiceApiRead,
+} from '../serviceApiDependencies.ts';
 
 import { encodeExternalResponse } from './encodeExternalResponse.ts';
 
 /** Execute the authored request within its timeout and encode a usable response. */
 export const executeExternalRequest = Effect.fn('executeExternalRequest')(
-  function* (props: {
-    external: IExternalContractDefinition;
+  function* <SERVICES>(props: {
+    external: IExternalContractDefinition<SERVICES>;
     payload: unknown;
     deadline?: number;
+    readServiceApi: IServiceApiRead;
   }) {
     const { external, payload } = props;
     const remaining =
@@ -22,7 +27,15 @@ export const executeExternalRequest = Effect.fn('executeExternalRequest')(
       return yield* makeZerospinError('external-attempt-expired');
     }
     const response = yield* runAuthoredCallback({
-      program: Effect.suspend(() => external.request({ payload })),
+      program: Effect.suspend(() =>
+        external.request({
+          payload,
+          serviceApis: bindServiceApiReads(
+            external.serviceApis ?? {},
+            props.readServiceApi,
+          ),
+        }),
+      ),
       code: 'external-request-failed',
     }).pipe(
       // Timeout interrupts and awaits request finalizers before outcome recording.

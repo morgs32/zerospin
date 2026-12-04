@@ -13,13 +13,13 @@ import type {
   IServiceContracts,
 } from '../../contracts/types.ts';
 import { assembleOwnerContracts } from '../../declaration/assembleOwnerContracts.ts';
-import '@zerospin/server-only';
-
 import {
   ReleaseApiSchema,
   type IReleaseApi,
   type IReleaseApiDefinition,
 } from '../../declaration/releaseApi.ts';
+import '@zerospin/server-only';
+
 import { validateContractExtensions } from '../../declaration/validateContractExtensions.ts';
 import { validateReleaseContinuations } from '../../declaration/validateReleaseContinuations.ts';
 import { VersionSchema } from '../../declaration/VersionSchema.ts';
@@ -36,6 +36,10 @@ import { isModel } from '../../models/make/makeModelVersion.ts';
 import type { IAnyModels, IModel } from '../../models/types.ts';
 import { ServiceActorReleaseSchema } from '../../serviceActor/make/makeServiceActorRelease.ts';
 import type { IAnyServiceActorRelease } from '../../serviceActor/types.ts';
+import {
+  AggregateApiGrantSchema,
+  type IAggregateApiGrant,
+} from '../../system/aggregateApiGrants.ts';
 import type {
   IAnyServiceRelease,
   IServiceRelease,
@@ -55,6 +59,7 @@ export const ServiceReleaseSchema = Schema.declare(
     input instanceof ServiceRelease,
 );
 const ServiceReleasePropsSchema = Schema.Struct({
+  aggregateApiGrants: Schema.optionalKey(Schema.Array(AggregateApiGrantSchema)),
   api: Schema.optionalKey(ReleaseApiSchema),
   layer: Schema.optionalKey(OwnerReleaseLayerSchema),
   contracts: Schema.optionalKey(
@@ -106,6 +111,7 @@ export function makeServiceRelease<
   }>,
   props: {
     version: VERSION;
+    aggregateApiGrants?: readonly IAggregateApiGrant[];
     api?: IReleaseApiDefinition<MODELS, API>;
     contracts?: CONTRACTS;
     models: MODELS;
@@ -196,6 +202,7 @@ export function makeServiceRelease(
     external,
   );
   const fields = {
+    aggregateApiGrants: decodedProps.aggregateApiGrants ?? [],
     api: { ...decodedProps.api },
     extensions: { ...extensions },
     actors: { ...actors },

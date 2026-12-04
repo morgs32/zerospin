@@ -12,6 +12,7 @@ import * as Exit from 'effect/Exit';
 import { buildExternalContinuation } from '../../contracts/externalExecution/buildExternalContinuation.ts';
 import { executeExternalRequest } from '../../contracts/externalExecution/executeExternalRequest.ts';
 import { makeExternalOutcome } from '../../contracts/externalExecution/makeExternalOutcome.ts';
+import type { IServiceApiRead } from '../../contracts/serviceApiDependencies.ts';
 import type { makeOwnerReleaseLayerProvider } from '../../execution/provideReleaseLayer.ts';
 
 import type { IHarnessWork } from './executionTypes.ts';
@@ -22,6 +23,7 @@ export const runHarnessExternal = Effect.fn('systemHarness.runExternal')(
   function* (props: {
     work: Extract<IHarnessWork, { kind: 'external' }>;
     executor: IHarnessExecutor;
+    readServiceApi: IServiceApiRead;
     countExecution: (invocation: string) => Effect.Effect<void, IAnyError>;
     provideReleaseLayer: ReturnType<typeof makeOwnerReleaseLayerProvider>;
   }) {
@@ -37,7 +39,11 @@ export const runHarnessExternal = Effect.fn('systemHarness.runExternal')(
     const request = yield* provideReleaseLayer(
       work.store.release,
       Effect.exit(
-        executeExternalRequest({ external: work.contract.external, payload }),
+        executeExternalRequest({
+          external: work.contract.external,
+          payload,
+          readServiceApi: props.readServiceApi,
+        }),
       ),
     );
     if (Exit.isFailure(request)) {

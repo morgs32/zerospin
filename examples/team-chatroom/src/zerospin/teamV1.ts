@@ -32,6 +32,9 @@ const models = {
 };
 
 export const teamV1 = makeAggregateRelease(defineAggregate({ name: 'team' }), {
+  aggregateApiGrants: [
+    { aggregateName: 'user', aggregateVersion: 1, methods: ['ownsOriginal'] },
+  ],
   version: 1,
   models,
   system: {

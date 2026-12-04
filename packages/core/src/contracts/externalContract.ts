@@ -8,6 +8,11 @@ import type { IInferCommandPayload } from '../models/types.ts';
 import type { IAggregateExternalContractDefinition } from './defineAggregateExternalContract.ts';
 import type { IServiceExternalContractDefinition } from './defineServiceExternalContract.ts';
 import type { IExternalRequestFailure } from './ExternalOutcomeSchema.ts';
+import type {
+  ICheckedServiceApiMethods,
+  ISelectedServiceApis,
+  IServiceApiDependencies,
+} from './serviceApiDependencies.ts';
 import type { IContractRelease } from './types.ts';
 
 /** An ordinary continuation and the payload authored for that contract. */
@@ -34,11 +39,16 @@ export type IExternalReleaseImplementation<
   SUCCESS extends IContractRelease,
   FAILURE extends IContractRelease,
   SERVICES,
+  DEPENDENCIES extends IServiceApiDependencies = {},
 > = Readonly<{
+  serviceApis?: DEPENDENCIES & ICheckedServiceApiMethods<NoInfer<DEPENDENCIES>>;
   retryUncertainRequests?: true;
-  request: (input: {
-    payload: IInferCommandPayload<P>;
-  }) => Effect.Effect<X['Type'], IAnyError, SERVICES>;
+  request: {
+    bivarianceHack(input: {
+      payload: IInferCommandPayload<P>;
+      serviceApis: ISelectedServiceApis<DEPENDENCIES>;
+    }): Effect.Effect<X['Type'], IAnyError, SERVICES>;
+  }['bivarianceHack'];
   onSuccess: IExternalContinuation<
     SUCCESS,
     { payload: IInferCommandPayload<P>; response: X['Type'] }
@@ -50,17 +60,19 @@ export type IExternalReleaseImplementation<
 }>;
 
 /** Backend definition metadata; public session construction excludes these contracts. */
-export interface IExternalContractDefinition {
+export interface IExternalContractDefinition<SERVICES = unknown> {
   readonly definition:
     | IAggregateExternalContractDefinition
     | IServiceExternalContractDefinition;
+  readonly serviceApis?: IServiceApiDependencies;
   readonly response: Schema.Codec<unknown, unknown>;
   readonly timeoutMs: number;
   readonly retryUncertainRequests?: true;
   readonly request: {
     bivarianceHack(props: {
       payload: unknown;
-    }): Effect.Effect<unknown, IAnyError, unknown>;
+      serviceApis: unknown;
+    }): Effect.Effect<unknown, IAnyError, SERVICES>;
   }['bivarianceHack'];
   readonly onSuccess: IExternalContinuation<
     IContractRelease,

@@ -398,7 +398,7 @@ export class ServiceVersionRepo
   }
 
   /** Issue this materialization’s declared read capability. */
-  getReleaseApi() {
+  getReleaseApi(methods?: readonly string[]) {
     const { serviceName, serviceVersion } = this.key;
     const release =
       requireAuthoredWorkerConfig().system.services[serviceName]?.releases[
@@ -411,6 +411,7 @@ export class ServiceVersionRepo
     }
     return makeReleaseApi({
       pinnedReads: this.#pinnedReads,
+      methods,
       release,
       db: this.db,
       storage: this.ctx.storage,

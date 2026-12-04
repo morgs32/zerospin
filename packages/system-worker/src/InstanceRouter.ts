@@ -1,4 +1,4 @@
-import type { IAggregateApiGrant } from '@zerospin/core/system/aggregateApiGrants';
+import { getDeclaredOwnerRelease } from '@zerospin/core/system/getReleaseDependencies';
 import {
   OwnerReleaseSchema,
   type IOwnerRelease,
@@ -10,10 +10,12 @@ import * as Schema from 'effect/Schema';
 
 import { AgentSubscription } from './agentSubscriptions/agentSubscriptions.js';
 import { getAggregateVersionRepo } from './AggregateVersionRepo/getAggregateVersionRepo.js';
+import { getEmittingSystemSpec } from './ownerOperations/getEmittingSystemSpec.js';
 import {
   getAggregateAgentVersionRepo,
   getServiceAgentVersionRepo,
 } from './ownerOperations/releaseRepoNamespaces.js';
+import { getServiceVersionRepo } from './ServiceVersionRepo/getServiceVersionRepo.js';
 import { getInstanceSystemId } from './workerConfiguration/getInstanceSystemId.js';
 
 const AggregateProjection = Schema.Struct({
@@ -24,14 +26,23 @@ const AggregateProjection = Schema.Struct({
 /** Private owner-release binding for Instance-scoped reads and projection delivery. */
 export class InstanceRouter extends WorkerEntrypoint<
   Cloudflare.Env,
-  IOwnerRelease & { aggregateApiGrants?: readonly IAggregateApiGrant['to'][] }
+  IOwnerRelease
 > {
+  async #getDeclaration() {
+    const release = Schema.decodeUnknownSync(OwnerReleaseSchema)(
+      this.ctx.props,
+    );
+    const spec = await Effect.runPromise(getEmittingSystemSpec(release));
+    return getDeclaredOwnerRelease(spec, release);
+  }
+
   /** Grant one exact Aggregate release’s declared reads to a backend in this Instance. */
   async getAggregateApi(props: typeof AggregateApiAddress.Type) {
     const address = Schema.decodeUnknownSync(AggregateApiAddress)(props, {
       onExcessProperty: 'error',
     });
-    const methods = this.ctx.props.aggregateApiGrants
+    const { declared } = await this.#getDeclaration();
+    const methods = declared.aggregateApiGrants
       ?.filter(
         grant =>
           grant.aggregateName === address.aggregateName &&
@@ -44,6 +55,26 @@ export class InstanceRouter extends WorkerEntrypoint<
     const repo = await Effect.runPromise(
       getAggregateVersionRepo({
         key: { systemId: getInstanceSystemId(), ...address },
+      }),
+    );
+    return await repo.getReleaseApi(methods);
+  }
+
+  async getExternalServiceApi(contractName: string, alias: string) {
+    const { owner, declared } = await this.#getDeclaration();
+    const contractVersion = declared.external[contractName];
+    const dependency =
+      contractVersion === undefined
+        ? undefined
+        : owner?.contractVersions[contractName]?.[contractVersion]?.external
+            ?.serviceApis?.[alias];
+    if (!dependency) {
+      throw new Error('Service API read not granted to this external contract');
+    }
+    const { serviceName, serviceVersion, methods } = dependency;
+    const repo = await Effect.runPromise(
+      getServiceVersionRepo({
+        key: { systemId: getInstanceSystemId(), serviceName, serviceVersion },
       }),
     );
     return await repo.getReleaseApi(methods);

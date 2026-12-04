@@ -113,7 +113,11 @@ function validProjection(
   );
 }
 
-function validateOwner(owner: IOwner, ownerName: string) {
+function validateOwner(
+  owner: IOwner,
+  ownerName: string,
+  spec: typeof bodySchema.Type,
+) {
   let failure: string | undefined;
   const reject = (message: string) => {
     failure ??= message;
@@ -340,6 +344,18 @@ function validateOwner(owner: IOwner, ownerName: string) {
     }
   }
   mapValues(owner.releases, (release, version) => {
+    for (const grant of release.aggregateApiGrants ?? []) {
+      const api =
+        spec.aggregates[grant.aggregateName]?.releases[grant.aggregateVersion]
+          ?.apiMethods;
+      for (const method of grant.methods) {
+        if (!api?.includes(method)) {
+          reject(
+            `${ownerName}@${version} requires undeclared Aggregate API method ${grant.aggregateName}@${grant.aggregateVersion}.${method}`,
+          );
+        }
+      }
+    }
     if (release.name !== ownerName || String(release.version) !== version) {
       reject('Owner release identity must match its registry');
     }
@@ -445,6 +461,21 @@ function validateOwner(owner: IOwner, ownerName: string) {
       const request =
         owner.contractVersions[commandName]?.[contractVersion]?.external;
       if (request !== undefined) {
+        mapValues(
+          request.serviceApis ?? {},
+          ({ serviceName, serviceVersion, methods }) => {
+            const service =
+              spec.services[serviceName]?.releases[serviceVersion];
+            if (
+              !methods.length ||
+              !methods.every(name => service?.apiMethods?.includes(name))
+            ) {
+              reject(
+                `${ownerName}@${version}.${commandName} requires declared methods of ${serviceName}@${serviceVersion}`,
+              );
+            }
+          },
+        );
         validateContinuation(request.onSuccess);
         validateContinuation(request.onFailure);
       }
@@ -516,7 +547,7 @@ function validateReferences(spec: typeof bodySchema.Type) {
   }
   let failure: string | undefined;
   mapValues(spec.aggregates, (owner, ownerName) => {
-    failure ??= validateOwner(owner, ownerName);
+    failure ??= validateOwner(owner, ownerName, spec);
     const firstVersion = Math.min(
       ...Object.values(owner.releases).map(release => release.version),
     );
@@ -568,7 +599,7 @@ function validateReferences(spec: typeof bodySchema.Type) {
         failure ??= `Service ${ownerName}@${release.version} must bind the same model names and versions as its branchFrom predecessor`;
       }
     });
-    failure ??= validateOwner(owner, ownerName);
+    failure ??= validateOwner(owner, ownerName, spec);
   });
   mapValues(spec.aggregateAgents, (nodes, aggregateName) =>
     mapValues(nodes, (node, agentName) => {

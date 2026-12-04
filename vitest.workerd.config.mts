@@ -17,7 +17,7 @@ import {
   type IOwnerRelease,
   type IOwnerReleaseIdentity,
 } from '@zerospin/core/system/ownerReleaseDeployment';
-import type { ISystemConfig, ISystemSpec } from '@zerospin/core/system/types';
+import type { ISystemSpec } from '@zerospin/core/system/types';
 import type {
   IAggregateVersionRepoInstance,
   IServiceVersionRepoInstance,
@@ -31,10 +31,7 @@ import {
   readPredecessorRelease,
 } from './packages/cli/src/deploy/utils/writeOwnerReleaseEntrypoint.ts';
 import { makeDevelopmentAgentEntrypoint } from './packages/cli/src/dev/makeDevelopmentAgentEntrypoint.ts';
-import {
-  getOwnerReleaseDurableObjectClassNames,
-  makeInstanceRouterProps,
-} from './packages/cli/src/makeWranglerConfig.ts';
+import { getOwnerReleaseDurableObjectClassNames } from './packages/cli/src/makeWranglerConfig.ts';
 import { makeClerkTestSessions } from './packages/system-worker/tests/team-chatroom-http/clerkTestSessions.ts';
 
 declare global {
@@ -633,7 +630,7 @@ const isolateTestPatterns: Readonly<Record<string, RegExp | undefined>> = {
   'native-system-api':
     /reports escaping|reports a native|Native typed SystemApi/u,
   'native-system-api-aggregate':
-    /denies an owner release without a private Aggregate API grant|forwards retained Aggregate Actor admissions|imports an updated Aggregate resource|preserves authenticated Aggregate identity|preserves actual authorization command backpressure/u,
+    /executes the declared Service read|denies an owner release without a private Aggregate API grant|forwards retained Aggregate Actor admissions|imports an updated Aggregate resource|preserves authenticated Aggregate identity|preserves actual authorization command backpressure/u,
   'native-system-api-service':
     /authenticates Service credentials|reads an Aggregate release through the private Instance router/u,
   'repo-lifecycle':
@@ -804,11 +801,8 @@ async function makeFixturePlacement(
   );
   const runnerWorker = runnerName(project);
   const systemName = runner === 'system' ? runnerWorker : 'test-system';
-  const {
-    host: system,
-    systemSpec: spec,
-    aggregateApiGrants,
-  } = await compileFixtureSystem(configPath);
+  const { host: system, systemSpec: spec } =
+    await compileFixtureSystem(configPath);
   const releasesWithHosts = releases.map(source => ({
     ...source,
     host: system,
@@ -1013,7 +1007,7 @@ async function makeFixturePlacement(
         INSTANCE_ROUTER: {
           name: systemName,
           entrypoint: 'InstanceRouter',
-          props: makeInstanceRouterProps(owner.release, aggregateApiGrants),
+          props: owner.release,
         },
       },
       r2Buckets:
@@ -1794,7 +1788,6 @@ async function compileFixtureSystem(
     export default {
       systemSpec,
       host: { systemName: systemSpec.systemName },
-      aggregateApiGrants: config.aggregateApiGrants,
     };
   `,
     },
@@ -1810,7 +1803,6 @@ async function compileFixtureSystem(
   }: {
     default: {
       systemSpec: ISystemSpec;
-      aggregateApiGrants: ISystemConfig['aggregateApiGrants'];
       host: Parameters<typeof makeOwnerReleaseEntrypoint>[0]['host'];
     };
   } = await import(/* @vite-ignore */ configUrl);
