@@ -39,6 +39,7 @@ import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
 } from '../runWorkerInvocation/runWorkerInvocation.js';
+import { makePinnedReads } from '../SystemRepo/releaseUse/makePinnedReads.js';
 import { authoredReleaseRepoRuntime } from '../workerConfiguration/workerConfiguration.js';
 
 import { aggregateActorVersionRepoMigratableDORepoConfig } from './aggregateActorVersionRepoMigratableDORepoConfig.js';
@@ -59,6 +60,24 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
   },
 ) {
   readonly recoveryRegistry = makeRecoveryRegistry(this.repoAlarms);
+
+  readonly #pinnedReads = makePinnedReads({
+    durableObjectId: this.ctx.id.toString(),
+    repoName: this.name,
+    repoType: 'AggregateActorVersionRepo',
+    release: {
+      aggregateName: this.key.aggregateName,
+      aggregateVersion: this.key.aggregateVersion,
+    },
+  });
+
+  inspectPinnedReads(registrationId: string) {
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      makeWorkerRpcEnvelope(
+        Effect.sync(() => this.#pinnedReads.inspect(registrationId)),
+      ),
+    );
+  }
 
   readonly #exposedCommandOutbox: IExposedCommandOutbox =
     makeExposedCommandOutbox({
@@ -159,19 +178,21 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
   getSnapshot(
     requested: IAggregateActorProjectionSnapshotRequest,
   ): Promise<IRpcEnvelope<IAggregateSessionSnapshot, IZerospinErrorJson>> {
-    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
-      this.#enrollment.requireReady().pipe(
-        Effect.andThen(
-          getSnapshot({
-            db: this.db,
-            key: this.key,
-            requested,
-            publishExposedCommandsThrough: aggregateIndex =>
-              this.#exposedCommandOutbox.drain(aggregateIndex),
-          }),
+    return this.#pinnedReads.run('getSnapshot', () =>
+      authoredReleaseRepoRuntime.managedRuntime.runPromise(
+        this.#enrollment.requireReady().pipe(
+          Effect.andThen(
+            getSnapshot({
+              db: this.db,
+              key: this.key,
+              requested,
+              publishExposedCommandsThrough: aggregateIndex =>
+                this.#exposedCommandOutbox.drain(aggregateIndex),
+            }),
+          ),
+          Effect.provide(AggregateProjectionReposLive),
+          effect => makeWorkerRpcEnvelope(effect),
         ),
-        Effect.provide(AggregateProjectionReposLive),
-        effect => makeWorkerRpcEnvelope(effect),
       ),
     );
   }

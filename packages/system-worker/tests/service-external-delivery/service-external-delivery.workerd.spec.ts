@@ -930,23 +930,35 @@ describe('Service version repo invocation', () => {
       expect(original).toMatchObject({
         success: { outcome: { result: { _tag: 'Success' } } },
       });
+      const competingCommand = {
+        kind: 'system',
+        ...release,
+        commandName: 'completeReservationProbe',
+        contractVersion: 1,
+        id: conflict.externalCommandId,
+        payload: JSON.stringify({
+          reservationId: 'rsv_conflict',
+          observation: 'different content',
+        }),
+      } as const;
+      expect(
+        (
+          await source().admitExternalContinuation({
+            parentServiceIndex: 7,
+            failure: null,
+            command: competingCommand,
+          })
+        ).result,
+      ).toMatchObject({
+        _tag: 'Failure',
+        failure: { code: 'external-continuation-assignment-mismatch' },
+      });
       expect(
         (
           await source().admitExternalContinuation({
             parentServiceIndex: 1,
             failure: null,
-            command: {
-              kind: 'system',
-              serviceName: 'reservations',
-              serviceVersion: 1,
-              commandName: 'completeReservationProbe',
-              contractVersion: 1,
-              id: conflict.externalCommandId,
-              payload: JSON.stringify({
-                reservationId: 'rsv_conflict',
-                observation: 'different content',
-              }),
-            },
+            command: competingCommand,
           })
         ).result,
       ).toEqual({ _tag: 'Success', success: { serviceIndex: 2 } });
@@ -976,6 +988,17 @@ describe('Service version repo invocation', () => {
           success: {
             invocation: {
               status: 'conflict',
+              submission: {
+                parentServiceIndex: 1,
+                command: {
+                  ...competingCommand,
+                  payload: JSON.stringify({
+                    reservationId: 'rsv_conflict',
+                    observation: 'completed',
+                  }),
+                },
+                failure: null,
+              },
               conflict: {
                 code: 'external-continuation-content-conflict',
                 extra: {
@@ -1019,17 +1042,34 @@ describe('Service version repo invocation', () => {
     if (admission._tag !== 'Success' || !admission.success) {
       expect.fail('Expected the original conflict position');
     }
-    await expectChainWork({
-      step: 'conflict',
-      externalCommandId: admission.success.id,
-      enqueueIndex: 2,
-      conflict: expect.objectContaining({
-        code: 'external-continuation-content-conflict',
-        extra: expect.objectContaining({
-          serviceIndex: 2,
-          externalCommandId: admission.success.id,
-        }),
-      }),
+    const { id: externalCommandId, serviceIndex } = admission.success;
+    expect(
+      (await env.SYSTEM_REPO.getByName('system').retireRelease(release)).result,
+    ).toMatchObject({
+      _tag: 'Success',
+      success: {
+        status: 'blocked',
+        release,
+        blockers: [
+          {
+            status: 'active',
+            release,
+            repoType: 'ServiceChain',
+            repoName: chainName,
+            work: expect.arrayContaining([
+              expect.objectContaining({
+                step: 'conflict',
+                externalCommandId,
+                enqueueIndex: 2,
+                conflict: expect.objectContaining({
+                  code: 'external-continuation-content-conflict',
+                  extra: { ...release, externalCommandId, serviceIndex },
+                }),
+              }),
+            ]),
+          },
+        ],
+      },
     });
     const retained = await rows();
     await getRepoControl().runInvocationAlarm();
@@ -1038,124 +1078,138 @@ describe('Service version repo invocation', () => {
   }, 15_000);
 });
 
-it('admits an external continuation once and compares its original mapper failure after compaction', async () => {
-  const source = env.SERVICE_CHAIN.getByName(
-    `sc_${getInstanceSystemId()}/reservations`,
-  );
-  expect(
-    (
-      await source.executeDirectSystemCommand({
-        command: {
-          kind: 'system',
-          serviceName: 'reservations',
-          serviceVersion: 1,
-          commandName: 'createReservation',
-          contractVersion: 1,
-          payload: JSON.stringify({
-            reservationId: 'rsv_redelivery',
-            expiresAt: 1,
-          }),
-        },
-      })
-    ).result._tag,
-  ).toBe('Success');
-  const command = {
-    id: 'cmd_failed_continuation',
+it('redelivers the original mapper failure from published history after reservations@1 retires', async () => {
+  const chain = env.SERVICE_CHAIN.getByName(chainName);
+  const parentCommand = {
     kind: 'system',
-    serviceName: 'reservations',
-    serviceVersion: 1,
-    commandName: 'recordReservationObservation',
+    ...release,
+    commandName: 'performReservationWork',
     contractVersion: 1,
-    payload: null,
+    payload: JSON.stringify({
+      reservationId: 'rsv_mapper_failure',
+      mode: 'noop',
+      expiresAt: 1,
+    }),
   } as const;
-  const failure = {
-    _tag: 'ZerospinError',
-    code: 'external-continuation-payload-failed',
-    message: 'Mapping failed',
-    status: null,
-    extra: null,
-  } as const;
-  const submission = { parentServiceIndex: 1, command, failure };
-  await runInDurableObject(source, ({ db, schema }) => {
-    db.insert(schema.externalInvocationProgress)
-      .values({
-        serviceVersion: 1,
-        lastEnqueueIndex: 1,
-        acknowledgedEnqueueIndex: 1,
-      })
-      .run();
-    db.insert(schema.externalOperationOutbox)
-      .values({
-        externalCommandId: command.id,
-        parentServiceIndex: 1,
-        serviceVersion: 1,
-        externalContractName: 'recordReservationWork',
-        externalContractVersion: 1,
-        payload: '{}',
-        enqueueIndex: 1,
-      })
-      .run();
+  // Keep the admitted child in the Chain suffix for the first comparison.
+  await runInDurableObject(chain, ({ db }) => {
     db.run(
-      sql`CREATE TRIGGER hold_child_outcome BEFORE UPDATE OF outcome ON commands WHEN OLD.id = 'cmd_failed_continuation' BEGIN SELECT RAISE(ABORT, 'hold-child-outcome'); END`,
+      sql`CREATE TRIGGER hold_child_outcome BEFORE UPDATE OF outcome ON commands WHEN OLD.serviceIndex = 2 BEGIN SELECT RAISE(ABORT, 'hold-child-outcome'); END`,
     );
   });
-  expect(
-    (
-      await source.admitExternalContinuation({
-        ...submission,
-        parentServiceIndex: 7,
-      })
-    ).result,
-  ).toMatchObject({
-    _tag: 'Failure',
-    failure: { code: 'external-continuation-assignment-mismatch' },
+  const parent = (
+    await chain.admitDirectSystemCommand({ command: parentCommand })
+  ).result;
+  if (parent._tag !== 'Success') {
+    expect.fail('Expected the v1 parent admission');
+  }
+  const parentServiceIndex = parent.success.serviceIndex;
+  expect(parentServiceIndex).toBe(1);
+  const readChild = async () =>
+    (await chain.getServiceCommand({ serviceIndex: 2 })).result;
+  await expect.poll(readChild, { timeout: 5_000 }).toMatchObject({
+    success: {
+      ...release,
+      commandName: 'completeReservationProbe',
+      payload: null,
+      payloadFailure: { code: 'external-continuation-payload-failed' },
+      outcome: null,
+    },
   });
-  expect((await source.admitExternalContinuation(submission)).result).toEqual({
-    _tag: 'Success',
-    success: { serviceIndex: 2 },
-  });
-  for (const history of ['retained', 'published']) {
-    if (history === 'published') {
-      await runInDurableObject(source, ({ db }) => {
+  const child = await readChild();
+  if (
+    child._tag !== 'Success' ||
+    child.success?.kind !== 'system' ||
+    !child.success.payloadFailure
+  ) {
+    expect.fail(
+      'Expected the admitted system child and its original payloadFailure',
+    );
+  }
+  const {
+    serviceIndex,
+    outcome: _outcome,
+    payloadFailure: failure,
+    ...command
+  } = child.success;
+  const submission = { parentServiceIndex, command, failure };
+  for (const phase of ['retained', 'retired']) {
+    if (phase === 'retired') {
+      await runInDurableObject(chain, ({ db }) => {
         db.run(sql`DROP TRIGGER hold_child_outcome`);
       });
-      expect((await source.executeCommandsThrough(2)).result._tag).toBe(
-        'Success',
+      expect(
+        (await chain.executeCommandsThrough(serviceIndex)).result._tag,
+      ).toBe('Success');
+      await expect
+        .poll(
+          () =>
+            runInDurableObject(
+              chain,
+              ({ db, schema }) =>
+                db.select().from(schema.finalizedPosition).get()
+                  ?.compactedThroughIndex,
+            ),
+          { timeout: 5_000 },
+        )
+        .toBe(serviceIndex);
+      const archive = await Effect.runPromise(
+        getServiceVersionArchive({ key: { ...fixture, firstServiceIndex: 1 } }),
       );
       await expect
-        .poll(() =>
-          runInDurableObject(
-            source,
-            ({ db, schema }) =>
-              db.select().from(schema.finalizedPosition).get()
-                ?.compactedThroughIndex,
-          ),
+        .poll(
+          async () =>
+            (await archive.getEvaluatedCommand({ serviceIndex })).result,
+          { timeout: 5_000 },
         )
-        .toBe(2);
+        .toMatchObject({
+          success: {
+            ...command,
+            serviceIndex,
+            payloadFailure: failure,
+            outcome: { result: { _tag: 'Failure', failure } },
+          },
+        });
+      const catalog = env.SYSTEM_REPO.getByName('system');
+      await expect
+        .poll(async () => (await catalog.retireRelease(release)).result, {
+          timeout: 5_000,
+        })
+        .toEqual({
+          _tag: 'Success',
+          success: { status: 'retired', release },
+        });
+      expect(
+        (await chain.admitDirectSystemCommand({ command: parentCommand }))
+          .result,
+      ).toMatchObject({
+        _tag: 'Failure',
+        failure: { code: 'owner-release-retired' },
+      });
     }
-    expect((await source.admitExternalContinuation(submission)).result).toEqual(
-      { _tag: 'Success', success: { serviceIndex: 2 } },
-    );
+    expect((await chain.admitExternalContinuation(submission)).result).toEqual({
+      _tag: 'Success',
+      success: { serviceIndex },
+    });
     for (const changed of [
-      { ...submission, failure: { ...failure, message: 'Different' } },
+      {
+        ...submission,
+        failure: { ...failure, message: 'Different mapper failure' },
+      },
       { ...submission, command: { ...command, contractVersion: 2 } },
     ]) {
       expect(
-        (await source.admitExternalContinuation(changed)).result,
+        (await chain.admitExternalContinuation(changed)).result,
       ).toMatchObject({
         _tag: 'Failure',
         failure: {
           code: 'external-continuation-content-conflict',
-          extra: {
-            serviceIndex: 2,
-            serviceVersion: 1,
-            externalCommandId: command.id,
-          },
+          extra: { ...release, externalCommandId: command.id, serviceIndex },
         },
       });
     }
   }
-});
+}, 15_000);
 
 it('waits through published descendants and returns the parent outcome when the grandchild refuses', async () => {
   const source = env.SERVICE_CHAIN.getByName(

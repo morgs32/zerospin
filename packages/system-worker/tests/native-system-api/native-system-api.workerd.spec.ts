@@ -7,6 +7,7 @@ import {
   makeSystemAggregateCommandId,
   makeSystemServiceCommandId,
 } from '@zerospin/core/contracts/commandIds';
+import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { makeServiceSessionLock } from '@zerospin/core/serviceSession/make/makeServiceSessionLock';
 import { getReleaseDependencies } from '@zerospin/core/system/getReleaseDependencies';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
@@ -33,6 +34,7 @@ import { inArray } from 'drizzle-orm';
 import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
+import * as Layer from 'effect/Layer';
 import * as Schema from 'effect/Schema';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -41,7 +43,10 @@ import { aggregateActorVersionChainNameUtils } from '../../src/AggregateActorVer
 import { AggregateActorVersionRepo } from '../../src/AggregateActorVersionRepo/AggregateActorVersionRepo.ts';
 import { aggregateActorVersionRepoNameUtils } from '../../src/AggregateActorVersionRepo/aggregateActorVersionRepoName.ts';
 import { AggregateApi } from '../../src/AggregateApi/AggregateApi.ts';
+import { GatewayApi } from '../../src/GatewayApi/GatewayApi.ts';
+import { GatewayRequest } from '../../src/GatewayApi/GatewayRequest.ts';
 import { getNativeSystemApi } from '../../src/getNativeSystemApi/getNativeSystemApi.ts';
+import { getSystemSpec } from '../../src/getSystemSpec/getSystemSpec.ts';
 import { makeRpcApi, rpcMethod } from '../../src/makeRpcApi/makeRpcApi.ts';
 import { WorkerTelemetryLive } from '../../src/repoServices/WorkerTelemetryLive.ts';
 import { makeWorkerRpcEnvelope } from '../../src/runWorkerInvocation/runWorkerInvocation.ts';
@@ -51,6 +56,7 @@ import { ServiceApi } from '../../src/ServiceApi/ServiceApi.ts';
 import { SystemApi } from '../../src/SystemApi/SystemApi.ts';
 import { SessionAdmissionSchema } from '../../src/SystemRepo/sessionWebSocketTickets/SessionAdmissionSchema.ts';
 import type { SystemRepo } from '../../src/SystemRepo/SystemRepo.ts';
+import * as workerConfiguration from '../../src/workerConfiguration/workerConfiguration.ts';
 import { WorkerTelemetry } from '../../src/WorkerTelemetry/WorkerTelemetry.ts';
 import { aggregateExpiryV1 as aggregateExpiry1 } from '../declarations/agents/aggregateExpiryV1.ts';
 import { agentReservationV1 } from '../declarations/models/agentReservationV1.ts';
@@ -167,6 +173,81 @@ describe('Native typed SystemApi', () => {
         .getServiceApi(system.services.reservations.releases[1])
         .countReservations('all'),
     ).rejects.toThrow();
+  });
+  it('serves explicit historical Aggregate and Service releases until retirement', async () => {
+    const catalog = env.SYSTEM_REPO.getByName('system');
+    const historical = makeSystemSpec({ system });
+    const current = makeSystemSpec({
+      system: makeSystem({
+        name: system.name,
+        aggregates: { account: system.aggregates.account },
+        services: { reservations: system.services.reservations },
+      }),
+    });
+    for (const spec of [historical, current]) {
+      expect((await catalog.registerSystemSpec({ spec })).result._tag).toBe(
+        'Success',
+      );
+    }
+    using _serving = vi
+      .spyOn(workerConfiguration, 'readExecutingSystemSpec')
+      .mockReturnValue(current);
+    const aggregate = { aggregateName: 'agentAccount', aggregateVersion: 1 };
+    const service = { serviceName: 'agentReservations', serviceVersion: 1 };
+    const db = makeQueryDbVersion({
+      models: { agentReservation: agentReservationV1 },
+    });
+    const query = db.query.agentReservation.findMany({});
+    const api = getNativeSystemApi(getInstanceSystemId());
+    const aggregateRead = api.executeAggregateQuery({
+      ...aggregate,
+      aggregateId: 'historical',
+      query,
+    });
+    const serviceRead = api.executeServiceQuery({ ...service, query });
+    expect(await Effect.runPromise(aggregateRead)).toEqual([]);
+    expect(await Effect.runPromise(serviceRead)).toEqual([]);
+
+    const gateway = new GatewayApi(
+      Layer.succeed(GatewayRequest, { signal: undefined }),
+    );
+    const gatewayAddress = {
+      publishableKey: 'pk_dev',
+      systemName: system.name,
+      version: 1,
+    };
+    const aggregateAddress = {
+      ...gatewayAddress,
+      name: aggregate.aggregateName,
+      actorName: 'viewer',
+      actorVersion: 1,
+    };
+    const serviceAddress = { ...gatewayAddress, name: service.serviceName };
+    expect(await gateway.aggregate(aggregateAddress)).toBeInstanceOf(
+      AggregateApi,
+    );
+    expect(await gateway.service(serviceAddress)).toBeInstanceOf(ServiceApi);
+    for (const release of [aggregate, service]) {
+      expect((await catalog.retireRelease(release)).result).toEqual({
+        _tag: 'Success',
+        success: { status: 'retired', release },
+      });
+      expect(
+        await Effect.runPromise(getSystemSpec(getInstanceSystemId(), release)),
+      ).toEqual(historical);
+    }
+    expect(await Effect.runPromise(Effect.flip(aggregateRead))).toMatchObject({
+      code: 'owner-release-retired',
+    });
+    expect(await Effect.runPromise(Effect.flip(serviceRead))).toMatchObject({
+      code: 'owner-release-retired',
+    });
+    expect(await gateway.aggregate(aggregateAddress)).not.toBeInstanceOf(
+      AggregateApi,
+    );
+    expect(await gateway.service(serviceAddress)).not.toBeInstanceOf(
+      ServiceApi,
+    );
   });
   it('allocates distinct Aggregate and Service commands on every execution', async () =>
     Effect.runPromise(
@@ -1135,8 +1216,9 @@ it('executes the declared Service read and returns its Aggregate command outcome
     });
     const child = (await chain.getAggregateCommand({ aggregateIndex: 2 }))
       .result;
-    if (child._tag !== 'Success' || !child.success)
+    if (child._tag !== 'Success' || !child.success) {
       throw new Error('Expected the admitted completeCount command');
+    }
     expect(child.success).toMatchObject({
       commandName: 'completeCount',
       payload: '{"count":0}',

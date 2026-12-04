@@ -13,8 +13,8 @@ import {
 import { type IRpcEnvelope } from '@zerospin/logger';
 import { makeInvocationRunner } from '@zerospin/system-worker/externalOperations/invocationRunner';
 import {
-  ServiceInvocation,
   ServiceExternalContinuationSchema,
+  ServiceInvocation,
 } from '@zerospin/system-worker/externalOperations/invocationStorage';
 import { bindRepoNamespace } from '@zerospin/system-worker/makeDORepo/bindRepoNamespace';
 import {
@@ -53,6 +53,7 @@ import type {
   IServiceOriginalCommandReceiver,
   IServiceVersionRepo,
 } from '@zerospin/system-worker/ServiceVersionRepo/types';
+import { makePinnedReads } from '@zerospin/system-worker/SystemRepo/releaseUse/makePinnedReads';
 import {
   authoredReleaseRepoRuntime,
   requireAuthoredWorkerConfig,
@@ -63,7 +64,6 @@ import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Semaphore from 'effect/Semaphore';
 
-import { makePinnedReads } from '../makePinnedReads.js';
 import { makeReleaseApi } from '../makeReleaseApi.js';
 
 import { authorizeServiceSession } from './authorizeServiceSession/authorizeServiceSession.js';
@@ -408,34 +408,37 @@ export class ServiceVersionRepo
 
   async readActorResource(
     props: Parameters<IServiceVersionRepo['readActorResource']>[0],
-  ) {
+  ): ReturnType<IServiceVersionRepo['readActorResource']> {
     const { actorName, actorVersion, userId, modelName, id } = props;
-    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
-      Effect.gen({ self: this }, function* () {
-        const system = yield* System;
-        const release =
-          system.services[this.key.serviceName]?.releases[
-            this.key.serviceVersion
-          ];
-        if (!release) {
-          return yield* makeZerospinError('service-version-unsupported');
-        }
-        const actor = release.actors[actorName];
-        if (!actor || actor.version !== actorVersion) {
-          return yield* makeZerospinError('actor-version-unsupported');
-        }
-        const selected = yield* readServiceResources(
-          this.db,
-          release,
-          actor,
-          userId,
-        );
-        return (
-          selected.find(row => row.modelName === modelName && row.id === id) ??
-          null
-        );
-      }).pipe(this.#execution.withPermits(1), effect =>
-        makeWorkerRpcEnvelope(effect),
+    return this.#pinnedReads.run('readActorResource', () =>
+      authoredReleaseRepoRuntime.managedRuntime.runPromise(
+        Effect.gen({ self: this }, function* () {
+          const system = yield* System;
+          const release =
+            system.services[this.key.serviceName]?.releases[
+              this.key.serviceVersion
+            ];
+          if (!release) {
+            return yield* makeZerospinError('service-version-unsupported');
+          }
+          const actor = release.actors[actorName];
+          if (!actor || actor.version !== actorVersion) {
+            return yield* makeZerospinError('actor-version-unsupported');
+          }
+          const selected = yield* readServiceResources(
+            this.db,
+            release,
+            actor,
+            userId,
+          );
+          return (
+            selected.find(
+              row => row.modelName === modelName && row.id === id,
+            ) ?? null
+          );
+        }).pipe(this.#execution.withPermits(1), effect =>
+          makeWorkerRpcEnvelope(effect),
+        ),
       ),
     );
   }
@@ -467,7 +470,9 @@ export class ServiceVersionRepo
   }
 
   /** Read the declared models from this version's current committed materialization. */
-  async executeServiceQuery(query: IReadQuery) {
+  async executeServiceQuery(
+    query: IReadQuery,
+  ): ReturnType<IServiceVersionRepo['executeServiceQuery']> {
     return this.#pinnedReads.run('executeServiceQuery', () =>
       authoredReleaseRepoRuntime.managedRuntime.runPromise(
         executeServiceQuery({
@@ -488,20 +493,22 @@ export class ServiceVersionRepo
   ): Promise<
     IRpcEnvelope<
       Effect.Success<ReturnType<typeof authorizeServiceSession>>,
-      IErrorJson<Effect.Error<ReturnType<typeof authorizeServiceSession>>>
+      IZerospinErrorJson
     >
   > {
     const { serviceSessionLock, sessionName, claims } = props;
-    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
-      authorizeServiceSession({
-        serviceSessionLock,
-        sessionName,
-        claims,
-        serviceName: this.key.serviceName,
-        serviceVersion: this.key.serviceVersion,
-        db: this.db,
-        execution: this.#execution,
-      }).pipe(effect => makeWorkerRpcEnvelope(effect)),
+    return this.#pinnedReads.run('authorizeServiceSession', () =>
+      authoredReleaseRepoRuntime.managedRuntime.runPromise(
+        authorizeServiceSession({
+          serviceSessionLock,
+          sessionName,
+          claims,
+          serviceName: this.key.serviceName,
+          serviceVersion: this.key.serviceVersion,
+          db: this.db,
+          execution: this.#execution,
+        }).pipe(effect => makeWorkerRpcEnvelope(effect)),
+      ),
     );
   }
 }

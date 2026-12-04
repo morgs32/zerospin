@@ -361,11 +361,14 @@ it('retains a live Service build for in-flight work while queued work starts on 
   let holdReplies = true;
   let dropAck = true;
   const readGrant = Promise.withResolvers<void>();
+  const heldReadGrants = new Set<string>();
+  let holdReadGrants = false;
   let lostAcks = 0;
   let heldReplies = 0;
   const faults = (request: Request) => {
     const path = new URL(request.url).pathname;
-    if (path === '/read-grant') {
+    if (holdReadGrants && path.startsWith('/read-grant/')) {
+      heldReadGrants.add(path.slice('/read-grant/'.length));
       return readGrant.promise.then(() => new Response(null, { status: 204 }));
     }
     if (path === '/ack' && dropAck) {
@@ -783,33 +786,63 @@ it('retains a live Service build for in-flight work while queued work starts on 
     ).toEqual(publishedRows);
     expect(scoped.SYSTEM_REPO).toBeUndefined();
     expect(scoped.SERVICE_CHAIN).toBeUndefined();
-    const projectionRead = recovered.executeServiceQuery(definitions.query);
+    const canonical = await repo('reservations');
+    const coldId = (
+      await scoped.SERVICE_VERSION_REPO.idFromName(projectionName)
+    ).toString();
+    expect(coldId).not.toBe(repoId);
+    holdReadGrants = true;
+    const reads = Promise.all([
+      canonical.executeServiceQuery(definitions.query),
+      recovered.executeServiceQuery(definitions.query),
+    ]);
+    const systemRepo = await catalog();
     try {
       await expect
-        .poll(
-          async () =>
-            (await (await catalog()).reconcileReleaseUse(service)).result
-              .success,
-          poll,
-        )
-        .toEqual([
-          {
-            release: service,
-            repoType: 'ServiceVersionRepo',
-            repoName: projectionName,
-            durableObjectId: (await recovered.inspectPinnedReads('')).result
-              .success.durableObjectId,
-            registrationId: expect.any(String),
-            status: 'unreachable',
-          },
-        ]);
+        .poll(() => heldReadGrants, poll)
+        .toEqual(new Set([repoId, coldId]));
+      const { result } = await systemRepo.retireRelease(service);
+      const owner = {
+        release: service,
+        repoType: 'ServiceVersionRepo',
+        repoName: projectionName,
+        registrationId: expect.any(String),
+      };
+      expect(result).toEqual({
+        _tag: 'Success',
+        success: {
+          status: 'blocked',
+          release: service,
+          blockers: expect.arrayContaining([
+            {
+              ...owner,
+              durableObjectId: repoId,
+              status: 'active',
+              reads: [{ method: 'executeServiceQuery', count: 1 }],
+            },
+            { ...owner, durableObjectId: coldId, status: 'unreachable' },
+          ]),
+        },
+      });
+      expect(result.success.blockers).toHaveLength(2);
     } finally {
       readGrant.resolve();
     }
-    expect((await projectionRead).result._tag).toBe('Success');
-    expect(
-      (await (await catalog()).reconcileReleaseUse(service)).result.success,
-    ).toEqual([]);
+    for (const read of await reads) {
+      expect(read.result._tag).toBe('Success');
+    }
+    expect((await systemRepo.retireRelease(service)).result).toEqual({
+      _tag: 'Success',
+      success: { status: 'retired', release: service },
+    });
+    for (const projection of [canonical, recovered]) {
+      expect(
+        (await projection.executeServiceQuery(definitions.query)).result,
+      ).toMatchObject({
+        _tag: 'Failure',
+        failure: { code: 'owner-release-retired' },
+      });
+    }
     const subscriber = await recovered.replayCommandsFanoutSubscriber({
       systemId,
       serviceName: 'reservations',

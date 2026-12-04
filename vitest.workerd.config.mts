@@ -61,6 +61,7 @@ const serviceOwnerMain =
 const rootRepos = new Set(['SystemRepo', 'AggregateChain', 'ServiceChain']);
 
 interface IFixtureRelease {
+  retained?: true;
   release: IOwnerRelease;
   source: string;
   exportName: string;
@@ -172,6 +173,16 @@ const aggregateHistoryRelease = aggregateRelease(
 const aggregateTimeRelease = (version: number) =>
   aggregateRelease('account', version, 'system.ts', 'accountV' + version);
 const aggregateTimeReleases = [1, 2, 3, 4, 5, 6, 7].map(aggregateTimeRelease);
+const retirementAccountV1 = aggregateRelease(
+  'account',
+  1,
+  '../aggregate-time/accountV1.ts',
+  'accountV1',
+);
+const retirementReleases = [
+  retirementAccountV1,
+  aggregateRelease('account', 2, '../aggregate-time/accountV2.ts', 'accountV2'),
+];
 
 const queryRelease = serviceRelease(
   'reservations',
@@ -453,6 +464,18 @@ const fixturePlacements: Readonly<
     runner: 'system',
   },
   'repo-lifecycle': { releases: lifecycleReleases, runner: 'system' },
+  'retire-release-dependencies': {
+    releases: lifecycleReleases,
+    runner: 'system',
+  },
+  'retire-release-registrations': {
+    releases: retirementReleases,
+    runner: 'system',
+  },
+  'retire-release-reads': {
+    releases: retirementReleases,
+    runner: retirementAccountV1.release,
+  },
   'repo-lifecycle-aggregate': {
     releases: lifecycleReleases,
     runner: lifecycleAggregate.release,
@@ -462,6 +485,23 @@ const fixturePlacements: Readonly<
     runner: lifecycleService.release,
   },
   'service-command-admission': { releases: [historyRelease], runner: 'system' },
+  'retained-command-admission': {
+    releases: [
+      ...retirementReleases.map(source => ({
+        ...source,
+        retained: true as const,
+      })),
+      aggregateRelease('account', 3, 'accountV3.ts', 'accountV3'),
+      { ...historyRelease, retained: true },
+      serviceRelease(
+        'reservations',
+        2,
+        '../chain-command-delivery/reservationsV2.ts',
+        'reservationsV2',
+      ),
+    ],
+    runner: 'system',
+  },
   'service-external-settlement': {
     releases: [historyRelease],
     runner: 'system',
@@ -810,9 +850,13 @@ async function makeFixturePlacement(
   const systemName = runner === 'system' ? runnerWorker : 'test-system';
   const { host: system, systemSpec: spec } =
     await compileFixtureSystem(configPath);
+  const olderSpec = releases.some(source => source.retained)
+    ? (await compileFixtureSystem(configPath, 'pinnedOlderConfig')).systemSpec
+    : undefined;
   const releasesWithHosts = releases.map(source => ({
     ...source,
     host: system,
+    spec: source.retained && olderSpec ? olderSpec : spec,
     binding: getOwnerReleaseBindingName(source.release),
   }));
   const agentName =
@@ -841,7 +885,7 @@ async function makeFixturePlacement(
   const ownerReleases = owners.map(owner => ({
     release: owner.release,
     versionId: owner.name,
-    specHash: spec.hash,
+    specHash: owner.spec.hash,
   }));
   const snapshot = JSON.stringify({ spec, ownerReleases });
   const fileSessions =
@@ -975,7 +1019,7 @@ async function makeFixturePlacement(
           r2Buckets: ['BUCKET'],
         };
   function ownerOptions(owner: (typeof owners)[number]) {
-    const predecessor = readPredecessorRelease(spec, owner.release);
+    const predecessor = readPredecessorRelease(owner.spec, owner.release);
     const predecessorBinding =
       predecessor === undefined
         ? undefined
@@ -996,7 +1040,7 @@ async function makeFixturePlacement(
         ...bindings,
 
         ZEROSPIN_SYSTEM_NAME: system.systemName,
-        ZEROSPIN_SYSTEM_SPEC_HASH: spec.hash,
+        ZEROSPIN_SYSTEM_SPEC_HASH: owner.spec.hash,
         ...(fileSessions &&
           'aggregateName' in owner.release &&
           fileSessions.clerk),

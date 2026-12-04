@@ -1,0 +1,203 @@
+import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
+import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
+import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
+import { reset, runInDurableObject } from 'cloudflare:test';
+import { env } from 'cloudflare:workers';
+import * as Effect from 'effect/Effect';
+import { afterEach, beforeEach, expect, it } from 'vitest';
+
+import { getNativeSystemApi } from '../../src/getNativeSystemApi/getNativeSystemApi.ts';
+import {
+  getAggregateVersionChain,
+  getServiceVersionChain,
+} from '../../src/ownerOperations/releaseRepoNamespaces.ts';
+import {
+  listPinnedOwnerReleases,
+  readExecutingSystemSpec,
+} from '../../src/workerConfiguration/workerConfiguration.ts';
+import { accountV2 } from '../aggregate-time/accountV2.ts';
+
+import { pinnedOlderConfig } from './system.ts';
+
+beforeEach(async () => {
+  const catalog = env.SYSTEM_REPO.getByName('system');
+  const first = makeSystemSpec({ system: pinnedOlderConfig().system });
+  const current = readExecutingSystemSpec();
+  const ownerReleases = listPinnedOwnerReleases();
+  expect(Object.keys(current.aggregates.account!.releases)).toEqual(['3']);
+  expect(Object.keys(current.services.reservations!.releases)).toEqual(['2']);
+  expect(
+    (
+      await catalog.registerSystemSpec({
+        spec: first,
+        ownerReleases: ownerReleases.filter(pin => pin.specHash === first.hash),
+      })
+    ).result._tag,
+  ).toBe('Success');
+  expect(
+    (await catalog.registerSystemSpec({ spec: current, ownerReleases })).result
+      ._tag,
+  ).toBe('Success');
+  expect((await catalog.initialize()).result._tag).toBe('Success');
+});
+
+afterEach(() => reset());
+
+it('enrolls an omitted Aggregate branch on the first query of a new instance', async () => {
+  const systemId = getInstanceSystemId();
+  const aggregateId = 'acc_first_read';
+  const db = makeQueryDbVersion({ models: accountV2.models });
+  const api = getNativeSystemApi(systemId);
+  expect(
+    await Effect.runPromise(
+      api.executeAggregateQuery({
+        aggregateId,
+        aggregateName: 'account',
+        aggregateVersion: 2,
+        query: db.query.reservation.findMany({}),
+      }),
+    ),
+  ).toEqual([]);
+
+  const chain = env.AGGREGATE_CHAIN.getByName(
+    `ac_${systemId}/${aggregateId}/account`,
+  );
+  const enrollment = await runInDurableObject(chain, ({ db, schema }) => ({
+    admittedThroughIndex: db.select().from(schema.commandProgress).get()
+      ?.admittedThroughIndex,
+    releases: db.select().from(schema.replaySubscribers).all(),
+  }));
+  expect(enrollment.admittedThroughIndex).toBe(0);
+  expect(enrollment.releases).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ aggregateVersion: 1 }),
+      expect.objectContaining({
+        aggregateVersion: 2,
+        branchFrom: 1,
+        initializationThroughIndex: 0,
+        pendingBranchFloor: null,
+      }),
+    ]),
+  );
+});
+
+it('executes fresh direct and recorded commands on the omitted Aggregate release until retirement', async () => {
+  const release = { aggregateName: 'account', aggregateVersion: 1 };
+  const aggregateId = 'acc_historical';
+  const systemId = getInstanceSystemId();
+  const chain = env.AGGREGATE_CHAIN.getByName(
+    `ac_${systemId}/${aggregateId}/account`,
+  );
+  const command = {
+    ...release,
+    aggregateId,
+    kind: 'system' as const,
+    commandName: 'observeTime',
+    contractVersion: 1,
+    payload: '{}',
+  };
+  expect(
+    (await chain.executeDirectSystemCommand({ command })).result,
+  ).toMatchObject({
+    _tag: 'Success',
+    success: { result: { _tag: 'Success' } },
+  });
+
+  const delivery = {
+    source: { systemId, serviceName: 'reservations' },
+    position: { sourceIndex: 1, operationIndex: 0 },
+    command: { ...command, id: 'cmd_historical' as const },
+  };
+  const admission = await chain.admitFromServiceChain(delivery);
+  expect(admission.result).toMatchObject({
+    _tag: 'Success',
+    success: { destinationIndex: 2 },
+  });
+  expect((await chain.executeCommandsThrough(2)).result._tag).toBe('Success');
+  const history = await Effect.runPromise(
+    getAggregateVersionChain({ key: { ...release, aggregateId, systemId } }),
+  );
+  await expect
+    .poll(
+      async () =>
+        (await history.getEvaluatedCommand({ aggregateIndex: 2 })).result,
+    )
+    .toMatchObject({
+      _tag: 'Success',
+      success: {
+        id: 'cmd_historical',
+        aggregateVersion: 1,
+        outcome: { result: { _tag: 'Success' } },
+      },
+    });
+
+  const catalog = env.SYSTEM_REPO.getByName('system');
+  await expect
+    .poll(async () => (await catalog.retireRelease(release)).result)
+    .toEqual({
+      _tag: 'Success',
+      success: { release, status: 'retired' },
+    });
+  expect(
+    (await chain.admitDirectSystemCommand({ command })).result,
+  ).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'owner-release-retired' },
+  });
+  expect((await chain.admitFromServiceChain(delivery)).result).toEqual(
+    admission.result,
+  );
+}, 20_000);
+
+it('executes fresh Service work and its external continuation on the omitted release until retirement', async () => {
+  const release = { serviceName: 'reservations', serviceVersion: 1 };
+  const systemId = getInstanceSystemId();
+  const chain = env.SERVICE_CHAIN.getByName(`sc_${systemId}/reservations`);
+  const command = {
+    ...release,
+    kind: 'system' as const,
+    commandName: 'performReservationWork',
+    contractVersion: 1,
+    payload: JSON.stringify({
+      reservationId: 'rsv_historical',
+      expiresAt: 60000,
+      mode: 'success',
+    }),
+  };
+  expect(
+    (await chain.executeDirectSystemCommand({ command })).result,
+  ).toMatchObject({
+    _tag: 'Success',
+    success: { result: { _tag: 'Success' } },
+  });
+  const history = await Effect.runPromise(
+    getServiceVersionChain({ key: { ...release, systemId } }),
+  );
+  await expect
+    .poll(
+      async () =>
+        (await history.getEvaluatedCommand({ serviceIndex: 2 })).result,
+    )
+    .toMatchObject({
+      _tag: 'Success',
+      success: {
+        commandName: 'recordReservationObservation',
+        serviceVersion: 1,
+        outcome: { result: { _tag: 'Success', success: 'Success' } },
+      },
+    });
+
+  const catalog = env.SYSTEM_REPO.getByName('system');
+  await expect
+    .poll(async () => (await catalog.retireRelease(release)).result)
+    .toEqual({
+      _tag: 'Success',
+      success: { release, status: 'retired' },
+    });
+  expect(
+    (await chain.admitDirectSystemCommand({ command })).result,
+  ).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'owner-release-retired' },
+  });
+}, 20_000);

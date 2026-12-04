@@ -8,7 +8,6 @@ import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
 import { checkAdmissionGrant } from '../ownerOperations/admissionGrant.js';
-import { readExecutingSystemSpec } from '../workerConfiguration/workerConfiguration.js';
 
 import { appendServiceCommand } from './appendServiceCommand.js';
 import {
@@ -37,7 +36,7 @@ const admitOnce = Effect.fn('ServiceChain.admitRecordedOnce')(function* (
     position: IRecordedServicePosition;
     command: typeof EncodedSystemServiceCommandSchema.Type;
   },
-  registered?: ISystemSpec,
+  registered: ISystemSpec | undefined,
 ) {
   const { key, source, position, command } = props;
   const table = serviceChainDbConfig.schema.recordedCommandAdmissions;
@@ -69,7 +68,10 @@ const admitOnce = Effect.fn('ServiceChain.admitRecordedOnce')(function* (
   if (command.serviceName !== key.serviceName) {
     return yield* makeZerospinError('service-command-scope-mismatch');
   }
-  yield* checkAdmissionGrant(command, registered ?? readExecutingSystemSpec());
+  if (registered === undefined) {
+    return yield* makeZerospinError('command-admission-contract-unavailable');
+  }
+  yield* checkAdmissionGrant(command, registered);
   const admitted = yield* appendServiceCommand(tx, command);
   const encoded =
     yield* serviceChainDbConfig.tables.recordedCommandAdmissions.encodeRow({
@@ -97,7 +99,7 @@ export const admitFromAggregateChainTx = makeTx(
     position: IRecordedServicePosition;
     command: typeof EncodedSystemServiceCommandSchema.Type;
   },
-  registered?: ISystemSpec,
+  registered: ISystemSpec | undefined,
 ) {
   if (props.source.systemId !== props.key.systemId) {
     return yield* makeZerospinError('service-command-producer-mismatch');
@@ -125,7 +127,7 @@ export const admitFromServiceChainTx = makeTx(
     position: IRecordedServicePosition;
     command: typeof EncodedSystemServiceCommandSchema.Type;
   },
-  registered?: ISystemSpec,
+  registered: ISystemSpec | undefined,
 ) {
   if (props.source.systemId !== props.key.systemId) {
     return yield* makeZerospinError('service-command-producer-mismatch');

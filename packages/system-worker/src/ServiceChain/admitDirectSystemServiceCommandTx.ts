@@ -7,7 +7,6 @@ import { makeZerospinError, mapParseError } from '@zerospin/error';
 import * as Schema from 'effect/Schema';
 
 import { checkAdmissionGrant } from '../ownerOperations/admissionGrant.js';
-import { readExecutingSystemSpec } from '../workerConfiguration/workerConfiguration.js';
 
 import { appendServiceCommand } from './appendServiceCommand.js';
 import { serviceChainDbConfig } from './serviceChainDbConfig.js';
@@ -21,7 +20,7 @@ export const admitDirectSystemServiceCommandTx = makeTx(
     command: typeof DirectSystemServiceCommandSchema.Type;
     key: { systemId: string; serviceName: string };
   },
-  registered?: ISystemSpec,
+  registered: ISystemSpec,
 ) {
   const { key } = props;
   const input = yield* Schema.decodeUnknownEffect(
@@ -39,7 +38,7 @@ export const admitDirectSystemServiceCommandTx = makeTx(
     ...input,
     id: makeSystemServiceCommandId(key.systemId, input.serviceName, position),
   };
-  yield* checkAdmissionGrant(command, registered ?? readExecutingSystemSpec());
+  yield* checkAdmissionGrant(command, registered);
   if (command.serviceName !== key.serviceName) {
     return yield* makeZerospinError('service-command-scope-mismatch');
   }

@@ -1,17 +1,17 @@
 import type { EncodedAgentAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { ITx } from '@zerospin/core/drizzle/types';
+import type { ISystemSpec } from '@zerospin/core/system/types';
 import { makeZerospinError } from '@zerospin/error';
 
 import {
   acknowledgeAgentNodeCommand,
   readActiveProducerPosition,
 } from '../agentNodeProducer/agentNodeProducerPosition.js';
-import { checkAdmissionGrant } from '../ownerOperations/admissionGrant.js';
-import { readExecutingSystemSpec } from '../workerConfiguration/workerConfiguration.js';
 
 import type { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
 import { appendAggregateCommand } from './appendAggregateCommand.js';
+import { prepareAggregateAdmission } from './prepareAggregateAdmission.js';
 
 type IAggregateKey = {
   systemId: string;
@@ -45,6 +45,7 @@ export const admitAggregateAgentCommandTx = makeTx(
     pushIndex: number;
     command: typeof EncodedAgentAggregateCommandSchema.Type;
   },
+  registered: ISystemSpec | undefined,
 ) {
   const { key, source, pushIndex, command } = props;
   if (!matchesAggregateAgentProducer(key, source, command)) {
@@ -62,7 +63,7 @@ export const admitAggregateAgentCommandTx = makeTx(
   if (pushIndex !== lastPushIndex + 1) {
     return yield* makeZerospinError('aggregate-agent-producer-index-invalid');
   }
-  yield* checkAdmissionGrant(command, readExecutingSystemSpec());
+  yield* prepareAggregateAdmission(tx, command, registered);
   yield* appendAggregateCommand(tx, command);
   acknowledgeAgentNodeCommand(tx, agentName, pushIndex);
   return { agentVersion, acknowledgedPushIndex: pushIndex };

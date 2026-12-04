@@ -1,18 +1,23 @@
-import type { IOwnerRelease } from '@zerospin/core/system/ownerReleaseDeployment';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 
+import { aggregateActorVersionRepoNameUtils } from '../../AggregateActorVersionRepo/aggregateActorVersionRepoName.js';
 import { aggregateVersionRepoNameUtils } from '../../AggregateVersionRepo/aggregateVersionRepoName.js';
 import { getAggregateVersionRepo } from '../../AggregateVersionRepo/getAggregateVersionRepo.js';
+import {
+  getAggregateActorVersionRepo,
+  getServiceActorVersionRepo,
+} from '../../ownerOperations/releaseRepoNamespaces.js';
+import { serviceActorVersionRepoNameUtils } from '../../ServiceActorVersionRepo/serviceActorVersionRepoName.js';
 import { getServiceVersionRepo } from '../../ServiceVersionRepo/getServiceVersionRepo.js';
 import { serviceVersionRepoNameUtils } from '../../ServiceVersionRepo/serviceVersionRepoName.js';
 
 import type { IChainWorkStep } from './makeChainReleaseWork.js';
 import {
-  registeredReleaseUses,
   releaseUseKey,
   type IPinnedReadCount,
+  type IPinnedReadRepoType,
   type IReleaseUseRegistration,
 } from './releaseUse.js';
 
@@ -22,6 +27,35 @@ export type IReleaseUseBlocker = IReleaseUseRegistration &
     | { status: 'active'; work: readonly IChainWorkStep[]; reads?: never }
     | { status: 'unreachable' }
   );
+
+const getPinnedReadOwner = Effect.fn('SystemRepo.getPinnedReadOwner')(
+  function* (repoType: IPinnedReadRepoType, repoName: string) {
+    switch (repoType) {
+      case 'AggregateVersionRepo':
+        return yield* getAggregateVersionRepo({
+          key: yield* aggregateVersionRepoNameUtils.parseName(repoName),
+        });
+      case 'ServiceVersionRepo':
+        return yield* getServiceVersionRepo({
+          key: yield* serviceVersionRepoNameUtils.parseName(repoName),
+        });
+      case 'AggregateActorVersionRepo':
+        return yield* getAggregateActorVersionRepo({
+          key: yield* aggregateActorVersionRepoNameUtils.parseName(repoName),
+        });
+      case 'ServiceActorVersionRepo':
+        return yield* getServiceActorVersionRepo({
+          key: yield* serviceActorVersionRepoNameUtils.parseName(repoName),
+        });
+      default:
+        return yield* Effect.die(
+          new Error(
+            `Unexpected pinned read owner: ${repoType satisfies never}`,
+          ),
+        );
+    }
+  },
+);
 
 const inspectReleaseUse = Effect.fn('SystemRepo.inspectReleaseUse')(function* (
   registration: IReleaseUseRegistration,
@@ -41,14 +75,7 @@ const inspectReleaseUse = Effect.fn('SystemRepo.inspectReleaseUse')(function* (
     ).pipe(Effect.flatMap(readRpcEnvelope));
     return Array.isArray(inspection.work) ? inspection : null;
   }
-  const repo =
-    repoType === 'AggregateVersionRepo'
-      ? yield* getAggregateVersionRepo({
-          key: yield* aggregateVersionRepoNameUtils.parseName(repoName),
-        })
-      : yield* getServiceVersionRepo({
-          key: yield* serviceVersionRepoNameUtils.parseName(repoName),
-        });
+  const repo = yield* getPinnedReadOwner(repoType, repoName);
   const inspection = yield* Effect.promise(() =>
     repo.inspectPinnedReads(registrationId),
   ).pipe(Effect.flatMap(readRpcEnvelope));
@@ -60,10 +87,13 @@ const inspectReleaseUse = Effect.fn('SystemRepo.inspectReleaseUse')(function* (
  * registration has its own key and survives a delayed idle reply.
  */
 export const reconcileReleaseUse = Effect.fn('SystemRepo.reconcileReleaseUse')(
-  function* (storage: DurableObjectStorage, release: IOwnerRelease) {
+  function* (
+    storage: Pick<DurableObjectStorage, 'kv' | 'transactionSync'>,
+    registrations: readonly IReleaseUseRegistration[],
+  ) {
     const blockers: IReleaseUseBlocker[] = [];
     yield* Effect.forEach(
-      registeredReleaseUses(storage.kv, release),
+      registrations,
       registration =>
         Effect.gen(function* () {
           const inspection = yield* inspectReleaseUse(registration).pipe(

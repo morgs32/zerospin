@@ -78,7 +78,7 @@ export const prepareRecordedServiceDelivery = Effect.fn(
   input: unknown,
   validateFresh: (
     command: typeof EncodedSystemServiceCommandSchema.Type,
-  ) => Effect.Effect<ISystemSpec | undefined, E, R>,
+  ) => Effect.Effect<ISystemSpec, E, R>,
 ) {
   const {
     source,

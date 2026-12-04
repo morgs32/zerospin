@@ -514,10 +514,10 @@ it("admits Shopping's frozen commitPromotion once when AggregateChain repeats de
 it('admits out-of-order recorded commands once even after local history is removed', async () => {
   await reset();
   const systemRepo = env.SYSTEM_REPO.getByName('system');
-  expect(
-    (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
-      .result._tag,
-  ).toBe('Success');
+  const spec = makeSystemSpec({ system });
+  expect((await systemRepo.registerSystemSpec({ spec })).result._tag).toBe(
+    'Success',
+  );
   const source = env.SERVICE_CHAIN.getByName(
     `sc_${getInstanceSystemId()}/reservations`,
   );
@@ -540,12 +540,16 @@ it('admits out-of-order recorded commands once even after local history is remov
     );
     for (let index = 1; index <= 64; index += 1) {
       await config.managedRuntime.runPromise(
-        admitFromServiceChainTx(db, {
-          key,
-          source: producer,
-          position: { sourceIndex: (65 - index) * 3, operationIndex: 2 },
-          command: { ...command, id: `cmd_recorded_${index}` },
-        }),
+        admitFromServiceChainTx(
+          db,
+          {
+            key,
+            source: producer,
+            position: { sourceIndex: (65 - index) * 3, operationIndex: 2 },
+            command: { ...command, id: `cmd_recorded_${index}` },
+          },
+          spec,
+        ),
       );
     }
     const admitted = db.select().from(schema.admissionPosition).get();
@@ -553,12 +557,16 @@ it('admits out-of-order recorded commands once even after local history is remov
     expect(retained).toHaveLength(64);
     expect(
       await config.managedRuntime.runPromise(
-        admitFromServiceChainTx(db, {
-          key,
-          source: producer,
-          position: { sourceIndex: 195, operationIndex: 0 },
-          command: { ...command, id: 'cmd_recorded_65' },
-        }).pipe(Effect.flip),
+        admitFromServiceChainTx(
+          db,
+          {
+            key,
+            source: producer,
+            position: { sourceIndex: 195, operationIndex: 0 },
+            command: { ...command, id: 'cmd_recorded_65' },
+          },
+          spec,
+        ).pipe(Effect.flip),
       ),
     ).toMatchObject({ code: 'service-admission-backlog-full' });
     expect(db.select().from(schema.admissionPosition).get()).toEqual(admitted);
@@ -568,12 +576,16 @@ it('admits out-of-order recorded commands once even after local history is remov
     db.delete(schema.commands).run();
     expect(
       await config.managedRuntime.runPromise(
-        admitFromServiceChainTx(db, {
-          key,
-          source: producer,
-          position: { sourceIndex: 3, operationIndex: 2 },
-          command: { ...command, id: 'cmd_recorded_64' },
-        }),
+        admitFromServiceChainTx(
+          db,
+          {
+            key,
+            source: producer,
+            position: { sourceIndex: 3, operationIndex: 2 },
+            command: { ...command, id: 'cmd_recorded_64' },
+          },
+          undefined,
+        ),
       ),
     ).toEqual({
       acknowledgedSourceIndex: 3,
@@ -582,12 +594,20 @@ it('admits out-of-order recorded commands once even after local history is remov
     });
     expect(
       await config.managedRuntime.runPromise(
-        admitFromServiceChainTx(db, {
-          key,
-          source: producer,
-          position: { sourceIndex: 3, operationIndex: 2 },
-          command: { ...command, id: 'cmd_recorded_64', payload: '{changed}' },
-        }).pipe(Effect.flip),
+        admitFromServiceChainTx(
+          db,
+          {
+            key,
+            source: producer,
+            position: { sourceIndex: 3, operationIndex: 2 },
+            command: {
+              ...command,
+              id: 'cmd_recorded_64',
+              payload: '{changed}',
+            },
+          },
+          undefined,
+        ).pipe(Effect.flip),
       ),
     ).toMatchObject({ code: 'service-recorded-command-conflict' });
     expect(db.select().from(schema.admissionPosition).get()).toEqual(admitted);

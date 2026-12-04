@@ -149,7 +149,11 @@ export class ReservationReplay extends WorkerEntrypoint {
       async registerReleaseUse(registration) {
         checkReadOwner(registration);
         const grant = await catalog.registerReleaseUse(registration);
-        await faults.fetch('https://faults.invalid/read-grant');
+        if (grant.result._tag === 'Success') {
+          await faults.fetch(
+            'https://faults.invalid/read-grant/' + registration.durableObjectId,
+          );
+        }
         return grant;
       }
 

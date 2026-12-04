@@ -59,10 +59,15 @@ export const probeAggregateReservationWorkV1 =
           : requestAggregateExternalProbe(1, payload),
       onSuccess: {
         contract: recordAggregateProbe,
-        payload: ({ payload }) => ({
-          reservationId: payload.reservationId,
-          observation: 'completed',
-        }),
+        payload: ({ payload }) => {
+          if (payload.reservationId === 'rsv_mapper_failure') {
+            throw new Error('Aggregate probe continuation mapper failed');
+          }
+          return {
+            reservationId: payload.reservationId,
+            observation: 'completed',
+          };
+        },
       },
       onFailure: {
         contract: retryAggregateProbe,

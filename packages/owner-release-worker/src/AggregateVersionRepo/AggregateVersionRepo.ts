@@ -27,8 +27,8 @@ import type { IAggregateVersionRepo } from '@zerospin/system-worker/AggregateVer
 import { executeSystemAggregateCommand } from '@zerospin/system-worker/executeSystemAggregateCommand/executeSystemAggregateCommand';
 import { makeInvocationRunner } from '@zerospin/system-worker/externalOperations/invocationRunner';
 import {
-  AggregateInvocation,
   AggregateExternalContinuationSchema,
+  AggregateInvocation,
 } from '@zerospin/system-worker/externalOperations/invocationStorage';
 import { bindRepoNamespace } from '@zerospin/system-worker/makeDORepo/bindRepoNamespace';
 import {
@@ -58,6 +58,7 @@ import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
 } from '@zerospin/system-worker/runWorkerInvocation/runWorkerInvocation';
+import { makePinnedReads } from '@zerospin/system-worker/SystemRepo/releaseUse/makePinnedReads';
 import {
   authoredReleaseRepoRuntime,
   requireAuthoredWorkerConfig,
@@ -69,7 +70,6 @@ import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Semaphore from 'effect/Semaphore';
 
-import { makePinnedReads } from '../makePinnedReads.js';
 import { makeReleaseApi } from '../makeReleaseApi.js';
 
 import { authorizeAggregateSession } from './authorizeAggregateSession/authorizeAggregateSession.js';
@@ -513,7 +513,9 @@ export class AggregateVersionRepo
   }
 
   /** Read the declared models from this version's current committed materialization. */
-  async executeAggregateQuery(query: IReadQuery) {
+  async executeAggregateQuery(
+    query: IReadQuery,
+  ): ReturnType<IAggregateVersionRepo['executeAggregateQuery']> {
     return this.#pinnedReads.run('executeAggregateQuery', () =>
       authoredReleaseRepoRuntime.managedRuntime.runPromise(
         executeAggregateQuery({
@@ -538,35 +540,37 @@ export class AggregateVersionRepo
   }): Promise<
     IRpcEnvelope<
       Effect.Success<ReturnType<typeof authorizeAggregateSession>>,
-      IErrorJson<Effect.Error<ReturnType<typeof authorizeAggregateSession>>>
+      IZerospinErrorJson
     >
   > {
     const { sessionName, claims, aggregateSessionLock } = props;
     // 1 — retain only session input; aggregate identity comes from this Repo
     // 2 — authorizeAggregateSession(...)
     // 3 — authoredReleaseRepoRuntime.managedRuntime.runPromise(...pipe(makeWorkerRpcEnvelope))
-    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
-      authorizeAggregateSession({
-        executeSystemAggregateCommand,
-        sessionName,
-        claims,
-        aggregateSessionLock,
-        db: this.db,
-        systemId: this.key.systemId,
-        aggregateId: this.key.aggregateId,
-        aggregateName: this.key.aggregateName,
-        aggregateVersion: this.key.aggregateVersion,
-      }).pipe(
-        Effect.provideService(AggregateVersionChains, {
-          getRepo: getAggregateVersionChain,
-        }),
-        Effect.provideService(AggregateChains, {
-          getRepo: getAggregateChain,
-        }),
-        Effect.provideService(AggregateVersionRepos, {
-          getRepo: getAggregateVersionRepo,
-        }),
-        effect => makeWorkerRpcEnvelope(effect),
+    return this.#pinnedReads.run('authorizeAggregateSession', () =>
+      authoredReleaseRepoRuntime.managedRuntime.runPromise(
+        authorizeAggregateSession({
+          executeSystemAggregateCommand,
+          sessionName,
+          claims,
+          aggregateSessionLock,
+          db: this.db,
+          systemId: this.key.systemId,
+          aggregateId: this.key.aggregateId,
+          aggregateName: this.key.aggregateName,
+          aggregateVersion: this.key.aggregateVersion,
+        }).pipe(
+          Effect.provideService(AggregateVersionChains, {
+            getRepo: getAggregateVersionChain,
+          }),
+          Effect.provideService(AggregateChains, {
+            getRepo: getAggregateChain,
+          }),
+          Effect.provideService(AggregateVersionRepos, {
+            getRepo: getAggregateVersionRepo,
+          }),
+          effect => makeWorkerRpcEnvelope(effect),
+        ),
       ),
     );
   }

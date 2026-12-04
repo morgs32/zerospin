@@ -6,8 +6,10 @@ import {
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
+import { aggregateActorVersionRepoNameUtils } from '../../AggregateActorVersionRepo/aggregateActorVersionRepoName.js';
 import { aggregateChainNameUtils } from '../../AggregateChain/aggregateChainName.js';
 import { aggregateVersionRepoNameUtils } from '../../AggregateVersionRepo/aggregateVersionRepoName.js';
+import { serviceActorVersionRepoNameUtils } from '../../ServiceActorVersionRepo/serviceActorVersionRepoName.js';
 import { serviceChainNameUtils } from '../../ServiceChain/serviceChainName.js';
 import { serviceVersionRepoNameUtils } from '../../ServiceVersionRepo/serviceVersionRepoName.js';
 
@@ -15,7 +17,9 @@ export const ReleaseUseRegistration = Schema.Struct({
   release: OwnerReleaseSchema,
   repoType: Schema.Literals([
     'AggregateVersionRepo',
+    'AggregateActorVersionRepo',
     'ServiceVersionRepo',
+    'ServiceActorVersionRepo',
     'AggregateChain',
     'ServiceChain',
   ]),
@@ -25,13 +29,19 @@ export const ReleaseUseRegistration = Schema.Struct({
 });
 
 export type IReleaseUseRegistration = typeof ReleaseUseRegistration.Type;
+export type IPinnedReadRepoType = Exclude<
+  IReleaseUseRegistration['repoType'],
+  'AggregateChain' | 'ServiceChain'
+>;
 export type IPinnedReadCount = { method: string; count: number };
 
 const releaseUseNames = {
   AggregateChain: aggregateChainNameUtils,
   ServiceChain: serviceChainNameUtils,
   AggregateVersionRepo: aggregateVersionRepoNameUtils,
+  AggregateActorVersionRepo: aggregateActorVersionRepoNameUtils,
   ServiceVersionRepo: serviceVersionRepoNameUtils,
+  ServiceActorVersionRepo: serviceActorVersionRepoNameUtils,
 };
 
 export const matchesReleaseUseOwner = Effect.fn(

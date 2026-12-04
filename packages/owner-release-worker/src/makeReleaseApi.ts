@@ -3,12 +3,11 @@ import type { IReleaseApi } from '@zerospin/core/declaration/releaseApi';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import type { IAnyModels } from '@zerospin/core/models/types';
 import type { IReleaseApiRpc } from '@zerospin/core/systemApi/IReleaseApiRpc';
+import type { makePinnedReads } from '@zerospin/system-worker/SystemRepo/releaseUse/makePinnedReads';
 import { RpcTarget } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { mapValues } from 'es-toolkit';
-
-import type { makePinnedReads } from './makePinnedReads.js';
 
 interface IReleaseApiProps {
   pinnedReads: ReturnType<typeof makePinnedReads>;
@@ -33,9 +32,9 @@ export function makeReleaseApi({
       return;
     }
     Object.defineProperty(ReleaseApi.prototype, name, {
-      value(input: unknown) {
+      async value(input: unknown) {
         const args = Schema.decodeUnknownSync(method.input)(input);
-        return pinnedReads.run(name, () =>
+        const { result } = await pinnedReads.run(name, () =>
           storage.transactionSync(() => {
             const reader = makeContractReadDb({ db, models: release.models });
             const result = Effect.runSync(
@@ -47,6 +46,7 @@ export function makeReleaseApi({
             return { result };
           }),
         );
+        return { result };
       },
     });
   });

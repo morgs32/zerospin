@@ -12,7 +12,9 @@ import * as Effect from 'effect/Effect';
 import { expect, it, vi } from 'vitest';
 
 import { getNativeSystemApi } from '../../src/getNativeSystemApi/getNativeSystemApi.ts';
-import * as workerConfiguration from '../../src/workerConfiguration/workerConfiguration.ts';
+import { ServiceApi } from '../../src/ServiceApi/ServiceApi.ts';
+import * as actorResources from '../../src/serviceProjection/readServiceResources.ts';
+import { ServiceSessionApi } from '../../src/ServiceSessionApi/ServiceSessionApi.ts';
 import { reservationV1 as reservation } from '../declarations/models/reservationV1.ts';
 
 import { system } from './system.ts';
@@ -66,10 +68,6 @@ it('reads declared ServiceVersionRepo rows through native queries and rejects an
   const selection = queries.query.reservation.findMany({
     columns: { id: true, expiresAt: true, createdAt: true },
   });
-  // This test invokes the System Worker API inside the owner release's test isolate.
-  using _servingSpec = vi
-    .spyOn(workerConfiguration, 'readExecutingSystemSpec')
-    .mockReturnValue(makeSystemSpec({ system }));
   const api = getNativeSystemApi(getInstanceSystemId());
   // Publication uses these same physical Repo names with two releases in its own project.
   expect(
@@ -296,4 +294,91 @@ it('fences delayed cleanup and keeps an unreachable read owner identifiable', as
   }
   expect((await read).result._tag).toBe('Success');
   expect(await active()).toEqual([]);
+});
+
+it('protects reads and authorization on an issued Service access handle through the execution semaphore', async () => {
+  const { catalog, release, repo, repoName } = await openReservationReads();
+  const access = await new ServiceApi({
+    systemName: system.name,
+    ...release,
+  }).admit({
+    actorName: 'auditor',
+    actorVersion: 1,
+    credentials: { token: 'operator' },
+  });
+  const resource: Parameters<typeof access.readResource>[0] = {
+    args: [{ modelName: 'reservation', id: 'rsv_missing' }],
+    traceContext: null,
+  };
+  const authorization = {
+    sessionName: 'audit',
+    serviceSessionLock: {
+      sessionName: 'audit',
+      actorName: 'auditor',
+      actorVersion: 1,
+      models: {},
+      contracts: {},
+    },
+  };
+  const finish = Promise.withResolvers<void>();
+  const select = actorResources.readServiceResources;
+  using selection = vi
+    .spyOn(actorResources, 'readServiceResources')
+    .mockImplementationOnce((...args) =>
+      Effect.promise(() => finish.promise).pipe(
+        Effect.andThen(select(...args)),
+      ),
+    );
+  const first = access.readResource(resource);
+  try {
+    await expect.poll(() => selection.mock.calls.length).toBe(1);
+    const second = access.readResource(resource);
+    const session = access.authorize(authorization);
+    await expect
+      .poll(async () => (await catalog.retireRelease(release)).result)
+      .toMatchObject({
+        _tag: 'Success',
+        success: {
+          status: 'blocked',
+          blockers: [
+            {
+              status: 'active',
+              repoType: 'ServiceVersionRepo',
+              repoName,
+              durableObjectId: repo.id.toString(),
+              reads: expect.arrayContaining([
+                { method: 'readActorResource', count: 2 },
+                { method: 'authorizeServiceSession', count: 1 },
+              ]),
+            },
+          ],
+        },
+      });
+    expect(selection).toHaveBeenCalledTimes(1);
+    finish.resolve();
+    expect((await first).result).toEqual({ _tag: 'Success', success: null });
+    expect((await second).result).toEqual({ _tag: 'Success', success: null });
+    expect(await session).toBeInstanceOf(ServiceSessionApi);
+  } finally {
+    finish.resolve();
+  }
+  expect((await catalog.retireRelease(release)).result).toEqual({
+    _tag: 'Success',
+    success: { status: 'retired', release },
+  });
+  const retired = {
+    _tag: 'Failure',
+    failure: { code: 'owner-release-retired' },
+  };
+  expect((await access.readResource(resource)).result).toMatchObject(retired);
+  expect(selection).toHaveBeenCalledTimes(2);
+  const refused = await access.authorize(authorization);
+  expect(
+    (
+      await refused.getBrowserCommands({
+        args: [{ serviceVersion: 1, afterServiceIndex: 0 }],
+        traceContext: null,
+      })
+    ).result,
+  ).toMatchObject(retired);
 });

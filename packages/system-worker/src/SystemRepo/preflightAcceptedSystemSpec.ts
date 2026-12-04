@@ -8,6 +8,7 @@ import { checkAgentSelections } from './registerSystemSpec/checkAgentSelections.
 import { checkSystemSpecCompatibility } from './registerSystemSpec/checkSystemSpecCompatibility.js';
 import { readAcceptedSystemSpecs } from './registerSystemSpec/readAcceptedSystemSpecs.js';
 import { readCurrentSystemSpecHash } from './requireAcceptedSystemSpec.js';
+import { checkExecutableReleaseDependencies } from './retireRelease/readExecutableReleaseDependencies.js';
 import type { systemRepoDbConfig } from './systemRepoDbConfig.js';
 
 export const SYSTEM_REPO_PREFLIGHT_PREFIX = 'SystemRepo catalog preflight: ';
@@ -17,6 +18,7 @@ export const preflightAcceptedSystemSpec = Effect.fn(
   'SystemRepo.preflightAcceptedSystemSpec',
 )(function* (props: {
   db: IDb<typeof systemRepoDbConfig>;
+  kv: SyncKvStorage;
   candidate: () => ISystemSpec;
   hasAggregateBranchStorage: boolean;
   hasServiceBranchStorage: boolean;
@@ -64,6 +66,7 @@ export const preflightAcceptedSystemSpec = Effect.fn(
   }
   if (retained.length > 0) {
     const incoming = candidate();
+    yield* checkExecutableReleaseDependencies(incoming, props.kv);
     yield* checkSystemSpecCompatibility(incoming, retained);
     const columns = db.all<{ name: string }>(
       sql`PRAGMA table_info(currentSystemSpec)`,

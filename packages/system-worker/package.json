@@ -494,6 +494,12 @@
       "import": "./src/SystemRepo/releaseUse/makeChainReleaseWork.ts",
       "default": "./src/SystemRepo/releaseUse/makeChainReleaseWork.ts"
     },
+    "./SystemRepo/releaseUse/makePinnedReads": {
+      "types": "./dist/SystemRepo/releaseUse/makePinnedReads.d.ts",
+      "workerd": "./src/SystemRepo/releaseUse/makePinnedReads.ts",
+      "import": "./src/SystemRepo/releaseUse/makePinnedReads.ts",
+      "default": "./src/SystemRepo/releaseUse/makePinnedReads.ts"
+    },
     "./SystemRepo/releaseUse/releaseUse": {
       "types": "./dist/SystemRepo/releaseUse/releaseUse.d.ts",
       "workerd": "./src/SystemRepo/releaseUse/releaseUse.ts",

@@ -42,6 +42,7 @@ import { playExternalOMoveDefinitionV1 } from '../../../../examples/tic-tac-toe/
 // oxlint-disable-next-line eslint/no-restricted-imports -- Replay decodes the example's actual evolved saved-position schema.
 import { SavedPositionContentV2 } from '../../../../examples/tic-tac-toe/src/savedPositionV2.ts';
 import { admitExternalContinuation } from '../../src/AggregateChain/admitExternalContinuation.ts';
+import { AggregateChain } from '../../src/AggregateChain/AggregateChain.ts';
 import type { aggregateChainDbConfig } from '../../src/AggregateChain/aggregateChainDbConfig.ts';
 import { appendAggregateCommand } from '../../src/AggregateChain/appendAggregateCommand.ts';
 import { recordOriginalCommandOutcomeTx } from '../../src/AggregateChain/recordOriginalCommandOutcomeTx.ts';
@@ -2112,6 +2113,197 @@ describe('Aggregate external operation outbox', () => {
           success: { acknowledgedEnqueueIndex: 1, invocation: null },
         });
     }
+  });
+
+  describe('release retirement', () => {
+    const release = { aggregateName: 'account', aggregateVersion: 1 };
+    const parent = {
+      kind: 'system',
+      ...release,
+      aggregateId: 'acc_external',
+      commandName: 'requestProbe',
+      contractVersion: 1,
+      payload: JSON.stringify({ reservationId: 'rsv_mapper_failure' }),
+    } as const;
+
+    it('redelivers a published mapper failure at its original Aggregate index after retirement', async () => {
+      const catalog = env.SYSTEM_REPO.getByName('system');
+      expect(
+        (await source.executeDirectSystemCommand({ command: parent })).result,
+      ).toMatchObject({ success: { result: { _tag: 'Success' } } });
+      await expect
+        .poll(
+          () =>
+            runInDurableObject(source, ({ db, schema }) => ({
+              compactedThroughIndex: db
+                .select()
+                .from(schema.commandProgress)
+                .get()?.compactedThroughIndex,
+              commands: db.select().from(schema.commands).all(),
+            })),
+          { timeout: 5_000 },
+        )
+        .toEqual({ compactedThroughIndex: 2, commands: [] });
+
+      const child = await Effect.runPromise(
+        readRpcEnvelope(
+          await source.getAggregateCommand({ aggregateIndex: 2 }),
+        ),
+      );
+      if (child?.kind !== 'system' || child.payloadFailure === undefined) {
+        expect.fail(
+          'Expected the published Aggregate continuation with its original payloadFailure',
+        );
+      }
+      const { aggregateIndex, outcome, payloadFailure, ...command } = child;
+      expect(command).toMatchObject({
+        commandName: 'recordAggregateProbe',
+        payload: null,
+      });
+      expect(payloadFailure.code).toBe('external-continuation-payload-failed');
+      expect(outcome?.result).toEqual({
+        _tag: 'Failure',
+        failure: payloadFailure,
+      });
+      const submission = {
+        parentAggregateIndex: 1,
+        command,
+        failure: payloadFailure,
+      };
+
+      await expect
+        .poll(async () => (await catalog.retireRelease(release)).result, {
+          timeout: 5_000,
+        })
+        .toEqual({
+          _tag: 'Success',
+          success: { status: 'retired', release },
+        });
+      expect(
+        (await source.admitDirectSystemCommand({ command: parent })).result,
+      ).toMatchObject({
+        _tag: 'Failure',
+        failure: { code: 'owner-release-retired' },
+      });
+      expect(
+        (await source.admitExternalContinuation(submission)).result,
+      ).toEqual({
+        _tag: 'Success',
+        success: { aggregateIndex },
+      });
+      for (const changed of [
+        { ...submission, command: { ...command, contractVersion: 2 } },
+        {
+          ...submission,
+          failure: { ...payloadFailure, message: 'Changed mapper failure' },
+        },
+      ]) {
+        expect(
+          (await source.admitExternalContinuation(changed)).result,
+        ).toMatchObject({
+          _tag: 'Failure',
+          failure: {
+            code: 'external-continuation-content-conflict',
+            extra: {
+              ...release,
+              aggregateId: parent.aggregateId,
+              externalCommandId: command.id,
+              aggregateIndex,
+            },
+          },
+        });
+      }
+    });
+
+    it('blocks Aggregate retirement while the executor retains a conflicting submission', async () => {
+      const catalog = env.SYSTEM_REPO.getByName('system');
+      const deliver = Promise.withResolvers<void>();
+      const admit = AggregateChain.prototype.admitExternalContinuation;
+      using admissions = vi
+        .spyOn(AggregateChain.prototype, 'admitExternalContinuation')
+        .mockImplementationOnce(
+          async function (this: AggregateChain, submission) {
+            await deliver.promise;
+            return admit.call(this, submission);
+          },
+        );
+      const waiting = source.executeDirectSystemCommand({ command: parent });
+      try {
+        await expect
+          .poll(() => admissions.mock.calls.length, { timeout: 5_000 })
+          .toBe(1);
+        const submission = admissions.mock.calls[0]![0];
+        if (!submission.failure) {
+          expect.fail('Expected the Aggregate mapper failure');
+        }
+        const competing = {
+          ...submission,
+          failure: { ...submission.failure, message: 'Changed mapper failure' },
+        };
+        const { aggregateIndex } = await Effect.runPromise(
+          readRpcEnvelope(await source.admitExternalContinuation(competing)),
+        );
+        expect(aggregateIndex).toBe(2);
+        deliver.resolve();
+        const externalCommandId = submission.command.id;
+        const conflict = {
+          code: 'external-continuation-content-conflict',
+          extra: {
+            ...release,
+            aggregateId: parent.aggregateId,
+            externalCommandId,
+            aggregateIndex,
+          },
+        };
+        expect((await waiting).result).toMatchObject({
+          _tag: 'Failure',
+          failure: conflict,
+        });
+        const repo = await Effect.runPromise(
+          getAggregateVersionRepo({
+            key: {
+              systemId: getInstanceSystemId(),
+              aggregateId: parent.aggregateId,
+              ...release,
+            },
+          }),
+        );
+        const retained = await Effect.runPromise(
+          readRpcEnvelope(await repo.inspectInvocation(externalCommandId)),
+        );
+        expect(retained.invocation?.submission).toEqual(submission);
+        await expect
+          .poll(async () => (await catalog.retireRelease(release)).result, {
+            timeout: 5_000,
+          })
+          .toMatchObject({
+            _tag: 'Success',
+            success: {
+              status: 'blocked',
+              release,
+              blockers: [
+                {
+                  status: 'active',
+                  release,
+                  repoType: 'AggregateChain',
+                  durableObjectId: source.id.toString(),
+                  work: [
+                    {
+                      step: 'conflict',
+                      enqueueIndex: 1,
+                      externalCommandId,
+                      conflict,
+                    },
+                  ],
+                },
+              ],
+            },
+          });
+      } finally {
+        deliver.resolve();
+        await waiting;
+      }
+    });
   });
 
   it('admits an external continuation once and compares its original mapper failure after compaction', async () => {

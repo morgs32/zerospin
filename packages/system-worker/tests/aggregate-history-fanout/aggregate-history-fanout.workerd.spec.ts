@@ -24,6 +24,7 @@ import { aggregateActorVersionArchiveNameUtils } from '../../src/AggregateActorV
 import { AggregateActorVersionChain } from '../../src/AggregateActorVersionChain/AggregateActorVersionChain.ts';
 import { aggregateActorVersionChainNameUtils } from '../../src/AggregateActorVersionChain/aggregateActorVersionChainName.ts';
 import { aggregateActorVersionRepoNameUtils } from '../../src/AggregateActorVersionRepo/aggregateActorVersionRepoName.ts';
+import { AggregateApi } from '../../src/AggregateApi/AggregateApi.ts';
 import type { IAdmittedAggregateCommand } from '../../src/AggregateChain/types.ts';
 import {
   advanceDispositionChainHash,
@@ -57,6 +58,148 @@ async function initializeActorProjection(
     success: { status: 'ready' },
   });
 }
+
+it('blocks retirement through a cached Aggregate session snapshot and retains its published history after retirement', async () => {
+  const catalog = env.SYSTEM_REPO.getByName('system');
+  expect(
+    (await catalog.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
+      .result._tag,
+  ).toBe('Success');
+  const release = { aggregateName: 'account', aggregateVersion: 1 };
+  const actor = { actorName: 'viewer', actorVersion: 1 };
+  const key = {
+    ...release,
+    ...actor,
+    aggregateId: 'acc_retireSnapshot',
+    systemId: getInstanceSystemId(),
+    userId: 'one',
+  };
+  const api = new AggregateApi({
+    ...release,
+    ...actor,
+    systemName: system.name,
+  });
+  const access = await api.authenticate({
+    aggregateId: key.aggregateId,
+    credentials: { userId: key.userId },
+  });
+  const declaration = system.aggregates.account.releases[1].actors.viewer;
+  const session = await access.openSession({
+    sessionName: 'viewer',
+    aggregateSessionLock: makeAggregateSessionLock({
+      ...release,
+      ...actor,
+      sessionName: 'viewer',
+      claimsSchema: declaration.claimsSchema,
+      contracts: declaration.contracts,
+      models: declaration.exposedModels,
+      modelNames: [],
+    }),
+  });
+  await initializeActorProjection(key);
+  const source = env.AGGREGATE_CHAIN.getByName(
+    `ac_${key.systemId}/${key.aggregateId}/account`,
+  );
+  expect(
+    (
+      await source.admitFromServiceChain({
+        source: { systemId: key.systemId, serviceName: 'dispatcher' },
+        position: { sourceIndex: 1, operationIndex: 0 },
+        command: {
+          ...release,
+          aggregateId: key.aggregateId,
+          commandName: 'receiveCommand',
+          contractVersion: 1,
+          payload: '{}',
+          id: 'cmd_retireSnapshot',
+          kind: 'system',
+        },
+      })
+    ).result._tag,
+  ).toBe('Success');
+  expect((await source.executeCommandsThrough(1)).result._tag).toBe('Success');
+  const history = env.AGGREGATE_ACTOR_VERSION_CHAIN.getByName(
+    Effect.runSync(aggregateActorVersionChainNameUtils.makeName(key)),
+  );
+  await expect
+    .poll(
+      async () =>
+        (await history.getCheckpoint({ aggregateIndex: 1 })).result._tag,
+    )
+    .toBe('Success');
+
+  const resume = Promise.withResolvers<void>();
+  const getCheckpoint = AggregateActorVersionChain.prototype.getCheckpoint;
+  const checkpoint = vi
+    .spyOn(AggregateActorVersionChain.prototype, 'getCheckpoint')
+    .mockImplementation(
+      async function (this: AggregateActorVersionChain, props) {
+        await resume.promise;
+        return getCheckpoint.call(this, props);
+      },
+    );
+  const snapshot = session.getSnapshot({
+    args: [{ nodeId: null }],
+    traceContext: null,
+  });
+  const repoName = Effect.runSync(
+    aggregateActorVersionRepoNameUtils.makeName(key),
+  );
+  try {
+    await expect.poll(() => checkpoint.mock.calls.length).toBe(1);
+    expect((await catalog.retireRelease(release)).result).toMatchObject({
+      _tag: 'Success',
+      success: {
+        status: 'blocked',
+        release,
+        blockers: [
+          {
+            status: 'active',
+            repoType: 'AggregateActorVersionRepo',
+            repoName,
+            durableObjectId:
+              env.AGGREGATE_ACTOR_VERSION_REPO.idFromName(repoName).toString(),
+            reads: [{ method: 'getSnapshot', count: 1 }],
+          },
+        ],
+      },
+    });
+  } finally {
+    resume.resolve();
+    await snapshot;
+    checkpoint.mockRestore();
+  }
+  expect((await snapshot).result).toMatchObject({
+    _tag: 'Success',
+    success: { aggregateIndex: 1 },
+  });
+  expect((await catalog.retireRelease(release)).result).toEqual({
+    _tag: 'Success',
+    success: { status: 'retired', release },
+  });
+  expect(
+    (
+      await session.getSnapshot({
+        args: [{ nodeId: null }],
+        traceContext: null,
+      })
+    ).result,
+  ).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'owner-release-retired' },
+  });
+  expect(
+    (
+      await session.getBrowserCommands({
+        args: [{ aggregateVersion: 1, afterAggregateIndex: 0 }],
+        traceContext: null,
+      })
+    ).result,
+  ).toMatchObject({
+    _tag: 'Success',
+    success: { tip: 1, commands: [{ id: 'cmd_retireSnapshot' }] },
+  });
+});
 
 it('rejects a missing local Aggregate Node at socket resume before replay', async () => {
   const previous = env.ZEROSPIN_LOCAL_DEVELOPMENT;

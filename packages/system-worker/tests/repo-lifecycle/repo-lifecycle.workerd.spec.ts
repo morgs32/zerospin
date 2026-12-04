@@ -64,6 +64,7 @@ import {
 } from '../../src/SystemRepo/systemRepoDbConfig.ts';
 import { reservationV1 } from '../declarations/models/reservationV1.ts';
 
+import './retireRelease.ts';
 import config, { system } from './system.ts';
 
 it('prints complete escaping invocation failures without changing their values', async () => {

@@ -7,10 +7,9 @@ import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { eq } from 'drizzle-orm';
 import * as Schema from 'effect/Schema';
 
-import { checkAdmissionGrant } from '../ownerOperations/admissionGrant.js';
-
 import { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
 import { appendAggregateCommand } from './appendAggregateCommand.js';
+import { prepareAggregateAdmission } from './prepareAggregateAdmission.js';
 
 /** A fresh invocation has no retained-ID recovery path, even after an ambiguous timeout. */
 export const admitDirectSystemAggregateCommandTx = makeTx(
@@ -56,7 +55,7 @@ export const admitDirectSystemAggregateCommandTx = makeTx(
   ) {
     return yield* makeZerospinError('aggregate-command-scope-mismatch');
   }
-  yield* checkAdmissionGrant(command, props.systemSpec);
+  yield* prepareAggregateAdmission(tx, command, props.systemSpec);
 
   return yield* appendAggregateCommand(tx, command);
 });

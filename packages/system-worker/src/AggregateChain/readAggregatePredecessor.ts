@@ -1,16 +1,22 @@
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
-import { eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
+import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
+
+import { readAggregateEnrollment } from './enrollAggregateRelease.js';
 
 /** Read the predecessor and inclusive replay watermark captured for a rebuild at enrollment. */
 export const readAggregatePredecessor = Effect.fn(
   'AggregateChain.readAggregatePredecessor',
-)(function* (db: IDb, props: { aggregateVersion: number }) {
+)(function* (
+  db: IDb,
+  aggregateName: string,
+  props: { aggregateVersion: number },
+  recoveryRegistry: IRecoveryRegistry,
+) {
   const { aggregateVersion } = yield* Schema.decodeUnknownEffect(
     Schema.Struct({ aggregateVersion: VersionSchema }),
   )(props).pipe(
@@ -19,12 +25,12 @@ export const readAggregatePredecessor = Effect.fn(
       prefix: 'Invalid Aggregate predecessor request',
     }),
   );
-  const { replaySubscribers } = aggregateChainDbConfig.schema;
-  const subscriber = db
-    .select()
-    .from(replaySubscribers)
-    .where(eq(replaySubscribers.aggregateVersion, aggregateVersion))
-    .get();
+  const subscriber = yield* readAggregateEnrollment(
+    db,
+    aggregateName,
+    aggregateVersion,
+    recoveryRegistry,
+  );
   if (subscriber === undefined) {
     return yield* makeZerospinError('aggregate-predecessor-watermark-missing');
   }

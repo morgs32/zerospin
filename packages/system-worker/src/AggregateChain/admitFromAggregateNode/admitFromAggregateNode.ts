@@ -29,27 +29,36 @@ export const admitFromAggregateNode = makeFn(
   }
   const commands = yield* validateAggregateSubmission(submittedCommands, key);
   const batchPositions = new Map<string, number>();
+  const entries = [];
   for (const command of commands) {
     const durablePosition = yield* readAggregateNodePushIndex(db, command);
     const lastPushIndex = Math.max(
       batchPositions.get(command.nodeId) ?? 0,
       durablePosition,
     );
-    if (yield* isNextNodePushIndex(lastPushIndex, command.pushIndex)) {
-      yield* admission(command.aggregateVersion, command.id).pipe(
-        Effect.andThen(() => validateReleaseAdmission(command)),
-        Effect.catch(error =>
-          readAggregateNodePushIndex(db, command).pipe(
-            Effect.flatMap(position =>
-              position >= command.pushIndex ? Effect.void : Effect.fail(error),
-            ),
+    if (!(yield* isNextNodePushIndex(lastPushIndex, command.pushIndex))) {
+      entries.push({ command, registered: undefined });
+      continue;
+    }
+    const registered = yield* admission(
+      command.aggregateVersion,
+      command.id,
+    ).pipe(
+      Effect.andThen(() => validateReleaseAdmission(command)),
+      Effect.catch(error =>
+        readAggregateNodePushIndex(db, command).pipe(
+          Effect.flatMap(position =>
+            position >= command.pushIndex
+              ? Effect.succeed(undefined)
+              : Effect.fail(error),
           ),
         ),
-      );
-      batchPositions.set(command.nodeId, command.pushIndex);
-    }
+      ),
+    );
+    batchPositions.set(command.nodeId, command.pushIndex);
+    entries.push({ command, registered });
   }
-  return yield* admitFromAggregateNodeTx(db, { commands, key }).pipe(
+  return yield* admitFromAggregateNodeTx(db, { entries, key }).pipe(
     Effect.catchCause(cause => classifyAggregateAdmissionFailure(cause)),
   );
 });

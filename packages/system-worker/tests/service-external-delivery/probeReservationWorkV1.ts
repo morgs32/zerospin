@@ -49,6 +49,9 @@ export const probeReservationWorkV1 = makeServiceExternalContractRelease(
       contract: completeReservationProbe,
       payload: ({ payload }) => {
         externalProbePayloadBuilds.push(payload.reservationId);
+        if (payload.reservationId === 'rsv_mapper_failure') {
+          throw new Error('Cannot map reservation probe result');
+        }
         return {
           reservationId: payload.reservationId,
           observation: 'completed',

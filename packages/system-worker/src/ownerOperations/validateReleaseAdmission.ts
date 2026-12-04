@@ -23,11 +23,11 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { checkAdmission } from '../checkAdmission.js';
-import { getSystemSpec } from '../getSystemSpec/getSystemSpec.js';
 import { getInstanceSystemId } from '../workerConfiguration/getInstanceSystemId.js';
 import { readAuthoredWorkerConfig } from '../workerConfiguration/workerConfiguration.js';
 
 import { checkAdmissionGrant } from './admissionGrant.js';
+import { getEmittingSystemSpec } from './getEmittingSystemSpec.js';
 import { validateSubmittedPayload } from './validateSubmittedPayload.js';
 import './ownerReleaseWorkerBindings.js';
 
@@ -118,25 +118,27 @@ export const validateReleaseAdmission = Effect.fn('validateReleaseAdmission')(
       | typeof DirectSystemAggregateCommandSchema.Type
       | typeof DirectSystemServiceCommandSchema.Type,
   ) {
-    const bindingName = getOwnerReleaseBindingName(command);
-    const release = env[bindingName];
     const aggregate = 'aggregateName' in command;
-    const serviceWorker = env.ZEROSPIN_HOSTED_SERVICE_DISPATCH ?? release;
+    const release = aggregate
+      ? {
+          aggregateName: command.aggregateName,
+          aggregateVersion: command.aggregateVersion,
+        }
+      : {
+          serviceName: command.serviceName,
+          serviceVersion: command.serviceVersion,
+        };
+    const registered = yield* getEmittingSystemSpec(release);
+    const worker = env[getOwnerReleaseBindingName(release)];
+    const serviceWorker = env.ZEROSPIN_HOSTED_SERVICE_DISPATCH ?? worker;
     // A staged executor can already answer RPC while its release is still unpublished.
-    const registered =
-      !aggregate && env.ZEROSPIN_HOSTED_SERVICE_DISPATCH
-        ? yield* getSystemSpec(getInstanceSystemId(), {
-            serviceName: command.serviceName,
-            serviceVersion: command.serviceVersion,
-          })
-        : undefined;
-    if (registered && !aggregate) {
+    if (!aggregate && env.ZEROSPIN_HOSTED_SERVICE_DISPATCH) {
       yield* checkAdmissionGrant(command, registered);
     }
     const validate = aggregate
-      ? release &&
+      ? worker &&
         (() =>
-          release.validateAggregateAdmission(getInstanceSystemId(), command))
+          worker.validateAggregateAdmission(getInstanceSystemId(), command))
       : serviceWorker &&
         (() =>
           serviceWorker.validateServiceAdmission(
@@ -158,7 +160,7 @@ export const validateReleaseAdmission = Effect.fn('validateReleaseAdmission')(
       } else {
         yield* validateNativeServiceAdmission(command, local.system);
       }
-      return undefined;
+      return registered;
     }
     const result = yield* Effect.tryPromise({
       try: validate,

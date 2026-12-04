@@ -9,7 +9,6 @@ import {
   readActiveProducerPosition,
 } from '../agentNodeProducer/agentNodeProducerPosition.js';
 import { checkAdmissionGrant } from '../ownerOperations/admissionGrant.js';
-import { readExecutingSystemSpec } from '../workerConfiguration/workerConfiguration.js';
 
 import { appendServiceCommand } from './appendServiceCommand.js';
 import type { serviceChainDbConfig } from './serviceChainDbConfig.js';
@@ -24,7 +23,7 @@ export const admitServiceAgentCommandTx = makeTx(
     pushIndex: number;
     command: typeof EncodedAgentServiceCommandSchema.Type;
   },
-  registered?: ISystemSpec,
+  registered: ISystemSpec | undefined,
 ) {
   const { source, pushIndex, command } = props;
   const { agentVersion } = command;
@@ -39,7 +38,10 @@ export const admitServiceAgentCommandTx = makeTx(
   if (pushIndex !== lastPushIndex + 1) {
     return yield* makeZerospinError('service-agent-producer-index-mismatch');
   }
-  yield* checkAdmissionGrant(command, registered ?? readExecutingSystemSpec());
+  if (registered === undefined) {
+    return yield* makeZerospinError('command-admission-contract-unavailable');
+  }
+  yield* checkAdmissionGrant(command, registered);
   yield* appendServiceCommand(tx, command);
   acknowledgeAgentNodeCommand(tx, source.agentName, pushIndex);
   return { agentVersion, acknowledgedPushIndex: pushIndex };

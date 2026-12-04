@@ -1,54 +1,104 @@
+import type { IOwnerRelease } from '@zerospin/core/system/ownerReleaseDeployment';
 import type { ISystemSpec } from '@zerospin/core/system/types';
+import { getByKeyOrThrow } from '@zerospin/core/utils/getByKeyOrThrow';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import {
   ensureZerospinError,
   makeZerospinError,
   type IAnyError,
+  type IZerospinErrorJson,
 } from '@zerospin/error';
-import { makeFn } from '@zerospin/logger';
+import { makeFn, type IRpcEnvelope } from '@zerospin/logger';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 
 import { readExecutingSystemSpec } from '../workerConfiguration/workerConfiguration.js';
 
-/** Hosted requests resolve accepted declarations from their Instance catalog. */
+function readCatalogSystemSpec(
+  lookup: (
+    catalog: ReturnType<typeof env.SYSTEM_REPO.getByName>,
+  ) => Promise<IRpcEnvelope<ISystemSpec | null, IZerospinErrorJson>>,
+) {
+  return Effect.tryPromise({
+    try: () => lookup(env.SYSTEM_REPO.getByName('system')),
+    catch: error =>
+      ensureZerospinError({
+        code: 'zerospin-deployment-system-repo-unavailable',
+        error,
+        message: 'The Instance catalog lookup failed.',
+      }),
+  }).pipe(
+    Effect.flatMap(readRpcEnvelope),
+    Effect.mapError(error =>
+      ensureZerospinError({ code: error.code, message: error.message, error }),
+    ),
+  );
+}
+
+/** Resolve fresh public pins against every accepted snapshot, including releases omitted from the serving deployment. */
+export const findExecutableOwnerSpec = (release: IOwnerRelease) =>
+  readCatalogSystemSpec(catalog => catalog.getExecutableOwnerSpec(release));
+
+export const requireExecutableQueryRelease = Effect.fn(
+  'requireExecutableQueryRelease',
+)(function* (release: IOwnerRelease) {
+  if ((yield* findExecutableOwnerSpec(release)) !== null) return;
+  // Preserve the public query's distinction between an unknown owner and an unlisted version.
+  const current = yield* readCatalogSystemSpec(catalog =>
+    catalog.getAcceptedSystemSpec(),
+  );
+  if ('aggregateName' in release) {
+    yield* getByKeyOrThrow({
+      record: current?.aggregates ?? {},
+      key: release.aggregateName,
+      recordKind: 'aggregates',
+    });
+  } else {
+    yield* getByKeyOrThrow({
+      record: current?.services ?? {},
+      key: release.serviceName,
+      recordKind: 'services',
+    });
+  }
+  const version =
+    'aggregateName' in release
+      ? release.aggregateVersion
+      : release.serviceVersion;
+  return yield* makeZerospinError({
+    code: 'listed versions-not-found',
+    message: `No listed versions entry exists for key "${version}".`,
+  });
+});
+
+/** Exact release selection resolves retained declarations even after retirement. */
 export const getSystemSpec = makeFn('SystemWorker.getSystemSpec', {
   root: true,
 })((
   systemId?: string,
-  release?: { serviceName: string; serviceVersion: number },
+  release?: IOwnerRelease,
 ): Effect.Effect<ISystemSpec, IAnyError> => {
-  if (systemId !== undefined && env.ZEROSPIN_HOSTED_SERVICE_DISPATCH) {
-    return Effect.tryPromise({
-      try: () =>
-        env.SYSTEM_REPO.getByName('system').getAcceptedSystemSpec(release),
-      catch: error =>
-        ensureZerospinError({
-          code: 'zerospin-deployment-system-repo-unavailable',
-          error,
-          message: 'The Instance catalog lookup failed.',
-        }),
-    }).pipe(
-      Effect.flatMap(readRpcEnvelope),
-      Effect.mapError(error =>
-        ensureZerospinError({
-          code: error.code,
-          message: error.message,
-          error,
-        }),
-      ),
-      Effect.flatMap(spec =>
-        spec === null
-          ? Effect.fail(
-              makeZerospinError({
-                code: 'system-spec-not-accepted',
-                message: release
-                  ? `The Instance has no registered SystemSpec for ${release.serviceName}@${release.serviceVersion}.`
-                  : 'The Instance has no registered SystemSpec.',
-              }),
-            )
-          : Effect.succeed(spec),
-      ),
+  if (
+    release !== undefined ||
+    (systemId !== undefined && env.ZEROSPIN_HOSTED_SERVICE_DISPATCH)
+  ) {
+    return readCatalogSystemSpec(catalog =>
+      catalog.getAcceptedSystemSpec(release),
+    ).pipe(
+      Effect.flatMap(spec => {
+        if (spec !== null) return Effect.succeed(spec);
+        const owner =
+          release === undefined
+            ? ''
+            : 'aggregateName' in release
+              ? ` for ${release.aggregateName}@${release.aggregateVersion}`
+              : ` for ${release.serviceName}@${release.serviceVersion}`;
+        return Effect.fail(
+          makeZerospinError({
+            code: 'system-spec-not-accepted',
+            message: `The Instance has no registered SystemSpec${owner}.`,
+          }),
+        );
+      }),
     );
   }
   return Effect.try({

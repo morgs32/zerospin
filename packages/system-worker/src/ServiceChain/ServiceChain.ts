@@ -43,6 +43,7 @@ import {
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { bindReleaseRepo } from '../ownerOperations/bindReleaseRepoNamespace.js';
 import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
+import { getEmittingSystemSpec } from '../ownerOperations/getEmittingSystemSpec.js';
 import { getServiceVersionChain } from '../ownerOperations/releaseRepoNamespaces.js';
 import { runOwnerOperation } from '../ownerOperations/runOwnerOperation.js';
 import {
@@ -150,7 +151,10 @@ export class ServiceChain
         if (!Schema.is(VersionSchema)(props.serviceVersion)) {
           return yield* makeZerospinError('service-input-cursor-invalid');
         }
-        const spec = yield* getSystemSpec(this.key.systemId);
+        const spec = yield* getEmittingSystemSpec({
+          serviceName: this.key.serviceName,
+          serviceVersion: props.serviceVersion,
+        });
         const predecessor =
           spec.services[this.key.serviceName]?.releases[props.serviceVersion]
             ?.branchFrom;
@@ -174,9 +178,26 @@ export class ServiceChain
         const repo = yield* getServiceVersionRepo({
           key: { ...this.key, serviceVersion: predecessor },
         });
-        return yield* Effect.promise(() =>
+        const readPage = Effect.promise(() =>
           repo.readPage(props.cursor, readFloor),
         ).pipe(Effect.flatMap(readRpcEnvelope));
+        return yield* readPage.pipe(
+          Effect.catch(error => {
+            if (
+              error.code !== 'service-branch-predecessor-pending' ||
+              readFloor === 0
+            ) {
+              return Effect.fail(error);
+            }
+            // An omitted predecessor can pull the branch floor after ordinary fanout stops.
+            return Effect.promise(async () => {
+              using subscriber = await repo.replayCommandsFanoutSubscriber(
+                this.key,
+              );
+              return await subscriber.catchup(readFloor);
+            }).pipe(Effect.flatMap(readRpcEnvelope), Effect.andThen(readPage));
+          }),
+        );
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
     );
   }
@@ -251,12 +272,12 @@ export class ServiceChain
         const pending = yield* enrollRegisteredServiceReleases(
           this.db,
           this.key,
+          this.recoveryRegistry,
         );
         if (pending.length === 0) {
           yield* this.recoveryRegistry.release('initializeServiceBranches');
           return;
         }
-        yield* this.recoveryRegistry.hold('initializeServiceBranches');
         // Opening the child lets its startup resume the resource import. Child
         // RPCs can enter this Chain while the alarm awaits startup.
         const outcomes = yield* Effect.forEach(
@@ -418,7 +439,11 @@ export class ServiceChain
       Effect.gen({ self: this }, function* () {
         if (this.env.ZEROSPIN_HOSTED_SERVICE_DISPATCH) {
           yield* this.recoveryRegistry.hold('initializeServiceBranches');
-          yield* enrollRegisteredServiceReleases(this.db, this.key);
+          yield* enrollRegisteredServiceReleases(
+            this.db,
+            this.key,
+            this.recoveryRegistry,
+          );
         }
         yield* this.#replayCommandsFanout.producerLease;
         yield* this.#commandOperationQueue.producerLease;
@@ -883,6 +908,7 @@ export class ServiceChain
         yield* enrollRegisteredServiceReleases(
           this.db,
           this.key,
+          this.recoveryRegistry,
           serviceVersion,
         );
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
@@ -911,7 +937,10 @@ export class ServiceChain
               prefix: 'Invalid Service branch checkpoint',
             }),
           );
-        const spec = yield* getSystemSpec(this.key.systemId);
+        const spec = yield* getEmittingSystemSpec({
+          serviceName: this.key.serviceName,
+          serviceVersion,
+        });
         const releases = spec.services[this.key.serviceName]?.releases ?? {};
         if (releases[serviceVersion]?.branchFrom === undefined) {
           return yield* makeZerospinError('service-branch-predecessor-missing');
@@ -1049,7 +1078,7 @@ export class ServiceChain
               prefix: 'Invalid inherited Service history page',
             }),
           );
-        const spec = yield* getSystemSpec(this.key.systemId, {
+        const spec = yield* getEmittingSystemSpec({
           serviceName: this.key.serviceName,
           serviceVersion,
         });

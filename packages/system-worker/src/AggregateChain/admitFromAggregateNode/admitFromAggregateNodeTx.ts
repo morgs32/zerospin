@@ -1,13 +1,13 @@
 import type { EncodedActorAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { ITx } from '@zerospin/core/drizzle/types';
+import type { ISystemSpec } from '@zerospin/core/system/types';
 import { makeZerospinError } from '@zerospin/error';
 
 import { isNextNodePushIndex } from '../../nextNodePushIndex.js';
-import { checkAdmissionGrant } from '../../ownerOperations/admissionGrant.js';
-import { readExecutingSystemSpec } from '../../workerConfiguration/workerConfiguration.js';
 import type { aggregateChainDbConfig } from '../aggregateChainDbConfig.js';
 import { appendAggregateCommand } from '../appendAggregateCommand.js';
+import { prepareAggregateAdmission } from '../prepareAggregateAdmission.js';
 
 import {
   advanceAggregateNodePushIndex,
@@ -19,12 +19,15 @@ export const admitFromAggregateNodeTx = makeTx(
 )(function* (
   tx: ITx<typeof aggregateChainDbConfig>,
   props: {
-    commands: readonly (typeof EncodedActorAggregateCommandSchema.Type)[];
+    entries: readonly {
+      command: typeof EncodedActorAggregateCommandSchema.Type;
+      registered: ISystemSpec | undefined;
+    }[];
     key: { systemId: string; aggregateId: string; aggregateName: string };
   },
 ) {
-  const { commands: submittedCommands, key } = props;
-  for (const command of submittedCommands) {
+  const { entries, key } = props;
+  for (const { command, registered } of entries) {
     if (
       command.aggregateName !== key.aggregateName ||
       command.aggregateId !== key.aggregateId
@@ -35,9 +38,9 @@ export const admitFromAggregateNodeTx = makeTx(
     if (!(yield* isNextNodePushIndex(lastPushIndex, command.pushIndex))) {
       continue;
     }
-    yield* checkAdmissionGrant(command, readExecutingSystemSpec());
+    yield* prepareAggregateAdmission(tx, command, registered);
     yield* appendAggregateCommand(tx, command);
     yield* advanceAggregateNodePushIndex(tx, command);
   }
-  return submittedCommands.map(({ id, pushIndex }) => ({ id, pushIndex }));
+  return entries.map(({ command: { id, pushIndex } }) => ({ id, pushIndex }));
 });

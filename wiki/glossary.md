@@ -370,6 +370,18 @@ Every authored model, contract, actor and aggregate/service release uses a posit
 
 - [`makeServiceRelease.ts`](../packages/core/src/service/make/makeServiceRelease.ts) — produces literal-keyed service releases.
 
+## explicit release retirement
+
+The SystemRepo decision that closes an exact Aggregate or Service release to fresh commands and pinned reads across the System. Selecting v2 can route new unpinned work to v2 immediately. Explicit callers can still start work on v1 until retirement commits. After that commit, ServiceChain and AggregateChain can still recover the original index of an exact external continuation from admitted or published history.
+
+## executable release dependency
+
+A command or extension binding that can send a command to an exact owner release, or an authored read grant that names a release and its methods. For example, a release that can execute `domains@1.lookupUsername` still needs `users@1.findUsername` even while no read is running. SystemRepo considers dependencies from older executable releases during retirement.
+
+## release use registration
+
+A SystemRepo record for one physical Repo or Chain and one registration generation on an exact release. A version repo registers before its first pinned read, counts overlapping reads by method and releases its registration when the last read ends. A Chain registers before fresh admission and holds that registration through command execution, pending delivery and follow-on work. An idle Chain fences its generation before SystemRepo clears the record. A delayed reply for that generation can only clear that same record.
+
 ## aggregateId
 
 An opaque application-chosen string identifying one aggregate instance within its
@@ -2041,7 +2053,7 @@ A deferred request emitted through a declared external contract. Original execut
 
 ## external continuation
 
-The ordinary System command derived from a pending external invocation’s first recorded outcome under the pinned release. Its command ID is the externalCommandId. Exact redelivery to AggregateChain or ServiceChain recovers its original Chain position. A different command or payload construction failure under the same ID is a content conflict.
+The ordinary System command derived from a pending external invocation’s recorded external outcome on the pinned release. Its command ID is the `externalCommandId`. Exact redelivery to AggregateChain or ServiceChain recovers the original `aggregateIndex` or `serviceIndex`, including from published history after retirement. The Chain compares the complete submitted command and the original `payloadFailure`. A mismatch under the same ID is a content conflict. The executing version repo retains the submission and stops automatically retrying that ID.
 
 ## evaluated command
 
@@ -2214,7 +2226,7 @@ keeping both values private to their own calls.
 
 ## ordinary and recorded-continuation admission
 
-Ordinary aggregate and service ingress decodes a complete page once and processes commands in order in one synchronous transaction. Exact retained retries recover before fresh declaration/claims/payload checks. New ordinary inputs require the current owner and actor allowance. The pinned AggregateVersionRepo or ServiceVersionRepo submits its stored ordinary System command and any payload construction failure to the originating Chain. The Chain validates its pending assignment and admits the command at the next position. Retained or published history supplies the original position for exact redelivery and the evidence for a content conflict.
+Ordinary aggregate and service ingress decodes a complete page once and processes commands in order in one synchronous transaction. Exact retained retries recover before fresh declaration/claims/payload checks. A fresh ordinary command requires a grant for the addressed owner release and the applicable Actor authorization. The pinned AggregateVersionRepo or ServiceVersionRepo submits its stored ordinary System command and any payload construction failure to the originating Chain. The Chain validates its pending assignment and admits the command at the next position. Retained or published history supplies the original position for exact redelivery and the evidence for a content conflict.
 
 ## transport retry and durable redelivery
 

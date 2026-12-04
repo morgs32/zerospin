@@ -1,17 +1,16 @@
 import { EncodedSystemAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { ITx } from '@zerospin/core/drizzle/types';
+import type { ISystemSpec } from '@zerospin/core/system/types';
 import { makeZerospinError } from '@zerospin/error';
 import { and, eq, or } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
-import { checkAdmissionGrant } from '../ownerOperations/admissionGrant.js';
-import { readExecutingSystemSpec } from '../workerConfiguration/workerConfiguration.js';
-
 import { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
 import { appendAggregateCommand } from './appendAggregateCommand.js';
+import { prepareAggregateAdmission } from './prepareAggregateAdmission.js';
 
 type IAggregateKey = {
   systemId: string;
@@ -67,6 +66,7 @@ const admitOnce = Effect.fn('AggregateChain.admitRecordedOnce')(function* (
     position: IDeliveryPosition;
     command: unknown;
   },
+  registered: ISystemSpec | undefined,
 ) {
   const { key, source, position } = props;
   const command = yield* Schema.decodeUnknownEffect(
@@ -105,7 +105,7 @@ const admitOnce = Effect.fn('AggregateChain.admitRecordedOnce')(function* (
   ) {
     return yield* makeZerospinError('aggregate-command-owner-mismatch');
   }
-  yield* checkAdmissionGrant(command, readExecutingSystemSpec());
+  yield* prepareAggregateAdmission(tx, command, registered);
   const admitted = yield* appendAggregateCommand(tx, command);
   const encoded =
     yield* aggregateChainDbConfig.tables.recordedCommandAdmissions.encodeRow({
@@ -134,17 +134,22 @@ export const admitFromAggregateChainTx = makeTx(
     command: unknown;
     key: IAggregateKey;
   },
+  registered: ISystemSpec | undefined,
 ) {
   const { source, position, command, key } = props;
   if (source.systemId !== key.systemId) {
     return yield* makeZerospinError('aggregate-producer-binding-invalid');
   }
-  return yield* admitOnce(tx, {
-    key,
-    source: recordedAggregateSource(source),
-    position,
-    command,
-  });
+  return yield* admitOnce(
+    tx,
+    {
+      key,
+      source: recordedAggregateSource(source),
+      position,
+      command,
+    },
+    registered,
+  );
 });
 
 /** Admit or deduplicate a recorded command from a ServiceChain. */
@@ -158,15 +163,20 @@ export const admitFromServiceChainTx = makeTx(
     command: unknown;
     key: IAggregateKey;
   },
+  registered: ISystemSpec | undefined,
 ) {
   const { source, position, command, key } = props;
   if (source.systemId !== key.systemId) {
     return yield* makeZerospinError('aggregate-producer-binding-invalid');
   }
-  return yield* admitOnce(tx, {
-    key,
-    source: recordedServiceSource(source),
-    position,
-    command,
-  });
+  return yield* admitOnce(
+    tx,
+    {
+      key,
+      source: recordedServiceSource(source),
+      position,
+      command,
+    },
+    registered,
+  );
 });

@@ -10,6 +10,7 @@ import * as Effect from 'effect/Effect';
 import { isEqual } from 'es-toolkit';
 
 import { readCurrentSystemSpecHash } from '../requireAcceptedSystemSpec.js';
+import { checkExecutableReleaseDependencies } from '../retireRelease/readExecutableReleaseDependencies.js';
 import {
   PENDING_OWNER_INITIALIZATION,
   systemRepoDbConfig,
@@ -25,6 +26,7 @@ export const prepareSystemSpecRegistration = Effect.fn(
   'SystemRepo.prepareSystemSpecRegistration',
 )(function* (
   db: IDb<typeof systemRepoDbConfig>,
+  kv: SyncKvStorage,
   {
     spec,
     ownerReleases,
@@ -71,6 +73,7 @@ export const prepareSystemSpecRegistration = Effect.fn(
     incomingPins.add(bindingName);
   }
   const currentHash = readCurrentSystemSpecHash(db);
+  yield* checkExecutableReleaseDependencies(spec, kv);
   const previous = yield* checkAgentSelections(spec, retained, currentHash);
   if (currentHash === spec.hash) return null;
   let row:
@@ -106,6 +109,7 @@ export const registerSystemSpecTx = makeTx('SystemRepo.registerSystemSpecTx')(
       Effect.Success<ReturnType<typeof prepareSystemSpecRegistration>>
     >,
   ) {
+    yield* checkExecutableReleaseDependencies(spec, kv);
     if (row) {
       tx.insert(systemRepoDbConfig.schema.acceptedSystemSpecs)
         .values(row)

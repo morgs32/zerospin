@@ -8,11 +8,13 @@ import type { IAggregateId } from '@zerospin/core/models/types';
 import { ServicePositiveIndexSchema } from '@zerospin/core/serviceSession/ServiceSocketProtocolSchema';
 import { hashSystemSpec } from '@zerospin/core/system/hashSystemSpec';
 import {
+  OwnerReleaseIdentitySchema,
   OwnerReleaseSchema,
   SYSTEM_WORKER_STORAGE_LAYOUT,
   type IOwnerRelease,
   type IOwnerReleaseIdentity,
 } from '@zerospin/core/system/ownerReleaseDeployment';
+import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
 import type {
   IRepoRegistration,
   IRepoType,
@@ -58,6 +60,7 @@ import {
 
 import { getAcceptedSystemSpec } from './getAcceptedSystemSpec/getAcceptedSystemSpec.js';
 import { getAggregateIds } from './getAggregateIds/getAggregateIds.js';
+import { getExecutableOwnerSpec } from './getExecutableOwnerSpec/getExecutableOwnerSpec.js';
 import { getRepoRegistrations } from './getRepoRegistrations/getRepoRegistrations.js';
 import { handleFetch } from './handleFetch/handleFetch.js';
 import { makeFetchFailureResponse } from './handleFetch/makeFetchFailureResponse.js';
@@ -78,6 +81,7 @@ import { registerSystemSpec } from './registerSystemSpec/registerSystemSpec.js';
 import { reconcileReleaseUse } from './releaseUse/reconcileReleaseUse.js';
 import {
   matchesReleaseUseOwner,
+  registeredReleaseUses,
   releaseUseKey,
   ReleaseUseRegistration,
   type IReleaseUseRegistration,
@@ -86,6 +90,8 @@ import {
   hasAcceptedSystemSpec,
   readCurrentSystemSpecHash,
 } from './requireAcceptedSystemSpec.js';
+import { isReleaseRetired } from './retireRelease/retiredRelease.js';
+import { retireRelease } from './retireRelease/retireRelease.js';
 import { createSessionWebSocketTicket } from './sessionWebSocketTickets/createSessionWebSocketTicket.js';
 import type { ISessionAdmission } from './sessionWebSocketTickets/SessionAdmissionSchema.js';
 import {
@@ -93,6 +99,11 @@ import {
   systemRepoDbConfig,
 } from './systemRepoDbConfig.js';
 import { systemRepoName } from './systemRepoName.js';
+
+export type {
+  IReleaseRetirementBlocker,
+  IReleaseRetirementResult,
+} from './retireRelease/retireRelease.js';
 
 export const ARCHIVE_BACKED_AGGREGATE_HISTORY_KEY =
   'archive-backed-aggregate-history';
@@ -118,6 +129,22 @@ const serviceExecution = Schema.Struct({
   ...serviceBuildRelease.fields,
   serviceIndex: ServicePositiveIndexSchema,
 });
+const acceptedSystemSpecSelection = Schema.Union([
+  Schema.Undefined,
+  OwnerReleaseIdentitySchema.fields.specHash,
+  OwnerReleaseSchema,
+]);
+
+function decodeReleaseUseRegistration(input: IReleaseUseRegistration) {
+  return Schema.decodeUnknownEffect(ReleaseUseRegistration)(input, {
+    onExcessProperty: 'error',
+  }).pipe(
+    mapParseError({
+      code: 'release-use-registration-invalid',
+      prefix: 'Invalid release use registration',
+    }),
+  );
+}
 
 function hasRetainedCatalogRows(
   db: Parameters<typeof preflightAcceptedSystemSpec>[0]['db'],
@@ -290,6 +317,7 @@ const SystemRepoBase: ReturnType<
       Effect.andThen(
         preflightAcceptedSystemSpec({
           db,
+          kv: storage.kv,
           candidate: readExecutingSystemSpec,
           hasAggregateBranchStorage:
             storage.kv.get(AGGREGATE_BRANCH_STORAGE_KEY) === true,
@@ -480,12 +508,10 @@ export class SystemRepo extends SystemRepoBase {
     );
   }
 
-  registerReleaseUse(registration: IReleaseUseRegistration) {
+  registerReleaseUse(input: IReleaseUseRegistration) {
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
-        if (!Schema.is(ReleaseUseRegistration)(registration)) {
-          return yield* makeZerospinError('release-use-registration-invalid');
-        }
+        const registration = yield* decodeReleaseUseRegistration(input);
         if (
           !(yield* matchesReleaseUseOwner(
             this.env,
@@ -495,22 +521,27 @@ export class SystemRepo extends SystemRepoBase {
         ) {
           return yield* makeZerospinError('release-use-registration-invalid');
         }
-        this.ctx.storage.transactionSync(() => {
-          this.ctx.storage.kv.put(releaseUseKey(registration), registration);
+        const { storage } = this.ctx;
+        return yield* storage.transactionSync(() => {
+          if (isReleaseRetired(storage.kv, registration.release)) {
+            return Effect.fail(makeZerospinError('owner-release-retired'));
+          }
+          storage.kv.put(releaseUseKey(registration), registration);
+          return Effect.void;
         });
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
     );
   }
 
-  releaseReleaseUse(registration: IReleaseUseRegistration) {
+  releaseReleaseUse(input: IReleaseUseRegistration) {
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
+        const registration = yield* decodeReleaseUseRegistration(input);
         // Chains keep using their acknowledged grant until inspectReleaseWork
         // fences that generation. Only pinned reads end by explicit release.
         if (
-          !Schema.is(ReleaseUseRegistration)(registration) ||
-          (registration.repoType !== 'AggregateVersionRepo' &&
-            registration.repoType !== 'ServiceVersionRepo') ||
+          registration.repoType === 'AggregateChain' ||
+          registration.repoType === 'ServiceChain' ||
           !(yield* matchesReleaseUseOwner(
             this.env,
             this.key.systemId,
@@ -532,8 +563,21 @@ export class SystemRepo extends SystemRepoBase {
         if (!Schema.is(OwnerReleaseSchema)(release)) {
           return yield* makeZerospinError('release-use-registration-invalid');
         }
-        return yield* reconcileReleaseUse(this.ctx.storage, release);
+        const { storage } = this.ctx;
+        return yield* reconcileReleaseUse(
+          storage,
+          registeredReleaseUses(storage.kv, release),
+        );
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
+    );
+  }
+
+  /** Commit retirement of one accepted Aggregate or Service release across all its owners. */
+  retireRelease(release: IOwnerRelease) {
+    return runWorkerPromise(
+      retireRelease(this.db, this.ctx.storage, release).pipe(
+        makeWorkerRpcEnvelope,
+      ),
     );
   }
 
@@ -679,10 +723,21 @@ export class SystemRepo extends SystemRepoBase {
   }
 
   /** Compare the proposed SystemSpec to serving storage without accepting it. */
-  preflightDeployment(spec: ISystemSpec) {
+  preflightDeployment(input: ISystemSpec) {
     const { db, ctx } = this;
     return runWorkerPromise(
       Effect.gen(function* () {
+        const spec = yield* Schema.decodeUnknownEffect(SystemSpecSchema)(
+          input,
+          {
+            onExcessProperty: 'error',
+          },
+        ).pipe(
+          mapParseError({
+            code: 'system-spec-invalid',
+            prefix: 'SystemRepo received an invalid deployment candidate',
+          }),
+        );
         if (hashSystemSpec(spec) !== spec.hash) {
           return yield* makeZerospinError({
             code: 'system-spec-invalid',
@@ -728,6 +783,7 @@ export class SystemRepo extends SystemRepoBase {
         }
         return yield* preflightAcceptedSystemSpec({
           db,
+          kv,
           candidate: () => spec,
           hasAggregateBranchStorage:
             kv.get(AGGREGATE_BRANCH_STORAGE_KEY) === true,
@@ -802,14 +858,32 @@ export class SystemRepo extends SystemRepoBase {
     );
   }
 
-  /** Read the current SystemSpec, an exact hash, or retained declarations for a Service release. */
-  getAcceptedSystemSpec(
-    selection?: string | { serviceName: string; serviceVersion: number },
-  ) {
+  /** Read the current SystemSpec, an exact hash, or a retained declaration for either owner family. */
+  getAcceptedSystemSpec(input?: string | IOwnerRelease) {
     return runWorkerPromise(
-      getAcceptedSystemSpec({ db: this.db, selection }).pipe(effect =>
-        makeWorkerRpcEnvelope(effect),
+      Schema.decodeUnknownEffect(acceptedSystemSpecSelection)(input, {
+        onExcessProperty: 'error',
+      }).pipe(
+        mapParseError({
+          code: 'system-spec-invalid',
+          prefix: 'Invalid accepted SystemSpec selection',
+        }),
+        Effect.flatMap(selection =>
+          getAcceptedSystemSpec({ db: this.db, selection }),
+        ),
+        makeWorkerRpcEnvelope,
       ),
+    );
+  }
+
+  /** Look up the accepted declaration for fresh use of one exact owner release. */
+  getExecutableOwnerSpec(release: IOwnerRelease) {
+    return runWorkerPromise(
+      getExecutableOwnerSpec({
+        db: this.db,
+        kv: this.ctx.storage.kv,
+        release,
+      }).pipe(makeWorkerRpcEnvelope),
     );
   }
 
