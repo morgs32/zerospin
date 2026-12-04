@@ -81,9 +81,7 @@ export class AggregateVersionChain extends makeMigratableDORepo(
     migratableDORepoConfig,
   },
 ) {
-  readonly recoveryRegistry = makeRecoveryRegistry<unknown>({
-    storage: this.ctx.storage,
-  });
+  readonly recoveryRegistry = makeRecoveryRegistry(this.repoAlarms);
 
   #resolveFanoutActor(actorName: string) {
     return Effect.gen({ self: this }, function* () {
@@ -656,12 +654,6 @@ export class AggregateVersionChain extends makeMigratableDORepo(
           lastIndex: retained.lastIndex,
         };
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
-    );
-  }
-
-  override onAlarm(): Promise<void> {
-    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
-      runWorkerInvocation(this.recoveryRegistry.run()),
     );
   }
 }

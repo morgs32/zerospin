@@ -303,9 +303,7 @@ const SystemRepoBase: ReturnType<
 });
 
 export class SystemRepo extends SystemRepoBase {
-  readonly recoveryRegistry = makeRecoveryRegistry<unknown>({
-    storage: this.ctx.storage,
-  });
+  readonly recoveryRegistry = makeRecoveryRegistry(this.repoAlarms);
 
   /** Require the configured singleton identity before common Repo initialization. */
   constructor(ctx: DurableObjectState, workerEnv: Cloudflare.Env) {
@@ -897,9 +895,5 @@ export class SystemRepo extends SystemRepoBase {
         systemId: this.key.systemId,
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
     );
-  }
-
-  override onAlarm(): Promise<void> {
-    return runWorkerPromise(runWorkerInvocation(this.recoveryRegistry.run()));
   }
 }

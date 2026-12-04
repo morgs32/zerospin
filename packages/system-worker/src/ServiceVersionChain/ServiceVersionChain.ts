@@ -99,9 +99,7 @@ export class ServiceVersionChain extends makeMigratableDORepo(
     migratableDORepoConfig,
   },
 ) {
-  readonly recoveryRegistry = makeRecoveryRegistry<unknown>({
-    storage: this.ctx.storage,
-  });
+  readonly recoveryRegistry = makeRecoveryRegistry(this.repoAlarms);
 
   constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
     super(ctx, env);
@@ -907,12 +905,6 @@ export class ServiceVersionChain extends makeMigratableDORepo(
           dispositionChainHash: row.dispositionChainHash,
         };
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
-    );
-  }
-
-  override onAlarm(): Promise<void> {
-    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
-      runWorkerInvocation(this.recoveryRegistry.run()),
     );
   }
 }

@@ -243,9 +243,9 @@ A drain captures one finite source tip; every subscriber receives its own immuta
 
 - [`makeFanoutQueue.ts:321-397`](../../../packages/system-worker/src/makeFanoutQueue/makeFanoutQueue.ts#L321-L397) — protects producer revisions and durable alarms, registers the internal drain and exposes independently owned wake/drain execution.
 
-RecoveryRegistry keeps in-memory names requiring recovery and one durable one-second wake-up. Every hold rereads/rearms the alarm and preserves an earlier one. Releasing one queue cannot remove another queue's hold. Each alarm runs every registered procedure against durable state after reconstruction, captures independent exits and combines failures. Pending external work uses the same registry but schedules requests independently. Original delivery retains recovery through outcome/pending retention and completion hooks, including empty drains after a commit-before-hook interruption. Agent business deadlines use [WakeRegistry](./AgentExecution.md#rebinding-removal-and-recovery) instead.
+RecoveryRegistry keeps in-memory names requiring recovery. The shared Repo alarm reconciles its one-second recovery wake with Agent deadlines. Every hold rereads/rearms the alarm and preserves an earlier one. Releasing one queue cannot remove another queue's hold. Each alarm runs every registered procedure against durable state after reconstruction, captures independent exits and combines failures. Pending external work uses the same registry but schedules requests independently. Original delivery retains recovery through outcome/pending retention and completion hooks, including empty drains after a commit-before-hook interruption. Agent business deadlines use [WakeRegistry](./AgentExecution.md#rebinding-removal-and-recovery) instead.
 
-- [`makeRecoveryRegistry.ts:26-81`](../../../packages/system-worker/src/makeRecoveryRegistry/makeRecoveryRegistry.ts#L26-L81) — reconciles one durable alarm and settles all registered operations independently.
+- [Repo alarms](../../../packages/system-worker/src/makeDORepo/makeRepoAlarms.ts) reconcile the physical alarm and settle all registered operations independently.
 - [`makeOutboxQueue.ts:330-342`](../../../packages/system-worker/src/makeOutboxQueue/makeOutboxQueue.ts#L330-L342) — invokes completion recovery even if the original queue is already empty.
 
 ## Historical evidence

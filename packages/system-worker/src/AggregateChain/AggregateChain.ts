@@ -138,9 +138,7 @@ export class AggregateChain
   })
   implements IFanoutRepo<'replayCommandsFanout', IAggregateVersionRepo>
 {
-  readonly recoveryRegistry = makeRecoveryRegistry<unknown>({
-    storage: this.ctx.storage,
-  });
+  readonly recoveryRegistry = makeRecoveryRegistry(this.repoAlarms);
 
   constructor(ctx: DurableObjectState, workerEnv: Cloudflare.Env) {
     super(ctx, workerEnv);
@@ -1024,9 +1022,5 @@ export class AggregateChain
         Effect.ensuring(this.#finalizeCommandOutbox.wake().pipe(Effect.exit)),
       );
     }).pipe(Effect.scoped);
-  }
-
-  override onAlarm(): Promise<void> {
-    return runWorkerPromise(runWorkerInvocation(this.recoveryRegistry.run()));
   }
 }

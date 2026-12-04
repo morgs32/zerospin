@@ -45,9 +45,7 @@ export class AggregateActorVersionChain extends makeMigratableDORepo(
   },
 ) {
   static options = { hibernate: true };
-  readonly recoveryRegistry = makeRecoveryRegistry<unknown>({
-    storage: this.ctx.storage,
-  });
+  readonly recoveryRegistry = makeRecoveryRegistry(this.repoAlarms);
   readonly #history = new AggregateActorHistory({
     db: this.db,
     key: this.key,
@@ -111,12 +109,6 @@ export class AggregateActorVersionChain extends makeMigratableDORepo(
       );
       yield* this.#history.archiveFanout.wake();
     });
-  }
-
-  override onAlarm(): Promise<void> {
-    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
-      runWorkerInvocation(this.recoveryRegistry.run()),
-    );
   }
 
   getResolvedThrough(

@@ -1511,7 +1511,7 @@ Fanout catch-up invokes `runFanoutCatchup` directly. Subscription invokes `subsc
 
 ## Explicit alarm ownership and asynchronous recovery
 
-Concrete Repos construct their own registry before dependent queues. RecoveryRegistry protects pending delivery; WakeRegistry schedules durable Agent deadlines and frozen Agent command delivery. Registration remains inert. The lifecycle factory dispatches either the inherited initialized alarm path or the concrete native-compatible hook exactly once through the supplied runtime/invocation policy.
+Concrete Repos attach RecoveryRegistry and WakeRegistry to `makeDORepo` before constructing their dependent queues. RecoveryRegistry protects pending delivery. WakeRegistry supplies durable Agent deadlines and frozen Agent command delivery. Registration remains inert. The base Repo reconciles both sources on the same physical alarm and dispatches their operations through its configured runtime.
 
 - [`makeDORepo.ts:339-350`](../../packages/system-worker/src/makeDORepo/makeDORepo.ts#L339-L350) — chooses inherited alarm or concrete hook without constructing a registry.
 

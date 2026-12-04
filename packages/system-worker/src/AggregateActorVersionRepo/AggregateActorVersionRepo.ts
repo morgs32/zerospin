@@ -58,9 +58,7 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
     migratableDORepoConfig: aggregateActorVersionRepoMigratableDORepoConfig,
   },
 ) {
-  readonly recoveryRegistry = makeRecoveryRegistry<unknown>({
-    storage: this.ctx.storage,
-  });
+  readonly recoveryRegistry = makeRecoveryRegistry(this.repoAlarms);
 
   readonly #exposedCommandOutbox: IExposedCommandOutbox =
     makeExposedCommandOutbox({
@@ -175,12 +173,6 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
         Effect.provide(AggregateProjectionReposLive),
         effect => makeWorkerRpcEnvelope(effect),
       ),
-    );
-  }
-
-  override onAlarm(): Promise<void> {
-    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
-      runWorkerInvocation(this.recoveryRegistry.run()),
     );
   }
 }

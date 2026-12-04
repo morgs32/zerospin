@@ -143,9 +143,7 @@ export class AggregateVersionRepo
       readonly name: 'replayCommandsFanout';
     }>
 {
-  readonly recoveryRegistry = makeRecoveryRegistry<unknown>({
-    storage: this.ctx.storage,
-  });
+  readonly recoveryRegistry = makeRecoveryRegistry(this.repoAlarms);
 
   protected readonly prepareReplayPayload: Parameters<
     typeof replayCommand
@@ -497,12 +495,6 @@ export class AggregateVersionRepo
         }),
         effect => makeWorkerRpcEnvelope(effect),
       ),
-    );
-  }
-
-  override onAlarm(): Promise<void> {
-    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
-      runWorkerInvocation(this.recoveryRegistry.run()),
     );
   }
 }

@@ -95,6 +95,13 @@ function aggregateRelease(
   return { release: { aggregateName, aggregateVersion }, source, exportName };
 }
 
+const alarmDispatcher = serviceRelease(
+  'dispatcher',
+  1,
+  '../declarations/services/dispatcherV1.ts',
+  'dispatcherV1',
+);
+
 const nativeAccount = aggregateRelease(
   'account',
   1,
@@ -373,15 +380,8 @@ const fixturePlacements: Readonly<
   },
   'service-queries': { releases: [queryRelease], runner: queryRelease.release },
   'alarm-registries': {
-    releases: [
-      serviceRelease(
-        'dispatcher',
-        1,
-        '../declarations/services/dispatcherV1.ts',
-        'dispatcherV1',
-      ),
-    ],
-    runner: 'system',
+    releases: [alarmDispatcher],
+    runner: alarmDispatcher.release,
   },
   'agent-node-service': { releases: splitAgentReleases, runner: 'agent' },
   'agent-node-service-split': {

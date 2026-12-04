@@ -186,9 +186,7 @@ export class ServiceChain
     );
   }
 
-  readonly recoveryRegistry = makeRecoveryRegistry<unknown>({
-    storage: this.ctx.storage,
-  });
+  readonly recoveryRegistry = makeRecoveryRegistry(this.repoAlarms);
 
   constructor(
     ctx: DurableObjectState,
@@ -959,10 +957,6 @@ export class ServiceChain
         Effect.ensuring(this.#executeCommandOutbox.wake().pipe(Effect.exit)),
       );
     }).pipe(Effect.scoped);
-  }
-
-  override onAlarm(): Promise<void> {
-    return runWorkerPromise(runWorkerInvocation(this.recoveryRegistry.run()));
   }
 
   async readPredecessorHistoryPage(props: {

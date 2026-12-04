@@ -15,24 +15,20 @@ affected persistent storage and keeps verification deferred.
 
 **Agent Node Repos use `makeMigratableDORepo`.** Both Agent Node classes retain a stable physical identity across installations. On first use the constructor provisions the operational tables and stamps the migration baseline. On later activations it validates those tables together with the installed model table definitions. The Agent runtime replaces the installed model tables within its synchronous snapshot or stop transaction. The former installation's pending deliveries and wakes belong to that transaction.
 
-**Each concrete Repo explicitly owns one alarm registry.** Construct its registry
-before dependent queues/runtime fields. Construction and registration remain
-inert until schema initialization. Recovery-owning Repos use RecoveryRegistry;
-AggregateAgentNodeRepo and ServiceAgentNodeRepo use the separate WakeRegistry.
-Never install both on one Durable Object. `makeMigratableDORepo` constructs
-neither registry. Each concrete `onAlarm(): Promise<void>` runs its registry Effect
-through config.managedRuntime and its invocation wrapper once. The factory routes
-native alarm dispatch directly to onAlarm, or lets PartyServer's initialized
-alarm path invoke that hook; never dispatch both paths.
+**Each Durable Object has one physical alarm.** `makeDORepo` owns `repoAlarms`
+and dispatches attached operations through the configured runtime. A concrete Repo
+attaches `makeRecoveryRegistry(this.repoAlarms)` before its queues and
+`makeWakeRegistry(this.repoAlarms)` before its Agent runtime wherever needed.
+Registration is inert. PartyServer invokes the same base `onAlarm` hook after
+its own initialization.
 
-RecoveryRegistry owns only interrupted/backlog recovery. Its recoveryHolds Set
-protects queue work with a shared one-second alarm; hold checks durable alarm
-state even when already held, preserves an earlier alarm and rearms an absent
-one. Release removes the alarm only after the last hold. Alarm dispatch runs all
-registered recovery Effects against durable state, independently of the Set, and
-settles every outcome before propagating combined failures. Queue holds release
-only after recoverable work settles with no active producer or newer revision.
-Subscriptions belong to onRepoStartup, not recovery registrations.
+RecoveryRegistry holds names with pending work. A hold rearms the one-second
+alarm and preserves earlier scheduled work. Releasing the final hold reconciles
+all Agent deadlines. Alarm dispatch runs every registered recovery Effect
+against durable state, including after cold activation, and settles all outcomes
+before propagating failures. Queue holds release only after recoverable work
+settles with no active producer or newer revision. Subscriptions belong to
+`onRepoStartup`.
 
 WakeRegistry owns named Agent passes and synchronous durable next-wake readers.
 Establish a one-second retry alarm before invoking readers or executing passes;

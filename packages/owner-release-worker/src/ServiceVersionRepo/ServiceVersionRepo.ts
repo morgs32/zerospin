@@ -116,9 +116,7 @@ export class ServiceVersionRepo
     | ReadonlyMap<string, IAnyServiceRelease>
     | undefined;
 
-  readonly recoveryRegistry = makeRecoveryRegistry<unknown>({
-    storage: this.ctx.storage,
-  });
+  readonly recoveryRegistry = makeRecoveryRegistry(this.repoAlarms);
 
   readonly #execution = Semaphore.makeUnsafe(1);
 
@@ -429,12 +427,6 @@ export class ServiceVersionRepo
         db: this.db,
         execution: this.#execution,
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
-    );
-  }
-
-  override onAlarm(): Promise<void> {
-    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
-      runWorkerInvocation(this.recoveryRegistry.run()),
     );
   }
 }
