@@ -92,6 +92,7 @@ export class ExternalDeliveryRepo extends ServiceVersionRepo {
     return this.#inspectionCounts.get(externalCommandId) ?? 0;
   }
 
+  #heldEnqueueIndex: number | null = null;
   #lostEnqueueReplyIndex: number | null = null;
   readonly #deliveries: {
     assignment: Parameters<ServiceVersionRepo['enqueueInvocation']>[0];
@@ -99,6 +100,10 @@ export class ExternalDeliveryRepo extends ServiceVersionRepo {
       ReturnType<ServiceVersionRepo['enqueueInvocation']>
     >['result'];
   }[] = [];
+
+  holdEnqueue(index: number | null) {
+    this.#heldEnqueueIndex = index;
+  }
 
   setLostEnqueueReplyIndex(index: number | null) {
     this.#lostEnqueueReplyIndex = index;
@@ -111,6 +116,9 @@ export class ExternalDeliveryRepo extends ServiceVersionRepo {
   override async enqueueInvocation(
     input: Parameters<ServiceVersionRepo['enqueueInvocation']>[0],
   ) {
+    while (input.enqueueIndex === this.#heldEnqueueIndex) {
+      await scheduler.wait(10);
+    }
     const reply = await super.enqueueInvocation(input);
     this.#deliveries.push({
       assignment: input,

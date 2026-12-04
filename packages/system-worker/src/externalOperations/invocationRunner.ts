@@ -31,6 +31,15 @@ type IAssignment = typeof invocationFields.assignment.Type;
 type ISubmission = NonNullable<typeof invocationFields.submission.Type>;
 type IRelease = IAnyAggregateRelease | IAnyServiceRelease;
 
+const PendingInvocationSteps = Schema.Array(
+  Schema.Struct({
+    externalCommandId: ExternalCommandId,
+    enqueueIndex: invocationFields.enqueueIndex,
+    step: InvocationStatus,
+    conflict: invocationFields.conflict,
+  }),
+);
+
 const recoveryName = 'externalInvocations';
 
 const claimInvocationTx = makeTx('VersionRepo.claimInvocation')(function* (
@@ -308,5 +317,38 @@ export function makeInvocationRunner<
       return { acknowledgedEnqueueIndex, invocation };
     },
   );
-  return { enqueueInvocation, recover, inspectInvocation };
+  const inspectPendingInvocations = Effect.fn(
+    'VersionRepo.inspectPendingInvocations',
+  )(function* () {
+    const rows = db
+      .select({
+        externalCommandId:
+          invocationDbConfig.schema.externalInvocations.externalCommandId,
+        enqueueIndex:
+          invocationDbConfig.schema.externalInvocations.enqueueIndex,
+        step: invocationDbConfig.schema.externalInvocations.status,
+        conflict: invocationDbConfig.schema.externalInvocations.conflict,
+      })
+      .from(invocationDbConfig.schema.externalInvocations)
+      .orderBy(invocationDbConfig.schema.externalInvocations.enqueueIndex)
+      .all();
+    const steps = yield* Schema.decodeUnknownEffect(PendingInvocationSteps)(
+      rows,
+    ).pipe(
+      mapParseError({
+        code: 'external-invocation-invalid',
+        prefix: 'Invalid pending invocation',
+      }),
+    );
+    return steps.map(({ conflict, ...step }) =>
+      conflict === null ? step : { ...step, conflict },
+    );
+  });
+
+  return {
+    enqueueInvocation,
+    recover,
+    inspectInvocation,
+    inspectPendingInvocations,
+  };
 }

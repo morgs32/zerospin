@@ -611,7 +611,7 @@ const isolateTestPatterns: Readonly<Record<string, RegExp | undefined>> = {
   'agent-node-service-split':
     /Agent wake delivery|retains one hosted admission receipt/u,
   'aggregate-adapter-account-v1':
-    /records the ordinary continuation|payload adaptation during|rejects unavailable Aggregate invocation input/u,
+    /holds Aggregate release work|records the ordinary continuation|payload adaptation during|rejects unavailable Aggregate invocation input/u,
   'aggregate-adapter-account-v2':
     /retains Aggregate support refusals|retains an evaluated Aggregate/u,
   'aggregate-adapter-failures': /Aggregate external operation outbox/u,

@@ -99,6 +99,7 @@ export const serviceChainDbConfig = makeDbConfig({
     commandOperationOutbox: makeTable({
       name: 'commandOperationOutbox',
       shape: {
+        serviceVersion: primitives.integer(),
         serviceIndex: primitives.integer(),
         operationIndex: primitives.integer(),
         command: primitives.json({ schema: RecordedCommandSchema }),

@@ -488,6 +488,12 @@
       "import": "./src/makeDORepo/bindRepoNamespace.ts",
       "default": "./src/makeDORepo/bindRepoNamespace.ts"
     },
+    "./SystemRepo/releaseUse/makeChainReleaseWork": {
+      "types": "./dist/SystemRepo/releaseUse/makeChainReleaseWork.d.ts",
+      "workerd": "./src/SystemRepo/releaseUse/makeChainReleaseWork.ts",
+      "import": "./src/SystemRepo/releaseUse/makeChainReleaseWork.ts",
+      "default": "./src/SystemRepo/releaseUse/makeChainReleaseWork.ts"
+    },
     "./SystemRepo/releaseUse/releaseUse": {
       "types": "./dist/SystemRepo/releaseUse/releaseUse.d.ts",
       "workerd": "./src/SystemRepo/releaseUse/releaseUse.ts",

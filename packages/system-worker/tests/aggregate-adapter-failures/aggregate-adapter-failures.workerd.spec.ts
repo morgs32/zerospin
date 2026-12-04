@@ -13,7 +13,10 @@ import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { OwnerReleaseIdentitySchema } from '@zerospin/core/system/ownerReleaseDeployment';
 import { System } from '@zerospin/core/system/System';
+import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { ContractError, makeZerospinError } from '@zerospin/error';
+import * as aggregateFinalization from '@zerospin/owner-release-worker/AggregateVersionRepo/finalizeCommand/finalizeCommandRows';
+import { AggregateVersionRepo } from '@zerospin/owner-release-worker/VersionRepos';
 import * as shapeIds from '@zerospin/shapes';
 import { primitives } from '@zerospin/shapes';
 import { getAggregateVersionRepo } from '@zerospin/system-worker/AggregateVersionRepo/getAggregateVersionRepo';
@@ -1358,6 +1361,131 @@ it.each([
     ).toEqual({ head: [], outbox: [] });
   },
 );
+
+it('holds Aggregate release work from an undelivered assignment through the continuation outcome and its follow-on assignment', async () => {
+  const catalog = env.SYSTEM_REPO.getByName('system');
+  await Effect.runPromise(
+    readRpcEnvelope(
+      await catalog.registerSystemSpec({ spec: makeSystemSpec({ system }) }),
+    ),
+  );
+  const release = { aggregateName: 'account', aggregateVersion: 1 };
+  const aggregateId = 'acc_follow_on';
+  const repoName = `ac_${getInstanceSystemId()}/${aggregateId}/account`;
+  const chain = env.AGGREGATE_CHAIN.getByName(repoName);
+  const reconcile = async () =>
+    Effect.runPromise(
+      readRpcEnvelope(await catalog.reconcileReleaseUse(release)),
+    );
+  const initialEnqueue = Promise.withResolvers<void>();
+  const followOnEnqueue = Promise.withResolvers<void>();
+  const enqueue = AggregateVersionRepo.prototype.enqueueInvocation;
+  using enqueues = vi
+    .spyOn(AggregateVersionRepo.prototype, 'enqueueInvocation')
+    .mockImplementation(
+      async function (this: AggregateVersionRepo, assignment) {
+        await (assignment.enqueueIndex === 1 ? initialEnqueue : followOnEnqueue)
+          .promise;
+        return enqueue.call(this, assignment);
+      },
+    );
+  const evaluateChild = Promise.withResolvers<void>();
+  const finalize = aggregateFinalization.finalizeCommandRows;
+  using _finalization = vi
+    .spyOn(aggregateFinalization, 'finalizeCommandRows')
+    .mockImplementation(props =>
+      props.rows[0]?.commandName === 'retryAggregateProbe'
+        ? Effect.promise(() => evaluateChild.promise).pipe(
+            Effect.andThen(finalize(props)),
+          )
+        : finalize(props),
+    );
+
+  try {
+    const admitted = await chain.admitDirectSystemCommand({
+      command: {
+        kind: 'system',
+        ...release,
+        aggregateId,
+        commandName: 'requestProbe',
+        contractVersion: 1,
+        payload: JSON.stringify({ reservationId: 'rsv_unavailable' }),
+      },
+    });
+    expect(admitted.result).toMatchObject({ success: { aggregateIndex: 1 } });
+    const recovery = { timeout: 5_000 };
+    await expect.poll(() => enqueues.mock.calls.length, recovery).toBe(1);
+    const first = enqueues.mock.calls[0]![0];
+    const blockers = await reconcile();
+    expect(blockers).toMatchObject([
+      {
+        repoType: 'AggregateChain',
+        repoName,
+        release,
+        durableObjectId: chain.id.toString(),
+        status: 'active',
+        work: [
+          {
+            step: 'assignment-awaiting-enqueue-acknowledgement',
+            aggregateIndex: 1,
+            enqueueIndex: 1,
+            externalCommandId: first.externalCommandId,
+          },
+        ],
+      },
+    ]);
+    const registrationId = blockers[0]!.registrationId;
+    initialEnqueue.resolve();
+    await expect.poll(reconcile, recovery).toMatchObject([
+      {
+        registrationId,
+        work: [
+          {
+            step: 'command-awaiting-outcome',
+            aggregateIndex: 2,
+            commandId: first.externalCommandId,
+          },
+        ],
+      },
+    ]);
+    evaluateChild.resolve();
+    await expect.poll(() => enqueues.mock.calls.length, recovery).toBe(2);
+    const next = enqueues.mock.calls[1]![0];
+    expect(next.externalCommandId).not.toBe(first.externalCommandId);
+    expect(await reconcile()).toMatchObject([
+      {
+        registrationId,
+        work: [
+          {
+            step: 'assignment-awaiting-enqueue-acknowledgement',
+            aggregateIndex: 2,
+            enqueueIndex: 2,
+            externalCommandId: next.externalCommandId,
+          },
+        ],
+      },
+    ]);
+    followOnEnqueue.resolve();
+    await expect
+      .poll(
+        async () =>
+          (await chain.getAggregateCommand({ aggregateIndex: 3 })).result,
+        recovery,
+      )
+      .toMatchObject({
+        success: {
+          id: next.externalCommandId,
+          commandName: 'recordAggregateProbe',
+          outcome: { result: { _tag: 'Success' } },
+        },
+      });
+    await expect.poll(reconcile, recovery).toEqual([]);
+  } finally {
+    initialEnqueue.resolve();
+    evaluateChild.resolve();
+    followOnEnqueue.resolve();
+  }
+});
 
 it('rejects unavailable Aggregate invocation input on its pinned release and retains it for recovery', async () => {
   const systemRepo = env.SYSTEM_REPO.getByName('system');

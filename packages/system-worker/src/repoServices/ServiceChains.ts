@@ -18,6 +18,7 @@ export class ServiceChains extends Context.Service<
         | 'admitFromAggregateChain'
         | 'admitFromServiceChain'
         | 'admitFromServiceAgentNode'
+        | 'inspectReleaseWork'
         | 'getRepoTableRows'
         | 'awaitStartup'
         | 'executeCommandsThrough'

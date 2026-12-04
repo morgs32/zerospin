@@ -118,6 +118,7 @@ export function recordOriginalCommandOutcomeTx(
               aggregateChainDbConfig.tables.commandOperationOutbox.codec,
             )({
               aggregateIndex: command.aggregateIndex,
+              aggregateVersion: input.aggregateVersion,
               operationIndex: operation.operationIndex,
               command: operation.command,
               destinationOutcome: null,

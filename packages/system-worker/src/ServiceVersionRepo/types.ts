@@ -23,6 +23,7 @@ import type {
 } from '../resourceBranch/resourceBranch.js';
 import type { IServiceCommandOccurrence } from '../ServiceChain/types.js';
 import type { IEvaluatedServiceCommand } from '../ServiceVersionChain/evaluatedServiceCommand.js';
+import type { IChainWorkStep } from '../SystemRepo/releaseUse/makeChainReleaseWork.js';
 import type { IPinnedReadCount } from '../SystemRepo/releaseUse/releaseUse.js';
 
 /**
@@ -44,6 +45,9 @@ export interface IServiceOriginalCommandReceiver {
 
 /** Shared native RPC surface of the Service release's materialization. */
 export interface IServiceVersionRepo {
+  inspectPendingInvocations(): Promise<
+    IRpcEnvelope<readonly IChainWorkStep[], IZerospinErrorJson>
+  >;
   inspectInvocation(
     externalCommandId: string,
   ): Promise<

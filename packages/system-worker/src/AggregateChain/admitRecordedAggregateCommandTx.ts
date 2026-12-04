@@ -20,25 +20,43 @@ type IAggregateKey = {
 };
 type IDeliveryPosition = { sourceIndex: number; operationIndex: number };
 
-const admitNewRecordedCommand = Effect.fn(
-  'AggregateChain.admitNewRecordedCommand',
-)(function* (
-  tx: ITx<typeof aggregateChainDbConfig>,
-  command: unknown,
-  key: IAggregateKey,
+export function recordedAggregateSource(source: IAggregateKey) {
+  return JSON.stringify([
+    source.systemId,
+    source.aggregateName,
+    source.aggregateId,
+  ]);
+}
+
+export function recordedServiceSource(source: {
+  systemId: string;
+  serviceName: string;
+}) {
+  return JSON.stringify([source.systemId, source.serviceName]);
+}
+
+export function readRecordedAggregateCommandAdmission(
+  db: Pick<ITx<typeof aggregateChainDbConfig>, 'select'>,
+  source: string,
+  position: IDeliveryPosition,
+  commandId: string,
 ) {
-  const decoded = yield* Schema.decodeUnknownEffect(
-    EncodedSystemAggregateCommandSchema,
-  )(command, { onExcessProperty: 'error' });
-  if (
-    decoded.aggregateName !== key.aggregateName ||
-    decoded.aggregateId !== key.aggregateId
-  ) {
-    return yield* makeZerospinError('aggregate-command-owner-mismatch');
-  }
-  yield* checkAdmissionGrant(decoded, readExecutingSystemSpec());
-  return yield* appendAggregateCommand(tx, decoded);
-});
+  const table = aggregateChainDbConfig.schema.recordedCommandAdmissions;
+  return db
+    .select()
+    .from(table)
+    .where(
+      or(
+        eq(table.commandId, commandId),
+        and(
+          eq(table.source, source),
+          eq(table.sourceIndex, position.sourceIndex),
+          eq(table.operationIndex, position.operationIndex),
+        ),
+      ),
+    )
+    .get();
+}
 
 /** Retain each independently delivered source position and its destination index. */
 const admitOnce = Effect.fn('AggregateChain.admitRecordedOnce')(function* (
@@ -55,20 +73,12 @@ const admitOnce = Effect.fn('AggregateChain.admitRecordedOnce')(function* (
     EncodedSystemAggregateCommandSchema,
   )(props.command, { onExcessProperty: 'error' });
   const table = aggregateChainDbConfig.schema.recordedCommandAdmissions;
-  const row = tx
-    .select()
-    .from(table)
-    .where(
-      or(
-        eq(table.commandId, command.id),
-        and(
-          eq(table.source, source),
-          eq(table.sourceIndex, position.sourceIndex),
-          eq(table.operationIndex, position.operationIndex),
-        ),
-      ),
-    )
-    .get();
+  const row = readRecordedAggregateCommandAdmission(
+    tx,
+    source,
+    position,
+    command.id,
+  );
   if (row !== undefined) {
     const retained =
       yield* aggregateChainDbConfig.tables.recordedCommandAdmissions.decodeRow(
@@ -89,7 +99,14 @@ const admitOnce = Effect.fn('AggregateChain.admitRecordedOnce')(function* (
       destinationIndex: retained.destinationIndex,
     };
   }
-  const admitted = yield* admitNewRecordedCommand(tx, command, key);
+  if (
+    command.aggregateName !== key.aggregateName ||
+    command.aggregateId !== key.aggregateId
+  ) {
+    return yield* makeZerospinError('aggregate-command-owner-mismatch');
+  }
+  yield* checkAdmissionGrant(command, readExecutingSystemSpec());
+  const admitted = yield* appendAggregateCommand(tx, command);
   const encoded =
     yield* aggregateChainDbConfig.tables.recordedCommandAdmissions.encodeRow({
       commandId: command.id,
@@ -124,11 +141,7 @@ export const admitFromAggregateChainTx = makeTx(
   }
   return yield* admitOnce(tx, {
     key,
-    source: JSON.stringify([
-      source.systemId,
-      source.aggregateName,
-      source.aggregateId,
-    ]),
+    source: recordedAggregateSource(source),
     position,
     command,
   });
@@ -152,7 +165,7 @@ export const admitFromServiceChainTx = makeTx(
   }
   return yield* admitOnce(tx, {
     key,
-    source: JSON.stringify([source.systemId, source.serviceName]),
+    source: recordedServiceSource(source),
     position,
     command,
   });

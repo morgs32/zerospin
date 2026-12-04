@@ -22,6 +22,7 @@ import type {
   IResourceBranchCursor,
   IResourceBranchPage,
 } from '../resourceBranch/resourceBranch.js';
+import type { IChainWorkStep } from '../SystemRepo/releaseUse/makeChainReleaseWork.js';
 import type { IPinnedReadCount } from '../SystemRepo/releaseUse/releaseUse.js';
 
 export type IAggregateOriginalCommandSubscriber = RpcTarget & {
@@ -34,6 +35,9 @@ export type IAggregateOriginalCommandSubscriber = RpcTarget & {
 
 /** Native RPC surface of the Aggregate release's materialization. */
 export interface IAggregateVersionRepo {
+  inspectPendingInvocations(): Promise<
+    IRpcEnvelope<readonly IChainWorkStep[], IZerospinErrorJson>
+  >;
   inspectInvocation(
     externalCommandId: string,
   ): Promise<

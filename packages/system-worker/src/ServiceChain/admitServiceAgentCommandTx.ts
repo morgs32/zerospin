@@ -20,7 +20,6 @@ export const admitServiceAgentCommandTx = makeTx(
 )(function* (
   tx: ITx<typeof serviceChainDbConfig>,
   props: {
-    key: { systemId: string; serviceName: string };
     source: { systemId: string; serviceName: string; agentName: string };
     pushIndex: number;
     command: typeof EncodedAgentServiceCommandSchema.Type;
@@ -28,14 +27,6 @@ export const admitServiceAgentCommandTx = makeTx(
   registered?: ISystemSpec,
 ) {
   const { source, pushIndex, command } = props;
-  if (
-    source.systemId !== props.key.systemId ||
-    source.serviceName !== props.key.serviceName ||
-    command.serviceName !== source.serviceName ||
-    command.agentName !== source.agentName
-  ) {
-    return yield* makeZerospinError('service-command-producer-mismatch');
-  }
   const { agentVersion } = command;
   const lastPushIndex = yield* readActiveProducerPosition(
     tx,

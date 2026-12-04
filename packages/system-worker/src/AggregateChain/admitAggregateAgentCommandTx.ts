@@ -13,38 +13,47 @@ import { readExecutingSystemSpec } from '../workerConfiguration/workerConfigurat
 import type { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
 import { appendAggregateCommand } from './appendAggregateCommand.js';
 
+type IAggregateKey = {
+  systemId: string;
+  aggregateName: string;
+  aggregateId: string;
+};
+
+export function matchesAggregateAgentProducer(
+  key: IAggregateKey,
+  source: IAggregateKey & { agentName: string },
+  command: typeof EncodedAgentAggregateCommandSchema.Type,
+) {
+  return (
+    source.systemId === key.systemId &&
+    source.aggregateName === key.aggregateName &&
+    source.aggregateId === key.aggregateId &&
+    command.aggregateName === key.aggregateName &&
+    command.aggregateId === key.aggregateId &&
+    command.agentName === source.agentName
+  );
+}
+
 /** Fence every admission and duplicate acknowledgement to its active installation. */
 export const admitAggregateAgentCommandTx = makeTx(
   'AggregateChain.admitAggregateAgentCommandTx',
 )(function* (
   tx: ITx<typeof aggregateChainDbConfig>,
   props: {
-    source: {
-      systemId: string;
-      aggregateName: string;
-      aggregateId: string;
-      agentName: string;
-    };
+    key: IAggregateKey;
+    source: IAggregateKey & { agentName: string };
     pushIndex: number;
     command: typeof EncodedAgentAggregateCommandSchema.Type;
-    key: { systemId: string; aggregateName: string; aggregateId: string };
   },
 ) {
-  const { source, pushIndex, command, key } = props;
-  if (
-    source.systemId !== key.systemId ||
-    source.aggregateName !== key.aggregateName ||
-    source.aggregateId !== key.aggregateId ||
-    command.agentName !== source.agentName ||
-    command.aggregateName !== key.aggregateName ||
-    command.aggregateId !== key.aggregateId
-  ) {
+  const { key, source, pushIndex, command } = props;
+  if (!matchesAggregateAgentProducer(key, source, command)) {
     return yield* makeZerospinError('aggregate-producer-binding-invalid');
   }
-  const { agentVersion } = props.command;
+  const { agentName, agentVersion } = command;
   const lastPushIndex = yield* readActiveProducerPosition(
     tx,
-    source.agentName,
+    agentName,
     agentVersion,
   );
   if (pushIndex <= lastPushIndex) {
@@ -55,6 +64,6 @@ export const admitAggregateAgentCommandTx = makeTx(
   }
   yield* checkAdmissionGrant(command, readExecutingSystemSpec());
   yield* appendAggregateCommand(tx, command);
-  acknowledgeAgentNodeCommand(tx, source.agentName, pushIndex);
+  acknowledgeAgentNodeCommand(tx, agentName, pushIndex);
   return { agentVersion, acknowledgedPushIndex: pushIndex };
 });

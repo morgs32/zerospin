@@ -7,6 +7,7 @@ import * as Schema from 'effect/Schema';
 
 import { isNextNodePushIndex } from '../../nextNodePushIndex.js';
 import { validateReleaseAdmission } from '../../ownerOperations/validateReleaseAdmission.js';
+import type { makeChainReleaseWork } from '../../SystemRepo/releaseUse/makeChainReleaseWork.js';
 
 import { admitFromServiceNodeTx } from './admitFromServiceNodeTx.js';
 import { classifyServiceAdmissionFailure } from './classifyServiceAdmissionFailure.js';
@@ -18,6 +19,7 @@ export const admitFromServiceNode = makeFn('ServiceChain.admitFromServiceNode')(
     commands: readonly unknown[];
     db: IDb;
     key: { systemId: string; serviceName: string };
+    admission: ReturnType<typeof makeChainReleaseWork>['admission'];
   }) {
     const { key, commands: inputCommands, db } = props;
 
@@ -54,14 +56,30 @@ export const admitFromServiceNode = makeFn('ServiceChain.admitFromServiceNode')(
         lastPushIndex,
         command.pushIndex,
       );
-      const registered = fresh
-        ? yield* validateReleaseAdmission(command)
-        : undefined;
-      if (fresh) batchPositions.set(command.nodeId, command.pushIndex);
+      if (!fresh) {
+        validated.push({ command, registered: undefined });
+        continue;
+      }
+      const registered = yield* props
+        .admission(command.serviceVersion, command.id)
+        .pipe(
+          Effect.andThen(() => validateReleaseAdmission(command)),
+          Effect.catch(error =>
+            readServiceNodePushIndex(db, command).pipe(
+              Effect.flatMap(position =>
+                position >= command.pushIndex
+                  ? Effect.succeed(undefined)
+                  : Effect.fail(error),
+              ),
+            ),
+          ),
+        );
+      batchPositions.set(command.nodeId, command.pushIndex);
       validated.push({ command, registered });
     }
     return yield* admitFromServiceNodeTx(db, validated).pipe(
       Effect.catchCause(cause => classifyServiceAdmissionFailure(cause)),
     );
   },
+  Effect.scoped,
 );

@@ -8,9 +8,8 @@ import type { IAggregateId } from '@zerospin/core/models/types';
 import { ServicePositiveIndexSchema } from '@zerospin/core/serviceSession/ServiceSocketProtocolSchema';
 import { hashSystemSpec } from '@zerospin/core/system/hashSystemSpec';
 import {
-  SYSTEM_WORKER_STORAGE_LAYOUT,
-  ownerReleaseKey,
   OwnerReleaseSchema,
+  SYSTEM_WORKER_STORAGE_LAYOUT,
   type IOwnerRelease,
   type IOwnerReleaseIdentity,
 } from '@zerospin/core/system/ownerReleaseDeployment';
@@ -34,7 +33,6 @@ import { isEqual, mapValues } from 'es-toolkit';
 
 import type { IExpectedAgentInstallation } from '../agentNodeRepo/agentNodeRuntimeTypes.js';
 import { aggregateAgentNodeRepoMigratableDORepoConfig } from '../AggregateAgentNodeRepo/aggregateAgentNodeRepoMigratableDORepoConfig.js';
-import { aggregateVersionRepoNameUtils } from '../AggregateVersionRepo/aggregateVersionRepoName.js';
 import { makeMigratableDORepo } from '../makeMigratableDORepo/makeMigratableDORepo.js';
 import { makeMigratableDORepoConfig } from '../makeMigratableDORepo/makeMigratableDORepoConfig.js';
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
@@ -51,7 +49,6 @@ import {
 import { serviceAgentNodeRepoMigratableDORepoConfig } from '../ServiceAgentNodeRepo/serviceAgentNodeRepoMigratableDORepoConfig.js';
 import { ServiceChain } from '../ServiceChain/ServiceChain.js';
 import { getServiceVersionRepo } from '../ServiceVersionRepo/getServiceVersionRepo.js';
-import { serviceVersionRepoNameUtils } from '../ServiceVersionRepo/serviceVersionRepoName.js';
 import { requireWorkerVersion } from '../workerConfiguration/requireWorkerVersion.js';
 import {
   frameworkWorkerRuntime,
@@ -80,6 +77,7 @@ import { readAcceptedSystemSpecs } from './registerSystemSpec/readAcceptedSystem
 import { registerSystemSpec } from './registerSystemSpec/registerSystemSpec.js';
 import { reconcileReleaseUse } from './releaseUse/reconcileReleaseUse.js';
 import {
+  matchesReleaseUseOwner,
   releaseUseKey,
   ReleaseUseRegistration,
   type IReleaseUseRegistration,
@@ -488,14 +486,12 @@ export class SystemRepo extends SystemRepoBase {
         if (!Schema.is(ReleaseUseRegistration)(registration)) {
           return yield* makeZerospinError('release-use-registration-invalid');
         }
-        const { release, repoName, repoType } = registration;
-        const key =
-          repoType === 'AggregateVersionRepo'
-            ? yield* aggregateVersionRepoNameUtils.parseName(repoName)
-            : yield* serviceVersionRepoNameUtils.parseName(repoName);
         if (
-          key.systemId !== this.key.systemId ||
-          ownerReleaseKey(key) !== ownerReleaseKey(release)
+          !(yield* matchesReleaseUseOwner(
+            this.env,
+            this.key.systemId,
+            registration,
+          ))
         ) {
           return yield* makeZerospinError('release-use-registration-invalid');
         }
@@ -509,10 +505,23 @@ export class SystemRepo extends SystemRepoBase {
   releaseReleaseUse(registration: IReleaseUseRegistration) {
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
-        if (!Schema.is(ReleaseUseRegistration)(registration)) {
+        // Chains keep using their acknowledged grant until inspectReleaseWork
+        // fences that generation. Only pinned reads end by explicit release.
+        if (
+          !Schema.is(ReleaseUseRegistration)(registration) ||
+          (registration.repoType !== 'AggregateVersionRepo' &&
+            registration.repoType !== 'ServiceVersionRepo') ||
+          !(yield* matchesReleaseUseOwner(
+            this.env,
+            this.key.systemId,
+            registration,
+          ))
+        ) {
           return yield* makeZerospinError('release-use-registration-invalid');
         }
-        this.ctx.storage.kv.delete(releaseUseKey(registration));
+        this.ctx.storage.transactionSync(() => {
+          this.ctx.storage.kv.delete(releaseUseKey(registration));
+        });
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
     );
   }

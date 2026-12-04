@@ -360,6 +360,45 @@ it('dispatches the native ServiceChain alarm once after schema and activation', 
   });
 });
 
+it('requires an idle Chain inspection to release a Chain registration', async () => {
+  const catalog = exports.SystemRepo.getByName('system');
+  const release = { serviceName: 'dispatcher', serviceVersion: 1 };
+  expect(
+    (await catalog.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
+      .result._tag,
+  ).toBe('Success');
+  const repoName = `sc_${getInstanceSystemId()}/dispatcher`;
+  const registration = {
+    release,
+    repoType: 'ServiceChain',
+    repoName,
+    durableObjectId: env.SERVICE_CHAIN.idFromName(repoName).toString(),
+    registrationId: crypto.randomUUID(),
+  } as const;
+  expect((await catalog.registerReleaseUse(registration)).result._tag).toBe(
+    'Success',
+  );
+  expect((await catalog.releaseReleaseUse(registration)).result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'release-use-registration-invalid' },
+  });
+
+  using inspect = vi.spyOn(ServiceChain.prototype, 'inspectReleaseWork');
+  expect((await catalog.reconcileReleaseUse(release)).result).toEqual({
+    _tag: 'Success',
+    success: [],
+  });
+  expect(inspect).toHaveBeenCalledWith(
+    release.serviceVersion,
+    registration.registrationId,
+  );
+  expect((await catalog.reconcileReleaseUse(release)).result).toEqual({
+    _tag: 'Success',
+    success: [],
+  });
+  expect(inspect).toHaveBeenCalledTimes(1);
+});
+
 it('dispatches the PartyServer Actor alarm once after schema and activation', async () => {
   const systemRepo = env.SYSTEM_REPO.getByName('system');
   expect(
@@ -484,7 +523,7 @@ it.each([
         .toArray();
       storage.kv.delete(storageKey);
       if (storageKey === SYSTEM_WORKER_STORAGE_LAYOUT_KEY) {
-        storage.kv.put(storageKey, 'pinned-external-invocations-v2');
+        storage.kv.put(storageKey, 'pinned-external-invocations-v3');
       }
       if (storageKey === AGGREGATE_BRANCH_STORAGE_KEY) {
         storage.kv.put('aggregate-branch-resource-paging', true);
@@ -513,7 +552,7 @@ it.each([
       ).toEqual(schema);
       expect(storage.kv.get(storageKey)).toBe(
         storageKey === SYSTEM_WORKER_STORAGE_LAYOUT_KEY
-          ? 'pinned-external-invocations-v2'
+          ? 'pinned-external-invocations-v3'
           : undefined,
       );
       const aggregate = {

@@ -95,6 +95,7 @@ export const aggregateChainDbConfig = makeDbConfig({
       name: 'commandOperationOutbox',
       shape: {
         aggregateIndex: primitives.integer(),
+        aggregateVersion: primitives.integer(),
         operationIndex: primitives.integer(),
         command: primitives.json({ schema: RecordedCommandSchema }),
         destinationOutcome: primitives.json({

@@ -3,6 +3,7 @@ import type { IDb, ITx } from '@zerospin/core/drizzle/types';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
+import * as Result from 'effect/Result';
 import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
@@ -47,15 +48,17 @@ const admitPendingContinuationTx = makeTx(
       ),
     )
     .get();
-  if (progress === undefined)
+  if (progress === undefined) {
     return yield* makeZerospinError('external-invocation-progress-missing');
-  if (pending.enqueueIndex <= progress.acknowledgedEnqueueIndex)
+  }
+  if (pending.enqueueIndex <= progress.acknowledgedEnqueueIndex) {
     tx.delete(externalOperationOutbox).where(position).run();
-  else
+  } else {
     tx.update(externalOperationOutbox)
       .set({ continuationAdmitted: true })
       .where(position)
       .run();
+  }
   return { serviceIndex: admitted.serviceIndex };
 });
 
@@ -77,6 +80,10 @@ export const admitExternalContinuation = Effect.fn(
 )(function* <E, R>(
   props: IServiceContinuationHistory<E, R> & {
     submission: IServiceExternalContinuation;
+    admission: (
+      version: number,
+      commandId: string,
+    ) => Effect.Effect<unknown, E, R>;
     producerLease: Effect.Effect<unknown, E, R>;
     wake: () => Effect.Effect<unknown, E, R>;
   },
@@ -91,58 +98,70 @@ export const admitExternalContinuation = Effect.fn(
     }),
   );
   const { command, parentServiceIndex } = submission;
-  const pending = db
-    .select()
-    .from(externalOperationOutbox)
-    .where(eq(externalOperationOutbox.externalCommandId, command.id))
-    .get();
-  if (pending !== undefined && !pending.continuationAdmitted) {
-    if (
-      command.serviceName !== key.serviceName ||
-      pending.serviceVersion !== command.serviceVersion ||
-      pending.parentServiceIndex !== parentServiceIndex
-    ) {
-      return yield* makeZerospinError(
-        'external-continuation-assignment-mismatch',
-      );
-    }
-    const spec = yield* getEmittingSystemSpec({
-      serviceName: key.serviceName,
-      serviceVersion: pending.serviceVersion,
-    });
-    const owner = spec.services[key.serviceName];
-    const contract =
-      owner?.contractVersions[pending.externalContractName]?.[
-        pending.externalContractVersion
-      ]?.external;
-    if (
-      owner?.releases[pending.serviceVersion]?.external[
-        pending.externalContractName
-      ] !== pending.externalContractVersion ||
-      contract === undefined ||
-      ![contract.onSuccess, contract.onFailure].some(
-        branch =>
-          branch.commandName === command.commandName &&
-          branch.version === command.contractVersion,
-      )
-    ) {
-      return yield* makeZerospinError(
-        'external-continuation-assignment-mismatch',
-      );
-    }
-    yield* props.producerLease;
-    const admitted = yield* admitPendingContinuationTx(db, submission).pipe(
-      Effect.ensuring(props.wake().pipe(Effect.exit)),
-    );
-    if (admitted !== undefined) return admitted;
-  }
-  const { serviceIndex } = yield* readAdmittedExternalContinuation(
+  const readAssignment = () =>
+    db
+      .select()
+      .from(externalOperationOutbox)
+      .where(eq(externalOperationOutbox.externalCommandId, command.id))
+      .get();
+  const readPriorAdmission = readAdmittedExternalContinuation(
     props,
     command.id,
     parentServiceIndex,
     submission,
+  ).pipe(Effect.map(({ serviceIndex }) => ({ serviceIndex })));
+  const pending = readAssignment();
+  if (pending === undefined || pending.continuationAdmitted) {
+    return yield* readPriorAdmission;
+  }
+  if (
+    command.serviceName !== key.serviceName ||
+    pending.serviceVersion !== command.serviceVersion ||
+    pending.parentServiceIndex !== parentServiceIndex
+  ) {
+    return yield* makeZerospinError(
+      'external-continuation-assignment-mismatch',
+    );
+  }
+  const grant = yield* props
+    .admission(pending.serviceVersion, command.id)
+    .pipe(Effect.result);
+  if (Result.isFailure(grant)) {
+    // A competing submission may have committed before retirement refused this grant.
+    if (readAssignment()?.continuationAdmitted !== false) {
+      return yield* readPriorAdmission;
+    }
+    return yield* Effect.fail(grant.failure);
+  }
+  const spec = yield* getEmittingSystemSpec({
+    serviceName: key.serviceName,
+    serviceVersion: pending.serviceVersion,
+  });
+  const owner = spec.services[key.serviceName];
+  const contract =
+    owner?.contractVersions[pending.externalContractName]?.[
+      pending.externalContractVersion
+    ]?.external;
+  if (
+    owner?.releases[pending.serviceVersion]?.external[
+      pending.externalContractName
+    ] !== pending.externalContractVersion ||
+    contract === undefined ||
+    ![contract.onSuccess, contract.onFailure].some(
+      branch =>
+        branch.commandName === command.commandName &&
+        branch.version === command.contractVersion,
+    )
+  ) {
+    return yield* makeZerospinError(
+      'external-continuation-assignment-mismatch',
+    );
+  }
+  yield* props.producerLease;
+  const admitted = yield* admitPendingContinuationTx(db, submission).pipe(
+    Effect.ensuring(props.wake().pipe(Effect.exit)),
   );
-  return { serviceIndex };
+  return admitted ?? (yield* readPriorAdmission);
 });
 
 export const readAdmittedExternalContinuation = Effect.fn(
@@ -169,10 +188,11 @@ export const readAdmittedExternalContinuation = Effect.fn(
     payloadFailure,
     ...retainedCommand
   } = retained;
-  if (serviceIndex <= parentServiceIndex)
+  if (serviceIndex <= parentServiceIndex) {
     return yield* makeZerospinError(
       'external-continuation-assignment-mismatch',
     );
+  }
   if (
     submission &&
     (!isEqual(submission.command, retainedCommand) ||

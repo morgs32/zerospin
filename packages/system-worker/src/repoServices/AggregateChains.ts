@@ -18,6 +18,7 @@ export class AggregateChains extends Context.Service<
         | 'admitFromAggregateAgentNode'
         | 'admitExternalContinuation'
         | 'admitDirectSystemCommand'
+        | 'inspectReleaseWork'
         | 'executeDirectSystemCommand'
         | 'getRepoTableRows'
         | 'executeCommandsThrough'

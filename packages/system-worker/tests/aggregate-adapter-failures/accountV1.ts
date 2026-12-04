@@ -10,6 +10,7 @@ import {
   probeAggregateReservationWorkDefinitionV1,
   probeAggregateReservationWorkV1,
   recordAggregateProbe,
+  retryAggregateProbe,
 } from './probeAggregateReservationWorkV1.ts';
 
 export const accountV1 = makeAggregateRelease(accountAggregate, {
@@ -30,5 +31,5 @@ export const accountV1 = makeAggregateRelease(accountAggregate, {
     ),
   },
   external: { probeAggregateReservationWork: probeAggregateReservationWorkV1 },
-  contracts: { recordAggregateProbe },
+  contracts: { recordAggregateProbe, retryAggregateProbe },
 });

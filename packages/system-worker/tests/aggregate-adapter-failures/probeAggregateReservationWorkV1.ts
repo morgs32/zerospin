@@ -2,7 +2,7 @@ import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregat
 import { defineAggregateExternalContract } from '@zerospin/core/contracts/defineAggregateExternalContract';
 import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
 import { makeAggregateExternalContractRelease } from '@zerospin/core/contracts/make/makeAggregateExternalContractRelease';
-import { ContractError } from '@zerospin/error';
+import { ContractError, makeZerospinError } from '@zerospin/error';
 import { primitives } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
@@ -37,11 +37,26 @@ export const probeAggregateReservationWorkDefinitionV1 =
     response: Schema.Unknown,
   });
 
+export const retryAggregateProbe = makeAggregateContractRelease(
+  defineAggregateContract('retryAggregateProbe'),
+  {
+    version: 1,
+    payload: probeAggregateReservationWorkDefinitionV1.payload,
+    operations: {
+      probe: probeAggregateReservationWorkDefinitionV1.externalOperation,
+    },
+    program: ({ payload, operations }) => operations.probe({ payload }),
+  },
+);
+
 export const probeAggregateReservationWorkV1 =
   makeAggregateExternalContractRelease(
     probeAggregateReservationWorkDefinitionV1,
     {
-      request: ({ payload }) => requestAggregateExternalProbe(1, payload),
+      request: ({ payload }) =>
+        payload.reservationId === 'rsv_unavailable'
+          ? Effect.fail(makeZerospinError('aggregate-probe-unavailable'))
+          : requestAggregateExternalProbe(1, payload),
       onSuccess: {
         contract: recordAggregateProbe,
         payload: ({ payload }) => ({
@@ -50,11 +65,8 @@ export const probeAggregateReservationWorkV1 =
         }),
       },
       onFailure: {
-        contract: recordAggregateProbe,
-        payload: ({ payload, failure }) => ({
-          reservationId: payload.reservationId,
-          observation: failure.code,
-        }),
+        contract: retryAggregateProbe,
+        payload: () => ({ reservationId: 'rsv_alternate' as const }),
       },
     },
   );

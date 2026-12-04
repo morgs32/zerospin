@@ -78,7 +78,12 @@ beforeEach(async () => {
     source,
     async ({ db, key, schema }, { storage }) => {
       await config.managedRuntime.runPromise(
-        admitFromServiceNode({ db, key, commands: [original] }),
+        admitFromServiceNode({
+          admission: () => Effect.void,
+          db,
+          key,
+          commands: [original],
+        }),
       );
       const row = db.select().from(schema.commands).get();
       if (row === undefined) expect.fail('Expected an admitted command');
@@ -221,6 +226,7 @@ it('retains complete pending requests with the original outcome and does not all
     expect(first.externalCommandId).not.toBe(second.externalCommandId);
 
     const admit = admitExternalContinuation({
+      admission: () => Effect.void,
       db,
       key,
       submission,
@@ -292,6 +298,7 @@ it('keeps an acknowledged assignment pending under admission backpressure and ad
       .run();
     await config.managedRuntime.runPromise(
       admitFromServiceNode({
+        admission: () => Effect.void,
         db,
         key,
         commands: Array.from({ length: 63 }, (_, index) => ({
@@ -302,6 +309,7 @@ it('keeps an acknowledged assignment pending under admission backpressure and ad
       }),
     );
     const admit = admitExternalContinuation({
+      admission: () => Effect.void,
       db,
       key,
       submission,

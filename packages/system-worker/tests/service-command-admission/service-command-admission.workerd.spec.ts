@@ -125,16 +125,24 @@ it('registers a Service Node before its first admitted command', async () => {
         id: makeNodeCommandId('node_stale', 1),
       };
       const missing = await config.managedRuntime.runPromise(
-        admitFromServiceNode({ db, key, commands: [stale] }).pipe(
-          Effect.result,
-        ),
+        admitFromServiceNode({
+          admission: () => Effect.void,
+          db,
+          key,
+          commands: [stale],
+        }).pipe(Effect.result),
       );
       expect(missing).toMatchObject({
         _tag: 'Failure',
         failure: { code: 'node-producer-not-registered' },
       });
       const admitted = await config.managedRuntime.runPromise(
-        admitFromServiceNode({ db, key, commands: [command] }),
+        admitFromServiceNode({
+          admission: () => Effect.void,
+          db,
+          key,
+          commands: [command],
+        }),
       );
       expect(admitted[0]).toMatchObject({
         id: command.id,
@@ -268,7 +276,12 @@ it('binds each Node push once while independent producers survive history prunin
       pushIndex,
     }));
     const admitted = await config.managedRuntime.runPromise(
-      admitFromServiceNode({ db, key, commands: inputs }),
+      admitFromServiceNode({
+        admission: () => Effect.void,
+        db,
+        key,
+        commands: inputs,
+      }),
     );
     await storage.deleteAlarm();
     expect(admitted).toEqual(
@@ -316,9 +329,12 @@ it('binds each Node push once while independent producers survive history prunin
       },
     ]) {
       const rejected = await config.managedRuntime.runPromise(
-        admitFromServiceNode({ db, key, commands: [command] }).pipe(
-          Effect.flip,
-        ),
+        admitFromServiceNode({
+          admission: () => Effect.void,
+          db,
+          key,
+          commands: [command],
+        }).pipe(Effect.flip),
       );
       expect(rejected).toMatchObject({
         code: 'service-admission-encode-failed',
@@ -333,6 +349,7 @@ it('binds each Node push once while independent producers survive history prunin
     ).toEqual(before);
     const conflict = await config.managedRuntime.runPromise(
       admitFromServiceNode({
+        admission: () => Effect.void,
         db,
         key,
         commands: [{ ...inputs[0], id: 'cmd_conflict' }],
@@ -350,6 +367,7 @@ it('binds each Node push once while independent producers survive history prunin
     ]) {
       const failure = await config.managedRuntime.runPromise(
         admitFromServiceNode({
+          admission: () => Effect.void,
           db,
           key,
           commands: [{ ...actorInput, ...changed }],
@@ -388,6 +406,7 @@ it('binds each Node push once while independent producers survive history prunin
     };
     const failed = await config.managedRuntime.runPromise(
       admitFromServiceNode({
+        admission: () => Effect.void,
         db,
         key,
         commands: [
@@ -407,6 +426,7 @@ it('binds each Node push once while independent producers survive history prunin
     db.delete(schema.commands).run();
     const acknowledgements = await config.managedRuntime.runPromise(
       admitFromServiceNode({
+        admission: () => Effect.void,
         db,
         key,
         commands: [{ ...actorInput, payload: 'invalid fresh payload' }, next],

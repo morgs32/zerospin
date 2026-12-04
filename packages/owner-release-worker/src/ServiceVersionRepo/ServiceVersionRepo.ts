@@ -159,6 +159,12 @@ export class ServiceVersionRepo
     },
   });
 
+  inspectPendingInvocations() {
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      this.#invocations.inspectPendingInvocations().pipe(makeWorkerRpcEnvelope),
+    );
+  }
+
   inspectInvocation(externalCommandId: string) {
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       this.#invocations

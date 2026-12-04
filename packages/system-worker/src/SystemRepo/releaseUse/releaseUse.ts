@@ -3,11 +3,22 @@ import {
   OwnerReleaseSchema,
   type IOwnerRelease,
 } from '@zerospin/core/system/ownerReleaseDeployment';
+import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
+
+import { aggregateChainNameUtils } from '../../AggregateChain/aggregateChainName.js';
+import { aggregateVersionRepoNameUtils } from '../../AggregateVersionRepo/aggregateVersionRepoName.js';
+import { serviceChainNameUtils } from '../../ServiceChain/serviceChainName.js';
+import { serviceVersionRepoNameUtils } from '../../ServiceVersionRepo/serviceVersionRepoName.js';
 
 export const ReleaseUseRegistration = Schema.Struct({
   release: OwnerReleaseSchema,
-  repoType: Schema.Literals(['AggregateVersionRepo', 'ServiceVersionRepo']),
+  repoType: Schema.Literals([
+    'AggregateVersionRepo',
+    'ServiceVersionRepo',
+    'AggregateChain',
+    'ServiceChain',
+  ]),
   repoName: Schema.NonEmptyString,
   durableObjectId: Schema.NonEmptyString,
   registrationId: Schema.NonEmptyString,
@@ -15,6 +26,49 @@ export const ReleaseUseRegistration = Schema.Struct({
 
 export type IReleaseUseRegistration = typeof ReleaseUseRegistration.Type;
 export type IPinnedReadCount = { method: string; count: number };
+
+const releaseUseNames = {
+  AggregateChain: aggregateChainNameUtils,
+  ServiceChain: serviceChainNameUtils,
+  AggregateVersionRepo: aggregateVersionRepoNameUtils,
+  ServiceVersionRepo: serviceVersionRepoNameUtils,
+};
+
+export const matchesReleaseUseOwner = Effect.fn(
+  'SystemRepo.matchesReleaseUseOwner',
+)(function* (
+  env: Cloudflare.Env,
+  systemId: string,
+  registration: IReleaseUseRegistration,
+) {
+  const { release, repoName, repoType } = registration;
+  if (
+    (repoType === 'AggregateChain' &&
+      env.AGGREGATE_CHAIN.idFromName(repoName).toString() !==
+        registration.durableObjectId) ||
+    (repoType === 'ServiceChain' &&
+      env.SERVICE_CHAIN.idFromName(repoName).toString() !==
+        registration.durableObjectId)
+  ) {
+    return false;
+  }
+  const key = yield* releaseUseNames[repoType].parseName(repoName);
+  if (key.systemId !== systemId) return false;
+  if ('aggregateName' in key) {
+    return (
+      'aggregateName' in release &&
+      key.aggregateName === release.aggregateName &&
+      (!('aggregateVersion' in key) ||
+        key.aggregateVersion === release.aggregateVersion)
+    );
+  }
+  return (
+    'serviceName' in release &&
+    key.serviceName === release.serviceName &&
+    (!('serviceVersion' in key) ||
+      key.serviceVersion === release.serviceVersion)
+  );
+});
 
 export function releaseUsePrefix(release: IOwnerRelease): string {
   return 'releaseUse/' + ownerReleaseKey(release) + '/';

@@ -119,6 +119,7 @@ export function recordOriginalCommandOutcomeTx(
             Schema.encodeSync(
               serviceChainDbConfig.tables.commandOperationOutbox.codec,
             )({
+              serviceVersion: input.serviceVersion,
               serviceIndex: command.serviceIndex,
               operationIndex: operation.operationIndex,
               command: operation.command,
