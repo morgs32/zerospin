@@ -1,4 +1,7 @@
-import { OwnerReleaseIdentitySchema } from '@zerospin/core/system/ownerReleaseDeployment';
+import {
+  OwnerReleaseIdentitySchema,
+  SYSTEM_WORKER_STORAGE_LAYOUT,
+} from '@zerospin/core/system/ownerReleaseDeployment';
 import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
 import type { ISystemApiRpc } from '@zerospin/core/systemApi/ISystemApiRpc';
 import type { ISystemGatewayRpc } from '@zerospin/core/systemApi/ISystemGatewayRpc';
@@ -98,11 +101,11 @@ export const verifyServingSystem = Effect.fn('verifyServingSystem')(function* (
             'The serving SystemRepo cannot verify that its retained Actor projections use authenticated user IDs.',
         });
       }
-      if (preflight.supportsForegroundAttemptStorage !== true) {
+      if (preflight.storageLayout !== SYSTEM_WORKER_STORAGE_LAYOUT) {
         return yield* makeZerospinError({
-          code: 'external-attempt-storage-incompatible',
+          code: 'external-invocation-storage-incompatible',
           message:
-            'The serving SystemRepo cannot attest the Chain layout for external attempt reservations.',
+            'The serving SystemRepo cannot attest the storage layout for pinned external invocations.',
         });
       }
       if (preflight.supportsAggregateBranchCheckpoints !== true) {

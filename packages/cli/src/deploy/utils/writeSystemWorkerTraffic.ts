@@ -33,11 +33,11 @@ export const writeSystemWorkerTraffic = makeFn('writeSystemWorkerTraffic')(
       );
       if (!hasCurrentSystemWorkerStorageLayout(bindings)) {
         return yield* makeZerospinError({
-          code: 'external-attempt-storage-incompatible',
+          code: 'external-invocation-storage-incompatible',
           message:
             'Staged SystemWorker version ' +
             candidate.version_id +
-            ' lacks the Chain layout for Agent external attempt reservations.',
+            ' lacks the storage layout for pinned external invocations.',
         });
       }
     }

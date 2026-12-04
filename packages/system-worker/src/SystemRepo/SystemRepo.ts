@@ -7,7 +7,10 @@ import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
 import type { IAggregateId } from '@zerospin/core/models/types';
 import { ServicePositiveIndexSchema } from '@zerospin/core/serviceSession/ServiceSocketProtocolSchema';
 import { hashSystemSpec } from '@zerospin/core/system/hashSystemSpec';
-import type { IOwnerReleaseIdentity } from '@zerospin/core/system/ownerReleaseDeployment';
+import {
+  SYSTEM_WORKER_STORAGE_LAYOUT,
+  type IOwnerReleaseIdentity,
+} from '@zerospin/core/system/ownerReleaseDeployment';
 import type {
   IRepoRegistration,
   IRepoType,
@@ -84,8 +87,7 @@ import { systemRepoName } from './systemRepoName.js';
 
 export const ARCHIVE_BACKED_AGGREGATE_HISTORY_KEY =
   'archive-backed-aggregate-history';
-export const FOREGROUND_ATTEMPT_STORAGE_KEY =
-  'foreground-external-attempt-storage';
+export const SYSTEM_WORKER_STORAGE_LAYOUT_KEY = 'system-worker-storage-layout';
 export const AGGREGATE_BRANCH_STORAGE_KEY =
   'aggregate-branch-final-page-checkpoint';
 export const USER_BOUND_ACTOR_STORAGE_KEY = 'user-bound-actor-projections';
@@ -154,11 +156,16 @@ function catalogHasNoOwners(
 }
 
 /** Retained owners can provision their first Chain between preflight and promotion. */
-function hasForegroundAttemptStorage(
+function hasCurrentSystemWorkerStorage(
   db: Parameters<typeof preflightAcceptedSystemSpec>[0]['db'],
-  marked: boolean,
+  storage: DurableObjectStorage,
 ) {
-  if (marked || !hasRetainedCatalogRows(db)) return true;
+  if (
+    storage.kv.get(SYSTEM_WORKER_STORAGE_LAYOUT_KEY) ===
+      SYSTEM_WORKER_STORAGE_LAYOUT ||
+    !hasRetainedCatalogRows(db)
+  )
+    return true;
   const { repos } = systemRepoDbConfig.schema;
   return (
     db.get(sql`SELECT 1 FROM ${repos} WHERE repoType IN
@@ -265,13 +272,10 @@ const SystemRepoBase: ReturnType<
             ),
       ),
       Effect.andThen(() =>
-        hasForegroundAttemptStorage(
-          db,
-          storage.kv.get(FOREGROUND_ATTEMPT_STORAGE_KEY) === true,
-        )
+        hasCurrentSystemWorkerStorage(db, storage)
           ? Effect.void
           : Effect.fail(
-              makeZerospinError('external-attempt-storage-incompatible'),
+              makeZerospinError('external-invocation-storage-incompatible'),
             ),
       ),
       Effect.andThen(
@@ -369,8 +373,14 @@ export class SystemRepo extends SystemRepoBase {
       if (this.ctx.storage.kv.get(SERVICE_BRANCH_STORAGE_KEY) !== true) {
         this.ctx.storage.kv.put(SERVICE_BRANCH_STORAGE_KEY, true);
       }
-      if (this.ctx.storage.kv.get(FOREGROUND_ATTEMPT_STORAGE_KEY) !== true) {
-        this.ctx.storage.kv.put(FOREGROUND_ATTEMPT_STORAGE_KEY, true);
+      if (
+        this.ctx.storage.kv.get(SYSTEM_WORKER_STORAGE_LAYOUT_KEY) !==
+        SYSTEM_WORKER_STORAGE_LAYOUT
+      ) {
+        this.ctx.storage.kv.put(
+          SYSTEM_WORKER_STORAGE_LAYOUT_KEY,
+          SYSTEM_WORKER_STORAGE_LAYOUT,
+        );
       }
       if (
         this.ctx.storage.kv.get(ARCHIVE_BACKED_AGGREGATE_HISTORY_KEY) !== true
@@ -633,16 +643,11 @@ export class SystemRepo extends SystemRepoBase {
               'The serving SystemRepo lacks archive-backed Aggregate history storage.',
           });
         }
-        if (
-          !hasForegroundAttemptStorage(
-            db,
-            kv.get(FOREGROUND_ATTEMPT_STORAGE_KEY) === true,
-          )
-        ) {
+        if (!hasCurrentSystemWorkerStorage(db, ctx.storage)) {
           return yield* makeZerospinError({
-            code: 'external-attempt-storage-incompatible',
+            code: 'external-invocation-storage-incompatible',
             message:
-              'The retained owner releases or registered Chain storage predate external attempt reservations.',
+              'Pinned external invocations require a compatible Chain and release storage layout. The retained owner releases or registered Repos use an earlier layout.',
           });
         }
         if (
@@ -709,11 +714,10 @@ export class SystemRepo extends SystemRepoBase {
     return this.ctx.storage.kv.get(ORDINARY_CONTINUATION_STORAGE_KEY) === true;
   }
 
-  async hasForegroundAttemptStorage(): Promise<boolean> {
-    return hasForegroundAttemptStorage(
-      this.db,
-      this.ctx.storage.kv.get(FOREGROUND_ATTEMPT_STORAGE_KEY) === true,
-    );
+  async getSystemWorkerStorageLayout() {
+    return hasCurrentSystemWorkerStorage(this.db, this.ctx.storage)
+      ? SYSTEM_WORKER_STORAGE_LAYOUT
+      : null;
   }
 
   /** Newly created Aggregates resolve automatic Agents from the serving SystemRepo. */

@@ -382,7 +382,7 @@ it('retains a live Service build for in-flight work while queued work starts on 
     bindings: {
       ZEROSPIN_SYSTEM_NAME: spec.systemName,
       ZEROSPIN_SYSTEM_SPEC_HASH: spec.hash,
-      ZEROSPIN_STORAGE_LAYOUT: 'foreground-external-attempts-v1',
+      ZEROSPIN_STORAGE_LAYOUT: 'pinned-external-invocations-v1',
       ZEROSPIN_VERSION_METADATA: { id: 'stable' },
       ZEROSPIN_HOSTED_SERVICE_BUILDS: true,
       SNAPSHOT: { spec, ownerReleases: pins },
@@ -416,7 +416,7 @@ it('retains a live Service build for in-flight work while queued work starts on 
     bindings: {
       ZEROSPIN_OWNER_RELEASE: pin.release,
       ZEROSPIN_VERSION_METADATA: { id: pin.versionId },
-      ZEROSPIN_STORAGE_LAYOUT: 'foreground-external-attempts-v1',
+      ZEROSPIN_STORAGE_LAYOUT: 'pinned-external-invocations-v1',
       ZEROSPIN_SYSTEM_NAME: spec.systemName,
       ZEROSPIN_SYSTEM_SPEC_HASH: spec.hash,
       FAIL_BOOKING: true,

@@ -15,6 +15,7 @@ import {
   getAgentNamespaceBindingName,
   getOwnerReleaseBindingName,
   getOwnerReleaseWorkerName,
+  SYSTEM_WORKER_STORAGE_LAYOUT,
 } from '@zerospin/core/system/ownerReleaseDeployment';
 import { makeZerospinError } from '@zerospin/error';
 import { primitives } from '@zerospin/shapes';
@@ -563,7 +564,7 @@ it.each(['ambiguous', 'incompatible incumbent', 'incompatible staged version'])(
               {
                 type: 'plain_text',
                 name: 'ZEROSPIN_STORAGE_LAYOUT',
-                text: 'release-owned-v1',
+                text: 'foreground-external-attempts-v1',
               },
             ],
           },
@@ -578,7 +579,9 @@ it.each(['ambiguous', 'incompatible incumbent', 'incompatible staged version'])(
         versionId: staged.versions[0]!.version_id,
         incumbentSystemSpec: null,
         acceptedOwnerReleases: [],
-        supportsForegroundAttemptStorage: state !== 'incompatible incumbent',
+        ...(state === 'incompatible incumbent'
+          ? { supportsForegroundAttemptStorage: true }
+          : { storageLayout: SYSTEM_WORKER_STORAGE_LAYOUT }),
         supportsUserBoundActorStorage: true,
         supportsServiceBranchPaging: true,
         supportsAggregateBranchCheckpoints: true,
@@ -593,7 +596,7 @@ it.each(['ambiguous', 'incompatible incumbent', 'incompatible staged version'])(
           state === 'ambiguous'
             ? 'zerospin-system-traffic-write-pending'
             : state === 'incompatible staged version'
-              ? 'external-attempt-storage-incompatible'
+              ? 'external-invocation-storage-incompatible'
               : 'zerospin-deployment-preflight-rejected',
       },
     });
@@ -758,7 +761,7 @@ it.each([
                 {
                   type: 'plain_text',
                   name: 'ZEROSPIN_STORAGE_LAYOUT',
-                  text: 'foreground-external-attempts-v1',
+                  text: SYSTEM_WORKER_STORAGE_LAYOUT,
                 },
                 ...['SystemRepo', 'AggregateChain', 'ServiceChain'].map(
                   (class_name, index) => ({
@@ -879,7 +882,7 @@ it('recognizes the promoted SystemWorker while owner pin acceptance is pending',
     bootstrap: false,
     supportsServiceBranchPaging: true,
     supportsUserBoundActorStorage: true,
-    supportsForegroundAttemptStorage: true,
+    storageLayout: SYSTEM_WORKER_STORAGE_LAYOUT,
     supportsAggregateBranchPaging: true,
     incumbentSystemSpec: null,
     acceptedOwnerReleases: [],
@@ -891,7 +894,7 @@ it('recognizes the promoted SystemWorker while owner pin acceptance is pending',
         bootstrap: false,
         supportsAggregateBranchCheckpoints: true,
         supportsUserBoundActorStorage: true,
-        supportsForegroundAttemptStorage: true,
+        storageLayout: SYSTEM_WORKER_STORAGE_LAYOUT,
         supportsServiceBranchPaging: true,
         incumbentSystemSpec: null,
         acceptedOwnerReleases: [],
@@ -903,7 +906,7 @@ it('recognizes the promoted SystemWorker while owner pin acceptance is pending',
         bootstrap: false,
         supportsAggregateBranchCheckpoints: true,
         supportsUserBoundActorStorage: true,
-        supportsForegroundAttemptStorage: true,
+        storageLayout: SYSTEM_WORKER_STORAGE_LAYOUT,
         supportsServiceBranchPaging: true,
         incumbentSystemSpec: project.systemSpec,
         acceptedOwnerReleases: [pin],
@@ -1061,8 +1064,9 @@ it.each(['ready', 'stale version', 'wrong owner', 'older serving layout'])(
           bootstrap: false,
           supportsAggregateBranchCheckpoints: true,
           supportsUserBoundActorStorage: true,
-          supportsForegroundAttemptStorage:
-            state !== 'older serving layout' || calls.includes('promote'),
+          ...(state === 'older serving layout' && !calls.includes('promote')
+            ? { supportsForegroundAttemptStorage: true }
+            : { storageLayout: SYSTEM_WORKER_STORAGE_LAYOUT }),
           supportsServiceBranchPaging: true,
           incumbentSystemSpec: null,
           acceptedOwnerReleases: [],

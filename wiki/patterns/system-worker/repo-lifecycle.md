@@ -324,12 +324,13 @@ an Actor projection after preflight. The CLI requires the serving deployment
 to attest this layout. `SystemRepo` repeats the check before provisioning its
 own schema and records the storage marker at the write boundary.
 
-Each Chain stores version-bound Agent producer checkpoints and absolute external attempt deadlines.
-Before staging or resuming promotion, the CLI requires the serving
-`SystemApi.preflightDeployment` to attest `supportsForegroundAttemptStorage`.
-The development CLI obtains the same attestation from its isolated SystemRepo
-snapshot before opening Workers against the selected history. SystemRepo checks
-the external attempt storage marker before provisioning. An unmarked catalog
+Service and Aggregate command histories preserve the original continuation command
+and its payloadFailure through publication and compaction. Before staging or
+resuming promotion, the CLI compares the serving `SystemApi.preflightDeployment`
+response’s `storageLayout` to `SYSTEM_WORKER_STORAGE_LAYOUT`.
+The development CLI checks the selected history’s layout and obtains the same
+attestation from its isolated SystemRepo snapshot before opening serving Workers.
+SystemRepo checks its durable layout marker before provisioning. An unmarked catalog
 qualifies only if retained specs have no owners and there are no AggregateChain,
 ServiceChain, AgentNode, VersionRepo, VersionChain or VersionArchive registrations.
 A previously declared owner can open its first Chain after preflight.

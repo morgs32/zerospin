@@ -2,6 +2,7 @@ import { hashSystemSpec } from '@zerospin/core/system/hashSystemSpec';
 import {
   getOwnerReleaseBindingName,
   getOwnerReleaseWorkerName,
+  SYSTEM_WORKER_STORAGE_LAYOUT,
   type IOwnerReleaseIdentity,
 } from '@zerospin/core/system/ownerReleaseDeployment';
 import { makeZerospinError } from '@zerospin/error';
@@ -69,8 +70,8 @@ export const verifySystemWorkerCandidate = Effect.fn(
         '.',
     });
   }
-  if (preflight.supportsForegroundAttemptStorage !== true) {
-    return yield* makeZerospinError('external-attempt-storage-incompatible');
+  if (preflight.storageLayout !== SYSTEM_WORKER_STORAGE_LAYOUT) {
+    return yield* makeZerospinError('external-invocation-storage-incompatible');
   }
   const servingSpec = yield* systemApi.makeSystemSpec();
   const compiledPins = yield* listOwnerReleasePins(

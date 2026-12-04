@@ -8,6 +8,7 @@ import { makeServiceSessionLock } from '@zerospin/core/serviceSession/make/makeS
 import { hashSystemSpec } from '@zerospin/core/system/hashSystemSpec';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
+import { SYSTEM_WORKER_STORAGE_LAYOUT } from '@zerospin/core/system/ownerReleaseDeployment';
 import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
 import type { IRepoRegistration } from '@zerospin/core/system/types';
 import { encodeError, makeZerospinError } from '@zerospin/error';
@@ -51,7 +52,7 @@ import {
 import {
   AGGREGATE_BRANCH_STORAGE_KEY,
   ARCHIVE_BACKED_AGGREGATE_HISTORY_KEY,
-  FOREGROUND_ATTEMPT_STORAGE_KEY,
+  SYSTEM_WORKER_STORAGE_LAYOUT_KEY,
   ORDINARY_CONTINUATION_STORAGE_KEY,
   SERVICE_BRANCH_STORAGE_KEY,
   SystemRepo,
@@ -446,7 +447,10 @@ it.each([
   ],
   [AGGREGATE_BRANCH_STORAGE_KEY, 'aggregate-branch-storage-reset-required'],
   [SERVICE_BRANCH_STORAGE_KEY, 'service-branch-storage-reset-required'],
-  [FOREGROUND_ATTEMPT_STORAGE_KEY, 'external-attempt-storage-incompatible'],
+  [
+    SYSTEM_WORKER_STORAGE_LAYOUT_KEY,
+    'external-invocation-storage-incompatible',
+  ],
   [
     USER_BOUND_ACTOR_STORAGE_KEY,
     'actor-user-projection-storage-reset-required',
@@ -474,7 +478,13 @@ it.each([
       const ledger = storage.sql
         .exec('SELECT * FROM applied_migrations')
         .toArray();
+      const schema = storage.sql
+        .exec('SELECT sql FROM sqlite_schema ORDER BY name')
+        .toArray();
       storage.kv.delete(storageKey);
+      if (storageKey === SYSTEM_WORKER_STORAGE_LAYOUT_KEY) {
+        storage.kv.put('foreground-external-attempt-storage', true);
+      }
       if (storageKey === AGGREGATE_BRANCH_STORAGE_KEY) {
         storage.kv.put('aggregate-branch-resource-paging', true);
       }
@@ -495,7 +505,23 @@ it.each([
       expect(
         storage.sql.exec('SELECT * FROM applied_migrations').toArray(),
       ).toEqual(ledger);
+      expect(
+        storage.sql
+          .exec('SELECT sql FROM sqlite_schema ORDER BY name')
+          .toArray(),
+      ).toEqual(schema);
       expect(storage.kv.get(storageKey)).toBeUndefined();
+      const aggregate = {
+        aggregateName: 'account',
+        aggregateId: 'still-serving',
+      };
+      expect((await incumbent.registerAggregate(aggregate)).result._tag).toBe(
+        'Success',
+      );
+      expect((await incumbent.hasAggregate(aggregate)).result).toEqual({
+        _tag: 'Success',
+        success: true,
+      });
     });
 
     await evictDurableObject(repo);
@@ -530,9 +556,11 @@ it('attests an unmarked catalog with no owners or affected registrations', async
   });
   expect((await repo.registerSystemSpec({ spec })).result._tag).toBe('Success');
   await runInDurableObject(repo, async (instance, { storage }) => {
-    storage.kv.delete(FOREGROUND_ATTEMPT_STORAGE_KEY);
-    expect(await instance.hasForegroundAttemptStorage()).toBe(true);
-    expect(storage.kv.get(FOREGROUND_ATTEMPT_STORAGE_KEY)).toBeUndefined();
+    storage.kv.delete(SYSTEM_WORKER_STORAGE_LAYOUT_KEY);
+    expect(await instance.getSystemWorkerStorageLayout()).toBe(
+      SYSTEM_WORKER_STORAGE_LAYOUT,
+    );
+    expect(storage.kv.get(SYSTEM_WORKER_STORAGE_LAYOUT_KEY)).toBeUndefined();
   });
 });
 
@@ -704,7 +732,7 @@ it('attests the serving runtime using the bound Instance catalog', async () => {
       bootstrap: false,
       supportsAggregateBranchCheckpoints: true,
       supportsServiceBranchPaging: true,
-      supportsForegroundAttemptStorage: true,
+      storageLayout: SYSTEM_WORKER_STORAGE_LAYOUT,
       supportsUserBoundActorStorage: true,
       acceptedOwnerReleases: [],
       incumbentSystemSpec: systemSpec,

@@ -1,6 +1,9 @@
 import path from 'node:path';
 
-import { OwnerReleaseIdentitySchema } from '@zerospin/core/system/ownerReleaseDeployment';
+import {
+  OwnerReleaseIdentitySchema,
+  SYSTEM_WORKER_STORAGE_LAYOUT,
+} from '@zerospin/core/system/ownerReleaseDeployment';
 import type { ISystemGatewayRpc } from '@zerospin/core/systemApi/ISystemGatewayRpc';
 import { getApi } from '@zerospin/core/utils/getApi/getApi';
 import {
@@ -89,11 +92,11 @@ export const readDevelopmentOwnerPins = Effect.fn('readDevelopmentOwnerPins')(
             ),
         }),
       );
-    if (response.supportsForegroundAttemptStorage !== true) {
+    if (response.storageLayout !== SYSTEM_WORKER_STORAGE_LAYOUT) {
       return yield* makeZerospinError({
-        code: 'external-attempt-storage-incompatible',
+        code: 'external-invocation-storage-incompatible',
         message:
-          'The local SystemRepo could not attest the Chain layout for external attempt reservations.',
+          'The local SystemRepo could not attest the storage layout for pinned external invocations.',
       });
     }
     if (response.supportsUserBoundActorStorage !== true) {

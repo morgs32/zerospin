@@ -18,7 +18,7 @@ it('replaces an incompatible development history only on explicit clean and pres
     systemName: 'chatroom',
     id: randomUUID(),
     replaced: [],
-    workerLayout: 'chain-external-attempts-v1',
+    workerLayout: 'foreground-external-attempts-v1',
   };
   const current = { ...previous, id: randomUUID(), replaced: [previous.id] };
   const options = {
