@@ -18,12 +18,12 @@ export function makeRepoAlarms<SERVICES>(
   let running = false;
   let retryAt = 0;
 
-  // Install the watchdog before calling any fallible deadline reader or operation.
-  const protect = Effect.fn('RepoAlarms.protect')(function* () {
+  // A due alarm awaiting delivery already protects the next recovery pass.
+  const protect = Effect.fn('RepoAlarms.protect')(function* (keepDue: boolean) {
     const now = Date.now();
     const watchdog = now + 1_000;
     const prior = yield* Effect.promise(() => storage.getAlarm());
-    if (prior === null || prior <= now || prior > watchdog) {
+    if (prior === null || (prior <= now && !keepDue) || prior > watchdog) {
       yield* Effect.promise(() => storage.setAlarm(watchdog));
     }
     return prior;
@@ -31,7 +31,8 @@ export function makeRepoAlarms<SERVICES>(
 
   const reconcile = Effect.fn('RepoAlarms.reconcile')(
     function* (preserveEarlier: boolean) {
-      const prior = yield* protect();
+      const keepDue = preserveEarlier && !running && retryAt <= Date.now();
+      const prior = yield* protect(keepDue);
       const now = Date.now();
       const backoff = running ? now + 1_000 : retryAt;
       let next = backoff || Infinity;
@@ -48,7 +49,7 @@ export function makeRepoAlarms<SERVICES>(
         yield* Effect.promise(() => storage.deleteAlarm());
         return;
       }
-      if (preserveEarlier && prior !== null && prior > now) {
+      if (preserveEarlier && prior !== null && (prior > now || keepDue)) {
         next = Math.min(prior, next);
       }
       if ((yield* Effect.promise(() => storage.getAlarm())) !== next) {
@@ -72,7 +73,7 @@ export function makeRepoAlarms<SERVICES>(
       function* () {
         if (sources.length === 0) return;
         running = true;
-        yield* protect().pipe(scheduling.withPermits(1));
+        yield* protect(false).pipe(scheduling.withPermits(1));
         const operations = sources.flatMap(source => [...source.operations()]);
         const exits = yield* Effect.forEach(operations, Effect.exit, {
           concurrency: 'unbounded',

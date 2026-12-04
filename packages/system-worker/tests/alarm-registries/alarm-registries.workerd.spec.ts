@@ -151,6 +151,23 @@ describe('Repo alarm registries', () => {
     });
   });
 
+  it('preserves an overdue recovery alarm when another producer takes a hold', async () => {
+    const repo = env.SERVICE_VERSION_ARCHIVE.getByName(
+      `sva_${getInstanceSystemId()}/dispatcher/1/1`,
+    );
+    await runInDurableObject(repo, async (archive, { storage }) => {
+      const recovery = makeRecoveryRegistry(archive.repoAlarms);
+      let now = Date.now() + 86_400_000;
+      vi.spyOn(Date, 'now').mockImplementation(() => now);
+      await Effect.runPromise(recovery.hold('first'));
+      const due = now + 1_000;
+      expect(await storage.getAlarm()).toBe(due);
+      now = due + 1;
+      await Effect.runPromise(recovery.hold('second'));
+      expect(await storage.getAlarm()).toBe(due);
+    });
+  });
+
   it('releases the last recovery hold at 9:59 and delivers the 10:00 Agent wake', async () => {
     const repo = env.SERVICE_VERSION_ARCHIVE.getByName(
       `sva_${getInstanceSystemId()}/dispatcher/1/1`,
