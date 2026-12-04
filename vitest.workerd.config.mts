@@ -24,13 +24,14 @@ import type {
 import { build } from 'esbuild';
 import { defineProject } from 'vitest/config';
 
-// oxlint-disable-next-line eslint/no-restricted-imports -- Build pinned fixtures with the production CLI entrypoint generator.
+/* oxlint-disable eslint/no-restricted-imports -- Workerd fixtures use the CLI's production entrypoint and Durable Object binding generators. */
 import {
   makeOwnerReleaseEntrypoint,
   readPredecessorRelease,
 } from './packages/cli/src/deploy/utils/writeOwnerReleaseEntrypoint.ts';
 import { makeDevelopmentAgentEntrypoint } from './packages/cli/src/dev/makeDevelopmentAgentEntrypoint.ts';
 import { getOwnerReleaseDurableObjectClassNames } from './packages/cli/src/makeWranglerConfig.ts';
+/* oxlint-enable eslint/no-restricted-imports */
 import { makeClerkTestSessions } from './packages/system-worker/tests/team-chatroom-http/clerkTestSessions.ts';
 
 declare global {
@@ -262,6 +263,16 @@ const publicationReleases = [
   queryRelease,
   serviceRelease('reservations', 2, 'reservationsV2.ts', 'reservationsV2'),
 ];
+const externalDeliveryUsers = serviceRelease(
+  'users',
+  1,
+  'usersV1.ts',
+  'usersV1',
+);
+const externalDeliveryReleases = [
+  ...publicationReleases,
+  externalDeliveryUsers,
+];
 
 const subscriberHistoryV1 = serviceRelease(
   'reservations',
@@ -468,6 +479,13 @@ const fixturePlacements: Readonly<
     releases: lifecycleReleases,
     runner: 'system',
   },
+  'retire-recorded-command': {
+    releases: [
+      serviceRelease('dispatcher', 2, 'dispatcherV2.ts', 'dispatcherV2'),
+      historyRelease,
+    ],
+    runner: 'system',
+  },
   'retire-release-registrations': {
     releases: retirementReleases,
     runner: 'system',
@@ -507,11 +525,11 @@ const fixturePlacements: Readonly<
     runner: 'system',
   },
   'service-external-delivery': {
-    releases: publicationReleases,
+    releases: externalDeliveryReleases,
     runner: 'system',
   },
   'service-external-delivery-disconnect': {
-    releases: publicationReleases,
+    releases: externalDeliveryReleases,
     runner: 'system',
   },
 };
@@ -911,13 +929,17 @@ async function makeFixturePlacement(
   const externalDeliveryOlder = externalDelivery
     ? owners.find(
         ({ release }) =>
-          'serviceVersion' in release && release.serviceVersion === 1,
+          'serviceName' in release &&
+          release.serviceName === 'reservations' &&
+          release.serviceVersion === 1,
       )
     : undefined;
   const externalDeliveryNewer = externalDelivery
     ? owners.find(
         ({ release }) =>
-          'serviceVersion' in release && release.serviceVersion === 2,
+          'serviceName' in release &&
+          release.serviceName === 'reservations' &&
+          release.serviceVersion === 2,
       )
     : undefined;
   if (externalDelivery && (!externalDeliveryOlder || !externalDeliveryNewer)) {
@@ -1081,7 +1103,7 @@ async function makeFixturePlacement(
     owners
       .filter(owner => owner.name !== runnerWorker)
       .map(async owner => {
-        const contents = makeOwnerReleaseEntrypoint({
+        let contents = makeOwnerReleaseEntrypoint({
           frameworkMain: resolve(
             'aggregateName' in owner.release
               ? aggregateOwnerMain
@@ -1095,13 +1117,23 @@ async function makeFixturePlacement(
           host: owner.host,
         });
         const options = ownerOptions(owner);
-        if (owner === externalDeliveryOlder) {
+        const holdUsernameReply =
+          project === 'service-external-delivery-disconnect' &&
+          'serviceName' in owner.release &&
+          owner.release.serviceName === 'users' &&
+          owner.release.serviceVersion === 1;
+        if (owner === externalDeliveryOlder || holdUsernameReply) {
           Object.assign(options.durableObjects, {
             SERVICE_VERSION_REPO: {
               ...workerOptions.durableObjects.SERVICE_VERSION_REPO,
-              className: 'ExternalDeliveryRepo',
+              className: holdUsernameReply
+                ? 'HeldUsernameReplyRepo'
+                : 'ExternalDeliveryRepo',
             },
           });
+        }
+        if (holdUsernameReply) {
+          contents += `\nexport { HeldUsernameReplyRepo } from ${JSON.stringify(externalDeliveryTestWorkers)};`;
         }
         const gameWriter =
           project === 'aggregate-adapter-game-replay' &&
@@ -1126,7 +1158,8 @@ async function makeFixturePlacement(
                   ? `${contents}\nexport { HistoricalActorConnectionTestChain } from ${JSON.stringify(resolve(dirname(configPath), 'actorConnectionTestWorkers.ts'))};`
                   : gameWriter
                     ? `${contents}\nexport { GameReplayWriter } from ${JSON.stringify(resolve(dirname(configPath), 'gameReplayWriter.ts'))};`
-                    : externalDelivery
+                    : owner === externalDeliveryOlder ||
+                        owner === externalDeliveryNewer
                       ? contents +
                         '\n' +
                         `export { ExternalDeliveryControls${owner === externalDeliveryOlder ? ', ExternalDeliveryRepo' : ''} } from ${JSON.stringify(externalDeliveryTestWorkers)};`
@@ -1733,21 +1766,27 @@ async function pinnedServiceWorkers(configPath: string, project: string) {
     },
     r2Buckets: { PINNED_PROVIDER: bucket },
   });
-  const snapshot = JSON.stringify({
-    spec: systemSpec,
-    ownerReleases: [
-      {
-        release: olderRelease,
-        versionId: older,
-        specHash: olderSpec.hash,
-      },
-      {
-        release: newerRelease,
-        versionId: newer,
-        specHash: systemSpec.hash,
-      },
-    ],
-  });
+  const owners = [
+    pinnedOwner(older, olderRelease, olderScript, olderSpec.hash),
+    pinnedOwner(newer, newerRelease, newerScript, systemSpec.hash),
+  ];
+  if (project === 'service-external-delivery-pinned') {
+    const { release, source, exportName } = externalDeliveryUsers;
+    const script = await bundlePinnedOwner({
+      configPath,
+      sourcePath: join(dirname(configPath), source),
+      exportName,
+      release,
+      host: olderHost,
+    });
+    owners.push(pinnedOwner('pinned-users', release, script, olderSpec.hash));
+  }
+  const ownerReleases = owners.map(({ name, bindings }) => ({
+    release: bindings.ZEROSPIN_OWNER_RELEASE,
+    versionId: name,
+    specHash: bindings.ZEROSPIN_SYSTEM_SPEC_HASH,
+  }));
+  const snapshot = JSON.stringify({ spec: systemSpec, ownerReleases });
   return {
     setup: [
       "import { configureServingSystemSpec as configureFixtureSnapshot } from '@zerospin/system-worker/workerConfiguration/workerConfiguration';",
@@ -1788,20 +1827,20 @@ async function pinnedServiceWorkers(configPath: string, project: string) {
       serviceBindings: {
         PINNED_OLDER_OWNER: older,
         PINNED_NEWER_OWNER: newer,
-        [getOwnerReleaseBindingName(olderRelease)]: older,
-        [getOwnerReleaseBindingName(newerRelease)]: newer,
+        ...Object.fromEntries(
+          ownerReleases.map(({ release, versionId }) => [
+            getOwnerReleaseBindingName(release),
+            versionId,
+          ]),
+        ),
       },
-      workers: [
-        pinnedOwner(older, olderRelease, olderScript, olderSpec.hash),
-        pinnedOwner(newer, newerRelease, newerScript, systemSpec.hash),
-      ],
+      workers: owners,
     },
   };
 }
 
 async function bundlePinnedOwner({
   configPath,
-  configFactory,
   sourcePath,
   exportName,
   release,
@@ -1809,7 +1848,6 @@ async function bundlePinnedOwner({
   withOwnerFaults = false,
 }: {
   configPath: string;
-  configFactory?: string;
   sourcePath: string;
   exportName: string;
   release: IOwnerRelease;

@@ -22,6 +22,7 @@ import {
   probeReservationWorkV1,
   recordFailedProbeV1,
   rejectProbeObservation,
+  requestReservationUsername,
 } from './probeReservationWorkV1.ts';
 
 export const reservationsV1 = makeServiceRelease(reservationService, {
@@ -34,6 +35,7 @@ export const reservationsV1 = makeServiceRelease(reservationService, {
   system: {
     createReservation: createReservationV1,
     performReservationWork: performReservationWorkV1,
+    requestReservationUsername,
   },
   extensions: {
     recordReservationObservation: makeServiceContractExtension(
@@ -69,14 +71,16 @@ export const reservationsV1 = makeServiceRelease(reservationService, {
                 payload: {
                   reservationId: 'rsv_sibling',
                   mode: 'held',
+                  userId: null,
                 },
               });
             }
             yield* operations.probe({
               payload: {
                 reservationId,
+                userId: null,
                 mode:
-                  reservationId === 'rsv_42' || reservationId === 'rsv_conflict'
+                  reservationId === 'rsv_conflict'
                     ? 'held'
                     : reservationId === 'rsv_before_ack'
                       ? 'invalid-response'

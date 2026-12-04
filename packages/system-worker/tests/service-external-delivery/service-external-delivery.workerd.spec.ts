@@ -438,10 +438,40 @@ describe('Service version repo invocation', () => {
   });
 
   disconnect(
-    'restarts ServiceChain after a lost enqueue reply, admits 43 while 42 is live, and completes after the caller disconnects',
+    'admits the Users@1 username for 43 before the held lookup for 42 after a disconnect and ServiceChain restart',
     async () => {
       const repo = await getRepo();
       const control = getRepoControl();
+      const users = env.SERVICE_CHAIN.getByName(`sc_${fixture.systemId}/users`);
+      const heldUsernameReplies = async () => {
+        const { objects } = await env.PINNED_PROVIDER.list({
+          prefix: 'held-findUsername/usr_42/',
+          include: ['customMetadata'],
+        });
+        return objects.map(({ key, customMetadata }) => ({
+          key,
+          username: customMetadata?.username,
+        }));
+      };
+      for (const payload of [
+        { userId: 'usr_42', aggregateId: 'rsv_42', username: 'juniper' },
+        { userId: 'usr_43', aggregateId: 'rsv_43', username: 'rowan' },
+      ]) {
+        expect(
+          (
+            await users.executeDirectSystemCommand({
+              command: {
+                kind: 'system',
+                serviceName: 'users',
+                serviceVersion: 1,
+                commandName: 'createUser',
+                contractVersion: 1,
+                payload: JSON.stringify(payload),
+              },
+            })
+          ).result,
+        ).toMatchObject({ success: { result: { _tag: 'Success' } } });
+      }
       const response = await SELF.fetch('https://instance.test', {
         headers: { Upgrade: 'websocket' },
       });
@@ -449,6 +479,7 @@ describe('Service version repo invocation', () => {
       if (!socket) throw new Error('Expected the administrative RPC WebSocket');
       socket.accept();
       let assignment: Parameters<IServiceVersionRepo['enqueueInvocation']>[0];
+      let heldReplies: Awaited<ReturnType<typeof heldUsernameReplies>>;
       try {
         using gateway = newWebSocketRpcSession<ISystemGatewayRpc>(socket);
         using api = await gateway.getSystemApi({ zerospinSecretKey: 'sk_dev' });
@@ -462,12 +493,11 @@ describe('Service version repo invocation', () => {
                   kind: 'system',
                   serviceName: 'reservations',
                   serviceVersion: 1,
-                  commandName: 'performReservationWork',
+                  commandName: 'requestReservationUsername',
                   contractVersion: 1,
                   payload: JSON.stringify({
                     reservationId: 'rsv_42',
-                    mode: 'noop',
-                    expiresAt: 1,
+                    userId: 'usr_42',
                   }),
                 },
               },
@@ -475,11 +505,11 @@ describe('Service version repo invocation', () => {
           }),
         ]);
         try {
-          await expect
-            .poll(() => olderControls().getProbeAttempts(), window)
-            .toMatchObject([
-              { payload: { reservationId: 'rsv_42' }, phase: 'finalizer' },
-            ]);
+          heldReplies = await vi.waitFor(async () => {
+            const replies = await heldUsernameReplies();
+            expect(replies).toMatchObject([{ username: 'juniper' }]);
+            return replies;
+          }, window);
           const pending = await runInDurableObject(source(), ({ db, schema }) =>
             db.select().from(schema.externalOperationOutbox).get(),
           );
@@ -492,9 +522,21 @@ describe('Service version repo invocation', () => {
             parentServiceIndex: pending.parentServiceIndex,
             externalContractName: pending.externalContractName,
             externalContractVersion: pending.externalContractVersion,
-            payload: { reservationId: 'rsv_42', mode: 'held' },
+            payload: Schema.decodeSync(Schema.fromJsonString(Schema.Json))(
+              pending.payload,
+            ),
           };
-          expect(assignment.enqueueIndex).toBe(1);
+          expect(assignment).toMatchObject({
+            parentServiceIndex: 1,
+            enqueueIndex: 1,
+            externalContractName: 'probeReservationWork',
+            externalContractVersion: 1,
+            payload: {
+              reservationId: 'rsv_42',
+              userId: 'usr_42',
+              mode: 'success',
+            },
+          });
           await expect
             .poll(() => control.getEnqueueDeliveries(), window)
             .toContainEqual({
@@ -531,9 +573,7 @@ describe('Service version repo invocation', () => {
         expect(
           await control.getInspectionCount(assignment.externalCommandId),
         ).toBe(afterDisconnect);
-        expect(await olderControls().getProbeAttempts()).toMatchObject([
-          { payload: { reservationId: 'rsv_42' }, phase: 'finalizer' },
-        ]);
+        expect(await heldUsernameReplies()).toEqual(heldReplies);
         await evictDurableObject(source());
         const attemptsBeforeRecovery = (await control.getEnqueueDeliveries())
           .length;
@@ -545,28 +585,16 @@ describe('Service version repo invocation', () => {
                 kind: 'system',
                 serviceName: 'reservations',
                 serviceVersion: 1,
-                commandName: 'performReservationWork',
+                commandName: 'requestReservationUsername',
                 contractVersion: 1,
                 payload: JSON.stringify({
                   reservationId: 'rsv_43',
-                  mode: 'noop',
-                  expiresAt: 1,
+                  userId: 'usr_43',
                 }),
               },
             })
           ).result,
         ).toMatchObject({ success: { result: { _tag: 'Success' } } });
-        expect(
-          (await source().getServiceCommand({ serviceIndex: 3 })).result,
-        ).toMatchObject({
-          success: {
-            payload: JSON.stringify({
-              reservationId: 'rsv_43',
-              observation: 'completed',
-            }),
-            outcome: { result: { _tag: 'Success' } },
-          },
-        });
         const recovered = (await control.getEnqueueDeliveries()).slice(
           attemptsBeforeRecovery,
         );
@@ -578,13 +606,54 @@ describe('Service version repo invocation', () => {
           ({ assignment }) => assignment.enqueueIndex,
         );
         expect(indexes.indexOf(2)).toBeGreaterThan(indexes.lastIndexOf(1));
+        const next = recovered.find(
+          ({ assignment }) => assignment.enqueueIndex === 2,
+        );
+        if (!next) expect.fail('Expected the second lookup assignment');
+        expect(next.assignment).toMatchObject({
+          parentServiceIndex: 2,
+          payload: { reservationId: 'rsv_43', userId: 'usr_43' },
+        });
+        expect(
+          (await source().getServiceCommand({ serviceIndex: 3 })).result,
+        ).toMatchObject({
+          success: {
+            ...release,
+            serviceIndex: 3,
+            id: next.assignment.externalCommandId,
+            commandName: 'completeReservationProbe',
+            payload: JSON.stringify({
+              reservationId: 'rsv_43',
+              observation: 'rowan',
+            }),
+            outcome: { result: { _tag: 'Success' } },
+          },
+        });
         await scheduler.wait(45_000);
         await control.runInvocationAlarm();
         expect(
-          (await olderControls().getProbeAttempts()).filter(
-            ({ payload }) => payload.reservationId === 'rsv_42',
-          ),
-        ).toMatchObject([{ phase: 'finalizer' }]);
+          (await env.SYSTEM_REPO.getByName('system').retireRelease(release))
+            .result,
+        ).toMatchObject({
+          success: {
+            status: 'blocked',
+            release,
+            blockers: expect.arrayContaining([
+              expect.objectContaining({
+                repoType: 'ServiceChain',
+                repoName: chainName,
+                work: expect.arrayContaining([
+                  expect.objectContaining({
+                    step: 'running',
+                    enqueueIndex: 1,
+                    externalCommandId: assignment.externalCommandId,
+                  }),
+                ]),
+              }),
+            ]),
+          },
+        });
+        expect(await heldUsernameReplies()).toEqual(heldReplies);
         expect(
           (await source().getServiceCommand({ serviceIndex: 4 })).result,
         ).toEqual({ _tag: 'Success', success: null });
@@ -592,7 +661,7 @@ describe('Service version repo invocation', () => {
         if (socket.readyState === WebSocket.OPEN) socket.close();
         await Promise.all([
           control.setLostEnqueueReplyIndex(null),
-          env.PINNED_PROVIDER.put('release/rsv_42', 'ready'),
+          env.PINNED_PROVIDER.put('release/findUsername/usr_42', 'ready'),
         ]);
       }
       await expect
@@ -603,10 +672,13 @@ describe('Service version repo invocation', () => {
         )
         .toMatchObject({
           success: {
+            ...release,
+            serviceIndex: 4,
             id: assignment.externalCommandId,
+            commandName: 'completeReservationProbe',
             payload: JSON.stringify({
               reservationId: 'rsv_42',
-              observation: 'completed',
+              observation: 'juniper',
             }),
             outcome: { result: { _tag: 'Success' } },
           },
@@ -619,6 +691,7 @@ describe('Service version repo invocation', () => {
         success: { acknowledgedEnqueueIndex: 2 },
       });
       expect(await olderControls().getProbeAttempts()).toHaveLength(2);
+      expect(await heldUsernameReplies()).toEqual([]);
       expect(
         (await env.PINNED_PROVIDER.list({ prefix: 'provider/rsv_42/1/' }))
           .objects,
@@ -795,6 +868,7 @@ describe('Service version repo invocation', () => {
     expect(await control.readInvocationAlarm()).not.toBeNull();
     expect(await control.getActivationId()).toBe(activationId);
     expect(await olderControls().getProbePayloadBuilds()).toEqual([]);
+    expect(await olderControls().getProbeFailurePayloadBuilds()).toEqual([]);
     await control.setInvocationFault('submission');
     await control.runInvocationAlarm();
     await expect
@@ -811,14 +885,26 @@ describe('Service version repo invocation', () => {
     ).toEqual(payload);
 
     const admit = ServiceChain.prototype.admitExternalContinuation;
-    let admissionFault: 'before' | 'after' | null = 'before';
+    let admissionFault: 'before' | 'after' | 'invalid-index' | null = 'before';
     using admissions = vi
       .spyOn(ServiceChain.prototype, 'admitExternalContinuation')
       .mockImplementation(async function (this: ServiceChain, submission) {
         if (admissionFault === 'before') throw new Error('Chain unavailable');
         const reply = await admit.call(this, submission);
-        if (reply.result._tag === 'Success' && admissionFault === 'after') {
-          throw new Error('Lost admission reply');
+        if (reply.result._tag === 'Success') {
+          expect(reply.result.success.serviceIndex).toBe(2);
+          if (admissionFault === 'after') {
+            throw new Error('Lost admission reply');
+          }
+          if (admissionFault === 'invalid-index') {
+            return {
+              ...reply,
+              result: {
+                ...reply.result,
+                success: { serviceIndex: submission.parentServiceIndex },
+              },
+            };
+          }
         }
         return reply;
       });
@@ -877,10 +963,21 @@ describe('Service version repo invocation', () => {
       )
       .toBe(2);
     await expectChainWork({ step: 'submitting', ...invocation }, registration);
+    admissionFault = 'invalid-index';
+    await recovered.runInvocationAlarm();
+    await expect
+      .poll(() => recovered.readBackgroundErrors(), window)
+      .toContainEqual(
+        expect.stringContaining(
+          'Invalid external continuation acknowledgement: Expected a value greater than 1',
+        ),
+      );
+    expect(await rows()).toEqual(stored);
+    expect(await recovered.readInvocationAlarm()).not.toBeNull();
     admissionFault = null;
     await recovered.runInvocationAlarm();
     await expect.poll(rows, window).toEqual([]);
-    expect(admissions.mock.calls.length).toBeGreaterThanOrEqual(3);
+    expect(admissions.mock.calls.length).toBeGreaterThanOrEqual(4);
     for (const [delivered] of admissions.mock.calls) {
       expect(delivered).toEqual(submission);
     }

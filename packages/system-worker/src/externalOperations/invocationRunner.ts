@@ -6,11 +6,13 @@ import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { IDb, ITx } from '@zerospin/core/drizzle/types';
 import { provideReleaseLayer } from '@zerospin/core/execution/provideReleaseLayer';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
+import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import {
   makeZerospinError,
   mapParseError,
   type IZerospinErrorJson,
 } from '@zerospin/error';
+import type { IRpcEnvelope } from '@zerospin/logger';
 import { makeShapeCodecs } from '@zerospin/shapes';
 import { eq, ne } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
@@ -21,7 +23,7 @@ import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegi
 import { runWorkerPromise } from '../workerConfiguration/workerConfiguration.js';
 
 import { invocationDbConfig } from './invocationDbConfig.js';
-import { InvocationStatus, ExternalCommandId } from './invocationStorage.js';
+import { ExternalCommandId, InvocationStatus } from './invocationStorage.js';
 import { readExternalServiceApi } from './readExternalServiceApi.js';
 import { resolveWorkContract } from './resolveWorkContract.js';
 
@@ -56,11 +58,12 @@ const claimInvocationTx = makeTx('VersionRepo.claimInvocation')(function* (
     .where(position)
     .get();
   if (!claim) return;
-  if (claim.status === 'queued')
+  if (claim.status === 'queued') {
     tx.update(invocationDbConfig.schema.externalInvocations)
       .set({ status: 'running' })
       .where(position)
       .run();
+  }
   return yield* invocationTable.decodeRow(claim);
 });
 
@@ -95,10 +98,11 @@ const requestInvocation = Effect.fn('VersionRepo.requestInvocation')(function* (
   assignment: IAssignment,
 ) {
   const contract = yield* resolveWorkContract(release, assignment);
-  if (!contract.external)
+  if (!contract.external) {
     return yield* makeZerospinError(
       'external-operation-definition-unavailable',
     );
+  }
   const payload = yield* Schema.decodeUnknownEffect(
     makeShapeCodecs(contract.payload).portableCompleteCodec,
   )(assignment.payload, { onExcessProperty: 'error' });
@@ -116,6 +120,7 @@ const requestInvocation = Effect.fn('VersionRepo.requestInvocation')(function* (
 export function makeInvocationRunner<
   WORK extends IAssignment,
   SUBMISSION extends ISubmission,
+  ACKNOWLEDGEMENT,
 >(props: {
   db: IDb;
   recoveryRegistry: IRecoveryRegistry;
@@ -123,15 +128,15 @@ export function makeInvocationRunner<
   getRelease(): IRelease;
   assignment: Schema.Codec<WORK, WORK>;
   submission: Schema.Codec<SUBMISSION, SUBMISSION>;
+  acknowledgementSchema(
+    submission: SUBMISSION,
+  ): Schema.Codec<ACKNOWLEDGEMENT, ACKNOWLEDGEMENT>;
   destination:
     | { serviceName: string; serviceVersion: number }
     | { aggregateName: string; aggregateVersion: number; aggregateId: string };
   admit(
     submission: SUBMISSION,
-  ): Promise<
-    | { _tag: 'Success'; success: unknown }
-    | { _tag: 'Failure'; failure: IZerospinErrorJson }
-  >;
+  ): Promise<IRpcEnvelope<NoInfer<ACKNOWLEDGEMENT>, IZerospinErrorJson>>;
 }) {
   const { db, recoveryRegistry } = props;
   const scheduling = Semaphore.makeUnsafe(1);
@@ -218,10 +223,24 @@ export function makeInvocationRunner<
         submission = Schema.decodeUnknownSync(props.submission)(row.submission);
       }
 
-      const reply = await props.admit(submission);
+      const decodeAcknowledgement = Schema.decodeUnknownEffect(
+        props.acknowledgementSchema(submission),
+        { onExcessProperty: 'error' },
+      );
+      const reply = await Effect.runPromise(
+        readRpcEnvelope(await props.admit(submission)).pipe(
+          Effect.flatMap(decodeAcknowledgement),
+          mapParseError({
+            code: 'external-continuation-acknowledgement-invalid',
+            prefix: 'Invalid external continuation acknowledgement',
+          }),
+          Effect.result,
+        ),
+      );
       if (reply._tag === 'Failure') {
-        if (reply.failure.code !== 'external-continuation-content-conflict')
+        if (reply.failure.code !== 'external-continuation-content-conflict') {
           throw new Error(reply.failure.message);
+        }
         db.update(invocationDbConfig.schema.externalInvocations)
           .set({
             status: 'conflict',
@@ -267,10 +286,12 @@ export function makeInvocationRunner<
           .select()
           .from(invocationDbConfig.schema.externalInvocationProgress)
           .get()?.acknowledgedEnqueueIndex ?? 0;
-      if (work.enqueueIndex <= acknowledgedEnqueueIndex)
+      if (work.enqueueIndex <= acknowledgedEnqueueIndex) {
         return { acknowledgedEnqueueIndex };
-      if (work.enqueueIndex !== acknowledgedEnqueueIndex + 1)
+      }
+      if (work.enqueueIndex !== acknowledgedEnqueueIndex + 1) {
         return yield* makeZerospinError('external-invocation-enqueue-gap');
+      }
       yield* recoveryRegistry.hold(recoveryName);
       yield* enqueueInvocationTx(db, work);
       props.background(run(work.externalCommandId));

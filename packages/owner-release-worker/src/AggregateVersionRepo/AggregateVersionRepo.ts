@@ -29,6 +29,7 @@ import { makeInvocationRunner } from '@zerospin/system-worker/externalOperations
 import {
   AggregateExternalContinuationSchema,
   AggregateInvocation,
+  makeAggregateContinuationAcknowledgementSchema,
 } from '@zerospin/system-worker/externalOperations/invocationStorage';
 import { bindRepoNamespace } from '@zerospin/system-worker/makeDORepo/bindRepoNamespace';
 import {
@@ -158,6 +159,7 @@ export class AggregateVersionRepo
     getRelease: () => this.#getRelease(),
     assignment: AggregateInvocation,
     submission: AggregateExternalContinuationSchema,
+    acknowledgementSchema: makeAggregateContinuationAcknowledgementSchema,
     destination: {
       aggregateName: this.key.aggregateName,
       aggregateVersion: this.key.aggregateVersion,
@@ -167,7 +169,7 @@ export class AggregateVersionRepo
       const chain = await Effect.runPromise(
         getAggregateChain({ key: this.key }),
       );
-      return (await chain.admitExternalContinuation(submission)).result;
+      return chain.admitExternalContinuation(submission);
     },
   });
 

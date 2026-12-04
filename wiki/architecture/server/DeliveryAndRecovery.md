@@ -115,7 +115,8 @@ sequenceDiagram
   Provider-->>Repo: response or failure
   Repo->>Repo: buildExternalContinuation(release, { ...assignment, externalOutcome })
   Repo->>Chain: chain.admitExternalContinuation(submission)
-  Chain-->>Repo: original Aggregate or Service index
+  Chain-->>Repo: original aggregateIndex or serviceIndex
+  Repo->>Repo: verify index follows parent, then delete submission
 ```
 
 ## Annotated workflow steps
@@ -123,17 +124,17 @@ sequenceDiagram
 1. The originating Chain delivers the next contiguous assignment to the pinned release.
    - [`deliver`](../../../packages/system-worker/src/externalOperations/makeInvocationDispatch.ts#L91-L106) — reads and sends the first unacknowledged enqueue index for that release.
 2. The pinned version repo acknowledges durable enqueue and starts that ID independently of other invocations.
-   - [`enqueueInvocation`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L256-L268) — checks the release cursor, commits the invocation and starts it in the background.
+   - [`enqueueInvocation`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L284-L300) — checks the release cursor, commits the invocation and starts it in the background.
 3. Claim the ID and invoke the authored request with the frozen payload and declared Service API methods.
-   - [`requestInvocation`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L88-L103) — selects the exact external declaration and provides its release Layer and pinned read capability.
+   - [`requestInvocation`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L96-L116) — selects the exact external declaration and provides its release Layer and pinned read capability.
 4. `executeExternalRequest` returns the encoded response or request failure with its observation time. An interrupted request leaves recovery pending. The version repo writes the returned outcome before mapping.
    - [`executeExternalRequest`](../../../packages/core/src/contracts/externalExecution/executeExternalRequest.ts#L23-L52) — encodes a usable response, propagates interruption and constructs the observed success or failure.
-   - [`run`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L164-L179) — persists the response or request failure and marks the row observed.
+   - [`run`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L175-L192) — persists the response or request failure and marks the row observed.
 5. Select the registered branch and store the complete ordinary System command and any payload failure.
-   - [`run`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L180-L207) — maps the saved observation, binds the parent position and persists the exact submission.
+   - [`run`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L194-L223) — maps the saved observation, binds the parent position and persists the exact submission.
 6. The pinned version repo calls `admitExternalContinuation` with the stored submission.
-   - [`run`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L208-L228) — sends the saved command and retains a verified content conflict for this ID.
-7. Return the admitted position. The version repo deletes the delivered invocation after acknowledgement.
+   - [`run`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L226-L256) — sends the saved command and retains a verified content conflict for this ID.
+7. AggregateVersionRepo or ServiceVersionRepo validates the returned Chain index against the stored parent before deleting the submission. A malformed reply or a position at or before the parent leaves the exact submission available for recovery.
    - [`AggregateChain.admitExternalContinuation`](../../../packages/system-worker/src/AggregateChain/admitExternalContinuation.ts#L135-L194) — returns the admitted index, recovers an exact duplicate from local or published history and rejects different content.
    - [`ServiceChain.admitExternalContinuation`](../../../packages/system-worker/src/ServiceChain/admitExternalContinuation.ts#L133-L191) — returns the admitted index, recovers an exact duplicate from local or published history and rejects different content.
 

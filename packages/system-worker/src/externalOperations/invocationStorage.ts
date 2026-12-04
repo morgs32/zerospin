@@ -41,6 +41,22 @@ export const AggregateExternalContinuationSchema = Schema.Struct({
   command: RetainedSystemAggregateCommandSchema,
   failure: Schema.NullOr(PublicFailureSchema),
 });
+export function makeServiceContinuationAcknowledgementSchema({
+  parentServiceIndex,
+}: typeof ServiceExternalContinuationSchema.Type) {
+  return Schema.Struct({
+    serviceIndex: Schema.Int.check(Schema.isGreaterThan(parentServiceIndex)),
+  });
+}
+export function makeAggregateContinuationAcknowledgementSchema({
+  parentAggregateIndex,
+}: typeof AggregateExternalContinuationSchema.Type) {
+  return Schema.Struct({
+    aggregateIndex: Schema.Int.check(
+      Schema.isGreaterThan(parentAggregateIndex),
+    ),
+  });
+}
 export type IEnqueueAcknowledgement = { acknowledgedEnqueueIndex: number };
 
 export interface IInvocationInspection<SUBMISSION> {

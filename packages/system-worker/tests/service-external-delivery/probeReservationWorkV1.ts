@@ -11,21 +11,38 @@ import { reservationV1 } from '../declarations/models/reservationV1.ts';
 
 import {
   ExternalProbe,
+  externalProbeFailurePayloadBuilds,
   externalProbePayloadBuilds,
   requestExternalProbe,
 } from './externalProbeControls.ts';
+import { usersV1 } from './usersV1.ts';
 
 export const probeReservationWorkDefinitionV1 = defineServiceExternalContract({
   name: 'probeReservationWork',
   version: 1,
   payload: {
     reservationId: primitives.id({ abbreviation: 'rsv' }),
+    userId: primitives.id({ abbreviation: 'usr', nullable: true }),
     mode: primitives.enum({
       values: ['success', 'failure', 'invalid-response', 'held'],
     }),
   },
   response: Schema.Unknown,
 });
+
+export const requestReservationUsername = makeServiceContractRelease(
+  defineServiceContract('requestReservationUsername'),
+  {
+    version: 1,
+    payload: {
+      reservationId: primitives.id({ abbreviation: 'rsv' }),
+      userId: primitives.id({ abbreviation: 'usr' }),
+    },
+    operations: { probe: probeReservationWorkDefinitionV1.externalOperation },
+    program: ({ operations, payload }) =>
+      operations.probe({ payload: { ...payload, mode: 'success' } }),
+  },
+);
 
 export const completeReservationProbe = makeServiceContractRelease(
   defineServiceContract('completeReservationProbe'),
@@ -41,29 +58,45 @@ export const completeReservationProbe = makeServiceContractRelease(
 export const probeReservationWorkV1 = makeServiceExternalContractRelease(
   probeReservationWorkDefinitionV1,
   {
-    request: Effect.fn(function* ({ payload }) {
+    serviceApis: { users: { release: usersV1, methods: ['findUsername'] } },
+    request: Effect.fn(function* ({ payload, serviceApis }) {
       const { version } = yield* ExternalProbe;
-      return yield* requestExternalProbe(version, payload);
+      const { reservationId, mode, userId } = payload;
+      const response = yield* requestExternalProbe(version, {
+        reservationId,
+        mode,
+      });
+      if (userId === null) return response;
+      return yield* serviceApis.users.findUsername({
+        userId,
+        aggregateId: reservationId,
+      });
     }),
     onSuccess: {
       contract: completeReservationProbe,
-      payload: ({ payload }) => {
+      payload: ({ payload, response }) => {
         externalProbePayloadBuilds.push(payload.reservationId);
         if (payload.reservationId === 'rsv_mapper_failure') {
           throw new Error('Cannot map reservation probe result');
         }
         return {
           reservationId: payload.reservationId,
-          observation: 'completed',
+          observation:
+            payload.userId === null
+              ? 'completed'
+              : Schema.decodeUnknownSync(Schema.String)(response),
         };
       },
     },
     onFailure: {
       contract: completeReservationProbe,
-      payload: ({ payload, failure }) => ({
-        reservationId: payload.reservationId,
-        observation: failure.code,
-      }),
+      payload: ({ payload, failure }) => {
+        externalProbeFailurePayloadBuilds.push(payload.reservationId);
+        return {
+          reservationId: payload.reservationId,
+          observation: failure.code,
+        };
+      },
     },
   },
 );

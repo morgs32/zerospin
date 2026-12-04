@@ -191,18 +191,18 @@ sequenceDiagram
 6. ServiceChain delivers the next contiguous assignment to the pinned release.
    - [`deliver`](../../../packages/system-worker/src/externalOperations/makeInvocationDispatch.ts#L91-L106) — reads and sends the first unacknowledged enqueue index for that release.
 7. ServiceVersionRepo acknowledges durable enqueue and starts that ID independently of other invocations.
-   - [`enqueueInvocation`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L256-L268) — checks the release cursor, commits the invocation and starts it in the background.
+   - [`enqueueInvocation`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L284-L300) — checks the release cursor, commits the invocation and starts it in the background.
 8. Claim the ID and invoke the authored request with the frozen payload and declared Service API methods.
-   - [`requestInvocation`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L88-L103) — selects the exact external declaration and provides its release Layer and pinned read capability.
+   - [`requestInvocation`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L96-L116) — selects the exact external declaration and provides its release Layer and pinned read capability.
 9. Record the external outcome. Recovery uses this observation if execution stops before mapping.
-   - [`run`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L164-L179) — persists the response or request failure and marks the row observed.
+   - [`run`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L175-L192) — persists the response or request failure and marks the row observed.
 10. Select the registered branch and store the complete ordinary System command and any payload failure.
-    - [`run`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L180-L207) — maps the saved observation, binds the parent position and persists the exact submission.
+    - [`run`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L194-L223) — maps the saved observation, binds the parent position and persists the exact submission.
 11. ServiceVersionRepo calls `admitExternalContinuation` with the stored submission.
-    - [`run`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L208-L228) — sends the saved command and retains a verified content conflict for this ID.
+    - [`run`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L226-L256) — sends the saved command and retains a verified content conflict for this ID.
 12. Wake original execution after the admission transaction.
     - [`admitExternalContinuation`](../../../packages/system-worker/src/ServiceChain/admitExternalContinuation.ts#L133-L138) — holds the original outbox producer lease and schedules the wake around admission.
-13. Return the admitted position. The version repo deletes the delivered invocation after acknowledgement.
+13. ServiceVersionRepo deletes the stored submission after validating the returned `serviceIndex` exceeds `parentServiceIndex`. An invalid acknowledgement leaves the submission available for redelivery.
     - [`ServiceChain.admitExternalContinuation`](../../../packages/system-worker/src/ServiceChain/admitExternalContinuation.ts#L133-L191) — returns the admitted index, recovers an exact duplicate from local or published history and rejects different content.
 
 14. Resolve the continuation's emitting Service release and obtain its `ServiceVersionRepo`.

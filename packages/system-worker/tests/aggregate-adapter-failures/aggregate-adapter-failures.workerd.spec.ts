@@ -1374,10 +1374,16 @@ it('holds Aggregate release work from an undelivered assignment through the cont
   const aggregateId = 'acc_follow_on';
   const repoName = `ac_${getInstanceSystemId()}/${aggregateId}/account`;
   const chain = env.AGGREGATE_CHAIN.getByName(repoName);
-  const reconcile = async () =>
-    Effect.runPromise(
-      readRpcEnvelope(await catalog.reconcileReleaseUse(release)),
-    );
+  const retire = async () =>
+    Effect.runPromise(readRpcEnvelope(await catalog.retireRelease(release)));
+  const blocked = { status: 'blocked', release };
+  const owner = {
+    status: 'active',
+    repoType: 'AggregateChain',
+    repoName,
+    release,
+    durableObjectId: chain.id.toString(),
+  };
   const initialEnqueue = Promise.withResolvers<void>();
   const followOnEnqueue = Promise.withResolvers<void>();
   const enqueue = AggregateVersionRepo.prototype.enqueueInvocation;
@@ -1417,55 +1423,68 @@ it('holds Aggregate release work from an undelivered assignment through the cont
     const recovery = { timeout: 5_000 };
     await expect.poll(() => enqueues.mock.calls.length, recovery).toBe(1);
     const first = enqueues.mock.calls[0]![0];
-    const blockers = await reconcile();
-    expect(blockers).toMatchObject([
-      {
-        repoType: 'AggregateChain',
-        repoName,
-        release,
-        durableObjectId: chain.id.toString(),
-        status: 'active',
-        work: [
-          {
-            step: 'assignment-awaiting-enqueue-acknowledgement',
-            aggregateIndex: 1,
-            enqueueIndex: 1,
-            externalCommandId: first.externalCommandId,
-          },
-        ],
-      },
-    ]);
-    const registrationId = blockers[0]!.registrationId;
+    const decision = await retire();
+    expect(decision).toEqual({
+      ...blocked,
+      blockers: [
+        {
+          ...owner,
+          registrationId: expect.any(String),
+          work: [
+            {
+              step: 'assignment-awaiting-enqueue-acknowledgement',
+              aggregateIndex: 1,
+              enqueueIndex: 1,
+              externalCommandId: first.externalCommandId,
+            },
+          ],
+        },
+      ],
+    });
+    const firstBlocker = decision.status === 'blocked' && decision.blockers[0];
+    if (!firstBlocker || !('registrationId' in firstBlocker)) {
+      expect.fail('Expected the AggregateChain registration');
+    }
+    const registration = {
+      ...owner,
+      registrationId: firstBlocker.registrationId,
+    };
     initialEnqueue.resolve();
-    await expect.poll(reconcile, recovery).toMatchObject([
-      {
-        registrationId,
-        work: [
-          {
-            step: 'command-awaiting-outcome',
-            aggregateIndex: 2,
-            commandId: first.externalCommandId,
-          },
-        ],
-      },
-    ]);
+    await expect.poll(retire, recovery).toEqual({
+      ...blocked,
+      blockers: [
+        {
+          ...registration,
+          work: [
+            {
+              step: 'command-awaiting-outcome',
+              aggregateIndex: 2,
+              commandId: first.externalCommandId,
+            },
+          ],
+        },
+      ],
+    });
     evaluateChild.resolve();
     await expect.poll(() => enqueues.mock.calls.length, recovery).toBe(2);
     const next = enqueues.mock.calls[1]![0];
     expect(next.externalCommandId).not.toBe(first.externalCommandId);
-    expect(await reconcile()).toMatchObject([
-      {
-        registrationId,
-        work: [
-          {
-            step: 'assignment-awaiting-enqueue-acknowledgement',
-            aggregateIndex: 2,
-            enqueueIndex: 2,
-            externalCommandId: next.externalCommandId,
-          },
-        ],
-      },
-    ]);
+    expect(await retire()).toEqual({
+      ...blocked,
+      blockers: [
+        {
+          ...registration,
+          work: [
+            {
+              step: 'assignment-awaiting-enqueue-acknowledgement',
+              aggregateIndex: 2,
+              enqueueIndex: 2,
+              externalCommandId: next.externalCommandId,
+            },
+          ],
+        },
+      ],
+    });
     followOnEnqueue.resolve();
     await expect
       .poll(
@@ -1480,7 +1499,7 @@ it('holds Aggregate release work from an undelivered assignment through the cont
           outcome: { result: { _tag: 'Success' } },
         },
       });
-    await expect.poll(reconcile, recovery).toEqual([]);
+    await expect.poll(retire, recovery).toEqual({ status: 'retired', release });
   } finally {
     initialEnqueue.resolve();
     evaluateChild.resolve();
@@ -2113,6 +2132,89 @@ describe('Aggregate external operation outbox', () => {
           success: { acknowledgedEnqueueIndex: 1, invocation: null },
         });
     }
+  });
+
+  it('retains and resends the Aggregate submission when its acknowledgement names the parent index', async () => {
+    const destination = {
+      aggregateName: 'account',
+      aggregateVersion: 1,
+      aggregateId: original.aggregateId,
+    };
+    const repo = await Effect.runPromise(
+      getAggregateVersionRepo({
+        key: { ...destination, systemId: getInstanceSystemId() },
+      }),
+    );
+    const admit = AggregateChain.prototype.admitExternalContinuation;
+    const admittedIndexes: number[] = [];
+    const releaseRetry = Promise.withResolvers<void>();
+    using admissions = vi
+      .spyOn(AggregateChain.prototype, 'admitExternalContinuation')
+      .mockImplementation(async function (this: AggregateChain, submission) {
+        const reply = await admit.call(this, submission);
+        if (reply.result._tag === 'Failure') return reply;
+        admittedIndexes.push(reply.result.success.aggregateIndex);
+        if (admittedIndexes.length === 1) {
+          return {
+            ...reply,
+            result: {
+              ...reply.result,
+              success: { aggregateIndex: submission.parentAggregateIndex },
+            },
+          };
+        }
+        await releaseRetry.promise;
+        return reply;
+      });
+    const recovery = { timeout: 5_000 };
+    let externalCommandId: string;
+    try {
+      expect(
+        (
+          await source.admitDirectSystemCommand({
+            command: {
+              kind: 'system',
+              ...destination,
+              commandName: 'requestProbe',
+              contractVersion: 1,
+              payload: JSON.stringify({ reservationId: 'rsv_probe' }),
+            },
+          })
+        ).result,
+      ).toMatchObject({ _tag: 'Success', success: { aggregateIndex: 1 } });
+      await expect.poll(() => admittedIndexes, recovery).toEqual([2, 2]);
+      const submission = admissions.mock.calls[0]![0];
+      externalCommandId = submission.command.id;
+      expect(submission.parentAggregateIndex).toBe(1);
+      expect(admissions.mock.calls[1]).toEqual([submission]);
+      const { invocation } = await Effect.runPromise(
+        readRpcEnvelope(await repo.inspectInvocation(externalCommandId)),
+      );
+      expect(invocation?.status).toBe('submitting');
+      expect(invocation?.submission).toEqual(submission);
+    } finally {
+      releaseRetry.resolve();
+    }
+    await expect
+      .poll(
+        async () => (await repo.inspectInvocation(externalCommandId)).result,
+        recovery,
+      )
+      .toEqual({
+        _tag: 'Success',
+        success: { acknowledgedEnqueueIndex: 1, invocation: null },
+      });
+    expect(
+      (await source.getAggregateCommand({ aggregateIndex: 2 })).result,
+    ).toMatchObject({
+      success: { id: externalCommandId },
+    });
+    expect(
+      (await source.getAggregateCommand({ aggregateIndex: 3 })).result,
+    ).toEqual({
+      _tag: 'Success',
+      success: null,
+    });
   });
 
   describe('release retirement', () => {

@@ -13,6 +13,7 @@ import {
 import { type IRpcEnvelope } from '@zerospin/logger';
 import { makeInvocationRunner } from '@zerospin/system-worker/externalOperations/invocationRunner';
 import {
+  makeServiceContinuationAcknowledgementSchema,
   ServiceExternalContinuationSchema,
   ServiceInvocation,
 } from '@zerospin/system-worker/externalOperations/invocationStorage';
@@ -149,13 +150,14 @@ export class ServiceVersionRepo
     getRelease: () => this.#getRelease(),
     assignment: ServiceInvocation,
     submission: ServiceExternalContinuationSchema,
+    acknowledgementSchema: makeServiceContinuationAcknowledgementSchema,
     destination: {
       serviceName: this.key.serviceName,
       serviceVersion: this.key.serviceVersion,
     },
     admit: async submission => {
       const chain = await Effect.runPromise(getServiceChain({ key: this.key }));
-      return (await chain.admitExternalContinuation(submission)).result;
+      return chain.admitExternalContinuation(submission);
     },
   });
 

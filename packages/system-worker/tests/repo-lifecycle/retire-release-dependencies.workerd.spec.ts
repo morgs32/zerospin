@@ -172,6 +172,47 @@ it('observes a new extension committed during Chain inspection and keeps its pin
   });
 });
 
+it('keeps the Bookings v1 command pin when the catalog first accepts Reservations v2', async () => {
+  const catalog = exports.SystemRepo.getByName('system');
+  const initialWithBookings = makeSystemSpec({
+    system: makeSystem({
+      ...system,
+      services: {
+        ...system.services,
+        reservations: {
+          releases: { 1: system.services.reservations.releases[1] },
+        },
+        bookings: { releases: { 1: bookingsV1 } },
+      },
+    }),
+  });
+  const reservationsV2 = { serviceName: 'reservations', serviceVersion: 2 };
+  expect(
+    (await catalog.registerSystemSpec({ spec: initialWithBookings })).result
+      ._tag,
+  ).toBe('Success');
+  expect((await catalog.getAcceptedSystemSpec(reservationsV2)).result).toEqual({
+    _tag: 'Success',
+    success: null,
+  });
+  expect((await catalog.retireRelease(reservations)).result).toEqual(
+    blockedByBooking,
+  );
+
+  expect(
+    (await catalog.registerSystemSpec({ spec: withBookings })).result._tag,
+  ).toBe('Success');
+  expect(
+    (await catalog.getAcceptedSystemSpec(reservationsV2)).result,
+  ).toMatchObject({
+    _tag: 'Success',
+    success: { hash: withBookings.hash },
+  });
+  expect((await catalog.retireRelease(reservations)).result).toEqual(
+    blockedByBooking,
+  );
+});
+
 it('rejects an extension whose destination retires between deployment preflight and catalog acceptance', async () => {
   const catalog = exports.SystemRepo.getByName('system');
   expect(

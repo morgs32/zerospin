@@ -24,10 +24,12 @@ export const externalProbeLayer = (version: number) =>
 
 export const externalProbeAttempts: IExternalProbeAttempt[] = [];
 export const externalProbePayloadBuilds: string[] = [];
+export const externalProbeFailurePayloadBuilds: string[] = [];
 
 export const resetExternalProbeControls = () => {
   externalProbeAttempts.length = 0;
   externalProbePayloadBuilds.length = 0;
+  externalProbeFailurePayloadBuilds.length = 0;
 };
 
 export const requestExternalProbe = (
@@ -75,9 +77,15 @@ export const requestExternalProbe = (
           attempt.phase = 'finalizer';
           if (payload.mode === 'held') {
             const key = 'release/' + payload.reservationId;
+            const deadline = Date.now() + 70_000;
             while (
               !(yield* Effect.promise(() => env.PINNED_PROVIDER.get(key)))
             ) {
+              if (Date.now() >= deadline) {
+                return yield* Effect.die(
+                  new Error('Timed out waiting for ' + key),
+                );
+              }
               yield* Effect.promise(() => scheduler.wait(100));
             }
           }
