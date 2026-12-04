@@ -43,6 +43,7 @@ export const runHarnessExternal = Effect.fn('systemHarness.runExternal')(
           external: work.contract.external,
           payload,
           readServiceApi: props.readServiceApi,
+          deadline: Date.now() + work.contract.external.timeoutMs,
         }),
       ),
     );

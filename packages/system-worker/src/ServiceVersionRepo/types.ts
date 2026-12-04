@@ -10,6 +10,11 @@ import type { IZerospinErrorJson } from '@zerospin/error';
 import type { IRpcEnvelope } from '@zerospin/logger';
 import type { RpcTarget } from 'cloudflare:workers';
 
+import type {
+  ServiceInvocation,
+  IEnqueueAcknowledgement,
+  IInvocationInspection,
+} from '../externalOperations/invocationStorage.js';
 import type { IFanoutDelivery } from '../makeFanoutQueue/makeFanoutQueue.js';
 import type {
   IResourceBranchCursor,
@@ -38,6 +43,12 @@ export interface IServiceOriginalCommandReceiver {
 
 /** Shared native RPC surface of the Service release's materialization. */
 export interface IServiceVersionRepo {
+  inspectInvocation(
+    externalCommandId: string,
+  ): Promise<IRpcEnvelope<IInvocationInspection, IZerospinErrorJson>>;
+  enqueueInvocation(
+    input: typeof ServiceInvocation.Type,
+  ): Promise<IRpcEnvelope<IEnqueueAcknowledgement, IZerospinErrorJson>>;
   inspectPinnedReads(
     registrationId: string,
   ): Promise<

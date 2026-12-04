@@ -483,7 +483,7 @@ it.each([
         .toArray();
       storage.kv.delete(storageKey);
       if (storageKey === SYSTEM_WORKER_STORAGE_LAYOUT_KEY) {
-        storage.kv.put('foreground-external-attempt-storage', true);
+        storage.kv.put(storageKey, 'pinned-external-invocations-v1');
       }
       if (storageKey === AGGREGATE_BRANCH_STORAGE_KEY) {
         storage.kv.put('aggregate-branch-resource-paging', true);
@@ -510,7 +510,11 @@ it.each([
           .exec('SELECT sql FROM sqlite_schema ORDER BY name')
           .toArray(),
       ).toEqual(schema);
-      expect(storage.kv.get(storageKey)).toBeUndefined();
+      expect(storage.kv.get(storageKey)).toBe(
+        storageKey === SYSTEM_WORKER_STORAGE_LAYOUT_KEY
+          ? 'pinned-external-invocations-v1'
+          : undefined,
+      );
       const aggregate = {
         aggregateName: 'account',
         aggregateId: 'still-serving',

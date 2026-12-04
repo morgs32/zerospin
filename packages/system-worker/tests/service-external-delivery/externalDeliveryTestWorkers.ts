@@ -67,6 +67,23 @@ export class ExternalDeliveryRepo extends ServiceVersionRepo {
   readonly #activation = crypto.randomUUID();
 
   #holdParentEvaluation = false;
+  readonly #backgroundErrors: string[] = [];
+
+  constructor(...args: ConstructorParameters<typeof ServiceVersionRepo>) {
+    super(...args);
+    const waitUntil = this.ctx.waitUntil.bind(this.ctx);
+    this.ctx.waitUntil = promise =>
+      waitUntil(
+        promise.catch(error => {
+          this.#backgroundErrors.push(String(error));
+          throw error;
+        }),
+      );
+  }
+
+  readBackgroundErrors() {
+    return this.#backgroundErrors;
+  }
 
   holdParentEvaluation(hold: boolean) {
     this.#holdParentEvaluation = hold;
@@ -81,6 +98,30 @@ export class ExternalDeliveryRepo extends ServiceVersionRepo {
 
   getActivationId() {
     return this.#activation;
+  }
+
+  setInvocationFault(boundary: 'claim' | 'outcome' | 'submission' | null) {
+    this.db.run(sql`DROP TRIGGER IF EXISTS fixture_invocation_fault`);
+    if (boundary === null) return;
+    const operation = {
+      claim:
+        "BEFORE UPDATE OF status ON externalInvocations WHEN OLD.status = 'queued' AND NEW.status = 'running'",
+      outcome:
+        "BEFORE UPDATE OF externalOutcome ON externalInvocations WHEN NEW.status = 'observed'",
+      submission:
+        "BEFORE UPDATE OF submission ON externalInvocations WHEN NEW.status = 'submitting'",
+    }[boundary];
+    this.db.run(
+      sql`CREATE TRIGGER fixture_invocation_fault ${sql.raw(operation)} BEGIN SELECT RAISE(ABORT, 'fixture-invocation-fault'); END`,
+    );
+  }
+
+  runInvocationAlarm() {
+    return this.alarm();
+  }
+
+  readInvocationAlarm() {
+    return this.ctx.storage.getAlarm();
   }
 
   setObservationCommitFault(enabled: boolean) {

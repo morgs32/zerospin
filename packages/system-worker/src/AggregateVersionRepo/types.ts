@@ -11,6 +11,11 @@ import type { RpcTarget } from 'cloudflare:workers';
 
 import type { IAdmittedAggregateCommand } from '../AggregateChain/types.js';
 import type { IEvaluatedAggregateCommand } from '../AggregateVersionChain/evaluatedAggregateCommand.js';
+import type {
+  AggregateInvocation,
+  IEnqueueAcknowledgement,
+  IInvocationInspection,
+} from '../externalOperations/invocationStorage.js';
 import type { IFanoutDelivery } from '../makeFanoutQueue/makeFanoutQueue.js';
 import type {
   IResourceBranchCursor,
@@ -28,6 +33,12 @@ export type IAggregateOriginalCommandSubscriber = RpcTarget & {
 
 /** Native RPC surface of the Aggregate release's materialization. */
 export interface IAggregateVersionRepo {
+  inspectInvocation(
+    externalCommandId: string,
+  ): Promise<IRpcEnvelope<IInvocationInspection, IZerospinErrorJson>>;
+  enqueueInvocation(
+    input: typeof AggregateInvocation.Type,
+  ): Promise<IRpcEnvelope<IEnqueueAcknowledgement, IZerospinErrorJson>>;
   inspectPinnedReads(
     registrationId: string,
   ): Promise<

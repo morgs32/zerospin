@@ -1,17 +1,13 @@
-import { RetainedSystemAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { IDb, ITx } from '@zerospin/core/drizzle/types';
-import {
-  makeZerospinError,
-  mapParseError,
-  PublicFailureSchema,
-} from '@zerospin/error';
+import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
 import { findPublishedExternalCommand } from '../externalOperations/evaluateForegroundCommand.js';
+import { AggregateExternalContinuationSchema } from '../externalOperations/invocationStorage.js';
 import { getEmittingSystemSpec } from '../ownerOperations/getEmittingSystemSpec.js';
 
 import { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
@@ -19,11 +15,6 @@ import { appendAggregateCommand } from './appendAggregateCommand.js';
 import { readAdmittedAggregateCommand } from './readAdmittedAggregateCommand.js';
 import type { IAdmittedAggregateCommand } from './types.js';
 
-const AggregateExternalContinuationSchema = Schema.Struct({
-  parentAggregateIndex: Schema.Int.check(Schema.isGreaterThan(0)),
-  command: RetainedSystemAggregateCommandSchema,
-  failure: Schema.NullOr(PublicFailureSchema),
-});
 export type IAggregateExternalContinuation =
   typeof AggregateExternalContinuationSchema.Type;
 

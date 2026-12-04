@@ -18,6 +18,7 @@ import { System } from '@zerospin/core/system/System';
 import { ContractError, makeZerospinError } from '@zerospin/error';
 import * as shapeIds from '@zerospin/shapes';
 import { primitives } from '@zerospin/shapes';
+import { getAggregateVersionRepo } from '@zerospin/system-worker/AggregateVersionRepo/getAggregateVersionRepo';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import {
   abortAllDurableObjects,
@@ -1917,6 +1918,73 @@ describe('Aggregate external operation outbox', () => {
     );
     await runDurableObjectAlarm(source);
     await runInDurableObject(source, (_, { storage }) => storage.deleteAlarm());
+  });
+
+  it('delivers a version repo invocation to its addressed Aggregate instance and release', async () => {
+    const key = {
+      systemId: getInstanceSystemId(),
+      aggregateName: 'account',
+      aggregateId: 'acc_external',
+      aggregateVersion: 1,
+    };
+    const repo = await Effect.runPromise(getAggregateVersionRepo({ key }));
+    const assigned = {
+      parentAggregateIndex: 1,
+      enqueueIndex: 1,
+      externalCommandId: 'cmd_aggregate_invocation' as const,
+      externalContractName: 'probeAggregateReservationWork',
+      externalContractVersion: 1,
+      payload: { reservationId: 'rsv_aggregate_invocation', finalizer: false },
+    };
+    await runInDurableObject(source, ({ db, schema }) =>
+      config.managedRuntime.runPromise(
+        makeTx('fixture.prepareAggregateInvocation')(function* (
+          tx: ITx<typeof aggregateChainDbConfig>,
+        ) {
+          yield* appendAggregateCommand(tx, original);
+          tx.insert(schema.externalOperationOutbox)
+            .values({
+              externalCommandId: assigned.externalCommandId,
+              parentAggregateIndex: 1,
+              aggregateVersion: 1,
+              externalContractName: assigned.externalContractName,
+              externalContractVersion: 1,
+              payload: JSON.stringify(assigned.payload),
+              timeoutMs: 30_000,
+              foreground: true,
+              attemptDeadline: Date.now() + 60_000,
+            })
+            .run();
+        })(db),
+      ),
+    );
+    expect((await repo.enqueueInvocation(assigned)).result).toEqual({
+      _tag: 'Success',
+      success: { acknowledgedEnqueueIndex: 1 },
+    });
+    await expect
+      .poll(
+        async () =>
+          (await source.getAggregateCommand({ aggregateIndex: 2 })).result,
+        { timeout: 5_000 },
+      )
+      .toMatchObject({
+        success: {
+          aggregateName: 'account',
+          aggregateId: 'acc_external',
+          aggregateVersion: 1,
+          id: assigned.externalCommandId,
+          commandName: 'recordAggregateProbe',
+          payload: JSON.stringify({
+            reservationId: 'rsv_aggregate_invocation',
+            observation: 'completed',
+          }),
+        },
+      });
+    expect((await repo.enqueueInvocation(assigned)).result).toEqual({
+      _tag: 'Success',
+      success: { acknowledgedEnqueueIndex: 1 },
+    });
   });
 
   it('admits an external continuation once and compares its original mapper failure after compaction', async () => {

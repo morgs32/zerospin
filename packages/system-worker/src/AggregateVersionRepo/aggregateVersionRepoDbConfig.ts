@@ -2,6 +2,7 @@ import { makeDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbCon
 import { makeTable, primitives, type IAnyTables } from '@zerospin/shapes';
 
 import { evaluatedAggregateCommandShape } from '../AggregateVersionChain/evaluatedAggregateCommand.js';
+import { invocationDbConfig } from '../externalOperations/invocationDbConfig.js';
 import { resourceBranchDbConfig } from '../resourceBranch/resourceBranch.js';
 
 export const aggregateVersionRepoDbConfig = makeDbConfig({
@@ -15,6 +16,7 @@ export const aggregateVersionRepoDbConfig = makeDbConfig({
       },
     }),
     ...resourceBranchDbConfig.tables,
+    ...invocationDbConfig.tables,
     aggregateVersionChainOutbox: makeTable({
       name: 'aggregateVersionChainOutbox',
       shape: evaluatedAggregateCommandShape,

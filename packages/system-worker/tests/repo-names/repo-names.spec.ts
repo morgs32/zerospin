@@ -238,7 +238,7 @@ it('places Repo namespaces on the configured System, owner and Agent Workers', a
         ...(environment === 'production'
           ? {
               ZEROSPIN_SYSTEM_SPEC_HASH: '',
-              ZEROSPIN_STORAGE_LAYOUT: 'pinned-external-invocations-v1',
+              ZEROSPIN_STORAGE_LAYOUT: 'pinned-external-invocations-v2',
             }
           : {}),
       });

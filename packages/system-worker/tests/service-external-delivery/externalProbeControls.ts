@@ -7,7 +7,7 @@ import * as Layer from 'effect/Layer';
 
 type IExternalProbePayload = {
   reservationId: `rsv_${string}`;
-  mode: 'success' | 'failure' | 'invalid-response' | 'timeout';
+  mode: 'success' | 'failure' | 'invalid-response' | 'timeout' | 'held';
   finalizer: boolean;
 };
 type IExternalProbeControl = {
@@ -72,8 +72,21 @@ export const requestExternalProbe = (
     externalProbeControls.push(control);
     return Effect.gen(function* () {
       if ('ZEROSPIN_OWNER_RELEASE' in env) {
+        if (payload.reservationId === 'rsv_repeat_write') {
+          yield* Effect.promise(() =>
+            env.PINNED_PROVIDER.put(
+              'reservation/' + payload.reservationId,
+              JSON.stringify(payload),
+            ),
+          );
+        }
         const key = `provider/${payload.reservationId}/${contractVersion}/${crypto.randomUUID()}`;
         yield* Effect.promise(() => env.PINNED_PROVIDER.put(key, ''));
+      }
+      if (payload.mode === 'held') {
+        const key = 'release/' + payload.reservationId;
+        while (!(yield* Effect.promise(() => env.PINNED_PROVIDER.get(key))))
+          yield* Effect.promise(() => scheduler.wait(100));
       }
       if (payload.mode === 'timeout') yield* Effect.never;
       if (payload.mode === 'failure') {

@@ -665,6 +665,24 @@
     "./InstanceWorker": {
       "types": "./InstanceWorker.d.ts",
       "default": "./dist/InstanceWorker.mjs"
+    },
+    "./externalOperations/invocationDbConfig": {
+      "types": "./dist/externalOperations/invocationDbConfig.d.ts",
+      "workerd": "./src/externalOperations/invocationDbConfig.ts",
+      "import": "./src/externalOperations/invocationDbConfig.ts",
+      "default": "./src/externalOperations/invocationDbConfig.ts"
+    },
+    "./externalOperations/invocationStorage": {
+      "types": "./dist/externalOperations/invocationStorage.d.ts",
+      "workerd": "./src/externalOperations/invocationStorage.ts",
+      "import": "./src/externalOperations/invocationStorage.ts",
+      "default": "./src/externalOperations/invocationStorage.ts"
+    },
+    "./externalOperations/invocationRunner": {
+      "types": "./dist/externalOperations/invocationRunner.d.ts",
+      "workerd": "./src/externalOperations/invocationRunner.ts",
+      "import": "./src/externalOperations/invocationRunner.ts",
+      "default": "./src/externalOperations/invocationRunner.ts"
     }
   },
   "scripts": {

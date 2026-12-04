@@ -17,12 +17,13 @@ import { env } from 'cloudflare:workers';
 import { getTableName, sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import {
   getServiceVersionArchive,
   getServiceVersionChain,
 } from '../../src/ownerOperations/releaseRepoNamespaces.ts';
+import { ServiceChain } from '../../src/ServiceChain/ServiceChain.ts';
 import { getServiceVersionRepo } from '../../src/ServiceVersionRepo/getServiceVersionRepo.ts';
 import type { IServiceVersionRepo } from '../../src/ServiceVersionRepo/types.ts';
 import { reservationV1 } from '../declarations/models/reservationV1.ts';
@@ -129,6 +130,303 @@ afterEach(async () => {
   await resetControls();
   vi.restoreAllMocks();
   await reset();
+});
+
+describe('Service version repo invocation', () => {
+  const window = { timeout: 5_000 };
+
+  function probe(
+    enqueueIndex: number,
+    reservationId: string,
+    mode: 'success' | 'failure' | 'held',
+  ) {
+    return {
+      enqueueIndex,
+      externalCommandId: `cmd_invocation_${enqueueIndex}` as const,
+      externalContractName: 'probeReservationWork',
+      externalContractVersion: 1,
+      parentServiceIndex: 1,
+      payload: { reservationId, mode, finalizer: false },
+    };
+  }
+
+  const source = () =>
+    env.SERVICE_CHAIN.getByName(`sc_${getInstanceSystemId()}/reservations`);
+
+  // The Chain handoff is implemented separately. Give its admission callback the assignments it owns.
+  async function retainAssignments(...assignments: ReturnType<typeof probe>[]) {
+    await runInDurableObject(source(), ({ db, schema }) => {
+      db.insert(schema.externalOperationOutbox)
+        .values(
+          assignments.map(assigned => ({
+            externalCommandId: assigned.externalCommandId,
+            externalContractName: assigned.externalContractName,
+            externalContractVersion: assigned.externalContractVersion,
+            parentServiceIndex: assigned.parentServiceIndex,
+            serviceVersion: 1,
+            payload: JSON.stringify(assigned.payload),
+            timeoutMs: 30_000,
+            foreground: true,
+            attemptDeadline: Date.now() + 120_000,
+          })),
+        )
+        .run();
+    });
+  }
+
+  beforeEach(async () => {
+    expect(
+      (
+        await source().executeDirectSystemCommand({
+          command: {
+            kind: 'system',
+            serviceName: 'reservations',
+            serviceVersion: 1,
+            commandName: 'createReservation',
+            contractVersion: 1,
+            payload: JSON.stringify({
+              reservationId: 'rsv_parent',
+              expiresAt: 1,
+            }),
+          },
+        })
+      ).result._tag,
+    ).toBe('Success');
+  });
+
+  it('keeps one live provider call for 45 seconds and admits the next completion first', async () => {
+    const repo = await getRepo();
+    const control = getRepoControl();
+    const slow = probe(1, 'rsv_42', 'held');
+    const fast = probe(2, 'rsv_43', 'success');
+    await retainAssignments(slow, fast);
+    expect((await repo.enqueueInvocation(fast)).result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'external-invocation-enqueue-gap' },
+    });
+    expect((await repo.enqueueInvocation(slow)).result).toEqual({
+      _tag: 'Success',
+      success: { acknowledgedEnqueueIndex: 1 },
+    });
+    await expect
+      .poll(() => olderControls().getProbeAttempts(), window)
+      .toMatchObject([{ payload: slow.payload, finished: false }]);
+    try {
+      expect((await repo.enqueueInvocation(fast)).result).toEqual({
+        _tag: 'Success',
+        success: { acknowledgedEnqueueIndex: 2 },
+      });
+      await expect
+        .poll(
+          async () =>
+            (await source().getServiceCommand({ serviceIndex: 2 })).result,
+          window,
+        )
+        .toMatchObject({ success: { id: fast.externalCommandId } });
+      await scheduler.wait(45_000);
+      await control.runInvocationAlarm();
+      expect((await repo.enqueueInvocation(slow)).result).toEqual({
+        _tag: 'Success',
+        success: { acknowledgedEnqueueIndex: 2 },
+      });
+      expect(
+        (await olderControls().getProbeAttempts()).filter(
+          attempt => attempt.payload.reservationId === 'rsv_42',
+        ),
+      ).toMatchObject([{ finished: false }]);
+    } finally {
+      await env.PINNED_PROVIDER.put('release/rsv_42', 'ready');
+    }
+    await expect
+      .poll(
+        async () =>
+          (await source().getServiceCommand({ serviceIndex: 3 })).result,
+        window,
+      )
+      .toMatchObject({
+        success: {
+          id: slow.externalCommandId,
+          payload: JSON.stringify({
+            reservationId: 'rsv_42',
+            observation: 'completed',
+          }),
+        },
+      });
+    await expect
+      .poll(() => getRepoRows(repo, 'externalInvocations'), window)
+      .toEqual([]);
+    expect((await repo.enqueueInvocation(slow)).result).toEqual({
+      _tag: 'Success',
+      success: { acknowledgedEnqueueIndex: 2 },
+    });
+    expect(await olderControls().getProbeAttempts()).toHaveLength(2);
+  }, 70_000);
+
+  it('recovers the durable phase and resends the exact continuation after a lost acknowledgement', async () => {
+    const repo = await getRepo();
+    const control = getRepoControl();
+    const write = probe(1, 'rsv_repeat_write', 'success');
+    const rows = () => getRepoRows(repo, 'externalInvocations');
+    const providerCalls = () => olderControls().getProbeAttempts();
+    await retainAssignments(write);
+    const activationId = await control.getActivationId();
+    await control.setInvocationFault('claim');
+    expect((await repo.enqueueInvocation(write)).result._tag).toBe('Success');
+    await expect
+      .poll(rows, window)
+      .toMatchObject([
+        { status: 'queued', externalCommandId: write.externalCommandId },
+      ]);
+    expect(await providerCalls()).toEqual([]);
+    await control.setInvocationFault('outcome');
+    const errorsBeforeOutcome = (await control.readBackgroundErrors()).length;
+    await control.runInvocationAlarm();
+    await expect
+      .poll(async () => (await control.readBackgroundErrors()).length, window)
+      .toBeGreaterThan(errorsBeforeOutcome);
+    await expect
+      .poll(rows, window)
+      .toMatchObject([
+        { status: 'running', externalOutcome: null, submission: null },
+      ]);
+    expect(await control.readInvocationAlarm()).not.toBeNull();
+    expect(await control.getActivationId()).toBe(activationId);
+    expect(await olderControls().getProbePayloadBuilds()).toEqual([]);
+    await control.setInvocationFault('submission');
+    await control.runInvocationAlarm();
+    await expect
+      .poll(rows, window)
+      .toMatchObject([{ status: 'observed', submission: null }]);
+    const calls = await providerCalls();
+    expect(calls.length).toBeGreaterThanOrEqual(2);
+    for (const call of calls) expect(call.payload).toEqual(write.payload);
+    expect(
+      await (
+        await env.PINNED_PROVIDER.get('reservation/rsv_repeat_write')
+      )?.json(),
+    ).toEqual(write.payload);
+
+    const admit = ServiceChain.prototype.admitExternalContinuation;
+    let loseReply = true;
+    using admissions = vi
+      .spyOn(ServiceChain.prototype, 'admitExternalContinuation')
+      .mockImplementation(async function (this: ServiceChain, submission) {
+        const reply = await admit.call(this, submission);
+        if (reply.result._tag === 'Success' && loseReply)
+          throw new Error('Lost admission reply');
+        return reply;
+      });
+    await control.setInvocationFault(null);
+    await control.runInvocationAlarm();
+    await expect
+      .poll(() => control.readBackgroundErrors(), window)
+      .toEqual(
+        expect.arrayContaining([
+          expect.stringContaining('Lost admission reply'),
+        ]),
+      );
+    const stored = await rows();
+    expect(stored).toMatchObject([{ status: 'submitting' }]);
+    const builds = await olderControls().getProbePayloadBuilds();
+    const admitted = (await source().getServiceCommand({ serviceIndex: 2 }))
+      .result;
+    expect(admitted).toMatchObject({
+      success: {
+        id: write.externalCommandId,
+        payload: JSON.stringify({
+          reservationId: 'rsv_repeat_write',
+          observation: 'completed',
+        }),
+      },
+    });
+    loseReply = false;
+    await control.runInvocationAlarm();
+    await expect.poll(rows, window).toEqual([]);
+    expect(admissions.mock.calls.length).toBeGreaterThanOrEqual(2);
+    for (const [submission] of admissions.mock.calls)
+      expect(submission).toEqual(admissions.mock.calls[0]?.[0]);
+    expect(await rows()).toEqual([]);
+    expect(await providerCalls()).toEqual(calls);
+    expect(await olderControls().getProbePayloadBuilds()).toEqual(builds);
+    expect(
+      (await source().getServiceCommand({ serviceIndex: 2 })).result,
+    ).toMatchObject({ success: { id: write.externalCommandId } });
+    expect(
+      (await source().getServiceCommand({ serviceIndex: 3 })).result,
+    ).toEqual({ _tag: 'Success', success: null });
+  });
+
+  it('keeps a conflicting submission while an independent provider failure reaches its declared mapper', async () => {
+    const repo = await getRepo();
+    const conflict = probe(1, 'rsv_conflict', 'success');
+    const refused = probe(2, 'rsv_refused', 'failure');
+    await retainAssignments(conflict, refused);
+    const original = await source().admitExternalContinuation({
+      parentServiceIndex: 1,
+      failure: null,
+      command: {
+        kind: 'system',
+        serviceName: 'reservations',
+        serviceVersion: 1,
+        commandName: 'completeReservationProbe',
+        contractVersion: 1,
+        id: conflict.externalCommandId,
+        payload: JSON.stringify({
+          reservationId: 'rsv_conflict',
+          observation: 'different content',
+        }),
+      },
+    });
+    expect(original.result).toMatchObject({ success: { serviceIndex: 2 } });
+    expect((await repo.enqueueInvocation(conflict)).result._tag).toBe(
+      'Success',
+    );
+    const rows = () => getRepoRows(repo, 'externalInvocations');
+    await expect
+      .poll(rows, window)
+      .toMatchObject([
+        { status: 'conflict', externalCommandId: conflict.externalCommandId },
+      ]);
+    const [retained] = await rows();
+    expect(retained?.submission).toBeTruthy();
+    expect(
+      (await repo.inspectInvocation(conflict.externalCommandId)).result,
+    ).toMatchObject({
+      success: {
+        invocation: {
+          status: 'conflict',
+          conflict: {
+            code: 'external-continuation-content-conflict',
+            extra: {
+              serviceName: 'reservations',
+              serviceVersion: 1,
+              externalCommandId: conflict.externalCommandId,
+              serviceIndex: 2,
+            },
+          },
+        },
+      },
+    });
+    expect((await repo.enqueueInvocation(refused)).result._tag).toBe('Success');
+    await expect
+      .poll(
+        async () =>
+          (await source().getServiceCommand({ serviceIndex: 3 })).result,
+        window,
+      )
+      .toMatchObject({
+        success: {
+          id: refused.externalCommandId,
+          payload: JSON.stringify({
+            reservationId: 'rsv_refused',
+            observation: 'external-request-failed',
+          }),
+        },
+      });
+    await getRepoControl().runInvocationAlarm();
+    expect(await rows()).toEqual([retained]);
+    expect(await olderControls().getProbeAttempts()).toHaveLength(2);
+  });
 });
 
 it('admits an external continuation once and compares its original mapper failure after compaction', async () => {

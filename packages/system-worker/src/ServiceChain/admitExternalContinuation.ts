@@ -1,17 +1,13 @@
-import { RetainedSystemServiceCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { IDb, ITx } from '@zerospin/core/drizzle/types';
-import {
-  makeZerospinError,
-  mapParseError,
-  PublicFailureSchema,
-} from '@zerospin/error';
+import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
 import { findPublishedExternalCommand } from '../externalOperations/evaluateForegroundCommand.js';
+import { ServiceExternalContinuationSchema } from '../externalOperations/invocationStorage.js';
 import { getEmittingSystemSpec } from '../ownerOperations/getEmittingSystemSpec.js';
 
 import { appendServiceCommand } from './appendServiceCommand.js';
@@ -19,11 +15,6 @@ import { readServiceCommandOccurrence } from './readServiceCommandOccurrence.js'
 import { serviceChainDbConfig } from './serviceChainDbConfig.js';
 import type { IServiceCommandOccurrence } from './types.js';
 
-const ServiceExternalContinuationSchema = Schema.Struct({
-  parentServiceIndex: Schema.Int.check(Schema.isGreaterThan(0)),
-  command: RetainedSystemServiceCommandSchema,
-  failure: Schema.NullOr(PublicFailureSchema),
-});
 export type IServiceExternalContinuation =
   typeof ServiceExternalContinuationSchema.Type;
 

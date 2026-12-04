@@ -11,6 +11,11 @@ import {
   type IZerospinErrorJson,
 } from '@zerospin/error';
 import { type IRpcEnvelope } from '@zerospin/logger';
+import { makeInvocationRunner } from '@zerospin/system-worker/externalOperations/invocationRunner';
+import {
+  ServiceInvocation,
+  ServiceExternalContinuationSchema,
+} from '@zerospin/system-worker/externalOperations/invocationStorage';
 import { bindRepoNamespace } from '@zerospin/system-worker/makeDORepo/bindRepoNamespace';
 import {
   type IFanoutDelivery,
@@ -137,11 +142,43 @@ export class ServiceVersionRepo
     );
   }
 
+  readonly #invocations = makeInvocationRunner({
+    db: this.db,
+    recoveryRegistry: this.recoveryRegistry,
+    background: promise => this.ctx.waitUntil(promise),
+    getRelease: () => this.#getRelease(),
+    assignment: ServiceInvocation,
+    submission: ServiceExternalContinuationSchema,
+    destination: {
+      serviceName: this.key.serviceName,
+      serviceVersion: this.key.serviceVersion,
+    },
+    admit: async submission => {
+      const chain = await Effect.runPromise(getServiceChain({ key: this.key }));
+      return (await chain.admitExternalContinuation(submission)).result;
+    },
+  });
+
+  inspectInvocation(externalCommandId: string) {
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      this.#invocations
+        .inspectInvocation(externalCommandId)
+        .pipe(makeWorkerRpcEnvelope),
+    );
+  }
+
+  enqueueInvocation(input: typeof ServiceInvocation.Type) {
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      this.#invocations.enqueueInvocation(input).pipe(makeWorkerRpcEnvelope),
+    );
+  }
+
   readonly #execution = Semaphore.makeUnsafe(1);
 
   override onRepoStartup() {
     return initializeServiceBranch(this.db, this.ctx.storage, this.key).pipe(
       Effect.andThen(catchupMaterialization({ repo: this, key: this.key })),
+      Effect.andThen(this.#invocations.recover),
       Effect.ensuring(this.#serviceVersionChainOutbox.wake().pipe(Effect.exit)),
     );
   }
@@ -397,8 +434,7 @@ export class ServiceVersionRepo
     );
   }
 
-  /** Issue this materialization’s declared read capability. */
-  getReleaseApi(methods?: readonly string[]) {
+  #getRelease() {
     const { serviceName, serviceVersion } = this.key;
     const release =
       requireAuthoredWorkerConfig().system.services[serviceName]?.releases[
@@ -409,6 +445,12 @@ export class ServiceVersionRepo
         `Unknown Service release: ${serviceName}@${serviceVersion}`,
       );
     }
+    return release;
+  }
+
+  /** Issue this materialization’s declared read capability. */
+  getReleaseApi(methods?: readonly string[]) {
+    const release = this.#getRelease();
     return makeReleaseApi({
       pinnedReads: this.#pinnedReads,
       methods,

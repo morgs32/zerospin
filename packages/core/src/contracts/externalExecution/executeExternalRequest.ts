@@ -10,7 +10,7 @@ import {
 
 import { encodeExternalResponse } from './encodeExternalResponse.ts';
 
-/** Execute the authored request within its timeout and encode a usable response. */
+/** Execute the authored request and encode a usable response. */
 export const executeExternalRequest = Effect.fn('executeExternalRequest')(
   function* <SERVICES>(props: {
     external: IExternalContractDefinition<SERVICES>;
@@ -20,13 +20,10 @@ export const executeExternalRequest = Effect.fn('executeExternalRequest')(
   }) {
     const { external, payload } = props;
     const remaining =
-      props.deadline === undefined
-        ? external.timeoutMs
-        : props.deadline - Date.now();
-    if (remaining <= 0) {
+      props.deadline === undefined ? undefined : props.deadline - Date.now();
+    if (remaining !== undefined && remaining <= 0)
       return yield* makeZerospinError('external-attempt-expired');
-    }
-    const response = yield* runAuthoredCallback({
+    const request = runAuthoredCallback({
       program: Effect.suspend(() =>
         external.request({
           payload,
@@ -37,10 +34,10 @@ export const executeExternalRequest = Effect.fn('executeExternalRequest')(
         }),
       ),
       code: 'external-request-failed',
-    }).pipe(
-      // Timeout interrupts and awaits request finalizers before outcome recording.
-      Effect.timeout(remaining),
-    );
+    });
+    const response = yield* remaining === undefined
+      ? request
+      : Effect.timeout(request, remaining);
     return yield* encodeExternalResponse(external.response, response);
   },
 );
