@@ -4,7 +4,6 @@ import {
 } from '@zerospin/core/contracts/CommandSchema';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
-import { getCommandPayloadFailure } from '@zerospin/system-worker/getCommandPayloadFailure';
 import { ServiceChains } from '@zerospin/system-worker/repoServices/ServiceChains';
 import type { IServiceCommandOccurrence } from '@zerospin/system-worker/ServiceChain/types';
 import { env } from 'cloudflare:workers';
@@ -71,10 +70,7 @@ export const validateCommandIdentity = Effect.fn(
     );
   if (
     !isEqual(yield* decodeInput(retained), yield* decodeInput(input)) ||
-    !isEqual(
-      getCommandPayloadFailure(retained),
-      getCommandPayloadFailure(input),
-    )
+    !isEqual(retained.payloadFailure, input.payloadFailure)
   ) {
     return yield* makeZerospinError('service-command-identity-mismatch');
   }

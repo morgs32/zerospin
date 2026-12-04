@@ -138,7 +138,7 @@ export const serviceChainDbConfig = makeDbConfig({
           abbreviation: 'cmd',
           unique: true,
         }),
-        originCommandId: primitives.text(),
+        parentServiceIndex: primitives.integer(),
         serviceVersion: primitives.integer(),
         externalOutcome: primitives.json({
           schema: ExternalOutcomeSchema,

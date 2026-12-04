@@ -89,10 +89,14 @@ sources:
 ---
 
 AggregateVersionArchive and ServiceVersionArchive retain complete evaluated
-commands with their admitted input, original release, `outcome`, operations,
+commands with their admitted input, original `payloadFailure` when a continuation mapper failed, original release, `outcome`, operations,
 `dispositionChainHash` and global position. AggregateVersionChain routes reads and
 writes through its Archive directory and owns the published head.
 ServiceVersionChain publishes a local suffix and archives it independently.
+After compaction, `AggregateChain.admitExternalContinuation` and
+`ServiceChain.admitExternalContinuation` search published commands after the supplied
+parent index. An identical command and mapper failure recover the original Chain
+index. A content conflict reports the original release, command ID and index.
 
 [Canonical History Handoff](./CanonicalHistoryHandoff.md) governs when an
 admission Chain can adopt a published prefix.

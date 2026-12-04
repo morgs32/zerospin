@@ -47,11 +47,7 @@ export function recordOriginalCommandOutcomeTx(
       throw makeZerospinError('service-original-receipt-identity-mismatch');
     }
     const input = readServiceCommandOccurrence(row, key);
-    const {
-      outcome: originalOutcome,
-      payloadFailure,
-      ...admittedInput
-    } = input;
+    const { outcome: originalOutcome, ...admittedInput } = input;
     const {
       outcome: _evaluatedOutcome,
       operations: _operations,
@@ -75,9 +71,9 @@ export function recordOriginalCommandOutcomeTx(
     }
     if (
       command.payload === null &&
-      (payloadFailure === undefined ||
+      (input.payloadFailure === undefined ||
         command.outcome.result._tag !== 'Failure' ||
-        !isEqual(command.outcome.result.failure, payloadFailure))
+        !isEqual(command.outcome.result.failure, input.payloadFailure))
     ) {
       throw makeZerospinError('service-original-output-mismatch');
     }
@@ -100,7 +96,6 @@ export function recordOriginalCommandOutcomeTx(
     tx.update(commands)
       .set({
         foreground: false,
-        payloadFailure: null,
         outcome: Schema.encodeSync(Schema.fromJsonString(CommandOutcomeSchema))(
           command.outcome,
         ),
@@ -151,7 +146,7 @@ export function recordOriginalCommandOutcomeTx(
             externalContractName,
             externalContractVersion,
             payload,
-            originCommandId: input.id,
+            parentServiceIndex: input.serviceIndex,
             foreground: row.foreground,
             timeoutMs: operation.timeoutMs,
             attemptDeadline: row.foreground

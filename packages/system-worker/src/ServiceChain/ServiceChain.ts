@@ -85,6 +85,10 @@ import {
 import { acknowledgeServiceBranch } from './acknowledgeServiceBranch.js';
 import { admitCommandContinuation } from './admitCommandContinuation.js';
 import { admitDirectSystemServiceCommandTx } from './admitDirectSystemServiceCommandTx.js';
+import {
+  admitExternalContinuation,
+  type IServiceExternalContinuation,
+} from './admitExternalContinuation.js';
 import { admitFromServiceNode } from './admitFromServiceNode/admitFromServiceNode.js';
 import {
   admitFromAggregateChainTx,
@@ -903,6 +907,21 @@ export class ServiceChain
       this.#admitDirectSystemCommand(props.command, false).pipe(effect =>
         makeWorkerRpcEnvelope(effect),
       ),
+    );
+  }
+
+  async admitExternalContinuation(
+    submission: IServiceExternalContinuation,
+  ): Promise<IRpcEnvelope<{ serviceIndex: number }, IZerospinErrorJson>> {
+    return runWorkerPromise(
+      admitExternalContinuation({
+        db: this.db,
+        key: this.key,
+        submission,
+        producerLease: this.#executeCommandOutbox.producerLease,
+        wake: () => this.#executeCommandOutbox.wake(),
+        readPage: page => this.#readReplayPage(page),
+      }).pipe(Effect.scoped, effect => makeWorkerRpcEnvelope(effect)),
     );
   }
 

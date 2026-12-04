@@ -131,6 +131,120 @@ afterEach(async () => {
   await reset();
 });
 
+it('admits an external continuation once and compares its original mapper failure after compaction', async () => {
+  const source = env.SERVICE_CHAIN.getByName(
+    `sc_${getInstanceSystemId()}/reservations`,
+  );
+  expect(
+    (
+      await source.executeDirectSystemCommand({
+        command: {
+          kind: 'system',
+          serviceName: 'reservations',
+          serviceVersion: 1,
+          commandName: 'createReservation',
+          contractVersion: 1,
+          payload: JSON.stringify({
+            reservationId: 'rsv_redelivery',
+            expiresAt: 1,
+          }),
+        },
+      })
+    ).result._tag,
+  ).toBe('Success');
+  const command = {
+    id: 'cmd_failed_continuation',
+    kind: 'system',
+    serviceName: 'reservations',
+    serviceVersion: 1,
+    commandName: 'recordReservationObservation',
+    contractVersion: 1,
+    payload: null,
+  } as const;
+  const failure = {
+    _tag: 'ZerospinError',
+    code: 'external-continuation-payload-failed',
+    message: 'Mapping failed',
+    status: null,
+    extra: null,
+  } as const;
+  const submission = { parentServiceIndex: 1, command, failure };
+  await runInDurableObject(source, ({ db, schema }) => {
+    db.insert(schema.externalOperationOutbox)
+      .values({
+        externalCommandId: command.id,
+        parentServiceIndex: 1,
+        serviceVersion: 1,
+        externalContractName: 'recordReservationWork',
+        externalContractVersion: 1,
+        payload: '{}',
+        timeoutMs: 30_000,
+        foreground: true,
+        attemptDeadline: Date.now() + 60_000,
+      })
+      .run();
+    db.run(
+      sql`CREATE TRIGGER hold_child_outcome BEFORE UPDATE OF outcome ON commands WHEN OLD.id = 'cmd_failed_continuation' BEGIN SELECT RAISE(ABORT, 'hold-child-outcome'); END`,
+    );
+  });
+  expect(
+    (
+      await source.admitExternalContinuation({
+        ...submission,
+        parentServiceIndex: 7,
+      })
+    ).result,
+  ).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'external-continuation-assignment-mismatch' },
+  });
+  expect((await source.admitExternalContinuation(submission)).result).toEqual({
+    _tag: 'Success',
+    success: { serviceIndex: 2 },
+  });
+  for (const history of ['retained', 'published']) {
+    if (history === 'published') {
+      await runInDurableObject(source, ({ db }) => {
+        db.run(sql`DROP TRIGGER hold_child_outcome`);
+      });
+      expect((await source.executeCommandsThrough(2)).result._tag).toBe(
+        'Success',
+      );
+      await expect
+        .poll(() =>
+          runInDurableObject(
+            source,
+            ({ db, schema }) =>
+              db.select().from(schema.finalizedPosition).get()
+                ?.compactedThroughIndex,
+          ),
+        )
+        .toBe(2);
+    }
+    expect((await source.admitExternalContinuation(submission)).result).toEqual(
+      { _tag: 'Success', success: { serviceIndex: 2 } },
+    );
+    for (const changed of [
+      { ...submission, failure: { ...failure, message: 'Different' } },
+      { ...submission, command: { ...command, contractVersion: 2 } },
+    ]) {
+      expect(
+        (await source.admitExternalContinuation(changed)).result,
+      ).toMatchObject({
+        _tag: 'Failure',
+        failure: {
+          code: 'external-continuation-content-conflict',
+          extra: {
+            serviceIndex: 2,
+            serviceVersion: 1,
+            externalCommandId: command.id,
+          },
+        },
+      });
+    }
+  }
+});
+
 it('evaluates the original and each external descendant before the foreground call returns', async () => {
   const source = env.SERVICE_CHAIN.getByName(
     `sc_${getInstanceSystemId()}/reservations`,
@@ -378,7 +492,7 @@ it('preserves a recovery wake for appends during a batch and skips a live foregr
           externalCommandId: 'cmd_foreground',
           externalContractName: 'probeReservationWork',
           externalContractVersion: 1,
-          originCommandId: 'cmd_disconnected',
+          parentServiceIndex: 1,
           serviceVersion: 1,
           timeoutMs: 500,
           foreground: true,
@@ -393,7 +507,7 @@ it('preserves a recovery wake for appends during a batch and skips a live foregr
           externalCommandId: 'cmd_held',
           externalContractName: 'probeReservationWork',
           externalContractVersion: 1,
-          originCommandId: 'cmd_before_alarm',
+          parentServiceIndex: 1,
           serviceVersion: 1,
           timeoutMs: 60_000,
           payload: JSON.stringify({
@@ -462,7 +576,7 @@ it('retries uncertain errors and timeouts under the same child IDs without recor
           externalContractVersion: 1,
           serviceVersion: 1,
           timeoutMs: 350,
-          originCommandId: 'cmd_parent',
+          parentServiceIndex: 1,
           payload: JSON.stringify({ reservationId: `rsv_uncertain_${mode}` }),
         })
         .run();
@@ -520,7 +634,7 @@ it('advances past a full batch of blocked continuation admissions', async () => 
           externalContractVersion: 1,
           serviceVersion: 1,
           timeoutMs: 500,
-          originCommandId: 'cmd_parent',
+          parentServiceIndex: 1,
           payload: JSON.stringify({ reservationId: `rsv_batch_${i}` }),
           externalOutcome: JSON.stringify({
             _tag: 'Success',
@@ -561,7 +675,7 @@ it('records the ordinary continuation refusal as its own outcome', async () => {
         externalContractVersion: 1,
         serviceVersion: 1,
         timeoutMs: 500,
-        originCommandId: 'cmd_external_failure_parent',
+        parentServiceIndex: 1,
         payload: JSON.stringify({ reservationId: 'rsv_external_failure' }),
       })
       .run();
@@ -613,7 +727,7 @@ it('recovers an invalid mapped payload without repeating its request or mapper',
         externalContractVersion: 1,
         serviceVersion: 1,
         timeoutMs: 500,
-        originCommandId: 'cmd_external_parent',
+        parentServiceIndex: 1,
         payload: JSON.stringify({
           reservationId,
           mode: 'success',
@@ -708,7 +822,7 @@ it('settles independent requests after finalizers and retries retained observati
             externalContractVersion: version,
             serviceVersion: version,
             timeoutMs: 500,
-            originCommandId: 'cmd_external_parent',
+            parentServiceIndex: 1,
             payload: JSON.stringify({
               reservationId: `rsv_external_${version}`,
               mode: 'success',
@@ -861,7 +975,7 @@ it('records request, response and timeout failures at the attempt deadline', asy
             externalContractVersion: 1,
             serviceVersion: 1,
             timeoutMs: 500,
-            originCommandId: 'cmd_external_parent',
+            parentServiceIndex: 1,
             payload: JSON.stringify({
               reservationId: `rsv_external_${mode}`,
               mode,
@@ -941,7 +1055,7 @@ it('retains unavailable exact release, contract and payload without falling back
         externalContractVersion: 1,
         serviceVersion: 3,
         timeoutMs: 500,
-        originCommandId: 'cmd_external_parent',
+        parentServiceIndex: 1,
         payload: JSON.stringify({
           reservationId: 'rsv_external_exact',
           mode: 'success',
@@ -1176,7 +1290,7 @@ it('recovers an authored external request across original receipt, observation a
           timeoutMs: external.timeoutMs,
           foreground: false,
           attemptDeadline: null,
-          originCommandId: original.id,
+          parentServiceIndex: 1,
           serviceVersion: 1,
           externalOutcome: null,
           continuationFailure: null,
@@ -1217,7 +1331,7 @@ it('recovers an authored external request across original receipt, observation a
           timeoutMs: external.timeoutMs,
           foreground: false,
           attemptDeadline: null,
-          originCommandId: original.id,
+          parentServiceIndex: 1,
           serviceVersion: 1,
           externalOutcome: expect.any(String),
           continuationFailure: null,
@@ -1533,7 +1647,7 @@ test.skipIf(env.PINNED_OLDER_SERVICE_REPO === undefined)(
             externalContractVersion: 2,
             serviceVersion: 2,
             timeoutMs: 500,
-            originCommandId: 'cmd_pinned_parent',
+            parentServiceIndex: 1,
             payload: JSON.stringify({ reservationId, mode, finalizer: false }),
           })
           .run();

@@ -2,7 +2,7 @@ import { mapParseError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
 import { recordResourceChanges } from '@zerospin/system-worker/resourceBranch/resourceBranch';
 import {
-  encodeServiceCommandProvenance,
+  encodeServiceEvaluatedCommandRow,
   type IEvaluatedServiceCommand,
 } from '@zerospin/system-worker/ServiceVersionChain/evaluatedServiceCommand';
 
@@ -18,7 +18,7 @@ export const retainEvaluatedCommandTx = makeFn(
   command: IEvaluatedServiceCommand,
 ) {
   const row = yield* serviceVersionRepoDbConfig.tables.serviceVersionChainOutbox
-    .encodeRow({ ...command, ...encodeServiceCommandProvenance(command) })
+    .encodeRow(encodeServiceEvaluatedCommandRow(command))
     .pipe(
       mapParseError({
         code: 'service-final-encode-failed',

@@ -3,7 +3,6 @@ import type { IResourceDbConfig, ITx } from '@zerospin/core/drizzle/types';
 import type { IAnyModels } from '@zerospin/core/models/types';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
-import { getCommandPayloadFailure } from '@zerospin/system-worker/getCommandPayloadFailure';
 import type { IServiceCommandOccurrence } from '@zerospin/system-worker/ServiceChain/types';
 import * as Clock from 'effect/Clock';
 import * as Schema from 'effect/Schema';
@@ -62,12 +61,9 @@ export const readServiceOccurrenceTx = makeFn(
   if (finalizedAt === undefined) {
     return yield* makeZerospinError('service-replay-command-pending');
   }
-  const { payloadFailure: _payloadFailure, ...sourceCommand } =
-    decodedSourceCommand;
   return {
-    command: { ...sourceCommand, outcome: null },
+    command: { ...decodedSourceCommand, outcome: null },
     materializationHead,
     finalizedAt,
-    payloadFailure: getCommandPayloadFailure(decodedSourceCommand),
   };
 });

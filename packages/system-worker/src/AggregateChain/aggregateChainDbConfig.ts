@@ -133,7 +133,7 @@ export const aggregateChainDbConfig = makeDbConfig({
           abbreviation: 'cmd',
           unique: true,
         }),
-        originCommandId: primitives.text(),
+        parentAggregateIndex: primitives.integer(),
         aggregateVersion: primitives.integer(),
         externalOutcome: primitives.json({
           schema: ExternalOutcomeSchema,

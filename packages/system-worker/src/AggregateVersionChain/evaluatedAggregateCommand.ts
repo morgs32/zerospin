@@ -2,6 +2,7 @@ import { CommandOutcomeSchema } from '@zerospin/core/contracts/CommandOutcomeSch
 import { RetainedAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { EncodedOperationSchema } from '@zerospin/core/contracts/encodeAppliedOperation';
 import type { IAggregateCommand } from '@zerospin/core/contracts/types';
+import { PublicFailureSchema } from '@zerospin/error';
 import { primitives } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
@@ -36,6 +37,7 @@ export const EvaluatedAggregateCommandSchema =
           Schema.isInt(),
           Schema.isGreaterThan(0),
         ),
+        payloadFailure: Schema.optionalKey(PublicFailureSchema),
         outcome: CommandOutcomeSchema,
         dispositionChainHash: Schema.String.check(
           Schema.isPattern(/^[a-f0-9]{64}$/u),
@@ -45,8 +47,10 @@ export const EvaluatedAggregateCommandSchema =
     ),
   ).check(
     Schema.makeFilter(command =>
-      command.payload !== null ||
-      (command.outcome.result._tag === 'Failure' &&
+      (command.payload !== null && command.payloadFailure === undefined) ||
+      (command.payload === null &&
+        command.payloadFailure !== undefined &&
+        command.outcome.result._tag === 'Failure' &&
         command.operations.length === 0)
         ? undefined
         : 'A command with a missing payload must retain a failure with no operations',
@@ -78,6 +82,10 @@ export const evaluatedAggregateCommandShape = {
   nodeId: primitives.text({ nullable: true }),
   sessionName: primitives.text({ nullable: true }),
   pushIndex: primitives.integer({ nullable: true }),
+  payloadFailure: primitives.json({
+    schema: PublicFailureSchema,
+    nullable: true,
+  }),
   outcome: primitives.json({ schema: CommandOutcomeSchema }),
   dispositionChainHash: primitives.text(),
   operations: primitives.json({
@@ -97,6 +105,17 @@ export function encodeAggregateCommandProvenance(command: IAggregateCommand) {
     nodeId: command.kind === 'actor' ? command.nodeId : null,
     sessionName: command.kind === 'actor' ? command.sessionName : null,
     pushIndex: command.kind === 'actor' ? command.pushIndex : null,
+  };
+}
+
+/** Encode the complete admitted input with its release-local evaluation. */
+export function encodeAggregateEvaluatedCommandRow(
+  command: IEvaluatedAggregateCommand,
+) {
+  return {
+    ...command,
+    ...encodeAggregateCommandProvenance(command),
+    payloadFailure: command.payloadFailure ?? null,
   };
 }
 
@@ -175,6 +194,9 @@ export function decodeAggregateEvaluatedCommandRow(
       )({
         ...command,
         aggregateIndex: row.aggregateIndex,
+        ...(row.payloadFailure === null
+          ? {}
+          : { payloadFailure: row.payloadFailure }),
         outcome: row.outcome,
         dispositionChainHash: row.dispositionChainHash,
         operations: row.operations,

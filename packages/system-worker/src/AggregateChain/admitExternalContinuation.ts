@@ -1,0 +1,166 @@
+import { RetainedSystemAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
+import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
+import type { IDb, ITx } from '@zerospin/core/drizzle/types';
+import {
+  makeZerospinError,
+  mapParseError,
+  PublicFailureSchema,
+} from '@zerospin/error';
+import { eq } from 'drizzle-orm';
+import * as Effect from 'effect/Effect';
+import * as Schema from 'effect/Schema';
+import { isEqual } from 'es-toolkit';
+
+import { findPublishedExternalCommand } from '../externalOperations/evaluateForegroundCommand.js';
+import { getEmittingSystemSpec } from '../ownerOperations/getEmittingSystemSpec.js';
+
+import { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
+import { appendAggregateCommand } from './appendAggregateCommand.js';
+import { readAdmittedAggregateCommand } from './readAdmittedAggregateCommand.js';
+import type { IAdmittedAggregateCommand } from './types.js';
+
+const AggregateExternalContinuationSchema = Schema.Struct({
+  parentAggregateIndex: Schema.Int.check(Schema.isGreaterThan(0)),
+  command: RetainedSystemAggregateCommandSchema,
+  failure: Schema.NullOr(PublicFailureSchema),
+});
+export type IAggregateExternalContinuation =
+  typeof AggregateExternalContinuationSchema.Type;
+
+const { externalOperationOutbox, commands, commandProgress } =
+  aggregateChainDbConfig.schema;
+
+/** The pending assignment and its admitted child change ownership in one commit. */
+const admitPendingContinuationTx = makeTx(
+  'AggregateChain.admitPendingContinuation',
+)(function* (
+  tx: ITx<typeof aggregateChainDbConfig>,
+  submission: IAggregateExternalContinuation,
+) {
+  const { command, failure } = submission;
+  const position = eq(externalOperationOutbox.externalCommandId, command.id);
+  const pending = tx
+    .select()
+    .from(externalOperationOutbox)
+    .where(position)
+    .get();
+  if (pending === undefined) return;
+  const admitted = yield* appendAggregateCommand(tx, command, failure);
+  tx.delete(externalOperationOutbox).where(position).run();
+  return { aggregateIndex: admitted.aggregateIndex };
+});
+
+export const admitExternalContinuation = Effect.fn(
+  'AggregateChain.admitExternalContinuation',
+)(function* <E, R>(props: {
+  db: IDb<typeof aggregateChainDbConfig>;
+  key: { systemId: string; aggregateName: string; aggregateId: string };
+  submission: IAggregateExternalContinuation;
+  producerLease: Effect.Effect<unknown, E, R>;
+  wake: () => Effect.Effect<unknown, E, R>;
+  readPage: (page: {
+    afterIndex: number;
+    maxIndex: number;
+  }) => Effect.Effect<
+    { rows: readonly { row: IAdmittedAggregateCommand; index: number }[] },
+    E,
+    R
+  >;
+}) {
+  const { db, key } = props;
+  const submission = yield* Schema.decodeUnknownEffect(
+    Schema.toType(AggregateExternalContinuationSchema),
+  )(props.submission, { onExcessProperty: 'error' }).pipe(
+    mapParseError({
+      code: 'external-continuation-invalid',
+      prefix: 'Invalid external continuation',
+    }),
+  );
+  const { command, failure, parentAggregateIndex } = submission;
+  const pending = db
+    .select()
+    .from(externalOperationOutbox)
+    .where(eq(externalOperationOutbox.externalCommandId, command.id))
+    .get();
+  if (pending !== undefined) {
+    if (
+      command.aggregateName !== key.aggregateName ||
+      command.aggregateId !== key.aggregateId ||
+      pending.aggregateVersion !== command.aggregateVersion ||
+      pending.parentAggregateIndex !== parentAggregateIndex
+    ) {
+      return yield* makeZerospinError(
+        'external-continuation-assignment-mismatch',
+      );
+    }
+    const spec = yield* getEmittingSystemSpec({
+      aggregateName: key.aggregateName,
+      aggregateVersion: pending.aggregateVersion,
+    });
+    const owner = spec.aggregates[key.aggregateName];
+    const contract =
+      owner?.contractVersions[pending.externalContractName]?.[
+        pending.externalContractVersion
+      ]?.external;
+    if (
+      owner?.releases[pending.aggregateVersion]?.external[
+        pending.externalContractName
+      ] !== pending.externalContractVersion ||
+      contract === undefined ||
+      ![contract.onSuccess, contract.onFailure].some(
+        branch =>
+          branch.commandName === command.commandName &&
+          branch.version === command.contractVersion,
+      )
+    ) {
+      return yield* makeZerospinError(
+        'external-continuation-assignment-mismatch',
+      );
+    }
+    yield* props.producerLease;
+    const admitted = yield* admitPendingContinuationTx(db, submission).pipe(
+      Effect.ensuring(props.wake().pipe(Effect.exit)),
+    );
+    if (admitted !== undefined) return admitted;
+  }
+  const row = db
+    .select()
+    .from(commands)
+    .where(eq(commands.id, command.id))
+    .get();
+  const retained =
+    row === undefined
+      ? yield* findPublishedExternalCommand(
+          command.id,
+          parentAggregateIndex,
+          db.select().from(commandProgress).get()?.compactedThroughIndex ?? 0,
+          props.readPage,
+        )
+      : readAdmittedAggregateCommand(row, key);
+  const {
+    aggregateIndex,
+    outcome: _outcome,
+    payloadFailure,
+    ...retainedCommand
+  } = retained;
+  if (aggregateIndex <= parentAggregateIndex)
+    return yield* makeZerospinError(
+      'external-continuation-assignment-mismatch',
+    );
+  if (
+    !isEqual(command, retainedCommand) ||
+    !isEqual(failure, payloadFailure ?? null)
+  ) {
+    return yield* makeZerospinError({
+      code: 'external-continuation-content-conflict',
+      extra: {
+        aggregateName: retainedCommand.aggregateName,
+        aggregateVersion: retainedCommand.aggregateVersion,
+        aggregateId: retainedCommand.aggregateId,
+        externalCommandId: command.id,
+        aggregateIndex,
+      },
+    });
+  }
+  return { aggregateIndex };
+});

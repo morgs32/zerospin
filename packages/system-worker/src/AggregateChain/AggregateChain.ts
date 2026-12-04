@@ -92,6 +92,10 @@ import { acknowledgeAggregateBranch } from './acknowledgeAggregateBranch/acknowl
 import { admitAggregateAgentCommandTx } from './admitAggregateAgentCommandTx.js';
 import { admitCommandContinuation } from './admitCommandContinuation.js';
 import { admitDirectSystemAggregateCommandTx } from './admitDirectSystemAggregateCommandTx.js';
+import {
+  admitExternalContinuation,
+  type IAggregateExternalContinuation,
+} from './admitExternalContinuation.js';
 import { admitFromAggregateNode } from './admitFromAggregateNode/admitFromAggregateNode.js';
 import {
   admitFromAggregateChainTx,
@@ -971,6 +975,21 @@ export class AggregateChain
       this.#admitDirectSystemCommand(props.command, false).pipe(effect =>
         makeWorkerRpcEnvelope(effect),
       ),
+    );
+  }
+
+  async admitExternalContinuation(
+    submission: IAggregateExternalContinuation,
+  ): Promise<IRpcEnvelope<{ aggregateIndex: number }, IZerospinErrorJson>> {
+    return runWorkerPromise(
+      admitExternalContinuation({
+        db: this.db,
+        key: this.key,
+        submission,
+        producerLease: this.#finalizeCommandOutbox.producerLease,
+        wake: () => this.#finalizeCommandOutbox.wake(),
+        readPage: page => this.#readReplayPage(page),
+      }).pipe(Effect.scoped, effect => makeWorkerRpcEnvelope(effect)),
     );
   }
 

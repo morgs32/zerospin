@@ -231,7 +231,7 @@ it('retains complete pending requests with the original outcome and does not rec
           timeoutMs: operation.timeoutMs,
           foreground: false,
           attemptDeadline: null,
-          originCommandId: original.id,
+          parentServiceIndex: 1,
           serviceVersion: original.serviceVersion,
           externalOutcome: null,
           continuationFailure: null,
@@ -432,7 +432,7 @@ it('admits each observation and deletes pending work atomically, with late callb
         timeoutMs: prepared.timeoutMs,
         foreground: false,
         attemptDeadline: null,
-        originCommandId: parent.id,
+        parentServiceIndex: parent.serviceIndex,
       },
     ]);
     const child = await config.managedRuntime.runPromise(

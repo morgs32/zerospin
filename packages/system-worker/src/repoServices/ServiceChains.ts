@@ -12,6 +12,7 @@ export class ServiceChains extends Context.Service<
     ) => Effect.Effect<
       Pick<
         ServiceChain,
+        | 'admitExternalContinuation'
         | 'admitDirectSystemCommand'
         | 'executeDirectSystemCommand'
         | 'admitFromAggregateChain'

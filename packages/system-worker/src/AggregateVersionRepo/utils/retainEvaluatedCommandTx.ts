@@ -2,7 +2,7 @@ import { mapParseError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
 
 import {
-  encodeAggregateCommandProvenance,
+  encodeAggregateEvaluatedCommandRow,
   type IEvaluatedAggregateCommand,
 } from '../../AggregateVersionChain/evaluatedAggregateCommand.js';
 import { recordResourceChanges } from '../../resourceBranch/resourceBranch.js';
@@ -19,7 +19,7 @@ export const retainEvaluatedCommandTx = makeFn(
 ) {
   const row =
     yield* aggregateVersionRepoDbConfig.tables.aggregateVersionChainOutbox
-      .encodeRow({ ...command, ...encodeAggregateCommandProvenance(command) })
+      .encodeRow(encodeAggregateEvaluatedCommandRow(command))
       .pipe(
         mapParseError({
           code: 'aggregate-final-encode-failed',

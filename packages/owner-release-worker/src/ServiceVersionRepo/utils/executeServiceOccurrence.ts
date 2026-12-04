@@ -34,14 +34,14 @@ export const executeServiceOccurrence = makeFn(
   mode: 'original' | 'replay',
   preparedReplayInput?: Parameters<typeof resolveServiceExecution>[2],
 ) {
-  const { command, payloadFailure } = occurrence;
+  const { command } = occurrence;
   if (command.payload === null) {
-    if (payloadFailure === undefined) {
+    if (command.payloadFailure === undefined) {
       return yield* makeZerospinError(
         'service-command-payload-failure-missing',
       );
     }
-    return { kind: 'failure' as const, failure: payloadFailure };
+    return { kind: 'failure' as const, failure: command.payloadFailure };
   }
   let executionContract:
     | Effect.Success<

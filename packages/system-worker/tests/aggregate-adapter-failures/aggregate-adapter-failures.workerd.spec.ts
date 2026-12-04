@@ -1915,6 +1915,124 @@ describe('Aggregate external operation outbox', () => {
     await runInDurableObject(source, (_, { storage }) => storage.deleteAlarm());
   });
 
+  it('admits an external continuation once and compares its original mapper failure after compaction', async () => {
+    await runInDurableObject(source, ({ db }) =>
+      config.managedRuntime.runPromise(
+        makeTx('fixture.appendParent')(function* (
+          tx: ITx<typeof aggregateChainDbConfig>,
+        ) {
+          yield* appendAggregateCommand(tx, {
+            id: 'cmd_parent',
+            kind: 'system',
+            aggregateName: 'account',
+            aggregateId: 'acc_external',
+            aggregateVersion: 1,
+            commandName: 'recordAggregateProbe',
+            contractVersion: 1,
+            payload: JSON.stringify({
+              reservationId: 'rsv_redelivery',
+              observation: 'parent',
+            }),
+          });
+        })(db),
+      ),
+    );
+    expect((await source.executeCommandsThrough(1)).result._tag).toBe(
+      'Success',
+    );
+    const command = {
+      id: 'cmd_failed_continuation',
+      kind: 'system',
+      aggregateName: 'account',
+      aggregateVersion: 1,
+      aggregateId: 'acc_external',
+      commandName: 'recordAggregateProbe',
+      contractVersion: 1,
+      payload: null,
+    } as const;
+    const failure = {
+      _tag: 'ZerospinError',
+      code: 'external-continuation-payload-failed',
+      message: 'Mapping failed',
+      status: null,
+      extra: null,
+    } as const;
+    const submission = { parentAggregateIndex: 1, command, failure };
+    await runInDurableObject(source, ({ db, schema }) => {
+      db.insert(schema.externalOperationOutbox)
+        .values({
+          externalCommandId: command.id,
+          parentAggregateIndex: 1,
+          aggregateVersion: 1,
+          externalContractName: 'probeAggregateReservationWork',
+          externalContractVersion: 1,
+          payload: '{}',
+          timeoutMs: 30_000,
+          foreground: true,
+          attemptDeadline: Date.now() + 60_000,
+        })
+        .run();
+      db.run(
+        sql`CREATE TRIGGER hold_child_outcome BEFORE UPDATE OF outcome ON commands WHEN OLD.id = 'cmd_failed_continuation' BEGIN SELECT RAISE(ABORT, 'hold-child-outcome'); END`,
+      );
+    });
+    expect(
+      (
+        await source.admitExternalContinuation({
+          ...submission,
+          parentAggregateIndex: 7,
+        })
+      ).result,
+    ).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'external-continuation-assignment-mismatch' },
+    });
+    expect((await source.admitExternalContinuation(submission)).result).toEqual(
+      { _tag: 'Success', success: { aggregateIndex: 2 } },
+    );
+    for (const history of ['retained', 'published']) {
+      if (history === 'published') {
+        await runInDurableObject(source, ({ db }) => {
+          db.run(sql`DROP TRIGGER hold_child_outcome`);
+        });
+        expect((await source.executeCommandsThrough(2)).result._tag).toBe(
+          'Success',
+        );
+        await expect
+          .poll(() =>
+            runInDurableObject(
+              source,
+              ({ db, schema }) =>
+                db.select().from(schema.commandProgress).get()
+                  ?.compactedThroughIndex,
+            ),
+          )
+          .toBe(2);
+      }
+      expect(
+        (await source.admitExternalContinuation(submission)).result,
+      ).toEqual({ _tag: 'Success', success: { aggregateIndex: 2 } });
+      for (const changed of [
+        { ...submission, failure: { ...failure, message: 'Different' } },
+        { ...submission, command: { ...command, contractVersion: 2 } },
+      ]) {
+        expect(
+          (await source.admitExternalContinuation(changed)).result,
+        ).toMatchObject({
+          _tag: 'Failure',
+          failure: {
+            code: 'external-continuation-content-conflict',
+            extra: {
+              aggregateIndex: 2,
+              aggregateVersion: 1,
+              externalCommandId: command.id,
+            },
+          },
+        });
+      }
+    }
+  });
+
   it('retains frozen work and its observation atomically and preserves sparse evaluated history after settlement', async () => {
     const evaluated = await prepareParent();
     const [first, second] = evaluated.operations;
@@ -1953,7 +2071,7 @@ describe('Aggregate external operation outbox', () => {
           },
           { name: 'payload', type: 'TEXT', required: 1, pk: 0 },
           { name: 'externalCommandId', type: 'TEXT', required: 1, pk: 0 },
-          { name: 'originCommandId', type: 'TEXT', required: 1, pk: 0 },
+          { name: 'parentAggregateIndex', type: 'INTEGER', required: 1, pk: 0 },
           { name: 'aggregateVersion', type: 'INTEGER', required: 1, pk: 0 },
           { name: 'externalOutcome', type: 'TEXT', required: 0, pk: 0 },
         ]);
@@ -2030,7 +2148,7 @@ describe('Aggregate external operation outbox', () => {
               timeoutMs: operation.timeoutMs,
               foreground: false,
               attemptDeadline: null,
-              originCommandId: original.id,
+              parentAggregateIndex: 1,
               aggregateVersion: 1,
               externalOutcome: null,
             };
@@ -2242,7 +2360,7 @@ describe('Aggregate external operation outbox', () => {
               externalContractVersion: version,
               aggregateVersion: version,
               timeoutMs: 500,
-              originCommandId: 'cmd_external_parent',
+              parentAggregateIndex: 1,
               payload: JSON.stringify({
                 reservationId: `rsv_aggregate_queue_${version}`,
                 finalizer: version === 1,
@@ -2400,7 +2518,7 @@ describe('Aggregate external operation outbox', () => {
         externalContractVersion: 1,
         aggregateVersion: 1,
         timeoutMs: 500,
-        originCommandId: 'cmd_external_parent',
+        parentAggregateIndex: 1,
         externalOutcome: null,
         payload: JSON.stringify({
           reservationId: 'rsv_aggregate_exact',

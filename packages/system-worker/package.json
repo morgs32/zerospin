@@ -422,12 +422,6 @@
       "import": "./src/externalOperations/prepareExternalOperation.ts",
       "default": "./src/externalOperations/prepareExternalOperation.ts"
     },
-    "./getCommandPayloadFailure": {
-      "types": "./dist/getCommandPayloadFailure.d.ts",
-      "workerd": "./src/getCommandPayloadFailure.ts",
-      "import": "./src/getCommandPayloadFailure.ts",
-      "default": "./src/getCommandPayloadFailure.ts"
-    },
     "./makeFanoutQueue/makeFanoutQueue": {
       "types": "./dist/makeFanoutQueue/makeFanoutQueue.d.ts",
       "workerd": "./src/makeFanoutQueue/makeFanoutQueue.ts",

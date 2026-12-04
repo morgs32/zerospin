@@ -13,7 +13,7 @@ import {
 } from '../serviceDispositionChainHash/serviceDispositionChainHash.js';
 
 import {
-  encodeServiceCommandProvenance,
+  encodeServiceEvaluatedCommandRow,
   EvaluatedServiceCommandSchema,
   type IEvaluatedServiceCommand,
 } from './evaluatedServiceCommand.js';
@@ -165,7 +165,7 @@ export const appendEvaluatedCommandsTx = makeTx(
       return yield* makeZerospinError('service-evaluated-command-invalid');
     }
     const row = yield* serviceVersionChainDbConfig.tables.commands
-      .encodeRow({ ...command, ...encodeServiceCommandProvenance(command) })
+      .encodeRow(encodeServiceEvaluatedCommandRow(command))
       .pipe(
         mapParseError({
           code: 'service-evaluated-command-invalid',
