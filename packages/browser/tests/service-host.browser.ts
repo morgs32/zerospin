@@ -36,6 +36,7 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import {
+  hostCommandAssignments,
   installHostRecoveryTransport,
   type IHostBackendObservation,
 } from './aggregate-host.browser.ts';
@@ -603,6 +604,9 @@ export function installServiceRecoveryBackend(finalize = false) {
       return new Service(this.environment, this.observation, this.localReset);
     }
   }
+  const assignmentFor = hostCommandAssignments(
+    serviceHostDefinition.serviceName,
+  );
   return installHostRecoveryTransport({
     gateway: (url, observation) =>
       new Gateway(
@@ -614,54 +618,68 @@ export function installServiceRecoveryBackend(finalize = false) {
         url.hostname === 'zerospin.qrk.localhost' &&
           url.pathname.startsWith('/__zerospin-test__/plan283-dev-reset-'),
       ),
-    reply: message =>
-      message.type === 'resume'
-        ? {
-            type: 'replay-complete',
-            serviceIndex: finalize ? (message.serviceIndex ?? 0) : 0,
-            dispositionChainHash: finalize
-              ? message.dispositionChainHash
-              : '0'.repeat(64),
-            outcomeIndex: finalize ? (message.outcomeIndex ?? 0) : 0,
-          }
-        : [
-            {
-              type: 'serviceCommandAdmission',
-              id: message.command?.id,
-              pushIndex: message.command?.pushIndex,
-            },
-            ...(finalize && message.command !== undefined
-              ? [
+    reply: message => {
+      if (message.type === 'resume') {
+        return {
+          type: 'replay-complete',
+          serviceIndex: finalize ? (message.serviceIndex ?? 0) : 0,
+          dispositionChainHash: finalize
+            ? message.dispositionChainHash
+            : '0'.repeat(64),
+          outcomeIndex: finalize ? (message.outcomeIndex ?? 0) : 0,
+        };
+      }
+      const command = message.command;
+      if (command === undefined) {
+        throw new Error('Fixture push omitted its command');
+      }
+      const assignment = assignmentFor(command.nodeId, command.pushIndex);
+      if (!assignment) {
+        return {
+          type: 'serviceCommandAdmission',
+          pushIndex: command.pushIndex,
+          admission: { _tag: 'AlreadyAdmitted' },
+        };
+      }
+      const { id, index } = assignment;
+      return [
+        {
+          type: 'serviceCommandAdmission',
+          admission: { _tag: 'Admitted', id },
+          pushIndex: command.pushIndex,
+        },
+        ...(finalize
+          ? [
+              {
+                type: 'commands',
+                commands: [
                   {
-                    type: 'commands',
-                    commands: [
-                      {
-                        id: message.command.id,
-                        commandName: 'increment',
-                        serviceIndex: message.command.pushIndex,
-                        dispositionChainHash: message.command.pushIndex
-                          .toString(16)
-                          .padStart(64, '0'),
-                        failure: null,
-                        delta: {
-                          upserted: [
-                            {
-                              modelName: 'counter',
-                              version: 1,
-                              id: 'cnt_shared',
-                              amount: message.command.pushIndex,
-                              createdAt: '2026-10-27T00:00:00.000Z',
-                              updatedAt: '2026-10-27T01:00:00.000Z',
-                            },
-                          ],
-                          deleted: [],
+                    id,
+                    pushIndex: command.pushIndex,
+                    commandName: 'increment',
+                    serviceIndex: index,
+                    dispositionChainHash: index.toString(16).padStart(64, '0'),
+                    failure: null,
+                    delta: {
+                      upserted: [
+                        {
+                          modelName: 'counter',
+                          version: 1,
+                          id: 'cnt_shared',
+                          amount: index,
+                          createdAt: '2026-10-27T00:00:00.000Z',
+                          updatedAt: '2026-10-27T01:00:00.000Z',
                         },
-                      },
-                    ],
+                      ],
+                      deleted: [],
+                    },
                   },
-                ]
-              : []),
-          ],
+                ],
+              },
+            ]
+          : []),
+      ];
+    },
   });
 }
 

@@ -7,7 +7,6 @@ import { acquireWorkerPort } from '@zerospin/browser/Node/acquireWorkerPort';
 import { makeServiceNodeNamespace } from '@zerospin/browser/Node/nodeStorageNamespaces';
 import { makeServiceNodeDefinition } from '@zerospin/browser/ServiceNode/makeServiceNodeDefinition';
 import { serviceSessionDiscovery } from '@zerospin/browser/ServiceNode/serviceSessionDiscovery';
-import { makeNodeCommandId } from '@zerospin/core/contracts/commandIds';
 import { sessionKey } from '@zerospin/core/Node/sessionKey';
 import { PublishableKey } from '@zerospin/core/services/PublishableKey';
 import { ZerospinApiUrl } from '@zerospin/core/services/ZerospinApiUrl';
@@ -654,10 +653,12 @@ export async function verifyServicePublicRecovery(
           'Service repair lost producer identity or original optimism',
         );
       }
-      const commandId = makeNodeCommandId(prepared.nodeId, 1);
       await observed.waitFor(() =>
         observed.events.some(
-          event => event.type === 'push' && event.id === commandId,
+          event =>
+            event.type === 'push' &&
+            event.nodeId === prepared.nodeId &&
+            event.pushIndex === 1,
         ),
       );
       await new Promise<void>((resolve, reject) => {
@@ -727,14 +728,16 @@ export async function verifyServicePublicRecovery(
           observed.events.some(
             event =>
               event.type === 'push' &&
-              event.id === makeNodeCommandId(newNodeId, 1),
+              event.nodeId === newNodeId &&
+              event.pushIndex === 1,
           ),
         );
         if (
           observed.events.some(
             event =>
               event.type === 'push' &&
-              event.id === makeNodeCommandId(prepared.nodeId, 1),
+              event.nodeId === prepared.nodeId &&
+              event.pushIndex === 1,
           )
         ) {
           throw new Error('Reset Service submitted the old pending command');
@@ -865,7 +868,7 @@ export async function verifyServicePublicDiscovery(
       startup,
       total,
       nodeId,
-      commandId: makeNodeCommandId(nodeId, 1),
+      pushIndex: 1,
       retainedAmount: reopened.counter.amount,
     };
   } finally {

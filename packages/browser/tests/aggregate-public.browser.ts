@@ -12,7 +12,6 @@ import { AggregateNodeCommandSchema } from '@zerospin/core/AggregateNode/Aggrega
 import { aggregateSessionRepoDbConfig } from '@zerospin/core/aggregateSession/aggregateSessionRepoDbConfig';
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
 import { stageAggregateSessionCommand } from '@zerospin/core/aggregateSession/stageCommand/stageAggregateSessionCommand';
-import { makeNodeCommandId } from '@zerospin/core/contracts/commandIds';
 import { sessionKey } from '@zerospin/core/Node/sessionKey';
 import { PublishableKey } from '@zerospin/core/services/PublishableKey';
 import { ZerospinApiUrl } from '@zerospin/core/services/ZerospinApiUrl';
@@ -257,7 +256,7 @@ export async function verifyAggregateJournalReload(
     return {
       sessionId: retained.sessionId,
       sessionIndex: retained.sessionIndex,
-      commandId: makeNodeCommandId(retained.nodeId, retained.pushIndex),
+      commandId: retained.resolution.id,
       nodeId: snapshot.metadata.nodeId,
       pushIndex: snapshot.pushIndex,
       outcomeIndex: snapshot.outcomeIndex,
@@ -810,10 +809,12 @@ export async function verifyAggregatePublicRecovery(
           replica.resources[0]?.amount === 1,
         'Aggregate repair lost producer identity or original optimism',
       );
-      const commandId = makeNodeCommandId(prepared.nodeId, 1);
       await observed.waitFor(() =>
         observed.events.some(
-          event => event.type === 'push' && event.id === commandId,
+          event =>
+            event.type === 'push' &&
+            event.nodeId === prepared.nodeId &&
+            event.pushIndex === 1,
         ),
       );
       check(
@@ -856,14 +857,16 @@ export async function verifyAggregatePublicRecovery(
           observed.events.some(
             event =>
               event.type === 'push' &&
-              event.id === makeNodeCommandId(newNodeId, 1),
+              event.nodeId === newNodeId &&
+              event.pushIndex === 1,
           ),
         );
         check(
           !observed.events.some(
             event =>
               event.type === 'push' &&
-              event.id === makeNodeCommandId(prepared.nodeId, 1),
+              event.nodeId === prepared.nodeId &&
+              event.pushIndex === 1,
           ),
           'Reset Aggregate submitted the old pending command',
         );
@@ -990,7 +993,7 @@ export async function verifyAggregatePublicDiscovery(
       startup,
       total,
       nodeId,
-      commandId: makeNodeCommandId(nodeId, 1),
+      pushIndex: 1,
       retainedAmount: reopened.resources[0]?.amount,
     };
   } finally {

@@ -23,10 +23,10 @@ import { readAggregateNodeMetadata } from '@zerospin/core/AggregateNode/readAggr
 import type { IAggregateNodeCommand } from '@zerospin/core/AggregateNode/types';
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
 import { stageAggregateSessionCommand } from '@zerospin/core/aggregateSession/stageCommand/stageAggregateSessionCommand';
-import { makeNodeCommandId } from '@zerospin/core/contracts/commandIds';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { findFirst } from '@zerospin/core/contracts/findFirst';
 import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
+import { nextCommandUuidV7 } from '@zerospin/core/contracts/nextCommandUuidV7';
 import type { IAggregateAuthenticationRequest } from '@zerospin/core/identity/types';
 import { defineModel } from '@zerospin/core/models/defineModel';
 import { makeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
@@ -375,7 +375,7 @@ const HostRecoveryMessageSchema = Schema.Struct({
   outcomeIndex: Schema.optional(Schema.Number),
   dispositionChainHash: Schema.optional(Schema.String),
   command: Schema.optional(
-    Schema.Struct({ id: Schema.String, pushIndex: Schema.Number }),
+    Schema.Struct({ nodeId: Schema.String, pushIndex: Schema.Number }),
   ),
 });
 export type IHostRecoveryMessage = typeof HostRecoveryMessageSchema.Type;
@@ -383,7 +383,7 @@ export type IHostRecoveryEvent = {
   type: string;
   worker: boolean;
   nodeId?: string | null | undefined;
-  id?: string | undefined;
+  pushIndex?: number | undefined;
 };
 
 export type IHostBackendObservation = {
@@ -680,7 +680,11 @@ export function installHostRecoveryTransport(props: {
         }
       } else {
         if (message.command !== undefined) {
-          record(url, { type: 'push', id: message.command.id });
+          record(url, {
+            type: 'push',
+            nodeId: message.command.nodeId,
+            pushIndex: message.command.pushIndex,
+          });
         }
         response = reply(message);
         if (
@@ -696,10 +700,16 @@ export function installHostRecoveryTransport(props: {
           }
           unobservedOutcomes.set(label, {
             frame: final,
-            index: message.command.pushIndex,
+            index:
+              final.commands[0].aggregateIndex ??
+              final.commands[0].serviceIndex,
           });
           response = [admission];
-          record(url, { type: 'withheld-outcome', id: message.command.id });
+          record(url, {
+            type: 'withheld-outcome',
+            nodeId: message.command.nodeId,
+            pushIndex: message.command.pushIndex,
+          });
         }
       }
       queueMicrotask(() => {
@@ -751,7 +761,7 @@ export function observeHostRecovery(apiUrl: string) {
         type: Schema.String,
         worker: Schema.Boolean,
         nodeId: Schema.optional(Schema.NullOr(Schema.String)),
-        id: Schema.optional(Schema.String),
+        pushIndex: Schema.optional(Schema.Number),
       }),
     )(event.data);
     allEvents.push(entry);
@@ -798,6 +808,32 @@ const cleanDevHistory = {
   id: 'da5f261d-178a-4ef6-bc16-610be66507bc',
   replaced: [previousDevHistory.id],
 };
+
+/** Model the receiving Chain checkpoint used by both browser transport fixtures. */
+export function hostCommandAssignments(authoredName: string) {
+  let lastUuid: string | null = null;
+  let lastIndex = 0;
+  const latest = new Map<
+    string,
+    { id: string; index: number; pushIndex: number }
+  >();
+  return (nodeId: string, pushIndex: number) => {
+    const prior = latest.get(nodeId);
+    if (prior && pushIndex < prior.pushIndex) return null;
+    if (prior?.pushIndex === pushIndex) return prior;
+    if (pushIndex !== (prior?.pushIndex ?? 0) + 1) {
+      throw new Error('Unexpected gap in fixture Node pushes');
+    }
+    lastUuid = nextCommandUuidV7(lastUuid, Date.now());
+    const assignment = {
+      id: `cmd_${authoredName}_${lastUuid}`,
+      index: ++lastIndex,
+      pushIndex,
+    };
+    latest.set(nodeId, assignment);
+    return assignment;
+  };
+}
 
 export function installAggregateRecoveryBackend(
   finalize: boolean | 'retry-final' = false,
@@ -1026,7 +1062,11 @@ export function installAggregateRecoveryBackend(
       return new Aggregate(this.environment, this.observation, this.localReset);
     }
   }
-  const committed = new Map<string, unknown>();
+  const committed = new Map<
+    string,
+    { nodeId: string; pushIndex: number; final: Record<string, unknown> }
+  >();
+  const assignmentFor = hostCommandAssignments(definition.aggregateName);
   let resumeCount = 0;
   const restore = installHostRecoveryTransport({
     gateway: (url, observation) =>
@@ -1043,11 +1083,16 @@ export function installAggregateRecoveryBackend(
       if (message.type === 'resume') {
         resumeCount += 1;
         if (finalize === 'retry-final' && resumeCount > 1) {
+          const selected = Array.from(
+            committed.values(),
+            ({ nodeId, final, pushIndex }) =>
+              nodeId === message.nodeId ? { ...final, pushIndex } : final,
+          );
           return [
             // A replayed final is an exact retry, not a second execution.
             {
               type: 'commands',
-              commands: [...committed.values(), ...committed.values()],
+              commands: [...selected, ...selected],
             },
             {
               type: 'replay-complete',
@@ -1072,11 +1117,20 @@ export function installAggregateRecoveryBackend(
       if (command === undefined) {
         throw new Error('Fixture push omitted its command');
       }
+      const assignment = assignmentFor(command.nodeId, command.pushIndex);
+      if (!assignment) {
+        return {
+          type: 'aggregateCommandAdmission',
+          pushIndex: command.pushIndex,
+          admission: { _tag: 'AlreadyAdmitted' },
+        };
+      }
+      const { id, index } = assignment;
       const final = {
-        id: command.id,
+        id,
         commandName: 'increment',
-        aggregateIndex: command.pushIndex,
-        dispositionChainHash: command.pushIndex.toString(16).padStart(64, '0'),
+        aggregateIndex: index,
+        dispositionChainHash: index.toString(16).padStart(64, '0'),
         failure: null,
         delta: {
           upserted: [
@@ -1092,17 +1146,26 @@ export function installAggregateRecoveryBackend(
           deleted: [],
         },
       };
-      if (finalize && !committed.has(command.id)) {
-        committed.set(command.id, final);
+      if (finalize && !committed.has(id)) {
+        committed.set(id, {
+          nodeId: command.nodeId,
+          pushIndex: command.pushIndex,
+          final,
+        });
       }
       return [
         {
           type: 'aggregateCommandAdmission',
-          id: command.id,
+          admission: { _tag: 'Admitted', id },
           pushIndex: command.pushIndex,
         },
         ...(finalize === true || (finalize === 'retry-final' && resumeCount > 1)
-          ? [{ type: 'commands', commands: [final] }]
+          ? [
+              {
+                type: 'commands',
+                commands: [{ ...final, pushIndex: command.pushIndex }],
+              },
+            ]
           : []),
       ];
     },
@@ -1256,10 +1319,12 @@ export async function verifyLiveHostClean(props: {
   if (props.read().nodeId !== oldNodeId) {
     throw new Error('The live owner changed before the clean');
   }
-  const oldCommand = makeNodeCommandId(oldNodeId, 1);
   await observed.waitFor(() =>
     observed.events.some(
-      event => event.type === 'push' && event.id === oldCommand,
+      event =>
+        event.type === 'push' &&
+        event.nodeId === oldNodeId &&
+        event.pushIndex === 1,
     ),
   );
   await cleanLiveHost(prepared, props.wasm);
@@ -1290,10 +1355,12 @@ export async function verifyLiveHostClean(props: {
   if (!props.stage()) {
     throw new Error('The open session cannot stage a new command');
   }
-  const newCommand = makeNodeCommandId(nodeId, 1);
   await observed.waitFor(() =>
     observed.events.some(
-      event => event.type === 'push' && event.id === newCommand,
+      event =>
+        event.type === 'push' &&
+        event.nodeId === nodeId &&
+        event.pushIndex === 1,
     ),
   );
   if (
@@ -1337,7 +1404,9 @@ export async function verifyLiveHostClean(props: {
       .slice(pivot)
       .some(
         event =>
-          (event.type === 'push' && event.id === oldCommand) ||
+          (event.type === 'push' &&
+            event.nodeId === oldNodeId &&
+            event.pushIndex === 1) ||
           (event.type === 'register-new' && event.nodeId === oldNodeId),
       )
   ) {
@@ -1762,7 +1831,8 @@ export async function verifyBrowserStorageUpgrade(props: {
           observed.events.filter(event => event.type === 'replayed-outcome')
             .length !== 1 ||
           pushes.length !== 1 ||
-          pushes[0]?.id !== makeNodeCommandId(prepared.nodeId, 1)
+          pushes[0]?.nodeId !== prepared.nodeId ||
+          pushes[0].pushIndex !== 1
         ) {
           throw new Error(
             'Reconnect did not settle exactly the original command',
