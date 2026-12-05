@@ -20,6 +20,7 @@ export function readAggregateNodeCommand(
   standalone = false,
 ): Extract<IAggregateNodeCommand, { nodeId: string }> {
   if (
+    (standalone && row.id !== null) ||
     row.sessionId === null ||
     row.sessionIndex === null ||
     !Number.isSafeInteger(row.sessionIndex) ||

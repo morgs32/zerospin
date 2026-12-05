@@ -2033,7 +2033,17 @@ describe('Standalone authoritative execution controls', () => {
         const sessionKey = yield* Effect.promise(() =>
           standaloneStorageKey(definition, request.path),
         );
-        for (const corruption of ['payload', 'commandName', 'projection']) {
+        const invalidOriginalFields = {
+          id: { id: 'cmd_stored_on_standalone_original' },
+          payload: { payload: null },
+          commandName: { commandName: 'unknown' },
+        } as const;
+        for (const corruption of [
+          'id',
+          'payload',
+          'commandName',
+          'projection',
+        ] as const) {
           failProjection = false;
           const storage = yield* openTestDb({});
           const db = nodeDb(storage.db.$client);
@@ -2092,11 +2102,7 @@ describe('Standalone authoritative execution controls', () => {
             } else {
               await db
                 .update(aggregateNodeCommands)
-                .set(
-                  corruption === 'payload'
-                    ? { payload: null }
-                    : { commandName: 'unknown' },
-                )
+                .set(invalidOriginalFields[corruption])
                 .where(isNotNull(aggregateNodeCommands.pushIndex));
             }
           });
@@ -2121,9 +2127,9 @@ describe('Standalone authoritative execution controls', () => {
               code:
                 corruption === 'projection'
                   ? 'node-optimistic-view-failed'
-                  : corruption === 'payload'
-                    ? 'node-command-input-missing'
-                    : 'node-command-contract-mismatch',
+                  : corruption === 'commandName'
+                    ? 'node-command-contract-mismatch'
+                    : 'node-command-input-missing',
             });
           }
           expect(notice).not.toHaveBeenCalled();
