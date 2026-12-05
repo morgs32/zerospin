@@ -1388,7 +1388,7 @@ it('filters real Actor selections and private failures while isolating broadcast
     }),
     serviceName: key.serviceName,
     serviceVersion: 1,
-    kind: 'actor',
+    kind: 'actor' as const,
     actorName: key.actorName,
     actorVersion: 1,
     claims,

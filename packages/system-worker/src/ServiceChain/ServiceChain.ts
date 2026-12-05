@@ -2,6 +2,7 @@ import { buildCommandContinuation } from '@zerospin/core/contracts/buildCommandC
 import {
   AgentServiceSubmissionSchema,
   DirectSystemServiceCommandSchema,
+  type ServiceNodePushSchema,
 } from '@zerospin/core/contracts/CommandSchema';
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
 import { provideReleaseLayer } from '@zerospin/core/execution/provideReleaseLayer';
@@ -680,7 +681,7 @@ export class ServiceChain
   }
 
   async admitFromServiceNode(props: {
-    commands: readonly unknown[];
+    commands: readonly (typeof ServiceNodePushSchema.Type)[];
   }): Promise<
     IRpcEnvelope<
       Effect.Success<ReturnType<typeof admitFromServiceNode>>,

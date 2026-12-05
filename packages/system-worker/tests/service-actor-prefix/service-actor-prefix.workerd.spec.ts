@@ -195,7 +195,7 @@ it('publishes and proves snapshot N even when N+1 commits during its checkpoint 
       reservationId: 'rsv_selected',
       expiresAt: 60_000,
     }),
-    kind: 'actor',
+    kind: 'actor' as const,
     actorName: key.actorName,
     actorVersion: 1,
     claims,
@@ -228,6 +228,22 @@ it('publishes and proves snapshot N even when N+1 commits during its checkpoint 
     pushIndex: 2,
     payload: '{"reservationId":"rsv_selected","expiresAt":"tomorrow"}',
   };
+  expect(
+    (
+      await source.admitFromServiceNode({
+        commands: [
+          {
+            ...command,
+            // @ts-expect-error Exercise a caller-supplied ID at the Node RPC boundary.
+            id: 'cmd_caller',
+          },
+        ],
+      })
+    ).result,
+  ).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'service-admission-encode-failed' },
+  });
   expect(
     (await source.admitFromServiceNode({ commands: [command, invalid] }))
       .result,
