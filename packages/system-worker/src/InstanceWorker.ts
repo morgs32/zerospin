@@ -113,6 +113,18 @@ export default class InstanceWorker extends SystemWorker {
     );
   }
 
+  checkServiceAgentHistoryAlarm(
+    scope: IHostedReleaseScope,
+    repoName: string,
+    versionId: string,
+  ) {
+    const credential = this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY;
+    if (!credential) throw new Error('Missing hosted registration issuer');
+    return this.env.SYSTEM_REPO.getByName(
+      'system',
+    ).checkServiceAgentHistoryAlarm(credential, { scope, repoName, versionId });
+  }
+
   getHostedSystemSpec(scope: IHostedReleaseScope, versionId: string) {
     const credential = this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY;
     if (!credential) throw new Error('Missing hosted registration issuer');

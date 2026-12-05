@@ -13,6 +13,7 @@ import {
 } from '@zerospin/system-worker/makeDORepo/makeDORepo';
 import { env } from 'cloudflare:workers';
 
+import { bindHostedServiceAgentHistory } from './bindHostedServiceAgentHistory.js';
 import { ServiceAgentNodeRepo } from './ServiceAgentNodeRepo.js';
 
 /** Install only the selected executable and its declared owner in these physical namespaces. */
@@ -62,8 +63,13 @@ export function makeServiceAgentWorker({
     }),
     systemSpecHash,
   };
+  const workers = bindServiceAgentWorker(config);
   return {
-    ...bindServiceAgentWorker(config),
+    ...workers,
+    ServiceAgentVersionChain: bindHostedServiceAgentHistory(
+      workers.ServiceAgentVersionChain,
+      agentRelease,
+    ),
     AgentWorker: class extends AgentEnrollmentWorker {
       protected override get hostedRelease() {
         return {

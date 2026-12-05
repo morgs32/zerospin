@@ -87,6 +87,7 @@ import {
   SYSTEM_REPO_PREFLIGHT_PREFIX,
 } from './preflightAcceptedSystemSpec.js';
 import { registerAggregate } from './registerAggregate/registerAggregate.js';
+import { checkServiceAgentHistoryAlarm } from './registerHostedRepo/checkServiceAgentHistoryAlarm.js';
 import { registerHostedRepo } from './registerHostedRepo/registerHostedRepo.js';
 import { registerRepo } from './registerRepo/registerRepo.js';
 import { readAcceptedSystemSpecs } from './registerSystemSpec/readAcceptedSystemSpecs.js';
@@ -1036,6 +1037,23 @@ export class SystemRepo extends SystemRepoBase {
           registration,
           versionId,
         }),
+      ),
+    );
+  }
+
+  checkServiceAgentHistoryAlarm(credential: string, request: unknown) {
+    if (
+      !this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY ||
+      credential !== this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY
+    ) {
+      throw new Error('Unrecognized hosted registration issuer');
+    }
+    return runWorkerPromise(
+      checkServiceAgentHistoryAlarm(
+        this.db,
+        this.ctx.storage.kv,
+        this.key.systemId,
+        request,
       ),
     );
   }

@@ -483,6 +483,33 @@ it('keeps the successful reuse order and resumes a cutover interrupted after cat
       servingOrder: 3,
     });
 
+    const credential = 'hosted-history-test';
+    const hosted = new SystemRepo(state, {
+      ...env,
+      ZEROSPIN_HOSTED_DEPLOYMENT_KEY: credential,
+    });
+    const historyName = `sagc_${getInstanceSystemId()}/agent-reservations/1/service-expiry/1`;
+    const firstAgent = pins[1]!;
+    const originalScope = {
+      release: agent,
+      buildSha256: firstAgent.buildSha256,
+      installationId: firstAgent.installationId,
+    };
+    expect(
+      (
+        await hosted.registerHostedRepo(
+          credential,
+          originalScope,
+          {
+            repoType: 'ServiceAgentVersionChain',
+            repoName: historyName,
+            tableNames: ['initialCheckpoint'],
+          },
+          firstAgent.versionId,
+        )
+      ).result._tag,
+    ).toBe('Success');
+
     const replacement = structuredClone(spec);
     const ownerSpec = replacement.services['agent-reservations']!;
     const versions = ownerSpec.agentVersions['service-expiry']!;
@@ -521,12 +548,33 @@ it('keeps the successful reuse order and resumes a cutover interrupted after cat
       intent: { attemptId: failed.attemptId, spec: { hash: replacement.hash } },
     });
     await execute({ action: 'claimWrite', ...failed, release, ...claim });
+    const scope = {
+      release,
+      buildSha256: 'b'.repeat(64),
+      installationId: claim.writeId,
+    };
+    const alarm = (
+      repoName = historyName,
+      installationId = scope.installationId,
+    ) =>
+      hosted.checkServiceAgentHistoryAlarm(credential, {
+        repoName,
+        scope: { ...scope, installationId },
+        versionId: 'v2',
+      });
+    await expect(alarm()).resolves.toBe('pending');
+    await expect(alarm(historyName, crypto.randomUUID())).rejects.toThrow();
+    await expect(
+      alarm(historyName.replace('reservations/1/', 'reservations/2/')),
+    ).rejects.toThrow();
+
     await execute({
       action: 'rejectLive',
       ...failed,
       writeId: claim.writeId,
       revision: 'v2',
     });
+    await expect(alarm()).resolves.toBe('pending');
     const restored = {
       ...pins[1],
       installationId: crypto.randomUUID(),
@@ -541,6 +589,7 @@ it('keeps the successful reuse order and resumes a cutover interrupted after cat
     ).rejects.toThrow('hosted-deployment-conflict');
     expect(isAgentWakePaused(state.storage.kv, agent)).toBe(true);
     await execute({ action: 'abort', ...failed, pins: [pins[0], restored] });
+    await expect(alarm()).rejects.toThrow();
     expect(isAgentWakePaused(state.storage.kv, agent)).toBe(false);
     expect(await execute({ action: 'receipt', ...failed })).toMatchObject({
       outcome: 'failed',

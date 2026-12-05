@@ -53,6 +53,12 @@ declare namespace Cloudflare {
       ): ReturnType<
         import('./src/InstanceWorker.js').default['registerHostedRepo']
       >;
+      checkServiceAgentHistoryAlarm(
+        repoName: string,
+        versionId: string,
+      ): ReturnType<
+        import('./src/InstanceWorker.js').default['checkServiceAgentHistoryAlarm']
+      >;
       getAcceptedSystemSpec(
         versionId: string,
       ): ReturnType<

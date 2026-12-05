@@ -14,6 +14,8 @@ import {
 } from '../hostedAgentWakeGate.js';
 import {
   commitHostedCatalog,
+  hasHostedPin,
+  type IHostedReleaseScope,
   prepareHostedCatalog,
   readHostedPins,
   readRetainedHostedOwners,
@@ -159,20 +161,20 @@ interface IReceipt {
   deploymentId: string;
   reason?: string;
 }
+interface IHostedWrite extends IModule {
+  writeId: string;
+  revision: string | null;
+}
 interface IPending {
   displaced?: IPending;
   intent: IBegin;
   configurations?: Readonly<Record<string, unknown>>;
   paused: readonly string[];
   verifiedPins?: readonly IPin[];
-  writes?: readonly {
-    writeId: string;
-    placement: string;
-    revision: string | null;
-  }[];
+  writes?: readonly IHostedWrite[];
   observed?: readonly IPin[];
   rejected?: boolean;
-  failedWriteIds?: readonly string[];
+  failedWrites?: readonly IHostedWrite[];
 }
 type IKv = DurableObjectStorage['kv'];
 const servingKey = 'hosted-serving';
@@ -188,6 +190,28 @@ const initial: IServing = {
 };
 export function readHostedServing(kv: IKv) {
   return kv.get<IServing>(servingKey) ?? initial;
+}
+
+/** An issued conditional installation may keep an existing alarm pending until commit or restore. */
+export function isPendingHostedAgentInstallation(
+  kv: IKv,
+  scope: IHostedReleaseScope,
+  versionId: string,
+) {
+  if (!('agentName' in scope.release)) return false;
+  const pending = kv.get<IPending>(pendingKey);
+  const placement = hostedPlacement(scope.release);
+  if (!pending?.paused.includes(placement)) return false;
+  const observed = pending.observed?.filter(
+    pin => pin.installationId === scope.installationId,
+  );
+  if (observed?.length) return hasHostedPin(scope, versionId, observed);
+  return [...(pending.writes ?? []), ...(pending.failedWrites ?? [])].some(
+    write =>
+      write.writeId === scope.installationId &&
+      write.buildSha256 === scope.buildSha256 &&
+      isEqual(write.release, scope.release),
+  );
 }
 
 function sameManifest<T extends IModule>(a: readonly T[], b: readonly T[]) {
@@ -260,17 +284,17 @@ export async function hostedDeployment(props: {
     pendingOrder: pending?.intent.acceptanceOrder ?? 0,
     rejected: pending?.rejected === true,
     repairPins: pending?.observed ?? [],
-    failedWriteIds: pending?.failedWriteIds ?? [],
-    claims: (pending?.writes ?? []).map(write => ({
-      ...write,
-      release: pending!.intent.modules.find(
-        module => hostedPlacement(module.release) === write.placement,
-      )!.release,
+    failedWriteIds: pending?.failedWrites?.map(write => write.writeId) ?? [],
+    claims: (pending?.writes ?? []).map(({ writeId, revision, release }) => ({
+      writeId,
+      revision,
+      release,
     })),
     outstanding:
       pending?.intent.modules.filter(m =>
         pending.writes?.some(
-          write => write.placement === hostedPlacement(m.release),
+          write =>
+            hostedPlacement(write.release) === hostedPlacement(m.release),
         ),
       ) ?? [],
   });
@@ -516,7 +540,9 @@ export async function hostedDeployment(props: {
       command.revision === null &&
       (serving.pins.some(pin => hostedPlacement(pin.release) === placement) ||
         pending.writes?.some(
-          write => write.placement === placement && write.revision !== null,
+          write =>
+            hostedPlacement(write.release) === placement &&
+            write.revision !== null,
         ))
     ) {
       throw new Error('hosted-deployment-conflict');
@@ -525,7 +551,7 @@ export async function hostedDeployment(props: {
       ...pending,
       writes: (pending.writes ?? []).filter(
         write =>
-          write.placement !== placement ||
+          hostedPlacement(write.release) !== placement ||
           (command.revision !== null && write.revision === command.revision),
       ),
     });
@@ -544,18 +570,23 @@ export async function hostedDeployment(props: {
     if (pending.rejected && !command.restore) {
       return { status: 'rejected' } as const;
     }
-    const authorized = command.restore
-      ? pending.rejected &&
-        'agentName' in command.release &&
-        pending.paused.includes(hostedPlacement(command.release)) &&
-        serving.pins.some(pin => isEqual(pin.release, command.release))
-      : pending.intent.modules.some(m => isEqual(m.release, command.release));
-    if (!authorized) {
+    const modules = command.restore ? serving.pins : pending.intent.modules;
+    const module = modules.find(entry =>
+      isEqual(entry.release, command.release),
+    );
+    if (
+      !module ||
+      (command.restore &&
+        (!pending.rejected ||
+          !('agentName' in command.release) ||
+          !pending.paused.includes(hostedPlacement(command.release))))
+    ) {
       throw new Error('hosted-deployment-conflict');
     }
     const claim = {
+      release: module.release,
+      buildSha256: module.buildSha256,
       writeId: command.writeId,
-      placement: hostedPlacement(command.release),
       revision: command.revision,
     };
     const writes = pending.writes ?? [];
@@ -583,10 +614,10 @@ export async function hostedDeployment(props: {
     kv.put<IPending>(pendingKey, {
       ...pending,
       rejected: true,
-      failedWriteIds: [...(pending.failedWriteIds ?? []), command.writeId],
+      failedWrites: [...(pending.failedWrites ?? []), claim],
       writes: (pending.writes ?? []).filter(
         write =>
-          write.placement !== claim.placement ||
+          hostedPlacement(write.release) !== hostedPlacement(claim.release) ||
           write.revision === command.revision,
       ),
     });
@@ -621,7 +652,9 @@ export async function hostedDeployment(props: {
     }
     const address = hostedPlacement(command.pin.release);
     const writes = (pending.writes ?? []).filter(
-      w => w.placement !== address || w.revision === command.revision,
+      w =>
+        hostedPlacement(w.release) !== address ||
+        w.revision === command.revision,
     );
     const observed = (pending.observed ?? []).filter(
       p => hostedPlacement(p.release) !== address,

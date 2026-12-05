@@ -29,7 +29,7 @@ import {
   findHostedOwnerSpec,
   HostedReleaseRequestSchema,
   readHostedPins,
-  readLastAgentPin,
+  isRemovedHostedAgent,
 } from '../hostedCatalog.js';
 import { registerRepo } from '../registerRepo/registerRepo.js';
 import { readCurrentSystemSpecHash } from '../requireAcceptedSystemSpec.js';
@@ -124,22 +124,8 @@ export const registerHostedRepo = Effect.fn('SystemRepo.registerHostedRepo')(
           systemSpecHash: retained.hash,
           registration,
         });
-      if (node && isAgent) {
-        const latest = readLastAgentPin(kv, release);
-        const selected = pins.some(
-          ({ release: other }) =>
-            'agentName' in other &&
-            other.agentName === release.agentName &&
-            (aggregate
-              ? 'aggregateName' in other &&
-                other.aggregateName === release.aggregateName
-              : 'serviceName' in other &&
-                other.serviceName === release.serviceName),
-        );
-        if (!selected && latest && hasHostedPin(scope, versionId, [latest])) {
-          return release.agentVersion;
-        }
-      }
+      if (node && isAgent && isRemovedHostedAgent(kv, scope, versionId, pins))
+        return release.agentVersion;
       return yield* makeZerospinError(
         isAgent ? 'agent-node-deployment-pending' : 'system-spec-not-accepted',
       );

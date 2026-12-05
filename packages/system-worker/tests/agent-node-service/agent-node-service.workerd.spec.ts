@@ -15,6 +15,7 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import { bindHostedServiceAgentHistory } from '../../../agent-worker/src/bindHostedServiceAgentHistory.ts';
 import { makeRecoveryRegistry } from '../../src/makeRecoveryRegistry/makeRecoveryRegistry.ts';
 import { getServiceVersionChain } from '../../src/ownerOperations/releaseRepoNamespaces.ts';
 import { AgentEnrollmentWorker } from '../../src/projection/AgentEnrollmentWorker.ts';
@@ -93,6 +94,42 @@ afterEach(async () => {
   );
   await reset();
 });
+it('keeps an old Service Agent history wake pending until the replacement is confirmed', async () => {
+  const name = Effect.runSync(
+    serviceAgentVersionChainNameUtils.makeName({
+      ...ownerKey,
+      agentName: agent.agentName,
+      agentVersion: 1,
+    }),
+  );
+  const history = env.SERVICE_AGENT_VERSION_CHAIN.getByName(name);
+  const checkServiceAgentHistoryAlarm = vi
+    .fn()
+    .mockResolvedValueOnce('pending')
+    .mockResolvedValueOnce('retired');
+  const replaced = { ...env, ZEROSPIN_SYSTEM_ID: ownerKey.systemId };
+  Reflect.set(replaced, 'ZEROSPIN_HOSTED_REGISTRATION', {
+    checkServiceAgentHistoryAlarm,
+  });
+  Reflect.set(replaced, 'ZEROSPIN_VERSION_METADATA', { id: 'replacement' });
+  const HostedHistory = bindHostedServiceAgentHistory(
+    ServiceAgentVersionChain,
+    serviceExpiryV2,
+  );
+  await runInDurableObject(history, async (_, state) => {
+    const alarmOnly = new HostedHistory(state, replaced);
+    expect('getCheckpoint' in alarmOnly).toBe(false);
+    const rearm = vi.spyOn(state.storage, 'setAlarm');
+    await alarmOnly.alarm();
+    await alarmOnly.alarm();
+    expect(checkServiceAgentHistoryAlarm.mock.calls).toEqual([
+      [name, 'replacement'],
+      [name, 'replacement'],
+    ]);
+    expect(rearm).toHaveBeenCalledTimes(1);
+  });
+});
+
 it('opens only the bound hosted Agent namespace and projection', async () => {
   const agent = { agentName: 'service-expiry', agentVersion: 1 };
   class ReservationsWorker extends AgentEnrollmentWorker {

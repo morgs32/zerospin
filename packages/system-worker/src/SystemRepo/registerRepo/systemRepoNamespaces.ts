@@ -75,6 +75,7 @@ declare global {
           | 'hasOrdinaryContinuationStorage'
           | 'createSessionWebSocketTicket'
           | 'registerHostedRepo'
+          | 'checkServiceAgentHistoryAlarm'
           | 'getHostedSystemSpec'
           | 'registerRepo'
           | 'registerReleaseUse'

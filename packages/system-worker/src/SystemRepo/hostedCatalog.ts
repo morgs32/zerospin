@@ -129,6 +129,27 @@ export function hasHostedPin(
   );
 }
 
+/** Recognize the last installed named Agent only when the serving catalog has no replacement. */
+export function isRemovedHostedAgent(
+  kv: DurableObjectStorage['kv'],
+  scope: IHostedReleaseScope,
+  versionId: string,
+  pins: readonly IHostedReleasePin[],
+) {
+  const { release } = scope;
+  if (!('agentName' in release)) return false;
+  const last = readLastAgentPin(kv, release);
+  return (
+    last !== undefined &&
+    hasHostedPin(scope, versionId, [last]) &&
+    !pins.some(
+      pin =>
+        'agentName' in pin.release &&
+        latestAgentKey(pin.release) === latestAgentKey(release),
+    )
+  );
+}
+
 /** Check the complete provider manifest before any serving state changes. */
 export const prepareHostedCatalog = Effect.fn(
   'SystemRepo.prepareHostedCatalog',
