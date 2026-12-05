@@ -59,6 +59,22 @@ export class ZerospinError<CODE extends string = string> extends Data.Error<{
   }
 }
 
+if (typeof window !== 'undefined' || 'WorkerNavigator' in globalThis) {
+  const key = Symbol.for('@zerospin/error/ZerospinError');
+  const realm: typeof globalThis & {
+    [key]?: { errorClass: typeof ZerospinError; moduleUrl: string };
+  } = globalThis;
+  const first = realm[key];
+  if (first === undefined) {
+    realm[key] = { errorClass: ZerospinError, moduleUrl: import.meta.url };
+  } else if (first.errorClass !== ZerospinError) {
+    console.error(
+      'This browser realm loaded two different ZerospinError constructors. Inspect how @zerospin/sdk/browser and @zerospin/core resolve @zerospin/error.',
+      { firstModuleUrl: first.moduleUrl, currentModuleUrl: import.meta.url },
+    );
+  }
+}
+
 function makeFrameworkSchema<
   const CODE extends string,
   EXTRA extends Schema.Codec<IErrorExtra, unknown>,

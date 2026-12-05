@@ -67,7 +67,6 @@ export {
   ActorError,
   AggregateError,
   ContractError,
-  ZerospinError,
   encodeError,
   ensureZerospinError,
   getBackendTrace,
