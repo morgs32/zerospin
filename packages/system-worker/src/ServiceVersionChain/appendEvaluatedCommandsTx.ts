@@ -86,7 +86,6 @@ export const appendEvaluatedCommandsTx = makeTx(
         'service-evaluated-command-owner-mismatch',
       );
     }
-    const emittedCommandIds = new Set<string>();
     if (
       command.outcome.result._tag === 'Failure' &&
       command.operations.length > 0

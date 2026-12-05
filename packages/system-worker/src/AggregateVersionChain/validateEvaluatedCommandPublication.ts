@@ -28,7 +28,6 @@ export const validateEvaluatedCommandPublication = Effect.fn(
         'aggregate-evaluated-command-operations-invalid',
       );
     }
-    const emittedCommandIds = new Set<string>();
     let previous = -1;
     for (const operation of evaluatedCommand.operations) {
       if (operation.operationIndex <= previous) {

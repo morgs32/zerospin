@@ -8,7 +8,7 @@ import * as Schema from 'effect/Schema';
 import { checkAdmissionGrant } from '../ownerOperations/admissionGrant.js';
 
 import { appendServiceCommand } from './appendServiceCommand.js';
-import { serviceChainDbConfig } from './serviceChainDbConfig.js';
+import { type serviceChainDbConfig } from './serviceChainDbConfig.js';
 
 /** A fresh invocation has no retained-ID recovery path, even after an ambiguous timeout. */
 export const admitDirectSystemServiceCommandTx = makeTx(

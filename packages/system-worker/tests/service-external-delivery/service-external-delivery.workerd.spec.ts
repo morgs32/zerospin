@@ -1,6 +1,6 @@
 import {
-  ServiceNodePushSchema,
   ExternalOperationPositionSchema,
+  ServiceNodePushSchema,
 } from '@zerospin/core/contracts/CommandSchema';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import type { ISystemGatewayRpc } from '@zerospin/core/systemApi/ISystemGatewayRpc';

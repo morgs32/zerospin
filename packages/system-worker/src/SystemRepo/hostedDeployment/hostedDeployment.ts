@@ -15,11 +15,11 @@ import {
 import {
   commitHostedCatalog,
   hasHostedPin,
-  type IHostedReleaseScope,
   prepareHostedCatalog,
   readHostedPins,
   readRetainedHostedOwners,
   writeHostedPins,
+  type IHostedReleaseScope,
 } from '../hostedCatalog.js';
 import { findAuthoredNameConflict } from '../registerSystemSpec/authoredNameReservations.js';
 import { checkAgentSelections } from '../registerSystemSpec/checkAgentSelections.js';

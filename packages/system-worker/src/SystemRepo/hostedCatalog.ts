@@ -92,8 +92,9 @@ export function readRetainedHostedOwners(kv: DurableObjectStorage['kv']) {
     prefix: 'hosted-pins:',
   })) {
     for (const pin of pins) {
-      if (!('agentName' in pin.release))
+      if (!('agentName' in pin.release)) {
         owners.set(releaseKey(pin.release), pin);
+      }
     }
   }
   return [...owners.values()];

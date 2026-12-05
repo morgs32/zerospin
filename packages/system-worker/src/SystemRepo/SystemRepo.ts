@@ -219,8 +219,9 @@ function readSystemWorkerStorageLayout(
   storage: DurableObjectStorage,
 ) {
   const stored = storage.kv.get<string>(SYSTEM_WORKER_STORAGE_LAYOUT_KEY);
-  if (stored === SYSTEM_WORKER_STORAGE_LAYOUT || !hasRetainedCatalogRows(db))
+  if (stored === SYSTEM_WORKER_STORAGE_LAYOUT || !hasRetainedCatalogRows(db)) {
     return SYSTEM_WORKER_STORAGE_LAYOUT;
+  }
   const { repos } = systemRepoDbConfig.schema;
   const empty =
     db.get(sql`SELECT 1 FROM ${repos} WHERE repoType IN
@@ -396,8 +397,9 @@ export class SystemRepo extends SystemRepoBase {
           retryAt?: number;
         }>({ prefix: 'hosted-recovery:' });
         const due = Array.from(markers);
-        if (due.length)
+        if (due.length) {
           yield* this.recoveryRegistry.hold('recoverHostedDeployment');
+        }
         const outcomes = yield* Effect.forEach(due, ([key, marker]) =>
           Effect.exit(
             Effect.gen({ self: this }, function* () {
@@ -416,8 +418,9 @@ export class SystemRepo extends SystemRepoBase {
           !Array.from(
             this.ctx.storage.kv.list({ prefix: 'hosted-recovery:', limit: 1 }),
           ).length
-        )
+        ) {
           yield* this.recoveryRegistry.release('recoverHostedDeployment');
+        }
       }),
     );
     const scheduleAcceptedOwners = initializeOwners({

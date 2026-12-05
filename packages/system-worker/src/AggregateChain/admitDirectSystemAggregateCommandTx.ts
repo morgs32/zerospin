@@ -5,7 +5,7 @@ import type { ISystemSpec } from '@zerospin/core/system/types';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import * as Schema from 'effect/Schema';
 
-import { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
+import { type aggregateChainDbConfig } from './aggregateChainDbConfig.js';
 import { appendAggregateCommand } from './appendAggregateCommand.js';
 import { prepareAggregateAdmission } from './prepareAggregateAdmission.js';
 
