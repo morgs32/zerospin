@@ -94,6 +94,8 @@
         "{workspaceRoot}/packages/core/tests/**/*.ts",
         "{workspaceRoot}/packages/error/tests/**/*.ts",
         "{workspaceRoot}/packages/browser/tests/**/*.ts",
+        "{workspaceRoot}/packages/native/src/**/*.ts",
+        "{workspaceRoot}/packages/native/tests/**/*.ts",
         "{workspaceRoot}/packages/cli/tests/**/*.ts",
         "{workspaceRoot}/packages/cli/src/makeWranglerConfig.ts",
         "{workspaceRoot}/packages/cli/tests/fixtures/same-release/*.mjs",
@@ -130,6 +132,7 @@
             "projects": [
               "@zerospin/browser",
               "@zerospin/cli",
+              "@zerospin/media-library",
               "@zerospin/react",
               "@zerospin/sdk",
               "@zerospin/system-worker"
