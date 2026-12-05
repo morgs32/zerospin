@@ -445,7 +445,7 @@ Owner-local definition registries and numeric release bindings change `SystemRep
 
 ## Administrative command execution
 
-The typed administrative methods are `api.executeServiceCommand(serviceRelease, { contractName, payload })` and `api.executeSystemAggregateCommand(aggregateRelease, { aggregateId, contractName, payload })`. Names and payloads infer only from `release.system`. Preparation freezes ID-less encoded input. Strict direct RPC schemas reject caller IDs. Every Effect execution invokes explicit fresh System admission in AggregateChain or ServiceChain: validate current support/payload, allocate the shared logical position, derive the canonical ID, retain the admitted command and advance the position in one synchronous transaction. Recorded System commands keep their separate retained-ID recovery path.
+The typed administrative methods are `api.executeServiceCommand(serviceRelease, { contractName, payload })` and `api.executeSystemAggregateCommand(aggregateRelease, { aggregateId, contractName, payload })`. Preparation selects the release’s `system` grant and freezes the encoded input. Each invocation reaches `appendAggregateCommand` or `appendServiceCommand`, which commits the admitted command, the next Chain position and its strictly increasing UUIDv7 in one transaction. The public ID uses the authored Aggregate or Service name and that UUIDv7. Repeating a direct invocation creates a fresh command.
 
 The raw RPC methods receive `{ command }`; the encoded command carries the exact owner version, while the capability retains systemId. They require the System branch and return the owning Chain's original `ICommandOutcome`. Success remains encoded JSON for caller-side decoding. Preparation/transport failures use the Effect/RPC channel, separately from canonical business Failure in `outcome.result`.
 
@@ -458,7 +458,7 @@ Trusted ingress binds Actor claims/session capabilities and produces permitted A
 For a direct System call, AggregateChain or ServiceChain drives original execution
 through the admitted position, then calls the addressed version repo’s
 `awaitEvaluatedCommand`. For each external operation in that evaluation it waits
-for exact continuation admission, finds the child by `externalCommandId`, and
+for continuation admission, finds the child by the parent’s canonical `id` and `operationIndex`, and
 evaluates the child and any external descendants before returning the parent's
 `outcome`. A verified content conflict fails the caller's wait. Disconnecting
 leaves the committed work recoverable. Repeating the direct call admits a new

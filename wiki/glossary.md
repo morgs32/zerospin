@@ -1530,7 +1530,7 @@ The stable primary key and append position of one immutable record in one Node d
 
 ## pushIndex
 
-The dense outbound submission position under one originating `nodeId`. A Node allocates it once when accepting new staged input, independently of intervening executed records. Retries reuse the original position. Executed Node records do not allocate or inherit it. Direct producers retain their own sequence under their existing identity. Automatic Agent Nodes allocate their own dense producer positions. A synchronous Session staging return has Session coordinates but no Node producer position or canonical ID.
+The consecutive position of an original within one browser Node or one Agent installation. Retries reuse that position. Only the originating Node or installation receives its `pushIndex` with the final or selected command, so it can match the Chain-assigned `id` to its pending original.
 
 ## Session submission
 
@@ -1571,7 +1571,7 @@ The non-reused insertion position within one `sessionId`. `lastSessionIndex` adv
 
 ## Aggregate session replica metadata
 
-`sessionMetadata` retains `sessionId`, `lastSessionIndex`, `afterNodeIndex`, `aggregateIndex` and `dispositionChainHash`. Installed view coverage and the authoritative checkpoint are independent of the local allocation counter. Local rows retain nullable Node ID/index/push coordinates together and derive canonical command identity only after assignment.
+`sessionMetadata` retains `sessionId`, `lastSessionIndex`, `afterNodeIndex`, `aggregateIndex` and `dispositionChainHash`. The Session tracks a submission by its local `sessionIndex` from staging through rejection or final `outcome`. The originating AggregateNode records the canonical `id` when it learns the Chain’s assignment.
 
 ## Service session replica metadata
 
@@ -1579,11 +1579,13 @@ The singleton `serviceSessionMetadata` retains `lastSessionIndex`, `afterNodeInd
 
 ## Chain admission position and Node producer binding
 
-Each AggregateChain/ServiceChain retains one logical admission position independently of command rows. Every admitted command advances it in the retention transaction, sharing dense `aggregateIndex`/`serviceIndex` order. A `nodeId` producer row freezes owner release, Session name, Actor name/version and complete encoded claims, plus `lastPushIndex`. For each command, the Chain verifies the derived canonical ID and binding. A covered position returns the submitted `{ id, pushIndex }` from the producer checkpoint. A gap reports `node-admission-index-mismatch` with `expectedPushIndex`. For the next position, the Chain validates fresh admission and rechecks producer progress in the transaction that appends the command and advances both checkpoints. An ordered batch commits together. Agent Nodes retry using the Chain's locally installed `agentVersion` and the command's `pushIndex`.
+The `aggregateIndex` or `serviceIndex` of the most recent admitted command. When AggregateChain or ServiceChain first admits an input, it commits the next position, a strictly increasing UUIDv7 and the admitted command together. The canonical `id` is `cmd_<authoredName>_<uuidv7>`. Each Chain maintains its own order across all producers and releases.
+
+A bound Node’s `lastPushIndex` and `lastCommandId` identify its latest admission. Retrying that position recovers its ID even after other producers have advanced the Chain or history has been compacted. An older covered push returns `AlreadyAdmitted`. A gap fails. For an active Agent installation, the Chain acknowledges `agentVersion` and `acknowledgedPushIndex`.
 
 In local development, a connected Node registers that binding at `lastPushIndex: 0` before installing its initial baseline. A transition recorded by the local CLI and returned by authenticated discovery identifies a replaced System history. The browser parks the previous database and journal, then opens a new producer. A missing binding alone leaves saved commands intact. The local admission fence refuses an unregistered Actor command. Remote and production Systems retain their existing admission behavior.
 
-- [`commandIds.ts`](../packages/core/src/contracts/commandIds.ts) — constructs opaque IDs in disjoint encoded tuple namespaces; release/deployment/Archive identities are absent.
+- [ADR 033](./adrs/033-node-to-chain-admission.md) records the identifier format, per-Chain ordering and producer retry rules.
 - [`aggregateNodePushIndex.ts`](../packages/system-worker/src/AggregateChain/admitFromAggregateNode/aggregateNodePushIndex.ts) — validates and advances the Aggregate producer binding within admission.
 - [`serviceNodePushIndex.ts`](../packages/system-worker/src/ServiceChain/admitFromServiceNode/serviceNodePushIndex.ts) — validates and advances the Service producer binding within admission.
 - [`registerAggregateNodeTx.ts`](../packages/system-worker/src/AggregateChain/registerAggregateNodeTx.ts) and [`registerServiceNodeTx.ts`](../packages/system-worker/src/ServiceChain/registerServiceNodeTx.ts) — establish or verify a producer binding without advancing it.
@@ -1616,21 +1618,9 @@ and Native hosts; ServiceNode and Native replica schemas remain independent.
 
 ## AggregateNode commands
 
-Reconstructed runtime commands use `IAggregateNodeCommand` throughout local
-handoff, Node retention and recovery. Canonical `id` and producer fields
-`nodeId`, `nodeIndex`, `pushIndex` remain flat; all are null while allocation is
-unknown to the holder, and all are known together after retention. Recovery sends
-the same commands directly. Normalized SQLite journal rows retain their distinct
-original/final storage shape under `IAggregateNodeCommandRow`.
+AggregateNode keeps each connected original under its originating `(sessionId, sessionIndex)` and the Node’s own `pushIndex`. The immutable input includes the contract, payload, claims and local staging result. The receiving AggregateChain supplies the canonical `id` on first admission.
 
-The immutable thirteen-column Aggregate Node journal retains `nodeIndex`, `id`,
-`sessionId`, `sessionIndex`, `pushIndex`, `commandName`, `payload`, `claims`,
-`stagingOutcome`, `failure`, `aggregateIndex`, `dispositionChainHash` and
-`exposedDelta`. Original rows retain local submission identity and producer
-position with null `id`; reconstruction derives the canonical ID from Node
-identity and `pushIndex`. Final rows retain that canonical ID and selected final
-output, with null local submission/producer fields. No original row stores a
-copied canonical ID.
+An original starts with `id` unset. A fresh admission reply or a private final matches the original’s `pushIndex` to the assigned `id`. When the final arrives first, AggregateNode commits that association with the final command and its selected output.
 
 Originals retain their complete invocation claims, encoded payload and immutable
 local result/completion time. The captured definition and lock supply exact
@@ -1644,7 +1634,7 @@ Changed fixed schemas require empty affected storage; this representation change
 adds no SQL columns or migration.
 
 - [`aggregateNodeTables.ts`](../packages/core/src/AggregateNode/aggregateNodeTables.ts) — declares the thirteen journal fields and phase/position constraints.
-- [`readAggregateNodeRecord.ts`](../packages/core/src/AggregateNode/readAggregateNodeRecord.ts) — reconstructs originals with the derived canonical ID and decodes selected final output.
+- [`readAggregateNodeRecord.ts`](../packages/core/src/AggregateNode/readAggregateNodeRecord.ts) reads the original and decodes selected final output.
 - [`acceptAggregateOriginalTx.ts`](../packages/core/src/AggregateNode/acceptAggregateOriginalTx.ts) — recovers exact submissions before allocating producer coordinates for new input.
 
 ## ServiceNode nodeMetadata
@@ -1679,20 +1669,9 @@ empty affected storage; verification remains deferred under Plan 232.
 
 ## ServiceNode commands
 
-`IServiceNodeCommand` follows the same flat unknown/known allocation representation
-through handoff and recovery. `IServiceNodeCommandRow` names the normalized
-original/final SQLite row, while public staging results retain their decoded
-authored result and local submission identity.
+ServiceNode retains each original with its Session submission coordinates, Node push position, encoded input and staging result. Its exact Service and Actor release, Session declaration and authenticated claims determine the binding.
 
-The immutable twelve-column original/final journal retains `nodeIndex`, `id`,
-`sessionId`, `sessionIndex`, `pushIndex`, `commandName`, `payload`, `stagingOutcome`,
-`failure`, `serviceIndex`, `dispositionChainHash` and `exposedDelta`. Original rows
-retain submission identity and producer position with null `id`; final rows retain
-the derived canonical ID with null submission/producer fields. Bound
-Service/Actor/session names and complete encoded claims reconstruct from the
-immutable definition; contract version comes from its exact selected contract.
-ServiceNode binds full claims to one storage identity, without Aggregate
-Standalone's different-claims exception.
+A ServiceChain admission reply or the originating Node’s private final identifies the original’s assigned `id`. Retaining the private final and recording that assignment together lets the Session recover its `outcome` after reconnect.
 
 Retry compares reconstructed immutable input before current blocked/readiness
 checks and separately validates any known allocation. Phase readers reject mixed
@@ -1984,11 +1963,7 @@ sequence 1 and `delivered` for later sequences.
 
 ## direct aggregate command / direct service command
 
-A canonical original System command submitted without a Node producer position.
-The typed administrative API selects an exact owner release and its explicit
-`system` grant, validates/encodes payload and freezes ID-less input. The admitting Chain atomically allocates its logical position and derives its canonical ID. Every direct invocation creates a new command, including an authored transport retry. Actor, Agent, Node and external-parent fields are
-absent. Actor commands instead originate through session staging and retain the
-complete Node producer position before canonical admission.
+A fresh invocation through a System grant on the addressed Aggregate or Service release. The API freezes the encoded input. On each invocation AggregateChain or ServiceChain assigns a new canonical `id` and advances its admission position in the append transaction. Repeating the same System call admits another command.
 
 - [`makeSystemApi.ts`](../packages/core/src/utils/getSystemApi/makeSystemApi.ts) — constructs typed administrative execution methods.
 - [`prepareSystemAggregateCommand.ts`](../packages/core/src/utils/getSystemApi/prepareSystemAggregateCommand.ts), [`prepareSystemServiceCommand.ts`](../packages/core/src/utils/getSystemApi/prepareSystemServiceCommand.ts) — freeze one immutable ID-less input before execution.
@@ -2053,7 +2028,7 @@ A deferred request emitted through a declared external contract. Original execut
 
 ## external continuation
 
-The ordinary System command derived from a pending external invocation’s recorded external outcome on the pinned release. Its command ID is the `externalCommandId`. Exact redelivery to AggregateChain or ServiceChain recovers the original `aggregateIndex` or `serviceIndex`, including from published history after retirement. The Chain compares the complete submitted command and the original `payloadFailure`. A mismatch under the same ID is a content conflict. The executing version repo retains the submission and stops automatically retrying that ID.
+The ordinary System command admitted by the parent’s AggregateChain or ServiceChain after the pinned release observes the external result. The parent’s canonical `id` and `operationIndex` identify the operation across recovery and publication. The child receives its own canonical `id` at first admission.
 
 ## evaluated command
 
@@ -2112,7 +2087,7 @@ The named receiving object bound to an outbox. Its prototype `receive(rows)` ret
 
 ## outbox receipt and acknowledgement
 
-A receipt proves receiver retention: Node `{ sessionId, sessionIndex, nodeId, nodeIndex, pushIndex }` coordinates, admission data, or void when no data is needed. The Node coordinates determine the canonical ID through `makeNodeCommandId`; the local submission coordinates correlate the acknowledgement. Acknowledgement is the sender's separate local commit. Browser acknowledgement only enriches the local original coordinates; it neither imports shared history nor settles optimism. Lost replies retry the same immutable input without new allocation. Server pending-row deletion and admission acknowledgement keep their existing atomic ownership. Final exposure requires separate same-ID final evidence.
+An outbox receipt records what its receiver retained. A browser Node returns `{ sessionId, sessionIndex, nodeId, nodeIndex, pushIndex }` for local retention. The Session correlates the reply by its submission coordinates. AggregateChain or ServiceChain assigns the canonical `id` at first admission. The Node later delivers the execution `outcome` to the originating Session.
 
 ## Actor publication acknowledgement
 
