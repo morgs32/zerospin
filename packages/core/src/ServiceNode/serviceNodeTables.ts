@@ -47,6 +47,9 @@ export const serviceNodeCommands = sqliteTable(
     uniqueIndex('commands_session_submission')
       .on(table.sessionId, table.sessionIndex)
       .where(isNotNull(table.pushIndex)),
+    uniqueIndex('commands_original_id')
+      .on(table.id)
+      .where(isNotNull(table.pushIndex)),
     uniqueIndex('commands_final_id')
       .on(table.id)
       .where(isNotNull(table.serviceIndex)),

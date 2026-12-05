@@ -27,7 +27,6 @@ import { makeAggregateSessionSpec } from '@zerospin/core/aggregateSession/make/m
 import { makeInitializedAggregateSession } from '@zerospin/core/aggregateSession/makeInitializedAggregateSession';
 import { stageAggregateSessionCommandTx } from '@zerospin/core/aggregateSession/stageCommand/stageAggregateSessionCommandTx/stageAggregateSessionCommandTx';
 import * as operationApplication from '@zerospin/core/contracts/applyOperationTx';
-import { makeNodeCommandId } from '@zerospin/core/contracts/commandIds';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
 import { encodeCommand } from '@zerospin/core/contracts/encodeCommand';
@@ -80,6 +79,10 @@ import { catalogSessionDefinition } from '../../../examples/shopping/src/zerospi
 import { gameSessionDefinition } from '../../../examples/tic-tac-toe/src/gameSessionDefinition.ts';
 import { openTestDb } from '../../../tests/support/openTestDb.ts';
 
+const assignedB: `cmd_${string}` =
+  'cmd_account_019e0010-1234-7800-8000-000000000002';
+const assignedA: `cmd_${string}` =
+  'cmd_account_019e0010-1234-7800-8000-000000000001';
 const counterV1 = makeModelVersion(
   defineModel({ name: 'counter', abbreviation: 'cnt' }),
   {
@@ -447,7 +450,7 @@ describe('Node view recovery after a lost retention reply', () => {
         )({
           ...commandA,
           ...lostReply,
-          id: makeNodeCommandId(lostReply.nodeId, lostReply.pushIndex),
+          id: null,
         });
         expect(yield* Effect.promise(() => node.accept(allocatedA))).toEqual(
           lostReply,
@@ -466,7 +469,7 @@ describe('Node view recovery after a lost retention reply', () => {
         expect(
           Schema.is(AggregateNodeCommandSchema)({
             ...allocatedA,
-            id: 'cmd_wrong',
+            id: 'wrong',
           }),
         ).toBe(false);
         yield* Effect.promise(() =>
@@ -697,10 +700,7 @@ describe('Node view recovery after a lost retention reply', () => {
                   : {
                       ...coverage,
                       resolution: {
-                        id: makeNodeCommandId(
-                          coverage.nodeId,
-                          coverage.pushIndex,
-                        ),
+                        id: assignedA,
                         commandName: coverage.commandName,
                         aggregateIndex: 1,
                         failure: null,
@@ -908,7 +908,8 @@ describe('Node view recovery after a lost retention reply', () => {
         // Inject selected final delivery only: empty delta removes A's optimistic increment.
         yield* Effect.promise(() =>
           node.receiveCommand({
-            id: makeNodeCommandId(lostReply.nodeId, 1),
+            pushIndex: 1,
+            id: assignedA,
             commandName: 'increment',
             aggregateIndex: 1,
             dispositionChainHash: finalHash,
@@ -921,7 +922,7 @@ describe('Node view recovery after a lost retention reply', () => {
             pendingCommands: [
               {
                 ...commandA,
-                id: makeNodeCommandId(lostReply.nodeId, lostReply.pushIndex),
+                id: null,
                 nodeId: lostReply.nodeId,
                 nodeIndex: 1,
                 pushIndex: 1,
@@ -934,7 +935,7 @@ describe('Node view recovery after a lost retention reply', () => {
         expect(final.outcomeIndex).toBe(1);
         expect(final.metadata.admittedThroughPushIndex).toBe(1);
         expect(final.commandCoverage[0]?.resolution).toEqual({
-          id: makeNodeCommandId(lostReply.nodeId, 1),
+          id: assignedA,
           commandName: 'increment',
           aggregateIndex: 1,
           failure: null,
@@ -1011,9 +1012,9 @@ describe('Node view recovery after a lost retention reply', () => {
             aggregateIndex: row.aggregateIndex,
           })),
         ).toEqual([
-          { id: null, nodeIndex: 1, pushIndex: 1, aggregateIndex: null },
+          { id: assignedA, nodeIndex: 1, pushIndex: 1, aggregateIndex: null },
           {
-            id: makeNodeCommandId(lostReply.nodeId, 1),
+            id: assignedA,
             nodeIndex: 2,
             pushIndex: null,
             aggregateIndex: 1,
@@ -1055,7 +1056,7 @@ describe('Node view recovery after a lost retention reply', () => {
               pendingCommands: [
                 {
                   ...commandB,
-                  id: makeNodeCommandId(retainedB.nodeId, retainedB.pushIndex),
+                  id: null,
                   nodeId: retainedB.nodeId,
                   nodeIndex: retainedB.nodeIndex,
                   pushIndex: retainedB.pushIndex,
@@ -1187,7 +1188,7 @@ describe('Node view recovery after a lost retention reply', () => {
             pendingCommands: [
               {
                 ...commandB,
-                id: makeNodeCommandId(retainedB.nodeId, retainedB.pushIndex),
+                id: null,
                 nodeId: retainedB.nodeId,
                 nodeIndex: retainedB.nodeIndex,
                 pushIndex: retainedB.pushIndex,
@@ -1235,7 +1236,7 @@ describe('Node view recovery after a lost retention reply', () => {
         // The retry acknowledgement advances admission while B still awaits its outcome.
         yield* Effect.promise(() =>
           reconstructed.admitted({
-            id: makeNodeCommandId(retainedB.nodeId, retainedB.pushIndex),
+            admission: { _tag: 'Admitted', id: assignedB },
             pushIndex: retainedB.pushIndex,
           }),
         );
@@ -1933,10 +1934,7 @@ describe('Node view recovery after a lost retention reply', () => {
                   : {
                       ...coverage,
                       resolution: {
-                        id: makeNodeCommandId(
-                          coverage.nodeId,
-                          coverage.pushIndex,
-                        ),
+                        id: assignedA,
                         commandName: coverage.commandName,
                         serviceIndex: 1,
                         failure: null,
@@ -2119,7 +2117,8 @@ describe('Node view recovery after a lost retention reply', () => {
         // Inject selected final delivery only: empty delta removes A's optimistic increment.
         yield* Effect.promise(() =>
           node.receiveCommand({
-            id: makeNodeCommandId(lostReply.nodeId, 1),
+            pushIndex: 1,
+            id: assignedA,
             commandName: 'increment',
             serviceIndex: 1,
             dispositionChainHash: finalHash,
@@ -2132,7 +2131,7 @@ describe('Node view recovery after a lost retention reply', () => {
             pendingCommands: [
               {
                 ...commandA,
-                id: makeNodeCommandId(lostReply.nodeId, lostReply.pushIndex),
+                id: null,
                 nodeId: lostReply.nodeId,
                 nodeIndex: 1,
                 pushIndex: 1,
@@ -2145,7 +2144,7 @@ describe('Node view recovery after a lost retention reply', () => {
         expect(final.outcomeIndex).toBe(1);
         expect(final.metadata.admittedThroughPushIndex).toBe(1);
         expect(final.commandCoverage[0]?.resolution).toEqual({
-          id: makeNodeCommandId(lostReply.nodeId, 1),
+          id: assignedA,
           commandName: 'increment',
           serviceIndex: 1,
           failure: null,
@@ -2222,9 +2221,9 @@ describe('Node view recovery after a lost retention reply', () => {
             serviceIndex: row.serviceIndex,
           })),
         ).toEqual([
-          { id: null, nodeIndex: 1, pushIndex: 1, serviceIndex: null },
+          { id: assignedA, nodeIndex: 1, pushIndex: 1, serviceIndex: null },
           {
-            id: makeNodeCommandId(lostReply.nodeId, 1),
+            id: assignedA,
             nodeIndex: 2,
             pushIndex: null,
             serviceIndex: 1,
@@ -2261,7 +2260,7 @@ describe('Node view recovery after a lost retention reply', () => {
               pendingCommands: [
                 {
                   ...commandB,
-                  id: makeNodeCommandId(retainedB.nodeId, retainedB.pushIndex),
+                  id: null,
                   nodeId: retainedB.nodeId,
                   nodeIndex: retainedB.nodeIndex,
                   pushIndex: retainedB.pushIndex,
@@ -2335,7 +2334,7 @@ describe('Node view recovery after a lost retention reply', () => {
             pendingCommands: [
               {
                 ...commandB,
-                id: makeNodeCommandId(retainedB.nodeId, retainedB.pushIndex),
+                id: null,
                 nodeId: retainedB.nodeId,
                 nodeIndex: retainedB.nodeIndex,
                 pushIndex: retainedB.pushIndex,
@@ -2383,7 +2382,7 @@ describe('Node view recovery after a lost retention reply', () => {
         // The retry acknowledgement advances admission while B still awaits its outcome.
         yield* Effect.promise(() =>
           reconstructed.admitted({
-            id: makeNodeCommandId(retainedB.nodeId, retainedB.pushIndex),
+            admission: { _tag: 'Admitted', id: assignedB },
             pushIndex: retainedB.pushIndex,
           }),
         );

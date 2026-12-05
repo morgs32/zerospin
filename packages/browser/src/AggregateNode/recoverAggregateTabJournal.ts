@@ -1,6 +1,5 @@
 import type { AggregateNode } from '@zerospin/core/AggregateNode/AggregateNode';
 import { AggregateNodeCommandSchema } from '@zerospin/core/AggregateNode/AggregateNodeCommandSchema';
-import type { IAggregateJournalOriginal } from '@zerospin/core/AggregateNode/storage/adoptPublishedAggregateCommandStorageTx';
 import type { IAggregateNodeIdentity } from '@zerospin/core/AggregateNode/types';
 import { assertSessionClaims } from '@zerospin/core/identity/assertSessionClaims';
 import { NodeRetentionSchema } from '@zerospin/core/Node/NodeCommandCoverage';
@@ -17,21 +16,12 @@ import type { IAggregateNodeRequest } from './aggregateNodeRequest.ts';
 import { makeAggregateNodeDefinition } from './makeAggregateNodeDefinition.ts';
 
 const ReadSchema = Schema.Struct({
-  requireComplete: Schema.optionalKey(Schema.Literal(true)),
   claims: Schema.Record(Schema.String, Schema.Unknown),
   nodeId: Schema.NonEmptyString,
   offset: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
 });
-// 48.0.0 wrote the predecessor beside the unallocated command in localStorage.
-const JournalOriginalSchema = Schema.Struct({
-  ...AggregateNodeCommandSchema.members[0].fields,
-  dependsOn: Schema.optionalKey(
-    Schema.Struct({
-      sessionId: NodeRetentionSchema.fields.sessionId,
-      sessionIndex: NodeRetentionSchema.fields.sessionIndex,
-    }),
-  ),
-});
+const JournalOriginalSchema = AggregateNodeCommandSchema.members[0];
+type IAggregateJournalOriginal = typeof JournalOriginalSchema.Type;
 const PageSchema = Schema.Struct({
   commands: Schema.Array(JournalOriginalSchema),
   done: Schema.Boolean,
@@ -39,23 +29,22 @@ const PageSchema = Schema.Struct({
 const RetentionsSchema = Schema.Array(NodeRetentionSchema);
 const pageSize = 100;
 
-export type IAggregateNodeUpgradeJournal = {
+export type IAggregateTabJournal = {
   read(input: unknown): Promise<typeof PageSchema.Type>;
   acknowledge(input: unknown): Promise<void>;
 };
 
 /** The initializing page strictly snapshots only its verified identity and producer. */
-export function makeAggregateNodeUpgradeJournal(props: {
+export function makeAggregateTabJournal(props: {
   request: IAggregateNodeRequest;
   aggregateId: string;
   boundClaims: Readonly<Record<string, unknown>> | undefined;
   isCurrent(): boolean;
-}): RpcStub<IAggregateNodeUpgradeJournal> {
+}): RpcStub<IAggregateTabJournal> {
   const { request, aggregateId, boundClaims, isCurrent } = props;
   const retiredProducers = new Set<string>();
   let selected:
     | {
-        complete: boolean;
         identityKey: string;
         nodeId: string;
         journal: ReturnType<
@@ -68,7 +57,7 @@ export function makeAggregateNodeUpgradeJournal(props: {
   const check = () => {
     if (!isCurrent()) throw makeZerospinError('node-tab-detached');
   };
-  return new RpcStub<IAggregateNodeUpgradeJournal>({
+  return new RpcStub<IAggregateTabJournal>({
     async read(input) {
       try {
         check();
@@ -89,10 +78,7 @@ export function makeAggregateNodeUpgradeJournal(props: {
         ) {
           throw makeZerospinError('node-storage-upgrade-journal-invalid');
         }
-        if (
-          selected?.nodeId !== read.nodeId ||
-          (read.requireComplete && !selected.complete)
-        ) {
+        if (selected?.nodeId !== read.nodeId) {
           if (read.offset !== 0) {
             throw makeZerospinError('node-storage-upgrade-journal-invalid');
           }
@@ -112,10 +98,7 @@ export function makeAggregateNodeUpgradeJournal(props: {
             identityKey,
             nodeId: read.nodeId,
             journal,
-            complete: read.requireComplete === true,
-            commands: read.requireComplete
-              ? journal.readForUpgrade()
-              : journal.read(),
+            commands: journal.read(),
             issued: new Set(),
           };
         }
@@ -175,21 +158,18 @@ export function makeAggregateNodeUpgradeJournal(props: {
   });
 }
 
-/** Read and validate every scoped original. The legacy format preflight leaves every original in place. */
+/** Read every current journal page before acknowledging its retained Session positions. */
 export async function readAggregateTabJournal(
-  journal: IAggregateNodeUpgradeJournal,
+  journal: IAggregateTabJournal,
   claims: IAggregateNodeIdentity['claims'],
   nodeId: string,
   signal: AbortSignal,
   visitPage: (commands: readonly IAggregateJournalOriginal[]) => Promise<void>,
-  options?: { requireComplete: true },
 ): Promise<void> {
   let offset = 0;
   for (;;) {
     const result = await awaitConnectionStep(
-      journal
-        .read({ claims, nodeId, offset, ...options })
-        .catch(restoreRpcError),
+      journal.read({ claims, nodeId, offset }).catch(restoreRpcError),
       signal,
     );
     const decoded = Schema.decodeUnknownOption(PageSchema, {
@@ -216,7 +196,7 @@ export async function readAggregateTabJournal(
 export async function recoverAggregateTabJournal(props: {
   node: AggregateNode;
   identity: IAggregateNodeIdentity;
-  journal: IAggregateNodeUpgradeJournal;
+  journal: IAggregateTabJournal;
   signal: AbortSignal;
   assertCurrent(): void;
 }) {
@@ -236,11 +216,7 @@ export async function recoverAggregateTabJournal(props: {
       for (const command of commands) {
         assertCurrent();
         retentions.push(
-          await node.acceptJournalOriginal(
-            command,
-            snapshot.metadata.nodeId,
-            assertCurrent,
-          ),
+          await node.accept(command, snapshot.metadata.nodeId, assertCurrent),
         );
       }
       await awaitConnectionStep(

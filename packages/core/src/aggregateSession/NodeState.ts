@@ -16,7 +16,8 @@ export type INodeState = Readonly<{
   failure: IZerospinErrorJson | null;
   /** A rejected submission stays correlated while the worker is blocked. */
   admissionRejection?: Readonly<{
-    commandId: string;
+    sessionId: string;
+    sessionIndex: number;
     commandName: string;
     failure: typeof PublicFailureSchema.Type;
   }> | null;

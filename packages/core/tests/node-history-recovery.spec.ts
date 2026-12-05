@@ -1,17 +1,8 @@
 import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
 
 import { describe, expect, it } from '@effect/vitest';
 import SQLiteESMFactory from '@livestore/wa-sqlite/dist/wa-sqlite.mjs';
-import {
-  makeAggregateNodeUpgradeJournal,
-  readAggregateTabJournal,
-  recoverAggregateTabJournal,
-} from '@zerospin/browser/AggregateNode/recoverAggregateTabJournal';
 import { shouldResetConnectedNode } from '@zerospin/browser/Node/shouldResetConnectedNode';
-import { makeStagedCommandJournal } from '@zerospin/browser/stagedCommandJournal/makeStagedCommandJournal';
 import { makeStandaloneWorkerRuntime } from '@zerospin/browser/StandaloneNode/makeStandaloneWorkerRuntime';
 import { StandaloneBrowserSessionApi } from '@zerospin/browser/StandaloneNode/StandaloneBrowserSessionApi';
 import { standaloneStorageKey } from '@zerospin/browser/StandaloneNode/standaloneIdentity';
@@ -29,12 +20,7 @@ import {
   readAggregateFinalCommand,
   readAggregateNodeCommand,
 } from '@zerospin/core/AggregateNode/readAggregateNodeRecord';
-import type {
-  IAggregateJournalOriginal,
-  ICheckAggregateJournal,
-} from '@zerospin/core/AggregateNode/storage/adoptPublishedAggregateCommandStorageTx';
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
-import { makeNodeCommandId } from '@zerospin/core/contracts/commandIds';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
 import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
@@ -49,7 +35,7 @@ import { makeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
 import { makeMigratableNodeDatabase } from '@zerospin/core/Node/makeMigratableNodeDatabase';
 import { makeNodeSqlGate } from '@zerospin/core/Node/makeNodeSqlGate';
 import { nodeMigrationLedger } from '@zerospin/core/Node/nodeMigrationLedger';
-import { hashNodeValue, sessionKey } from '@zerospin/core/Node/sessionKey';
+import { hashNodeValue } from '@zerospin/core/Node/sessionKey';
 import { defineService } from '@zerospin/core/service/defineService';
 import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
 import { makeServiceNodeOptimisticView } from '@zerospin/core/ServiceNode/makeServiceNodeOptimisticView';
@@ -90,6 +76,10 @@ import { gameSessionDefinition } from '../../../examples/tic-tac-toe/src/gameSes
 import { game } from '../../../examples/tic-tac-toe/src/gameV1.ts';
 import { openTestDb } from '../../../tests/support/openTestDb.ts';
 
+const assignedB: `cmd_${string}` =
+  'cmd_account_019e0010-1234-7800-8000-000000000002';
+const assignedA: `cmd_${string}` =
+  'cmd_account_019e0010-1234-7800-8000-000000000001';
 const counterV1 = makeModelVersion(
   defineModel({ name: 'counter', abbreviation: 'cnt' }),
   {
@@ -207,60 +197,6 @@ function nodeDb(
       drizzle(executors, { codecs: durableSQLiteCodecs, relations }),
   });
 }
-
-// Release verification can populate the test database through an installed, published package.
-const publishedCore = process.env.ZEROSPIN_PREVIOUS_CORE_PACKAGE;
-const publishedBrowser = process.env.ZEROSPIN_PREVIOUS_BROWSER_PACKAGE;
-const publishedJournal: typeof makeStagedCommandJournal = publishedBrowser
-  ? (
-      await import(
-        pathToFileURL(
-          resolve(
-            publishedBrowser,
-            'dist/stagedCommandJournal/makeStagedCommandJournal.js',
-          ),
-        ).href
-      )
-    ).makeStagedCommandJournal
-  : makeStagedCommandJournal;
-const publishedEffectSchema: typeof Schema = publishedCore
-  ? await import(
-      pathToFileURL(
-        createRequire(resolve(publishedCore, 'package.json')).resolve(
-          'effect/Schema',
-        ),
-      ).href
-    )
-  : Schema;
-const publishedOriginalSchema: typeof AggregateNodeCommandSchema = publishedCore
-  ? (
-      await import(
-        pathToFileURL(
-          resolve(
-            publishedCore,
-            'dist/AggregateNode/AggregateNodeCommandSchema.js',
-          ),
-        ).href
-      )
-    ).AggregateNodeCommandSchema
-  : AggregateNodeCommandSchema;
-const publishedAggregateNode: typeof AggregateNode = publishedCore
-  ? (
-      await import(
-        pathToFileURL(
-          resolve(publishedCore, 'dist/AggregateNode/AggregateNode.js'),
-        ).href
-      )
-    ).AggregateNode
-  : AggregateNode;
-const publishedServiceNode: typeof ServiceNode = publishedCore
-  ? (
-      await import(
-        pathToFileURL(resolve(publishedCore, 'dist/ServiceNode/ServiceNode.js'))
-          .href
-      )
-    ).ServiceNode
-  : ServiceNode;
 
 describe('Immutable Node history and gap recovery', () => {
   it.effect(
@@ -419,328 +355,33 @@ describe('Immutable Node history and gap recovery', () => {
             completedAt: '2026-10-26T01:00:01.000Z',
           },
         };
-        // Open the actual shipped database using the candidate, including a lost admission reply.
-        if (publishedCore) {
-          const previous = yield* openTestDb({});
-          const connection = nodeDb(previous.db.$client);
-          const writer = yield* openNode(
-            nodeDefinition.identity,
-            publishedAggregateNode,
-            connection,
-          );
-          yield* Effect.promise(() => writer.initializeConnectedStorage());
-          yield* Effect.promise(() =>
-            writer.initializeBaseline({
-              aggregateIndex: 0,
-              dispositionChainHash: '0'.repeat(64),
-              resolvedThrough: 0,
-              resources: [],
-            }),
-          );
-          const first = yield* Effect.promise(() => writer.accept(commandA));
-          const hasPredecessors = yield* Effect.promise(() =>
-            connection.get(
-              sql`SELECT 1 FROM sqlite_schema WHERE name = 'commandDependencies'`,
-            ),
-          );
-          const readPublishedLedger = () =>
-            connection
-              .select()
-              .from(nodeMigrationLedger)
-              .orderBy(nodeMigrationLedger.migrationId);
-          const initialLedger = yield* Effect.promise(readPublishedLedger);
-          const secondInput = hasPredecessors
-            ? {
-                ...commandB,
-                dependsOn: {
-                  sessionId: commandA.sessionId,
-                  sessionIndex: commandA.sessionIndex,
-                },
-              }
-            : commandB;
-          const second = yield* Effect.promise(() =>
-            writer.accept(secondInput),
-          );
-          const third = {
-            ...commandB,
-            sessionIndex: 3,
-            payload: JSON.stringify({ label: 'Friday' }),
-            dependsOn: {
-              sessionId: commandA.sessionId,
-              sessionIndex: commandA.sessionIndex,
-            },
-          };
-          const entries = new Map<string, string>();
-          let keepAcknowledged = true;
-          vi.stubGlobal('localStorage', {
-            get length() {
-              return entries.size;
-            },
-            key: (index: number) => [...entries.keys()][index] ?? null,
-            getItem: (key: string) => entries.get(key) ?? null,
-            setItem: (key: string, value: string) => entries.set(key, value),
-            removeItem: (key: string) => {
-              if (!keepAcknowledged) entries.delete(key);
-            },
-          });
-          yield* Effect.addFinalizer(() =>
-            Effect.sync(() => vi.unstubAllGlobals()),
-          );
-          const { aggregateId, claims } = nodeDefinition.identity;
-          const journal = makeAggregateNodeUpgradeJournal({
-            request: {
-              apiUrl: nodeDefinition.identity.apiUrl,
-              publishableKey: nodeDefinition.identity.publishableKey,
-              systemName: definition.systemName,
-              aggregateName: definition.aggregateName,
-              aggregateVersion: definition.aggregateVersion,
-              sessionName: definition.sessionName,
-              lock: nodeDefinition.lock,
-            },
-            aggregateId,
-            boundClaims: claims,
-            isCurrent: () => true,
-          });
-          yield* Effect.addFinalizer(() =>
-            Effect.sync(() => journal[Symbol.dispose]()),
-          );
-          const signal = new AbortController().signal;
-          const checkPage: ICheckAggregateJournal = (nodeId, checkOriginal) =>
-            readAggregateTabJournal(
-              journal,
-              claims,
-              nodeId,
-              signal,
-              async originals => {
-                for (const original of originals) await checkOriginal(original);
-              },
-            );
-          if (hasPredecessors) {
-            const saved = publishedJournal<IAggregateJournalOriginal>({
-              prefix: 'aggregate',
-              identityKey: yield* Effect.promise(() =>
-                sessionKey(nodeDefinition.identity),
-              ),
-              nodeId: first.nodeId,
-              decode: input =>
-                publishedEffectSchema.decodeUnknownSync(
-                  publishedOriginalSchema.members[0],
-                )(input, { onExcessProperty: 'error' }),
-            });
-            saved.write({ ...commandB, dependsOn: third.dependsOn }); // retained in SQLite, acknowledgement lost
-            saved.write(third); // only copy is in the tab journal
-            expect(entries.size).toBe(2);
-            const before = [...entries];
-            const candidate = yield* openNode(
-              nodeDefinition.identity,
-              AggregateNode,
-              connection,
-            );
-            yield* Effect.promise(() =>
-              expect(
-                candidate.initializeConnectedStorage(
-                  false,
-                  undefined,
-                  checkPage,
-                ),
-              ).rejects.toMatchObject({
-                code: 'node-storage-upgrade-predecessor-pending',
-              }),
-            );
-            expect([...entries]).toEqual(before);
-            expect(
-              yield* Effect.promise(() =>
-                connection.all(
-                  sql`SELECT * FROM applied_migrations ORDER BY migrationId`,
-                ),
-              ),
-            ).toEqual(initialLedger);
-            expect(
-              yield* Effect.promise(() =>
-                connection.all(
-                  sql`SELECT predecessorIndex FROM commandDependencies`,
-                ),
-              ),
-            ).toEqual([{ predecessorIndex: 1 }]);
-            yield* Effect.promise(() => candidate.close());
-          }
-          yield* Effect.promise(() =>
-            writer.receiveCommand({
-              id: makeNodeCommandId(first.nodeId, first.pushIndex),
-              commandName: 'record',
-              aggregateIndex: 1,
-              dispositionChainHash: '1'.repeat(64),
-              failure: hasPredecessors ? privateFailure : null,
-              delta: { upserted: [], deleted: [] },
-            }),
-          );
-          yield* Effect.promise(() => writer.close());
-          const reader = yield* openNode(
-            nodeDefinition.identity,
-            AggregateNode,
-            connection,
-          );
-          if (hasPredecessors) {
-            // 48.0.0 also supported stamp 23. Use its shipped physical table and actual ledger prefix.
-            const releasedV23 = yield* Effect.promise(
-              () =>
-                import(
-                  pathToFileURL(
-                    resolve(
-                      publishedCore,
-                      'dist/AggregateNode/storage/aggregateNodeStorageV23.js',
-                    ),
-                  ).href
-                ),
-            );
-            yield* Effect.promise(async () => {
-              await connection.run(
-                sql.raw(
-                  releasedV23.aggregateNodeUploadRequirementsDefinition
-                    .createTable,
-                ),
-              );
-              await connection.run(
-                sql`DELETE FROM applied_migrations WHERE migrationId = 2`,
-              );
-              await connection.run(sql`PRAGMA user_version = 23`);
-              await connection.run(
-                sql`INSERT INTO uploadRequirements VALUES (${commandB.sessionId}, ${commandB.sessionIndex}, '[]')`,
-              );
-              const before = await readPublishedLedger();
-              await expect(
-                reader.initializeConnectedStorage(false, undefined, checkPage),
-              ).rejects.toMatchObject({
-                code: 'node-storage-upgrade-upload-pending',
-              });
-              expect(await readPublishedLedger()).toEqual(before);
-              expect(
-                await connection.get(
-                  sql`SELECT operations FROM uploadRequirements`,
-                ),
-              ).toEqual({ operations: '[]' });
-              expect(entries.size).toBe(2);
-              // Restore the released writer's v24 fixture for the remaining predecessor cases.
-              await connection.run(sql`DROP TABLE uploadRequirements`);
-              await connection
-                .insert(nodeMigrationLedger)
-                .values(initialLedger[2]!);
-              await connection.run(sql`PRAGMA user_version = 24`);
-            });
-          }
-          if (hasPredecessors) {
-            for (const [invalid, code] of [
-              [
-                {
-                  ...third,
-                  dependsOn: { sessionId: 'sesn_other', sessionIndex: 1 },
-                },
-                'node-storage-upgrade-journal-invalid',
-              ],
-              [
-                {
-                  ...third,
-                  dependsOn: { sessionId: third.sessionId, sessionIndex: 3 },
-                },
-                'node-storage-upgrade-journal-invalid',
-              ],
-              [
-                {
-                  ...third,
-                  dependsOn: { sessionId: third.sessionId, sessionIndex: 2 },
-                },
-                'node-storage-upgrade-predecessor-pending',
-              ],
-              [
-                { ...third, claims: { ...claims, memberId: 'other' } },
-                'node-command-identity-mismatch',
-              ],
-              [
-                { ...third, ...commandB, payload: 'different bytes' },
-                'node-storage-upgrade-journal-invalid',
-              ],
-            ] as const) {
-              yield* Effect.promise(() =>
-                expect(
-                  reader.initializeConnectedStorage(
-                    false,
-                    undefined,
-                    (_, checkOriginal) => checkOriginal(invalid),
-                  ),
-                ).rejects.toMatchObject({ code }),
-              );
-              expect(
-                yield* Effect.promise(() =>
-                  connection.all(
-                    sql`SELECT * FROM applied_migrations ORDER BY migrationId`,
-                  ),
-                ),
-              ).toEqual(initialLedger);
-            }
-          }
-          yield* Effect.promise(() =>
-            reader.initializeConnectedStorage(
-              false,
-              {
-                aggregateIndex: 1,
-                dispositionChainHash: '1'.repeat(64),
-                resolvedThrough: 1,
-                resources: [],
-              },
-              checkPage,
-            ),
-          );
-          if (hasPredecessors) {
-            const recover = () =>
-              recoverAggregateTabJournal({
-                node: reader,
-                identity: nodeDefinition.identity,
-                journal,
-                signal,
-                assertCurrent: () => signal.throwIfAborted(),
-              });
-            yield* Effect.promise(recover);
-            expect(entries.size).toBe(2);
-            keepAcknowledged = false;
-            yield* Effect.promise(recover);
-            expect(entries.size).toBe(0);
-            expect(
-              yield* Effect.promise(() =>
-                connection.all(
-                  sql`SELECT sessionIndex, pushIndex, payload FROM commands WHERE pushIndex IS NOT NULL ORDER BY pushIndex`,
-                ),
-              ),
-            ).toEqual(
-              [commandA, commandB, third].map(command => ({
-                sessionIndex: command.sessionIndex,
-                pushIndex: command.sessionIndex,
-                payload: command.payload,
-              })),
-            );
-          }
-          if (hasPredecessors) {
-            expect(
-              yield* Effect.promise(() =>
-                connection.all(
-                  sql`SELECT * FROM aggregate_command_migrations_48_0_0 ORDER BY migrationId`,
-                ),
-              ),
-            ).toEqual(initialLedger);
-          }
-          expect(
-            (yield* Effect.promise(() => reader.snapshot())).outcomeIndex,
-          ).toBe(1);
-          expect(yield* Effect.promise(() => reader.accept(commandB))).toEqual(
-            second,
-          );
-          expect(yield* Effect.promise(() => reader.nextPush())).toMatchObject({
-            id: makeNodeCommandId(second.nodeId, second.pushIndex),
-            payload: commandB.payload,
-          });
-          yield* Effect.promise(() => reader.close());
-        }
         const retainedA = yield* Effect.promise(() => node.accept(commandA));
         const retainedB = yield* Effect.promise(() => node.accept(commandB));
+        // A pre-cutover file can contain a push whose admission reply was lost.
+        yield* Effect.promise(() => db.run(sql`PRAGMA user_version = 24`));
+        const outstandingOriginals = yield* Effect.promise(() =>
+          db.select().from(aggregateNodeCommands),
+        );
+        const oldLedger = yield* Effect.promise(() =>
+          db.select().from(nodeMigrationLedger),
+        );
+        const refused = yield* Effect.tryPromise({
+          try: () => node.initializeConnectedStorage(false),
+          catch: error => error,
+        }).pipe(Effect.flip);
+        expect(refused).toMatchObject({
+          code: 'node-storage-upgrade-history-invalid',
+        });
+        expect(
+          yield* Effect.promise(() => db.select().from(nodeMigrationLedger)),
+        ).toEqual(oldLedger);
+        expect(
+          yield* Effect.promise(() => db.select().from(aggregateNodeCommands)),
+        ).toEqual(outstandingOriginals);
+        expect(
+          yield* Effect.promise(() => db.values(sql`PRAGMA user_version`)),
+        ).toEqual([[24]]);
+        yield* Effect.promise(() => db.run(sql`PRAGMA user_version = 25`));
         const originalRows = yield* Effect.promise(() =>
           db.select().from(aggregateNodeCommands),
         );
@@ -751,7 +392,8 @@ describe('Immutable Node history and gap recovery', () => {
             db.select().from(counterV1.drizzleSchema),
           ]);
         const finalB = {
-          id: makeNodeCommandId(retainedB.nodeId, retainedB.pushIndex),
+          pushIndex: retainedB.pushIndex,
+          id: assignedB,
           commandName: 'record',
           aggregateIndex: 1,
           dispositionChainHash: '1'.repeat(64),
@@ -789,14 +431,14 @@ describe('Immutable Node history and gap recovery', () => {
         const pendingCommands = [
           {
             ...commandA,
-            id: makeNodeCommandId(retainedA.nodeId, retainedA.pushIndex),
+            id: null,
             nodeId: retainedA.nodeId,
             nodeIndex: retainedA.nodeIndex,
             pushIndex: retainedA.pushIndex,
           },
           {
             ...commandB,
-            id: makeNodeCommandId(retainedB.nodeId, retainedB.pushIndex),
+            id: null,
             nodeId: retainedB.nodeId,
             nodeIndex: retainedB.nodeIndex,
             pushIndex: retainedB.pushIndex,
@@ -830,7 +472,7 @@ describe('Immutable Node history and gap recovery', () => {
             nodeId: retainedB.nodeId,
             nodeIndex: 2,
             resolution: {
-              id: makeNodeCommandId(retainedB.nodeId, retainedB.pushIndex),
+              id: assignedB,
               commandName: 'record',
               aggregateIndex: 1,
               failure: privateFailure,
@@ -844,7 +486,7 @@ describe('Immutable Node history and gap recovery', () => {
         const afterFinal = yield* Effect.promise(readStorage);
         yield* Effect.promise(() =>
           resumed.admitted({
-            id: makeNodeCommandId(retainedB.nodeId, retainedB.pushIndex),
+            admission: { _tag: 'Admitted', id: assignedB },
             pushIndex: retainedB.pushIndex,
           }),
         );
@@ -865,7 +507,8 @@ describe('Immutable Node history and gap recovery', () => {
         });
         yield* Effect.promise(() =>
           recovered.receiveCommand({
-            id: makeNodeCommandId(retainedA.nodeId, retainedA.pushIndex),
+            pushIndex: retainedA.pushIndex,
+            id: assignedA,
             commandName: 'record',
             aggregateIndex: 2,
             dispositionChainHash: '2'.repeat(64),
@@ -889,8 +532,12 @@ describe('Immutable Node history and gap recovery', () => {
         const history = yield* Effect.promise(() =>
           recovered.history({ afterNodeIndex: 0, limit: 10 }),
         );
+        const admittedOriginals = originalRows.map((row, i) => ({
+          ...row,
+          id: i === 0 ? assignedA : assignedB,
+        }));
         expect(history.filter(row => row.pushIndex !== null)).toEqual(
-          originalRows,
+          admittedOriginals,
         );
         expect(
           history.map(row => ({
@@ -900,16 +547,16 @@ describe('Immutable Node history and gap recovery', () => {
             aggregateIndex: row.aggregateIndex,
           })),
         ).toEqual([
-          { id: null, nodeIndex: 1, pushIndex: 1, aggregateIndex: null },
-          { id: null, nodeIndex: 2, pushIndex: 2, aggregateIndex: null },
+          { id: assignedA, nodeIndex: 1, pushIndex: 1, aggregateIndex: null },
+          { id: assignedB, nodeIndex: 2, pushIndex: 2, aggregateIndex: null },
           {
-            id: makeNodeCommandId(retainedB.nodeId, retainedB.pushIndex),
+            id: assignedB,
             nodeIndex: 3,
             pushIndex: null,
             aggregateIndex: 1,
           },
           {
-            id: makeNodeCommandId(retainedA.nodeId, retainedA.pushIndex),
+            id: assignedA,
             nodeIndex: 4,
             pushIndex: null,
             aggregateIndex: 2,
@@ -972,7 +619,7 @@ describe('Immutable Node history and gap recovery', () => {
           readAggregateNodeCommand(originalA, retainedA.nodeId, nodeDefinition),
         ).toMatchObject({
           ...commandA,
-          id: makeNodeCommandId(retainedA.nodeId, retainedA.pushIndex),
+          id: null,
           nodeId: retainedA.nodeId,
           nodeIndex: retainedA.nodeIndex,
           pushIndex: retainedA.pushIndex,
@@ -1122,11 +769,12 @@ describe('Immutable Node history and gap recovery', () => {
         );
         expect(
           yield* Effect.promise(() => db.select().from(aggregateNodeCommands)),
-        ).toEqual(originalRows);
+        ).toEqual(admittedOriginals);
         yield* Effect.promise(() => recovered.receiveCommand(finalB));
         yield* Effect.promise(() =>
           recovered.receiveCommand({
-            id: makeNodeCommandId(retainedA.nodeId, retainedA.pushIndex),
+            pushIndex: retainedA.pushIndex,
+            id: assignedA,
             commandName: 'record',
             aggregateIndex: 2,
             dispositionChainHash: '2'.repeat(64),
@@ -1242,6 +890,9 @@ describe('Immutable Node history and gap recovery', () => {
             uniqueIndex('commands_session_submission')
               .on(table.sessionId, table.sessionIndex)
               .where(isNotNull(table.pushIndex)),
+            uniqueIndex('commands_original_id')
+              .on(table.id)
+              .where(isNotNull(table.pushIndex)),
             uniqueIndex('commands_final_id')
               .on(table.id)
               .where(isNotNull(table.aggregateIndex)),
@@ -1249,7 +900,7 @@ describe('Immutable Node history and gap recovery', () => {
         );
         const candidate = (destination: string) =>
           makeMigratableNodeDatabase({
-            baselineVersion: 24,
+            baselineVersion: 25,
             tables: [aggregateNodeMetadata, newCommands],
             publishedBaselineTables: [
               aggregateNodeMetadata,
@@ -1287,7 +938,7 @@ describe('Immutable Node history and gap recovery', () => {
             },
           });
         const interruptedDb = nodeDb(storage.db.$client, query => {
-          if (query.includes('PRAGMA user_version = 26')) {
+          if (query.includes('PRAGMA user_version = 27')) {
             throw new Error('Interrupted before final commit');
           }
         });
@@ -1306,7 +957,7 @@ describe('Immutable Node history and gap recovery', () => {
             openCandidate('encodedPayload', interruptedDb),
           ).rejects.toThrow(),
         );
-        expect(yield* Effect.promise(readStamp)).toEqual([[25]]);
+        expect(yield* Effect.promise(readStamp)).toEqual([[26]]);
         const intermediate = yield* Effect.promise(readLedger);
         expect(intermediate.map(row => row.migrationId)).toEqual([0, 1]);
         expect(yield* Effect.promise(readColumns)).toContain('storedPayload');
@@ -1318,14 +969,14 @@ describe('Immutable Node history and gap recovery', () => {
             code: 'node-storage-upgrade-schema-mismatch',
           }),
         );
-        expect(yield* Effect.promise(readStamp)).toEqual([[25]]);
+        expect(yield* Effect.promise(readStamp)).toEqual([[26]]);
         expect(yield* Effect.promise(readLedger)).toEqual(intermediate);
         expect(yield* Effect.promise(readColumns)).toContain('storedPayload');
         expect(yield* Effect.promise(readDurableBytes)).toEqual(
           beforeMigrations,
         );
         yield* Effect.promise(() => openCandidate('encodedPayload'));
-        expect(yield* Effect.promise(readStamp)).toEqual([[26]]);
+        expect(yield* Effect.promise(readStamp)).toEqual([[27]]);
         expect(
           (yield* Effect.promise(readLedger)).map(row => row.migrationId),
         ).toEqual([0, 1, 2]);
@@ -1574,63 +1225,33 @@ describe('Immutable Node history and gap recovery', () => {
             completedAt: '2026-10-26T01:00:01.000Z',
           },
         };
-        if (publishedCore) {
-          const previous = yield* openTestDb({});
-          const connection = nodeDb(previous.db.$client);
-          const writer = yield* openNode(
-            nodeDefinition.identity,
-            publishedServiceNode,
-            connection,
-          );
-          yield* Effect.promise(() => writer.initializeConnectedStorage());
-          yield* Effect.promise(() =>
-            writer.initializeBaseline({
-              serviceIndex: 0,
-              dispositionChainHash: '0'.repeat(64),
-              resolvedThrough: 0,
-              resources: [],
-            }),
-          );
-          const first = yield* Effect.promise(() => writer.accept(commandA));
-          const second = yield* Effect.promise(() => writer.accept(commandB));
-          yield* Effect.promise(() =>
-            writer.receiveCommand({
-              id: makeNodeCommandId(first.nodeId, first.pushIndex),
-              commandName: 'record',
-              serviceIndex: 1,
-              dispositionChainHash: '1'.repeat(64),
-              failure: privateFailure,
-              delta: { upserted: [], deleted: [] },
-            }),
-          );
-          yield* Effect.promise(() => writer.close());
-          const reader = yield* openNode(
-            nodeDefinition.identity,
-            ServiceNode,
-            connection,
-          );
-          yield* Effect.promise(() =>
-            reader.initializeConnectedStorage(false, {
-              serviceIndex: 1,
-              dispositionChainHash: '1'.repeat(64),
-              resolvedThrough: 1,
-              resources: [],
-            }),
-          );
-          expect(
-            (yield* Effect.promise(() => reader.snapshot())).outcomeIndex,
-          ).toBe(1);
-          expect(yield* Effect.promise(() => reader.accept(commandB))).toEqual(
-            second,
-          );
-          expect(yield* Effect.promise(() => reader.nextPush())).toMatchObject({
-            id: makeNodeCommandId(second.nodeId, second.pushIndex),
-            payload: commandB.payload,
-          });
-          yield* Effect.promise(() => reader.close());
-        }
         const retainedA = yield* Effect.promise(() => node.accept(commandA));
         const retainedB = yield* Effect.promise(() => node.accept(commandB));
+        // A pre-cutover file can contain a push whose admission reply was lost.
+        yield* Effect.promise(() => db.run(sql`PRAGMA user_version = 22`));
+        const outstandingOriginals = yield* Effect.promise(() =>
+          db.select().from(serviceNodeCommands),
+        );
+        const oldLedger = yield* Effect.promise(() =>
+          db.select().from(nodeMigrationLedger),
+        );
+        const refused = yield* Effect.tryPromise({
+          try: () => node.initializeConnectedStorage(false),
+          catch: error => error,
+        }).pipe(Effect.flip);
+        expect(refused).toMatchObject({
+          code: 'node-storage-upgrade-history-invalid',
+        });
+        expect(
+          yield* Effect.promise(() => db.select().from(nodeMigrationLedger)),
+        ).toEqual(oldLedger);
+        expect(
+          yield* Effect.promise(() => db.select().from(serviceNodeCommands)),
+        ).toEqual(outstandingOriginals);
+        expect(
+          yield* Effect.promise(() => db.values(sql`PRAGMA user_version`)),
+        ).toEqual([[22]]);
+        yield* Effect.promise(() => db.run(sql`PRAGMA user_version = 23`));
         const originalRows = yield* Effect.promise(() =>
           db.select().from(serviceNodeCommands),
         );
@@ -1641,7 +1262,8 @@ describe('Immutable Node history and gap recovery', () => {
             db.select().from(counterV1.drizzleSchema),
           ]);
         const finalB = {
-          id: makeNodeCommandId(retainedB.nodeId, retainedB.pushIndex),
+          pushIndex: retainedB.pushIndex,
+          id: assignedB,
           commandName: 'record',
           serviceIndex: 1,
           dispositionChainHash: '1'.repeat(64),
@@ -1672,14 +1294,14 @@ describe('Immutable Node history and gap recovery', () => {
         const pendingCommands = [
           {
             ...commandA,
-            id: makeNodeCommandId(retainedA.nodeId, retainedA.pushIndex),
+            id: null,
             nodeId: retainedA.nodeId,
             nodeIndex: retainedA.nodeIndex,
             pushIndex: retainedA.pushIndex,
           },
           {
             ...commandB,
-            id: makeNodeCommandId(retainedB.nodeId, retainedB.pushIndex),
+            id: null,
             nodeId: retainedB.nodeId,
             nodeIndex: retainedB.nodeIndex,
             pushIndex: retainedB.pushIndex,
@@ -1713,7 +1335,7 @@ describe('Immutable Node history and gap recovery', () => {
             nodeId: retainedB.nodeId,
             nodeIndex: 2,
             resolution: {
-              id: makeNodeCommandId(retainedB.nodeId, retainedB.pushIndex),
+              id: assignedB,
               commandName: 'record',
               serviceIndex: 1,
               failure: privateFailure,
@@ -1727,7 +1349,7 @@ describe('Immutable Node history and gap recovery', () => {
         const afterFinal = yield* Effect.promise(readStorage);
         yield* Effect.promise(() =>
           resumed.admitted({
-            id: makeNodeCommandId(retainedB.nodeId, retainedB.pushIndex),
+            admission: { _tag: 'Admitted', id: assignedB },
             pushIndex: retainedB.pushIndex,
           }),
         );
@@ -1748,7 +1370,8 @@ describe('Immutable Node history and gap recovery', () => {
         });
         yield* Effect.promise(() =>
           recovered.receiveCommand({
-            id: makeNodeCommandId(retainedA.nodeId, retainedA.pushIndex),
+            pushIndex: retainedA.pushIndex,
+            id: assignedA,
             commandName: 'record',
             serviceIndex: 2,
             dispositionChainHash: '2'.repeat(64),
@@ -1772,8 +1395,12 @@ describe('Immutable Node history and gap recovery', () => {
         const history = yield* Effect.promise(() =>
           recovered.history({ afterNodeIndex: 0, limit: 10 }),
         );
+        const admittedOriginals = originalRows.map((row, i) => ({
+          ...row,
+          id: i === 0 ? assignedA : assignedB,
+        }));
         expect(history.filter(row => row.pushIndex !== null)).toEqual(
-          originalRows,
+          admittedOriginals,
         );
         expect(
           history.map(row => ({
@@ -1783,16 +1410,16 @@ describe('Immutable Node history and gap recovery', () => {
             serviceIndex: row.serviceIndex,
           })),
         ).toEqual([
-          { id: null, nodeIndex: 1, pushIndex: 1, serviceIndex: null },
-          { id: null, nodeIndex: 2, pushIndex: 2, serviceIndex: null },
+          { id: assignedA, nodeIndex: 1, pushIndex: 1, serviceIndex: null },
+          { id: assignedB, nodeIndex: 2, pushIndex: 2, serviceIndex: null },
           {
-            id: makeNodeCommandId(retainedB.nodeId, retainedB.pushIndex),
+            id: assignedB,
             nodeIndex: 3,
             pushIndex: null,
             serviceIndex: 1,
           },
           {
-            id: makeNodeCommandId(retainedA.nodeId, retainedA.pushIndex),
+            id: assignedA,
             nodeIndex: 4,
             pushIndex: null,
             serviceIndex: 2,
@@ -1855,7 +1482,7 @@ describe('Immutable Node history and gap recovery', () => {
           readServiceNodeCommand(originalA, retainedA.nodeId, nodeDefinition),
         ).toMatchObject({
           ...commandA,
-          id: makeNodeCommandId(retainedA.nodeId, retainedA.pushIndex),
+          id: null,
           nodeId: retainedA.nodeId,
           nodeIndex: retainedA.nodeIndex,
           pushIndex: retainedA.pushIndex,
@@ -2005,11 +1632,12 @@ describe('Immutable Node history and gap recovery', () => {
         );
         expect(
           yield* Effect.promise(() => db.select().from(serviceNodeCommands)),
-        ).toEqual(originalRows);
+        ).toEqual(admittedOriginals);
         yield* Effect.promise(() => recovered.receiveCommand(finalB));
         yield* Effect.promise(() =>
           recovered.receiveCommand({
-            id: makeNodeCommandId(retainedA.nodeId, retainedA.pushIndex),
+            pushIndex: retainedA.pushIndex,
+            id: assignedA,
             commandName: 'record',
             serviceIndex: 2,
             dispositionChainHash: '2'.repeat(64),
@@ -2613,7 +2241,7 @@ describe('Standalone authoritative execution controls', () => {
           const pending = {
             ...command,
             ...retained,
-            id: makeNodeCommandId(retained.nodeId, retained.pushIndex),
+            id: null,
           };
           expect(yield* original.pushProgram(attachment.boundNodeId)).toEqual({
             status: 'pushed',

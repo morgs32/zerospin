@@ -4,7 +4,6 @@ import * as Schema from 'effect/Schema';
 
 import { AggregateNodeCommandSchema } from '../AggregateNode/AggregateNodeCommandSchema.ts';
 import type { IAggregateNodeIdentity } from '../AggregateNode/types.ts';
-import { makeNodeCommandId } from '../contracts/commandIds.ts';
 import { StagingOutcomeSchema } from '../contracts/StagingOutcomeSchema.ts';
 
 import { aggregateSessionRepoDbConfig } from './aggregateSessionRepoDbConfig.ts';
@@ -36,10 +35,7 @@ export const decodeRetainedAggregateSessionCommand = Effect.fn(
   }
   return Schema.decodeUnknownSync(AggregateNodeCommandSchema)(
     {
-      id:
-        command.nodeId === null || command.pushIndex === null
-          ? null
-          : makeNodeCommandId(command.nodeId, command.pushIndex),
+      id: null,
       nodeId: command.nodeId,
       nodeIndex: command.nodeIndex,
       pushIndex: command.pushIndex,

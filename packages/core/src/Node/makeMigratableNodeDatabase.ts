@@ -51,7 +51,6 @@ export function makeMigratableNodeDatabase(props: {
         readTables?: readonly { name: string }[];
         verifyBinding(): Promise<void>;
         initializeProducer(): Promise<void>;
-        adoptPublished?: () => Promise<void>;
       },
     ) {
       if (
@@ -73,7 +72,9 @@ export function makeMigratableNodeDatabase(props: {
         ) {
           throw makeZerospinError('node-storage-upgrade-newer');
         }
-        await options.adoptPublished?.();
+        if (version && version[0] > 0 && version[0] < props.baselineVersion) {
+          throw makeZerospinError('node-storage-upgrade-history-invalid');
+        }
         const stored = await readNodeMigrationState(db, {
           history: migrations,
         });

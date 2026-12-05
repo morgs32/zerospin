@@ -21,7 +21,7 @@ export const NodeCommandAllocationSchema = Schema.Union([
     pushIndex: Schema.Null,
   }),
   Schema.Struct({
-    id: ActorCommandSchema.fields.id,
+    id: Schema.NullOr(ActorCommandSchema.fields.id),
     nodeId: NodeRetentionSchema.fields.nodeId,
     nodeIndex: NodeRetentionSchema.fields.nodeIndex,
     pushIndex: NodeRetentionSchema.fields.pushIndex,

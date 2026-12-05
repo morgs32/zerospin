@@ -1,4 +1,3 @@
-import { makeNodeCommandId } from '@zerospin/core/contracts/commandIds';
 import {
   NodeRetentionSchema,
   type INodeCommandCoverage,
@@ -29,7 +28,7 @@ type IOriginalCommand = {
   nodeIndex: number | null;
   pushIndex: number | null;
 };
-type IResolution = { id: string; commandName: string };
+type IResolution = { commandName: string };
 
 function releaseSubscriber(subscriber: object) {
   if (Symbol.dispose in subscriber) {
@@ -57,7 +56,6 @@ export function recoverStagedCommands<
   attachment(nodeId: string): IStagedCommandAttachment<COMMAND> | null;
   isActive(): boolean;
   originating(command: COMMAND): void;
-  retained(records: readonly INodeRetention[]): void;
 }) {
   const {
     prefix,
@@ -108,7 +106,7 @@ export function recoverStagedCommands<
     if (command !== undefined) {
       selected.interests.set(key, {
         ...command,
-        id: makeNodeCommandId(record.nodeId, record.pushIndex),
+        id: null,
         nodeId: record.nodeId,
         nodeIndex: record.nodeIndex,
         pushIndex: record.pushIndex,
@@ -262,7 +260,6 @@ export function recoverStagedCommands<
                 }
                 selected.coverage.retain(record);
                 acknowledge(records);
-                props.retained(records);
               }),
             recordFailure: page =>
               Effect.sync(() => {
@@ -303,8 +300,9 @@ export function recoverStagedCommands<
         scope === undefined ||
         key === null ||
         !key.startsWith(scope.journal.key)
-      )
+      ) {
         return false;
+      }
       scope.scanned = false;
       return true;
     },

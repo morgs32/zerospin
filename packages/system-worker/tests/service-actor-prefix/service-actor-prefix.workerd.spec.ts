@@ -1,4 +1,3 @@
-import { makeNodeCommandId } from '@zerospin/core/contracts/commandIds';
 import { makeServiceSessionLock } from '@zerospin/core/serviceSession/make/makeServiceSessionLock';
 import type { IServiceSocketServerMessage } from '@zerospin/core/serviceSession/ServiceSocketProtocolSchema';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
@@ -188,7 +187,6 @@ it('publishes and proves snapshot N even when N+1 commits during its checkpoint 
     `sc_${getInstanceSystemId()}/reservations`,
   );
   const command = {
-    id: makeNodeCommandId('node_prefix', 1),
     commandName: 'createReservation',
     contractVersion: 1,
     serviceName: key.serviceName,
@@ -226,7 +224,7 @@ it('publishes and proves snapshot N even when N+1 commits during its checkpoint 
   );
   const invalid = {
     ...command,
-    id: makeNodeCommandId(command.nodeId, 2),
+
     pushIndex: 2,
     payload: '{"reservationId":"rsv_selected","expiresAt":"tomorrow"}',
   };
@@ -290,7 +288,7 @@ it('publishes and proves snapshot N even when N+1 commits during its checkpoint 
           commands: [
             {
               ...command,
-              id: makeNodeCommandId('node_prefix', 2),
+
               pushIndex: 2,
               payload: JSON.stringify({
                 reservationId: 'rsv_hidden',

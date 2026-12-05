@@ -233,6 +233,7 @@ function readBrowserCommandPage<E>(
           commandName: command.commandName,
           delta,
           failure: ownsCompletion ? command.failure : null,
+          ...(ownsCompletion && { pushIndex: resolution.pushIndex }),
         });
         if (outputs.length === 64) {
           break;

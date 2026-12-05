@@ -1,6 +1,5 @@
 import { AggregateNode } from '@zerospin/core/AggregateNode/AggregateNode';
 import { hasAggregateNodeCheckpoint } from '@zerospin/core/AggregateNode/hasAggregateNodeCheckpoint';
-import type { ICheckAggregateJournal } from '@zerospin/core/AggregateNode/storage/adoptPublishedAggregateCommandStorageTx';
 import type { IAggregateSessionDefinition } from '@zerospin/core/aggregateSession/types';
 import type { ISqliteClient } from '@zerospin/core/drizzle/types';
 import type { IAggregateAuthenticationRequest } from '@zerospin/core/identity/types';
@@ -56,9 +55,8 @@ import type { AggregateAttachmentSchema } from './AggregateSharedWorkerApi.ts';
 import { makeAggregateNodeBaseline } from './makeAggregateNodeBaseline.ts';
 import { makeAggregateNodeDefinition } from './makeAggregateNodeDefinition.ts';
 import {
-  readAggregateTabJournal,
   recoverAggregateTabJournal,
-  type IAggregateNodeUpgradeJournal,
+  type IAggregateTabJournal,
 } from './recoverAggregateTabJournal.ts';
 import {
   type IAggregateNodeAuthentication,
@@ -209,7 +207,7 @@ export function makeAggregateWorkerRuntime(props: {
         outcome: 'ready' | 'failed' | 'cancelled',
         errorCode?: string,
       ) => void,
-      journalBootstrap?: IAggregateNodeUpgradeJournal,
+      journalBootstrap?: IAggregateTabJournal,
     ) {
       if (closing || signal.aborted) {
         throw makeZerospinError('node-tab-detached');
@@ -419,61 +417,37 @@ export function makeAggregateWorkerRuntime(props: {
           );
           openingNode = node;
           const retainedStartedAt = performance.now();
-          const checkJournal: ICheckAggregateJournal | undefined =
-            journalBootstrap === undefined
-              ? undefined
-              : async (nodeId, checkOriginal) => {
-                  await readAggregateTabJournal(
-                    journalBootstrap,
-                    claims,
-                    nodeId,
-                    signal,
-                    async entries => {
-                      for (const entry of entries) await checkOriginal(entry);
-                    },
-                    { requireComplete: true },
-                  );
-                  await check();
-                };
           try {
             await awaitConnectionStep(
-              node
-                .initializeConnectedStorage(online, undefined, checkJournal)
-                .catch(async error => {
-                  if (
-                    !online ||
-                    !isZerospinError(error) ||
-                    error.code !== 'node-read-tables-snapshot-required'
-                  ) {
-                    throw error;
-                  }
-                  const details = error.extra;
-                  if (
-                    typeof details !== 'object' ||
-                    details === null ||
-                    !('nodeId' in details) ||
-                    typeof details.nodeId !== 'string'
-                  ) {
-                    throw error;
-                  }
-                  const nodeId = details.nodeId;
-                  const fresh = await readReplacement(
-                    await getAdmission(),
-                    signal,
-                    nodeId,
-                  );
-                  await check();
-                  if (fresh.developmentHistory?.id !== historyProof?.id) {
-                    throw makeZerospinError(
-                      'node-development-history-mismatch',
-                    );
-                  }
-                  return node.initializeConnectedStorage(
-                    true,
-                    fresh.baseline,
-                    checkJournal,
-                  );
-                }),
+              node.initializeConnectedStorage(online).catch(async error => {
+                if (
+                  !online ||
+                  !isZerospinError(error) ||
+                  error.code !== 'node-read-tables-snapshot-required'
+                ) {
+                  throw error;
+                }
+                const details = error.extra;
+                if (
+                  typeof details !== 'object' ||
+                  details === null ||
+                  !('nodeId' in details) ||
+                  typeof details.nodeId !== 'string'
+                ) {
+                  throw error;
+                }
+                const nodeId = details.nodeId;
+                const fresh = await readReplacement(
+                  await getAdmission(),
+                  signal,
+                  nodeId,
+                );
+                await check();
+                if (fresh.developmentHistory?.id !== historyProof?.id) {
+                  throw makeZerospinError('node-development-history-mismatch');
+                }
+                return node.initializeConnectedStorage(true, fresh.baseline);
+              }),
               signal,
             );
             recordStartup?.(
@@ -1274,7 +1248,7 @@ export function makeAggregateWorkerRuntime(props: {
       getAdmission: () => Promise<IAggregateAuthenticationRequest>,
       recoveryNotice?: (error: IZerospinErrorJson) => Promise<void>,
       attachmentSignal?: AbortSignal,
-      journalBootstrap?: IAggregateNodeUpgradeJournal,
+      journalBootstrap?: IAggregateTabJournal,
     ) => {
       const joiningAttempt = recovery !== undefined || attaching > 0;
       if (input.newSessionAttempt && !joiningAttempt) recoveryAttempted = false;

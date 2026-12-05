@@ -30,6 +30,8 @@ import { makeNodeResourceTables } from '../Node/makeNodeResourceTables.ts';
 import { makeNodeSqlGate } from '../Node/makeNodeSqlGate.ts';
 import { makeNodeSubscriptions } from '../Node/makeNodeSubscriptions.ts';
 import type { INodeRetention } from '../Node/NodeCommandCoverage.ts';
+import { nodeCommandIdSql } from '../Node/nodeCommandIdSql.ts';
+import type { INodePushAdmission } from '../Node/NodePushAdmissionSchema.ts';
 import { nodeStorageUpgradeError } from '../Node/nodeStorageUpgradeError.ts';
 import {
   connectedReadDeclarations,
@@ -64,13 +66,6 @@ import {
   readAggregateNodeCommand,
 } from './readAggregateNodeRecord.ts';
 import { retainAggregateFinalTx } from './retainAggregateFinalTx.ts';
-import {
-  adoptPublishedAggregateCommandStorageTx,
-  checkPublishedAggregateJournal,
-  checkPublishedJournalOriginal,
-  type IAggregateJournalOriginal,
-  type ICheckAggregateJournal,
-} from './storage/adoptPublishedAggregateCommandStorageTx.ts';
 import { publishedAggregateNodeTables } from './storage/publishedAggregateNodeTables.ts';
 import type {
   IAggregateNodeBaseline,
@@ -130,7 +125,8 @@ export class AggregateNode {
   private synchronization = 'offline';
   private connectionFailure: IZerospinErrorJson | null = null;
   private admissionRejection: {
-    commandId: string;
+    sessionId: string;
+    sessionIndex: number;
     commandName: string;
     failure: typeof PublicFailureSchema.Type;
   } | null = null;
@@ -176,6 +172,7 @@ export class AggregateNode {
           const outcomeIndex = await readAggregateNodeOutcomeIndex(
             this.db,
             this.nodeTables,
+            this.standalone && metadata.nodeId,
           );
           return {
             ...this.status(),
@@ -212,7 +209,6 @@ export class AggregateNode {
   async initializeConnectedStorage(
     create = true,
     readBaseline?: IAggregateNodeBaseline,
-    checkJournal?: ICheckAggregateJournal,
   ): Promise<{ created: boolean }> {
     if (this.standalone !== undefined) {
       throw makeZerospinError('standalone-capability-stale');
@@ -225,14 +221,6 @@ export class AggregateNode {
           this.readTableDefinitions,
           this.sessionDefinition.models,
         );
-        const checkedJournalNodeId = checkJournal
-          ? await checkPublishedAggregateJournal(
-              this.db,
-              retainedSessionKey,
-              this.definition,
-              checkJournal,
-            )
-          : undefined;
         const opened = await aggregateNodeDatabase.initializeSchema(this.db, {
           transaction: this.gate.transaction,
           create,
@@ -254,11 +242,6 @@ export class AggregateNode {
             }
           },
           initializeProducer: () => this.insertProducer(retainedSessionKey),
-          adoptPublished: () =>
-            adoptPublishedAggregateCommandStorageTx(this.db, {
-              resources: this.readTableDefinitions,
-              checkedJournalNodeId,
-            }),
         });
         await this.gate.transaction(async () => {
           const metadata = await readAggregateNodeMetadata(
@@ -412,6 +395,7 @@ export class AggregateNode {
         outcomeIndex: await readAggregateNodeOutcomeIndex(
           this.db,
           this.nodeTables,
+          this.standalone && metadata.nodeId,
         ),
       }),
       readResources: () => this.readAuthoritativeResources(),
@@ -521,6 +505,7 @@ export class AggregateNode {
       const outcomeIndex = await readAggregateNodeOutcomeIndex(
         this.db,
         this.nodeTables,
+        this.standalone && metadata.nodeId,
       );
       const resources = await this.readAuthoritativeResources();
       const commandCoverage = await this.readCommandCoverage(
@@ -591,18 +576,19 @@ export class AggregateNode {
           ),
         );
       const original = rows.find(row => row.pushIndex !== null);
+      const originalId =
+        this.standalone && original?.pushIndex != null
+          ? makeNodeCommandId(metadata.nodeId, original.pushIndex)
+          : original?.id;
       const [final] =
-        original === undefined
+        originalId == null
           ? []
           : await this.db
               .select()
               .from(this.nodeTables.commands)
               .where(
                 and(
-                  eq(
-                    this.nodeTables.commands.id,
-                    makeNodeCommandId(metadata.nodeId, original.pushIndex!),
-                  ),
+                  eq(this.nodeTables.commands.id, originalId),
                   isNotNull(this.nodeTables.commands.aggregateIndex),
                 ),
               )
@@ -628,6 +614,7 @@ export class AggregateNode {
         original,
         metadata.nodeId,
         this.definition,
+        this.standalone !== undefined,
       );
       const { nodeId, nodeIndex, pushIndex } = retained;
       assertSameNodeCommand(retained, command);
@@ -687,7 +674,12 @@ export class AggregateNode {
               ),
           not(
             hasNodeCommandFinal({
-              nodeId: metadata.nodeId,
+              ...(this.standalone && {
+                originalIdExpression: nodeCommandIdSql(
+                  metadata.nodeId,
+                  this.nodeTables.commands,
+                ),
+              }),
               journal: this.nodeTables.commands,
               finalIndex: this.nodeTables.commands.aggregateIndex,
             }),
@@ -704,7 +696,12 @@ export class AggregateNode {
       ].join(':');
       if (this.projected?.key !== key) {
         const commands = unresolved.map(row =>
-          readAggregateNodeCommand(row, metadata.nodeId, this.definition),
+          readAggregateNodeCommand(
+            row,
+            metadata.nodeId,
+            this.definition,
+            this.standalone !== undefined,
+          ),
         );
         try {
           this.projected = {
@@ -744,43 +741,10 @@ export class AggregateNode {
     );
   }
 
-  accept(
+  async accept(
     command: IAggregateNodeCommand,
     expectedNodeId?: string,
     assertCurrent: () => void = () => {},
-  ): Promise<INodeRetention> {
-    return this.retainOriginal(command, expectedNodeId, assertCurrent);
-  }
-
-  /** A released page journal may still carry its predecessor requirement after SQLite adoption. */
-  acceptJournalOriginal(
-    entry: IAggregateJournalOriginal,
-    expectedNodeId: string,
-    assertCurrent: () => void,
-  ) {
-    const { dependsOn, ...command } = entry;
-    return this.retainOriginal(
-      command,
-      expectedNodeId,
-      assertCurrent,
-      dependsOn === undefined
-        ? undefined
-        : () =>
-            checkPublishedJournalOriginal(
-              this.db,
-              this.nodeTables,
-              this.definition,
-              expectedNodeId,
-              entry,
-            ),
-    );
-  }
-
-  private async retainOriginal(
-    command: IAggregateNodeCommand,
-    expectedNodeId: string | undefined,
-    assertCurrent: () => void,
-    checkPredecessor?: () => Promise<void>,
   ): Promise<INodeRetention> {
     if (this.resetInProgress) throw makeZerospinError('node-staging-blocked');
     const generation = this.mutationGeneration;
@@ -790,7 +754,6 @@ export class AggregateNode {
         if (this.resetInProgress || generation !== this.mutationGeneration) {
           throw makeZerospinError('outbox-source-replaced');
         }
-        await checkPredecessor?.();
         const retained = await acceptAggregateOriginalTx({
           nodeTables: this.nodeTables,
           db: this.db,
@@ -886,13 +849,18 @@ export class AggregateNode {
         .orderBy(this.nodeTables.commands.pushIndex)
         .limit(1);
       if (row === undefined) return null;
-      return readAggregateNodeCommand(row, metadata.nodeId, this.definition);
+      return readAggregateNodeCommand(
+        row,
+        metadata.nodeId,
+        this.definition,
+        this.standalone !== undefined,
+      );
     });
   }
 
   async admitted(
     input: {
-      id: `cmd_${string}`;
+      admission: INodePushAdmission;
       pushIndex: number;
     },
     isCurrent: () => boolean = () => true,
@@ -915,9 +883,18 @@ export class AggregateNode {
         if (!isCurrent()) return false;
         if (
           row === undefined ||
-          makeNodeCommandId(metadata.nodeId, input.pushIndex) !== input.id
+          input.pushIndex > metadata.admittedThroughPushIndex + 1 ||
+          (input.admission._tag === 'Admitted' &&
+            row.id !== null &&
+            row.id !== input.admission.id)
         ) {
           throw makeZerospinError({ code: 'node-admission-conflict' });
+        }
+        if (input.admission._tag === 'Admitted' && row.id === null) {
+          await this.db
+            .update(this.nodeTables.commands)
+            .set({ id: input.admission.id })
+            .where(eq(this.nodeTables.commands.nodeIndex, row.nodeIndex));
         }
         if (input.pushIndex <= metadata.admittedThroughPushIndex) return false;
         await this.db
@@ -959,7 +936,9 @@ export class AggregateNode {
   /** Drain accepted work under the same gate as snapshots, acceptance, and reset. */
   async executeNext(
     execute: (
-      command: Extract<IAggregateNodeCommand, { nodeId: string }>,
+      command: Extract<IAggregateNodeCommand, { nodeId: string }> & {
+        id: `cmd_${string}`;
+      },
       checkpoint: IAggregateNodeSnapshot['metadata'] & {
         aggregateIndex: number;
         dispositionChainHash: string;
@@ -967,6 +946,7 @@ export class AggregateNode {
     ) => Promise<IAggregateExposedCommand>,
     input: { manual?: boolean; expectedNodeId?: string } = {},
   ): Promise<boolean> {
+    if (this.connected) throw makeZerospinError('standalone-capability-stale');
     const appended = await this.gate.run(async () => {
       const retained = await this.gate.transaction(async () => {
         const metadata = await readAggregateNodeMetadata(
@@ -991,7 +971,12 @@ export class AggregateNode {
               isNotNull(this.nodeTables.commands.pushIndex),
               not(
                 hasNodeCommandFinal({
-                  nodeId: metadata.nodeId,
+                  ...(this.standalone && {
+                    originalIdExpression: nodeCommandIdSql(
+                      metadata.nodeId,
+                      this.nodeTables.commands,
+                    ),
+                  }),
                   journal: this.nodeTables.commands,
                   finalIndex: this.nodeTables.commands.aggregateIndex,
                 }),
@@ -1001,8 +986,16 @@ export class AggregateNode {
           .orderBy(this.nodeTables.commands.pushIndex)
           .limit(1);
         if (row === undefined) return false;
+        const original = readAggregateNodeCommand(
+          row,
+          metadata.nodeId,
+          this.definition,
+        );
         const command = await execute(
-          readAggregateNodeCommand(row, metadata.nodeId, this.definition),
+          {
+            ...original,
+            id: makeNodeCommandId(metadata.nodeId, original.pushIndex),
+          },
           metadata,
         );
         return retainAggregateFinalTx({
@@ -1010,8 +1003,9 @@ export class AggregateNode {
           db: this.db,
           models: this.sessionDefinition.models,
           tables: this.tables,
-          command,
+          command: { ...command, pushIndex: original.pushIndex },
           applyDelta: false,
+          standalone: this.standalone !== undefined,
         });
       });
       if (retained) this.persistenceFailure = null;
@@ -1076,7 +1070,12 @@ export class AggregateNode {
         const rows = await this.db.select().from(this.nodeTables.commands);
         for (const row of rows) {
           if (row.pushIndex !== null) {
-            readAggregateNodeCommand(row, metadata.nodeId, this.definition);
+            readAggregateNodeCommand(
+              row,
+              metadata.nodeId,
+              this.definition,
+              this.standalone !== undefined,
+            );
           } else {
             readAggregateFinalCommand(row, metadata.nodeId);
           }
@@ -1382,7 +1381,8 @@ export class AggregateNode {
   }
 
   admissionRejected(rejection: {
-    commandId: string;
+    sessionId: string;
+    sessionIndex: number;
     commandName: string;
     failure: typeof PublicFailureSchema.Type;
   }): void {

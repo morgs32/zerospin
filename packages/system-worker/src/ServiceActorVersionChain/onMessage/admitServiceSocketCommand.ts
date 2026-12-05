@@ -26,19 +26,19 @@ export const admitServiceSocketCommand = Effect.fn(
   const state = connection.state;
   if (
     state?.phase !== 'live' ||
-    state.admissionCommandId !== null ||
+    state.admissionPushIndex !== null ||
     connection.readyState !== 1
   ) {
     return yield* makeZerospinError('service-command-phase-invalid');
   }
-  connection.setState({ ...state, admissionCommandId: command.id });
+  connection.setState({ ...state, admissionPushIndex: command.pushIndex });
   const ownsClaim = () =>
     connection.readyState === 1 &&
     connection.state?.phase === 'live' &&
-    connection.state.admissionCommandId === command.id &&
+    connection.state.admissionPushIndex === command.pushIndex &&
     connection.state.nodeId === state.nodeId;
   const result = yield* Effect.gen(function* () {
-    const { kind, nodeId, sessionName, pushIndex } = command;
+    const { kind, nodeId, sessionName } = command;
     if (
       kind !== 'actor' ||
       nodeId !== state.nodeId ||
@@ -58,11 +58,7 @@ export const admitServiceSocketCommand = Effect.fn(
       chain.admitFromServiceNode({ commands: [command] }),
     ).pipe(Effect.flatMap(readRpcEnvelope));
     const acknowledgement = acknowledgements[0];
-    if (
-      acknowledgements.length !== 1 ||
-      acknowledgement?.id !== command.id ||
-      acknowledgement.pushIndex !== pushIndex
-    ) {
+    if (acknowledgements.length !== 1 || acknowledgement === undefined) {
       return yield* makeZerospinError('node-admission-reply-mismatch');
     }
     return acknowledgement;
@@ -76,10 +72,14 @@ export const admitServiceSocketCommand = Effect.fn(
         connection.send(
           JSON.stringify(
             result._tag === 'Success'
-              ? { type: 'serviceCommandAdmission', ...result.success }
+              ? {
+                  type: 'serviceCommandAdmission',
+                  admission: result.success,
+                  pushIndex: command.pushIndex,
+                }
               : {
                   type: 'serviceCommandAdmissionFailed',
-                  id: command.id,
+                  pushIndex: command.pushIndex,
                   failure: result.failure,
                 },
           ),
@@ -89,7 +89,7 @@ export const admitServiceSocketCommand = Effect.fn(
     Effect.ensuring(
       Effect.sync(() => {
         if (ownsClaim()) {
-          connection.setState({ ...state, admissionCommandId: null });
+          connection.setState({ ...state, admissionPushIndex: null });
         }
       }),
     ),

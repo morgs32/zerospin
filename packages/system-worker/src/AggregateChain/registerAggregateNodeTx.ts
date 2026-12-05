@@ -51,6 +51,7 @@ export const registerAggregateNodeTx = makeTx(
     {
       nodeId,
       lastPushIndex: 0,
+      lastCommandId: null,
       aggregateVersion,
       sessionName,
       actorName,

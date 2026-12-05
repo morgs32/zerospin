@@ -10,7 +10,6 @@ import { aggregateSessionRepoDbConfig } from '@zerospin/core/aggregateSession/ag
 import { makeAggregateSession } from '@zerospin/core/aggregateSession/make/makeAggregateSession';
 import { makeAggregateSessionSpec } from '@zerospin/core/aggregateSession/make/makeAggregateSessionSpec';
 import { stageAggregateSessionCommandTx } from '@zerospin/core/aggregateSession/stageCommand/stageAggregateSessionCommandTx/stageAggregateSessionCommandTx';
-import { makeNodeCommandId } from '@zerospin/core/contracts/commandIds';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { encodeCommand } from '@zerospin/core/contracts/encodeCommand';
 import { resolveSessionFailure } from '@zerospin/core/contracts/failureCodec';
@@ -279,7 +278,11 @@ describe('Aggregate browser replica claims, notifications and lifetimes', () => 
       const fixture = yield* openFixture();
       const initial = initialView();
       yield* Effect.sync(() => fixture.receiver.view(initial));
-      fixture.originatingCommands.set('cmd_rejected', 'increment');
+      const submission = { sessionId: 'sesn_owned', sessionIndex: 1 } as const;
+      fixture.originatingCommands.set(
+        sessionSubmissionKey(submission),
+        'increment',
+      );
       const failure = yield* encodeError(
         makeZerospinError('node-push-blocked'),
       );
@@ -288,7 +291,7 @@ describe('Aggregate browser replica claims, notifications and lifetimes', () => 
         synchronization: 'blocked',
         blockedWork: true,
         admissionRejection: {
-          commandId: 'cmd_rejected',
+          ...submission,
           commandName: 'increment',
           failure,
         },
@@ -436,11 +439,8 @@ describe('Aggregate browser replica claims, notifications and lifetimes', () => 
             encodeCommand({ contract: increment, command: staged }),
           ),
         );
-        const commandId = makeNodeCommandId('node_owned', 1);
-        fixture.originatingCommands.set(
-          sessionSubmissionKey(submission),
-          'increment',
-        );
+        const key = sessionSubmissionKey(submission);
+        fixture.originatingCommands.set(key, 'increment');
         yield* receiver.retainCoordinates([
           {
             sessionId: submission.sessionId,
@@ -474,7 +474,7 @@ describe('Aggregate browser replica claims, notifications and lifetimes', () => 
               nodeIndex: 1,
               pushIndex: 1,
               resolution: {
-                id: commandId,
+                id: 'cmd_counter_assigned',
                 commandName: 'increment',
                 aggregateIndex: 1,
                 failure: privateFailure,
@@ -518,7 +518,7 @@ describe('Aggregate browser replica claims, notifications and lifetimes', () => 
           origin: 'command',
           error: { code: privateFailure.code },
         });
-        expect(fixture.originatingCommands.has(commandId)).toBe(false);
+        expect(fixture.originatingCommands.has(key)).toBe(false);
         expect(session.store.getState().status).toBe('ready');
         const settled = readStorage();
         yield* Effect.sync(() => receiver.view(finalized));
@@ -576,7 +576,7 @@ describe('Aggregate browser replica claims, notifications and lifetimes', () => 
                 nodeIndex: 3,
                 pushIndex: 2,
                 resolution: {
-                  id: makeNodeCommandId('node_owned', 2),
+                  id: 'cmd_counter_assigned',
                   commandName: 'increment',
                   aggregateIndex: 2,
                   failure: privateFailure,
@@ -645,8 +645,8 @@ describe('Aggregate browser replica claims, notifications and lifetimes', () => 
             encodeCommand({ contract: increment, command: staged }),
           ),
         );
-        const commandId = makeNodeCommandId('node_owned', 1);
-        fixture.originatingCommands.set(commandId, 'increment');
+        const key = sessionSubmissionKey(submission);
+        fixture.originatingCommands.set(key, 'increment');
         fixture.setClaimsHook(() => {
           fixture.controller.abort();
           return undefined;
@@ -744,7 +744,7 @@ describe('Aggregate browser replica claims, notifications and lifetimes', () => 
         expect(readStorage()).toEqual(replacedStorage);
         expect(session.store.getState()).toBe(replacedStore);
         expect(fixture.authenticated).toEqual(authenticatedBeforeStale);
-        expect(fixture.originatingCommands.get(commandId)).toBe('increment');
+        expect(fixture.originatingCommands.get(key)).toBe('increment');
         expect(fixture.outboxEvents).toEqual(beforeOutbox);
         expect(replacementEvents).toEqual(newEventsBeforeStale);
         expect(fixture.reports).toEqual([]);

@@ -85,7 +85,7 @@ export const onMessage = makeFn('AggregateSessionChain.onMessage')(
       request.type === 'resume' &&
       (admission.phase === 'awaiting-resume' ||
         (admission.phase === 'live' &&
-          admission.admissionCommandId === null &&
+          admission.admissionPushIndex === null &&
           admission.nodeId === request.nodeId))
     ) {
       const replayAdmission: Extract<

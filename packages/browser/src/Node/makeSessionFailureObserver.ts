@@ -1,6 +1,7 @@
 import type { IAggregateNodeSnapshot } from '@zerospin/core/AggregateNode/AggregateNode';
 import type { IBrowserCommand } from '@zerospin/core/contracts/BrowserCommandSchema';
 import type { IFailure } from '@zerospin/core/contracts/failureCodec';
+import { sessionSubmissionKey } from '@zerospin/core/Node/sessionSubmissionKey';
 import type { ISessionFailureReporter } from '@zerospin/core/sessionFailure/types';
 import {
   ensureZerospinError,
@@ -25,12 +26,14 @@ export function makeSessionFailureObserver(props: {
     props;
   let blockedNotified = false;
   const notifyCommandFailure = (event: {
-    commandId: string;
+    sessionId: string;
+    sessionIndex: number;
     commandName: string;
     failure: IFailure;
   }) => {
-    const { commandId, commandName, failure } = event;
-    if (!isCurrent() || originatingCommands.get(commandId) !== commandName) {
+    const { commandName, failure } = event;
+    const key = sessionSubmissionKey(event);
+    if (!isCurrent() || originatingCommands.get(key) !== commandName) {
       return;
     }
     let recognized: IRecognizedCommandFailure;
@@ -40,7 +43,7 @@ export function makeSessionFailureObserver(props: {
       reportFailure({ origin: 'session', error });
       return;
     }
-    originatingCommands.delete(commandId);
+    originatingCommands.delete(key);
     reportFailure({ origin: 'command', error: recognized });
   };
   return {
@@ -55,19 +58,17 @@ export function makeSessionFailureObserver(props: {
       });
     },
     observeCommand: (
-      command: Pick<IBrowserCommand, 'commandName' | 'failure'> & {
-        id: string;
-      },
+      submission: { sessionId: string; sessionIndex: number },
+      command: Pick<IBrowserCommand, 'commandName' | 'failure'>,
     ) => {
-      if (originatingCommands.get(command.id) !== command.commandName) return;
       if (command.failure !== null) {
         notifyCommandFailure({
-          commandId: command.id,
+          ...submission,
           commandName: command.commandName,
           failure: command.failure,
         });
       } else {
-        originatingCommands.delete(command.id);
+        originatingCommands.delete(sessionSubmissionKey(submission));
       }
     },
     observeNodeState: (state: IAggregateNodeSnapshot['state']) => {
@@ -113,4 +114,18 @@ export function makeSessionFailureObserver(props: {
       reportFailure({ origin: 'session', error: event.error });
     },
   };
+}
+
+/** The shared Node may be blocked by another tab's rejection. Only its Session sees the failure. */
+export function sessionNodeState<S extends IAggregateNodeSnapshot['state']>(
+  state: S,
+  sessionId: string,
+) {
+  if (
+    !state.admissionRejection ||
+    state.admissionRejection.sessionId === sessionId
+  ) {
+    return state;
+  }
+  return { ...state, admissionRejection: null, failure: null };
 }

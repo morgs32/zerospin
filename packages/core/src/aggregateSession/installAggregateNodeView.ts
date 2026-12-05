@@ -5,7 +5,6 @@ import { isEqual } from 'es-toolkit';
 
 import type { IAggregateNodeSnapshot } from '../AggregateNode/AggregateNode.ts';
 import { hasAggregateNodeCheckpoint } from '../AggregateNode/hasAggregateNodeCheckpoint.ts';
-import { makeNodeCommandId } from '../contracts/commandIds.ts';
 import { makeTx } from '../drizzle/make/makeTx.ts';
 import type { ITx } from '../drizzle/types.ts';
 import { makeEncodedRowFromResource } from '../Node/resourceEnvelope.ts';
@@ -151,9 +150,7 @@ export function installAggregateNodeView(
         if (
           coverage.nodeId !== null &&
           resolution !== null &&
-          (resolution.id !==
-            makeNodeCommandId(coverage.nodeId, coverage.pushIndex) ||
-            resolution.commandName !== row.commandName ||
+          (resolution.commandName !== row.commandName ||
             resolution.aggregateIndex > checkpoint.aggregateIndex ||
             (row.aggregateIndex !== null &&
               (row.aggregateIndex !== resolution.aggregateIndex ||

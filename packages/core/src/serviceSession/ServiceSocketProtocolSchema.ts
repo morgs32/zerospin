@@ -1,9 +1,9 @@
 import { PublicFailureSchema } from '@zerospin/error';
-import { makeAbbreviationIdSchema } from '@zerospin/shapes';
 import * as Schema from 'effect/Schema';
 
-import { EncodedActorServiceCommandSchema } from '../contracts/CommandSchema.ts';
+import { ServiceNodePushSchema } from '../contracts/CommandSchema.ts';
 import { ActorSocketReadinessSchema } from '../Node/ActorSocketReadinessSchema.ts';
+import { NodePushAdmissionSchema } from '../Node/NodePushAdmissionSchema.ts';
 
 import { ServiceExposedCommandSchema } from './ServiceSessionWireSchema.ts';
 export const ServiceNonNegativeIndexSchema = Schema.Number.check(
@@ -28,7 +28,7 @@ export const ServiceSocketClientMessageSchema = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal('pushServiceCommand'),
-    command: EncodedActorServiceCommandSchema,
+    command: ServiceNodePushSchema,
   }),
 ]);
 export const ServiceSocketServerMessageSchema = Schema.Union([
@@ -46,12 +46,12 @@ export const ServiceSocketServerMessageSchema = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal('serviceCommandAdmission'),
-    id: makeAbbreviationIdSchema('cmd'),
+    admission: NodePushAdmissionSchema,
     pushIndex: ServicePositiveIndexSchema,
   }),
   Schema.Struct({
     type: Schema.Literal('serviceCommandAdmissionFailed'),
-    id: makeAbbreviationIdSchema('cmd'),
+    pushIndex: ServicePositiveIndexSchema,
     failure: PublicFailureSchema,
   }),
   Schema.Struct({

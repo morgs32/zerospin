@@ -1,5 +1,4 @@
 import type { ISessionId } from '@zerospin/core/aggregateSession/types';
-import { makeNodeCommandId } from '@zerospin/core/contracts/commandIds';
 import { resolveFailure } from '@zerospin/core/contracts/failureCodec';
 import { StagingOutcomeSchema } from '@zerospin/core/contracts/StagingOutcomeSchema';
 import type { INodeRetention } from '@zerospin/core/Node/NodeCommandCoverage';
@@ -28,7 +27,6 @@ import * as Schema from 'effect/Schema';
 import type * as Scope from 'effect/Scope';
 
 import { makeSessionFailureObserver } from '../Node/makeSessionFailureObserver.ts';
-import { retainOriginatingCommand } from '../Node/retainOriginatingCommand.ts';
 import { makeSessionCommandHandoff } from '../outbox/makeSessionCommandHandoff.ts';
 import { recoverStagedCommands } from '../stagedCommandJournal/recoverStagedCommands.ts';
 
@@ -116,11 +114,6 @@ export const openServiceSessionReplica = Effect.fn('openServiceSessionReplica')(
                 sessionSubmissionKey(command),
                 command.commandName,
               ),
-            retained: records => {
-              for (const record of records) {
-                retainOriginatingCommand(originatingCommands, record);
-              }
-            },
           });
     let receiver: IServiceReplicaReceiver<D>;
     const prepareCommand = (
@@ -139,13 +132,7 @@ export const openServiceSessionReplica = Effect.fn('openServiceSessionReplica')(
           throw makeZerospinError('node-command-staging-missing');
         }
         return Schema.decodeUnknownSync(ServiceNodeCommandSchema)({
-          id:
-            decodedCommand.nodeId === null || decodedCommand.pushIndex === null
-              ? null
-              : makeNodeCommandId(
-                  decodedCommand.nodeId,
-                  decodedCommand.pushIndex,
-                ),
+          id: null,
           nodeId: decodedCommand.nodeId,
           nodeIndex: decodedCommand.nodeIndex,
           pushIndex: decodedCommand.pushIndex,

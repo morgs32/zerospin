@@ -219,7 +219,7 @@ export const replayServiceSocketCommands = Effect.fn(
       connection.setState({
         ...owner,
         phase: 'live',
-        admissionCommandId: null,
+        admissionPushIndex: null,
       });
       return true;
     });

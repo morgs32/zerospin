@@ -2,7 +2,6 @@ import { describe, expect, it } from '@effect/vitest';
 import { makeSessionLifecycle } from '@zerospin/browser/makeSessionLifecycle';
 import { makeSessionFailureObserver } from '@zerospin/browser/Node/makeSessionFailureObserver';
 import { makeServiceReplicaReceiver } from '@zerospin/browser/sessionReplica/makeServiceReplicaReceiver';
-import { makeNodeCommandId } from '@zerospin/core/contracts/commandIds';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
 import { findFirst } from '@zerospin/core/contracts/findFirst';
 import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
@@ -427,12 +426,16 @@ describe('Service browser admitted claims, notifications and replica lifetime', 
           ...state,
           blockedWork: true,
           admissionRejection: {
-            commandId: makeNodeCommandId('node_foreign', 1),
+            sessionId: 'sesn_foreign',
+            sessionIndex: staged.command.sessionIndex,
             commandName: 'increment',
             failure,
           },
         });
         expect(owned.reports).toEqual([]);
+        expect(
+          owned.session.store.getState().nodeState?.admissionRejection,
+        ).toBeNull();
         const final: IServiceNodeSnapshot = {
           ...initial,
           metadata: {
@@ -453,7 +456,7 @@ describe('Service browser admitted claims, notifications and replica lifetime', 
               nodeIndex: 1,
               pushIndex: 1,
               resolution: {
-                id: makeNodeCommandId('node_replica', 1),
+                id: 'cmd_counter_assigned',
                 commandName: 'increment',
                 serviceIndex: 1,
                 failure,
@@ -517,7 +520,7 @@ describe('Service browser admitted claims, notifications and replica lifetime', 
           claims,
         });
         owned.originatingCommands.set(
-          makeNodeCommandId('node_replica', 2),
+          sessionSubmissionKey(pending.command),
           pending.command.commandName,
         );
 

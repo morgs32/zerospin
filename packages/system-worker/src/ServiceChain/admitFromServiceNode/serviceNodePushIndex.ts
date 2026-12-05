@@ -1,5 +1,4 @@
-import { makeNodeCommandId } from '@zerospin/core/contracts/commandIds';
-import type { EncodedActorServiceCommandSchema } from '@zerospin/core/contracts/CommandSchema';
+import type { ServiceNodePushSchema } from '@zerospin/core/contracts/CommandSchema';
 import type { ITx } from '@zerospin/core/drizzle/types';
 import { makeZerospinError } from '@zerospin/error';
 import { env } from 'cloudflare:workers';
@@ -10,14 +9,11 @@ import { isEqual } from 'es-toolkit';
 import { serviceChainDbConfig } from '../serviceChainDbConfig.js';
 
 /** Producer checkpoints survive removal of old command rows; they carry no outcome evidence. */
-export const readServiceNodePushIndex = Effect.fn('readServiceNodePushIndex')(
+export const readServiceNodeProducer = Effect.fn('readServiceNodeProducer')(
   function* (
     db: Pick<ITx<typeof serviceChainDbConfig>, 'select'>,
-    command: typeof EncodedActorServiceCommandSchema.Type,
+    command: typeof ServiceNodePushSchema.Type,
   ) {
-    if (command.id !== makeNodeCommandId(command.nodeId, command.pushIndex)) {
-      return yield* makeZerospinError('node-command-identity-mismatch');
-    }
     const { nodeProducers } = serviceChainDbConfig.schema;
     const row = db
       .select()
@@ -41,7 +37,7 @@ export const readServiceNodePushIndex = Effect.fn('readServiceNodePushIndex')(
     ) {
       return yield* makeZerospinError('node-admission-identity-mismatch');
     }
-    return saved?.lastPushIndex ?? 0;
+    return saved;
   },
 );
 
@@ -50,12 +46,14 @@ export const advanceServiceNodePushIndex = Effect.fn(
   'advanceServiceNodePushIndex',
 )(function* (
   tx: ITx<typeof serviceChainDbConfig>,
-  command: typeof EncodedActorServiceCommandSchema.Type,
+  command: typeof ServiceNodePushSchema.Type,
+  id: string,
 ) {
   const { nodeProducers } = serviceChainDbConfig.schema;
   const producer = yield* serviceChainDbConfig.tables.nodeProducers.encodeRow({
     nodeId: command.nodeId,
     lastPushIndex: command.pushIndex,
+    lastCommandId: id,
     serviceVersion: command.serviceVersion,
     sessionName: command.sessionName,
     actorName: command.actorName,
@@ -66,7 +64,7 @@ export const advanceServiceNodePushIndex = Effect.fn(
     .values(producer)
     .onConflictDoUpdate({
       target: nodeProducers.nodeId,
-      set: { lastPushIndex: command.pushIndex },
+      set: { lastPushIndex: command.pushIndex, lastCommandId: id },
     })
     .run();
 });

@@ -15,7 +15,6 @@ import {
 import { makeAggregateNodeOptimisticView } from '@zerospin/core/AggregateNode/makeAggregateNodeOptimisticView';
 import type { IAggregateNodeCommand } from '@zerospin/core/AggregateNode/types';
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
-import { makeNodeCommandId } from '@zerospin/core/contracts/commandIds';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
 import { findFirst } from '@zerospin/core/contracts/findFirst';
@@ -53,6 +52,8 @@ import * as Schema from 'effect/Schema';
 
 import { openTestDb } from '../../../tests/support/openTestDb.ts';
 
+const assignedA: `cmd_${string}` =
+  'cmd_account_019e0010-1234-7800-8000-000000000001';
 const counterV1 = makeModelVersion(
   defineModel({ name: 'counter', abbreviation: 'cnt' }),
   {
@@ -397,7 +398,8 @@ describe('Node subscriber publication and coalescing', () => {
         const retainedB = yield* Effect.promise(() => node.accept(commandB));
         yield* Effect.promise(() =>
           node.receiveCommand({
-            id: makeNodeCommandId(retainedA.nodeId, retainedA.pushIndex),
+            pushIndex: retainedA.pushIndex,
+            id: assignedA,
             commandName: 'increment',
             aggregateIndex: 1,
             dispositionChainHash: '1'.repeat(64),
@@ -448,7 +450,7 @@ describe('Node subscriber publication and coalescing', () => {
             nodeId: retainedA.nodeId,
             nodeIndex: 1,
             resolution: {
-              id: makeNodeCommandId(retainedA.nodeId, retainedA.pushIndex),
+              id: assignedA,
               commandName: 'increment',
               aggregateIndex: 1,
               failure: privateFailure,
@@ -723,7 +725,8 @@ describe('Node subscriber publication and coalescing', () => {
         const retainedB = yield* Effect.promise(() => node.accept(commandB));
         yield* Effect.promise(() =>
           node.receiveCommand({
-            id: makeNodeCommandId(retainedA.nodeId, retainedA.pushIndex),
+            pushIndex: retainedA.pushIndex,
+            id: assignedA,
             commandName: 'increment',
             serviceIndex: 1,
             dispositionChainHash: '1'.repeat(64),
@@ -774,7 +777,7 @@ describe('Node subscriber publication and coalescing', () => {
             nodeId: retainedA.nodeId,
             nodeIndex: 1,
             resolution: {
-              id: makeNodeCommandId(retainedA.nodeId, retainedA.pushIndex),
+              id: assignedA,
               commandName: 'increment',
               serviceIndex: 1,
               failure: privateFailure,

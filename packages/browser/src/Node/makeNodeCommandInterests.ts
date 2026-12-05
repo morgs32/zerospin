@@ -1,4 +1,3 @@
-import { makeNodeCommandId } from '@zerospin/core/contracts/commandIds';
 import { assertSameNodeCommand } from '@zerospin/core/Node/assertSameNodeCommand';
 import type {
   INodeCommandCoverage,
@@ -35,7 +34,7 @@ export function makeNodeCommandInterests<
         if (command !== undefined) {
           commands.set(key, {
             ...command,
-            id: makeNodeCommandId(retention.nodeId, retention.pushIndex),
+            id: null,
             nodeId: retention.nodeId,
             nodeIndex: retention.nodeIndex,
             pushIndex: retention.pushIndex,

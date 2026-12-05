@@ -22,7 +22,9 @@ export const ServiceConnectionStateSchema = Schema.Union([
     ...admission,
     phase: Schema.Literal('live'),
     nodeId: Schema.NonEmptyString,
-    admissionCommandId: Schema.NullOr(Schema.NonEmptyString),
+    admissionPushIndex: Schema.NullOr(
+      Schema.Int.check(Schema.isGreaterThan(0)),
+    ),
   }),
 ]);
 export type IServiceConnectionState = typeof ServiceConnectionStateSchema.Type;

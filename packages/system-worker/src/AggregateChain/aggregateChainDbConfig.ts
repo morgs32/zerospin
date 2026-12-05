@@ -27,6 +27,7 @@ export const aggregateChainDbConfig = makeDbConfig({
       shape: {
         nodeId: primitives.text({ primaryKey: true }),
         lastPushIndex: primitives.integer(),
+        lastCommandId: primitives.text({ nullable: true }),
         aggregateVersion: primitives.integer(),
         sessionName: primitives.text(),
         actorName: primitives.text(),

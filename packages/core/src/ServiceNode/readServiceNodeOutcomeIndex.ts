@@ -3,7 +3,6 @@ import type { SqliteRemoteDatabase } from 'drizzle-orm/sqlite-proxy';
 
 import { hasNodeCommandFinal } from '../Node/hasNodeCommandFinal.ts';
 
-import { readServiceNodeMetadata } from './readServiceNodeMetadata.ts';
 import {
   serviceNodeTables,
   type IServiceNodeTables,
@@ -19,7 +18,6 @@ export async function readServiceNodeOutcomeIndex(
     .select({
       pushIndex: serviceNodeCommands.pushIndex,
       completed: hasNodeCommandFinal({
-        nodeId: (await readServiceNodeMetadata(db, nodeTables)).nodeId,
         journal: serviceNodeCommands,
         finalIndex: serviceNodeCommands.serviceIndex,
       }),

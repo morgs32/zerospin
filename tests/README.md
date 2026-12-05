@@ -61,16 +61,7 @@ reopens the migrated file with the older artifact, and drops the first committed
 outcome reply before reconnect. SQLite state and the captured backend protocol
 are both checked.
 
-To exercise a shipped writer, set `ZEROSPIN_PREVIOUS_CORE_PACKAGE` and
-`ZEROSPIN_PREVIOUS_BROWSER_PACKAGE` to the installed `@zerospin/core` and
-`@zerospin/browser` package directories from the same release, then run
-
-```sh
-pnpm exec vitest run --project node packages/core/tests/node-history-recovery.spec.ts -t 'preserves immutable'
-```
-
-Use the released 48.0.0 and 48.0.1 packages to cover both Aggregate histories
-stamped 24. Use 48.0.2 for the installed planner control.
+The Node history recovery suite exercises read-only refusal of pre-cutover Aggregate and Service storage. The current connected baseline starts with an empty ledger and never assigns IDs to outstanding originals from the previous command history.
 
 The [Aggregate public-session assertions](../packages/browser/tests/aggregate-public.browser.ts)
 and [Service public-session assertions](../packages/browser/tests/service-public.browser.ts)

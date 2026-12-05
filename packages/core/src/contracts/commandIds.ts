@@ -1,4 +1,4 @@
-/** Canonical command IDs are opaque; only the admitting producer constructs them. */
+/** The fixed-schema standalone Aggregate executor identifies commands by its own durable producer position. */
 export const makeNodeCommandId = (
   nodeId: string,
   pushIndex: number,

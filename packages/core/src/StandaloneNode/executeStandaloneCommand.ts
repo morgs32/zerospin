@@ -51,7 +51,9 @@ export const executeStandaloneCommand = makeFn(
   db: SqliteRemoteDatabase;
   readDb: ReturnType<typeof makeAsyncContractReadDb>;
   aggregateId: string;
-  command: Extract<IAggregateNodeCommand, { nodeId: string }>;
+  command: Extract<IAggregateNodeCommand, { nodeId: string }> & {
+    id: `cmd_${string}`;
+  };
   checkpoint: IAggregateNodeSnapshot['metadata'];
 }) {
   const { sessionDefinition, db, readDb, aggregateId, command, checkpoint } =

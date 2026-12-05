@@ -2,7 +2,6 @@ import { makeZerospinError } from '@zerospin/error';
 import * as Schema from 'effect/Schema';
 
 import { BrowserCommandSchema } from '../contracts/BrowserCommandSchema.ts';
-import { makeNodeCommandId } from '../contracts/commandIds.ts';
 import { ActorDeltaSchema } from '../models/ActorDeltaSchema.ts';
 import type { IServiceExposedCommand } from '../serviceSession/types.ts';
 
@@ -18,7 +17,6 @@ export function readServiceNodeCommand(
   if (
     !Number.isSafeInteger(row.nodeIndex) ||
     row.nodeIndex < 1 ||
-    row.id !== null ||
     row.sessionId === null ||
     row.sessionIndex === null ||
     !Number.isSafeInteger(row.sessionIndex) ||
@@ -45,7 +43,7 @@ export function readServiceNodeCommand(
   }
   const { identity } = definition;
   return Schema.decodeUnknownSync(ServiceNodeCommandSchema.members[1])({
-    id: makeNodeCommandId(nodeId, row.pushIndex),
+    id: row.id,
     sessionId: row.sessionId,
     sessionIndex: row.sessionIndex,
     commandName: row.commandName,

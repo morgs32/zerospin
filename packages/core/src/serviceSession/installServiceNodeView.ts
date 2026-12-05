@@ -3,7 +3,6 @@ import { eq, isNotNull, sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import { isEqual } from 'es-toolkit';
 
-import { makeNodeCommandId } from '../contracts/commandIds.ts';
 import { makeTx } from '../drizzle/make/makeTx.ts';
 import type { ITx } from '../drizzle/types.ts';
 import { makeEncodedRowFromResource } from '../Node/resourceEnvelope.ts';
@@ -146,9 +145,7 @@ export function installServiceNodeView(
         if (
           coverage.nodeId !== null &&
           resolution !== null &&
-          (resolution.id !==
-            makeNodeCommandId(coverage.nodeId, coverage.pushIndex) ||
-            resolution.commandName !== row.commandName ||
+          (resolution.commandName !== row.commandName ||
             resolution.serviceIndex > checkpoint.serviceIndex ||
             (row.serviceIndex !== null &&
               (row.serviceIndex !== resolution.serviceIndex ||

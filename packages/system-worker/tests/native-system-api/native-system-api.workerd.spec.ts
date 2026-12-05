@@ -1365,7 +1365,6 @@ it('preserves authenticated Aggregate identity and later authorization when diag
       JSON.stringify({
         type: 'pushAggregateCommand',
         command: {
-          id: 'cmd_forged_claims',
           commandName: 'changeAggregateReservation',
           contractVersion: 1,
           payload: '{}',

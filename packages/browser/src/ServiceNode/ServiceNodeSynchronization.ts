@@ -561,7 +561,10 @@ export class ServiceNodeSynchronization {
               if (message.type === 'serviceCommandAdmissionFailed') {
                 const receipt = message;
                 const pending = this.pending;
-                if (pending === null || receipt.id !== pending.command.id) {
+                if (
+                  pending === null ||
+                  receipt.pushIndex !== pending.command.pushIndex
+                ) {
                   throw makeZerospinError({
                     code: 'node-admission-reply-mismatch',
                   });
@@ -589,7 +592,8 @@ export class ServiceNodeSynchronization {
                   }
                 }
                 this.node.admissionRejected({
-                  commandId: pending.command.id,
+                  sessionId: pending.command.sessionId,
+                  sessionIndex: pending.command.sessionIndex,
                   commandName: pending.command.commandName,
                   failure: receipt.failure,
                 });
@@ -614,7 +618,6 @@ export class ServiceNodeSynchronization {
                 if (
                   receipt.pushIndex > prefix &&
                   (pending === null ||
-                    receipt.id !== pending.command.id ||
                     receipt.pushIndex !== pending.command.pushIndex)
                 ) {
                   throw makeZerospinError({
@@ -639,7 +642,6 @@ export class ServiceNodeSynchronization {
                 }
                 if (
                   pending !== null &&
-                  receipt.id === pending.command.id &&
                   receipt.pushIndex === pending.command.pushIndex
                 ) {
                   this.pending = null;
@@ -753,7 +755,6 @@ export class ServiceNodeSynchronization {
                   throw makeZerospinError({ code: 'node-offline' });
                 }
                 const {
-                  id,
                   nodeId,
                   pushIndex,
                   commandName,
@@ -794,7 +795,6 @@ export class ServiceNodeSynchronization {
                       JSON.stringify({
                         type: 'pushServiceCommand',
                         command: {
-                          id,
                           commandName,
                           payload,
                           contractVersion,

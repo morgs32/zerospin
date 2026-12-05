@@ -1,4 +1,3 @@
-import { makeNodeCommandId } from '@zerospin/core/contracts/commandIds';
 import { makeServiceSessionLock } from '@zerospin/core/serviceSession/make/makeServiceSessionLock';
 import {
   ServiceSocketServerMessageSchema,
@@ -369,24 +368,22 @@ it('replays a Service command published between ready and resume before the firs
       serviceName: key.serviceName,
       serviceVersion: key.serviceVersion,
     };
-    expect(
-      (
-        await source.admitFromServiceChain({
-          source: { systemId: key.systemId, serviceName: key.serviceName },
-          position: { sourceIndex: 1, operationIndex: 0 },
-          command: {
-            ...owner,
-            kind: 'system',
-            commandName: 'createReservation',
-            contractVersion: 1,
-            payload: JSON.stringify({
-              reservationId: claims.userId,
-              expiresAt: 60_000,
-            }),
-          },
-        })
-      ).result._tag,
-    ).toBe('Success');
+    const admitted = await source.admitDirectSystemCommand({
+      command: {
+        ...owner,
+        kind: 'system',
+        commandName: 'createReservation',
+        contractVersion: 1,
+        payload: JSON.stringify({
+          reservationId: claims.userId,
+          expiresAt: 60_000,
+        }),
+      },
+    });
+    if (admitted.result._tag !== 'Success') {
+      expect.fail(JSON.stringify(admitted));
+    }
+    const concurrentId = admitted.result.success.id;
     expect((await source.executeCommandsThrough(1)).result._tag).toBe(
       'Success',
     );
@@ -411,7 +408,7 @@ it('replays a Service command published between ready and resume before the firs
           type: 'commands',
           commands: [
             {
-              id: expect.stringMatching(/^cmd_reservations_/u),
+              id: concurrentId,
               serviceIndex: 1,
               delta: { upserted: [{ id: claims.userId }] },
             },
@@ -419,7 +416,6 @@ it('replays a Service command published between ready and resume before the firs
         },
         { type: 'replay-complete', serviceIndex: 1, outcomeIndex: 0 },
       ]);
-    const id = makeNodeCommandId(nodeId, 1);
     socket.send(
       JSON.stringify({
         type: 'pushServiceCommand',
@@ -430,7 +426,6 @@ it('replays a Service command published between ready and resume before the firs
           kind: 'actor',
           claims,
           sessionName: 'viewer',
-          id,
           nodeId,
           pushIndex: 1,
           commandName: 'probeCapability',
@@ -445,7 +440,10 @@ it('replays a Service command published between ready and resume before the firs
       )
       .toEqual({
         type: 'serviceCommandAdmission',
-        id,
+        admission: {
+          _tag: 'Admitted',
+          id: expect.stringMatching(/^cmd_reservations_/),
+        },
         pushIndex: 1,
       });
   } finally {
@@ -1141,7 +1139,6 @@ it('retains exact release selections across hibernation and rejects historical c
     { id: 'second_release', phase: 'live' },
   ]);
   const command = {
-    id: 'cmd_capability',
     commandName: 'probeCapability',
     contractVersion: 1,
     payload: '{}',
@@ -1156,21 +1153,19 @@ it('retains exact release selections across hibernation and rejects historical c
     pushIndex: 1,
   };
   for (const [connection, input] of [
-    [full, { ...command, id: 'cmd_wrong_contract', contractVersion: 2 }],
+    [full, { ...command, contractVersion: 2 }],
     [
       full,
       {
         ...command,
-        id: 'cmd_wrong_claims',
         claims: { ...claims, role: 'editor' },
       },
     ],
-    [empty, { ...command, id: 'cmd_empty_capability', nodeId: 'node_empty' }],
+    [empty, { ...command, nodeId: 'node_empty' }],
     [
       second,
       {
         ...command,
-        id: 'cmd_old_contract',
         serviceVersion: 2,
         actorVersion: 2,
         nodeId: 'node_capability_two',
@@ -1180,7 +1175,6 @@ it('retains exact release selections across hibernation and rejects historical c
       secondPeer,
       {
         ...command,
-        id: 'cmd_unselected_version',
         contractVersion: 99,
         serviceVersion: 2,
         actorVersion: 2,
@@ -1195,7 +1189,7 @@ it('retains exact release selections across hibernation and rejects historical c
       .poll(() => connection.frames.at(-1))
       .toMatchObject({
         type: 'serviceCommandAdmissionFailed',
-        id: input.id,
+        pushIndex: input.pushIndex,
         failure: { code: 'service-command-capability-mismatch' },
       });
   }
@@ -1210,13 +1204,11 @@ it('retains exact release selections across hibernation and rejects historical c
     [second, 2, 2, 'node_capability_two'],
     [secondPeer, 2, 2, 'node_capability_peer'],
   ] as const) {
-    const id = makeNodeCommandId(nodeId, 1);
     connection.socket.send(
       JSON.stringify({
         type: 'pushServiceCommand',
         command: {
           ...command,
-          id,
           contractVersion,
           serviceVersion: version,
           actorVersion: version,
@@ -1227,7 +1219,8 @@ it('retains exact release selections across hibernation and rejects historical c
     await expect
       .poll(() =>
         connection.frames.some(
-          frame => frame.type === 'serviceCommandAdmission' && frame.id === id,
+          frame =>
+            frame.type === 'serviceCommandAdmission' && frame.pushIndex === 1,
         ),
       )
       .toBe(true);
@@ -1238,12 +1231,19 @@ it('retains exact release selections across hibernation and rejects historical c
         JSON.stringify(
           connection.frames.find(
             frame =>
-              frame.type === 'serviceCommandAdmission' && frame.id === id,
+              frame.type === 'serviceCommandAdmission' && frame.pushIndex === 1,
           ),
         ),
         { onExcessProperty: 'error' },
       ),
-    ).toEqual({ type: 'serviceCommandAdmission', id, pushIndex: 1 });
+    ).toEqual({
+      type: 'serviceCommandAdmission',
+      admission: {
+        _tag: 'Admitted',
+        id: expect.stringMatching(/^cmd_reservations_/),
+      },
+      pushIndex: 1,
+    });
   }
   expect(
     await Promise.all(
@@ -1261,17 +1261,17 @@ it('retains exact release selections across hibernation and rejects historical c
     ),
   ).toEqual([
     {
-      id: makeNodeCommandId('node_capability', 1),
+      id: expect.stringMatching(/^cmd_reservations_/),
       serviceVersion: 1,
       contractVersion: 1,
     },
     {
-      id: makeNodeCommandId('node_capability_two', 1),
+      id: expect.stringMatching(/^cmd_reservations_/),
       serviceVersion: 2,
       contractVersion: 2,
     },
     {
-      id: makeNodeCommandId('node_capability_peer', 1),
+      id: expect.stringMatching(/^cmd_reservations_/),
       serviceVersion: 2,
       contractVersion: 2,
     },
@@ -1379,7 +1379,6 @@ it('filters real Actor selections and private failures while isolating broadcast
     });
   });
   const commands = [1, 2, 3].map(index => ({
-    id: makeNodeCommandId('node_capability', index),
     commandName: index === 3 ? 'performReservationWork' : 'createReservation',
     contractVersion: 1,
     payload: JSON.stringify({
@@ -1443,12 +1442,17 @@ it('filters real Actor selections and private failures while isolating broadcast
   expect(emptyCommands.at(-1)?.failure).toMatchObject({
     code: 'reservation-work-refused',
   });
-  expect(editorCommands.every(command => command.failure === null)).toBe(true);
+  expect(
+    editorCommands.every(
+      command => command.failure === null && command.pushIndex === undefined,
+    ),
+  ).toBe(true);
+  expect(readerCommands.map(command => command.pushIndex)).toEqual([1, 2, 3]);
   expect(
     readerCommands.every(
       command =>
         Object.keys(command).toSorted().join(',') ===
-        'commandName,delta,dispositionChainHash,failure,id,serviceIndex',
+        'commandName,delta,dispositionChainHash,failure,id,pushIndex,serviceIndex',
     ),
   ).toBe(true);
   expect(

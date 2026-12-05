@@ -1,6 +1,5 @@
-import { makeNodeCommandId } from '@zerospin/core/contracts/commandIds';
 import {
-  EncodedServiceCommandSchema,
+  ServiceNodePushSchema,
   ExternalOperationPositionSchema,
 } from '@zerospin/core/contracts/CommandSchema';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
@@ -1394,8 +1393,7 @@ it('admits a successful ordinary continuation for a recorded provider failure', 
   );
   const repo = await getRepo();
   const history = await getHistory();
-  const original = Schema.decodeUnknownSync(EncodedServiceCommandSchema)({
-    id: makeNodeCommandId('node_authored_failure', 1),
+  const original = Schema.decodeUnknownSync(ServiceNodePushSchema)({
     commandName: 'performReservationWork',
     contractVersion: 1,
     payload: JSON.stringify({

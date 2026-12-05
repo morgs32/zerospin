@@ -1,5 +1,3 @@
-import { isZerospinError, makeZerospinError } from '@zerospin/error';
-
 type IJournalCommand = {
   sessionId: string;
   sessionIndex: number;
@@ -13,7 +11,6 @@ export type IStagedCommandJournal<COMMAND> = {
   readonly key: string;
   write(command: COMMAND): void;
   read(): readonly COMMAND[];
-  readForUpgrade(): readonly COMMAND[];
   remove(command: { sessionId: string; sessionIndex: number }): void;
 };
 
@@ -80,44 +77,6 @@ export function makeStagedCommandJournal<
         }
       }
       return commands.sort(byOriginalPosition);
-    },
-    readForUpgrade() {
-      try {
-        const storage = globalThis.localStorage;
-        const entries = new Map<string, string>();
-        const length = storage.length;
-        for (let index = 0; index < length; index += 1) {
-          const entryKey = storage.key(index);
-          if (!entryKey?.startsWith(key)) continue;
-          const serialized = storage.getItem(entryKey);
-          if (serialized === null || entries.has(entryKey)) {
-            throw makeZerospinError('node-storage-upgrade-journal-invalid');
-          }
-          entries.set(entryKey, serialized);
-        }
-        // Capture values before acknowledging anything: deletion must not shift pages.
-        const commands: COMMAND[] = [];
-        for (const [entryKey, serialized] of entries) {
-          const command = decode(JSON.parse(serialized));
-          if (!isOriginal(command) || commandKey(command) !== entryKey) {
-            throw makeZerospinError('node-storage-upgrade-journal-invalid');
-          }
-          commands.push(command);
-        }
-        return commands.sort(byOriginalPosition);
-      } catch (error) {
-        if (
-          isZerospinError(error) &&
-          error.code === 'node-storage-upgrade-predecessor-pending'
-        ) {
-          throw error;
-        }
-        throw makeZerospinError({
-          code: 'node-storage-upgrade-journal-invalid',
-          message:
-            'Persisted commands could not be read safely. Their local journal has been preserved.',
-        });
-      }
     },
     remove(command) {
       try {

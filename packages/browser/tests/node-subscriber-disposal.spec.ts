@@ -17,7 +17,6 @@ import type {
 } from '@zerospin/core/AggregateNode/AggregateNode';
 import type { IAggregateNodeCommand } from '@zerospin/core/AggregateNode/types';
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
-import { makeNodeCommandId } from '@zerospin/core/contracts/commandIds';
 import type { IAggregateAuthenticationRequest } from '@zerospin/core/identity/types';
 import type {
   IServiceNodeSnapshot,
@@ -173,7 +172,7 @@ describe('Browser subscription delivery fences', () => {
               nodeIndex: 1,
               pushIndex: 1,
               resolution: {
-                id: makeNodeCommandId('node_owned', 1),
+                id: 'cmd_account_019e0010-1234-7800-8000-000000000001',
                 commandName: command.commandName,
                 aggregateIndex: 1,
                 failure: null,
@@ -341,7 +340,7 @@ describe('Browser subscription delivery fences', () => {
               nodeIndex: 1,
               pushIndex: 1,
               resolution: {
-                id: makeNodeCommandId('node_owned', 1),
+                id: 'cmd_account_019e0010-1234-7800-8000-000000000001',
                 commandName: command.commandName,
                 serviceIndex: 1,
                 failure: null,

@@ -264,7 +264,7 @@ export const replayAggregateSocketCommands = makeFn(
         ...admission,
         phase: 'live',
         nodeId: resume.nodeId,
-        admissionCommandId: null,
+        admissionPushIndex: null,
       });
       return true;
     });

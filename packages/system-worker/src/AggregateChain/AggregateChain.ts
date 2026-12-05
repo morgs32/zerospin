@@ -2,7 +2,7 @@ import { buildCommandContinuation } from '@zerospin/core/contracts/buildCommandC
 import {
   AgentAggregateSubmissionSchema,
   DirectSystemAggregateCommandSchema,
-  type EncodedActorAggregateCommandSchema,
+  type AggregateNodePushSchema,
 } from '@zerospin/core/contracts/CommandSchema';
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
 import { provideReleaseLayer } from '@zerospin/core/execution/provideReleaseLayer';
@@ -798,7 +798,7 @@ export class AggregateChain
 
   /** Acknowledge each Node position after the complete batch has committed. */
   async admitFromAggregateNode(props: {
-    commands: readonly (typeof EncodedActorAggregateCommandSchema.Type)[];
+    commands: readonly (typeof AggregateNodePushSchema.Type)[];
   }) {
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {

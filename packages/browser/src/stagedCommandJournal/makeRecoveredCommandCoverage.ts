@@ -1,4 +1,3 @@
-import { makeNodeCommandId } from '@zerospin/core/contracts/commandIds';
 import {
   NodeRetentionSchema,
   type INodeCommandCoverage,
@@ -14,7 +13,7 @@ type IRecoveryCommand = {
   sessionIndex: number;
   commandName: string;
 };
-type IRecoveryResolution = { id: string; commandName: string };
+type IRecoveryResolution = { commandName: string };
 type IRecoveryRecord<COMMAND, RESOLUTION> = {
   command: COMMAND;
   retention: INodeRetention | null;
@@ -118,8 +117,6 @@ export function makeRecoveredCommandCoverage<
           if (resolution !== null) {
             const index = resolutionIndex(resolution);
             if (
-              resolution.id !==
-                makeNodeCommandId(retention.nodeId, retention.pushIndex) ||
               resolution.commandName !== record.command.commandName ||
               !Number.isSafeInteger(index) ||
               index < 1 ||

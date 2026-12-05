@@ -7,7 +7,7 @@ import { isNextNodePushIndex } from '../../nextNodePushIndex.js';
 import { validateReleaseAdmission } from '../../ownerOperations/validateReleaseAdmission.js';
 
 import { admitFromAggregateNodeTx } from './admitFromAggregateNodeTx.js';
-import { readAggregateNodePushIndex } from './aggregateNodePushIndex.js';
+import { readAggregateNodeProducer } from './aggregateNodePushIndex.js';
 import { classifyAggregateAdmissionFailure } from './classifyAggregateAdmissionFailure.js';
 import { validateAggregateSubmission } from './validateAggregateSubmission.js';
 
@@ -18,10 +18,7 @@ export const admitFromAggregateNode = makeFn(
   commands: readonly unknown[];
   db: IDb;
   key: { systemId: string; aggregateId: string; aggregateName: string };
-  admission: (
-    version: number,
-    commandId: string,
-  ) => Effect.Effect<unknown, E, R>;
+  admission: (version: number) => Effect.Effect<unknown, E, R>;
 }) {
   const { commands: submittedCommands, db, key, admission } = props;
   if (submittedCommands.length > 64) {
@@ -31,24 +28,21 @@ export const admitFromAggregateNode = makeFn(
   const batchPositions = new Map<string, number>();
   const entries = [];
   for (const command of commands) {
-    const durablePosition = yield* readAggregateNodePushIndex(db, command);
+    const durablePosition = yield* readAggregateNodeProducer(db, command);
     const lastPushIndex = Math.max(
       batchPositions.get(command.nodeId) ?? 0,
-      durablePosition,
+      durablePosition?.lastPushIndex ?? 0,
     );
     if (!(yield* isNextNodePushIndex(lastPushIndex, command.pushIndex))) {
       entries.push({ command, registered: undefined });
       continue;
     }
-    const registered = yield* admission(
-      command.aggregateVersion,
-      command.id,
-    ).pipe(
+    const registered = yield* admission(command.aggregateVersion).pipe(
       Effect.andThen(() => validateReleaseAdmission(command)),
       Effect.catch(error =>
-        readAggregateNodePushIndex(db, command).pipe(
+        readAggregateNodeProducer(db, command).pipe(
           Effect.flatMap(position =>
-            position >= command.pushIndex
+            (position?.lastPushIndex ?? 0) >= command.pushIndex
               ? Effect.succeed(undefined)
               : Effect.fail(error),
           ),

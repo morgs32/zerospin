@@ -2,7 +2,6 @@ import * as Schema from 'effect/Schema';
 import * as Struct from 'effect/Struct';
 
 import { BrowserCommandSchema } from '../contracts/BrowserCommandSchema.ts';
-import { makeNodeCommandId } from '../contracts/commandIds.ts';
 import { EncodedActorServiceCommandSchema } from '../contracts/CommandSchema.ts';
 import { StagingOutcomeSchema } from '../contracts/StagingOutcomeSchema.ts';
 import {
@@ -33,18 +32,11 @@ export const ServiceNodeCommandSchema = Schema.Union([
     ...fields,
     ...NodeCommandAllocationSchema.members[1].fields,
   }),
-]).check(
-  Schema.makeFilter(
-    command =>
-      command.id === null ||
-      command.id === makeNodeCommandId(command.nodeId, command.pushIndex) ||
-      'Node command ID does not match its producer allocation',
-  ),
-);
+]);
 
 export const ServiceNodeCommandCoverageSchema = makeNodeCommandCoverageSchema(
   Schema.Struct({
-    id: NodeCommandAllocationSchema.members[1].fields.id,
+    id: BrowserCommandSchema.fields.id,
     commandName: BrowserCommandSchema.fields.commandName,
     serviceIndex: NodeRetentionSchema.fields.pushIndex,
     failure: BrowserCommandSchema.fields.failure,

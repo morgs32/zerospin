@@ -246,6 +246,13 @@ export const AggregateChainedCommandSchema =
   );
 
 /** Fresh direct System invocations are allocated only inside the admitting Chain. */
+export const AggregateNodePushSchema = Schema.Struct(
+  Struct.omit(EncodedActorAggregateCommandSchema.fields, ['id']),
+);
+export const ServiceNodePushSchema = Schema.Struct(
+  Struct.omit(EncodedActorServiceCommandSchema.fields, ['id']),
+);
+
 export const DirectSystemAggregateCommandSchema = Schema.Struct(
   Struct.omit(EncodedSystemAggregateCommandSchema.fields, ['id']),
 );

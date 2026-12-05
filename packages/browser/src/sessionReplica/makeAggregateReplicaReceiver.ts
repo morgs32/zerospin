@@ -23,8 +23,10 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
-import type { makeSessionFailureObserver } from '../Node/makeSessionFailureObserver.ts';
-import { retainOriginatingCommand } from '../Node/retainOriginatingCommand.ts';
+import {
+  sessionNodeState,
+  type makeSessionFailureObserver,
+} from '../Node/makeSessionFailureObserver.ts';
 import type { ISessionRuntimeServices } from '../sessionRuntime';
 import type { IStagedCommandRecovery } from '../stagedCommandJournal/recoverStagedCommands.ts';
 
@@ -169,9 +171,6 @@ export const makeAggregateReplicaReceiver = Effect.fn(
         }
       })(db);
       if (!current()) return;
-      for (const retention of retentions) {
-        retainOriginatingCommand(originatingCommands, retention);
-      }
       recovery?.acknowledge(retentions);
       stagedCommandOutbox.refresh();
     });
@@ -313,7 +312,7 @@ export const makeAggregateReplicaReceiver = Effect.fn(
             pushIndex: snapshot.pushIndex,
 
             nodeState: {
-              ...snapshot.state,
+              ...sessionNodeState(snapshot.state, sessionId),
               nodeId: snapshot.metadata.nodeId,
               nodeIndex: snapshot.nodeIndex,
               pushIndex: snapshot.pushIndex,
@@ -327,9 +326,8 @@ export const makeAggregateReplicaReceiver = Effect.fn(
           stagedCommandOutbox.refresh();
           for (const coverage of snapshot.commandCoverage) {
             if (!current()) return;
-            retainOriginatingCommand(originatingCommands, coverage);
             if (coverage.resolution !== null && current()) {
-              observeCommand(coverage.resolution);
+              observeCommand(coverage, coverage.resolution);
             }
           }
           observeNodeState(snapshot.state);
@@ -371,7 +369,14 @@ export const makeAggregateReplicaReceiver = Effect.fn(
             publish(previous => ({
               ...previous,
               initialized: null,
-              ...(prior == null ? {} : { nodeState: { ...prior, ...state } }),
+              ...(prior == null
+                ? {}
+                : {
+                    nodeState: {
+                      ...prior,
+                      ...sessionNodeState(state, sessionId),
+                    },
+                  }),
             }));
           } else {
             const metadata = db
@@ -391,7 +396,7 @@ export const makeAggregateReplicaReceiver = Effect.fn(
                 'pushIndex' in state && typeof state.pushIndex === 'number'
                   ? state.pushIndex
                   : prior.pushIndex,
-              nodeState: { ...prior, ...state },
+              nodeState: { ...prior, ...sessionNodeState(state, sessionId) },
             }));
           }
           observeNodeState(state);

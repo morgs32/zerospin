@@ -16,7 +16,6 @@ import { installAggregateNodeView } from '@zerospin/core/aggregateSession/instal
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
 import { makeInitializedAggregateSession } from '@zerospin/core/aggregateSession/makeInitializedAggregateSession';
 import { stageAggregateSessionCommandTx } from '@zerospin/core/aggregateSession/stageCommand/stageAggregateSessionCommandTx/stageAggregateSessionCommandTx';
-import { makeNodeCommandId } from '@zerospin/core/contracts/commandIds';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
 import { encodeCommand } from '@zerospin/core/contracts/encodeCommand';
@@ -56,6 +55,8 @@ import * as Schema from 'effect/Schema';
 
 import { openTestDb } from '../../../tests/support/openTestDb.ts';
 
+const assignedA: `cmd_${string}` =
+  'cmd_account_019e0010-1234-7800-8000-000000000001';
 const counterV1 = makeModelVersion(
   defineModel({ name: 'counter', abbreviation: 'cnt' }),
   {
@@ -323,7 +324,8 @@ describe('Final resolution before the retention reply reaches a replica', () => 
         ))[0]!;
         yield* Effect.promise(() =>
           node.receiveCommand({
-            id: makeNodeCommandId(retainedA.nodeId, retainedA.pushIndex),
+            pushIndex: retainedA.pushIndex,
+            id: assignedA,
             commandName: 'increment',
             aggregateIndex: 1,
             dispositionChainHash: finalHash,
@@ -356,7 +358,7 @@ describe('Final resolution before the retention reply reaches a replica', () => 
             nodeIndex: retainedA.nodeIndex,
             pushIndex: retainedA.pushIndex,
             resolution: {
-              id: makeNodeCommandId(retainedA.nodeId, retainedA.pushIndex),
+              id: assignedA,
               commandName: 'increment',
               aggregateIndex: 1,
               failure: null,
@@ -425,7 +427,28 @@ describe('Final resolution before the retention reply reaches a replica', () => 
           ]);
         const durableBeforeRetry = yield* Effect.promise(readNodeStorage);
         expect(durableBeforeRetry[0]).toHaveLength(2);
-        expect(durableBeforeRetry[0][0]).toEqual(retainedOriginal);
+        expect(retainedOriginal.id).toBeNull();
+        expect(durableBeforeRetry[0][0]).toEqual({
+          ...retainedOriginal,
+          id: assignedA,
+        });
+        yield* Effect.promise(() =>
+          node.admitted({
+            pushIndex: retainedA.pushIndex,
+            admission: { _tag: 'Admitted', id: assignedA },
+          }),
+        );
+        yield* Effect.promise(() =>
+          expect(
+            node.admitted({
+              pushIndex: retainedA.pushIndex,
+              admission: { _tag: 'Admitted', id: 'cmd_other_assignment' },
+            }),
+          ).rejects.toMatchObject({ code: 'node-admission-conflict' }),
+        );
+        expect(yield* Effect.promise(readNodeStorage)).toEqual(
+          durableBeforeRetry,
+        );
         const replicaBeforeRetry = [
           settled,
           origin.select().from(sessionMetadata).all(),
@@ -569,7 +592,8 @@ describe('Final resolution before the retention reply reaches a replica', () => 
         ))[0]!;
         yield* Effect.promise(() =>
           node.receiveCommand({
-            id: makeNodeCommandId(retainedA.nodeId, retainedA.pushIndex),
+            pushIndex: retainedA.pushIndex,
+            id: assignedA,
             commandName: 'increment',
             serviceIndex: 1,
             dispositionChainHash: finalHash,
@@ -602,7 +626,7 @@ describe('Final resolution before the retention reply reaches a replica', () => 
             nodeIndex: retainedA.nodeIndex,
             pushIndex: retainedA.pushIndex,
             resolution: {
-              id: makeNodeCommandId(retainedA.nodeId, retainedA.pushIndex),
+              id: assignedA,
               commandName: 'increment',
               serviceIndex: 1,
               failure: null,
@@ -672,7 +696,28 @@ describe('Final resolution before the retention reply reaches a replica', () => 
           ]);
         const durableBeforeRetry = yield* Effect.promise(readNodeStorage);
         expect(durableBeforeRetry[0]).toHaveLength(2);
-        expect(durableBeforeRetry[0][0]).toEqual(retainedOriginal);
+        expect(retainedOriginal.id).toBeNull();
+        expect(durableBeforeRetry[0][0]).toEqual({
+          ...retainedOriginal,
+          id: assignedA,
+        });
+        yield* Effect.promise(() =>
+          node.admitted({
+            pushIndex: retainedA.pushIndex,
+            admission: { _tag: 'Admitted', id: assignedA },
+          }),
+        );
+        yield* Effect.promise(() =>
+          expect(
+            node.admitted({
+              pushIndex: retainedA.pushIndex,
+              admission: { _tag: 'Admitted', id: 'cmd_other_assignment' },
+            }),
+          ).rejects.toMatchObject({ code: 'node-admission-conflict' }),
+        );
+        expect(yield* Effect.promise(readNodeStorage)).toEqual(
+          durableBeforeRetry,
+        );
         const replicaBeforeRetry = [
           settled,
           origin.select().from(serviceSessionMetadata).all(),

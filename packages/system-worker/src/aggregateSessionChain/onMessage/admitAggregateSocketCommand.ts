@@ -34,12 +34,15 @@ export const admitAggregateSocketCommand = makeFn(
         if (
           current?.phase !== 'live' ||
           !isEqual(current, admission) ||
-          current.admissionCommandId !== null ||
+          current.admissionPushIndex !== null ||
           connection.readyState !== 1
         ) {
           return false;
         }
-        connection.setState({ ...current, admissionCommandId: command.id });
+        connection.setState({
+          ...current,
+          admissionPushIndex: command.pushIndex,
+        });
         return true;
       });
       if (!claimed) {
@@ -71,12 +74,12 @@ export const admitAggregateSocketCommand = makeFn(
               settled.result._tag === 'Success'
                 ? {
                     type: 'aggregateCommandAdmission',
-                    id: command.id,
-                    pushIndex: settled.result.success.pushIndex,
+                    admission: settled.result.success,
+                    pushIndex: command.pushIndex,
                   }
                 : {
                     type: 'aggregateCommandAdmissionFailed',
-                    id: command.id,
+                    pushIndex: command.pushIndex,
                     failure: settled.result.failure,
                   },
             ),
@@ -88,9 +91,9 @@ export const admitAggregateSocketCommand = makeFn(
             const current = connection.state;
             if (
               current?.phase === 'live' &&
-              current.admissionCommandId === command.id
+              current.admissionPushIndex === command.pushIndex
             ) {
-              connection.setState({ ...current, admissionCommandId: null });
+              connection.setState({ ...current, admissionPushIndex: null });
             }
           }),
         ),

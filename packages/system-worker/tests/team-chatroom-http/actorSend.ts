@@ -1,6 +1,5 @@
 import { AggregateSocketServerMessageSchema } from '@zerospin/core/aggregateSession/AggregateSocketProtocolSchema';
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
-import { makeNodeCommandId } from '@zerospin/core/contracts/commandIds';
 import { encodePayload } from '@zerospin/core/contracts/encodePayload';
 import { SELF } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
@@ -140,7 +139,6 @@ it('admits a verified member command over its session WebSocket and projects the
       }),
     );
     await expect.poll(() => frames.at(-1)?.type).toBe('replay-complete');
-    const id = makeNodeCommandId(nodeId, 1);
     socket.send(
       JSON.stringify({
         type: 'pushAggregateCommand',
@@ -149,7 +147,6 @@ it('admits a verified member command over its session WebSocket and projects the
           ...actor,
           claims,
           sessionName,
-          id,
           nodeId,
           pushIndex: 1,
           kind: 'actor',
@@ -183,7 +180,14 @@ it('admits a verified member command over its session WebSocket and projects the
         }
         return admission;
       })
-      .toMatchObject({ type: 'aggregateCommandAdmission', id, pushIndex: 1 });
+      .toMatchObject({
+        type: 'aggregateCommandAdmission',
+        admission: {
+          _tag: 'Admitted',
+          id: expect.stringMatching(/^cmd_team_/),
+        },
+        pushIndex: 1,
+      });
     await expect
       .poll(async () => {
         const result = await session.getSnapshot({

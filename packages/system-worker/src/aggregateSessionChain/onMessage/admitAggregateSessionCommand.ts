@@ -1,4 +1,4 @@
-import type { EncodedActorAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
+import type { AggregateNodePushSchema } from '@zerospin/core/contracts/CommandSchema';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
@@ -14,7 +14,7 @@ import type { IAggregateSessionConnectionState } from '../connectionState.js';
 export const admitAggregateSessionCommand = makeFn(
   'AggregateSessionChain.admitAggregateSessionCommand',
 )(function* (props: {
-  command: typeof EncodedActorAggregateCommandSchema.Type;
+  command: typeof AggregateNodePushSchema.Type;
   admission: Extract<IAggregateSessionConnectionState, { phase: 'live' }>;
   capabilities: IAggregateConnectionCapabilities;
   key: Extract<IAggregateProjectionKey, { actorName: string }>;
@@ -52,11 +52,7 @@ export const admitAggregateSessionCommand = makeFn(
     chain.admitFromAggregateNode({ commands: [command] }),
   ).pipe(Effect.flatMap(readRpcEnvelope));
   const acknowledgement = acknowledgements[0];
-  if (
-    acknowledgements.length !== 1 ||
-    acknowledgement?.id !== command.id ||
-    acknowledgement.pushIndex !== command.pushIndex
-  ) {
+  if (acknowledgements.length !== 1 || acknowledgement === undefined) {
     return yield* makeZerospinError('node-admission-reply-mismatch');
   }
   return acknowledgement;

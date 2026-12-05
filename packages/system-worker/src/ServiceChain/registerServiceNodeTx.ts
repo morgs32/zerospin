@@ -50,6 +50,7 @@ export const registerServiceNodeTx = makeTx(
   const producer = yield* serviceChainDbConfig.tables.nodeProducers.encodeRow({
     nodeId,
     lastPushIndex: 0,
+    lastCommandId: null,
     serviceVersion,
     sessionName,
     actorName,

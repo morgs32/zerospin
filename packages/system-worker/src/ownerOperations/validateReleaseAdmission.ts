@@ -1,10 +1,10 @@
 import {
+  AggregateNodePushSchema,
   DirectSystemAggregateCommandSchema,
   DirectSystemServiceCommandSchema,
   EncodedAgentAggregateCommandSchema,
   EncodedAgentServiceCommandSchema,
-  EncodedAggregateCommandSchema,
-  EncodedServiceCommandSchema,
+  ServiceNodePushSchema,
 } from '@zerospin/core/contracts/CommandSchema';
 import { prepareContractClaims } from '@zerospin/core/contracts/prepare/prepareContractClaims';
 import { getOwnerReleaseBindingName } from '@zerospin/core/system/ownerReleaseDeployment';
@@ -30,18 +30,18 @@ import { validateSubmittedPayload } from './validateSubmittedPayload.js';
 import './ownerReleaseWorkerBindings.js';
 
 export const AggregateAdmissionInputSchema = Schema.Union([
-  EncodedAggregateCommandSchema,
   DirectSystemAggregateCommandSchema,
   EncodedAgentAggregateCommandSchema.mapFields(
     ({ id: _id, ...fields }) => fields,
   ),
+  AggregateNodePushSchema,
 ]);
 export const ServiceAdmissionInputSchema = Schema.Union([
-  EncodedServiceCommandSchema,
   DirectSystemServiceCommandSchema,
   EncodedAgentServiceCommandSchema.mapFields(
     ({ id: _id, ...fields }) => fields,
   ),
+  ServiceNodePushSchema,
 ]);
 
 export const validateNativeAggregateAdmission = Effect.fn(

@@ -61,6 +61,7 @@ export async function acceptAggregateOriginalTx(props: {
       original,
       metadata.nodeId,
       definition,
+      standalone !== undefined,
     );
     assertSameNodeCommand(retainedCommand, command);
     return {

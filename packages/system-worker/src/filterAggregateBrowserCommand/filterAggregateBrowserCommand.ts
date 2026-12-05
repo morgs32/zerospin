@@ -7,14 +7,16 @@ export const filterAggregateBrowserCommand = Effect.fn(
 )(function* (props: {
   modelNames: readonly string[];
   output: IAggregateExposedCommand;
+  pushIndex?: number;
 }) {
-  const { output, modelNames } = props;
+  const { output, modelNames, pushIndex } = props;
   return {
     aggregateIndex: output.aggregateIndex,
     dispositionChainHash: output.dispositionChainHash,
     id: output.id,
     commandName: output.commandName,
     failure: output.failure,
+    ...(pushIndex === undefined ? {} : { pushIndex }),
     delta: {
       upserted: output.delta.upserted.filter(resource =>
         modelNames.includes(resource.modelName),

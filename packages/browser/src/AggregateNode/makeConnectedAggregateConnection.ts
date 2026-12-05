@@ -48,8 +48,8 @@ import {
 import type { AggregateSharedWorkerApi } from './AggregateSharedWorkerApi.ts';
 import { makeAggregateNodeDefinition } from './makeAggregateNodeDefinition.ts';
 import {
-  makeAggregateNodeUpgradeJournal,
-  type IAggregateNodeUpgradeJournal,
+  makeAggregateTabJournal,
+  type IAggregateTabJournal,
 } from './recoverAggregateTabJournal.ts';
 
 export function makeConnectedAggregateConnection(props: {
@@ -115,7 +115,7 @@ export function makeConnectedAggregateConnection(props: {
   let recoveryCallback: RpcStub<
     (error: IZerospinErrorJson) => Promise<void>
   > | null = null;
-  let journalBootstrap: RpcStub<IAggregateNodeUpgradeJournal> | null = null;
+  let journalBootstrap: RpcStub<IAggregateTabJournal> | null = null;
   let attachmentAvailable = false;
   let api: RpcStub<AggregateSharedWorkerApi> | null = null;
   let node: RpcStub<IAggregateBrowserSessionApi> | null = null;
@@ -410,7 +410,7 @@ export function makeConnectedAggregateConnection(props: {
         }
         replica.recoveryWarning({ error });
       });
-      journalBootstrap = makeAggregateNodeUpgradeJournal({
+      journalBootstrap = makeAggregateTabJournal({
         request,
         aggregateId,
         boundClaims,

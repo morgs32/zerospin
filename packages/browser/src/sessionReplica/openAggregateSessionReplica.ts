@@ -24,7 +24,6 @@ import * as Schema from 'effect/Schema';
 import type * as Scope from 'effect/Scope';
 
 import { makeSessionFailureObserver } from '../Node/makeSessionFailureObserver.ts';
-import { retainOriginatingCommand } from '../Node/retainOriginatingCommand.ts';
 import { makeSessionCommandHandoff } from '../outbox/makeSessionCommandHandoff.ts';
 import { publishAggregateSessionProgress } from '../publishAggregateSessionProgress.ts';
 import type { ISessionRuntimeServices } from '../sessionRuntime.ts';
@@ -139,11 +138,6 @@ export const openAggregateSessionReplica = Effect.fn(
               sessionSubmissionKey(command),
               command.commandName,
             ),
-          retained: records => {
-            for (const record of records) {
-              retainOriginatingCommand(originatingCommands, record);
-            }
-          },
         });
   let receiver: IAggregateReplicaReceiver<D>;
   const prepareCommand = (row: typeof dbConfig.schema.commands.$inferSelect) =>

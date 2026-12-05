@@ -1,4 +1,4 @@
-import { EncodedActorAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
+import { AggregateNodePushSchema } from '@zerospin/core/contracts/CommandSchema';
 import { mapParseError } from '@zerospin/error';
 import * as Schema from 'effect/Schema';
 
@@ -11,7 +11,7 @@ export function validateAggregateSubmission(
     aggregateName: string;
   },
 ) {
-  const commandSchema = EncodedActorAggregateCommandSchema.check(
+  const commandSchema = AggregateNodePushSchema.check(
     Schema.makeFilter(
       command =>
         command.aggregateId === key.aggregateId || {

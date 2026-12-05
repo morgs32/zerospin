@@ -1,6 +1,5 @@
 import { AggregateSocketServerMessageSchema } from '@zerospin/core/aggregateSession/AggregateSocketProtocolSchema';
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
-import { makeNodeCommandId } from '@zerospin/core/contracts/commandIds';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { System } from '@zerospin/core/system/System';
@@ -324,27 +323,32 @@ it('replays an Aggregate command published between ready and resume before the f
   const history = env.AGGREGATE_ACTOR_VERSION_CHAIN.getByName(
     Effect.runSync(aggregateActorVersionChainNameUtils.makeName(key)),
   );
-  const response = await history.fetch(
-    new Request('https://actor.example/connect', {
-      headers: {
-        Upgrade: 'websocket',
-        'x-zerospin-producer': JSON.stringify(null),
-        'x-zerospin-claims': JSON.stringify(session.claims),
-        'x-zerospin-aggregate-session-lock': JSON.stringify(lock),
-      },
-    }),
-  );
-  const socket = response.webSocket;
-  if (socket === null) expect.fail('Expected an Aggregate Actor socket');
-  const frames: (typeof AggregateSocketServerMessageSchema.Type)[] = [];
-  socket.addEventListener('message', event => {
-    frames.push(
-      Schema.decodeUnknownSync(
-        Schema.fromJsonString(AggregateSocketServerMessageSchema),
-      )(event.data),
+  const connect = async () => {
+    const response = await history.fetch(
+      new Request('https://actor.example/connect', {
+        headers: {
+          Upgrade: 'websocket',
+          'x-zerospin-producer': JSON.stringify(null),
+          'x-zerospin-claims': JSON.stringify(session.claims),
+          'x-zerospin-aggregate-session-lock': JSON.stringify(lock),
+        },
+      }),
     );
-  });
-  socket.accept();
+    const socket = response.webSocket;
+    if (socket === null) expect.fail('Expected an Aggregate Actor socket');
+    const frames: (typeof AggregateSocketServerMessageSchema.Type)[] = [];
+    socket.addEventListener('message', event => {
+      frames.push(
+        Schema.decodeUnknownSync(
+          Schema.fromJsonString(AggregateSocketServerMessageSchema),
+        )(event.data),
+      );
+    });
+    socket.accept();
+    return { socket, frames };
+  };
+  const { socket, frames } = await connect();
+  const peer = await connect();
   try {
     await expect.poll(() => frames.at(-1)?.type).toBe('ready');
     const { result } = await runInDurableObject(repo, instance =>
@@ -364,15 +368,13 @@ it('replays an Aggregate command published between ready and resume before the f
       contractVersion: 1,
       payload: '{}',
     };
-    expect(
-      (
-        await source.admitFromServiceChain({
-          source: { systemId, serviceName: 'dispatcher' },
-          position: { sourceIndex: 1, operationIndex: 0 },
-          command: { ...command, kind: 'system' },
-        })
-      ).result._tag,
-    ).toBe('Success');
+    const admitted = await source.admitDirectSystemCommand({
+      command: { ...command, kind: 'system' },
+    });
+    if (admitted.result._tag !== 'Success') {
+      expect.fail(JSON.stringify(admitted));
+    }
+    const concurrentId = admitted.result.success.id;
     expect((await source.executeCommandsThrough(1)).result._tag).toBe(
       'Success',
     );
@@ -384,6 +386,17 @@ it('replays an Aggregate command published between ready and resume before the f
       .toBe('Success');
     expect(frames.map(frame => frame.type)).toEqual(['initializing', 'ready']);
     const nodeId = 'node_replay';
+    await expect.poll(() => peer.frames.at(-1)?.type).toBe('ready');
+    peer.socket.send(
+      JSON.stringify({
+        type: 'resume',
+        nodeId: 'node_peer',
+        aggregateIndex,
+        dispositionChainHash,
+        outcomeIndex: resolvedThrough,
+      }),
+    );
+    await expect.poll(() => peer.frames.at(-1)?.type).toBe('replay-complete');
     socket.send(
       JSON.stringify({
         type: 'resume',
@@ -398,13 +411,10 @@ it('replays an Aggregate command published between ready and resume before the f
       .toMatchObject([
         {
           type: 'commands',
-          commands: [
-            { id: expect.stringMatching(/^cmd_account_/u), aggregateIndex: 1 },
-          ],
+          commands: [{ id: concurrentId, aggregateIndex: 1 }],
         },
         { type: 'replay-complete', aggregateIndex: 1, outcomeIndex: 0 },
       ]);
-    const id = makeNodeCommandId(nodeId, 1);
     socket.send(
       JSON.stringify({
         type: 'pushAggregateCommand',
@@ -413,7 +423,6 @@ it('replays an Aggregate command published between ready and resume before the f
           ...actor,
           ...session,
           kind: 'actor',
-          id,
           nodeId,
           pushIndex: 1,
         },
@@ -425,10 +434,32 @@ it('replays an Aggregate command published between ready and resume before the f
       )
       .toEqual({
         type: 'aggregateCommandAdmission',
-        id,
+        admission: { _tag: 'Admitted', id: expect.stringMatching(/^cmd_/) },
         pushIndex: 1,
       });
+    const assignment = frames.find(
+      frame => frame.type === 'aggregateCommandAdmission',
+    );
+    if (assignment?.admission._tag !== 'Admitted') {
+      expect.fail('Expected the assigned command ID');
+    }
+    const id = assignment.admission.id;
+    expect((await source.executeCommandsThrough(2)).result._tag).toBe(
+      'Success',
+    );
+    const ownFinal = () =>
+      frames
+        .flatMap(frame => (frame.type === 'commands' ? frame.commands : []))
+        .find(command => command.id === id);
+    const peerFinal = () =>
+      peer.frames
+        .flatMap(frame => (frame.type === 'commands' ? frame.commands : []))
+        .find(command => command.id === id);
+    await expect.poll(ownFinal).toMatchObject({ id, pushIndex: 1 });
+    await expect.poll(peerFinal).toMatchObject({ id, aggregateIndex: 2 });
+    expect(peerFinal()).not.toHaveProperty('pushIndex');
   } finally {
+    peer.socket.close();
     socket.close();
   }
 });
@@ -1300,10 +1331,14 @@ it('archives Aggregate Actor public/private pairs and recovers both cursors afte
     actorVersion: 1,
     claims,
   };
+  const publicPage = (
+    await browserHistory.getBrowserCommands({ afterAggregateIndex: 0 })
+  ).result;
+  if (publicPage._tag !== 'Success') expect.fail(JSON.stringify(publicPage));
   expect(
-    (await browserHistory.getBrowserCommands({ afterAggregateIndex: 0 }))
-      .result,
-  ).toMatchObject({
+    publicPage.success.commands.every(command => !('pushIndex' in command)),
+  ).toBe(true);
+  expect(publicPage).toMatchObject({
     _tag: 'Success',
     success: {
       commands: commands.map(command => ({ id: command.id, failure: null })),
@@ -1322,9 +1357,9 @@ it('archives Aggregate Actor public/private pairs and recovers both cursors afte
     _tag: 'Success',
     success: {
       commands: [
-        { id: commands[0]!.id, failure: { code: 'denied' } },
+        { id: commands[0]!.id, pushIndex: 1, failure: { code: 'denied' } },
         { id: commands[1]!.id, failure: null },
-        { id: commands[2]!.id, failure: null },
+        { id: commands[2]!.id, pushIndex: 2, failure: null },
       ],
     },
   });

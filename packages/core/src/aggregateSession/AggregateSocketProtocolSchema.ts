@@ -1,9 +1,9 @@
 import { PublicFailureSchema } from '@zerospin/error';
-import { makeAbbreviationIdSchema } from '@zerospin/shapes';
 import * as Schema from 'effect/Schema';
 
-import { EncodedActorAggregateCommandSchema } from '../contracts/CommandSchema.ts';
+import { AggregateNodePushSchema } from '../contracts/CommandSchema.ts';
 import { ActorSocketReadinessSchema } from '../Node/ActorSocketReadinessSchema.ts';
+import { NodePushAdmissionSchema } from '../Node/NodePushAdmissionSchema.ts';
 
 import { AggregateExposedCommandSchema } from './AggregateActorCommandSchema/AggregateActorCommandSchema.ts';
 
@@ -30,7 +30,7 @@ export const AggregateSocketClientMessageSchema = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal('pushAggregateCommand'),
-    command: EncodedActorAggregateCommandSchema,
+    command: AggregateNodePushSchema,
   }),
 ]);
 
@@ -48,12 +48,12 @@ export const AggregateSocketServerMessageSchema = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal('aggregateCommandAdmission'),
-    id: makeAbbreviationIdSchema('cmd'),
+    admission: NodePushAdmissionSchema,
     pushIndex: positiveIndex,
   }),
   Schema.Struct({
     type: Schema.Literal('aggregateCommandAdmissionFailed'),
-    id: makeAbbreviationIdSchema('cmd'),
+    pushIndex: positiveIndex,
     failure: PublicFailureSchema,
   }),
   Schema.Struct({

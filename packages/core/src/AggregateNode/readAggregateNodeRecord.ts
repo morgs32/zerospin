@@ -17,9 +17,9 @@ export function readAggregateNodeCommand(
   row: IAggregateNodeCommandRow,
   nodeId: string,
   definition: IAggregateNodeDefinition,
+  standalone = false,
 ): Extract<IAggregateNodeCommand, { nodeId: string }> {
   if (
-    row.id !== null ||
     row.sessionId === null ||
     row.sessionIndex === null ||
     !Number.isSafeInteger(row.sessionIndex) ||
@@ -49,7 +49,7 @@ export function readAggregateNodeCommand(
   }
   const { identity } = definition;
   return Schema.decodeUnknownSync(AggregateNodeCommandSchema.members[1])({
-    id: makeNodeCommandId(nodeId, row.pushIndex),
+    id: standalone ? makeNodeCommandId(nodeId, row.pushIndex) : row.id,
     sessionId: row.sessionId,
     sessionIndex: row.sessionIndex,
     commandName: row.commandName,

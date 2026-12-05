@@ -1,5 +1,5 @@
 import { makeZerospinError } from '@zerospin/error';
-import { and, eq, isNotNull, sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import type { SQLiteTable } from 'drizzle-orm/sqlite-core';
 import type { SqliteRemoteDatabase } from 'drizzle-orm/sqlite-proxy';
 import * as Schema from 'effect/Schema';
@@ -11,7 +11,6 @@ import { BrowserCommandSchema } from '../contracts/BrowserCommandSchema.ts';
 import { ActorDeltaSchema } from '../models/ActorDeltaSchema.ts';
 import type { IAnyModels } from '../models/types.ts';
 import { applyNodeResourceDeltaTx } from '../Node/applyNodeResourceDeltaTx.ts';
-import { nodeCommandIdSql } from '../Node/nodeCommandIdSql.ts';
 
 import {
   aggregateNodeTables,
@@ -30,6 +29,7 @@ export async function retainAggregateFinalTx(props: {
   tables: Record<string, SQLiteTable>;
   command: IAggregateExposedCommand;
   applyDelta?: boolean;
+  standalone?: boolean;
 }) {
   const nodeTables = props.nodeTables ?? aggregateNodeTables;
   const aggregateNodeMetadata = nodeTables.metadata;
@@ -41,7 +41,7 @@ export async function retainAggregateFinalTx(props: {
     applyDelta = true,
     command: inputCommand,
   } = props;
-  const command = Schema.decodeUnknownSync(
+  const { pushIndex, ...command } = Schema.decodeUnknownSync(
     Schema.toType(AggregateExposedCommandSchema),
     { onExcessProperty: 'error' },
   )(inputCommand);
@@ -55,6 +55,25 @@ export async function retainAggregateFinalTx(props: {
     throw makeZerospinError({
       code: 'node-execution-checkpoint-invalid',
     });
+  }
+  if (pushIndex !== undefined) {
+    const [original] = await db
+      .select()
+      .from(aggregateNodeCommands)
+      .where(eq(aggregateNodeCommands.pushIndex, pushIndex));
+    if (
+      original === undefined ||
+      original.commandName !== command.commandName ||
+      (original.id !== null && original.id !== command.id)
+    ) {
+      throw makeZerospinError('node-outcome-conflict');
+    }
+    if (original.id === null && !props.standalone) {
+      await db
+        .update(aggregateNodeCommands)
+        .set({ id: command.id })
+        .where(eq(aggregateNodeCommands.nodeIndex, original.nodeIndex));
+    }
   }
   const [retainedFinal] = await db
     .select()
@@ -82,24 +101,6 @@ export async function retainAggregateFinalTx(props: {
       code: 'node-execution-gap',
       extra: { expectedAggregateIndex: metadata.aggregateIndex + 1 },
     });
-  }
-  const [submitted] = await db
-    .select()
-    .from(aggregateNodeCommands)
-    .where(
-      and(
-        eq(
-          nodeCommandIdSql(metadata.nodeId, aggregateNodeCommands),
-          command.id,
-        ),
-        isNotNull(aggregateNodeCommands.pushIndex),
-      ),
-    );
-  if (
-    submitted !== undefined &&
-    submitted.commandName !== command.commandName
-  ) {
-    throw makeZerospinError({ code: 'node-outcome-conflict' });
   }
   const indexes = await readAggregateNodeIndexes(db, nodeTables);
   const nodeIndex = indexes.nodeIndex + 1;
@@ -132,7 +133,7 @@ export async function retainAggregateFinalTx(props: {
   await db.update(aggregateNodeMetadata).set({
     admittedThroughPushIndex: Math.max(
       metadata.admittedThroughPushIndex,
-      submitted?.pushIndex ?? 0,
+      pushIndex ?? 0,
     ),
     ...(command.aggregateIndex > metadata.aggregateIndex
       ? {

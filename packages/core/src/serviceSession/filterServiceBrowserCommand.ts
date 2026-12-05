@@ -40,6 +40,7 @@ export function filterServiceBrowserCommand(
     id: output.id,
     commandName: output.commandName,
     failure: owns ? output.failure : null,
+    ...(owns && { pushIndex: owner.pushIndex }),
     delta: {
       upserted: output.delta.upserted.filter(resource =>
         Object.hasOwn(models, resource.modelName),

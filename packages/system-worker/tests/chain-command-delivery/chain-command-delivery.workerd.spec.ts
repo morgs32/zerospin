@@ -1,7 +1,7 @@
-import { makeNodeCommandId } from '@zerospin/core/contracts/commandIds';
 import { CommandOutcomeSchema } from '@zerospin/core/contracts/CommandOutcomeSchema';
 import type {
   AgentAggregateSubmissionSchema,
+  AggregateNodePushSchema,
   EncodedActorAggregateCommandSchema,
 } from '@zerospin/core/contracts/CommandSchema';
 import { RecordedCommandSchema } from '@zerospin/core/contracts/RecordedCommandSchema';
@@ -24,6 +24,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { admitFromAggregateNodeTx } from '../../src/AggregateChain/admitFromAggregateNode/admitFromAggregateNodeTx.ts';
 import { admitRecordedAggregateCommand } from '../../src/AggregateChain/admitRecordedAggregateCommand.ts';
 import { AggregateChain } from '../../src/AggregateChain/AggregateChain.ts';
+import { compactAggregateHistory } from '../../src/AggregateChain/compactAggregateHistory.ts';
 import { serviceCommandProducer } from '../../src/commandOperations/recordedCommandProducer.ts';
 import {
   getAggregateVersionArchive,
@@ -129,14 +130,18 @@ it('registers an Aggregate Node before its first admitted command', async () => 
       db.select().from(schema.nodeProducers).all(),
     ),
   ).toEqual([
-    { ...binding, claims: JSON.stringify(binding.claims), lastPushIndex: 0 },
+    {
+      ...binding,
+      claims: JSON.stringify(binding.claims),
+      lastPushIndex: 0,
+      lastCommandId: null,
+    },
   ]);
   await runInDurableObject(chain, async ({ db, key }) => {
     const previous = env.ZEROSPIN_LOCAL_DEVELOPMENT;
     env.ZEROSPIN_LOCAL_DEVELOPMENT = 'true';
     try {
-      const command: typeof EncodedActorAggregateCommandSchema.Type = {
-        id: makeNodeCommandId(binding.nodeId, 1),
+      const command: typeof AggregateNodePushSchema.Type = {
         commandName: 'receiveCommand',
         contractVersion: 1,
         payload: '{}',
@@ -154,7 +159,6 @@ it('registers an Aggregate Node before its first admitted command', async () => 
       const stale = {
         ...command,
         nodeId: 'node_stale',
-        id: makeNodeCommandId('node_stale', 1),
       };
       const missing = await config.managedRuntime.runPromise(
         admitFromAggregateNodeTx(db, {
@@ -172,7 +176,9 @@ it('registers an Aggregate Node before its first admitted command', async () => 
           key,
         }),
       );
-      expect(admitted).toEqual([{ id: command.id, pushIndex: 1 }]);
+      expect(admitted).toEqual([
+        { _tag: 'Admitted', id: expect.stringMatching(/^cmd_account_/) },
+      ]);
     } finally {
       if (previous === undefined) delete env.ZEROSPIN_LOCAL_DEVELOPMENT;
       else env.ZEROSPIN_LOCAL_DEVELOPMENT = previous;
@@ -704,7 +710,6 @@ it('retains a declared Actor failure and leaves an execution defect pending', as
     `ac_${getInstanceSystemId()}/acc_actor_failure/account`,
   );
   const actorCommand = {
-    id: makeNodeCommandId('node_failure', 1),
     commandName: 'failActorCommand',
     contractVersion: 1,
     payload: JSON.stringify({ note: 'aggregate failure' }),
@@ -721,7 +726,7 @@ it('retains a declared Actor failure and leaves an execution defect pending', as
   };
   const invalid = {
     ...actorCommand,
-    id: makeNodeCommandId(actorCommand.nodeId, 2),
+
     pushIndex: 2,
     payload: '{"note":42}',
   };
@@ -756,7 +761,7 @@ it('retains a declared Actor failure and leaves an execution defect pending', as
 
   const defect = {
     ...actorCommand,
-    id: makeNodeCommandId('node_failure', 2),
+
     payload: JSON.stringify({ note: 'throw' }),
     pushIndex: 2,
   };
@@ -769,8 +774,8 @@ it('retains a declared Actor failure and leaves an execution defect pending', as
   ).toEqual({
     _tag: 'Success',
     success: [
-      { id: actorCommand.id, pushIndex: 1 },
-      { id: defect.id, pushIndex: 2 },
+      { _tag: 'Admitted', id: expect.stringMatching(/^cmd_account_/) },
+      { _tag: 'Admitted', id: expect.stringMatching(/^cmd_account_/) },
     ],
   });
   expect((await source.executeCommandsThrough(2)).result).toMatchObject({
@@ -781,7 +786,7 @@ it('retains a declared Actor failure and leaves an execution defect pending', as
     (await source.getAggregateCommand({ aggregateIndex: 2 })).result,
   ).toMatchObject({
     _tag: 'Success',
-    success: { id: defect.id, outcome: null },
+    success: { id: expect.stringMatching(/^cmd_account_/), outcome: null },
   });
 }, 20_000);
 
@@ -1487,7 +1492,7 @@ it('separates Node and recorded Aggregate admissions and rejects malformed RPC i
   };
   const actorCommand: typeof EncodedActorAggregateCommandSchema.Type = {
     ...systemCommand,
-    id: makeNodeCommandId('node_admission', 1),
+    id: 'cmd_untrusted',
     kind: 'actor',
     actorName: 'reader',
     actorVersion: 1,
@@ -1630,8 +1635,7 @@ it('retains Aggregate producer checkpoints independently and rolls back ordered 
     expect(db.select().from(schema.commandProgress).all()).toMatchObject([
       { singleton: 1, admittedThroughIndex: 0, finalizedThroughIndex: 0 },
     ]);
-    const command: typeof EncodedActorAggregateCommandSchema.Type = {
-      id: makeNodeCommandId('node_retry', 1),
+    const command: typeof AggregateNodePushSchema.Type = {
       commandName: 'receiveCommand',
       contractVersion: 1,
       payload: '{}',
@@ -1653,8 +1657,11 @@ it('retains Aggregate producer checkpoints independently and rolls back ordered 
           key,
         }),
       );
-    const firstAck = { id: command.id, pushIndex: 1 };
-    expect(await submit([command])).toEqual([firstAck]);
+    const [firstAck] = await submit([command]);
+    expect(firstAck).toEqual({
+      _tag: 'Admitted',
+      id: expect.stringMatching(/^cmd_account_/),
+    });
     const before = db.select().from(schema.commands).all();
     const progress = db.select().from(schema.commandProgress).all();
     expect(progress).toMatchObject([
@@ -1663,23 +1670,16 @@ it('retains Aggregate producer checkpoints independently and rolls back ordered 
     const producers = db.select().from(schema.nodeProducers).all();
     const next = {
       ...command,
-      id: makeNodeCommandId(command.nodeId, 2),
+
       pushIndex: 2,
     };
     for (const [changed, code] of [
-      [
-        { ...command, id: 'cmd_forged' as const },
-        'node-command-identity-mismatch',
-      ],
       [{ ...command, actorVersion: 2 }, 'node-admission-identity-mismatch'],
       [
         { ...next, claims: { ...command.claims, extra: true } },
         'node-admission-identity-mismatch',
       ],
-      [
-        { ...next, id: makeNodeCommandId(command.nodeId, 3), pushIndex: 3 },
-        'node-admission-index-mismatch',
-      ],
+      [{ ...next, pushIndex: 3 }, 'node-admission-index-mismatch'],
     ] as const) {
       const failed = await config.managedRuntime.runPromise(
         admitFromAggregateNodeTx(db, {
@@ -1692,64 +1692,62 @@ it('retains Aggregate producer checkpoints independently and rolls back ordered 
     for (const later of [
       {
         ...command,
-        id: makeNodeCommandId(command.nodeId, 3),
+
         pushIndex: 3,
         commandName: 'unregistered',
       },
-      { ...command, id: makeNodeCommandId(command.nodeId, 4), pushIndex: 4 },
+      { ...command, pushIndex: 4 },
     ]) {
       await expect(submit([next, later])).rejects.toBeDefined();
       expect(db.select().from(schema.commands).all()).toEqual(before);
       expect(db.select().from(schema.commandProgress).all()).toEqual(progress);
       expect(db.select().from(schema.nodeProducers).all()).toEqual(producers);
     }
-    const {
-      id: _id,
-      nodeId: _nodeId,
-      sessionName: _sessionName,
-      pushIndex: _pushIndex,
-      actorName: _actorName,
-      actorVersion: _actorVersion,
-      claims: _claims,
-      ...ordinary
-    } = command;
-    const systemCommand = {
-      ...ordinary,
-      kind: 'system' as const,
-    };
-    expect(
-      await config.managedRuntime.runPromise(
-        admitRecordedAggregateCommand(
-          db,
-          {
-            key,
-            source: serviceCommandProducer.address({
-              systemId: key.systemId,
-              serviceName: 'dispatcher',
-            }),
-            position: { sourceIndex: 1, operationIndex: 0 },
-            command: systemCommand,
-          },
-          registered,
-        ),
-      ),
-    ).toEqual({
-      acknowledgedSourceIndex: 1,
-      acknowledgedOperationIndex: 0,
-      destinationIndex: 2,
-      id: expect.stringMatching(/^cmd_account_/u),
+    const other = { ...command, nodeId: 'node_other' };
+    const [secondAck, otherAck] = await submit([next, other]);
+    expect(otherAck).toEqual({
+      _tag: 'Admitted',
+      id: expect.stringMatching(/^cmd_account_/),
     });
-    expect(
-      db.select().from(schema.commandProgress).get()?.admittedThroughIndex,
-    ).toBe(2);
-    db.delete(schema.commands).run();
-    expect(await submit([command, next])).toEqual([
-      firstAck,
-      { id: next.id, pushIndex: 2 },
+    expect(otherAck).not.toEqual(firstAck);
+    expect(otherAck).not.toEqual(secondAck);
+    db.transaction(tx => {
+      tx.update(schema.commandProgress).set({ finalizedThroughIndex: 3 }).run();
+      tx.insert(schema.replaySubscribers)
+        .values({
+          aggregateVersion: 1,
+          initializationThroughIndex: 0,
+          pendingBranchFloor: null,
+          branchFrom: null,
+          rebuildFrom: null,
+          acknowledgedAggregateIndex: 3,
+        })
+        .onConflictDoUpdate({
+          target: schema.replaySubscribers.aggregateVersion,
+          set: { acknowledgedAggregateIndex: 3 },
+        })
+        .run();
+      // Every enrolled branch has acknowledged these three published commands.
+      tx.update(schema.replaySubscribers)
+        .set({ pendingBranchFloor: null, acknowledgedAggregateIndex: 3 })
+        .run();
+      compactAggregateHistory(tx, [1]);
+    });
+    const savedProgress = db.select().from(schema.commandProgress).all();
+    expect(savedProgress).toMatchObject([{ compactedThroughIndex: 3 }]);
+    const savedProducers = db.select().from(schema.nodeProducers).all();
+    expect(await submit([command, next, other])).toEqual([
+      { _tag: 'AlreadyAdmitted' },
+      secondAck,
+      otherAck,
     ]);
-    expect(db.select().from(schema.commands).all()).toMatchObject([
-      { aggregateIndex: 3, id: next.id },
-    ]);
+    expect(db.select().from(schema.commands).all()).toEqual([]);
+    expect(db.select().from(schema.nodeProducers).all()).toEqual(
+      savedProducers,
+    );
+    expect(db.select().from(schema.commandProgress).all()).toEqual(
+      savedProgress,
+    );
     await storage.deleteAlarm();
   });
 });

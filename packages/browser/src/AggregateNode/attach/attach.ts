@@ -14,13 +14,13 @@ import type {
   AggregateAttachmentSchema,
   IAggregateSharedWorkerHost,
 } from '../AggregateSharedWorkerApi.ts';
-import type { IAggregateNodeUpgradeJournal } from '../recoverAggregateTabJournal.ts';
+import type { IAggregateTabJournal } from '../recoverAggregateTabJournal.ts';
 
 type IAttachProps = {
   attachment: typeof AggregateAttachmentSchema.Type;
   admission: RpcStub<() => Promise<IAggregateAuthenticationRequest>>;
   telemetry?: RpcStub<(batch: ITelemetryBatch) => Promise<void>>;
-  journalBootstrap?: RpcStub<IAggregateNodeUpgradeJournal> | undefined;
+  journalBootstrap?: RpcStub<IAggregateTabJournal> | undefined;
   recoveryNotice?:
     | RpcStub<(error: IZerospinErrorJson) => Promise<void>>
     | undefined;

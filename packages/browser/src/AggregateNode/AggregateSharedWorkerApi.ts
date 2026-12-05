@@ -14,7 +14,7 @@ import type {
 import { AggregateNodeRequestSchema } from './aggregateNodeRequest.ts';
 import { attach } from './attach/attach.ts';
 import { ready } from './ready/ready.ts';
-import type { IAggregateNodeUpgradeJournal } from './recoverAggregateTabJournal.ts';
+import type { IAggregateTabJournal } from './recoverAggregateTabJournal.ts';
 export const AggregateAttachmentSchema = Schema.Struct({
   request: AggregateNodeRequestSchema,
   userId: Schema.NonEmptyString,
@@ -43,7 +43,7 @@ export type IAggregateSharedWorkerHost = {
       release(): void;
     },
     recoveryNotice?: (error: IZerospinErrorJson) => Promise<void>,
-    journalBootstrap?: IAggregateNodeUpgradeJournal,
+    journalBootstrap?: IAggregateTabJournal,
   ): Promise<AggregateBrowserSessionApi>;
 };
 
@@ -69,7 +69,7 @@ export class AggregateSharedWorkerApi extends RpcTarget {
     admission: RpcStub<() => Promise<IAggregateAuthenticationRequest>>,
     telemetry?: RpcStub<(batch: ITelemetryBatch) => Promise<void>>,
     recoveryNotice?: RpcStub<(error: IZerospinErrorJson) => Promise<void>>,
-    journalBootstrap?: RpcStub<IAggregateNodeUpgradeJournal>,
+    journalBootstrap?: RpcStub<IAggregateTabJournal>,
   ): Promise<RpcStub<IAggregateBrowserSessionApi>> {
     return BrowserRpc.run(
       Schema.decodeUnknownEffect(AggregateAttachmentSchema)(input, {

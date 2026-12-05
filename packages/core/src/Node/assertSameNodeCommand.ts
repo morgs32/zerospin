@@ -31,7 +31,9 @@ export function assertSameNodeCommand<
   if (
     retained.nodeId !== null &&
     requested.nodeId !== null &&
-    (retained.id !== requested.id ||
+    ((retained.id !== null &&
+      requested.id !== null &&
+      retained.id !== requested.id) ||
       retained.nodeId !== requested.nodeId ||
       retained.nodeIndex !== requested.nodeIndex ||
       retained.pushIndex !== requested.pushIndex)

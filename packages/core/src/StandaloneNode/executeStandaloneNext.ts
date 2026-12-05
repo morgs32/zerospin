@@ -44,7 +44,9 @@ export const executeStandaloneNext = <E, R>(props: {
   manual?: boolean;
   expectedNodeId?: string;
   execute(
-    command: Extract<IAggregateNodeCommand, { nodeId: string }>,
+    command: Extract<IAggregateNodeCommand, { nodeId: string }> & {
+      id: `cmd_${string}`;
+    },
     checkpoint: Awaited<ReturnType<AggregateNode['snapshot']>>['metadata'],
   ): Effect.Effect<IAggregateExposedCommand, E, R>;
 }) => {

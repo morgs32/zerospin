@@ -32,6 +32,7 @@ export const serviceChainDbConfig = makeDbConfig({
       shape: {
         nodeId: primitives.text({ primaryKey: true }),
         lastPushIndex: primitives.integer(),
+        lastCommandId: primitives.text({ nullable: true }),
         serviceVersion: primitives.integer(),
         sessionName: primitives.text(),
         actorName: primitives.text(),

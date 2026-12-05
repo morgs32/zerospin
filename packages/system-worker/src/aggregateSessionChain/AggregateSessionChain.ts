@@ -112,6 +112,7 @@ export class AggregateSessionChain {
                 ...output,
                 failure: ownsCompletion ? output.failure : null,
               },
+              ...(ownsCompletion && { pushIndex: commandResolution.pushIndex }),
             }),
           );
           connection.send(

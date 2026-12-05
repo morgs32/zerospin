@@ -1,4 +1,4 @@
-import { EncodedActorServiceCommandSchema } from '@zerospin/core/contracts/CommandSchema';
+import { ServiceNodePushSchema } from '@zerospin/core/contracts/CommandSchema';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
@@ -11,7 +11,7 @@ import type { makeChainReleaseWork } from '../../SystemRepo/releaseUse/makeChain
 
 import { admitFromServiceNodeTx } from './admitFromServiceNodeTx.js';
 import { classifyServiceAdmissionFailure } from './classifyServiceAdmissionFailure.js';
-import { readServiceNodePushIndex } from './serviceNodePushIndex.js';
+import { readServiceNodeProducer } from './serviceNodePushIndex.js';
 
 /** Decode the complete ordinary envelope once, then recover or admit each occurrence atomically. */
 export const admitFromServiceNode = makeFn('ServiceChain.admitFromServiceNode')(
@@ -25,7 +25,7 @@ export const admitFromServiceNode = makeFn('ServiceChain.admitFromServiceNode')(
 
     const commands = yield* Schema.decodeUnknownEffect(
       Schema.Array(
-        EncodedActorServiceCommandSchema.check(
+        ServiceNodePushSchema.check(
           Schema.makeFilter(
             command =>
               command.serviceName === key.serviceName || {
@@ -47,9 +47,9 @@ export const admitFromServiceNode = makeFn('ServiceChain.admitFromServiceNode')(
     const batchPositions = new Map<string, number>();
     const validated = [];
     for (const command of commands) {
-      const durablePosition = yield* readServiceNodePushIndex(db, command);
+      const durablePosition = yield* readServiceNodeProducer(db, command);
       const lastPushIndex = Math.max(
-        durablePosition,
+        durablePosition?.lastPushIndex ?? 0,
         batchPositions.get(command.nodeId) ?? 0,
       );
       const fresh = yield* isNextNodePushIndex(
@@ -60,20 +60,18 @@ export const admitFromServiceNode = makeFn('ServiceChain.admitFromServiceNode')(
         validated.push({ command, registered: undefined });
         continue;
       }
-      const registered = yield* props
-        .admission(command.serviceVersion, command.id)
-        .pipe(
-          Effect.andThen(() => validateReleaseAdmission(command)),
-          Effect.catch(error =>
-            readServiceNodePushIndex(db, command).pipe(
-              Effect.flatMap(position =>
-                position >= command.pushIndex
-                  ? Effect.succeed(undefined)
-                  : Effect.fail(error),
-              ),
+      const registered = yield* props.admission(command.serviceVersion).pipe(
+        Effect.andThen(() => validateReleaseAdmission(command)),
+        Effect.catch(error =>
+          readServiceNodeProducer(db, command).pipe(
+            Effect.flatMap(position =>
+              (position?.lastPushIndex ?? 0) >= command.pushIndex
+                ? Effect.succeed(undefined)
+                : Effect.fail(error),
             ),
           ),
-        );
+        ),
+      );
       batchPositions.set(command.nodeId, command.pushIndex);
       validated.push({ command, registered });
     }

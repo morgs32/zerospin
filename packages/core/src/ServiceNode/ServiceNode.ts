@@ -15,7 +15,6 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { mapValues } from 'es-toolkit';
 
-import { makeNodeCommandId } from '../contracts/commandIds.ts';
 import { compileSqliteTableDefinition } from '../drizzle/definition/compileSqliteTableDefinition.ts';
 import type { IEncodedResourceShape } from '../models/types.ts';
 import { assertSameNodeCommand } from '../Node/assertSameNodeCommand.ts';
@@ -26,6 +25,7 @@ import { makeNodeResourceTables } from '../Node/makeNodeResourceTables.ts';
 import { makeNodeSqlGate } from '../Node/makeNodeSqlGate.ts';
 import { makeNodeSubscriptions } from '../Node/makeNodeSubscriptions.ts';
 import type { INodeRetention } from '../Node/NodeCommandCoverage.ts';
+import type { INodePushAdmission } from '../Node/NodePushAdmissionSchema.ts';
 import { nodeStorageUpgradeError } from '../Node/nodeStorageUpgradeError.ts';
 import {
   connectedReadDeclarations,
@@ -122,7 +122,8 @@ export class ServiceNode {
   private synchronization = 'offline';
   private connectionFailure: IZerospinErrorJson | null = null;
   private admissionRejection: {
-    commandId: string;
+    sessionId: string;
+    sessionIndex: number;
     commandName: string;
     failure: typeof PublicFailureSchema.Type;
   } | null = null;
@@ -517,17 +518,14 @@ export class ServiceNode {
         );
       const original = rows.find(row => row.pushIndex !== null);
       const [final] =
-        original === undefined
+        original?.id == null
           ? []
           : await this.db
               .select()
               .from(this.nodeTables.commands)
               .where(
                 and(
-                  eq(
-                    this.nodeTables.commands.id,
-                    makeNodeCommandId(metadata.nodeId, original.pushIndex!),
-                  ),
+                  eq(this.nodeTables.commands.id, original.id),
                   isNotNull(this.nodeTables.commands.serviceIndex),
                 ),
               )
@@ -612,7 +610,6 @@ export class ServiceNode {
               ),
           not(
             hasNodeCommandFinal({
-              nodeId: metadata.nodeId,
               journal: this.nodeTables.commands,
               finalIndex: this.nodeTables.commands.serviceIndex,
             }),
@@ -767,7 +764,7 @@ export class ServiceNode {
 
   async admitted(
     input: {
-      id: `cmd_${string}`;
+      admission: INodePushAdmission;
       pushIndex: number;
     },
     isCurrent: () => boolean = () => true,
@@ -790,9 +787,18 @@ export class ServiceNode {
         if (!isCurrent()) return false;
         if (
           row === undefined ||
-          makeNodeCommandId(metadata.nodeId, input.pushIndex) !== input.id
+          input.pushIndex > metadata.admittedThroughPushIndex + 1 ||
+          (input.admission._tag === 'Admitted' &&
+            row.id !== null &&
+            row.id !== input.admission.id)
         ) {
           throw makeZerospinError({ code: 'node-admission-conflict' });
+        }
+        if (input.admission._tag === 'Admitted' && row.id === null) {
+          await this.db
+            .update(this.nodeTables.commands)
+            .set({ id: input.admission.id })
+            .where(eq(this.nodeTables.commands.nodeIndex, row.nodeIndex));
         }
         if (input.pushIndex <= metadata.admittedThroughPushIndex) return false;
         await this.db
@@ -1070,7 +1076,8 @@ export class ServiceNode {
   }
 
   admissionRejected(rejection: {
-    commandId: string;
+    sessionId: string;
+    sessionIndex: number;
     commandName: string;
     failure: typeof PublicFailureSchema.Type;
   }): void {

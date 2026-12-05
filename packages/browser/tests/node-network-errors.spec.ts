@@ -3,7 +3,7 @@ import { aggregateNodeNetwork } from '@zerospin/browser/AggregateNode/aggregateN
 import { AggregateNodeSynchronization } from '@zerospin/browser/AggregateNode/AggregateNodeSynchronization';
 import { makeAggregateNodeDefinition } from '@zerospin/browser/AggregateNode/makeAggregateNodeDefinition';
 import {
-  makeAggregateNodeUpgradeJournal,
+  makeAggregateTabJournal,
   readAggregateTabJournal,
 } from '@zerospin/browser/AggregateNode/recoverAggregateTabJournal';
 import { acquireWorkerPort } from '@zerospin/browser/Node/acquireWorkerPort';
@@ -287,7 +287,7 @@ describe('Node network errors', () => {
       vi.stubGlobal('WebSocket', TestSocket);
       let synchronization = 'offline';
       const command = {
-        id: 'cmd_submit',
+        id: null,
         nodeId: 'node_one',
         nodeIndex: 2,
         pushIndex: 2,
@@ -334,7 +334,7 @@ describe('Node network errors', () => {
         nextPush: async () =>
           snapshot.metadata.admittedThroughPushIndex < 2
             ? command
-            : { ...command, id: 'cmd_next', pushIndex: 3 },
+            : { ...command, pushIndex: 3 },
         receiveCommand: async () => {
           snapshot.metadata.admittedThroughPushIndex = 2;
         },
@@ -408,7 +408,7 @@ describe('Node network errors', () => {
                 family === 'aggregate'
                   ? 'pushAggregateCommand'
                   : 'pushServiceCommand',
-              command: { id: 'cmd_submit' },
+              command: { pushIndex: 2 },
             },
           ]),
         );
@@ -418,7 +418,8 @@ describe('Node network errors', () => {
               type: 'commands',
               commands: [
                 {
-                  id: command.id,
+                  id: 'cmd_account_019e0010-1234-7800-8000-000000000001',
+                  pushIndex: command.pushIndex,
                   commandName: command.commandName,
                   [indexField]: 1,
                   dispositionChainHash: hash,
@@ -437,20 +438,30 @@ describe('Node network errors', () => {
           new MessageEvent('message', {
             data: JSON.stringify({
               type: `${family}CommandAdmission`,
-              id: command.id,
+              admission: {
+                _tag: 'Admitted',
+                id: 'cmd_account_019e0010-1234-7800-8000-000000000001',
+              },
               pushIndex: command.pushIndex,
             }),
           }),
         );
         await vi.waitFor(() =>
           expect(admitted).toHaveBeenCalledWith(
-            { type: `${family}CommandAdmission`, id: command.id, pushIndex: 2 },
+            {
+              type: `${family}CommandAdmission`,
+              admission: {
+                _tag: 'Admitted',
+                id: 'cmd_account_019e0010-1234-7800-8000-000000000001',
+              },
+              pushIndex: 2,
+            },
             expect.any(Function),
           ),
         );
         await vi.waitFor(() =>
           expect(sent[1]).toMatchObject({
-            command: { id: 'cmd_next', pushIndex: 3 },
+            command: { pushIndex: 3 },
           }),
         );
         expect(synchronization).toBe('online');
@@ -511,7 +522,6 @@ describe('Node network errors', () => {
         attachment: () => null,
         isActive: () => true,
         originating,
-        retained: () => {},
       });
       recovery.bind('node_one');
       await Effect.runPromise(recovery.drain);
@@ -557,7 +567,7 @@ describe('Node network errors', () => {
       vi.unstubAllGlobals();
     }
   });
-  it('passes the original and predecessor coordinates to the worker while preserving the published journal', async () => {
+  it('delivers current journal originals and fences a replaced producer', async () => {
     const request = {
       apiUrl: 'https://history.example',
       publishableKey: 'pk_history',
@@ -598,7 +608,6 @@ describe('Node network errors', () => {
       claims,
       sessionName: 'web',
       stagingOutcome: { result: null, completedAt: '2026-11-16T00:00:00.000Z' },
-      dependsOn: { sessionId: 'sesn_writer', sessionIndex: 1 },
     });
     const malformedKey = key.replace(/:2$/, ':3');
     const entries = new Map([
@@ -613,7 +622,7 @@ describe('Node network errors', () => {
       getItem: (name: string) => entries.get(name) ?? null,
       removeItem: (name: string) => entries.delete(name),
     });
-    const journal = makeAggregateNodeUpgradeJournal({
+    const journal = makeAggregateTabJournal({
       request,
       aggregateId: claims.aggregateId,
       boundClaims: claims,
@@ -629,25 +638,6 @@ describe('Node network errors', () => {
         visit,
       );
       expect(visit).toHaveBeenCalledWith([JSON.parse(saved)]);
-      await expect(
-        journal.read({
-          claims,
-          nodeId: 'node_original',
-          offset: 0,
-          requireComplete: true,
-        }),
-      ).rejects.toThrow();
-      expect(entries.get(malformedKey)).toBe('{');
-      entries.delete(malformedKey);
-      expect(
-        await journal.read({
-          claims,
-          nodeId: 'node_original',
-          offset: 0,
-          requireComplete: true,
-        }),
-      ).toEqual({ commands: [JSON.parse(saved)], done: true });
-      // A clean can replace this producer between legacy preflight and registration.
       expect(
         await journal.read({ claims, nodeId: 'node_successor', offset: 0 }),
       ).toEqual({ commands: [], done: true });
@@ -671,7 +661,7 @@ describe('Node network errors', () => {
       vi.unstubAllGlobals();
     }
   });
-  it('snapshots upgrade journals before acknowledgements and tolerates failed key deletion', () => {
+  it('snapshots staged journals before acknowledgements and tolerates failed key deletion', () => {
     const entries = new Map<string, string>();
     const storage = {
       get length() {
@@ -717,96 +707,29 @@ describe('Node network errors', () => {
         });
       }
       entries.set('other-identity', 'unrelated');
-      const snapshot = journal.readForUpgrade();
+      const snapshot = journal.read();
       expect(snapshot.map(command => command.sessionIndex)).toEqual([1, 2, 3]);
       for (const command of snapshot.slice(0, 1)) journal.remove(command);
       expect(snapshot.slice(1).map(command => command.payload)).toEqual([
         'original-2',
         'original-3',
       ]);
-      expect(
-        journal.readForUpgrade().map(command => command.sessionIndex),
-      ).toEqual([2, 3]);
+      expect(journal.read().map(command => command.sessionIndex)).toEqual([
+        2, 3,
+      ]);
       storage.removeItem.mockImplementationOnce(() => {
         throw new Error('Deletion denied');
       });
       for (const command of snapshot.slice(1, 2)) journal.remove(command);
-      expect(
-        journal.readForUpgrade().map(command => command.sessionIndex),
-      ).toEqual([2, 3]);
+      expect(journal.read().map(command => command.sessionIndex)).toEqual([
+        2, 3,
+      ]);
       expect(entries.get('other-identity')).toBe('unrelated');
     } finally {
       vi.unstubAllGlobals();
     }
   });
 
-  it('refuses malformed, mismatched or unreadable matching upgrade journals without deleting them', () => {
-    const entries = new Map<string, string>();
-    const storage = {
-      get length() {
-        return entries.size;
-      },
-      key: (index: number) => [...entries.keys()][index] ?? null,
-      getItem: vi.fn((key: string) => entries.get(key) ?? null),
-      setItem: (key: string, value: string) => {
-        entries.set(key, value);
-      },
-      removeItem: (key: string) => {
-        entries.delete(key);
-      },
-    };
-    vi.stubGlobal('localStorage', storage);
-    try {
-      const journal = makeStagedCommandJournal({
-        prefix: 'service',
-        identityKey: 'identity',
-        nodeId: 'node_original',
-        decode: Schema.decodeUnknownSync(
-          Schema.Struct({
-            sessionId: Schema.String,
-            sessionIndex: Schema.Number,
-            id: Schema.Null,
-            nodeId: Schema.Null,
-            nodeIndex: Schema.Null,
-            pushIndex: Schema.Null,
-          }),
-          { onExcessProperty: 'error' },
-        ),
-      });
-      const key = `${journal.key}session:1`;
-      for (const serialized of [
-        '{malformed',
-        JSON.stringify({
-          sessionId: 'session',
-          sessionIndex: 2,
-          id: null,
-          nodeId: null,
-          nodeIndex: null,
-          pushIndex: null,
-        }),
-      ]) {
-        entries.set(key, serialized);
-        expect(() => journal.readForUpgrade()).toThrow(
-          expect.objectContaining({
-            code: 'node-storage-upgrade-journal-invalid',
-          }),
-        );
-        expect(entries.get(key)).toBe(serialized);
-      }
-      expect(journal.read()).toEqual([]);
-      storage.getItem.mockImplementationOnce(() => {
-        throw new Error('Read denied');
-      });
-      expect(() => journal.readForUpgrade()).toThrow(
-        expect.objectContaining({
-          code: 'node-storage-upgrade-journal-invalid',
-        }),
-      );
-      expect(entries.size).toBe(1);
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  });
   it('registers standalone recovery notices before attachment and releases failed first attachments', async () => {
     const warning = Effect.runSync(
       encodeError(makeZerospinError('standalone-state-reset')),
