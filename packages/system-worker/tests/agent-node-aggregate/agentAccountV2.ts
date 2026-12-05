@@ -6,7 +6,7 @@ import { expireAggregateReservationV1 } from '../declarations/contracts/aggregat
 import { agentReservationV1 } from '../declarations/models/agentReservationV1.ts';
 
 export const agentAccountV2 = makeAggregateRelease(
-  { name: 'agentAccount' },
+  { name: 'agent-account' },
   {
     version: 2,
     branchFrom: agentAccountV1,

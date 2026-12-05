@@ -1,5 +1,7 @@
 import * as Schema from 'effect/Schema';
 
+import { AuthoredNameSchema } from '../declaration/AuthoredNameSchema.ts';
+
 declare const definitionBrand: unique symbol;
 export interface IAggregateDefinition<NAME extends string = string> {
   readonly name: NAME;
@@ -16,7 +18,7 @@ export function isAggregateDefinition(
 export function defineAggregate<const NAME extends string>(props: {
   name: NAME;
 }): IAggregateDefinition<NAME> {
-  Schema.decodeUnknownSync(Schema.Struct({ name: Schema.NonEmptyString }), {
+  Schema.decodeUnknownSync(Schema.Struct({ name: AuthoredNameSchema }), {
     onExcessProperty: 'error',
   })(props);
   const { name } = props;

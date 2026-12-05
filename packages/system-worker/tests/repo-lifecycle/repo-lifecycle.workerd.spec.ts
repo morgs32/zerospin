@@ -43,6 +43,15 @@ import { ServiceActorVersionChain } from '../../src/ServiceActorVersionChain/Ser
 import { serviceActorVersionChainNameUtils } from '../../src/ServiceActorVersionChain/serviceActorVersionChainName.ts';
 import { ServiceChain } from '../../src/ServiceChain/ServiceChain.ts';
 import { SystemApi } from '../../src/SystemApi/SystemApi.ts';
+import { isAgentWakePaused } from '../../src/SystemRepo/hostedAgentWakeGate.ts';
+import {
+  commitHostedCatalog,
+  prepareHostedCatalog,
+} from '../../src/SystemRepo/hostedCatalog.ts';
+import {
+  decodeHostedDeployment,
+  hostedDeployment,
+} from '../../src/SystemRepo/hostedDeployment/hostedDeployment.ts';
 import { consumeSessionWebSocketTicket } from '../../src/SystemRepo/sessionWebSocketTickets/consumeSessionWebSocketTicket.ts';
 import {
   sessionAdmissionFamily,
@@ -62,10 +71,442 @@ import {
   PENDING_OWNER_INITIALIZATION,
   systemRepoDbConfig,
 } from '../../src/SystemRepo/systemRepoDbConfig.ts';
+import { serviceExpiryV1 } from '../declarations/agents/serviceExpiryV1.ts';
 import { reservationV1 } from '../declarations/models/reservationV1.ts';
+import { agentReservationsV1 } from '../declarations/services/agentReservationsV1.ts';
 
 import './retireRelease.ts';
 import config, { system } from './system.ts';
+
+it('admits the hosted release at its exact Repo address and fences a removed Agent', async () => {
+  const serviceName = 'agent-reservations';
+  const agentName = 'service-expiry';
+  const owner = {
+    release: { serviceName, serviceVersion: 1 },
+    buildSha256: '1'.repeat(64),
+    versionId: 'owner-v1',
+    installationId: crypto.randomUUID(),
+  };
+  const agent = {
+    release: { ...owner.release, agentName, agentVersion: 1 },
+    buildSha256: '2'.repeat(64),
+    versionId: 'agent-v1',
+    installationId: crypto.randomUUID(),
+  };
+  const spec = makeSystemSpec({
+    system: makeSystem({
+      name: 'shopping',
+      services: { [serviceName]: system.services[serviceName]! },
+      aggregates: {},
+      aggregateAgents: {},
+      serviceAgents: { [serviceName]: system.serviceAgents[serviceName]! },
+    }),
+  });
+  const systemId = getInstanceSystemId();
+  const registration = {
+    repoType: 'ServiceAgentNodeRepo' as const,
+    repoName: `sanr_${systemId}/${serviceName}/${agentName}`,
+    tableNames: ['wakes'],
+  };
+  await runInDurableObject(
+    exports.SystemRepo.getByName('system'),
+    async ({ db }, state) => {
+      const { storage } = state;
+      const credential = 'hosted-test-issuer';
+      const hostedRepo = new SystemRepo(state, {
+        ...env,
+        ZEROSPIN_HOSTED_DEPLOYMENT_KEY: credential,
+      });
+      const prepare = (
+        candidate: typeof spec,
+        pins: (typeof owner | typeof agent)[],
+      ) =>
+        config.managedRuntime.runPromise(
+          prepareHostedCatalog(db, storage.kv, systemId, candidate, pins),
+        );
+      const active = await prepare(spec, [owner, agent]);
+      db.transaction(tx => commitHostedCatalog(tx, storage.kv, active));
+      const { versionId, ...ownerScope } = owner;
+      const hosted = { credential, versionId, scope: ownerScope };
+      const read = {
+        repoType: 'ServiceVersionRepo' as const,
+        repoName: `svr_${systemId}/${serviceName}/1`,
+        release: owner.release,
+        durableObjectId: 'owner-repo-id',
+        registrationId: crypto.randomUUID(),
+      };
+      expect(
+        (
+          await hostedRepo.registerReleaseUse(read, {
+            ...hosted,
+            versionId: 'other-installation',
+          })
+        ).result,
+      ).toMatchObject({
+        _tag: 'Failure',
+        failure: { code: 'release-use-registration-invalid' },
+      });
+      expect(
+        (await hostedRepo.registerReleaseUse(read, hosted)).result._tag,
+      ).toBe('Success');
+      expect(
+        (await hostedRepo.releaseReleaseUse(read, hosted)).result._tag,
+      ).toBe('Success');
+      const scope = {
+        release: agent.release,
+        buildSha256: agent.buildSha256,
+        installationId: agent.installationId,
+      };
+      expect(
+        (
+          await hostedRepo.getHostedSystemSpec(
+            credential,
+            scope,
+            agent.versionId,
+          )
+        ).result,
+      ).toEqual({
+        _tag: 'Success',
+        success: spec,
+      });
+      expect(
+        (
+          await hostedRepo.getHostedSystemSpec(
+            credential,
+            scope,
+            'unknown-version',
+          )
+        ).result,
+      ).toMatchObject({
+        _tag: 'Failure',
+        failure: { code: 'system-spec-not-accepted' },
+      });
+      const admit = (
+        name: string,
+        versionId: string,
+        installationId = agent.installationId,
+      ) =>
+        hostedRepo
+          .registerHostedRepo(
+            credential,
+            { ...scope, installationId },
+            { ...registration, repoName: name },
+            versionId,
+          )
+          .then(envelope => envelope.result);
+      expect(await admit(registration.repoName, 'agent-v1')).toMatchObject({
+        _tag: 'Success',
+      });
+      expect(
+        await admit(registration.repoName, 'agent-v1', crypto.randomUUID()),
+      ).toMatchObject({
+        _tag: 'Failure',
+        failure: { code: 'agent-node-deployment-pending' },
+      });
+      expect(
+        await admit(registration.repoName, 'unknown-version'),
+      ).toMatchObject({
+        _tag: 'Failure',
+        failure: { code: 'agent-node-deployment-pending' },
+      });
+      expect(
+        await admit(registration.repoName + '-other', 'agent-v1'),
+      ).toMatchObject({
+        _tag: 'Failure',
+        failure: { code: 'system-spec-not-accepted' },
+      });
+      const removed = { ...spec, serviceAgents: {} };
+      removed.hash = hashSystemSpec(removed);
+      const next = await prepare(removed, [owner]);
+      db.transaction(tx => commitHostedCatalog(tx, storage.kv, next));
+      expect(await admit(registration.repoName, 'agent-v1')).toMatchObject({
+        _tag: 'Success',
+        success: 1,
+      });
+      expect(
+        await admit(registration.repoName, 'unknown-version'),
+      ).toMatchObject({
+        _tag: 'Failure',
+        failure: { code: 'agent-node-deployment-pending' },
+      });
+    },
+  );
+});
+
+it('returns typed RPC failures for malformed hosted registrations and SystemSpec requests', async () => {
+  const credential = 'hosted-test-issuer';
+  const scope = {
+    release: { serviceName: 'reservations', serviceVersion: 1 },
+    buildSha256: 'a'.repeat(64),
+    installationId: crypto.randomUUID(),
+  };
+  const registration = {
+    repoType: 'ServiceVersionRepo',
+    repoName: 'service',
+    tableNames: [],
+  };
+  const failure = {
+    result: { _tag: 'Failure', failure: { code: 'system-spec-invalid' } },
+  };
+  await runInDurableObject(
+    exports.SystemRepo.getByName('system'),
+    async (_, state) => {
+      const repo = new SystemRepo(state, {
+        ...env,
+        ZEROSPIN_HOSTED_DEPLOYMENT_KEY: credential,
+      });
+      for (const [inputScope, versionId] of [
+        [null, 'version'],
+        [{ ...scope, installationId: 'invalid' }, 'version'],
+        [scope, ''],
+        [scope, 1],
+      ]) {
+        expect(
+          await repo.registerHostedRepo(
+            credential,
+            inputScope,
+            registration,
+            versionId,
+          ),
+        ).toMatchObject(failure);
+        expect(
+          await repo.getHostedSystemSpec(credential, inputScope, versionId),
+        ).toMatchObject(failure);
+      }
+      expect(
+        await repo.registerHostedRepo(credential, scope, null, 'version'),
+      ).toMatchObject(failure);
+      expect(
+        await repo.registerHostedRepo(
+          credential,
+          scope,
+          { ...registration, tableNames: [1] },
+          'version',
+        ),
+      ).toMatchObject(failure);
+    },
+  );
+});
+
+it('waits for every overlapping provider write to settle before reopening a rejected cutover', async () => {
+  const repo = exports.SystemRepo.getByName('system');
+  const spec = makeSystemSpec({
+    system: makeSystem({
+      name: 'shopping',
+      aggregates: {},
+      services: {
+        'agent-reservations': { releases: { 1: agentReservationsV1 } },
+      },
+    }),
+  });
+  const release = { serviceName: 'agent-reservations', serviceVersion: 1 };
+  const modules = [{ release, buildSha256: 'a'.repeat(64) }];
+  const rejected = { attemptId: crypto.randomUUID(), acceptanceOrder: 1 };
+  const corrected = { attemptId: crypto.randomUUID(), acceptanceOrder: 2 };
+  await runInDurableObject(repo, async (instance, state) => {
+    const call = (command: unknown) =>
+      hostedDeployment({
+        command: decodeHostedDeployment(command),
+        systemId: getInstanceSystemId(),
+        kv: state.storage.kv,
+        db: instance.db,
+        scheduleRecovery: async () => {},
+        retireProducers: async () => {},
+      });
+    await call({ action: 'begin', ...rejected, spec, modules });
+    const first = crypto.randomUUID(),
+      second = crypto.randomUUID();
+    const claim = (writeId: string) =>
+      call({
+        action: 'claimWrite',
+        ...rejected,
+        writeId,
+        release,
+        revision: null,
+      });
+    await claim(first);
+    await claim(second);
+    await call({ action: 'rejectWrite', ...rejected, writeId: first });
+    expect(await claim(crypto.randomUUID())).toEqual({ status: 'rejected' });
+    await expect(
+      call({ action: 'abort', ...rejected, pins: [] }),
+    ).rejects.toThrow('hosted-deployment-busy');
+    await expect(
+      call({ action: 'begin', ...corrected, spec, modules }),
+    ).rejects.toThrow('hosted-deployment-busy');
+    // The outstanding request was a conditional create at an address that still does not exist.
+    await call({
+      action: 'settleWrites',
+      ...rejected,
+      release,
+      revision: null,
+    });
+    expect(
+      await call({ action: 'abort', ...rejected, pins: [] }),
+    ).toMatchObject({ outcome: 'failed' });
+    expect(
+      await call({ action: 'begin', ...corrected, spec, modules }),
+    ).toEqual({ status: 'ready' });
+    expect(await claim(crypto.randomUUID())).toMatchObject({
+      status: 'complete',
+      outcome: 'failed',
+    });
+  });
+});
+
+it('keeps the successful reuse order and resumes a cutover interrupted after catalog persistence', async () => {
+  const repo = exports.SystemRepo.getByName('system');
+  const spec = makeSystemSpec({
+    system: makeSystem({
+      name: 'shopping',
+      aggregates: {},
+      services: {
+        'agent-reservations': { releases: { 1: agentReservationsV1 } },
+      },
+      serviceAgents: {
+        'agent-reservations': {
+          'service-expiry': { active: 1, releases: { 1: serviceExpiryV1 } },
+        },
+      },
+    }),
+  });
+  const owner = { serviceName: 'agent-reservations', serviceVersion: 1 };
+  const agent = { ...owner, agentName: 'service-expiry', agentVersion: 1 };
+  const modules = [owner, agent].map(release => ({
+    release,
+    buildSha256: 'a'.repeat(64),
+  }));
+  const pins = modules.map((m, i) => ({
+    ...m,
+    installationId: crypto.randomUUID(),
+    versionId: 'version-' + i,
+    namespaceIds: { Repo: 'namespace-' + i },
+  }));
+  const first = { attemptId: crypto.randomUUID(), acceptanceOrder: 1 };
+  const later = { attemptId: crypto.randomUUID(), acceptanceOrder: 3 };
+  await runInDurableObject(repo, async (instance, state) => {
+    await expect(
+      instance.hostedDeployment('invalid', { action: 'read' }),
+    ).rejects.toThrow('hosted-deployment-unauthorized');
+    const retire = vi
+      .fn(async () => {})
+      .mockRejectedValueOnce(new Error('lost retirement reply'));
+    const execute = (command: unknown) =>
+      hostedDeployment({
+        command: decodeHostedDeployment(command),
+        db: instance.db,
+        kv: state.storage.kv,
+        systemId: getInstanceSystemId(),
+        scheduleRecovery: async () => {},
+        retireProducers: retire,
+      });
+    expect(await execute({ action: 'begin', ...first, spec, modules })).toEqual(
+      { status: 'ready' },
+    );
+    expect(isAgentWakePaused(state.storage.kv, agent)).toBe(true);
+    await expect(execute({ action: 'commit', ...first, pins })).rejects.toThrow(
+      'lost retirement reply',
+    );
+    expect(await instance.hasAcceptedSystemSpec(spec.hash)).toBe(false);
+    await expect(
+      execute({ action: 'begin', ...later, spec, modules }),
+    ).rejects.toThrow('hosted-deployment-busy');
+    expect(isAgentWakePaused(state.storage.kv, agent)).toBe(true);
+    const result = await execute({ action: 'commit', ...first, pins });
+    expect(result).toMatchObject({ outcome: 'activated', servingOrder: 1 });
+    expect(isAgentWakePaused(state.storage.kv, agent)).toBe(false);
+    const beginLater = { action: 'begin', ...later, spec, modules };
+    expect(await execute({ ...beginLater, expectedServingOrder: 0 })).toEqual({
+      status: 'retryPreparation',
+    });
+    expect(await execute({ action: 'read' })).toMatchObject({
+      pendingAttemptId: '',
+    });
+    await execute({ ...beginLater, expectedServingOrder: 1 });
+    const reuse = await execute({ action: 'commit', ...later, pins });
+    expect(reuse).toMatchObject({
+      outcome: 'reused',
+      servingAttemptId: first.attemptId,
+      servingOrder: 3,
+    });
+    expect(
+      await execute({
+        action: 'resume',
+        attemptId: crypto.randomUUID(),
+        acceptanceOrder: 2,
+      }),
+    ).toMatchObject({ outcome: 'superseded', servingOrder: 3 });
+    expect(await execute({ action: 'commit', ...first, pins })).toMatchObject({
+      outcome: 'activated',
+      servingOrder: 3,
+    });
+
+    const replacement = structuredClone(spec);
+    const ownerSpec = replacement.services['agent-reservations']!;
+    const versions = ownerSpec.agentVersions['service-expiry']!;
+    versions[2] = { ...versions[1]!, agentVersion: 2 };
+    replacement.serviceAgents['agent-reservations']!['service-expiry'] = {
+      serviceVersion: 1,
+      agentVersion: 2,
+    };
+    replacement.hash = hashSystemSpec(replacement);
+    const failed = { attemptId: crypto.randomUUID(), acceptanceOrder: 4 };
+    const release = { ...agent, agentVersion: 2 };
+    const claim = { writeId: crypto.randomUUID(), revision: 'v1' };
+    await execute({
+      action: 'begin',
+      ...failed,
+      spec: replacement,
+      modules: [modules[0], { release, buildSha256: 'b'.repeat(64) }],
+    });
+    const interruptedReuse = {
+      attemptId: crypto.randomUUID(),
+      acceptanceOrder: 5,
+    };
+    await execute({ action: 'begin', ...interruptedReuse, spec, modules });
+    const writeId = crypto.randomUUID();
+    await execute({
+      action: 'claimWrite',
+      ...interruptedReuse,
+      writeId,
+      release: agent,
+      revision: 'v1',
+    });
+    await execute({ action: 'rejectWrite', ...interruptedReuse, writeId });
+    await execute({ action: 'abort', ...interruptedReuse, pins });
+    expect(await execute({ action: 'resume', ...failed })).toMatchObject({
+      status: 'pending',
+      intent: { attemptId: failed.attemptId, spec: { hash: replacement.hash } },
+    });
+    await execute({ action: 'claimWrite', ...failed, release, ...claim });
+    await execute({
+      action: 'rejectLive',
+      ...failed,
+      writeId: claim.writeId,
+      revision: 'v2',
+    });
+    const restored = {
+      ...pins[1],
+      installationId: crypto.randomUUID(),
+      versionId: 'restored',
+    };
+    await expect(
+      execute({
+        action: 'abort',
+        ...failed,
+        pins: [pins[0], { ...restored, namespaceIds: { Repo: 'wrong' } }],
+      }),
+    ).rejects.toThrow('hosted-deployment-conflict');
+    expect(isAgentWakePaused(state.storage.kv, agent)).toBe(true);
+    await execute({ action: 'abort', ...failed, pins: [pins[0], restored] });
+    expect(isAgentWakePaused(state.storage.kv, agent)).toBe(false);
+    expect(await execute({ action: 'receipt', ...failed })).toMatchObject({
+      outcome: 'failed',
+      servingAttemptId: first.attemptId,
+      servingOrder: 3,
+    });
+  });
+});
 
 it('prints complete escaping invocation failures without changing their values', async () => {
   const output = vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -707,8 +1148,9 @@ it.each([
     const baseline = { ...retainedBody, hash: hashSystemSpec(retainedBody) };
     if (conflict === 'owner-row Agent selections') {
       expect(
-        candidate.aggregates.agentAccount?.agentVersions.aggregateExpiry?.[1]
-          ?.selectionSemantics,
+        candidate.aggregates['agent-account']?.agentVersions[
+          'aggregate-expiry'
+        ]?.[1]?.selectionSemantics,
       ).toBe('selected-rows');
       expect(baseline.hash).not.toBe(candidate.hash);
     }
@@ -1205,7 +1647,7 @@ it('accepts and rereads normalized metadata whose repeated Actor bodies would ex
       selections: { largeNote: queries.query.largeNote.findMany({}) },
     },
   );
-  const definition = { name: 'largeDeclarations' } as const;
+  const definition = { name: 'large-declarations' } as const;
   const models = { largeNote: note };
   const actors = { viewer };
   const first = makeServiceRelease(definition, { version: 1, models, actors });
@@ -1225,10 +1667,10 @@ it('accepts and rereads normalized metadata whose repeated Actor bodies would ex
   const authored = makeSystem({
     name: system.name,
     aggregates: {},
-    services: { largeDeclarations: { releases } },
+    services: { 'large-declarations': { releases } },
   });
   const spec = makeSystemSpec({ system: authored });
-  const owner = spec.services.largeDeclarations;
+  const owner = spec.services['large-declarations'];
   if (owner === undefined) throw new Error('Expected large owner metadata');
   const actor = owner.actorVersions.viewer?.[1];
   if (actor === undefined) {
@@ -1263,16 +1705,16 @@ it('accepts and rereads normalized metadata whose repeated Actor bodies would ex
 });
 
 it('registers independent Agents and rejects an unavailable owner binding', () => {
-  const registry = system.aggregateAgents.agentAccount.aggregateExpiry;
+  const registry = system.aggregateAgents['agent-account']['aggregate-expiry'];
   expect(registry.releases[1].aggregateVersion).toBe(1);
-  expect(system.aggregates.agentAccount.releases[1]).not.toHaveProperty(
+  expect(system.aggregates['agent-account'].releases[1]).not.toHaveProperty(
     'agents',
   );
   expect(() =>
     makeSystem({
       ...system,
       // @ts-expect-error An Agent cannot register beneath a different Aggregate.
-      aggregateAgents: { anotherAccount: { aggregateExpiry: registry } },
+      aggregateAgents: { 'another-account': { 'aggregate-expiry': registry } },
     }),
   ).toThrow('exact registered owner release');
 });
@@ -1280,9 +1722,9 @@ it('registers independent Agents and rejects an unavailable owner binding', () =
 it('locks Agent versions while allowing replacement independently of the owner', async () => {
   const systemRepo = exports.SystemRepo.getByName('system');
   const spec = makeSystemSpec({ system });
-  const bundle = spec.aggregates.agentAccount;
+  const bundle = spec.aggregates['agent-account'];
   const owner = bundle?.releases[1];
-  const first = bundle?.agentVersions.aggregateExpiry?.[1];
+  const first = bundle?.agentVersions['aggregate-expiry']?.[1];
   if (bundle === undefined || owner === undefined || first === undefined) {
     throw new Error('Expected independent Agent declarations');
   }
@@ -1294,21 +1736,21 @@ it('locks Agent versions while allowing replacement independently of the owner',
     ...spec,
     aggregates: {
       ...spec.aggregates,
-      agentAccount: {
+      'agent-account': {
         ...bundle,
         releases: { 1: owner },
         agentVersions: {
           ...bundle.agentVersions,
-          aggregateExpiry: {
-            ...bundle.agentVersions.aggregateExpiry,
+          'aggregate-expiry': {
+            ...bundle.agentVersions['aggregate-expiry'],
             2: second,
           },
         },
       },
     },
     aggregateAgents: {
-      agentAccount: {
-        aggregateExpiry: { aggregateVersion: 1, agentVersion: 2 },
+      'agent-account': {
+        'aggregate-expiry': { aggregateVersion: 1, agentVersion: 2 },
       },
     },
   };
@@ -1347,12 +1789,14 @@ it('locks Agent versions while allowing replacement independently of the owner',
     ...upgraded,
     aggregates: {
       ...upgraded.aggregates,
-      agentAccount: {
+      'agent-account': {
         ...bundle,
         agentVersions: {
-          ...upgraded.aggregates.agentAccount.agentVersions,
-          aggregateExpiry: {
-            ...upgraded.aggregates.agentAccount.agentVersions.aggregateExpiry,
+          ...upgraded.aggregates['agent-account'].agentVersions,
+          'aggregate-expiry': {
+            ...upgraded.aggregates['agent-account'].agentVersions[
+              'aggregate-expiry'
+            ],
             2: { ...second, wakeRules: {} },
           },
         },
@@ -1377,8 +1821,8 @@ it('locks Agent versions while allowing replacement independently of the owner',
         spec: {
           ...upgraded,
           aggregateAgents: {
-            agentAccount: {
-              aggregateExpiry: { aggregateVersion: 99, agentVersion: 2 },
+            'agent-account': {
+              'aggregate-expiry': { aggregateVersion: 99, agentVersion: 2 },
             },
           },
         },
@@ -1762,7 +2206,7 @@ it('gates physical registration by hash and records Aggregate membership during 
 it('issues hash-only tickets for both Actor families and validates before generating a secret', async () => {
   const systemRepo = exports.SystemRepo.getByName('system');
   const candidate = makeSystemSpec({
-    system: makeSystem({ name: 'otherCandidate', aggregates: {} }),
+    system: makeSystem({ name: 'other-candidate', aggregates: {} }),
   });
   expect(
     (await systemRepo.registerSystemSpec({ spec: candidate })).result._tag,

@@ -85,6 +85,22 @@ it.each([
   },
 );
 
+it('prints the CLI upgrade instruction for an unsupported bundle', async () => {
+  vi.stubGlobal(
+    'fetch',
+    async () =>
+      new Response('Unsupported bundle version. Accepted: 2', { status: 422 }),
+  );
+  await expect(
+    sendCloudBundle(
+      new URL('https://example.test/deploy'),
+      bundle,
+      'test',
+      randomUUID(),
+    ),
+  ).rejects.toThrow('Upgrade the Zerospin CLI and redeploy.');
+});
+
 it('rejects a matching digest from a receipt-only server', async () => {
   const sha256 = createHash('sha256')
     .update(JSON.stringify(bundle))

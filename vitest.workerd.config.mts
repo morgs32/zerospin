@@ -116,13 +116,13 @@ const nativeReleases = [
   nativeAccount,
   nativeReservations,
   aggregateRelease(
-    'agentAccount',
+    'agent-account',
     1,
     '../declarations/aggregates/agentAccountV1.ts',
     'agentAccountV1',
   ),
   serviceRelease(
-    'agentReservations',
+    'agent-reservations',
     1,
     '../declarations/services/agentReservationsV1.ts',
     'agentReservationsV1',
@@ -226,14 +226,14 @@ const lifecycleReleases = [
   lifecycleAggregate,
   lifecycleService,
   aggregateRelease(
-    'agentAccount',
+    'agent-account',
     1,
     '../declarations/aggregates/agentAccountV1.ts',
     'agentAccountV1',
   ),
   serviceRelease('reservations', 2, 'reservationsV2.ts', 'reservationsV2'),
   serviceRelease(
-    'agentReservations',
+    'agent-reservations',
     1,
     '../declarations/services/agentReservationsV1.ts',
     'agentReservationsV1',
@@ -299,13 +299,13 @@ const projectionReleases = [
 ];
 const splitAgentReleases = [
   serviceRelease(
-    'agentReservations',
+    'agent-reservations',
     1,
     '../declarations/services/agentReservationsV1.ts',
     'agentReservationsV1',
   ),
   serviceRelease(
-    'agentReservations',
+    'agent-reservations',
     2,
     'agentReservationsV2.ts',
     'agentReservationsV2',
@@ -313,12 +313,12 @@ const splitAgentReleases = [
 ];
 const aggregateAgentReleases = [
   aggregateRelease(
-    'agentAccount',
+    'agent-account',
     1,
     '../declarations/aggregates/agentAccountV1.ts',
     'agentAccountV1',
   ),
-  aggregateRelease('agentAccount', 2, 'agentAccountV2.ts', 'agentAccountV2'),
+  aggregateRelease('agent-account', 2, 'agentAccountV2.ts', 'agentAccountV2'),
 ];
 const fixturePlacements: Readonly<
   Record<string, IFixturePlacement | undefined>

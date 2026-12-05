@@ -7,6 +7,7 @@ import { ModelSpecSchema } from '../models/ModelSpecSchema.ts';
 import { SelectionDefinitionSchema } from '../models/SelectionDefinitionSchema.ts';
 import { ServiceSpecSchema } from '../service/ServiceSpecSchema.ts';
 
+import { AuthoredNameSchema } from './AuthoredNameSchema.ts';
 import { VersionSchema } from './VersionSchema.ts';
 
 const jsonSchema = Schema.Unknown.check(
@@ -33,7 +34,7 @@ export const ActorSpecSchema = Schema.Struct({
 export type IActorSpec = typeof ActorSpecSchema.Type;
 
 export const AgentReleaseSpecFields = {
-  name: Schema.String,
+  name: AuthoredNameSchema,
   agentVersion: VersionSchema,
   selectionSemantics: Schema.Literal('selected-rows'),
   contracts: Schema.Record(Schema.String, VersionSchema),

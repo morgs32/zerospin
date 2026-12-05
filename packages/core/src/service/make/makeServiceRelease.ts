@@ -13,6 +13,7 @@ import type {
   IServiceContracts,
 } from '../../contracts/types.ts';
 import { assembleOwnerContracts } from '../../declaration/assembleOwnerContracts.ts';
+import { AuthoredNameSchema } from '../../declaration/AuthoredNameSchema.ts';
 import {
   ReleaseApiSchema,
   type IReleaseApi,
@@ -159,7 +160,7 @@ export function makeServiceRelease(
   }>,
   props: unknown,
 ): unknown {
-  Schema.decodeUnknownSync(Schema.Struct({ name: Schema.NonEmptyString }), {
+  Schema.decodeUnknownSync(Schema.Struct({ name: AuthoredNameSchema }), {
     onExcessProperty: 'error',
   })(definition);
   if (typeof props === 'object' && props !== null) {

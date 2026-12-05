@@ -5,7 +5,7 @@ import { expireServiceReservationV1 } from '../contracts/service/expireServiceRe
 import { agentReservationV1 } from '../models/agentReservationV1.ts';
 
 export const agentReservationsV1 = makeServiceRelease(
-  { name: 'agentReservations' },
+  { name: 'agent-reservations' },
   {
     version: 1,
     models: { agentReservation: agentReservationV1 },

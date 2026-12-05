@@ -6,6 +6,10 @@ import { AgentReleaseSpecSchema } from '../agent/AgentReleaseSpecSchema.ts';
 import { AggregateSpecSchema } from '../aggregate/AggregateSpecSchema.ts';
 import { ContractSpecSchema } from '../contracts/ContractSpecSchema.ts';
 import { normalizeReadField } from '../contracts/readProjection.ts';
+import {
+  AuthoredNameSchema,
+  makeAuthoredNameRegistry,
+} from '../declaration/AuthoredNameSchema.ts';
 import { ActorSpecSchema } from '../declaration/ReleaseSpecSchemas.ts';
 import { VersionSchema } from '../declaration/VersionSchema.ts';
 import { ModelSpecSchema } from '../models/ModelSpecSchema.ts';
@@ -19,8 +23,7 @@ const contractVersions = Schema.Record(
   Schema.String,
   Schema.Record(Schema.String, ContractSpecSchema),
 );
-const agentVersions = Schema.Record(
-  Schema.String,
+const agentVersions = makeAuthoredNameRegistry(
   Schema.Record(Schema.String, AgentReleaseSpecSchema),
 );
 const aggregateOwner = Schema.Struct({
@@ -46,23 +49,19 @@ const serviceOwner = Schema.Struct({
   agentVersions,
 });
 const systemSpecFields = {
-  systemName: Schema.String,
-  aggregates: Schema.Record(Schema.String, aggregateOwner),
-  services: Schema.Record(Schema.String, serviceOwner),
-  aggregateAgents: Schema.Record(
-    Schema.String,
-    Schema.Record(
-      Schema.String,
+  systemName: AuthoredNameSchema,
+  aggregates: makeAuthoredNameRegistry(aggregateOwner),
+  services: makeAuthoredNameRegistry(serviceOwner),
+  aggregateAgents: makeAuthoredNameRegistry(
+    makeAuthoredNameRegistry(
       Schema.Struct({
         aggregateVersion: VersionSchema,
         agentVersion: VersionSchema,
       }),
     ),
   ),
-  serviceAgents: Schema.Record(
-    Schema.String,
-    Schema.Record(
-      Schema.String,
+  serviceAgents: makeAuthoredNameRegistry(
+    makeAuthoredNameRegistry(
       Schema.Struct({
         serviceVersion: VersionSchema,
         agentVersion: VersionSchema,

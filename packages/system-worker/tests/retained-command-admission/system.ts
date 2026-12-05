@@ -11,7 +11,7 @@ import { accountV3 } from './accountV3.ts';
 export function pinnedOlderConfig() {
   return makeConfig({
     system: makeSystem({
-      name: 'servicePublication',
+      name: 'service-publication',
       aggregates: { account: { releases: { 1: accountV1, 2: accountV2 } } },
       services: { reservations: { releases: { 1: reservationsV1 } } },
     }),
@@ -19,7 +19,7 @@ export function pinnedOlderConfig() {
 }
 
 export const system = makeSystem({
-  name: 'servicePublication',
+  name: 'service-publication',
   aggregates: { account: { releases: { 3: accountV3 } } },
   services: { reservations: { releases: { 2: reservationsV2 } } },
 });

@@ -19,7 +19,7 @@ export const preflightAcceptedSystemSpec = Effect.fn(
 )(function* (props: {
   db: IDb<typeof systemRepoDbConfig>;
   kv: SyncKvStorage;
-  candidate: () => ISystemSpec;
+  candidate: (() => ISystemSpec) | undefined;
   hasAggregateBranchStorage: boolean;
   hasServiceBranchStorage: boolean;
 }) {
@@ -65,9 +65,6 @@ export const preflightAcceptedSystemSpec = Effect.fn(
     }
   }
   if (retained.length > 0) {
-    const incoming = candidate();
-    yield* checkExecutableReleaseDependencies(incoming, props.kv);
-    yield* checkSystemSpecCompatibility(incoming, retained);
     const columns = db.all<{ name: string }>(
       sql`PRAGMA table_info(currentSystemSpec)`,
     );
@@ -80,10 +77,17 @@ export const preflightAcceptedSystemSpec = Effect.fn(
         message: 'The retained catalog predates the current SystemSpec hash.',
       });
     }
+    const currentHash = readCurrentSystemSpecHash(db);
+    const incoming = candidate
+      ? candidate()
+      : retained.find(snapshot => snapshot.hash === currentHash);
+    if (!incoming) return yield* makeZerospinError('system-spec-not-accepted');
+    yield* checkExecutableReleaseDependencies(incoming, props.kv);
+    yield* checkSystemSpecCompatibility(incoming, retained);
     const incumbent = yield* checkAgentSelections(
       incoming,
       retained,
-      readCurrentSystemSpecHash(db),
+      currentHash,
     );
     return {
       acceptedOwnerReleases: [...acceptedPins.values()],

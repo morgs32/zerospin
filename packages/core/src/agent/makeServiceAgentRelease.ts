@@ -1,6 +1,7 @@
 import * as Schema from 'effect/Schema';
 
 import type { IServiceContractRelease } from '../contracts/types.ts';
+import { AuthoredNameSchema } from '../declaration/AuthoredNameSchema.ts';
 import { VersionSchema } from '../declaration/VersionSchema.ts';
 import type { IAnyQueryDbVersion } from '../models/make/makeQueryDbVersion.ts';
 
@@ -44,7 +45,9 @@ export function makeServiceAgentRelease<
     >,
 ) {
   Schema.decodeUnknownSync(VersionSchema)(props.serviceVersion);
-  Schema.decodeUnknownSync(Schema.NonEmptyString)(props.serviceName);
+  Schema.decodeUnknownSync(Schema.Struct({ serviceName: AuthoredNameSchema }))(
+    props,
+  );
   const release = compileAgentRelease<PROPS>(props);
   declarations.add(release);
   return release;

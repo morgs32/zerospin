@@ -1,4 +1,7 @@
-import type { DirectSystemServiceCommandSchema } from '@zerospin/core/contracts/CommandSchema';
+import type {
+  DirectSystemAggregateCommandSchema,
+  DirectSystemServiceCommandSchema,
+} from '@zerospin/core/contracts/CommandSchema';
 import type {
   IAggregateCommand,
   IServiceCommand,
@@ -12,6 +15,7 @@ export const checkAdmissionGrant = Effect.fn('checkAdmissionGrant')(function* (
   command:
     | IAggregateCommand
     | IServiceCommand
+    | typeof DirectSystemAggregateCommandSchema.Type
     | typeof DirectSystemServiceCommandSchema.Type,
   systemSpec: ISystemSpec,
 ) {

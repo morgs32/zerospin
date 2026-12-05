@@ -557,7 +557,7 @@ export function typedServiceReadExamples(api: ISystemApi) {
     params: {},
   });
   makeServiceRelease(
-    { name: 'legacyReads' },
+    { name: 'legacy-reads' },
     {
       version: 1,
       models: {},
@@ -731,8 +731,8 @@ export function systemGrantExecutionExamples(api: ISystemApi) {
 
 /** Ordinary programs record async descriptions with family-safe complete payloads. */
 export function commandOperationExamples() {
-  const aggregate = defineAggregate({ name: 'commandDestination' });
-  const service = defineService({ name: 'commandDestination' });
+  const aggregate = defineAggregate({ name: 'command-destination' });
+  const service = defineService({ name: 'command-destination' });
   const aggregateContract = makeAggregateContractRelease(
     defineAggregateContract('aggregateChild'),
     {
@@ -1049,7 +1049,7 @@ export function knownCommandInference(command: IServiceCommand) {
 }
 
 export function queryInputMustMatchDecoder() {
-  makeAggregateRelease(defineAggregate({ name: 'queryTest' }), {
+  makeAggregateRelease(defineAggregate({ name: 'query-test' }), {
     version: 1,
     actors: {},
     api: {

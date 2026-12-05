@@ -6,7 +6,7 @@ import { reservationsV1 } from '../declarations/services/reservationsV1.ts';
 import { dispatcherV2 } from './dispatcherV2.ts';
 
 export const system = makeSystem({
-  name: 'servicePublication',
+  name: 'service-publication',
   aggregates: {},
   services: {
     dispatcher: { releases: { 2: dispatcherV2 } },

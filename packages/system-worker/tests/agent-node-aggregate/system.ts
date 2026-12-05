@@ -7,17 +7,17 @@ import { agentAccountV2 } from './agentAccountV2.ts';
 import { aggregateExpiryV1 } from './aggregateExpiryV1.ts';
 import { aggregateExpiryV2 } from './aggregateExpiryV2.ts';
 export const system = makeSystem({
-  name: 'servicePublication',
+  name: 'service-publication',
   aggregateAgents: {
-    agentAccount: {
-      aggregateExpiry: {
+    'agent-account': {
+      'aggregate-expiry': {
         releases: { 1: aggregateExpiryV1, 2: aggregateExpiryV2 },
         active: 1,
       },
     },
   },
   aggregates: {
-    agentAccount: {
+    'agent-account': {
       releases: { 1: agentAccountV1, 2: agentAccountV2 },
     },
   },

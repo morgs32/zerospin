@@ -9,6 +9,12 @@ import { readExecutingSystemSpec } from '../workerConfiguration/workerConfigurat
 /** Resolve the addressed release's declarations, including for work retained after retirement. */
 export const getEmittingSystemSpec = Effect.fn('getEmittingSystemSpec')(
   function* (release: IOwnerRelease) {
+    if (
+      env.ZEROSPIN_HOSTED_REGISTRATION ||
+      env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY
+    ) {
+      return yield* getSystemSpec(getInstanceSystemId());
+    }
     if ('serviceName' in release && env.ZEROSPIN_HOSTED_SERVICE_DISPATCH) {
       return yield* getSystemSpec(getInstanceSystemId(), release);
     }

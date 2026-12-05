@@ -9,6 +9,11 @@ import { deserialize, serialize } from 'capnweb';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
+import {
+  acquireHostedOwner,
+  finishOwnerCall,
+  isOwnerReleaseFetcher,
+} from './hostedInstanceRouting.js';
 import { CommandContinuationResponseSchema } from './ownerOperationSchema.js';
 
 export type ICommandContinuationCall<E, R> = {
@@ -29,7 +34,8 @@ export const callOwnerRelease = Effect.fn('callOwnerRelease')(function* <E, R>(
     'serviceName' in release
       ? Reflect.get(env, 'ZEROSPIN_HOSTED_SERVICE_DISPATCH')
       : undefined;
-  const binding: unknown = hosted ?? Reflect.get(env, name);
+  const routed = yield* acquireHostedOwner(release);
+  const binding: unknown = routed ?? hosted ?? Reflect.get(env, name);
   const localRepoBinding =
     'aggregateName' in release
       ? 'AGGREGATE_VERSION_REPO'
@@ -39,17 +45,11 @@ export const callOwnerRelease = Effect.fn('callOwnerRelease')(function* <E, R>(
     props.executionBuildId === undefined &&
     Reflect.get(env, localRepoBinding) !== undefined
   ) {
-    return yield* local;
+    return local;
   }
-  if (
-    typeof binding !== 'object' ||
-    binding === null ||
-    !('fetch' in binding) ||
-    typeof binding.fetch !== 'function'
-  ) {
+  if (!isOwnerReleaseFetcher(binding)) {
     return yield* makeZerospinError('owner-operation-binding-unavailable');
   }
-  const fetch = binding.fetch.bind(binding);
   const call = Effect.tryPromise({
     try: async signal => {
       const headers = new Headers();
@@ -63,14 +63,16 @@ export const callOwnerRelease = Effect.fn('callOwnerRelease')(function* <E, R>(
           String(release.serviceVersion),
         );
       }
-      const result: Response = await fetch(
-        new URL(RUN_OWNER_OPERATION_PATH, 'https://owner-release.internal'),
-        {
-          method: 'POST',
-          body: serialize(request),
-          signal,
-          headers,
-        },
+      const result: Response = await binding.fetch(
+        new Request(
+          new URL(RUN_OWNER_OPERATION_PATH, 'https://owner-release.internal'),
+          {
+            method: 'POST',
+            body: serialize(request),
+            signal: routed ? null : signal,
+            headers,
+          },
+        ),
       );
       if (!result.ok) {
         throw new Error('Owner operation returned ' + result.status);
@@ -90,13 +92,13 @@ export const callOwnerRelease = Effect.fn('callOwnerRelease')(function* <E, R>(
         Effect.fail(makeZerospinError('owner-operation-call-timeout')),
     }),
   );
-  return yield* Schema.decodeUnknownEffect(CommandContinuationResponseSchema)(
-    result,
-    { onExcessProperty: 'error' },
-  ).pipe(
+  const decoded = yield* Schema.decodeUnknownEffect(
+    CommandContinuationResponseSchema,
+  )(result, { onExcessProperty: 'error' }).pipe(
     mapParseError({
       code: 'owner-operation-response-invalid',
       prefix: 'Invalid owner operation response',
     }),
   );
-});
+  return Effect.succeed(decoded);
+}, finishOwnerCall);

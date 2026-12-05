@@ -3,12 +3,14 @@ import { builtinModules } from 'node:module';
 
 import { build } from 'esbuild';
 
-const supportedBundleVersions = [1];
+const supportedBundleVersions = [2];
 const { outputFiles } = await build({
   entryPoints: ['src/InstanceWorker.ts'],
   banner: {
     js:
-      '// zerospin-bundle-versions=' + JSON.stringify(supportedBundleVersions),
+      '// zerospin-bundle-versions=' +
+      JSON.stringify(supportedBundleVersions) +
+      '\n// zerospin-hosted-binding-proofs=2',
   },
   bundle: true,
   write: false,

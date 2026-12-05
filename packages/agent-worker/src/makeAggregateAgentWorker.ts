@@ -22,7 +22,7 @@ export function makeAggregateAgentWorker({
 }: {
   agentRelease: IAggregateAgentRelease;
   aggregateRelease: IAnyAggregateRelease;
-}) {
+}): ReturnType<typeof bindAggregateAgentWorker> {
   if (
     agentRelease.aggregateName !== aggregateRelease.name ||
     agentRelease.aggregateVersion !== aggregateRelease.version
@@ -34,7 +34,7 @@ export function makeAggregateAgentWorker({
   }
   const systemSpecHash = env.ZEROSPIN_SYSTEM_SPEC_HASH;
   const name = env.ZEROSPIN_SYSTEM_NAME;
-  if (!systemSpecHash || !name) {
+  if ((!systemSpecHash && !env.ZEROSPIN_HOSTED_REGISTRATION) || !name) {
     throw new Error(
       'AgentWorker requires the System name and accepted SystemSpec hash',
     );
@@ -62,7 +62,19 @@ export function makeAggregateAgentWorker({
     }),
     systemSpecHash,
   };
-  return bindAggregateAgentWorker(config);
+  return {
+    ...bindAggregateAgentWorker(config),
+    AgentWorker: class extends AgentEnrollmentWorker {
+      protected override get hostedRelease() {
+        return {
+          aggregateName: agentRelease.aggregateName,
+          aggregateVersion: agentRelease.aggregateVersion,
+          agentName: agentRelease.agentName,
+          agentVersion: agentRelease.agentVersion,
+        };
+      }
+    },
+  };
 }
 
 export function bindAggregateAgentWorker(config: IAgentWorkerConfig): {

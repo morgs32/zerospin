@@ -74,6 +74,7 @@ export function makeAgentNodeRuntime<
   source: SOURCE | undefined;
   storage: IAgentNodeStorage<SOURCE, R>;
   wakeRegistry: IWakeRegistry;
+  authorizeWake?: () => Effect.Effect<void | number, unknown>;
   transitionProducer(
     agentVersion: number,
     active: boolean,
@@ -329,6 +330,12 @@ export function makeAgentNodeRuntime<
           yield* props.catchup();
         }
         for (const scheduled of materialization.dueWakes(db, Date.now())) {
+          // Projection catch-up can span cutover. Recheck before consuming the durable wake.
+          const removed = yield* props.authorizeWake?.() ?? Effect.void;
+          if (typeof removed === 'number') {
+            yield* scheduleInstallation(false, removed);
+            return;
+          }
           yield* makeTx('AgentNodeRepo.consumeWake')(function* (tx) {
             if (getReadyAgentVersion(tx) !== agentVersion) return;
             const pending = tx
@@ -367,6 +374,11 @@ export function makeAgentNodeRuntime<
     if (agentVersion === undefined) return;
     const synchronization = yield* Effect.exit(synchronize(agentVersion));
     if (getReadyAgentVersion() !== agentVersion) return;
+    const removed = yield* props.authorizeWake?.() ?? Effect.void;
+    if (typeof removed === 'number') {
+      yield* scheduleInstallation(false, removed);
+      return;
+    }
     const delivery = yield* Effect.exit(storage.drain(agentVersion));
     if (Exit.isFailure(synchronization)) {
       return yield* Effect.failCause(
@@ -405,6 +417,11 @@ export function makeAgentNodeRuntime<
         : Math.min(deadline, retry ?? Infinity);
     },
     run: Effect.gen(function* () {
+      const removed = yield* props.authorizeWake?.() ?? Effect.void;
+      if (typeof removed === 'number') {
+        yield* scheduleInstallation(false, removed);
+        return;
+      }
       if (pendingTransition()) {
         const state = readState();
         yield* scheduleInstallation(

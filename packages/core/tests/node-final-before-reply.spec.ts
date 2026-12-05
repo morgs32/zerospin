@@ -213,7 +213,7 @@ describe('Final resolution before the retention reply reaches a replica', () => 
           },
         );
         const release = makeAggregateRelease(
-          defineAggregate({ name: 'finalReply' }),
+          defineAggregate({ name: 'final-reply' }),
           {
             version: 1,
             models,
@@ -222,7 +222,7 @@ describe('Final resolution before the retention reply reaches a replica', () => 
           },
         );
         const definition = makeAggregateSessionDefinition<ISystem>()({
-          systemName: 'finalReply',
+          systemName: 'final-reply',
           aggregateName: release.name,
           aggregateVersion: release.version,
           actorName: 'member',
@@ -483,11 +483,11 @@ describe('Final resolution before the retention reply reaches a replica', () => 
           },
         );
         const release = makeServiceRelease(
-          defineService({ name: 'finalReply' }),
+          defineService({ name: 'final-reply' }),
           { version: 1, models, system: { increment } },
         );
         const definition = makeServiceSessionDefinition({
-          systemName: 'finalReply',
+          systemName: 'final-reply',
           serviceName: release.name,
           serviceVersion: release.version,
           actorName: 'member',

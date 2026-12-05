@@ -51,8 +51,15 @@ export async function sendCloudBundle(
     });
   if (!response.ok) {
     const detail = await response.text().catch(() => '');
+    if (
+      response.status === 422 &&
+      (/^Unsupported bundle version\. Accepted: [0-9, ]+$/.test(detail) ||
+        detail === 'Upgrade the Zerospin CLI and redeploy.')
+    ) {
+      throw new Error('Upgrade the Zerospin CLI and redeploy.');
+    }
     const safe =
-      /^(?:Instance Worker installation unconfirmed\.|Cloudflare rejected the Instance Worker upload \(HTTP (?:400|401|403|413|422)\)\.|Installed Instance Worker requires a runtime upgrade\.|Unsupported bundle version\. Accepted: [0-9, ]+|(?:SYSTEM_REPO|AGGREGATE_CHAIN|SERVICE_CHAIN) expected [a-zA-Z0-9_/-]+, observed [a-zA-Z0-9_/-]+)$/.test(
+      /^(?:Instance Worker installation unconfirmed\.|Cloudflare rejected the Instance Worker upload \(HTTP (?:400|401|403|413|422)\)\.|Installed Instance Worker requires a runtime upgrade\.|(?:SYSTEM_REPO|AGGREGATE_CHAIN|SERVICE_CHAIN) expected [a-zA-Z0-9_/-]+, observed [a-zA-Z0-9_/-]+)$/.test(
         detail,
       ) && !/(?:sk_|pk_|Bearer )/.test(detail);
     if (safe) throw new Error(detail);

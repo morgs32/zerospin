@@ -20,6 +20,7 @@ import type {
   IGrantedContracts,
 } from '../../contracts/types.ts';
 import { assembleOwnerContracts } from '../../declaration/assembleOwnerContracts.ts';
+import { AuthoredNameSchema } from '../../declaration/AuthoredNameSchema.ts';
 import {
   ReleaseApiSchema,
   type IReleaseApi,
@@ -203,7 +204,7 @@ export function makeAggregateRelease(
     ...decodedProps,
     ...Schema.decodeUnknownSync(
       Schema.Struct({
-        name: Schema.NonEmptyString,
+        name: AuthoredNameSchema,
       }),
       { onExcessProperty: 'error' },
     )(identity),

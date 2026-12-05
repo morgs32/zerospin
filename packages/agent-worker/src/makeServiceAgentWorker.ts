@@ -22,7 +22,7 @@ export function makeServiceAgentWorker({
 }: {
   agentRelease: IServiceAgentRelease;
   serviceRelease: IAnyServiceRelease;
-}) {
+}): ReturnType<typeof bindServiceAgentWorker> {
   if (
     agentRelease.serviceName !== serviceRelease.name ||
     agentRelease.serviceVersion !== serviceRelease.version
@@ -34,7 +34,7 @@ export function makeServiceAgentWorker({
   }
   const systemSpecHash = env.ZEROSPIN_SYSTEM_SPEC_HASH;
   const name = env.ZEROSPIN_SYSTEM_NAME;
-  if (!systemSpecHash || !name) {
+  if ((!systemSpecHash && !env.ZEROSPIN_HOSTED_REGISTRATION) || !name) {
     throw new Error(
       'AgentWorker requires the System name and accepted SystemSpec hash',
     );
@@ -62,7 +62,19 @@ export function makeServiceAgentWorker({
     }),
     systemSpecHash,
   };
-  return bindServiceAgentWorker(config);
+  return {
+    ...bindServiceAgentWorker(config),
+    AgentWorker: class extends AgentEnrollmentWorker {
+      protected override get hostedRelease() {
+        return {
+          serviceName: agentRelease.serviceName,
+          serviceVersion: agentRelease.serviceVersion,
+          agentName: agentRelease.agentName,
+          agentVersion: agentRelease.agentVersion,
+        };
+      }
+    },
+  };
 }
 
 export function bindServiceAgentWorker(config: IAgentWorkerConfig): {

@@ -16,6 +16,7 @@ import { System } from '@zerospin/core/system/System';
 import { makeZerospinError } from '@zerospin/error';
 import {
   captureTelemetry,
+  emptyTelemetryBatch,
   type ISpanLinkRecord,
   type ITelemetryBatch,
 } from '@zerospin/logger';
@@ -29,7 +30,7 @@ import {
   runInDurableObject,
   SELF,
 } from 'cloudflare:test';
-import { env } from 'cloudflare:workers';
+import { env, RpcStub, RpcTarget, withEnv } from 'cloudflare:workers';
 import { inArray } from 'drizzle-orm';
 import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
@@ -48,6 +49,11 @@ import { GatewayRequest } from '../../src/GatewayApi/GatewayRequest.ts';
 import { getNativeSystemApi } from '../../src/getNativeSystemApi/getNativeSystemApi.ts';
 import { getSystemSpec } from '../../src/getSystemSpec/getSystemSpec.ts';
 import { makeRpcApi, rpcMethod } from '../../src/makeRpcApi/makeRpcApi.ts';
+import { callOwnerRelease } from '../../src/ownerOperations/callOwnerRelease.ts';
+import {
+  acquireHostedOwner,
+  withHostedOwner,
+} from '../../src/ownerOperations/hostedInstanceRouting.ts';
 import { WorkerTelemetryLive } from '../../src/repoServices/WorkerTelemetryLive.ts';
 import { makeWorkerRpcEnvelope } from '../../src/runWorkerInvocation/runWorkerInvocation.ts';
 import { ServiceActorVersionRepo } from '../../src/ServiceActorVersionRepo/ServiceActorVersionRepo.ts';
@@ -140,6 +146,101 @@ it('reports a native API callback defect with its method name and original error
 });
 
 describe('Native typed SystemApi', () => {
+  const release = { serviceName: 'reservations', serviceVersion: 1 };
+  const page = { rows: [], checkpoint: null };
+  class Repo extends RpcTarget {
+    readPage() {
+      return {
+        result: { _tag: 'Success', success: page },
+        telemetry: emptyTelemetryBatch(),
+      };
+    }
+  }
+  class Owner extends RpcTarget {
+    fetch() {
+      return new Response('owner response');
+    }
+
+    getServiceVersionRepo() {
+      return new Repo();
+    }
+  }
+  async function withOwnerStub(
+    run: (original: RpcStub<Owner>) => Promise<void>,
+  ) {
+    using original = new RpcStub(new Owner());
+    // Retain this exact stub to verify explicit disposal independent of garbage collection.
+    await withEnv(
+      {
+        ...env,
+        ZEROSPIN_HOSTED_INSTANCE_ROUTING: { openOwner: async () => original },
+      },
+      () => run(original),
+    );
+  }
+
+  it('disposes a hosted owner while its response body and child repo remain usable', () =>
+    withOwnerStub(async original => {
+      const returned = await withHostedOwner(release, async owner => ({
+        response: await owner.fetch(new Request('https://owner.test/')),
+        repo: await owner.getServiceVersionRepo({
+          ...release,
+          systemId: getInstanceSystemId(),
+        }),
+      }));
+      if (!returned) throw new Error('Expected a routed owner.');
+      using repo = returned.repo as typeof returned.repo & Disposable;
+      await expect(async () => await original.fetch()).rejects.toThrow(
+        /dispos/i,
+      );
+      expect(await returned.response.text()).toBe('owner response');
+      expect((await repo.readPage(null)).result).toEqual({
+        _tag: 'Success',
+        success: page,
+      });
+    }));
+
+  it('disposes a hosted owner when the scoped operation fails', () =>
+    withOwnerStub(async original => {
+      const exit = await Effect.runPromiseExit(
+        Effect.scoped(
+          Effect.gen(function* () {
+            yield* acquireHostedOwner(release);
+            return yield* Effect.fail('owner operation failed');
+          }),
+        ),
+      );
+      expect(Exit.isFailure(exit)).toBe(true);
+      await expect(async () => await original.fetch()).rejects.toThrow(
+        /dispos/i,
+      );
+    }));
+
+  it('keeps a colocated owner operation in its caller scope', async () => {
+    let released = false;
+    const local = Effect.acquireRelease(Effect.succeed('local'), () =>
+      Effect.sync(() => {
+        released = true;
+      }),
+    );
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const value = yield* callOwnerRelease({
+            env: { SERVICE_VERSION_REPO: {} },
+            release,
+            local,
+            request: {},
+            response: Schema.String,
+          });
+          expect(value).toBe('local');
+          expect(released).toBe(false);
+        }),
+      ),
+    );
+    expect(released).toBe(true);
+  });
+
   it('selects exact release methods over one authenticated HTTP batch per call', async () => {
     const seed = getNativeSystemApi(getInstanceSystemId());
     await Effect.runPromise(seed.acceptSystemSpec());
@@ -192,7 +293,7 @@ describe('Native typed SystemApi', () => {
     using _serving = vi
       .spyOn(workerConfiguration, 'readExecutingSystemSpec')
       .mockReturnValue(current);
-    const aggregate = { aggregateName: 'agentAccount', aggregateVersion: 1 };
+    const aggregate = { aggregateName: 'agent-account', aggregateVersion: 1 };
     const service = { serviceName: 'agentReservations', serviceVersion: 1 };
     const db = makeQueryDbVersion({
       models: { agentReservation: agentReservationV1 },
@@ -255,7 +356,7 @@ describe('Native typed SystemApi', () => {
         const api = getNativeSystemApi(getInstanceSystemId());
         yield* api.acceptSystemSpec();
         yield* api.initialize();
-        const aggregate = system.aggregates.agentAccount.releases[1];
+        const aggregate = system.aggregates['agent-account'].releases[1];
         const service = system.services.reservations.releases[1];
         const grant = aggregateExpiry1.contracts.expireAggregateReservation;
         const contract = aggregate.contracts.expireAggregateReservation;
@@ -358,7 +459,7 @@ describe('Native typed SystemApi', () => {
             Effect.retry({ times: 1 }),
           );
         const aggregateChain = env.AGGREGATE_CHAIN.getByName(
-          `ac_${getInstanceSystemId()}/acc_outcomes/agentAccount`,
+          `ac_${getInstanceSystemId()}/acc_outcomes/agent-account`,
         );
         const serviceChain = env.SERVICE_CHAIN.getByName(
           `sc_${getInstanceSystemId()}/reservations`,
@@ -380,7 +481,7 @@ describe('Native typed SystemApi', () => {
               [1, 2, 3, 4, 5].map(index =>
                 makeSystemAggregateCommandId(
                   getInstanceSystemId(),
-                  'agentAccount',
+                  'agent-account',
                   'acc_outcomes',
                   index,
                 ),

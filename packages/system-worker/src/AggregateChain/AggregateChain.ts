@@ -48,6 +48,7 @@ import type { IPreparedAggregateReplayPayload } from '../AggregateVersionRepo/ut
 import { admitRecordedCommandFromAggregateChain } from '../commandOperations/admitRecordedCommand.js';
 import { makeCommandDeliveryQueue } from '../commandOperations/makeCommandDeliveryQueue.js';
 import { makeInvocationDispatch } from '../externalOperations/makeInvocationDispatch.js';
+import { getSystemSpec } from '../getSystemSpec/getSystemSpec.js';
 import {
   makeFanoutQueue,
   type IFanoutQueue,
@@ -59,6 +60,10 @@ import {
   type IWorkerOutboxQueue,
 } from '../makeOutboxQueue/makeOutboxQueue.js';
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
+import {
+  isOwnerReleaseFetcher,
+  openHostedOwner,
+} from '../ownerOperations/hostedInstanceRouting.js';
 import { getAggregateVersionChain } from '../ownerOperations/releaseRepoNamespaces.js';
 import { runOwnerOperation } from '../ownerOperations/runOwnerOperation.js';
 import {
@@ -218,24 +223,26 @@ export class AggregateChain
         aggregateName,
         aggregateVersion,
       });
-      const service: unknown = Reflect.get(this.env, name);
-      if (
-        typeof service !== 'object' ||
-        service === null ||
-        !('fetch' in service) ||
-        typeof service.fetch !== 'function'
-      ) {
+      using routed = await openHostedOwner({ aggregateName, aggregateVersion });
+      const service: unknown = routed ?? Reflect.get(this.env, name);
+      if (!isOwnerReleaseFetcher(service)) {
         throw makeZerospinError({
           code: 'aggregate-replay-adapter-source-unavailable',
           message: `No registered release binding for ${aggregateName}@${aggregateVersion}`,
         });
       }
       const response: Response = await service.fetch(
-        new URL(
-          PREPARE_AGGREGATE_REPLAY_PATH,
-          'https://owner-release.internal',
+        new Request(
+          new URL(
+            PREPARE_AGGREGATE_REPLAY_PATH,
+            'https://owner-release.internal',
+          ),
+          {
+            method: 'POST',
+            body: serialize(request),
+            signal: routed ? null : signal,
+          },
         ),
-        { method: 'POST', body: serialize(request), signal },
       );
       if (!response.ok) {
         throw makeZerospinError({
@@ -259,10 +266,11 @@ export class AggregateChain
     this.#scheduledAgentsInitialized = true;
   });
 
-  readonly #replayAggregateVersions = Object.values(
-    readExecutingSystemSpec().aggregates[this.key.aggregateName]?.releases ??
-      {},
-  ).map(release => release.version);
+  readonly #listedReleases: { aggregateVersion: number }[] = [];
+
+  get #replayAggregateVersions() {
+    return this.#listedReleases.map(release => release.aggregateVersion);
+  }
 
   /**
    * Fanout: AggregateChain → AggregateVersionRepo.
@@ -310,9 +318,7 @@ export class AggregateChain
       Effect.succeed({ aggregateVersion: key.aggregateVersion }),
     subscriberKeyFromIdentity: identity =>
       Effect.succeed({ ...this.key, ...identity }),
-    availableSubscriberIdentities: this.#replayAggregateVersions.map(
-      aggregateVersion => ({ aggregateVersion }),
-    ),
+    availableSubscriberIdentities: this.#listedReleases,
     subscriberKeySchema: Schema.Struct({
       systemId: Schema.String,
       aggregateId: Schema.String,
@@ -792,7 +798,14 @@ export class AggregateChain
           aggregateId: this.key.aggregateId,
         }),
       ).pipe(Effect.flatMap(readRpcEnvelope));
+      const system = yield* getSystemSpec(this.key.systemId);
+      this.#listedReleases.push(
+        ...Object.values(
+          system.aggregates[this.key.aggregateName]?.releases ?? {},
+        ).map(release => ({ aggregateVersion: release.version })),
+      );
       yield* onRepoStartup({
+        system,
         db: this.db,
         key: this.key,
         recoveryRegistry: this.recoveryRegistry,

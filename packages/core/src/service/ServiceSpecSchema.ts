@@ -1,13 +1,14 @@
 import * as Schema from 'effect/Schema';
 
 import { ContractExtensionsSpecSchema } from '../contracts/ContractSpecSchema.ts';
+import { AuthoredNameSchema } from '../declaration/AuthoredNameSchema.ts';
 import { VersionSchema } from '../declaration/VersionSchema.ts';
 import { AggregateApiGrantSchema } from '../system/aggregateApiGrants.ts';
 
 /** Exact owner release bindings resolve through the enclosing SystemSpec registries. */
 export const ServiceSpecSchema = Schema.Struct({
   aggregateApiGrants: Schema.optionalKey(Schema.Array(AggregateApiGrantSchema)),
-  name: Schema.String,
+  name: AuthoredNameSchema,
   version: VersionSchema,
   branchFrom: Schema.optionalKey(VersionSchema),
   rebuildFrom: Schema.optionalKey(VersionSchema),

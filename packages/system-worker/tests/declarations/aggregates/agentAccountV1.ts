@@ -5,7 +5,7 @@ import { expireAggregateReservationV1 } from '../contracts/aggregate/expireAggre
 import { agentReservationV1 } from '../models/agentReservationV1.ts';
 
 export const agentAccountV1 = makeAggregateRelease(
-  { name: 'agentAccount' },
+  { name: 'agent-account' },
   {
     version: 1,
     models: { agentReservation: agentReservationV1 },

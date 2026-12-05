@@ -1,10 +1,17 @@
+import type { IOwnerRelease } from '@zerospin/core/system/ownerReleaseDeployment';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
-import type { IZerospinErrorJson } from '@zerospin/error';
+import type { IAnyError, IZerospinErrorJson } from '@zerospin/error';
 import type { IRpcEnvelope } from '@zerospin/logger';
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
+import * as Schema from 'effect/Schema';
 
-import type { AggregateAgentProjectionKeySchema } from '../AggregateAgentVersionRepo/aggregateAgentVersionRepoName.js';
+import { aggregateAgentNodeRepoMigratableDORepoConfig } from '../AggregateAgentNodeRepo/aggregateAgentNodeRepoMigratableDORepoConfig.js';
+import { aggregateAgentVersionChainNameUtils } from '../AggregateAgentVersionChain/aggregateAgentVersionChainName.js';
+import {
+  AggregateAgentProjectionKeySchema,
+  aggregateAgentVersionRepoNameUtils,
+} from '../AggregateAgentVersionRepo/aggregateAgentVersionRepoName.js';
 import { getAggregateVersionRepo } from '../AggregateVersionRepo/getAggregateVersionRepo.js';
 import {
   getAggregateAgentVersionChain,
@@ -14,9 +21,59 @@ import {
   getServiceAgentVersionRepo,
   getServiceVersionChain,
 } from '../ownerOperations/releaseRepoNamespaces.js';
+import type {
+  IResourceBranchCheckpoint,
+  IResourceBranchCursor,
+  IResourceBranchPage,
+} from '../resourceBranch/resourceBranch.js';
 import { makeWorkerRpcEnvelope } from '../runWorkerInvocation/runWorkerInvocation.js';
-import type { ServiceAgentProjectionKeySchema } from '../ServiceAgentVersionRepo/serviceAgentVersionRepoName.js';
+import { serviceAgentNodeRepoMigratableDORepoConfig } from '../ServiceAgentNodeRepo/serviceAgentNodeRepoMigratableDORepoConfig.js';
+import { serviceAgentVersionChainNameUtils } from '../ServiceAgentVersionChain/serviceAgentVersionChainName.js';
+import {
+  ServiceAgentProjectionKeySchema,
+  serviceAgentVersionRepoNameUtils,
+} from '../ServiceAgentVersionRepo/serviceAgentVersionRepoName.js';
 import { getServiceVersionRepo } from '../ServiceVersionRepo/getServiceVersionRepo.js';
+import {
+  getHostedReleaseIdentity,
+  getInstanceSystemId,
+} from '../workerConfiguration/getInstanceSystemId.js';
+
+type IAgent = { agentName: string; agentVersion: number };
+type IHostedAgentRelease = IOwnerRelease & IAgent;
+type IPageSource = {
+  readPage(
+    cursor: IResourceBranchCursor | null,
+  ): Promise<IRpcEnvelope<IResourceBranchPage, IZerospinErrorJson>>;
+};
+type IEnrollmentChain = {
+  getEvaluatedCommandPage(input: {
+    afterIndex: 0;
+    maxIndex: 0;
+  }): Promise<IRpcEnvelope<{ lastIndex: number }, IZerospinErrorJson>>;
+  enrollAgentFromImportedCheckpoint(
+    input: IAgent & { checkpoint: IResourceBranchCheckpoint },
+  ): Promise<IRpcEnvelope<void, IZerospinErrorJson>>;
+};
+type IAggregateKey = typeof AggregateAgentProjectionKeySchema.Type;
+type IServiceKey = typeof ServiceAgentProjectionKeySchema.Type;
+
+export interface IHostedAgentOwnerRpc extends Disposable {
+  getAggregateVersionRepo(key: IAggregateKey): Promise<IPageSource>;
+  getAggregateVersionChain(key: IAggregateKey): Promise<IEnrollmentChain>;
+  getServiceVersionRepo(key: IServiceKey): Promise<IPageSource>;
+  getServiceVersionChain(key: IServiceKey): Promise<IEnrollmentChain>;
+}
+
+const hostedAgentNamespaces = {
+  AGGREGATE_AGENT_NODE_REPO:
+    aggregateAgentNodeRepoMigratableDORepoConfig.nameUtils,
+  AGGREGATE_AGENT_VERSION_REPO: aggregateAgentVersionRepoNameUtils,
+  AGGREGATE_AGENT_VERSION_CHAIN: aggregateAgentVersionChainNameUtils,
+  SERVICE_AGENT_NODE_REPO: serviceAgentNodeRepoMigratableDORepoConfig.nameUtils,
+  SERVICE_AGENT_VERSION_REPO: serviceAgentVersionRepoNameUtils,
+  SERVICE_AGENT_VERSION_CHAIN: serviceAgentVersionChainNameUtils,
+};
 
 type IEnrollmentReply = Promise<IRpcEnvelope<boolean, IZerospinErrorJson>>;
 
@@ -27,15 +84,11 @@ const advanceEnrollment = Effect.fn('AgentWorker.advanceEnrollment')(
     projection: ReturnType<
       typeof getAggregateAgentVersionRepo | typeof getServiceAgentVersionRepo
     >;
-    owner: ReturnType<
-      typeof getAggregateVersionRepo | typeof getServiceVersionRepo
-    >;
+    owner: Effect.Effect<IPageSource, IAnyError>;
     history: ReturnType<
       typeof getAggregateAgentVersionChain | typeof getServiceAgentVersionChain
     >;
-    source: ReturnType<
-      typeof getAggregateVersionChain | typeof getServiceVersionChain
-    >;
+    source: Effect.Effect<IEnrollmentChain, IAnyError>;
   }) {
     const projection = yield* props.projection;
     const progress = yield* Effect.promise(() =>
@@ -70,6 +123,74 @@ const advanceEnrollment = Effect.fn('AgentWorker.advanceEnrollment')(
 );
 
 export class AgentEnrollmentWorker extends WorkerEntrypoint<Cloudflare.Env> {
+  protected get hostedRelease(): IHostedAgentRelease {
+    throw new Error('Hosted Agent requires its compiled release');
+  }
+
+  getHostedReleaseIdentity() {
+    return getHostedReleaseIdentity(this.hostedRelease);
+  }
+
+  #requireAddress(key: Readonly<Record<string, unknown>>, node = false) {
+    const release = this.hostedRelease;
+    const ownerMatches =
+      'serviceName' in release
+        ? key.serviceName === release.serviceName &&
+          (node || key.serviceVersion === release.serviceVersion)
+        : key.aggregateName === release.aggregateName &&
+          (node || key.aggregateVersion === release.aggregateVersion);
+    if (
+      key.systemId !== getInstanceSystemId() ||
+      !ownerMatches ||
+      key.agentName !== release.agentName ||
+      (!node && key.agentVersion !== release.agentVersion)
+    ) {
+      throw new Error('Hosted Agent address mismatch');
+    }
+  }
+
+  async openHostedAgentRepo(
+    namespace: keyof typeof hostedAgentNamespaces,
+    name: string,
+  ) {
+    if (!Object.hasOwn(hostedAgentNamespaces, namespace)) {
+      throw new Error('Unknown Agent Repo namespace');
+    }
+    const address: Effect.Effect<
+      Readonly<Record<string, unknown>>,
+      IAnyError
+    > = hostedAgentNamespaces[namespace].parseName(name);
+    const key = await Effect.runPromise(address);
+    this.#requireAddress(key, namespace.endsWith('_NODE_REPO'));
+    return this.env[namespace].getByName(name);
+  }
+
+  async openAggregateAgentProjection(
+    source: Omit<IAggregateKey, keyof IAgent>,
+    agent: IAgent,
+  ) {
+    const key = Schema.decodeUnknownSync(AggregateAgentProjectionKeySchema)(
+      { ...source, ...agent },
+      { onExcessProperty: 'error' },
+    );
+    this.#requireAddress(key);
+    const repo = await Effect.runPromise(getAggregateAgentVersionRepo({ key }));
+    return await repo.agentVersionChainFanoutSubscriber(source);
+  }
+
+  async openServiceAgentProjection(
+    source: Omit<IServiceKey, keyof IAgent>,
+    agent: IAgent,
+  ) {
+    const key = Schema.decodeUnknownSync(ServiceAgentProjectionKeySchema)(
+      { ...source, ...agent },
+      { onExcessProperty: 'error' },
+    );
+    this.#requireAddress(key);
+    const repo = await Effect.runPromise(getServiceAgentVersionRepo({ key }));
+    return await repo.agentVersionRepoFanoutSubscriber(source);
+  }
+
   override fetch(): Response {
     return new Response(null, { status: 404 });
   }
@@ -77,14 +198,26 @@ export class AgentEnrollmentWorker extends WorkerEntrypoint<Cloudflare.Env> {
   advanceAggregateAgentEnrollment(
     key: typeof AggregateAgentProjectionKeySchema.Type,
   ): IEnrollmentReply {
+    const issuer = this.env.ZEROSPIN_AGENT_OWNER;
+    if (issuer) this.#requireAddress(key);
     return Effect.runPromise(
       makeWorkerRpcEnvelope(
         advanceEnrollment({
           agent: key,
           projection: getAggregateAgentVersionRepo({ key }),
-          owner: getAggregateVersionRepo({ key }),
+          owner: issuer
+            ? Effect.promise(async () => {
+                using owner = await issuer.openOwner();
+                return await owner.getAggregateVersionRepo(key);
+              })
+            : getAggregateVersionRepo({ key }),
           history: getAggregateAgentVersionChain({ key }),
-          source: getAggregateVersionChain({ key }),
+          source: issuer
+            ? Effect.promise(async () => {
+                using owner = await issuer.openOwner();
+                return await owner.getAggregateVersionChain(key);
+              })
+            : getAggregateVersionChain({ key }),
         }),
       ),
     );
@@ -93,14 +226,26 @@ export class AgentEnrollmentWorker extends WorkerEntrypoint<Cloudflare.Env> {
   advanceServiceAgentEnrollment(
     key: typeof ServiceAgentProjectionKeySchema.Type,
   ): IEnrollmentReply {
+    const issuer = this.env.ZEROSPIN_AGENT_OWNER;
+    if (issuer) this.#requireAddress(key);
     return Effect.runPromise(
       makeWorkerRpcEnvelope(
         advanceEnrollment({
           agent: key,
           projection: getServiceAgentVersionRepo({ key }),
-          owner: getServiceVersionRepo({ key }),
+          owner: issuer
+            ? Effect.promise(async () => {
+                using owner = await issuer.openOwner();
+                return await owner.getServiceVersionRepo(key);
+              })
+            : getServiceVersionRepo({ key }),
           history: getServiceAgentVersionChain({ key }),
-          source: getServiceVersionChain({ key }),
+          source: issuer
+            ? Effect.promise(async () => {
+                using owner = await issuer.openOwner();
+                return await owner.getServiceVersionChain(key);
+              })
+            : getServiceVersionChain({ key }),
         }),
       ),
     );

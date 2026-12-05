@@ -5,7 +5,7 @@ import { accountV1 } from '../aggregate-time/accountV1.ts';
 import { accountV2 } from '../aggregate-time/accountV2.ts';
 
 export const system = makeSystem({
-  name: 'servicePublication',
+  name: 'service-publication',
   aggregates: { account: { releases: { 1: accountV1, 2: accountV2 } } },
   services: {},
 });

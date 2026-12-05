@@ -26,9 +26,10 @@ import {
   type IAnyError,
   type IZerospinErrorJson,
 } from '@zerospin/error';
-import { DurableObject } from 'cloudflare:workers';
+import { DurableObject, env } from 'cloudflare:workers';
 import { eq, sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
+import * as Exit from 'effect/Exit';
 import type * as ManagedRuntime from 'effect/ManagedRuntime';
 import * as Schema from 'effect/Schema';
 import { isEqual, mapValues } from 'es-toolkit';
@@ -61,13 +62,25 @@ import {
 import { getAcceptedSystemSpec } from './getAcceptedSystemSpec/getAcceptedSystemSpec.js';
 import { getAggregateIds } from './getAggregateIds/getAggregateIds.js';
 import { getExecutableOwnerSpec } from './getExecutableOwnerSpec/getExecutableOwnerSpec.js';
+import { getHostedSystemSpec } from './getHostedSystemSpec/getHostedSystemSpec.js';
 import { getRepoRegistrations } from './getRepoRegistrations/getRepoRegistrations.js';
 import { handleFetch } from './handleFetch/handleFetch.js';
 import { makeFetchFailureResponse } from './handleFetch/makeFetchFailureResponse.js';
 import { hasAggregate } from './hasAggregate/hasAggregate.js';
+import {
+  hasHostedPin,
+  readHostedPins,
+  HostedReleaseRequestSchema,
+  type IHostedReleaseScope,
+} from './hostedCatalog.js';
+import {
+  decodeHostedDeployment,
+  hostedDeployment,
+} from './hostedDeployment/hostedDeployment.js';
 import { initialize, initializeOwners } from './initialize/initialize.js';
 import {
   hasPendingAgentRetirements,
+  retireAgentProducers,
   retireAgentSubscriptions,
 } from './initialize/retireAgents.js';
 import {
@@ -75,6 +88,7 @@ import {
   SYSTEM_REPO_PREFLIGHT_PREFIX,
 } from './preflightAcceptedSystemSpec.js';
 import { registerAggregate } from './registerAggregate/registerAggregate.js';
+import { registerHostedRepo } from './registerHostedRepo/registerHostedRepo.js';
 import { registerRepo } from './registerRepo/registerRepo.js';
 import { readAcceptedSystemSpecs } from './registerSystemSpec/readAcceptedSystemSpecs.js';
 import { registerSystemSpec } from './registerSystemSpec/registerSystemSpec.js';
@@ -134,6 +148,12 @@ const acceptedSystemSpecSelection = Schema.Union([
   OwnerReleaseIdentitySchema.fields.specHash,
   OwnerReleaseSchema,
 ]);
+
+interface IHostedReadIdentity {
+  credential: string;
+  scope: IHostedReleaseScope;
+  versionId: string;
+}
 
 function decodeReleaseUseRegistration(input: IReleaseUseRegistration) {
   return Schema.decodeUnknownEffect(ReleaseUseRegistration)(input, {
@@ -318,7 +338,9 @@ const SystemRepoBase: ReturnType<
         preflightAcceptedSystemSpec({
           db,
           kv: storage.kv,
-          candidate: readExecutingSystemSpec,
+          candidate: env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY
+            ? undefined
+            : readExecutingSystemSpec,
           hasAggregateBranchStorage:
             storage.kv.get(AGGREGATE_BRANCH_STORAGE_KEY) === true,
           hasServiceBranchStorage:
@@ -362,6 +384,40 @@ export class SystemRepo extends SystemRepoBase {
         if (!hasPendingAgentRetirements(this.db)) {
           yield* this.recoveryRegistry.release('retireAgentSubscriptions');
         }
+      }),
+    );
+    this.recoveryRegistry.register(
+      'recoverHostedDeployment',
+      Effect.gen({ self: this }, function* () {
+        const markers = this.ctx.storage.kv.list<{
+          attemptId: string;
+          acceptanceOrder: number;
+          hash: string;
+          retryAt?: number;
+        }>({ prefix: 'hosted-recovery:' });
+        const due = Array.from(markers);
+        if (due.length)
+          yield* this.recoveryRegistry.hold('recoverHostedDeployment');
+        const outcomes = yield* Effect.forEach(due, ([key, marker]) =>
+          Effect.exit(
+            Effect.gen({ self: this }, function* () {
+              if ((marker.retryAt ?? 0) > Date.now()) return;
+              yield* Effect.promise(() =>
+                this.env.ZEROSPIN_HOSTED_INSTANCE_ROUTING!.recoverHostedDeployment(
+                  marker,
+                ),
+              );
+              this.ctx.storage.kv.delete(key);
+            }),
+          ),
+        );
+        yield* Exit.asVoidAll(outcomes);
+        if (
+          !Array.from(
+            this.ctx.storage.kv.list({ prefix: 'hosted-recovery:', limit: 1 }),
+          ).length
+        )
+          yield* this.recoveryRegistry.release('recoverHostedDeployment');
       }),
     );
     const scheduleAcceptedOwners = initializeOwners({
@@ -484,6 +540,36 @@ export class SystemRepo extends SystemRepoBase {
     );
   }
 
+  /** Only the private Instance entrypoint can attest the provider state of a hosted deployment. */
+  async hostedDeployment(key: string, input: unknown) {
+    if (
+      !this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY ||
+      key !== this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY
+    ) {
+      throw new Error('hosted-deployment-unauthorized');
+    }
+    const command = decodeHostedDeployment(input);
+    if (
+      (command.action === 'begin' && command.recover) ||
+      command.action === 'rejectLive' ||
+      command.action === 'rejectWrite'
+    ) {
+      await runWorkerPromise(
+        this.recoveryRegistry.hold('recoverHostedDeployment'),
+      );
+    }
+    return hostedDeployment({
+      command,
+      db: this.db,
+      kv: this.ctx.storage.kv,
+      systemId: this.key.systemId,
+      scheduleRecovery: () =>
+        runWorkerPromise(this.recoveryRegistry.hold('initializeOwners')),
+      retireProducers: () =>
+        runWorkerPromise(retireAgentProducers(this.db, this.key.systemId)),
+    });
+  }
+
   /** Register the candidate declaration and verified owner pins together. */
   async registerSystemSpec(props: {
     spec: ISystemSpec;
@@ -491,6 +577,9 @@ export class SystemRepo extends SystemRepoBase {
   }) {
     if (this.env.ZEROSPIN_DEPLOYMENT_BOOTSTRAP === true) {
       await this.awaitStartup();
+    }
+    if (this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY) {
+      throw new Error('Hosted registration requires an ordered deployment');
     }
     const { spec, ownerReleases = [] } = props;
     return this.ctx.blockConcurrencyWhile(() =>
@@ -508,10 +597,53 @@ export class SystemRepo extends SystemRepoBase {
     );
   }
 
-  registerReleaseUse(input: IReleaseUseRegistration) {
+  #checkHostedReadOwner = Effect.fn('SystemRepo.checkHostedReadOwner')(
+    function* (
+      this: SystemRepo,
+      hosted: IHostedReadIdentity,
+      registration: IReleaseUseRegistration,
+    ) {
+      if (
+        !this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY ||
+        hosted.credential !== this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY
+      ) {
+        return yield* makeZerospinError('release-use-registration-invalid');
+      }
+      const { scope, versionId } = hosted;
+      if (
+        !Schema.is(HostedReleaseRequestSchema)({ scope, versionId }) ||
+        !isEqual(scope.release, registration.release) ||
+        registration.repoType === 'AggregateChain' ||
+        registration.repoType === 'ServiceChain'
+      ) {
+        return yield* makeZerospinError('release-use-registration-invalid');
+      }
+      // A retained release can finish a read after a later deployment omits it.
+      const snapshot = yield* getAcceptedSystemSpec({
+        db: this.db,
+        selection: registration.release,
+      });
+      if (
+        !snapshot ||
+        !hasHostedPin(
+          scope,
+          versionId,
+          readHostedPins(this.ctx.storage.kv, snapshot.hash),
+        )
+      ) {
+        return yield* makeZerospinError('release-use-registration-invalid');
+      }
+    }.bind(this),
+  );
+
+  registerReleaseUse(
+    input: IReleaseUseRegistration,
+    hosted?: IHostedReadIdentity,
+  ) {
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         const registration = yield* decodeReleaseUseRegistration(input);
+        if (hosted) yield* this.#checkHostedReadOwner(hosted, registration);
         if (
           !(yield* matchesReleaseUseOwner(
             this.env,
@@ -533,10 +665,14 @@ export class SystemRepo extends SystemRepoBase {
     );
   }
 
-  releaseReleaseUse(input: IReleaseUseRegistration) {
+  releaseReleaseUse(
+    input: IReleaseUseRegistration,
+    hosted?: IHostedReadIdentity,
+  ) {
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         const registration = yield* decodeReleaseUseRegistration(input);
+        if (hosted) yield* this.#checkHostedReadOwner(hosted, registration);
         // Chains keep using their acknowledged grant until inspectReleaseWork
         // fences that generation. Only pinned reads end by explicit release.
         if (
@@ -884,6 +1020,43 @@ export class SystemRepo extends SystemRepoBase {
         kv: this.ctx.storage.kv,
         release,
       }).pipe(makeWorkerRpcEnvelope),
+    );
+  }
+
+  registerHostedRepo(
+    credential: string,
+    scope: unknown,
+    registration: unknown,
+    versionId: unknown,
+  ) {
+    if (
+      !this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY ||
+      credential !== this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY
+    ) {
+      throw new Error('Unrecognized hosted registration issuer');
+    }
+    return runWorkerPromise(
+      makeWorkerRpcEnvelope(
+        registerHostedRepo(this.db, this.ctx.storage.kv, this.key.systemId, {
+          scope,
+          registration,
+          versionId,
+        }),
+      ),
+    );
+  }
+
+  getHostedSystemSpec(credential: string, scope: unknown, versionId: unknown) {
+    if (
+      !this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY ||
+      credential !== this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY
+    ) {
+      throw new Error('Unrecognized hosted registration issuer');
+    }
+    return runWorkerPromise(
+      makeWorkerRpcEnvelope(
+        getHostedSystemSpec(this.db, this.ctx.storage.kv, { scope, versionId }),
+      ),
     );
   }
 

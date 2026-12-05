@@ -213,7 +213,7 @@ it('requires exact operation branches and accepts replay-only contract inventory
   });
   const spec = makeSystemSpec({
     system: makeSystem({
-      name: 'operationInventory',
+      name: 'operation-inventory',
       aggregates: { sender: { releases: { 1: origin, 2: successor } } },
       services: {
         destination: {
@@ -1406,7 +1406,7 @@ describe('Fresh harness commands', () => {
           },
         );
         const service = makeServiceRelease(
-          defineService({ name: 'stagingService' }),
+          defineService({ name: 'staging-service' }),
           {
             version: 1,
             models: {},
@@ -1417,7 +1417,7 @@ describe('Fresh harness commands', () => {
           name: 'staging',
           aggregates: { staging: { releases: { 1: aggregate } } },
           services: {
-            stagingService: { releases: { 1: service } },
+            'staging-service': { releases: { 1: service } },
           },
         });
         const harness = yield* makeSystemHarness({ system });
@@ -1437,7 +1437,7 @@ describe('Fresh harness commands', () => {
         yield* harness.push({
           ...base,
           id: 'cmd_default_service',
-          serviceName: 'stagingService',
+          serviceName: 'staging-service',
           serviceVersion: 1,
         });
         const decoded = { label: 'untitled', weight: 1, details: { count: 1 } };
@@ -1503,7 +1503,7 @@ describe('Fresh harness commands', () => {
               ...base,
               payload: invalidPayload,
               id: 'cmd_direct_service',
-              serviceName: 'stagingService',
+              serviceName: 'staging-service',
               serviceVersion: 1,
             },
           }),

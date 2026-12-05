@@ -35,6 +35,16 @@ export function makePinnedReads(owner: IPinnedReadRegistration) {
       catalog: IPinnedReadsCatalog,
     ) => Promise<IRpcEnvelope<void, IZerospinErrorJson>>,
   ) {
+    const installation = env.ZEROSPIN_HOSTED_REGISTRATION;
+    if (installation) {
+      const versionId = env.ZEROSPIN_VERSION_METADATA?.id ?? '';
+      return call({
+        registerReleaseUse: registration =>
+          installation.registerReleaseUse(registration, versionId),
+        releaseReleaseUse: registration =>
+          installation.releaseReleaseUse(registration, versionId),
+      });
+    }
     const issuer = env.ZEROSPIN_HOSTED_RELEASE_RPC;
     if (issuer !== undefined && owner.repoType === 'ServiceVersionRepo') {
       using rpc = await issuer.getReleaseRpc();

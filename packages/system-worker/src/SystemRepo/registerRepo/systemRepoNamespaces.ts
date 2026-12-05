@@ -54,6 +54,7 @@ declare global {
         ): Pick<
           SystemRepo,
           | 'fetch'
+          | 'hostedDeployment'
           | 'initialize'
           | 'preflightDeployment'
           | 'registerSystemSpec'
@@ -73,6 +74,8 @@ declare global {
           | 'getSelectedAggregateAgentInstallations'
           | 'hasOrdinaryContinuationStorage'
           | 'createSessionWebSocketTicket'
+          | 'registerHostedRepo'
+          | 'getHostedSystemSpec'
           | 'registerRepo'
           | 'registerReleaseUse'
           | 'releaseReleaseUse'

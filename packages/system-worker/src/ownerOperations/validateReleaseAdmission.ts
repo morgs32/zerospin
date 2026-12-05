@@ -28,6 +28,7 @@ import { readAuthoredWorkerConfig } from '../workerConfiguration/workerConfigura
 
 import { checkAdmissionGrant } from './admissionGrant.js';
 import { getEmittingSystemSpec } from './getEmittingSystemSpec.js';
+import { acquireHostedOwner } from './hostedInstanceRouting.js';
 import { validateSubmittedPayload } from './validateSubmittedPayload.js';
 import './ownerReleaseWorkerBindings.js';
 
@@ -129,10 +130,11 @@ export const validateReleaseAdmission = Effect.fn('validateReleaseAdmission')(
           serviceVersion: command.serviceVersion,
         };
     const registered = yield* getEmittingSystemSpec(release);
-    const worker = env[getOwnerReleaseBindingName(release)];
+    const hosted = yield* acquireHostedOwner(release);
+    const worker = hosted ?? env[getOwnerReleaseBindingName(release)];
     const serviceWorker = env.ZEROSPIN_HOSTED_SERVICE_DISPATCH ?? worker;
     // A staged executor can already answer RPC while its release is still unpublished.
-    if (!aggregate && env.ZEROSPIN_HOSTED_SERVICE_DISPATCH) {
+    if (hosted || (!aggregate && env.ZEROSPIN_HOSTED_SERVICE_DISPATCH)) {
       yield* checkAdmissionGrant(command, registered);
     }
     const validate = aggregate
@@ -185,4 +187,5 @@ export const validateReleaseAdmission = Effect.fn('validateReleaseAdmission')(
     yield* readRpcEnvelope(result);
     return registered;
   },
+  Effect.scoped,
 );

@@ -18,7 +18,7 @@ import * as ManagedRuntime from 'effect/ManagedRuntime';
 import { isEqual } from 'es-toolkit';
 
 export type IOwnerReleaseWorkerConfig = {
-  systemSpecHash: string;
+  systemSpecHash: string | undefined;
   systemName: string;
   telemetry?: ITelemetryConfig;
 };

@@ -8,7 +8,7 @@ const reservationQueries = makeQueryDbVersion({ models: { reservation } });
 export const projectionReader = makeServiceAgentRelease({
   serviceName: 'reservations',
   serviceVersion: 1,
-  agentName: 'projectionReader',
+  agentName: 'projection-reader',
   agentVersion: 1,
   db: reservationQueries,
   contracts: {},

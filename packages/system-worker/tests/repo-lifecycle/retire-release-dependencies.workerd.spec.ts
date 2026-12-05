@@ -1,11 +1,16 @@
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
-import { reset } from 'cloudflare:test';
+import { reset, runInDurableObject } from 'cloudflare:test';
 import { env, exports } from 'cloudflare:workers';
 import { afterEach, expect, it, vi } from 'vitest';
 
+import { getHostedReleases } from '../../src/hostedBundleManifest.ts';
 import { ServiceChain } from '../../src/ServiceChain/ServiceChain.ts';
+import {
+  decodeHostedDeployment,
+  hostedDeployment,
+} from '../../src/SystemRepo/hostedDeployment/hostedDeployment.ts';
 import { reservationsV1 } from '../native-system-api/reservationsV1.ts';
 
 import { accountV1 } from './accountV1.ts';
@@ -199,6 +204,55 @@ it('rejects an extension whose destination retires between deployment preflight 
   expect((await catalog.getAcceptedSystemSpec()).result).toMatchObject({
     _tag: 'Success',
     success: { hash: original.hash },
+  });
+});
+
+it('keeps a pending hosted cutover’s dependencies executable and rejects a retired dependency before cutover', async () => {
+  const catalog = exports.SystemRepo.getByName('system');
+  expect(
+    (await catalog.registerSystemSpec({ spec: original })).result._tag,
+  ).toBe('Success');
+  const modules = getHostedReleases(withBookings).map(release => ({
+    release,
+    buildSha256: 'a'.repeat(64),
+  }));
+  await runInDurableObject(catalog, async (instance, state) => {
+    const execute = (input: unknown) =>
+      hostedDeployment({
+        command: decodeHostedDeployment(input),
+        db: instance.db,
+        kv: state.storage.kv,
+        systemId: getInstanceSystemId(),
+        scheduleRecovery: async () => {},
+        retireProducers: async () => {},
+      });
+    const attempt = { attemptId: crypto.randomUUID(), acceptanceOrder: 1 };
+    const candidate = { spec: withBookings, modules };
+    expect(
+      await execute({ ...attempt, action: 'begin', ...candidate }),
+    ).toEqual({ status: 'ready' });
+    expect((await instance.retireRelease(reservations)).result).toEqual(
+      blockedByBooking,
+    );
+    const writeId = crypto.randomUUID();
+    await execute({
+      ...attempt,
+      action: 'claimWrite',
+      writeId,
+      revision: null,
+      release: bookings,
+    });
+    await execute({ ...attempt, action: 'rejectWrite', writeId });
+    await execute({ ...attempt, action: 'abort', pins: [] });
+    expect((await instance.retireRelease(reservations)).result).toMatchObject({
+      success: { status: 'retired' },
+    });
+    const retry = { attemptId: crypto.randomUUID(), acceptanceOrder: 2 };
+    const before = Array.from(state.storage.kv.list());
+    await expect(
+      execute({ ...retry, action: 'inspect', ...candidate }),
+    ).rejects.toThrow(/requires retired Service reservations@1/);
+    expect(Array.from(state.storage.kv.list())).toEqual(before);
   });
 });
 

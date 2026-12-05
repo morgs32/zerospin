@@ -12,6 +12,7 @@ import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import { isEqual, mapValues, uniqWith } from 'es-toolkit';
 
+import { pendingHostedCutoverKey } from '../hostedAgentWakeGate.js';
 import { readAcceptedSystemSpecs } from '../registerSystemSpec/readAcceptedSystemSpecs.js';
 import type { systemRepoDbConfig } from '../systemRepoDbConfig.js';
 
@@ -64,8 +65,17 @@ export const readExecutableReleaseDependencies = Effect.fn(
   release: IOwnerRelease,
 ) {
   const { retained } = yield* readAcceptedSystemSpecs(db);
+  // A verified cutover may already have paused Agents or started provider writes.
+  // Keep its dependencies executable until the Instance commits or aborts it.
+  const pending = kv.get<{
+    intent: { spec: ISystemSpec };
+    displaced?: { intent: { spec: ISystemSpec } };
+  }>(pendingHostedCutoverKey);
+  const specs = [...retained];
+  if (pending) specs.push(pending.intent.spec);
+  if (pending?.displaced) specs.push(pending.displaced.intent.spec);
   const blockers: IExecutableReleaseDependency[] = [];
-  for (const dependency of executableReleaseDependencies(retained, kv)) {
+  for (const dependency of executableReleaseDependencies(specs, kv)) {
     if (isEqual(dependency.release, release)) blockers.push(dependency);
   }
   return uniqWith(blockers, isEqual);

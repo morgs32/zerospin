@@ -129,7 +129,7 @@ describe('Receipt delivery', () => {
         },
       );
       const release = makeServiceRelease(
-        defineService({ name: 'nativeCodecs' }),
+        defineService({ name: 'native-codecs' }),
         {
           version: 1,
           models: {},
@@ -137,9 +137,9 @@ describe('Receipt delivery', () => {
         },
       );
       const system = makeSystem({
-        name: 'nativeCodecs',
+        name: 'native-codecs',
         aggregates: {},
-        services: { nativeCodecs: { releases: { 1: release } } },
+        services: { 'native-codecs': { releases: { 1: release } } },
       });
       const { readDb } = yield* openTestDb({});
       expect(
@@ -150,7 +150,7 @@ describe('Receipt delivery', () => {
             commandName: contract.commandName,
             contractVersion: contract.version,
             payload: {},
-            serviceName: 'nativeCodecs',
+            serviceName: 'native-codecs',
             serviceVersion: 1,
           },
           claims: null,
@@ -268,7 +268,7 @@ describe('Receipt delivery', () => {
       });
       const spec = makeSystemSpec({
         system: makeSystem({
-          name: 'receiptGrants',
+          name: 'receipt-grants',
           aggregates: {},
           services: {
             receipts: {
@@ -413,7 +413,7 @@ describe('Receipt delivery', () => {
       });
       const spec = makeSystemSpec({
         system: makeSystem({
-          name: 'receiptGrants',
+          name: 'receipt-grants',
           aggregates: {},
           services: {
             receipts: {
@@ -899,7 +899,7 @@ describe('Shared ordinary program optimism', () => {
 
 describe('Exact command destination registration', () => {
   it('binds same-owner commands and refuses lookalike owners, contracts, and absent versions', () => {
-    const owner = defineService({ name: 'receiptBindings' });
+    const owner = defineService({ name: 'receipt-bindings' });
     const child = makeServiceContractRelease(defineServiceContract('child'), {
       version: 1,
       payload: {},
@@ -933,12 +933,12 @@ describe('Exact command destination registration', () => {
         name: 'receipts',
         aggregates: {},
         services: {
-          receiptBindings: { releases: { 1: release } },
+          'receipt-bindings': { releases: { 1: release } },
         },
       }),
     ).not.toThrow();
     const lookalikeOwner = makeServiceRelease(
-      defineService({ name: 'receiptBindings' }),
+      defineService({ name: 'receipt-bindings' }),
       { version: 1, models: {}, system: contracts },
     );
     expect(() =>
@@ -946,7 +946,7 @@ describe('Exact command destination registration', () => {
         name: 'receipts',
         aggregates: {},
         services: {
-          receiptBindings: { releases: { 1: lookalikeOwner } },
+          'receipt-bindings': { releases: { 1: lookalikeOwner } },
         },
       }),
     ).toThrow(/exact claims-free ordinary contract/i);
@@ -965,7 +965,7 @@ describe('Exact command destination registration', () => {
         name: 'receipts',
         aggregates: {},
         services: {
-          receiptBindings: { releases: { 1: conflictingGrant } },
+          'receipt-bindings': { releases: { 1: conflictingGrant } },
         },
       }),
     ).toThrow(/conflicting canonical contract child/i);
@@ -979,7 +979,7 @@ describe('Exact command destination registration', () => {
         name: 'receipts',
         aggregates: {},
         services: {
-          receiptBindings: { releases: { 1: lookalikeContract } },
+          'receipt-bindings': { releases: { 1: lookalikeContract } },
         },
       }),
     ).toThrow(/exact claims-free ordinary contract/i);
@@ -993,7 +993,7 @@ describe('Exact command destination registration', () => {
         name: 'receipts',
         aggregates: {},
         services: {
-          receiptBindings: { releases: { 2: wrongVersion } },
+          'receipt-bindings': { releases: { 2: wrongVersion } },
         },
       }),
     ).toThrow();

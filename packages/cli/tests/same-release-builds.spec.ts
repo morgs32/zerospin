@@ -290,7 +290,7 @@ it('retains a live Service build for in-flight work while queued work starts on 
     import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
     import { inventory, reservations, reservation, hold } from 'original-artifact';
     const spec = sdk.makeSystemSpec({ system: sdk.makeSystem({
-      name: 'compatiblePatch', aggregates: {}, services: {
+      name: 'compatible-patch', aggregates: {}, services: {
         reservations: { releases: { 1: reservations }},
         inventory: { releases: { 1: inventory }},
       },

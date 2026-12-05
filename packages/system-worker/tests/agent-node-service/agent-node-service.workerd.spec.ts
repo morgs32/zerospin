@@ -2,7 +2,12 @@ import { ServiceAgentNodeRepo } from '@zerospin/agent-worker/AgentNodeRepos';
 import { makeAgentCommandRef } from '@zerospin/core/agent/makeAgentCommandRef';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
-import { evictDurableObject, reset, runInDurableObject } from 'cloudflare:test';
+import {
+  createExecutionContext,
+  evictDurableObject,
+  reset,
+  runInDurableObject,
+} from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { sql } from 'drizzle-orm';
 import * as Cause from 'effect/Cause';
@@ -12,6 +17,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { makeRecoveryRegistry } from '../../src/makeRecoveryRegistry/makeRecoveryRegistry.ts';
 import { getServiceVersionChain } from '../../src/ownerOperations/releaseRepoNamespaces.ts';
+import { AgentEnrollmentWorker } from '../../src/projection/AgentEnrollmentWorker.ts';
 import { ServiceAgentVersionChain } from '../../src/ServiceAgentVersionChain/ServiceAgentVersionChain.ts';
 import { serviceAgentVersionChainNameUtils } from '../../src/ServiceAgentVersionChain/serviceAgentVersionChainName.ts';
 import { serviceAgentVersionRepoNameUtils } from '../../src/ServiceAgentVersionRepo/serviceAgentVersionRepoName.ts';
@@ -40,16 +46,16 @@ const rootControl = 'service-agent-test/';
 const admissionFault = rootControl + 'admission-fault';
 const ownerKey = {
   systemId: getInstanceSystemId(),
-  serviceName: 'agentReservations',
+  serviceName: 'agent-reservations',
   serviceVersion: 1,
 };
 const now = Date.UTC(2030, 0, 1);
 const node = () =>
   env.SERVICE_AGENT_NODE_REPO.getByName(
-    `sanr_${getInstanceSystemId()}/agentReservations/serviceExpiry`,
+    `sanr_${getInstanceSystemId()}/agent-reservations/service-expiry`,
   );
 const source = () =>
-  env.SERVICE_CHAIN.getByName(`sc_${getInstanceSystemId()}/agentReservations`);
+  env.SERVICE_CHAIN.getByName(`sc_${getInstanceSystemId()}/agent-reservations`);
 async function awaitOwnerCommandResult(serviceIndex: number) {
   const repo = await Effect.runPromise(
     getServiceVersionRepo({ key: ownerKey }),
@@ -61,7 +67,7 @@ beforeEach(async () => {
   await reset();
   resetServiceExpirySelectorState();
   Reflect.set(
-    system.serviceAgents.agentReservations.serviceExpiry,
+    system.serviceAgents['agent-reservations']['service-expiry'],
     'active',
     1,
   );
@@ -81,12 +87,44 @@ afterEach(async () => {
   vi.restoreAllMocks();
   resetServiceExpirySelectorState();
   Reflect.set(
-    system.serviceAgents.agentReservations.serviceExpiry,
+    system.serviceAgents['agent-reservations']['service-expiry'],
     'active',
     1,
   );
   await reset();
 });
+it('opens only the bound hosted Agent namespace and projection', async () => {
+  const agent = { agentName: 'service-expiry', agentVersion: 1 };
+  class ReservationsWorker extends AgentEnrollmentWorker {
+    protected override get hostedRelease() {
+      return {
+        ...agent,
+        serviceName: ownerKey.serviceName,
+        serviceVersion: ownerKey.serviceVersion,
+      };
+    }
+  }
+  const worker = new ReservationsWorker(createExecutionContext(), env);
+  const name = Effect.runSync(
+    serviceAgentVersionRepoNameUtils.makeName({ ...ownerKey, ...agent }),
+  );
+  const repo = await worker.openHostedAgentRepo(
+    'SERVICE_AGENT_VERSION_REPO',
+    name,
+  );
+  expect((await repo.awaitStartup()).result._tag).toBe('Success');
+  await worker.openServiceAgentProjection(ownerKey, agent);
+  await expect(
+    worker.openServiceAgentProjection(ownerKey, { ...agent, agentVersion: 2 }),
+  ).rejects.toThrow('Hosted Agent address mismatch');
+  await expect(
+    worker.openHostedAgentRepo(
+      'SERVICE_AGENT_VERSION_REPO',
+      name.replace('service-expiry', 'other'),
+    ),
+  ).rejects.toThrow('Hosted Agent address mismatch');
+});
+
 function rootInputRecords(kind: 'admission' | 'registration') {
   return env.BUCKET.list({ prefix: rootControl + kind + '/' });
 }
@@ -115,13 +153,13 @@ async function firstAdmission() {
 
 function projection() {
   const agentVersion =
-    system.serviceAgents.agentReservations.serviceExpiry.active;
+    system.serviceAgents['agent-reservations']['service-expiry'].active;
   if (agentVersion === undefined) throw new Error('No selected Agent');
   return env.SERVICE_AGENT_VERSION_REPO.getByName(
     Effect.runSync(
       serviceAgentVersionRepoNameUtils.makeName({
         ...ownerKey,
-        agentName: 'serviceExpiry',
+        agentName: 'service-expiry',
         agentVersion,
       }),
     ),
@@ -181,7 +219,7 @@ async function invoke(
   const admitted = await source().admitFromServiceChain({
     source: {
       systemId: getInstanceSystemId(),
-      serviceName: 'agentReservations',
+      serviceName: 'agent-reservations',
     },
     position: { sourceIndex: index, operationIndex: 0 },
     command: {
@@ -189,7 +227,7 @@ async function invoke(
       commandName,
       contractVersion: 1,
       payload: JSON.stringify(payload),
-      serviceName: 'agentReservations',
+      serviceName: 'agent-reservations',
       serviceVersion: 1,
       kind: 'system',
     },
@@ -216,6 +254,80 @@ async function alarm() {
     ),
   );
 }
+
+it('rearms a paused hosted wake on a warm Node, then checks the reservation and admits it only once', async () => {
+  await change('arv_1', now + 1000);
+  await initialize();
+  vi.mocked(Date.now).mockReturnValue(now + 1000);
+  await runInDurableObject(node(), async (instance, ctx) => {
+    const before = await ctx.storage.getAlarm();
+    const services = env as unknown as Record<string, unknown>;
+    const previous = services.ZEROSPIN_HOSTED_REGISTRATION;
+    const metadata = services.ZEROSPIN_VERSION_METADATA;
+    try {
+      services.ZEROSPIN_VERSION_METADATA = { id: 'v1' };
+      services.ZEROSPIN_HOSTED_REGISTRATION = {
+        registerRepo: async () => {
+          throw new Error('agent-node-deployment-pending');
+        },
+      };
+      await expect(instance.onAlarm()).rejects.toThrow();
+      expect(await ctx.storage.getAlarm()).toBeGreaterThan(Number(before));
+      expect(
+        instance.db.select().from(instance.schema.pendingAgentWakes).all(),
+      ).toHaveLength(1);
+    } finally {
+      if (previous === undefined) delete services.ZEROSPIN_HOSTED_REGISTRATION;
+      else services.ZEROSPIN_HOSTED_REGISTRATION = previous;
+      if (metadata === undefined) delete services.ZEROSPIN_VERSION_METADATA;
+      else services.ZEROSPIN_VERSION_METADATA = metadata;
+    }
+  });
+  expect((await rootInputRecords('admission')).objects).toHaveLength(0);
+  expect(await alarm()).toBe(true);
+  expect((await state()).wakes).toEqual([]);
+  expect((await rootInputRecords('admission')).objects).toHaveLength(1);
+});
+
+it('wakes the last selected hosted Node after eviction solely to stop', async () => {
+  await change('arv_1', now + 1000);
+  await initialize();
+  const repo = node();
+  await evictDurableObject(repo);
+  vi.mocked(Date.now).mockReturnValue(now + 1000);
+  const services = env as unknown as Record<string, unknown>;
+  const previous = services.ZEROSPIN_HOSTED_REGISTRATION;
+  const metadata = services.ZEROSPIN_VERSION_METADATA;
+  const systemId = ownerKey.systemId;
+  const priorSystemId = services.ZEROSPIN_SYSTEM_ID;
+  try {
+    services.ZEROSPIN_SYSTEM_ID = systemId;
+    services.ZEROSPIN_VERSION_METADATA = { id: 'last' };
+    services.ZEROSPIN_HOSTED_REGISTRATION = {
+      getInstanceSystemId: async () => systemId,
+      registerRepo: async () => ({
+        result: { _tag: 'Success', success: 1 },
+        telemetry: { spans: [], logs: [], links: [] },
+      }),
+    };
+    await repo.onAlarm();
+    const stopped = await state();
+    expect(stopped.initialization).toMatchObject({
+      agentVersion: 1,
+      status: 'stopped',
+    });
+    expect(stopped.wakes).toEqual([]);
+    expect(stopped.pending).toEqual([]);
+    expect((await rootInputRecords('admission')).objects).toHaveLength(0);
+  } finally {
+    if (priorSystemId === undefined) delete services.ZEROSPIN_SYSTEM_ID;
+    else services.ZEROSPIN_SYSTEM_ID = priorSystemId;
+    if (previous === undefined) delete services.ZEROSPIN_HOSTED_REGISTRATION;
+    else services.ZEROSPIN_HOSTED_REGISTRATION = previous;
+    if (metadata === undefined) delete services.ZEROSPIN_VERSION_METADATA;
+    else services.ZEROSPIN_VERSION_METADATA = metadata;
+  }
+});
 
 it('applies structured selection changes to the Agent view and wake schedule', async () => {
   const publication = vi.spyOn(
@@ -283,7 +395,7 @@ it('restores the 10:00 wake after a 9:59 recovery hold and admits the Service Ag
   });
   expect(admitted.command).toMatchObject({
     kind: 'agent',
-    agentName: 'serviceExpiry',
+    agentName: 'service-expiry',
     agentVersion: 1,
     serviceVersion: 1,
     commandName: 'expireServiceReservation',
@@ -341,7 +453,7 @@ it('completes Agent wake delivery through ServiceChain and the addressed owner r
       _tag: 'Success',
       success: {
         kind: 'agent',
-        agentName: 'serviceExpiry',
+        agentName: 'service-expiry',
         agentVersion: 1,
         serviceVersion: 1,
         commandName: 'expireServiceReservation',
@@ -359,9 +471,9 @@ it('completes Agent wake delivery through ServiceChain and the addressed owner r
 it('bounds pending Agent publications and resumes the offered page after Chain recovery', async () => {
   const key = {
     systemId: getInstanceSystemId(),
-    serviceName: 'agentReservations',
+    serviceName: 'agent-reservations',
     serviceVersion: 1,
-    agentName: 'serviceExpiry',
+    agentName: 'service-expiry',
     agentVersion: 1,
   };
   const repo = env.SERVICE_AGENT_VERSION_REPO.getByName(
@@ -748,8 +860,8 @@ it('preserves a pending wake on reopening the same declared release', async () =
 it.each(['replace', 'remove'] as const)(
   '%s abandons the old installation and fences delayed admissions',
   async transition => {
-    const registry = system.serviceAgents.agentReservations;
-    const declaration = registry.serviceExpiry;
+    const registry = system.serviceAgents['agent-reservations'];
+    const declaration = registry['service-expiry'];
     const systemRepo = env.SYSTEM_REPO.getByName('system');
     const deployedCatalog = env.AGENT_TEST_SYSTEM_REPO.getByName('system');
     const register = async () => {
@@ -767,7 +879,7 @@ it.each(['replace', 'remove'] as const)(
         _tag: 'Success',
         success: [],
       });
-      if (registry.serviceExpiry) {
+      if (registry['service-expiry']) {
         expect((await state()).initialization?.status).toBe('initializing');
         await finishScheduledInitialization();
       }
@@ -787,7 +899,7 @@ it.each(['replace', 'remove'] as const)(
     await clearRootInputs('admission');
     try {
       if (transition === 'remove') {
-        Reflect.deleteProperty(registry, 'serviceExpiry');
+        Reflect.deleteProperty(registry, 'service-expiry');
       } else {
         Reflect.set(declaration, 'active', 2);
       }
@@ -827,7 +939,7 @@ it.each(['replace', 'remove'] as const)(
         expect(await alarm()).toBe(true);
         expect(await readRootInputs<IAdmission>('admission')).toEqual([]);
         Reflect.set(declaration, 'active', 2);
-        Reflect.set(registry, 'serviceExpiry', declaration);
+        Reflect.set(registry, 'service-expiry', declaration);
         await register();
         await reconcile();
       } else {
@@ -877,7 +989,7 @@ it.each(['replace', 'remove'] as const)(
         expect(
           (
             await source().transitionAgentNodeProducer({
-              agentName: 'serviceExpiry',
+              agentName: 'service-expiry',
               agentVersion: 1,
               active,
             })
@@ -887,7 +999,7 @@ it.each(['replace', 'remove'] as const)(
       expect(
         (
           await source().transitionAgentNodeProducer({
-            agentName: 'serviceExpiry',
+            agentName: 'service-expiry',
             agentVersion: 2,
             active: true,
           })
@@ -901,7 +1013,7 @@ it.each(['replace', 'remove'] as const)(
       });
       expect((await state()).pending).toEqual([]);
     } finally {
-      Reflect.set(registry, 'serviceExpiry', declaration);
+      Reflect.set(registry, 'service-expiry', declaration);
       Reflect.set(declaration, 'active', 1);
     }
   },

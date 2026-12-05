@@ -42,8 +42,9 @@ import {
 } from '../makeOutboxQueue/makeOutboxQueue.js';
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { bindReleaseRepo } from '../ownerOperations/bindReleaseRepoNamespace.js';
-import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
 import { getEmittingSystemSpec } from '../ownerOperations/getEmittingSystemSpec.js';
+import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
+import { withHostedOwner } from '../ownerOperations/hostedInstanceRouting.js';
 import { getServiceVersionChain } from '../ownerOperations/releaseRepoNamespaces.js';
 import { runOwnerOperation } from '../ownerOperations/runOwnerOperation.js';
 import {
@@ -264,7 +265,9 @@ export class ServiceChain
           .makeName(key)
           .pipe(Effect.map(name => env.SERVICE_VERSION_REPO.getByName(name))),
       (bindingName, key) => env[bindingName]?.getServiceVersionRepo(key),
-      key => env.ZEROSPIN_HOSTED_SERVICE_DISPATCH?.getServiceVersionRepo(key),
+      key =>
+        env.ZEROSPIN_HOSTED_SERVICE_DISPATCH?.getServiceVersionRepo(key) ??
+        withHostedOwner(key, worker => worker.getServiceVersionRepo(key)),
     );
     this.recoveryRegistry.register(
       'initializeServiceBranches',
@@ -329,7 +332,10 @@ export class ServiceChain
     acknowledge: compactServiceHistory,
     subscriberIdentityFromKey: key =>
       Effect.gen({ self: this }, function* () {
-        if (this.env.ZEROSPIN_HOSTED_SERVICE_DISPATCH) {
+        if (
+          this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY ||
+          this.env.ZEROSPIN_HOSTED_SERVICE_DISPATCH
+        ) {
           yield* getSystemSpec(key.systemId, {
             serviceName: key.serviceName,
             serviceVersion: key.serviceVersion,
@@ -343,7 +349,8 @@ export class ServiceChain
       }),
     subscriberKeyFromIdentity: identity =>
       Effect.succeed({ ...this.key, ...identity }),
-    ...(this.env.ZEROSPIN_HOSTED_SERVICE_DISPATCH
+    ...(this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY ||
+    this.env.ZEROSPIN_HOSTED_SERVICE_DISPATCH
       ? {}
       : {
           availableSubscriberIdentities: Object.values(
@@ -437,7 +444,10 @@ export class ServiceChain
       }),
     afterAcknowledge: () =>
       Effect.gen({ self: this }, function* () {
-        if (this.env.ZEROSPIN_HOSTED_SERVICE_DISPATCH) {
+        if (
+          this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY ||
+          this.env.ZEROSPIN_HOSTED_SERVICE_DISPATCH
+        ) {
           yield* this.recoveryRegistry.hold('initializeServiceBranches');
           yield* enrollRegisteredServiceReleases(
             this.db,

@@ -185,7 +185,7 @@ export const accountV7 = makeAggregateRelease(accountV1.definition, {
 });
 
 export const system = makeSystem({
-  name: 'servicePublication',
+  name: 'service-publication',
 
   aggregates: {
     account: {

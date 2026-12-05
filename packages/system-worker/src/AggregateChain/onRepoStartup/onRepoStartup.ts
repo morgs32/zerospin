@@ -1,9 +1,9 @@
 import type { IDb } from '@zerospin/core/drizzle/types';
+import type { ISystemSpec } from '@zerospin/core/system/types';
 import { ensureZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 
 import type { IRecoveryRegistry } from '../../makeRecoveryRegistry/makeRecoveryRegistry.js';
-import { readExecutingSystemSpec } from '../../workerConfiguration/workerConfiguration.js';
 import { aggregateChainDbConfig } from '../aggregateChainDbConfig.js';
 import { compactAggregateHistory } from '../compactAggregateHistory.js';
 import { enrollAggregateRelease } from '../enrollAggregateRelease.js';
@@ -12,11 +12,12 @@ import { enrollAggregateRelease } from '../enrollAggregateRelease.js';
 export const onRepoStartup = Effect.fn('AggregateChain.onRepoStartup')(
   function* (props: {
     db: IDb;
+    system: ISystemSpec;
     key: { systemId: string; aggregateId: string; aggregateName: string };
     recoveryRegistry: IRecoveryRegistry;
   }) {
     const { db, key, recoveryRegistry } = props;
-    const system = readExecutingSystemSpec();
+    const { system } = props;
     const releases = Object.values(
       system.aggregates[key.aggregateName]?.releases ?? {},
     );

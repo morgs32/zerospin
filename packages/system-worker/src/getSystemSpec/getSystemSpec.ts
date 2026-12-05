@@ -15,12 +15,10 @@ import * as Effect from 'effect/Effect';
 import { readExecutingSystemSpec } from '../workerConfiguration/workerConfiguration.js';
 
 function readCatalogSystemSpec(
-  lookup: (
-    catalog: ReturnType<typeof env.SYSTEM_REPO.getByName>,
-  ) => Promise<IRpcEnvelope<ISystemSpec | null, IZerospinErrorJson>>,
+  lookup: () => Promise<IRpcEnvelope<ISystemSpec | null, IZerospinErrorJson>>,
 ) {
   return Effect.tryPromise({
-    try: () => lookup(env.SYSTEM_REPO.getByName('system')),
+    try: lookup,
     catch: error =>
       ensureZerospinError({
         code: 'zerospin-deployment-system-repo-unavailable',
@@ -37,15 +35,17 @@ function readCatalogSystemSpec(
 
 /** Resolve fresh public pins against every accepted snapshot, including releases omitted from the serving deployment. */
 export const findExecutableOwnerSpec = (release: IOwnerRelease) =>
-  readCatalogSystemSpec(catalog => catalog.getExecutableOwnerSpec(release));
+  readCatalogSystemSpec(() =>
+    env.SYSTEM_REPO.getByName('system').getExecutableOwnerSpec(release),
+  );
 
 export const requireExecutableQueryRelease = Effect.fn(
   'requireExecutableQueryRelease',
 )(function* (release: IOwnerRelease) {
   if ((yield* findExecutableOwnerSpec(release)) !== null) return;
   // Preserve the public query's distinction between an unknown owner and an unlisted version.
-  const current = yield* readCatalogSystemSpec(catalog =>
-    catalog.getAcceptedSystemSpec(),
+  const current = yield* readCatalogSystemSpec(() =>
+    env.SYSTEM_REPO.getByName('system').getAcceptedSystemSpec(),
   );
   if ('aggregateName' in release) {
     yield* getByKeyOrThrow({
@@ -77,12 +77,17 @@ export const getSystemSpec = makeFn('SystemWorker.getSystemSpec', {
   systemId?: string,
   release?: IOwnerRelease,
 ): Effect.Effect<ISystemSpec, IAnyError> => {
+  const issuer = env.ZEROSPIN_HOSTED_REGISTRATION;
   if (
+    issuer ||
+    env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY ||
     release !== undefined ||
     (systemId !== undefined && env.ZEROSPIN_HOSTED_SERVICE_DISPATCH)
   ) {
-    return readCatalogSystemSpec(catalog =>
-      catalog.getAcceptedSystemSpec(release),
+    return readCatalogSystemSpec(() =>
+      issuer
+        ? issuer.getAcceptedSystemSpec(env.ZEROSPIN_VERSION_METADATA?.id ?? '')
+        : env.SYSTEM_REPO.getByName('system').getAcceptedSystemSpec(release),
     ).pipe(
       Effect.flatMap(spec => {
         if (spec !== null) return Effect.succeed(spec);

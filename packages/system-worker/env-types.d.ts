@@ -11,6 +11,12 @@
  */
 declare namespace Cloudflare {
   interface Env extends IDORepoNamespaces {
+    ZEROSPIN_HOSTED_DEPLOYMENT_KEY?: string;
+    ZEROSPIN_AGENT_OWNER?: {
+      openOwner(): Promise<
+        import('./src/projection/AgentEnrollmentWorker.js').IHostedAgentOwnerRpc
+      >;
+    };
     ZEROSPIN_AGENT_WORKER: Pick<
       import('./src/projection/AgentEnrollmentWorker.js').AgentEnrollmentWorker,
       'advanceAggregateAgentEnrollment' | 'advanceServiceAgentEnrollment'
@@ -24,6 +30,37 @@ declare namespace Cloudflare {
       import('@zerospin/core/systemApi/IReleaseApiGatewayRpc').IInstanceAggregateApiBinding;
     ZEROSPIN_SERVICE_AGENT_NOTIFY?: {
       serviceHistoryAdvanced(serviceIndex: number): Promise<void>;
+    };
+    ZEROSPIN_HOSTED_DEPLOYMENT_KEY?: string;
+    ZEROSPIN_SYSTEM_ID?: import('@zerospin/core/system/types').ISystemId;
+    ZEROSPIN_BUILD_SHA256?: string;
+    ZEROSPIN_HOSTED_REGISTRATION?: {
+      registerReleaseUse(
+        registration: import('./src/SystemRepo/releaseUse/releaseUse.js').IReleaseUseRegistration,
+        versionId: string,
+      ): ReturnType<
+        import('./src/InstanceWorker.js').default['registerHostedReleaseUse']
+      >;
+      releaseReleaseUse(
+        registration: import('./src/SystemRepo/releaseUse/releaseUse.js').IReleaseUseRegistration,
+        versionId: string,
+      ): ReturnType<
+        import('./src/InstanceWorker.js').default['releaseHostedReleaseUse']
+      >;
+      registerRepo(
+        registration: import('@zerospin/core/system/types').IRepoRegistration,
+        versionId: string,
+      ): ReturnType<
+        import('./src/InstanceWorker.js').default['registerHostedRepo']
+      >;
+      getAcceptedSystemSpec(
+        versionId: string,
+      ): ReturnType<
+        import('./src/InstanceWorker.js').default['getHostedSystemSpec']
+      >;
+      getInstanceSystemId(): Promise<
+        import('@zerospin/core/system/types').ISystemId
+      >;
     };
     /** The platform binds this issuer to one Service release in one Instance. */
     ZEROSPIN_HOSTED_RELEASE_RPC?: {

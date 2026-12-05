@@ -20,7 +20,10 @@ import {
   validateNativeAggregateAdmission,
 } from '@zerospin/system-worker/ownerOperations/validateReleaseAdmission';
 import { makeWorkerRpcEnvelope } from '@zerospin/system-worker/runWorkerInvocation/runWorkerInvocation';
-import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
+import {
+  getHostedReleaseIdentity,
+  getInstanceSystemId,
+} from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import { deserialize } from 'capnweb';
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
@@ -52,6 +55,7 @@ export function makeAggregateReleaseWorker(
   AggregateReleaseWorker: new (
     ...args: ConstructorParameters<typeof WorkerEntrypoint<Cloudflare.Env>>
   ) => WorkerEntrypoint & {
+    getHostedReleaseIdentity(): ReturnType<typeof getHostedReleaseIdentity>;
     fetch(request: Request): Promise<Response>;
     getOwnerReleaseDeclaration(): ReturnType<
       typeof readOwnerReleaseDeclaration
@@ -73,6 +77,10 @@ export function makeAggregateReleaseWorker(
   };
   const runtime = configureOwnerReleaseRuntime(config, release);
   class AggregateReleaseWorker extends WorkerEntrypoint {
+    getHostedReleaseIdentity() {
+      return getHostedReleaseIdentity(expectedRelease);
+    }
+
     getOwnerReleaseIdentity() {
       const identity = readOwnerReleaseIdentity(config, expectedRelease);
       if (identity === undefined) {

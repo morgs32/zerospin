@@ -36,6 +36,7 @@ import type * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Struct from 'effect/Struct';
 
+import { checkHostedAgentWake } from './runtime/checkHostedAgentWake.js';
 import { makeServiceAgentNodeRuntime } from './runtime/makeServiceAgentNodeRuntime.js';
 import { readPublishedOwnerIndex } from './runtime/readPublishedOwnerIndex.js';
 
@@ -99,6 +100,8 @@ export class ServiceAgentNodeRepo extends makeMigratableDORepo(
       getServiceAgentInstallation(this.key, this.#config.system),
     ),
     ownerRelease: this.#release,
+    authorizeWake: () =>
+      checkHostedAgentWake('ServiceAgentNodeRepo', this.name, this.schema),
     wakeRegistry: this.wakeRegistry,
     captureSnapshot: () =>
       agentNodeOperation(
@@ -113,6 +116,7 @@ export class ServiceAgentNodeRepo extends makeMigratableDORepo(
       agentNodeOperation(
         Effect.gen({ self: this }, function* () {
           const through = yield* readPublishedOwnerIndex(
+            this.#sourceKey,
             getServiceVersionChain({ key: this.#sourceKey }),
           );
           yield* Effect.promise(() =>
@@ -124,6 +128,7 @@ export class ServiceAgentNodeRepo extends makeMigratableDORepo(
       agentNodeOperation(
         Effect.gen({ self: this }, function* () {
           const through = yield* readPublishedOwnerIndex(
+            this.#sourceKey,
             getServiceVersionChain({ key: this.#sourceKey }),
           );
           yield* Effect.promise(() =>
@@ -192,9 +197,11 @@ export class ServiceAgentNodeRepo extends makeMigratableDORepo(
     return agentNodeOperation(
       removedAgentVersion === undefined
         ? this.wakeRegistry.reconcile()
-        : this.#runtime
-            .initialize(false, null, removedAgentVersion)
-            .pipe(Effect.asVoid),
+        : Effect.promise(() =>
+            this.#config.managedRuntime.runPromise(
+              this.#runtime.initialize(false, null, removedAgentVersion),
+            ),
+          ).pipe(Effect.asVoid),
     );
   }
 
