@@ -60,6 +60,7 @@ jobs:
 
   promote:
     needs: stage-and-verify
+    if: ${{ !cancelled() && needs.stage-and-verify.result == 'success' }}
     runs-on: ubuntu-latest
     environment: npm-alpha
     concurrency:
