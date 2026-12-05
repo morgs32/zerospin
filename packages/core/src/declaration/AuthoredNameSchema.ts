@@ -16,3 +16,16 @@ export function makeAuthoredNameRegistry<VALUE extends Schema.Constraint>(
     Schema.isPropertyNames(AuthoredNameSchema),
   );
 }
+
+/** Aggregate and Service names share one namespace within the System. */
+export function checkDistinctAuthoredNames(system: {
+  aggregates: object;
+  services: object;
+}) {
+  const shared = Object.keys(system.aggregates).find(name =>
+    Object.hasOwn(system.services, name),
+  );
+  return shared === undefined
+    ? true
+    : `The authored name ${shared} identifies both an Aggregate and a Service`;
+}

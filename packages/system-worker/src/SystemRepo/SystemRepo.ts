@@ -90,6 +90,7 @@ import { registerAggregate } from './registerAggregate/registerAggregate.js';
 import { checkServiceAgentHistoryAlarm } from './registerHostedRepo/checkServiceAgentHistoryAlarm.js';
 import { registerHostedRepo } from './registerHostedRepo/registerHostedRepo.js';
 import { registerRepo } from './registerRepo/registerRepo.js';
+import { findAuthoredNameConflict } from './registerSystemSpec/authoredNameReservations.js';
 import { readAcceptedSystemSpecs } from './registerSystemSpec/readAcceptedSystemSpecs.js';
 import { registerSystemSpec } from './registerSystemSpec/registerSystemSpec.js';
 import { reconcileReleaseUse } from './releaseUse/reconcileReleaseUse.js';
@@ -877,6 +878,8 @@ export class SystemRepo extends SystemRepoBase {
           });
         }
         if (!hasRetainedCatalogRows(db)) {
+          const nameConflict = findAuthoredNameConflict(ctx.storage.kv, spec);
+          if (nameConflict) return yield* nameConflict;
           return { acceptedOwnerReleases: [], incumbentSystemSpec: null };
         }
 

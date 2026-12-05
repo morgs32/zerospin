@@ -1,9 +1,12 @@
 import { isEqual, mapValues } from 'es-toolkit';
 
+import { checkDistinctAuthoredNames } from '../../../declaration/AuthoredNameSchema.ts';
 import type { ISystem } from '../../types.ts';
 
 /** Validate owner registry keys against the authored release identities. */
 export function validateReleaseRegistries(system: ISystem): void {
+  const names = checkDistinctAuthoredNames(system);
+  if (names !== true) throw new Error(names);
   mapValues(system.services, (serviceRegistry, serviceName) => {
     const serviceVersions = Object.values(serviceRegistry.releases).map(
       release => release.version,

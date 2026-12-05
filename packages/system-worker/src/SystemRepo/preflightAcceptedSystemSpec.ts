@@ -4,6 +4,7 @@ import { makeZerospinError } from '@zerospin/error';
 import { sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 
+import { findAuthoredNameConflict } from './registerSystemSpec/authoredNameReservations.js';
 import { checkAgentSelections } from './registerSystemSpec/checkAgentSelections.js';
 import { checkSystemSpecCompatibility } from './registerSystemSpec/checkSystemSpecCompatibility.js';
 import { readAcceptedSystemSpecs } from './registerSystemSpec/readAcceptedSystemSpecs.js';
@@ -82,6 +83,8 @@ export const preflightAcceptedSystemSpec = Effect.fn(
       ? candidate()
       : retained.find(snapshot => snapshot.hash === currentHash);
     if (!incoming) return yield* makeZerospinError('system-spec-not-accepted');
+    const nameConflict = findAuthoredNameConflict(props.kv, incoming);
+    if (nameConflict) return yield* nameConflict;
     yield* checkExecutableReleaseDependencies(incoming, props.kv);
     yield* checkSystemSpecCompatibility(incoming, retained);
     const incumbent = yield* checkAgentSelections(
@@ -93,6 +96,14 @@ export const preflightAcceptedSystemSpec = Effect.fn(
       acceptedOwnerReleases: [...acceptedPins.values()],
       incumbentSystemSpec: incumbent ?? null,
     };
+  }
+  // A pruned catalog can retain name reservations without any accepted snapshots.
+  if (
+    candidate &&
+    Array.from(props.kv.list({ prefix: 'authoredName/', limit: 1 })).length > 0
+  ) {
+    const nameConflict = findAuthoredNameConflict(props.kv, candidate());
+    if (nameConflict) return yield* nameConflict;
   }
   return { acceptedOwnerReleases: [], incumbentSystemSpec: null };
 });

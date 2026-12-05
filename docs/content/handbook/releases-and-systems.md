@@ -8,6 +8,11 @@ order: 6
 
 An aggregate release is the authored combination of models, contracts, actors, and owner guards for one aggregate version. A service release is the corresponding combination for one service version. Neither is a live connection or a package release.
 
+Choose distinct names for Aggregates and Services in a System. For example, once a
+System instance accepts an Aggregate named `inventory`, it reserves `inventory`
+for Aggregate releases for the lifetime of that instance, including after release
+retirement.
+
 Declaration constructors retain native codecs, callbacks, and references; they do
 not build portable specs or freeze declaration metadata. `makeSystem` validates
 the nested declaration graph once. Treat composed declarations as readonly;

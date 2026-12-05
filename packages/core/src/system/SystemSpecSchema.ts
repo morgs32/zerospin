@@ -8,6 +8,7 @@ import { ContractSpecSchema } from '../contracts/ContractSpecSchema.ts';
 import { normalizeReadField } from '../contracts/readProjection.ts';
 import {
   AuthoredNameSchema,
+  checkDistinctAuthoredNames,
   makeAuthoredNameRegistry,
 } from '../declaration/AuthoredNameSchema.ts';
 import { ActorSpecSchema } from '../declaration/ReleaseSpecSchemas.ts';
@@ -541,6 +542,8 @@ function validateOwner(
 }
 
 function validateReferences(spec: typeof bodySchema.Type) {
+  const names = checkDistinctAuthoredNames(spec);
+  if (names !== true) return names;
   if (!Schema.is(Schema.Json)(spec)) {
     return 'SystemSpec metadata must contain only JSON values';
   }

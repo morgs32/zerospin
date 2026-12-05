@@ -244,6 +244,12 @@ sequenceDiagram
    - [`admitExternalContinuation.ts:107–115`](../../../packages/system-worker/src/ServiceChain/admitExternalContinuation.ts#L107-L115) — resolves the original serviceIndex when the pending assignment is absent or its continuation is already admitted.
    - [`admitExternalContinuation.ts:109–116`](../../../packages/system-worker/src/AggregateChain/admitExternalContinuation.ts#L109-L116) — resolves the original aggregateIndex on the equivalent Aggregate path.
 
+When a System instance first accepts an authored Aggregate or Service name,
+SystemRepo reserves that name for its family in synchronous Durable Object KV
+in the catalog registration transaction. Deployment preflight checks incoming
+names against those reservations. Both direct and hosted registration recheck
+the reservations at commit. The keys survive retirement and catalog pruning.
+
 Deployment preflight rejects a candidate that would let an executable caller issue a command or read against a retired release. Catalog acceptance checks the candidate again before retaining its snapshot or changing the selected hash. An older accepted snapshot stays available for historical lookup.
 
 - [`preflightAcceptedSystemSpec.ts:68–69`](../../../packages/system-worker/src/SystemRepo/preflightAcceptedSystemSpec.ts#L68-L69) — checks the candidate against durable retirement markers during read-only preflight.

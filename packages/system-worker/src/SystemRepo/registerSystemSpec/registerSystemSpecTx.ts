@@ -16,6 +16,10 @@ import {
   systemRepoDbConfig,
 } from '../systemRepoDbConfig.js';
 
+import {
+  findAuthoredNameConflict,
+  reserveAuthoredNames,
+} from './authoredNameReservations.js';
 import { checkAgentSelections } from './checkAgentSelections.js';
 import { checkSystemSpecCompatibility } from './checkSystemSpecCompatibility.js';
 import { readAcceptedSystemSpecs } from './readAcceptedSystemSpecs.js';
@@ -35,6 +39,8 @@ export const prepareSystemSpecRegistration = Effect.fn(
     ownerReleases: readonly IOwnerReleaseIdentity[];
   },
 ) {
+  const nameConflict = findAuthoredNameConflict(kv, spec);
+  if (nameConflict) return yield* nameConflict;
   const { retained, acceptedPins } = yield* readAcceptedSystemSpecs(db);
   const alreadyAccepted = retained.some(
     snapshot => snapshot.hash === spec.hash,
@@ -97,7 +103,9 @@ export const prepareSystemSpecRegistration = Effect.fn(
   return { previous, row, spec };
 });
 
-export function writeSystemSpecRegistration(
+export const writeSystemSpecRegistration = Effect.fn(
+  'SystemRepo.writeSystemSpecRegistration',
+)(function* (
   tx: ITx<typeof systemRepoDbConfig>,
   kv: DurableObjectStorage['kv'],
   {
@@ -108,6 +116,9 @@ export function writeSystemSpecRegistration(
     Effect.Success<ReturnType<typeof prepareSystemSpecRegistration>>
   >,
 ) {
+  const nameConflict = findAuthoredNameConflict(kv, spec);
+  if (nameConflict) return yield* nameConflict;
+  reserveAuthoredNames(kv, spec);
   if (row) {
     tx.insert(systemRepoDbConfig.schema.acceptedSystemSpecs).values(row).run();
   }
@@ -123,11 +134,11 @@ export function writeSystemSpecRegistration(
     })
     .run();
   kv.put(PENDING_OWNER_INITIALIZATION, true);
-}
+});
 
 export const registerSystemSpecTx = makeTx('SystemRepo.registerSystemSpecTx')(
   function* (...args: Parameters<typeof writeSystemSpecRegistration>) {
     yield* checkExecutableReleaseDependencies(args[2].spec, args[1]);
-    writeSystemSpecRegistration(...args);
+    yield* writeSystemSpecRegistration(...args);
   },
 );

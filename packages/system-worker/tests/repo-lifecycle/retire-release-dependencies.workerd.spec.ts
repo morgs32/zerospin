@@ -1,8 +1,12 @@
+import { hashSystemSpec } from '@zerospin/core/system/hashSystemSpec';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
+import type { ISystemSpec } from '@zerospin/core/system/types';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import { reset, runInDurableObject } from 'cloudflare:test';
 import { env, exports } from 'cloudflare:workers';
+import { eq } from 'drizzle-orm';
+import * as Effect from 'effect/Effect';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { getHostedReleases } from '../../src/hostedBundleManifest.ts';
@@ -11,6 +15,11 @@ import {
   decodeHostedDeployment,
   hostedDeployment,
 } from '../../src/SystemRepo/hostedDeployment/hostedDeployment.ts';
+import {
+  prepareSystemSpecRegistration,
+  registerSystemSpecTx,
+} from '../../src/SystemRepo/registerSystemSpec/registerSystemSpecTx.ts';
+import { systemRepoDbConfig } from '../../src/SystemRepo/systemRepoDbConfig.ts';
 import { reservationsV1 } from '../native-system-api/reservationsV1.ts';
 
 import { accountV1 } from './accountV1.ts';
@@ -307,3 +316,120 @@ it('identifies both the external contract and the exact Service API method it re
     success: { status: 'retired', release: reservations },
   });
 });
+
+function spec(
+  aggregates: ISystemSpec['aggregates'],
+  services: ISystemSpec['services'],
+) {
+  const body = {
+    systemName: 'shop',
+    aggregates,
+    services,
+    aggregateAgents: {},
+    serviceAgents: {},
+  };
+  return { ...body, hash: hashSystemSpec(body) };
+}
+
+// Use owner declarations with no cross-release dependencies in either family.
+const dispatcher = original.services.dispatcher!;
+const account = original.aggregates.account!;
+const empty = spec({}, {});
+
+it.each([
+  {
+    reserved: spec({ dispatcher }, {}),
+    release: { aggregateName: 'dispatcher', aggregateVersion: 1 },
+    conflict: spec({}, { account, dispatcher }),
+    available: spec({ account }, {}),
+  },
+  {
+    reserved: spec({}, { dispatcher }),
+    release: { serviceName: 'dispatcher', serviceVersion: 1 },
+    conflict: spec({ account, dispatcher }, {}),
+    available: spec({}, { account }),
+  },
+])(
+  'keeps a name reserved after retirement and catalog pruning ($release)',
+  async ({ reserved, release, conflict, available }) => {
+    const catalog = exports.SystemRepo.getByName('system');
+    const prepared = await runInDurableObject(catalog, (repo, state) =>
+      Effect.runPromise(
+        prepareSystemSpecRegistration(repo.db, state.storage.kv, {
+          spec: conflict,
+          ownerReleases: [],
+        }),
+      ),
+    );
+    if (prepared === null) throw new Error('Expected a fresh candidate');
+
+    expect(
+      (await catalog.registerSystemSpec({ spec: reserved })).result._tag,
+    ).toBe('Success');
+    expect((await catalog.retireRelease(release)).result).toEqual({
+      _tag: 'Success',
+      success: { status: 'retired', release },
+    });
+    expect(
+      (await catalog.registerSystemSpec({ spec: empty })).result._tag,
+    ).toBe('Success');
+    // Prune the snapshot which first declared the name while the empty snapshot serves.
+    await runInDurableObject(catalog, repo => {
+      const snapshots = systemRepoDbConfig.schema.acceptedSystemSpecs;
+      repo.db.delete(snapshots).where(eq(snapshots.hash, reserved.hash)).run();
+    });
+    const rejection = {
+      _tag: 'Failure',
+      failure: {
+        code: 'system-spec-version-mismatch',
+        message: expect.stringContaining('dispatcher'),
+      },
+    };
+    expect((await catalog.preflightDeployment(conflict)).result).toMatchObject(
+      rejection,
+    );
+    expect(
+      (await catalog.registerSystemSpec({ spec: conflict })).result,
+    ).toMatchObject(rejection);
+    // The prepared registration predates the first acceptance. Its transaction must reread the reservation.
+    const code = await runInDurableObject(catalog, async (repo, state) => {
+      const kv = state.storage.kv;
+      const before = Array.from(kv.list());
+      const inspection = await hostedDeployment({
+        command: decodeHostedDeployment({
+          action: 'inspect',
+          attemptId: crypto.randomUUID(),
+          acceptanceOrder: 1,
+          spec: conflict,
+          modules: getHostedReleases(conflict).map(release => ({
+            release,
+            buildSha256: 'a'.repeat(64),
+          })),
+        }),
+        kv,
+        db: repo.db,
+        systemId: getInstanceSystemId(),
+        scheduleRecovery: async () => {},
+        retireProducers: async () => {},
+      });
+      expect(inspection).toMatchObject({
+        outcome: 'failed',
+        reason: expect.stringContaining('dispatcher'),
+      });
+      expect(Array.from(kv.list())).toEqual(before);
+      const error = await Effect.runPromise(
+        Effect.flip(registerSystemSpecTx(repo.db, state.storage.kv, prepared)),
+      );
+      return error.code;
+    });
+    expect(code).toBe('system-spec-version-mismatch');
+    expect((await catalog.getAcceptedSystemSpec()).result).toMatchObject({
+      _tag: 'Success',
+      success: { hash: empty.hash },
+    });
+    expect(await catalog.hasAcceptedSystemSpec(conflict.hash)).toBe(false);
+    expect(
+      (await catalog.registerSystemSpec({ spec: available })).result._tag,
+    ).toBe('Success');
+  },
+);

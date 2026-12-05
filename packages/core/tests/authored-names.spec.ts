@@ -3,6 +3,7 @@ import { expect, it } from 'vitest';
 
 import { makeAggregateAgentRelease } from '../src/agent/makeAggregateAgentRelease.ts';
 import { defineAggregate } from '../src/aggregate/defineAggregate.ts';
+import { makeAggregateRelease } from '../src/aggregate/make/makeAggregateRelease.ts';
 import { makeQueryDbVersion } from '../src/models/make/makeQueryDbVersion.ts';
 import { defineService } from '../src/service/defineService.ts';
 import { makeSystem } from '../src/system/make/makeSystem/makeSystem.ts';
@@ -52,4 +53,39 @@ it('rejects malformed registry names in portable metadata, including empty regis
   expect(() =>
     decode({ ...spec, aggregateAgents: { 'Bad-Owner': {} } }),
   ).toThrow('Bad-Owner');
+});
+
+it('requires distinct Aggregate and Service registry keys, including computed keys', () => {
+  const inventory = makeAggregateRelease(
+    defineAggregate({ name: 'inventory' }),
+    {
+      version: 1,
+      actors: {},
+    },
+  );
+  const aggregates = { inventory: { releases: { 1: inventory } } };
+  const services = { inventory: { releases: {} } };
+  expect(() =>
+    makeSystem({
+      name: 'shop',
+      aggregates,
+      // @ts-expect-error An authored name can belong to only one family.
+      services,
+    }),
+  ).toThrow(/inventory.*Aggregate.*Service/);
+  const dynamicName: string = inventory.name;
+  expect(() =>
+    makeSystem({
+      name: 'shop',
+      aggregates,
+      services: { [dynamicName]: services.inventory },
+    }),
+  ).toThrow(/inventory.*Aggregate.*Service/);
+  expect(
+    makeSystem({
+      name: 'shop',
+      aggregates,
+      services: { stock: { releases: {} } },
+    }).aggregates.inventory.releases[1],
+  ).toBe(inventory);
 });

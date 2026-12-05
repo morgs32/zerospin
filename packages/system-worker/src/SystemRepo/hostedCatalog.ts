@@ -228,7 +228,7 @@ export function commitHostedCatalog(
   catalog: Effect.Success<ReturnType<typeof prepareHostedCatalog>>,
 ) {
   if (catalog.registration) {
-    writeSystemSpecRegistration(tx, kv, catalog.registration);
+    Effect.runSync(writeSystemSpecRegistration(tx, kv, catalog.registration));
   }
   writeHostedPins(kv, catalog.spec.hash, catalog.pins);
 }

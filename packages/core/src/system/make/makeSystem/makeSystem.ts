@@ -58,6 +58,8 @@ export function makeSystem<
     } & Record<Exclude<keyof AGGREGATES[N], 'releases'>, never>;
   };
   services?: SERVICES & {
+    [N in keyof NoInfer<AGGREGATES> as string extends N ? never : N]?: never;
+  } & {
     [N in keyof NoInfer<SERVICES> & string]: {
       releases: {
         [V in keyof SERVICES[N]['releases']]: ICheckedServiceApiDependencies<

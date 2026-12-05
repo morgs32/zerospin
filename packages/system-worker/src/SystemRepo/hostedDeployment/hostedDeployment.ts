@@ -21,6 +21,7 @@ import {
   readRetainedHostedOwners,
   writeHostedPins,
 } from '../hostedCatalog.js';
+import { findAuthoredNameConflict } from '../registerSystemSpec/authoredNameReservations.js';
 import { checkAgentSelections } from '../registerSystemSpec/checkAgentSelections.js';
 import { checkSystemSpecCompatibility } from '../registerSystemSpec/checkSystemSpecCompatibility.js';
 import { readAcceptedSystemSpecs } from '../registerSystemSpec/readAcceptedSystemSpecs.js';
@@ -363,6 +364,15 @@ export async function hostedDeployment(props: {
     return result(receipt);
   }
   if (command.action === 'inspect' || command.action === 'begin') {
+    const conflict = findAuthoredNameConflict(kv, command.spec);
+    if (conflict) {
+      return result({
+        status: 'complete',
+        outcome: 'failed',
+        deploymentId: '',
+        reason: conflict.message,
+      });
+    }
     if (
       pending?.intent.attemptId === attemptId &&
       (!isEqual(pending.intent.modules, command.modules) ||
