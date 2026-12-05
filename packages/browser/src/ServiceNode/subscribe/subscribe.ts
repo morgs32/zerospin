@@ -53,7 +53,10 @@ export const subscribe = makeFn('ServiceBrowserSessionApi.subscribe')(
           (subscriptionRequest, retained, isActive) => {
             registerSignOutNotification(async state => {
               if (isActive() && !isDetached()) {
-                await retained.state(state, deliveryEpoch);
+                await retained.state(
+                  subscription.stateForSession(state),
+                  deliveryEpoch,
+                );
               }
             });
             return node.subscribe(
@@ -70,7 +73,13 @@ export const subscribe = makeFn('ServiceBrowserSessionApi.subscribe')(
                 view: async (snapshot, generation) => {
                   const epoch = deliveryEpoch;
                   if (isActive() && isCurrent() && !isDetached()) {
-                    await retained.view(snapshot, generation);
+                    await retained.view(
+                      {
+                        ...snapshot,
+                        state: subscription.stateForSession(snapshot.state),
+                      },
+                      generation,
+                    );
                     if (
                       epoch === deliveryEpoch &&
                       isActive() &&
@@ -87,7 +96,10 @@ export const subscribe = makeFn('ServiceBrowserSessionApi.subscribe')(
                     !isDetached() &&
                     (isCurrent() || state.authentication === 'signed-out')
                   ) {
-                    await retained.state(state, generation);
+                    await retained.state(
+                      subscription.stateForSession(state),
+                      generation,
+                    );
                   }
                 },
               },

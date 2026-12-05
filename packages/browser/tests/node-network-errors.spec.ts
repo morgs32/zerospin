@@ -1612,6 +1612,7 @@ describe('SharedWorker connection diagnostics', () => {
                 controller.abort(),
               );
               const connection = makeConnectedServiceConnection({
+                sessionId: 'sesn_test',
                 signal: controller.signal,
                 sharedWorkerUrl: '/account.worker.js?token=secret',
                 request,

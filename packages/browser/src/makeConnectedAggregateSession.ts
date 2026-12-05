@@ -194,6 +194,7 @@ export function makeConnectedAggregateSession<
                   },
                 };
           const connection = makeConnectedAggregateConnection({
+            sessionId,
             signal,
             aggregateId,
             userId: connectedUser.userId,

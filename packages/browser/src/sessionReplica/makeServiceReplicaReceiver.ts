@@ -21,10 +21,8 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
-import {
-  sessionNodeState,
-  type makeSessionFailureObserver,
-} from '../Node/makeSessionFailureObserver.ts';
+import { type makeSessionFailureObserver } from '../Node/makeSessionFailureObserver.ts';
+import { sessionNodeState } from '../Node/sessionNodeState.ts';
 import type { IStagedCommandRecovery } from '../stagedCommandJournal/recoverStagedCommands.ts';
 
 import type { openServiceReplica } from './openServiceReplica.ts';

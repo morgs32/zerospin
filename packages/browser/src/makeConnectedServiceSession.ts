@@ -146,6 +146,7 @@ export function makeConnectedServiceSession<
           const apiUrl = yield* ZerospinApiUrl;
           const publishableKey = Redacted.value(yield* PublishableKey);
           const connection = makeConnectedServiceConnection({
+            sessionId,
             signal,
             diagnostics:
               span === null

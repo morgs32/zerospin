@@ -53,6 +53,7 @@ import {
 } from './recoverAggregateTabJournal.ts';
 
 export function makeConnectedAggregateConnection(props: {
+  sessionId: string;
   signal: AbortSignal;
   retryConnection?: true | undefined;
   diagnostics?:
@@ -621,7 +622,13 @@ export function makeConnectedAggregateConnection(props: {
       callback = receive;
       await awaitConnectionStep(
         attached
-          .subscribe({ pendingCommands: replica.pendingCommands() }, receive)
+          .subscribe(
+            {
+              sessionId: props.sessionId,
+              pendingCommands: replica.pendingCommands(),
+            },
+            receive,
+          )
           .catch(restoreRpcError),
         signal,
       );

@@ -50,6 +50,7 @@ import {
 import type { ServiceSharedWorkerApi } from './ServiceSharedWorkerApi.ts';
 
 export function makeConnectedServiceConnection(props: {
+  sessionId: string;
   signal: AbortSignal;
   retryConnection?: true | undefined;
   diagnostics?:
@@ -529,7 +530,13 @@ export function makeConnectedServiceConnection(props: {
       callback = receive;
       await awaitConnectionStep(
         attached
-          .subscribe({ pendingCommands: replica.pendingCommands() }, receive)
+          .subscribe(
+            {
+              sessionId: props.sessionId,
+              pendingCommands: replica.pendingCommands(),
+            },
+            receive,
+          )
           .catch(restoreRpcError),
         signal,
       );

@@ -6,6 +6,7 @@ import { AggregateNodeCommandSchema } from '@zerospin/core/AggregateNode/Aggrega
 import type { IAggregateNodeCommand } from '@zerospin/core/AggregateNode/types';
 import { makeNodeSnapshotRequestSchema } from '@zerospin/core/Node/NodeSnapshotRequestSchema';
 import { makeZerospinError } from '@zerospin/error';
+import { makeAbbreviationIdSchema } from '@zerospin/shapes';
 import { RpcTarget, type RpcStub } from 'capnweb';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
@@ -29,6 +30,10 @@ import { subscribe } from './subscribe/subscribe.ts';
 const SubscriptionSchema = makeNodeSnapshotRequestSchema(
   AggregateNodeCommandSchema,
 );
+const ConnectedSubscriptionSchema = Schema.Struct({
+  ...SubscriptionSchema.fields,
+  sessionId: makeAbbreviationIdSchema('sesn'),
+});
 
 export class AggregateBrowserSessionApi extends RpcTarget {
   #node: AggregateNode;
@@ -66,7 +71,12 @@ export class AggregateBrowserSessionApi extends RpcTarget {
   async snapshot(input: unknown = {}) {
     await this.#attachment.checkSelection();
     return BrowserRpc.run(
-      snapshot({ input, node: this.#node, check: () => this.#check() }),
+      snapshot({ input, node: this.#node, check: () => this.#check() }).pipe(
+        Effect.map(view => ({
+          ...view,
+          state: this.#subscription.stateForSession(view.state),
+        })),
+      ),
     );
   }
 
@@ -110,9 +120,11 @@ export class AggregateBrowserSessionApi extends RpcTarget {
       Effect.try({
         try: () => {
           this.#check();
-          return Schema.decodeUnknownSync(SubscriptionSchema)(input, {
-            onExcessProperty: 'error',
-          });
+          const { sessionId, ...request } = Schema.decodeUnknownSync(
+            ConnectedSubscriptionSchema,
+          )(input, { onExcessProperty: 'error' });
+          this.#subscription.bindSession(sessionId);
+          return request;
         },
         catch: nodeRpcErrorFor(['node-signed-out', 'node-tab-detached']),
       }).pipe(

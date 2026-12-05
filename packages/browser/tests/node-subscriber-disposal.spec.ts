@@ -97,6 +97,35 @@ const state = {
   failure: null,
 };
 
+const serviceSnapshot: IServiceNodeSnapshot = {
+  identity: {
+    apiUrl: 'https://subscription.example',
+    publishableKey: 'pub_subscription',
+    systemName: 'subscription',
+    serviceName: 'account',
+    serviceVersion: 1,
+    actorName: 'member',
+    actorVersion: 1,
+    sessionName: 'member',
+    claims: {},
+    definitionHash: 'subscription',
+  },
+  state,
+  metadata: {
+    nodeId: 'node_owned',
+    sessionKey: 'subscription',
+    serviceIndex: 1,
+    dispositionChainHash: '1'.repeat(64),
+    admittedThroughPushIndex: 1,
+    pushPaused: false,
+  },
+  nodeIndex: 2,
+  pushIndex: 1,
+  outcomeIndex: 1,
+  resources: [],
+  commandCoverage: [],
+};
+
 // These are wrapper-boundary tests: the real subscription and interest owners
 // receive controlled Node deliveries; SQL, browser transport and host behavior are outside this proof.
 describe('Browser subscription delivery fences', () => {
@@ -306,31 +335,7 @@ describe('Browser subscription delivery fences', () => {
           pendingCommands: [command],
         };
         const snapshot: IServiceNodeSnapshot = {
-          identity: {
-            apiUrl: 'https://subscription.example',
-            publishableKey: 'pub_subscription',
-            systemName: 'subscription',
-            serviceName: 'account',
-            serviceVersion: 1,
-            actorName: 'member',
-            actorVersion: 1,
-            sessionName: 'member',
-            claims: {},
-            definitionHash: 'subscription',
-          },
-          state,
-          metadata: {
-            nodeId: 'node_owned',
-            sessionKey: 'subscription',
-            serviceIndex: 1,
-            dispositionChainHash: '1'.repeat(64),
-            admittedThroughPushIndex: 1,
-            pushPaused: false,
-          },
-          nodeIndex: 2,
-          pushIndex: 1,
-          outcomeIndex: 1,
-          resources: [],
+          ...serviceSnapshot,
           commandCoverage: [
             {
               sessionId: command.sessionId,
@@ -434,6 +439,88 @@ describe('Browser subscription delivery fences', () => {
         expect(replacement.delivered).toHaveLength(2);
         expect(interests.read()).toEqual(request.pendingCommands);
         expect(unsubscribed).toEqual([0, 1]);
+      }),
+  );
+  it.effect(
+    'sends a private admission rejection only to its bound Session on state and snapshot delivery',
+    () =>
+      Effect.gen(function* () {
+        const failure = {
+          _tag: 'ZerospinError',
+          code: 'service-grant-refused',
+          message: 'Private grant details',
+          status: null,
+          extra: null,
+        } as const;
+        const blocked = {
+          ...state,
+          synchronization: 'blocked',
+          blockedWork: true,
+          admissionRejection: {
+            sessionId: 'sesn_origin',
+            sessionIndex: 1,
+            commandName: 'record',
+            failure,
+          },
+          failure,
+        };
+        const snapshot = { ...serviceSnapshot, state: blocked };
+        const currentState = {
+          ...blocked,
+          nodeId: snapshot.metadata.nodeId,
+          nodeIndex: 1,
+          pushIndex: 1,
+          admittedThroughPushIndex: 0,
+          outcomeIndex: 0,
+          pushPaused: false,
+        };
+        const callbacks: Parameters<ServiceNode['subscribe']>[1][] = [];
+        const origin = makeSink<IServiceNodeSnapshot, IServiceNodeState>();
+        const observer = makeSink<IServiceNodeSnapshot, IServiceNodeState>();
+        for (const [sessionId, recipient] of [
+          ['sesn_origin', origin],
+          ['sesn_observer', observer],
+        ] as const) {
+          const subscription = makeBrowserSessionSubscription();
+          subscription.bindSession(sessionId);
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              subscription.dispose();
+              recipient.close();
+            }),
+          );
+          yield* subscribeService({
+            request: {},
+            interests: makeNodeCommandInterests<IServiceNodeCommand>(),
+            sink: recipient.sink,
+            node: {
+              subscribe: async (_input, sink) => {
+                callbacks.push(sink);
+                await sink.view(snapshot);
+                return () => {};
+              },
+            },
+            subscription,
+            check: () => {},
+            isCurrent: () => true,
+            isDetached: () => false,
+            onReset: () => {},
+            registerSignOutNotification: () => {},
+          });
+        }
+        yield* Effect.promise(() =>
+          Promise.all(callbacks.map(sink => sink.state!(currentState))),
+        );
+        expect(origin.delivered[0]?.state).toEqual(blocked);
+        expect(origin.states).toEqual([currentState]);
+        expect(observer.delivered[0]?.state).toEqual({
+          ...blocked,
+          admissionRejection: null,
+          failure: null,
+        });
+        expect(observer.states).toEqual([
+          { ...currentState, admissionRejection: null, failure: null },
+        ]);
       }),
   );
 });

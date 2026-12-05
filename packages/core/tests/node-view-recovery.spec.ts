@@ -2751,6 +2751,7 @@ describe('Session composition', () => {
     };
     const user = { userId: 'player', revision: 1, offline: false };
     const aggregate = makeConnectedAggregateConnection({
+      sessionId: 'sesn_test',
       ...common,
       ...user,
       aggregateId: 'gam_cold',
@@ -2767,6 +2768,7 @@ describe('Session composition', () => {
       },
     });
     const service = makeConnectedServiceConnection({
+      sessionId: 'sesn_test',
       ...common,
       ...user,
       getAdmission,
