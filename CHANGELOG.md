@@ -1,3 +1,7 @@
+## 1.0.0-alpha.16
+
+The CLI now sends deploy bundle version 2. Cloud can verify and reuse unchanged hosted releases and restore the prior Agent installation if a replacement fails its live checks.
+
 ## 1.0.0-alpha.15
 
 Move provider calls and declared `serviceApis` reads into the external contract’s `request`. Make each `onSuccess` and `onFailure` payload mapper synchronous and deterministic so the pinned release can recover an interrupted invocation.
