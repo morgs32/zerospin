@@ -56,11 +56,7 @@ function checkOwnerOperationReply(
 
   const { recorded, outcome } = request;
   const continuation = recorded.continuation;
-  if (
-    continuation === undefined ||
-    continuation.ownerVersion !== version ||
-    (reply !== null && reply.id !== continuation.id)
-  ) {
+  if (continuation === undefined || continuation.ownerVersion !== version) {
     return false;
   }
   const { commandName, extension } = continuation.declaration;

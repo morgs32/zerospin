@@ -42,7 +42,6 @@ it('reads declared ServiceVersionRepo rows through native queries and rejects an
         },
         position: { sourceIndex: 1, operationIndex: 0 },
         command: {
-          id: 'cmd_queries',
           commandName: 'createReservation',
           contractVersion: 1,
           payload: JSON.stringify({

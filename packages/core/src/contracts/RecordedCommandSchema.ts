@@ -1,11 +1,10 @@
-import { makeAbbreviationIdSchema } from '@zerospin/shapes';
 import * as Schema from 'effect/Schema';
 
 import { VersionSchema } from '../declaration/VersionSchema.ts';
 
 import {
-  EncodedSystemAggregateCommandSchema,
-  EncodedSystemServiceCommandSchema,
+  DirectSystemAggregateCommandSchema,
+  DirectSystemServiceCommandSchema,
 } from './CommandSchema.ts';
 
 export const CommandOperationDeclarationSchema = Schema.Struct({
@@ -15,7 +14,6 @@ export const CommandOperationDeclarationSchema = Schema.Struct({
 
 const continuation = Schema.optionalKey(
   Schema.Struct({
-    id: makeAbbreviationIdSchema('cmd'),
     ownerVersion: VersionSchema,
     declaration: CommandOperationDeclarationSchema.mapFields(fields => ({
       ...fields,
@@ -24,16 +22,16 @@ const continuation = Schema.optionalKey(
   }),
 );
 
-/** Complete immutable ordinary System commands frozen by original source execution. */
+/** Immutable ordinary System command inputs frozen by original source execution. */
 export const RecordedCommandSchema = Schema.Union([
   Schema.Struct({
     type: Schema.Literal('aggregate'),
-    command: EncodedSystemAggregateCommandSchema,
+    command: DirectSystemAggregateCommandSchema,
     continuation,
   }),
   Schema.Struct({
     type: Schema.Literal('service'),
-    command: EncodedSystemServiceCommandSchema,
+    command: DirectSystemServiceCommandSchema,
     continuation,
   }),
 ]);

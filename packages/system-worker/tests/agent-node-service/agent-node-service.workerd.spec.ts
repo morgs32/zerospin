@@ -266,7 +266,6 @@ async function invoke(
     },
     position: { sourceIndex: index, operationIndex: 0 },
     command: {
-      id: `cmd_agent_${index}`,
       commandName,
       contractVersion: 1,
       payload: JSON.stringify(payload),

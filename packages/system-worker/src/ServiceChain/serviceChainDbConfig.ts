@@ -82,11 +82,9 @@ export const serviceChainDbConfig = makeDbConfig({
     recordedCommandAdmissions: makeTable({
       name: 'recordedCommandAdmissions',
       shape: {
-        commandId: primitives.text({ primaryKey: true }),
         source: primitives.text(),
         sourceIndex: primitives.integer(),
         operationIndex: primitives.integer(),
-        command: primitives.json({ schema: Schema.Json }),
         destinationIndex: primitives.integer(),
       },
       indexes: [

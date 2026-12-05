@@ -85,7 +85,7 @@ it('tracks an ordinary delivery and its continuation after the parent leaves the
         type: 'service',
         command: {
           kind: 'system',
-          id: 'cmd_deliver',
+
           serviceName: 'reservations',
           serviceVersion: 2,
           commandName: 'reserve',
@@ -93,7 +93,6 @@ it('tracks an ordinary delivery and its continuation after the parent leaves the
           payload: '{}',
         },
         continuation: {
-          id: 'cmd_continue',
           ownerVersion: 1,
           declaration: { commandName: 'order', operationKey: 'reserve' },
         },
@@ -107,19 +106,19 @@ it('tracks an ordinary delivery and its continuation after the parent leaves the
   expect(await Effect.runPromise(inspectWork(db, key, 2))).toEqual([
     {
       step: 'recorded-command-awaiting-destination-outcome',
-      commandId: 'cmd_deliver',
+      operationIndex: 0,
       serviceIndex: 7,
     },
   ]);
   expect(await Effect.runPromise(inspectWork(db, key, 1))).toEqual([
     {
       step: 'recorded-command-awaiting-destination-outcome',
-      commandId: 'cmd_deliver',
+      operationIndex: 0,
       serviceIndex: 7,
     },
     {
       step: 'ordinary-continuation-awaiting-destination-outcome',
-      commandId: 'cmd_continue',
+      operationIndex: 0,
       serviceIndex: 7,
     },
   ]);
@@ -136,7 +135,7 @@ it('tracks an ordinary delivery and its continuation after the parent leaves the
   expect(await Effect.runPromise(inspectWork(db, key, 1))).toEqual([
     {
       step: 'ordinary-continuation-awaiting-admission',
-      commandId: 'cmd_continue',
+      operationIndex: 0,
       serviceIndex: 7,
     },
   ]);
@@ -178,7 +177,7 @@ it('reports a cross-Service delivery with no continuation on its emitting releas
               type: 'service',
               command: {
                 kind: 'system',
-                id: 'cmd_charge',
+
                 serviceName: 'payments',
                 serviceVersion: 2,
                 commandName: 'charge',
@@ -211,7 +210,7 @@ it('reports a cross-Service delivery with no continuation on its emitting releas
   expect(await Effect.runPromise(inspectWork(db, key, 1))).toEqual([
     {
       step: 'recorded-command-awaiting-destination-outcome',
-      commandId: 'cmd_charge',
+      operationIndex: 0,
       serviceIndex: parent.serviceIndex,
     },
   ]);

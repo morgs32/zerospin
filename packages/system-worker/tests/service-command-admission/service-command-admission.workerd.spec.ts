@@ -3,7 +3,7 @@ import { makeNodeCommandId } from '@zerospin/core/contracts/commandIds';
 import {
   EncodedAggregateCommandSchema,
   EncodedServiceCommandSchema,
-  EncodedSystemServiceCommandSchema,
+  DirectSystemServiceCommandSchema,
 } from '@zerospin/core/contracts/CommandSchema';
 import { decodeAndAdaptPayload } from '@zerospin/core/contracts/decodeAndAdaptPayload/decodeAndAdaptPayload';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
@@ -29,14 +29,15 @@ import { userAggregateReleaseV1 } from '../../../../examples/shopping/src/zerosp
 // oxlint-disable-next-line eslint/no-restricted-imports -- Exercise the Shopping release's actual cross-owner command declaration.
 import { promotionServiceReleaseV1 } from '../../../../examples/shopping/src/zerospin/services/promotion/promotionServiceReleaseV1.ts';
 import {
+  aggregateCommandProducer,
+  serviceCommandProducer,
+} from '../../src/commandOperations/recordedCommandProducer.ts';
+import {
   validateNativeAggregateAdmission,
   validateNativeServiceAdmission,
 } from '../../src/ownerOperations/validateReleaseAdmission.ts';
 import { admitFromServiceNode } from '../../src/ServiceChain/admitFromServiceNode/admitFromServiceNode.ts';
-import {
-  admitFromAggregateChainTx,
-  admitFromServiceChainTx,
-} from '../../src/ServiceChain/admitRecordedServiceCommandTx.ts';
+import { admitRecordedServiceCommand } from '../../src/ServiceChain/admitRecordedServiceCommand.ts';
 
 import config, { system } from './system.ts';
 
@@ -501,17 +502,24 @@ it("admits Shopping's frozen commitPromotion once when AggregateChain repeats de
     };
     const admit = () =>
       config.managedRuntime.runPromise(
-        admitFromAggregateChainTx(db, delivery, shoppingSpec),
+        admitRecordedServiceCommand(
+          db,
+          {
+            ...delivery,
+            source: aggregateCommandProducer.address(delivery.source),
+          },
+          shoppingSpec,
+        ),
       );
-    await admit(); // The reply is lost after ServiceChain commits.
+    const first = await admit(); // The reply is lost after ServiceChain commits.
     expect(await admit()).toMatchObject({ destinationIndex: 1 });
     expect(db.select().from(schema.commands).all()).toMatchObject([
-      { id: command.id, commandName: 'commitPromotion', serviceIndex: 1 },
+      { id: first.id, commandName: 'commitPromotion', serviceIndex: 1 },
     ]);
   });
 });
 
-it('admits out-of-order recorded commands once even after local history is removed', async () => {
+it('admits out-of-order recorded commands once at capacity', async () => {
   await reset();
   const systemRepo = env.SYSTEM_REPO.getByName('system');
   const spec = makeSystemSpec({ system });
@@ -523,30 +531,27 @@ it('admits out-of-order recorded commands once even after local history is remov
   );
   await runInDurableObject(source, async ({ db, key, schema }, { storage }) => {
     const producer = { systemId: key.systemId, serviceName: 'origin' };
-    const command = Schema.decodeUnknownSync(EncodedSystemServiceCommandSchema)(
-      {
-        id: 'cmd_recorded_1',
-        commandName: 'performReservationWork',
-        contractVersion: 1,
-        serviceName: key.serviceName,
-        serviceVersion: 1,
-        payload: JSON.stringify({
-          reservationId: 'rsv_parent',
-          expiresAt: 60_000,
-          mode: 'noop',
-        }),
-        kind: 'system',
-      },
-    );
+    const command = Schema.decodeUnknownSync(DirectSystemServiceCommandSchema)({
+      commandName: 'performReservationWork',
+      contractVersion: 1,
+      serviceName: key.serviceName,
+      serviceVersion: 1,
+      payload: JSON.stringify({
+        reservationId: 'rsv_parent',
+        expiresAt: 60_000,
+        mode: 'noop',
+      }),
+      kind: 'system',
+    });
     for (let index = 1; index <= 64; index += 1) {
       await config.managedRuntime.runPromise(
-        admitFromServiceChainTx(
+        admitRecordedServiceCommand(
           db,
           {
             key,
-            source: producer,
+            source: serviceCommandProducer.address(producer),
             position: { sourceIndex: (65 - index) * 3, operationIndex: 2 },
-            command: { ...command, id: `cmd_recorded_${index}` },
+            command,
           },
           spec,
         ),
@@ -557,13 +562,13 @@ it('admits out-of-order recorded commands once even after local history is remov
     expect(retained).toHaveLength(64);
     expect(
       await config.managedRuntime.runPromise(
-        admitFromServiceChainTx(
+        admitRecordedServiceCommand(
           db,
           {
             key,
-            source: producer,
+            source: serviceCommandProducer.address(producer),
             position: { sourceIndex: 195, operationIndex: 0 },
-            command: { ...command, id: 'cmd_recorded_65' },
+            command,
           },
           spec,
         ).pipe(Effect.flip),
@@ -573,16 +578,17 @@ it('admits out-of-order recorded commands once even after local history is remov
     expect(db.select().from(schema.recordedCommandAdmissions).all()).toEqual(
       retained,
     );
-    db.delete(schema.commands).run();
+    const last = db.select().from(schema.commands).all().at(-1);
+    if (!last) expect.fail('Missing admitted command');
     expect(
       await config.managedRuntime.runPromise(
-        admitFromServiceChainTx(
+        admitRecordedServiceCommand(
           db,
           {
             key,
-            source: producer,
+            source: serviceCommandProducer.address(producer),
             position: { sourceIndex: 3, operationIndex: 2 },
-            command: { ...command, id: 'cmd_recorded_64' },
+            command,
           },
           undefined,
         ),
@@ -591,18 +597,18 @@ it('admits out-of-order recorded commands once even after local history is remov
       acknowledgedSourceIndex: 3,
       acknowledgedOperationIndex: 2,
       destinationIndex: 64,
+      id: last.id,
     });
     expect(
       await config.managedRuntime.runPromise(
-        admitFromServiceChainTx(
+        admitRecordedServiceCommand(
           db,
           {
             key,
-            source: producer,
+            source: serviceCommandProducer.address(producer),
             position: { sourceIndex: 3, operationIndex: 2 },
             command: {
               ...command,
-              id: 'cmd_recorded_64',
               payload: '{changed}',
             },
           },

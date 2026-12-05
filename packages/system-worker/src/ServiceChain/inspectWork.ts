@@ -83,6 +83,7 @@ function readChainWork(
       serviceVersion: emittingVersion,
       serviceIndex,
       command,
+      operationIndex,
       destinationOutcome,
     } = Schema.decodeUnknownSync(
       serviceChainDbConfig.tables.commandOperationOutbox.codec,
@@ -96,7 +97,7 @@ function readChainWork(
       (emittingVersion === serviceVersion || addressedRelease)
     ) {
       work.push({
-        commandId: command.command.id,
+        operationIndex,
         ...(command.type === 'aggregate' && {
           destinationAggregateId: command.command.aggregateId,
         }),
@@ -106,7 +107,7 @@ function readChainWork(
     }
     if (command.continuation?.ownerVersion === serviceVersion) {
       work.push({
-        commandId: command.continuation.id,
+        operationIndex,
         serviceIndex,
         step:
           destinationOutcome === null

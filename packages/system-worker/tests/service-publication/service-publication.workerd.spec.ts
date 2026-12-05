@@ -1,5 +1,6 @@
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import type { IRepoTableData } from '@zerospin/core/system/types';
+import { emptyTelemetryBatch } from '@zerospin/logger';
 import type { IRpcEnvelope } from '@zerospin/logger';
 import { makeDrizzleSchemaFromTable } from '@zerospin/shapes';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
@@ -91,7 +92,6 @@ it('retries a lost publication reply after ServiceVersionRepo eviction without e
 
   const evaluationsBefore = reservationEvaluations;
   const command = {
-    id: 'cmd_publication',
     commandName: 'createReservation',
     contractVersion: 1,
     payload: JSON.stringify({ reservationId: 'rsv_one', expiresAt: 60_000 }),
@@ -99,18 +99,14 @@ it('retries a lost publication reply after ServiceVersionRepo eviction without e
     serviceVersion: 1,
     kind: 'system',
   } as const;
-  expect(
-    (
-      await source.admitFromServiceChain({
-        source: {
-          systemId: getInstanceSystemId(),
-          serviceName: 'reservations',
-        },
-        position: { sourceIndex: 1, operationIndex: 0 },
-        command,
-      })
-    ).result._tag,
-  ).toBe('Success');
+  const delivery = {
+    source: { systemId: getInstanceSystemId(), serviceName: 'reservations' },
+    position: { sourceIndex: 1, operationIndex: 4 },
+    command,
+  };
+  const admission = (await source.admitFromServiceChain(delivery)).result;
+  if (admission._tag === 'Failure') expect.fail(admission.failure.message);
+  const id = admission.success.id;
   expect((await source.executeCommandsThrough(1)).result).toMatchObject({
     _tag: 'Success',
   });
@@ -126,7 +122,7 @@ it('retries a lost publication reply after ServiceVersionRepo eviction without e
   ]);
   expect(pending.head).toMatchObject([{ serviceIndex: 1 }]);
   expect(pending.outbox).toMatchObject([
-    { id: 'cmd_publication', serviceIndex: 1, serviceVersion: 1 },
+    { id, serviceIndex: 1, serviceVersion: 1 },
   ]);
   expect(
     await runInDurableObject(history, ({ db, schema }) =>
@@ -174,11 +170,57 @@ it('retries a lost publication reply after ServiceVersionRepo eviction without e
       return compactedThrough();
     })
     .toBe(1);
+  const rows = async (tableName: string) => {
+    const { result }: IRpcEnvelope<IRepoTableData> =
+      await source.getRepoTableRows({ tableName });
+    if (result._tag === 'Failure') expect.fail(JSON.stringify(result.failure));
+    return result.success.rows;
+  };
+  const progress = await rows('admissionPosition');
+  const mapping = await rows('recordedCommandAdmissions');
+  expect(mapping).toEqual([
+    {
+      source: JSON.stringify([getInstanceSystemId(), 'reservations']),
+      sourceIndex: 1,
+      operationIndex: 4,
+      destinationIndex: 1,
+    },
+  ]);
+  vi.spyOn(
+    ServiceVersionChain.prototype,
+    'getEvaluatedCommand',
+  ).mockResolvedValueOnce({
+    result: { _tag: 'Success', success: null },
+    telemetry: emptyTelemetryBatch(),
+  });
+  expect((await source.admitFromServiceChain(delivery)).result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'service-finalized-history-missing' },
+  });
+  expect(await rows('admissionPosition')).toEqual(progress);
+  expect(await rows('recordedCommandAdmissions')).toEqual(mapping);
+  expect((await source.admitFromServiceChain(delivery)).result).toEqual(
+    admission,
+  );
+  expect(
+    (
+      await source.admitFromServiceChain({
+        ...delivery,
+        command: { ...command, payload: command.payload + ' ' },
+      })
+    ).result,
+  ).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'service-recorded-command-conflict' },
+  });
+  expect(await rows('admissionPosition')).toEqual(progress);
+  expect(await rows('recordedCommandAdmissions')).toEqual(mapping);
+
   expect(
     (await source.getServiceCommand({ serviceIndex: 1 })).result,
   ).toMatchObject({
     _tag: 'Success',
-    success: { id: command.id, serviceIndex: 1 },
+    success: { id, serviceIndex: 1 },
   });
 
   archiveFault = 'after commit';

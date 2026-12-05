@@ -128,7 +128,6 @@ it.each(['actor', 'agent'] as const)(
           },
           position: { sourceIndex: 1, operationIndex: 0 },
           command: {
-            id: 'cmd_projection',
             commandName: 'createReservation',
             contractVersion: 1,
             payload: JSON.stringify({
@@ -150,7 +149,10 @@ it.each(['actor', 'agent'] as const)(
         async () =>
           (await history.getEvaluatedCommand({ serviceIndex: 1 })).result,
       )
-      .toMatchObject({ _tag: 'Success', success: { id: 'cmd_projection' } });
+      .toMatchObject({
+        _tag: 'Success',
+        success: { id: expect.stringMatching(/^cmd_reservations_/u) },
+      });
     const retained = (await history.getEvaluatedCommand({ serviceIndex: 1 }))
       .result;
     if (retained._tag !== 'Success' || retained.success === null) {
@@ -346,7 +348,6 @@ it('resumes paging across an owner write and publishes untouched rows when membe
           position: { sourceIndex: serviceIndex, operationIndex: 0 },
           command: {
             kind: 'system',
-            id: `cmd_import${serviceIndex}`,
             serviceName: key.serviceName,
             serviceVersion: 1,
             commandName: 'createReservation',

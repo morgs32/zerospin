@@ -31,11 +31,13 @@ export type IHarnessOwnerStore = IHarnessStore &
   Readonly<{ execution: Semaphore.Semaphore }>;
 
 export type IHarnessWork =
-  | Readonly<{
-      kind: 'command';
-      command: IRecordedCommand;
-      store: IHarnessStore;
-    }>
+  | {
+      readonly kind: 'command';
+      destinationId?: ICommand['id'];
+      continuationId?: ICommand['id'];
+      readonly command: IRecordedCommand;
+      readonly store: IHarnessStore;
+    }
   | Readonly<{
       kind: 'external';
       store: IHarnessStore;

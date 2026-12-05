@@ -3,7 +3,6 @@ import { CommandOutcomeSchema } from '@zerospin/core/contracts/CommandOutcomeSch
 import type {
   EncodedActorAggregateCommandSchema,
   EncodedAgentAggregateCommandSchema,
-  EncodedSystemAggregateCommandSchema,
 } from '@zerospin/core/contracts/CommandSchema';
 import { RecordedCommandSchema } from '@zerospin/core/contracts/RecordedCommandSchema';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
@@ -23,8 +22,9 @@ import * as Schema from 'effect/Schema';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { admitFromAggregateNodeTx } from '../../src/AggregateChain/admitFromAggregateNode/admitFromAggregateNodeTx.ts';
-import { admitFromServiceChainTx } from '../../src/AggregateChain/admitRecordedAggregateCommandTx.ts';
+import { admitRecordedAggregateCommand } from '../../src/AggregateChain/admitRecordedAggregateCommand.ts';
 import { AggregateChain } from '../../src/AggregateChain/AggregateChain.ts';
+import { serviceCommandProducer } from '../../src/commandOperations/recordedCommandProducer.ts';
 import {
   getAggregateVersionArchive,
   getAggregateVersionChain,
@@ -362,8 +362,7 @@ it.each([
     const frozen = Schema.decodeUnknownSync(
       Schema.fromJsonString(RecordedCommandSchema),
     )(retained.row.command);
-    const childId = frozen.continuation?.id;
-    expect(childId).toEqual(expect.any(String));
+    expect(frozen.continuation).not.toHaveProperty('id');
     if (mapperFailureCode !== undefined) {
       await expect
         .poll(() =>
@@ -405,7 +404,7 @@ it.each([
     expect(continuation).toMatchObject({
       _tag: 'Success',
       success: {
-        id: childId,
+        id: expect.stringMatching(/^cmd_dispatcher_/u),
         commandName,
         contractVersion: 1,
         serviceVersion: 1,
@@ -451,7 +450,7 @@ it.each([
               rows: expect.arrayContaining([
                 expect.objectContaining({
                   serviceIndex: 2,
-                  id: childId,
+                  id: continuation.success.id,
                   payload: null,
                   operations: '[]',
                 }),
@@ -464,7 +463,7 @@ it.each([
       (await destination.getServiceCommand({ serviceIndex: 1 })).result,
     ).toMatchObject({
       _tag: 'Success',
-      success: { id: frozen.command.id },
+      success: { id: expect.stringMatching(/^cmd_reservations_/u) },
     });
     await runInDurableObject(source, instance => instance.onAlarm());
     expect(
@@ -617,14 +616,17 @@ it.each([
     if (operation?.operationName !== 'command') {
       expect.fail('Expected the recorded command operation');
     }
-    const childId = operation.command.continuation?.id;
-    expect(childId).toEqual(expect.any(String));
+    const child = (await source.getAggregateCommand({ aggregateIndex: 2 }))
+      .result;
+    if (child._tag !== 'Success' || child.success === null)
+      expect.fail('Expected the admitted Aggregate continuation');
+    const childId = child.success.id;
     expect(
       (await destination.getServiceCommand({ serviceIndex: 1 })).result,
     ).toMatchObject({
       _tag: 'Success',
       success: {
-        id: operation.command.command.id,
+        id: expect.stringMatching(/^cmd_reservations_/u),
         outcome: { result: { _tag: 'Success' } },
       },
     });
@@ -833,7 +835,6 @@ it('logs and consumes a final Aggregate admission refusal without admitting a co
           sourceIndex: 1,
           operationIndex: 0,
           destination: { serviceName: 'reservations', serviceVersion: 2 },
-          destinationCommandId: expect.stringMatching(/^cmd_/),
           destinationCommandName: 'createReservation',
           destinationContractVersion: 1,
           refusalCode: 'service-command-scope-mismatch',
@@ -908,7 +909,6 @@ it('logs and consumes a final Service admission refusal without running the cont
           sourceIndex: 1,
           operationIndex: 0,
           destination: { serviceName: 'reservations', serviceVersion: 2 },
-          destinationCommandId: expect.stringMatching(/^cmd_/),
           destinationCommandName: 'confirmReservation',
           destinationContractVersion: 1,
           refusalCode: 'service-command-scope-mismatch',
@@ -1165,8 +1165,8 @@ it.each(['ServiceChain', 'AggregateChain'] as const)(
         row.command,
       ),
     );
-    if (first === undefined || second === undefined) {
-      throw new Error('Frozen deliveries missing');
+    if (first?.type !== 'service' || second?.type !== 'aggregate') {
+      throw new Error('Expected frozen Service and Aggregate deliveries');
     }
     expect(first).toMatchObject({
       type: 'service',
@@ -1248,6 +1248,76 @@ it.each(['ServiceChain', 'AggregateChain'] as const)(
           db.select().from(schema.commandProgress).get()?.admittedThroughIndex,
       ),
     ).toBe(1);
+    // Replies can arrive again after the source consumed both operations.
+    const serviceDelivery = {
+      position: { sourceIndex: 1, operationIndex: 0 },
+      command: first.command,
+    };
+    const aggregateDelivery = {
+      position: { sourceIndex: 1, operationIndex: 1 },
+      command: second.command,
+    };
+    const sourceService = {
+      systemId: getInstanceSystemId(),
+      serviceName: 'dispatcher',
+    };
+    const sourceAggregate = {
+      systemId: getInstanceSystemId(),
+      aggregateId: 'acc_source',
+      aggregateName: 'account',
+    };
+    const serviceRetry =
+      sourceName === 'ServiceChain'
+        ? await service.admitFromServiceChain({
+            source: sourceService,
+            ...serviceDelivery,
+          })
+        : await service.admitFromAggregateChain({
+            source: sourceAggregate,
+            ...serviceDelivery,
+          });
+    const aggregateRetry =
+      sourceName === 'ServiceChain'
+        ? await aggregate.admitFromServiceChain({
+            source: sourceService,
+            ...aggregateDelivery,
+          })
+        : await aggregate.admitFromAggregateChain({
+            source: sourceAggregate,
+            ...aggregateDelivery,
+          });
+    const serviceCommand = (
+      await service.getServiceCommand({ serviceIndex: 1 })
+    ).result;
+    const aggregateCommand = (
+      await aggregate.getAggregateCommand({ aggregateIndex: 1 })
+    ).result;
+    if (
+      serviceCommand._tag !== 'Success' ||
+      !serviceCommand.success ||
+      aggregateCommand._tag !== 'Success' ||
+      !aggregateCommand.success
+    ) {
+      expect.fail('Expected both admitted commands in published history');
+    }
+    expect(serviceRetry.result).toEqual({
+      _tag: 'Success',
+      success: {
+        acknowledgedSourceIndex: 1,
+        acknowledgedOperationIndex: 0,
+        destinationIndex: 1,
+        id: serviceCommand.success.id,
+      },
+    });
+    expect(aggregateRetry.result).toEqual({
+      _tag: 'Success',
+      success: {
+        acknowledgedSourceIndex: 1,
+        acknowledgedOperationIndex: 1,
+        destinationIndex: 1,
+        id: aggregateCommand.success.id,
+      },
+    });
     const attempts = [serviceAttempts.length, aggregateAttempts.length];
     expect((await source.executeCommandsThrough(1)).result._tag).toBe(
       'Success',
@@ -1405,15 +1475,14 @@ it('separates Node and recorded Aggregate admissions and rejects malformed RPC i
   const source = env.AGGREGATE_CHAIN.getByName(
     `ac_${getInstanceSystemId()}/acc_admission/account`,
   );
-  const systemCommand: typeof EncodedSystemAggregateCommandSchema.Type = {
-    id: 'cmd_admission_system',
+  const systemCommand = {
     commandName: 'receiveCommand',
     contractVersion: 1,
     payload: '{}',
     aggregateId: 'acc_admission',
     aggregateName: 'account',
     aggregateVersion: 1,
-    kind: 'system',
+    kind: 'system' as const,
   };
   const actorCommand: typeof EncodedActorAggregateCommandSchema.Type = {
     ...systemCommand,
@@ -1536,6 +1605,7 @@ it('separates Node and recorded Aggregate admissions and rejects malformed RPC i
       acknowledgedSourceIndex: 8,
       acknowledgedOperationIndex: 3,
       destinationIndex: 1,
+      id: expect.stringMatching(/^cmd_account_/u),
     },
   });
 });
@@ -1629,6 +1699,7 @@ it('retains Aggregate producer checkpoints independently and rolls back ordered 
       expect(db.select().from(schema.nodeProducers).all()).toEqual(producers);
     }
     const {
+      id: _id,
       nodeId: _nodeId,
       sessionName: _sessionName,
       pushIndex: _pushIndex,
@@ -1639,16 +1710,18 @@ it('retains Aggregate producer checkpoints independently and rolls back ordered 
     } = command;
     const systemCommand = {
       ...ordinary,
-      id: 'cmd_interleaved' as const,
       kind: 'system' as const,
     };
     expect(
       await config.managedRuntime.runPromise(
-        admitFromServiceChainTx(
+        admitRecordedAggregateCommand(
           db,
           {
             key,
-            source: { systemId: key.systemId, serviceName: 'dispatcher' },
+            source: serviceCommandProducer.address({
+              systemId: key.systemId,
+              serviceName: 'dispatcher',
+            }),
             position: { sourceIndex: 1, operationIndex: 0 },
             command: systemCommand,
           },
@@ -1659,6 +1732,7 @@ it('retains Aggregate producer checkpoints independently and rolls back ordered 
       acknowledgedSourceIndex: 1,
       acknowledgedOperationIndex: 0,
       destinationIndex: 2,
+      id: expect.stringMatching(/^cmd_account_/u),
     });
     expect(
       db.select().from(schema.commandProgress).get()?.admittedThroughIndex,
@@ -1688,7 +1762,6 @@ it('admits out-of-order recorded Aggregate commands once at capacity', async () 
   );
   await runInDurableObject(source, async ({ db, schema, key }, { storage }) => {
     const command = {
-      id: 'cmd_capacity' as const,
       aggregateName: key.aggregateName,
       aggregateId: key.aggregateId,
       aggregateVersion: 1,
@@ -1700,13 +1773,13 @@ it('admits out-of-order recorded Aggregate commands once at capacity', async () 
     const producer = { systemId: key.systemId, serviceName: 'dispatcher' };
     for (let index = 1; index <= 64; index += 1) {
       await config.managedRuntime.runPromise(
-        admitFromServiceChainTx(
+        admitRecordedAggregateCommand(
           db,
           {
             key,
-            source: producer,
+            source: serviceCommandProducer.address(producer),
             position: { sourceIndex: (65 - index) * 2, operationIndex: 3 },
-            command: { ...command, id: `cmd_capacity_${index}` },
+            command,
           },
           registered,
         ),
@@ -1716,13 +1789,13 @@ it('admits out-of-order recorded Aggregate commands once at capacity', async () 
     expect(before).toHaveLength(64);
     expect(
       await config.managedRuntime.runPromise(
-        admitFromServiceChainTx(
+        admitRecordedAggregateCommand(
           db,
           {
             key,
-            source: producer,
+            source: serviceCommandProducer.address(producer),
             position: { sourceIndex: 2, operationIndex: 3 },
-            command: { ...command, id: 'cmd_capacity_64' },
+            command,
           },
           undefined,
         ),
@@ -1731,18 +1804,18 @@ it('admits out-of-order recorded Aggregate commands once at capacity', async () 
       acknowledgedSourceIndex: 2,
       acknowledgedOperationIndex: 3,
       destinationIndex: 64,
+      id: expect.stringMatching(/^cmd_account_/u),
     });
     await expect(
       config.managedRuntime.runPromise(
-        admitFromServiceChainTx(
+        admitRecordedAggregateCommand(
           db,
           {
             key,
-            source: producer,
+            source: serviceCommandProducer.address(producer),
             position: { sourceIndex: 2, operationIndex: 3 },
             command: {
               ...command,
-              id: 'cmd_capacity_64',
               payload: '{"changed":true}',
             },
           },
@@ -1752,11 +1825,11 @@ it('admits out-of-order recorded Aggregate commands once at capacity', async () 
     ).rejects.toMatchObject({ code: 'aggregate-recorded-command-conflict' });
     await expect(
       config.managedRuntime.runPromise(
-        admitFromServiceChainTx(
+        admitRecordedAggregateCommand(
           db,
           {
             key,
-            source: producer,
+            source: serviceCommandProducer.address(producer),
             position: { sourceIndex: 130, operationIndex: 3 },
             command,
           },

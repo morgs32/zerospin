@@ -83,6 +83,7 @@ function readChainWork(
       aggregateVersion: emittingVersion,
       aggregateIndex,
       command,
+      operationIndex,
       destinationOutcome,
     } = Schema.decodeUnknownSync(
       aggregateChainDbConfig.tables.commandOperationOutbox.codec,
@@ -97,7 +98,7 @@ function readChainWork(
     ) {
       work.push({
         step: 'recorded-command-awaiting-destination-outcome',
-        commandId: command.command.id,
+        operationIndex,
         ...(command.type === 'aggregate' && {
           destinationAggregateId: command.command.aggregateId,
         }),
@@ -110,7 +111,7 @@ function readChainWork(
           destinationOutcome === null
             ? 'ordinary-continuation-awaiting-destination-outcome'
             : 'ordinary-continuation-awaiting-admission',
-        commandId: command.continuation.id,
+        operationIndex,
         aggregateIndex,
       });
     }

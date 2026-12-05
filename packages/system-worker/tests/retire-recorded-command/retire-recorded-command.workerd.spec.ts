@@ -113,7 +113,7 @@ it('holds the emitting release through frozen command delivery after parent comp
           work: [
             {
               step: 'recorded-command-awaiting-destination-outcome',
-              commandId: frozen.command.id,
+              operationIndex: 0,
               serviceIndex: 1,
             },
           ],

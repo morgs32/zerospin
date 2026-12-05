@@ -86,7 +86,7 @@ it.effect.each([1, 2])(
                     aggregateName: 'account',
                     contractVersion: 1,
                     payload: '{}',
-                    id: 'cmd_deliver',
+
                     aggregateVersion: 1,
                     aggregateId: 'acc_destination',
                     commandName: 'receiveCommand',
@@ -113,7 +113,7 @@ it.effect.each([1, 2])(
       const pending = [
         {
           step: 'recorded-command-awaiting-destination-outcome',
-          commandId: 'cmd_deliver',
+          operationIndex: 0,
           aggregateIndex: 7,
           destinationAggregateId: 'acc_destination',
         },

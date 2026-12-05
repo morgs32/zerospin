@@ -87,11 +87,13 @@ operations.commitPromotion({
 ```
 
 Original execution in `AggregateVersionRepo` commits the valid quote with one
-outgoing `commitPromotion` command. That command has its own ID, separate from
-the parent `applyPurchaseQuote` ID. If the ServiceChain admits it and the reply
-is lost, AggregateChain retries the same frozen command. ServiceChain matches
-the ID, source operation position and frozen input to its admission record and
-returns the original `serviceIndex`. The retry adds no second command.
+outgoing `commitPromotion` operation. Promotion’s ServiceChain assigns a command ID
+when it appends the operation and records its `serviceIndex` against the source
+AggregateChain, parent `aggregateIndex` and `operationIndex` in the same transaction.
+If the reply is lost, AggregateChain resends the frozen input. ServiceChain reads
+the command at the mapped index, checks the input and returns the original ID
+and index. AggregateChain checks that ID against the command evaluated by Promotion’s
+addressed ServiceVersionRepo before using its `outcome`.
 
 | What happens                                                                                      | What checkout does                                                                                                                                                                                        |
 | ------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

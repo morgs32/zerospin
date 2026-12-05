@@ -106,9 +106,12 @@ it('executes fresh direct and recorded commands on the omitted Aggregate release
   const delivery = {
     source: { systemId, serviceName: 'reservations' },
     position: { sourceIndex: 1, operationIndex: 0 },
-    command: { ...command, id: 'cmd_historical' as const },
+    command,
   };
   const admission = await chain.admitFromServiceChain(delivery);
+  if (admission.result._tag === 'Failure')
+    expect.fail(admission.result.failure.message);
+  const id = admission.result.success.id;
   expect(admission.result).toMatchObject({
     _tag: 'Success',
     success: { destinationIndex: 2 },
@@ -125,7 +128,7 @@ it('executes fresh direct and recorded commands on the omitted Aggregate release
     .toMatchObject({
       _tag: 'Success',
       success: {
-        id: 'cmd_historical',
+        id,
         aggregateVersion: 1,
         outcome: { result: { _tag: 'Success' } },
       },

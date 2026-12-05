@@ -154,7 +154,7 @@ It creates no destination command IDs or external requests. Original canonical
 execution alone prepares complete outgoing intents and commits them with local
 model changes, encoded result and `outcome`. Failure retains no successful output
 or dispatchable work. Replay, additional parallel releases and optimistic rebasing
-never produce fresh outbound work; delivery retries reuse frozen identities.
+never produce fresh outbound work. The receiving Chain assigns an ordinary command ID on first admission. A retry uses the same source operation position and frozen input to recover that assignment.
 
 `makeCommandOperation({ destination: { service: ownerDefinition, version: 1 }, contract })`
 records an exact claims-free ordinary command in the same System. Aggregate

@@ -111,7 +111,6 @@ export function makeCommandDeliveryQueue<
           sourceIndex: delivery.sourceIndex,
           operationIndex: delivery.operationIndex,
           destination,
-          destinationCommandId: recorded.command.id,
           destinationCommandName: recorded.command.commandName,
           destinationContractVersion: recorded.command.contractVersion,
           refusalCode: result.admissionFailure.code,
@@ -173,9 +172,12 @@ export function makeCommandDeliveryQueue<
     yield* recoveryRegistry.hold(name);
     const pending = readPending();
     for (const delivery of pending) {
-      const id = delivery.command.command.id;
-      if (inFlight.has(id)) continue;
-      inFlight.add(id);
+      const position = JSON.stringify([
+        delivery.sourceIndex,
+        delivery.operationIndex,
+      ]);
+      if (inFlight.has(position)) continue;
+      inFlight.add(position);
       const promise = Promise.resolve()
         .then(() =>
           managedRuntime.runPromise(
@@ -183,7 +185,7 @@ export function makeCommandDeliveryQueue<
           ),
         )
         .finally(() => {
-          inFlight.delete(id);
+          inFlight.delete(position);
         });
       const retained = promise.catch(() => undefined);
       try {

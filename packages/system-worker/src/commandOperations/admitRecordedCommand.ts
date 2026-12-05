@@ -21,6 +21,7 @@ import { getServiceVersionRepo } from '../ServiceVersionRepo/getServiceVersionRe
 import type { ICommandDelivery } from './makeCommandDeliveryQueue.js';
 
 type IProducerAcknowledgement = {
+  id: `cmd_${string}`;
   acknowledgedSourceIndex: number;
   acknowledgedOperationIndex: number;
   destinationIndex: number;
@@ -74,23 +75,6 @@ const captureAdmission = Effect.fn('captureRecordedAdmission')(function* (
   );
 });
 
-/** Verify coverage before observing the exact destination command's result. */
-function validateCoverage(
-  delivery: ICommandDelivery,
-  progress: IProducerAcknowledgement,
-) {
-  if (
-    !Number.isSafeInteger(progress.acknowledgedSourceIndex) ||
-    !Number.isSafeInteger(progress.acknowledgedOperationIndex) ||
-    progress.acknowledgedSourceIndex < delivery.sourceIndex ||
-    progress.acknowledgedOperationIndex < 0 ||
-    (progress.acknowledgedSourceIndex === delivery.sourceIndex &&
-      progress.acknowledgedOperationIndex < delivery.operationIndex)
-  ) {
-    throw makeZerospinError('command-delivery-checkpoint-invalid');
-  }
-}
-
 const observeDestinationOutcome = Effect.fn('observeRecordedCommandOutcome')(
   function* (props: {
     systemId: string;
@@ -98,7 +82,6 @@ const observeDestinationOutcome = Effect.fn('observeRecordedCommandOutcome')(
     progress: IProducerAcknowledgement;
   }) {
     const { systemId, delivery, progress } = props;
-    validateCoverage(delivery, progress);
     const destinationIndex = progress.destinationIndex;
     if (
       !Number.isSafeInteger(destinationIndex) ||
@@ -136,7 +119,7 @@ const observeDestinationOutcome = Effect.fn('observeRecordedCommandOutcome')(
               repo.awaitEvaluatedCommand({ serviceIndex: destinationIndex }),
             ).pipe(Effect.flatMap(readRpcEnvelope));
           });
-    if (evaluated.id !== recorded.command.id) {
+    if (evaluated.id !== progress.id) {
       return yield* makeZerospinError('command-delivery-result-conflict');
     }
     const outcome = yield* Schema.decodeUnknownEffect(

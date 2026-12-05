@@ -28,6 +28,11 @@ import {
 } from '../agentNodeProducer/transitionAgentNodeProducerTx.js';
 import { admitRecordedCommandFromServiceChain } from '../commandOperations/admitRecordedCommand.js';
 import { makeCommandDeliveryQueue } from '../commandOperations/makeCommandDeliveryQueue.js';
+import {
+  aggregateCommandProducer,
+  serviceCommandProducer,
+  type IRecordedPosition,
+} from '../commandOperations/recordedCommandProducer.js';
 import { makeInvocationDispatch } from '../externalOperations/makeInvocationDispatch.js';
 import { getSystemSpec } from '../getSystemSpec/getSystemSpec.js';
 import {
@@ -91,10 +96,7 @@ import {
   type IServiceExternalContinuation,
 } from './admitExternalContinuation.js';
 import { admitFromServiceNode } from './admitFromServiceNode/admitFromServiceNode.js';
-import {
-  admitFromAggregateChainTx,
-  admitFromServiceChainTx,
-} from './admitRecordedServiceCommandTx.js';
+import { admitRecordedServiceCommand } from './admitRecordedServiceCommand.js';
 import { admitServiceAgentCommandTx } from './admitServiceAgentCommandTx.js';
 import { compactServiceHistory } from './compactServiceHistory.js';
 import { executeCommandsThrough } from './executeCommandsThrough/executeCommandsThrough.js';
@@ -104,11 +106,7 @@ import {
   enrollRegisteredServiceReleases,
   onRepoStartup,
 } from './onRepoStartup/onRepoStartup.js';
-import {
-  aggregateCommandProducer,
-  prepareRecordedServiceDelivery,
-  serviceCommandProducer,
-} from './prepareRecordedServiceDelivery.js';
+import { prepareRecordedServiceDelivery } from './prepareRecordedServiceDelivery.js';
 import { readPendingServiceCommand } from './readPendingServiceCommand.js';
 import { readReplayCommandsPage } from './readReplayCommandsPage.js';
 import { readServiceCommand } from './readServiceCommand.js';
@@ -520,10 +518,7 @@ export class ServiceChain
         const recorded = delivery.command;
         const prepared = recorded.continuation;
         if (prepared !== undefined) {
-          yield* this.#releaseWork.admission(
-            prepared.ownerVersion,
-            prepared.id,
-          );
+          yield* this.#releaseWork.admission(prepared.ownerVersion);
         }
         // The emitting command's first execution fixes its mapper across patches.
         let executionBuildId: string | undefined;
@@ -560,7 +555,7 @@ export class ServiceChain
           prepared === undefined
             ? null
             : delivery.continuationFailure !== undefined
-              ? { ...delivery.continuationFailure, id: prepared.id }
+              ? delivery.continuationFailure
               : yield* runOwnerOperation({
                   env: this.env,
                   ...(executionBuildId === undefined
@@ -589,9 +584,6 @@ export class ServiceChain
                     ).pipe(Effect.provideContext(context));
                   }),
                 });
-        if (continuation !== null && continuation.id !== prepared?.id) {
-          return yield* makeZerospinError('command-continuation-id-mismatch');
-        }
         yield* admitCommandContinuation(this.db, {
           continuation,
           delivery,
@@ -769,9 +761,11 @@ export class ServiceChain
       .pipe(Effect.andThen(validateReleaseAdmission(command)));
   }
 
-  async admitFromAggregateChain(
-    props: Omit<Parameters<typeof admitFromAggregateChainTx>[1], 'key'>,
-  ) {
+  async admitFromAggregateChain(props: {
+    source: typeof aggregateCommandProducer.schema.Type;
+    position: IRecordedPosition;
+    command: typeof DirectSystemServiceCommandSchema.Type;
+  }) {
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         const { delivery, registered } = yield* prepareRecordedServiceDelivery(
@@ -782,7 +776,7 @@ export class ServiceChain
           command => this.#validateFreshCommand(command),
         );
         yield* this.#executeCommandOutbox.producerLease;
-        return yield* admitFromAggregateChainTx(
+        return yield* admitRecordedServiceCommand(
           this.db,
           {
             ...delivery,
@@ -790,15 +784,20 @@ export class ServiceChain
           },
           registered,
         ).pipe(
+          Effect.provideService(ServiceVersionChains, {
+            getRepo: getServiceVersionChain,
+          }),
           Effect.ensuring(this.#executeCommandOutbox.wake().pipe(Effect.exit)),
         );
       }).pipe(Effect.scoped, effect => makeWorkerRpcEnvelope(effect)),
     );
   }
 
-  async admitFromServiceChain(
-    props: Omit<Parameters<typeof admitFromServiceChainTx>[1], 'key'>,
-  ) {
+  async admitFromServiceChain(props: {
+    source: typeof serviceCommandProducer.schema.Type;
+    position: IRecordedPosition;
+    command: typeof DirectSystemServiceCommandSchema.Type;
+  }) {
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         const { delivery, registered } = yield* prepareRecordedServiceDelivery(
@@ -809,7 +808,7 @@ export class ServiceChain
           command => this.#validateFreshCommand(command),
         );
         yield* this.#executeCommandOutbox.producerLease;
-        return yield* admitFromServiceChainTx(
+        return yield* admitRecordedServiceCommand(
           this.db,
           {
             ...delivery,
@@ -817,6 +816,9 @@ export class ServiceChain
           },
           registered,
         ).pipe(
+          Effect.provideService(ServiceVersionChains, {
+            getRepo: getServiceVersionChain,
+          }),
           Effect.ensuring(this.#executeCommandOutbox.wake().pipe(Effect.exit)),
         );
       }).pipe(Effect.scoped, effect => makeWorkerRpcEnvelope(effect)),

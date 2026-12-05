@@ -377,7 +377,6 @@ it('replays a Service command published between ready and resume before the firs
           command: {
             ...owner,
             kind: 'system',
-            id: 'cmd_concurrent',
             commandName: 'createReservation',
             contractVersion: 1,
             payload: JSON.stringify({
@@ -412,7 +411,7 @@ it('replays a Service command published between ready and resume before the firs
           type: 'commands',
           commands: [
             {
-              id: 'cmd_concurrent',
+              id: expect.stringMatching(/^cmd_reservations_/u),
               serviceIndex: 1,
               delta: { upserted: [{ id: claims.userId }] },
             },

@@ -37,13 +37,7 @@ export const validateEvaluatedCommandPublication = Effect.fn(
         );
       }
       previous = operation.operationIndex;
-      if (operation.operationName === 'command') {
-        if (emittedCommandIds.has(operation.command.command.id)) {
-          return yield* makeZerospinError('command-operation-id-duplicate');
-        }
-        emittedCommandIds.add(operation.command.command.id);
-        continue;
-      }
+      if (operation.operationName === 'command') continue;
       if (operation.operationName === 'external') {
         if (
           aggregateRelease === undefined ||

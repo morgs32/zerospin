@@ -1,6 +1,6 @@
 ---
 title: Canonical History Handoff
-updated: 2026-12-04
+updated: 2026-12-05
 sources:
   - path: packages/owner-release-worker/src/ServiceVersionRepo/replayCommands/replayCommand.ts
     sha: f316f968dc6f5541684dce8c8cbf1507620e3433
@@ -71,12 +71,12 @@ sources:
   - path: packages/browser/src/ServiceNode/ServiceNodeSynchronization.ts
     sha: f4f1cf551cefb2a49db215bbfd4dba8747d7f614
     lines: 1-875
-  - path: packages/system-worker/src/ServiceChain/admitRecordedServiceCommandTx.ts
-    sha: 2083712b9e9b350fa6f7c130dcbcf448d5749f29
-    lines: 1-204
-  - path: packages/system-worker/src/AggregateChain/admitRecordedAggregateCommandTx.ts
-    sha: b143c81f2613899e45c7804cba3df8596c185d91
-    lines: 1-161
+  - path: packages/system-worker/src/ServiceChain/admitRecordedServiceCommand.ts
+    sha: 7bfb462342028054ef62f80311ea1f27c6debd32
+    lines: 1-83
+  - path: packages/system-worker/src/AggregateChain/admitRecordedAggregateCommand.ts
+    sha: c23a6dc04b776dfb4a127c087ceb73bbb3696a3e
+    lines: 1-110
   - path: packages/agent-worker/src/runtime/allocateAgentPushIndex.ts
     sha: e32393c9e11936b6f95f71505247645f01919106
     lines: 1-21
@@ -288,17 +288,19 @@ authored authorization refusals retain their normal classification.
 
 ## Retry responsibility after local input deletion
 
-Recorded System delivery uses separate AggregateChain and ServiceChain producer
-identities plus ordered `(sourceIndex, operationIndex)` checkpoints. Duplicate
-positions acknowledge the retained producer position before fresh command checks.
+For each recorded System operation, the receiving Chain keeps a lifetime mapping
+from the source Chain address, `sourceIndex` and `operationIndex` to the
+`destinationIndex`. It assigns the command ID on append. After compaction a retry
+reads the published command at the mapped index and compares the exact frozen
+input before returning the original assignment. Siblings can arrive in any order.
 Agent Node Repos allocate a dense `pushIndex` with each frozen command for the
 installed `agentVersion`. The index survives an empty outbox and same-version
 initialization retries. The receiving Chain verifies its locally installed version
 before acknowledging a covered push and advances the checkpoint on fresh admission. Direct System calls
 allocate a fresh command identity; they do not provide arbitrary lifetime ID lookup.
 
-- [`admitRecordedServiceCommandTx.ts:82-130`](../../../packages/system-worker/src/ServiceChain/admitRecordedServiceCommandTx.ts#L82-L130) — admits fresh Aggregate source positions and stores their checkpoint atomically.
-- [`admitRecordedAggregateCommandTx.ts:64-108`](../../../packages/system-worker/src/AggregateChain/admitRecordedAggregateCommandTx.ts#L64-L108) — acknowledges covered Aggregate source positions before admission and advances progress with fresh input.
+- [admitRecordedServiceCommand.ts](../../../packages/system-worker/src/ServiceChain/admitRecordedServiceCommand.ts) — recovers the original Service ID and checks the exact frozen input at the mapped index.
+- [admitRecordedAggregateCommand.ts](../../../packages/system-worker/src/AggregateChain/admitRecordedAggregateCommand.ts) — commits a new mapping with the append and reads the mapped Aggregate command on retry.
 - [`allocateAgentPushIndex.ts:6-21`](../../../packages/agent-worker/src/runtime/allocateAgentPushIndex.ts#L6-L21) — increments the durable producer counter without deriving it from pending rows.
 - [`admitServiceAgentCommandTx.ts:68-92`](../../../packages/system-worker/src/ServiceChain/admitServiceAgentCommandTx.ts#L68-L92) — checks dense Agent progress and commits it with fresh admission.
 - [`admitAggregateAgentCommandTx.ts:41-70`](../../../packages/system-worker/src/AggregateChain/admitAggregateAgentCommandTx.ts#L41-L70) — commits Agent admission and its producer checkpoint together.

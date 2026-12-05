@@ -237,7 +237,6 @@ describe('Native typed SystemApi', () => {
                 command: {
                   ...release,
                   kind: 'system',
-                  id: 'cmd_reservations',
                   commandName: 'reserve',
                   contractVersion: 1,
                   payload: '{}',

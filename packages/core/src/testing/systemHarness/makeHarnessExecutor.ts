@@ -19,6 +19,7 @@ import type {
 import { decodeAndAdaptPayload } from '../../contracts/decodeAndAdaptPayload/decodeAndAdaptPayload.ts';
 import { DownAdapterRefused } from '../../contracts/DownAdapterRefused.ts';
 import { encodeBusinessFailure } from '../../contracts/failureCodec.ts';
+import { nextCommandUuidV7 } from '../../contracts/nextCommandUuidV7.ts';
 import type {
   IAggregateCommand,
   IContractFailure,
@@ -68,6 +69,24 @@ export function makeHarnessExecutor(props: {
 }) {
   const { system, stores, queue, countExecution } = props;
   const cache = new Map<string, IHarnessExecution>();
+  const lastUuidByChain = new Map<string, string>();
+  const assignCommandId = (
+    address:
+      | { aggregateName: string; aggregateId: string }
+      | { serviceName: string },
+  ): `cmd_${string}` => {
+    const aggregate = 'aggregateName' in address;
+    const name = aggregate ? address.aggregateName : address.serviceName;
+    const key = JSON.stringify(
+      aggregate ? [name, address.aggregateId] : [name],
+    );
+    const uuid = nextCommandUuidV7(
+      lastUuidByChain.get(key) ?? null,
+      Date.now(),
+    );
+    lastUuidByChain.set(key, uuid);
+    return `cmd_${name}_${uuid}`;
+  };
 
   const executeAtStore = Effect.fn('systemHarness.execute')(function* (
     store: IHarnessStore,
@@ -264,7 +283,7 @@ export function makeHarnessExecutor(props: {
     },
   );
 
-  return { execute, decodeCommand, executeContinuation };
+  return { assignCommandId, execute, decodeCommand, executeContinuation };
 }
 
 export type IHarnessExecutor = ReturnType<typeof makeHarnessExecutor>;

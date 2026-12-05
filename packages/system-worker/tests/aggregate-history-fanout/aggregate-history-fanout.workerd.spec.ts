@@ -5,6 +5,7 @@ import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { System } from '@zerospin/core/system/System';
 import type { IRepoTableData } from '@zerospin/core/system/types';
+import { emptyTelemetryBatch } from '@zerospin/logger';
 import type { IRpcEnvelope } from '@zerospin/logger';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import {
@@ -111,7 +112,6 @@ it('blocks retirement through a cached Aggregate session snapshot and retains it
           commandName: 'receiveCommand',
           contractVersion: 1,
           payload: '{}',
-          id: 'cmd_retireSnapshot',
           kind: 'system',
         },
       })
@@ -197,7 +197,10 @@ it('blocks retirement through a cached Aggregate session snapshot and retains it
     ).result,
   ).toMatchObject({
     _tag: 'Success',
-    success: { tip: 1, commands: [{ id: 'cmd_retireSnapshot' }] },
+    success: {
+      tip: 1,
+      commands: [{ id: expect.stringMatching(/^cmd_account_/u) }],
+    },
   });
 });
 
@@ -367,7 +370,7 @@ it('replays an Aggregate command published between ready and resume before the f
         await source.admitFromServiceChain({
           source: { systemId, serviceName: 'dispatcher' },
           position: { sourceIndex: 1, operationIndex: 0 },
-          command: { ...command, id: 'cmd_concurrent', kind: 'system' },
+          command: { ...command, kind: 'system' },
         })
       ).result._tag,
     ).toBe('Success');
@@ -396,7 +399,9 @@ it('replays an Aggregate command published between ready and resume before the f
       .toMatchObject([
         {
           type: 'commands',
-          commands: [{ id: 'cmd_concurrent', aggregateIndex: 1 }],
+          commands: [
+            { id: expect.stringMatching(/^cmd_account_/u), aggregateIndex: 1 },
+          ],
         },
         { type: 'replay-complete', aggregateIndex: 1, outcomeIndex: 0 },
       ]);
@@ -577,7 +582,6 @@ it('compacts Aggregate commands only after acknowledged VersionChain publication
     source: { systemId: getInstanceSystemId(), serviceName: 'dispatcher' },
     position: { sourceIndex: 9, operationIndex: 4 },
     command: {
-      id: 'cmd_handoff' as const,
       aggregateName: 'account',
       aggregateId: 'acc_handoff',
       aggregateVersion: 1,
@@ -587,9 +591,13 @@ it('compacts Aggregate commands only after acknowledged VersionChain publication
       kind: 'system' as const,
     },
   };
-  expect((await source.admitFromServiceChain(delivery)).result).toEqual({
+  const first = (await source.admitFromServiceChain(delivery)).result;
+  if (first._tag === 'Failure') expect.fail(first.failure.message);
+  const id = first.success.id;
+  expect(first).toEqual({
     _tag: 'Success',
     success: {
+      id,
       acknowledgedSourceIndex: 9,
       acknowledgedOperationIndex: 4,
       destinationIndex: 1,
@@ -659,6 +667,7 @@ it('compacts Aggregate commands only after acknowledged VersionChain publication
           singleton: 1,
           aggregateName: 'account',
           admittedThroughIndex: 1,
+          lastUuidV7: id.slice(-36),
           finalizedThroughIndex: 1,
           compactedThroughIndex: 1,
         },
@@ -674,7 +683,7 @@ it('compacts Aggregate commands only after acknowledged VersionChain publication
     (await archive.getEvaluatedCommand({ aggregateIndex: 1 })).result,
   ).toMatchObject({
     _tag: 'Success',
-    success: { id: 'cmd_handoff', aggregateIndex: 1 },
+    success: { id, aggregateIndex: 1 },
   });
   await evictDurableObject(source);
   const retained = (await source.getAggregateCommand({ aggregateIndex: 1 }))
@@ -682,16 +691,40 @@ it('compacts Aggregate commands only after acknowledged VersionChain publication
   expect(retained).toMatchObject({
     _tag: 'Success',
     success: {
-      id: 'cmd_handoff' as const,
+      id,
       aggregateIndex: 1,
       outcome: { finalizedAt: expect.any(Date) },
     },
   });
+  const progress = await rows('commandProgress');
+  const mapping = await rows('recordedCommandAdmissions');
+  expect(mapping).toEqual([
+    {
+      source: JSON.stringify([getInstanceSystemId(), 'dispatcher']),
+      sourceIndex: 9,
+      operationIndex: 4,
+      destinationIndex: 1,
+    },
+  ]);
+  vi.spyOn(
+    AggregateVersionChain.prototype,
+    'getEvaluatedCommand',
+  ).mockResolvedValueOnce({
+    result: { _tag: 'Success', success: null },
+    telemetry: emptyTelemetryBatch(),
+  });
+  expect((await source.admitFromServiceChain(delivery)).result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'aggregate-history-missing' },
+  });
+  expect(await rows('commandProgress')).toEqual(progress);
+  expect(await rows('recordedCommandAdmissions')).toEqual(mapping);
+  expect((await source.admitFromServiceChain(delivery)).result).toEqual(first);
   expect(
     (
       await source.admitFromServiceChain({
         ...delivery,
-        command: { ...delivery.command, payload: '{"changed":true}' },
+        command: { ...delivery.command, payload: '{ }' },
       })
     ).result,
   ).toMatchObject({
@@ -703,6 +736,7 @@ it('compacts Aggregate commands only after acknowledged VersionChain publication
       singleton: 1,
       aggregateName: 'account',
       admittedThroughIndex: 1,
+      lastUuidV7: id.slice(-36),
       finalizedThroughIndex: 1,
       compactedThroughIndex: 1,
     },
@@ -712,7 +746,7 @@ it('compacts Aggregate commands only after acknowledged VersionChain publication
       .result,
   ).toMatchObject({
     _tag: 'Success',
-    success: { lastIndex: 1, rows: [{ id: 'cmd_handoff' }] },
+    success: { lastIndex: 1, rows: [{ id }] },
   });
 
   await runInDurableObject(archive, instance => {
@@ -720,23 +754,22 @@ it('compacts Aggregate commands only after acknowledged VersionChain publication
       throw new Error('Archive unavailable');
     });
   });
-  const second = 'cmd_handoff_suffix';
-  expect(
-    (
-      await source.admitFromServiceChain({
-        ...delivery,
-        position: { sourceIndex: 10, operationIndex: 4 },
-        command: { ...delivery.command, id: second },
-      })
-    ).result._tag,
-  ).toBe('Success');
+  const sibling = (
+    await source.admitFromServiceChain({
+      ...delivery,
+      position: { ...delivery.position, operationIndex: 2 },
+    })
+  ).result;
+  if (sibling._tag === 'Failure') expect.fail(sibling.failure.message);
+  const second = sibling.success.id;
+  expect(second > id).toBe(true);
   expect((await source.executeCommandsThrough(2)).result._tag).toBe('Success');
   using fanout = await source.replayCommandsFanout;
   expect(
     (await fanout.getPage({ afterIndex: 0, maxIndex: 2 })).result,
   ).toMatchObject({
     _tag: 'Success',
-    success: { lastIndex: 2, rows: [{ aggregateIndex: 1, id: 'cmd_handoff' }] },
+    success: { lastIndex: 2, rows: [{ aggregateIndex: 1, id }] },
   });
   expect(
     (await fanout.getPage({ afterIndex: 1, maxIndex: 2 })).result,

@@ -159,9 +159,14 @@ The version repo owns provider progress. The authored Effect controls retry sche
 
 ## Ordinary command delivery
 
-Recorded command operations freeze ordinary System commands after successful
-original execution. The destination Chain deduplicates uncertain delivery by
-command ID. The source Chain stores the destination's first finalized execution
+After successful original execution, the source AggregateChain or ServiceChain
+retains the destination address and release, contract and encoded payload.
+The receiving Chain assigns the ID on append and atomically records the mapping
+from `(source, sourceIndex, operationIndex)` to `destinationIndex`. A matching
+retry reads the admitted command at that index, including from published history
+after compaction. The source checks the echoed operation position and compares
+the returned ID with the command from the addressed VersionRepo’s
+`awaitEvaluatedCommand`. The source Chain stores the destination's first finalized execution
 `outcome` on its `commandOperationOutbox` row before asking the pinned emitting
 release to build the selected ordinary continuation. Recovery uses that outcome
 without repeating destination delivery. A mapper failure stays on the pending
@@ -171,7 +176,7 @@ consumes the row without a child. Authors choose the business facts to retain in
 the continuation payload.
 
 An explicit terminal admission refusal produces a structured error log with the
-source operation position, destination command identity and refusal code before
+source operation position, destination address and refusal code before
 the source Chain consumes the row. Transport errors, lost replies and admission
 capacity leave the row retryable.
 

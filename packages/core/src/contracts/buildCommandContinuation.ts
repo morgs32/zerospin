@@ -100,13 +100,10 @@ export const buildCommandContinuation = Effect.fn('buildCommandContinuation')(
     } else {
       return yield* makeZerospinError('command-continuation-unregistered');
     }
-    return {
-      id: continuation.id,
-      ...(yield* encodeContinuationPayload({
-        contract: branch.contract,
-        payload: Effect.suspend(build),
-        mapperFailureCode: 'command-continuation-payload-builder-failed',
-      })),
-    };
+    return yield* encodeContinuationPayload({
+      contract: branch.contract,
+      payload: Effect.suspend(build),
+      mapperFailureCode: 'command-continuation-payload-builder-failed',
+    });
   },
 );

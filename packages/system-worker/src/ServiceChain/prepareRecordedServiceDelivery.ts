@@ -1,66 +1,33 @@
-import { EncodedSystemServiceCommandSchema } from '@zerospin/core/contracts/CommandSchema';
+import { DirectSystemServiceCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import type { IDb, ITx } from '@zerospin/core/drizzle/types';
 import type { ISystemSpec } from '@zerospin/core/system/types';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
-import { and, eq, or } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
+import {
+  deliveryPositionSchema,
+  type IRecordedPosition,
+} from '../commandOperations/recordedCommandProducer.js';
+
 import { serviceChainDbConfig } from './serviceChainDbConfig.js';
 
-const sourceIndex = Schema.Number.check(
-  Schema.isInt(),
-  Schema.isGreaterThan(0),
-  Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER),
-);
-const operationIndex = Schema.Number.check(
-  Schema.isInt(),
-  Schema.isGreaterThanOrEqualTo(0),
-  Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER),
-);
-const positionSchema = Schema.Struct({ sourceIndex, operationIndex });
-export type IRecordedServicePosition = typeof positionSchema.Type;
-const AggregateProducerSchema = Schema.Struct({
-  systemId: Schema.NonEmptyString,
-  aggregateName: Schema.NonEmptyString,
-  aggregateId: Schema.NonEmptyString,
-});
-const ServiceProducerSchema = Schema.Struct({
-  systemId: Schema.NonEmptyString,
-  serviceName: Schema.NonEmptyString,
-});
-
-export const aggregateCommandProducer = {
-  schema: AggregateProducerSchema,
-  address: (source: typeof AggregateProducerSchema.Type) =>
-    JSON.stringify([source.systemId, source.aggregateName, source.aggregateId]),
-};
-
-export const serviceCommandProducer = {
-  schema: ServiceProducerSchema,
-  address: (source: typeof ServiceProducerSchema.Type) =>
-    JSON.stringify([source.systemId, source.serviceName]),
-};
-
-/** Either a repeated command ID or producer position requires checking the original admission. */
+/** A source operation keeps its destination index across retries and compaction. */
 export function readRecordedServiceCommandAdmission(
   db: Pick<ITx<typeof serviceChainDbConfig>, 'select'>,
   source: string,
-  position: IRecordedServicePosition,
-  commandId: string,
+  position: IRecordedPosition,
 ) {
   const table = serviceChainDbConfig.schema.recordedCommandAdmissions;
   return db
     .select()
     .from(table)
     .where(
-      or(
-        eq(table.commandId, commandId),
-        and(
-          eq(table.source, source),
-          eq(table.sourceIndex, position.sourceIndex),
-          eq(table.operationIndex, position.operationIndex),
-        ),
+      and(
+        eq(table.source, source),
+        eq(table.sourceIndex, position.sourceIndex),
+        eq(table.operationIndex, position.operationIndex),
       ),
     )
     .get();
@@ -77,7 +44,7 @@ export const prepareRecordedServiceDelivery = Effect.fn(
   },
   input: unknown,
   validateFresh: (
-    command: typeof EncodedSystemServiceCommandSchema.Type,
+    command: typeof DirectSystemServiceCommandSchema.Type,
   ) => Effect.Effect<ISystemSpec, E, R>,
 ) {
   const {
@@ -87,7 +54,7 @@ export const prepareRecordedServiceDelivery = Effect.fn(
   } = yield* Schema.decodeUnknownEffect(
     Schema.Struct({
       source: producer.schema,
-      position: positionSchema,
+      position: deliveryPositionSchema,
       command: Schema.Unknown,
     }),
   )(input, { onExcessProperty: 'error' }).pipe(
@@ -100,7 +67,7 @@ export const prepareRecordedServiceDelivery = Effect.fn(
     return yield* makeZerospinError('service-command-producer-mismatch');
   }
   const command = yield* Schema.decodeUnknownEffect(
-    EncodedSystemServiceCommandSchema,
+    DirectSystemServiceCommandSchema,
   )(encoded, { onExcessProperty: 'error' }).pipe(
     mapParseError({
       code: 'service-produced-command-invalid',
@@ -109,8 +76,7 @@ export const prepareRecordedServiceDelivery = Effect.fn(
   );
   const address = producer.address(source);
   const recorded = () =>
-    readRecordedServiceCommandAdmission(db, address, position, command.id) !==
-    undefined;
+    readRecordedServiceCommandAdmission(db, address, position) !== undefined;
   const registered = recorded()
     ? undefined
     : yield* validateFresh(command).pipe(
@@ -118,5 +84,5 @@ export const prepareRecordedServiceDelivery = Effect.fn(
           recorded() ? Effect.succeed(undefined) : Effect.fail(error),
         ),
       );
-  return { delivery: { source, position, command }, registered };
+  return { delivery: { source: address, position, command }, registered };
 });

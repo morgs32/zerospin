@@ -1,7 +1,7 @@
-import { RetainedSystemServiceCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { FailedContinuationPayloadSchema } from '@zerospin/core/contracts/ContinuationPayloadSchema';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { IDb, ITx } from '@zerospin/core/drizzle/types';
+import { makeZerospinError } from '@zerospin/error';
 import { and, eq, isNull } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
@@ -38,17 +38,15 @@ const admitCommandContinuationTx = makeTx(
 
   if (continuation !== null) {
     const { failure, ...input } = continuation;
-    const command = yield* Schema.decodeUnknownEffect(
-      Schema.toType(RetainedSystemServiceCommandSchema),
-    )(
-      {
-        ...input,
-        serviceName: key.serviceName,
-        serviceVersion: delivery.command.continuation?.ownerVersion,
-        kind: 'system',
-      },
-      { onExcessProperty: 'error' },
-    );
+    const serviceVersion = delivery.command.continuation?.ownerVersion;
+    if (serviceVersion === undefined)
+      return yield* makeZerospinError('command-continuation-unregistered');
+    const command = {
+      ...input,
+      serviceName: key.serviceName,
+      serviceVersion,
+      kind: 'system' as const,
+    };
     yield* appendServiceCommand(tx, command, failure);
   }
   tx.delete(commandOperationOutbox).where(position).run();
@@ -71,10 +69,9 @@ export const admitCommandContinuation = Effect.fn(
     continuation?.payload === null &&
     delivery.continuationFailure === undefined
   ) {
-    const { id: _id, ...failure } = continuation;
     const encoded = yield* Schema.encodeEffect(
       Schema.fromJsonString(FailedContinuationPayloadSchema),
-    )(failure);
+    )(continuation);
     const { commandOperationOutbox } = serviceChainDbConfig.schema;
     db.update(commandOperationOutbox)
       .set({ continuationFailure: encoded })

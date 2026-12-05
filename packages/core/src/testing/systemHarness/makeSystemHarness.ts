@@ -20,7 +20,6 @@ import {
   UnknownServiceCommandSchema,
 } from '../../contracts/CommandSchema.ts';
 import { makeContractReadDb } from '../../contracts/make/makeContractReadDb.ts';
-import { nextCommandUuidV7 } from '../../contracts/nextCommandUuidV7.ts';
 import type { IServiceApiRead } from '../../contracts/serviceApiDependencies.ts';
 import { makeOwnerReleaseLayerProvider } from '../../execution/provideReleaseLayer.ts';
 import type { QuerySelection } from '../../models/make/makeQueryDbVersion.ts';
@@ -108,7 +107,6 @@ export function makeSystemHarness(
       provideReleaseLayer,
     });
 
-    const directServiceUuids = new Map<string, string>();
     const api: ISystemHarnessApi = {
       executeServiceCommand: (release, input) => {
         const prepared = prepareSystemServiceCommand(release, input);
@@ -121,14 +119,9 @@ export function makeSystemHarness(
               'system-harness-owner-unregistered',
             );
           }
-          const uuid = nextCommandUuidV7(
-            directServiceUuids.get(release.name) ?? null,
-            Date.now(),
-          );
-          directServiceUuids.set(release.name, uuid);
           const command = yield* executor.decodeCommand({
             ...encoded,
-            id: `cmd_${release.name}_${uuid}`,
+            id: executor.assignCommandId(encoded),
           });
           const execution = yield* executor.execute(command);
           return execution.outcome;
@@ -241,8 +234,13 @@ export function makeSystemHarness(
                     provideReleaseLayer,
                   });
                 } else if (work.kind === 'command') {
+                  const input = work.command.command;
+                  work.destinationId ??= executor.assignCommandId(input);
                   const destination = yield* executor.execute(
-                    yield* executor.decodeCommand(work.command.command),
+                    yield* executor.decodeCommand({
+                      ...input,
+                      id: work.destinationId,
+                    }),
                   );
                   const continuation = yield* provideReleaseLayer(
                     work.store.release,
@@ -252,10 +250,19 @@ export function makeSystemHarness(
                     }),
                   );
                   if (continuation !== null) {
-                    yield* executor.executeContinuation(
-                      work.store,
-                      continuation,
+                    const store = work.store;
+                    work.continuationId ??= executor.assignCommandId(
+                      store.kind === 'aggregate'
+                        ? {
+                            aggregateName: store.release.name,
+                            aggregateId: store.aggregateId,
+                          }
+                        : { serviceName: store.release.name },
                     );
+                    yield* executor.executeContinuation(store, {
+                      ...continuation,
+                      id: work.continuationId,
+                    });
                   }
                 } else {
                   yield* executor.execute(work.command);

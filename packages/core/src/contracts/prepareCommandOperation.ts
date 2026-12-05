@@ -1,12 +1,10 @@
 import '@zerospin/server-only';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
-import { makeIdFromAbbreviation } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import type { IAnyAggregateRelease } from '../aggregate/types.ts';
 import type { IAnyServiceRelease } from '../service/types.ts';
-import { NanoIdFactory } from '../utils/NanoIdFactory.ts';
 
 import type { ICommandOperation } from './commandOperation.ts';
 import { encodePayload } from './encodePayload.ts';
@@ -17,7 +15,7 @@ import {
   type CommandOperationDeclarationSchema,
 } from './RecordedCommandSchema.ts';
 
-/** Allocate and encode once, inside the original source execution transaction. Replay never calls this. */
+/** Encode the destination input once, inside the original source execution transaction. Replay never calls this. */
 export const prepareCommandOperation = Effect.fn('prepareCommandOperation')(
   function* (props: {
     operation: ICommandOperation;
@@ -61,9 +59,6 @@ export const prepareCommandOperation = Effect.fn('prepareCommandOperation')(
       version: contract.version,
       payload: operation.payload,
     });
-    const id = yield* makeIdFromAbbreviation({ abbreviation: 'cmd' }).pipe(
-      Effect.provide(NanoIdFactory),
-    );
     let continuation;
     if (
       operation.onSuccess !== undefined ||
@@ -79,15 +74,11 @@ export const prepareCommandOperation = Effect.fn('prepareCommandOperation')(
         }
       }
       continuation = {
-        id: yield* makeIdFromAbbreviation({ abbreviation: 'cmd' }).pipe(
-          Effect.provide(NanoIdFactory),
-        ),
         ownerVersion: sourceRelease.version,
         declaration: { ...declaration, operationKey },
       };
     }
     const command = {
-      id,
       commandName: contract.commandName,
       contractVersion: contract.version,
       payload,
