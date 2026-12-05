@@ -9,6 +9,9 @@ on:
       commit:
         required: true
         type: string
+      version:
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -18,8 +21,20 @@ env:
   REGISTRY: https://registry.npmjs.org/
 
 jobs:
+  approve-alpha16:
+    name: Approve alpha.16 tarballs for ${{ inputs.commit }}
+    if: inputs.version == '1.0.0-alpha.16'
+    runs-on: ubuntu-latest
+    permissions: {}
+    environment: alpha-16-shopping
+    steps:
+      - run: echo 'Hosted verification approved for this CI run.'
+
   stage-and-verify:
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    needs: approve-alpha16
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' && github.event_name == 'push' &&
+      (inputs.version != '1.0.0-alpha.16' || needs.approve-alpha16.result == 'success')
     runs-on: ubuntu-latest
     environment: npm-alpha
     steps:

@@ -139,6 +139,15 @@ one package at a time. The job reads all `alpha` tags before changing any
 and confirms them afterward. Each new release reuses `alpha-pending`.
 Ordinary pushes run CI without publishing.
 
+For `1.0.0-alpha.16`, CI pauses before the first npm upload. Keep
+`morgs32` as the required reviewer on the `alpha-16-shopping` GitHub
+environment with administrator bypass disabled. Use
+the retained `alpha-<commit>` artifact from that run for the hosted Shopping
+and default Cloud endpoint checks recorded in [MOR-560](https://linear.app/morganatwork/issue/MOR-560).
+Approve the waiting job only on Morgan's separate instruction to publish.
+The publisher downloads the tarballs from that same run and checks their
+SHA-512 integrities against the retained release manifest.
+
 Configure the GitHub Actions environment `npm-alpha` for the `main` branch
 with an `NPM_TOKEN` secret authorized to publish and manage dist-tags for
 the group. Only the upload and promotion steps receive this credential.
