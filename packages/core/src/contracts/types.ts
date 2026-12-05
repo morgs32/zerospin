@@ -183,14 +183,10 @@ export type IContractCallbackInput<
   claims: CLAIMS;
   failures: FAILURES;
   command: OWNER_SCOPE extends { aggregateId: string }
-    ? IDecodedAggregateCommand | IAggregateSessionSubmissionInput
+    ? IAggregateEvaluationCommand
     : OWNER_SCOPE extends { aggregateId?: never }
-      ? IDecodedServiceCommand | IServiceSessionSubmissionInput
-      :
-          | IDecodedAggregateCommand
-          | IDecodedServiceCommand
-          | IAggregateSessionSubmissionInput
-          | IServiceSessionSubmissionInput;
+      ? IServiceEvaluationCommand
+      : IAggregateEvaluationCommand | IServiceEvaluationCommand;
   payload: string extends keyof PAYLOAD
     ? // oxlint-disable-next-line typescript/no-explicit-any -- erased payload shape intentionally accepts any payload
       any
@@ -203,10 +199,8 @@ export type IKnownCommand<
   COMMAND_NAME extends string = string,
 > = {
   [VERSION in keyof PAYLOADS & number]: (
-    | IDecodedAggregateCommand
-    | IDecodedServiceCommand
-    | IAggregateSessionSubmissionInput
-    | IServiceSessionSubmissionInput
+    | IAggregateEvaluationCommand
+    | IServiceEvaluationCommand
   ) & {
     readonly commandName: COMMAND_NAME;
     readonly contractVersion: VERSION;
@@ -357,7 +351,7 @@ export type IAggregateContractRelease<
   AggregateContractRelease & {
     readonly evaluate: IConcreteEvaluation<
       CONTRACT,
-      IDecodedAggregateCommand | IAggregateSessionSubmissionInput
+      IAggregateEvaluationCommand
     >;
     readonly previous:
       | IAggregateContractRelease<NonNullable<CONTRACT['previous']>>
@@ -373,10 +367,7 @@ export type IServiceContractRelease<
   CONTRACT extends IContractRelease = IContractRelease,
 > = Omit<CONTRACT, 'evaluate' | 'previous' | 'next'> &
   ServiceContractRelease & {
-    readonly evaluate: IConcreteEvaluation<
-      CONTRACT,
-      IDecodedServiceCommand | IServiceSessionSubmissionInput
-    >;
+    readonly evaluate: IConcreteEvaluation<CONTRACT, IServiceEvaluationCommand>;
     readonly previous:
       | IServiceContractRelease<NonNullable<CONTRACT['previous']>>
       | undefined;
@@ -448,7 +439,15 @@ export type IServiceCommand<
     | typeof SystemCommandSchema.Type
   );
 export type IDecodedAggregateCommand = IAggregateCommand;
+export type IAggregateEvaluationCommand =
+  | IDecodedAggregateCommand
+  | IAggregateSessionSubmissionInput
+  | Omit<Extract<IAggregateCommand, { kind: 'agent' }>, 'id' | 'pushIndex'>;
 export type IDecodedServiceCommand = IServiceCommand;
+export type IServiceEvaluationCommand =
+  | IDecodedServiceCommand
+  | IServiceSessionSubmissionInput
+  | Omit<Extract<IServiceCommand, { kind: 'agent' }>, 'id' | 'pushIndex'>;
 export type IAggregateSessionSubmissionInput<
   COMMAND extends Pick<
     ICommand,

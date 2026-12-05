@@ -40,9 +40,13 @@ export function readServiceAgentCommandPage(props: {
       if (row.serviceIndex !== afterServiceIndex + i + 1) {
         throw makeZerospinError('session-replay-gap');
       }
-      const publication = Effect.runSync(
+      const { pushIndex, ...publication } = Effect.runSync(
         serviceAgentVersionChainDbConfig.tables.exposedCommands.decodeRow(row),
       );
-      return { ...publication, failure: null };
+      return {
+        ...publication,
+        failure: null,
+        ...(pushIndex === null ? {} : { pushIndex }),
+      };
     });
 }

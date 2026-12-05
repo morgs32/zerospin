@@ -82,7 +82,7 @@ also accepts Actor and Agent commands. Actor commands carry `actorName`,
 `actorVersion`, captured `claims`, `nodeId`, `sessionName` and `pushIndex`; the
 harness validates the exact Actor grant, runs owner guards with those claims and
 scopes contract reads to the Actor's selected rows and exposed columns. Agent
-commands require their exact Agent grant. Agent and System evaluation use
+commands carry the producing Agent's name, version and `pushIndex` and require its exact grant. Agent and System evaluation use
 canonical reads restricted by the contract's declared models. Direct external
 commands are refused; exercise their continuations through emitted work and
 `flush()`. Authentication and distributed admission need their runtime checks.
@@ -114,7 +114,7 @@ complete resource envelope identity is described in [models and IDs](/handbook/m
 
 `flush()` runs queued operations and due wakes selected by the System's
 `aggregateAgents` and `serviceAgents` until nothing is runnable at the
-current time. It never advances the clock. Provide the same test Clock around
+current time. A wake evaluates its granted contract against the Agent’s selected resources before admission. The contract must support this local evaluation without `command.id`. The harness assigns the command ID when it admits the queued Agent push. It never advances the clock. Provide the same test Clock around
 the complete program, advance it explicitly, then flush again. One flush is
 limited to 1,000 executions; nonsettling application work reports
 `system-harness-work-limit` with pending-work information.

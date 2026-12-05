@@ -9,7 +9,6 @@ export const pendingAgentWakesDbConfig = makeDbConfig({
       name: 'pendingAgentCommands',
       shape: {
         pushIndex: primitives.integer({ primaryKey: true }),
-        id: primitives.id({ abbreviation: 'cmd', unique: true }),
         commandName: primitives.text(),
         contractVersion: primitives.integer(),
         payload: primitives.text(),

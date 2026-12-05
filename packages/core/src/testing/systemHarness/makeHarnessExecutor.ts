@@ -192,7 +192,7 @@ export function makeHarnessExecutor(props: {
       outcome: structuredClone(outcome),
     };
     cache.set(key, execution);
-    props.agents.retainConfirmation(store, command.id);
+    props.agents.retainConfirmation(store, command);
     yield* props.agents.catchUp(store);
     return execution;
   });

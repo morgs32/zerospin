@@ -1,15 +1,12 @@
 import {
   DirectSystemAggregateCommandSchema,
   DirectSystemServiceCommandSchema,
+  EncodedAgentAggregateCommandSchema,
+  EncodedAgentServiceCommandSchema,
   EncodedAggregateCommandSchema,
   EncodedServiceCommandSchema,
 } from '@zerospin/core/contracts/CommandSchema';
 import { prepareContractClaims } from '@zerospin/core/contracts/prepare/prepareContractClaims';
-import type {
-  IAggregateCommand,
-  IEncodedCommand,
-  IServiceCommand,
-} from '@zerospin/core/contracts/types';
 import { getOwnerReleaseBindingName } from '@zerospin/core/system/ownerReleaseDeployment';
 import type { ISystem } from '@zerospin/core/system/types';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
@@ -35,10 +32,16 @@ import './ownerReleaseWorkerBindings.js';
 export const AggregateAdmissionInputSchema = Schema.Union([
   EncodedAggregateCommandSchema,
   DirectSystemAggregateCommandSchema,
+  EncodedAgentAggregateCommandSchema.mapFields(
+    ({ id: _id, ...fields }) => fields,
+  ),
 ]);
 export const ServiceAdmissionInputSchema = Schema.Union([
   EncodedServiceCommandSchema,
   DirectSystemServiceCommandSchema,
+  EncodedAgentServiceCommandSchema.mapFields(
+    ({ id: _id, ...fields }) => fields,
+  ),
 ]);
 
 export const validateNativeAggregateAdmission = Effect.fn(
@@ -115,9 +118,8 @@ export const validateNativeServiceAdmission = Effect.fn(
 export const validateReleaseAdmission = Effect.fn('validateReleaseAdmission')(
   function* (
     command:
-      | IEncodedCommand<IAggregateCommand | IServiceCommand>
-      | typeof DirectSystemAggregateCommandSchema.Type
-      | typeof DirectSystemServiceCommandSchema.Type,
+      | typeof AggregateAdmissionInputSchema.Type
+      | typeof ServiceAdmissionInputSchema.Type,
   ) {
     const aggregate = 'aggregateName' in command;
     const release = aggregate

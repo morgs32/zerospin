@@ -30,11 +30,20 @@ export const applyEvaluatedCommands = Effect.fn(
       key,
       serviceRelease,
       readResources: () => readServiceAgentResources({ db: tx, agent }),
-      publish: output =>
+      publish: (output, command) =>
         Effect.gen(function* () {
           const encoded =
             yield* serviceAgentProjectionDbConfig.tables.exposedCommandOutbox
-              .encodeRow(output)
+              .encodeRow({
+                ...output,
+                pushIndex:
+                  command.kind === 'agent' &&
+                  command.agentName === key.agentName &&
+                  command.agentVersion === key.agentVersion &&
+                  command.serviceVersion === key.serviceVersion
+                    ? command.pushIndex
+                    : null,
+              })
               .pipe(Effect.orDie);
           tx.insert(serviceAgentProjectionDbConfig.schema.exposedCommandOutbox)
             .values(encoded)

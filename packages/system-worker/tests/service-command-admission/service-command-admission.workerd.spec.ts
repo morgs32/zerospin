@@ -214,6 +214,7 @@ it('round-trips flat command variants and refuses contradictory envelopes', () =
         kind: 'agent',
         agentName: 'expiry',
         agentVersion: 1,
+        pushIndex: 1,
       },
       { ...common, kind: 'system' },
     ]) {

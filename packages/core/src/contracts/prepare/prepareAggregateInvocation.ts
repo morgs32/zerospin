@@ -12,9 +12,8 @@ import {
 import { resolveContractVersion } from '../resolveContractVersion.ts';
 import type {
   IAggregateContractRelease,
-  IDecodedAggregateCommand,
+  IAggregateEvaluationCommand,
   IPreparedInvocation,
-  IAggregateSessionSubmissionInput,
 } from '../types.ts';
 
 import { prepareContractClaims } from './prepareContractClaims.ts';
@@ -22,9 +21,10 @@ import { prepareContractClaims } from './prepareContractClaims.ts';
 /** Establish concrete aggregate input before entering checked evaluation. */
 export function prepareAggregateInvocation<
   C extends IAggregateContractRelease,
+  COMMAND extends IAggregateEvaluationCommand,
 >(props: {
   contract: C & { readonly external?: undefined };
-  command: IDecodedAggregateCommand | IAggregateSessionSubmissionInput;
+  command: COMMAND;
   claims: Readonly<Record<string, unknown>> | null | undefined;
 }) {
   const { contract, command, claims: inputClaims } = props;
@@ -69,8 +69,10 @@ export function prepareAggregateInvocation<
       aggregateId: command.aggregateId,
     };
     return Schema.decodeUnknownSync(
-      Schema.declare<IPreparedInvocation<C>>(
-        (value): value is IPreparedInvocation<C> =>
+      Schema.declare<IPreparedInvocation<C> & { readonly command: COMMAND }>(
+        (
+          value,
+        ): value is IPreparedInvocation<C> & { readonly command: COMMAND } =>
           typeof value === 'object' &&
           value !== null &&
           'contract' in value &&

@@ -1,6 +1,7 @@
 import { AggregateAgentNodeRepo } from '@zerospin/agent-worker/AgentNodeRepos';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
-import type { ISystemSpec } from '@zerospin/core/system/types';
+import type { IRepoTableData, ISystemSpec } from '@zerospin/core/system/types';
+import type { IRpcEnvelope } from '@zerospin/logger';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import { evictDurableObject, reset, runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
@@ -341,7 +342,7 @@ it('initializes existing rows, replaces keyed deadlines, and stages under its ow
   if (admitted === undefined) expect.fail('Expected the Agent delivery');
   expect((await state()).pending).toEqual([]);
   expect((await state()).predictions).toMatchObject([
-    { id: admitted.command.id },
+    { pushIndex: admitted.pushIndex },
   ]);
   publication.mockRestore();
   expect(
@@ -350,6 +351,7 @@ it('initializes existing rows, replaces keyed deadlines, and stages under its ow
     _tag: 'Success',
     success: { agentVersion: 1, acknowledgedPushIndex: 1 },
   });
+  expect(admitted.command).not.toHaveProperty('id');
   expect(admitted.command).toMatchObject({
     kind: 'agent',
     agentName: 'aggregate-expiry',
@@ -365,7 +367,6 @@ it('initializes existing rows, replaces keyed deadlines, and stages under its ow
         pushIndex: 2,
         command: {
           ...admitted.command,
-          id: 'cmd_wrong_owner',
           aggregateVersion: 2,
         },
       })
@@ -409,10 +410,15 @@ it('preserves an Aggregate wake and frozen command across eviction', async () =>
     expect.fail('Expected the committed Agent delivery');
   }
   const installed = await state();
-  expect(installed.pending).toMatchObject([{ id: offered.command.id }]);
+  expect(installed.pending[0]).not.toHaveProperty('id');
+  expect(installed.pending).toMatchObject([{ pushIndex: offered.pushIndex }]);
   expect(installed.wakes).toMatchObject([{ resourceId: 'arv_2' }]);
   await evictDurableObject(node());
   expect(await state()).toEqual(installed);
+  // The selected delta settles the prediction while the delivery still awaits its acknowledgement.
+  expect(await alarm()).toBe(false);
+  expect((await state()).predictions).toEqual([]);
+  expect((await state()).pending).toEqual(installed.pending);
   await env.BUCKET.delete(chainControl + 'lose-admission-reply');
   await clearChainInputs('admission');
   await initialize();
@@ -422,7 +428,10 @@ it('preserves an Aggregate wake and frozen command across eviction', async () =>
     (await source().getAggregateCommand({ aggregateIndex: 3 })).result,
   ).toMatchObject({
     _tag: 'Success',
-    success: { id: offered.command.id },
+    success: {
+      id: expect.stringMatching(/^cmd_agent-account_[0-9a-f]{8}-[0-9a-f]{4}-7/),
+      pushIndex: offered.pushIndex,
+    },
   });
   expect(
     (await source().getAggregateCommand({ aggregateIndex: 4 })).result,
@@ -430,6 +439,209 @@ it('preserves an Aggregate wake and frozen command across eviction', async () =>
     _tag: 'Success',
     success: null,
   });
+}, 20000);
+
+it('keeps frozen delivery for invalid acknowledgements and acknowledges compacted positions without appending', async () => {
+  const secondOwner = await Effect.runPromise(
+    getAggregateVersionRepo({ key: { ...ownerKey, aggregateVersion: 2 } }),
+  );
+  expect((await secondOwner.awaitStartup()).result._tag).toBe('Success');
+  await change('arv_1', now + 1000);
+  await initialize();
+  const publication = vi
+    .spyOn(AggregateAgentVersionChain.prototype, 'appendExposedCommands')
+    .mockRejectedValue(new Error('hold selection'));
+  vi.mocked(Date.now).mockReturnValue(now + 1000);
+  const fault = 'aggregate-agent-test/admission-fault';
+  const expected = { agentVersion: 1, acknowledgedPushIndex: 1 };
+  for (const mode of ['wrong-version', 'short-checkpoint']) {
+    await env.BUCKET.put(fault, mode);
+    expect(await alarm()).toBe(false);
+    const frozen = await state();
+    expect(frozen.pending).toMatchObject([{ pushIndex: 1, agentVersion: 1 }]);
+    expect(frozen.predictions).toMatchObject([{ pushIndex: 1 }]);
+    expect(frozen.predictions[0]).not.toHaveProperty('id');
+    expect(
+      await (await env.BUCKET.get('aggregate-agent-test/valid-reply'))?.json(),
+    ).toEqual(expected);
+  }
+  const [submitted] = await readChainInputs<IAdmission>('admission');
+  if (submitted === undefined) expect.fail('Missing original Agent submission');
+  expect(submitted.command).not.toHaveProperty('id');
+  await env.BUCKET.delete(fault);
+  await alarm(); // Selected history is still held while the admission acknowledgement clears delivery.
+  expect((await state()).pending).toEqual([]);
+  expect((await state()).predictions).toMatchObject([{ pushIndex: 1 }]);
+  publication.mockRestore();
+  await finishScheduledInitialization();
+  expect((await state()).predictions).toEqual([]);
+  const key = { ...ownerKey, agentName: 'aggregate-expiry', agentVersion: 1 };
+  const history = env.AGGREGATE_AGENT_VERSION_CHAIN.getByName(
+    Effect.runSync(aggregateAgentVersionChainNameUtils.makeName(key)),
+  );
+  const page = await runInDurableObject(history, chain =>
+    chain.nodeFanout.getPage({ afterIndex: 1 }),
+  );
+  if (page.result._tag === 'Failure') expect.fail(JSON.stringify(page.result));
+  expect(page.result.success.rows).toMatchObject([
+    { pushIndex: 1, aggregateIndex: 2 },
+  ]);
+  const receiver = await node().nodeFanoutSubscriber(key);
+  try {
+    expect((await receiver.receive(page.result.success)).result._tag).toBe(
+      'Success',
+    );
+  } finally {
+    receiver[Symbol.dispose]();
+  }
+  const tableRows = async (tableName: string) => {
+    const { result }: IRpcEnvelope<IRepoTableData> =
+      await source().getRepoTableRows({ tableName });
+    if (result._tag === 'Failure') expect.fail(JSON.stringify(result));
+    return result.success.rows;
+  };
+  await expect
+    .poll(async () => {
+      await source().onAlarm();
+      return tableRows('commandProgress');
+    })
+    .toMatchObject([{ compactedThroughIndex: 2 }]);
+  const progress = await tableRows('commandProgress');
+  expect(
+    (await source().admitFromAggregateAgentNode(submitted)).result,
+  ).toEqual({ _tag: 'Success', success: expected });
+  expect(
+    (await source().admitFromAggregateAgentNode({ ...submitted, pushIndex: 3 }))
+      .result,
+  ).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'aggregate-agent-producer-index-invalid' },
+  });
+  expect(await tableRows('commandProgress')).toEqual(progress);
+  expect(
+    (await source().getAggregateCommand({ aggregateIndex: 3 })).result,
+  ).toEqual({ _tag: 'Success', success: null });
+  expect(
+    (
+      await source().transitionAgentNodeProducer({
+        agentName: key.agentName,
+        agentVersion: 2,
+        active: true,
+      })
+    ).result._tag,
+  ).toBe('Success');
+  for (const pushIndex of [1, 2]) {
+    expect(
+      (await source().admitFromAggregateAgentNode({ ...submitted, pushIndex }))
+        .result,
+    ).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'agent-node-producer-version-conflict' },
+    });
+  }
+}, 20000);
+
+it('preserves the replacement prediction when its predecessor’s evaluated command is delivered twice', async () => {
+  await change('arv_1', now + 1000);
+  await initialize();
+  const declaration =
+    system.aggregateAgents['agent-account']['aggregate-expiry'];
+  Reflect.set(declaration, 'active', 2);
+  try {
+    const systemRepo = env.AGENT_TEST_SYSTEM_REPO.getByName('system');
+    expect(
+      (await systemRepo.acceptFixtureSystemSpec(makeSystemSpec({ system })))
+        .result._tag,
+    ).toBe('Success');
+    await evictDurableObject(node());
+    expect(
+      (await env.SYSTEM_REPO.getByName('system').initialize()).result._tag,
+    ).toBe('Success');
+    await finishScheduledInitialization();
+    await env.BUCKET.put('aggregate-agent-test/admission-fault', 'before');
+    vi.mocked(Date.now).mockReturnValue(now + 1000);
+    expect(await alarm()).toBe(false);
+    const frozen = await state();
+    expect(frozen.pending).toMatchObject([{ agentVersion: 2, pushIndex: 1 }]);
+    expect(frozen.predictions).toMatchObject([{ pushIndex: 1 }]);
+    if (frozen.head === undefined) {
+      expect.fail('Missing replacement materialization head');
+    }
+    const aggregateIndex = frozen.head.aggregateIndex + 1;
+    const id = 'cmd_agent-account_01925cc0-0000-7000-8000-000000000001';
+    const outcome = {
+      result: { _tag: 'Success' as const, success: null },
+      finalizedAt: new Date(now),
+    };
+    const dispositionChainHash = advanceDispositionChainHash({
+      previousDispositionChainHash: frozen.head.dispositionChainHash,
+      aggregateIndex,
+      commandId: id,
+      outcome,
+    });
+    // Replay a delayed predecessor evaluation at the replacement’s next selected position.
+    const command = Schema.decodeUnknownSync(
+      Schema.toType(EvaluatedAggregateCommandSchema),
+    )({
+      ...ownerKey,
+      id,
+      commandName: 'expireAggregateReservation',
+      contractVersion: 1,
+      payload: JSON.stringify({ reservationId: 'arv_1' }),
+      kind: 'agent',
+      agentName: 'aggregate-expiry',
+      agentVersion: 1,
+      pushIndex: 1,
+      aggregateIndex,
+      outcome,
+      dispositionChainHash,
+      operations: [],
+    });
+    const repo = projection();
+    const replay = await repo.agentVersionChainFanoutSubscriber(ownerKey);
+    try {
+      expect(
+        (await replay.receive({ rows: [command], lastIndex: aggregateIndex }))
+          .result._tag,
+      ).toBe('Success');
+    } finally {
+      replay[Symbol.dispose]();
+    }
+    await repo.onAlarm();
+    const key = { ...ownerKey, agentName: 'aggregate-expiry', agentVersion: 2 };
+    const history = env.AGGREGATE_AGENT_VERSION_CHAIN.getByName(
+      Effect.runSync(aggregateAgentVersionChainNameUtils.makeName(key)),
+    );
+    const receiver = await node().nodeFanoutSubscriber(key);
+    try {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const page = await runInDurableObject(history, chain =>
+          chain.nodeFanout.getPage({ afterIndex: frozen.head!.aggregateIndex }),
+        );
+        if (page.result._tag === 'Failure') {
+          expect.fail(JSON.stringify(page.result));
+        }
+        expect(page.result.success.rows).toMatchObject([
+          { id, aggregateIndex },
+        ]);
+        expect(page.result.success.rows[0]).not.toHaveProperty('pushIndex');
+        expect((await receiver.receive(page.result.success)).result._tag).toBe(
+          'Success',
+        );
+      }
+    } finally {
+      receiver[Symbol.dispose]();
+    }
+    const applied = await state();
+    expect(applied.head).toMatchObject({
+      aggregateIndex,
+      dispositionChainHash,
+    });
+    expect(applied.predictions).toEqual(frozen.predictions);
+    expect(applied.pending).toEqual(frozen.pending);
+  } finally {
+    Reflect.set(declaration, 'active', 1);
+  }
 }, 20000);
 
 it('bounds pending Agent publications and resumes the offered page after Chain recovery', async () => {
@@ -477,7 +689,15 @@ it('bounds pending Agent publications and resumes the offered page after Chain r
       aggregateIndex,
       commandName: 'expireAggregateReservation',
       contractVersion: 1,
-      kind: 'system',
+      ...(offset < 4
+        ? {
+            kind: 'agent',
+            agentName: offset === 1 ? 'other-expiry' : key.agentName,
+            agentVersion: offset === 2 ? 2 : key.agentVersion,
+            aggregateVersion: offset === 3 ? 2 : key.aggregateVersion,
+            pushIndex: 1,
+          }
+        : { kind: 'system' }),
       payload: JSON.stringify({ reservationId: 'arv_1' }),
       outcome,
       dispositionChainHash,
@@ -559,6 +779,20 @@ it('bounds pending Agent publications and resumes the offered page after Chain r
     const history = env.AGGREGATE_AGENT_VERSION_CHAIN.getByName(
       Effect.runSync(aggregateAgentVersionChainNameUtils.makeName(key)),
     );
+    for (let delivery = 0; delivery < 2; delivery++) {
+      const page = await runInDurableObject(history, chain =>
+        chain.nodeFanout.getPage({ afterIndex: 0, maxIndex: 4 }),
+      );
+      if (page.result._tag === 'Failure') {
+        expect.fail(JSON.stringify(page.result));
+      }
+      const [origin, ...otherInstallations] = page.result.success.rows;
+      expect(origin).toMatchObject({ pushIndex: 1 });
+      expect(otherInstallations).toHaveLength(3);
+      for (const command of otherInstallations) {
+        expect(command).not.toHaveProperty('pushIndex');
+      }
+    }
     const retained = await runInDurableObject(history, ({ db, schema }) =>
       db
         .select({
@@ -593,13 +827,13 @@ it('processes the captured command backlog before firing an obsolete wake', asyn
   expect((await state()).producer).toBe(0);
   const published = publication.mock.calls.flatMap(([page]) => page.commands);
   expect(
-    published.find(command => command.id === 'cmd_agent_2')?.delta,
+    published.find(command => command.aggregateIndex === 2)?.delta,
   ).toMatchObject({
     upserted: [{ id: 'arv_1', expiresAt: now + 500 }],
     deleted: [],
   });
   expect(
-    published.find(command => command.id === 'cmd_agent_3')?.delta,
+    published.find(command => command.aggregateIndex === 3)?.delta,
   ).toEqual({
     upserted: [],
     deleted: [{ modelName: 'agentReservation', id: 'arv_1' }],

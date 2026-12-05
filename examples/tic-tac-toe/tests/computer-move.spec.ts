@@ -731,6 +731,7 @@ it.effect(
           kind: 'agent',
           agentName: 'missing',
           agentVersion: 1,
+          pushIndex: 1,
           payload: { id: 'gam_three' },
         })
         .pipe(Effect.flip);

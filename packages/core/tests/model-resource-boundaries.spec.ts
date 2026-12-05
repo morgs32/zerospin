@@ -564,11 +564,7 @@ describe('Model rows, resource envelopes and query boundaries', () => {
           new Set([pending[0]!.appliedAt]),
         );
         expect(view.dueWakes(db, 3)).toEqual([]);
-      }).pipe(
-        Effect.provideService(CuidFactory, () =>
-          Effect.succeed(crypto.randomUUID()),
-        ),
-      ),
+      }),
   );
 
   it.effect(
@@ -590,7 +586,7 @@ describe('Model rows, resource envelopes and query boundaries', () => {
                 .pipe(Effect.asVoid),
           },
         );
-        const evaluatedIds: string[] = [];
+        const evaluatedIds: (string | undefined)[] = [];
         const recordDate = makeServiceContractRelease(
           defineServiceContract('recordDate'),
           {
@@ -598,7 +594,9 @@ describe('Model rows, resource envelopes and query boundaries', () => {
             payload: { at: primitives.json({ schema: Schema.DateFromString }) },
             program: ({ command }) =>
               Effect.sync(() => {
-                if (command.kind === 'agent') evaluatedIds.push(command.id);
+                if (command.kind === 'agent') {
+                  evaluatedIds.push('id' in command ? command.id : undefined);
+                }
               }),
           },
         );
@@ -673,11 +671,14 @@ describe('Model rows, resource envelopes and query boundaries', () => {
         expect(Exit.isFailure(yield* Effect.exit(harness.flush()))).toBe(true);
         const evaluationsBeforeRetry = evaluatedIds.length;
         expect(evaluationsBeforeRetry).toBeGreaterThan(0);
+        expect(evaluatedIds.every(id => id === undefined)).toBe(true);
         failLaterWake = false;
         yield* harness.flush();
         yield* harness.flush();
         expect(evaluatedIds).toHaveLength(evaluationsBeforeRetry + 1);
-        expect(new Set(evaluatedIds).size).toBe(1);
+        expect(evaluatedIds.at(-1)).toMatch(
+          /^cmd_files_[0-9a-f]{8}-[0-9a-f]{4}-7/,
+        );
         const row = yield* harness.query(
           { release: owner },
           db.query.folder.findFirst(),

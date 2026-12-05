@@ -1,9 +1,4 @@
 import type { IAggregateExposedCommand } from '@zerospin/core/aggregateSession/types';
-import type {
-  IAggregateCommand,
-  IEncodedCommand,
-  IServiceCommand,
-} from '@zerospin/core/contracts/types';
 import type { IEncodedResourceShape } from '@zerospin/core/models/types';
 import type { IServiceExposedCommand } from '@zerospin/core/serviceSession/types';
 import { ensureZerospinError, type IZerospinErrorJson } from '@zerospin/error';
@@ -21,15 +16,14 @@ export type IExpectedAgentInstallation = Readonly<
   } & ({ aggregateVersion: number } | { serviceVersion: number })
 > | null;
 
-export type IAgentNodeCommand =
-  | IEncodedCommand<IAggregateCommand>
-  | IEncodedCommand<IServiceCommand>;
 export type IAgentNodeDelivery =
   | typeof aggregateAgentNodeRepoDbConfig.tables.commandDeliveryOutbox.codec.Type
   | typeof serviceAgentNodeRepoDbConfig.tables.commandDeliveryOutbox.codec.Type;
-export type IAgentNodeExposedCommand =
+export type IAgentNodeExposedCommand = (
   | IAggregateExposedCommand
-  | IServiceExposedCommand;
+  | IServiceExposedCommand
+) &
+  Readonly<{ pushIndex?: number }>;
 export type IAgentNodeCheckpoint =
   | Readonly<{
       agentVersion: number;

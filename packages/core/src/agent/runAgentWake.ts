@@ -1,5 +1,4 @@
 import { isZerospinError, makeZerospinError } from '@zerospin/error';
-import { makeIdFromAbbreviation, type CuidFactory } from '@zerospin/shapes';
 import { Cause, Clock, Effect, Exit, type Scope } from 'effect';
 
 import { encodePayload } from '../contracts/encodePayload.ts';
@@ -48,12 +47,10 @@ export function runAgentWake<CONTRACTS extends IAnyContracts>(
   unknown,
   keyof CONTRACTS extends never
     ? never
-    :
-        | CuidFactory
-        | Exclude<
-            IInferContractExecutionRequirements<CONTRACTS[keyof CONTRACTS]>,
-            Scope.Scope
-          >
+    : Exclude<
+        IInferContractExecutionRequirements<CONTRACTS[keyof CONTRACTS]>,
+        Scope.Scope
+      >
 >;
 export function runAgentWake(props: IAgentWake) {
   return Effect.fn('Agent.runWake')(function* () {
@@ -135,7 +132,6 @@ export function runAgentWake(props: IAgentWake) {
                     );
                   }
                   const stage = {
-                    id: yield* makeIdFromAbbreviation({ abbreviation: 'cmd' }),
                     commandName: contract.commandName,
                     contractVersion: contract.version,
                     payload: yield* encodePayload(contract, {

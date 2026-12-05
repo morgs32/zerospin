@@ -11,10 +11,9 @@ import {
 import { resolveContractVersion } from '../resolveContractVersion.ts';
 import { ServiceContractRelease } from '../ServiceContractRelease.ts';
 import type {
-  IDecodedServiceCommand,
   IPreparedInvocation,
   IServiceContractRelease,
-  IServiceSessionSubmissionInput,
+  IServiceEvaluationCommand,
 } from '../types.ts';
 
 import { prepareContractClaims } from './prepareContractClaims.ts';
@@ -22,9 +21,10 @@ import { prepareContractClaims } from './prepareContractClaims.ts';
 /** Establish concrete service input before entering checked evaluation. */
 export function prepareServiceInvocation<
   C extends IServiceContractRelease,
+  COMMAND extends IServiceEvaluationCommand,
 >(props: {
   contract: C & { readonly external?: undefined };
-  command: IDecodedServiceCommand | IServiceSessionSubmissionInput;
+  command: COMMAND;
   claims: Readonly<Record<string, unknown>> | null | undefined;
 }) {
   const { contract, command, claims: inputClaims } = props;
@@ -67,8 +67,10 @@ export function prepareServiceInvocation<
       claims,
     };
     return Schema.decodeUnknownSync(
-      Schema.declare<IPreparedInvocation<C>>(
-        (value): value is IPreparedInvocation<C> =>
+      Schema.declare<IPreparedInvocation<C> & { readonly command: COMMAND }>(
+        (
+          value,
+        ): value is IPreparedInvocation<C> & { readonly command: COMMAND } =>
           typeof value === 'object' &&
           value !== null &&
           'contract' in value &&

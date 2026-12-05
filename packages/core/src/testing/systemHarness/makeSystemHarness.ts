@@ -265,7 +265,8 @@ export function makeSystemHarness(
                     });
                   }
                 } else {
-                  yield* executor.execute(work.command);
+                  work.id ??= executor.assignCommandId(work.command);
+                  yield* executor.execute({ ...work.command, id: work.id });
                 }
                 queue.shift();
               }

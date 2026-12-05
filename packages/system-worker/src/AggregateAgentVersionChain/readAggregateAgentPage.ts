@@ -44,7 +44,10 @@ export const readAggregateAgentPage = Effect.fn(
       yield* aggregateAgentVersionChainDbConfig.tables.exposedCommands.decodeRow(
         row,
       );
-    const exposed = makeAggregateExposedCommand({ ...command, failure: null });
+    const exposed = {
+      ...makeAggregateExposedCommand({ ...command, failure: null }),
+      ...(command.pushIndex === null ? {} : { pushIndex: command.pushIndex }),
+    };
     const size = new TextEncoder().encode(JSON.stringify(exposed)).byteLength;
     if (commands.length && bytes + size > 1024 * 1024) break;
     bytes += size;

@@ -1,6 +1,7 @@
 import type { IAggregateAgentRelease } from '@zerospin/core/agent/types';
 import type { IAggregateRelease } from '@zerospin/core/aggregate/types';
 import { AggregateExposedCommandSchema } from '@zerospin/core/aggregateSession/AggregateActorCommandSchema/AggregateActorCommandSchema';
+import { AgentCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import type {
@@ -93,7 +94,7 @@ export function makeAggregateAgentNodeRuntime<E, R>(props: {
     },
     hasPending: (connection = db) =>
       connection
-        .select({ id: schema.commandDeliveryOutbox.id })
+        .select({ pushIndex: schema.commandDeliveryOutbox.pushIndex })
         .from(schema.commandDeliveryOutbox)
         .get() !== undefined,
     drain: Effect.fn(function* (agentVersion: number) {
@@ -132,7 +133,16 @@ export function makeAggregateAgentNodeRuntime<E, R>(props: {
     decodePage: input =>
       Schema.decodeUnknownEffect(
         Schema.Struct({
-          rows: Schema.Array(Schema.toType(AggregateExposedCommandSchema)),
+          rows: Schema.Array(
+            Schema.toType(
+              AggregateExposedCommandSchema.mapFields(fields => ({
+                ...fields,
+                pushIndex: Schema.optionalKey(
+                  AgentCommandSchema.fields.pushIndex,
+                ),
+              })),
+            ),
+          ),
           lastIndex: Schema.Number.check(
             Schema.isInt(),
             Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }),

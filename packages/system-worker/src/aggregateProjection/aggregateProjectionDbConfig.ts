@@ -3,6 +3,7 @@ import { CommandResolutionSchema } from '@zerospin/core/contracts/CommandResolut
 import { makeDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { makeTable, primitives } from '@zerospin/shapes';
 
+import { aggregateAgentExposedCommandsTable } from '../AggregateAgentVersionChain/aggregateAgentVersionChainDbConfig.js';
 import { actorEnrollmentDbConfig } from '../projection/actorEnrollmentDbConfig.js';
 import { resourceBranchDbConfig } from '../resourceBranch/resourceBranch.js';
 
@@ -39,9 +40,7 @@ export const aggregateAgentProjectionDbConfig = makeDbConfig({
     ...resourceBranchDbConfig.tables,
     exposedCommandOutbox: makeTable({
       name: 'exposedCommandOutbox',
-      shape: {
-        ...aggregateExposedCommandsTable.shape,
-      },
+      shape: aggregateAgentExposedCommandsTable.shape,
     }),
     materializationHead,
   },

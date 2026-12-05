@@ -10,9 +10,9 @@ import { VersionSchema } from '../declaration/VersionSchema.ts';
 import { CommandOutcomeSchema } from './CommandOutcomeSchema.ts';
 import type {
   IAggregateCommand,
+  IAggregateSessionSubmissionInput,
   IEncodedCommand,
   IServiceCommand,
-  IAggregateSessionSubmissionInput,
 } from './types.ts';
 
 const positiveIndexSchema = Schema.Number.check(
@@ -52,6 +52,7 @@ export const AgentCommandSchema = Schema.Struct({
   kind: Schema.Literal('agent'),
   agentName: Schema.NonEmptyString,
   agentVersion: VersionSchema,
+  pushIndex: positiveIndexSchema,
 });
 export const SystemCommandSchema = Schema.Struct({
   ...commandFields,
@@ -105,6 +106,9 @@ export const EncodedAgentAggregateCommandSchema = Schema.Struct({
   ...AgentAggregateCommandSchema.fields,
   payload: Schema.String,
 });
+export const AgentAggregateSubmissionSchema = Schema.Struct(
+  Struct.omit(EncodedAgentAggregateCommandSchema.fields, ['id', 'pushIndex']),
+);
 export const EncodedSystemAggregateCommandSchema = Schema.Struct({
   ...SystemAggregateCommandSchema.fields,
   payload: Schema.String,
@@ -137,6 +141,9 @@ export const EncodedAgentServiceCommandSchema = Schema.Struct({
   ...AgentServiceCommandSchema.fields,
   payload: Schema.String,
 });
+export const AgentServiceSubmissionSchema = Schema.Struct(
+  Struct.omit(EncodedAgentServiceCommandSchema.fields, ['id', 'pushIndex']),
+);
 export const EncodedSystemServiceCommandSchema = Schema.Struct({
   ...SystemServiceCommandSchema.fields,
   payload: Schema.String,

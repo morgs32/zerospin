@@ -1,7 +1,7 @@
 import { buildCommandContinuation } from '@zerospin/core/contracts/buildCommandContinuation';
 import {
+  AgentAggregateSubmissionSchema,
   DirectSystemAggregateCommandSchema,
-  EncodedAgentAggregateCommandSchema,
   type EncodedActorAggregateCommandSchema,
 } from '@zerospin/core/contracts/CommandSchema';
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
@@ -992,7 +992,7 @@ export class AggregateChain
       agentName: string;
     };
     pushIndex: number;
-    command: typeof EncodedAgentAggregateCommandSchema.Type;
+    command: typeof AgentAggregateSubmissionSchema.Type;
   }) {
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
@@ -1011,7 +1011,7 @@ export class AggregateChain
                 maximum: Number.MAX_SAFE_INTEGER,
               }),
             ),
-            command: EncodedAgentAggregateCommandSchema,
+            command: AgentAggregateSubmissionSchema,
           }),
         )(props, { onExcessProperty: 'error' });
         const { source, command } = decoded;
@@ -1033,7 +1033,10 @@ export class AggregateChain
         }
         const registered =
           decoded.pushIndex > lastPushIndex
-            ? yield* this.#validateFreshCommand(command).pipe(
+            ? yield* this.#validateFreshCommand({
+                ...command,
+                pushIndex: decoded.pushIndex,
+              }).pipe(
                 Effect.catch(error =>
                   readPosition().pipe(
                     Effect.flatMap(position =>

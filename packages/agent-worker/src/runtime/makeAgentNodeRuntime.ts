@@ -46,7 +46,7 @@ export type IAgentNodeStorage<SOURCE, R> = {
     source: SOURCE,
     input: Pick<
       IAgentNodeDelivery,
-      'id' | 'commandName' | 'contractVersion' | 'payload' | 'agentVersion'
+      'commandName' | 'contractVersion' | 'payload' | 'agentVersion'
     >,
   ): Effect.Effect<number, unknown>;
   decodePage(
@@ -303,9 +303,11 @@ export function makeAgentNodeRuntime<
         }
         materialization.applyDelta(tx, command.delta);
         // Even a refusal or successful no-op confirms this command's final selected state.
-        tx.delete(schema.pendingAgentCommands)
-          .where(eq(schema.pendingAgentCommands.id, command.id))
-          .run();
+        if (command.pushIndex !== undefined) {
+          tx.delete(schema.pendingAgentCommands)
+            .where(eq(schema.pendingAgentCommands.pushIndex, command.pushIndex))
+            .run();
+        }
         storage.writeHead(tx, {
           source: head.source,
           index: command.index,
@@ -351,7 +353,6 @@ export function makeAgentNodeRuntime<
               ),
               enqueue: Effect.fn(function* (tx, stage) {
                 const pushIndex = yield* storage.enqueue(tx, source, {
-                  id: stage.id,
                   commandName: stage.commandName,
                   contractVersion: stage.contractVersion,
                   payload: stage.payload,

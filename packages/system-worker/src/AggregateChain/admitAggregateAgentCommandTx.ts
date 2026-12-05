@@ -1,4 +1,4 @@
-import type { EncodedAgentAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
+import type { AgentAggregateSubmissionSchema } from '@zerospin/core/contracts/CommandSchema';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { ITx } from '@zerospin/core/drizzle/types';
 import type { ISystemSpec } from '@zerospin/core/system/types';
@@ -22,7 +22,7 @@ type IAggregateKey = {
 export function matchesAggregateAgentProducer(
   key: IAggregateKey,
   source: IAggregateKey & { agentName: string },
-  command: typeof EncodedAgentAggregateCommandSchema.Type,
+  command: typeof AgentAggregateSubmissionSchema.Type,
 ) {
   return (
     source.systemId === key.systemId &&
@@ -43,7 +43,7 @@ export const admitAggregateAgentCommandTx = makeTx(
     key: IAggregateKey;
     source: IAggregateKey & { agentName: string };
     pushIndex: number;
-    command: typeof EncodedAgentAggregateCommandSchema.Type;
+    command: typeof AgentAggregateSubmissionSchema.Type;
   },
   registered: ISystemSpec | undefined,
 ) {
@@ -63,8 +63,8 @@ export const admitAggregateAgentCommandTx = makeTx(
   if (pushIndex !== lastPushIndex + 1) {
     return yield* makeZerospinError('aggregate-agent-producer-index-invalid');
   }
-  yield* prepareAggregateAdmission(tx, command, registered);
-  yield* appendAggregateCommand(tx, command);
+  yield* prepareAggregateAdmission(tx, { ...command, pushIndex }, registered);
+  yield* appendAggregateCommand(tx, { ...command, pushIndex });
   acknowledgeAgentNodeCommand(tx, agentName, pushIndex);
   return { agentVersion, acknowledgedPushIndex: pushIndex };
 });

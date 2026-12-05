@@ -1,4 +1,4 @@
-import type { EncodedAgentServiceCommandSchema } from '@zerospin/core/contracts/CommandSchema';
+import type { AgentServiceSubmissionSchema } from '@zerospin/core/contracts/CommandSchema';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { ITx } from '@zerospin/core/drizzle/types';
 import type { ISystemSpec } from '@zerospin/core/system/types';
@@ -21,7 +21,7 @@ export const admitServiceAgentCommandTx = makeTx(
   props: {
     source: { systemId: string; serviceName: string; agentName: string };
     pushIndex: number;
-    command: typeof EncodedAgentServiceCommandSchema.Type;
+    command: typeof AgentServiceSubmissionSchema.Type;
   },
   registered: ISystemSpec | undefined,
 ) {
@@ -41,8 +41,8 @@ export const admitServiceAgentCommandTx = makeTx(
   if (registered === undefined) {
     return yield* makeZerospinError('command-admission-contract-unavailable');
   }
-  yield* checkAdmissionGrant(command, registered);
-  yield* appendServiceCommand(tx, command);
+  yield* checkAdmissionGrant({ ...command, pushIndex }, registered);
+  yield* appendServiceCommand(tx, { ...command, pushIndex });
   acknowledgeAgentNodeCommand(tx, source.agentName, pushIndex);
   return { agentVersion, acknowledgedPushIndex: pushIndex };
 });

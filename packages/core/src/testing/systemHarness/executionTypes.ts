@@ -6,8 +6,8 @@ import type { IRecordedCommand } from '../../contracts/RecordedCommandSchema.ts'
 import type {
   IAnyOperation,
   ICommand,
+  ICommandAdmissionInput,
   IContractRelease,
-  IEncodedCommand,
 } from '../../contracts/types.ts';
 import type { IDb } from '../../drizzle/types.ts';
 import type { IAnyServiceRelease } from '../../service/types.ts';
@@ -50,7 +50,13 @@ export type IHarnessWork =
 
 export type IQueuedHarnessWork =
   | IHarnessWork
-  | Readonly<{ kind: 'agent'; command: ISystemHarnessCommand }>;
+  | {
+      readonly kind: 'agent';
+      readonly command: ICommandAdmissionInput<
+        Extract<ISystemHarnessCommand, { kind: 'agent' }>
+      >;
+      id?: ICommand['id'];
+    };
 
 export type IPreparedHarnessOutput = Readonly<{
   modelOperations: readonly Readonly<{

@@ -1447,6 +1447,13 @@ function serviceAgentRootFaults() {
         const mode = await fault?.text();
         if (mode === 'before') throw new Error('admission unavailable');
         const result = await super.admitFromServiceAgentNode(input);
+        if (result.result._tag === 'Success' && (mode === 'wrong-version' || mode === 'short-checkpoint')) {
+          await env.BUCKET.put('service-agent-test/valid-reply', JSON.stringify(result.result.success));
+          return { ...result, result: { _tag: 'Success', success: {
+            agentVersion: mode === 'wrong-version' ? input.command.agentVersion + 1 : input.command.agentVersion,
+            acknowledgedPushIndex: mode === 'short-checkpoint' ? input.pushIndex - 1 : input.pushIndex,
+          } } };
+        }
         if (mode === 'after' && result.result._tag === 'Success') {
           throw new Error('admission acknowledgement interrupted');
         }
@@ -1488,8 +1495,17 @@ function aggregateAgentRootFaults() {
     import { AggregateChain as OwnerChain } from ${JSON.stringify(resolve(systemWorker))};
     export class AggregateChain extends OwnerChain {
       async admitFromAggregateAgentNode(input) {
-        const result = await super.admitFromAggregateAgentNode(input);
         await env.BUCKET.put('aggregate-agent-test/admission/' + crypto.randomUUID(), JSON.stringify(input));
+        const mode = await (await env.BUCKET.get('aggregate-agent-test/admission-fault'))?.text();
+        if (mode === 'before') throw new Error('admission unavailable');
+        const result = await super.admitFromAggregateAgentNode(input);
+        if (result.result._tag === 'Success' && (mode === 'wrong-version' || mode === 'short-checkpoint')) {
+          await env.BUCKET.put('aggregate-agent-test/valid-reply', JSON.stringify(result.result.success));
+          return { ...result, result: { _tag: 'Success', success: {
+            agentVersion: mode === 'wrong-version' ? input.command.agentVersion + 1 : input.command.agentVersion,
+            acknowledgedPushIndex: mode === 'short-checkpoint' ? input.pushIndex - 1 : input.pushIndex,
+          } } };
+        }
         if (result.result._tag === 'Success' &&
             await env.BUCKET.head('aggregate-agent-test/lose-admission-reply')) {
           throw new Error('lost admission reply');

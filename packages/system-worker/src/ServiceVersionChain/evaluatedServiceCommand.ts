@@ -109,7 +109,7 @@ export function encodeServiceCommandProvenance(command: IServiceCommand) {
     agentVersion: command.kind === 'agent' ? command.agentVersion : null,
     nodeId: command.kind === 'actor' ? command.nodeId : null,
     sessionName: command.kind === 'actor' ? command.sessionName : null,
-    pushIndex: command.kind === 'actor' ? command.pushIndex : null,
+    pushIndex: command.kind === 'system' ? null : command.pushIndex,
   };
 }
 
@@ -149,7 +149,6 @@ export function decodeServiceCommandRow(
             claims,
             nodeId,
             sessionName,
-            pushIndex,
           }
         : {
             actorName,
@@ -172,7 +171,7 @@ export function decodeServiceCommandRow(
           pushIndex,
         }
       : row.kind === 'agent'
-        ? { agentName, agentVersion }
+        ? { agentName, agentVersion, pushIndex }
         : {};
   return Schema.decodeUnknownEffect(Schema.Record(Schema.String, Schema.Null))(
     inactive,

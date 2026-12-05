@@ -2,7 +2,7 @@ import { makeDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbCon
 import { makeTable } from '@zerospin/shapes';
 
 import { resourceBranchDbConfig } from '../resourceBranch/resourceBranch.js';
-import { serviceExposedCommandsTable } from '../serviceProjection/serviceExposedCommandsTable.js';
+import { serviceAgentExposedCommandsTable } from '../ServiceAgentVersionChain/serviceAgentVersionChainDbConfig.js';
 import { serviceProjectionDbConfig } from '../serviceProjection/serviceProjectionDbConfig.js';
 
 /** Complete pending public Agent output commits with its materialization. */
@@ -12,9 +12,7 @@ export const serviceAgentProjectionDbConfig = makeDbConfig({
     materializationHead: serviceProjectionDbConfig.tables.materializationHead,
     exposedCommandOutbox: makeTable({
       name: 'exposedCommandOutbox',
-      shape: {
-        ...serviceExposedCommandsTable.shape,
-      },
+      shape: serviceAgentExposedCommandsTable.shape,
     }),
   },
 });

@@ -1,8 +1,4 @@
 import { getSelectedAgentRelease } from '@zerospin/core/agent/getAgentRelease';
-import type {
-  IAggregateCommand,
-  IEncodedCommand,
-} from '@zerospin/core/contracts/types';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError } from '@zerospin/error';
 import { getAggregateAgentInstallation } from '@zerospin/system-worker/agentNodeRepo/agentInstallation';
@@ -158,11 +154,11 @@ export class AggregateAgentNodeRepo extends makeMigratableDORepo(
     admit: delivery =>
       agentNodeOperation(
         Effect.gen({ self: this }, function* () {
-          const command: IEncodedCommand<IAggregateCommand> = {
+          const command = {
             ...Struct.omit(delivery, ['pushIndex']),
             aggregateId: this.key.aggregateId,
             aggregateName: this.key.aggregateName,
-            kind: 'agent',
+            kind: 'agent' as const,
             agentName: this.key.agentName,
           };
           const chain = yield* getChain({

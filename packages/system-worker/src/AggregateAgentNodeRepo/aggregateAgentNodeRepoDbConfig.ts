@@ -11,7 +11,6 @@ export const aggregateAgentNodeRepoDbConfig = makeDbConfig({
       name: 'commandDeliveryOutbox',
       shape: {
         pushIndex: primitives.integer({ primaryKey: true }),
-        id: primitives.id({ abbreviation: 'cmd', unique: true }),
         commandName: primitives.text(),
         contractVersion: primitives.integer(),
         payload: primitives.text(),

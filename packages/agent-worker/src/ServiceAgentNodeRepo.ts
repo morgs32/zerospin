@@ -1,8 +1,4 @@
 import { getSelectedAgentRelease } from '@zerospin/core/agent/getAgentRelease';
-import type {
-  IEncodedCommand,
-  IServiceCommand,
-} from '@zerospin/core/contracts/types';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError } from '@zerospin/error';
 import { getServiceAgentInstallation } from '@zerospin/system-worker/agentNodeRepo/agentInstallation';
@@ -157,10 +153,10 @@ export class ServiceAgentNodeRepo extends makeMigratableDORepo(
     admit: delivery =>
       agentNodeOperation(
         Effect.gen({ self: this }, function* () {
-          const command: IEncodedCommand<IServiceCommand> = {
+          const command = {
             ...Struct.omit(delivery, ['pushIndex']),
             serviceName: this.key.serviceName,
-            kind: 'agent',
+            kind: 'agent' as const,
             agentName: this.key.agentName,
           };
           const chain = yield* getChain({

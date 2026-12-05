@@ -1,8 +1,8 @@
 import { makeNodeCommandId } from '@zerospin/core/contracts/commandIds';
 import { CommandOutcomeSchema } from '@zerospin/core/contracts/CommandOutcomeSchema';
 import type {
+  AgentAggregateSubmissionSchema,
   EncodedActorAggregateCommandSchema,
-  EncodedAgentAggregateCommandSchema,
 } from '@zerospin/core/contracts/CommandSchema';
 import { RecordedCommandSchema } from '@zerospin/core/contracts/RecordedCommandSchema';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
@@ -1495,9 +1495,13 @@ it('separates Node and recorded Aggregate admissions and rejects malformed RPC i
     sessionName: 'reader',
     pushIndex: 1,
   };
-  const agentCommand: typeof EncodedAgentAggregateCommandSchema.Type = {
-    ...systemCommand,
-    id: 'cmd_admission_agent',
+  const agentCommand: typeof AgentAggregateSubmissionSchema.Type = {
+    commandName: systemCommand.commandName,
+    contractVersion: systemCommand.contractVersion,
+    payload: systemCommand.payload,
+    aggregateId: systemCommand.aggregateId,
+    aggregateName: systemCommand.aggregateName,
+    aggregateVersion: systemCommand.aggregateVersion,
     kind: 'agent',
     agentName: 'background',
     agentVersion: 1,

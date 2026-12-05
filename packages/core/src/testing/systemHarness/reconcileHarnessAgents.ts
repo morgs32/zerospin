@@ -4,7 +4,6 @@ import * as Cause from 'effect/Cause';
 import * as Clock from 'effect/Clock';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
-import * as Schema from 'effect/Schema';
 import * as Scope from 'effect/Scope';
 
 import type { IAgentRelease } from '../../agent/AgentReleaseSchema.ts';
@@ -16,10 +15,6 @@ import {
 } from '../../agent/materializeAgentView.ts';
 import { pendingAgentWakesDbConfig } from '../../agent/pendingAgentWakesDbConfig.ts';
 import type { IAgentStagedCommand } from '../../agent/runAgentWake.ts';
-import {
-  UnknownAggregateCommandSchema,
-  UnknownServiceCommandSchema,
-} from '../../contracts/CommandSchema.ts';
 import { decodeAndAdaptPayload } from '../../contracts/decodeAndAdaptPayload/decodeAndAdaptPayload.ts';
 import { makeTx } from '../../drizzle/make/makeTx.ts';
 import type { IDb } from '../../drizzle/types.ts';
@@ -74,35 +69,38 @@ export const makeHarnessAgents = Effect.fn('makeHarnessAgents')(function* (
   const record = Effect.fn(function* (
     agent: IAgentRelease,
     store: IHarnessStore,
-    stages: readonly IAgentStagedCommand[],
+    stages: readonly (IAgentStagedCommand & { pushIndex: number })[],
   ) {
-    const commands: ISystemHarnessCommand[] = [];
+    const commands: Extract<
+      IQueuedHarnessWork,
+      { kind: 'agent' }
+    >['command'][] = [];
     for (const stage of stages) {
       const input = {
-        id: stage.id,
+        pushIndex: stage.pushIndex,
         commandName: stage.commandName,
         contractVersion: stage.contractVersion,
         payload: yield* decodeAndAdaptPayload(
           store.release.contracts[stage.commandName]!,
           { command: stage },
         ),
-        kind: 'agent',
+        kind: 'agent' as const,
         agentName: agent.agentName,
         agentVersion: agent.agentVersion,
       };
       commands.push(
         store.kind === 'aggregate'
-          ? Schema.decodeUnknownSync(UnknownAggregateCommandSchema)({
+          ? {
               ...input,
               aggregateName: store.release.name,
               aggregateVersion: store.release.version,
               aggregateId: store.aggregateId,
-            })
-          : Schema.decodeUnknownSync(UnknownServiceCommandSchema)({
+            }
+          : {
               ...input,
               serviceName: store.release.name,
               serviceVersion: store.release.version,
-            }),
+            },
       );
     }
     return commands;
@@ -153,7 +151,7 @@ export const makeHarnessAgents = Effect.fn('makeHarnessAgents')(function* (
   // An owner may commit once while only some of its Agents have confirmed that command.
   const confirmations = new Map<
     IHarnessStore,
-    { id: ISystemHarnessCommand['id']; remaining: Set<IAgentRelease> }
+    { command: ISystemHarnessCommand; remaining: Set<IAgentRelease> }
   >();
   const catchUp = Effect.fn('HarnessAgent.catchUp')(
     function* (store: IHarnessStore) {
@@ -169,7 +167,16 @@ export const makeHarnessAgents = Effect.fn('makeHarnessAgents')(function* (
           });
           yield* makeTx('HarnessAgent.applySelectedDelta')(function* (tx) {
             current.view.applyDelta(tx, delta);
-            tx.delete(pending).where(eq(pending.id, confirmation.id)).run();
+            const { command } = confirmation;
+            if (
+              command.kind === 'agent' &&
+              command.agentName === agent.agentName &&
+              command.agentVersion === agent.agentVersion
+            ) {
+              tx.delete(pending)
+                .where(eq(pending.pushIndex, command.pushIndex))
+                .run();
+            }
           })(current.db);
           current.resources = next;
         }
@@ -192,7 +199,7 @@ export const makeHarnessAgents = Effect.fn('makeHarnessAgents')(function* (
       const now = yield* Clock.currentTimeMillis;
       for (const wake of current.view.dueWakes(current.db, now)) {
         yield* makeTx('HarnessAgent.consumeWake')(function* (tx) {
-          const staged: IAgentStagedCommand[] = [];
+          const staged: (IAgentStagedCommand & { pushIndex: number })[] = [];
           const previous = tx
             .select()
             .from(pending)
@@ -210,7 +217,7 @@ export const makeHarnessAgents = Effect.fn('makeHarnessAgents')(function* (
                   .insert(pending)
                   .values({ ...stage, pushIndex })
                   .run();
-                staged.push(stage);
+                staged.push({ ...stage, pushIndex });
               }),
           });
           return yield* record(agent, store, staged);
@@ -239,9 +246,12 @@ export const makeHarnessAgents = Effect.fn('makeHarnessAgents')(function* (
       }),
     retainConfirmation: (
       store: IHarnessStore,
-      id: ISystemHarnessCommand['id'],
+      command: ISystemHarnessCommand,
     ) => {
-      confirmations.set(store, { id, remaining: new Set(definitions(store)) });
+      confirmations.set(store, {
+        command,
+        remaining: new Set(definitions(store)),
+      });
     },
     catchUp,
     reconcile: (

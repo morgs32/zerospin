@@ -137,7 +137,16 @@ export const applyEvaluatedCommandsTx = makeTx(
     } else {
       const row =
         yield* aggregateAgentProjectionDbConfig.tables.exposedCommandOutbox
-          .encodeRow(publication)
+          .encodeRow({
+            ...publication,
+            pushIndex:
+              evaluatedCommand.kind === 'agent' &&
+              evaluatedCommand.agentName === key.agentName &&
+              evaluatedCommand.agentVersion === key.agentVersion &&
+              evaluatedCommand.aggregateVersion === key.aggregateVersion
+                ? evaluatedCommand.pushIndex
+                : null,
+          })
           .pipe(Effect.orDie);
       tx.insert(aggregateAgentProjectionDbConfig.schema.exposedCommandOutbox)
         .values(row)

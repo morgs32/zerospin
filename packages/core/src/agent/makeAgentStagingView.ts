@@ -87,13 +87,11 @@ export function makeAgentStagingView(props: {
     }
     const payload = yield* decodeAndAdaptPayload(contract, { command: stage });
     const input = {
-      id: stage.id,
       commandName: stage.commandName,
       contractVersion: stage.contractVersion,
       payload,
       agentVersion: agent.agentVersion,
       agentName: agent.agentName,
-      externalOutcome: null,
     };
     const invocation =
       'aggregateName' in agent &&

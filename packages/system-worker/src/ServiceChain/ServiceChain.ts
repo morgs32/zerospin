@@ -1,7 +1,7 @@
 import { buildCommandContinuation } from '@zerospin/core/contracts/buildCommandContinuation';
 import {
+  AgentServiceSubmissionSchema,
   DirectSystemServiceCommandSchema,
-  EncodedAgentServiceCommandSchema,
 } from '@zerospin/core/contracts/CommandSchema';
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
 import { provideReleaseLayer } from '@zerospin/core/execution/provideReleaseLayer';
@@ -846,7 +846,7 @@ export class ServiceChain
               agentName: Schema.NonEmptyString,
             }),
             pushIndex: VersionSchema,
-            command: EncodedAgentServiceCommandSchema,
+            command: AgentServiceSubmissionSchema,
           }),
         )(input, { onExcessProperty: 'error' }).pipe(
           mapParseError({
@@ -878,7 +878,10 @@ export class ServiceChain
         }
         const registered =
           props.pushIndex === lastPushIndex + 1
-            ? yield* this.#validateFreshCommand(props.command).pipe(
+            ? yield* this.#validateFreshCommand({
+                ...props.command,
+                pushIndex: props.pushIndex,
+              }).pipe(
                 Effect.catch(error =>
                   readPosition().pipe(
                     Effect.flatMap(position =>

@@ -9,6 +9,7 @@ import type { IAggregateProjectionKey } from '../aggregateProjection/resolveAggr
 import {
   AggregateAgentExposedPublicationSchema,
   type IAggregateAgentExposedPublication,
+  type IAggregateExposedPublication,
 } from '../aggregateSessionChain/aggregateExposedPublication.js';
 
 import { aggregateAgentVersionChainDbConfig } from './aggregateAgentVersionChainDbConfig.js';
@@ -21,7 +22,10 @@ export const appendExposedCommands = makeTx(
   props: {
     key: Extract<IAggregateProjectionKey, { agentName: string }>;
     sourceKey: IAggregateProjectionKey;
-    commands: readonly IAggregateAgentExposedPublication[];
+    commands: readonly (
+      | IAggregateAgentExposedPublication
+      | IAggregateExposedPublication
+    )[];
   },
 ) {
   const { key, sourceKey, commands } = props;

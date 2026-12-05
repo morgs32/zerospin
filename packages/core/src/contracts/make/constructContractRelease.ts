@@ -23,6 +23,8 @@ import { VersionSchema } from '../../declaration/VersionSchema.ts';
 import { Model } from '../../models/defineModel.ts';
 import { AggregateContractRelease } from '../AggregateContractRelease.ts';
 import {
+  AgentAggregateSubmissionSchema,
+  AgentServiceSubmissionSchema,
   DecodedAggregateCommandSchema,
   DecodedServiceCommandSchema,
   EncodedAggregateSessionSubmissionSchema,
@@ -263,14 +265,27 @@ const SessionSubmissionSchema = Schema.Struct({
   payload: Schema.Unknown,
 });
 
+const evaluationCommandSchema = Schema.Union([
+  DecodedAggregateCommandSchema,
+  DecodedServiceCommandSchema,
+  SessionSubmissionSchema,
+  ServiceSessionSubmissionSchema,
+  Schema.Struct({
+    ...AgentAggregateSubmissionSchema.fields,
+    payload: Schema.Unknown,
+    id: Schema.optionalKey(Schema.Never),
+    pushIndex: Schema.optionalKey(Schema.Never),
+  }),
+  Schema.Struct({
+    ...AgentServiceSubmissionSchema.fields,
+    payload: Schema.Unknown,
+    id: Schema.optionalKey(Schema.Never),
+    pushIndex: Schema.optionalKey(Schema.Never),
+  }),
+]);
 function makeKnownCommandSchema(contract: IContractRelease) {
   return Schema.declare<IKnownCommand>((value): value is IKnownCommand => {
-    if (
-      !Schema.is(DecodedAggregateCommandSchema)(value) &&
-      !Schema.is(DecodedServiceCommandSchema)(value) &&
-      !Schema.is(SessionSubmissionSchema)(value) &&
-      !Schema.is(ServiceSessionSubmissionSchema)(value)
-    ) {
+    if (!Schema.is(evaluationCommandSchema)(value)) {
       return false;
     }
     if (value.commandName !== contract.commandName) return false;
@@ -586,12 +601,7 @@ function validateEvaluationArguments(
 ) {
   return Effect.gen(function* () {
     const { command } = input;
-    if (
-      !Schema.is(DecodedAggregateCommandSchema)(command) &&
-      !Schema.is(DecodedServiceCommandSchema)(command) &&
-      !Schema.is(SessionSubmissionSchema)(command) &&
-      !Schema.is(ServiceSessionSubmissionSchema)(command)
-    ) {
+    if (!Schema.is(evaluationCommandSchema)(command)) {
       return yield* makeZerospinError('validate-command-payload-failed');
     }
     if (command.commandName !== contract.commandName) {

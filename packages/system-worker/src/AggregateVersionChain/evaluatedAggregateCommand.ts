@@ -104,7 +104,7 @@ export function encodeAggregateCommandProvenance(command: IAggregateCommand) {
     agentVersion: command.kind === 'agent' ? command.agentVersion : null,
     nodeId: command.kind === 'actor' ? command.nodeId : null,
     sessionName: command.kind === 'actor' ? command.sessionName : null,
-    pushIndex: command.kind === 'actor' ? command.pushIndex : null,
+    pushIndex: command.kind === 'system' ? null : command.pushIndex,
   };
 }
 
@@ -144,7 +144,6 @@ export function decodeAggregateCommandRow(
             claims,
             nodeId,
             sessionName,
-            pushIndex,
           }
         : {
             actorName,
@@ -167,7 +166,7 @@ export function decodeAggregateCommandRow(
           pushIndex,
         }
       : row.kind === 'agent'
-        ? { agentName, agentVersion }
+        ? { agentName, agentVersion, pushIndex }
         : {};
   return Schema.decodeUnknownEffect(Schema.Record(Schema.String, Schema.Null))(
     inactive,

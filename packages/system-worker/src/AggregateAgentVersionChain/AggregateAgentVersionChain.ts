@@ -8,7 +8,10 @@ import { makeAgentNodeFanout } from '../agentNodeFanout/makeAgentNodeFanout.js';
 import { getAggregateAgentNodeRepo } from '../AggregateAgentNodeRepo/getAggregateAgentNodeRepo.js';
 import { genesisDispositionChainHash } from '../aggregateDispositionChainHash/aggregateDispositionChainHash.js';
 import type { IAggregateProjectionKey } from '../aggregateProjection/resolveAggregateProjectionView.js';
-import type { IAggregateAgentExposedPublication } from '../aggregateSessionChain/aggregateExposedPublication.js';
+import type {
+  IAggregateAgentExposedPublication,
+  IAggregateExposedPublication,
+} from '../aggregateSessionChain/aggregateExposedPublication.js';
 import {
   agentWorkerConfig,
   requireAgentWorkerConfig,
@@ -106,7 +109,10 @@ export class AggregateAgentVersionChain extends makeMigratableDORepo(
 
   appendExposedCommands(props: {
     sourceKey: IAggregateProjectionKey;
-    commands: readonly IAggregateAgentExposedPublication[];
+    commands: readonly (
+      | IAggregateAgentExposedPublication
+      | IAggregateExposedPublication
+    )[];
   }) {
     return this.#config.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {

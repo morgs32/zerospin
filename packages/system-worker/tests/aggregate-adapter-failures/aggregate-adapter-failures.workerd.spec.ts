@@ -518,7 +518,6 @@ it('replays an ordinary payment continuation across independently pinned Aggrega
       })
     ).result._tag,
   ).toBe('Success');
-  const agentCommandId = 'cmd_pinned_finish_checkout';
   const agentPayload = JSON.stringify({ reason: 'completed by Agent' });
   expect(
     (
@@ -526,7 +525,6 @@ it('replays an ordinary payment continuation across independently pinned Aggrega
         source: { systemId, aggregateName, aggregateId, agentName },
         pushIndex: 1,
         command: {
-          id: agentCommandId,
           commandName: 'finishCheckout',
           contractVersion: 2,
           kind: 'agent',
@@ -553,7 +551,8 @@ it('replays an ordinary payment continuation across independently pinned Aggrega
       .toMatchObject({
         _tag: 'Success',
         success: {
-          id: agentCommandId,
+          id: expect.stringMatching(/^cmd_checkout_[0-9a-f]{8}-[0-9a-f]{4}-7/),
+          pushIndex: 1,
           commandName: 'finishCheckout',
           contractVersion: 2,
           payload: agentPayload,
