@@ -1937,7 +1937,7 @@ Each Chain commits its original `outcome` and frozen assignments together. If an
 admitted continuation creates more work, its own index becomes the new parent
 position. Each pinned version repo retains its invocation through provider
 execution, outcome storage, mapping and delivery to the Chain. The admitted
-ordinary command retains the same `externalCommandId` and owns its own outcome.
+ordinary command receives its own canonical `id` and retains the parent’s canonical `id` and `operationIndex` in `externalOrigin` through publication.
 
 The [delivery and recovery workflow](server/DeliveryAndRecovery.md) describes
 ordered enqueue, independent completion, exact redelivery after compaction,

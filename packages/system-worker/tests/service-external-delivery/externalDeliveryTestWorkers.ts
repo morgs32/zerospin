@@ -1,3 +1,4 @@
+import type { IExternalOperationPosition } from '@zerospin/core/contracts/CommandSchema';
 import type { IReleaseApiMethods } from '@zerospin/core/systemApi/IReleaseApiRpc';
 import { ServiceVersionRepo } from '@zerospin/owner-release-worker/ServiceVersionRepo/ServiceVersionRepo';
 import { env, RpcTarget, WorkerEntrypoint } from 'cloudflare:workers';
@@ -131,14 +132,21 @@ export class ExternalDeliveryRepo extends ServiceVersionRepo {
 
   readonly #inspectionCounts = new Map<string, number>();
 
-  override inspectInvocation(externalCommandId: string) {
-    const count = this.getInspectionCount(externalCommandId);
-    this.#inspectionCounts.set(externalCommandId, count + 1);
-    return super.inspectInvocation(externalCommandId);
+  override inspectInvocation(position: IExternalOperationPosition) {
+    const count = this.getInspectionCount(position);
+    this.#inspectionCounts.set(
+      JSON.stringify([position.parentCommandId, position.operationIndex]),
+      count + 1,
+    );
+    return super.inspectInvocation(position);
   }
 
-  getInspectionCount(externalCommandId: string) {
-    return this.#inspectionCounts.get(externalCommandId) ?? 0;
+  getInspectionCount(position: IExternalOperationPosition) {
+    return (
+      this.#inspectionCounts.get(
+        JSON.stringify([position.parentCommandId, position.operationIndex]),
+      ) ?? 0
+    );
   }
 
   #heldEnqueueIndex: number | null = null;

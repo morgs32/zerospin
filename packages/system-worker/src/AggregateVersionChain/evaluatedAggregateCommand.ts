@@ -1,5 +1,8 @@
 import { CommandOutcomeSchema } from '@zerospin/core/contracts/CommandOutcomeSchema';
-import { RetainedAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
+import {
+  RetainedAggregateCommandSchema,
+  type IExternalOperationPosition,
+} from '@zerospin/core/contracts/CommandSchema';
 import { EncodedOperationSchema } from '@zerospin/core/contracts/encodeAppliedOperation';
 import type { IAggregateCommand } from '@zerospin/core/contracts/types';
 import { PublicFailureSchema } from '@zerospin/error';
@@ -10,17 +13,14 @@ import * as Struct from 'effect/Struct';
 import * as Tuple from 'effect/Tuple';
 
 import { CommandOperationSchema } from '../commandOperations/commandOperation.js';
-import { PreparedAggregateExternalOperationSchema } from '../externalOperations/externalOperation.js';
+import { PreparedExternalOperationSchema } from '../externalOperations/externalOperation.js';
 
 /** Model mutations, frozen command deliveries and external invocations retain one authored order. */
 export const EvaluatedAggregateOperationSchema = Schema.Union([
   CommandOperationSchema,
   Schema.Struct(Struct.omit(EncodedOperationSchema.fields, ['commandId'])),
   Schema.Struct({
-    ...Struct.omit(PreparedAggregateExternalOperationSchema.fields, [
-      'initiatingCommandId',
-      'aggregateVersion',
-    ]),
+    ...PreparedExternalOperationSchema.fields,
     operationName: Schema.Literal('external'),
   }),
 ]);
@@ -64,6 +64,8 @@ export type IEvaluatedAggregateCommand =
 export const evaluatedAggregateCommandShape = {
   aggregateIndex: primitives.integer({ primaryKey: true }),
   id: primitives.text(),
+  parentCommandId: primitives.text({ nullable: true }),
+  operationIndex: primitives.integer({ nullable: true }),
   commandName: primitives.text(),
   payload: primitives.text({ nullable: true }),
   contractVersion: primitives.integer(),
@@ -94,9 +96,13 @@ export const evaluatedAggregateCommandShape = {
 };
 
 /** Store each variant's provenance in scalar columns; non-applicable columns are SQL null. */
-export function encodeAggregateCommandProvenance(command: IAggregateCommand) {
+export function encodeAggregateCommandProvenance(
+  command: IAggregateCommand & { externalOrigin?: IExternalOperationPosition },
+) {
   return {
     kind: command.kind,
+    parentCommandId: command.externalOrigin?.parentCommandId ?? null,
+    operationIndex: command.externalOrigin?.operationIndex ?? null,
     actorName: command.kind === 'actor' ? command.actorName : null,
     actorVersion: command.kind === 'actor' ? command.actorVersion : null,
     claims: command.kind === 'actor' ? command.claims : null,
@@ -132,13 +138,17 @@ export function decodeAggregateCommandRow(
     nodeId,
     sessionName,
     pushIndex,
+    parentCommandId,
+    operationIndex,
     ...common
   } = row;
   const inactive =
     row.kind === 'actor'
-      ? { agentName, agentVersion }
+      ? { agentName, agentVersion, parentCommandId, operationIndex }
       : row.kind === 'agent'
         ? {
+            parentCommandId,
+            operationIndex,
             actorName,
             actorVersion,
             claims,
@@ -167,7 +177,9 @@ export function decodeAggregateCommandRow(
         }
       : row.kind === 'agent'
         ? { agentName, agentVersion, pushIndex }
-        : {};
+        : parentCommandId === null && operationIndex === null
+          ? {}
+          : { externalOrigin: { parentCommandId, operationIndex } };
   return Schema.decodeUnknownEffect(Schema.Record(Schema.String, Schema.Null))(
     inactive,
   ).pipe(

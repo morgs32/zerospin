@@ -1,13 +1,15 @@
+import type { IExternalOperationPosition } from '@zerospin/core/contracts/CommandSchema';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { IDb, ITx } from '@zerospin/core/drizzle/types';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
-import { and, eq } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Result from 'effect/Result';
 import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
 import { findPublishedExternalCommand } from '../externalOperations/evaluateForegroundCommand.js';
+import { externalOperationAt } from '../externalOperations/externalOperationAt.js';
 import { AggregateExternalContinuationSchema } from '../externalOperations/invocationStorage.js';
 import { getEmittingSystemSpec } from '../ownerOperations/getEmittingSystemSpec.js';
 
@@ -19,47 +21,25 @@ import type { IAdmittedAggregateCommand } from './types.js';
 export type IAggregateExternalContinuation =
   typeof AggregateExternalContinuationSchema.Type;
 
-const { externalOperationOutbox, commands, commandProgress } =
+const { pendingExternalOperations, commands, commandProgress } =
   aggregateChainDbConfig.schema;
 
 /** The pending assignment and its admitted child change ownership in one commit. */
-const admitPendingContinuationTx = makeTx(
-  'AggregateChain.admitPendingContinuation',
+const admitExternalContinuationTx = makeTx(
+  'AggregateChain.admitExternalContinuationTx',
 )(function* (
   tx: ITx<typeof aggregateChainDbConfig>,
   submission: IAggregateExternalContinuation,
 ) {
-  const { command, failure } = submission;
-  const position = eq(externalOperationOutbox.externalCommandId, command.id);
-  const pending = tx
-    .select()
-    .from(externalOperationOutbox)
-    .where(position)
-    .get();
-  if (pending === undefined || pending.continuationAdmitted) return;
-  const admitted = yield* appendAggregateCommand(tx, command, failure);
-  const progress = tx
-    .select()
-    .from(aggregateChainDbConfig.schema.externalInvocationProgress)
-    .where(
-      eq(
-        aggregateChainDbConfig.schema.externalInvocationProgress
-          .aggregateVersion,
-        pending.aggregateVersion,
-      ),
-    )
-    .get();
-  if (progress === undefined) {
-    return yield* makeZerospinError('external-invocation-progress-missing');
-  }
-  if (pending.enqueueIndex <= progress.acknowledgedEnqueueIndex) {
-    tx.delete(externalOperationOutbox).where(position).run();
-  } else {
-    tx.update(externalOperationOutbox)
-      .set({ continuationAdmitted: true })
-      .where(position)
-      .run();
-  }
+  const filter = externalOperationAt(pendingExternalOperations, submission);
+  if (!tx.select().from(pendingExternalOperations).where(filter).get()) return;
+  const { parentCommandId, operationIndex, command, failure } = submission;
+  const admitted = yield* appendAggregateCommand(
+    tx,
+    { ...command, externalOrigin: { parentCommandId, operationIndex } },
+    failure,
+  );
+  tx.delete(pendingExternalOperations).where(filter).run();
   return { aggregateIndex: admitted.aggregateIndex };
 });
 
@@ -95,24 +75,22 @@ export const admitExternalContinuation = Effect.fn(
     }),
   );
   const { command, parentAggregateIndex } = submission;
-  const pendingAssignment = () =>
+  const readPending = () =>
     db
       .select()
-      .from(externalOperationOutbox)
-      .where(
-        and(
-          eq(externalOperationOutbox.externalCommandId, command.id),
-          eq(externalOperationOutbox.continuationAdmitted, false),
-        ),
-      )
+      .from(pendingExternalOperations)
+      .where(externalOperationAt(pendingExternalOperations, submission))
       .get();
   const readPriorAdmission = readAdmittedExternalContinuation(
     props,
-    command.id,
+    {
+      parentCommandId: submission.parentCommandId,
+      operationIndex: submission.operationIndex,
+    },
     parentAggregateIndex,
     submission,
   ).pipe(Effect.map(({ aggregateIndex }) => ({ aggregateIndex })));
-  const pending = pendingAssignment();
+  const pending = readPending();
   if (pending === undefined) return yield* readPriorAdmission;
   if (
     command.aggregateName !== key.aggregateName ||
@@ -127,7 +105,7 @@ export const admitExternalContinuation = Effect.fn(
   const grant = yield* props.producerLease.pipe(Effect.result);
   if (Result.isFailure(grant)) {
     // A competing submission may have committed before retirement refused this one.
-    if (pendingAssignment() === undefined) return yield* readPriorAdmission;
+    if (readPending() === undefined) return yield* readPriorAdmission;
     return yield* Effect.fail(grant.failure);
   }
   const spec = yield* getEmittingSystemSpec({
@@ -154,7 +132,7 @@ export const admitExternalContinuation = Effect.fn(
       'external-continuation-assignment-mismatch',
     );
   }
-  const admitted = yield* admitPendingContinuationTx(db, submission).pipe(
+  const admitted = yield* admitExternalContinuationTx(db, submission).pipe(
     Effect.ensuring(props.wake().pipe(Effect.exit)),
   );
   return admitted ?? (yield* readPriorAdmission);
@@ -164,15 +142,37 @@ export const readAdmittedExternalContinuation = Effect.fn(
   'AggregateChain.readAdmittedExternalContinuation',
 )(function* <E, R>(
   { db, key, readPage }: IAggregateContinuationHistory<E, R>,
-  id: `cmd_${string}`,
+  position: IExternalOperationPosition,
   parentAggregateIndex: number,
   submission?: IAggregateExternalContinuation,
 ) {
-  const row = db.select().from(commands).where(eq(commands.id, id)).get();
+  if (submission) {
+    const local = db
+      .select({ id: commands.id })
+      .from(commands)
+      .where(eq(commands.aggregateIndex, parentAggregateIndex))
+      .get();
+    const parent =
+      local ??
+      (yield* readPage({
+        afterIndex: parentAggregateIndex - 1,
+        maxIndex: parentAggregateIndex,
+      })).rows[0]?.row;
+    if (parent?.id !== position.parentCommandId) {
+      return yield* makeZerospinError(
+        'external-continuation-assignment-mismatch',
+      );
+    }
+  }
+  const row = db
+    .select()
+    .from(commands)
+    .where(externalOperationAt(commands, position))
+    .get();
   const retained =
     row === undefined
       ? yield* findPublishedExternalCommand(
-          id,
+          position,
           parentAggregateIndex,
           db.select().from(commandProgress).get()?.compactedThroughIndex ?? 0,
           readPage,
@@ -182,6 +182,7 @@ export const readAdmittedExternalContinuation = Effect.fn(
     aggregateIndex,
     outcome: _outcome,
     payloadFailure,
+    id: _id,
     ...retainedCommand
   } = retained;
   if (aggregateIndex <= parentAggregateIndex) {
@@ -191,7 +192,10 @@ export const readAdmittedExternalContinuation = Effect.fn(
   }
   if (
     submission &&
-    (!isEqual(submission.command, retainedCommand) ||
+    (!isEqual(
+      { ...submission.command, externalOrigin: position },
+      retainedCommand,
+    ) ||
       !isEqual(submission.failure, payloadFailure ?? null))
   ) {
     return yield* makeZerospinError({
@@ -200,7 +204,7 @@ export const readAdmittedExternalContinuation = Effect.fn(
         aggregateName: retainedCommand.aggregateName,
         aggregateVersion: retainedCommand.aggregateVersion,
         aggregateId: retainedCommand.aggregateId,
-        externalCommandId: id,
+        ...position,
         aggregateIndex,
       },
     });

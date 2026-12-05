@@ -605,13 +605,10 @@ export class ServiceChain
     outboxVersion: this.schema.externalOperationOutbox.serviceVersion,
     enqueue: (serviceVersion, row) =>
       Effect.gen({ self: this }, function* () {
-        const {
-          serviceVersion: _version,
-          continuationAdmitted: _admitted,
-          ...assignment
-        } = yield* serviceChainDbConfig.tables.externalOperationOutbox.decodeRow(
-          row,
-        );
+        const { serviceVersion: _version, ...assignment } =
+          yield* serviceChainDbConfig.tables.externalOperationOutbox.decodeRow(
+            row,
+          );
         const repo = yield* getServiceVersionRepo({
           key: { ...this.key, serviceVersion },
         });

@@ -130,7 +130,7 @@ export function recordOriginalCommandOutcomeTx(
       }
       if (operation.operationName !== 'external') continue;
       const {
-        externalCommandId,
+        operationIndex,
         externalContractName,
         externalContractVersion,
         payload,
@@ -156,19 +156,25 @@ export function recordOriginalCommandOutcomeTx(
               .lastEnqueueIndex,
         })
         .get();
+      const pending = {
+        parentCommandId: command.id,
+        operationIndex,
+        externalContractName,
+        externalContractVersion,
+        aggregateVersion: input.aggregateVersion,
+        parentAggregateIndex: input.aggregateIndex,
+        enqueueIndex,
+      };
+      tx.insert(aggregateChainDbConfig.schema.pendingExternalOperations)
+        .values(pending)
+        .run();
       tx.insert(externalOperationOutbox)
         .values(
           Schema.encodeSync(
             aggregateChainDbConfig.tables.externalOperationOutbox.codec,
           )({
-            externalCommandId,
-            externalContractName,
-            externalContractVersion,
+            ...pending,
             payload,
-            parentAggregateIndex: input.aggregateIndex,
-            enqueueIndex,
-            aggregateVersion: input.aggregateVersion,
-            continuationAdmitted: false,
           }),
         )
         .run();

@@ -39,15 +39,11 @@ export const validateEvaluatedCommandPublication = Effect.fn(
       previous = operation.operationIndex;
       if (operation.operationName === 'command') continue;
       if (operation.operationName === 'external') {
-        if (
-          aggregateRelease === undefined ||
-          emittedCommandIds.has(operation.externalCommandId)
-        ) {
+        if (aggregateRelease === undefined) {
           return yield* makeZerospinError(
             'aggregate-evaluated-command-operations-invalid',
           );
         }
-        emittedCommandIds.add(operation.externalCommandId);
         continue;
       }
       const model = aggregateRelease?.models[operation.modelName];

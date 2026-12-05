@@ -32,10 +32,7 @@ export const applyAggregateOperationsTx = makeFn(
     }
     if (prepared.kind === 'external') {
       operations.push({
-        ...Struct.omit(prepared.row, [
-          'initiatingCommandId',
-          'aggregateVersion',
-        ]),
+        ...prepared.row,
         operationName: 'external',
       });
       continue;

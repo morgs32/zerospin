@@ -9,8 +9,8 @@ import * as Effect from 'effect/Effect';
 export interface IChainWorkStep {
   step: string;
   commandId?: string | undefined;
+  parentCommandId?: string | undefined;
   operationIndex?: number | undefined;
-  externalCommandId?: string | undefined;
   executorRepoName?: string | undefined;
   destinationAggregateId?: string | undefined;
   enqueueIndex?: number | undefined;

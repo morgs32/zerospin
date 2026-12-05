@@ -1,4 +1,5 @@
 import type { ICommandOutcome } from '@zerospin/core/contracts/CommandOutcomeSchema';
+import type { IExternalOperationPosition } from '@zerospin/core/contracts/CommandSchema';
 import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 
@@ -12,6 +13,7 @@ export function evaluateForegroundCommand<C, E, R, SE, SR>(
   command: C,
   evaluate: (command: C) => Effect.Effect<
     {
+      id: `cmd_${string}`;
       outcome: ICommandOutcome;
       operations: readonly (
         | IEvaluatedAggregateOperation
@@ -22,7 +24,7 @@ export function evaluateForegroundCommand<C, E, R, SE, SR>(
     R
   >,
   settle: (
-    externalCommandId: `cmd_${string}`,
+    position: IExternalOperationPosition,
     parent: C,
   ) => Effect.Effect<C, SE, SR>,
   callerLifetime?: ReadableStream<Uint8Array>,
@@ -39,7 +41,13 @@ export function evaluateForegroundCommand<C, E, R, SE, SR>(
         external,
         operation =>
           Effect.flatMap(
-            settle(operation.externalCommandId, command),
+            settle(
+              {
+                parentCommandId: evaluated.id,
+                operationIndex: operation.operationIndex,
+              },
+              command,
+            ),
             evaluateTree,
           ),
         { concurrency: 'unbounded', discard: true },
@@ -67,7 +75,7 @@ export function evaluateForegroundCommand<C, E, R, SE, SR>(
   );
 }
 
-/** An existing Chain command with this ID can differ from the executor's stored submission. */
+/** Verify the pinned executor's submission if a competing callback already admitted the child. */
 export const awaitInvocationDelivery = Effect.fn(
   'Chain.awaitInvocationDelivery',
 )(function* <Submission, E, R>(
@@ -98,8 +106,14 @@ export const awaitInvocationDelivery = Effect.fn(
 /** A concurrent admission may already have been compacted into published release history. */
 export const findPublishedExternalCommand = Effect.fn(
   'findPublishedExternalCommand',
-)(function* <C extends { id: string }, E, R>(
-  id: string,
+)(function* <
+  C extends
+    | { kind: 'system'; externalOrigin?: IExternalOperationPosition }
+    | { kind: 'actor' | 'agent' },
+  E,
+  R,
+>(
+  position: IExternalOperationPosition,
   parentIndex: number,
   compactedThroughIndex: number,
   readPage: (page: {
@@ -113,7 +127,12 @@ export const findPublishedExternalCommand = Effect.fn(
       afterIndex,
       maxIndex: compactedThroughIndex,
     });
-    const child = page.rows.find(({ row }) => row.id === id);
+    const child = page.rows.find(
+      ({ row }) =>
+        row.kind === 'system' &&
+        row.externalOrigin?.parentCommandId === position.parentCommandId &&
+        row.externalOrigin.operationIndex === position.operationIndex,
+    );
     if (child) return child.row;
     const last = page.rows.at(-1);
     if (!last || last.index <= afterIndex) break;

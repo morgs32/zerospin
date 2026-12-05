@@ -1,4 +1,5 @@
 import type { IAggregateSessionLock } from '@zerospin/core/aggregateSession/AggregateSessionLockSchema';
+import type { IExternalOperationPosition } from '@zerospin/core/contracts/CommandSchema';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import type { IReadQuery } from '@zerospin/core/models/reads/ReadQuerySchema';
 import { OWNER_RELEASE_BINDING_PREFIX } from '@zerospin/core/system/ownerReleaseDeployment';
@@ -179,11 +180,9 @@ export class AggregateVersionRepo
     );
   }
 
-  inspectInvocation(externalCommandId: string) {
+  inspectInvocation(position: IExternalOperationPosition) {
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
-      this.#invocations
-        .inspectInvocation(externalCommandId)
-        .pipe(makeWorkerRpcEnvelope),
+      this.#invocations.inspectInvocation(position).pipe(makeWorkerRpcEnvelope),
     );
   }
 

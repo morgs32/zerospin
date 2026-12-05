@@ -53,7 +53,6 @@ export const prepareServiceOutput = makeFn(
       return yield* makeZerospinError('external-emission-unregistered');
     }
     const row = yield* prepareServiceExternalOperation({
-      initiatingCommandId: command.id,
       operationIndex,
       serviceRelease: executionRelease,
       operation: { ...operation, contract: operation.contract },

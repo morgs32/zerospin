@@ -525,13 +525,10 @@ export class AggregateChain
     outboxVersion: this.schema.externalOperationOutbox.aggregateVersion,
     enqueue: (aggregateVersion, row) =>
       Effect.gen({ self: this }, function* () {
-        const {
-          aggregateVersion: _version,
-          continuationAdmitted: _admitted,
-          ...assignment
-        } = yield* aggregateChainDbConfig.tables.externalOperationOutbox.decodeRow(
-          row,
-        );
+        const { aggregateVersion: _version, ...assignment } =
+          yield* aggregateChainDbConfig.tables.externalOperationOutbox.decodeRow(
+            row,
+          );
         const repo = yield* getAggregateVersionRepo({
           key: { ...this.key, aggregateVersion },
         });
@@ -1083,10 +1080,7 @@ export class AggregateChain
         submission,
         producerLease: this.#finalizeCommandOutbox.producerLease.pipe(
           Effect.andThen(() =>
-            this.#releaseWork.admission(
-              submission.command.aggregateVersion,
-              submission.command.id,
-            ),
+            this.#releaseWork.admission(submission.command.aggregateVersion),
           ),
         ),
         wake: () => this.#finalizeCommandOutbox.wake(),

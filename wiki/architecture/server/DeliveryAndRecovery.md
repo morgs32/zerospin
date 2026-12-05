@@ -133,7 +133,7 @@ sequenceDiagram
 5. Select the registered branch and store the complete ordinary System command and any payload failure.
    - [`run`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L194-L223) — maps the saved observation, binds the parent position and persists the exact submission.
 6. The pinned version repo calls `admitExternalContinuation` with the stored submission.
-   - [`run`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L226-L256) — sends the saved command and retains a verified content conflict for this ID.
+   - [`run`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L226-L256) — sends the saved submission and retains a verified content conflict for its parent command and operation index.
 7. AggregateVersionRepo or ServiceVersionRepo validates the returned Chain index against the stored parent before deleting the submission. A malformed reply or a position at or before the parent leaves the exact submission available for recovery.
    - [`AggregateChain.admitExternalContinuation`](../../../packages/system-worker/src/AggregateChain/admitExternalContinuation.ts#L135-L194) — returns the admitted index, recovers an exact duplicate from local or published history and rejects different content.
    - [`ServiceChain.admitExternalContinuation`](../../../packages/system-worker/src/ServiceChain/admitExternalContinuation.ts#L133-L191) — returns the admitted index, recovers an exact duplicate from local or published history and rejects different content.
@@ -142,17 +142,17 @@ Original delivery evaluates the admitted continuation using its ordinary contrac
 
 ## Frozen work, observations and uncertainty
 
-Only original execution freezes outgoing IDs and exact portable input. Parallel replay drops command/external descriptions before preparation or ID allocation; retained-output restoration republishes the identical complete evaluated command while applying model members only. VersionChain history retains sparse authored `operationIndex` and the complete parent command. Neither replay, history reads nor projection starts external requests.
+Only original execution freezes outgoing operations and their exact portable input. Parallel replay drops command and external descriptions before preparation; retained-output restoration republishes the identical complete evaluated command while applying model members only. VersionChain history retains sparse authored `operationIndex` and the complete parent command. Neither replay, history reads nor projection starts external requests.
 
 - [`prepareAggregateOutput.ts:25-58`](../../../packages/system-worker/src/AggregateVersionRepo/utils/prepareAggregateOutput.ts#L25-L58) — filters outgoing descriptions during fresh replay and prepares frozen original output.
 - [`prepareServiceOutput.ts:25-54`](../../../packages/owner-release-worker/src/ServiceVersionRepo/utils/prepareServiceOutput.ts#L25-L54) — preserves sparse model indexes while omitting replay command/external preparation.
 
-Each Chain assignment records the stable `externalCommandId`, pinned release, parent Chain position, `enqueueIndex`, exact external contract name/version and frozen payload. If continuation admission arrives before the enqueue acknowledgement, the Chain retains the handoff until the acknowledgement covers it. Independent invocations can finish in any order.
+Each Chain assignment records the parent command’s canonical `id`, `operationIndex`, pinned release, parent Chain position, `enqueueIndex`, exact external contract name/version and frozen payload. If continuation admission arrives before the enqueue acknowledgement, the Chain retains the handoff until the acknowledgement covers it. Independent invocations can finish in any order.
 
 - [Aggregate assignment storage](../../../packages/system-worker/src/AggregateChain/aggregateChainDbConfig.ts)
 - [Service assignment storage](../../../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts)
 
-The version repo owns provider progress. The authored Effect controls retry schedules and deadlines. Before an outcome is stored, recovery may repeat a write that already succeeded at the provider. Every attempt must use the same repeat-safe identity from the frozen payload. Once a submission is stored, the version repo resends it verbatim. Its stable command ID identifies the admitted continuation after publication or compaction.
+The version repo owns provider progress. The authored Effect controls retry schedules and deadlines. Before an outcome is stored, recovery may repeat a write that already succeeded at the provider. Every attempt must use the same repeat-safe identity from the frozen payload. Once a submission is stored, the version repo resends it verbatim. The receiving Chain assigns the child its own canonical `id` and removes its pending external operation in one admission transaction. The child’s `externalOrigin` retains the parent’s canonical `id` and `operationIndex` through publication and compaction.
 
 - [Invocation storage](../../../packages/system-worker/src/externalOperations/invocationDbConfig.ts)
 - [Invocation recovery](../../../packages/system-worker/src/externalOperations/invocationRunner.ts)

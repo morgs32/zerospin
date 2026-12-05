@@ -1,4 +1,8 @@
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
+import {
+  ExternalOperationPositionSchema,
+  type IExternalOperationPosition,
+} from '@zerospin/core/contracts/CommandSchema';
 import { buildExternalContinuation } from '@zerospin/core/contracts/externalExecution/buildExternalContinuation';
 import { executeExternalRequest } from '@zerospin/core/contracts/externalExecution/executeExternalRequest';
 import type { IExternalOutcome } from '@zerospin/core/contracts/ExternalOutcomeSchema';
@@ -22,8 +26,9 @@ import * as Semaphore from 'effect/Semaphore';
 import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { runWorkerPromise } from '../workerConfiguration/workerConfiguration.js';
 
+import { externalOperationAt } from './externalOperationAt.js';
 import { invocationDbConfig } from './invocationDbConfig.js';
-import { ExternalCommandId, InvocationStatus } from './invocationStorage.js';
+import { InvocationStatus } from './invocationStorage.js';
 import { readExternalServiceApi } from './readExternalServiceApi.js';
 import { resolveWorkContract } from './resolveWorkContract.js';
 
@@ -35,7 +40,7 @@ type IRelease = IAnyAggregateRelease | IAnyServiceRelease;
 
 const PendingInvocationSteps = Schema.Array(
   Schema.Struct({
-    externalCommandId: ExternalCommandId,
+    ...ExternalOperationPositionSchema.fields,
     enqueueIndex: invocationFields.enqueueIndex,
     step: InvocationStatus,
     conflict: invocationFields.conflict,
@@ -46,11 +51,11 @@ const recoveryName = 'externalInvocations';
 
 const claimInvocationTx = makeTx('VersionRepo.claimInvocation')(function* (
   tx: ITx<typeof invocationDbConfig>,
-  id: string,
+  enqueueIndex: number,
 ) {
   const position = eq(
-    invocationDbConfig.schema.externalInvocations.externalCommandId,
-    id,
+    invocationDbConfig.schema.externalInvocations.enqueueIndex,
+    enqueueIndex,
   );
   const claim = tx
     .select()
@@ -73,7 +78,8 @@ const enqueueInvocationTx = makeTx('VersionRepo.enqueueInvocation')(function* (
 ) {
   const row = yield* invocationTable.encodeRow({
     enqueueIndex: work.enqueueIndex,
-    externalCommandId: work.externalCommandId,
+    parentCommandId: work.parentCommandId,
+    operationIndex: work.operationIndex,
     assignment: work,
     status: 'queued',
     externalOutcome: null,
@@ -140,14 +146,15 @@ export function makeInvocationRunner<
 }) {
   const { db, recoveryRegistry } = props;
   const scheduling = Semaphore.makeUnsafe(1);
-  const live = new Set<string>();
+  const live = new Set<number>();
   const submissionField = invocationFields.submission.pipe(
     Schema.decodeTo(Schema.NullOr(props.submission)),
   );
   const pending = () =>
     db
       .select({
-        id: invocationDbConfig.schema.externalInvocations.externalCommandId,
+        enqueueIndex:
+          invocationDbConfig.schema.externalInvocations.enqueueIndex,
       })
       .from(invocationDbConfig.schema.externalInvocations)
       .where(
@@ -160,15 +167,15 @@ export function makeInvocationRunner<
       : recoveryRegistry.release(recoveryName),
   ).pipe(scheduling.withPermits(1));
 
-  async function run(id: string): Promise<void> {
-    if (live.has(id)) return;
-    live.add(id);
+  async function run(enqueueIndex: number): Promise<void> {
+    if (live.has(enqueueIndex)) return;
+    live.add(enqueueIndex);
     try {
       const position = eq(
-        invocationDbConfig.schema.externalInvocations.externalCommandId,
-        id,
+        invocationDbConfig.schema.externalInvocations.enqueueIndex,
+        enqueueIndex,
       );
-      const row = await Effect.runPromise(claimInvocationTx(db, id));
+      const row = await Effect.runPromise(claimInvocationTx(db, enqueueIndex));
       if (!row || row.status === 'conflict') return;
       const work = Schema.decodeUnknownSync(props.assignment)(row.assignment);
       let submission: SUBMISSION;
@@ -204,11 +211,12 @@ export function makeInvocationRunner<
             : { parentAggregateIndex: work.parentAggregateIndex };
         submission = Schema.decodeUnknownSync(props.submission)({
           ...parent,
+          parentCommandId: work.parentCommandId,
+          operationIndex: work.operationIndex,
           command: {
             ...props.destination,
             ...continuation,
             kind: 'system',
-            id: work.externalCommandId,
           },
           failure,
         });
@@ -256,7 +264,7 @@ export function makeInvocationRunner<
           .run();
       }
     } finally {
-      live.delete(id);
+      live.delete(enqueueIndex);
       await Effect.runPromise(releaseIfIdle);
     }
   }
@@ -265,8 +273,8 @@ export function makeInvocationRunner<
     const work = pending().all();
     if (work.length === 0) return yield* releaseIfIdle;
     yield* recoveryRegistry.hold(recoveryName);
-    for (const { id } of work) {
-      if (!live.has(id)) props.background(run(id));
+    for (const { enqueueIndex } of work) {
+      if (!live.has(enqueueIndex)) props.background(run(enqueueIndex));
     }
   });
   recoveryRegistry.register(recoveryName, recover);
@@ -294,19 +302,19 @@ export function makeInvocationRunner<
       }
       yield* recoveryRegistry.hold(recoveryName);
       yield* enqueueInvocationTx(db, work);
-      props.background(run(work.externalCommandId));
+      props.background(run(work.enqueueIndex));
       return { acknowledgedEnqueueIndex: work.enqueueIndex };
     },
     scheduling.withPermits(1),
   );
   const inspectInvocation = Effect.fn('VersionRepo.inspectInvocation')(
-    function* (id: string) {
-      const externalCommandId = yield* Schema.decodeUnknownEffect(
-        ExternalCommandId,
-      )(id).pipe(
+    function* (input: IExternalOperationPosition) {
+      const position = yield* Schema.decodeUnknownEffect(
+        ExternalOperationPositionSchema,
+      )(input, { onExcessProperty: 'error' }).pipe(
         mapParseError({
           code: 'external-invocation-invalid',
-          prefix: 'Invalid external command ID',
+          prefix: 'Invalid external operation position',
         }),
       );
       const acknowledgedEnqueueIndex =
@@ -318,15 +326,15 @@ export function makeInvocationRunner<
         .select()
         .from(invocationDbConfig.schema.externalInvocations)
         .where(
-          eq(
-            invocationDbConfig.schema.externalInvocations.externalCommandId,
-            externalCommandId,
+          externalOperationAt(
+            invocationDbConfig.schema.externalInvocations,
+            position,
           ),
         )
         .get();
       const invocation = row
         ? {
-            externalCommandId,
+            ...position,
             enqueueIndex: row.enqueueIndex,
             status: Schema.decodeUnknownSync(InvocationStatus)(row.status),
             submission: Schema.decodeSync(submissionField)(row.submission),
@@ -343,8 +351,10 @@ export function makeInvocationRunner<
   )(function* () {
     const rows = db
       .select({
-        externalCommandId:
-          invocationDbConfig.schema.externalInvocations.externalCommandId,
+        parentCommandId:
+          invocationDbConfig.schema.externalInvocations.parentCommandId,
+        operationIndex:
+          invocationDbConfig.schema.externalInvocations.operationIndex,
         enqueueIndex:
           invocationDbConfig.schema.externalInvocations.enqueueIndex,
         step: invocationDbConfig.schema.externalInvocations.status,

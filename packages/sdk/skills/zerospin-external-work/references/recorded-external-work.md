@@ -139,8 +139,7 @@ work. The originating Chain enqueues the assignment on the pinned
 AggregateVersionRepo or ServiceVersionRepo in contiguous enqueue order. That
 version repo executes `request`, retains the first `externalOutcome`, and runs
 the selected mapper. It stores the ordinary continuation and submits it to the
-Chain under the frozen externalCommandId. The Chain returns the original index
-on exact redelivery.
+Chain with the parent command’s canonical `id` and the external operation’s `operationIndex`. The Chain assigns the child its own canonical `id` and returns the original index on exact redelivery.
 
 The ordinary continuation's declaration owns any required fields. Its guard
 and program check current owner state. Replay uses the admitted command's

@@ -1,5 +1,4 @@
 import { makeZerospinError, mapParseError } from '@zerospin/error';
-import { makeIdFromAbbreviation } from '@zerospin/shapes';
 import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
@@ -103,7 +102,7 @@ export const prepareHarnessOutput = Effect.fn('prepareHarnessOutput')(
         store,
         contract: registered,
         payload,
-        id: yield* makeIdFromAbbreviation({ abbreviation: 'cmd' }),
+        externalOrigin: { parentCommandId: command.id, operationIndex },
       });
     }
     return { modelOperations, work } satisfies IPreparedHarnessOutput;

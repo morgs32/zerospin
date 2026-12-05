@@ -1,5 +1,6 @@
 import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
 import { makeAggregateActorRelease } from '@zerospin/core/aggregateActor/make/makeAggregateActorRelease/makeAggregateActorRelease';
+import { ExternalOperationPositionSchema } from '@zerospin/core/contracts/CommandSchema';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
 import { encodeOperation } from '@zerospin/core/contracts/encodeAppliedOperation';
@@ -67,6 +68,10 @@ import config, {
   pinnedStableConfig,
   system,
 } from './system.ts';
+
+const operationPosition = Schema.decodeUnknownSync(
+  ExternalOperationPositionSchema,
+);
 
 declare global {
   namespace Cloudflare {
@@ -269,7 +274,10 @@ it('replays an ordinary payment continuation across independently pinned Aggrega
       .toMatchObject({
         _tag: 'Success',
         success: {
-          id: request.externalCommandId,
+          externalOrigin: {
+            parentCommandId: parent.success.id,
+            operationIndex: request.operationIndex,
+          },
           commandName,
           contractVersion,
           aggregateVersion: 2,
@@ -298,7 +306,10 @@ it('replays an ordinary payment continuation across independently pinned Aggrega
         .toMatchObject({
           _tag: 'Success',
           success: {
-            id: request.externalCommandId,
+            externalOrigin: {
+              parentCommandId: parent.success.id,
+              operationIndex: request.operationIndex,
+            },
             commandName,
             contractVersion,
             payload: null,
@@ -488,7 +499,10 @@ it('replays an ordinary payment continuation across independently pinned Aggrega
     .toMatchObject({
       _tag: 'Success',
       success: {
-        id: operation.externalCommandId,
+        externalOrigin: {
+          parentCommandId: finalizedRequest.success.id,
+          operationIndex: operation.operationIndex,
+        },
         aggregateVersion: 2,
         commandName: 'reviewPayment',
       },
@@ -676,7 +690,7 @@ it('replays saved Game positions through the newer writer without changing histo
             Effect.flatMap(operation =>
               prepareAggregateExternalOperation({
                 aggregateRelease: release,
-                initiatingCommandId: x.id,
+
                 operationIndex: 1,
                 operation,
               }),
@@ -693,10 +707,7 @@ it('replays saved Game positions through the newer writer without changing histo
             Struct.omit(modelOperation, ['commandId']),
             {
               operationName: 'external',
-              ...Struct.omit(frozen, [
-                'initiatingCommandId',
-                'aggregateVersion',
-              ]),
+              ...frozen,
             },
           ],
           dispositionChainHash: advanceDispositionChainHash({
@@ -760,7 +771,11 @@ it('replays saved Game positions through the newer writer without changing histo
           row: {
             ...contract,
             payload,
-            id: frozen.externalCommandId,
+            id: 'cmd_game_observed',
+            externalOrigin: {
+              parentCommandId: x.id,
+              operationIndex: frozen.operationIndex,
+            },
             aggregateName: 'game',
             aggregateId: key.aggregateId,
             aggregateVersion: 2,
@@ -806,7 +821,7 @@ it('replays saved Game positions through the newer writer without changing histo
             payload: { id: 'gam_replay', board: 'XX..O....' },
           },
         ]);
-        expect(newCommandIds).toHaveBeenCalledTimes(1);
+        expect(newCommandIds).not.toHaveBeenCalled();
         const commands = [created, restored, saved, observed, moved];
         const publication = yield* Effect.forEach(
           db.select().from(schema.aggregateVersionChainOutbox).all(),
@@ -1023,7 +1038,11 @@ it('saves finished Games with no next turn and refuses unavailable or differentl
             row: {
               ...contract,
               payload,
-              id: external.externalCommandId,
+              id: `cmd_game_observed_${aggregateIndex}`,
+              externalOrigin: {
+                parentCommandId: moved.id,
+                operationIndex: external.operationIndex,
+              },
               aggregateName: 'game',
               aggregateVersion: 3,
               aggregateId: key.aggregateId,
@@ -1433,7 +1452,7 @@ it('holds Aggregate release work from an undelivered assignment through the cont
               step: 'assignment-awaiting-enqueue-acknowledgement',
               aggregateIndex: 1,
               enqueueIndex: 1,
-              externalCommandId: first.externalCommandId,
+              ...operationPosition(first),
             },
           ],
         },
@@ -1457,7 +1476,7 @@ it('holds Aggregate release work from an undelivered assignment through the cont
             {
               step: 'command-awaiting-outcome',
               aggregateIndex: 2,
-              commandId: first.externalCommandId,
+              commandId: expect.stringMatching(/^cmd_account_/),
             },
           ],
         },
@@ -1466,7 +1485,7 @@ it('holds Aggregate release work from an undelivered assignment through the cont
     evaluateChild.resolve();
     await expect.poll(() => enqueues.mock.calls.length, recovery).toBe(2);
     const next = enqueues.mock.calls[1]![0];
-    expect(next.externalCommandId).not.toBe(first.externalCommandId);
+    expect(operationPosition(next)).not.toEqual(operationPosition(first));
     expect(await retire()).toEqual({
       ...blocked,
       blockers: [
@@ -1477,7 +1496,7 @@ it('holds Aggregate release work from an undelivered assignment through the cont
               step: 'assignment-awaiting-enqueue-acknowledgement',
               aggregateIndex: 2,
               enqueueIndex: 2,
-              externalCommandId: next.externalCommandId,
+              ...operationPosition(next),
             },
           ],
         },
@@ -1492,7 +1511,7 @@ it('holds Aggregate release work from an undelivered assignment through the cont
       )
       .toMatchObject({
         success: {
-          id: next.externalCommandId,
+          externalOrigin: operationPosition(next),
           commandName: 'recordAggregateProbe',
           outcome: { result: { _tag: 'Success' } },
         },
@@ -1524,7 +1543,7 @@ it('rejects unavailable Aggregate invocation input on its pinned release and ret
     try {
       for (const [
         enqueueIndex,
-        externalCommandId,
+        parentCommandId,
         externalContractVersion,
         payload,
         expectedFailure,
@@ -1540,7 +1559,8 @@ it('rejects unavailable Aggregate invocation input on its pinned release and ret
       ] as const) {
         const assignment = {
           enqueueIndex,
-          externalCommandId,
+          parentCommandId,
+          operationIndex: 0,
           externalContractVersion,
           payload,
           externalContractName: 'probeAggregateReservationWork',
@@ -1567,7 +1587,8 @@ it('rejects unavailable Aggregate invocation input on its pinned release and ret
           .at(-1);
         if (!row) expect.fail('Expected the retained invocation');
         expect(row).toMatchObject({
-          externalCommandId,
+          parentCommandId,
+          operationIndex: 0,
           status: 'running',
           externalOutcome: null,
           submission: null,
@@ -2003,7 +2024,7 @@ describe('Aggregate external operation outbox', () => {
               Effect.flatMap(operation =>
                 prepareAggregateExternalOperation({
                   aggregateRelease: system.aggregates.account.releases[1],
-                  initiatingCommandId: admitted.id,
+
                   operationIndex,
                   operation,
                 }),
@@ -2013,7 +2034,6 @@ describe('Aggregate external operation outbox', () => {
         operations.push({
           operationName: 'external',
           operationIndex,
-          externalCommandId: prepared.externalCommandId,
           externalContractName: prepared.externalContractName,
           externalContractVersion: prepared.externalContractVersion,
           payload: prepared.payload,
@@ -2110,7 +2130,10 @@ describe('Aggregate external operation outbox', () => {
         throw new Error('Expected the admitted Aggregate continuation');
       }
       expect(reply.success).toMatchObject({
-        id: operation.externalCommandId,
+        externalOrigin: {
+          parentCommandId: parent.success.id,
+          operationIndex: operation.operationIndex,
+        },
         aggregateId,
         aggregateVersion: 1,
         commandName: 'recordAggregateProbe',
@@ -2123,7 +2146,12 @@ describe('Aggregate external operation outbox', () => {
       await expect
         .poll(
           async () =>
-            (await repo.inspectInvocation(operation.externalCommandId)).result,
+            (
+              await repo.inspectInvocation({
+                parentCommandId: parent.success.id,
+                operationIndex: operation.operationIndex,
+              })
+            ).result,
         )
         .toMatchObject({
           success: { acknowledgedEnqueueIndex: 1, invocation: null },
@@ -2164,7 +2192,7 @@ describe('Aggregate external operation outbox', () => {
         return reply;
       });
     const recovery = { timeout: 5_000 };
-    let externalCommandId: string;
+    let position: typeof ExternalOperationPositionSchema.Type;
     try {
       expect(
         (
@@ -2181,11 +2209,11 @@ describe('Aggregate external operation outbox', () => {
       ).toMatchObject({ _tag: 'Success', success: { aggregateIndex: 1 } });
       await expect.poll(() => admittedIndexes, recovery).toEqual([2, 2]);
       const submission = admissions.mock.calls[0]![0];
-      externalCommandId = submission.command.id;
+      position = operationPosition(submission);
       expect(submission.parentAggregateIndex).toBe(1);
       expect(admissions.mock.calls[1]).toEqual([submission]);
       const { invocation } = await Effect.runPromise(
-        readRpcEnvelope(await repo.inspectInvocation(externalCommandId)),
+        readRpcEnvelope(await repo.inspectInvocation(position)),
       );
       expect(invocation?.status).toBe('submitting');
       expect(invocation?.submission).toEqual(submission);
@@ -2194,7 +2222,7 @@ describe('Aggregate external operation outbox', () => {
     }
     await expect
       .poll(
-        async () => (await repo.inspectInvocation(externalCommandId)).result,
+        async () => (await repo.inspectInvocation(position)).result,
         recovery,
       )
       .toEqual({
@@ -2204,7 +2232,7 @@ describe('Aggregate external operation outbox', () => {
     expect(
       (await source.getAggregateCommand({ aggregateIndex: 2 })).result,
     ).toMatchObject({
-      success: { id: externalCommandId },
+      success: { externalOrigin: position },
     });
     expect(
       (await source.getAggregateCommand({ aggregateIndex: 3 })).result,
@@ -2254,7 +2282,17 @@ describe('Aggregate external operation outbox', () => {
           'Expected the published Aggregate continuation with its original payloadFailure',
         );
       }
-      const { aggregateIndex, outcome, payloadFailure, ...command } = child;
+      const {
+        id: _id,
+        externalOrigin: position,
+        aggregateIndex,
+        outcome,
+        payloadFailure,
+        ...command
+      } = child;
+      if (!position) {
+        expect.fail('Expected the published external operation position');
+      }
       expect(command).toMatchObject({
         commandName: 'recordAggregateProbe',
         payload: null,
@@ -2265,6 +2303,7 @@ describe('Aggregate external operation outbox', () => {
         failure: payloadFailure,
       });
       const submission = {
+        ...position,
         parentAggregateIndex: 1,
         command,
         failure: payloadFailure,
@@ -2306,7 +2345,7 @@ describe('Aggregate external operation outbox', () => {
             extra: {
               ...release,
               aggregateId: parent.aggregateId,
-              externalCommandId: command.id,
+              ...position,
               aggregateIndex,
             },
           },
@@ -2344,13 +2383,13 @@ describe('Aggregate external operation outbox', () => {
         );
         expect(aggregateIndex).toBe(2);
         deliver.resolve();
-        const externalCommandId = submission.command.id;
+        const position = operationPosition(submission);
         const conflict = {
           code: 'external-continuation-content-conflict',
           extra: {
             ...release,
             aggregateId: parent.aggregateId,
-            externalCommandId,
+            ...position,
             aggregateIndex,
           },
         };
@@ -2368,7 +2407,7 @@ describe('Aggregate external operation outbox', () => {
           }),
         );
         const retained = await Effect.runPromise(
-          readRpcEnvelope(await repo.inspectInvocation(externalCommandId)),
+          readRpcEnvelope(await repo.inspectInvocation(position)),
         );
         expect(retained.invocation?.submission).toEqual(submission);
         await expect
@@ -2390,7 +2429,7 @@ describe('Aggregate external operation outbox', () => {
                     {
                       step: 'conflict',
                       enqueueIndex: 1,
-                      externalCommandId,
+                      ...position,
                       conflict,
                     },
                   ],
@@ -2429,8 +2468,12 @@ describe('Aggregate external operation outbox', () => {
     expect((await source.executeCommandsThrough(1)).result._tag).toBe(
       'Success',
     );
+    const parent = await Effect.runPromise(
+      readRpcEnvelope(await source.getAggregateCommand({ aggregateIndex: 1 })),
+    );
+    if (!parent) expect.fail('Expected the parent admission');
+    const position = { parentCommandId: parent.id, operationIndex: 0 };
     const command = {
-      id: 'cmd_failed_continuation',
       kind: 'system',
       aggregateName: 'account',
       aggregateVersion: 1,
@@ -2446,7 +2489,12 @@ describe('Aggregate external operation outbox', () => {
       status: null,
       extra: null,
     } as const;
-    const submission = { parentAggregateIndex: 1, command, failure };
+    const submission = {
+      ...position,
+      parentAggregateIndex: 1,
+      command,
+      failure,
+    };
     await runInDurableObject(source, ({ db, schema }) => {
       db.insert(schema.externalInvocationProgress)
         .values({
@@ -2455,19 +2503,18 @@ describe('Aggregate external operation outbox', () => {
           acknowledgedEnqueueIndex: 1,
         })
         .run();
-      db.insert(schema.externalOperationOutbox)
+      db.insert(schema.pendingExternalOperations)
         .values({
-          externalCommandId: command.id,
+          ...position,
           parentAggregateIndex: 1,
           aggregateVersion: 1,
           externalContractName: 'probeAggregateReservationWork',
           externalContractVersion: 1,
-          payload: '{}',
           enqueueIndex: 1,
         })
         .run();
       db.run(
-        sql`CREATE TRIGGER hold_child_outcome BEFORE UPDATE OF outcome ON commands WHEN OLD.id = 'cmd_failed_continuation' BEGIN SELECT RAISE(ABORT, 'hold-child-outcome'); END`,
+        sql`CREATE TRIGGER hold_child_outcome BEFORE UPDATE OF outcome ON commands WHEN OLD.aggregateIndex = 2 BEGIN SELECT RAISE(ABORT, 'hold-child-outcome'); END`,
       );
     });
     expect(
@@ -2483,7 +2530,7 @@ describe('Aggregate external operation outbox', () => {
     });
     await runInDurableObject(source, async ({ db, key, schema }) => {
       db.run(
-        sql`CREATE TRIGGER fail_assignment_deletion BEFORE DELETE ON externalOperationOutbox BEGIN SELECT RAISE(ABORT, 'hold-assignment-deletion'); END`,
+        sql`CREATE TRIGGER fail_assignment_deletion BEFORE DELETE ON pendingExternalOperations BEGIN SELECT RAISE(ABORT, 'hold-assignment-deletion'); END`,
       );
       const exit = await config.managedRuntime.runPromise(
         Effect.exit(
@@ -2501,15 +2548,13 @@ describe('Aggregate external operation outbox', () => {
       if (!Exit.isFailure(exit)) {
         expect.fail('Expected assignment deletion to fail');
       }
-      expect(Cause.pretty(exit.cause)).toContain('externalOperationOutbox');
+      expect(Cause.pretty(exit.cause)).toContain('pendingExternalOperations');
       expect(
         db.select().from(schema.commandProgress).get()?.admittedThroughIndex,
       ).toBe(1);
       expect(
-        db.select().from(schema.externalOperationOutbox).all(),
-      ).toMatchObject([
-        { externalCommandId: command.id, continuationAdmitted: false },
-      ]);
+        db.select().from(schema.pendingExternalOperations).all(),
+      ).toMatchObject([{ ...position }]);
       db.run(sql`DROP TRIGGER fail_assignment_deletion`);
     });
     expect((await source.admitExternalContinuation(submission)).result).toEqual(
@@ -2550,7 +2595,7 @@ describe('Aggregate external operation outbox', () => {
             extra: {
               aggregateIndex: 2,
               aggregateVersion: 1,
-              externalCommandId: command.id,
+              ...position,
             },
           },
         });
@@ -2575,7 +2620,7 @@ describe('Aggregate external operation outbox', () => {
               ...evaluated,
               operations: [
                 first,
-                { ...second, externalCommandId: first.externalCommandId },
+                { ...second, operationIndex: first.operationIndex },
               ],
             },
           ],
@@ -2632,9 +2677,9 @@ describe('Aggregate external operation outbox', () => {
           aggregateVersion: evaluated.aggregateVersion,
           externalContractName: operation.externalContractName,
           externalContractVersion: operation.externalContractVersion,
-          externalCommandId: operation.externalCommandId,
+          parentCommandId: evaluated.id,
+          operationIndex: operation.operationIndex,
           payload: JSON.stringify(operation.payload),
-          continuationAdmitted: false,
         })),
       );
       expect(

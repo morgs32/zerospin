@@ -1,14 +1,14 @@
 import {
-  RetainedSystemAggregateCommandSchema,
-  RetainedSystemServiceCommandSchema,
+  DirectSystemAggregateCommandSchema,
+  DirectSystemServiceCommandSchema,
+  ExternalOperationPositionSchema,
+  type IExternalOperationPosition,
 } from '@zerospin/core/contracts/CommandSchema';
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
 import { PublicFailureSchema } from '@zerospin/error';
-import { makeAbbreviationIdSchema } from '@zerospin/shapes';
 import * as Schema from 'effect/Schema';
 
 const PositiveIndex = Schema.Int.check(Schema.isGreaterThan(0));
-export const ExternalCommandId = makeAbbreviationIdSchema('cmd');
 export const InvocationStatus = Schema.Literals([
   'queued',
   'running',
@@ -18,7 +18,7 @@ export const InvocationStatus = Schema.Literals([
 ]);
 const assignment = {
   enqueueIndex: PositiveIndex,
-  externalCommandId: ExternalCommandId,
+  ...ExternalOperationPositionSchema.fields,
   externalContractName: Schema.NonEmptyString,
   externalContractVersion: VersionSchema,
   payload: Schema.Json,
@@ -33,12 +33,20 @@ export const AggregateInvocation = Schema.Struct({
 });
 export const ServiceExternalContinuationSchema = Schema.Struct({
   parentServiceIndex: PositiveIndex,
-  command: RetainedSystemServiceCommandSchema,
+  ...ExternalOperationPositionSchema.fields,
+  command: Schema.Struct({
+    ...DirectSystemServiceCommandSchema.fields,
+    payload: Schema.NullOr(Schema.String),
+  }),
   failure: Schema.NullOr(PublicFailureSchema),
 });
 export const AggregateExternalContinuationSchema = Schema.Struct({
   parentAggregateIndex: PositiveIndex,
-  command: RetainedSystemAggregateCommandSchema,
+  ...ExternalOperationPositionSchema.fields,
+  command: Schema.Struct({
+    ...DirectSystemAggregateCommandSchema.fields,
+    payload: Schema.NullOr(Schema.String),
+  }),
   failure: Schema.NullOr(PublicFailureSchema),
 });
 export function makeServiceContinuationAcknowledgementSchema({
@@ -61,11 +69,12 @@ export type IEnqueueAcknowledgement = { acknowledgedEnqueueIndex: number };
 
 export interface IInvocationInspection<SUBMISSION> {
   acknowledgedEnqueueIndex: number;
-  invocation: {
-    externalCommandId: string;
-    enqueueIndex: number;
-    status: typeof InvocationStatus.Type;
-    submission: SUBMISSION | null;
-    conflict: typeof PublicFailureSchema.Type | null;
-  } | null;
+  invocation:
+    | (IExternalOperationPosition & {
+        enqueueIndex: number;
+        status: typeof InvocationStatus.Type;
+        submission: SUBMISSION | null;
+        conflict: typeof PublicFailureSchema.Type | null;
+      })
+    | null;
 }

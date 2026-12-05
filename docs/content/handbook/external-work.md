@@ -21,7 +21,7 @@ Pure external declarations and their backend implementations preserve that bound
 4. The version repo records the first usable response or request failure. It
    selects `onSuccess` or `onFailure` from that observation and stores the
    resulting ordinary command and any payload failure before delivery. The
-   originating Chain admits the continuation under its stable `externalCommandId`.
+   originating Chain identifies the operation by the parent command’s canonical `id` and `operationIndex`. It assigns the continuation its own canonical `id` on first admission.
 5. The ordinary command runs its guard and program against current owner
    state. Every replaying release consumes the admitted contract and encoded
    payload through ordinary replay and adaptation rules.
@@ -219,7 +219,7 @@ Each backend external implementation is registered in `release.external`. The
 implementation retains its pure object as `contract.external.definition`. Every emitted definition must resolve to that
 same-family implementation. Actor claims checks inspect the resolved implementation.
 The pinned version repo submits the selected ordinary System command with
-`id: externalCommandId` and the parent Chain position. The Chain validates
+the parent command’s canonical `id`, `operationIndex` and parent Chain position. The Chain validates
 the submitted release, parent position and branch against its frozen assignment.
 The admitted continuation uses its own guard and program with canonical owner
 reads and no Actor claims.

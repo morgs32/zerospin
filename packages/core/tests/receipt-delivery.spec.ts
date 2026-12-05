@@ -1130,7 +1130,10 @@ describe('Ordinary continuation payloads', () => {
           countExecution,
           provideReleaseLayer,
         });
-        const id = 'cmd_receipt_delivery';
+        const externalOrigin = {
+          parentCommandId: 'cmd_receipt_delivery',
+          operationIndex: 2,
+        } as const;
         const result = yield* runHarnessExternal({
           readServiceApi: () => Effect.die('Unexpected read'),
           executor,
@@ -1138,7 +1141,7 @@ describe('Ordinary continuation payloads', () => {
           provideReleaseLayer,
           work: {
             kind: 'external',
-            id,
+            externalOrigin,
             store,
             contract: request,
             payload: {
@@ -1147,8 +1150,10 @@ describe('Ordinary continuation payloads', () => {
             },
           },
         });
+        const { id } = result.command;
         expect(result.command).toMatchObject({
-          id,
+          id: expect.stringMatching(/^cmd_receipts_/),
+          externalOrigin,
           serviceVersion: 1,
           commandName: 'recordReceiptDelivery',
           contractVersion: 1,
@@ -1166,6 +1171,7 @@ describe('Ordinary continuation payloads', () => {
         }
         expect(
           yield* executor.executeContinuation(store, {
+            externalOrigin,
             id,
             commandName: 'recordReceiptDelivery',
             contractVersion: 1,

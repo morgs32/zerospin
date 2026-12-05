@@ -60,24 +60,19 @@ export function makeInvocationDispatch<E, R>(props: {
       !Number.isSafeInteger(covered) ||
       covered < sent ||
       covered > cursor.lastEnqueueIndex
-    )
+    ) {
       return yield* makeZerospinError(
         'external-invocation-enqueue-ack-invalid',
       );
+    }
     if (covered <= cursor.acknowledgedEnqueueIndex) return;
     tx.update(progress)
       .set({ acknowledgedEnqueueIndex: covered })
       .where(position)
       .run();
-    // The callback may have committed while the enqueue reply was in flight.
+    // Release the complete dispatch once the pinned VersionRepo has committed it.
     tx.delete(outbox)
-      .where(
-        and(
-          eq(outboxVersion, version),
-          lte(outbox.enqueueIndex, covered),
-          eq(outbox.continuationAdmitted, true),
-        ),
-      )
+      .where(and(eq(outboxVersion, version), lte(outbox.enqueueIndex, covered)))
       .run();
   });
 
@@ -90,18 +85,23 @@ export function makeInvocationDispatch<E, R>(props: {
         .from(progress)
         .where(eq(progressVersion, version))
         .get();
-      if (!cursor || cursor.acknowledgedEnqueueIndex >= cursor.lastEnqueueIndex)
+      if (
+        !cursor ||
+        cursor.acknowledgedEnqueueIndex >= cursor.lastEnqueueIndex
+      ) {
         return;
+      }
       const next = cursor.acknowledgedEnqueueIndex + 1;
       const row = db
         .select()
         .from(outbox)
         .where(and(eq(outboxVersion, version), eq(outbox.enqueueIndex, next)))
         .get();
-      if (!row)
+      if (!row) {
         return yield* makeZerospinError(
           'external-invocation-assignment-missing',
         );
+      }
       const reply = yield* props.enqueue(version, row);
       yield* acknowledge(db, version, next, reply.acknowledgedEnqueueIndex);
     }

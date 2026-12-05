@@ -1,5 +1,5 @@
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
-import { EncodedAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
+import { AdmittedEncodedAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { adaptPayload } from '@zerospin/core/contracts/decodeAndAdaptPayload/adaptPayload/adaptPayload';
 import { decodeAndAdaptPayload } from '@zerospin/core/contracts/decodeAndAdaptPayload/decodeAndAdaptPayload';
 import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
@@ -18,7 +18,7 @@ import { decodeAndValidateActorClaims } from '../AggregateVersionRepo/utils/deco
 import type { IPreparedAggregateReplayPayload } from '../AggregateVersionRepo/utils/resolveAggregateExecution.js';
 
 export const AggregateReplaySourceRequestSchema = Schema.Struct({
-  command: EncodedAggregateCommandSchema,
+  command: AdmittedEncodedAggregateCommandSchema,
   receivingContractVersion: Schema.NullOr(VersionSchema),
   finalizedAt: Schema.Date,
 });

@@ -1,5 +1,3 @@
-import { makeNodeCommandId } from '@zerospin/core/contracts/commandIds';
-import { EncodedServiceCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import {
@@ -10,7 +8,6 @@ import {
 import { env } from 'cloudflare:workers';
 import { eq, sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
-import * as Schema from 'effect/Schema';
 import { beforeEach, expect, it } from 'vitest';
 
 import { prepareServiceExternalOperation } from '../../src/externalOperations/prepareExternalOperation.ts';
@@ -18,7 +15,7 @@ import {
   admitExternalContinuation,
   type IServiceExternalContinuation,
 } from '../../src/ServiceChain/admitExternalContinuation.ts';
-import { admitFromServiceNode } from '../../src/ServiceChain/admitFromServiceNode/admitFromServiceNode.ts';
+import { appendServiceCommand } from '../../src/ServiceChain/appendServiceCommand.ts';
 import { compactServiceHistory } from '../../src/ServiceChain/compactServiceHistory.ts';
 import { readServiceCommandOccurrence } from '../../src/ServiceChain/readServiceCommandOccurrence.ts';
 import { recordOriginalCommandOutcomeTx } from '../../src/ServiceChain/recordOriginalCommandOutcomeTx.ts';
@@ -33,8 +30,7 @@ import { recordReservationWorkV1 as recordReservationWork } from '../declaration
 import config, { system } from './system.ts';
 
 let source: ReturnType<typeof env.SERVICE_CHAIN.getByName>;
-const original = Schema.decodeUnknownSync(EncodedServiceCommandSchema)({
-  id: makeNodeCommandId('node_external', 1),
+const original = {
   commandName: 'performReservationWork',
   contractVersion: 1,
   payload: JSON.stringify({
@@ -51,7 +47,7 @@ const original = Schema.decodeUnknownSync(EncodedServiceCommandSchema)({
   nodeId: 'node_external',
   sessionName: 'operator',
   pushIndex: 1,
-});
+} as const;
 const finalizedAt = new Date('2026-10-22T12:00:00Z');
 let evaluatedCommand: IEvaluatedServiceCommand;
 let submission: IServiceExternalContinuation;
@@ -77,14 +73,7 @@ beforeEach(async () => {
   ({ evaluatedCommand, operations } = await runInDurableObject(
     source,
     async ({ db, key, schema }, { storage }) => {
-      await config.managedRuntime.runPromise(
-        admitFromServiceNode({
-          admission: () => Effect.void,
-          db,
-          key,
-          commands: [original],
-        }),
-      );
+      db.transaction(tx => Effect.runSync(appendServiceCommand(tx, original)));
       const row = db.select().from(schema.commands).get();
       if (row === undefined) expect.fail('Expected an admitted command');
       const admitted = readServiceCommandOccurrence(row, key);
@@ -102,7 +91,7 @@ beforeEach(async () => {
               Effect.flatMap(operation =>
                 prepareServiceExternalOperation({
                   serviceRelease: system.services.reservations.releases[1],
-                  initiatingCommandId: admitted.id,
+
                   operationIndex,
                   operation,
                 }),
@@ -112,7 +101,6 @@ beforeEach(async () => {
         operations.push({
           operationName: 'external',
           operationIndex,
-          externalCommandId: prepared.externalCommandId,
           externalContractName: prepared.externalContractName,
           externalContractVersion: prepared.externalContractVersion,
           payload: prepared.payload,
@@ -142,6 +130,8 @@ beforeEach(async () => {
   const first = operations[0];
   if (!first) expect.fail('Expected the first assignment');
   submission = {
+    parentCommandId: evaluatedCommand.id,
+    operationIndex: first.operationIndex,
     parentServiceIndex: evaluatedCommand.serviceIndex,
     failure: null,
     command: {
@@ -150,7 +140,6 @@ beforeEach(async () => {
       serviceVersion: original.serviceVersion,
       commandName: 'recordReservationObservation',
       contractVersion: 1,
-      id: first.externalCommandId,
       payload: JSON.stringify({
         reservationId: 'rsv_external_2',
         observation: 'Success',
@@ -174,7 +163,7 @@ it('retains complete pending requests with the original outcome and does not all
             ...evaluatedCommand,
             operations: [
               first,
-              { ...second, externalCommandId: first.externalCommandId },
+              { ...second, operationIndex: first.operationIndex },
             ],
           },
         ],
@@ -211,11 +200,11 @@ it('retains complete pending requests with the original outcome and does not all
     ).toEqual(
       operations.map((operation, i) => ({
         enqueueIndex: i + 1,
-        continuationAdmitted: false,
         externalContractName: recordReservationWork.commandName,
         externalContractVersion: recordReservationWork.version,
         payload: JSON.stringify(operation.payload),
-        externalCommandId: operation.externalCommandId,
+        parentCommandId: evaluatedCommand.id,
+        operationIndex: operation.operationIndex,
         parentServiceIndex: 1,
         serviceVersion: original.serviceVersion,
       })),
@@ -223,7 +212,6 @@ it('retains complete pending requests with the original outcome and does not all
     expect(operations.map(operation => operation.operationIndex)).toEqual([
       2, 7,
     ]);
-    expect(first.externalCommandId).not.toBe(second.externalCommandId);
 
     const admit = admitExternalContinuation({
       admission: () => Effect.void,
@@ -238,23 +226,44 @@ it('retains complete pending requests with the original outcome and does not all
       .set({ acknowledgedEnqueueIndex: 1 })
       .where(eq(schema.externalInvocationProgress.serviceVersion, 1))
       .run();
+    const positionBefore = db.select().from(schema.admissionPosition).get();
     db.run(
-      sql`CREATE TRIGGER reject_cleanup BEFORE DELETE ON externalOperationOutbox BEGIN SELECT RAISE(ABORT, 'pending-deletion-unavailable'); END`,
+      sql`CREATE TRIGGER reject_cleanup BEFORE DELETE ON pendingExternalOperations BEGIN SELECT RAISE(ABORT, 'pending-deletion-unavailable'); END`,
     );
     await expect(config.managedRuntime.runPromise(admit)).rejects.toThrow();
-    expect(db.select().from(schema.admissionPosition).get()?.lastIndex).toBe(1);
+    expect(db.select().from(schema.admissionPosition).get()).toEqual(
+      positionBefore,
+    );
     expect(db.select().from(schema.commands).all()).toHaveLength(1);
     expect(db.select().from(schema.externalOperationOutbox).all()).toHaveLength(
       2,
     );
     db.run(sql`DROP TRIGGER reject_cleanup`);
-    expect(await config.managedRuntime.runPromise(admit)).toEqual({
-      serviceIndex: 2,
+    const callbacks = await config.managedRuntime.runPromise(
+      Effect.all([admit, admit], { concurrency: 'unbounded' }),
+    );
+    expect(callbacks).toEqual([{ serviceIndex: 2 }, { serviceIndex: 2 }]);
+    const child = db
+      .select()
+      .from(schema.commands)
+      .where(eq(schema.commands.serviceIndex, 2))
+      .get();
+    expect(child).toMatchObject({
+      id: expect.stringMatching(/^cmd_reservations_/),
+      parentCommandId: evaluatedCommand.id,
+      operationIndex: first.operationIndex,
     });
+    expect(db.select().from(schema.admissionPosition).get()?.lastIndex).toBe(2);
 
-    const remaining = db.select().from(schema.externalOperationOutbox).all();
+    expect(db.select().from(schema.externalOperationOutbox).all()).toHaveLength(
+      2,
+    );
+    const remaining = db.select().from(schema.pendingExternalOperations).all();
     expect(remaining).toMatchObject([
-      { externalCommandId: second.externalCommandId },
+      {
+        parentCommandId: evaluatedCommand.id,
+        operationIndex: second.operationIndex,
+      },
     ]);
     recordOriginalCommandOutcomeTx(db, [1], [evaluatedCommand], key);
     expect(
@@ -262,7 +271,7 @@ it('retains complete pending requests with the original outcome and does not all
     ).toMatchObject([
       { serviceVersion: 1, lastEnqueueIndex: 2, acknowledgedEnqueueIndex: 1 },
     ]);
-    expect(db.select().from(schema.externalOperationOutbox).all()).toEqual(
+    expect(db.select().from(schema.pendingExternalOperations).all()).toEqual(
       remaining,
     );
     expect(() =>
@@ -283,7 +292,7 @@ it('retains complete pending requests with the original outcome and does not all
     ).toThrowError(
       expect.objectContaining({ code: 'service-original-output-mismatch' }),
     );
-    expect(db.select().from(schema.externalOperationOutbox).all()).toEqual(
+    expect(db.select().from(schema.pendingExternalOperations).all()).toEqual(
       remaining,
     );
   });
@@ -296,18 +305,13 @@ it('keeps an acknowledged assignment pending under admission backpressure and ad
       .set({ acknowledgedEnqueueIndex: 1 })
       .where(eq(schema.externalInvocationProgress.serviceVersion, 1))
       .run();
-    await config.managedRuntime.runPromise(
-      admitFromServiceNode({
-        admission: () => Effect.void,
-        db,
-        key,
-        commands: Array.from({ length: 63 }, (_, index) => ({
-          ...original,
-          id: makeNodeCommandId('node_external', index + 2),
-          pushIndex: index + 2,
-        })),
-      }),
-    );
+    db.transaction(tx => {
+      for (let index = 2; index <= 64; index++) {
+        Effect.runSync(
+          appendServiceCommand(tx, { ...original, pushIndex: index }),
+        );
+      }
+    });
     const admit = admitExternalContinuation({
       admission: () => Effect.void,
       db,
@@ -317,7 +321,7 @@ it('keeps an acknowledged assignment pending under admission backpressure and ad
       wake: () => Effect.void,
       readPage: () => Effect.die('Expected the pending assignment'),
     });
-    const before = db.select().from(schema.externalOperationOutbox).all();
+    const before = db.select().from(schema.pendingExternalOperations).all();
     expect(
       await config.managedRuntime.runPromise(admit.pipe(Effect.flip)),
     ).toMatchObject({
@@ -326,7 +330,7 @@ it('keeps an acknowledged assignment pending under admission backpressure and ad
     expect(db.select().from(schema.admissionPosition).get()?.lastIndex).toBe(
       64,
     );
-    expect(db.select().from(schema.externalOperationOutbox).all()).toEqual(
+    expect(db.select().from(schema.pendingExternalOperations).all()).toEqual(
       before,
     );
     db.transaction(tx => {
@@ -343,11 +347,11 @@ it('keeps an acknowledged assignment pending under admission backpressure and ad
       db
         .select()
         .from(schema.commands)
-        .where(eq(schema.commands.id, submission.command.id))
+        .where(eq(schema.commands.operationIndex, submission.operationIndex))
         .all(),
     ).toMatchObject([{ serviceIndex: 65, kind: 'system', outcome: null }]);
-    expect(db.select().from(schema.externalOperationOutbox).all()).toEqual(
-      before.filter(row => row.externalCommandId !== submission.command.id),
+    expect(db.select().from(schema.pendingExternalOperations).all()).toEqual(
+      before.filter(row => row.operationIndex !== submission.operationIndex),
     );
   });
 });

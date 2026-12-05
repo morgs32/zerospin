@@ -603,8 +603,9 @@ describe('Native typed SystemApi', () => {
               command: aggregateCommand,
             })
           : await service.admitDirectSystemCommand({ command: serviceCommand });
-      if (first.result._tag === 'Failure')
+      if (first.result._tag === 'Failure') {
         expect.fail(JSON.stringify(first.result));
+      }
       const firstId = first.result.success.id;
       const lastUuidV7 = firstId.slice(-36);
       expect((await chain.executeCommandsThrough(1)).result._tag).toBe(
@@ -655,8 +656,9 @@ describe('Native typed SystemApi', () => {
               command: aggregateCommand,
             })
           : await service.admitDirectSystemCommand({ command: serviceCommand });
-      if (second.result._tag === 'Failure')
+      if (second.result._tag === 'Failure') {
         expect.fail(JSON.stringify(second.result));
+      }
       expect(second.result.success.id > firstId).toBe(true);
       expect(await tableRows(progressTable)).toMatchObject([
         { [indexColumn]: 2, lastUuidV7: second.result.success.id.slice(-36) },
@@ -1446,8 +1448,14 @@ it('executes the declared Service read and returns its Aggregate command outcome
     });
     const child = (await chain.getAggregateCommand({ aggregateIndex: 2 }))
       .result;
-    if (child._tag !== 'Success' || !child.success) {
-      throw new Error('Expected the admitted completeCount command');
+    if (
+      child._tag !== 'Success' ||
+      child.success?.kind !== 'system' ||
+      !child.success.externalOrigin
+    ) {
+      throw new Error(
+        'Expected the admitted completeCount command with its external origin',
+      );
     }
     expect(child.success).toMatchObject({
       commandName: 'completeCount',
@@ -1455,12 +1463,16 @@ it('executes the declared Service read and returns its Aggregate command outcome
       outcome: { result: { _tag: 'Success' } },
     });
     expect(
-      (await repo.inspectInvocation(child.success.id)).result,
+      (await repo.inspectInvocation(child.success.externalOrigin)).result,
     ).toMatchObject({
       success: {
         invocation: {
           status: 'submitting',
-          submission: { command: { id: child.success.id }, failure: null },
+          submission: {
+            ...child.success.externalOrigin,
+            command: { commandName: 'completeCount' },
+            failure: null,
+          },
         },
       },
     });

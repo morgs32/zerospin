@@ -163,12 +163,12 @@ it.effect(
         yield* aggregateChainDbConfig.tables.externalOperationOutbox.encodeRow({
           aggregateVersion: 1,
           enqueueIndex: 1,
-          externalCommandId: 'cmd_external',
+          parentCommandId: 'cmd_external',
+          operationIndex: 0,
           externalContractName: 'lookup',
           externalContractVersion: 1,
           payload: {},
           parentAggregateIndex: 5,
-          continuationAdmitted: false,
         });
       db.transaction(tx => {
         tx.insert(externalInvocationProgress)
@@ -184,7 +184,8 @@ it.effect(
       expect(yield* inspectAggregateReleaseWork(db, source, 1)).toEqual([
         {
           step: 'assignment-awaiting-enqueue-acknowledgement',
-          externalCommandId: 'cmd_external',
+          parentCommandId: 'cmd_external',
+          operationIndex: 0,
           enqueueIndex: 1,
           aggregateIndex: 5,
         },
@@ -212,13 +213,18 @@ it.effect(
       const conflict = {
         step: 'conflict',
         enqueueIndex: 1,
-        externalCommandId: 'cmd_external',
+        parentCommandId: 'cmd_external',
+        operationIndex: 0,
         conflict: {
           _tag: 'ZerospinError',
           code: 'external-continuation-content-conflict',
           message: 'Stored submission differs from the admitted command',
           status: null,
-          extra: { aggregateIndex: 6, externalCommandId: 'cmd_external' },
+          extra: {
+            aggregateIndex: 6,
+            parentCommandId: 'cmd_external',
+            operationIndex: 0,
+          },
         },
       } as const;
       inspectPendingInvocations.mockResolvedValue({

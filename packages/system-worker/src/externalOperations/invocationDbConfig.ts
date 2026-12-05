@@ -23,7 +23,8 @@ export const invocationDbConfig = makeDbConfig({
     externalInvocations: makeTable({
       name: 'externalInvocations',
       shape: {
-        externalCommandId: primitives.text({ unique: true }),
+        parentCommandId: primitives.id({ abbreviation: 'cmd' }),
+        operationIndex: primitives.integer(),
         enqueueIndex: primitives.integer({ unique: true }),
         assignment: primitives.json({
           schema: Schema.Union([ServiceInvocation, AggregateInvocation]),
@@ -45,6 +46,13 @@ export const invocationDbConfig = makeDbConfig({
           nullable: true,
         }),
       },
+      indexes: [
+        {
+          name: 'external_invocation_position',
+          columns: ['parentCommandId', 'operationIndex'],
+          unique: true,
+        },
+      ],
     }),
   },
 });

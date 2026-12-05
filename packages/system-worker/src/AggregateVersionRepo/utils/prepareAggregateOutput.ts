@@ -53,7 +53,6 @@ export const prepareAggregateOutput = makeFn(
       return yield* makeZerospinError('external-emission-unregistered');
     }
     const row = yield* prepareAggregateExternalOperation({
-      initiatingCommandId: command.id,
       operationIndex,
       aggregateRelease: executionAggregateRelease,
       operation: { ...operation, contract: operation.contract },

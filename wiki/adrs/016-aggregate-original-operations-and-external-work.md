@@ -1,5 +1,7 @@
 # Complete original operations and admission-Chain external execution
 
+**External work amendment (MOR-604).** [ADR 033](033-node-to-chain-admission.md#external-continuations) supersedes the pending external row and child identity described below. The parent’s canonical command ID and operation index identify each operation. The pinned VersionRepo retains the first observation, and the originating Chain assigns the child its own canonical ID on admission.
+
 **Canonical input-history amendment — Plan 277 (2026-10-27):** [ADR 025](025-canonical-published-history-handoff.md) replaces permanent local admission-input retention and arbitrary-ID retry lookup with one adopted canonical publication prefix, source/Agent producer checkpoints and fresh-ID direct System calls. AggregateChain/ServiceChain retain original delivery and pending-work ownership; first external observations survive admission backpressure on those pending rows. VersionChain local publication acknowledgement permits source adoption before independent Archive acknowledgement. Only these placement/retry/observation clauses are replaced; resource/history separation, exact release interpretation, request ownership, projection/private history and physical Archive rules remain governing. Behavioral verification is recorded in [Plan 277](../archive/plans/277-plan-canonical-chain-history-handoff.md).
 
 **Date:** 2026-10-15

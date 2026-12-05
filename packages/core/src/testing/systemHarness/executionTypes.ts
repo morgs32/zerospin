@@ -1,6 +1,7 @@
 import type { Schema, Semaphore } from 'effect';
 
 import type { IAnyAggregateRelease } from '../../aggregate/types.ts';
+import type { IExternalOperationPosition } from '../../contracts/CommandSchema.ts';
 import type { IExternalContractDefinition } from '../../contracts/externalContract.ts';
 import type { IRecordedCommand } from '../../contracts/RecordedCommandSchema.ts';
 import type {
@@ -45,7 +46,7 @@ export type IHarnessWork =
         readonly external: IExternalContractDefinition;
       };
       payload: typeof Schema.Json.Type;
-      id: ICommand['id'];
+      externalOrigin: IExternalOperationPosition;
     }>;
 
 export type IQueuedHarnessWork =

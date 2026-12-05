@@ -1,5 +1,8 @@
 import { makeNodeCommandId } from '@zerospin/core/contracts/commandIds';
-import { EncodedServiceCommandSchema } from '@zerospin/core/contracts/CommandSchema';
+import {
+  EncodedServiceCommandSchema,
+  ExternalOperationPositionSchema,
+} from '@zerospin/core/contracts/CommandSchema';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import type { ISystemGatewayRpc } from '@zerospin/core/systemApi/ISystemGatewayRpc';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
@@ -34,6 +37,10 @@ import type {
   ExternalDeliveryRepo,
 } from './externalDeliveryTestWorkers.ts';
 import { pinnedOlderConfig, system } from './system.ts';
+
+const operationPosition = Schema.decodeUnknownSync(
+  ExternalOperationPositionSchema,
+);
 
 declare global {
   namespace Cloudflare {
@@ -312,7 +319,7 @@ describe('Service version repo invocation', () => {
       await expectChainWork(
         {
           step: 'assignment-awaiting-enqueue-acknowledgement',
-          externalCommandId: row.externalCommandId,
+          ...operationPosition(row),
           enqueueIndex: 1,
           serviceIndex: 2,
         },
@@ -368,7 +375,7 @@ describe('Service version repo invocation', () => {
       expect(await getRepoRows(repo, 'externalInvocations')).toEqual([]);
       const registration = await expectChainWork({
         step: 'assignment-awaiting-enqueue-acknowledgement',
-        externalCommandId: first.externalCommandId,
+        ...operationPosition(first),
         enqueueIndex: 1,
       });
       // Let the first assignment reach the executor. Its child cannot finalize yet.
@@ -380,7 +387,7 @@ describe('Service version repo invocation', () => {
           window,
         )
         .toMatchObject({
-          success: { id: first.externalCommandId, outcome: null },
+          success: { externalOrigin: operationPosition(first), outcome: null },
         });
       await expect
         .poll(() => getRepoRows(repo, 'externalInvocations'), window)
@@ -388,7 +395,7 @@ describe('Service version repo invocation', () => {
       await expectChainWork(
         {
           step: 'command-awaiting-outcome',
-          commandId: first.externalCommandId,
+          commandId: expect.stringMatching(/^cmd_reservations_/),
           serviceIndex: 2,
         },
         registration,
@@ -407,7 +414,7 @@ describe('Service version repo invocation', () => {
       await expectChainWork(
         {
           step: 'assignment-awaiting-enqueue-acknowledgement',
-          externalCommandId: second.externalCommandId,
+          ...operationPosition(second),
           enqueueIndex: 2,
         },
         registration,
@@ -517,7 +524,7 @@ describe('Service version repo invocation', () => {
             throw new Error('Expected the unacknowledged assignment');
           }
           assignment = {
-            externalCommandId: pending.externalCommandId,
+            ...operationPosition(pending),
             enqueueIndex: pending.enqueueIndex,
             parentServiceIndex: pending.parentServiceIndex,
             externalContractName: pending.externalContractName,
@@ -548,7 +555,7 @@ describe('Service version repo invocation', () => {
             });
           await expect
             .poll(
-              () => control.getInspectionCount(pending.externalCommandId),
+              () => control.getInspectionCount(operationPosition(pending)),
               window,
             )
             .toBeGreaterThan(1);
@@ -567,11 +574,11 @@ describe('Service version repo invocation', () => {
         // Allow an inspection in flight at close to finish, then span several waiter polls.
         await scheduler.wait(200);
         const afterDisconnect = await control.getInspectionCount(
-          assignment.externalCommandId,
+          operationPosition(assignment),
         );
         await scheduler.wait(600);
         expect(
-          await control.getInspectionCount(assignment.externalCommandId),
+          await control.getInspectionCount(operationPosition(assignment)),
         ).toBe(afterDisconnect);
         expect(await heldUsernameReplies()).toEqual(heldReplies);
         await evictDurableObject(source());
@@ -620,7 +627,7 @@ describe('Service version repo invocation', () => {
           success: {
             ...release,
             serviceIndex: 3,
-            id: next.assignment.externalCommandId,
+            externalOrigin: operationPosition(next.assignment),
             commandName: 'completeReservationProbe',
             payload: JSON.stringify({
               reservationId: 'rsv_43',
@@ -646,7 +653,7 @@ describe('Service version repo invocation', () => {
                   expect.objectContaining({
                     step: 'running',
                     enqueueIndex: 1,
-                    externalCommandId: assignment.externalCommandId,
+                    ...operationPosition(assignment),
                   }),
                 ]),
               }),
@@ -674,7 +681,7 @@ describe('Service version repo invocation', () => {
           success: {
             ...release,
             serviceIndex: 4,
-            id: assignment.externalCommandId,
+            externalOrigin: operationPosition(assignment),
             commandName: 'completeReservationProbe',
             payload: JSON.stringify({
               reservationId: 'rsv_42',
@@ -730,23 +737,26 @@ describe('Service version repo invocation', () => {
         parentServiceIndex: 1,
         enqueueIndex: 1,
         serviceVersion: 1,
-        continuationAdmitted: true,
       });
       const pending = await assignment();
       if (!pending) expect.fail('Expected the unacknowledged v1 assignment');
-      expect(
-        (await source().getServiceCommand({ serviceIndex: 2 })).result,
-      ).toMatchObject({
-        success: {
-          id: pending.externalCommandId,
-          serviceVersion: 1,
-          commandName: 'completeReservationProbe',
-          payload: JSON.stringify({
-            reservationId: 'rsv_before_ack',
-            observation: 'external-request-failed',
-          }),
-        },
-      });
+      await expect
+        .poll(
+          async () =>
+            (await source().getServiceCommand({ serviceIndex: 2 })).result,
+          window,
+        )
+        .toMatchObject({
+          success: {
+            externalOrigin: operationPosition(pending),
+            serviceVersion: 1,
+            commandName: 'completeReservationProbe',
+            payload: JSON.stringify({
+              reservationId: 'rsv_before_ack',
+              observation: 'external-request-failed',
+            }),
+          },
+        });
       const { result } = await source().executeDirectSystemCommand({
         command: {
           kind: 'system',
@@ -836,16 +846,12 @@ describe('Service version repo invocation', () => {
     ).toBe('Success');
     await expect.poll(rows, window).toMatchObject([{ status: 'queued' }]);
     const [queued] = await rows();
-    const write = Schema.decodeUnknownSync(
-      Schema.Struct({ externalCommandId: Schema.String }),
-    )(queued);
+    const write = operationPosition(queued);
     await expect
       .poll(rows, window)
-      .toMatchObject([
-        { status: 'queued', externalCommandId: write.externalCommandId },
-      ]);
+      .toMatchObject([{ status: 'queued', ...operationPosition(write) }]);
     const invocation = {
-      externalCommandId: write.externalCommandId,
+      ...operationPosition(write),
       enqueueIndex: 1,
     };
     const registration = await expectChainWork({
@@ -919,9 +925,9 @@ describe('Service version repo invocation', () => {
       Schema.Struct({ submission: Schema.fromJsonString(Schema.Json) }),
     )(stored[0]);
     expect(submission).toMatchObject({
+      ...write,
       parentServiceIndex: 1,
       command: {
-        id: write.externalCommandId,
         commandName: 'completeReservationProbe',
       },
       failure: null,
@@ -943,7 +949,7 @@ describe('Service version repo invocation', () => {
       .result;
     expect(admitted).toMatchObject({
       success: {
-        id: write.externalCommandId,
+        externalOrigin: write,
         payload: JSON.stringify({
           reservationId: 'rsv_repeat_write',
           observation: 'completed',
@@ -987,7 +993,7 @@ describe('Service version repo invocation', () => {
     expect(await olderControls().getProbePayloadBuilds()).toEqual(builds);
     expect(
       (await source().getServiceCommand({ serviceIndex: 2 })).result,
-    ).toMatchObject({ success: { id: write.externalCommandId } });
+    ).toMatchObject({ success: { externalOrigin: write } });
     expect(
       (await source().getServiceCommand({ serviceIndex: 3 })).result,
     ).toEqual({ _tag: 'Success', success: null });
@@ -1016,8 +1022,8 @@ describe('Service version repo invocation', () => {
       const work = await runInDurableObject(source(), ({ db, schema }) =>
         db
           .select()
-          .from(schema.externalOperationOutbox)
-          .orderBy(schema.externalOperationOutbox.enqueueIndex)
+          .from(schema.pendingExternalOperations)
+          .orderBy(schema.pendingExternalOperations.enqueueIndex)
           .all(),
       );
       const conflict = work[1];
@@ -1032,7 +1038,6 @@ describe('Service version repo invocation', () => {
         ...release,
         commandName: 'completeReservationProbe',
         contractVersion: 1,
-        id: conflict.externalCommandId,
         payload: JSON.stringify({
           reservationId: 'rsv_conflict',
           observation: 'different content',
@@ -1041,6 +1046,7 @@ describe('Service version repo invocation', () => {
       expect(
         (
           await source().admitExternalContinuation({
+            ...operationPosition(conflict),
             parentServiceIndex: 7,
             failure: null,
             command: competingCommand,
@@ -1053,6 +1059,7 @@ describe('Service version repo invocation', () => {
       expect(
         (
           await source().admitExternalContinuation({
+            ...operationPosition(conflict),
             parentServiceIndex: 1,
             failure: null,
             command: competingCommand,
@@ -1066,7 +1073,7 @@ describe('Service version repo invocation', () => {
           failure: {
             code: 'external-continuation-content-conflict',
             extra: {
-              externalCommandId: conflict.externalCommandId,
+              ...operationPosition(conflict),
               serviceIndex: 2,
             },
           },
@@ -1078,7 +1085,7 @@ describe('Service version repo invocation', () => {
       await expect
         .poll(
           async () =>
-            (await repo.inspectInvocation(conflict.externalCommandId)).result,
+            (await repo.inspectInvocation(operationPosition(conflict))).result,
           window,
         )
         .toMatchObject({
@@ -1102,7 +1109,7 @@ describe('Service version repo invocation', () => {
                   serviceName: 'reservations',
                   serviceVersion: 1,
                   serviceIndex: 2,
-                  externalCommandId: conflict.externalCommandId,
+                  ...operationPosition(conflict),
                 },
               },
             },
@@ -1139,7 +1146,13 @@ describe('Service version repo invocation', () => {
     if (admission._tag !== 'Success' || !admission.success) {
       expect.fail('Expected the original conflict position');
     }
-    const { id: externalCommandId, serviceIndex } = admission.success;
+    if (
+      admission.success.kind !== 'system' ||
+      !admission.success.externalOrigin
+    ) {
+      expect.fail('Expected the admitted child origin');
+    }
+    const { externalOrigin: position, serviceIndex } = admission.success;
     expect(
       (await env.SYSTEM_REPO.getByName('system').retireRelease(release)).result,
     ).toMatchObject({
@@ -1156,11 +1169,11 @@ describe('Service version repo invocation', () => {
             work: expect.arrayContaining([
               expect.objectContaining({
                 step: 'conflict',
-                externalCommandId,
+                ...position,
                 enqueueIndex: 2,
                 conflict: expect.objectContaining({
                   code: 'external-continuation-content-conflict',
-                  extra: { ...release, externalCommandId, serviceIndex },
+                  extra: { ...release, ...position, serviceIndex },
                 }),
               }),
             ]),
@@ -1227,9 +1240,12 @@ it('redelivers the original mapper failure from published history after reservat
     serviceIndex,
     outcome: _outcome,
     payloadFailure: failure,
+    id: _id,
+    externalOrigin: position,
     ...command
   } = child.success;
-  const submission = { parentServiceIndex, command, failure };
+  if (!position) expect.fail('Expected the external child position');
+  const submission = { ...position, parentServiceIndex, command, failure };
   for (const phase of ['retained', 'retired']) {
     if (phase === 'retired') {
       await runInDurableObject(chain, ({ db }) => {
@@ -1301,7 +1317,7 @@ it('redelivers the original mapper failure from published history after reservat
         _tag: 'Failure',
         failure: {
           code: 'external-continuation-content-conflict',
-          extra: { ...release, externalCommandId: command.id, serviceIndex },
+          extra: { ...release, ...position, serviceIndex },
         },
       });
     }
@@ -1424,7 +1440,10 @@ it('admits a successful ordinary continuation for a recorded provider failure', 
   expect(externalCommand).toMatchObject({
     _tag: 'Success',
     success: {
-      id: external.externalCommandId,
+      externalOrigin: {
+        parentCommandId: parent.success.id,
+        operationIndex: external.operationIndex,
+      },
       commandName: 'recordReservationObservation',
       contractVersion: 1,
       payload: JSON.stringify({
@@ -1447,7 +1466,10 @@ it('admits a successful ordinary continuation for a recorded provider failure', 
     .toMatchObject({
       _tag: 'Success',
       success: {
-        id: external.externalCommandId,
+        externalOrigin: {
+          parentCommandId: parent.success.id,
+          operationIndex: external.operationIndex,
+        },
         outcome: { result: { _tag: 'Success', success: 'Failure' } },
         operations: [],
       },
@@ -1548,6 +1570,10 @@ test.skipIf(env.PINNED_OLDER_SERVICE_REPO === undefined)(
       (await older.awaitEvaluatedCommand({ serviceIndex: 1 })).result._tag,
     ).toBe('Success');
 
+    const parent = (await source.getServiceCommand({ serviceIndex: 1 })).result;
+    if (parent._tag !== 'Success' || !parent.success) {
+      expect.fail('Expected the pinned parent');
+    }
     for (const [
       serviceIndex,
       reservationId,
@@ -1559,7 +1585,10 @@ test.skipIf(env.PINNED_OLDER_SERVICE_REPO === undefined)(
       [3, 'rsv_pinned_unsupported', 'failure', 'recordPinnedProbe', 1],
       [4, 'rsv_pinned_mapping_failure', 'failure', 'recordPinnedProbe', 1],
     ] as const) {
-      const id = `cmd_${reservationId}` as const;
+      const position = {
+        parentCommandId: parent.success.id,
+        operationIndex: serviceIndex - 2,
+      };
       await runInDurableObject(source, ({ db, schema }) => {
         db.insert(schema.externalInvocationProgress)
           .values({
@@ -1572,14 +1601,18 @@ test.skipIf(env.PINNED_OLDER_SERVICE_REPO === undefined)(
             set: { lastEnqueueIndex: serviceIndex - 1 },
           })
           .run();
+        const pending = {
+          ...position,
+          externalContractName: 'probeReservationWork',
+          externalContractVersion: 2,
+          serviceVersion: 2,
+          enqueueIndex: serviceIndex - 1,
+          parentServiceIndex: 1,
+        };
+        db.insert(schema.pendingExternalOperations).values(pending).run();
         db.insert(schema.externalOperationOutbox)
           .values({
-            externalCommandId: id,
-            externalContractName: 'probeReservationWork',
-            externalContractVersion: 2,
-            serviceVersion: 2,
-            enqueueIndex: serviceIndex - 1,
-            parentServiceIndex: 1,
+            ...pending,
             payload: JSON.stringify({ reservationId, mode }),
           })
           .run();
@@ -1593,7 +1626,7 @@ test.skipIf(env.PINNED_OLDER_SERVICE_REPO === undefined)(
         .toMatchObject({
           _tag: 'Success',
           success: {
-            id,
+            externalOrigin: position,
             commandName,
             contractVersion,
             serviceVersion: 2,
@@ -1718,7 +1751,10 @@ test.skipIf(env.PINNED_OLDER_SERVICE_REPO === undefined)(
     ).toMatchObject({
       _tag: 'Success',
       success: {
-        id: 'cmd_rsv_pinned_adapted',
+        externalOrigin: {
+          parentCommandId: parent.success.id,
+          operationIndex: 0,
+        },
         outcome: { result: { _tag: 'Success' } },
       },
     });
@@ -1727,7 +1763,10 @@ test.skipIf(env.PINNED_OLDER_SERVICE_REPO === undefined)(
     ).toMatchObject({
       _tag: 'Success',
       success: {
-        id: 'cmd_rsv_pinned_unsupported',
+        externalOrigin: {
+          parentCommandId: parent.success.id,
+          operationIndex: 1,
+        },
         operations: [],
         outcome: {
           result: {
@@ -1748,7 +1787,10 @@ test.skipIf(env.PINNED_OLDER_SERVICE_REPO === undefined)(
     ).toMatchObject({
       _tag: 'Success',
       success: {
-        id: 'cmd_rsv_pinned_mapping_failure',
+        externalOrigin: {
+          parentCommandId: parent.success.id,
+          operationIndex: 2,
+        },
         payload: null,
         operations: [],
         outcome: {

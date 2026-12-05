@@ -9,6 +9,7 @@ import { isEqual } from 'es-toolkit';
 
 import type { ICommandOutcome } from '../../contracts/CommandOutcomeSchema.ts';
 import type {
+  IExternalOperationPosition,
   RetainedAggregateCommandSchema,
   RetainedServiceCommandSchema,
 } from '../../contracts/CommandSchema.ts';
@@ -228,11 +229,17 @@ export function makeHarnessExecutor(props: {
       continuation: (
         | typeof EncodedContinuationPayloadSchema.Type
         | typeof FailedContinuationPayloadSchema.Type
-      ) & { id: ISystemHarnessCommand['id'] },
+      ) & {
+        id: ISystemHarnessCommand['id'];
+        externalOrigin?: IExternalOperationPosition;
+      },
     ) {
       const { id, commandName, contractVersion, payload, failure } =
         continuation;
       const common = {
+        ...(continuation.externalOrigin
+          ? { externalOrigin: continuation.externalOrigin }
+          : {}),
         id,
         commandName,
         contractVersion,

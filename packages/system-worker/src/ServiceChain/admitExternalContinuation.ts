@@ -1,3 +1,4 @@
+import type { IExternalOperationPosition } from '@zerospin/core/contracts/CommandSchema';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { IDb, ITx } from '@zerospin/core/drizzle/types';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
@@ -8,6 +9,7 @@ import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
 import { findPublishedExternalCommand } from '../externalOperations/evaluateForegroundCommand.js';
+import { externalOperationAt } from '../externalOperations/externalOperationAt.js';
 import { ServiceExternalContinuationSchema } from '../externalOperations/invocationStorage.js';
 import { getEmittingSystemSpec } from '../ownerOperations/getEmittingSystemSpec.js';
 
@@ -19,46 +21,25 @@ import type { IServiceCommandOccurrence } from './types.js';
 export type IServiceExternalContinuation =
   typeof ServiceExternalContinuationSchema.Type;
 
-const { externalOperationOutbox, commands, finalizedPosition } =
+const { pendingExternalOperations, commands, finalizedPosition } =
   serviceChainDbConfig.schema;
 
 /** The pending assignment and its admitted child change ownership in one commit. */
-const admitPendingContinuationTx = makeTx(
-  'ServiceChain.admitPendingContinuation',
+const admitExternalContinuationTx = makeTx(
+  'ServiceChain.admitExternalContinuationTx',
 )(function* (
   tx: ITx<typeof serviceChainDbConfig>,
   submission: IServiceExternalContinuation,
 ) {
-  const { command, failure } = submission;
-  const position = eq(externalOperationOutbox.externalCommandId, command.id);
-  const pending = tx
-    .select()
-    .from(externalOperationOutbox)
-    .where(position)
-    .get();
-  if (pending === undefined || pending.continuationAdmitted) return;
-  const admitted = yield* appendServiceCommand(tx, command, failure);
-  const progress = tx
-    .select()
-    .from(serviceChainDbConfig.schema.externalInvocationProgress)
-    .where(
-      eq(
-        serviceChainDbConfig.schema.externalInvocationProgress.serviceVersion,
-        pending.serviceVersion,
-      ),
-    )
-    .get();
-  if (progress === undefined) {
-    return yield* makeZerospinError('external-invocation-progress-missing');
-  }
-  if (pending.enqueueIndex <= progress.acknowledgedEnqueueIndex) {
-    tx.delete(externalOperationOutbox).where(position).run();
-  } else {
-    tx.update(externalOperationOutbox)
-      .set({ continuationAdmitted: true })
-      .where(position)
-      .run();
-  }
+  const filter = externalOperationAt(pendingExternalOperations, submission);
+  if (!tx.select().from(pendingExternalOperations).where(filter).get()) return;
+  const { parentCommandId, operationIndex, command, failure } = submission;
+  const admitted = yield* appendServiceCommand(
+    tx,
+    { ...command, externalOrigin: { parentCommandId, operationIndex } },
+    failure,
+  );
+  tx.delete(pendingExternalOperations).where(filter).run();
   return { serviceIndex: admitted.serviceIndex };
 });
 
@@ -80,10 +61,7 @@ export const admitExternalContinuation = Effect.fn(
 )(function* <E, R>(
   props: IServiceContinuationHistory<E, R> & {
     submission: IServiceExternalContinuation;
-    admission: (
-      version: number,
-      commandId: string,
-    ) => Effect.Effect<unknown, E, R>;
+    admission: (version: number) => Effect.Effect<unknown, E, R>;
     producerLease: Effect.Effect<unknown, E, R>;
     wake: () => Effect.Effect<unknown, E, R>;
   },
@@ -98,20 +76,23 @@ export const admitExternalContinuation = Effect.fn(
     }),
   );
   const { command, parentServiceIndex } = submission;
-  const readAssignment = () =>
+  const readPending = () =>
     db
       .select()
-      .from(externalOperationOutbox)
-      .where(eq(externalOperationOutbox.externalCommandId, command.id))
+      .from(pendingExternalOperations)
+      .where(externalOperationAt(pendingExternalOperations, submission))
       .get();
   const readPriorAdmission = readAdmittedExternalContinuation(
     props,
-    command.id,
+    {
+      parentCommandId: submission.parentCommandId,
+      operationIndex: submission.operationIndex,
+    },
     parentServiceIndex,
     submission,
   ).pipe(Effect.map(({ serviceIndex }) => ({ serviceIndex })));
-  const pending = readAssignment();
-  if (pending === undefined || pending.continuationAdmitted) {
+  const pending = readPending();
+  if (pending === undefined) {
     return yield* readPriorAdmission;
   }
   if (
@@ -124,11 +105,11 @@ export const admitExternalContinuation = Effect.fn(
     );
   }
   const grant = yield* props
-    .admission(pending.serviceVersion, command.id)
+    .admission(pending.serviceVersion)
     .pipe(Effect.result);
   if (Result.isFailure(grant)) {
     // A competing submission may have committed before retirement refused this grant.
-    if (readAssignment()?.continuationAdmitted !== false) {
+    if (readPending() === undefined) {
       return yield* readPriorAdmission;
     }
     return yield* Effect.fail(grant.failure);
@@ -158,7 +139,7 @@ export const admitExternalContinuation = Effect.fn(
     );
   }
   yield* props.producerLease;
-  const admitted = yield* admitPendingContinuationTx(db, submission).pipe(
+  const admitted = yield* admitExternalContinuationTx(db, submission).pipe(
     Effect.ensuring(props.wake().pipe(Effect.exit)),
   );
   return admitted ?? (yield* readPriorAdmission);
@@ -168,15 +149,37 @@ export const readAdmittedExternalContinuation = Effect.fn(
   'ServiceChain.readAdmittedExternalContinuation',
 )(function* <E, R>(
   { db, key, readPage }: IServiceContinuationHistory<E, R>,
-  id: `cmd_${string}`,
+  position: IExternalOperationPosition,
   parentServiceIndex: number,
   submission?: IServiceExternalContinuation,
 ) {
-  const row = db.select().from(commands).where(eq(commands.id, id)).get();
+  if (submission) {
+    const local = db
+      .select({ id: commands.id })
+      .from(commands)
+      .where(eq(commands.serviceIndex, parentServiceIndex))
+      .get();
+    const parent =
+      local ??
+      (yield* readPage({
+        afterIndex: parentServiceIndex - 1,
+        maxIndex: parentServiceIndex,
+      })).rows[0]?.row;
+    if (parent?.id !== position.parentCommandId) {
+      return yield* makeZerospinError(
+        'external-continuation-assignment-mismatch',
+      );
+    }
+  }
+  const row = db
+    .select()
+    .from(commands)
+    .where(externalOperationAt(commands, position))
+    .get();
   const retained =
     row === undefined
       ? yield* findPublishedExternalCommand(
-          id,
+          position,
           parentServiceIndex,
           db.select().from(finalizedPosition).get()?.compactedThroughIndex ?? 0,
           readPage,
@@ -186,6 +189,7 @@ export const readAdmittedExternalContinuation = Effect.fn(
     serviceIndex,
     outcome: _outcome,
     payloadFailure,
+    id: _id,
     ...retainedCommand
   } = retained;
   if (serviceIndex <= parentServiceIndex) {
@@ -195,7 +199,10 @@ export const readAdmittedExternalContinuation = Effect.fn(
   }
   if (
     submission &&
-    (!isEqual(submission.command, retainedCommand) ||
+    (!isEqual(
+      { ...submission.command, externalOrigin: position },
+      retainedCommand,
+    ) ||
       !isEqual(submission.failure, payloadFailure ?? null))
   ) {
     return yield* makeZerospinError({
@@ -203,7 +210,7 @@ export const readAdmittedExternalContinuation = Effect.fn(
       extra: {
         serviceName: retainedCommand.serviceName,
         serviceVersion: retainedCommand.serviceVersion,
-        externalCommandId: id,
+        ...position,
         serviceIndex,
       },
     });

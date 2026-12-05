@@ -44,7 +44,15 @@ export const runHarnessExternal = Effect.fn('systemHarness.runExternal')(
     });
     return yield* executor.executeContinuation(work.store, {
       ...continuation,
-      id: work.id,
+      externalOrigin: work.externalOrigin,
+      id: executor.assignCommandId(
+        work.store.kind === 'aggregate'
+          ? {
+              aggregateName: work.store.release.name,
+              aggregateId: work.store.aggregateId,
+            }
+          : { serviceName: work.store.release.name },
+      ),
     });
   },
 );

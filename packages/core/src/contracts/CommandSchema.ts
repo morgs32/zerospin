@@ -36,6 +36,13 @@ const serviceFields = {
   serviceVersion: VersionSchema,
 };
 
+export const ExternalOperationPositionSchema = Schema.Struct({
+  parentCommandId: makeAbbreviationIdSchema('cmd'),
+  operationIndex: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+});
+export type IExternalOperationPosition =
+  typeof ExternalOperationPositionSchema.Type;
+
 /** Actor submissions retain their authenticated identity and complete Node position. */
 export const ActorCommandSchema = Schema.Struct({
   ...commandFields,
@@ -121,11 +128,21 @@ export const EncodedAggregateCommandSchema = Schema.Union([
 
 /** Retained System children can lack a payload when their mapper failed. */
 export const RetainedSystemAggregateCommandSchema = Schema.Union([
-  EncodedSystemAggregateCommandSchema,
   Schema.Struct({
     ...EncodedSystemAggregateCommandSchema.fields,
+    externalOrigin: Schema.optionalKey(ExternalOperationPositionSchema),
+  }),
+  Schema.Struct({
+    ...EncodedSystemAggregateCommandSchema.fields,
+    externalOrigin: Schema.optionalKey(ExternalOperationPositionSchema),
     payload: Schema.Null,
   }),
+]);
+/** Source replay adaptation requires an admitted command with an encoded payload. */
+export const AdmittedEncodedAggregateCommandSchema = Schema.Union([
+  EncodedActorAggregateCommandSchema,
+  EncodedAgentAggregateCommandSchema,
+  RetainedSystemAggregateCommandSchema.members[0],
 ]);
 export const RetainedAggregateCommandSchema = Schema.Union([
   EncodedActorAggregateCommandSchema,
@@ -156,11 +173,21 @@ export const EncodedServiceCommandSchema = Schema.Union([
 
 /** Retained System children can lack a payload when their mapper failed. */
 export const RetainedSystemServiceCommandSchema = Schema.Union([
-  EncodedSystemServiceCommandSchema,
   Schema.Struct({
     ...EncodedSystemServiceCommandSchema.fields,
+    externalOrigin: Schema.optionalKey(ExternalOperationPositionSchema),
+  }),
+  Schema.Struct({
+    ...EncodedSystemServiceCommandSchema.fields,
+    externalOrigin: Schema.optionalKey(ExternalOperationPositionSchema),
     payload: Schema.Null,
   }),
+]);
+/** Source replay adaptation requires an admitted command with an encoded payload. */
+export const AdmittedEncodedServiceCommandSchema = Schema.Union([
+  EncodedActorServiceCommandSchema,
+  EncodedAgentServiceCommandSchema,
+  RetainedSystemServiceCommandSchema.members[0],
 ]);
 export const RetainedServiceCommandSchema = Schema.Union([
   EncodedActorServiceCommandSchema,

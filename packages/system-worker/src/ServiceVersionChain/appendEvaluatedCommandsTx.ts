@@ -105,13 +105,7 @@ export const appendEvaluatedCommandsTx = makeTx(
       previous = operation.operationIndex;
       if (operation.operationName === 'command') continue;
       if (operation.operationName === 'external') {
-        if (emittedCommandIds.has(operation.externalCommandId)) {
-          return yield* makeZerospinError(
-            'service-evaluated-command-operations-invalid',
-          );
-        }
         yield* resolveWorkContract(serviceRelease, operation);
-        emittedCommandIds.add(operation.externalCommandId);
         continue;
       }
       const model = serviceRelease?.models[operation.modelName];

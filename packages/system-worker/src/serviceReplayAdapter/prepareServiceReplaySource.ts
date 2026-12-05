@@ -1,4 +1,4 @@
-import { EncodedServiceCommandSchema } from '@zerospin/core/contracts/CommandSchema';
+import { AdmittedEncodedServiceCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { adaptPayload } from '@zerospin/core/contracts/decodeAndAdaptPayload/adaptPayload/adaptPayload';
 import { decodeAndAdaptPayload } from '@zerospin/core/contracts/decodeAndAdaptPayload/decodeAndAdaptPayload';
 import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
@@ -17,7 +17,7 @@ import * as Schema from 'effect/Schema';
 import { decodeAndValidateActorClaims } from '../ServiceVersionRepo/utils/decodeAndValidateActorClaims.js';
 
 export const ServiceReplaySourceRequestSchema = Schema.Struct({
-  command: EncodedServiceCommandSchema,
+  command: AdmittedEncodedServiceCommandSchema,
   receivingContractVersion: Schema.NullOr(VersionSchema),
   finalizedAt: Schema.Date,
 });

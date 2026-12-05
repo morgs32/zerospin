@@ -1,4 +1,5 @@
 import type { IAggregateSessionLock } from '@zerospin/core/aggregateSession/AggregateSessionLockSchema';
+import type { IExternalOperationPosition } from '@zerospin/core/contracts/CommandSchema';
 import type {
   IReadQuery,
   IReadQueryResult,
@@ -39,7 +40,7 @@ export interface IAggregateVersionRepo {
     IRpcEnvelope<readonly IChainWorkStep[], IZerospinErrorJson>
   >;
   inspectInvocation(
-    externalCommandId: string,
+    position: IExternalOperationPosition,
   ): Promise<
     IRpcEnvelope<
       IInvocationInspection<typeof AggregateExternalContinuationSchema.Type>,

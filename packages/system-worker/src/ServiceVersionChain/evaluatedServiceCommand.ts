@@ -1,5 +1,8 @@
 import { CommandOutcomeSchema } from '@zerospin/core/contracts/CommandOutcomeSchema';
-import { RetainedServiceCommandSchema } from '@zerospin/core/contracts/CommandSchema';
+import {
+  RetainedServiceCommandSchema,
+  type IExternalOperationPosition,
+} from '@zerospin/core/contracts/CommandSchema';
 import { EncodedOperationSchema } from '@zerospin/core/contracts/encodeAppliedOperation';
 import type { IServiceCommand } from '@zerospin/core/contracts/types';
 import { PublicFailureSchema } from '@zerospin/error';
@@ -10,17 +13,14 @@ import * as Struct from 'effect/Struct';
 import * as Tuple from 'effect/Tuple';
 
 import { CommandOperationSchema } from '../commandOperations/commandOperation.js';
-import { PreparedServiceExternalOperationSchema } from '../externalOperations/externalOperation.js';
+import { PreparedExternalOperationSchema } from '../externalOperations/externalOperation.js';
 
 /** One authored order for model mutations, frozen commands and external descriptions. */
 export const EvaluatedServiceOperationSchema = Schema.Union([
   CommandOperationSchema,
   Schema.Struct(Struct.omit(EncodedOperationSchema.fields, ['commandId'])),
   Schema.Struct({
-    ...Struct.omit(PreparedServiceExternalOperationSchema.fields, [
-      'initiatingCommandId',
-      'serviceVersion',
-    ]),
+    ...PreparedExternalOperationSchema.fields,
     operationName: Schema.Literal('external'),
   }),
 ]);
@@ -64,6 +64,8 @@ export type IEvaluatedServiceCommand =
 export const evaluatedServiceCommandShape = {
   serviceIndex: primitives.integer({ primaryKey: true }),
   id: primitives.text(),
+  parentCommandId: primitives.text({ nullable: true }),
+  operationIndex: primitives.integer({ nullable: true }),
   commandName: primitives.text(),
   payload: primitives.text({ nullable: true }),
   contractVersion: primitives.integer(),
@@ -99,9 +101,13 @@ export type IServiceCommandCheckpoint = {
 };
 
 /** Store each variant's provenance in scalar columns; non-applicable columns are SQL null. */
-export function encodeServiceCommandProvenance(command: IServiceCommand) {
+export function encodeServiceCommandProvenance(
+  command: IServiceCommand & { externalOrigin?: IExternalOperationPosition },
+) {
   return {
     kind: command.kind,
+    parentCommandId: command.externalOrigin?.parentCommandId ?? null,
+    operationIndex: command.externalOrigin?.operationIndex ?? null,
     actorName: command.kind === 'actor' ? command.actorName : null,
     actorVersion: command.kind === 'actor' ? command.actorVersion : null,
     claims: command.kind === 'actor' ? command.claims : null,
@@ -137,13 +143,17 @@ export function decodeServiceCommandRow(
     nodeId,
     sessionName,
     pushIndex,
+    parentCommandId,
+    operationIndex,
     ...common
   } = row;
   const inactive =
     row.kind === 'actor'
-      ? { agentName, agentVersion }
+      ? { agentName, agentVersion, parentCommandId, operationIndex }
       : row.kind === 'agent'
         ? {
+            parentCommandId,
+            operationIndex,
             actorName,
             actorVersion,
             claims,
@@ -172,7 +182,9 @@ export function decodeServiceCommandRow(
         }
       : row.kind === 'agent'
         ? { agentName, agentVersion, pushIndex }
-        : {};
+        : parentCommandId === null && operationIndex === null
+          ? {}
+          : { externalOrigin: { parentCommandId, operationIndex } };
   return Schema.decodeUnknownEffect(Schema.Record(Schema.String, Schema.Null))(
     inactive,
   ).pipe(

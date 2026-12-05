@@ -1,3 +1,4 @@
+import type { IExternalOperationPosition } from '@zerospin/core/contracts/CommandSchema';
 import type {
   IReadQuery,
   IReadQueryResult,
@@ -11,10 +12,10 @@ import type { IRpcEnvelope } from '@zerospin/logger';
 import type { RpcTarget } from 'cloudflare:workers';
 
 import type {
-  ServiceExternalContinuationSchema,
-  ServiceInvocation,
   IEnqueueAcknowledgement,
   IInvocationInspection,
+  ServiceExternalContinuationSchema,
+  ServiceInvocation,
 } from '../externalOperations/invocationStorage.js';
 import type { IFanoutDelivery } from '../makeFanoutQueue/makeFanoutQueue.js';
 import type {
@@ -49,7 +50,7 @@ export interface IServiceVersionRepo {
     IRpcEnvelope<readonly IChainWorkStep[], IZerospinErrorJson>
   >;
   inspectInvocation(
-    externalCommandId: string,
+    position: IExternalOperationPosition,
   ): Promise<
     IRpcEnvelope<
       IInvocationInspection<typeof ServiceExternalContinuationSchema.Type>,

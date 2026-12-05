@@ -85,7 +85,7 @@ requirement; external contracts do not guarantee exactly-once provider effects.
    that payload and `failure` from the retained request observation. A usable
    business decline selects success. The pinned AggregateVersionRepo or ServiceVersionRepo records the
    observation before invoking the builder. It stores the ordinary command and
-   submits it to the originating Chain under its stable `externalCommandId`.
+   submits it to the originating Chain with the parent command’s canonical `id` and `operationIndex`. The Chain assigns the child its own canonical `id` on admission.
    For a pinned Service read during `request`, declare the release and permitted
    methods in `serviceApis`, then call the supplied method. Apply model changes
    in the ordinary continuation.

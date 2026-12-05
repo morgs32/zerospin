@@ -94,7 +94,7 @@ sequenceDiagram
   Chain->>Repo: awaitEvaluatedCommand({ serviceIndex })
   Repo-->>Chain: evaluated parent and external operations
   loop Each external continuation and its external descendants
-    Chain->>Repo: inspectInvocation(externalCommandId)
+    Chain->>Repo: inspectInvocation({parentCommandId, operationIndex})
     Chain->>Chain: find admitted continuation by ID
     Chain->>Repo: awaitEvaluatedCommand({ serviceIndex })
   end
@@ -110,7 +110,7 @@ sequenceDiagram
 3. Drive execution through the admitted index and wait on the addressed release.
    - [`executeDirectSystemCommand`](../../../packages/system-worker/src/ServiceChain/executeDirectSystemCommand/executeDirectSystemCommand.ts#L31-L46) — calls `executeCommandsThrough`, obtains the pinned ServiceVersionRepo and calls `awaitEvaluatedCommand`.
 4. Inspect the returned evaluation for external assignments.
-   - [`evaluateForegroundCommand`](../../../packages/system-worker/src/externalOperations/evaluateForegroundCommand.ts#L29-L38) — selects external operations and starts a wait for each frozen ID.
+   - [`evaluateForegroundCommand`](../../../packages/system-worker/src/externalOperations/evaluateForegroundCommand.ts#L29-L38) — selects external operations and waits for each pair of parent command ID and operation index.
 5. Wait for delivery of the exact stored submission. A verified content conflict fails the caller’s wait.
    - [`awaitInvocationDelivery`](../../../packages/system-worker/src/externalOperations/evaluateForegroundCommand.ts#L57-L72) — checks the Chain assignment, the executor’s acknowledged enqueue index and any stored conflict.
 6. Recover the admitted child’s position in the retained suffix or published history.

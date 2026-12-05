@@ -15,6 +15,7 @@ const {
   commands,
   commandOperationOutbox,
   externalOperationOutbox,
+  pendingExternalOperations,
   externalInvocationProgress,
 } = aggregateChainDbConfig.schema;
 
@@ -45,28 +46,34 @@ function readChainWork(
     .from(externalInvocationProgress)
     .where(eq(externalInvocationProgress.aggregateVersion, aggregateVersion))
     .get();
-  const assignments = db
+  const dispatch = db
     .select({
-      externalCommandId: externalOperationOutbox.externalCommandId,
+      parentCommandId: externalOperationOutbox.parentCommandId,
+      operationIndex: externalOperationOutbox.operationIndex,
       enqueueIndex: externalOperationOutbox.enqueueIndex,
       aggregateIndex: externalOperationOutbox.parentAggregateIndex,
-      continuationAdmitted: externalOperationOutbox.continuationAdmitted,
     })
     .from(externalOperationOutbox)
     .where(eq(externalOperationOutbox.aggregateVersion, aggregateVersion))
     .orderBy(externalOperationOutbox.enqueueIndex)
     .all();
-  for (const { continuationAdmitted, ...assignment } of assignments) {
-    if (assignment.enqueueIndex > (progress?.acknowledgedEnqueueIndex ?? 0)) {
-      work.push({
-        ...assignment,
-        step: 'assignment-awaiting-enqueue-acknowledgement',
-      });
-    } else if (!continuationAdmitted) {
-      work.push({
-        ...assignment,
-        step: 'assignment-awaiting-continuation-admission',
-      });
+  for (const row of dispatch) {
+    work.push({ ...row, step: 'assignment-awaiting-enqueue-acknowledgement' });
+  }
+  const pending = db
+    .select({
+      parentCommandId: pendingExternalOperations.parentCommandId,
+      operationIndex: pendingExternalOperations.operationIndex,
+      enqueueIndex: pendingExternalOperations.enqueueIndex,
+      aggregateIndex: pendingExternalOperations.parentAggregateIndex,
+    })
+    .from(pendingExternalOperations)
+    .where(eq(pendingExternalOperations.aggregateVersion, aggregateVersion))
+    .orderBy(pendingExternalOperations.enqueueIndex)
+    .all();
+  for (const row of pending) {
+    if (row.enqueueIndex <= (progress?.acknowledgedEnqueueIndex ?? 0)) {
+      work.push({ ...row, step: 'assignment-awaiting-continuation-admission' });
     }
   }
 
@@ -119,7 +126,9 @@ function readChainWork(
   return {
     work,
     hasExternalAssignments:
-      (progress?.lastEnqueueIndex ?? 0) > 0 || assignments.length > 0,
+      (progress?.lastEnqueueIndex ?? 0) > 0 ||
+      dispatch.length > 0 ||
+      pending.length > 0,
   };
 }
 

@@ -1,5 +1,7 @@
 # Aggregate delivery, history and projection ownership
 
+**External work amendment (MOR-604).** [ADR 033](033-node-to-chain-admission.md#external-continuations) supersedes the pending external row and child identity described below. The parent’s canonical command ID and operation index identify each operation. The pinned VersionRepo retains the first observation, and the originating Chain assigns the child its own canonical ID on admission.
+
 **Backend Agent amendment (2026-11-30).** MOR-536 supersedes this ADR's browser Agent session and observer provisions. Only the selected backend Agent executes. The Agent VersionRepo imports its owner’s resources. AgentWorker initializes the Agent VersionChain and enrolls delivery from the inclusive checkpoint. Its Agent Node starts from selected resources and a verified checkpoint. Browser session tickets authorize Actor connections. [MOR-536](https://linear.app/morganatwork/issue/MOR-536/compile-active-backend-agentworkers-with-vite-and-initialize-their)
 
 **Agent callback amendment — Plan 309 (2026-11-17):** [ADR 029](029-independent-agent-command-callbacks.md) supersedes Agent embedding, selection replay, attempted-wake scheduling and replacement/initialization clauses. Agent projections compute selected deltas from owner history. Stable execution Repos own selected-model tables, pending rule deadlines and pending delivery for the current installation. Other ownership and retention responsibilities remain governing.

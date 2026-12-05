@@ -35,12 +35,12 @@ it('reports the unavailable ServiceVersionRepo alongside a pending enqueue and a
     serviceChainDbConfig.tables.externalOperationOutbox.encodeRow({
       serviceVersion: 2,
       enqueueIndex: 1,
-      externalCommandId: 'cmd_lookup',
+      parentCommandId: 'cmd_lookup',
+      operationIndex: 0,
       externalContractName: 'lookup',
       externalContractVersion: 1,
       payload: {},
       parentServiceIndex: 7,
-      continuationAdmitted: false,
     }),
   );
   db.insert(externalOperationOutbox).values(assignment).run();
@@ -52,7 +52,8 @@ it('reports the unavailable ServiceVersionRepo alongside a pending enqueue and a
   expect(await Effect.runPromise(inspectWork(db, key, 2))).toEqual([
     {
       step: 'assignment-awaiting-enqueue-acknowledgement',
-      externalCommandId: 'cmd_lookup',
+      parentCommandId: 'cmd_lookup',
+      operationIndex: 0,
       enqueueIndex: 1,
       serviceIndex: 7,
     },

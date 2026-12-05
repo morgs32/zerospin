@@ -4,7 +4,6 @@ import {
   makeZerospinError,
   type IAnyError,
 } from '@zerospin/error';
-import type { CuidFactory } from '@zerospin/shapes';
 import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
@@ -62,7 +61,7 @@ export function makeSystemHarness<
 ): Effect.Effect<
   ISystemHarness<SYSTEM>,
   IAnyError,
-  Scope.Scope | CuidFactory | Exclude<REQUIREMENTS, System>
+  Scope.Scope | Exclude<REQUIREMENTS, System>
 >;
 export function makeSystemHarness(
   props: IHarnessOptions<ISystem, never, unknown>,

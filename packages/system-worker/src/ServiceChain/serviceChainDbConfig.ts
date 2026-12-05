@@ -46,6 +46,8 @@ export const serviceChainDbConfig = makeDbConfig({
       shape: {
         id: primitives.text({ unique: true }),
         commandName: primitives.text(),
+        parentCommandId: primitives.text({ nullable: true }),
+        operationIndex: primitives.integer({ nullable: true }),
         payload: primitives.text({ nullable: true }),
         payloadFailure: primitives.json({
           schema: PublicFailureSchema,
@@ -72,6 +74,11 @@ export const serviceChainDbConfig = makeDbConfig({
         }),
       },
       indexes: [
+        {
+          name: 'commands_external_origin',
+          columns: ['parentCommandId', 'operationIndex'],
+          unique: true,
+        },
         {
           name: 'commands_node',
           columns: ['nodeId', 'pushIndex'],
@@ -127,17 +134,36 @@ export const serviceChainDbConfig = makeDbConfig({
         acknowledgedEnqueueIndex: primitives.integer(),
       },
     }),
+    pendingExternalOperations: makeTable({
+      name: 'pendingExternalOperations',
+      shape: {
+        parentCommandId: primitives.id({ abbreviation: 'cmd' }),
+        operationIndex: primitives.integer(),
+        parentServiceIndex: primitives.integer(),
+        serviceVersion: primitives.integer(),
+        externalContractName: primitives.text(),
+        externalContractVersion: primitives.integer(),
+        enqueueIndex: primitives.integer(),
+      },
+      indexes: [
+        {
+          name: 'pending_external_operation',
+          columns: ['parentCommandId', 'operationIndex'],
+          unique: true,
+        },
+      ],
+    }),
     externalOperationOutbox: makeTable({
       name: 'externalOperationOutbox',
       shape: {
         serviceVersion: primitives.integer(),
         enqueueIndex: primitives.integer(),
-        externalCommandId: primitives.id({ abbreviation: 'cmd', unique: true }),
+        parentCommandId: primitives.id({ abbreviation: 'cmd' }),
+        operationIndex: primitives.integer(),
         externalContractName: primitives.text(),
         externalContractVersion: primitives.integer(),
         payload: primitives.json({ schema: Schema.Json }),
         parentServiceIndex: primitives.integer(),
-        continuationAdmitted: primitives.boolean({ defaultValue: false }),
       },
       indexes: [
         {

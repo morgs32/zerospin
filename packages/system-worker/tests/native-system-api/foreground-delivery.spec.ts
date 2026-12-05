@@ -14,10 +14,11 @@ import type {
 } from '../../src/externalOperations/invocationStorage.ts';
 import { makeCallerLifetime } from '../../src/SystemApi/makeCallerLifetime.ts';
 
+const position = { parentCommandId: 'cmd_parent', operationIndex: 0 } as const;
 const submission = {
+  ...position,
   parentServiceIndex: 1,
   command: {
-    id: 'cmd_continuation',
     kind: 'system',
     serviceName: 'reservations',
     serviceVersion: 1,
@@ -88,7 +89,7 @@ it.effect(
         () =>
           Effect.promise(async () => {
             await reading.promise;
-            return { outcome, operations: [] };
+            return { id: 'cmd_parent' as const, outcome, operations: [] };
           }),
         () => Effect.die('Expected no external operations'),
         callerLifetime,
@@ -122,12 +123,12 @@ it.effect(
         code: 'external-continuation-content-conflict',
         message: 'Continuation differs from the admitted command',
         status: null,
-        extra: { externalCommandId: 'cmd_continuation' },
+        extra: { ...position },
       } as const;
       inspection = {
         acknowledgedEnqueueIndex: 2,
         invocation: {
-          externalCommandId: 'cmd_continuation',
+          ...position,
           enqueueIndex: 2,
           status: 'conflict',
           submission,

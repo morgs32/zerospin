@@ -67,8 +67,7 @@ apply its model-data invariant throughout this task.
 Canonical commands have scalar `kind` and applicable fields at the command
 root. Actor submissions require their complete Node tuple. Automatic Agent and
 System commands omit that tuple. An external invocation produces a claims-free
-System continuation with the frozen `externalCommandId`. The pinned version
-repo submits it to the originating Chain with the parent Chain position.
+System continuation. The pinned version repo submits it with the parent command’s canonical `id`, `operationIndex` and parent Chain position. The originating Chain assigns the continuation its own canonical `id` on admission.
 
 ## Administrative execution
 

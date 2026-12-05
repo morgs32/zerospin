@@ -1,15 +1,16 @@
+import type { IExternalOperationPosition } from '@zerospin/core/contracts/CommandSchema';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
-import { eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 
 import {
   awaitInvocationDelivery,
   evaluateForegroundCommand,
 } from '../../externalOperations/evaluateForegroundCommand.js';
+import { externalOperationAt } from '../../externalOperations/externalOperationAt.js';
 import { getServiceVersionRepo } from '../../ServiceVersionRepo/getServiceVersionRepo.js';
 import {
-  type IServiceContinuationHistory,
   readAdmittedExternalContinuation,
+  type IServiceContinuationHistory,
 } from '../admitExternalContinuation.js';
 import { executeCommandsThrough } from '../executeCommandsThrough/executeCommandsThrough.js';
 import { serviceChainDbConfig } from '../serviceChainDbConfig.js';
@@ -49,30 +50,36 @@ export const executeDirectSystemCommand = Effect.fn(
     ).pipe(Effect.flatMap(readRpcEnvelope));
   });
   const settle = Effect.fn(function* (
-    id: `cmd_${string}`,
+    position: IExternalOperationPosition,
     parent: ICommandPosition,
   ) {
-    const { externalOperationOutbox } = serviceChainDbConfig.schema;
+    const { externalOperationOutbox, pendingExternalOperations } =
+      serviceChainDbConfig.schema;
     const repo = yield* getServiceVersionRepo({
       key: { ...props.key, serviceVersion: parent.serviceVersion },
     });
     const submission = yield* awaitInvocationDelivery(
-      () =>
-        props.db
-          .select({
-            enqueueIndex: externalOperationOutbox.enqueueIndex,
-            continuationAdmitted: externalOperationOutbox.continuationAdmitted,
-          })
+      () => {
+        const pending = props.db
+          .select({ enqueueIndex: pendingExternalOperations.enqueueIndex })
+          .from(pendingExternalOperations)
+          .where(externalOperationAt(pendingExternalOperations, position))
+          .get();
+        if (pending) return { ...pending, continuationAdmitted: false };
+        const dispatch = props.db
+          .select({ enqueueIndex: externalOperationOutbox.enqueueIndex })
           .from(externalOperationOutbox)
-          .where(eq(externalOperationOutbox.externalCommandId, id))
-          .get(),
-      Effect.promise(() => repo.inspectInvocation(id)).pipe(
+          .where(externalOperationAt(externalOperationOutbox, position))
+          .get();
+        return dispatch && { ...dispatch, continuationAdmitted: true };
+      },
+      Effect.promise(() => repo.inspectInvocation(position)).pipe(
         Effect.flatMap(readRpcEnvelope),
       ),
     );
     return yield* readAdmittedExternalContinuation(
       props,
-      id,
+      position,
       parent.serviceIndex,
       submission,
     );

@@ -15,6 +15,7 @@ const {
   commands,
   externalInvocationProgress,
   externalOperationOutbox,
+  pendingExternalOperations,
   commandOperationOutbox,
 } = serviceChainDbConfig.schema;
 
@@ -44,32 +45,37 @@ function readChainWork(
     .from(externalInvocationProgress)
     .where(eq(externalInvocationProgress.serviceVersion, serviceVersion))
     .get();
-  const assignments = db
+  const dispatch = db
     .select({
-      externalCommandId: externalOperationOutbox.externalCommandId,
+      parentCommandId: externalOperationOutbox.parentCommandId,
+      operationIndex: externalOperationOutbox.operationIndex,
       enqueueIndex: externalOperationOutbox.enqueueIndex,
       serviceIndex: externalOperationOutbox.parentServiceIndex,
-      continuationAdmitted: externalOperationOutbox.continuationAdmitted,
     })
     .from(externalOperationOutbox)
     .where(eq(externalOperationOutbox.serviceVersion, serviceVersion))
     .orderBy(externalOperationOutbox.enqueueIndex)
     .all();
-  for (const { continuationAdmitted, ...assignment } of assignments) {
-    if (assignment.enqueueIndex > (progress?.acknowledgedEnqueueIndex ?? 0)) {
-      work.push({
-        ...assignment,
-        step: 'assignment-awaiting-enqueue-acknowledgement',
-      });
-    } else if (!continuationAdmitted) {
-      work.push({
-        ...assignment,
-        step: 'assignment-awaiting-continuation-admission',
-      });
+  for (const row of dispatch) {
+    work.push({ ...row, step: 'assignment-awaiting-enqueue-acknowledgement' });
+  }
+  const pending = db
+    .select({
+      parentCommandId: pendingExternalOperations.parentCommandId,
+      operationIndex: pendingExternalOperations.operationIndex,
+      enqueueIndex: pendingExternalOperations.enqueueIndex,
+      serviceIndex: pendingExternalOperations.parentServiceIndex,
+    })
+    .from(pendingExternalOperations)
+    .where(eq(pendingExternalOperations.serviceVersion, serviceVersion))
+    .orderBy(pendingExternalOperations.enqueueIndex)
+    .all();
+  for (const row of pending) {
+    if (row.enqueueIndex <= (progress?.acknowledgedEnqueueIndex ?? 0)) {
+      work.push({ ...row, step: 'assignment-awaiting-continuation-admission' });
     }
   }
 
-  // The frozen delivery remains authoritative after compaction of its parent.
   const operations = db
     .select()
     .from(commandOperationOutbox)

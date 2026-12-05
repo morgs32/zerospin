@@ -63,7 +63,6 @@ const reservation = await Effect.runPromise(
     );
   }).pipe(
     Effect.scoped,
-    Effect.provide(sdk.NanoIdFactory),
     Effect.provide(TestClock.layer()),
   ),
 );
@@ -152,10 +151,7 @@ choose deterministic services deliberately.
 ## Dispose the complete scope and retain proof limits
 
 Keep construction, commands, queries and provider work inside `Effect.scoped`.
-Scope exit closes every database and application Layer. Provide `NanoIdFactory`
-for generated child commands and emitted work. A harness captures its own supplied application
-services; constructing it does not provide those services to sibling Effects
-outside that harness.
+Scope exit closes every database and application Layer. The harness assigns command IDs on admission to each Aggregate or Service. Application services supplied to a harness are available inside that harness.
 
 The harness assumes framework delivery and persistence work. It does not run
 Workers, Durable Objects, Chains, browser sessions, SharedWorkers, Native hosts,

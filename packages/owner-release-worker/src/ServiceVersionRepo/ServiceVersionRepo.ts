@@ -1,3 +1,4 @@
+import type { IExternalOperationPosition } from '@zerospin/core/contracts/CommandSchema';
 import type { IReadQuery } from '@zerospin/core/models/reads/ReadQuerySchema';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import { System } from '@zerospin/core/system/System';
@@ -167,11 +168,9 @@ export class ServiceVersionRepo
     );
   }
 
-  inspectInvocation(externalCommandId: string) {
+  inspectInvocation(position: IExternalOperationPosition) {
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
-      this.#invocations
-        .inspectInvocation(externalCommandId)
-        .pipe(makeWorkerRpcEnvelope),
+      this.#invocations.inspectInvocation(position).pipe(makeWorkerRpcEnvelope),
     );
   }
 

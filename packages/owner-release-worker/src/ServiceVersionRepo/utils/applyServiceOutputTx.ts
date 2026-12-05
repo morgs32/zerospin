@@ -31,7 +31,7 @@ export const applyServiceOutputTx = makeFn(
     }
     if (prepared.kind === 'external') {
       operations.push({
-        ...Struct.omit(prepared.row, ['initiatingCommandId', 'serviceVersion']),
+        ...prepared.row,
         operationName: 'external',
       });
       continue;
