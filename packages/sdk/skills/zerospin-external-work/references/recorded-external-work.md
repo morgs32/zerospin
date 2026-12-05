@@ -165,19 +165,20 @@ The constructor binds an exact browser-safe owner definition, explicit release
 version and completed ordinary contract without actor claims. System construction
 and original preparation require the same owner definition on the completed
 release and the same exact contract object in its `system` map. Aggregate destinations require `aggregateId` in addition to payload.
-The runtime supplies command identity and scalar `kind: 'system'`; an ordinary
+The source runtime supplies scalar `kind: 'system'`. An ordinary
 recorded command keeps that kind even when emitted by a continuation. Source
-Actor claims are never another owner's authority. The source transaction freezes
-complete
-destination commands with its model changes, result and outcome. Source refusal
+Actor claims are never another owner's authority. The source transaction freezes the destination, release, contract and encoded
+payload with its model changes, result and outcome. The receiving Chain assigns
+the destination command ID on first admission. Source refusal
 retains no pending commands.
 
 The source Chain delivers frozen operations independently outside its source
 transaction. It keeps the destination's first finalized `outcome` on the pending
 `commandOperationOutbox` row until settlement. An explicit terminal admission
 refusal is logged with the source position, destination command and refusal
-code before consuming the row. An uncertain admission retries the same frozen
-command ID, which the destination Chain deduplicates.
+code before consuming the row. An uncertain admission retries the same source operation position and frozen
+input. The destination Chain returns the ID and Chain position it assigned on
+first admission after verifying the retained or archived command.
 
 ## Destination outcomes and continuations
 

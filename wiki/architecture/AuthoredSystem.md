@@ -1880,7 +1880,7 @@ Browser-safe `makeCommandOperation` binds an exact `defineAggregate` or
 `defineService` object, an explicit release version and an exact claims-free
 ordinary contract. System composition resolves family/name/version and requires
 that exact contract in the destination release's `system` map; original preparation
-checks the same grant before allocating a child command ID. Portable metadata cannot reconstruct
+freezes ID-less input after checking the same grant. The destination Chain assigns the child ID on first admission. Portable metadata cannot reconstruct
 execution authority. Aggregate destinations require an aggregate instance ID at
 recording. Source changes, encoded result/`outcome` and complete ordered intents
 commit together. Failure retains no successful output or dispatchable work.
@@ -1888,7 +1888,7 @@ commit together. Failure retains no successful output or dispatchable work.
 - [`makeCommandOperation.ts:81-100`](../../packages/core/src/contracts/makeCommandOperation.ts#L81-L100) — requires a canonical owner definition, explicit release version and claims-free ordinary contract of that family.
 - [`makeCommandOperation.ts:133-166`](../../packages/core/src/contracts/makeCommandOperation.ts#L133-L166) — encodes portable destination facts and restores the captured exact owner/contract binding when decoding.
 - [`validateCommandOperations.ts:15-34`](../../packages/core/src/system/make/makeSystem/validateCommandOperations.ts#L15-L34) — resolves each command operation definition to its exact registered owner definition and claims-free ordinary System grant.
-- [`prepareCommandOperation.ts:27-58`](../../packages/core/src/contracts/prepareCommandOperation.ts#L27-L58) — requires the exact destination System grant before allocating and freezing the original System command.
+- [`prepareCommandOperation.ts:27-58`](../../packages/core/src/contracts/prepareCommandOperation.ts#L27-L58) — checks the exact destination System grant and freezes the ID-less command input.
 
 `defineAggregateExternalContract` and `defineServiceExternalContract` own pure
 name/version/payload/response declarations and `.externalOperation`.
@@ -1913,7 +1913,7 @@ VersionChains retain those descriptions as immutable history. AggregateChain and
 ServiceChain deliver assignments to their pinned version repos. Those repos invoke the authored request code.
 
 - [`prepareAggregateOutput.ts:27-55`](../../packages/system-worker/src/AggregateVersionRepo/utils/prepareAggregateOutput.ts#L27-L55) — preserves model positions and prepares command/external descriptions only in original Aggregate execution.
-- [`prepareServiceOutput.ts:26-57`](../../packages/owner-release-worker/src/ServiceVersionRepo/utils/prepareServiceOutput.ts#L26-L57) — omits replay command/external descriptions before identity allocation while preserving Service model positions.
+- [`prepareServiceOutput.ts:26-57`](../../packages/owner-release-worker/src/ServiceVersionRepo/utils/prepareServiceOutput.ts#L26-L57) — omits outgoing command and external descriptions on replay while preserving Service model positions.
 - [`aggregateVersionChainDbConfig.ts`](../../packages/system-worker/src/AggregateVersionChain/aggregateVersionChainDbConfig.ts) — retains complete evaluated `commands` read directly by both Aggregate fanout queues.
 - [`serviceVersionChainDbConfig.ts`](../../packages/system-worker/src/ServiceVersionChain/serviceVersionChainDbConfig.ts) — retains complete Service commands read directly by the logical actor fanout; projection subscriber acknowledgement never deletes logical history; independent Archive acknowledgement permits physical relocation.
 
@@ -1922,8 +1922,8 @@ and frozen external descriptions. `operationName: 'external'` identifies the lat
 model members retain create/update/delete/move. Every member retains its authored
 `operationIndex`; replay removes external emissions without renumbering the remaining
 model positions. Aggregate projections select model members, while AggregateChain
-selects the external command ID, exact contract name/version and frozen payload
-from external members, and records the parent Aggregate index, original release
+selects the exact contract name/version and frozen payload from each external
+member. It records the parent command ID and operation index, parent Aggregate index, original release
 and enqueueIndex in the durable assignment. ServiceChain records the corresponding
 parent Service index. VersionChains retain the parent’s complete evaluated
 command, original release and ordered operations for history and replay.
@@ -2060,8 +2060,8 @@ Committed query reread failures report synchronously and end their subscription,
 fencing execution before React renders terminal UI. [Aggregate command
 lifecycle](./browser/AggregateCommandLifecycle.md) traces the command boundaries.
 
-- [`makeSessionFailureObserver.ts:24-43`](../../packages/browser/src/Node/makeSessionFailureObserver.ts#L24-L43) — recognizes originating command failures, removes their IDs, then reports command origin.
-- [`AggregateNode.ts:673-706`](../../packages/core/src/AggregateNode/AggregateNode.ts#L673-L706) — validates canonical ID against the retained pushIndex and advances only admission progress, retaining unresolved original history.
+- [makeSessionFailureObserver](../../packages/browser/src/Node/makeSessionFailureObserver.ts) — recognizes a failure by Session submission coordinates and command name, removes the marker and reports the failure to the originating Session.
+- [AggregateNode.admitted](../../packages/core/src/AggregateNode/AggregateNode.ts) — binds an acknowledged canonical ID to the original at its private push position, checks any previously learned ID and advances admission progress.
 
 Aggregate and service sessions own a synchronous `release()` transition. Browser factories delegate disposal to it before closing resources: aggregate release clears `state.initialized`, execution progress, and Node state; service release revokes its bound command execution and clears readiness, service identity, progress, and Node state. `onInitialized` subscriptions cancel queued delivery and fence released or replaced initialization. Standalone `stageServiceSessionCommand` uses the selected contract's payload and decoded result types; its browser lifetime binds execution on the session and revokes it on cleanup. Expected preview failures remain returned failures. Escaping JavaScript defects report session origin at the execution boundary and preserve the original throw or rejection; recognized staging refusals report command origin. Acceptance and result decoding remain outside staging reporting.
 
@@ -2151,9 +2151,9 @@ schema 11 and Agent storage retain independent physical models.
 ServiceNode commands retains twelve fields: nodeIndex, id, sessionId, sessionIndex,
 pushIndex, commandName, payload, stagingOutcome, failure, serviceIndex,
 dispositionChainHash and exposedDelta. Plan 276 added sessionId/sessionIndex for
-original submission identity. An original leaves id null and reconstructs its
-canonical ID from the durable nodeId and allocated pushIndex; a final stores id
-and leaves sessionId/sessionIndex null.
+original submission identity. An original retains its private push position and starts with a null `id`.
+A fresh admission acknowledgement or an entitled selected final binds the canonical ID
+assigned by ServiceChain. A final stores that ID and leaves the Session coordinates null.
 Service/Actor/session names and full encoded claims reconstruct from its immutable
 bound definition; contractVersion reconstructs from the exact selected contract.
 New-original admission requires own selected registry membership, matching embedded
@@ -2174,7 +2174,7 @@ The dated Plan 233 review deferred independent verification and preservation
 comparisons; its own record governs their current status.
 
 - [`serviceNodeTables.ts:22-52`](../../packages/core/src/ServiceNode/serviceNodeTables.ts#L22-L52) — declares twelve retained command fields and separate submission/final-ID uniqueness.
-- [`readServiceNodeRecord.ts:13-64`](../../packages/core/src/ServiceNode/readServiceNodeRecord.ts#L13-L64) — reconstructs complete originals, including canonical ID from Node allocation.
+- [readServiceNodeCommand](../../packages/core/src/ServiceNode/readServiceNodeRecord.ts) — reconstructs the original input with its private push position and any learned canonical ID.
 - [`readServiceNodeRecord.ts:67-100`](../../packages/core/src/ServiceNode/readServiceNodeRecord.ts#L67-L100) — validates a final row and maps exposedDelta to wire delta.
 - [`acceptServiceOriginalTx.ts:28-114`](../../packages/core/src/ServiceNode/acceptServiceOriginalTx.ts#L28-L114) — compares the complete original by local submission identity before new allocation and returns its retained coordinates.
 
@@ -2195,7 +2195,7 @@ Node view capture validates full owned input, known coordinates and compact fina
 
 - [`aggregateNodeTables.ts:26-59`](../../packages/core/src/AggregateNode/aggregateNodeTables.ts#L26-L59) — declares thirteen command fields and the original/final identity indexes.
 - [`readAggregateNodeRecord.ts:16-70`](../../packages/core/src/AggregateNode/readAggregateNodeRecord.ts#L16-L70) — validates an original's phase fields and reconstructs the flat Actor command from the stable lock, row claims and Node allocation.
-- [`NodeCommandCoverage.ts:6-29`](../../packages/core/src/Node/NodeCommandCoverage.ts#L6-L29) — defines the five-field retention result and all-null/all-known canonical allocation.
+- [`NodeCommandCoverage.ts:6-29`](../../packages/core/src/Node/NodeCommandCoverage.ts#L6-L29) — defines the five-field retention result and distinguishes proposed submissions from Node-retained originals.
 - [`installAggregateNodeView.ts:61-166`](../../packages/core/src/aggregateSession/installAggregateNodeView.ts#L61-L166) — validates bound identity, captured prefix, local coverage and compact final evidence before replacing resources.
 - [`installAggregateNodeView.ts:168-224`](../../packages/core/src/aggregateSession/installAggregateNodeView.ts#L168-L224) — commits resources, existing local-row resolution, metadata and uncovered-local replay together.
 - [`installServiceNodeView.ts:170-217`](../../packages/core/src/serviceSession/installServiceNodeView.ts#L170-L217) — owns the corresponding Service resource/checkpoint/resolution/replay transaction.
@@ -2922,7 +2922,7 @@ Administrative callers use `api.executeServiceCommand(serviceRelease, input)` or
 from the selected readonly `release.system`; Aggregate input also requires
 `aggregateId`. Preparation validates and freezes ID-less input with exact owner/contract
 versions. AggregateChain or ServiceChain validates fresh admission, allocates the
-shared logical position, derives its canonical ID and retains the admitted command
+next Chain position and ordered UUIDv7 ID, and retains the admitted command
 atomically. Each Effect execution creates another command, including a retry after
 an ambiguous timeout. Canonical business Failure remains in
 `outcome.result`; transport/preparation failures use the Effect failure channel.

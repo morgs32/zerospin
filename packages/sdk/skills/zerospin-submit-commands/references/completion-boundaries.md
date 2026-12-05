@@ -23,7 +23,10 @@ Each recognized result is `{ _tag: 'Failure', failure }` or
 `{ _tag: 'Success', success }`; validation success is void. Staging success returns
 `success.sessionId`, `success.sessionIndex` and `success.stagingOutcome.result`.
 Staging has no canonical command ID. Preserve its Session coordinates for handoff
-recovery. The Node assigns canonical identity transactionally during handoff.
+recovery. Connected Node handoff retains the original with its private push
+position. On first admission, AggregateChain or ServiceChain assigns the canonical
+command ID in the transaction that appends the command. Standalone AggregateNode
+derives its local execution ID from its own Node ID and push position.
 Staging and Node acceptance precede original execution. The addressed owner
 release retains its `outcome` as `{ result: Success | Failure, finalizedAt }`.
 Success carries `success`, Failure carries `failure`, and branch selection uses
@@ -47,8 +50,12 @@ restage the action after an uncertain delivery.
 
 Values typed as `ICommand` or any encoded, admitted, retained, or evaluated command remain commands. Never call these values “receipts” in variables, comments, documentation, or explanations. Use `admittedCommand`, `retainedCommand`, or `evaluatedCommand` as appropriate.
 
-The framework delivers immutable command input and provenance, preserving its ID
-through uncertain attempts. Do not call staging again to retry transport delivery:
+The Session retries handoff with its original `sessionId`, `sessionIndex` and
+immutable input. The connected Node retries the same `nodeId` and `pushIndex`.
+Fresh admission and retry at the latest admitted position return `Admitted`
+with the assigned ID. An older covered position returns `AlreadyAdmitted` and
+can leave the ID unknown until the
+originating Node receives its selected command. Do not call staging again to retry transport delivery:
 that produces a new occurrence. A genuinely new business attempt is a separate
 application decision and may require its own idempotency policy.
 

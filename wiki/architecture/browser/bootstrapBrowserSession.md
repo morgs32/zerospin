@@ -296,20 +296,16 @@ connector's independent attachment and worker-artifact checks.
 - [`makeAggregateReplicaReceiver.ts:189-244`](../../../packages/browser/src/sessionReplica/makeAggregateReplicaReceiver.ts#L189-L244) — checks lifetime, Aggregate/Actor/session identity and admitted claims before invoking the coherent-view installer.
 - [`makeServiceReplicaReceiver.ts:179-241`](../../../packages/browser/src/sessionReplica/makeServiceReplicaReceiver.ts#L179-L241) — enforces the corresponding Service identity/claims sequence before installation and retains the bound identity.
 
-Local staging records an originating sessionId/sessionIndex marker.
-retainOriginatingCommand consumes that marker once when Node allocation becomes
-known, replacing it with the canonical command ID and name. Handoff retries and
-later coherent views cannot recreate consumed notification eligibility.
-makeSessionFailureObserver reports only a matching current origin: it recognizes
-the failure, deletes that canonical marker and then notifies, so a synchronous
-listener cannot report the same failure twice. A successful final also consumes
-the marker. This transient notification state proves neither admission nor
+The Session records the command name under its originating
+`sessionSubmissionKey({ sessionId, sessionIndex })`. `makeSessionFailureObserver`
+uses these coordinates to report an admission rejection to its originating
+Session and to consume a matching final. It removes the marker before publishing
+a recognized execution failure. A successful final also consumes the marker. This transient notification state proves neither admission nor
 execution; the admitted command, retained final and outcome keep their independent
 ownership.
 
 - [`openAggregateSessionReplica.ts:129-133`](../../../packages/browser/src/sessionReplica/openAggregateSessionReplica.ts#L129-L133) — records the originating local submission when handoff first observes it.
-- [`retainOriginatingCommand.ts:5-21`](../../../packages/browser/src/Node/retainOriginatingCommand.ts#L5-L21) — consumes the local submission marker before installing canonical notification eligibility.
-- [`makeSessionFailureObserver.ts:25-60`](../../../packages/browser/src/Node/makeSessionFailureObserver.ts#L25-L60) — recognizes the current originating command, removes its marker before failure publication and consumes successful finals.
+- [makeSessionFailureObserver](../../../packages/browser/src/Node/makeSessionFailureObserver.ts) — recognizes the current originating command, removes its marker before failure publication and consumes successful finals.
 
 ## Recovery of journaled staged commands
 
@@ -473,11 +469,12 @@ from its local submission row and bound definition. `id`, `nodeId`, `nodeIndex`
 and `pushIndex` are flat fields: all are null while allocation is unknown, and
 all are present once the Node allocation is known. Unknown allocation does not
 prove the Node has not retained the input. The retention acknowledgement preserves
-`{ sessionId, sessionIndex, nodeId, nodeIndex, pushIndex }`; those producer
-coordinates determine the canonical ID. Recovery submits the same commands
+`{ sessionId, sessionIndex, nodeId, nodeIndex, pushIndex }`; the connected Node uses the private
+push position to submit the original. The receiving Chain assigns its canonical
+ID on first admission. Recovery submits the same commands
 directly, without a request envelope or a second recovery-command category.
 
-- [`AggregateNodeCommandSchema.ts:13-44`](../../../packages/core/src/AggregateNode/AggregateNodeCommandSchema.ts#L13-L44) — derives immutable Actor content and validates the command's allocation alternatives and derived canonical ID.
+- [`AggregateNodeCommandSchema.ts:13-44`](../../../packages/core/src/AggregateNode/AggregateNodeCommandSchema.ts#L13-L44) — validates immutable Actor content and the Session and Node coordinates known at handoff.
 - [`NodeCommandCoverage.ts:6-31`](../../../packages/core/src/Node/NodeCommandCoverage.ts#L6-L31) — declares the retention acknowledgement and flat unknown/known allocation alternatives.
 - [`assertSameNodeCommand.ts:7-41`](../../../packages/core/src/Node/assertSameNodeCommand.ts#L7-L41) — compares immutable command content and any allocation known to both holders.
 

@@ -106,7 +106,7 @@ sequenceDiagram
 1. ServiceChain starts foreground execution for this direct call.
    - [`ServiceChain.executeDirectSystemCommand`](../../../packages/system-worker/src/ServiceChain/ServiceChain.ts#L909-L920) — supplies fresh admission, the Chain’s execution outbox and published-history reader.
 2. Validate the command and commit its new ID and `serviceIndex` with admission progress.
-   - [`admitDirectSystemServiceCommandTx`](../../../packages/system-worker/src/ServiceChain/admitDirectSystemServiceCommandTx.ts) — derives the ID from the next position and appends the command in one transaction.
+   - [`admitDirectSystemServiceCommandTx`](../../../packages/system-worker/src/ServiceChain/admitDirectSystemServiceCommandTx.ts) — calls `appendServiceCommand` to assign the next ordered UUIDv7 ID and append at the next Service position in one transaction.
 3. Drive execution through the admitted index and wait on the addressed release.
    - [`executeDirectSystemCommand`](../../../packages/system-worker/src/ServiceChain/executeDirectSystemCommand/executeDirectSystemCommand.ts#L31-L46) — calls `executeCommandsThrough`, obtains the pinned ServiceVersionRepo and calls `awaitEvaluatedCommand`.
 4. Inspect the returned evaluation for external assignments.
@@ -127,11 +127,12 @@ Actor input keeps complete encoded claims and the exact Actor name/version.
 Actor sessions bind their retained capabilities and complete identity; Agent Node
 Repos freeze permitted commands and stamp their source Agent identity. ServiceChain
 checks each new command against the exact Actor/Agent version and contract map, or
-the owner release's explicit `system` grant, then requires the exact contract version. Runtime lineage is used for historical replay, not fresh admission. Non-Actor commands
-omit `nodeId`, `sessionName`, `pushIndex` and Actor claims, and cannot use
-claims-bearing contracts. Ordinary Actor producer submissions retain
+the owner release's explicit `system` grant, then requires the exact contract version. Runtime lineage is used for historical replay, not fresh admission. Agent and System commands require claims-free contracts. Each Agent installation
+retains its own private `pushIndex`. Its Chain checkpoint advances when
+`admitFromServiceAgentNode` admits that position. Direct System calls enter
+`executeDirectSystemCommand` without a producer position. Ordinary Actor producer submissions retain
 nonempty Node/session identity, positive push positions and SQL pair uniqueness.
-Non-Node retries compare retained input before consulting current declarations. Node submissions validate their derived ID, frozen producer binding and next push position using `nodeProducers`, independently of historical commands.
+Recorded Chain-to-Chain retries resolve the source operation position and verify its frozen input against the admitted command. Node submissions carry their frozen producer binding and private push position. ServiceChain checks both against `nodeProducers` before a fresh append or retry acknowledgement.
 
 - [`CommandSchema.ts:38-60`](../../../packages/core/src/contracts/CommandSchema.ts#L38-L60) — separates the required Actor Node tuple from flat claims-free Agent/System variants.
 - [`CommandSchema.ts:166-170`](../../../packages/core/src/contracts/CommandSchema.ts#L166-L170) — composes only ordinary Actor/Agent/System variants for ordinary Service ingress.
@@ -162,7 +163,7 @@ or published history. Different content under that ID returns a verified conflic
 
 ## Service retention and focused workflows
 
-ServiceChain is bound to `{ systemId, serviceName }` and stores admitted input/`serviceIndex`, nullable first original `outcome` and complete pending deliveries. It owns no resource graph or retained evaluated-operation history/hash. `ServiceChain.admitFromServiceNode` verifies the binding and derived ID before acknowledging a covered position. A gap reports the next expected position. For fresh positions it validates release admission, rechecks each producer checkpoint and commits all appends and checkpoint advances in one transaction. Each successful submission returns its own `{ id, pushIndex }`. Flat provenance row codecs use SQL null for inactive fields and reconstruct canonical variants with those fields absent. Node/push uniqueness and producer continuity remain separate constraints.
+ServiceChain is bound to `{ systemId, serviceName }` and stores admitted input/`serviceIndex`, nullable first original `outcome` and complete pending deliveries. It owns no resource graph or retained evaluated-operation history/hash. `ServiceChain.admitFromServiceNode` verifies the binding before acknowledging a covered private push position. A gap reports the next expected position. For fresh positions it validates release admission, rechecks each producer checkpoint and commits all appends and checkpoint advances in one transaction. Fresh admission and retry at the latest position return `{ _tag: 'Admitted', id }`. Earlier covered positions return `{ _tag: 'AlreadyAdmitted' }`. The Actor socket returns the corresponding `pushIndex` with each reply. Flat provenance row codecs use SQL null for inactive fields and reconstruct canonical variants with those fields absent. Node/push uniqueness and producer continuity remain separate constraints.
 
 - [`admitFromServiceNodeTx.ts:24-52`](../../../packages/system-worker/src/ServiceChain/admitFromServiceNode/admitFromServiceNodeTx.ts#L24-L41) — rechecks Node checkpoints, appends fresh commands, and returns the submitted positions.
 - [`evaluatedServiceCommand.ts:114-174`](../../../packages/system-worker/src/ServiceVersionChain/evaluatedServiceCommand.ts#L114-L174) — restores concrete provenance branches while rejecting contradictory inactive columns.

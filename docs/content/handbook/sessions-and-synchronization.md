@@ -37,7 +37,7 @@ storage is independent of SQL commit, and a callback failure cannot turn committ
 optimism into rejected staging. Readiness is checked at entry; a later observer
 withdrawing readiness does not reverse a committed command.
 Read `success.stagingOutcome.result` for the typed local program result and
-`success.sessionId` and `success.sessionIndex` for submission identity; canonical ID is allocated during Node handoff. A rejected staging attempt retains no command
+`success.sessionId` and `success.sessionIndex` for submission identity. Connected Nodes retain these coordinates through handoff. A rejected staging attempt retains no command
 or optimistic changes. A page close immediately after successful staging does
 not guarantee Node retention. Unexpected handoff failures follow the terminal
 session-error path.
@@ -64,9 +64,11 @@ ID must agree with both its claims and the storage owner. Reset changes `nodeId`
 so earlier journal entries cannot enter the replacement Node incarnation.
 
 The originating session keeps one row for each of its own commands. Node retention
-coordinates stop repeated handoff without removing its local overlay. The canonical ID follows
-from the retained `nodeId` and `pushIndex`; the session's `sessionId` and
-`sessionIndex` remain its original local submission identity. Handoff and recovery
+coordinates stop repeated handoff without removing its local overlay. The connected Node retries its original `nodeId` and `pushIndex`. AggregateChain or
+ServiceChain assigns the command’s canonical ID on first admission. The Node learns
+it from the fresh acknowledgement or the selected command for that private push
+position. Standalone AggregateNode derives its local execution ID from its own
+`nodeId` and `pushIndex`. Handoff and recovery
 carry the same Node command with flat allocation fields. Null allocation means the
 session has not learned retention, including after a lost reply; it does not prove
 the Node lacks the command. Canonical

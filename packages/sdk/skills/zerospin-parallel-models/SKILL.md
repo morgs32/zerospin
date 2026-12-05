@@ -71,7 +71,7 @@ from `@zerospin/sdk/browser` in its named operations. Aggregate destinations use
 The exact owner definition and claims-free ordinary contract must be registered
 in that destination release of the same System. The
 destination executes its own ordinary command to materialize its models. Original
-source execution freezes the complete destination command; browser staging,
+source execution freezes the ID-less destination command input. Its receiving Chain assigns the ID on first admission. Browser staging,
 optimistic rebasing and materialization validate descriptions without producing
 outbound work or allocating destination command IDs; source replay only
 materializes source models and never allocates or dispatches destination commands.

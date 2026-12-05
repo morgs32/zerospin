@@ -110,12 +110,13 @@ initializes the System.
 
 Port selection uses the explicit `--port` first, then `ZEROSPIN_PORT`; otherwise the development runtime chooses its default. Both configured port forms must be integers from 1 to 65535. `--clean` defaults to false.
 
-Local persistence lives under `.wrangler/zerospin/dev-worker/<encoded-systemId>`. Use `--state-dir <directory>` to change the parent of `<encoded-systemId>`. The project directory supplies `zerospin.config.ts` and development bindings. An explicit `--clean` publishes a fresh history under `.zerospin-histories`, records the histories it replaces, and retires the previous System-owned backend data. The authenticated local session ticket identifies the active history so a returning browser can select fresh storage even if its previous Node database is unreadable. A browser with no previously verified history preserves its original storage. Other Systems, browser profiles and app drafts keep their own data.
+Local persistence lives under `.wrangler/zerospin/dev-worker/<encoded-System-name>`. Use `--state-dir <directory>` to change the parent of `<encoded-System-name>`. The project directory supplies `zerospin.config.ts` and development bindings. An explicit `--clean` publishes a fresh history under `.zerospin-histories`, records the histories it replaces, and retires the previous System-owned backend data. The authenticated local session ticket identifies the active history so a returning browser can select fresh storage even if its previous Node database is unreadable. A browser with no previously verified history preserves its original storage. Other Systems, browser profiles and app drafts keep their own data.
 
-`dev` checks the Worker layout before opening local state. If an earlier
-co-located or split-Worker layout is present, startup refuses the directory,
-including with `--clean`. Select an empty `--state-dir` to start a separate
-history and preserve the original storage and bundles.
+`dev` checks the Worker layout before opening local state. An ordinary start requires the current layout.
+An explicit `--clean` can replace a recorded older layout after the CLI verifies
+the configured System name, generation and complete recorded ancestry. Unrecorded
+System storage and inconsistent histories block replacement. An empty
+`--state-dir` starts a separate history and preserves the original storage and bundles.
 
 Example from a configured project:
 

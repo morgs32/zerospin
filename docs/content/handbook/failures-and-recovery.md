@@ -206,7 +206,7 @@ reporting. Reporting does not change command outcomes.
 
 ## Retry the intended action safely
 
-A disconnected response does not prove the server did nothing. Reuse the retained command identity for server retry/recovery, and inspect its confirmed occurrence, any private failure and authoritative domain state before submitting another irreversible operation. Re-running a command factory can make a new command ID and therefore new work.
+After a lost reply, let the Session repeat handoff at its original Session coordinates and let the connected Node retry the same private push position. Inspect the originating Session’s resolution, any private failure and authoritative domain state before submitting another irreversible operation. Staging again creates a new submission. Reexecuting a direct System call admits a fresh command.
 
 A contract Effect exposes only its successful returned `{ operations, result }` batch. Failed attempts contribute no operations; retry or recovery returns a new complete batch. A later server failure prevents checked child operations from being applied. Result encoding also finishes before operation application. Keep irreversible provider calls in [external contracts](/handbook/external-work), where responses and continuation progress have explicit durable boundaries.
 

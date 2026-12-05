@@ -63,13 +63,13 @@ requirement; external contracts do not guarantee exactly-once provider effects.
    construction and original preparation resolve and check both objects.
    Matching portable names confer no execution authority. Application code never
    supplies destination command IDs, kind or transport. The source Chain
-   delivers the original frozen command with scalar `kind: 'system'` until
+   delivers the frozen ID-less input with scalar `kind: 'system'` until
    durable admission acknowledgement. An ordinary recorded command remains a
    System command even when a continuation emitted it. The source Chain delivers
    operations independently and retains each final destination `outcome`, even
    without a continuation. A terminal admission refusal is retained separately
    and does not invoke a continuation. Destination execution refusal does not
-   rewrite source success. Interrupted delivery reuses the frozen command ID.
+   rewrite source success. Interrupted delivery retries the same source operation position and frozen input. The receiving Chain recovers the canonical ID assigned on first admission.
 4. Declare provider work with browser-safe `defineAggregateExternalContract` or
    `defineServiceExternalContract`, supplying name, version, payload and response
    codec. Declare its exact `.externalOperation` in the

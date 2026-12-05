@@ -108,9 +108,10 @@ Chains. The release Workers host their own Repos and Actor projections.
 `AgentWorker` owns Agent Nodes and their projections. `zerospin deploy`
 publishes versions and promotes traffic in Cloudflare.
 
-State defaults to `.wrangler/zerospin/dev-worker/<encoded-System-name>`. Use
-an empty `--state-dir` if the CLI reports an older Worker layout. That
-preserves the previous history and any saved bundles. With application R2
+State defaults to `.wrangler/zerospin/dev-worker/<encoded-System-name>`. An empty
+`--state-dir` starts a separate history and preserves the previous storage and
+bundles. An explicit clean can replace a recorded older Worker layout after the
+CLI verifies the System and its history ancestry. With application R2
 bindings, `--shared-r2` accepts the other Workers' Wrangler `--persist-to`
 directory. [CLI reference](/reference/cli#local-backend)
 
@@ -230,11 +231,12 @@ The command confirms installation after the endpoint verifies the Instance Worke
 ## Clean disposable local storage
 
 The pre-release policy requires empty affected fixed storage unless a supported
-upgrade path is explicitly approved. For disposable local backend state,
-`zerospin dev --clean` deletes compatible local Durable Object storage
-before serving. If the existing Worker layout is incompatible, select an
-empty `--state-dir` to run with separate state. Shopping exposes cleanup
-through Nx:
+upgrade path is explicitly approved. For explicitly disposable local backend state,
+`zerospin dev --clean` verifies that the current generation and its recorded
+predecessors belong to the configured System, publishes a new generation and
+retires the previous backend storage. This also works for a recorded older Worker
+layout. Unrecorded System storage or inconsistent ancestry blocks replacement.
+An empty `--state-dir` starts separate storage. Shopping exposes cleanup through Nx.
 
 ```sh
 pnpm nx run shopping:zerospin:dev --clean

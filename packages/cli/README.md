@@ -12,11 +12,11 @@ Environment binding lookup stays rooted in the project, retaining Wrangler's
 SystemSpec and initializes the System before the CLI reports readiness.
 Restart `dev` after editing declarations or application Wrangler configuration.
 
-`--state-dir` selects the parent directory for System storage. Startup refuses
-older co-located and split-Worker layouts before opening their state, including
-when you pass `--clean`. Select an empty `--state-dir` to develop alongside
-that state. For a compatible local history, `--clean` retires the current
-System's backend storage. `--shared-r2` links Wrangler's local R2 directory
+`--state-dir` selects the parent directory for System storage. Ordinary startup requires the current Worker layout. With explicit
+`--clean`, the CLI checks the System name and the recorded ancestry of every
+generation before replacing the history, including a recorded older Worker layout.
+Unrecorded storage, a mismatched System or inconsistent ancestry blocks replacement.
+Select an empty `--state-dir` to develop alongside the existing history. `--shared-r2` links Wrangler's local R2 directory
 into the active System history and preserves the shared R2 data through a clean.
 
 After `--clean`, connected browsers use the recorded history replacement on

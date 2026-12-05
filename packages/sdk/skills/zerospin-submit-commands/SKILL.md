@@ -42,13 +42,15 @@ apply its model-data invariant throughout this task.
    retains its `outcome` as `{ result: Success | Failure, finalizedAt }`. Inspect
    `outcome.result._tag`. `finalizedAt` sits outside both result branches. A
    different release's replay outcome describes that release's evaluation.
-4. Let the session deliver and recover retained work under its original command
-   identity. Local Actor drafts have flat identity fields; the Node allocates the
-   required `nodeId`, `sessionName` and `pushIndex` before submitting the command
-   for admission.
-   Stable session/ticket identities remain separate. Admitted commands carry their retained chain positions. Only execution
-   `outcome` or a covering verified snapshot settles optimism, even when no
-   resources changed. Server guards can refuse a locally successful action. Do
+4. Keep the Session coordinates across handoff retries. Connected
+   `AggregateNode.accept` and `ServiceNode.accept` retain the immutable original
+   with the Node's `nodeId`, a new `nodeIndex` and a private `pushIndex`. The
+   receiving AggregateChain or ServiceChain assigns the canonical `id` on first
+   admission. Standalone AggregateNode derives its local execution ID from its
+   own `nodeId` and `pushIndex`. The Node can resolve the original from the
+   selected final, even when no resources changed. The Session reconciles its
+   overlay when it installs the covering Node view. The addressed release’s
+   guards can refuse a locally successful action. Do
    not restage after an uncertain delivery to simulate transport retry.
    Received `exposedDelta` applies authoritative recorded changes. Optimistic
    replay evaluates only unresolved original inputs against the updated baseline;
@@ -98,11 +100,11 @@ accept only ordinary System commands. Inspect `outcome.result._tag`;
 a finalized business rejection remains in `outcome.result`, while API/framework
 failures use the Effect/RPC failure channel. Success remains JSON: use the
 ordinary contract codec and the submitted command’s name/version to decode a
-business value. Direct System retries create new commands; business programs must handle repeated attempts. Recorded commands retain their separate immutable-ID recovery path. The two administrative calls wait for exact admission and evaluation of the
+business value. Direct System retries create new commands; business programs must handle repeated attempts. A recorded delivery retries its frozen input at the same source operation position to recover the receiving Chain’s first assignment. The two administrative calls wait for exact admission and evaluation of the
 original command’s external continuations and their external descendants. A
 verified content conflict fails the wait and preserves the parent outcome. Admission acknowledgements still carry retention and position.
 
 For failure presentation, confirmation, or uncertain delivery, read
 [completion boundaries](references/completion-boundaries.md).
 
-During `onWake`, `yield* stageCommand(commandRef, payload)` runs the granted ordinary contract locally using the Agent’s identity and its exact owner binding. The typed local result and optimistic model changes are available inside the transaction. The owner performs authoritative execution and dispatches external requests. Confirmation of the original command ID retires its optimism even if the exposed delta is empty.
+During `onWake`, `yield* stageCommand(commandRef, payload)` runs the granted ordinary contract locally using the Agent’s identity and its exact owner binding. The typed local result and optimistic model changes are available inside the transaction. The owner performs authoritative execution and dispatches external requests. The Agent installation retains each prediction by private push position. Its selected history retires the matching prediction even when the exposed delta is empty.
