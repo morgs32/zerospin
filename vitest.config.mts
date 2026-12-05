@@ -45,6 +45,7 @@ export default defineConfig(props => {
               'packages/core/tests/*.spec.ts',
               'packages/error/tests/*.spec.ts',
               'packages/browser/tests/*.spec.ts',
+              'packages/native/tests/*.spec.ts',
               'packages/media-library/tests/*.spec.ts',
               'packages/cli/tests/*.spec.ts',
               'packages/react/tests/*.spec.tsx',

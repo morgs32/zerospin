@@ -27,6 +27,7 @@ export const openPersistentAggregateReplica = Effect.fn(
 )(function* (props: {
   sessionDefinition: IAnyAggregateSessionDefinition;
   claims: Readonly<Record<string, unknown>>;
+  storageVersion: 11 | 12;
   owner: Pick<IAggregateNativeNodeOwner, 'node' | 'definition' | 'key'>;
   signal: AbortSignal;
 }) {
@@ -68,7 +69,7 @@ export const openPersistentAggregateReplica = Effect.fn(
   const tables = db.values<[string]>(
     sql`SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'`,
   );
-  if (tables.length > 0 && version !== 11) {
+  if (tables.length > 0 && version !== props.storageVersion) {
     return yield* Effect.fail(
       makeZerospinError('native-session-storage-reset-required'),
     );
@@ -100,7 +101,7 @@ export const openPersistentAggregateReplica = Effect.fn(
         );
   yield* provisionDb({ db, definition: dbConfig.definition });
   if (tables.length === 0) {
-    db.run(sql`PRAGMA user_version = 11`);
+    db.run(sql.raw(`PRAGMA user_version = ${props.storageVersion}`));
   }
   const readPending = makeAggregatePendingReader({ db });
   return {

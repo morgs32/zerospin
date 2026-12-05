@@ -40,7 +40,8 @@
     {
       "files": [
         "examples/tic-tac-toe/tests/**/*.ts",
-        "packages/core/tests/**/*.ts"
+        "packages/core/tests/**/*.ts",
+        "packages/native/tests/**/*.ts"
       ],
       "rules": {
         "eslint/no-restricted-imports": [

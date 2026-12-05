@@ -21,6 +21,7 @@ import * as Effect from 'effect/Effect';
 import type { IAggregateNativeConfiguration } from './decodeAggregateNativeSessionInputs.ts';
 import { makeNativeNodeDb } from './makeNativeNodeDb.ts';
 import { openNativeSqlite } from './openNativeSqlite.ts';
+import { preflightConnectedNativeStorage } from './preflightConnectedNativeStorage.ts';
 
 /** The Swift executor's directory lease owns this Node file and its finite SQL drain. */
 export const openAggregateNativeNodeOwner = Effect.fn(
@@ -39,6 +40,7 @@ export const openAggregateNativeNodeOwner = Effect.fn(
   );
   const key = yield* Effect.promise(() => sessionKey(definition.identity));
   if (signal.aborted) return yield* Effect.interrupt;
+  yield* Effect.promise(() => preflightConnectedNativeStorage(key));
   const client = yield* Effect.acquireRelease(
     Effect.sync(() => openNativeSqlite(`node_${key}`)),
     owned => Effect.sync(() => owned.sqlite3.close(owned.db)),
@@ -160,7 +162,7 @@ export const openAggregateNativeNodeOwner = Effect.fn(
   };
   yield* Effect.addFinalizer(() => Effect.promise(close));
   if (signal.aborted) return yield* Effect.interrupt;
-  yield* Effect.promise(() => node.initialize());
+  yield* Effect.promise(() => node.initializeConnectedStorage());
   const initial = yield* Effect.promise(() => node.snapshot());
   if (!hasAggregateNodeCheckpoint(initial.metadata)) {
     if (initial.nodeIndex !== 0 || initial.pushIndex !== 0) {

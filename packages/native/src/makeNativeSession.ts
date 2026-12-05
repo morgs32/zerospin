@@ -2,7 +2,6 @@ import { receiveCommandRows } from '@zerospin/browser/AggregateNode/receiveComma
 import { makeSessionLifecycle } from '@zerospin/browser/makeSessionLifecycle';
 import { makeNodeCommandInterests } from '@zerospin/browser/Node/makeNodeCommandInterests';
 import { makeSessionFailureObserver } from '@zerospin/browser/Node/makeSessionFailureObserver';
-import { retainOriginatingCommand } from '@zerospin/browser/Node/retainOriginatingCommand';
 import { makeOutboxSubscriber } from '@zerospin/browser/outbox/makeOutboxSubscriber';
 import { makeSessionCommandHandoff } from '@zerospin/browser/outbox/makeSessionCommandHandoff';
 import {
@@ -31,6 +30,7 @@ import {
 } from './decodeAggregateNativeSessionInputs.ts';
 import { openAggregateNativeNodeOwner } from './openAggregateNativeNodeOwner.ts';
 import { openPersistentAggregateReplica } from './openPersistentAggregateReplica.ts';
+import { connectedNativeReplicaVersion } from './preflightConnectedNativeStorage.ts';
 
 /** One session lifetime owns both files, transport and handoff; Swift owns the directory lease. */
 export async function makeNativeSession(props: {
@@ -109,6 +109,7 @@ export async function makeNativeSession(props: {
         });
         const replica = yield* openPersistentAggregateReplica({
           sessionDefinition,
+          storageVersion: connectedNativeReplicaVersion,
           claims,
           owner,
           signal,
@@ -266,12 +267,6 @@ export async function makeNativeSession(props: {
             }),
             row.commandName,
           );
-          retainOriginatingCommand(originatingCommands, {
-            sessionId: replica.sessionId,
-            sessionIndex: row.sessionIndex,
-            nodeId: row.nodeId,
-            pushIndex: row.pushIndex,
-          });
         }
         interests.add(recoveryRequests());
         yield* Effect.promise(initializeProjection);
