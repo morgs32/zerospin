@@ -248,11 +248,19 @@ it('keeps a pending hosted cutover’s dependencies executable and rejects a ret
       success: { status: 'retired' },
     });
     const retry = { attemptId: crypto.randomUUID(), acceptanceOrder: 2 };
-    const before = Array.from(state.storage.kv.list());
-    await expect(
-      execute({ ...retry, action: 'inspect', ...candidate }),
-    ).rejects.toThrow(/requires retired Service reservations@1/);
-    expect(Array.from(state.storage.kv.list())).toEqual(before);
+    const before = await execute({ action: 'read' });
+    const failure = await execute({
+      ...retry,
+      action: 'inspect',
+      ...candidate,
+    });
+    expect(failure).toMatchObject({
+      status: 'complete',
+      outcome: 'failed',
+      reason: expect.stringMatching(/requires retired Service reservations@1/),
+    });
+    expect(await execute({ ...retry, action: 'receipt' })).toEqual(failure);
+    expect(await execute({ action: 'read' })).toEqual(before);
   });
 });
 

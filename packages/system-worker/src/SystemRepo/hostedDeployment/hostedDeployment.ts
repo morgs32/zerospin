@@ -351,7 +351,6 @@ export async function hostedDeployment(props: {
       command.spec,
       command.modules.map(m => m.release),
     );
-    Effect.runSync(checkExecutableReleaseDependencies(command.spec, kv));
     const pinned = readHostedPins(kv, command.spec.hash);
     const changedOwner = readRetainedHostedOwners(kv).find(old => {
       return command.modules.some(
@@ -363,7 +362,10 @@ export async function hostedDeployment(props: {
       pinned.length > 0 && !matchesPinnedBuilds(command.modules, pinned);
     const { retained } = Effect.runSync(readAcceptedSystemSpecs(db));
     const compatibility = Effect.runSync(
-      checkSystemSpecCompatibility(command.spec, retained).pipe(
+      checkExecutableReleaseDependencies(command.spec, kv).pipe(
+        Effect.andThen(() =>
+          checkSystemSpecCompatibility(command.spec, retained),
+        ),
         Effect.andThen(() =>
           checkAgentSelections(
             command.spec,
@@ -381,7 +383,10 @@ export async function hostedDeployment(props: {
       reason =
         'The submitted executables differ from the accepted pins for this SystemSpec.';
     } else if (Result.isFailure(compatibility)) {
-      if (compatibility.failure.code !== 'system-spec-version-mismatch') {
+      if (
+        compatibility.failure.code !== 'system-spec-version-mismatch' &&
+        compatibility.failure.code !== 'owner-release-retired'
+      ) {
         throw compatibility.failure;
       }
       reason = compatibility.failure.message;
