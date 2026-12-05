@@ -214,6 +214,120 @@ async function alarm() {
   );
 }
 
+it('orders recorded, Node, Agent, direct and external admissions across both Aggregate releases', async () => {
+  const chain = source();
+  const address = {
+    aggregateName: ownerKey.aggregateName,
+    aggregateId: ownerKey.aggregateId,
+  };
+  const recorded = {
+    source: { ...address, systemId: ownerKey.systemId },
+    position: { sourceIndex: 1, operationIndex: 0 },
+    command: {
+      ...address,
+      aggregateVersion: 1,
+      kind: 'system' as const,
+      commandName: 'changeAggregateReservation',
+      contractVersion: 1,
+      payload: JSON.stringify({
+        reservationId: 'arv_wake',
+        expiresAt: now + 1_000,
+        action: 'create',
+      }),
+    },
+  };
+  const first = (await chain.admitFromAggregateChain(recorded)).result;
+  if (first._tag === 'Failure') throw new Error(first.failure.message);
+  expect(first.success.destinationIndex).toBe(1);
+  expect((await chain.executeCommandsThrough(1)).result._tag).toBe('Success');
+  await initialize();
+
+  const binding = {
+    aggregateVersion: 2,
+    sessionName: 'viewer',
+    nodeId: 'node_ordering',
+    actorName: 'viewer',
+    actorVersion: 1,
+    claims: { userId: 'one', aggregateId: ownerKey.aggregateId },
+  };
+  expect(
+    (await chain.registerNode({ ...binding, create: true })).result,
+  ).toEqual({ _tag: 'Success', success: true });
+  const original = {
+    ...address,
+    ...binding,
+    kind: 'actor' as const,
+    commandName: 'receiveCommand',
+    contractVersion: 1,
+    payload: '{}',
+    pushIndex: 1,
+  };
+  const fromNode = (
+    await chain.admitFromAggregateNode({ commands: [original] })
+  ).result;
+  if (fromNode._tag === 'Failure') throw new Error(fromNode.failure.message);
+
+  vi.mocked(Date.now).mockReturnValue(now + 1_000);
+  expect(await alarm()).toBe(true);
+  await expect
+    .poll(
+      async () =>
+        (await chain.getAggregateCommand({ aggregateIndex: 3 })).result,
+    )
+    .toMatchObject({ success: { kind: 'agent' } });
+  expect(
+    (
+      await chain.executeDirectSystemCommand({
+        command: {
+          ...address,
+          aggregateVersion: 2,
+          kind: 'system',
+          commandName: 'requestProbe',
+          contractVersion: 1,
+          payload: JSON.stringify({ reservationId: 'rsv_provider' }),
+        },
+      })
+    ).result,
+  ).toMatchObject({ success: { result: { _tag: 'Success' } } });
+  expect((await chain.admitFromAggregateChain(recorded)).result).toEqual(first);
+  expect(
+    (await chain.admitFromAggregateNode({ commands: [original] })).result,
+  ).toEqual(fromNode);
+
+  const rows = [];
+  for (const aggregateIndex of [1, 2, 3, 4, 5]) {
+    const { result } = await chain.getAggregateCommand({ aggregateIndex });
+    if (result._tag === 'Failure' || result.success === null) {
+      expect.fail('Missing admitted command at ' + aggregateIndex);
+    }
+    rows.push(result.success);
+  }
+  expect(
+    rows.map(row => [row.aggregateVersion, row.kind, row.commandName]),
+  ).toEqual([
+    [1, 'system', 'changeAggregateReservation'],
+    [2, 'actor', 'receiveCommand'],
+    [1, 'agent', 'expireAggregateReservation'],
+    [2, 'system', 'requestProbe'],
+    [2, 'system', 'recordAggregateProbe'],
+  ]);
+  const ids = rows.map(row => row.id);
+  for (const id of ids) {
+    expect(id).toMatch(
+      /^cmd_agent-account_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u,
+    );
+  }
+  expect(ids).toEqual([...new Set(ids)].sort());
+  expect(first.success.id).toBe(ids[0]);
+  expect(fromNode.success).toEqual([{ _tag: 'Admitted', id: ids[1] }]);
+  expect(rows[4]).toMatchObject({
+    externalOrigin: { parentCommandId: ids[3], operationIndex: 0 },
+  });
+  expect(
+    (await chain.getAggregateCommand({ aggregateIndex: 6 })).result,
+  ).toEqual({ _tag: 'Success', success: null });
+}, 20_000);
+
 it('installs the imported owner checkpoint and delivers only its evaluated suffix', async () => {
   // Both retained owner releases must enroll before AggregateChain compacts its 64-command window.
   const secondOwner = await Effect.runPromise(

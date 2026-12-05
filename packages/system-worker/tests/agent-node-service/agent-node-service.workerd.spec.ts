@@ -401,6 +401,120 @@ it('applies structured selection changes to the Agent view and wake schedule', a
   });
 });
 
+it('orders recorded, Node, Agent, direct and external admissions across both Service releases', async () => {
+  const chain = source();
+  const address = { serviceName: ownerKey.serviceName };
+  const recorded = {
+    source: { ...address, systemId: ownerKey.systemId },
+    position: { sourceIndex: 1, operationIndex: 0 },
+    command: {
+      ...address,
+      serviceVersion: 1,
+      kind: 'system' as const,
+      commandName: 'changeServiceReservation',
+      contractVersion: 1,
+      payload: JSON.stringify({
+        reservationId: 'arv_wake',
+        expiresAt: now + 1_000,
+        action: 'create',
+      }),
+    },
+  };
+  const first = (await chain.admitFromServiceChain(recorded)).result;
+  if (first._tag === 'Failure') throw new Error(first.failure.message);
+  expect(first.success.destinationIndex).toBe(1);
+  expect((await chain.executeCommandsThrough(1)).result._tag).toBe('Success');
+  await initialize();
+
+  const binding = {
+    serviceVersion: 2,
+    sessionName: 'operator',
+    nodeId: 'node_ordering',
+    actorName: 'operator',
+    actorVersion: 1,
+    claims: { userId: 'one', department: 'billing' },
+  };
+  expect(
+    (await chain.registerNode({ ...binding, create: true })).result,
+  ).toEqual({ _tag: 'Success', success: true });
+  const original = {
+    ...address,
+    ...binding,
+    kind: 'actor' as const,
+    commandName: 'createReservation',
+    contractVersion: 1,
+    payload: JSON.stringify({ reservationId: 'rsv_tab', expiresAt: 60_000 }),
+    pushIndex: 1,
+  };
+  const fromNode = (await chain.admitFromServiceNode({ commands: [original] }))
+    .result;
+  if (fromNode._tag === 'Failure') throw new Error(fromNode.failure.message);
+
+  vi.mocked(Date.now).mockReturnValue(now + 1_000);
+  expect(await alarm()).toBe(true);
+  await expect
+    .poll(
+      async () => (await chain.getServiceCommand({ serviceIndex: 3 })).result,
+    )
+    .toMatchObject({ success: { kind: 'agent' } });
+  expect(
+    (
+      await chain.executeDirectSystemCommand({
+        command: {
+          ...address,
+          serviceVersion: 2,
+          kind: 'system',
+          commandName: 'performReservationWork',
+          contractVersion: 1,
+          payload: JSON.stringify({
+            reservationId: 'rsv_provider',
+            expiresAt: 60_000,
+            mode: 'success',
+          }),
+        },
+      })
+    ).result,
+  ).toMatchObject({ success: { result: { _tag: 'Success' } } });
+  expect((await chain.admitFromServiceChain(recorded)).result).toEqual(first);
+  expect(
+    (await chain.admitFromServiceNode({ commands: [original] })).result,
+  ).toEqual(fromNode);
+
+  const rows = [];
+  for (const serviceIndex of [1, 2, 3, 4, 5]) {
+    const { result } = await chain.getServiceCommand({ serviceIndex });
+    if (result._tag === 'Failure' || result.success === null) {
+      expect.fail('Missing admitted command at ' + serviceIndex);
+    }
+    rows.push(result.success);
+  }
+  expect(
+    rows.map(row => [row.serviceVersion, row.kind, row.commandName]),
+  ).toEqual([
+    [1, 'system', 'changeServiceReservation'],
+    [2, 'actor', 'createReservation'],
+    [1, 'agent', 'expireServiceReservation'],
+    [2, 'system', 'performReservationWork'],
+    [2, 'system', 'recordReservationObservation'],
+  ]);
+  const ids = rows.map(row => row.id);
+  for (const id of ids) {
+    expect(id).toMatch(
+      /^cmd_agent-reservations_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u,
+    );
+  }
+  expect(ids).toEqual([...new Set(ids)].sort());
+  expect(first.success.id).toBe(ids[0]);
+  expect(fromNode.success).toEqual([{ _tag: 'Admitted', id: ids[1] }]);
+  expect(rows[4]).toMatchObject({
+    externalOrigin: { parentCommandId: ids[3], operationIndex: 1 },
+  });
+  expect((await chain.getServiceCommand({ serviceIndex: 6 })).result).toEqual({
+    _tag: 'Success',
+    success: null,
+  });
+}, 20_000);
+
 it('restores the 10:00 wake after a 9:59 recovery hold and admits the Service Agent command', async () => {
   const ten = Date.UTC(2030, 0, 1, 10);
   const nineFiftyNine = ten - 60_000;
