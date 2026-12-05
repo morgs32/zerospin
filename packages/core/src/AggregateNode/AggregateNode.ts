@@ -990,6 +990,7 @@ export class AggregateNode {
           row,
           metadata.nodeId,
           this.definition,
+          this.standalone !== undefined,
         );
         const command = await execute(
           {

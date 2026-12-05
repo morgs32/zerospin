@@ -2090,7 +2090,23 @@ describe('Standalone authoritative execution controls', () => {
               },
             }),
           );
-          if (corruption !== 'projection') {
+          if (corruption === 'id') {
+            yield* Effect.promise(() =>
+              db.update(aggregateNodeCommands).set(invalidOriginalFields.id),
+            );
+            yield* Effect.promise(() =>
+              expect(
+                attachment.node.executeNext(
+                  async () => {
+                    throw new Error(
+                      'Execution received a malformed Standalone original',
+                    );
+                  },
+                  { manual: true },
+                ),
+              ).rejects.toMatchObject({ code: 'node-command-input-missing' }),
+            );
+          } else if (corruption !== 'projection') {
             // Resolved originals remain retained and must still be audited.
             yield* original.pushProgram(attachment.boundNodeId);
           }
@@ -2099,7 +2115,7 @@ describe('Standalone authoritative execution controls', () => {
             await original.closeStorage();
             if (corruption === 'projection') {
               failProjection = true;
-            } else {
+            } else if (corruption !== 'id') {
               await db
                 .update(aggregateNodeCommands)
                 .set(invalidOriginalFields[corruption])
