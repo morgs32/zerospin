@@ -5,6 +5,8 @@ import {
   getOwnerReleaseBindingName,
   getOwnerReleaseWorkerName,
   OWNER_RELEASE_BINDING_PREFIX,
+  SYSTEM_WORKER_STORAGE_LAYOUT,
+  systemWorkerStorageLayoutMismatch,
   OwnerReleaseDeclarationSchema,
   OwnerReleaseIdentitySchema,
   type IOwnerReleaseIdentity,
@@ -29,7 +31,7 @@ import type { IWranglerDeploymentWorkspace } from './deploymentTypes.js';
 import { openRemoteWorkerBinding } from './openRemoteWorkerBinding.js';
 import { readWorkerDeployment } from './readWorkerDeployment.js';
 import {
-  hasCurrentSystemWorkerStorageLayout,
+  readSystemWorkerStorageLayoutBinding,
   readWorkerVersion,
   type IWorkerVersionBinding,
 } from './readWorkerVersionBindings.js';
@@ -404,8 +406,14 @@ export const prepareOwnerReleaseBindings = makeFn(
   systemId: string,
   acceptedPins: ReadonlyMap<string, IOwnerReleaseIdentity>,
 ) {
+  const layout = readSystemWorkerStorageLayoutBinding(originalBindings);
+  if (layout !== SYSTEM_WORKER_STORAGE_LAYOUT) {
+    return yield* systemWorkerStorageLayoutMismatch(
+      'Deployed SystemWorker',
+      layout,
+    );
+  }
   if (
-    !hasCurrentSystemWorkerStorageLayout(originalBindings) ||
     originalBindings.some(
       binding =>
         binding.type === 'durable_object_namespace' &&

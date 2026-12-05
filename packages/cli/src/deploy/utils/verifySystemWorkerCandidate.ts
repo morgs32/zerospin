@@ -3,6 +3,7 @@ import {
   getOwnerReleaseBindingName,
   getOwnerReleaseWorkerName,
   SYSTEM_WORKER_STORAGE_LAYOUT,
+  systemWorkerStorageLayoutMismatch,
   type IOwnerReleaseIdentity,
 } from '@zerospin/core/system/ownerReleaseDeployment';
 import { makeZerospinError } from '@zerospin/error';
@@ -71,7 +72,10 @@ export const verifySystemWorkerCandidate = Effect.fn(
     });
   }
   if (preflight.storageLayout !== SYSTEM_WORKER_STORAGE_LAYOUT) {
-    return yield* makeZerospinError('external-invocation-storage-incompatible');
+    return yield* systemWorkerStorageLayoutMismatch(
+      `SystemWorker version ${candidate.versionId}`,
+      preflight.storageLayout,
+    );
   }
   const servingSpec = yield* systemApi.makeSystemSpec();
   const compiledPins = yield* listOwnerReleasePins(

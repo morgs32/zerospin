@@ -1,11 +1,23 @@
+import { makeZerospinError } from '@zerospin/error';
 import * as Schema from 'effect/Schema';
 
 import { ReleaseSpecSchema } from '../declaration/ReleaseSpecSchemas.ts';
 import { VersionSchema } from '../declaration/VersionSchema.ts';
 import { sha256 } from '../utils/sha256.ts';
 
-/** Fixed storage for pinned external invocations and their original continuation commands. */
-export const SYSTEM_WORKER_STORAGE_LAYOUT = 'pinned-external-invocations-v4';
+/** Fixed storage for receiving Chain command identity and lifetime producer assignments. */
+export const SYSTEM_WORKER_STORAGE_LAYOUT = 'chain-assigned-command-ids-v1';
+export function systemWorkerStorageLayoutMismatch(
+  source: string,
+  observed: unknown,
+) {
+  const layout = typeof observed === 'string' ? observed : 'no layout marker';
+  return makeZerospinError({
+    code: 'system-worker-storage-layout-incompatible',
+    message: `SystemWorker storage requires ${SYSTEM_WORKER_STORAGE_LAYOUT}. ${source} reported ${layout}.`,
+  });
+}
+
 export const OWNER_RELEASE_BINDING_PREFIX = 'ZEROSPIN_RELEASE_';
 export const VERIFY_OWNER_RELEASE_BINDING_PATH =
   '/__zerospin/verify-owner-release-binding';

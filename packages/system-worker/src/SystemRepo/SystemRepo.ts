@@ -11,6 +11,7 @@ import {
   OwnerReleaseIdentitySchema,
   OwnerReleaseSchema,
   SYSTEM_WORKER_STORAGE_LAYOUT,
+  systemWorkerStorageLayoutMismatch,
   type IOwnerRelease,
   type IOwnerReleaseIdentity,
 } from '@zerospin/core/system/ownerReleaseDeployment';
@@ -213,24 +214,21 @@ function catalogHasNoOwners(
 }
 
 /** Retained owners can provision their first Chain between preflight and promotion. */
-function hasCurrentSystemWorkerStorage(
+function readSystemWorkerStorageLayout(
   db: Parameters<typeof preflightAcceptedSystemSpec>[0]['db'],
   storage: DurableObjectStorage,
 ) {
-  if (
-    storage.kv.get(SYSTEM_WORKER_STORAGE_LAYOUT_KEY) ===
-      SYSTEM_WORKER_STORAGE_LAYOUT ||
-    !hasRetainedCatalogRows(db)
-  )
-    return true;
+  const stored = storage.kv.get<string>(SYSTEM_WORKER_STORAGE_LAYOUT_KEY);
+  if (stored === SYSTEM_WORKER_STORAGE_LAYOUT || !hasRetainedCatalogRows(db))
+    return SYSTEM_WORKER_STORAGE_LAYOUT;
   const { repos } = systemRepoDbConfig.schema;
-  return (
+  const empty =
     db.get(sql`SELECT 1 FROM ${repos} WHERE repoType IN
     ('AggregateChain', 'ServiceChain', 'AggregateAgentNodeRepo', 'ServiceAgentNodeRepo',
      'AggregateVersionRepo', 'AggregateVersionChain', 'AggregateVersionArchive',
      'ServiceVersionRepo', 'ServiceVersionChain', 'ServiceVersionArchive') LIMIT 1`) ===
-      undefined && catalogHasNoOwners(db)
-  );
+      undefined && catalogHasNoOwners(db);
+  return empty ? SYSTEM_WORKER_STORAGE_LAYOUT : (stored ?? null);
 }
 
 /** Prior owners can create materializations until cutover, even without a current actor registration. */
@@ -328,13 +326,14 @@ const SystemRepoBase: ReturnType<
               makeZerospinError('actor-user-projection-storage-reset-required'),
             ),
       ),
-      Effect.andThen(() =>
-        hasCurrentSystemWorkerStorage(db, storage)
+      Effect.andThen(() => {
+        const layout = readSystemWorkerStorageLayout(db, storage);
+        return layout === SYSTEM_WORKER_STORAGE_LAYOUT
           ? Effect.void
           : Effect.fail(
-              makeZerospinError('external-invocation-storage-incompatible'),
-            ),
-      ),
+              systemWorkerStorageLayoutMismatch('SystemRepo', layout),
+            );
+      }),
       Effect.andThen(
         preflightAcceptedSystemSpec({
           db,
@@ -902,12 +901,9 @@ export class SystemRepo extends SystemRepoBase {
               'The serving SystemRepo lacks archive-backed Aggregate history storage.',
           });
         }
-        if (!hasCurrentSystemWorkerStorage(db, ctx.storage)) {
-          return yield* makeZerospinError({
-            code: 'external-invocation-storage-incompatible',
-            message:
-              'Pinned external invocations require a compatible Chain and release storage layout. The retained owner releases or registered Repos use an earlier layout.',
-          });
+        const layout = readSystemWorkerStorageLayout(db, ctx.storage);
+        if (layout !== SYSTEM_WORKER_STORAGE_LAYOUT) {
+          return yield* systemWorkerStorageLayoutMismatch('SystemRepo', layout);
         }
         if (
           !hasUserBoundActorStorage(
@@ -975,9 +971,7 @@ export class SystemRepo extends SystemRepoBase {
   }
 
   async getSystemWorkerStorageLayout() {
-    return hasCurrentSystemWorkerStorage(this.db, this.ctx.storage)
-      ? SYSTEM_WORKER_STORAGE_LAYOUT
-      : null;
+    return readSystemWorkerStorageLayout(this.db, this.ctx.storage);
   }
 
   /** Newly created Aggregates resolve automatic Agents from the serving SystemRepo. */

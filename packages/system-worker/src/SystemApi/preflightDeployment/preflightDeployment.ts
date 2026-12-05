@@ -1,4 +1,7 @@
-import { SYSTEM_WORKER_STORAGE_LAYOUT } from '@zerospin/core/system/ownerReleaseDeployment';
+import {
+  SYSTEM_WORKER_STORAGE_LAYOUT,
+  systemWorkerStorageLayoutMismatch,
+} from '@zerospin/core/system/ownerReleaseDeployment';
 import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { ensureZerospinError, makeZerospinError } from '@zerospin/error';
@@ -86,12 +89,12 @@ export const preflightDeployment = rpcMethod({
     }
     const storageLayout = yield* Effect.tryPromise({
       try: () => repo.getSystemWorkerStorageLayout(),
-      catch: () =>
-        makeZerospinError('external-invocation-storage-incompatible'),
+      catch: () => systemWorkerStorageLayoutMismatch('SystemRepo', undefined),
     });
     if (storageLayout !== SYSTEM_WORKER_STORAGE_LAYOUT) {
-      return yield* makeZerospinError(
-        'external-invocation-storage-incompatible',
+      return yield* systemWorkerStorageLayoutMismatch(
+        'SystemRepo',
+        storageLayout,
       );
     }
     return {

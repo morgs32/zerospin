@@ -1,6 +1,7 @@
 import {
   OwnerReleaseIdentitySchema,
   SYSTEM_WORKER_STORAGE_LAYOUT,
+  systemWorkerStorageLayoutMismatch,
 } from '@zerospin/core/system/ownerReleaseDeployment';
 import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
 import type { ISystemApiRpc } from '@zerospin/core/systemApi/ISystemApiRpc';
@@ -102,11 +103,10 @@ export const verifyServingSystem = Effect.fn('verifyServingSystem')(function* (
         });
       }
       if (preflight.storageLayout !== SYSTEM_WORKER_STORAGE_LAYOUT) {
-        return yield* makeZerospinError({
-          code: 'external-invocation-storage-incompatible',
-          message:
-            'The serving SystemRepo cannot attest the storage layout for pinned external invocations.',
-        });
+        return yield* systemWorkerStorageLayoutMismatch(
+          'Serving SystemRepo',
+          preflight.storageLayout,
+        );
       }
       if (preflight.supportsAggregateBranchCheckpoints !== true) {
         yield* verifyAggregateStorageAbsent(api);

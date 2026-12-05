@@ -3,7 +3,10 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import { LocalDevelopmentHistorySchema } from '@zerospin/core/Node/DevelopmentHistorySchema';
-import { SYSTEM_WORKER_STORAGE_LAYOUT } from '@zerospin/core/system/ownerReleaseDeployment';
+import {
+  SYSTEM_WORKER_STORAGE_LAYOUT,
+  systemWorkerStorageLayoutMismatch,
+} from '@zerospin/core/system/ownerReleaseDeployment';
 import * as Schema from 'effect/Schema';
 
 import {
@@ -30,7 +33,11 @@ async function readDevelopmentHistory(
   );
   if (purpose === 'open' && storedLayout !== SYSTEM_WORKER_STORAGE_LAYOUT) {
     throw new Error(
-      'This directory uses an incompatible development Worker layout. Choose a fresh --state-dir to preserve existing state or use --clean to replace this System history.',
+      systemWorkerStorageLayoutMismatch(
+        `Development history ${history.id}`,
+        storedLayout,
+      ).message +
+        ' Choose a fresh --state-dir to preserve existing state or use --clean to replace this System history.',
     );
   }
   return history;

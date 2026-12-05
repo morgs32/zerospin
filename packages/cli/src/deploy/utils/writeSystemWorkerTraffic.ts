@@ -1,10 +1,14 @@
+import {
+  SYSTEM_WORKER_STORAGE_LAYOUT,
+  systemWorkerStorageLayoutMismatch,
+} from '@zerospin/core/system/ownerReleaseDeployment';
 import { makeZerospinError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
 
 import type { IWranglerDeploymentWorkspace } from './deploymentTypes.js';
 import { readWorkerDeployment } from './readWorkerDeployment.js';
 import {
-  hasCurrentSystemWorkerStorageLayout,
+  readSystemWorkerStorageLayoutBinding,
   readWorkerVersionBindings,
 } from './readWorkerVersionBindings.js';
 import { runWranglerCommand } from './runWranglerCommand.js';
@@ -31,14 +35,12 @@ export const writeSystemWorkerTraffic = makeFn('writeSystemWorkerTraffic')(
         workspace,
         candidate.version_id,
       );
-      if (!hasCurrentSystemWorkerStorageLayout(bindings)) {
-        return yield* makeZerospinError({
-          code: 'external-invocation-storage-incompatible',
-          message:
-            'Staged SystemWorker version ' +
-            candidate.version_id +
-            ' lacks the storage layout for pinned external invocations.',
-        });
+      const layout = readSystemWorkerStorageLayoutBinding(bindings);
+      if (layout !== SYSTEM_WORKER_STORAGE_LAYOUT) {
+        return yield* systemWorkerStorageLayoutMismatch(
+          `Staged SystemWorker version ${candidate.version_id}`,
+          layout,
+        );
       }
     }
     yield* record.write(intent);

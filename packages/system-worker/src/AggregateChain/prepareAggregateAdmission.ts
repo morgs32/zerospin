@@ -1,4 +1,7 @@
-import type { IAggregateCommand } from '@zerospin/core/contracts/types';
+import type {
+  IAggregateCommand,
+  ICommandAdmissionInput,
+} from '@zerospin/core/contracts/types';
 import type { ITx } from '@zerospin/core/drizzle/types';
 import type { ISystemSpec } from '@zerospin/core/system/types';
 import { makeZerospinError } from '@zerospin/error';
@@ -13,7 +16,7 @@ export const prepareAggregateAdmission = Effect.fn(
   'AggregateChain.prepareAggregateAdmission',
 )(function* (
   tx: ITx,
-  command: IAggregateCommand,
+  command: ICommandAdmissionInput<IAggregateCommand>,
   registered: ISystemSpec | undefined,
 ) {
   if (!registered) {

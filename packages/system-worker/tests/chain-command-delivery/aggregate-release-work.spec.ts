@@ -54,7 +54,6 @@ it.effect.each([1, 2])(
         Effect.runSync(
           appendAggregateCommand(tx, {
             kind: 'system',
-            id: 'cmd_parent',
             aggregateName: source.aggregateName,
             aggregateId: source.aggregateId,
             aggregateVersion: sourceVersion,

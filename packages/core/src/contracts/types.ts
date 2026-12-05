@@ -405,6 +405,10 @@ export type IEncodedCommand<
     ? string
     : COMMAND[KEY];
 };
+/** Preserve Actor, Agent and System provenance before the receiving Chain assigns an ID. */
+export type ICommandAdmissionInput<COMMAND> = {
+  [FIELD in keyof COMMAND as Exclude<FIELD, 'id'>]: COMMAND[FIELD];
+};
 export type IInferAggregateSessionSubmissionInput<
   CONTRACT extends IContractRelease,
   VERSION extends keyof NonNullable<CONTRACT['__payloads']> & number =

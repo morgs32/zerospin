@@ -3,20 +3,18 @@ import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregat
 import { makeAggregateActorRelease } from '@zerospin/core/aggregateActor/make/makeAggregateActorRelease/makeAggregateActorRelease';
 import { AggregateSocketServerMessageSchema } from '@zerospin/core/aggregateSession/AggregateSocketProtocolSchema';
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
-import {
-  makeSystemAggregateCommandId,
-  makeSystemServiceCommandId,
-} from '@zerospin/core/contracts/commandIds';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { makeServiceSessionLock } from '@zerospin/core/serviceSession/make/makeServiceSessionLock';
 import { getReleaseDependencies } from '@zerospin/core/system/getReleaseDependencies';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { System } from '@zerospin/core/system/System';
+import type { IRepoTableData } from '@zerospin/core/system/types';
 import { makeZerospinError } from '@zerospin/error';
 import {
   captureTelemetry,
   emptyTelemetryBatch,
+  type IRpcEnvelope,
   type ISpanLinkRecord,
   type ITelemetryBatch,
 } from '@zerospin/logger';
@@ -25,6 +23,7 @@ import { createServerClient } from '@zerospin/sdk/server';
 import { makeDrizzleSchemaFromTable } from '@zerospin/shapes';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import {
+  evictDurableObject,
   reset,
   runDurableObjectAlarm,
   runInDurableObject,
@@ -44,6 +43,7 @@ import { aggregateActorVersionChainNameUtils } from '../../src/AggregateActorVer
 import { AggregateActorVersionRepo } from '../../src/AggregateActorVersionRepo/AggregateActorVersionRepo.ts';
 import { aggregateActorVersionRepoNameUtils } from '../../src/AggregateActorVersionRepo/aggregateActorVersionRepoName.ts';
 import { AggregateApi } from '../../src/AggregateApi/AggregateApi.ts';
+import { appendAggregateCommand } from '../../src/AggregateChain/appendAggregateCommand.ts';
 import { GatewayApi } from '../../src/GatewayApi/GatewayApi.ts';
 import { GatewayRequest } from '../../src/GatewayApi/GatewayRequest.ts';
 import { getNativeSystemApi } from '../../src/getNativeSystemApi/getNativeSystemApi.ts';
@@ -59,6 +59,7 @@ import { makeWorkerRpcEnvelope } from '../../src/runWorkerInvocation/runWorkerIn
 import { ServiceActorVersionRepo } from '../../src/ServiceActorVersionRepo/ServiceActorVersionRepo.ts';
 import { serviceActorVersionRepoNameUtils } from '../../src/ServiceActorVersionRepo/serviceActorVersionRepoName.ts';
 import { ServiceApi } from '../../src/ServiceApi/ServiceApi.ts';
+import { appendServiceCommand } from '../../src/ServiceChain/appendServiceCommand.ts';
 import { SystemApi } from '../../src/SystemApi/SystemApi.ts';
 import { SessionAdmissionSchema } from '../../src/SystemRepo/sessionWebSocketTickets/SessionAdmissionSchema.ts';
 import type { SystemRepo } from '../../src/SystemRepo/SystemRepo.ts';
@@ -491,14 +492,13 @@ describe('Native typed SystemApi', () => {
               }
               rows.push(result.success);
             }
-            expect(rows).toHaveLength(5);
-            expect(rows.map(row => row.id)).toEqual(
-              [1, 2, 3, 4, 5].map(index =>
-                makeSystemAggregateCommandId(
-                  getInstanceSystemId(),
-                  'agent-account',
-                  'acc_outcomes',
-                  index,
+            const ids = rows.map(row => row.id);
+            expect(new Set(ids).size).toBe(5);
+            expect(ids).toEqual([...ids].sort());
+            expect(ids).toEqual(
+              Array.from({ length: 5 }, () =>
+                expect.stringMatching(
+                  /^cmd_agent-account_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u,
                 ),
               ),
             );
@@ -535,13 +535,13 @@ describe('Native typed SystemApi', () => {
               }
               rows.push(result.success);
             }
-            expect(rows).toHaveLength(6);
-            expect(rows.map(row => row.id)).toEqual(
-              [1, 2, 3, 4, 5, 6].map(index =>
-                makeSystemServiceCommandId(
-                  getInstanceSystemId(),
-                  'reservations',
-                  index,
+            const ids = rows.map(row => row.id);
+            expect(new Set(ids).size).toBe(6);
+            expect(ids).toEqual([...ids].sort());
+            expect(ids).toEqual(
+              Array.from({ length: 6 }, () =>
+                expect.stringMatching(
+                  /^cmd_reservations_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u,
                 ),
               ),
             );
@@ -549,6 +549,121 @@ describe('Native typed SystemApi', () => {
         );
       }),
     ));
+
+  it.each(['Aggregate', 'Service'] as const)(
+    'resumes %s UUIDv7 admission after compaction, eviction and an interrupted append',
+    async family => {
+      const systemId = getInstanceSystemId();
+      const api = getNativeSystemApi(systemId);
+      await Effect.runPromise(
+        api.acceptSystemSpec().pipe(Effect.andThen(api.initialize())),
+      );
+      const aggregate = env.AGGREGATE_CHAIN.getByName(
+        `ac_${systemId}/acc_restart/account`,
+      );
+      const service = env.SERVICE_CHAIN.getByName(
+        `sc_${systemId}/reservations`,
+      );
+      const chain = family === 'Aggregate' ? aggregate : service;
+      const progressTable =
+        family === 'Aggregate' ? 'commandProgress' : 'admissionPosition';
+      const indexColumn =
+        family === 'Aggregate' ? 'admittedThroughIndex' : 'lastIndex';
+      const compactedTable =
+        family === 'Aggregate' ? 'commandProgress' : 'finalizedPosition';
+      const tableRows = async (tableName: string) => {
+        const { result }: IRpcEnvelope<IRepoTableData> =
+          await chain.getRepoTableRows({ tableName });
+        if (result._tag === 'Failure') expect.fail(JSON.stringify(result));
+        return result.success.rows;
+      };
+      const aggregateCommand = {
+        kind: 'system' as const,
+        aggregateId: 'acc_restart',
+        aggregateName: 'account',
+        aggregateVersion: 1,
+        commandName: 'expireAggregateReservation',
+        contractVersion: 1,
+        payload: JSON.stringify({ reservationId: 'arv_expired' }),
+      };
+      const serviceCommand = {
+        kind: 'system' as const,
+        serviceName: 'reservations',
+        serviceVersion: 1,
+        commandName: 'performReservationWork',
+        contractVersion: 1,
+        payload: JSON.stringify({
+          reservationId: 'rsv_restart',
+          expiresAt: 60_000,
+          mode: 'noop',
+        }),
+      };
+      const first =
+        family === 'Aggregate'
+          ? await aggregate.admitDirectSystemCommand({
+              command: aggregateCommand,
+            })
+          : await service.admitDirectSystemCommand({ command: serviceCommand });
+      if (first.result._tag === 'Failure')
+        expect.fail(JSON.stringify(first.result));
+      const firstId = first.result.success.id;
+      const lastUuidV7 = firstId.slice(-36);
+      expect((await chain.executeCommandsThrough(1)).result._tag).toBe(
+        'Success',
+      );
+      await expect
+        .poll(async () => {
+          await chain.onAlarm();
+          return tableRows(compactedTable);
+        })
+        .toMatchObject([{ compactedThroughIndex: 1 }]);
+      if (family === 'Aggregate') await evictDurableObject(aggregate);
+      else await evictDurableObject(service);
+      const before = await tableRows(progressTable);
+      expect(before).toMatchObject([{ [indexColumn]: 1, lastUuidV7 }]);
+
+      // Interrupt the synchronous admission transaction after both writes succeeded.
+      if (family === 'Aggregate') {
+        await runInDurableObject(aggregate, ({ db }) => {
+          expect(() =>
+            db.transaction(tx => {
+              expect(
+                Effect.runSync(appendAggregateCommand(tx, aggregateCommand))
+                  .aggregateIndex,
+              ).toBe(2);
+              throw new Error('interrupt append');
+            }),
+          ).toThrow('interrupt append');
+        });
+      } else {
+        await runInDurableObject(service, ({ db }) => {
+          expect(() =>
+            db.transaction(tx => {
+              expect(
+                Effect.runSync(appendServiceCommand(tx, serviceCommand))
+                  .serviceIndex,
+              ).toBe(2);
+              throw new Error('interrupt append');
+            }),
+          ).toThrow('interrupt append');
+        });
+      }
+      expect(await tableRows(progressTable)).toEqual(before);
+      expect(await tableRows('commands')).toEqual([]);
+      const second =
+        family === 'Aggregate'
+          ? await aggregate.admitDirectSystemCommand({
+              command: aggregateCommand,
+            })
+          : await service.admitDirectSystemCommand({ command: serviceCommand });
+      if (second.result._tag === 'Failure')
+        expect.fail(JSON.stringify(second.result));
+      expect(second.result.success.id > firstId).toBe(true);
+      expect(await tableRows(progressTable)).toMatchObject([
+        { [indexColumn]: 2, lastUuidV7: second.result.success.id.slice(-36) },
+      ]);
+    },
+  );
 
   it('rejects Actor, Agent and External input at both administrative command boundaries', async () => {
     const api = new SystemApi(getInstanceSystemId());

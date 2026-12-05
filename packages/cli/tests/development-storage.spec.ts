@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { SYSTEM_WORKER_STORAGE_LAYOUT } from '@zerospin/core/system/ownerReleaseDeployment';
 import { expect, it } from 'vitest';
 
 import { openDevelopmentStorage } from '../dist/dev/openDevelopmentStorage.js';
@@ -43,7 +44,7 @@ it('replaces an incompatible development history only on explicit clean and pres
   await fs.writeFile(sibling, 'other');
 
   await expect(openDevelopmentStorage(options)).rejects.toThrow(
-    'incompatible development Worker layout',
+    `SystemWorker storage requires ${SYSTEM_WORKER_STORAGE_LAYOUT}. Development history ${current.id} reported ${current.workerLayout}.`,
   );
   expect(await fs.readFile(historyFile, 'utf8')).toBe(JSON.stringify(current));
   expect(await fs.readFile(retained, 'utf8')).toBe('chatroom');

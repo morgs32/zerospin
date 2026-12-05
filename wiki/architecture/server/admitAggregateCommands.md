@@ -310,7 +310,8 @@ Node admission no longer searches command history for producer continuity or exa
 
 ## Direct System invocation
 
-`AggregateChain.executeDirectSystemCommand` obtains fresh admission through its private `#admitDirectSystemCommand`, which strictly decodes ID-less input and invokes `admitDirectSystemAggregateCommandTx` under the original-delivery lease. Its synchronous transaction validates scope/support/payload, derives `['system-aggregate', systemId, aggregateName, aggregateId, aggregateIndex]`, retains the admitted command and advances the logical position. Every invocation allocates anew; recorded command-operation delivery reuses its frozen command ID.
+Each call to `AggregateChain.executeDirectSystemCommand` starts a fresh admission. Its private `#admitDirectSystemCommand` validates the input and calls `admitDirectSystemAggregateCommandTx` under the original-delivery lease. In that transaction, `appendAggregateCommand` assigns `cmd_<aggregateName>_<uuidv7>`, inserts the admitted command, and advances `commandProgress.admittedThroughIndex` and `commandProgress.lastUuidV7` together.
 
-- [`admitDirectSystemAggregateCommandTx.ts`](../../../packages/system-worker/src/AggregateChain/admitDirectSystemAggregateCommandTx.ts) — owns fresh direct allocation and retention.
+- [`admitDirectSystemAggregateCommandTx.ts`](../../../packages/system-worker/src/AggregateChain/admitDirectSystemAggregateCommandTx.ts) checks the Aggregate address and prepares the command for admission.
+- [`appendAggregateCommand.ts`](../../../packages/system-worker/src/AggregateChain/appendAggregateCommand.ts) assigns the UUIDv7 using the Chain’s committed progress.
 - [`executeSystemAggregateCommand.ts`](../../../packages/system-worker/src/executeSystemAggregateCommand/executeSystemAggregateCommand.ts) — calls the bound AggregateChain’s `executeDirectSystemCommand` and decodes the returned parent outcome.

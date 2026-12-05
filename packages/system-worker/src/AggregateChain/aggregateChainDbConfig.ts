@@ -16,6 +16,7 @@ export const aggregateChainDbConfig = makeDbConfig({
         singleton: primitives.integer({ primaryKey: true }),
         aggregateName: primitives.text(),
         admittedThroughIndex: primitives.integer(),
+        lastUuidV7: primitives.text({ nullable: true }),
         finalizedThroughIndex: primitives.integer(),
         compactedThroughIndex: primitives.integer(),
       },

@@ -445,6 +445,7 @@ it('initializes AggregateChain with one progress table and no legacy history tab
         singleton: 1,
         aggregateName: 'account',
         admittedThroughIndex: 0,
+        lastUuidV7: null,
         finalizedThroughIndex: 0,
         compactedThroughIndex: 0,
       },
@@ -458,6 +459,7 @@ it('initializes AggregateChain with one progress table and no legacy history tab
       'singleton',
       'aggregateName',
       'admittedThroughIndex',
+      'lastUuidV7',
       'finalizedThroughIndex',
       'compactedThroughIndex',
     ]);

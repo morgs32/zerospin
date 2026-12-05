@@ -1,4 +1,3 @@
-import { makeSystemServiceCommandId } from '@zerospin/core/contracts/commandIds';
 import { DirectSystemServiceCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { ITx } from '@zerospin/core/drizzle/types';
@@ -23,7 +22,7 @@ export const admitDirectSystemServiceCommandTx = makeTx(
   registered: ISystemSpec,
 ) {
   const { key } = props;
-  const input = yield* Schema.decodeUnknownEffect(
+  const command = yield* Schema.decodeUnknownEffect(
     DirectSystemServiceCommandSchema,
   )(props.command, { onExcessProperty: 'error' }).pipe(
     mapParseError({
@@ -31,13 +30,6 @@ export const admitDirectSystemServiceCommandTx = makeTx(
       prefix: 'Invalid direct System input',
     }),
   );
-  const position =
-    (tx.select().from(serviceChainDbConfig.schema.admissionPosition).get()
-      ?.lastIndex ?? 0) + 1;
-  const command = {
-    ...input,
-    id: makeSystemServiceCommandId(key.systemId, input.serviceName, position),
-  };
   yield* checkAdmissionGrant(command, registered);
   if (command.serviceName !== key.serviceName) {
     return yield* makeZerospinError('service-command-scope-mismatch');

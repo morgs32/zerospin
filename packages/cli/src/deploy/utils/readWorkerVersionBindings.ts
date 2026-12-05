@@ -1,4 +1,3 @@
-import { SYSTEM_WORKER_STORAGE_LAYOUT } from '@zerospin/core/system/ownerReleaseDeployment';
 import { makeZerospinError, prettyUnknownFailure } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
 import * as Effect from 'effect/Effect';
@@ -71,13 +70,12 @@ export function readWorkerVersionBindings(
   );
 }
 
-export function hasCurrentSystemWorkerStorageLayout(
+export function readSystemWorkerStorageLayoutBinding(
   bindings: readonly IWorkerVersionBinding[],
 ) {
-  return bindings.some(
+  return bindings.find(
     binding =>
       binding.type === 'plain_text' &&
-      binding.name === 'ZEROSPIN_STORAGE_LAYOUT' &&
-      binding.text === SYSTEM_WORKER_STORAGE_LAYOUT,
-  );
+      binding.name === 'ZEROSPIN_STORAGE_LAYOUT',
+  )?.text;
 }

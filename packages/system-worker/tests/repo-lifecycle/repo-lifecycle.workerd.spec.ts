@@ -1045,7 +1045,7 @@ it.each([
   [SERVICE_BRANCH_STORAGE_KEY, 'service-branch-storage-reset-required'],
   [
     SYSTEM_WORKER_STORAGE_LAYOUT_KEY,
-    'external-invocation-storage-incompatible',
+    'system-worker-storage-layout-incompatible',
   ],
   [
     USER_BOUND_ACTOR_STORAGE_KEY,
@@ -1079,7 +1079,7 @@ it.each([
         .toArray();
       storage.kv.delete(storageKey);
       if (storageKey === SYSTEM_WORKER_STORAGE_LAYOUT_KEY) {
-        storage.kv.put(storageKey, 'pinned-external-invocations-v3');
+        storage.kv.put(storageKey, 'pinned-external-invocations-v4');
       }
       if (storageKey === AGGREGATE_BRANCH_STORAGE_KEY) {
         storage.kv.put('aggregate-branch-resource-paging', true);
@@ -1091,7 +1091,14 @@ it.each([
       });
       expect((await bootstrap.preflightDeployment(spec)).result).toMatchObject({
         _tag: 'Failure',
-        failure: { code },
+        failure: {
+          code,
+          ...(storageKey === SYSTEM_WORKER_STORAGE_LAYOUT_KEY && {
+            message: expect.stringContaining(
+              'SystemRepo reported pinned-external-invocations-v4',
+            ),
+          }),
+        },
       });
       expect(() => new SystemRepo(state, env)).toThrow(code);
       expect(await incumbent.hasAcceptedSystemSpec(spec.hash)).toBe(true);
@@ -1108,7 +1115,7 @@ it.each([
       ).toEqual(schema);
       expect(storage.kv.get(storageKey)).toBe(
         storageKey === SYSTEM_WORKER_STORAGE_LAYOUT_KEY
-          ? 'pinned-external-invocations-v3'
+          ? 'pinned-external-invocations-v4'
           : undefined,
       );
       const aggregate = {

@@ -151,7 +151,6 @@ it('reports a cross-Service delivery with no continuation on its emitting releas
     Effect.runSync(
       appendServiceCommand(tx, {
         kind: 'system',
-        id: 'cmd_parent',
         serviceName: key.serviceName,
         serviceVersion: 1,
         commandName: 'reserve',

@@ -409,10 +409,9 @@ it('finishes an original addressed to a release waiting for its predecessor pref
   );
   const admit = (aggregateVersion: 1 | 2) =>
     runInDurableObject(source, async ({ db }, { storage }) => {
-      db.transaction(tx =>
+      const admitted = db.transaction(tx =>
         config.managedRuntime.runSync(
           appendAggregateCommand(tx, {
-            id: `cmd_drain_${aggregateVersion}`,
             commandName: 'observeTime',
             contractVersion: aggregateVersion,
             payload: '{}',
@@ -424,10 +423,11 @@ it('finishes an original addressed to a release waiting for its predecessor pref
         ),
       );
       await storage.deleteAlarm();
+      return admitted;
     });
   await admit(1);
   expect((await source.executeCommandsThrough(1)).result._tag).toBe('Success');
-  await admit(2);
+  const second = await admit(2);
   await acceptAccountReleases(1, 2);
   await evictDurableObject(source);
 
@@ -443,7 +443,7 @@ it('finishes an original addressed to a release waiting for its predecessor pref
       ) {
         const command = await this.getAggregateCommand({ aggregateIndex: 2 });
         expect(command.result).toMatchObject({
-          success: { id: 'cmd_drain_2', outcome: null },
+          success: { id: second.id, outcome: null },
         });
         pages.push(page.result.success.checkpoint.caughtUpThrough);
       }
@@ -458,7 +458,7 @@ it('finishes an original addressed to a release waiting for its predecessor pref
       (await source.getAggregateCommand({ aggregateIndex: 2 })).result,
     ).toMatchObject({
       success: {
-        id: 'cmd_drain_2',
+        id: second.id,
         aggregateVersion: 2,
         outcome: { result: { _tag: 'Success' }, finalizedAt: expect.any(Date) },
       },

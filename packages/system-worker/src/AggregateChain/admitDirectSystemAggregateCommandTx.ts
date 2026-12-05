@@ -1,10 +1,8 @@
-import { makeSystemAggregateCommandId } from '@zerospin/core/contracts/commandIds';
 import { DirectSystemAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { ITx } from '@zerospin/core/drizzle/types';
 import type { ISystemSpec } from '@zerospin/core/system/types';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
-import { eq } from 'drizzle-orm';
 import * as Schema from 'effect/Schema';
 
 import { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
@@ -23,7 +21,7 @@ export const admitDirectSystemAggregateCommandTx = makeTx(
   },
 ) {
   const { key } = props;
-  const input = yield* Schema.decodeUnknownEffect(
+  const command = yield* Schema.decodeUnknownEffect(
     DirectSystemAggregateCommandSchema,
   )(props.command, { onExcessProperty: 'error' }).pipe(
     mapParseError({
@@ -31,24 +29,6 @@ export const admitDirectSystemAggregateCommandTx = makeTx(
       prefix: 'Invalid direct System input',
     }),
   );
-  const progress = tx
-    .select()
-    .from(aggregateChainDbConfig.schema.commandProgress)
-    .where(eq(aggregateChainDbConfig.schema.commandProgress.singleton, 1))
-    .get();
-  if (progress === undefined) {
-    return yield* makeZerospinError('aggregate-command-progress-missing');
-  }
-  const position = progress.admittedThroughIndex + 1;
-  const command = {
-    ...input,
-    id: makeSystemAggregateCommandId(
-      key.systemId,
-      input.aggregateName,
-      input.aggregateId,
-      position,
-    ),
-  };
   if (
     command.aggregateName !== key.aggregateName ||
     command.aggregateId !== key.aggregateId

@@ -15,12 +15,12 @@ import * as Semaphore from 'effect/Semaphore';
 
 import { getSelectedServiceAgentReleases } from '../../agent/getSelectedServiceAgentReleases.ts';
 import { buildCommandContinuation } from '../../contracts/buildCommandContinuation.ts';
-import { makeSystemServiceCommandId } from '../../contracts/commandIds.ts';
 import {
   UnknownAggregateCommandSchema,
   UnknownServiceCommandSchema,
 } from '../../contracts/CommandSchema.ts';
 import { makeContractReadDb } from '../../contracts/make/makeContractReadDb.ts';
+import { nextCommandUuidV7 } from '../../contracts/nextCommandUuidV7.ts';
 import type { IServiceApiRead } from '../../contracts/serviceApiDependencies.ts';
 import { makeOwnerReleaseLayerProvider } from '../../execution/provideReleaseLayer.ts';
 import type { QuerySelection } from '../../models/make/makeQueryDbVersion.ts';
@@ -108,7 +108,7 @@ export function makeSystemHarness(
       provideReleaseLayer,
     });
 
-    const directServicePositions = new Map<string, number>();
+    const directServiceUuids = new Map<string, string>();
     const api: ISystemHarnessApi = {
       executeServiceCommand: (release, input) => {
         const prepared = prepareSystemServiceCommand(release, input);
@@ -121,11 +121,14 @@ export function makeSystemHarness(
               'system-harness-owner-unregistered',
             );
           }
-          const position = (directServicePositions.get(release.name) ?? 0) + 1;
-          directServicePositions.set(release.name, position);
+          const uuid = nextCommandUuidV7(
+            directServiceUuids.get(release.name) ?? null,
+            Date.now(),
+          );
+          directServiceUuids.set(release.name, uuid);
           const command = yield* executor.decodeCommand({
             ...encoded,
-            id: makeSystemServiceCommandId(system.name, release.name, position),
+            id: `cmd_${release.name}_${uuid}`,
           });
           const execution = yield* executor.execute(command);
           return execution.outcome;

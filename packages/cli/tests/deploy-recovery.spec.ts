@@ -596,8 +596,11 @@ it.each(['ambiguous', 'incompatible incumbent', 'incompatible staged version'])(
           state === 'ambiguous'
             ? 'zerospin-system-traffic-write-pending'
             : state === 'incompatible staged version'
-              ? 'external-invocation-storage-incompatible'
+              ? 'system-worker-storage-layout-incompatible'
               : 'zerospin-deployment-preflight-rejected',
+        ...(state === 'incompatible staged version' && {
+          message: `SystemWorker storage requires ${SYSTEM_WORKER_STORAGE_LAYOUT}. Staged SystemWorker version ${candidate} reported foreground-external-attempts-v1.`,
+        }),
       },
     });
     expect(wrangler.mock.calls.map(([, args]) => args)).toEqual([

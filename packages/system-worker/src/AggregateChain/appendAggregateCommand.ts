@@ -1,4 +1,6 @@
 import type { RetainedAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
+import { nextCommandUuidV7 } from '@zerospin/core/contracts/nextCommandUuidV7';
+import type { ICommandAdmissionInput } from '@zerospin/core/contracts/types';
 import type { ITx } from '@zerospin/core/drizzle/types';
 import { makeZerospinError, type PublicFailureSchema } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
@@ -9,9 +11,9 @@ import { encodeAggregateCommandProvenance } from '../AggregateVersionChain/evalu
 import { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
 
 export const appendAggregateCommand = makeFn('appendAggregateCommand')(
-  function* <COMMAND extends typeof RetainedAggregateCommandSchema.Type>(
+  function* (
     tx: ITx<typeof aggregateChainDbConfig>,
-    command: COMMAND,
+    command: ICommandAdmissionInput<typeof RetainedAggregateCommandSchema.Type>,
     payloadFailure: typeof PublicFailureSchema.Type | null = null,
   ) {
     if ((command.payload === null) !== (payloadFailure !== null)) {
@@ -37,8 +39,10 @@ export const appendAggregateCommand = makeFn('appendAggregateCommand')(
     if (!Number.isSafeInteger(aggregateIndex)) {
       return yield* makeZerospinError('aggregate-input-index-exhausted');
     }
+    const lastUuidV7 = nextCommandUuidV7(progress.lastUuidV7, Date.now());
     const admittedCommand = {
       ...command,
+      id: `cmd_${command.aggregateName}_${lastUuidV7}` as const,
       aggregateIndex,
     };
     const {
@@ -48,13 +52,13 @@ export const appendAggregateCommand = makeFn('appendAggregateCommand')(
     } = admittedCommand;
     const row = yield* aggregateChainDbConfig.tables.commands.encodeRow({
       ...stored,
-      ...encodeAggregateCommandProvenance(command),
+      ...encodeAggregateCommandProvenance(admittedCommand),
       outcome: null,
       payloadFailure,
     });
     tx.insert(aggregateChainDbConfig.schema.commands).values(row).run();
     tx.update(aggregateChainDbConfig.schema.commandProgress)
-      .set({ admittedThroughIndex: aggregateIndex })
+      .set({ admittedThroughIndex: aggregateIndex, lastUuidV7 })
       .where(eq(aggregateChainDbConfig.schema.commandProgress.singleton, 1))
       .run();
     return admittedCommand;

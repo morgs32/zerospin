@@ -20,7 +20,7 @@ Each Chain maintains one last committed UUIDv7 across all its admission methods 
 2. When the clock stalls or moves backward, keep the last encoded timestamp and increment the sequence.
 3. When the sequence fills, advance the encoded timestamp by one millisecond and reseed the sequence. Admissions can continue while the wall clock catches up.
 
-`@matrixai/id` v5.0.3 demonstrates resuming from a saved UUIDv7. Its default generator throws on sequence exhaustion. Zerospin requires the rollover in step 3. Package selection and workerd compatibility remain unverified. [Reference generator](https://github.com/MatrixAI/js-id/blob/v5.0.3/src/IdSortable.ts) · [Restart and exhaustion tests](https://github.com/MatrixAI/js-id/blob/v5.0.3/tests/IdSortable.test.ts) · [RFC 9562 §6.2](https://www.rfc-editor.org/rfc/rfc9562.html#section-6.2)
+Both Chain families call `nextCommandUuidV7` with the last committed suffix and the current time. It seeds the 12-bit sequence and the 62-bit random tail with Web Crypto. Node tests exercise the clock and rollover cases. Workerd tests exercise both Chain families across compaction, eviction and transaction rollback. [UUIDv7 generator](../../packages/core/src/contracts/nextCommandUuidV7.ts) · [Clock cases](../../packages/core/tests/next-command-uuid-v7.spec.ts) · [Chain recovery tests](../../packages/system-worker/tests/native-system-api/native-system-api.workerd.spec.ts)
 
 ### Authored names within a System instance
 

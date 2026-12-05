@@ -1,6 +1,5 @@
 import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
 import { makeAggregateActorRelease } from '@zerospin/core/aggregateActor/make/makeAggregateActorRelease/makeAggregateActorRelease';
-import { EncodedAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
 import { encodeOperation } from '@zerospin/core/contracts/encodeAppliedOperation';
@@ -1960,8 +1959,7 @@ for (const failure of [
 
 describe('Aggregate external operation outbox', () => {
   let source: ReturnType<typeof env.AGGREGATE_CHAIN.getByName>;
-  const original = Schema.decodeUnknownSync(EncodedAggregateCommandSchema)({
-    id: 'cmd_aggregate_external_parent',
+  const original = {
     commandName: 'dispatchWork',
     contractVersion: 1,
     payload: JSON.stringify({
@@ -1979,7 +1977,7 @@ describe('Aggregate external operation outbox', () => {
     nodeId: 'node_aggregate_external',
     sessionName: 'viewer',
     pushIndex: 1,
-  });
+  } as const;
   const prepareParent = () =>
     runInDurableObject(source, async ({ db, key }, { storage }) => {
       // This trusted internal admission proves retained input, not Actor authorization.
@@ -2415,7 +2413,6 @@ describe('Aggregate external operation outbox', () => {
           tx: ITx<typeof aggregateChainDbConfig>,
         ) {
           yield* appendAggregateCommand(tx, {
-            id: 'cmd_parent',
             kind: 'system',
             aggregateName: 'account',
             aggregateId: 'acc_external',

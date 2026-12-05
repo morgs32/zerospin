@@ -15,6 +15,7 @@ export const serviceChainDbConfig = makeDbConfig({
       shape: {
         singleton: primitives.integer({ primaryKey: true }),
         lastIndex: primitives.integer(),
+        lastUuidV7: primitives.text(),
       },
     }),
     finalizedPosition: makeTable({

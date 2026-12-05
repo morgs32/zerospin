@@ -3,6 +3,7 @@ import path from 'node:path';
 import {
   OwnerReleaseIdentitySchema,
   SYSTEM_WORKER_STORAGE_LAYOUT,
+  systemWorkerStorageLayoutMismatch,
 } from '@zerospin/core/system/ownerReleaseDeployment';
 import type { ISystemGatewayRpc } from '@zerospin/core/systemApi/ISystemGatewayRpc';
 import { getApi } from '@zerospin/core/utils/getApi/getApi';
@@ -93,11 +94,10 @@ export const readDevelopmentOwnerPins = Effect.fn('readDevelopmentOwnerPins')(
         }),
       );
     if (response.storageLayout !== SYSTEM_WORKER_STORAGE_LAYOUT) {
-      return yield* makeZerospinError({
-        code: 'external-invocation-storage-incompatible',
-        message:
-          'The local SystemRepo could not attest the storage layout for pinned external invocations.',
-      });
+      return yield* systemWorkerStorageLayoutMismatch(
+        'Local SystemRepo',
+        response.storageLayout,
+      );
     }
     if (response.supportsUserBoundActorStorage !== true) {
       return yield* makeZerospinError({
