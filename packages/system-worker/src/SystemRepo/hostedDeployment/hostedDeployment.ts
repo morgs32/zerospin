@@ -245,6 +245,7 @@ export async function hostedDeployment(props: {
   db: IDb<typeof systemRepoDbConfig>;
   kv: IKv;
   systemId: string;
+  beginWithRecovery: (persist: () => void) => Promise<void>;
   scheduleRecovery: () => Promise<void>;
   retireProducers: () => Promise<void>;
 }) {
@@ -317,6 +318,15 @@ export async function hostedDeployment(props: {
     }
     return result(stored.result);
   }
+  if (
+    (command.action === 'inspect' || command.action === 'begin') &&
+    pending?.intent.attemptId === attemptId &&
+    (!isEqual(pending.intent.modules, command.modules) ||
+      !isEqual(pending.intent.spec, command.spec) ||
+      pending.intent.acceptanceOrder !== acceptanceOrder)
+  ) {
+    throw new Error('hosted-deployment-conflict');
+  }
   if (acceptanceOrder <= serving.servingOrder) {
     if (acceptanceOrder === serving.servingOrder) {
       throw new Error('hosted-deployment-conflict');
@@ -364,23 +374,6 @@ export async function hostedDeployment(props: {
     return result(receipt);
   }
   if (command.action === 'inspect' || command.action === 'begin') {
-    const conflict = findAuthoredNameConflict(kv, command.spec);
-    if (conflict) {
-      return result({
-        status: 'complete',
-        outcome: 'failed',
-        deploymentId: '',
-        reason: conflict.message,
-      });
-    }
-    if (
-      pending?.intent.attemptId === attemptId &&
-      (!isEqual(pending.intent.modules, command.modules) ||
-        !isEqual(pending.intent.spec, command.spec) ||
-        pending.intent.acceptanceOrder !== acceptanceOrder)
-    ) {
-      throw new Error('hosted-deployment-conflict');
-    }
     validateHostedBundleManifest(
       command.spec,
       command.modules.map(m => m.release),
@@ -395,6 +388,7 @@ export async function hostedDeployment(props: {
     const changedSnapshot =
       pinned.length > 0 && !matchesPinnedBuilds(command.modules, pinned);
     const { retained } = Effect.runSync(readAcceptedSystemSpecs(db));
+    const nameConflict = findAuthoredNameConflict(kv, command.spec);
     const compatibility = Effect.runSync(
       checkExecutableReleaseDependencies(command.spec, kv).pipe(
         Effect.andThen(() =>
@@ -411,7 +405,9 @@ export async function hostedDeployment(props: {
       ),
     );
     let reason: string | undefined;
-    if (changedOwner) {
+    if (nameConflict) {
+      reason = nameConflict.message;
+    } else if (changedOwner) {
       reason = 'Cannot change the executable of an accepted owner release.';
     } else if (changedSnapshot) {
       reason =
@@ -521,23 +517,26 @@ export async function hostedDeployment(props: {
     ) {
       return { status: 'retryPreparation' } as const;
     }
-    db.transaction(() => {
-      if (recover) {
-        kv.put('hosted-recovery:' + attemptId, {
-          attemptId,
-          acceptanceOrder,
-          hash: command.spec.hash,
-          retryAt: Date.now() + 30_000,
+    const persist = () =>
+      db.transaction(() => {
+        if (recover) {
+          kv.put('hosted-recovery:' + attemptId, {
+            attemptId,
+            acceptanceOrder,
+            hash: command.spec.hash,
+            retryAt: Date.now() + 30_000,
+          });
+        }
+        kv.put<IPending>(pendingKey, {
+          intent,
+          configurations: configurations ?? {},
+          paused: [...paused],
+          observed: pending?.observed ?? [],
+          ...(transferring && !pending.rejected ? { displaced: pending } : {}),
         });
-      }
-      kv.put<IPending>(pendingKey, {
-        intent,
-        configurations: configurations ?? {},
-        paused: [...paused],
-        observed: pending?.observed ?? [],
-        ...(transferring && !pending.rejected ? { displaced: pending } : {}),
       });
-    });
+    if (recover) await props.beginWithRecovery(persist);
+    else persist();
     return { status: 'ready' } as const;
   }
   if (pending?.intent.acceptanceOrder !== acceptanceOrder) {

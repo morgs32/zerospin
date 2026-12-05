@@ -352,6 +352,7 @@ it('waits for every overlapping provider write to settle before reopening a reje
         systemId: getInstanceSystemId(),
         kv: state.storage.kv,
         db: instance.db,
+        beginWithRecovery: async persist => persist(),
         scheduleRecovery: async () => {},
         retireProducers: async () => {},
       });
@@ -439,6 +440,7 @@ it('keeps the successful reuse order and resumes a cutover interrupted after cat
         db: instance.db,
         kv: state.storage.kv,
         systemId: getInstanceSystemId(),
+        beginWithRecovery: async persist => persist(),
         scheduleRecovery: async () => {},
         retireProducers: retire,
       });
@@ -471,13 +473,18 @@ it('keeps the successful reuse order and resumes a cutover interrupted after cat
       servingAttemptId: first.attemptId,
       servingOrder: 3,
     });
-    expect(
-      await execute({
-        action: 'resume',
-        attemptId: crypto.randomUUID(),
-        acceptanceOrder: 2,
-      }),
-    ).toMatchObject({ outcome: 'superseded', servingOrder: 3 });
+    const stale = { attemptId: crypto.randomUUID(), acceptanceOrder: 2 };
+    const superseded = await execute({
+      action: 'inspect',
+      ...stale,
+      spec,
+      modules,
+    });
+    expect(superseded).toMatchObject({
+      outcome: 'superseded',
+      servingOrder: 3,
+    });
+    expect(await execute({ action: 'receipt', ...stale })).toEqual(superseded);
     expect(await execute({ action: 'commit', ...first, pins })).toMatchObject({
       outcome: 'activated',
       servingOrder: 3,

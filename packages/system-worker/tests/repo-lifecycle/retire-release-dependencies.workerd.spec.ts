@@ -232,6 +232,7 @@ it('keeps a pending hosted cutover’s dependencies executable and rejects a ret
         db: instance.db,
         kv: state.storage.kv,
         systemId: getInstanceSystemId(),
+        beginWithRecovery: async persist => persist(),
         scheduleRecovery: async () => {},
         retireProducers: async () => {},
       });
@@ -385,38 +386,75 @@ it.each([
         message: expect.stringContaining('dispatcher'),
       },
     };
+    const readKv = () =>
+      runInDurableObject(catalog, (_repo, state) =>
+        Array.from(state.storage.kv.list()),
+      );
+    const beforePreflight = await readKv();
     expect((await catalog.preflightDeployment(conflict)).result).toMatchObject(
       rejection,
     );
+    expect(await readKv()).toEqual(beforePreflight);
     expect(
       (await catalog.registerSystemSpec({ spec: conflict })).result,
     ).toMatchObject(rejection);
     // The prepared registration predates the first acceptance. Its transaction must reread the reservation.
     const code = await runInDurableObject(catalog, async (repo, state) => {
       const kv = state.storage.kv;
-      const before = Array.from(kv.list());
-      const inspection = await hostedDeployment({
-        command: decodeHostedDeployment({
-          action: 'inspect',
-          attemptId: crypto.randomUUID(),
-          acceptanceOrder: 1,
-          spec: conflict,
-          modules: getHostedReleases(conflict).map(release => ({
-            release,
-            buildSha256: 'a'.repeat(64),
-          })),
-        }),
-        kv,
-        db: repo.db,
-        systemId: getInstanceSystemId(),
-        scheduleRecovery: async () => {},
-        retireProducers: async () => {},
+      const execute = (input: unknown) =>
+        hostedDeployment({
+          command: decodeHostedDeployment(input),
+          kv,
+          db: repo.db,
+          systemId: getInstanceSystemId(),
+          beginWithRecovery: async () => {
+            throw new Error('Unexpected recovery alarm');
+          },
+          scheduleRecovery: async () => {},
+          retireProducers: async () => {},
+        });
+      const attempt = { attemptId: crypto.randomUUID(), acceptanceOrder: 1 };
+      const candidate = {
+        spec: conflict,
+        modules: getHostedReleases(conflict).map(release => ({
+          release,
+          buildSha256: 'a'.repeat(64),
+        })),
+      };
+      const before = await execute({ action: 'read' });
+      const inspection = await execute({
+        action: 'inspect',
+        ...attempt,
+        ...candidate,
       });
       expect(inspection).toMatchObject({
         outcome: 'failed',
         reason: expect.stringContaining('dispatcher'),
       });
-      expect(Array.from(kv.list())).toEqual(before);
+      expect(await execute({ action: 'receipt', ...attempt })).toEqual(
+        inspection,
+      );
+      expect(await execute({ action: 'acknowledge', ...attempt })).toEqual(
+        inspection,
+      );
+      expect(await execute({ action: 'read' })).toEqual(before);
+
+      const pending = { attemptId: crypto.randomUUID(), acceptanceOrder: 2 };
+      expect(
+        await execute({
+          action: 'begin',
+          ...pending,
+          spec: empty,
+          modules: [],
+        }),
+      ).toEqual({ status: 'ready' });
+      await expect(
+        execute({ action: 'begin', recover: true, ...pending, ...candidate }),
+      ).rejects.toThrow('hosted-deployment-conflict');
+      expect(await execute({ action: 'resume', ...pending })).toMatchObject({
+        status: 'pending',
+        intent: { spec: empty },
+      });
       const error = await Effect.runPromise(
         Effect.flip(registerSystemSpecTx(repo.db, state.storage.kv, prepared)),
       );

@@ -550,11 +550,7 @@ export class SystemRepo extends SystemRepoBase {
       throw new Error('hosted-deployment-unauthorized');
     }
     const command = decodeHostedDeployment(input);
-    if (
-      (command.action === 'begin' && command.recover) ||
-      command.action === 'rejectLive' ||
-      command.action === 'rejectWrite'
-    ) {
+    if (command.action === 'rejectLive' || command.action === 'rejectWrite') {
       await runWorkerPromise(
         this.recoveryRegistry.hold('recoverHostedDeployment'),
       );
@@ -564,6 +560,14 @@ export class SystemRepo extends SystemRepoBase {
       db: this.db,
       kv: this.ctx.storage.kv,
       systemId: this.key.systemId,
+      // Keep the validated cutover current while its recovery alarm is armed.
+      beginWithRecovery: persist =>
+        this.ctx.blockConcurrencyWhile(async () => {
+          await runWorkerPromise(
+            this.recoveryRegistry.hold('recoverHostedDeployment'),
+          );
+          persist();
+        }),
       scheduleRecovery: () =>
         runWorkerPromise(this.recoveryRegistry.hold('initializeOwners')),
       retireProducers: () =>
