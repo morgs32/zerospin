@@ -57,8 +57,9 @@ const admitRecordedCommandTx = makeTx('AggregateChain.admitRecordedCommandTx')(
     if (
       command.aggregateName !== key.aggregateName ||
       command.aggregateId !== key.aggregateId
-    )
+    ) {
       return yield* makeZerospinError('aggregate-command-owner-mismatch');
+    }
     yield* prepareAggregateAdmission(tx, command, registered);
     const admitted = yield* appendAggregateCommand(tx, command);
     const destinationIndex = admitted.aggregateIndex;

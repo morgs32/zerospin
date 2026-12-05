@@ -618,8 +618,9 @@ it.each([
     }
     const child = (await source.getAggregateCommand({ aggregateIndex: 2 }))
       .result;
-    if (child._tag !== 'Success' || child.success === null)
+    if (child._tag !== 'Success' || child.success === null) {
       expect.fail('Expected the admitted Aggregate continuation');
+    }
     const childId = child.success.id;
     expect(
       (await destination.getServiceCommand({ serviceIndex: 1 })).result,

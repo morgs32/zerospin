@@ -109,8 +109,9 @@ it('executes fresh direct and recorded commands on the omitted Aggregate release
     command,
   };
   const admission = await chain.admitFromServiceChain(delivery);
-  if (admission.result._tag === 'Failure')
+  if (admission.result._tag === 'Failure') {
     expect.fail(admission.result.failure.message);
+  }
   const id = admission.result.success.id;
   expect(admission.result).toMatchObject({
     _tag: 'Success',

@@ -48,8 +48,8 @@ import { admitRecordedCommandFromAggregateChain } from '../commandOperations/adm
 import { makeCommandDeliveryQueue } from '../commandOperations/makeCommandDeliveryQueue.js';
 import {
   aggregateCommandProducer,
-  serviceCommandProducer,
   deliveryPositionSchema,
+  serviceCommandProducer,
 } from '../commandOperations/recordedCommandProducer.js';
 import { makeInvocationDispatch } from '../externalOperations/makeInvocationDispatch.js';
 import { getSystemSpec } from '../getSystemSpec/getSystemSpec.js';

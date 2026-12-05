@@ -32,10 +32,12 @@ const admitRecordedCommandTx = makeTx('ServiceChain.admitRecordedCommandTx')(
     const { key, source, position, command } = props;
     const mapped = readRecordedServiceCommandAdmission(tx, source, position);
     if (mapped) return { destinationIndex: mapped.destinationIndex, id: null };
-    if (command.serviceName !== key.serviceName)
+    if (command.serviceName !== key.serviceName) {
       return yield* makeZerospinError('service-command-scope-mismatch');
-    if (!registered)
+    }
+    if (!registered) {
       return yield* makeZerospinError('command-admission-contract-unavailable');
+    }
     yield* checkAdmissionGrant(command, registered);
     const admitted = yield* appendServiceCommand(tx, command);
     const destinationIndex = admitted.serviceIndex;
@@ -67,8 +69,9 @@ export const admitRecordedServiceCommand = Effect.fn(
   };
   if (id !== null) return { ...acknowledgement, id };
   const retained = yield* readServiceCommand(db, props.key, destinationIndex);
-  if (!retained)
+  if (!retained) {
     return yield* makeZerospinError('service-admitted-history-missing');
+  }
   if (
     retained.kind !== 'system' ||
     retained.serviceName !== command.serviceName ||

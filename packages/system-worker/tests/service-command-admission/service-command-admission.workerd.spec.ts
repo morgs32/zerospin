@@ -1,9 +1,9 @@
 import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
 import { makeNodeCommandId } from '@zerospin/core/contracts/commandIds';
 import {
+  DirectSystemServiceCommandSchema,
   EncodedAggregateCommandSchema,
   EncodedServiceCommandSchema,
-  DirectSystemServiceCommandSchema,
 } from '@zerospin/core/contracts/CommandSchema';
 import { decodeAndAdaptPayload } from '@zerospin/core/contracts/decodeAndAdaptPayload/decodeAndAdaptPayload';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';

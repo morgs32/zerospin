@@ -5,8 +5,7 @@ import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { System } from '@zerospin/core/system/System';
 import type { IRepoTableData } from '@zerospin/core/system/types';
-import { emptyTelemetryBatch } from '@zerospin/logger';
-import type { IRpcEnvelope } from '@zerospin/logger';
+import { emptyTelemetryBatch, type IRpcEnvelope } from '@zerospin/logger';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import {
   evictDurableObject,

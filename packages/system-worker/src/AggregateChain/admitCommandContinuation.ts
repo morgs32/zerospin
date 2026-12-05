@@ -39,8 +39,9 @@ const admitCommandContinuationTx = makeTx(
   if (continuation !== null) {
     const { failure, ...input } = continuation;
     const aggregateVersion = delivery.command.continuation?.ownerVersion;
-    if (aggregateVersion === undefined)
+    if (aggregateVersion === undefined) {
       return yield* makeZerospinError('command-continuation-unregistered');
+    }
     const command = {
       ...input,
       aggregateName: key.aggregateName,

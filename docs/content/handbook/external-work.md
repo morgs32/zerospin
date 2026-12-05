@@ -49,7 +49,7 @@ parent command’s outcome when those evaluations finish. Disconnecting ends the
 caller’s wait. The Chain continues to deliver outstanding assignments, and
 the version repo continues outstanding invocations.
 
-A version repo starts each newly enqueued ID immediately. Its alarm skips a
+The pinned AggregateVersionRepo or ServiceVersionRepo starts the invocation at each new `enqueueIndex`. Its alarm skips a
 request already running in that activation. After a restart it repeats an
 unfinished request with the frozen payload, rebuilds a continuation from a
 recorded response, or resends the exact stored command. An exact resend returns
@@ -88,11 +88,11 @@ Aggregate destinations use `{ aggregate: ownerDefinition, version: 1 }` and requ
 `aggregateId` when recording. The exact owner definition and claims-free ordinary
 contract must be granted in that release's `system` map. System construction and
 original preparation check both object identities. Original source execution
-allocates and freezes the complete `kind: 'system'` command with its source changes
-and `outcome`.
-The source Chain independently delivers each frozen command. Uncertain delivery
-retries the same command ID, including when the destination Chain admitted
-the command and its reply was lost. A terminal admission refusal is logged and
+freezes the destination address, release, contract and encoded payload with its
+source changes and `outcome`. The receiving Chain assigns the command ID on
+first admission. If the reply is lost, the source sends the same frozen input
+and source operation position. The receiving Chain returns the original ID and
+destination index. A terminal admission refusal is logged and
 consumes the pending operation without invoking either continuation. After
 admission, the originating Chain retains the first finalized destination
 `outcome` on the pending row until settlement.
@@ -110,7 +110,8 @@ finalized execution failure. The pinned sending release builds the payload
 and its Chain admits the ordinary command. A finalized destination outcome
 selects the branch independently of work the destination emits. If continuation
 admission is interrupted, the sending Chain retries with the retained destination
-outcome and the same child ID.
+`outcome`. It assigns the child ID when it appends the command and deletes the
+pending operation in the same transaction.
 
 Shopping uses both branches when its User Aggregate sends `commitPromotion`
 to the Promotion Service before payment. See the [checkout example](/guides/server-and-external-work#send-an-ordinary-command-to-another-release).

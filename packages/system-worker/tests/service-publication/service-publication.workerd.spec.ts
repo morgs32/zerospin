@@ -1,7 +1,6 @@
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import type { IRepoTableData } from '@zerospin/core/system/types';
-import { emptyTelemetryBatch } from '@zerospin/logger';
-import type { IRpcEnvelope } from '@zerospin/logger';
+import { emptyTelemetryBatch, type IRpcEnvelope } from '@zerospin/logger';
 import { makeDrizzleSchemaFromTable } from '@zerospin/shapes';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import {

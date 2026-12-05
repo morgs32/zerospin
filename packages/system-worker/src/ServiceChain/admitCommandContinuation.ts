@@ -39,8 +39,9 @@ const admitCommandContinuationTx = makeTx(
   if (continuation !== null) {
     const { failure, ...input } = continuation;
     const serviceVersion = delivery.command.continuation?.ownerVersion;
-    if (serviceVersion === undefined)
+    if (serviceVersion === undefined) {
       return yield* makeZerospinError('command-continuation-unregistered');
+    }
     const command = {
       ...input,
       serviceName: key.serviceName,
