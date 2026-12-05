@@ -813,18 +813,38 @@ it('bounds pending Agent publications and resumes the offered page after Chain r
 }, 20000);
 
 it('processes the captured command backlog before firing an obsolete wake', async () => {
-  const publication = vi.spyOn(
-    AggregateAgentVersionChain.prototype,
-    'appendExposedCommands',
-  );
   await change('arv_1', now + 1000);
   expect((await initialize()).result).toMatchObject({ _tag: 'Success' });
+  const append = AggregateAgentVersionChain.prototype.appendExposedCommands;
+  const publication = vi
+    .spyOn(AggregateAgentVersionChain.prototype, 'appendExposedCommands')
+    .mockRejectedValue(new Error('Selected changes delayed'));
   await change('arv_1', now + 500, 'update');
   await change('arv_1', now + 1000, 'delete');
+  const owner = await Effect.runPromise(
+    getAggregateVersionChain({ key: ownerKey }),
+  );
+  await expect
+    .poll(
+      async () =>
+        (await owner.getEvaluatedCommandPage({ afterIndex: 0, maxIndex: 0 }))
+          .result,
+    )
+    .toMatchObject({ _tag: 'Success', success: { lastIndex: 3 } });
   vi.mocked(Date.now).mockReturnValue(now + 1000);
-  expect(await alarm()).toBe(true);
-  expect((await state()).wakes).toEqual([]);
-  expect((await state()).producer).toBe(0);
+  expect(await alarm()).toBe(false);
+  expect(await state()).toMatchObject({
+    wakes: [{ resourceId: 'arv_1', at: now + 1000 }],
+    producer: 0,
+  });
+
+  publication.mockClear().mockImplementation(append);
+  await finishScheduledInitialization();
+  expect(await state()).toMatchObject({
+    head: { aggregateIndex: 3 },
+    wakes: [],
+    producer: 0,
+  });
   const published = publication.mock.calls.flatMap(([page]) => page.commands);
   expect(
     published.find(command => command.aggregateIndex === 2)?.delta,
