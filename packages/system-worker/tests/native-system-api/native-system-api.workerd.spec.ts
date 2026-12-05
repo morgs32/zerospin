@@ -294,7 +294,7 @@ describe('Native typed SystemApi', () => {
       .spyOn(workerConfiguration, 'readExecutingSystemSpec')
       .mockReturnValue(current);
     const aggregate = { aggregateName: 'agent-account', aggregateVersion: 1 };
-    const service = { serviceName: 'agentReservations', serviceVersion: 1 };
+    const service = { serviceName: 'agent-reservations', serviceVersion: 1 };
     const db = makeQueryDbVersion({
       models: { agentReservation: agentReservationV1 },
     });
