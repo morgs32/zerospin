@@ -862,10 +862,7 @@ export class AggregateChain
 
   #validateFreshCommand(command: typeof AggregateAdmissionInputSchema.Type) {
     return this.#releaseWork
-      .admission(
-        command.aggregateVersion,
-        'id' in command ? command.id : undefined,
-      )
+      .admission(command.aggregateVersion)
       .pipe(Effect.andThen(validateReleaseAdmission(command)));
   }
 

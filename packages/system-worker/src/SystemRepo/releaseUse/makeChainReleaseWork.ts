@@ -38,14 +38,8 @@ export function makeChainReleaseWork<E, R>(props: {
   const { repoType, repoName, durableObjectId, release, inspectWork } = props;
   const uses = new Map<number, IChainReleaseUse>();
 
-  const admission = Effect.fn('Chain.admission')(function* (
-    version: number,
-    commandId?: string,
-  ) {
-    const step: IChainWorkStep = {
-      step: 'admission-in-progress',
-      ...(commandId === undefined ? {} : { commandId }),
-    };
+  const admission = Effect.fn('Chain.admission')(function* (version: number) {
+    const step: IChainWorkStep = { step: 'admission-in-progress' };
     const use = yield* Effect.acquireRelease(
       Effect.sync(() => {
         let current = uses.get(version);

@@ -751,10 +751,7 @@ export class ServiceChain
       return Effect.fail(makeZerospinError('service-command-scope-mismatch'));
     }
     return this.#releaseWork
-      .admission(
-        command.serviceVersion,
-        'id' in command ? command.id : undefined,
-      )
+      .admission(command.serviceVersion)
       .pipe(Effect.andThen(validateReleaseAdmission(command)));
   }
 
