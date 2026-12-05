@@ -1,4 +1,5 @@
 import { ServiceAgentNodeRepo } from '@zerospin/agent-worker/AgentNodeRepos';
+import { makeServiceAgentWorker } from '@zerospin/agent-worker/makeServiceAgentWorker';
 import { makeAgentCommandRef } from '@zerospin/core/agent/makeAgentCommandRef';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
@@ -8,14 +9,13 @@ import {
   reset,
   runInDurableObject,
 } from 'cloudflare:test';
-import { env } from 'cloudflare:workers';
+import { env, withEnv } from 'cloudflare:workers';
 import { sql } from 'drizzle-orm';
 import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { bindHostedServiceAgentHistory } from '../../../agent-worker/src/bindHostedServiceAgentHistory.ts';
 import { makeRecoveryRegistry } from '../../src/makeRecoveryRegistry/makeRecoveryRegistry.ts';
 import { getServiceVersionChain } from '../../src/ownerOperations/releaseRepoNamespaces.ts';
 import { AgentEnrollmentWorker } from '../../src/projection/AgentEnrollmentWorker.ts';
@@ -112,21 +112,27 @@ it('keeps an old Service Agent history wake pending until the replacement is con
     checkServiceAgentHistoryAlarm,
   });
   Reflect.set(replaced, 'ZEROSPIN_VERSION_METADATA', { id: 'replacement' });
-  const HostedHistory = bindHostedServiceAgentHistory(
-    ServiceAgentVersionChain,
-    serviceExpiryV2,
-  );
   await runInDurableObject(history, async (_, state) => {
-    const alarmOnly = new HostedHistory(state, replaced);
-    expect('getCheckpoint' in alarmOnly).toBe(false);
-    const rearm = vi.spyOn(state.storage, 'setAlarm');
-    await alarmOnly.alarm();
-    await alarmOnly.alarm();
-    expect(checkServiceAgentHistoryAlarm.mock.calls).toEqual([
-      [name, 'replacement'],
-      [name, 'replacement'],
-    ]);
-    expect(rearm).toHaveBeenCalledTimes(1);
+    await withEnv(
+      { ...replaced, ZEROSPIN_SYSTEM_NAME: system.name },
+      async () => {
+        const { ServiceAgentVersionChain: HostedHistory } =
+          makeServiceAgentWorker({
+            agentRelease: serviceExpiryV2,
+            serviceRelease: system.services['agent-reservations'].releases[1],
+          });
+        const alarmOnly = new HostedHistory(state, replaced);
+        expect('getCheckpoint' in alarmOnly).toBe(false);
+        const rearm = vi.spyOn(state.storage, 'setAlarm');
+        await alarmOnly.alarm();
+        await alarmOnly.alarm();
+        expect(checkServiceAgentHistoryAlarm.mock.calls).toEqual([
+          [name, 'replacement'],
+          [name, 'replacement'],
+        ]);
+        expect(rearm).toHaveBeenCalledTimes(1);
+      },
+    );
   });
 });
 

@@ -24,7 +24,7 @@ export function isOwnerReleaseFetcher(
 }
 
 // The trusted Instance also delivers original commands to the owner's ServiceVersionRepo.
-interface HostedOwner
+interface IHostedOwner
   extends Disposable, IOwnerReleaseWorkerBinding, IOwnerReleaseFetcher {
   getServiceVersionRepo(
     key: Parameters<IOwnerReleaseWorkerBinding['getServiceVersionRepo']>[0],
@@ -52,7 +52,7 @@ declare global {
           acceptanceOrder: number;
           hash: string;
         }): Promise<void>;
-        openOwner(release: IOwnerRelease): Promise<HostedOwner>;
+        openOwner(release: IOwnerRelease): Promise<IHostedOwner>;
         openAgent(agent: IAgentOwner & { agentName: string }): Promise<
           Disposable & {
             openHostedAgentRepo<N extends IAgentNamespace>(
@@ -98,7 +98,7 @@ export function acquireHostedOwner(release: IOwnerRelease) {
 /** The caller owns any child handle returned by the completed owner call. */
 export function withHostedOwner<T>(
   release: IOwnerRelease,
-  use: (owner: HostedOwner) => Promise<T>,
+  use: (owner: IHostedOwner) => Promise<T>,
 ) {
   return openHostedOwner(release)?.then(async owner => {
     using stub = owner;
