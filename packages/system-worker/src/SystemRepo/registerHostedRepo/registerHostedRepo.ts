@@ -26,6 +26,7 @@ import { serviceVersionRepoNameUtils } from '../../ServiceVersionRepo/serviceVer
 import { isAgentWakePaused } from '../hostedAgentWakeGate.js';
 import {
   hasHostedPin,
+  findHostedOwnerSpec,
   HostedReleaseRequestSchema,
   readHostedPins,
   readLastAgentPin,
@@ -116,6 +117,13 @@ export const registerHostedRepo = Effect.fn('SystemRepo.registerHostedRepo')(
     }
     const pins = readHostedPins(kv, hash);
     if (!hasHostedPin(scope, versionId, pins)) {
+      const retained = yield* findHostedOwnerSpec(db, kv, scope, versionId);
+      if (retained)
+        return yield* registerRepo({
+          db,
+          systemSpecHash: retained.hash,
+          registration,
+        });
       if (node && isAgent) {
         const latest = readLastAgentPin(kv, release);
         const selected = pins.some(

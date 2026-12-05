@@ -15,6 +15,7 @@ import { isEqual } from 'es-toolkit';
 
 import { getHostedReleases } from '../hostedBundleManifest.js';
 
+import { getAcceptedSystemSpec } from './getAcceptedSystemSpec/getAcceptedSystemSpec.js';
 import { readAcceptedSystemSpecs } from './registerSystemSpec/readAcceptedSystemSpecs.js';
 import {
   prepareSystemSpecRegistration,
@@ -84,6 +85,35 @@ export function readHostedPins(kv: DurableObjectStorage['kv'], hash: string) {
   return kv.get<IHostedReleasePin[]>('hosted-pins:' + hash) ?? [];
 }
 
+/** Immutable owner executables remain installed when omitted from the serving selection. */
+export function readRetainedHostedOwners(kv: DurableObjectStorage['kv']) {
+  const owners = new Map<string, IHostedReleasePin>();
+  for (const [, pins] of kv.list<IHostedReleasePin[]>({
+    prefix: 'hosted-pins:',
+  })) {
+    for (const pin of pins) {
+      if (!('agentName' in pin.release))
+        owners.set(releaseKey(pin.release), pin);
+    }
+  }
+  return [...owners.values()];
+}
+
+export const findHostedOwnerSpec = Effect.fn('SystemRepo.findHostedOwnerSpec')(
+  function* (
+    db: IDb<typeof systemRepoDbConfig>,
+    kv: DurableObjectStorage['kv'],
+    scope: IHostedReleaseScope,
+    versionId: string,
+  ) {
+    if ('agentName' in scope.release) return null;
+    const spec = yield* getAcceptedSystemSpec({ db, selection: scope.release });
+    return spec && hasHostedPin(scope, versionId, readHostedPins(kv, spec.hash))
+      ? spec
+      : null;
+  },
+);
+
 export function hasHostedPin(
   scope: IHostedReleaseScope,
   versionId: string,
@@ -147,7 +177,19 @@ export const prepareHostedCatalog = Effect.fn(
   if (
     prior &&
     (pins.length !== prior.length ||
-      pins.some(entry => !prior.some(existing => isEqual(existing, entry))))
+      pins.some(
+        entry =>
+          !prior.some(existing => {
+            if (isEqual(existing, entry)) return true;
+            // A failed cutover can restore the same Agent build under a new native version.
+            return (
+              'agentName' in entry.release &&
+              isEqual(existing.release, entry.release) &&
+              existing.buildSha256 === entry.buildSha256 &&
+              isEqual(readLastAgentPin(kv, entry.release), entry)
+            );
+          }),
+      ))
   ) {
     return yield* makeZerospinError('zerospin-owner-release-pin-conflict');
   }

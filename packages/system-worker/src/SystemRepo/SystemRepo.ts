@@ -68,8 +68,7 @@ import { handleFetch } from './handleFetch/handleFetch.js';
 import { makeFetchFailureResponse } from './handleFetch/makeFetchFailureResponse.js';
 import { hasAggregate } from './hasAggregate/hasAggregate.js';
 import {
-  hasHostedPin,
-  readHostedPins,
+  findHostedOwnerSpec,
   HostedReleaseRequestSchema,
   type IHostedReleaseScope,
 } from './hostedCatalog.js';
@@ -618,18 +617,13 @@ export class SystemRepo extends SystemRepoBase {
       ) {
         return yield* makeZerospinError('release-use-registration-invalid');
       }
-      // A retained release can finish a read after a later deployment omits it.
-      const snapshot = yield* getAcceptedSystemSpec({
-        db: this.db,
-        selection: registration.release,
-      });
       if (
-        !snapshot ||
-        !hasHostedPin(
+        !(yield* findHostedOwnerSpec(
+          this.db,
+          this.ctx.storage.kv,
           scope,
           versionId,
-          readHostedPins(this.ctx.storage.kv, snapshot.hash),
-        )
+        ))
       ) {
         return yield* makeZerospinError('release-use-registration-invalid');
       }

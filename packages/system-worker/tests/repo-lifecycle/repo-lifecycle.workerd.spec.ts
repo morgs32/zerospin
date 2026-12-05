@@ -215,6 +215,9 @@ it('admits the hosted release at its exact Repo address and fences a removed Age
         _tag: 'Failure',
         failure: { code: 'system-spec-not-accepted' },
       });
+      const empty = makeSystemSpec({
+        system: makeSystem({ name: 'shopping', aggregates: {}, services: {} }),
+      });
       const removed = { ...spec, serviceAgents: {} };
       removed.hash = hashSystemSpec(removed);
       const next = await prepare(removed, [owner]);
@@ -228,6 +231,45 @@ it('admits the hosted release at its exact Repo address and fences a removed Age
       ).toMatchObject({
         _tag: 'Failure',
         failure: { code: 'agent-node-deployment-pending' },
+      });
+      const noOwners = await prepare(empty, []);
+      db.transaction(tx => commitHostedCatalog(tx, storage.kv, noOwners));
+      expect(
+        (
+          await hostedRepo.getHostedSystemSpec(
+            credential,
+            ownerScope,
+            versionId,
+          )
+        ).result,
+      ).toMatchObject({
+        _tag: 'Success',
+        success: { hash: removed.hash },
+      });
+      expect(
+        (
+          await hostedRepo.registerHostedRepo(
+            credential,
+            ownerScope,
+            {
+              repoType: read.repoType,
+              repoName: read.repoName,
+              tableNames: [],
+            },
+            versionId,
+          )
+        ).result._tag,
+      ).toBe('Success');
+      const changed = await hostedRepo.hostedDeployment(credential, {
+        action: 'inspect',
+        attemptId: crypto.randomUUID(),
+        acceptanceOrder: 1,
+        spec: removed,
+        modules: [{ release: owner.release, buildSha256: 'f'.repeat(64) }],
+      });
+      expect(changed).toMatchObject({
+        outcome: 'failed',
+        reason: 'Cannot change the executable of an accepted owner release.',
       });
     },
   );

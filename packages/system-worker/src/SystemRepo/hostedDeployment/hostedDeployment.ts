@@ -16,6 +16,7 @@ import {
   commitHostedCatalog,
   prepareHostedCatalog,
   readHostedPins,
+  readRetainedHostedOwners,
   writeHostedPins,
 } from '../hostedCatalog.js';
 import { checkAgentSelections } from '../registerSystemSpec/checkAgentSelections.js';
@@ -250,6 +251,7 @@ export async function hostedDeployment(props: {
   const pending = kv.get<IPending>(pendingKey);
   const snapshot = () => ({
     ...serving,
+    retainedOwners: readRetainedHostedOwners(kv),
     configurations: pending?.configurations ?? {},
     savedBuilds: serving.pins
       .map(pin => pin.buildSha256)
@@ -351,8 +353,7 @@ export async function hostedDeployment(props: {
     );
     Effect.runSync(checkExecutableReleaseDependencies(command.spec, kv));
     const pinned = readHostedPins(kv, command.spec.hash);
-    const changedOwner = serving.pins.find(old => {
-      if ('agentName' in old.release) return false;
+    const changedOwner = readRetainedHostedOwners(kv).find(old => {
       return command.modules.some(
         m =>
           isEqual(m.release, old.release) && m.buildSha256 !== old.buildSha256,
@@ -527,6 +528,14 @@ export async function hostedDeployment(props: {
   }
   if (command.action === 'claimWrite') {
     if (pending.verifiedPins) throw new Error('hosted-deployment-conflict');
+    if (
+      !('agentName' in command.release) &&
+      readRetainedHostedOwners(kv).some(pin =>
+        isEqual(pin.release, command.release),
+      )
+    ) {
+      throw new Error('hosted-owner-release-pin-conflict');
+    }
     if (pending.rejected && !command.restore) {
       return { status: 'rejected' } as const;
     }

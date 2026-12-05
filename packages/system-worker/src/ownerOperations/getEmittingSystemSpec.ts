@@ -13,7 +13,7 @@ export const getEmittingSystemSpec = Effect.fn('getEmittingSystemSpec')(
       env.ZEROSPIN_HOSTED_REGISTRATION ||
       env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY
     ) {
-      return yield* getSystemSpec(getInstanceSystemId());
+      return yield* getSystemSpec(getInstanceSystemId(), release);
     }
     if ('serviceName' in release && env.ZEROSPIN_HOSTED_SERVICE_DISPATCH) {
       return yield* getSystemSpec(getInstanceSystemId(), release);

@@ -6,6 +6,7 @@ import * as Schema from 'effect/Schema';
 import { getAcceptedSystemSpec } from '../getAcceptedSystemSpec/getAcceptedSystemSpec.js';
 import {
   hasHostedPin,
+  findHostedOwnerSpec,
   HostedReleaseRequestSchema,
   readHostedPins,
 } from '../hostedCatalog.js';
@@ -29,10 +30,10 @@ export const getHostedSystemSpec = Effect.fn('SystemRepo.getHostedSystemSpec')(
       }),
     );
     const hash = readCurrentSystemSpecHash(db);
-    if (!hash || !hasHostedPin(scope, versionId, readHostedPins(kv, hash))) {
-      return yield* makeZerospinError('system-spec-not-accepted');
-    }
-    const spec = yield* getAcceptedSystemSpec({ db, selection: hash });
+    const spec =
+      hash && hasHostedPin(scope, versionId, readHostedPins(kv, hash))
+        ? yield* getAcceptedSystemSpec({ db, selection: hash })
+        : yield* findHostedOwnerSpec(db, kv, scope, versionId);
     if (!spec) return yield* makeZerospinError('system-spec-not-accepted');
     return spec;
   },
