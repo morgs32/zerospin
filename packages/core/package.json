@@ -1,6 +1,6 @@
 {
   "name": "@zerospin/core",
-  "version": "1.0.0-alpha.16",
+  "version": "1.0.0-alpha.17",
   "private": false,
   "description": "Zerospin internal APIs (merged library)",
   "files": [
