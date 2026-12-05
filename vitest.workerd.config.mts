@@ -1478,8 +1478,9 @@ function aggregateTimeRootFixture() {
     }
     export class AggregateChain extends OwnerChain {
       async stageAggregateTimePrefix(command) {
-        this.db.transaction(tx => Effect.runSync(appendAggregateCommand(tx, command)));
+        const admitted = this.db.transaction(tx => Effect.runSync(appendAggregateCommand(tx, command)));
         await this.ctx.storage.deleteAlarm();
+        return admitted.id;
       }
 
       async enrollAggregateTimeReleases() {

@@ -1,4 +1,4 @@
-import type { EncodedSystemAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
+import type { DirectSystemAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import type { ISystemSpec } from '@zerospin/core/system/types';
 import { readPage as readAggregatePage } from '@zerospin/owner-release-worker/AggregateVersionRepo/readPage';
@@ -40,8 +40,8 @@ import config, { accountV2, codecCounts, system } from './system.ts';
 
 interface IAggregateTimeFixtureChain extends DurableObject {
   stageAggregateTimePrefix(
-    command: typeof EncodedSystemAggregateCommandSchema.Type,
-  ): Promise<void>;
+    command: typeof DirectSystemAggregateCommandSchema.Type,
+  ): Promise<IAdmittedAggregateCommand['id']>;
   enrollAggregateTimeReleases(): Promise<void>;
 }
 
@@ -285,7 +285,6 @@ it('recovers interrupted branch publication with an empty predecessor and a reta
     `avr_${getInstanceSystemId()}/acc_pending/account/2`,
   );
   const input = {
-    id: 'cmd_branch_pending' as const,
     commandName: 'reserveBatch',
     contractVersion: 1,
     payload: '{}',
@@ -297,7 +296,7 @@ it('recovers interrupted branch publication with an empty predecessor and a reta
   const fixtureChain = env.AGGREGATE_TIME_CHAIN.getByName(
     `ac_${getInstanceSystemId()}/acc_pending/account`,
   );
-  await fixtureChain.stageAggregateTimePrefix(input);
+  const admittedId = await fixtureChain.stageAggregateTimePrefix(input);
   await acceptAccountReleases(1, 2);
   await evictDurableObject(fixtureChain);
   await fixtureChain.enrollAggregateTimeReleases();
@@ -368,7 +367,7 @@ it('recovers interrupted branch publication with an empty predecessor and a reta
   ).result;
   expect(original).toMatchObject({
     _tag: 'Success',
-    success: { id: input.id, outcome: { result: { _tag: 'Success' } } },
+    success: { id: admittedId, outcome: { result: { _tag: 'Success' } } },
   });
   using subscriber = await child.replayCommandsFanoutSubscriber(
     aggregateKey('acc_pending', 2),
@@ -379,7 +378,7 @@ it('recovers interrupted branch publication with an empty predecessor and a reta
     (await childHistory.getEvaluatedCommand({ aggregateIndex: 1 })).result,
   ).toMatchObject({
     success: {
-      id: input.id,
+      id: admittedId,
       outcome: {
         result: {
           _tag: 'Failure',
@@ -987,10 +986,7 @@ it('resumes a partially imported Aggregate branch after eviction', async () => {
     contractVersion: 1,
     payload: '{}',
   };
-  await fixtureChain.stageAggregateTimePrefix({
-    ...command,
-    id: 'cmd_page_resume_batch',
-  });
+  await fixtureChain.stageAggregateTimePrefix(command);
   await acceptAccountReleases(1, 2);
   await evictDurableObject(fixtureChain);
   await fixtureChain.enrollAggregateTimeReleases();

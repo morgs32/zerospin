@@ -1351,6 +1351,7 @@ it('preserves authenticated Aggregate identity and later authorization when diag
   });
   socket.accept();
   try {
+    await expect.poll(() => frames.at(-1)?.type).toBe('ready');
     socket.send(
       JSON.stringify({
         type: 'resume',
@@ -1360,7 +1361,14 @@ it('preserves authenticated Aggregate identity and later authorization when diag
         outcomeIndex: 0,
       }),
     );
-    await expect.poll(() => frames.at(-1)?.type).toBe('replay-complete');
+    await expect
+      .poll(() => frames.at(-1))
+      .toEqual({
+        type: 'replay-complete',
+        aggregateIndex: 1,
+        dispositionChainHash: '1'.repeat(64),
+        outcomeIndex: 0,
+      });
     socket.send(
       JSON.stringify({
         type: 'pushAggregateCommand',
