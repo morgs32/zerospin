@@ -1,7 +1,6 @@
 /**
- * AggregateChain retains admitted commands and their order. Admission is synchronous
- * and local, returning complete commands and their assigned indices without
- * per-command admission outcomes. Every admitted command follows canonical guard
+ * appendAggregateCommand assigns the next ordered UUIDv7 command ID at append.
+ * The receiving transaction retains the admitted command at its aggregateIndex and advances commandProgress. Every admitted command follows canonical guard
  * and program execution; business refusals arise inside the command savepoint.
  * Execute original commands sequentially through finalizeCommandOutbox, routing by
  * their retained aggregateVersion. The reply is the full admitted IEvaluatedAggregateCommand with canonical id, an ordered
@@ -11,7 +10,7 @@
  * and external initiatingCommandId/Origin from parent id/kind, and the external
  * aggregateVersion from the bound execution release.
  * Public Failure has an empty operations array; fresh parallel evaluation removes external
- * and destination-command descriptions before preparation/ID allocation, preserving sparse model indexes.
+ * and destination-command descriptions before preparation, preserving sparse model indexes.
  * Reconstruction reads this release's complete immutable output outside SQL/the permit,
  * rechecks progress and predecessor hash in the transaction, and applies only its model members
  * at retained outcome.finalizedAt. Republish that identical complete output without reevaluation,
@@ -64,13 +63,12 @@
  * outcome.finalizedAt sampled inside materialization after authority/progress checks.
  * Projections apply model members only. No extra admission-Chain output queue exists.
  * AggregateChain sets commands.outcome and inserts complete pending
- * externalOperationOutbox rows atomically. Each row retains the stable
- * externalCommandId, exact external contract name/version, frozen outgoing
- * payload, originCommandId and emitting Aggregate version. Requests run
- * outside SQL and execution permits. The Chain records the first
- * externalOutcome before the pinned emitting Worker maps the ordinary
- * continuation. Admission appends that command and deletes pending work
- * atomically. AggregateVersionRepo only evaluates admitted commands. Fresh
+ * externalOperationOutbox rows atomically. Each row retains parentCommandId, operationIndex,
+ * parentAggregateIndex, enqueueIndex, the pinned aggregateVersion, the external contract
+ * name/version and the frozen payload. The pinned AggregateVersionRepo runs the request
+ * outside the materialization transaction, records the first externalOutcome, and freezes
+ * the ordinary continuation input. AggregateChain.admitExternalContinuation verifies the
+ * assignment, assigns the child ID at append and deletes pendingExternalOperations atomically. Fresh
  * parallel evaluation discards outgoing descriptions. Retained-output
  * restoration preserves complete publication and applies model members only.
  * AVR validates access once and evaluates the admitted command inside its business

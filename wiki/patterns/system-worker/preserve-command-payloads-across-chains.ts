@@ -15,13 +15,12 @@
  * originCommandId from the parent command. Derive the emitting release from
  * the admitted input. Replay filtering never renumbers sparse model indexes;
  * projections apply model members only using parent id and outcome.finalizedAt.
- * Each originating Chain retains externalCommandId, externalContractName,
- * externalContractVersion, frozen payload, originCommandId and emitting release
- * version with the pending request. It records the first externalOutcome before
- * the pinned emitting Worker selects and maps the ordinary continuation. A
- * committed construction failure stays on that pending row until the Chain
- * admits the child with a null payload and the public failure. Child admission
- * and deletion of the pending request are one transaction. Evaluated-command
+ * Each originating Chain retains parentCommandId, operationIndex, parent Chain position,
+ * the emitting release, enqueueIndex and exact external contract name/version. Its enqueue
+ * outbox delivers the frozen payload to the pinned AggregateVersionRepo or ServiceVersionRepo.
+ * That Repo records the first externalOutcome and freezes the selected continuation input.
+ * The Chain assigns the child ID and deletes its pending assignment in the same transaction.
+ * A continuation construction failure admits the selected command with null payload and the public failure. Evaluated-command
  * history preserves parent identity and sparse operationIndex.
  * Service publication/history uses the full admitted IEvaluatedServiceCommand,
  * retaining canonical id, payload, contractVersion, serviceName
@@ -30,7 +29,7 @@
  * replay never overwrites the admitted serviceVersion. Derive model commandId and external
  * originCommandId from parent id, and external serviceVersion from
  * the bound executing release. Preserve sparse operationIndex, exact declaration
- * versions and stable external IDs. ServiceChain retains nullable commands.outcome,
+ * versions and the pair of parentCommandId and operationIndex. ServiceChain retains nullable commands.outcome,
  * set once with its complete pending external requests and command deliveries, without originalExecutions
  * or a hash. Equal-outcome repeated receipts return before request insertion;
  * compare finalizedAt too, but leave full-output equality and hash validation to
@@ -79,7 +78,7 @@
  * retries before exhaustion, expose snapshot progress at top level and retain
  * receipt-only admission/validated rewind independently of final exposure.
  * Preserve atomic resources/checkpoint/reset, pause, identity and close fences.
- * ServiceNode commands keeps ten fields: nodeIndex/id/pushIndex/commandName,
+ * ServiceNode command rows retain nodeIndex/id/sessionId/sessionIndex/pushIndex/commandName,
  * payload/stagingOutcome, failure/serviceIndex/dispositionChainHash/exposedDelta.
  * Reconstruct full bound Service/Actor/session/claims from the immutable definition
  * and source version from its exact selected contract. Require own selected key,
@@ -89,7 +88,7 @@
  * immutable phases and all position/phase constraints. Reject mixed phase rows and
  * invalid coordinates; foreign finals need not use a selected original name.
  * Preserve original staging evidence and map SQL exposedDelta to wire delta.
- * AggregateNode commands keeps eleven fields: nodeIndex/id/pushIndex/commandName,
+ * AggregateNode command rows retain nodeIndex/id/sessionId/sessionIndex/pushIndex/commandName,
  * payload/claims/stagingOutcome, failure/aggregateIndex/dispositionChainHash/exposedDelta.
  * Reconstruct bound Aggregate/session identity and exact contract version from the
  * captured Node definition/lock. New originals must match selected name/version;
@@ -108,17 +107,19 @@
  * transaction, rolling it back on rejection and preserving it across history discard for
  * the same sessionId. Session submissions carry immutable input and stagingOutcome with
  * no canonical ID. Handoff allocates Node append/producer coordinates once for exact
- * Session coordinates; changed immutable input rejects. Original Node rows retain
- * sessionId/sessionIndex and derive command ID from nodeId/pushIndex. Final rows retain
- * canonical IDs. Nullable Session Node coordinates form a complete triple; recording
+ * Session coordinates. A retry with changed immutable input fails. Original connected Node rows
+ * retain sessionId/sessionIndex and a private pushIndex with id initially null. AggregateChain
+ * or ServiceChain assigns the canonical ID when appending the first admission. A fresh or
+ * latest-position acknowledgement or an entitled selected final binds that ID to the original.
+ * Standalone AggregateNode derives its local execution ID from its own nodeId and pushIndex. Nullable Session Node coordinates form a complete triple; recording
  * them stops handoff retries while optimism remains until a covering view installs.
  * Chain admission retains logical position and per-node frozen producer bindings
  * independently of command history. Node retries recover producer progress rather
  * than historical commands; reconciliation cannot rewind or exceed local issuance.
- * Automatic Agent Node Repos freeze complete canonical commands with null producer
- * coordinates in the same transaction as selected state and one-shot attempts.
- * Exact durable admission acknowledgement deletes only pending command delivery;
- * retained outcomes belong to Chains, without Agent private recovery.
+ * AggregateAgentNodeRepo and ServiceAgentNodeRepo stage ID-less command inputs with private
+ * installation push positions. Their wake transaction commits predictions and pending delivery together.
+ * The Chain assigns the canonical ID on first admission. A matching installation acknowledgement
+ * removes outbox delivery. Selected history at the private push position retires its prediction.
  *
  * @bad Put staging data in the server command or copy queue bookkeeping into another store.
  * @bad Duplicate command identity, positions, or payload inside a failure/result JSON value.

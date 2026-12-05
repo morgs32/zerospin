@@ -216,10 +216,8 @@ sources:
     sha: 8330512a0f334365b9afd0f75eb4c921303c7b06
     lines: 1-21
   - path: packages/core/src/Node/resourceEnvelope.ts
-    sha: f30906bee6b16d5dffd4f030092e7943082454a6
+    sha: c42b52d39600c1e3d2856f17d1552d476a473727
     lines: 14-40
-    sha: 5f46def13a0479e652f54563292e6037ed4f6105
-    lines: 31-48
   - path: packages/core/src/models/encodeRowAsResource.ts
     sha: 41e9c5ab18595554a190007626ab88905a60dc5d
     lines: 1-54
