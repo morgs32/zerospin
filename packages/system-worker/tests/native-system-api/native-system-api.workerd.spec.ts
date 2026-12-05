@@ -218,7 +218,7 @@ describe('Native typed SystemApi', () => {
 
   it('keeps a colocated owner operation in its caller scope', async () => {
     let released = false;
-    const local = Effect.acquireRelease(Effect.succeed('local'), () =>
+    const local = Effect.acquireRelease(Effect.succeed(null), () =>
       Effect.sync(() => {
         released = true;
       }),
@@ -230,10 +230,25 @@ describe('Native typed SystemApi', () => {
             env: { SERVICE_VERSION_REPO: {} },
             release,
             local,
-            request: {},
-            response: Schema.String,
+            request: {
+              recorded: {
+                type: 'service',
+                command: {
+                  ...release,
+                  kind: 'system',
+                  id: 'cmd_reservations',
+                  commandName: 'reserve',
+                  contractVersion: 1,
+                  payload: '{}',
+                },
+              },
+              outcome: {
+                result: { _tag: 'Success', success: null },
+                finalizedAt: new Date(0),
+              },
+            },
           });
-          expect(value).toBe('local');
+          expect(value).toBeNull();
           expect(released).toBe(false);
         }),
       ),

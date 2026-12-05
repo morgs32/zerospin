@@ -7,9 +7,7 @@
     "paths": {
       "@zerospin/system-worker": ["./packages/system-worker/src/index.ts"],
       "@zerospin/system-worker/*": ["./packages/system-worker/src/*"],
-      "@zerospin/agent-worker/AgentNodeRepos": [
-        "./packages/agent-worker/src/AgentNodeRepos.ts"
-      ],
+      "@zerospin/agent-worker/*": ["./packages/agent-worker/src/*"],
       "@zerospin/owner-release-worker/*": [
         "./packages/owner-release-worker/src/*"
       ],

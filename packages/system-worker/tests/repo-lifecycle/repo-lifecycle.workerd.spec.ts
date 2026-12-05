@@ -510,15 +510,31 @@ it('keeps the successful reuse order and resumes a cutover interrupted after cat
       ).result._tag,
     ).toBe('Success');
 
-    const replacement = structuredClone(spec);
-    const ownerSpec = replacement.services['agent-reservations']!;
-    const versions = ownerSpec.agentVersions['service-expiry']!;
-    versions[2] = { ...versions[1]!, agentVersion: 2 };
-    replacement.serviceAgents['agent-reservations']!['service-expiry'] = {
-      serviceVersion: 1,
-      agentVersion: 2,
+    const ownerSpec = spec.services[owner.serviceName]!;
+    const versions = ownerSpec.agentVersions[agent.agentName]!;
+    const replacementBody = {
+      ...spec,
+      services: {
+        [owner.serviceName]: {
+          ...ownerSpec,
+          agentVersions: {
+            [agent.agentName]: {
+              ...versions,
+              2: { ...versions[1]!, agentVersion: 2 },
+            },
+          },
+        },
+      },
+      serviceAgents: {
+        [owner.serviceName]: {
+          [agent.agentName]: { serviceVersion: 1, agentVersion: 2 },
+        },
+      },
     };
-    replacement.hash = hashSystemSpec(replacement);
+    const replacement = {
+      ...replacementBody,
+      hash: hashSystemSpec(replacementBody),
+    };
     const failed = { attemptId: crypto.randomUUID(), acceptanceOrder: 4 };
     const release = { ...agent, agentVersion: 2 };
     const claim = { writeId: crypto.randomUUID(), revision: 'v1' };
