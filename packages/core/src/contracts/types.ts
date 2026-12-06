@@ -173,8 +173,11 @@ export type IEncodedAppliedOperation = Readonly<{
   inverseOperation: string;
 }>;
 export type IContractKind = 'actor' | 'agent' | 'system';
-type IContractOwnerScope<OWNER_SCOPE> =
-  OWNER_SCOPE extends { aggregateId?: never } ? {} : OWNER_SCOPE;
+type IContractOwnerScope<OWNER_SCOPE> = OWNER_SCOPE extends {
+  aggregateId?: never;
+}
+  ? {}
+  : OWNER_SCOPE;
 
 export type IContractInput<
   PAYLOAD extends IShape = IShape,
@@ -239,11 +242,10 @@ export type IContractExtensionIdentity = Readonly<{
   commandId: ICommand['id'];
   kind: IContractKind;
 }>;
-export type IAggregateContractExtensionIdentity =
-  IContractExtensionIdentity &
-    Readonly<{
-      aggregateId: string;
-    }>;
+export type IAggregateContractExtensionIdentity = IContractExtensionIdentity &
+  Readonly<{
+    aggregateId: string;
+  }>;
 
 export type IAggregateContractExtensionInput<
   PAYLOAD extends IShape = IShape,
@@ -298,11 +300,7 @@ export type IContractProgramInput<
 export type IContractExtensionProgramInput<
   INPUT,
   OPERATIONS extends IOperationDefinitions = IOperationDefinitions,
-> = INPUT & {
-  readonly operations: IRecordingOperations<
-    [OPERATIONS] extends [never] ? Record<never, never> : OPERATIONS
-  >;
-};
+> = IContractProgramInput<INPUT, OPERATIONS>;
 
 /** Decoded arguments retained after the owning workflow resolves a contract. */
 export type IPreparedInvocation<
@@ -419,10 +417,11 @@ export interface IContractRelease<
   readonly result?: Schema.Codec<RESULT, unknown>;
 }
 
-export type IInferContractClaims<CONTRACT extends IContractRelease> =
-  [NonNullable<CONTRACT['claims']>] extends [never]
-    ? Readonly<Record<string, unknown>> | null
-    : NonNullable<CONTRACT['claims']>['Type'];
+export type IInferContractClaims<CONTRACT extends IContractRelease> = [
+  NonNullable<CONTRACT['claims']>,
+] extends [never]
+  ? Readonly<Record<string, unknown>> | null
+  : NonNullable<CONTRACT['claims']>['Type'];
 
 type IConcreteEvaluation<C extends IContractRelease, COMMAND> = {
   bivarianceHack(
