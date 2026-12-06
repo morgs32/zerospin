@@ -14,7 +14,6 @@ import {
 } from './make/makeContractReadDb.ts';
 import type { IOperationDefinitions } from './operationDefinition.ts';
 import { deriveOperationsSchema } from './operationSchema.ts';
-import { makeRecordingOperations } from './runContractProgram.ts';
 import {
   assertReadProjection,
   makeProjectedReadModels,
@@ -22,12 +21,13 @@ import {
   type IProjectedReadModels,
   type IReadProjections,
 } from './readProjection.ts';
+import { makeRecordingOperations } from './runContractProgram.ts';
 import type {
   IContractExtensionIdentity,
   IContractExtensionInput,
-  IContractExtensionProgramInput,
   IContractFailure,
   IContractOutput,
+  IContractProgramInput,
   IContractRelease,
   IInferContractClaims,
 } from './types.ts';
@@ -43,7 +43,7 @@ export type IExtensionProgramProps<
   models: MODELS & IAssertReadProjections<NoInfer<MODELS>>;
   operations: OPERATIONS;
   program(
-    input: IContractExtensionProgramInput<
+    input: IContractProgramInput<
       IContractExtensionInput<
         CONTRACT['payload'],
         IProjectedReadModels<MODELS>,

@@ -297,11 +297,6 @@ export type IContractProgramInput<
     [OPERATIONS] extends [never] ? Record<never, never> : OPERATIONS
   >;
 };
-export type IContractExtensionProgramInput<
-  INPUT,
-  OPERATIONS extends IOperationDefinitions = IOperationDefinitions,
-> = IContractProgramInput<INPUT, OPERATIONS>;
-
 /** Decoded arguments retained after the owning workflow resolves a contract. */
 export type IPreparedInvocation<
   CONTRACT extends IContractRelease = IContractRelease,
