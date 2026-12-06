@@ -5,9 +5,9 @@ import { runAuthoredCallback } from '../execution/runAuthoredCallback.ts';
 
 import { validateFailure } from './failureCodec.ts';
 import type {
-  IContractRelease,
-  IContractCallbackInput,
   IContractFailure,
+  IContractInput,
+  IContractRelease,
 } from './types.ts';
 
 export type IContractGuardError =
@@ -19,9 +19,9 @@ export const runContractGuard = Effect.fn('runContractGuard')(
   function* (props: {
     contract: Pick<IContractRelease, 'commandName' | 'version' | 'failures'>;
     guard: (
-      input: IContractCallbackInput,
+      input: IContractInput,
     ) => Effect.Effect<void, IContractFailure, unknown>;
-    input: IContractCallbackInput;
+    input: IContractInput;
   }) {
     const guard = props.guard.bind(props);
     const { contract, input } = props;

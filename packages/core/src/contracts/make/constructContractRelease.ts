@@ -60,8 +60,9 @@ import { resolveContractVersion } from '../resolveContractVersion.ts';
 import { ServiceContractRelease } from '../ServiceContractRelease.ts';
 import type {
   IAggregateContractRelease,
-  IContractCallbackInput,
+  IContractEvaluationRequest,
   IContractFailure,
+  IContractInput,
   IContractProgramInput,
   IContractRelease,
   IKnownCommand,
@@ -164,7 +165,7 @@ const ContractProgramSchema = Schema.declare(
   (
     input: unknown,
   ): input is (
-    props: IContractProgramInput<IContractCallbackInput>,
+    props: IContractProgramInput<IContractInput>,
   ) => Effect.Effect<unknown, IContractFailure, unknown> =>
     typeof input === 'function',
 );
@@ -172,7 +173,7 @@ const GuardSchema = Schema.declare(
   (
     input: unknown,
   ): input is (
-    props: IContractCallbackInput,
+    props: IContractInput,
   ) => Effect.Effect<
     void,
     IFrameworkError | Extract<IScopedError, { scope: 'contract' }>,
@@ -597,7 +598,7 @@ const isolateInvocationCodec = <A, E>(program: Effect.Effect<A, E>) =>
 /** Validate decoded arguments without transport version adaptation or response decoding. */
 function validateEvaluationArguments(
   contract: IContractRelease,
-  input: Omit<IContractCallbackInput, 'failures' | 'payload' | 'aggregateId'>,
+  input: IContractEvaluationRequest,
 ) {
   return Effect.gen(function* () {
     const { command } = input;
@@ -642,7 +643,7 @@ function aggregateEvaluator(
   callbacks: Parameters<typeof evaluateContract>[0]['callbacks'],
 ) {
   return (
-    input: Omit<IContractCallbackInput, 'failures' | 'payload' | 'aggregateId'>,
+    input: IContractEvaluationRequest,
   ) =>
     Effect.gen(function* () {
       if (
@@ -656,7 +657,13 @@ function aggregateEvaluator(
       return yield* evaluateContract({
         contract,
         callbacks,
-        input: { ...arguments_, aggregateId: input.command.aggregateId },
+        input: {
+          kind: input.command.kind,
+          payload: arguments_.payload,
+          claims: arguments_.claims,
+          db: arguments_.db,
+          aggregateId: input.command.aggregateId,
+        },
       });
     });
 }
@@ -665,7 +672,7 @@ function serviceEvaluator(
   callbacks: Parameters<typeof evaluateContract>[0]['callbacks'],
 ) {
   return (
-    input: Omit<IContractCallbackInput, 'failures' | 'payload' | 'aggregateId'>,
+    input: IContractEvaluationRequest,
   ) =>
     Effect.gen(function* () {
       if ('aggregateId' in input.command) {
@@ -677,7 +684,12 @@ function serviceEvaluator(
       return yield* evaluateContract({
         contract,
         callbacks,
-        input: arguments_,
+        input: {
+          kind: input.command.kind,
+          payload: arguments_.payload,
+          claims: arguments_.claims,
+          db: arguments_.db,
+        },
       });
     });
 }
@@ -685,12 +697,24 @@ function serviceEvaluator(
 /** Evaluate a framework-prepared invocation without repeating version adapters. */
 export function evaluatePreparedContract(
   invocation: IPreparedInvocation,
-  db: IContractCallbackInput['db'],
+  db: IContractInput['db'],
 ) {
-  const { contract, ...input } = invocation;
+  const { contract } = invocation;
   const callbacks = contractCallbacks.get(contract);
   if (callbacks === undefined) {
     return Effect.fail(makeZerospinError('contract-family-mismatch'));
   }
-  return evaluateContract({ contract, callbacks, input: { ...input, db } });
+  return evaluateContract({
+    contract,
+    callbacks,
+    input: {
+      kind: invocation.command.kind,
+      payload: invocation.payload,
+      claims: invocation.claims,
+      ...(invocation.aggregateId === undefined
+        ? {}
+        : { aggregateId: invocation.aggregateId }),
+      db,
+    },
+  });
 }

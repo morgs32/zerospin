@@ -9,27 +9,23 @@ import {
   isAggregateContract,
   isOrdinaryContract,
 } from './make/constructContractRelease.ts';
-import type { IContractReadDb } from './make/makeContractReadDb.ts';
 import type { IAggregateOperationDefinitions } from './operationDefinition.ts';
 import type { IReadProjections } from './readProjection.ts';
 import type {
+  IAggregateContractExtensionIdentity,
+  IAggregateContractExtensionInput,
   IAggregateContractRelease,
   IContractFailure,
   IContractOutput,
-  IDecodedAggregateCommand,
 } from './types.ts';
 
 export type IAggregateContractExtension = Readonly<{
   source: IAggregateContractRelease;
   models: IReadProjections;
   operations: IAggregateOperationDefinitions;
-  evaluate(input: {
-    aggregateId: string;
-    command: IDecodedAggregateCommand;
-    payload: unknown;
-    claims: Readonly<Record<string, unknown>> | null;
-    db: IContractReadDb;
-  }): Effect.Effect<readonly IContractOutput[], IContractFailure, unknown>;
+  evaluate(
+    input: Omit<IAggregateContractExtensionInput, 'failures'>,
+  ): Effect.Effect<readonly IContractOutput[], IContractFailure, unknown>;
 }>;
 
 const extensions = new WeakSet<object>();
@@ -53,7 +49,7 @@ export function makeAggregateContractExtension<
     CONTRACT,
     MODELS,
     OPERATIONS,
-    { command: IDecodedAggregateCommand; aggregateId: string },
+    IAggregateContractExtensionIdentity,
     ERROR,
     SERVICES
   >,

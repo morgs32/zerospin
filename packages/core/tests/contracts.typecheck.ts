@@ -1004,11 +1004,12 @@ export function knownCommandInference(command: IServiceCommand) {
     {
       version: 1,
       payload: { name: primitives.text() },
-      guard: ({ command }) => {
-        expectTypeOf(command.kind).toEqualTypeOf<
-          'actor' | 'agent' | 'system'
-        >();
-        expectTypeOf(command.payload).toBeUnknown();
+      guard: input => {
+        expectTypeOf(input.payload).toEqualTypeOf<{ name: string }>();
+        return Effect.void;
+      },
+      program: input => {
+        expectTypeOf(input.payload).toEqualTypeOf<{ name: string }>();
         return Effect.void;
       },
     },

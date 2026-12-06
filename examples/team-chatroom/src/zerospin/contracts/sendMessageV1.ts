@@ -52,16 +52,14 @@ export const sendMessageV1 = makeAggregateContractRelease(
       payload,
       claims,
       aggregateId,
-      command,
+      kind,
       db,
       failures,
       operations,
     }) {
       const { messageId, body, attachments } = payload;
       const senderUserId =
-        'kind' in command && command.kind === 'system'
-          ? payload.senderUserId
-          : claims?.userId;
+        kind === 'system' ? payload.senderUserId : claims?.userId;
       if (typeof senderUserId !== 'string' || !senderUserId) {
         return yield* failures.senderNotMember.make({
           message: 'A verified sender is required.',

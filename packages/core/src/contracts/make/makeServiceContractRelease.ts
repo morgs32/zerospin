@@ -13,9 +13,9 @@ import type {
   IReadProjections,
 } from '../readProjection.ts';
 import type {
-  IContractRelease,
-  IContractCallbackInput,
+  IContractInput,
   IContractProgramInput,
+  IContractRelease,
   IServiceContractRelease,
 } from '../types.ts';
 
@@ -51,7 +51,7 @@ export function makeServiceContractRelease<
   props: {
     claims?: CLAIMS;
     guard?: (
-      input: IContractCallbackInput<
+      input: IContractInput<
         PAYLOAD,
         IProjectedReadModels<MODELS>,
         [FAILURE] extends [never] ? Record<never, never> : NoInfer<FAILURE>,
@@ -76,7 +76,7 @@ export function makeServiceContractRelease<
     result?: RESULT_SCHEMA;
     program?: (
       input: IContractProgramInput<
-        IContractCallbackInput<
+        IContractInput<
           PAYLOAD,
           IProjectedReadModels<MODELS>,
           [FAILURE] extends [never] ? Record<never, never> : NoInfer<FAILURE>,
