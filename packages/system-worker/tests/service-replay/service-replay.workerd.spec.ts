@@ -33,7 +33,10 @@ import {
 } from '../declarations/contracts/recordReservationWorkV1.ts';
 import { reservationV1 as reservation } from '../declarations/models/reservationV1.ts';
 
-import { replayEvaluationsPath } from './reservationsV2.ts';
+import {
+  replayEvaluationsPath,
+  reservationWorkExtensionInputs,
+} from './reservationsV2.ts';
 import config, { system } from './system.ts';
 
 declare global {
@@ -68,11 +71,24 @@ async function readParallelEvaluations() {
     new URL(replayEvaluationsPath, 'https://release.internal'),
   );
   expect(response.status).toBe(200);
-  return Schema.decodeUnknownSync(Schema.Number)(await response.json());
+  return Schema.decodeUnknownSync(
+    Schema.Struct({
+      evaluations: Schema.Number,
+      extensionInputs: Schema.Array(
+        Schema.Struct({
+          commandId: Schema.String,
+          kind: Schema.String,
+          hasNestedCommand: Schema.Boolean,
+          payload: Schema.Unknown,
+        }),
+      ),
+    }),
+  )(await response.json());
 }
 
 beforeEach(() => {
   resetReservationWorkEvaluations();
+  reservationWorkExtensionInputs.length = 0;
   resetRecordReservationWork();
 });
 
@@ -107,7 +123,10 @@ it('restores remote retained output without evaluation and evaluates a parallel 
     env.REPLAY_PARALLEL_RELEASE.getServiceVersionChain(parallelKey),
   ]);
   const evaluations = reservationWorkEvaluations;
-  const parallelEvaluations = await readParallelEvaluations();
+  const parallelExtensionEvaluation = await readParallelEvaluations();
+  const parallelEvaluations = parallelExtensionEvaluation.evaluations;
+  const parallelExtensionInputCount =
+    parallelExtensionEvaluation.extensionInputs.length;
   const command = {
     commandName: 'performReservationWork',
     contractVersion: 1,
@@ -126,6 +145,7 @@ it('restores remote retained output without evaluation and evaluates a parallel 
   expect(
     (await source.executeCommandsThrough(admitted.serviceIndex)).result._tag,
   ).toBe('Success');
+  expect(reservationWorkExtensionInputs).toEqual([]);
   const evaluated = await Effect.runPromise(
     readRpcEnvelope(
       await repo.awaitEvaluatedCommand({ serviceIndex: admitted.serviceIndex }),
@@ -225,7 +245,22 @@ it('restores remote retained output without evaluation and evaluates a parallel 
   expect((await readMaterialization(parallel)).resources).toMatchObject([
     { expiresAt: 60_020 },
   ]);
-  expect(await readParallelEvaluations()).toBe(parallelEvaluations + 1);
+  const parallelExtensionResult = await readParallelEvaluations();
+  expect(parallelExtensionResult.evaluations).toBe(parallelEvaluations + 1);
+  expect(
+    parallelExtensionResult.extensionInputs.slice(parallelExtensionInputCount),
+  ).toMatchObject([
+    {
+      commandId: admitted.id,
+      kind: 'system',
+      hasNestedCommand: false,
+      payload: {
+        reservationId: 'rsv_rebuild',
+        expiresAt: 60_000,
+        mode: 'extend',
+      },
+    },
+  ]);
 
   // Only this ephemeral materialization loses storage; both retained histories and ServiceChain remain.
   await runInDurableObject(repo, (_, { storage }) => storage.deleteAll());
@@ -234,7 +269,9 @@ it('restores remote retained output without evaluation and evaluates a parallel 
   expect(await readMaterialization(repo)).toEqual(committed);
   expect((await replay.catchup()).result._tag).toBe('Success');
   expect(reservationWorkEvaluations).toBe(evaluations + 1);
-  expect(await readParallelEvaluations()).toBe(parallelEvaluations + 1);
+  expect((await readParallelEvaluations()).evaluations).toBe(
+    parallelEvaluations + 1,
+  );
   expect(newCommandIds).not.toHaveBeenCalled();
   expect(recordReservationWorkRequests).toHaveLength(providerRequests);
   expect(await readExternalOperations()).toEqual(external);
@@ -390,6 +427,12 @@ it('materializes retained V1 through omitted V2 codecs into the execution releas
         { modelName: 'reservation', modelVersion: 1, operationName: 'create' },
       ],
     });
+    const extensionReplayInputs: Array<{
+      commandId: string;
+      kind: string;
+      hasNestedCommand: boolean;
+      payload: unknown;
+    }> = [];
     // A newly declared extension must not reinterpret pre-extension history.
     const receiving = makeServiceRelease(
       { name: 'reservations' },
@@ -401,7 +444,14 @@ it('materializes retained V1 through omitted V2 codecs into the execution releas
           recordHistoricalReservation: makeServiceContractExtension(v3, {
             models: {},
             operations: {},
-            program: () => Effect.die('Pre-extension history ran an extension'),
+            program: Effect.fn(function* (input) {
+              extensionReplayInputs.push({
+                commandId: input.commandId,
+                kind: input.kind,
+                hasNestedCommand: 'command' in input,
+                payload: input.payload,
+              });
+            }),
           }),
         },
       },
@@ -444,10 +494,118 @@ it('materializes retained V1 through omitted V2 codecs into the execution releas
       }),
     );
     expect(replayed?.outcome.result._tag).toBe('Success');
+    expect(extensionReplayInputs).toEqual([]);
     expect(db.select().from(resources).all()).toMatchObject(
       expect.arrayContaining([
         expect.objectContaining({ id: 'rsv_before_extension', expiresAt: 15 }),
       ]),
     );
+
+    const originatingWithExtension = makeServiceRelease(
+      { name: 'reservations' },
+      {
+        version: 1,
+        models: { reservation },
+        system: { recordHistoricalReservation: v1 },
+        extensions: {
+          recordHistoricalReservation: makeServiceContractExtension(v1, {
+            models: {},
+            operations: {},
+            program: () => Effect.void,
+          }),
+        },
+      },
+    );
+    const withExtension = {
+      ...next,
+      id: 'cmd_with_extension' as const,
+      serviceIndex: 3,
+      payload: JSON.stringify({
+        reservationId: 'rsv_extension_replay',
+        expiresAt: 10,
+      }),
+    };
+    const preparedWithExtension = prepareServiceReplaySource(
+      originatingWithExtension,
+      {
+        command: withExtension,
+        receivingContractVersion: v3.version,
+        finalizedAt: new Date(1_000),
+      },
+    );
+    if (preparedWithExtension._tag === 'Failure') {
+      expect.fail('Source replay preparation failed');
+    }
+    expect(preparedWithExtension.value).toMatchObject({
+      sourceHasExtension: true,
+    });
+    const extensionReplayed = await config.managedRuntime.runPromise(
+      materializeCommandTx(db, {
+        row: withExtension,
+        key,
+        serviceRelease: receiving,
+        mode: 'replay',
+        retainedCommand: null,
+        preparedReplayInput: preparedWithExtension.value,
+      }),
+    );
+    expect(extensionReplayed?.outcome.result._tag).toBe('Success');
+    expect(extensionReplayInputs).toMatchObject([
+      {
+        commandId: withExtension.id,
+        kind: 'system',
+        hasNestedCommand: false,
+        payload: {
+          reservationId: 'rsv_extension_replay',
+          expiresAt: 15,
+        },
+      },
+    ]);
+    expect(db.select().from(resources).all()).toMatchObject(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: 'rsv_extension_replay',
+          expiresAt: 15,
+        }),
+      ]),
+    );
+
+    const originalCommand = {
+      ...withExtension,
+      id: 'cmd_original_extension' as const,
+      contractVersion: v3.version,
+      serviceVersion: 2,
+      serviceIndex: 4,
+      outcome: null,
+      payload: JSON.stringify({
+        reservationId: 'rsv_original_extension',
+        expiresAt: 20,
+      }),
+    };
+    const originalSystem = makeSystem({
+      name: 'historicalReplayDomain',
+      aggregates: {},
+      services: {
+        reservations: { releases: { 2: receiving } },
+      },
+    });
+    const originalEvaluated = await config.managedRuntime.runPromise(
+      materializeCommandTx(db, {
+        row: originalCommand,
+        serviceRelease: receiving,
+        key,
+        mode: 'original',
+      }).pipe(Effect.provideService(System, originalSystem)),
+    );
+    expect(originalEvaluated?.outcome.result._tag).toBe('Success');
+    expect(extensionReplayInputs).toContainEqual({
+      commandId: originalCommand.id,
+      kind: 'system',
+      hasNestedCommand: false,
+      payload: {
+        reservationId: 'rsv_original_extension',
+        expiresAt: 20,
+      },
+    });
   });
 });

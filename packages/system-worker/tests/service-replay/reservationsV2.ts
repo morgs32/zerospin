@@ -15,6 +15,13 @@ import { reservationV1 } from '../declarations/models/reservationV1.ts';
 import { reservationService } from '../declarations/services/reservationService.ts';
 import { reservationWorkV1 } from '../declarations/services/reservationWorkV1.ts';
 
+export const reservationWorkExtensionInputs: Array<{
+  commandId: string;
+  kind: 'actor' | 'agent' | 'system';
+  hasNestedCommand: boolean;
+  payload: unknown;
+}> = [];
+
 export const reservationsV2 = makeServiceRelease(reservationService, {
   version: 2,
   rebuildFrom: reservationWorkV1,
@@ -29,7 +36,14 @@ export const reservationsV2 = makeServiceRelease(reservationService, {
           update: reservationV1.operations.update,
           record: recordReservationWorkDefinitionV1.externalOperation,
         },
-        program: Effect.fn(function* ({ operations, payload }) {
+        program: Effect.fn(function* (input) {
+          const { commandId, kind, operations, payload } = input;
+          reservationWorkExtensionInputs.push({
+            commandId,
+            kind,
+            hasNestedCommand: 'command' in input,
+            payload,
+          });
           yield* operations.record({
             payload: { reservationId: payload.reservationId },
           });
@@ -50,6 +64,9 @@ export const replayEvaluationsPath = '/__workerd/service-replay-evaluations';
 
 export function observeReplayFixture(request: Request): Response | undefined {
   if (new URL(request.url).pathname === replayEvaluationsPath) {
-    return Response.json(reservationWorkEvaluations);
+    return Response.json({
+      evaluations: reservationWorkEvaluations,
+      extensionInputs: reservationWorkExtensionInputs,
+    });
   }
 }
