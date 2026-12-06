@@ -555,7 +555,10 @@ async function finalizeCounterInItsRelease(command: IAdmittedAggregateCommand) {
   if (result._tag !== 'Success' || result.success?.outcome == null) {
     expect.fail(JSON.stringify(result));
   }
-  return result.success.outcome;
+  return {
+    commandId: admission.success.id,
+    outcome: result.success.outcome,
+  };
 }
 
 it('replays an originating extension after its release commits', async () => {
@@ -576,7 +579,8 @@ it('replays an originating extension after its release commits', async () => {
     kind: 'system',
     outcome: null,
   };
-  const original = await finalizeCounterInItsRelease(command);
+  const { commandId, outcome: original } =
+    await finalizeCounterInItsRelease(command);
   expect(original.result._tag).toBe('Success');
   const replay = env.AGGREGATE_VERSION_REPO.getByName(
     `avr_${getInstanceSystemId()}/acc_extension_replay/account/4`,
@@ -584,7 +588,7 @@ it('replays an originating extension after its release commits', async () => {
   await runInDurableObject(replay, async (instance, { storage }) => {
     const retained = await config.managedRuntime.runPromise(
       materializeCommandTx(instance.db, {
-        row: { ...command, outcome: original },
+        row: { ...command, id: commandId, outcome: original },
         aggregateRelease: system.aggregates.account.releases[4],
         key: instance.key,
         mode: 'replay',
@@ -616,14 +620,15 @@ it('replays only extensions declared by the originating release', async () => {
     kind: 'system',
     outcome: null,
   };
-  const original = await finalizeCounterInItsRelease(command);
+  const { commandId, outcome: original } =
+    await finalizeCounterInItsRelease(command);
   const replayRepo = env.AGGREGATE_VERSION_REPO.getByName(
     `avr_${getInstanceSystemId()}/acc_without/account/4`,
   );
   await runInDurableObject(replayRepo, async (instance, { storage }) => {
     const replay = await config.managedRuntime.runPromise(
       materializeCommandTx(instance.db, {
-        row: { ...command, outcome: original },
+        row: { ...command, id: commandId, outcome: original },
         aggregateRelease: system.aggregates.account.releases[4],
         key: instance.key,
         mode: 'replay',
@@ -655,7 +660,8 @@ it('allows replay to succeed without a target extension after an original extens
     kind: 'system',
     outcome: null,
   };
-  const original = await finalizeCounterInItsRelease(command);
+  const { commandId, outcome: original } =
+    await finalizeCounterInItsRelease(command);
   expect(original.result._tag).toBe('Failure');
   const replayRepo = env.AGGREGATE_VERSION_REPO.getByName(
     `avr_${getInstanceSystemId()}/acc_refused/account/5`,
@@ -663,7 +669,7 @@ it('allows replay to succeed without a target extension after an original extens
   await runInDurableObject(replayRepo, async (instance, { storage }) => {
     const replay = await config.managedRuntime.runPromise(
       materializeCommandTx(instance.db, {
-        row: { ...command, outcome: original },
+        row: { ...command, id: commandId, outcome: original },
         aggregateRelease: system.aggregates.account.releases[5],
         key: instance.key,
         mode: 'replay',
@@ -708,7 +714,8 @@ it.each([
       kind: 'system',
       outcome: null,
     };
-    const original = await finalizeCounterInItsRelease(command);
+    const { commandId, outcome: original } =
+      await finalizeCounterInItsRelease(command);
     expect(original.result._tag).toBe(originalTag);
     const replayRepo = env.AGGREGATE_VERSION_REPO.getByName(
       `avr_${getInstanceSystemId()}/acc_independent/account/6`,
@@ -716,7 +723,7 @@ it.each([
     await runInDurableObject(replayRepo, async (instance, { storage }) => {
       const replay = await config.managedRuntime.runPromise(
         materializeCommandTx(instance.db, {
-          row: { ...command, outcome: original },
+          row: { ...command, id: commandId, outcome: original },
           aggregateRelease: system.aggregates.account.releases[6],
           key: instance.key,
           mode: 'replay',
