@@ -49,6 +49,7 @@ import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Layer from 'effect/Layer';
 import * as Schema from 'effect/Schema';
+import { assert, type Equals } from 'tsafe';
 
 import { userAggregateReleaseV1 } from '../../../examples/shopping/src/zerospin/aggregates/user/userAggregateReleaseV1.ts';
 import { type catalogSessionDefinition } from '../../../examples/shopping/src/zerospin/catalogSessionDefinition.ts';
@@ -1005,11 +1006,11 @@ export function knownCommandInference(command: IServiceCommand) {
       version: 1,
       payload: { name: primitives.text() },
       guard: input => {
-        expectTypeOf(input.payload).toEqualTypeOf<{ name: string }>();
+        assert<Equals<typeof input.payload, { name: string }>>();
         return Effect.void;
       },
       program: input => {
-        expectTypeOf(input.payload).toEqualTypeOf<{ name: string }>();
+        assert<Equals<typeof input.payload, { name: string }>>();
         return Effect.void;
       },
     },
