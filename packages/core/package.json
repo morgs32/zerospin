@@ -1,6 +1,6 @@
 {
   "name": "@zerospin/core",
-  "version": "1.0.0-alpha.17",
+  "version": "1.0.0-alpha.18",
   "private": false,
   "description": "Zerospin internal APIs (merged library)",
   "files": [
@@ -51,6 +51,7 @@
     "knip": "^6.12.2",
     "react": "19.2.7",
     "rimraf": "^6.1.3",
+    "tsafe": "^1.8.12",
     "vite": "^8.0.11"
   },
   "peerDependencies": {

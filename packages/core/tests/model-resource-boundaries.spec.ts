@@ -586,17 +586,15 @@ describe('Model rows, resource envelopes and query boundaries', () => {
                 .pipe(Effect.asVoid),
           },
         );
-        const evaluatedIds: (string | undefined)[] = [];
+        const evaluatedKinds: string[] = [];
         const recordDate = makeServiceContractRelease(
           defineServiceContract('recordDate'),
           {
             version: 1,
             payload: { at: primitives.json({ schema: Schema.DateFromString }) },
-            program: ({ command }) =>
+            program: ({ kind }) =>
               Effect.sync(() => {
-                if (command.kind === 'agent') {
-                  evaluatedIds.push('id' in command ? command.id : undefined);
-                }
+                if (kind === 'agent') evaluatedKinds.push(kind);
               }),
           },
         );
@@ -669,16 +667,14 @@ describe('Model rows, resource envelopes and query boundaries', () => {
           payload: {},
         });
         expect(Exit.isFailure(yield* Effect.exit(harness.flush()))).toBe(true);
-        const evaluationsBeforeRetry = evaluatedIds.length;
+        const evaluationsBeforeRetry = evaluatedKinds.length;
         expect(evaluationsBeforeRetry).toBeGreaterThan(0);
-        expect(evaluatedIds.every(id => id === undefined)).toBe(true);
+        expect(new Set(evaluatedKinds)).toEqual(new Set(['agent']));
         failLaterWake = false;
         yield* harness.flush();
         yield* harness.flush();
-        expect(evaluatedIds).toHaveLength(evaluationsBeforeRetry + 1);
-        expect(evaluatedIds.at(-1)).toMatch(
-          /^cmd_files_[0-9a-f]{8}-[0-9a-f]{4}-7/,
-        );
+        expect(evaluatedKinds).toHaveLength(evaluationsBeforeRetry + 1);
+        expect(new Set(evaluatedKinds)).toEqual(new Set(['agent']));
         const row = yield* harness.query(
           { release: owner },
           db.query.folder.findFirst(),

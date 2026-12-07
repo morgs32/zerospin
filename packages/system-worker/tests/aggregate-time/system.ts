@@ -50,13 +50,25 @@ const createCounter = makeAggregateContractRelease(
 const extendCounter = makeAggregateContractExtension(createCounter, {
   models: { counter: { model: counter, fields: ['value'] } },
   operations: { updateCounter: counter.operations.update },
-  program: Effect.fn(function* ({ db, payload, operations, failures }) {
+  program: Effect.fn(function* ({
+    commandId,
+    kind,
+    db,
+    payload,
+    operations,
+    failures,
+  }) {
     const row = yield* findFirst({
       db,
       model: db.models.counter,
       where: { id: { eq: payload.id } },
     });
-    if (row === undefined || payload.fail) {
+    if (
+      row === undefined ||
+      payload.fail ||
+      (payload.id === 'ctr_good' &&
+        (!commandId.startsWith('cmd_') || kind !== 'system'))
+    ) {
       return yield* failures.refused.make({ message: 'Extension refused' });
     }
     yield* operations.updateCounter({
@@ -147,14 +159,11 @@ const observeCodec = makeAggregateContractRelease(
   {
     version: 1,
     payload: { content: primitives.json({ schema: contentCodec }) },
-    guard: Effect.fn(function* ({ command, payload }) {
+    guard: Effect.fn(function* ({ kind, payload }) {
       if (
         codecCounts.encodes !== 0 ||
         codecCounts.decodes !== 1 ||
-        !Schema.is(Schema.Struct({ content: Schema.String }))(
-          command.payload,
-        ) ||
-        command.payload.content !== 'value!' ||
+        kind !== 'system' ||
         payload.content !== 'value!'
       ) {
         return yield* Effect.die(

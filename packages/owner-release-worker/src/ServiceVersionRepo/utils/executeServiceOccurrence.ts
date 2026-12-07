@@ -86,10 +86,8 @@ export const executeServiceOccurrence = makeFn(
             );
           }
           const extensionOperations = yield* extension.evaluate({
-            command: {
-              ...command,
-              payload: execution.invocation.command.payload,
-            },
+            commandId: command.id,
+            kind: command.kind,
             payload: execution.invocation.payload,
             claims: execution.invocation.claims,
             db: makeContractReadDb({

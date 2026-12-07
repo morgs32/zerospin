@@ -9,13 +9,13 @@ import {
   isOrdinaryContract,
   isServiceContract,
 } from './make/constructContractRelease.ts';
-import type { IContractReadDb } from './make/makeContractReadDb.ts';
 import type { IServiceOperationDefinitions } from './operationDefinition.ts';
 import type { IReadProjections } from './readProjection.ts';
 import type {
+  IContractExtensionIdentity,
   IContractFailure,
   IContractOutput,
-  IDecodedServiceCommand,
+  IServiceContractExtensionInput,
   IServiceContractRelease,
 } from './types.ts';
 
@@ -23,12 +23,9 @@ export type IServiceContractExtension = Readonly<{
   source: IServiceContractRelease;
   models: IReadProjections;
   operations: IServiceOperationDefinitions;
-  evaluate(input: {
-    command: IDecodedServiceCommand;
-    payload: unknown;
-    claims: Readonly<Record<string, unknown>> | null;
-    db: IContractReadDb;
-  }): Effect.Effect<readonly IContractOutput[], IContractFailure, unknown>;
+  evaluate(
+    input: Omit<IServiceContractExtensionInput, 'failures'>,
+  ): Effect.Effect<readonly IContractOutput[], IContractFailure, unknown>;
 }>;
 
 const extensions = new WeakSet<object>();
@@ -52,7 +49,7 @@ export function makeServiceContractExtension<
     CONTRACT,
     MODELS,
     OPERATIONS,
-    { command: IDecodedServiceCommand },
+    IContractExtensionIdentity,
     ERROR,
     SERVICES
   >,

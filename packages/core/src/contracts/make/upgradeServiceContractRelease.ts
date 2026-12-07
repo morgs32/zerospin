@@ -13,10 +13,10 @@ import type {
 } from '../readProjection.ts';
 import { ServiceContractRelease } from '../ServiceContractRelease.ts';
 import type {
-  IContractCallbackInput,
-  IContractRelease,
   IContractFailure,
+  IContractInput,
   IContractProgramInput,
+  IContractRelease,
   IInferContractExecutionRequirements,
   IServiceContractRelease,
 } from '../types.ts';
@@ -58,7 +58,7 @@ export function upgradeServiceContractRelease<
     claims?: CLAIMS;
     failures?: FAILURE;
     guard?: (
-      input: IContractCallbackInput<
+      input: IContractInput<
         IPatchedPayload<C['payload'], PATCH>,
         IProjectedReadModels<IPatchedModels<C['models'], NoInfer<MODEL_PATCH>>>,
         [FAILURE] extends [never] ? C['failures'] : NoInfer<FAILURE>,
@@ -92,7 +92,7 @@ export function upgradeServiceContractRelease<
     };
     version: NEXT_VERSION;
     up?: (props: {
-      payload: IContractCallbackInput<C['payload']>['payload'];
+      payload: IContractInput<C['payload']>['payload'];
     }) => Effect.Effect<
       IInferCommandPayload<IPatchedPayload<C['payload'], PATCH>>,
       IAnyError
@@ -100,15 +100,14 @@ export function upgradeServiceContractRelease<
     down?: (props: {
       payload: IInferCommandPayload<IPatchedPayload<C['payload'], PATCH>>;
     }) => Effect.Effect<
-      | IContractCallbackInput<C['payload']>['payload']
-      | typeof DownAdapterRefused,
+      IContractInput<C['payload']>['payload'] | typeof DownAdapterRefused,
       IAnyError
     >;
     result?: RESULT_SCHEMA;
     operations?: OPERATIONS;
     program?: (
       input: IContractProgramInput<
-        IContractCallbackInput<
+        IContractInput<
           IPatchedPayload<C['payload'], PATCH>,
           IProjectedReadModels<IPatchedModels<C['models'], MODEL_PATCH>>,
           [FAILURE] extends [never] ? C['failures'] : NoInfer<FAILURE>,

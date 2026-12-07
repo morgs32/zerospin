@@ -115,7 +115,8 @@ export const executeAggregateCommandTx = makeFn(
         }
         const extensionOperations = yield* extension.evaluate({
           aggregateId: commandContext.command.aggregateId,
-          command: execution.invocation.command,
+          commandId: execution.invocation.command.id,
+          kind: execution.invocation.command.kind,
           payload: execution.invocation.payload,
           claims: execution.invocation.claims,
           db: makeContractReadDb({

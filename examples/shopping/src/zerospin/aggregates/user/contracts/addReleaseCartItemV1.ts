@@ -1,6 +1,6 @@
 import type { IProjectedReadModels } from '@zerospin/core/contracts/readProjection';
 import type {
-  IContractCallbackInput,
+  IContractInput,
   IContractProgramInput,
 } from '@zerospin/core/contracts/types';
 import * as sdk from '@zerospin/sdk/browser';
@@ -30,7 +30,7 @@ const operations = {
 
 type IReleaseCartItemInput = Pick<
   IContractProgramInput<
-    IContractCallbackInput<typeof payload, IProjectedReadModels<typeof models>>,
+    IContractInput<typeof payload, IProjectedReadModels<typeof models>>,
     typeof operations
   >,
   'db' | 'payload' | 'operations'

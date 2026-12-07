@@ -6,18 +6,13 @@ import * as Schema from 'effect/Schema';
 import { mapValues } from 'es-toolkit';
 
 import { runAuthoredCallback } from '../execution/runAuthoredCallback.ts';
-import type { IInferCommandPayload } from '../models/types.ts';
 
-import { makeRecordingOperations } from './evaluateContract.ts';
 import { validateFailure } from './failureCodec.ts';
 import {
   scopeContractReadDb,
   type IContractReadDb,
 } from './make/makeContractReadDb.ts';
-import {
-  type IOperationDefinitions,
-  type IRecordingOperations,
-} from './operationDefinition.ts';
+import type { IOperationDefinitions } from './operationDefinition.ts';
 import { deriveOperationsSchema } from './operationSchema.ts';
 import {
   assertReadProjection,
@@ -26,36 +21,38 @@ import {
   type IProjectedReadModels,
   type IReadProjections,
 } from './readProjection.ts';
+import { makeRecordingOperations } from './runContractProgram.ts';
 import type {
+  IContractExtensionIdentity,
+  IContractExtensionInput,
   IContractFailure,
   IContractOutput,
+  IContractProgramInput,
   IContractRelease,
+  IInferContractClaims,
 } from './types.ts';
-
-type IExtensionInput = {
-  payload: unknown;
-  claims: Readonly<Record<string, unknown>> | null;
-  db: IContractReadDb;
-};
 
 export type IExtensionProgramProps<
   CONTRACT extends IContractRelease,
   MODELS extends IReadProjections,
   OPERATIONS extends IOperationDefinitions,
-  COMMAND,
+  INPUT extends IContractExtensionIdentity,
   ERROR,
   SERVICES,
 > = {
   models: MODELS & IAssertReadProjections<NoInfer<MODELS>>;
   operations: OPERATIONS;
   program(
-    input: COMMAND & {
-      payload: IInferCommandPayload<CONTRACT['payload']>;
-      claims: IExtensionInput['claims'];
-      db: IContractReadDb<IProjectedReadModels<MODELS>>;
-      failures: CONTRACT['failures'];
-      operations: IRecordingOperations<OPERATIONS>;
-    },
+    input: IContractProgramInput<
+      IContractExtensionInput<
+        CONTRACT['payload'],
+        IProjectedReadModels<MODELS>,
+        CONTRACT['failures'],
+        IInferContractClaims<CONTRACT>,
+        INPUT
+      >,
+      OPERATIONS
+    >,
   ): Effect.Effect<void, ERROR, SERVICES>;
 };
 
@@ -63,7 +60,7 @@ export function bindContractExtension<
   CONTRACT extends IContractRelease,
   MODELS extends IReadProjections,
   OPERATIONS extends IOperationDefinitions,
-  COMMAND,
+  INPUT extends IContractExtensionIdentity,
   ERROR extends IContractFailure,
   SERVICES,
 >(
@@ -72,7 +69,7 @@ export function bindContractExtension<
     CONTRACT,
     MODELS,
     OPERATIONS,
-    COMMAND,
+    INPUT,
     ERROR,
     SERVICES
   >,
@@ -85,7 +82,11 @@ export function bindContractExtension<
     makeShapeCodecs<CONTRACT['payload']>(source.payload).portableCompleteCodec,
   );
   const evaluate = Effect.fn(spanName)(function* (
-    input: COMMAND & IExtensionInput,
+    input: INPUT & {
+      payload: unknown;
+      claims: IInferContractClaims<CONTRACT>;
+      db: IContractReadDb;
+    },
   ) {
     const payload = yield* Schema.decodeUnknownEffect(payloadSchema)(
       input.payload,

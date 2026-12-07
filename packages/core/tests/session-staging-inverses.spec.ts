@@ -450,14 +450,11 @@ describe('Staging rollback, retained delete/move inverses and allocation exhaust
             },
             guard: Effect.fn('aggregateMoveThenDelete.guard')(function* ({
               db,
-              command,
+              kind,
               payload,
             }) {
               expect(payload).toEqual({ label: 'untitled', token: 'value!' });
-              expect(command.payload).toEqual({
-                label: 'untitled',
-                token: 'value!',
-              });
+              expect(kind).toBe('actor');
               codecObservations.push({ encodes, decodes });
               const entry = yield* findFirst({
                 db,
@@ -715,11 +712,11 @@ describe('Staging rollback, retained delete/move inverses and allocation exhaust
             },
             guard: Effect.fn('serviceMoveThenDelete.guard')(function* ({
               db,
-              command,
+              kind,
               payload,
             }) {
               expect(payload).toEqual({ label: 'untitled' });
-              expect(command.payload).toEqual({ label: 'untitled' });
+              expect(kind).toBe('actor');
               const entry = yield* findFirst({
                 db,
                 model: db.models.entry,
@@ -1367,19 +1364,19 @@ describe('Fresh harness commands', () => {
           {
             version: 1,
             payload,
-            guard: Effect.fn(function* ({ command, payload }) {
-              observed.push([command.payload, payload]);
+            guard: Effect.fn(function* ({ kind, payload }) {
+              observed.push([kind, payload]);
             }),
-            program: Effect.fn(function* ({ command, payload }) {
-              observed.push([command.payload, payload]);
+            program: Effect.fn(function* ({ kind, payload }) {
+              observed.push([kind, payload]);
             }),
           },
         );
         const extension = makeAggregateContractExtension(aggregateCommand, {
           models: {},
           operations: {},
-          program: Effect.fn(function* ({ command, payload }) {
-            observed.push([command.payload, payload]);
+          program: Effect.fn(function* ({ commandId, kind, payload }) {
+            observed.push([commandId, kind, payload]);
           }),
         });
         const aggregate = makeAggregateRelease(
@@ -1397,11 +1394,11 @@ describe('Fresh harness commands', () => {
           {
             version: 1,
             payload,
-            guard: Effect.fn(function* ({ command, payload }) {
-              observed.push([command.payload, payload]);
+            guard: Effect.fn(function* ({ kind, payload }) {
+              observed.push([kind, payload]);
             }),
-            program: Effect.fn(function* ({ command, payload }) {
-              observed.push([command.payload, payload]);
+            program: Effect.fn(function* ({ kind, payload }) {
+              observed.push([kind, payload]);
             }),
           },
         );
@@ -1441,9 +1438,13 @@ describe('Fresh harness commands', () => {
           serviceVersion: 1,
         });
         const decoded = { label: 'untitled', weight: 1, details: { count: 1 } };
-        expect(observed).toEqual(
-          Array.from({ length: 5 }, () => [decoded, decoded]),
-        );
+        expect(observed).toEqual([
+          ['system', decoded],
+          ['system', decoded],
+          ['cmd_default_aggregate', 'system', decoded],
+          ['system', decoded],
+          ['system', decoded],
+        ]);
         const invalid = yield* Effect.exit(
           harness.push({
             ...base,
@@ -1545,11 +1546,11 @@ describe('Fresh harness commands', () => {
           {
             version: 1,
             payload: { content: primitives.json({ schema: codec }) },
-            guard: Effect.fn(function* ({ command, payload }) {
+            guard: Effect.fn(function* ({ kind, payload }) {
               observations.push({
                 encodes,
                 decodes,
-                command: command.payload,
+                kind,
                 payload,
               });
             }),
@@ -1586,7 +1587,7 @@ describe('Fresh harness commands', () => {
           {
             encodes: 1,
             decodes: 1,
-            command: { content: 'value!' },
+            kind: 'system',
             payload: { content: 'value!' },
           },
         ]);

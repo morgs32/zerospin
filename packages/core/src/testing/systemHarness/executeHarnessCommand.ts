@@ -278,12 +278,14 @@ const executeCommandTx = makeTx('executeHarnessCommand')(function* (
       ? store.release.extensions[command.commandName]?.evaluate({
           ...extensionInput,
           aggregateId: command.aggregateId,
-          command,
+          commandId: command.id,
+          kind: command.kind,
         })
       : store.kind === 'service' && 'serviceName' in command
         ? store.release.extensions[command.commandName]?.evaluate({
             ...extensionInput,
-            command,
+            commandId: command.id,
+            kind: command.kind,
           })
         : undefined;
   if (evaluateExtension !== undefined) {

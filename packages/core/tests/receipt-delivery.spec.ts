@@ -191,9 +191,9 @@ describe('Receipt delivery', () => {
               adaptations += 1;
               return { ...payload, suffix: 'new' };
             }),
-          guard: ({ command, payload }) =>
+          guard: ({ kind, payload }) =>
             Effect.sync(() => {
-              observed = { command, payload };
+              observed = { kind, payload };
             }),
         });
         const command = {
@@ -209,7 +209,7 @@ describe('Receipt delivery', () => {
         yield* upgraded.evaluate({ command, claims: null, db: readDb });
         expect(adaptations).toBe(1);
         expect(observed).toEqual({
-          command,
+          kind: 'system',
           payload: { name: 'original', suffix: 'new' },
         });
         expect(Schema.is(upgraded.knownCommandSchema)(command)).toBe(true);
