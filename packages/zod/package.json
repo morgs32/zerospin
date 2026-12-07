@@ -1,6 +1,6 @@
 {
   "name": "@zerospin/zod",
-  "version": "1.0.0-alpha.17",
+  "version": "1.0.0-alpha.18",
   "private": false,
   "description": "Convert Zerospin IShape descriptors to Zod object schemas",
   "type": "module",

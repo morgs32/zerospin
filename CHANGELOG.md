@@ -1,3 +1,7 @@
+## 1.0.0-alpha.18
+
+Contract programs now receive kind and payload without command identity; contract extensions receive commandId and kind as top-level input fields.
+
 ## 1.0.0-alpha.17
 
 ## 1.0.0-alpha.16
