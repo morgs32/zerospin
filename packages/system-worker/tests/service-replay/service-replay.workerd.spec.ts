@@ -583,7 +583,7 @@ it('materializes retained V1 through omitted V2 codecs into the execution releas
       }),
     };
     const originalSystem = makeSystem({
-      name: 'historicalReplayDomain',
+      name: 'historical-replay-domain',
       aggregates: {},
       services: {
         reservations: { releases: { 2: receiving } },

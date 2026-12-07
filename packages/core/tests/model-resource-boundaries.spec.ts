@@ -586,11 +586,7 @@ describe('Model rows, resource envelopes and query boundaries', () => {
                 .pipe(Effect.asVoid),
           },
         );
-<<<<<<< HEAD
-        const evaluatedIds: (string | undefined)[] = [];
-=======
         const evaluatedKinds: string[] = [];
->>>>>>> 4e1be98 (test: align callbacks with identity-free inputs)
         const recordDate = makeServiceContractRelease(
           defineServiceContract('recordDate'),
           {
@@ -598,13 +594,7 @@ describe('Model rows, resource envelopes and query boundaries', () => {
             payload: { at: primitives.json({ schema: Schema.DateFromString }) },
             program: ({ kind }) =>
               Effect.sync(() => {
-<<<<<<< HEAD
-                if (command.kind === 'agent') {
-                  evaluatedIds.push('id' in command ? command.id : undefined);
-                }
-=======
                 if (kind === 'agent') evaluatedKinds.push(kind);
->>>>>>> 4e1be98 (test: align callbacks with identity-free inputs)
               }),
           },
         );
@@ -679,7 +669,7 @@ describe('Model rows, resource envelopes and query boundaries', () => {
         expect(Exit.isFailure(yield* Effect.exit(harness.flush()))).toBe(true);
         const evaluationsBeforeRetry = evaluatedKinds.length;
         expect(evaluationsBeforeRetry).toBeGreaterThan(0);
-        expect(evaluatedIds.every(id => id === undefined)).toBe(true);
+        expect(new Set(evaluatedKinds)).toEqual(new Set(['agent']));
         failLaterWake = false;
         yield* harness.flush();
         yield* harness.flush();

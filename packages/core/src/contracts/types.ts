@@ -209,14 +209,10 @@ export type IContractEvaluationRequest<
 > &
   Readonly<{
     command: OWNER_SCOPE extends { aggregateId: string }
-      ? IDecodedAggregateCommand | IAggregateSessionSubmissionInput
+      ? IAggregateEvaluationCommand
       : OWNER_SCOPE extends { aggregateId?: never }
-        ? IDecodedServiceCommand | IServiceSessionSubmissionInput
-        :
-            | IDecodedAggregateCommand
-            | IDecodedServiceCommand
-            | IAggregateSessionSubmissionInput
-            | IServiceSessionSubmissionInput;
+        ? IServiceEvaluationCommand
+        : IAggregateEvaluationCommand | IServiceEvaluationCommand;
   }>;
 
 export type IContractExtensionInput<

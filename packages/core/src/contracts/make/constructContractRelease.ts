@@ -642,9 +642,7 @@ function aggregateEvaluator(
   contract: IContractRelease,
   callbacks: Parameters<typeof evaluateContract>[0]['callbacks'],
 ) {
-  return (
-    input: IContractEvaluationRequest,
-  ) =>
+  return (input: IContractEvaluationRequest) =>
     Effect.gen(function* () {
       if (
         !('aggregateId' in input.command) ||
@@ -671,9 +669,7 @@ function serviceEvaluator(
   contract: IContractRelease,
   callbacks: Parameters<typeof evaluateContract>[0]['callbacks'],
 ) {
-  return (
-    input: IContractEvaluationRequest,
-  ) =>
+  return (input: IContractEvaluationRequest) =>
     Effect.gen(function* () {
       if ('aggregateId' in input.command) {
         return yield* makeZerospinError(

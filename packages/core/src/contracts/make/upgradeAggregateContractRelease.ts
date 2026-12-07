@@ -103,8 +103,7 @@ export function upgradeAggregateContractRelease<
     down?: (props: {
       payload: IInferCommandPayload<IPatchedPayload<C['payload'], PATCH>>;
     }) => Effect.Effect<
-      | IContractInput<C['payload']>['payload']
-      | typeof DownAdapterRefused,
+      IContractInput<C['payload']>['payload'] | typeof DownAdapterRefused,
       IAnyError
     >;
     result?: RESULT_SCHEMA;
