@@ -94,7 +94,11 @@ pnpm nx run @zerospin/list-system-example:test:stories
 The [Aggregate host spec](../packages/browser/tests/browser/aggregate-host.spec.ts)
 retains a command through a SharedWorker client, closes the client to release
 the storage lease, and inspects the command and resource state in SQLite.
-Run the framework suite with Playwright Test:
+Playwright opens the built fixture in a fresh Chromium context at
+[`https://tic-tac-toe.zerospin.localhost`](https://tic-tac-toe.zerospin.localhost).
+It reuses Tic-Tac-Toe's Vite service when it can serve the current checkout.
+Otherwise it asks Portless to start that service. The HTTPS proxy must be
+available on port 443 for unattended runs.
 
 ```sh
 pnpm nx run @zerospin/browser:test:browser

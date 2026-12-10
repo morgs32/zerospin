@@ -109,6 +109,7 @@
         "{workspaceRoot}/examples/tic-tac-toe/src/**/*.ts",
         "{workspaceRoot}/examples/tic-tac-toe/tests/**/*.ts",
         "{workspaceRoot}/examples/tic-tac-toe/package.json",
+        "{workspaceRoot}/examples/tic-tac-toe/vite.config.ts",
         "{workspaceRoot}/examples/team-chatroom/src/zerospin/**/*.ts",
         "{workspaceRoot}/examples/team-chatroom/package.json",
         "{workspaceRoot}/examples/shopping/src/zerospin/**/*.ts",

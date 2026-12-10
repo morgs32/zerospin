@@ -3,10 +3,10 @@ import { expect, test } from '@playwright/test';
 test('retains a staged increment while the authoritative counter stays at zero', async ({
   page,
 }) => {
-  await page.goto(process.env.AGGREGATE_HOST_URL!);
+  await page.goto('./index.html');
   const { commands, resources } = await page.evaluate(async () => {
     const { prepare, connect, inspect, workerUrl } =
-      await import('./aggregate-host.driver.ts');
+      await import('./aggregate-host.driver.js');
     const prepared = await prepare('playwright');
     const client = await connect(prepared, workerUrl);
     try {
