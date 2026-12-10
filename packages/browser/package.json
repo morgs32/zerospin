@@ -61,6 +61,7 @@
     "clean": "rimraf dist tsconfig.tsbuildinfo",
     "lib": "pnpm run clean && tsc -b tsconfig.json && node -e \"const fs=require('node:fs'); const wasm=require.resolve('wa-sqlite/dist/wa-sqlite-async.wasm'); fs.copyFileSync(wasm, 'dist/sqlite.wasm');\" && tsup",
     "ts": "tsc -p tsconfig.etc.json --noEmit",
+    "test:browser": "playwright test --config tests/browser/playwright.config.ts",
     "watch": "tsc -b tsconfig.json --watch",
     "lint": "oxlint . --format stylish"
   },
@@ -80,6 +81,7 @@
   },
   "devDependencies": {
     "@effect/language-service": "^0.87.2",
+    "@playwright/test": "1.65.1",
     "@types/node": "^25.6.2",
     "@zerospin/sdk": "workspace:*",
     "effect": "4.0.2",

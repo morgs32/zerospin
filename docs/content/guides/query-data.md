@@ -102,6 +102,6 @@ Likewise, a QRK account view should select that account's pages, and a Red Rope 
 
 ## Check the behavior
 
-Use the existing example checks, then verify that a command updates the matching query, a changed key reads the new row, and an empty selection renders an intentional empty state. Test identity/selection boundaries with existing backend or contract checks. Shopping prohibits browser-driven verification; exercise its SQLite/contract/Workerd seams.
+Use the existing example checks, then verify that a command updates the matching query, a changed key reads the new row, and an empty selection renders an intentional empty state. Test identity/selection boundaries with existing backend or contract checks.
 
 Continue with [Write commands](/guides/write-commands), [Shared services](/guides/shared-services), and the [React reference](/reference/react).

@@ -8,6 +8,7 @@
     "storybook": "PORTLESS_PORT=443 PORTLESS_HTTPS=1 PORTLESS_WILDCARD=1 portless",
     "storybook:app": "storybook dev --host 127.0.0.1 --port $PORT --no-open --exact-port",
     "build-storybook": "storybook build --output-dir dist/storybook",
+    "test:stories": "vitest run --config vitest.config.ts",
     "ts": "tsc -p tsconfig.json --noEmit"
   },
   "portless": {
@@ -23,19 +24,25 @@
   "devDependencies": {
     "@base-ui/react": "^1.9.0",
     "@remix-run/route-pattern": "^0.22.1",
+    "@storybook/addon-vitest": "10.6.1",
     "@storybook/react-vite": "10.6.1",
     "@types/node": "^25.9.4",
     "@types/react": "^19.2.17",
     "@types/react-dom": "^19.2.3",
+    "@vitest/browser-playwright": "5.0.5",
     "@zerospin/browser": "workspace:*",
     "@zerospin/react": "workspace:*",
     "react": "19.2.7",
     "react-dom": "19.2.7",
     "storybook": "10.6.1",
-    "vite": "^8.0.11"
+    "vite": "^8.0.11",
+    "vitest": "5.0.5"
   },
   "nx": {
     "targets": {
+      "test:stories": {
+        "dependsOn": ["^lib"]
+      },
       "storybook": {
         "dependsOn": ["^lib"],
         "continuous": true

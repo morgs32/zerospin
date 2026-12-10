@@ -60,5 +60,4 @@ No owner holds a model transaction across the network request. Continue to [Serv
 Use Shopping's existing scoped source checks and
 [authored-behavior tests](/guides/test-authored-behavior) for consecutive cart edits,
 local and authoritative refusals, quote correlation and payment outcomes. Verify
-durable delivery through the backend runtime's checks. Shopping prohibits
-browser-driven verification.
+durable delivery through the backend runtime's checks.

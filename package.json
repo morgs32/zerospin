@@ -90,18 +90,22 @@
   "nx": {
     "namedInputs": {
       "tests": [
+        "{workspaceRoot}/scripts/run-tests.mjs",
         "{workspaceRoot}/tests/**/*.ts",
         "{workspaceRoot}/packages/core/tests/**/*.ts",
         "{workspaceRoot}/packages/error/tests/**/*.ts",
-        "{workspaceRoot}/packages/browser/tests/**/*.ts",
+        "{workspaceRoot}/packages/browser/tests/**/*",
+        "{workspaceRoot}/packages/browser/package.json",
         "{workspaceRoot}/packages/native/src/**/*.ts",
         "{workspaceRoot}/packages/native/tests/**/*.ts",
         "{workspaceRoot}/packages/cli/tests/**/*.ts",
         "{workspaceRoot}/packages/cli/src/makeWranglerConfig.ts",
         "{workspaceRoot}/packages/cli/tests/fixtures/same-release/*.mjs",
+        "{workspaceRoot}/packages/media-library/tests/**/*.ts",
         "{workspaceRoot}/packages/react/tests/**/*",
         "{workspaceRoot}/packages/system-worker/tests/**/*.ts",
         "{workspaceRoot}/packages/system-worker/src/**/*.ts",
+        "{workspaceRoot}/examples/list-system/**/*",
         "{workspaceRoot}/examples/tic-tac-toe/src/**/*.ts",
         "{workspaceRoot}/examples/tic-tac-toe/tests/**/*.ts",
         "{workspaceRoot}/examples/tic-tac-toe/package.json",
@@ -142,7 +146,7 @@
         "inputs": [
           "tests",
           {
-            "dependentTasksOutputFiles": "**/*.{js,d.ts}",
+            "dependentTasksOutputFiles": "**/*.{js,d.ts,wasm}",
             "transitive": true
           }
         ],
@@ -152,7 +156,7 @@
               "command": "tsc -p tsconfig.tests.json",
               "forwardAllArgs": false
             },
-            "vitest run"
+            "node scripts/run-tests.mjs"
           ],
           "parallel": false
         }

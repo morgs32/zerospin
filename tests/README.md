@@ -1,21 +1,37 @@
 # Tests
 
-Run the tests from the workspace root:
+Install Chromium once after installing workspace dependencies, then run the tests
+from the workspace root:
 
 ```sh
+pnpm --filter @zerospin/browser exec playwright install chromium
 pnpm nx run zerospin:test
 ```
 
-Nx builds the required library outputs, compiles the complete test program with
-`tsconfig.tests.json`, then runs the Node and Workers Vitest projects configured by
-`vitest.config.mts` and `vitest.workerd.config.mts`. The command fails if compilation or a runtime test fails.
+Nx builds the required libraries and typechecks the tests in `tsconfig.tests.json`.
+The full command runs the Node and workerd Vitest projects, List System's
+standalone Storybook tests, and the browser package's Playwright specs.
+Both browser suites run in headless Chromium. A failed check fails the full run.
 
 | Owner                                                              | Runtime coverage                                                                                                                                                                                   |
 | ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [Shopping](../examples/shopping/tests/)                            | Fourteen harness scenarios: cart/Product behavior, checkout/redemption, expiry, cancellation before delivery, capacity, payment uncertainty/decline, exact decision binding and reservation reuse. |
 | [Tic-Tac-Toe](../examples/tic-tac-toe/tests/computer-move.spec.ts) | Computer move success and chooser failure.                                                                                                                                                         |
+| [List System](../examples/list-system/src/ListSystem.stories.tsx)  | The `Add and reopen` story verifies that a list item is visible after reopening a standalone session.                                                                                              |
 | [Core](../packages/core/tests/receipt-delivery.spec.ts)            | Service receipt delivery success and failure, using test declarations in `fixtures/receipts/`.                                                                                                     |
+| [Browser](../packages/browser/tests/browser/)                      | Playwright exercises Aggregate command retention in a real SharedWorker with IndexedDB and wa-sqlite.                                                                                              |
 | [System Worker](../packages/system-worker/tests/)                  | Real Durable Object admission, execution, retained history, projections, sockets, Agent deadlines and durable retry; direct `cloudflare:test` and Drizzle.                                         |
+
+Keep Node tests for an example's authored contracts in `examples/<name>/tests/`.
+Use [the System harness](../docs/content/guides/test-authored-behavior.md)
+when the assertion depends on resulting rows or follow-up work.
+[Tic-Tac-Toe](../examples/tic-tac-toe/tests/computer-move.spec.ts) reads the board
+after X plays and again after the computer plays O.
+[Shopping](../examples/shopping/tests/system.spec.ts) advances `TestClock` past a
+reservation's expiry and checks that checkout refuses payment without calling
+the payment provider. When the behavior is reopening a standalone session and
+seeing the same item, the [List System story](../examples/list-system/src/ListSystem.stories.tsx)
+covers it in the browser.
 
 Shopping's [compiler example](../examples/shopping/tests/system.typecheck.ts)
 checks public harness command-result and query-row inference, including exact
@@ -40,6 +56,49 @@ inverse-helper checks establish codec/resource restoration, not browser rebase
 integration or inverse-lifecycle cleanup.
 
 These headless scenarios do not establish browser or Native host behavior.
+
+## A tour: follow `sendMessage` through the lanes
+
+Team Chatroom's `sendMessage` appears in two suites:
+
+1. **Local staging (Node).**
+   [sendMessage.spec.ts](../examples/team-chatroom/tests/sendMessage.spec.ts)
+   stages `sendMessage` against `makeMockAggregateSession` with every fetch
+   guarded to fail: the command writes its model rows and inverse data without
+   any network, proving what a disconnected client can do.
+2. **Connected execution (workerd).**
+   [team-chatroom-http.workerd.spec.ts](../packages/system-worker/tests/team-chatroom-http/team-chatroom-http.workerd.spec.ts)
+   runs the same contract through real Durable Objects:
+   `executeSystemAggregateCommand(teamV1, { contractName: 'sendMessage', ... })`
+   covers admission, execution commit and retained `outcome`, after which a
+   server client reads the resulting attachment rows.
+
+## Browser tests
+
+Tag a standalone story with `tags: ['standalone-test']`. In its `play` function,
+return `standalonePlay(async expect => { … })` and use that `expect` to assert
+a user-visible result. The runner fails a tagged story that omits the callback
+or finishes it without calling a matcher. Untagged stories remain available in
+Storybook. See the [List System story](../examples/list-system/src/ListSystem.stories.tsx)
+for the complete example.
+
+List System's **Add and reopen** story adds “Milk” through a standalone session
+backed by a SharedWorker and local SQLite. After choosing **Reopen list**, it
+asserts that “Milk” is visible and the reopened list contains exactly one item.
+Run the standalone suite with Storybook's Vitest addon:
+
+```sh
+pnpm nx run @zerospin/list-system-example:test:stories
+```
+
+The [Aggregate host spec](../packages/browser/tests/browser/aggregate-host.spec.ts)
+retains a command through a SharedWorker client, closes the client to release
+the storage lease, and inspects the command and resource state in SQLite.
+Run the framework suite with Playwright Test:
+
+```sh
+pnpm nx run @zerospin/browser:test:browser
+```
 
 The [Aggregate](../packages/browser/tests/aggregate-host.browser.ts) and
 [Service](../packages/browser/tests/service-host.browser.ts) host action fixtures
@@ -98,10 +157,11 @@ separately verify a real old-to-new executable update with pending retained work
 Pass a file to filter the Vitest run:
 
 ```sh
-pnpm nx run zerospin:test -- examples/shopping/tests/system.spec.ts
+pnpm nx run zerospin:test -- --project node examples/shopping/tests/system.spec.ts
 ```
 
-File filters apply to Vitest; compilation still checks the complete test program.
+Arguments after `--` select a focused Vitest run. Nx still typechecks the
+complete test program. Use the individual commands above for browser tests.
 
 Keep application behavior tests with their app and framework tests with their
 owning package, outside production `src` directories. Node Effect tests use explicit `describe` blocks and `it.effect` from
@@ -121,9 +181,6 @@ scenarios with `pnpm nx run zerospin:test -- packages/error/tests packages/brows
 
 The shared [SQLite opener](support/openTestDb.ts) provisions disposable storage
 and closes it with the test's Effect Scope; scenarios own their rows.
-Shopping uses `makeSystemHarness` with scoped SQLite, real application services
-and Effect's `TestClock`. The direct contract tests inspect evaluation output;
-they do not establish operation commitment or distributed delivery.
 
 The Node and Workers checks require no dev server, browser session or sign-in. Workers tests
 exercise admission, execution commit, dispatch acknowledgement, retained
@@ -137,5 +194,5 @@ Run only System Worker verifications:
 pnpm nx run zerospin:test -- packages/system-worker/tests
 ```
 
-Run a single Workers file with `--project workerd` and its path. File filters
+Run a single Workers file with `--project 'workerd/*'` and its path. File filters
 still compile the complete test program.
