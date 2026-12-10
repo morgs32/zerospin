@@ -1,4 +1,4 @@
-import { makeZerospinError } from '@zerospin/error';
+import { makeZerospinError, type IAnyError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
 import { eq, sql } from 'drizzle-orm';
 import type { SqliteRemoteDatabase } from 'drizzle-orm/sqlite-proxy';
@@ -25,11 +25,12 @@ import {
   evaluatePreparedContract,
   isOrdinaryContract,
 } from '../contracts/make/constructContractRelease.ts';
-import type { makeAsyncContractReadDb } from '../contracts/make/makeContractReadDb.ts';
+import type { IContractReadDb } from '../contracts/make/makeContractReadDb.ts';
 import { prepareAggregateInvocation } from '../contracts/prepare/prepareAggregateInvocation.ts';
 import { encodeContractResult } from '../contracts/resultCodec.ts';
 import { ActorDeltaSchema } from '../models/ActorDeltaSchema.ts';
 import type { IEncodedResourceShape } from '../models/types.ts';
+import { nodeWriteRefusal } from '../Node/makeNodeSqlGate.ts';
 import { makeResourceFromEncodedRow } from '../Node/resourceEnvelope.ts';
 
 /** A scoped refusal is command outcome data; other single typed failures stay in the execution channel. */
@@ -49,15 +50,25 @@ export const executeStandaloneCommand = makeFn(
 )(function* (props: {
   sessionDefinition: IAggregateSessionDefinition;
   db: SqliteRemoteDatabase;
-  readDb: ReturnType<typeof makeAsyncContractReadDb>;
+  manual?: boolean;
+  withContractReads<A, E, R>(
+    program: (db: IContractReadDb) => Effect.Effect<A, E, R>,
+  ): Effect.Effect<A, E | IAnyError, R>;
   aggregateId: string;
   command: Extract<IAggregateNodeCommand, { nodeId: string }> & {
     id: `cmd_${string}`;
   };
   checkpoint: IAggregateNodeSnapshot['metadata'];
 }) {
-  const { sessionDefinition, db, readDb, aggregateId, command, checkpoint } =
-    props;
+  const {
+    sessionDefinition,
+    db,
+    manual,
+    withContractReads,
+    aggregateId,
+    command,
+    checkpoint,
+  } = props;
   if (command.aggregateId !== aggregateId) {
     return yield* makeZerospinError('aggregate-command-scope-mismatch');
   }
@@ -78,16 +89,21 @@ export const executeStandaloneCommand = makeFn(
   const startedAt = new Date();
   yield* Effect.promise(() => db.run(sql`SAVEPOINT standalone_command`));
   const execution = Effect.gen(function* () {
-    const payload = yield* decodeAndAdaptPayload(contract, { command });
-    const prepared = yield* prepareAggregateInvocation({
-      contract,
-      command: { ...command, payload },
-      claims: originalClaims,
-    });
-    const made = yield* evaluatePreparedContract(prepared, readDb);
-    const encodedResult = yield* encodeContractResult(contract, made.result);
+    const { operations, result } = yield* withContractReads(readDb =>
+      Effect.gen(function* () {
+        const payload = yield* decodeAndAdaptPayload(contract, { command });
+        const prepared = yield* prepareAggregateInvocation({
+          contract,
+          command: { ...command, payload },
+          claims: originalClaims,
+        });
+        const made = yield* evaluatePreparedContract(prepared, readDb);
+        const result = yield* encodeContractResult(contract, made.result);
+        return { operations: made.operations, result };
+      }),
+    );
     const affected = new Map<string, { modelName: string; id: string }>();
-    for (const operation of made.operations) {
+    for (const operation of operations) {
       if (
         operation.operationName === 'external' ||
         operation.operationName === 'command'
@@ -96,11 +112,26 @@ export const executeStandaloneCommand = makeFn(
           new Error('Unexpected emitted async operation'),
         );
       }
-      yield* applyOperationTx({
-        tx: db,
-        operation,
-        appliedAt: startedAt,
-      });
+      const applied = yield* Effect.exit(
+        applyOperationTx({
+          tx: db,
+          operation,
+          appliedAt: startedAt,
+        }),
+      );
+      if (Exit.isFailure(applied)) {
+        const reason = applied.cause.reasons[0];
+        if (
+          manual &&
+          applied.cause.reasons.length === 1 &&
+          reason &&
+          Cause.isDieReason(reason)
+        ) {
+          const refusal = nodeWriteRefusal(reason.defect);
+          if (refusal) return yield* refusal;
+        }
+        return yield* Effect.failCause(applied.cause);
+      }
       affected.set(`${operation.model.modelName}:${operation.resourceId}`, {
         modelName: operation.model.modelName,
         id: operation.resourceId,
@@ -126,7 +157,7 @@ export const executeStandaloneCommand = makeFn(
       }
     }
     return {
-      result: encodedResult,
+      result,
       delta: Schema.decodeUnknownSync(Schema.toType(ActorDeltaSchema))({
         upserted,
         deleted,

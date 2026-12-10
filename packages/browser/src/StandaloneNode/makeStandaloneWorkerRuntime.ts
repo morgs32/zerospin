@@ -4,7 +4,6 @@ import {
   type IAggregateNodeSnapshot,
 } from '@zerospin/core/AggregateNode/AggregateNode';
 import { hasAggregateNodeCheckpoint } from '@zerospin/core/AggregateNode/hasAggregateNodeCheckpoint';
-import { makeAggregateNodeOptimisticView } from '@zerospin/core/AggregateNode/makeAggregateNodeOptimisticView';
 import type { IAggregateNodeBaseline } from '@zerospin/core/AggregateNode/types';
 import { makeAggregateSessionSpec } from '@zerospin/core/aggregateSession/make/makeAggregateSessionSpec';
 import type { IAggregateSessionDefinition } from '@zerospin/core/aggregateSession/types';
@@ -12,12 +11,12 @@ import {
   GENESIS_EXECUTED_PREIMAGE,
   hashDispositionChain,
 } from '@zerospin/core/contracts/dispositionChainHash';
-import { makeAsyncContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
-import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
+import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
 import type { ISqliteClient } from '@zerospin/core/drizzle/types';
 import type { IEncodedResourceShape } from '@zerospin/core/models/types';
 import { hashNodeValue } from '@zerospin/core/Node/sessionKey';
 import { drainStandaloneCommands } from '@zerospin/core/StandaloneNode/drainStandaloneCommands';
+import { makeStandaloneModelView } from '@zerospin/core/StandaloneNode/makeStandaloneModelView';
 import {
   normalizeSystemAppLayer,
   type ISystemAppLayerError,
@@ -66,10 +65,7 @@ export function makeStandaloneWorkerRuntime(props: {
     signal: AbortSignal;
     onCleanupFailure(error: unknown): void;
   }): Promise<
-    Pick<
-      Awaited<ReturnType<typeof openWaSqliteNodeStorage>>,
-      'db' | 'withRelations' | 'close'
-    >
+    Pick<Awaited<ReturnType<typeof openWaSqliteNodeStorage>>, 'db' | 'close'>
   >;
 }) {
   const {
@@ -272,7 +268,7 @@ export function makeStandaloneWorkerRuntime(props: {
           Layer.mergeAll(NanoIdFactory, UlidMonotonicFactory, appLayer),
         );
         let projection:
-          | Awaited<ReturnType<typeof makeAggregateNodeOptimisticView>>
+          | Awaited<ReturnType<typeof makeStandaloneModelView>>
           | undefined;
         try {
           const identity = {
@@ -289,7 +285,7 @@ export function makeStandaloneWorkerRuntime(props: {
             definitionHash: await hashNodeValue(lock),
           };
           await runtime.runPromise(Effect.void, { signal: lifetime.signal });
-          const view = (projection = await makeAggregateNodeOptimisticView({
+          const view = (projection = await makeStandaloneModelView({
             sessionDefinition,
             openMemory,
             runSync: program => runtime.runSync(program),
@@ -360,14 +356,6 @@ export function makeStandaloneWorkerRuntime(props: {
               recovered = true;
             }
           }
-          const resourceDb = storage.withRelations(
-            makeResourceDbConfig({ models: sessionDefinition.models })
-              .relations,
-          );
-          const readDb = makeAsyncContractReadDb({
-            query: resourceDb.query,
-            models: sessionDefinition.models,
-          });
           const ownedSessionDefinition = sessionDefinition;
           class StandaloneOwner {
             readonly node = node;
@@ -392,7 +380,15 @@ export function makeStandaloneWorkerRuntime(props: {
                 drainStandaloneCommands({
                   sessionDefinition: ownedSessionDefinition,
                   db: storage.db,
-                  readDb,
+                  withContractReads: program =>
+                    view.evaluate(tx =>
+                      program(
+                        makeContractReadDb({
+                          db: tx,
+                          models: ownedSessionDefinition.models,
+                        }),
+                      ).pipe(Effect.scoped),
+                    ),
                   aggregateId,
                   node,
                   manual,

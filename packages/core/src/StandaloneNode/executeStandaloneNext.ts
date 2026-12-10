@@ -1,7 +1,8 @@
 import { isZerospinError, makeZerospinError } from '@zerospin/error';
-import type { Cause } from 'effect/Cause';
+import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
+import * as Result from 'effect/Result';
 import * as Schema from 'effect/Schema';
 
 import type { AggregateNode } from '../AggregateNode/AggregateNode.ts';
@@ -18,6 +19,7 @@ const isExecutionStorageCode = Schema.is(
     'node-index-invalid',
     'standalone-capability-stale',
     'node-closed',
+    'node-persistence-failed',
   ]),
 );
 
@@ -54,36 +56,45 @@ export const executeStandaloneNext = <E, R>(props: {
   const { node, manual, expectedNodeId } = props;
   return Effect.gen(function* () {
     const context = yield* Effect.context<R>();
-    let executionFailure: Cause<E> | undefined;
-    const settled = yield* Effect.exit(
-      Effect.tryPromise({
-        try: signal =>
-          node.executeNext(
-            async (command, checkpoint) => {
-              const execution = await Effect.runPromiseExit(
-                execute(command, checkpoint).pipe(Effect.provide(context)),
-                { signal },
-              );
-              if (Exit.isFailure(execution)) {
-                executionFailure = execution.cause;
-                throw execution.cause;
+    let executionFailure: Cause.Cause<E> | undefined;
+    const result = yield* Effect.tryPromise({
+      try: signal =>
+        node.executeNext(
+          async (command, checkpoint) => {
+            const execution = await Effect.runPromiseExit(
+              execute(command, checkpoint).pipe(Effect.provide(context)),
+              { signal },
+            );
+            if (Exit.isFailure(execution)) {
+              executionFailure = execution.cause;
+              const reason = execution.cause.reasons[0];
+              if (
+                manual &&
+                execution.cause.reasons.length === 1 &&
+                reason &&
+                Cause.isFailReason(reason) &&
+                isZerospinError(reason.error) &&
+                !('scope' in reason.error) &&
+                reason.error.code === 'node-persistence-failed'
+              ) {
+                throw reason.error;
               }
-              return execution.value;
-            },
-            {
-              ...(manual === undefined ? {} : { manual }),
-              ...(expectedNodeId === undefined ? {} : { expectedNodeId }),
-            },
-          ),
-        catch: executionStorageFailure,
-      }),
-    );
-    if (executionFailure !== undefined) {
+              throw execution.cause;
+            }
+            return execution.value;
+          },
+          {
+            ...(manual === undefined ? {} : { manual }),
+            ...(expectedNodeId === undefined ? {} : { expectedNodeId }),
+          },
+        ),
+      catch: cause => cause,
+    }).pipe(Effect.result);
+    if (Result.isSuccess(result)) return result.success;
+    // A failed outer rollback takes precedence over the authored exit.
+    if (executionFailure !== undefined && result.failure === executionFailure) {
       return yield* Effect.failCause(executionFailure);
     }
-    if (Exit.isFailure(settled)) {
-      return yield* Effect.failCause(settled.cause);
-    }
-    return settled.value;
+    return yield* executionStorageFailure(result.failure);
   });
 };

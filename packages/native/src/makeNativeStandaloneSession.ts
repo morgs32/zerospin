@@ -141,7 +141,7 @@ export async function makeNativeStandaloneSession(props: {
               node,
               sessionDefinition,
               db,
-              readDb,
+              withContractReads: program => program(readDb),
               aggregateId,
               expectedNodeId: nodeId,
             });

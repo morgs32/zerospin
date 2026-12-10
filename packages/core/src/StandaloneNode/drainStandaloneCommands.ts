@@ -18,7 +18,7 @@ export const drainStandaloneCommands = makeFn(
     node,
     sessionDefinition,
     db,
-    readDb,
+    withContractReads,
     aggregateId,
     manual,
     expectedNodeId,
@@ -33,10 +33,11 @@ export const drainStandaloneCommands = makeFn(
         executeStandaloneCommand({
           sessionDefinition,
           db,
-          readDb,
+          withContractReads,
           aggregateId,
           command,
           checkpoint,
+          ...(manual === undefined ? {} : { manual }),
         }),
     });
     if (!appended) return executed;

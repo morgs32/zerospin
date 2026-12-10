@@ -57,7 +57,7 @@ import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError } from '@zerospin/error';
 import { primitives } from '@zerospin/shapes';
 import { RpcStub } from 'capnweb';
-import { isNotNull, sql, type AnyRelations } from 'drizzle-orm';
+import { isNotNull, sql } from 'drizzle-orm';
 import { durableSQLiteCodecs } from 'drizzle-orm/durable-sqlite/codecs';
 import {
   integer,
@@ -192,10 +192,7 @@ function nodeDb(
       await execute(query, parameters);
     },
   };
-  return Object.assign(drizzle(executors, { codecs: durableSQLiteCodecs }), {
-    withRelations: <R extends AnyRelations>(relations: R) =>
-      drizzle(executors, { codecs: durableSQLiteCodecs, relations }),
-  });
+  return drizzle(executors, { codecs: durableSQLiteCodecs });
 }
 
 describe('Immutable Node history and gap recovery', () => {
@@ -1909,7 +1906,6 @@ describe('Standalone authoritative execution controls', () => {
             openMemory,
             openStorage: async () => ({
               db,
-              withRelations: db.withRelations,
               close: async () => {},
             }),
           });
@@ -2055,7 +2051,6 @@ describe('Standalone authoritative execution controls', () => {
               openMemory,
               openStorage: async () => ({
                 db,
-                withRelations: db.withRelations,
                 close: async () => {},
               }),
             });
@@ -2213,7 +2208,6 @@ describe('Standalone authoritative execution controls', () => {
               openMemory,
               openStorage: async () => ({
                 db,
-                withRelations: db.withRelations,
                 close: async () => {},
               }),
             });
@@ -2409,7 +2403,6 @@ describe('Standalone authoritative execution controls', () => {
           openMemory,
           openStorage: async () => ({
             db,
-            withRelations: db.withRelations,
             close: async () => {},
           }),
         });
@@ -2540,7 +2533,6 @@ describe('Standalone authoritative execution controls', () => {
           openMemory,
           openStorage: async () => ({
             db,
-            withRelations: db.withRelations,
             close: async () => {},
           }),
         });
@@ -2648,7 +2640,6 @@ describe('Standalone authoritative execution controls', () => {
             openMemory,
             openStorage: async () => ({
               db,
-              withRelations: db.withRelations,
               close: async () => {},
             }),
           });
@@ -2702,7 +2693,6 @@ describe('Standalone authoritative execution controls', () => {
           openMemory,
           openStorage: async () => ({
             db,
-            withRelations: db.withRelations,
             // The existing openTestDb Scope owns this in-memory SQLite client.
             close: async () => {},
           }),

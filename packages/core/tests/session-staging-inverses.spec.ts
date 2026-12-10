@@ -5,6 +5,7 @@ import { makeSessionLifecycle } from '@zerospin/browser/makeSessionLifecycle';
 import { makeSessionLifetime } from '@zerospin/browser/sessionLifecycle/SessionLifetime';
 import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
 import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
+import { AggregateNodeCommandSchema } from '@zerospin/core/AggregateNode/AggregateNodeCommandSchema';
 import type { IAggregateNodeCommand } from '@zerospin/core/AggregateNode/types';
 import { aggregateSessionRepoDbConfig } from '@zerospin/core/aggregateSession/aggregateSessionRepoDbConfig';
 import { makeInitializedAggregateSession } from '@zerospin/core/aggregateSession/makeInitializedAggregateSession';
@@ -15,6 +16,7 @@ import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregat
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
 import { findFirst } from '@zerospin/core/contracts/findFirst';
 import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
+import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
 import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
 import { upgradeAggregateContractRelease } from '@zerospin/core/contracts/make/upgradeAggregateContractRelease';
 import { makeAggregateContractExtension } from '@zerospin/core/contracts/makeAggregateContractExtension';
@@ -23,7 +25,7 @@ import { operationCodecs } from '@zerospin/core/contracts/operationCodecs';
 import { prepareAggregateInvocation } from '@zerospin/core/contracts/prepare/prepareAggregateInvocation';
 import { prepareServiceInvocation } from '@zerospin/core/contracts/prepare/prepareServiceInvocation';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
-import type { makeInMemorySQLite3 } from '@zerospin/core/drizzle/make/makeInMemorySQLite3/makeInMemorySQLite3';
+import { makeInMemorySQLite3 } from '@zerospin/core/drizzle/make/makeInMemorySQLite3/makeInMemorySQLite3';
 import { makeSqliteDrizzle } from '@zerospin/core/drizzle/make/makeSqliteDrizzle';
 import { makeTx, rehearse } from '@zerospin/core/drizzle/make/makeTx';
 import { provisionDb } from '@zerospin/core/drizzle/provisionDb/provisionDb';
@@ -41,6 +43,7 @@ import { stageServiceSessionCommandTx } from '@zerospin/core/serviceSession/stag
 import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
 import { makeSessionFailureReporter } from '@zerospin/core/sessionFailure/makeSessionFailureReporter';
 import type { ISessionLifecycleState } from '@zerospin/core/sessionFailure/types';
+import { makeStandaloneModelView } from '@zerospin/core/StandaloneNode/makeStandaloneModelView';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
@@ -124,6 +127,140 @@ const originalEntry = {
   details: { labels: ['first', '雪'], enabled: true },
 };
 const genesisHash = '0'.repeat(64);
+
+describe('StandaloneNode committed models and pending replay', () => {
+  const oldFolder = {
+    modelName: 'folder',
+    version: 1,
+    id: 'fld_old',
+    label: 'Old',
+    createdAt,
+    updatedAt,
+  };
+  const newFolder = { ...oldFolder, id: 'fld_new', label: 'New' };
+  const removeFolder = makeAggregateContractRelease(
+    defineAggregateContract('removeFolder'),
+    {
+      version: 1,
+      payload: { destination: primitives.text() },
+      operations: {
+        remove: folderV1.operations.delete,
+        move: entryV1.operations.move,
+      },
+      program: Effect.fn('removeFolder')(function* ({ payload, operations }) {
+        yield* operations.remove({ resourceId: 'fld_old' });
+        if (payload.destination === 'new') {
+          yield* operations.move({
+            resourceId: originalEntry.id,
+            property: 'folderId',
+            prevId: 'fld_old',
+            nextId: 'fld_new',
+          });
+        }
+      }),
+    },
+  );
+  const definition = makeAggregateSessionDefinition<ISystem>()({
+    systemName: 'standalone',
+    aggregateName: 'draft',
+    aggregateVersion: 1,
+    actorName: 'guest',
+    actorVersion: 1,
+    sessionName: 'entries',
+    claimsSchema: Schema.Struct({ aggregateId: Schema.String }),
+    models,
+    contracts: { removeFolder },
+  });
+  const openView = () =>
+    Effect.acquireRelease(
+      Effect.promise(() =>
+        makeStandaloneModelView({
+          sessionDefinition: definition,
+          openMemory: makeInMemorySQLite3,
+          runSync: Effect.runSyncWith(Context.empty()),
+        }),
+      ),
+      view => Effect.sync(() => view.close()),
+    );
+
+  it.effect('rejects suspension during authoritative evaluation', () =>
+    Effect.gen(function* () {
+      const view = yield* openView();
+      const failure = yield* Effect.flip(
+        view.evaluate(() => Effect.promise(() => Promise.resolve(1))),
+      );
+      expect(failure.code).toBe('program-must-be-synchronous');
+    }),
+  );
+
+  it.effect(
+    'preserves row selection across an update and a reload from the same rows',
+    () =>
+      Effect.gen(function* () {
+        const view = yield* openView();
+        view.replaceBaseline([oldFolder, newFolder]);
+        const first = () =>
+          view.evaluate(tx =>
+            findFirst({
+              db: makeContractReadDb({ db: tx, models }),
+              model: folderV1,
+            }),
+          );
+        const renamed = { ...oldFolder, label: 'Renamed' };
+        view.applyCommitted({ upserted: [renamed], deleted: [] });
+        const warm = yield* first();
+        view.replaceBaseline([renamed, newFolder]);
+        expect(warm?.id).toBe((yield* first())?.id);
+      }),
+  );
+
+  it.effect(
+    'checks deferred references on the complete prediction and rolls back both paths',
+    () =>
+      Effect.gen(function* () {
+        const view = yield* openView();
+        const entry = yield* encodeRowAsResource(entryV1, originalEntry);
+        const baseline = [oldFolder, newFolder, entry];
+        view.replaceBaseline(baseline);
+        const command = Schema.decodeUnknownSync(AggregateNodeCommandSchema)({
+          id: null,
+          nodeId: null,
+          nodeIndex: null,
+          pushIndex: null,
+          sessionId: 'sesn_entries',
+          sessionIndex: 1,
+          kind: 'actor',
+          aggregateId: 'draft',
+          aggregateName: 'draft',
+          aggregateVersion: 1,
+          actorName: 'guest',
+          actorVersion: 1,
+          sessionName: 'entries',
+          commandName: 'removeFolder',
+          contractVersion: 1,
+          claims: { aggregateId: 'draft' },
+          payload: '{"destination":"new"}',
+          stagingOutcome: {
+            result: null,
+            completedAt: updatedAt.toISOString(),
+          },
+        });
+        const prediction = view.predict([command]);
+        expect(prediction.map(resource => resource.id)).toEqual([
+          newFolder.id,
+          entry.id,
+        ]);
+        expect(
+          prediction.find(resource => resource.id === entry.id)?.folderId,
+        ).toBe(newFolder.id);
+        expect(view.predict([])).toEqual(baseline);
+        expect(() =>
+          view.predict([{ ...command, payload: '{"destination":"missing"}' }]),
+        ).toThrow();
+        expect(view.predict([])).toEqual(baseline);
+      }),
+  );
+});
 
 /** Provision one replica and its seed graph; each scenario owns its metadata and invocation. */
 function openReplica<TABLES extends IAnyTables>(tables: TABLES) {
