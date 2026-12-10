@@ -1,12 +1,41 @@
 import { storybookTest } from '@storybook/addon-vitest/vitest-plugin';
-import { playwright } from '@vitest/browser-playwright';
+import {
+  playwright,
+  PlaywrightBrowserProvider,
+} from '@vitest/browser-playwright';
 import { defineConfig } from 'vitest/config';
+
+import {
+  cliVitestPort,
+  storybookUrl,
+  storybookVitestPort,
+  storyTestCookie,
+} from './.storybook/storyTestOrigin';
+
+const vitestPort =
+  process.env.VITEST_STORYBOOK === 'true' ? storybookVitestPort : cliVitestPort;
+const cookie = { ...storyTestCookie, value: String(vitestPort) };
+
+class StorybookChromium extends PlaywrightBrowserProvider {
+  override openPage(
+    sessionId: string,
+    localUrl: string,
+    options: { parallel: boolean },
+  ) {
+    const { pathname, search } = new URL(localUrl);
+    return super.openPage(
+      sessionId,
+      new URL(pathname + search, storybookUrl).href,
+      options,
+    );
+  }
+}
 
 export default defineConfig({
   plugins: [
     storybookTest({
       configDir: '.storybook',
-      storybookUrl: 'https://list-system.zerospin.localhost',
+      storybookUrl: storybookUrl.origin,
       tags: { include: ['standalone-test'] },
     }),
   ],
@@ -21,10 +50,19 @@ export default defineConfig({
     ],
   },
   test: {
+    api: { host: '127.0.0.1', port: vitestPort, strictPort: true },
     browser: {
       enabled: true,
       headless: true,
-      provider: playwright(),
+      provider: {
+        ...playwright(),
+        providerFactory: project =>
+          new StorybookChromium(project, {
+            contextOptions: {
+              storageState: { cookies: [cookie], origins: [] },
+            },
+          }),
+      },
       instances: [{ browser: 'chromium' }],
     },
     setupFiles: ['./.storybook/vitest.setup.ts'],

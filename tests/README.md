@@ -85,7 +85,10 @@ for the complete example.
 List System's **Add and reopen** story adds “Milk” through a standalone session
 backed by a SharedWorker and local SQLite. After choosing **Reopen list**, it
 asserts that “Milk” is visible and the reopened list contains exactly one item.
-Run the standalone suite with Storybook's Vitest addon:
+The story and its Vitest result WebSocket use the configured
+[List System origin](https://list-system.zerospin.localhost). An open List System
+Storybook forwards the test browser's requests to Vitest. When Storybook is
+closed, Portless serves Vitest at the same URL for the duration of the run.
 
 ```sh
 pnpm nx run @zerospin/list-system-example:test:stories

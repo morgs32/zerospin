@@ -21,7 +21,8 @@ session backed by a SharedWorker and local SQLite. Add an item, then choose
 **Reopen list** to open the same list in a new session. The story's interaction
 checks that the item appears once after reopening.
 
-Run the interaction in headless Chromium from the workspace root:
+Run the interaction in headless Chromium from the workspace root. The test
+reuses the List System Storybook URL whether Storybook is open or closed.
 
 ```sh
 pnpm nx run @zerospin/list-system-example:test:stories

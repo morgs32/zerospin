@@ -1,6 +1,14 @@
 import { expect } from 'storybook/test';
 import { afterEach, beforeEach, vi } from 'vitest';
 
+import { storybookUrl } from './storyTestOrigin';
+
+if (window.location.origin !== storybookUrl.origin) {
+  throw new Error(
+    `Expected the List System story to run at ${storybookUrl.origin}, opened ${window.location.origin}`,
+  );
+}
+
 let enteredPlay = false;
 
 // Storybook increments assertionCalls on expect(value), before a matcher is used.
