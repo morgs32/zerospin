@@ -1,4 +1,3 @@
-import { findMany } from '@zerospin/sdk/browser';
 import * as sdk from '@zerospin/sdk/browser';
 import * as Clock from 'effect/Clock';
 import * as Effect from 'effect/Effect';
@@ -45,10 +44,7 @@ export const reservePromotion = sdk.makeServiceContractRelease(
       operations,
     }) {
       const now = yield* Clock.currentTimeMillis;
-      const rows = yield* findMany({
-        db,
-        model: db.models.promotionReservation,
-      });
+      const rows = yield* db.findMany(db.models.promotionReservation);
       const existing = rows.find(row => row.id === payload.id);
       if (existing) {
         if (

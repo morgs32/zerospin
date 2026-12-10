@@ -39,9 +39,7 @@ export const releaseUncommittedReservationV1 = sdk.makeServiceContractRelease(
       failures,
       operations,
     }) {
-      const reservation = yield* sdk.findFirst({
-        db,
-        model: db.models.promotionReservation,
+      const reservation = yield* db.findFirst(db.models.promotionReservation, {
         where: { id: { eq: payload.reservationId } },
       });
       const now = yield* Clock.currentTimeMillis;

@@ -120,7 +120,7 @@ and [Service installation](https://github.com/morgs32/zerospin/blob/main/package
 
 ## Read the projection reactively
 
-The initialized session publishes a SQLite database through its store. `useLiveQuery` subscribes to that projection and returns `data` and `updatedAt`. A failed query terminates its whole session; a missing row remains an ordinary result. A command's optimistic writes and later authoritative updates invalidate relevant queries, so the UI reads state without a polling timer.
+The initialized session publishes a SQLite database through its store. `useLiveQuery` subscribes to that projection and returns `data` and `updatedAt`. A query failure reaches the nearest React error boundary. A missing optional row is an ordinary result. A command's optimistic writes and later authoritative updates invalidate relevant queries, so the UI reads state without a polling timer.
 
 Keep captured query inputs in the hook's `key`, particularly when switching a selected resource. The key controls subscription identity. Querying another row in the same initialized capability is different from switching the capability's account, aggregate ID, or seed inputs.
 
@@ -161,9 +161,7 @@ successful cleanup; failed cleanup prohibits reinitialization. Lazy runtime acqu
 For React ownership, pass `{ onFailure }` as the managed hook's third argument.
 The observer receives changed nonterminal failures before initialization and through
 recovery. Non-React owners subscribe with `session.store.subscribe` and release
-that subscription with their lifetime. Terminal React presentation belongs to the nearest app error boundary. The query boundary in `SessionReady` handles errors
-owned by that session. Ordinary UI render exceptions reach the enclosing React
-error boundary. Session-owned failures outside session execution need explicit
+that subscription with their lifetime. Terminal React presentation belongs to the nearest app error boundary. Authored query failures reach the nearest React error boundary and preserve the Session. Session-owned failures outside session execution need explicit
 `session.reportFailure({ origin: 'session', error })`. Explicit browser offline
 state retains transport recovery; unexpected online transport failures terminate
 the session.

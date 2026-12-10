@@ -8,7 +8,6 @@ import { defineServiceContract } from '@zerospin/core/contracts/defineServiceCon
 import { defineServiceExternalContract } from '@zerospin/core/contracts/defineServiceExternalContract';
 import { encodePayload } from '@zerospin/core/contracts/encodePayload';
 import { buildExternalContinuation } from '@zerospin/core/contracts/externalExecution/buildExternalContinuation';
-import { findFirst } from '@zerospin/core/contracts/findFirst';
 import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
 import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
 import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
@@ -755,9 +754,7 @@ describe('Shared ordinary program optimism', () => {
             false,
           );
           expect(
-            (yield* findFirst({
-              db: makeContractReadDb({ db, models }),
-              model: receiptV1,
+            (yield* makeContractReadDb({ db, models }).findFirst(receiptV1, {
               where: { id: { eq: payload.receiptId } },
             }))?.recipient,
           ).toBe('changed@example.com');

@@ -46,7 +46,7 @@ export const zerospinDevtoolsStore = createStore<IZerospinDevtoolsStoreState>()(
           getTelemetry: () => session.store.getState().telemetry,
           getModelAttributes: modelName =>
             session.sessionDefinition.models[modelName]?.attributes,
-          getModelQuery: modelName => {
+          readModelRows: modelName => {
             const initialized = session.store.getState().initialized;
             if (initialized === null) {
               throw new Error('Aggregate session is not initialized');
@@ -55,7 +55,7 @@ export const zerospinDevtoolsStore = createStore<IZerospinDevtoolsStoreState>()(
             if (modelQuery === undefined) {
               throw new Error(`Unknown model key: ${modelName}`);
             }
-            return modelQuery.findMany();
+            return modelQuery.findMany().sync();
           },
           clearTelemetry: () =>
             session.store.getState().telemetryCollector.flush(),

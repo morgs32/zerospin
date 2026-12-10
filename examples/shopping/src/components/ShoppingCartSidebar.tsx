@@ -12,6 +12,7 @@ import {
   SidebarHeader,
   SidebarRail,
 } from '@/components/ui/sidebar';
+import { cartV1 } from '@/zerospin/aggregates/user/models/cart/CartV1';
 import { shopperSessionDefinition } from '@/zerospin/shopperSessionDefinition';
 
 export function ShoppingCartSidebar() {
@@ -19,7 +20,7 @@ export function ShoppingCartSidebar() {
   const { data: cart } = useLiveQuery({
     session: shopperSession,
     query: db =>
-      db.query.cart.findFirst({
+      db.findFirst(cartV1, {
         with: { items: true, checkoutPurchase: true },
       }),
   });

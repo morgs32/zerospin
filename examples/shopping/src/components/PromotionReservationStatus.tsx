@@ -14,7 +14,7 @@ import type { purchaseV1 } from '@/zerospin/aggregates/user/models/purchase/Purc
 import { applicationLayer } from '@/zerospin/applicationLayer';
 import promotionWorkerUrl from '@/zerospin/promotion.worker?sharedworker&url';
 import { promotionSessionDefinition } from '@/zerospin/promotionSessionDefinition';
-import type { promotionReservationV1 } from '@/zerospin/services/promotion/models/promotionReservation/PromotionReservationV1';
+import { promotionReservationV1 } from '@/zerospin/services/promotion/models/promotionReservation/PromotionReservationV1';
 
 interface IPromotionReservationStatusProps {
   reservationId: IInferModelRow<typeof promotionReservationV1>['id'];
@@ -63,7 +63,7 @@ function ObservedReservationStatus(props: IPromotionReservationStatusProps) {
     session,
     key: reservationId,
     query: (db, id) =>
-      db.query.promotionReservation.findFirst({ where: { id: { eq: id } } }),
+      db.findFirst(promotionReservationV1, { where: { id: { eq: id } } }),
   });
 
   if (!reservation) {

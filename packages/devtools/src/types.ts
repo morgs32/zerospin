@@ -1,10 +1,9 @@
 import type {
   IAggregateSession,
   IAggregateSessionDefinition,
-  ISessionId,
   IAggregateSessionSqliteDb,
+  ISessionId,
 } from '@zerospin/core/aggregateSession/types';
-import type { ILiveRelationalQuery } from '@zerospin/core/drizzle/types';
 import type {
   IServiceSession,
   IServiceSessionDefinition,
@@ -66,7 +65,7 @@ export interface IDevtoolsAggregateSessionEntry {
   readonly getModelAttributes: (
     modelName: string,
   ) => Readonly<Record<string, unknown>> | undefined;
-  readonly getModelQuery: (modelName: string) => ILiveRelationalQuery;
+  readonly readModelRows: (modelName: string) => readonly unknown[];
   readonly clearTelemetry: () => void;
   readonly getPushPaused?: () => Promise<IResult<boolean, IZerospinErrorJson>>;
   readonly setPushPaused?: (props: {

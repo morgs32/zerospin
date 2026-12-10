@@ -108,7 +108,7 @@ still refuse writes with `service-session-not-current`.
 `SessionReady` gates only its dependent children. Its optional `fallback` defaults
 to null. A disabled session renders no ready content or fallback. It throws the recorded terminal error during render. The nearest app error boundary can offer a **Reload page** button that calls `window.location.reload()`. Reload starts normal initialization and can encounter the same failure.
 
-A render-time query failure passes through foreign gates. The matching gate commits its catch and calls `session.reportFailure({ origin: 'session', error: cause })` once. On the next render it throws the recorded error. Ordinary component exceptions reach the app boundary unchanged. Identity replacement fences stale work, releases the old session, and creates a fresh facade. Managed acquisition and cleanup need no application-owned persistence,
+Authored query failures reach the nearest React error boundary. Sibling components retain their Session. Identity replacement fences stale work, releases the old session, and creates a fresh facade. Managed acquisition and cleanup need no application-owned persistence,
 delivery, Node-retention or canonical-execution waiters. Explicit authentication
 revocation uses the sign-out action below before the identity provider signs out.
 
@@ -184,12 +184,11 @@ execution without proving canonical admission or completion. Service mocks allow
 local validation but refuse submission. External providers are not simulated.
 
 `useLiveQuery({ session, key?, query })` returns `{ data, updatedAt }`. Put changing
-inputs in `key`. Failed reads terminate their owning session; missing rows are
-normal results. Use `useClaims(session)` only in readiness-gated content.
+inputs in `key`. An optional read succeeds with `undefined` for a missing row. Use `useClaims(session)` only in readiness-gated content.
 
 ## useLiveQuery
 
-`useLiveQuery({ session, key?, query })` reads an initialized aggregate or service projection and subscribes to relevant database changes. `query` receives the typed database and, when present, `key`. It returns a supported Drizzle relational query such as `findFirst` or `findMany`.
+`useLiveQuery({ session, key?, query })` reads an initialized aggregate or service projection and subscribes to relevant database changes. `query` receives the typed database and, when present, `key`. It returns a synchronous, self-contained `Effect.Effect<A, E, never>`. Use the scoped `db.findFirst`, `db.findFirstOrThrow` and `db.findMany` methods, and compose reads inside `Effect.gen`.
 
 | Return field | Meaning                                                                                     |
 | ------------ | ------------------------------------------------------------------------------------------- |
@@ -198,7 +197,7 @@ normal results. Use `useClaims(session)` only in readiness-gated content.
 
 Put changing query inputs in `key`; plain arrays/records are compared by their contents, so rebuilding a simple key with the same values does not create a different subscription. Browser and native SQLite drivers automatically record every table the query reads, including nested relations, joins, subqueries and views, even when the result is empty. Only committed changes to those tables cause a reread; savepoint rollback discards its notifications. A query reading no tables does not rerun on table changes. Do not poll the projection in an interval or mirror it into a second state store.
 
-Call the hook inside `SessionReady` after reading its session with `useSession(definition)`. An unpublished session database throws `session-store-not-initialized`. Query failures terminate the whole session; missing rows remain normal data. Initial read failures throw an owned `SessionQueryError` during render. A committed reread failure synchronously reports session origin and ends its subscription before React renders the error; the query store retains the raw thrown value, including null or undefined. Nested application error boundaries must rethrow fatal session errors to the matching `SessionReady` boundary. Diagnostic `useLiveQueryOnDb` readers remain available outside the failed subtree. Expected command refusals remain local results and notifications.
+Call the hook inside `SessionReady` after reading its Session with `useSession(definition)`. Each successful run replaces the watched tables. The hook passes a null key to the callback. An uncaught typed failure or authored exception reaches the nearest React error boundary as the original value. A failed committed reread stores that value and notifies React to throw on the next render. Sibling components keep using the same Session.
 
 [The query guide](/guides/query-data) expands this into lists, detail selection, and reactive state after writes. [The hook source](https://github.com/morgs32/zerospin/blob/main/packages/react/src/useLiveQuery.ts) documents the aggregate/service overloads.
 

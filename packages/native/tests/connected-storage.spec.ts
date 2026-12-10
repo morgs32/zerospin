@@ -111,7 +111,7 @@ it('refuses old Native Node and Session originals before a writable open or hand
     compileSqliteTableDefinition(nodeCommands).createTable,
   );
   await makeNativeNodeDb(node)
-    .db.insert(nodeCommands)
+    .insert(nodeCommands)
     .values({
       ...command,
       nodeIndex: 1,
@@ -126,7 +126,7 @@ it('refuses old Native Node and Session originals before a writable open or hand
     compileSqliteTableDefinition(sessionCommands).createTable,
   );
   await makeNativeNodeDb(replica)
-    .db.insert(sessionCommands)
+    .insert(sessionCommands)
     .values({
       ...command,
       stagingOutcome: JSON.stringify(command.stagingOutcome),
@@ -181,7 +181,7 @@ it('opens a fresh connected Native Node and persistent Session on the new histor
       expect(replica.sessionId).toMatch(/^sesn_/);
       const current = yield* Effect.promise(() => owner.node.snapshot());
       expect(current.metadata.aggregateIndex).toBe(0);
-      const nodeDb = makeNativeNodeDb(files.get(`node_${key}`)!).db;
+      const nodeDb = makeNativeNodeDb(files.get(`node_${key}`)!);
       expect(
         yield* Effect.promise(() => nodeDb.values(sql`PRAGMA user_version`)),
       ).toEqual([[25]]);

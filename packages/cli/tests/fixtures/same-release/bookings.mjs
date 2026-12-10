@@ -1,5 +1,4 @@
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
-import { findFirst } from '@zerospin/core/contracts/findFirst';
 import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
 import { makeCommandOperation } from '@zerospin/core/contracts/makeCommandOperation';
 import { defineModel } from '@zerospin/core/models/defineModel';
@@ -79,9 +78,7 @@ const Book = makeServiceContractRelease(defineServiceContract('Book'), {
   models: { reservation: { model: reservation, fields: ['bookedBy'] } },
   guard: Effect.fn(function* ({ payload, db, failures }) {
     if (payload.reservationId !== 'rsv_bob') return;
-    const alice = yield* findFirst({
-      db,
-      model: db.models.reservation,
+    const alice = yield* db.findFirst(db.models.reservation, {
       where: { id: { eq: 'rsv_alice' } },
     });
     if (alice?.bookedBy !== 'original') {

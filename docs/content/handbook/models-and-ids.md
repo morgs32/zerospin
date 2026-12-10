@@ -73,7 +73,7 @@ Team Chatroom uses the Clerk user ID as the stable suffix for a Team membership.
 
 ## Query against model declarations
 
-`makeQueryDbVersion({ models })` builds the typed query database used by actor selections. Contract programs read through their supplied read-only `db` using `findFirst({ db, model, ...options })` or `findMany(...)`. These return Effects; `findFirst` returns `undefined` when no matching resource exists, and `findMany` returns an array.
+`makeQueryDbVersion({ models })` builds the typed query database used by actor selections. Contract programs read through their supplied read-only `db` using `db.findFirst(model, options)`, `db.findFirstOrThrow(model, options)` or `db.findMany(model, options)`. All return synchronous Effects. For a missing row, the optional read succeeds with `undefined` and the required read fails with `sdk.RowNotFound.make()`. Declare `failures: { rowNotFound: sdk.RowNotFound }` in a contract that propagates this refusal. `findMany` returns an array.
 
 React reads the initialized session's projection using [`useLiveQuery`](/reference/react#uselivequery). That projection contains the actor's selected data, so a row absent in the browser may be outside its selection rather than globally absent. Authoritative guards must consult authoritative data for ownership or uniqueness decisions.
 

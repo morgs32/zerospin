@@ -2,8 +2,8 @@ import type { IAnyError } from '@zerospin/error';
 import type { Effect } from 'effect';
 
 import type { ICommandOutcome } from '../contracts/CommandOutcomeSchema.ts';
+import type { IActorAuthorizationReadDb } from '../contracts/make/makeContractReadDb.ts';
 import type { IAggregateContracts, ICommand } from '../contracts/types.ts';
-import type { IDb } from '../drizzle/types.ts';
 import type {
   IAggregateActorClaimsSchema,
   IAggregateAuthentication,
@@ -21,12 +21,13 @@ export type IAggregateQuerySelections = Readonly<Record<string, ISelection>>;
 export type IAggregateActorAuthorization<
   CLAIMS = Readonly<Record<string, unknown>>,
   R = never,
+  MODELS extends IAnyModels = IAnyModels,
 > = {
   bivarianceHack(props: {
     claims: CLAIMS;
     aggregateId: string;
     sessionName: string;
-    db: Readonly<Pick<IDb, 'query'>>;
+    db: IActorAuthorizationReadDb<MODELS>;
     executeCommand(
       command: Omit<ICommand, 'id'>,
     ): Effect.Effect<ICommandOutcome, IAnyError, never>;

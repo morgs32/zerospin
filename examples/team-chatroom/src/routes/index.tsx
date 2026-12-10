@@ -29,6 +29,7 @@ import * as Redacted from 'effect/Redacted';
 import { routes } from '../routes.ts';
 // oxlint-disable-next-line import/default -- Vite emits a URL for this SharedWorker.
 import libraryWorker from '../zerospin/library.worker?sharedworker&url';
+import { assetV1 } from '../zerospin/models/assetV1.ts';
 import { messageV1 } from '../zerospin/models/messageV1.ts';
 import { librarySession, teamSession } from '../zerospin/sessions.ts';
 // oxlint-disable-next-line import/default -- Vite emits a URL for this SharedWorker.
@@ -145,12 +146,12 @@ function Chat({ teamId }: { teamId: string }) {
     library = useSession(librarySession);
   const { data: assets } = useLiveQuery({
     session: library,
-    query: db => db.query.asset.findMany({}),
+    query: db => db.findMany(assetV1),
   });
   const { data: messages } = useLiveQuery({
     session: team,
     query: db =>
-      db.query.message.findMany({
+      db.findMany(messageV1, {
         with: { attachments: { orderBy: { position: 'asc' } } },
       }),
   });

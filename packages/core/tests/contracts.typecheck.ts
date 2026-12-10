@@ -13,7 +13,6 @@ import type { ActorCommandSchema } from '@zerospin/core/contracts/CommandSchema'
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { defineAggregateExternalContract } from '@zerospin/core/contracts/defineAggregateExternalContract';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
-import { findFirst } from '@zerospin/core/contracts/findFirst';
 import type { IInferContractCommands } from '@zerospin/core/contracts/InferCommands';
 import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
 import { makeAggregateExternalContractRelease } from '@zerospin/core/contracts/make/makeAggregateExternalContractRelease';
@@ -22,6 +21,7 @@ import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeSe
 import { makeServiceExternalContractRelease } from '@zerospin/core/contracts/make/makeServiceExternalContractRelease';
 import { upgradeServiceContractRelease } from '@zerospin/core/contracts/make/upgradeServiceContractRelease';
 import { makeCommandOperation } from '@zerospin/core/contracts/makeCommandOperation';
+import { type RowNotFound } from '@zerospin/core/contracts/RowNotFound';
 import type {
   IAggregateCommand,
   IServiceCommand,
@@ -191,10 +191,45 @@ export function inheritedServiceActorGuardExamples() {
   });
 }
 
+export function actorAuthorizationOwnerReadExamples() {
+  const models = userAggregateReleaseV1.models;
+  const actor = makeServiceActorRelease(
+    { name: 'reader' },
+    {
+      version: 1,
+      db: makeQueryDbVersion({ models: { cartItem: models.cartItem } }),
+      exposedModels: {},
+      selections: {},
+      authentication: {
+        credentialsSchema: Schema.String,
+        authenticate: ({ credentials }) =>
+          Effect.succeed({ userId: credentials }),
+      },
+      authorize: Effect.fn(function* ({ db }) {
+        const rows = yield* db.findMany(models.cart, {
+          columns: { id: true },
+          with: { items: { columns: { quantity: true } } },
+        });
+        assert<
+          Equals<
+            typeof rows,
+            { id: `crt_${string}`; items: { quantity: number }[] }[]
+          >
+        >();
+      }),
+    },
+  );
+  makeServiceRelease(defineService({ name: 'catalog' }), {
+    version: 1,
+    models,
+    actors: { reader: actor },
+  });
+}
+
 export function projectedContractReadExamples() {
   const game = aggregateRelease.models.game;
   const readFullGame = (db: IContractReadDb<{ game: typeof game }>) =>
-    findFirst({ db, model: db.models.game });
+    db.findFirst(db.models.game);
   const nextGame = upgradeModelVersion(game, {
     version: 2,
     attributes: { extra: primitives.text() },
@@ -206,9 +241,7 @@ export function projectedContractReadExamples() {
       };
     },
   ) =>
-    findFirst({
-      db,
-      model: db.models.game,
+    db.findFirst(db.models.game, {
       where: { id: { eq: 'gam_one' } },
     });
   expectTypeOf(readEitherGame).toBeFunction();
@@ -230,15 +263,13 @@ export function projectedContractReadExamples() {
     guard: Effect.fn(function* ({ db }) {
       // @ts-expect-error The helper requires fields this contract did not project.
       yield* readFullGame(db);
-      const row = yield* findFirst({ db, model: db.models.game });
+      const row = yield* db.findFirst(db.models.game);
       if (row !== undefined) {
         expectTypeOf(row.board).toEqualTypeOf<string>();
         // @ts-expect-error Undeclared fields are not returned by projected reads.
         void row.computerMoveFailure;
       }
-      yield* findFirst({
-        db,
-        model: db.models.game,
+      yield* db.findFirst(db.models.game, {
         // @ts-expect-error Filters cannot use an undeclared field.
         where: { computerMoveFailure: { isNull: true } },
       });
@@ -574,22 +605,27 @@ export function storedModelQueryExamples(
   db: IContractReadDb<typeof userAggregateReleaseV1.models>,
 ) {
   const cart = userAggregateReleaseV1.models.cart;
-  findFirst({
-    db,
-    model: cart,
+  const options = {
     columns: { id: true },
     where: { items: { quantity: { gt: 0 } } },
-    with: { items: { columns: { id: true, quantity: true } } },
-  });
+    with: { items: { columns: { quantity: true } } },
+  } as const;
+  const first = db.findFirst(cart, options);
+  const required = db.findFirstOrThrow(cart, options);
+  const many = db.findMany(cart, options);
+  type ICart = { id: `crt_${string}`; items: { quantity: number }[] };
+  assert<Equals<typeof first, Effect.Effect<ICart | undefined>>>();
+  assert<
+    Equals<typeof required, Effect.Effect<ICart, typeof RowNotFound.Type>>
+  >();
+  assert<Equals<typeof many, Effect.Effect<ICart[]>>>();
   // @ts-expect-error Model names are not stored query columns.
-  findFirst({ db, model: cart, columns: { modelName: true } });
+  db.findFirst(cart, { columns: { modelName: true } });
   // @ts-expect-error Model versions are not stored filter fields.
-  findFirst({ db, model: cart, where: { version: { eq: 1 } } });
+  db.findFirst(cart, { where: { version: { eq: 1 } } });
   // @ts-expect-error Model identity cannot order stored rows.
-  findFirst({ db, model: cart, orderBy: { modelName: 'asc' } });
-  findFirst({
-    db,
-    model: cart,
+  db.findFirst(cart, { orderBy: { modelName: 'asc' } });
+  db.findFirst(cart, {
     with: {
       items: {
         // @ts-expect-error Related rows also omit model versions.
@@ -597,9 +633,7 @@ export function storedModelQueryExamples(
       },
     },
   });
-  findFirst({
-    db,
-    model: cart,
+  db.findFirst(cart, {
     where: {
       items: {
         // @ts-expect-error Related filters cannot name resource-envelope metadata.
@@ -607,9 +641,7 @@ export function storedModelQueryExamples(
       },
     },
   });
-  findFirst({
-    db,
-    model: cart,
+  db.findFirst(cart, {
     with: {
       items: {
         // @ts-expect-error Related ordering also uses stored columns only.

@@ -21,19 +21,20 @@ import * as Schema from 'effect/Schema';
 import { asset } from './assets/asset';
 import sharedWorkerUrl from './avatar.worker?sharedworker&url';
 import { avatarSession } from './avatarSession';
-import { avatarId } from './avatarV1';
+import { avatarId, avatarV1 } from './avatarV1';
 import { avatarDemoAggregateId, userId } from './userId';
+import { userV1 } from './userV1';
 import './username.css';
 
 function Profile() {
   const session = useSession(avatarSession);
   const { data: user } = useLiveQuery({
     session,
-    query: db => db.query.user.findFirst({ where: { id: { eq: userId } } }),
+    query: db => db.findFirst(userV1, { where: { id: { eq: userId } } }),
   });
   const { data: avatar } = useLiveQuery({
     session,
-    query: db => db.query.avatar.findFirst({ where: { id: { eq: avatarId } } }),
+    query: db => db.findFirst(avatarV1, { where: { id: { eq: avatarId } } }),
   });
   const [upload, setUpload] = useState<{ file: File; id: string } | null>(null);
   const [message, setMessage] = useState('');

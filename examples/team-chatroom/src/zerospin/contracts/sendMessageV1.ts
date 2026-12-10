@@ -1,5 +1,4 @@
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
-import { findFirst } from '@zerospin/core/contracts/findFirst';
 import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
 import { modelId } from '@zerospin/core/models/modelId';
 import { prefixId } from '@zerospin/core/models/prefixId';
@@ -65,9 +64,7 @@ export const sendMessageV1 = makeAggregateContractRelease(
           message: 'A verified sender is required.',
         });
       }
-      const sender = yield* findFirst({
-        db,
-        model: db.models.membership,
+      const sender = yield* db.findFirst(db.models.membership, {
         where: { id: { eq: prefixId(membershipV1, senderUserId) } },
       });
       if (!sender) {
@@ -76,9 +73,7 @@ export const sendMessageV1 = makeAggregateContractRelease(
         });
       }
 
-      const existing = yield* findFirst({
-        db,
-        model: db.models.message,
+      const existing = yield* db.findFirst(db.models.message, {
         where: { id: { eq: messageId } },
         with: { attachments: { orderBy: { position: 'asc' } } },
       });

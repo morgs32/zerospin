@@ -18,7 +18,6 @@ import { makeServiceSharedWorkerName } from '@zerospin/browser/sharedWorkerNames
 import { sharedWorkerVersion } from '@zerospin/browser/sharedWorkerVersion';
 import { makeStagedCommandJournal } from '@zerospin/browser/stagedCommandJournal/makeStagedCommandJournal';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
-import { findFirst } from '@zerospin/core/contracts/findFirst';
 import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
 import type { IAdmissionRequest } from '@zerospin/core/identity/types';
 import { defineModel } from '@zerospin/core/models/defineModel';
@@ -60,9 +59,7 @@ const increment = makeServiceContractRelease(
     },
     operations: { update: counter.operations.update },
     program: Effect.fn('serviceHost.increment')(function* ({ db, operations }) {
-      const row = yield* findFirst({
-        db,
-        model: db.models.counter,
+      const row = yield* db.findFirst(db.models.counter, {
         where: { id: { eq: 'cnt_shared' } },
       });
       if (row === undefined) throw new Error('Missing seeded host counter');

@@ -30,7 +30,6 @@ import * as operationApplication from '@zerospin/core/contracts/applyOperationTx
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
 import { encodeCommand } from '@zerospin/core/contracts/encodeCommand';
-import { findFirst } from '@zerospin/core/contracts/findFirst';
 import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
 import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
 import { compileSqliteTableDefinition } from '@zerospin/core/drizzle/definition/compileSqliteTableDefinition';
@@ -308,9 +307,7 @@ describe('Node view recovery after a lost retention reply', () => {
               db,
               operations,
             }) {
-              const row = yield* findFirst({
-                db,
-                model: db.models.counter,
+              const row = yield* db.findFirst(db.models.counter, {
                 where: { id: { eq: 'cnt_shared' } },
               });
               if (row === undefined) throw new Error('Missing seeded counter');
@@ -1609,9 +1606,7 @@ describe('Node view recovery after a lost retention reply', () => {
               db,
               operations,
             }) {
-              const row = yield* findFirst({
-                db,
-                model: db.models.counter,
+              const row = yield* db.findFirst(db.models.counter, {
                 where: { id: { eq: 'cnt_shared' } },
               });
               if (row === undefined) throw new Error('Missing seeded counter');

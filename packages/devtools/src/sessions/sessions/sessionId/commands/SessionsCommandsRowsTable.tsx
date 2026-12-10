@@ -137,12 +137,12 @@ function LocalCommandsRowsTable(props: {
   const { data: rows, error } = useLiveQueryOnDb({
     db,
     deps: [],
-    query: db =>
+    read: db =>
       db
         .select()
         .from(aggregateSessionRepoDbConfig.schema.commands)
         .orderBy(aggregateSessionRepoDbConfig.schema.commands.sessionIndex)
-        .$dynamic(),
+        .all(),
   });
 
   if (error !== undefined) {
@@ -178,12 +178,12 @@ export function ServiceCommandsRowsTable(props: {
   const { data: rows, error } = useLiveQueryOnDb({
     db,
     deps: [],
-    query: db =>
+    read: db =>
       db
         .select()
         .from(serviceSessionRepoDbConfig.schema.commands)
         .orderBy(serviceSessionRepoDbConfig.schema.commands.sessionIndex)
-        .$dynamic(),
+        .all(),
   });
   if (error !== undefined) {
     return (

@@ -169,13 +169,15 @@ function Board({ id, userId }: { id: `gam_${string}`; userId: string }) {
   const gameSession = useSession(gameSessionDefinition);
   const { data: current } = useLiveQuery({
     session: gameSession,
-    query: db => db.query.game.findFirst({ where: { id: { eq: id } } }),
+    key: id,
+    query: (db, gameId) =>
+      db.findFirst(game, { where: { id: { eq: gameId } } }),
   });
   const { data: savedPositions } = useLiveQuery({
     session: gameSession,
     key: id,
     query: (db, gameId) =>
-      db.query.savedPosition.findMany({
+      db.findMany(savedPositionV2, {
         where: { gameId: { eq: gameId } },
         orderBy: { createdAt: 'desc', id: 'asc' },
       }),

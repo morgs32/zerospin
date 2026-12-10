@@ -1,7 +1,6 @@
 import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { defineAggregateExternalContract } from '@zerospin/core/contracts/defineAggregateExternalContract';
-import { findFirst } from '@zerospin/core/contracts/findFirst';
 import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
 import { makeAggregateExternalContractRelease } from '@zerospin/core/contracts/make/makeAggregateExternalContractRelease';
 import { makeAggregateContractExtension } from '@zerospin/core/contracts/makeAggregateContractExtension';
@@ -58,9 +57,7 @@ const extendCounter = makeAggregateContractExtension(createCounter, {
     operations,
     failures,
   }) {
-    const row = yield* findFirst({
-      db,
-      model: db.models.counter,
+    const row = yield* db.findFirst(db.models.counter, {
       where: { id: { eq: payload.id } },
     });
     if (
@@ -99,9 +96,7 @@ const extendCounterV6 = makeAggregateContractExtension(createCounter, {
     sendCounter: external.externalOperation,
   },
   program: Effect.fn(function* ({ db, payload, operations, failures }) {
-    const row = yield* findFirst({
-      db,
-      model: db.models.counter,
+    const row = yield* db.findFirst(db.models.counter, {
       where: { id: { eq: payload.id } },
     });
     if (row === undefined || !payload.fail) {

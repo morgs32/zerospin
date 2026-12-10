@@ -2,7 +2,6 @@ import { RoutePattern } from '@remix-run/route-pattern';
 import { makeStandaloneAggregateSession } from '@zerospin/browser/makeStandaloneAggregateSession';
 import { stageAggregateSessionCommand } from '@zerospin/core/aggregateSession/stageCommand/stageAggregateSessionCommand';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
-import { findFirst } from '@zerospin/core/contracts/findFirst';
 import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
 import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
 import type { ISystem } from '@zerospin/core/system/types';
@@ -31,9 +30,7 @@ const increment = makeAggregateContractRelease(
       queueMicrotask(() => {
         suspended = true;
       });
-      const row = yield* findFirst({
-        db,
-        model: db.models.counter,
+      const row = yield* db.findFirst(db.models.counter, {
         where: { id: { eq: 'cnt_host' } },
       });
       if (suspended) {

@@ -20,7 +20,7 @@ export async function preflightConnectedNativeStorage(key: string) {
     if (!nativeSqliteExists(name)) return;
     const client = openNativeSqlite(name, { readOnly: true });
     try {
-      const { db } = makeNativeNodeDb(client);
+      const db = makeNativeNodeDb(client);
       const [row] = await db.values<[number]>(sql`PRAGMA user_version`);
       const version = row?.[0] ?? 0;
       if (

@@ -106,7 +106,8 @@ export type IServiceActorRelease<
   >;
   readonly authorize?: IServiceActorAuthorization<
     IServiceActorClaimsSchema<EXTRA>['Type'],
-    AUTHORIZE_REQUIREMENTS
+    AUTHORIZE_REQUIREMENTS,
+    DB['models']
   >;
   readonly __authorizeRequirements?: AUTHORIZE_REQUIREMENTS;
 };
@@ -149,7 +150,8 @@ export function makeServiceActorRelease<
     selections: SELECTIONS & IValidQuerySelections<DB['models'], SELECTIONS>;
     authorize?: IServiceActorAuthorization<
       IServiceActorClaimsSchema<EXTRA>['Type'],
-      AUTHORIZE_REQUIREMENTS
+      AUTHORIZE_REQUIREMENTS,
+      DB['models']
     >;
   },
 ): NoInfer<

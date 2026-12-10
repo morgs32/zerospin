@@ -104,14 +104,14 @@ capture their completed selections afresh.
 ## Provision through an owner command during authorization
 
 Aggregate `authorize({ claims, aggregateId, sessionName, db, executeCommand })`
-can read owner models with synchronous `db.query...sync()` calls, then execute
+can read owner models with `yield* db.findFirst(model, options)`, then execute
 a claims-free ordinary command in the bound Aggregate release's explicit
 `system` map. Pass `{ commandName, contractVersion, payload }` using that exact
 grant; `executeCommand` allocates a fresh command `id`, supplies the bound Aggregate coordinates and
 `kind: 'system'`, then returns
 `outcome: { result: Success | Failure, finalizedAt }`. Check
 `outcome.result._tag` before granting access; authorization itself returns `void`.
-Authentication only verifies credentials and returns claims; it has no command
+An Aggregate or Service Actor can pass an imported model declaration from its owning release directly to `db.findFirst`, `db.findFirstOrThrow`, or `db.findMany`. The release checks the model and supplies its committed rows, including models omitted from the Actor’s query database and `exposedModels`. The Actor’s query database supplies additional model declarations for typed relations. Authentication only verifies credentials and returns claims; it has no command
 execution capability.
 
 For create-if-absent provisioning, derive the identity from verified claims,

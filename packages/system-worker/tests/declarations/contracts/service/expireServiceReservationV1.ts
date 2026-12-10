@@ -1,5 +1,4 @@
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
-import { findFirst } from '@zerospin/core/contracts/findFirst';
 import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
 import { ContractError } from '@zerospin/error';
 import { primitives } from '@zerospin/shapes';
@@ -22,9 +21,7 @@ export const expireServiceReservationV1 = makeServiceContractRelease(
       notSelected: ContractError.schema({ code: 'reservation-not-selected' }),
     },
     program: Effect.fn(function* ({ payload, db, failures }) {
-      const selected = yield* findFirst({
-        db,
-        model: db.models.agentReservation,
+      const selected = yield* db.findFirst(db.models.agentReservation, {
         where: { id: { eq: payload.reservationId } },
       });
       if (selected === undefined) {

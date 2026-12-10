@@ -1,4 +1,3 @@
-import { findFirst } from '@zerospin/sdk/browser';
 import * as sdk from '@zerospin/sdk/browser';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
@@ -35,9 +34,7 @@ export const playX = sdk.makeAggregateContractRelease(
       claims,
       db,
     }) {
-      const current = yield* findFirst({
-        db,
-        model: db.models.game,
+      const current = yield* db.findFirst(db.models.game, {
         where: { id: { eq: payload.id } },
       });
       if (

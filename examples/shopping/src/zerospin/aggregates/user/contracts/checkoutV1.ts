@@ -1,5 +1,4 @@
 import * as sdk from '@zerospin/sdk/browser';
-import { findFirst } from '@zerospin/sdk/browser';
 import * as Effect from 'effect/Effect';
 
 import { PurchaseSnapshot } from '../../../purchaseQuote';
@@ -103,9 +102,7 @@ export const checkoutV1 = sdk.makeAggregateContractRelease(
       failures,
       operations,
     }) {
-      const cart = yield* findFirst({
-        db,
-        model: db.models.cart,
+      const cart = yield* db.findFirst(db.models.cart, {
         where: { id: { eq: payload.cartId } },
         with: { items: true, checkoutPurchase: true },
       });
@@ -135,9 +132,7 @@ export const checkoutV1 = sdk.makeAggregateContractRelease(
         });
       }
       if (payload.reservationId !== null) {
-        const purchases = yield* sdk.findMany({
-          db,
-          model: db.models.purchase,
+        const purchases = yield* db.findMany(db.models.purchase, {
           where: { reservationId: { eq: payload.reservationId } },
         });
         if (
@@ -157,9 +152,7 @@ export const checkoutV1 = sdk.makeAggregateContractRelease(
         cart.items.some(
           item => !Number.isSafeInteger(item.quantity) || item.quantity <= 0,
         ) ||
-        (yield* findFirst({
-          db,
-          model: db.models.purchase,
+        (yield* db.findFirst(db.models.purchase, {
           where: { id: { eq: payload.purchaseId } },
         }))
       ) {

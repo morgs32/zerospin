@@ -35,6 +35,12 @@ import {
   useSession,
   useSessionState,
 } from '@zerospin/react';
+import {
+  defineModel,
+  makeModelVersion,
+  primitives,
+  RowNotFound,
+} from '@zerospin/sdk/browser';
 import { CuidFactory } from '@zerospin/shapes';
 import { eq } from 'drizzle-orm';
 import * as Context from 'effect/Context';
@@ -413,6 +419,161 @@ it('observes only the authoritative result of the exact staged command', async (
   );
 });
 
+it('tracks the tables read for the current key and isolates a committed query failure', async () => {
+  const room = makeModelVersion(
+    defineModel({ name: 'room', abbreviation: 'rm' }),
+    {
+      version: 1,
+      attributes: { state: primitives.text() },
+      indexes: [],
+    },
+  );
+  const message = makeModelVersion(
+    defineModel({ name: 'message', abbreviation: 'msg' }),
+    {
+      version: 1,
+      attributes: { text: primitives.text() },
+      indexes: [],
+    },
+  );
+  const models = { room, message };
+  const roomId = 'rm_one' as const;
+  const failure = new Error('Room unavailable');
+  const caught = vi.fn();
+  const read = vi.fn();
+
+  await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { db, config } = yield* openTestDb(models);
+        const session = {
+          sessionDefinition: { models },
+          store: createStore(() => ({
+            status: 'ready' as const,
+            failure: null,
+            initialized: { db },
+          })),
+        };
+        const timestamps = { createdAt: new Date(), updatedAt: new Date() };
+        db.insert(config.schema.room)
+          .values(
+            yield* room.table.encodeRow({
+              ...timestamps,
+              id: roomId,
+              state: 'open',
+            }),
+          )
+          .run();
+        db.insert(config.schema.message)
+          .values(
+            yield* message.table.encodeRow({
+              ...timestamps,
+              id: 'msg_one',
+              text: 'First',
+            }),
+          )
+          .run();
+
+        function Messages(props: { roomId: typeof roomId | null }) {
+          const { data } = useLiveQuery({
+            session,
+            key: props.roomId,
+            query: (db, id) =>
+              Effect.gen(function* () {
+                read(id);
+                if (id === null) return 'Choose a room';
+                const current = yield* db.findFirstOrThrow(room, {
+                  where: { id },
+                });
+                if (current.state === 'closed') return 'Closed';
+                if (current.state === 'unavailable') {
+                  return yield* Effect.fail(failure);
+                }
+                return (yield* db.findMany(message))
+                  .map(row => row.text)
+                  .join(',');
+              }),
+          });
+          return <p>{data}</p>;
+        }
+        function Sibling() {
+          const { data } = useLiveQuery({
+            session,
+            query: db => db.findFirstOrThrow(message),
+          });
+          return <aside>{data.text}</aside>;
+        }
+        function App(props: { roomId: typeof roomId | null }) {
+          return (
+            <>
+              <UiBoundary onCatch={caught}>
+                <Messages roomId={props.roomId} />
+              </UiBoundary>
+              <Sibling />
+            </>
+          );
+        }
+
+        yield* Effect.promise(() =>
+          act(async () => root.render(<App roomId={roomId} />)),
+        );
+        expect(container.querySelector('p')?.textContent).toBe('First');
+        yield* Effect.promise(() =>
+          act(async () => {
+            db.update(config.schema.room).set({ state: 'closed' }).run();
+          }),
+        );
+        expect(container.querySelector('p')?.textContent).toBe('Closed');
+        read.mockClear();
+        yield* Effect.promise(() =>
+          act(async () => {
+            db.update(config.schema.message).set({ text: 'Edited' }).run();
+          }),
+        );
+        expect(read).not.toHaveBeenCalled();
+        yield* Effect.promise(() =>
+          act(async () => {
+            db.update(config.schema.room).set({ state: 'open' }).run();
+          }),
+        );
+        expect(container.querySelector('p')?.textContent).toBe('Edited');
+        yield* Effect.promise(() =>
+          act(async () => {
+            db.update(config.schema.message).set({ text: 'Reopened' }).run();
+          }),
+        );
+        expect(container.querySelector('p')?.textContent).toBe('Reopened');
+        yield* Effect.promise(() =>
+          act(async () => root.render(<App roomId={null} />)),
+        );
+        expect(container.querySelector('p')?.textContent).toBe('Choose a room');
+        read.mockClear();
+        yield* Effect.promise(() =>
+          act(async () => {
+            db.update(config.schema.message).set({ text: 'Later' }).run();
+          }),
+        );
+        expect(read).not.toHaveBeenCalled();
+        yield* Effect.promise(() =>
+          act(async () => root.render(<App roomId={roomId} />)),
+        );
+        expect(container.querySelector('p')?.textContent).toBe('Later');
+        yield* Effect.promise(() =>
+          act(async () => {
+            db.update(config.schema.room).set({ state: 'unavailable' }).run();
+            db.update(config.schema.message).set({ text: 'Still live' }).run();
+          }),
+        );
+        expect(caught).toHaveBeenCalledExactlyOnceWith(failure);
+        expect(container.querySelector('aside')?.textContent).toBe(
+          'Still live',
+        );
+        yield* Effect.promise(() => act(async () => root.unmount()));
+      }),
+    ),
+  );
+});
+
 describe('managed React sessions', () => {
   it('gates a stale tab after a switch and exposes a cleared offline selection as null', async () => {
     function User() {
@@ -534,16 +695,32 @@ describe('managed React sessions', () => {
     expect(account.initialize).toHaveBeenCalledOnce();
   });
 
-  it.each(['render', 'query'] as const)(
-    'routes a %s exception without failing the unrelated session',
+  it.each([
+    'render',
+    'authored exception',
+    'typed query failure',
+    'suspension',
+  ] as const)(
+    'routes %s to the app boundary while both sessions stay ready',
     async kind => {
-      const failure = new Error('Planner exception');
+      const gate = Promise.withResolvers<void>();
+      const resumed = vi.fn();
+      const failure =
+        kind === 'typed query failure'
+          ? RowNotFound.make()
+          : new Error('Planner exception');
       const caught = vi.fn();
       function BrokenQuery() {
         const session = useSession(accountDefinition);
         useLiveQuery({
           session,
           query: () => {
+            if (kind === 'typed query failure') return Effect.fail(failure);
+            if (kind === 'suspension') {
+              return Effect.promise(() => gate.promise).pipe(
+                Effect.tap(() => Effect.sync(resumed)),
+              );
+            }
             throw failure;
           },
         });
@@ -568,7 +745,7 @@ describe('managed React sessions', () => {
               <UiBoundary onCatch={caught}>
                 <SessionReady definition={accountDefinition}>
                   <SessionReady definition={guestDefinition}>
-                    {kind === 'query' ? <BrokenQuery /> : <BrokenRender />}
+                    {kind === 'render' ? <BrokenRender /> : <BrokenQuery />}
                   </SessionReady>
                 </SessionReady>
               </UiBoundary>
@@ -586,31 +763,30 @@ describe('managed React sessions', () => {
       if (!account || !guest) throw new Error('Missing mounted sessions.');
       await act(async () => {
         account.ready();
-        account.store.setState({ initialized: { db: {} } });
+        account.store.setState({
+          initialized: {
+            db: {
+              $client: { captureReadTables: (read: () => unknown) => read() },
+            },
+          },
+        });
         guest.ready();
       });
       expect(guest.reportFailure).not.toHaveBeenCalled();
       expect(guest.store.getState().status).toBe('ready');
-      if (kind === 'render') {
-        expect(caught).toHaveBeenCalledExactlyOnceWith(failure);
-        expect(account.reportFailure).not.toHaveBeenCalled();
-        expect(account.store.getState().status).toBe('ready');
-        expect(container.textContent).toBe('readyApp fallback');
-        expect(sessions).toHaveLength(2);
-      } else {
-        expect(account.reportFailure).toHaveBeenCalledExactlyOnceWith({
-          origin: 'session',
-          error: failure,
-        });
-        expect(account.store.getState().status).toBe('failed');
-        expect(caught).toHaveBeenCalledOnce();
-        expect(caught.mock.calls[0]?.[0]).toBe(
-          account.store.getState().failure,
+      if (kind === 'suspension') {
+        expect(caught).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ code: 'program-must-be-synchronous' }),
         );
-        expect(container.textContent).toBe('openingApp fallback');
-        expect(sessions).toHaveLength(2);
-        expect(guest.dispose).not.toHaveBeenCalled();
+        await act(async () => gate.resolve());
+        expect(resumed).not.toHaveBeenCalled();
+      } else {
+        expect(caught).toHaveBeenCalledExactlyOnceWith(failure);
       }
+      expect(account.reportFailure).not.toHaveBeenCalled();
+      expect(account.store.getState().status).toBe('ready');
+      expect(container.textContent).toBe('readyApp fallback');
+      expect(sessions).toHaveLength(2);
     },
   );
 
@@ -738,17 +914,20 @@ describe('managed React sessions', () => {
     await act(async () => {
       guest.ready();
       account.ready();
-      account.store.setState({ initialized: { db: {} } });
+      account.store.setState({
+        initialized: {
+          db: {
+            $client: { captureReadTables: (read: () => unknown) => read() },
+          },
+        },
+      });
     });
     const shell = container.querySelector('#public-counter');
     expect(readSession).toBe(account);
     await act(async () => root.render(<MockApp broken />));
     expect(container.textContent).toContain('App fallback');
     expect(container.querySelector('#public-counter')).toBe(shell);
-    expect(account.reportFailure).toHaveBeenCalledExactlyOnceWith({
-      origin: 'session',
-      error: expect.any(Error),
-    });
+    expect(account.reportFailure).not.toHaveBeenCalled();
     expect(guest.dispose).not.toHaveBeenCalled();
     expect(constructors.connected).not.toHaveBeenCalled();
   });

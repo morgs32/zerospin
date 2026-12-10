@@ -61,3 +61,36 @@ it.effect(
       expect(scopedModels).toEqual([]);
     }),
 );
+
+it.effect(
+  'rejects an ordinary program that suspends during direct evaluation',
+  () =>
+    Effect.gen(function* () {
+      const contract = makeAggregateContractRelease(
+        defineAggregateContract('suspendedRead'),
+        {
+          version: 1,
+          payload: {},
+          program: () => Effect.promise(() => Promise.resolve()),
+        },
+      );
+      const { readDb } = yield* openTestDb({ receipt: receiptV1 });
+      const failure = yield* Effect.flip(
+        contract.evaluate({
+          command: {
+            kind: 'system',
+            id: 'cmd_suspending',
+            aggregateId: 'agg_team',
+            aggregateName: 'team',
+            aggregateVersion: 1,
+            commandName: contract.commandName,
+            contractVersion: contract.version,
+            payload: {},
+          },
+          db: readDb,
+          claims: null,
+        }),
+      );
+      expect(failure).toMatchObject({ code: 'program-must-be-synchronous' });
+    }),
+);

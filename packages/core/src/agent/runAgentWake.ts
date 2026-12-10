@@ -8,6 +8,7 @@ import type {
 } from '../contracts/types.ts';
 import type { ITx } from '../drizzle/types.ts';
 import { withSavepoint } from '../drizzle/withSavepoint.ts';
+import { evaluateSynchronousSavepoint } from '../sessionExecution/evaluateSynchronousSavepoint.ts';
 
 import type { IAgentRelease } from './AgentReleaseSchema.ts';
 import { resolveAgentCommand } from './makeAgentCommandRef.ts';
@@ -76,7 +77,7 @@ export function runAgentWake(props: IAgentWake) {
           // A newly confirmed command may invalidate a prediction. Its original
           // delivery remains valid and the remaining predictions replay in order.
           for (const previous of pending) {
-            yield* withSavepoint({
+            yield* evaluateSynchronousSavepoint({
               tx,
               program: ({ tx }) => view.evaluate(tx, previous, aggregateId),
             }).pipe(
@@ -140,7 +141,7 @@ export function runAgentWake(props: IAgentWake) {
                     }),
                     appliedAt: yield* Clock.currentTimeMillis,
                   };
-                  const result = yield* withSavepoint({
+                  const result = yield* evaluateSynchronousSavepoint({
                     tx: programTx,
                     program: ({ tx }) => view.evaluate(tx, stage, aggregateId),
                   });

@@ -62,7 +62,7 @@ function CartActions({
   const { data: cart } = useLiveQuery({
     session: shopperSession,
     query: db =>
-      db.query.cart.findFirst({
+      db.findFirst(cartV1, {
         with: { items: true, checkoutPurchase: true },
       }),
   });

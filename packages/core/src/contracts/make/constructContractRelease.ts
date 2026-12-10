@@ -9,18 +9,21 @@ import {
   captureShape,
   isAttributeDescriptor,
   makeShapeCodecs,
+  runSynchronousExit,
   type IPrimitiveDescriptor,
   type IShape,
   type ITypeError,
 } from '@zerospin/shapes';
 import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
+import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
 import { mapValues } from 'es-toolkit';
 
 import { assertSameCoreInstance } from '../../assertSameCoreInstance.ts';
 import { VersionSchema } from '../../declaration/VersionSchema.ts';
 import { Model } from '../../models/defineModel.ts';
+import { isSoleAsyncSuspension } from '../../sessionExecution/isSoleAsyncSuspension.ts';
 import { AggregateContractRelease } from '../AggregateContractRelease.ts';
 import {
   AgentAggregateSubmissionSchema,
@@ -638,6 +641,24 @@ function validateEvaluationArguments(
     return { command, payload, claims, db: input.db };
   });
 }
+/** Direct evaluation has no enclosing command transaction to enforce synchronous completion. */
+function evaluateDirectContract(props: Parameters<typeof evaluateContract>[0]) {
+  return Effect.gen(function* () {
+    const context =
+      yield* Effect.context<
+        Effect.Services<ReturnType<typeof evaluateContract>>
+      >();
+    const exit = runSynchronousExit(
+      evaluateContract(props),
+      Effect.runSyncExitWith(context),
+    );
+    if (Exit.isSuccess(exit)) return exit.value;
+    if (isSoleAsyncSuspension(exit.cause)) {
+      return yield* makeZerospinError('program-must-be-synchronous');
+    }
+    return yield* Effect.failCause(exit.cause);
+  });
+}
 function aggregateEvaluator(
   contract: IContractRelease,
   callbacks: Parameters<typeof evaluateContract>[0]['callbacks'],
@@ -652,7 +673,7 @@ function aggregateEvaluator(
         return yield* makeZerospinError('contract-aggregate-id-required');
       }
       const arguments_ = yield* validateEvaluationArguments(contract, input);
-      return yield* evaluateContract({
+      return yield* evaluateDirectContract({
         contract,
         callbacks,
         input: {
@@ -677,7 +698,7 @@ function serviceEvaluator(
         );
       }
       const arguments_ = yield* validateEvaluationArguments(contract, input);
-      return yield* evaluateContract({
+      return yield* evaluateDirectContract({
         contract,
         callbacks,
         input: {

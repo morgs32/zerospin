@@ -13,9 +13,8 @@ import type { StoreApi } from 'zustand/vanilla';
  * cleanup and preserves nonterminal failure; failed instances need a new owner.
  *
  * Managed React hooks accept { onFailure } as their third argument so observers
- * are installed before initialization and remain active through recovery. SessionReady
- * handles render-time query errors for its own session. Ordinary rendering
- * exceptions propagate to an enclosing UI error boundary. SessionReady throws the recorded terminal error during render.
+ * are installed before initialization and remain active through recovery. Authored queries throw original failures to the nearest
+ * React error boundary while sibling components retain a usable Session. SessionReady throws the recorded terminal error during render.
  * The app error boundary can offer Reload page with window.location.reload().
  * Errors outside session execution need explicit session-origin reporting.
  *

@@ -114,7 +114,7 @@ without a per-command spec comparison.
 
 ## Record operations and return the domain result
 
-The program receives recording methods matching its named operation map. Calling one creates a lazy Effect; yielding it constructs, validates, snapshots and records one deferred description. Return only the domain result. The checked `contract.evaluate(input)` method runs its guard and program, validates the whole batch and result, and returns `{ operations, result }` without applying writes. The owning workflow encodes the result before applying the complete batch in its transaction.
+The program receives recording methods matching its named operation map. Calling one creates a lazy Effect; yielding it constructs, validates, snapshots and records one deferred description. Return only the domain result. The checked `contract.evaluate(input)` method runs its guard and program, validates the whole batch and result, and returns `{ operations, result }` without applying writes. The owning workflow encodes the result before applying the complete batch in its transaction. Ordinary contract guards, programs, and the capabilities they call must complete synchronously. If evaluation suspends, it fails with `program-must-be-synchronous` and the command's model changes roll back.
 
 Guards and programs receive both the original decoded `command` and the
 `payload` adapted to the executing contract. The original command retains its
@@ -127,7 +127,7 @@ caller-supplied input does not establish admission or authorization.
 
 | Work                                | Construct                                                  |
 | ----------------------------------- | ---------------------------------------------------------- |
-| Read state or perform a guard check | `yield* findFirst(...)` inside `Effect.gen` or `Effect.fn` |
+| Read state or perform a guard check | `yield* db.findFirst(model, options)` inside `Effect.gen` or `Effect.fn` |
 | Record one resource operation       | `yield* operations.createNote({ resourceId, attributes })` |
 | Return without mutations            | `return result`                                            |
 | Order operation phases              | Yield recording methods in the required order              |

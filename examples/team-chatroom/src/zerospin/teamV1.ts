@@ -1,7 +1,5 @@
 import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
 import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
-import { findFirst } from '@zerospin/core/contracts/findFirst';
-import { findMany } from '@zerospin/core/contracts/findMany';
 import type { IContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
 import { prefixId } from '@zerospin/core/models/prefixId';
 import * as Effect from 'effect/Effect';
@@ -54,19 +52,19 @@ export const teamV1 = makeAggregateRelease(defineAggregate({ name: 'team' }), {
         db: IContractReadDb<typeof models>,
         { messageId }: { messageId: `msg_${string}` },
       ) =>
-        findMany({
-          db,
-          model: db.models.messageAttachment,
-          where: { messageId: { eq: messageId } },
-          orderBy: { position: 'asc' },
-        }).pipe(
-          Effect.map(rows =>
-            rows.map(row => ({
-              assetId: row.originalAssetId,
-              status: row.status,
-            })),
+        db
+          .findMany(db.models.messageAttachment, {
+            where: { messageId: { eq: messageId } },
+            orderBy: { position: 'asc' },
+          })
+          .pipe(
+            Effect.map(rows =>
+              rows.map(row => ({
+                assetId: row.originalAssetId,
+                status: row.status,
+              })),
+            ),
           ),
-        ),
     },
     findMemberAttachment: {
       input: memberAttachmentInput,
@@ -75,9 +73,7 @@ export const teamV1 = makeAggregateRelease(defineAggregate({ name: 'team' }), {
         { userId, assetId }: typeof memberAttachmentInput.Type,
       ) =>
         Effect.gen(function* () {
-          const member = yield* findFirst({
-            db,
-            model: db.models.membership,
+          const member = yield* db.findFirst(db.models.membership, {
             where: { id: { eq: prefixId(membershipV1, userId) } },
           });
           if (!member) {
@@ -86,9 +82,7 @@ export const teamV1 = makeAggregateRelease(defineAggregate({ name: 'team' }), {
           if (!isAttachmentId(assetId)) {
             return yield* Effect.fail('team-attachment-not-found' as const);
           }
-          const attachment = yield* findFirst({
-            db,
-            model: db.models.messageAttachment,
+          const attachment = yield* db.findFirst(db.models.messageAttachment, {
             where: { id: { eq: assetId }, status: { eq: 'ready' } },
           });
           if (!attachment) {

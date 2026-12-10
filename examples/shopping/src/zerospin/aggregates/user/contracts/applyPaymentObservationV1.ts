@@ -69,15 +69,11 @@ export const applyPaymentObservationV1 = sdk.makeAggregateContractRelease(
       failures,
       operations,
     }) {
-      const purchase = yield* sdk.findFirst({
-        db,
-        model: db.models.purchase,
+      const purchase = yield* db.findFirst(db.models.purchase, {
         where: { id: { eq: payload.purchaseId } },
         with: { items: true },
       });
-      const cart = yield* sdk.findFirst({
-        db,
-        model: db.models.cart,
+      const cart = yield* db.findFirst(db.models.cart, {
         where: { checkoutPurchaseId: { eq: payload.purchaseId } },
         with: { items: true },
       });

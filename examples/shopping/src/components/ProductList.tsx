@@ -3,12 +3,13 @@ import { useSession, useLiveQuery } from '@zerospin/react';
 import { ProductCard } from './ProductCard';
 
 import { catalogSessionDefinition } from '@/zerospin/catalogSessionDefinition';
+import { productV1 } from '@/zerospin/services/marketplace/models/product/ProductV1';
 
 export function ProductList() {
   const catalogSession = useSession(catalogSessionDefinition);
   const { data: products } = useLiveQuery({
     session: catalogSession,
-    query: db => db.query.product.findMany(),
+    query: db => db.findMany(productV1),
   });
 
   if (!products) {

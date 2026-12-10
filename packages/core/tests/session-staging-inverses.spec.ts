@@ -14,7 +14,6 @@ import { stageAggregateSessionCommandTx } from '@zerospin/core/aggregateSession/
 import type { IAggregateCommandSession } from '@zerospin/core/aggregateSession/types';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
-import { findFirst } from '@zerospin/core/contracts/findFirst';
 import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
 import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
 import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
@@ -201,10 +200,7 @@ describe('StandaloneNode committed models and pending replay', () => {
         view.replaceBaseline([oldFolder, newFolder]);
         const first = () =>
           view.evaluate(tx =>
-            findFirst({
-              db: makeContractReadDb({ db: tx, models }),
-              model: folderV1,
-            }),
+            makeContractReadDb({ db: tx, models }).findFirst(folderV1),
           );
         const renamed = { ...oldFolder, label: 'Renamed' };
         view.applyCommitted({ upserted: [renamed], deleted: [] });
@@ -593,18 +589,14 @@ describe('Staging rollback, retained delete/move inverses and allocation exhaust
               expect(payload).toEqual({ label: 'untitled', token: 'value!' });
               expect(kind).toBe('actor');
               codecObservations.push({ encodes, decodes });
-              const entry = yield* findFirst({
-                db,
-                model: db.models.entry,
+              const entry = yield* db.findFirst(db.models.entry, {
                 where: { id: { eq: originalEntry.id } },
               });
               expect(entry).toEqual({
                 id: originalEntry.id,
                 folderId: 'fld_old',
               });
-              const folder = yield* findFirst({
-                db,
-                model: db.models.folder,
+              const folder = yield* db.findFirst(db.models.folder, {
                 where: { id: { eq: 'fld_old' } },
               });
               expect(folder).toEqual({ id: 'fld_old', label: 'Old folder' });
@@ -854,18 +846,14 @@ describe('Staging rollback, retained delete/move inverses and allocation exhaust
             }) {
               expect(payload).toEqual({ label: 'untitled' });
               expect(kind).toBe('actor');
-              const entry = yield* findFirst({
-                db,
-                model: db.models.entry,
+              const entry = yield* db.findFirst(db.models.entry, {
                 where: { id: { eq: originalEntry.id } },
               });
               expect(entry).toEqual({
                 id: originalEntry.id,
                 folderId: 'fld_old',
               });
-              const folder = yield* findFirst({
-                db,
-                model: db.models.folder,
+              const folder = yield* db.findFirst(db.models.folder, {
                 where: { id: { eq: 'fld_old' } },
               });
               expect(folder).toEqual({ id: 'fld_old', label: 'Old folder' });

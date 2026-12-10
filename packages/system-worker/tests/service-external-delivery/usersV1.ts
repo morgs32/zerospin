@@ -1,4 +1,3 @@
-import { findFirst } from '@zerospin/core/contracts/findFirst';
 import type { IContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
 import { defineService } from '@zerospin/core/service/defineService';
 import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
@@ -26,9 +25,7 @@ export const usersV1 = makeServiceRelease(defineService({ name: 'users' }), {
         { userId, aggregateId }: typeof findUsernameInput.Type,
       ) =>
         Effect.gen(function* () {
-          const user = yield* findFirst({
-            db,
-            model: db.models.user,
+          const user = yield* db.findFirst(db.models.user, {
             where: { id: { eq: userId }, aggregateId: { eq: aggregateId } },
           });
           if (!user) return yield* Effect.fail('user-not-found' as const);

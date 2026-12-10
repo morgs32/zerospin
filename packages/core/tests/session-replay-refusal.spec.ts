@@ -20,7 +20,6 @@ import * as operationApplication from '@zerospin/core/contracts/applyOperationTx
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
 import { encodeCommand } from '@zerospin/core/contracts/encodeCommand';
-import { findFirst } from '@zerospin/core/contracts/findFirst';
 import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
 import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
@@ -197,9 +196,7 @@ describe('Expected replay refusal preserves pending originals', () => {
               db,
               operations,
             }) {
-              const current = yield* findFirst({
-                db,
-                model: db.models.counter,
+              const current = yield* db.findFirst(db.models.counter, {
                 where: { id: { eq: 'cnt_first' } },
               });
               if (current === undefined) {
@@ -570,9 +567,7 @@ describe('Expected replay refusal preserves pending originals', () => {
               db,
               operations,
             }) {
-              const current = yield* findFirst({
-                db,
-                model: db.models.counter,
+              const current = yield* db.findFirst(db.models.counter, {
                 where: { id: { eq: 'cnt_first' } },
               });
               if (current === undefined) {

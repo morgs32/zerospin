@@ -74,7 +74,7 @@ function ListEditor({ clearFailure }: { clearFailure: () => void }) {
   const { data: items } = useLiveQuery({
     session,
     query: db =>
-      db.query.listItem.findMany({ orderBy: { createdAt: 'asc', id: 'asc' } }),
+      db.findMany(listItemV1, { orderBy: { createdAt: 'asc', id: 'asc' } }),
   });
   const inputId = useId();
   const [draft, setDraft] = useState('');

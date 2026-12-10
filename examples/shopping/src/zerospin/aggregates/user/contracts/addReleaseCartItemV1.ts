@@ -43,9 +43,7 @@ export const recordReleaseCartItem = Effect.fn('recordReleaseCartItem')(
       operations,
       payload: { cartId, cartItemId, product },
     } = input;
-    const item = yield* sdk.findFirst({
-      db,
-      model: db.models.cartItem,
+    const item = yield* db.findFirst(db.models.cartItem, {
       where: { id: { eq: cartItemId } },
     });
     if (item !== undefined) {
@@ -55,9 +53,7 @@ export const recordReleaseCartItem = Effect.fn('recordReleaseCartItem')(
       });
       return;
     }
-    const cart = yield* sdk.findFirst({
-      db,
-      model: db.models.cart,
+    const cart = yield* db.findFirst(db.models.cart, {
       where: { id: { eq: cartId } },
     });
     if (cart === undefined) {

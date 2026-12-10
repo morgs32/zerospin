@@ -1,5 +1,4 @@
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
-import { findFirst } from '@zerospin/core/contracts/findFirst';
 import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
 import { prefixId } from '@zerospin/core/models/prefixId';
 import { primitives } from '@zerospin/shapes';
@@ -21,9 +20,7 @@ export const registerAssetV1 = makeAggregateContractRelease(
     }) {
       const resourceId = prefixId(assetV1, 'file-' + payload.assetId);
       if (
-        !(yield* findFirst({
-          db,
-          model: db.models.asset,
+        !(yield* db.findFirst(db.models.asset, {
           where: { id: { eq: resourceId } },
         }))
       ) {

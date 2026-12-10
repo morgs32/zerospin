@@ -32,8 +32,7 @@ shared business rules and are also checked authoritatively.
 
 Aggregate `authorize` receives `claims`, `aggregateId`, `sessionName`, owner model
 queries and `executeCommand`. Authentication cannot execute commands. In the
-authorizer, execute synchronous Drizzle query reads with `.sync()`; the mere
-query object does not prove a resource exists.
+authorizer, use `const user = yield* db.findFirst(userV1, options)` to read the committed row.
 
 If admission requires a User row, read it, execute an ordinary owner-registered
 creation command explicitly granted by `release.system` only when absent, inspect the returned `outcome.result._tag`, then

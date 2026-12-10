@@ -13,7 +13,6 @@ import { stageAggregateSessionCommandTx } from '@zerospin/core/aggregateSession/
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { encodeCommand } from '@zerospin/core/contracts/encodeCommand';
 import { resolveSessionFailure } from '@zerospin/core/contracts/failureCodec';
-import { findFirst } from '@zerospin/core/contracts/findFirst';
 import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { makeSqliteDrizzle } from '@zerospin/core/drizzle/make/makeSqliteDrizzle';
@@ -63,9 +62,7 @@ const increment = makeAggregateContractRelease(
       db,
       operations,
     }) {
-      const row = yield* findFirst({
-        db,
-        model: db.models.counter,
+      const row = yield* db.findFirst(db.models.counter, {
         where: { id: { eq: 'cnt_owned' } },
       });
       if (row === undefined) {

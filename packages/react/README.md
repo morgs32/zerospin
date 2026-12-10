@@ -96,7 +96,7 @@ still refuse writes with `service-session-not-current`.
 `SessionReady` gates only its dependent children. Its optional `fallback` defaults
 to null. A disabled session renders no ready content or fallback. It throws the recorded terminal error during render. The nearest app error boundary can offer a **Reload page** button that calls `window.location.reload()`. Reload starts normal initialization and can encounter the same failure.
 
-A render-time query failure passes through foreign gates. The matching gate commits its catch and calls `session.reportFailure({ origin: 'session', error: cause })` once. On the next render it throws the recorded error. Ordinary component exceptions reach the app boundary unchanged. Identity replacement fences stale work, releases the old session, and creates a fresh facade. The application never waits for persistence, delivery, Node retention,
+Authored query failures reach the nearest React error boundary. Sibling components retain their Session. Identity replacement fences stale work, releases the old session, and creates a fresh facade. The application never waits for persistence, delivery, Node retention,
 synchronization or canonical execution before navigation or account changes.
 
 Standalone options may opt into `discardUnrestorable: true` for an explicitly
@@ -165,8 +165,7 @@ execution without proving canonical admission or completion. Service mocks allow
 local validation but refuse submission. External providers are not simulated.
 
 `useLiveQuery({ session, key?, query })` returns `{ data, updatedAt }`. Put changing
-inputs in `key`. Failed reads terminate their owning session; missing rows are
-normal results. Use `useClaims(session)` only in readiness-gated content.
+inputs in `key`. An optional read succeeds with `undefined` for a missing row. Use `useClaims(session)` only in readiness-gated content.
 
 ## Commands and application Effects
 
@@ -241,7 +240,7 @@ useEffect(
 `failure: IZerospinError | null` holds the latest reported error. Every occurrence
 has a fresh error reference, including repeated equal messages. One classifier
 uses `session.reportFailure({ origin: 'command', error })` for recognized command
-refusals and `{ origin: 'session', error }` for terminal query, startup and
+refusals and `{ origin: 'session', error }` for terminal startup and
 unexpected infrastructure failures. Errors outside session execution require
 explicit reporting. The first terminal error remains pinned through cleanup;
 subscribers are isolated so one throwing callback cannot block the others.

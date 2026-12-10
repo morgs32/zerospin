@@ -6,14 +6,18 @@ import type {
   DBQueryConfig,
   EmptyFilter,
 } from 'drizzle-orm/relations';
-import type { SqliteRemoteDatabase } from 'drizzle-orm/sqlite-proxy';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { mapValues } from 'es-toolkit';
 
 import type { IDb, IDrizzleRelationsFromModels } from '../../drizzle/types.ts';
-import type { IAnyModels } from '../../models/types.ts';
-import type { IReadModel, IReadModels } from '../readProjection.ts';
+import type { IAnyModels, IModel } from '../../models/types.ts';
+import {
+  matchesReadModel,
+  type IReadModel,
+  type IReadModels,
+} from '../readProjection.ts';
+import { RowNotFound } from '../RowNotFound.ts';
 
 type IContractReadRelations<
   M extends IReadModels,
@@ -115,31 +119,29 @@ export type IExactContractReadOptions<
   K extends keyof M & string,
   Q,
 > = {
-  [N in keyof Q]: N extends 'db' | 'model'
-    ? Q[N]
-    : N extends keyof IContractReadOptions<M, K>
-      ? N extends 'where'
-        ? IExactWhere<M, K, Q[N]>
-        : N extends 'with'
+  [N in keyof Q]: N extends keyof IContractReadOptions<M, K>
+    ? N extends 'where'
+      ? IExactWhere<M, K, Q[N]>
+      : N extends 'with'
+        ? {
+            [R in keyof Q[N]]: R extends keyof IContractReadRelations<M>[K]['relations']
+              ? Q[N][R] extends boolean
+                ? Q[N][R]
+                : IExactContractReadOptions<
+                    M,
+                    IScopedRelation<M, K, R>,
+                    Q[N][R]
+                  >
+              : never;
+          }
+        : N extends 'columns' | 'orderBy'
           ? {
-              [R in keyof Q[N]]: R extends keyof IContractReadRelations<M>[K]['relations']
-                ? Q[N][R] extends boolean
-                  ? Q[N][R]
-                  : IExactContractReadOptions<
-                      M,
-                      IScopedRelation<M, K, R>,
-                      Q[N][R]
-                    >
+              [F in keyof Q[N]]: F extends keyof M[K]['table']['shape']
+                ? Q[N][F]
                 : never;
             }
-          : N extends 'columns' | 'orderBy'
-            ? {
-                [F in keyof Q[N]]: F extends keyof M[K]['table']['shape']
-                  ? Q[N][F]
-                  : never;
-              }
-            : Q[N]
-      : never;
+          : Q[N]
+    : never;
 };
 export type IContractReadResult<
   M extends IReadModels,
@@ -151,20 +153,65 @@ export type IContractReadResult<
   Q
 >;
 
-/** Authored code receives model reads only; physical SQLite handles stay in execution. */
-export interface IContractReadDb<M extends IReadModels = IReadModels> {
+type IFindResults<ROW> = {
+  first: Effect.Effect<ROW | undefined>;
+  required: Effect.Effect<ROW, typeof RowNotFound.Type>;
+  many: Effect.Effect<ROW[]>;
+};
+
+/** An authorizer can supply a model from the owner release beyond the Actor's declared query graph. */
+type IReadModelGraph<
+  M extends IReadModels,
+  MODEL extends IReadModel,
+  OWNER extends boolean,
+> = OWNER extends true ? M & Record<MODEL['modelName'], MODEL> : M;
+
+type IFindRows<
+  M extends IReadModels,
+  MODE extends keyof IFindResults<unknown>,
+  OWNER extends boolean,
+> = <
+  MODEL extends M[keyof M] | (OWNER extends true ? IModel : never),
+  const Q extends IContractReadOptions<
+    IReadModelGraph<M, MODEL, OWNER>,
+    MODEL['modelName'] & keyof IReadModelGraph<M, MODEL, OWNER> & string
+  > = {},
+>(
+  model: MODEL,
+  options?: Q &
+    IExactContractReadOptions<
+      IReadModelGraph<M, MODEL, OWNER>,
+      MODEL['modelName'] & keyof IReadModelGraph<M, MODEL, OWNER> & string,
+      NoInfer<Q>
+    >,
+) => IFindResults<
+  IContractReadResult<
+    IReadModelGraph<M, MODEL, OWNER>,
+    MODEL['modelName'] & keyof IReadModelGraph<M, MODEL, OWNER> & string,
+    Q
+  >
+>[MODE];
+
+interface IScopedReadDb<M extends IReadModels, OWNER extends boolean> {
   readonly models: {
     readonly [K in keyof M]: Readonly<Pick<M[K], 'modelName' | 'table'>>;
   };
-  read(
-    model: IReadModel,
-    options: Record<string, unknown>,
-    first: boolean,
-  ): Effect.Effect<unknown>;
+  readonly findFirst: IFindRows<this['models'], 'first', OWNER>;
+  readonly findFirstOrThrow: IFindRows<this['models'], 'required', OWNER>;
+  readonly findMany: IFindRows<this['models'], 'many', OWNER>;
 }
 
+/** Contract and session reads are closed over their declared projection. */
+export type IContractReadDb<M extends IReadModels = IReadModels> =
+  IScopedReadDb<M, false>;
+
+/** The owning Release validates any explicit model passed during Actor authorization. */
+export type IActorAuthorizationReadDb<M extends IReadModels> = IScopedReadDb<
+  M,
+  true
+>;
+
 type IReadSource = {
-  readonly models?: IReadModels;
   read(
     model: IReadModel,
     options: Record<string, unknown>,
@@ -173,9 +220,14 @@ type IReadSource = {
 };
 
 export function scopeContractReadDb<M extends IReadModels>(
-  source: IReadSource,
+  source: IReadSource | IContractReadDb,
   models: M,
-): IContractReadDb<M> {
+): IContractReadDb<M>;
+export function scopeContractReadDb(
+  source: IReadSource | IContractReadDb,
+  declaredModels: IReadModels,
+) {
+  const models = Object.freeze({ ...declaredModels });
   const relations: Record<string, Record<string, string>> = Object.fromEntries(
     Object.keys(models).map(name => [name, {}]),
   );
@@ -271,19 +323,18 @@ export function scopeContractReadDb<M extends IReadModels>(
   };
   const columnsFor = (name: string, options: Record<string, unknown>) => {
     const model = models[name];
-    if (model === undefined)
+    if (model === undefined) {
       throw makeZerospinError('contract-read-model-out-of-scope');
+    }
     const available = Object.keys(model.table.shape);
     const columns = options.columns;
     if (typeof columns !== 'object' || columns === null) return available;
-    let included = false;
-    mapValues(columns, value => {
-      if (value === true) included = true;
-    });
+    const values = Object.values(columns);
+    const excludeListed = values.includes(false) && !values.includes(true);
     return available.filter(field =>
-      included
-        ? Reflect.get(columns, field) === true
-        : Reflect.get(columns, field) !== false,
+      excludeListed
+        ? Reflect.get(columns, field) !== false
+        : Reflect.get(columns, field) === true,
     );
   };
   const limitOptions = (
@@ -299,11 +350,13 @@ export function scopeContractReadDb<M extends IReadModels>(
       typeof nested !== 'object' || nested === null
         ? nested
         : mapValues(nested, (value, relation) => {
-            if (value === false || value === undefined || value === null)
+            if (value === false || value === undefined || value === null) {
               return value;
+            }
             const destination = relations[name]?.[relation];
-            if (destination === undefined)
+            if (destination === undefined) {
               throw makeZerospinError('contract-read-relation-out-of-scope');
+            }
             return limitOptions(
               destination,
               value === true
@@ -324,10 +377,12 @@ export function scopeContractReadDb<M extends IReadModels>(
     options: Record<string, unknown>,
     result: unknown,
   ): unknown => {
-    if (Array.isArray(result))
+    if (Array.isArray(result)) {
       return result.map(row => limitResult(name, options, row));
-    if (result === undefined || result === null || typeof result !== 'object')
+    }
+    if (result === undefined || result === null || typeof result !== 'object') {
       return result;
+    }
     const row = Schema.decodeUnknownSync(
       Schema.Record(Schema.String, Schema.Unknown),
     )(result);
@@ -343,16 +398,18 @@ export function scopeContractReadDb<M extends IReadModels>(
         typeof nested !== 'object' ||
         nested === null ||
         !Object.hasOwn(nested, field)
-      )
+      ) {
         return;
+      }
       const relationOptions = Reflect.get(nested, field);
       const destination = relations[name]?.[field];
       if (
         destination === undefined ||
         relationOptions === false ||
         relationOptions == null
-      )
+      ) {
         return;
+      }
       const child =
         relationOptions === true
           ? {}
@@ -363,33 +420,50 @@ export function scopeContractReadDb<M extends IReadModels>(
     });
     return Object.fromEntries(entries);
   };
-  return Object.freeze({
-    models,
-    read: (
-      model: IReadModel,
-      options: Record<string, unknown>,
-      first: boolean,
-    ) =>
-      Effect.suspend(() => {
-        if (models[model.modelName] !== model) {
-          throw makeZerospinError('contract-read-model-out-of-scope');
-        }
-        check(model.modelName, options);
-        const sourceModel =
-          source.models === undefined ? model : source.models[model.modelName];
+  function read(
+    model: IReadModel,
+    options: Record<string, unknown>,
+    first: boolean,
+  ) {
+    return Effect.suspend(() => {
+      const name = model.modelName;
+      if (!matchesReadModel(models[name], model)) {
+        throw makeZerospinError('contract-read-model-out-of-scope');
+      }
+      check(name, options);
+      const scopedOptions = limitOptions(name, options);
+      let result: Effect.Effect<unknown>;
+      if ('read' in source) {
+        result = source.read(model, scopedOptions, first);
+      } else {
+        const sourceModel = source.models[name];
         if (sourceModel === undefined) {
           throw makeZerospinError('contract-read-model-out-of-scope');
         }
-        return source
-          .read(sourceModel, limitOptions(model.modelName, options), first)
-          .pipe(
-            Effect.map(result => limitResult(model.modelName, options, result)),
-          );
-      }),
+        // These options were checked against the narrower projection above.
+        result = first
+          ? source.findFirst<IReadModel, {}>(sourceModel, scopedOptions)
+          : source.findMany<IReadModel, {}>(sourceModel, scopedOptions);
+      }
+      return Effect.map(result, rows => limitResult(name, options, rows));
+    });
+  }
+  return Object.freeze({
+    models,
+    findFirst: (model: IReadModel, options = {}) => read(model, options, true),
+    findFirstOrThrow: (model: IReadModel, options = {}) =>
+      read(model, options, true).pipe(
+        Effect.flatMap(row =>
+          row === undefined
+            ? Effect.fail(RowNotFound.make())
+            : Effect.succeed(row),
+        ),
+      ),
+    findMany: (model: IReadModel, options = {}) => read(model, options, false),
   });
 }
 
-/** Both adapters read the same decoded relational schemas and compose in Effect. */
+/** Read the decoded relational schemas synchronously through the owning SQLite handle. */
 export function makeContractReadDb<M extends IAnyModels>(props: {
   db: Readonly<Pick<IDb, 'query'>>;
   models: M;
@@ -411,35 +485,6 @@ export function makeContractReadDb<M extends IAnyModels>(props: {
             : query
                 .findMany(options as Parameters<typeof query.findMany>[0])
                 .sync();
-        }),
-    },
-    models,
-  );
-}
-
-export function makeAsyncContractReadDb<M extends IAnyModels>(props: {
-  query: SqliteRemoteDatabase<
-    unknown,
-    IDrizzleRelationsFromModels<IAnyModels>
-  >['query'];
-  models: M;
-}): IContractReadDb<M> {
-  const { query: queries, models } = props;
-  return scopeContractReadDb(
-    {
-      read: (model, options, first) =>
-        Effect.promise(() => {
-          const query = queries[model.modelName];
-          if (query === undefined) {
-            throw new Error(`Missing model query ${model.modelName}`);
-          }
-          return Promise.resolve(
-            first
-              ? query.findFirst(
-                  options as Parameters<typeof query.findFirst>[0],
-                )
-              : query.findMany(options as Parameters<typeof query.findMany>[0]),
-          );
         }),
     },
     models,

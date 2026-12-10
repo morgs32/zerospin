@@ -37,9 +37,7 @@ export const savePositionV1 = sdk.makeAggregateContractRelease(
     operations: { createSavedPosition: savedPositionV1.operations.create },
     program: Effect.fn('savePositionV1.program')(function* (props) {
       const { db, payload, failures, operations } = props;
-      const current = yield* sdk.findFirst({
-        db,
-        model: db.models.game,
+      const current = yield* db.findFirst(db.models.game, {
         where: { id: { eq: payload.gameId } },
       });
       if (current === undefined) {

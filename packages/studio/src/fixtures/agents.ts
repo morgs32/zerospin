@@ -3,7 +3,6 @@ import {
   makeAggregateAgentRelease,
 } from '@zerospin/browser';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
-import { findFirst } from '@zerospin/core/contracts/findFirst';
 import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
 import { defineModel } from '@zerospin/core/models/defineModel';
 import { makeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
@@ -67,9 +66,7 @@ const createTrackingLabel = makeAggregateContractRelease(
     },
     operations: { updateItem: item.operations.update },
     program: Effect.fn(function* ({ payload, db, failures, operations }) {
-      const row = yield* findFirst({
-        db,
-        model: db.models.item,
+      const row = yield* db.findFirst(db.models.item, {
         where: { id: { eq: payload.itemId } },
       });
       if (row?.amount === 13) {
@@ -110,9 +107,7 @@ const updateTrackingInfo = makeAggregateContractRelease(
     payload: { itemId: modelId({ model: itemModel }) },
     operations: { updateItem: item.operations.update },
     program: Effect.fn(function* ({ payload, db, operations }) {
-      const row = yield* findFirst({
-        db,
-        model: db.models.item,
+      const row = yield* db.findFirst(db.models.item, {
         where: { id: { eq: payload.itemId } },
       });
       if (row !== undefined) {
@@ -164,9 +159,7 @@ const editItem = makeAggregateContractRelease(
         : Effect.void,
     operations: { updateItem: item.operations.update },
     program: Effect.fn(function* ({ payload, db, operations }) {
-      const row = yield* findFirst({
-        db,
-        model: db.models.item,
+      const row = yield* db.findFirst(db.models.item, {
         where: { id: { eq: payload.itemId } },
       });
       if (row !== undefined) {

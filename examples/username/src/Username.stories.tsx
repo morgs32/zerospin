@@ -18,6 +18,7 @@ import { userId } from './userId';
 // oxlint-disable-next-line import/default -- Vite generates the URL module.
 import sharedWorkerUrl from './usernameStory.worker?sharedworker&url';
 import { usernameStorySessionDefinition } from './usernameStorySessionDefinition';
+import { userV1 } from './userV1';
 import './username.css';
 
 const backupPath = RoutePattern.parse('/stories/username/:aggregateId');
@@ -48,7 +49,7 @@ function UsernameSetup() {
   const session = useSession(usernameStorySessionDefinition);
   const { data: user } = useLiveQuery({
     session,
-    query: db => db.query.user.findFirst({ where: { id: { eq: userId } } }),
+    query: db => db.findFirst(userV1, { where: { id: { eq: userId } } }),
   });
 
   const stagedSession = useRef<typeof session | null>(null);
@@ -73,7 +74,7 @@ function UsernamePage() {
   const session = useSession(usernameStorySessionDefinition);
   const { data: user } = useLiveQuery({
     session,
-    query: db => db.query.user.findFirst({ where: { id: { eq: userId } } }),
+    query: db => db.findFirst(userV1, { where: { id: { eq: userId } } }),
   });
   const inputId = useId();
   const [draft, setDraft] = useState(user?.username ?? '');

@@ -49,9 +49,9 @@ export const userActorV1 = makeAggregateActorRelease(
       }),
     },
     authorize: Effect.fn('user.authorize')(function* ({ db, executeCommand }) {
-      const user = yield* Effect.sync(() =>
-        db.query.user.findFirst({ where: { id: { eq: userId } } }).sync(),
-      );
+      const user = yield* db.findFirst(userV1, {
+        where: { id: { eq: userId } },
+      });
       if (user !== undefined) return;
 
       const outcome = yield* executeCommand({

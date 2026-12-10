@@ -17,7 +17,6 @@ import type { IAggregateNodeCommand } from '@zerospin/core/AggregateNode/types';
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
-import { findFirst } from '@zerospin/core/contracts/findFirst';
 import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
 import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
 import { makeInMemorySQLite3 } from '@zerospin/core/drizzle/make/makeInMemorySQLite3/makeInMemorySQLite3';
@@ -189,9 +188,7 @@ describe('Node subscriber publication and coalescing', () => {
               db,
               operations,
             }) {
-              const row = yield* findFirst({
-                db,
-                model: db.models.counter,
+              const row = yield* db.findFirst(db.models.counter, {
                 where: { id: { eq: 'cnt_shared' } },
               });
               if (row === undefined) {
@@ -520,9 +517,7 @@ describe('Node subscriber publication and coalescing', () => {
               db,
               operations,
             }) {
-              const row = yield* findFirst({
-                db,
-                model: db.models.counter,
+              const row = yield* db.findFirst(db.models.counter, {
                 where: { id: { eq: 'cnt_shared' } },
               });
               if (row === undefined) {

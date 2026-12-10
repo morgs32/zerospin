@@ -193,6 +193,19 @@ export function captureReadProjections(input: unknown): IReadProjections {
   );
 }
 
+const projectedDeclarations = new WeakMap<IReadModel, IModel>();
+
+/** A projected read accepts the scoped model or its exact authored declaration. */
+export function matchesReadModel(
+  scoped: IReadModel | undefined,
+  model: IReadModel,
+): boolean {
+  return (
+    scoped !== undefined &&
+    (scoped === model || projectedDeclarations.get(scoped) === model)
+  );
+}
+
 /** Produce query-only model capabilities with the selected table shape. */
 export function makeProjectedReadModels<const P extends IReadProjections>(
   projections: P,
@@ -220,10 +233,9 @@ export function makeProjectedReadModels(
       Object.freeze(table.shape);
       Object.freeze(table.indexes);
       Object.freeze(table);
-      return Object.freeze({
-        modelName: requirement.modelName,
-        table,
-      });
+      const scoped = Object.freeze({ modelName: requirement.modelName, table });
+      projectedDeclarations.set(scoped, projection.model);
+      return scoped;
     }),
   );
 }

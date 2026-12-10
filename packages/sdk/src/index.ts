@@ -129,8 +129,7 @@ export { makeServiceExternalContractRelease } from '@zerospin/core/contracts/mak
 export { upgradeAggregateContractRelease } from '@zerospin/core/contracts/make/upgradeAggregateContractRelease';
 export { upgradeServiceContractRelease } from '@zerospin/core/contracts/make/upgradeServiceContractRelease';
 
-export { findFirst } from '@zerospin/core/contracts/findFirst';
-export { findMany } from '@zerospin/core/contracts/findMany';
+export { RowNotFound } from '@zerospin/core/contracts/RowNotFound';
 export { makeCommandOperation } from '@zerospin/core/contracts/makeCommandOperation';
 
 export type { ISystemApi } from '@zerospin/core/systemApi/ISystemApi';

@@ -10,24 +10,13 @@ function makeQueryDiagnostic(error: unknown): Error {
 /** One synchronous query store and its committed-table subscription. */
 export function makeLiveQuery<RESULT>(props: {
   client: ISqliteClient;
-  query: { readonly _: { readonly result: RESULT } } & (
-    | { all(): RESULT }
-    | { sync(): RESULT }
-  );
-  /** Ends this query's subscription and reports a committed read failure. */
-  onError?: ((error: unknown) => void) | undefined;
+  read: () => RESULT;
+  /** Diagnostic readers can retain their last value and retry after a relevant commit. */
+  retryOnCommit?: boolean;
+  onError?: (error: unknown) => void;
 }) {
-  const { client, query, onError } = props;
-  const execute =
-    'all' in query && typeof query.all === 'function'
-      ? () => query.all()
-      : 'sync' in query && typeof query.sync === 'function'
-        ? () => query.sync()
-        : undefined;
-  if (execute === undefined) {
-    throw new Error('useLiveQuery requires a sync Drizzle query.');
-  }
-  const initialRead = client.captureReadTables(execute);
+  const { client, read, retryOnCommit = false, onError } = props;
+  const initialRead = client.captureReadTables(read);
   let watchedTables = initialRead.tables;
   const store = createStore<{
     data: RESULT;
@@ -63,38 +52,30 @@ export function makeLiveQuery<RESULT>(props: {
         pendingReads -= 1;
         let next: Partial<ReturnType<typeof store.getState>>;
         try {
-          const read = client.captureReadTables(execute);
-          watchedTables = read.tables;
+          const snapshot = client.captureReadTables(read);
+          watchedTables = snapshot.tables;
           next = {
-            data: read.result,
+            data: snapshot.result,
             error: undefined,
             failure: null,
             updatedAt: new Date(),
           };
         } catch (error) {
-          if (onError !== undefined) {
+          if (!retryOnCommit) {
             failed = true;
             const release = detach;
             detach = undefined;
             try {
-              // Fence session execution before notifying query observers.
-              onError(error);
+              release?.();
+            } catch (cause) {
+              console.error('Live-query subscription cleanup threw', cause);
+            }
+            try {
+              onError?.(error);
             } catch (cause) {
               console.error('Live-query failure reporter threw', cause);
-            } finally {
-              publish({
-                error: makeQueryDiagnostic(error),
-                failure: { error },
-              });
-              try {
-                release?.();
-              } catch (cause) {
-                console.error('Live-query subscription cleanup threw', cause);
-              }
             }
-            break;
           }
-          // Retain the previous successful value and recover on the next commit.
           next = { error: makeQueryDiagnostic(error), failure: { error } };
         }
         publish(next);

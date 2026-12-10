@@ -3,10 +3,9 @@ import type {
   ISqliteStatementParameter,
 } from '@zerospin/core/drizzle/types';
 import { durableSQLiteCodecs } from 'drizzle-orm/durable-sqlite/codecs';
-import type { AnyRelations } from 'drizzle-orm/relations';
 import { drizzle } from 'drizzle-orm/sqlite-proxy';
 
-/** Bind raw and relational queries to the same native SQLite connection. */
+/** Bind the Node persistence API to its native SQLite connection. */
 export function makeNativeNodeDb(client: ISqliteClient) {
   function execute(
     query: string,
@@ -81,9 +80,5 @@ export function makeNativeNodeDb(client: ISqliteClient) {
       await execute(query, parameters);
     },
   };
-  return {
-    db: drizzle(executors, { codecs: durableSQLiteCodecs }),
-    withRelations: <R extends AnyRelations>(relations: R) =>
-      drizzle(executors, { codecs: durableSQLiteCodecs, relations }),
-  };
+  return drizzle(executors, { codecs: durableSQLiteCodecs });
 }

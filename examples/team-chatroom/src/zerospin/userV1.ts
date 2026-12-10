@@ -1,6 +1,5 @@
 import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
 import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
-import { findFirst } from '@zerospin/core/contracts/findFirst';
 import type { IContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
@@ -23,11 +22,11 @@ export const userV1 = makeAggregateRelease(defineAggregate({ name: 'user' }), {
         db: IContractReadDb<typeof models>,
         { assetId }: { assetId: string },
       ) =>
-        findFirst({
-          db,
-          model: db.models.asset,
-          where: { assetId: { eq: assetId } },
-        }).pipe(Effect.map(asset => Boolean(asset))),
+        db
+          .findFirst(db.models.asset, {
+            where: { assetId: { eq: assetId } },
+          })
+          .pipe(Effect.map(asset => Boolean(asset))),
     },
   },
 });
