@@ -27,7 +27,7 @@ import { encodeNodeFailure } from '../Node/encodeNodeFailure.ts';
 import { hasNodeCommandFinal } from '../Node/hasNodeCommandFinal.ts';
 import type { INodeOptimisticView } from '../Node/makeNodeOptimisticView.ts';
 import { makeNodeResourceTables } from '../Node/makeNodeResourceTables.ts';
-import { makeNodeSqlGate } from '../Node/makeNodeSqlGate.ts';
+import { makeNodeSqlGate, nodeWriteRefusal } from '../Node/makeNodeSqlGate.ts';
 import { makeNodeSubscriptions } from '../Node/makeNodeSubscriptions.ts';
 import type { INodeRetention } from '../Node/NodeCommandCoverage.ts';
 import { nodeCommandIdSql } from '../Node/nodeCommandIdSql.ts';
@@ -45,6 +45,7 @@ import {
 } from '../Node/resourceEnvelope.ts';
 import { sessionKey } from '../Node/sessionKey.ts';
 import { sessionSubmissionKey } from '../Node/sessionSubmissionKey.ts';
+import type { IStandaloneModelView } from '../StandaloneNode/makeStandaloneModelView.ts';
 import { coreAbbreviations } from '../utils/coreAbbreviations.ts';
 import { NanoIdFactory } from '../utils/NanoIdFactory.ts';
 
@@ -115,6 +116,9 @@ export class AggregateNode {
   private resetInProgress = false;
   private mutationGeneration = 0;
   private projectionFailure: unknown = null;
+  private modelCheckpoint:
+    | { nodeId: string; dispositionChainHash: string }
+    | undefined;
   private projected:
     | { key: string; resources: readonly IEncodedResourceShape[] }
     | undefined;
@@ -138,9 +142,9 @@ export class AggregateNode {
   constructor(
     readonly db: SqliteRemoteDatabase,
     readonly definition: IAggregateNodeDefinition,
-    private readonly optimisticView: INodeOptimisticView<
-      Extract<IAggregateNodeCommand, { nodeId: string }>
-    >,
+    private readonly optimisticView:
+      | INodeOptimisticView<Extract<IAggregateNodeCommand, { nodeId: string }>>
+      | IStandaloneModelView,
     private readonly sessionDefinition: IAggregateSessionDefinition,
     private readonly standalone?: {
       storageKey: string;
@@ -507,20 +511,16 @@ export class AggregateNode {
         this.nodeTables,
         this.standalone && metadata.nodeId,
       );
-      const resources = await this.readAuthoritativeResources();
       const commandCoverage = await this.readCommandCoverage(
         pendingCommands,
         metadata,
         indexes.nodeIndex,
       );
       // Synchronization reads checkpoints before missing finals can be replayed safely.
-      const viewResources = authoritative
-        ? resources
-        : await this.readOptimisticResources(
-            resources,
-            metadata,
-            indexes.nodeIndex,
-          );
+      const viewResources =
+        authoritative || !hasAggregateNodeCheckpoint(metadata)
+          ? await this.readAuthoritativeResources()
+          : await this.readOptimisticResources(metadata, indexes.nodeIndex);
       return {
         identity: this.definition.identity,
         state: this.status(),
@@ -654,12 +654,50 @@ export class AggregateNode {
     return commandCoverage;
   }
 
+  /** Called under the SQL gate, including on reopen, reset and recovery after a committed write. */
+  private async restoreStandaloneModels(
+    view: IStandaloneModelView,
+    nodeId: string,
+    dispositionChainHash: string,
+  ) {
+    if (
+      this.modelCheckpoint?.nodeId !== nodeId ||
+      this.modelCheckpoint.dispositionChainHash !== dispositionChainHash
+    ) {
+      view.replaceBaseline(await this.readAuthoritativeResources());
+      this.modelCheckpoint = { nodeId, dispositionChainHash };
+    }
+  }
+
   private async readOptimisticResources(
-    resources: readonly IEncodedResourceShape[],
-    metadata: typeof this.nodeTables.metadata.$inferSelect,
+    metadata: IAggregateNodeSnapshot['metadata'] & {
+      dispositionChainHash: string;
+    },
     nodeIndex: number,
   ): Promise<readonly IEncodedResourceShape[]> {
-    let viewResources: readonly IEncodedResourceShape[] = resources;
+    const view = this.optimisticView;
+    let project: (
+      commands: readonly ReturnType<typeof readAggregateNodeCommand>[],
+    ) => readonly IEncodedResourceShape[];
+    if ('predict' in view) {
+      await this.restoreStandaloneModels(
+        view,
+        metadata.nodeId,
+        metadata.dispositionChainHash,
+      );
+      project = commands => view.predict(commands);
+    } else {
+      const resources = await this.readAuthoritativeResources();
+      project = commands => view.project(resources, commands);
+    }
+
+    const key = [
+      metadata.nodeId,
+      nodeIndex,
+      metadata.aggregateIndex,
+      metadata.dispositionChainHash,
+    ].join(':');
+    if (this.projected?.key === key) return this.projected.resources;
     const unresolved = await this.db
       .select()
       .from(this.nodeTables.commands)
@@ -687,42 +725,28 @@ export class AggregateNode {
         ),
       )
       .orderBy(this.nodeTables.commands.nodeIndex);
-    if (hasAggregateNodeCheckpoint(metadata)) {
-      const key = [
+    const commands = unresolved.map(row =>
+      readAggregateNodeCommand(
+        row,
         metadata.nodeId,
-        nodeIndex,
-        metadata.aggregateIndex,
-        metadata.dispositionChainHash,
-      ].join(':');
-      if (this.projected?.key !== key) {
-        const commands = unresolved.map(row =>
-          readAggregateNodeCommand(
-            row,
-            metadata.nodeId,
-            this.definition,
-            this.standalone !== undefined,
-          ),
-        );
-        try {
-          this.projected = {
-            key,
-            resources: this.optimisticView.project(resources, commands),
-          };
-          this.projectionFailure = null;
-        } catch (error) {
-          this.projected = undefined;
-          this.projectionFailure = error;
-          const failure = makeZerospinError({
-            code: 'node-optimistic-view-failed',
-            cause: prettyUnknownFailure(error),
-          });
-          this.deferConnectedRecovery(failure);
-          throw failure;
-        }
-      }
-      viewResources = this.projected.resources;
+        this.definition,
+        this.standalone !== undefined,
+      ),
+    );
+    try {
+      this.projected = { key, resources: project(commands) };
+      this.projectionFailure = null;
+    } catch (error) {
+      this.projected = undefined;
+      this.projectionFailure = error;
+      const failure = makeZerospinError({
+        code: 'node-optimistic-view-failed',
+        cause: prettyUnknownFailure(error),
+      });
+      this.deferConnectedRecovery(failure);
+      throw failure;
     }
-    return viewResources;
+    return this.projected.resources;
   }
 
   /** Snapshot capture and registration share one boundary; delivery runs outside SQLite. */
@@ -947,75 +971,110 @@ export class AggregateNode {
     input: { manual?: boolean; expectedNodeId?: string } = {},
   ): Promise<boolean> {
     if (this.connected) throw makeZerospinError('standalone-capability-stale');
-    const appended = await this.gate.run(async () => {
-      const retained = await this.gate.transaction(async () => {
-        const metadata = await readAggregateNodeMetadata(
-          this.db,
-          this.nodeTables,
-        );
-        if (
-          input.expectedNodeId !== undefined &&
-          metadata.nodeId !== input.expectedNodeId
-        ) {
-          throw makeZerospinError('standalone-capability-stale');
-        }
-        if (!hasAggregateNodeCheckpoint(metadata)) {
-          throw makeZerospinError('node-storage-incomplete');
-        }
-        if (!input.manual && metadata.pushPaused) return false;
-        const [row] = await this.db
-          .select()
-          .from(this.nodeTables.commands)
-          .where(
-            and(
-              isNotNull(this.nodeTables.commands.pushIndex),
-              not(
-                hasNodeCommandFinal({
-                  ...(this.standalone && {
-                    originalIdExpression: nodeCommandIdSql(
-                      metadata.nodeId,
-                      this.nodeTables.commands,
-                    ),
+    return this.gate.run(async () => {
+      const final = await this.gate.transaction(
+        async () => {
+          const metadata = await readAggregateNodeMetadata(
+            this.db,
+            this.nodeTables,
+          );
+          if (
+            input.expectedNodeId !== undefined &&
+            metadata.nodeId !== input.expectedNodeId
+          ) {
+            throw makeZerospinError('standalone-capability-stale');
+          }
+          if (!hasAggregateNodeCheckpoint(metadata)) {
+            throw makeZerospinError('node-storage-incomplete');
+          }
+          if (!input.manual && metadata.pushPaused) return null;
+          const [row] = await this.db
+            .select()
+            .from(this.nodeTables.commands)
+            .where(
+              and(
+                isNotNull(this.nodeTables.commands.pushIndex),
+                not(
+                  hasNodeCommandFinal({
+                    ...(this.standalone && {
+                      originalIdExpression: nodeCommandIdSql(
+                        metadata.nodeId,
+                        this.nodeTables.commands,
+                      ),
+                    }),
+                    journal: this.nodeTables.commands,
+                    finalIndex: this.nodeTables.commands.aggregateIndex,
                   }),
-                  journal: this.nodeTables.commands,
-                  finalIndex: this.nodeTables.commands.aggregateIndex,
-                }),
+                ),
               ),
-            ),
-          )
-          .orderBy(this.nodeTables.commands.pushIndex)
-          .limit(1);
-        if (row === undefined) return false;
-        const original = readAggregateNodeCommand(
-          row,
-          metadata.nodeId,
-          this.definition,
-          this.standalone !== undefined,
-        );
-        const command = await execute(
-          {
-            ...original,
-            id: makeNodeCommandId(metadata.nodeId, original.pushIndex),
-          },
-          metadata,
-        );
-        return retainAggregateFinalTx({
-          nodeTables: this.nodeTables,
-          db: this.db,
-          models: this.sessionDefinition.models,
-          tables: this.tables,
-          command: { ...command, pushIndex: original.pushIndex },
-          applyDelta: false,
-          standalone: this.standalone !== undefined,
-        });
-      });
-      if (retained) this.persistenceFailure = null;
-      return retained;
+            )
+            .orderBy(this.nodeTables.commands.pushIndex)
+            .limit(1);
+          if (row === undefined) return null;
+          const original = readAggregateNodeCommand(
+            row,
+            metadata.nodeId,
+            this.definition,
+            this.standalone !== undefined,
+          );
+          const view = this.optimisticView;
+          if ('predict' in view) {
+            await this.restoreStandaloneModels(
+              view,
+              metadata.nodeId,
+              metadata.dispositionChainHash,
+            );
+          }
+          const command = await execute(
+            {
+              ...original,
+              id: makeNodeCommandId(metadata.nodeId, original.pushIndex),
+            },
+            metadata,
+          );
+          const retained = await retainAggregateFinalTx({
+            nodeTables: this.nodeTables,
+            db: this.db,
+            models: this.sessionDefinition.models,
+            tables: this.tables,
+            command: { ...command, pushIndex: original.pushIndex },
+            applyDelta: false,
+            standalone: this.standalone !== undefined,
+          });
+          return retained ? { command, nodeId: metadata.nodeId } : null;
+        },
+        input.manual && 'predict' in this.optimisticView
+          ? nodeWriteRefusal
+          : undefined,
+      );
+      if (final === null) return false;
+      const view = this.optimisticView;
+      try {
+        if ('predict' in view) {
+          const { command, nodeId } = final;
+          try {
+            view.applyCommitted(command.delta);
+            this.modelCheckpoint = {
+              nodeId,
+              dispositionChainHash: command.dispositionChainHash,
+            };
+          } catch {
+            // The final is durable. Rehydrate before exposing or executing against the new checkpoint.
+            this.modelCheckpoint = undefined;
+            await this.restoreStandaloneModels(
+              view,
+              nodeId,
+              command.dispositionChainHash,
+            );
+          }
+        }
+        this.persistenceFailure = null;
+        return true;
+      } finally {
+        // Snapshot readers queue behind this gate and also verify the memory checkpoint.
+        this.subscriptions.publish();
+      }
     });
-    if (appended) {
-      this.subscriptions.publish();
-    }
-    return appended;
   }
 
   /** Connected reset acknowledgements run outside the Node SQL gate. */

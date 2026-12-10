@@ -1,6 +1,6 @@
 import type { ISqliteStatementParameter } from '@zerospin/core/drizzle/types';
 import { ensureZerospinError, makeZerospinError } from '@zerospin/error';
-import { sql, type AnyRelations } from 'drizzle-orm';
+import { sql } from 'drizzle-orm';
 import { durableSQLiteCodecs } from 'drizzle-orm/durable-sqlite/codecs';
 import { drizzle } from 'drizzle-orm/sqlite-proxy';
 import * as SQLite from 'wa-sqlite';
@@ -199,8 +199,6 @@ export async function openWaSqliteNodeStorage(props: {
     return {
       db,
       recreate: recreateDatabase,
-      withRelations: <R extends AnyRelations>(relations: R) =>
-        drizzle(executors, { relations, codecs: durableSQLiteCodecs }),
       close: () => {
         if (closed !== undefined) return closed;
         closing = true;

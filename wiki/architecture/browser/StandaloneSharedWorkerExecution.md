@@ -165,6 +165,8 @@ The controls use the attachment's bound Node generation.
 
 ## Authoritative execution and derived views
 
+The browser StandaloneNode opens one in-memory SQLite database for its committed models. It loads rows from durable storage on first use and after a change of Node identity. To build a prediction it replays pending commands in order, copies the resulting rows and rolls back the in-memory transaction. Final execution reads the committed models synchronously, including reads made with `yield* findFirst(...)`. The Node applies operations, retains the final command and advances its checkpoint in one durable transaction. While it still holds the Node gate, it applies the committed delta to memory. If that refresh fails, it reloads the committed rows before serving another predicted view or evaluating another command.
+
 The owner reuses one authoritative ManagedRuntime for derived replay. Each subscription retains the attachment's claims and current interests. Accepted originals execute through the authoritative Node transaction; view installation resolves covered own rows and replays only uncovered local originals.
 
 - [`makeStandaloneWorkerRuntime.ts:203-251`](../../../packages/browser/src/StandaloneNode/makeStandaloneWorkerRuntime.ts#L203-L251) — acquires storage, one application runtime, its optimistic view and the authoritative Node.
@@ -278,6 +280,11 @@ runtime and executes at most one original with `manual: true`. It returns
 `pushed` or `empty` without changing pause. The Node transaction rechecks the
 expected generation before bypassing pause, so a control retained across reset
 cannot execute a command in the replacement generation.
+
+When SQLite refuses a manual write with a recognized write error and confirms
+rollback, `pushNow` returns `node-persistence-failed` to its caller. The original stays pending with
+the previous checkpoint and committed models. After the write can succeed,
+the same attached Session can call `pushNow` again. The [Chromium fixture](../../../packages/browser/tests/standalone-sync.chromium.mjs) exercises that retry, two-tab prediction, reopening and recovery after an in-memory refresh failure.
 
 - [`StandaloneBrowserSessionApi.ts:170-176`](../../../packages/browser/src/StandaloneNode/StandaloneBrowserSessionApi.ts#L170-L176) — passes the attachment's bound Node ID into the manual execution program after checking currentness.
 - [`makeStandaloneWorkerRuntime.ts:113-128`](../../../packages/browser/src/StandaloneNode/makeStandaloneWorkerRuntime.ts#L113-L128) — rejects a stopped or missing owner, runs one manual execution and maps its result to `pushed` or `empty`.
