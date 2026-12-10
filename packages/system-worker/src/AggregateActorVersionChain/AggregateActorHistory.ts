@@ -26,9 +26,9 @@ import {
 } from '../aggregateSessionChain/aggregateExposedPublication.js';
 import { aggregateSessionChainDbConfig } from '../aggregateSessionChain/aggregateSessionChainDbConfig.js';
 import {
-  makeFanoutQueue,
+  makeArchiveFanoutQueue,
   type IFanoutDelivery,
-  type IFanoutQueue,
+  type IFanoutDeliveryQueue,
 } from '../makeFanoutQueue/makeFanoutQueue.js';
 import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { ImportedResourceCheckpointSchema } from '../resourceBranch/ImportedActorEnrollment.js';
@@ -134,9 +134,8 @@ const initializeActorCheckpoint = makeTx(
 export class AggregateActorHistory {
   readonly db: IDb;
   readonly key: IAggregateActorHistoryKey;
-  readonly archiveFanout: IFanoutQueue<
+  readonly archiveFanout: IFanoutDeliveryQueue<
     'archiveFanout',
-    IAggregateActorHistoryKey & { singletonId: number },
     IAggregateExposedPublication,
     IAggregateActorHistoryError
   >;
@@ -150,16 +149,13 @@ export class AggregateActorHistory {
   }) {
     this.db = props.db;
     this.key = props.key;
-    this.archiveFanout = makeFanoutQueue({
+    this.archiveFanout = makeArchiveFanoutQueue({
       RpcTarget,
       managedRuntime: props.managedRuntime,
       runInvocation: runWorkerInvocation,
       encodeRpcOutcome: makeWorkerRpcEnvelope,
       background: props.background,
-      name: 'archiveFanout',
-      concurrency: 1,
       db: this.db,
-      key: this.key,
       recoveryRegistry: props.recoveryRegistry,
       subscriberTable: archiveFanoutSubscribers,
       subscriberIdentityColumns: {
@@ -167,19 +163,6 @@ export class AggregateActorHistory {
       },
       subscriberIndexColumn:
         archiveFanoutSubscribers.acknowledgedAggregateIndex,
-      subscriberIdentityFromKey: () => Effect.succeed({ singletonId: 1 }),
-      subscriberKeyFromIdentity: () =>
-        Effect.succeed({ ...this.key, singletonId: 1 }),
-      subscriberKeySchema: Schema.Struct({
-        systemId: Schema.String,
-        aggregateId: Schema.String,
-        aggregateName: Schema.String,
-        aggregateVersion: Schema.Number,
-        actorName: Schema.String,
-        actorVersion: Schema.Number,
-        userId: Schema.String,
-        singletonId: Schema.Number,
-      }),
       readPage: page =>
         Effect.sync(() => {
           const head = this.readHead().aggregateIndex;

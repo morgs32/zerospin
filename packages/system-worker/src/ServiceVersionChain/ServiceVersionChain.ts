@@ -23,8 +23,10 @@ import {
 } from '../agentSubscriptions/agentSubscriptions.js';
 import { bindRepoNamespace } from '../makeDORepo/bindRepoNamespace.js';
 import {
+  makeArchiveFanoutQueue,
   makeFanoutQueue,
   type IFanoutDelivery,
+  type IFanoutDeliveryQueue,
   type IFanoutQueue,
 } from '../makeFanoutQueue/makeFanoutQueue.js';
 import { makeMigratableDORepo } from '../makeMigratableDORepo/makeMigratableDORepo.js';
@@ -329,21 +331,17 @@ export class ServiceVersionChain extends makeMigratableDORepo(
 
   readonly #appendSemaphore = Semaphore.makeUnsafe(1);
 
-  readonly #archiveFanout: IFanoutQueue<
+  readonly #archiveFanout: IFanoutDeliveryQueue<
     'archiveFanout',
-    { systemId: string; serviceName: string; serviceVersion: number },
     IEvaluatedServiceCommand,
     IServiceHistoryError
-  > = makeFanoutQueue({
+  > = makeArchiveFanoutQueue({
     RpcTarget,
     managedRuntime: authoredReleaseRepoRuntime.managedRuntime,
     runInvocation: runWorkerInvocation,
     encodeRpcOutcome: makeWorkerRpcEnvelope,
     background: promise => this.ctx.waitUntil(promise),
-    name: 'archiveFanout',
-    concurrency: 1,
     db: this.db,
-    key: this.key,
     recoveryRegistry: this.recoveryRegistry,
     subscriberTable: this.schema.archiveFanoutSubscribers,
     subscriberIdentityColumns: {
@@ -351,13 +349,6 @@ export class ServiceVersionChain extends makeMigratableDORepo(
     },
     subscriberIndexColumn:
       this.schema.archiveFanoutSubscribers.acknowledgedServiceIndex,
-    subscriberIdentityFromKey: () => Effect.succeed({ singletonId: 1 }),
-    subscriberKeyFromIdentity: () => Effect.succeed(this.key),
-    subscriberKeySchema: Schema.Struct({
-      systemId: Schema.String,
-      serviceName: Schema.String,
-      serviceVersion: VersionSchema,
-    }),
     readPage: page => {
       const lastIndex = readTip(this.db);
       if (page.afterIndex >= Math.min(page.maxIndex ?? lastIndex, lastIndex)) {
