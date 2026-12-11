@@ -200,7 +200,7 @@ External requests can repeat during recovery. Provider idempotency keys must rem
 Use Shopping's existing scoped source checks and [authored-behavior tests](/guides/test-authored-behavior)
 for frozen checkout, quote validation, decline, payment uncertainty, recorded
 responses and tracking refusal. Use Workerd checks for durable delivery and
-recovery. Shopping prohibits browser-driven verification. Tic Tac Toe's existing
+recovery. Tic Tac Toe's existing
 harness cases exercise the opponent continuation and Actor-selected reads/guards;
 they do not prove closed-tab recovery.
 

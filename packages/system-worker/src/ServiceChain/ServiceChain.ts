@@ -204,13 +204,16 @@ export class ServiceChain
 
   async prepareServiceReplayInput(request: IServiceReplayRequest) {
     return runWorkerPromise(
-      makeWorkerRpcEnvelope(
-        prepareServiceReplayInput({
-          request,
-          key: this.key,
-          db: this.db,
-          env: this.env,
+      prepareServiceReplayInput({
+        request,
+        key: this.key,
+        db: this.db,
+        env: this.env,
+      }).pipe(
+        Effect.provideService(ServiceVersionChains, {
+          getRepo: getServiceVersionChain,
         }),
+        effect => makeWorkerRpcEnvelope(effect),
       ),
     );
   }

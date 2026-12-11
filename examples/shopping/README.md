@@ -33,7 +33,7 @@ ignored `.env.local` or server environment.
 This establishes a normal Clerk session without creating users or changing
 Shopping permissions. `returnTo` accepts a safe path on the same origin and
 otherwise falls back to `/`. The route returns 404 in production. See
-[AGENTS.md](./AGENTS.md#development-sign-in) for details and verification restrictions.
+[AGENTS.md](./AGENTS.md#development-sign-in) for development sign-in details.
 
 ## First-party reservation status
 

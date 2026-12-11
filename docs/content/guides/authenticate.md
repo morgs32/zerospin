@@ -106,6 +106,6 @@ Closing a tab preserves offline eligibility.
 
 ## Check the boundary
 
-Run Shopping's current `ts`, `lint`, and `build` checks for source/build validation. For behavioral verification in your application, use contract and Workerd seams to exercise missing configuration, expired/invalid tokens, wrong authorized party, an aggregate ID inconsistent with the verified subject, and another shopper's cart. The current example does not provide a runnable authentication test suite. Shopping prohibits browser-driven verification.
+Run Shopping's current `ts`, `lint`, and `build` checks for source/build validation. For behavioral verification in your application, use contract and Workerd seams to exercise missing configuration, expired/invalid tokens, wrong authorized party, an aggregate ID inconsistent with the verified subject, and another shopper's cart. The current example does not provide a runnable authentication test suite.
 
 For your own app, verify that switching accounts revokes the old session without remounting public UI, refreshing a token preserves the same identity, and sign-out cannot continue writes through an old view. Read [Sessions and synchronization](/handbook/sessions-and-synchronization) and [Failures and recovery](/handbook/failures-and-recovery) for interruption behavior.

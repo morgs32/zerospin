@@ -6,16 +6,18 @@ order: 14
 
 ## Choose the behavior to prove
 
-Import `makeSystemHarness` from `@zerospin/sdk/testing` for Node tests of your
-authored System. Push complete decoded commands and use the typed query builder.
-The harness supplies scoped disposable SQLite, local command/external
-dispatch and Agent callback execution. Normal SDK and browser imports do not
-load this Node-only runtime.
+Call the contract's `evaluate(...)` directly for a unit test of its decision.
+For example, after a winning X move, Tic-Tac-Toe's `playX` emits a board update
+and zero requests for a computer move. The test can check those operations
+as soon as evaluation returns.
 
-Assert the domain result and resulting rows for a representative command and
-its meaningful refusal. This exercises real contract evaluation and command-owned
-model changes. Keep browser rendering, authentication, transport and durable
-recovery evidence with their own runtime checks.
+Use `makeSystemHarness` from `@zerospin/sdk/testing` in your application's Node
+tests when the assertion depends on what a registered command writes or what
+its follow-up work does. In Tic-Tac-Toe, `harness.push(...)` plays X and
+`harness.query(...)` reads the updated board from disposable SQLite. Calling
+`harness.flush()` runs the computer move with a test provider that chooses the
+center square. A second query sees both moves. Both tests live with the
+[Tic-Tac-Toe example](https://github.com/morgs32/zerospin/blob/main/examples/tic-tac-toe/tests/computer-move.spec.ts).
 
 ## Execute a command and query its owner
 

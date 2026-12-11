@@ -395,6 +395,24 @@ it('restores the branch predecessor through enrollment and evaluates the next co
     if (result._tag !== 'Success') expect.fail(JSON.stringify(result));
     const [inherited] = result.success.rows;
     if (!inherited) expect.fail('Missing predecessor command');
+    // Position 1 was compacted before enrollment. Replay preparation must read it from published history.
+    expect(
+      (
+        await source.prepareServiceReplayInput({
+          systemId,
+          serviceName,
+          serviceIndex: 1,
+          commandId: inherited.id,
+          receivingServiceVersion: 2,
+        })
+      ).result,
+    ).toMatchObject({
+      _tag: 'Success',
+      success: {
+        _tag: 'Prepared',
+        sourcePayload: { reservationId: 'rsv_branch_1' },
+      },
+    });
     expect(result.success.rows.map(row => row.serviceIndex)).toEqual([1]);
     expect(result.success.lastIndex).toBe(2);
     expect(

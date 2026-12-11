@@ -1079,20 +1079,34 @@ it('discards partial stages, retries an unhandled wake, and commits handled reco
 }, 20000);
 
 it('retains a wake and rolls back its command when consumption cannot commit', async () => {
-  await change('arv_1', now + 1000);
   await initialize();
-  vi.mocked(Date.now).mockReturnValue(now + 1000);
+  expect((await state()).head?.serviceIndex).toBe(0);
+  const deadline = now + 1000;
+  const wakes = [{ resourceId: 'arv_1', at: deadline }];
+  await change('arv_1', deadline);
+  await expect.poll(state, { timeout: 10000 }).toMatchObject({
+    head: { serviceIndex: 1 },
+    wakes,
+  });
   await runInDurableObject(node(), ({ db }) =>
     db.run(
       sql`CREATE TRIGGER prevent_wake_delete BEFORE DELETE ON pendingAgentWakes BEGIN SELECT RAISE(ABORT, 'commit failed'); END`,
     ),
   );
-  expect(await alarm()).toBe(false);
-  expect((await state()).wakes.map(wake => wake.resourceId)).toEqual(['arv_1']);
-  expect((await state()).producer).toBe(0);
-  await runInDurableObject(node(), ({ db }) =>
-    db.run(sql`DROP TRIGGER prevent_wake_delete`),
-  );
+  try {
+    vi.mocked(Date.now).mockReturnValue(deadline);
+    expect(await alarm()).toBe(false);
+    expect(await state()).toMatchObject({
+      wakes,
+      producer: 0,
+      pending: [],
+      predictions: [],
+    });
+  } finally {
+    await runInDurableObject(node(), ({ db }) =>
+      db.run(sql`DROP TRIGGER prevent_wake_delete`),
+    );
+  }
 }, 20000);
 
 it('persists initialization failure, pauses alarms, and retries through System initialization', async () => {
@@ -1198,9 +1212,20 @@ it('resumes the frozen delivery after redeploy without rearming its consumed wak
 
   // Publication can arrive after the Chain committed admission but before the Node heard its reply.
   expect((await awaitOwnerCommandResult(2)).result._tag).toBe('Success');
+  const repo = projection();
+  await expect
+    .poll(
+      async () =>
+        (await runInDurableObject(repo, instance => instance.getNodeSnapshot()))
+          .result,
+      { timeout: 10000 },
+    )
+    .toMatchObject({ _tag: 'Success', success: { serviceIndex: 2 } });
   expect(await alarm()).toBe(false);
-  expect((await state()).predictions).toEqual([]);
-  expect((await state()).pending).toEqual(frozen.pending);
+  const published = await state();
+  expect(published.head?.serviceIndex).toBe(2);
+  expect(published.predictions).toEqual([]);
+  expect(published.pending).toEqual(frozen.pending);
   await env.BUCKET.delete(admissionFault);
   await clearRootInputs('admission');
   await initialize();
