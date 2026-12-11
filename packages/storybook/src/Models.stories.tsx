@@ -1,33 +1,14 @@
-import { useSyncExternalStore } from 'react';
-
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import initialState from 'virtual:zerospin-storybook-models';
 
 import { ModelDiagram } from './ModelDiagram.js';
+import { useModelSpec } from './useModelSpec.js';
 
 import '@xyflow/react/dist/style.css';
 
 import './styles.css';
 
-let state = initialState;
-const listeners = new Set<() => void>();
-if (import.meta.hot) {
-  import.meta.hot.accept('virtual:zerospin-storybook-models', updated => {
-    if (!updated) return;
-    state = updated.default;
-    listeners.forEach(listener => listener());
-  });
-}
-
-function subscribe(listener: () => void) {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
-
 function ModelsStory() {
-  const { data, error } = useSyncExternalStore(subscribe, () => state);
+  const { data, error } = useModelSpec();
   return (
     <main className="zs-model-canvas">
       {data && <ModelDiagram data={data} />}

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useMemo, useSyncExternalStore } from 'react';
 
 import {
   Background,
@@ -18,6 +18,7 @@ import {
 } from './makeModelDiagram.js';
 import { ModelCard } from './ModelCard.js';
 import type { IModelDiagramData } from './modelData.js';
+import { modelStoryLayout } from './modelStoryLayout.js';
 
 function ModelOwner({ data }: NodeProps<IModelOwnerNode>) {
   return (
@@ -32,18 +33,13 @@ const edgeOptions = { markerEnd: { type: MarkerType.ArrowClosed }, zIndex: 1 };
 const fitViewOptions = { padding: 0.12, maxZoom: 1 };
 
 export function ModelDiagram({ data }: { data: IModelDiagramData }) {
-  const [versions, setVersions] = useState<ReadonlyMap<string, number>>(
-    () => new Map(),
+  const { versions, positions } = useSyncExternalStore(
+    modelStoryLayout.subscribe,
+    modelStoryLayout.getSnapshot,
   );
-  const [positions, setPositions] = useState<ReadonlyMap<string, XYPosition>>(
-    () => new Map(),
-  );
-  const selectVersion = useCallback((id: string, version: number) => {
-    setVersions(current => new Map(current).set(id, version));
-  }, []);
   const { owners, edges } = useMemo(
-    () => makeModelDiagram(data, versions, selectVersion),
-    [data, versions, selectVersion],
+    () => makeModelDiagram(data, versions, modelStoryLayout.selectVersion),
+    [data, versions],
   );
   const nodes = useMemo(
     () => layoutModelCards(owners, positions),
@@ -62,7 +58,7 @@ export function ModelDiagram({ data }: { data: IModelDiagramData }) {
         });
       }
     }
-    if (moved.size) setPositions(current => new Map([...current, ...moved]));
+    if (moved.size) modelStoryLayout.moveCards(moved);
   };
   if (!nodes.length) {
     return <p className="zs-model-message">No models declared.</p>;
