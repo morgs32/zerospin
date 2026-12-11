@@ -304,12 +304,14 @@ describe('Tic-Tac-Toe board and computer move', () => {
               }),
             ),
         });
-        const owner = { release: aggregateRelease, aggregateId: 'player.one' };
+        const owner = {
+          aggregateName: aggregateRelease.name,
+          aggregateVersion: aggregateRelease.version,
+          aggregateId: 'player.one',
+        };
         const queries = makeQueryDbVersion({ models: aggregateRelease.models });
         const command = {
-          aggregateName: 'game',
-          aggregateVersion: 1,
-          aggregateId: owner.aggregateId,
+          ...owner,
           kind: 'actor',
           actorName: 'human',
           actorVersion: 1,
@@ -338,12 +340,18 @@ describe('Tic-Tac-Toe board and computer move', () => {
         });
         expect(requests).toBe(0);
         expect(
-          yield* harness.query(owner, queries.findFirst(game)),
+          yield* harness.systemApi.executeAggregateQuery({
+            ...owner,
+            query: queries.findFirst(game),
+          }),
         ).toMatchObject({ board: 'X........', computerMoveFailure: null });
         yield* harness.flush();
         yield* harness.flush();
         expect(requests).toBe(1);
-        const stored = yield* harness.query(owner, queries.findFirst(game));
+        const stored = yield* harness.systemApi.executeAggregateQuery({
+          ...owner,
+          query: queries.findFirst(game),
+        });
         if (stored === undefined) expect.fail('Expected the applied Game');
         expect(stored).toMatchObject({
           id: 'gam_one',
@@ -406,14 +414,13 @@ describe('Tic-Tac-Toe board and computer move', () => {
             ),
         });
         const owner = {
-          release: aggregateRelease,
+          aggregateName: aggregateRelease.name,
+          aggregateVersion: aggregateRelease.version,
           aggregateId: 'player.failure',
         };
         const queries = makeQueryDbVersion({ models: aggregateRelease.models });
         const command = {
-          aggregateName: 'game',
-          aggregateVersion: 1,
-          aggregateId: owner.aggregateId,
+          ...owner,
           kind: 'actor',
           actorName: 'human',
           actorVersion: 1,
@@ -444,7 +451,10 @@ describe('Tic-Tac-Toe board and computer move', () => {
         yield* harness.flush();
         expect(requests).toBe(1);
         expect(
-          yield* harness.query(owner, queries.findFirst(game)),
+          yield* harness.systemApi.executeAggregateQuery({
+            ...owner,
+            query: queries.findFirst(game),
+          }),
         ).toMatchObject({
           board: 'X........',
           computerMoveFailure:
@@ -686,31 +696,31 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const harness = yield* makeSystemHarness({ system });
-      const owner = { release: aggregateRelease, aggregateId: 'player.one' };
-      const db = makeQueryDbVersion({ models: aggregateRelease.models });
-      const command = {
+      const owner = {
         aggregateName: aggregateRelease.name,
         aggregateVersion: aggregateRelease.version,
-        aggregateId: owner.aggregateId,
-        contractVersion: 1,
-      } as const;
-      yield* harness.push({
-        ...command,
-        id: 'cmd_create_one',
-        commandName: 'createGame',
-        kind: 'actor',
-        actorName: 'human',
-        actorVersion: 1,
-        claims: {
-          userId: 'player',
-          aggregateId: owner.aggregateId,
-          instanceId: 'gam_one',
-        },
-        nodeId: 'node_create_one',
-        sessionName: 'gameSession',
-        pushIndex: 1,
-        payload: { id: 'gam_one' },
-      });
+        aggregateId: 'player.one',
+      };
+      const db = makeQueryDbVersion({ models: aggregateRelease.models });
+      const command = { ...owner, contractVersion: 1 } as const;
+      for (const key of ['one', 'two'] as const) {
+        const aggregateId = `player.${key}`;
+        const instanceId = `gam_${key}` as const;
+        yield* harness.push({
+          ...command,
+          aggregateId,
+          id: `cmd_create_${key}`,
+          commandName: 'createGame',
+          kind: 'actor',
+          actorName: 'human',
+          actorVersion: 1,
+          claims: { userId: 'player', aggregateId, instanceId },
+          nodeId: `node_create_${key}`,
+          sessionName: 'gameSession',
+          pushIndex: 1,
+          payload: { id: instanceId },
+        });
+      }
       const wrongSystem = yield* harness
         .push({
           ...command,
@@ -771,8 +781,19 @@ it.effect(
           instanceId: 'gam_one',
         },
       });
-      expect(yield* harness.query(owner, db.findMany(game))).toMatchObject([
-        { id: 'gam_one', board: 'X........' },
-      ]);
+      const games = db.findMany(game, { columns: { id: true, board: true } });
+      expect(
+        yield* harness.systemApi.executeAggregateQuery({
+          ...owner,
+          query: games,
+        }),
+      ).toEqual([{ id: 'gam_one', board: 'X........' }]);
+      expect(
+        yield* harness.systemApi.executeAggregateQuery({
+          ...owner,
+          aggregateId: 'player.two',
+          query: games,
+        }),
+      ).toEqual([{ id: 'gam_two', board: '.........' }]);
     }).pipe(Effect.provide(NanoIdFactory)),
 );

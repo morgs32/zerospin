@@ -28,7 +28,10 @@ import type { ISystem } from '../../system/types.ts';
 import { prepareSystemServiceCommand } from '../../utils/getSystemApi/prepareSystemServiceCommand.ts';
 import { UlidMonotonicFactory } from '../../utils/UlidMonotonicFactory.ts';
 
-import type { IQueuedHarnessWork } from './executionTypes.ts';
+import type {
+  IHarnessOwnerStore,
+  IQueuedHarnessWork,
+} from './executionTypes.ts';
 import { makeHarnessExecutor } from './makeHarnessExecutor.ts';
 import { makeHarnessStores } from './makeHarnessStores.ts';
 import { makeHarnessAgents } from './reconcileHarnessAgents.ts';
@@ -37,7 +40,6 @@ import type {
   ISystemHarness,
   ISystemHarnessApi,
   ISystemHarnessCommand,
-  ISystemHarnessOwner,
 } from './types.ts';
 
 type IHarnessOptions<
@@ -76,7 +78,6 @@ export function makeSystemHarness(
     );
     const stores = yield* makeHarnessStores(system);
     const agents = yield* makeHarnessAgents(system, provideReleaseLayer);
-    const queryExecution = yield* Semaphore.make(1);
     const flushing = yield* Semaphore.make(1);
     const queue: IQueuedHarnessWork[] = [];
     let flushExecutions: number | null = null;
@@ -106,7 +107,33 @@ export function makeSystemHarness(
       provideReleaseLayer,
     });
 
-    const api: ISystemHarnessApi = {
+    const readCommitted = <A>(
+      ownerStore: Effect.Effect<IHarnessOwnerStore, IAnyError, Scope.Scope>,
+      query: ReadDescription<A>,
+    ) =>
+      Effect.gen(function* () {
+        const store = yield* ownerStore;
+        return yield* executeQuerySelection({
+          db: store.db,
+          models: store.release.models,
+          selection: query,
+        });
+      }).pipe(
+        Effect.catch(error =>
+          encodeError(error).pipe(Effect.flatMap(Effect.fail)),
+        ),
+        Effect.provide(context),
+      );
+
+    const systemApi: ISystemHarness<ISystem>['systemApi'] = {
+      executeAggregateQuery: input =>
+        readCommitted(stores.forAggregate(input), input.query),
+      executeServiceQuery: input =>
+        readCommitted(stores.forService(input), input.query),
+    };
+
+    const applicationApi: ISystemHarnessApi = {
+      executeServiceQuery: systemApi.executeServiceQuery,
       executeServiceCommand: (release, input) => {
         const prepared = prepareSystemServiceCommand(release, input);
         return Effect.gen(function* () {
@@ -131,37 +158,12 @@ export function makeSystemHarness(
           Effect.provide(context),
         );
       },
-      executeServiceQuery: input =>
-        queryExecution
-          .withPermits(1)(
-            Effect.gen(function* () {
-              const release =
-                system.services[input.serviceName]?.releases[
-                  input.serviceVersion
-                ];
-              if (release === undefined) {
-                return yield* makeZerospinError(
-                  'system-harness-owner-unregistered',
-                );
-              }
-              const store = yield* stores.get({ release });
-              return yield* executeQuerySelection({
-                db: store.db,
-                models: release.models,
-                selection: input.query,
-              });
-            }),
-          )
-          .pipe(
-            Effect.catch(error =>
-              encodeError(error).pipe(Effect.flatMap(Effect.fail)),
-            ),
-            Effect.provide(context),
-          ),
     };
 
     if (layer !== undefined) {
-      const app = yield* Layer.build(layer(api)).pipe(Effect.provide(context));
+      const app = yield* Layer.build(layer(applicationApi)).pipe(
+        Effect.provide(context),
+      );
       context = Context.merge(context, app);
     }
 
@@ -191,7 +193,15 @@ export function makeSystemHarness(
 
     const readServiceApi: IServiceApiRead = (_alias, release, name, input) =>
       Effect.gen(function* () {
-        const store = yield* stores.get({ release });
+        if (
+          system.services[release.name]?.releases[release.version] !== release
+        ) {
+          return yield* makeZerospinError('system-harness-owner-unregistered');
+        }
+        const store = yield* stores.forService({
+          serviceName: release.name,
+          serviceVersion: release.version,
+        });
         const method = release.api[name];
         if (!method) {
           return yield* makeZerospinError('service-api-method-unavailable');
@@ -216,7 +226,10 @@ export function makeSystemHarness(
           Effect.gen(function* () {
             flushExecutions = 0;
             for (const { release } of getSelectedServiceAgentReleases(system)) {
-              yield* stores.get({ release });
+              yield* stores.forService({
+                serviceName: release.name,
+                serviceVersion: release.version,
+              });
             }
             while (true) {
               while (queue.length > 0) {
@@ -290,19 +303,6 @@ export function makeSystemHarness(
           ),
         );
 
-    const query = <A>(
-      owner: ISystemHarnessOwner<ISystem>,
-      selection: ReadDescription<A>,
-    ) =>
-      Effect.gen(function* () {
-        const store = yield* stores.get(owner);
-        return yield* executeQuerySelection({
-          db: store.db,
-          models: store.release.models,
-          selection,
-        });
-      }).pipe(Effect.provide(context));
-
-    return { push, flush, query };
+    return { push, flush, systemApi };
   });
 }

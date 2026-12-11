@@ -8,7 +8,6 @@ import type {
   IInferContractResult,
   IServiceCommand,
 } from '../../contracts/types.ts';
-import type { ReadDescription } from '../../models/make/makeQueryDbVersion.ts';
 import type { ISystem } from '../../system/types.ts';
 import type { ISystemApi } from '../../systemApi/ISystemApi.ts';
 
@@ -18,24 +17,6 @@ export type ISystemHarnessApi = Pick<
   ISystemApi,
   'executeServiceCommand' | 'executeServiceQuery'
 >;
-
-type IRegisteredAggregateRelease<SYSTEM extends ISystem> = {
-  [NAME in keyof SYSTEM['aggregates']]: SYSTEM['aggregates'][NAME]['releases'][keyof SYSTEM['aggregates'][NAME]['releases']];
-}[keyof SYSTEM['aggregates']];
-
-type IRegisteredServiceRelease<SYSTEM extends ISystem> = {
-  [NAME in keyof SYSTEM['services']]: SYSTEM['services'][NAME]['releases'][keyof SYSTEM['services'][NAME]['releases']];
-}[keyof SYSTEM['services']];
-
-export type ISystemHarnessOwner<SYSTEM extends ISystem> =
-  | Readonly<{
-      release: IRegisteredAggregateRelease<SYSTEM>;
-      aggregateId: string;
-    }>
-  | Readonly<{
-      release: IRegisteredServiceRelease<SYSTEM>;
-      aggregateId?: never;
-    }>;
 
 type IReleaseResult<
   RELEASE,
@@ -104,8 +85,8 @@ export interface ISystemHarness<SYSTEM extends ISystem> {
     command: COMMAND,
   ): Effect.Effect<ISystemHarnessResult<SYSTEM, COMMAND>, IContractFailure>;
   flush(): Effect.Effect<void, IAnyError>;
-  query<A>(
-    owner: ISystemHarnessOwner<SYSTEM>,
-    selection: ReadDescription<A>,
-  ): Effect.Effect<A, IAnyError>;
+  readonly systemApi: Pick<
+    ISystemApi,
+    'executeAggregateQuery' | 'executeServiceQuery'
+  >;
 }

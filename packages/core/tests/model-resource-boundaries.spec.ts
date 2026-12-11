@@ -678,10 +678,11 @@ describe('Model rows, resource envelopes and query boundaries', () => {
         yield* harness.flush();
         expect(evaluatedKinds).toHaveLength(evaluationsBeforeRetry + 1);
         expect(new Set(evaluatedKinds)).toEqual(new Set(['agent']));
-        const row = yield* harness.query(
-          { release: owner },
-          db.findFirst(folderV1),
-        );
+        const row = yield* harness.systemApi.executeServiceQuery({
+          serviceName: owner.name,
+          serviceVersion: owner.version,
+          query: db.findFirst(folderV1),
+        });
         expect(row?.label).toBe(updatedAt.toISOString());
       }).pipe(
         Effect.provideService(CuidFactory, () =>

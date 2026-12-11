@@ -15,18 +15,18 @@ import type { IAnyServiceRelease } from '../../service/types.ts';
 
 import type { ISystemHarnessCommand } from './types.ts';
 
-export type IHarnessStore =
+export type IHarnessOwner =
   | Readonly<{
       kind: 'aggregate';
       release: IAnyAggregateRelease;
       aggregateId: string;
-      db: IDb;
     }>
   | Readonly<{
       kind: 'service';
       release: IAnyServiceRelease;
-      db: IDb;
     }>;
+
+export type IHarnessStore = IHarnessOwner & Readonly<{ db: IDb }>;
 
 export type IHarnessOwnerStore = IHarnessStore &
   Readonly<{ execution: Semaphore.Semaphore }>;

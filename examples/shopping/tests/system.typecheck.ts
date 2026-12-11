@@ -95,12 +95,13 @@ export const systemHarnessExamples = Effect.gen(function* () {
   const db = sdk.makeQueryDbVersion({
     models: promotionServiceReleaseV1.models,
   });
-  const reservation = yield* harness.query(
-    { release: promotionServiceReleaseV1 },
-    db.findFirst(promotionReservationV1, {
+  const reservation = yield* harness.systemApi.executeServiceQuery({
+    serviceName: promotionServiceReleaseV1.name,
+    serviceVersion: promotionServiceReleaseV1.version,
+    query: db.findFirst(promotionReservationV1, {
       where: { id: { eq: decision.reservationId } },
     }),
-  );
+  });
   if (reservation !== undefined) {
     expectTypeOf(reservation.expiresAt).toEqualTypeOf<number | null>();
     expectTypeOf(reservation.status).toEqualTypeOf<

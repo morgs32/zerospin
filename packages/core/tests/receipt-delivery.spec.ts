@@ -90,7 +90,11 @@ describe('Receipt delivery', () => {
         yield* harness.flush();
         const db = makeQueryDbVersion({ models: release.models });
         expect(
-          yield* harness.query({ release }, db.findFirst(receiptV1)),
+          yield* harness.systemApi.executeServiceQuery({
+            serviceName: release.name,
+            serviceVersion: release.version,
+            query: db.findFirst(receiptV1),
+          }),
         ).toMatchObject({
           deliveryState: 'failed',
           providerReference: null,
@@ -1109,7 +1113,10 @@ describe('Ordinary continuation payloads', () => {
           services: { receipts: { releases: { 1: release } } },
         });
         const stores = yield* makeHarnessStores(system);
-        const store = yield* stores.get({ release });
+        const store = yield* stores.forService({
+          serviceName: release.name,
+          serviceVersion: release.version,
+        });
         const invocations: string[] = [];
         const countExecution = (name: string) =>
           Effect.sync(() => {
