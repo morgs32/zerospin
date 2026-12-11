@@ -64,7 +64,7 @@ export const sendMessageV1 = makeAggregateContractRelease(
           message: 'A verified sender is required.',
         });
       }
-      const sender = yield* db.findFirst(db.models.membership, {
+      const sender = yield* db.findFirst(membershipV1, {
         where: { id: { eq: prefixId(membershipV1, senderUserId) } },
       });
       if (!sender) {
@@ -73,7 +73,7 @@ export const sendMessageV1 = makeAggregateContractRelease(
         });
       }
 
-      const existing = yield* db.findFirst(db.models.message, {
+      const existing = yield* db.findFirst(messageV1, {
         where: { id: { eq: messageId } },
         with: { attachments: { orderBy: { position: 'asc' } } },
       });

@@ -102,7 +102,7 @@ export const checkoutV1 = sdk.makeAggregateContractRelease(
       failures,
       operations,
     }) {
-      const cart = yield* db.findFirst(db.models.cart, {
+      const cart = yield* db.findFirst(cartV1, {
         where: { id: { eq: payload.cartId } },
         with: { items: true, checkoutPurchase: true },
       });
@@ -132,7 +132,7 @@ export const checkoutV1 = sdk.makeAggregateContractRelease(
         });
       }
       if (payload.reservationId !== null) {
-        const purchases = yield* db.findMany(db.models.purchase, {
+        const purchases = yield* db.findMany(purchaseV1, {
           where: { reservationId: { eq: payload.reservationId } },
         });
         if (
@@ -152,7 +152,7 @@ export const checkoutV1 = sdk.makeAggregateContractRelease(
         cart.items.some(
           item => !Number.isSafeInteger(item.quantity) || item.quantity <= 0,
         ) ||
-        (yield* db.findFirst(db.models.purchase, {
+        (yield* db.findFirst(purchaseV1, {
           where: { id: { eq: payload.purchaseId } },
         }))
       ) {

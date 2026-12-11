@@ -57,7 +57,7 @@ const extendCounter = makeAggregateContractExtension(createCounter, {
     operations,
     failures,
   }) {
-    const row = yield* db.findFirst(db.models.counter, {
+    const row = yield* db.findFirst(counter, {
       where: { id: { eq: payload.id } },
     });
     if (
@@ -96,7 +96,7 @@ const extendCounterV6 = makeAggregateContractExtension(createCounter, {
     sendCounter: external.externalOperation,
   },
   program: Effect.fn(function* ({ db, payload, operations, failures }) {
-    const row = yield* db.findFirst(db.models.counter, {
+    const row = yield* db.findFirst(counter, {
       where: { id: { eq: payload.id } },
     });
     if (row === undefined || !payload.fail) {

@@ -43,7 +43,7 @@ export const redeemPromotion = sdk.makeServiceContractRelease(
       db,
       operations,
     }) {
-      const row = yield* db.findFirst(db.models.promotionReservation, {
+      const row = yield* db.findFirst(promotionReservationV1, {
         where: { id: { eq: payload.id } },
       });
       if (

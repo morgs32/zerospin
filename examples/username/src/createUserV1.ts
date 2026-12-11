@@ -21,7 +21,7 @@ export const createUserV1 = sdk.makeAggregateContractRelease(
           message: 'Expected usr_user.',
         });
       }
-      const user = yield* db.findFirst(db.models.user, {
+      const user = yield* db.findFirst(userV1, {
         where: { id: { eq: userId } },
       });
       if (user !== undefined) {

@@ -196,7 +196,7 @@ describe('Final resolution before the retention reply reaches a replica', () => 
               db,
               operations,
             }) {
-              const row = yield* db.findFirst(db.models.counter, {
+              const row = yield* db.findFirst(counterV1, {
                 where: { id: { eq: 'cnt_shared' } },
               });
               if (row === undefined) {
@@ -486,7 +486,7 @@ describe('Final resolution before the retention reply reaches a replica', () => 
               db,
               operations,
             }) {
-              const row = yield* db.findFirst(db.models.counter, {
+              const row = yield* db.findFirst(counterV1, {
                 where: { id: { eq: 'cnt_shared' } },
               });
               if (row === undefined) {

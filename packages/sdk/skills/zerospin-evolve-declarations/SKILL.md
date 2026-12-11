@@ -57,9 +57,9 @@ changing `system.ts`.
    valid input the older contract cannot represent. After validating the source
    command, replay records a release-local unsupported outcome and advances.
    Missing adapters, callback failures, and invalid results still stop replay.
-   Adapters belong to their version edge and are not inherited. Inherited programs read through
-   `db.models` and receive the selected operation bindings; a closed-over model
-   version does not change automatically. Define each external request version with its exact pure
+   Adapters belong to their version edge and are not inherited. When an upgrade replaces a declared read model, update any inherited guard or
+   program that passes the previous model to `db.findFirst` or another read.
+   The program receives the executing release’s recording operations. Define each external request version with its exact pure
    definition and backend implementation. Rebind the emitted descriptor and
    release registration together. Its emitting release uses the retained
    observation to build an ordinary command. Use ordinary payload adapters

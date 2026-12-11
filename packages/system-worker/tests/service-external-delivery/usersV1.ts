@@ -25,7 +25,7 @@ export const usersV1 = makeServiceRelease(defineService({ name: 'users' }), {
         { userId, aggregateId }: typeof findUsernameInput.Type,
       ) =>
         Effect.gen(function* () {
-          const user = yield* db.findFirst(db.models.user, {
+          const user = yield* db.findFirst(userV1, {
             where: { id: { eq: userId }, aggregateId: { eq: aggregateId } },
           });
           if (!user) return yield* Effect.fail('user-not-found' as const);

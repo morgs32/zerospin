@@ -67,7 +67,7 @@ export const updateCartItemQuantityV1 = sdk.makeAggregateContractRelease(
       failures,
       operations,
     }) {
-      const item = yield* db.findFirst(db.models.cartItem, {
+      const item = yield* db.findFirst(cartItemV1, {
         where: { id: { eq: payload.cartItemId } },
         with: { cart: { with: { checkoutPurchase: true } } },
       });

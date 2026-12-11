@@ -20,7 +20,7 @@ export const updateUsernameV1 = sdk.makeAggregateContractRelease(
       payload,
       operations,
     }) {
-      const user = yield* db.findFirst(db.models.user, {
+      const user = yield* db.findFirst(userV1, {
         where: { id: { eq: userId } },
       });
       if (user === undefined) {

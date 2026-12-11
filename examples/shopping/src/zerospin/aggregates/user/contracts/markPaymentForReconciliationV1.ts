@@ -49,11 +49,11 @@ export const markPaymentForReconciliationV1 = sdk.makeAggregateContractRelease(
       failures,
       operations,
     }) {
-      const purchase = yield* db.findFirst(db.models.purchase, {
+      const purchase = yield* db.findFirst(purchaseV1, {
         where: { id: { eq: payload.purchaseId } },
         with: { items: true },
       });
-      const cart = yield* db.findFirst(db.models.cart, {
+      const cart = yield* db.findFirst(cartV1, {
         where: { checkoutPurchaseId: { eq: payload.purchaseId } },
         with: { items: true },
       });

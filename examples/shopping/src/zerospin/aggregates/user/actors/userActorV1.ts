@@ -62,10 +62,10 @@ export const userActorV1 = sdk.makeAggregateActorRelease(
       checkout: checkoutV1,
     },
     selections: {
-      cart: db.query.cart.findMany({}),
-      cartItem: db.query.cartItem.findMany({}),
-      purchase: db.query.purchase.findMany({}),
-      purchaseItem: db.query.purchaseItem.findMany({}),
+      cart: db.findMany(cartV1),
+      cartItem: db.findMany(cartItemV1),
+      purchase: db.findMany(purchaseV1),
+      purchaseItem: db.findMany(purchaseItemV1),
     },
   },
 );

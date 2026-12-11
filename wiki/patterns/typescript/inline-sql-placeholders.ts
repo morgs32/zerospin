@@ -5,6 +5,6 @@
  *
  * @bad const instance = sql.placeholder('userId');
  */
-const checkout = db.query.checkout.findMany({
+const checkout = db.findMany(checkoutV1, {
   where: { userId: { eq: sql.placeholder('userId') } },
 });

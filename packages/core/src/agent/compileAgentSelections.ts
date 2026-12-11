@@ -5,12 +5,12 @@ import { mapValues } from 'es-toolkit';
 import type {
   IAnyQueryDbVersion,
   ISelection,
-  QuerySelection,
+  ProjectionSelection,
 } from '../models/make/makeQueryDbVersion.ts';
 import { compileReadQuery } from '../models/reads/compileReadQuery.ts';
 
 type IPreparedSelection = ReturnType<
-  QuerySelection['prepareStructuredSelection']
+  ProjectionSelection['prepareStructuredSelection']
 >;
 
 // Optimistic changes begin with rows already selected by the owner. Reuse the

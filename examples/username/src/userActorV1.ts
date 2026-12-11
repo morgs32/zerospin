@@ -71,7 +71,7 @@ export const userActorV1 = makeAggregateActorRelease(
     }),
     contracts: { updateUsername: updateUsernameV1 },
     selections: {
-      user: db.query.user.findMany({ where: { id: { eq: userId } } }),
+      user: db.findMany(userV1, { where: { id: { eq: userId } } }),
     },
   },
 );

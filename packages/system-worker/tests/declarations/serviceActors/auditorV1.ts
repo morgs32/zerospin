@@ -16,7 +16,7 @@ export const auditorV1 = makeServiceActorRelease(
     authentication: operator.authentication,
     contracts: {},
     selections: {
-      reservation: reservationQueries.query.reservation.findMany({}),
+      reservation: reservationQueries.findMany(reservation),
     },
   },
 );

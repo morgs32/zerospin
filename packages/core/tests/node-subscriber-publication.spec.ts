@@ -188,7 +188,7 @@ describe('Node subscriber publication and coalescing', () => {
               db,
               operations,
             }) {
-              const row = yield* db.findFirst(db.models.counter, {
+              const row = yield* db.findFirst(counterV1, {
                 where: { id: { eq: 'cnt_shared' } },
               });
               if (row === undefined) {
@@ -517,7 +517,7 @@ describe('Node subscriber publication and coalescing', () => {
               db,
               operations,
             }) {
-              const row = yield* db.findFirst(db.models.counter, {
+              const row = yield* db.findFirst(counterV1, {
                 where: { id: { eq: 'cnt_shared' } },
               });
               if (row === undefined) {

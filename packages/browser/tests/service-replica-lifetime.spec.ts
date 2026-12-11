@@ -54,7 +54,7 @@ const increment = makeServiceContractRelease(
     },
     operations: { update: counter.operations.update },
     program: Effect.fn('increment.program')(function* ({ db, operations }) {
-      const row = yield* db.findFirst(db.models.counter, {
+      const row = yield* db.findFirst(counter, {
         where: { id: { eq: 'cnt_shared' } },
       });
       if (row === undefined) {

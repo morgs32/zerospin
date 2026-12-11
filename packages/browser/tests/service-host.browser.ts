@@ -59,7 +59,7 @@ const increment = makeServiceContractRelease(
     },
     operations: { update: counter.operations.update },
     program: Effect.fn('serviceHost.increment')(function* ({ db, operations }) {
-      const row = yield* db.findFirst(db.models.counter, {
+      const row = yield* db.findFirst(counter, {
         where: { id: { eq: 'cnt_shared' } },
       });
       if (row === undefined) throw new Error('Missing seeded host counter');

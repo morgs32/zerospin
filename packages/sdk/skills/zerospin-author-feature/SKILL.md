@@ -67,8 +67,8 @@ pending work or continuation history in application models.
    declaration; load `@zerospin/sdk#zerospin-evolve-declarations` first. Do not
    create disconnected V2 declarations. Put every business input in `payload`, including
    named IDs such as `instanceId` or `reservationId`. Declare readable `models`
-   as `{ model, fields: [...] }` projections and query with `db.models` inside
-   the guard or program. The ID is always available; an empty field list grants
+   as `{ model, fields: [...] }` projections. Pass the imported model directly
+   when reading in a guard or program, for example `yield* db.findFirst(itemV1)`. The ID is always available; an empty field list grants
    an ID-only read. Declare every other field used in results, filters, ordering
    or relations. The selected owner model must retain the projected read shape.
    Recheck
@@ -176,7 +176,7 @@ The active Agent may change without a new owner release. Its exact owner binding
 is independent of `canonical` history adoption. Delete the Agent entry to stop
 its callbacks and abandon its outstanding deliveries.
 
-Declare each selected model with a flat `findMany()`. Each optional named entry in the sibling `wakeRules` map refers to one selection by name. Return an absolute millisecond deadline or null from `wakeAt({ row, db })`. Synchronous queries such as `db.query.purchaseItem.findMany({ where: { purchaseId: { eq: row.id } } }).sync()` read the confirmed selected view. A delta that changes a related row can change the anchor’s deadline. Equal deadlines preserve a consumed wake.
+Declare each Agent selection with `db.findMany(model, options?)` using the model registered on the query database. Each optional named entry in the sibling `wakeRules` map refers to one selection by name. Return an absolute millisecond deadline or null from `wakeAt({ row, db })`. Synchronous queries such as `db.query.purchaseItem.findMany({ where: { purchaseId: { eq: row.id } } }).sync()` read the confirmed selected view. A delta that changes a related row can change the anchor’s deadline. Equal deadlines preserve a consumed wake.
 
 The wake program receives `resourceId` and `at`. Use `yield* stageCommand(ref, payload)` to obtain the typed local result. Subsequent synchronous reads in the callback include that stage’s model changes. The Node commits wake consumption and frozen command deliveries together. Owner history confirms the command by ID, including when it produces an empty selected delta. Persist obligations in owner models when they must survive release replacement.
 

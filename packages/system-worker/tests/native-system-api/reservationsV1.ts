@@ -27,7 +27,7 @@ export const reservationsV1 = makeServiceRelease(reservationService, {
     countReservations: {
       input: Schema.Literal('all'),
       execute: db =>
-        db.findMany(db.models.reservation).pipe(
+        db.findMany(reservationV1).pipe(
           Effect.map(rows => ({
             count: rows.length,
             fields: Object.keys(db).sort(),

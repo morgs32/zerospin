@@ -1839,7 +1839,7 @@ Actor validation checks local contract keys, canonical model ownership and reach
 
 `updateAggregateActorRelease(previous, changes)` inherits omitted declaration fields and merges supplied `contracts` and `selections` by key. Supplied entries replace matching keys; an empty map preserves existing entries. Database, identity, and authorization overrides replace inherited values, and the complete merged declaration receives the same constructor validation.
 
-Authored `selections` are complete-row Drizzle queries built with `makeQueryDbVersion({ models })`. Their SQL may bind `userId` and, for Aggregate Actors, `aggregateId`. The owner validates those binding names at capture and supplies the verified address at execution.
+Use `db.findMany(model, options?)` on `makeQueryDbVersion({ models })` to declare complete-row Actor selections. Their SQL may bind `userId` and, for Aggregate Actors, `aggregateId`. The owner validates those binding names at capture and supplies the verified address at execution.
 
 Contracts expose checked `evaluate(input)` methods. Their authored guards and programs remain private to construction. Aggregate and service invocation procedures establish concrete input and validate payload and claims. The originating release uses the external response codec and retained observation to build an ordinary continuation before admission. Serialized payload version selection and adaptation stay in the owning workflow. Evaluation scopes reads, runs this implementation's guard, binds named recording methods to a fresh collector, executes its result-only Effect program, validates the complete collected batch and decoded result, and returns `{ operations, result }` without applying anything. Owner and actor guards keep their mandatory authoritative execution responsibilities.
 
@@ -2643,7 +2643,7 @@ descriptors add or replace attributes, and `null` removes an existing attribute.
 Model name and abbreviation remain unchanged. Indexes are inherited unless
 explicitly replaced; indexes referencing removed attributes are rejected. This
 declaration does not migrate stored resources or retain historical adapters.
-Contract versions declare `models: { cart: { model: cartV1, fields: ['status'] } }` for scoped reads and an independent named operation definition map for mutations. The ID is implicit. Guard and program access the projected model through `db.models.cart`, and a compatible selected model can have a different version. Programs `yield* operations.createCart({ resourceId, attributes })`, then return only the domain result. Each injected method lazily validates and snapshots its description, records it in invocation order and returns void. Operations retain exact model identity/version; their evaluated batch types derive from `operationsSchema`. Local map names do not enter portable bytes. Operation definition codecs restore the exact canonical model reference when decoding; journals retain their own envelope and inverse-state ownership.
+Contract versions declare `models: { cart: { model: cartV1, fields: ['status'] } }` for scoped reads and an independent named operation definition map for mutations. The ID is implicit. The guard and program pass `cartV1` to the scoped read methods, and a compatible selected model can have a different version. Programs `yield* operations.createCart({ resourceId, attributes })`, then return only the domain result. Each injected method lazily validates and snapshots its description, records it in invocation order and returns void. Operations retain exact model identity/version; their evaluated batch types derive from `operationsSchema`. Local map names do not enter portable bytes. Operation definition codecs restore the exact canonical model reference when decoding; journals retain their own envelope and inverse-state ownership.
 
 - [`readProjection.ts:159-194`](../../packages/core/src/contracts/readProjection.ts#L159-L194) — validates and captures declared fields and their read requirements.
 - [`evaluateContract.ts:74-93`](../../packages/core/src/contracts/evaluateContract.ts#L74-L93) — checks projected model compatibility and scopes the database before the guard and program execute.
@@ -2823,7 +2823,7 @@ import { sql } from 'drizzle-orm';
 
 const db = sdk.makeQueryDbVersion({ models: { user: User, list: List } });
 const selections = {
-  list: db.query.list.findMany({
+  list: db.findMany(List, {
     where: { user: { id: { eq: sql.placeholder('userId') } } },
   }),
 };

@@ -108,7 +108,8 @@ requirement; external contracts do not guarantee exactly-once provider effects.
 9. For server-only work following a shared ordinary contract, register
    `makeAggregateContractExtension(source, { models, operations, program })` or its Service equivalent, `makeServiceContractExtension`, in
    the owning release's `extensions` map under that source command name. Give it
-   its own read projections and exact operations. Shared model operations apply
+   its own read projections and exact operations. Read with the imported model,
+   for example `yield* db.findMany(itemV1)`. Shared model operations apply
    before extension evaluation; extension model operations and outgoing intents
    commit in the same source transaction. Failure rolls back both. On first
    replay in another release, its extension runs only if the originating release

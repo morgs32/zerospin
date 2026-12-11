@@ -31,7 +31,7 @@ export const serviceExpiryV2 = makeServiceAgentRelease({
   db,
   contracts: { expireServiceReservation },
   selections: {
-    agentReservation: db.query.agentReservation.findMany({
+    agentReservation: db.findMany(selectedReservation, {
       where: { id: { eq: 'arv_1' } },
     }),
   },

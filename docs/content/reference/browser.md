@@ -136,7 +136,7 @@ const agent = makeServiceAgentRelease({
   db,
   contracts: { releaseUncommittedReservation: releaseReservation },
   selections: {
-    promotionReservation: db.query.promotionReservation.findMany({
+    promotionReservation: db.findMany(promotionReservationV1, {
       where: { status: { eq: 'reserved' }, purchaseId: { isNull: true } },
     }),
   },

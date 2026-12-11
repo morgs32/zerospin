@@ -20,7 +20,7 @@ export const registerAssetV1 = makeAggregateContractRelease(
     }) {
       const resourceId = prefixId(assetV1, 'file-' + payload.assetId);
       if (
-        !(yield* db.findFirst(db.models.asset, {
+        !(yield* db.findFirst(assetV1, {
           where: { id: { eq: resourceId } },
         }))
       ) {

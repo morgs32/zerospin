@@ -31,7 +31,7 @@ export const reservationWorkV1 = makeServiceRelease(reservationService, {
           if (payload.mode !== 'extend' && payload.mode !== 'rejectExtension') {
             return;
           }
-          const row = yield* db.findFirst(db.models.reservation, {
+          const row = yield* db.findFirst(reservationV1, {
             where: { id: { eq: payload.reservationId } },
           });
           if (!row || payload.mode === 'rejectExtension') {

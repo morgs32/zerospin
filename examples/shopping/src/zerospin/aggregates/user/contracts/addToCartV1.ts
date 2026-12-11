@@ -82,7 +82,7 @@ export const addToCartV1 = sdk.makeAggregateContractRelease(
       failures,
       operations,
     }) {
-      const cart = yield* db.findFirst(db.models.cart, {
+      const cart = yield* db.findFirst(cartV1, {
         with: { items: true, checkoutPurchase: true },
       });
       const state = cart?.checkoutPurchase?.paymentState;

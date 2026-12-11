@@ -66,7 +66,7 @@ export const increment = makeAggregateContractRelease(
       db,
       operations,
     }) {
-      const row = yield* db.findFirst(db.models.counter, {
+      const row = yield* db.findFirst(counter, {
         where: { id: { eq: 'cnt_host' } },
       });
       if (row === undefined) throw new Error('Missing seeded host counter');

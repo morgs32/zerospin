@@ -77,7 +77,7 @@ export const createGame = sdk.makeAggregateContractRelease(
       if (
         claims === null ||
         payload.id !== claims.instanceId ||
-        (yield* db.findFirst(db.models.game)) !== undefined
+        (yield* db.findFirst(game)) !== undefined
       ) {
         return yield* failures.invalidMove.make({ extra: null });
       }
@@ -127,7 +127,7 @@ Use the [full contract](https://github.com/morgs32/zerospin/blob/main/examples/t
 
 ```ts title="src/humanActorV1.ts — selected game"
 selections: {
-  game: db.query.game.findMany({
+  game: db.findMany(game, {
     where: { RAW: (row, { eq }) => eq(row.id, aggregateGameId) },
   }),
 },

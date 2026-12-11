@@ -43,10 +43,10 @@ An actor's selections are typed queries over its query database:
 ```ts
 // These fields appear in Shopping's user aggregate actor declaration.
 selections: {
-  cart: db.query.cart.findMany({}),
-  cartItem: db.query.cartItem.findMany({}),
-  purchase: db.query.purchase.findMany({}),
-  purchaseItem: db.query.purchaseItem.findMany({}),
+  cart: db.findMany(cartV1),
+  cartItem: db.findMany(cartItemV1),
+  purchase: db.findMany(purchaseV1),
+  purchaseItem: db.findMany(purchaseItemV1),
 }
 ```
 
@@ -95,7 +95,7 @@ Aggregate Actor updates inherit fixed captured selections. An entry reuses its
 predecessor's capture when its key, query object and query database are unchanged, including when the same query object is supplied
 explicitly. Contract-only updates therefore do not compile selection SQL again.
 Mutating the original query options or a callback's closed-over values does not
-redefine an inherited selection: supply a new `db.query.model.findMany(...)`
+redefine an inherited selection: supply a new `db.findMany(model, options)`
 query to change it. Replacing the query database recaptures all
 entries and rejects queries incompatible with that context. Standalone Actor
 construction captures the supplied queries afresh; Service Actor updates still

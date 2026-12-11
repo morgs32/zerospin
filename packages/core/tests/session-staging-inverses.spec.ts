@@ -589,14 +589,14 @@ describe('Staging rollback, retained delete/move inverses and allocation exhaust
               expect(payload).toEqual({ label: 'untitled', token: 'value!' });
               expect(kind).toBe('actor');
               codecObservations.push({ encodes, decodes });
-              const entry = yield* db.findFirst(db.models.entry, {
+              const entry = yield* db.findFirst(entryV1, {
                 where: { id: { eq: originalEntry.id } },
               });
               expect(entry).toEqual({
                 id: originalEntry.id,
                 folderId: 'fld_old',
               });
-              const folder = yield* db.findFirst(db.models.folder, {
+              const folder = yield* db.findFirst(folderV1, {
                 where: { id: { eq: 'fld_old' } },
               });
               expect(folder).toEqual({ id: 'fld_old', label: 'Old folder' });
@@ -846,14 +846,14 @@ describe('Staging rollback, retained delete/move inverses and allocation exhaust
             }) {
               expect(payload).toEqual({ label: 'untitled' });
               expect(kind).toBe('actor');
-              const entry = yield* db.findFirst(db.models.entry, {
+              const entry = yield* db.findFirst(entryV1, {
                 where: { id: { eq: originalEntry.id } },
               });
               expect(entry).toEqual({
                 id: originalEntry.id,
                 folderId: 'fld_old',
               });
-              const folder = yield* db.findFirst(db.models.folder, {
+              const folder = yield* db.findFirst(folderV1, {
                 where: { id: { eq: 'fld_old' } },
               });
               expect(folder).toEqual({ id: 'fld_old', label: 'Old folder' });

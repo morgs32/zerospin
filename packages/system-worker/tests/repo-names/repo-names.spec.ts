@@ -588,7 +588,7 @@ describe('Actor Release specs', () => {
     const expression = sql.raw('1 = 1');
     const raw = vi.fn(() => expression);
     const options = { where: { expiresAt: { eq: 1 }, RAW: raw } };
-    const selection = db.query.reservation.findMany(options);
+    const selection = db.findMany(reservationV1, options);
     const actor = makeAggregateActorRelease(
       { name: 'fixed' },
       {
@@ -599,7 +599,7 @@ describe('Actor Release specs', () => {
         contracts: {},
         selections: {
           reservation: selection,
-          agentReservation: db.query.agentReservation.findMany(),
+          agentReservation: db.findMany(agentReservationV1),
         },
       },
     );
@@ -625,7 +625,7 @@ describe('Actor Release specs', () => {
 
     const replaced = updateAggregateActorRelease(inherited, {
       version: 3,
-      selections: { reservation: db.query.reservation.findMany(options) },
+      selections: { reservation: db.findMany(reservationV1, options) },
     });
     expect(replaced.capturedSelections.reservation).not.toBe(original);
     expect(replaced.capturedSelections.reservation.bind({}).params).toEqual([
@@ -654,7 +654,7 @@ describe('Actor Release specs', () => {
         authentication: viewer.authentication,
         contracts: {},
         selections: {
-          reservation: db.query.reservation.findMany({
+          reservation: db.findMany(reservationV1, {
             where: { id: { eq: sql.placeholder('userId') } },
           }),
         },
@@ -664,7 +664,7 @@ describe('Actor Release specs', () => {
       updateAggregateActorRelease(actor, {
         version: 2,
         selections: {
-          reservation: db.query.reservation.findMany({
+          reservation: db.findMany(reservationV1, {
             where: { id: { eq: sql.placeholder('department') } },
           }),
         },
@@ -687,7 +687,7 @@ describe('Actor Release specs', () => {
       db: extendedDb,
       exposedModels: extendedDb.models,
       selections: {
-        agentReservation: extendedDb.query.agentReservation.findMany(),
+        agentReservation: extendedDb.findMany(agentReservationV1),
       },
     });
     expect(extended.capturedSelections.reservation).toBe(
@@ -713,7 +713,7 @@ describe('Actor Release specs', () => {
     const rebound = updateAggregateActorRelease(actor, {
       version: 2,
       db: otherDb,
-      selections: { reservation: otherDb.query.reservation.findMany() },
+      selections: { reservation: otherDb.findMany(reservationV1) },
     });
     expect(rebound.capturedSelections.reservation).not.toBe(
       actor.capturedSelections.reservation,
@@ -930,7 +930,7 @@ describe('Complete SystemSpec', () => {
         exposedModels: { reservation: visible },
         authentication: reservationsV1.actors.operator.authentication,
         contracts: { readReservation: read },
-        selections: { reservation: db.query.reservation.findMany() },
+        selections: { reservation: db.findMany(newer) },
       },
     );
     const release = makeServiceRelease(

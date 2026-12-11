@@ -23,7 +23,7 @@ export const reservationsAgentV1 = makeServiceAgentRelease({
   db,
   contracts: { releaseUncommittedReservation },
   selections: {
-    promotionReservation: db.query.promotionReservation.findMany({
+    promotionReservation: db.findMany(promotionReservationV1, {
       where: { status: { eq: 'reserved' }, purchaseId: { isNull: true } },
     }),
   },

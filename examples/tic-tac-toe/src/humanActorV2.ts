@@ -15,10 +15,10 @@ export const humanV2 = updateAggregateActorRelease(human, {
   db,
   exposedModels: db.models,
   selections: {
-    game: db.query.game.findMany({
+    game: db.findMany(game, {
       where: { RAW: (row, { eq }) => eq(row.id, aggregateGameId) },
     }),
-    savedPosition: db.query.savedPosition.findMany({
+    savedPosition: db.findMany(savedPositionV1, {
       where: { RAW: (row, { eq }) => eq(row.gameId, aggregateGameId) },
     }),
   },

@@ -66,7 +66,7 @@ const createTrackingLabel = makeAggregateContractRelease(
     },
     operations: { updateItem: item.operations.update },
     program: Effect.fn(function* ({ payload, db, failures, operations }) {
-      const row = yield* db.findFirst(db.models.item, {
+      const row = yield* db.findFirst(item, {
         where: { id: { eq: payload.itemId } },
       });
       if (row?.amount === 13) {
@@ -107,7 +107,7 @@ const updateTrackingInfo = makeAggregateContractRelease(
     payload: { itemId: modelId({ model: itemModel }) },
     operations: { updateItem: item.operations.update },
     program: Effect.fn(function* ({ payload, db, operations }) {
-      const row = yield* db.findFirst(db.models.item, {
+      const row = yield* db.findFirst(item, {
         where: { id: { eq: payload.itemId } },
       });
       if (row !== undefined) {
@@ -159,7 +159,7 @@ const editItem = makeAggregateContractRelease(
         : Effect.void,
     operations: { updateItem: item.operations.update },
     program: Effect.fn(function* ({ payload, db, operations }) {
-      const row = yield* db.findFirst(db.models.item, {
+      const row = yield* db.findFirst(item, {
         where: { id: { eq: payload.itemId } },
       });
       if (row !== undefined) {
@@ -190,10 +190,10 @@ export const positiveItems = makeAggregateAgentRelease({
     editItem: makeAgentCommandRef<typeof editItem>('editItem', 1),
   },
   selections: {
-    item: db.query.item.findMany({
+    item: db.findMany(item, {
       where: { amount: { gt: 0 }, flag: { visible: { eq: true } } },
     }),
-    flag: db.query.flag.findMany({}),
+    flag: db.findMany(flag),
   },
 });
 export const agents = { 'positive-items': positiveItems };

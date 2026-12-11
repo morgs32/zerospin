@@ -44,7 +44,7 @@ export const reservePromotion = sdk.makeServiceContractRelease(
       operations,
     }) {
       const now = yield* Clock.currentTimeMillis;
-      const rows = yield* db.findMany(db.models.promotionReservation);
+      const rows = yield* db.findMany(promotionReservationV1);
       const existing = rows.find(row => row.id === payload.id);
       if (existing) {
         if (

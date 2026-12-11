@@ -36,7 +36,7 @@ export const human = makeAggregateActorRelease(
     db,
     exposedModels: db.models,
     selections: {
-      game: db.query.game.findMany({
+      game: db.findMany(game, {
         where: { RAW: (row, { eq }) => eq(row.id, aggregateGameId) },
       }),
     },

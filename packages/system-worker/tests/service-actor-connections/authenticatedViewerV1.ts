@@ -36,7 +36,7 @@ export const authenticatedViewerV1 = makeServiceActorRelease(
     },
     contracts: {},
     selections: {
-      reservation: reservationQueries.query.reservation.findMany({
+      reservation: reservationQueries.findMany(reservation, {
         where: {
           id: { eq: sql.placeholder('userId') },
         },

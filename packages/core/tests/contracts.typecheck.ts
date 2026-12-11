@@ -229,7 +229,7 @@ export function actorAuthorizationOwnerReadExamples() {
 export function projectedContractReadExamples() {
   const game = aggregateRelease.models.game;
   const readFullGame = (db: IContractReadDb<{ game: typeof game }>) =>
-    db.findFirst(db.models.game);
+    db.findFirst(game);
   const nextGame = upgradeModelVersion(game, {
     version: 2,
     attributes: { extra: primitives.text() },
@@ -263,13 +263,13 @@ export function projectedContractReadExamples() {
     guard: Effect.fn(function* ({ db }) {
       // @ts-expect-error The helper requires fields this contract did not project.
       yield* readFullGame(db);
-      const row = yield* db.findFirst(db.models.game);
+      const row = yield* db.findFirst(game);
       if (row !== undefined) {
         expectTypeOf(row.board).toEqualTypeOf<string>();
         // @ts-expect-error Undeclared fields are not returned by projected reads.
         void row.computerMoveFailure;
       }
-      yield* db.findFirst(db.models.game, {
+      yield* db.findFirst(game, {
         // @ts-expect-error Filters cannot use an undeclared field.
         where: { computerMoveFailure: { isNull: true } },
       });
