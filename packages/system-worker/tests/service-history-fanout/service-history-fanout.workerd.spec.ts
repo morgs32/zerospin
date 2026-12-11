@@ -112,20 +112,12 @@ it('enrolls an imported actor ahead of publication without advancing Archive ret
   expect(
     (await history.enrollActorFromImportedCheckpoint(enrollment)).result._tag,
   ).toBe('Success');
-  await runInDurableObject(history, async instance => {
+  await runInDurableObject(history, instance => {
     const { actorVersionRepoFanoutSubscribers, archiveFanoutSubscribers } =
       instance.schema;
     expect(
       instance.db.select().from(actorVersionRepoFanoutSubscribers).all(),
     ).toMatchObject([{ userId: 'imported', acknowledgedServiceIndex: 246 }]);
-    const result = await instance.archiveFanout.subscribe({
-      ...instance.key,
-      currentIndex: 246,
-    });
-    expect(result.result).toMatchObject({
-      _tag: 'Failure',
-      failure: { code: 'fanout-subscriber-index-invalid' },
-    });
     expect(
       instance.db.select().from(archiveFanoutSubscribers).get()
         ?.acknowledgedServiceIndex,
@@ -555,6 +547,19 @@ it('bounds each drain, closes the enrollment gap and retains recovery while a pr
   await expect
     .poll(() => releaseReply !== undefined && releaseArchive !== undefined)
     .toBe(true);
+  expect(
+    await runInDurableObject(history, ({ archiveFanout, db, schema }) => ({
+      canSubscribe: 'subscribe' in archiveFanout,
+      archivedThrough: db.select().from(schema.archiveFanoutSubscribers).get()
+        ?.acknowledgedServiceIndex,
+    })),
+  ).toEqual({ canSubscribe: false, archivedThrough: 0 });
+  expect(
+    (await history.getEvaluatedCommand({ serviceIndex: 1 })).result,
+  ).toEqual({
+    _tag: 'Success',
+    success: commands[0],
+  });
   expect(
     (
       await history.appendEvaluatedCommands({
