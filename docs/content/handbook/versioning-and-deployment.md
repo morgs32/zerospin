@@ -252,6 +252,6 @@ Use the [CLI reference](/reference/cli) for options, environment variables, and 
 
 Before a rollout, check declarations and the consumer browser bundle together, then check authoritative execution and any provider continuation. A browser query rendering correctly does not prove an ownership guard or checkout finalized successfully.
 
-For repository work, use existing Nx targets and example checks. Shopping's application browser verification is prohibited by its project instructions; verify its contracts and Workerd seams instead. That constraint does not prevent inspecting independent documentation or Studio fixtures.
+For repository work, use existing Nx targets and example checks.
 
 Keep provider secret keys server-side; only the API URL and publishable key belong in browser configuration. Deploy matching backend and frontend source, verify readiness, and observe domain finalization/error events. The [development and deployment guide](/guides/develop-and-deploy) supplies the runnable sequence.

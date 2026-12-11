@@ -15,9 +15,12 @@ import {
   makeAggregateSessionModelId,
   stageAggregateSessionCommand,
 } from '@zerospin/sdk/browser';
-import { expect, userEvent, waitFor, within } from 'storybook/test';
+import { userEvent, waitFor, within } from 'storybook/test';
+
+import { standalonePlay } from '../.storybook/standalonePlay';
 
 import { listItemV1 } from './listItemV1';
+// oxlint-disable-next-line import/default -- Vite generates the URL module.
 import sharedWorkerUrl from './listStory.worker?sharedworker&url';
 import { listStorySessionDefinition } from './listStorySessionDefinition';
 
@@ -126,30 +129,38 @@ const meta = {
   parameters: { layout: 'centered' },
 } satisfies Meta<typeof ListSystem>;
 
+// oxlint-disable-next-line import/no-default-export -- Storybook reads the default export.
 export default meta;
 
 export const AddAndReopen: StoryObj<typeof meta> = {
   name: 'Add and reopen',
-  play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement);
-    const sessionReadyTimeout = { timeout: 15_000 };
-    const list = await canvas.findByRole(
-      'list',
-      { name: 'Items' },
-      sessionReadyTimeout,
-    );
-    await expect(canvas.getByText('No items yet.')).toBeVisible();
+  tags: ['standalone-test'],
+  play: ({ canvasElement }) =>
+    standalonePlay(async expect => {
+      const canvas = within(canvasElement);
+      const sessionReadyTimeout = { timeout: 15_000 };
+      const list = await canvas.findByRole(
+        'list',
+        { name: 'Items' },
+        sessionReadyTimeout,
+      );
+      await expect(canvas.getByText('No items yet.')).toBeVisible();
 
-    await userEvent.type(canvas.getByRole('textbox', { name: 'Item' }), 'Milk');
-    await userEvent.click(canvas.getByRole('button', { name: 'Add item' }));
-    await expect(await within(list).findByText('Milk')).toBeVisible();
+      await userEvent.type(
+        canvas.getByRole('textbox', { name: 'Item' }),
+        'Milk',
+      );
+      await userEvent.click(canvas.getByRole('button', { name: 'Add item' }));
+      await expect(await within(list).findByText('Milk')).toBeVisible();
 
-    await userEvent.click(canvas.getByRole('button', { name: 'Reopen list' }));
-    await waitFor(() => expect(list).not.toBeInTheDocument());
-    const reopened = within(
-      await canvas.findByRole('list', { name: 'Items' }, sessionReadyTimeout),
-    );
-    await expect(await reopened.findByText('Milk')).toBeVisible();
-    await expect(reopened.getAllByRole('listitem')).toHaveLength(1);
-  },
+      await userEvent.click(
+        canvas.getByRole('button', { name: 'Reopen list' }),
+      );
+      await waitFor(() => expect(list).not.toBeInTheDocument());
+      const reopened = within(
+        await canvas.findByRole('list', { name: 'Items' }, sessionReadyTimeout),
+      );
+      await expect(await reopened.findByText('Milk')).toBeVisible();
+      await expect(reopened.getAllByRole('listitem')).toHaveLength(1);
+    }),
 };

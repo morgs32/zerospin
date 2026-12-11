@@ -1,13 +1,9 @@
-# Shopping testing restrictions
-
-- Do not add or run browser tests, Playwright tests, or browser-driven verification for Shopping, including manual browser journeys and automated UI checks.
-- Verify Shopping behavior with unit tests, contract tests, and Workerd integration tests instead.
-- This restriction applies to Shopping only.
+# Shopping
 
 ## Development sign-in
 
 Use only this repository's existing, configured Portless `.localhost` URLs and
-`__dev` sign-in routes for local development and permitted browser verification.
+`__dev` sign-in routes for local development and browser verification.
 Reuse the documented URLs and running services; start or restart those same
 configured services when needed. Do not substitute raw `localhost:PORT` or
 `127.0.0.1:PORT` URLs, create extra aliases or subdomains for verification, or
@@ -16,7 +12,7 @@ authorized storage isolation behind the existing URLs and follow this
 repository's storage rules. Use a different origin only when the user explicitly
 requests it.
 
-Open this URL in the browser you use manually for development:
+Open the Shopping development sign-in route in the browser.
 
 - [Shopping sign-in](https://shopping.zerospin.localhost/__dev/log-me-in/morgan.intrator%40gmail.com?returnTo=/)
 
@@ -34,8 +30,7 @@ Actor authentication remain unchanged.
 Tickets stay out of URLs and responses are uncached. Only safe relative return
 paths are accepted; missing or unsafe values fall back to `/`. Login routes and
 handler code are excluded from production builds, where GET and POST return 404.
-`curl` does not sign in the browser. The browser-verification restriction above
-still applies to agent work: use the existing Shopping Nx checks and HTTP checks.
+`curl` does not sign in the browser.
 
 ## Start from first principles
 

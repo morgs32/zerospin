@@ -245,10 +245,13 @@ it('holds a Service session snapshot through its history reply and refuses anoth
 });
 
 it('delivers initializing before a pending status read and retries through a fresh socket after transport failure', async () => {
-  const statusRead = Promise.withResolvers<never>();
+  const interruptStatusRead = Promise.withResolvers<void>();
   const interrupted = vi
     .spyOn(ServiceActorVersionRepo.prototype, 'getInitializationStatus')
-    .mockImplementationOnce(() => statusRead.promise);
+    .mockImplementationOnce(async () => {
+      await interruptStatusRead.promise;
+      throw new Error('Interrupted actor Repo status read');
+    });
   const response = await chain.fetch('https://actor/socket?_pk=waiting', {
     headers,
   });
@@ -265,8 +268,9 @@ it('delivers initializing before a pending status read and retries through a fre
   joined.push(state);
   try {
     await expect.poll(() => state.frames).toEqual([{ type: 'initializing' }]);
+    await expect.poll(() => interrupted.mock.calls.length).toBe(1);
   } finally {
-    statusRead.reject(new Error('Interrupted actor Repo status read'));
+    interruptStatusRead.resolve();
   }
   await expect.poll(() => state.closeCode).toBe(1011);
   interrupted.mockRestore();

@@ -1,6 +1,9 @@
 {
   "name": "@zerospin/browser",
   "targets": {
+    "test:browser": {
+      "dependsOn": ["lib"]
+    },
     "lib": {
       "dependsOn": [
         {
