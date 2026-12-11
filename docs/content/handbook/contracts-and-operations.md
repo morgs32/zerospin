@@ -125,13 +125,13 @@ version unknown to this declaration has an unknown payload. Direct
 `contract.evaluate` takes the command and derives the adapted payload; its
 caller-supplied input does not establish admission or authorization.
 
-| Work                                | Construct                                                  |
-| ----------------------------------- | ---------------------------------------------------------- |
+| Work                                | Construct                                                                |
+| ----------------------------------- | ------------------------------------------------------------------------ |
 | Read state or perform a guard check | `yield* db.findFirst(model, options)` inside `Effect.gen` or `Effect.fn` |
-| Record one resource operation       | `yield* operations.createNote({ resourceId, attributes })` |
-| Return without mutations            | `return result`                                            |
-| Order operation phases              | Yield recording methods in the required order              |
-| Record operations for each item     | A sequential `for...of` loop yielding a recording method   |
+| Record one resource operation       | `yield* operations.createNote({ resourceId, attributes })`               |
+| Return without mutations            | `return result`                                                          |
+| Order operation phases              | Yield recording methods in the required order                            |
+| Record operations for each item     | A sequential `for...of` loop yielding a recording method                 |
 
 `models` grants read access independently from mutation permission. Declare `operations: { createNote: note.operations.create }` and add entries for other permitted operations. The note example grants create permission and needs no database reads. Reading a model does not grant permission to mutate it; declaring its operation definition does not grant reads. An omitted operation map supplies no recording methods. Guards receive no recording methods.
 
