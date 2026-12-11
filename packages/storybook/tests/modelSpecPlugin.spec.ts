@@ -1,11 +1,22 @@
-import { mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import {
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { viteFinal } from '@zerospin/storybook/preset';
 import { createServer } from 'vite';
 import { expect, it, vi } from 'vitest';
+
+// Storybook loads presets in Node. Share the same release constructors as the authored config.
+const { viteFinal }: typeof import('@zerospin/storybook/preset') =
+  createRequire(import.meta.url)('@zerospin/storybook/preset');
 
 it('refreshes the virtual model data after aliased config dependencies break and recover', async () => {
   const root = await realpath(
@@ -80,6 +91,16 @@ it('refreshes the virtual model data after aliased config dependencies break and
     await edit(source('title'));
     await vi.waitFor(async () => expect(await preview()).toContain('"title"'));
     expect(await preview()).toContain('"error":null');
+    const config = await readFile(configFile, 'utf8');
+    await writeFile(
+      configFile,
+      config.replace('export default sdk.makeConfig(', 'export default ('),
+    );
+    server.watcher.emit('change', configFile);
+    await vi.waitFor(async () =>
+      expect(await preview()).toContain('Invalid Zerospin config'),
+    );
+    expect(await preview()).toContain('"title"');
   } finally {
     await server.close();
     await rm(root, { recursive: true, force: true });

@@ -1,7 +1,8 @@
 import { dirname, isAbsolute } from 'node:path';
 
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
-import type { ISystemConfig } from '@zerospin/core/system/types';
+import { ZerospinConfigSchema } from '@zerospin/core/system/ZerospinConfigSchema';
+import * as Schema from 'effect/Schema';
 import { mapValues } from 'es-toolkit';
 import {
   normalizePath,
@@ -20,23 +21,25 @@ async function readModelData(
   configFile: string,
   watch: (file: string) => void,
 ): Promise<IModelDiagramData> {
-  const { module } = await runnerImport<{ default: ISystemConfig }>(
-    configFile,
-    {
-      root: dirname(configFile),
-      resolve: { tsconfigPaths: true },
-      plugins: [
-        {
-          name: 'zerospin-model-dependencies',
-          enforce: 'pre',
-          load(file) {
-            // Observe files before evaluation, including the file that fails to load.
-            if (isAbsolute(file)) watch(normalizePath(file));
-          },
+  const { module } = await runnerImport<{ default?: unknown }>(configFile, {
+    root: dirname(configFile),
+    resolve: { tsconfigPaths: true },
+    plugins: [
+      {
+        name: 'zerospin-model-dependencies',
+        enforce: 'pre',
+        load(file) {
+          // Observe files before evaluation, including the file that fails to load.
+          if (isAbsolute(file)) watch(normalizePath(file));
         },
-      ],
-    },
-  );
+      },
+    ],
+  });
+  if (!Schema.is(ZerospinConfigSchema)(module.default)) {
+    throw new Error(
+      `Invalid Zerospin config at ${configFile}. Export the result of makeConfig({ system }).`,
+    );
+  }
   const spec = makeSystemSpec({ system: module.default.system });
   return {
     aggregates: mapValues(spec.aggregates, owner => owner.modelVersions),

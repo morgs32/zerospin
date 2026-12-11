@@ -1410,6 +1410,9 @@ importers:
       '@zerospin/core':
         specifier: workspace:*
         version: link:../core
+      effect:
+        specifier: 4.0.2
+        version: 4.0.2
       es-toolkit:
         specifier: ^1.52.0
         version: 1.52.0
