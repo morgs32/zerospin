@@ -39,6 +39,7 @@ import { runHarnessExternal } from './runHarnessExternal.ts';
 import type {
   ISystemHarness,
   ISystemHarnessApi,
+  ISystemHarnessApplicationApi,
   ISystemHarnessCommand,
 } from './types.ts';
 
@@ -49,7 +50,7 @@ type IHarnessOptions<
 > = Readonly<{
   system: SYSTEM;
   layer?: (
-    api: ISystemHarnessApi,
+    api: ISystemHarnessApplicationApi,
   ) => Layer.Layer<SERVICES, IAnyError, REQUIREMENTS>;
 }>;
 
@@ -125,14 +126,14 @@ export function makeSystemHarness(
         Effect.provide(context),
       );
 
-    const systemApi: ISystemHarness<ISystem>['systemApi'] = {
+    const systemApi: ISystemHarnessApi = {
       executeAggregateQuery: input =>
         readCommitted(stores.forAggregate(input), input.query),
       executeServiceQuery: input =>
         readCommitted(stores.forService(input), input.query),
     };
 
-    const applicationApi: ISystemHarnessApi = {
+    const applicationApi: ISystemHarnessApplicationApi = {
       executeServiceQuery: systemApi.executeServiceQuery,
       executeServiceCommand: (release, input) => {
         const prepared = prepareSystemServiceCommand(release, input);

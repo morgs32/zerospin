@@ -6,7 +6,7 @@ import { defineService } from '@zerospin/core/service/defineService';
 import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemHarness } from '@zerospin/core/testing/systemHarness/makeSystemHarness';
-import type { ISystemHarnessApi } from '@zerospin/core/testing/systemHarness/types';
+import type { ISystemHarnessApplicationApi } from '@zerospin/core/testing/systemHarness/types';
 import { CuidFactory } from '@zerospin/shapes';
 import * as Deferred from 'effect/Deferred';
 import * as Effect from 'effect/Effect';
@@ -41,7 +41,7 @@ it.effect('exposes distinct command IDs to concurrent Service extensions', () =>
       system: { readCommandId },
       extensions: { readCommandId: extension },
     });
-    const boundApi = yield* Deferred.make<ISystemHarnessApi>();
+    const boundApi = yield* Deferred.make<ISystemHarnessApplicationApi>();
     yield* makeSystemHarness({
       system: makeSystem({
         name: 'shop',

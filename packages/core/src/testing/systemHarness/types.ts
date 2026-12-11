@@ -15,6 +15,11 @@ export type ISystemHarnessCommand = IAggregateCommand | IServiceCommand;
 
 export type ISystemHarnessApi = Pick<
   ISystemApi,
+  'executeAggregateQuery' | 'executeServiceQuery'
+>;
+
+export type ISystemHarnessApplicationApi = Pick<
+  ISystemApi,
   'executeServiceCommand' | 'executeServiceQuery'
 >;
 
@@ -85,8 +90,5 @@ export interface ISystemHarness<SYSTEM extends ISystem> {
     command: COMMAND,
   ): Effect.Effect<ISystemHarnessResult<SYSTEM, COMMAND>, IContractFailure>;
   flush(): Effect.Effect<void, IAnyError>;
-  readonly systemApi: Pick<
-    ISystemApi,
-    'executeAggregateQuery' | 'executeServiceQuery'
-  >;
+  readonly systemApi: ISystemHarnessApi;
 }

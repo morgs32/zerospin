@@ -2,6 +2,7 @@ export { makeSystemHarness } from '@zerospin/core/testing/systemHarness/makeSyst
 export type {
   ISystemHarness,
   ISystemHarnessApi,
+  ISystemHarnessApplicationApi,
   ISystemHarnessCommand,
   ISystemHarnessResult,
 } from '@zerospin/core/testing/systemHarness/types';

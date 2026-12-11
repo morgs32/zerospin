@@ -16,15 +16,10 @@ export const makeHarnessStores = Effect.fn('makeHarnessStores')(function* (
   const stores = new Map<string, IHarnessOwnerStore>();
   const acquisition = yield* Semaphore.make(1);
 
-  const open = (owner: IHarnessOwner) =>
+  const open = (address: readonly (string | number)[], owner: IHarnessOwner) =>
     acquisition.withPermits(1)(
       Effect.gen(function* () {
-        const key = JSON.stringify([
-          owner.kind,
-          owner.release.name,
-          owner.release.version,
-          ...(owner.kind === 'aggregate' ? [owner.aggregateId] : []),
-        ]);
+        const key = JSON.stringify(address);
         const existing = stores.get(key);
         if (existing) return existing;
         const db = yield* openHarnessDb(
@@ -50,11 +45,14 @@ export const makeHarnessStores = Effect.fn('makeHarnessStores')(function* (
         makeZerospinError('system-harness-owner-unregistered'),
       );
     }
-    return open({
-      kind: 'aggregate',
-      release,
-      aggregateId: address.aggregateId,
-    });
+    return open(
+      ['aggregate', release.name, release.version, address.aggregateId],
+      {
+        kind: 'aggregate',
+        release,
+        aggregateId: address.aggregateId,
+      },
+    );
   };
 
   const forService = (address: {
@@ -68,7 +66,10 @@ export const makeHarnessStores = Effect.fn('makeHarnessStores')(function* (
         makeZerospinError('system-harness-owner-unregistered'),
       );
     }
-    return open({ kind: 'service', release });
+    return open(['service', release.name, release.version], {
+      kind: 'service',
+      release,
+    });
   };
 
   const forCommand = (command: ISystemHarnessCommand) =>

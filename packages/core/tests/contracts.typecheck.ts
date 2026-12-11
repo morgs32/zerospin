@@ -558,7 +558,7 @@ export function typedServiceReadExamples(api: ISystemApi) {
     ReturnType<typeof getNativeSystemApi>
   >().toEqualTypeOf<ISystemApi>();
   expectTypeOf<ISystemHarnessApi>().toEqualTypeOf<
-    Pick<ISystemApi, 'executeServiceCommand' | 'executeServiceQuery'>
+    Pick<ISystemApi, 'executeAggregateQuery' | 'executeServiceQuery'>
   >();
   const db = makeQueryDbVersion({ models: receiptsServiceReleaseV1.models });
   makeServiceAgentRelease({
