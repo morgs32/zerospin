@@ -1,21 +1,30 @@
 import { describe, expect, it } from '@effect/vitest';
 import * as sdk from '@zerospin/sdk';
-import { makeSystemHarness } from '@zerospin/sdk/testing';
+import {
+  executeAggregateSessionCommand,
+  makeSystemHarness,
+} from '@zerospin/sdk/testing';
 import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Layer from 'effect/Layer';
+import * as Schema from 'effect/Schema';
 import * as TestClock from 'effect/testing/TestClock';
 
+import { addReleaseCartItemV2 } from '../src/zerospin/aggregates/user/contracts/addReleaseCartItemV2.ts';
+import { updateCartItemQuantityV1 } from '../src/zerospin/aggregates/user/contracts/updateCartItemQuantityV1.ts';
+import { cartV1 } from '../src/zerospin/aggregates/user/models/cart/CartV1.ts';
 import { cartItemV1 } from '../src/zerospin/aggregates/user/models/cartItem/CartItemV1.ts';
 import { purchaseV1 } from '../src/zerospin/aggregates/user/models/purchase/PurchaseV1.ts';
 import { purchaseItemV1 } from '../src/zerospin/aggregates/user/models/purchaseItem/PurchaseItemV1.ts';
 import { userAggregateReleaseV1 } from '../src/zerospin/aggregates/user/userAggregateReleaseV1.ts';
+import { userAggregateReleaseV3 } from '../src/zerospin/aggregates/user/userAggregateReleaseV3.ts';
 import { seeds } from '../src/zerospin/seeds.ts';
 import { marketplaceServiceReleaseV1 } from '../src/zerospin/services/marketplace/marketplaceServiceReleaseV1.ts';
 import { productV1 } from '../src/zerospin/services/marketplace/models/product/ProductV1.ts';
 import { promotionReservationV1 } from '../src/zerospin/services/promotion/models/promotionReservation/PromotionReservationV1.ts';
 import { promotionServiceReleaseV1 } from '../src/zerospin/services/promotion/promotionServiceReleaseV1.ts';
+import { shopperSessionDefinition } from '../src/zerospin/shopperSessionDefinition.ts';
 import { ShoppingProviders } from '../src/zerospin/ShoppingProviders.ts';
 import { ShoppingProvidersLive } from '../src/zerospin/ShoppingProvidersLive.ts';
 import { ShoppingSystemApi } from '../src/zerospin/ShoppingSystemApi.ts';
@@ -23,110 +32,173 @@ import { system } from '../src/zerospin/system.ts';
 
 describe('Shopping cart', () => {
   it.effect(
-    'merges a Product into one line and sets its quantity absolutely',
+    'commits each shopper command on User release 3 before returning its outcome',
     () =>
       Effect.gen(function* () {
         const harness = yield* makeSystemHarness({ system });
-        const db = sdk.makeQueryDbVersion({
-          models: userAggregateReleaseV1.models,
+        const release = userAggregateReleaseV3;
+        const aggregateId = 'user_one';
+        const session = yield* harness.openAggregateSession({
+          definition: shopperSessionDefinition,
+          aggregateId,
+          claims: { userId: aggregateId, aggregateId },
         });
-        expect(userAggregateReleaseV1.models.cartItem.indexes).toEqual([
+        const db = sdk.makeQueryDbVersion({ models: release.models });
+        const cartRead = {
+          aggregateName: release.name,
+          aggregateVersion: release.version,
+          aggregateId,
+          query: db.findFirst(cartV1, {
+            where: { id: { eq: 'crt_one' } },
+            with: { items: true },
+          }),
+        };
+        expect(release.models.cartItem.indexes).toEqual([
           {
             name: 'cartItem_cartId_productId_unique',
             columns: ['cartId', 'productId'],
             unique: true,
           },
         ]);
-
-        yield* harness.push({
-          id: 'cmd_shopping_system_spec_1',
-          contractVersion: userAggregateReleaseV1.contracts.addToCart.version,
-          aggregateName: userAggregateReleaseV1.name,
-          aggregateVersion: userAggregateReleaseV1.version,
-          kind: 'actor',
-          actorName: 'user',
-          actorVersion: 1,
-          claims: { aggregateId: 'user_one', userId: 'user_one' },
-          nodeId: 'node_shopping_system_spec_1',
-          sessionName: 'shopperSession',
-          pushIndex: 1,
-
-          aggregateId: 'user_one',
-          commandName: 'addToCart',
+        const product = {
+          id: 'prd_one',
+          name: 'T-shirt',
+          price: 2000,
+        } as const;
+        const first = yield* executeAggregateSessionCommand({
+          session,
+          contractName: 'addToCart',
           payload: {
             newCartId: 'crt_one',
             newCartItemId: 'cit_one',
-            product: { id: 'prd_one', name: 'T-shirt', price: 2000 },
+            product,
             quantity: 2,
           },
-        } as const);
-        yield* harness.push({
-          id: 'cmd_shopping_system_spec_2',
-          contractVersion: userAggregateReleaseV1.contracts.addToCart.version,
-          aggregateName: userAggregateReleaseV1.name,
-          aggregateVersion: userAggregateReleaseV1.version,
-          kind: 'actor',
-          actorName: 'user',
-          actorVersion: 1,
-          claims: { aggregateId: 'user_one', userId: 'user_one' },
-          nodeId: 'node_shopping_system_spec_2',
-          sessionName: 'shopperSession',
-          pushIndex: 1,
+        });
+        expect(first.result._tag).toBe('Success');
+        const firstCart =
+          yield* harness.systemApi.executeAggregateQuery(cartRead);
+        expect(firstCart?.items).toMatchObject([
+          { id: 'cit_one', quantity: 2 },
+        ]);
 
-          aggregateId: 'user_one',
-          commandName: 'addToCart',
+        const second = yield* executeAggregateSessionCommand({
+          session,
+          contractName: 'addToCart',
           payload: {
             newCartId: 'crt_other',
             newCartItemId: 'cit_other',
-            product: { id: 'prd_one', name: 'New preview', price: 3000 },
+            product,
             quantity: 3,
           },
-        } as const);
-
-        const merged = yield* harness.systemApi.executeAggregateQuery({
-          aggregateName: userAggregateReleaseV1.name,
-          aggregateVersion: userAggregateReleaseV1.version,
-          aggregateId: 'user_one',
-          query: db.findMany(cartItemV1),
         });
-        expect(merged).toMatchObject([
+        expect(second.result._tag).toBe('Success');
+        const merged = yield* harness.systemApi.executeAggregateQuery(cartRead);
+        expect(merged?.items).toMatchObject([
+          { id: 'cit_one', productId: 'prd_one', quantity: 5 },
+        ]);
+
+        const repriced = yield* executeAggregateSessionCommand({
+          session,
+          contractName: 'addToCart',
+          payload: {
+            newCartId: 'crt_repriced',
+            newCartItemId: 'cit_repriced',
+            product: { ...product, name: 'New preview', price: 3000 },
+            quantity: 1,
+          },
+        });
+        expect(repriced.result._tag).toBe('Success');
+        const updated = yield* executeAggregateSessionCommand({
+          session,
+          contractName: 'updateCartItemQuantity',
+          payload: { cartItemId: 'cit_one', quantity: 4 },
+        });
+        expect(updated.result._tag).toBe('Success');
+        const finalCart =
+          yield* harness.systemApi.executeAggregateQuery(cartRead);
+        expect(finalCart?.items).toMatchObject([
           {
             id: 'cit_one',
             cartId: 'crt_one',
             productId: 'prd_one',
             name: 'T-shirt',
             price: 2000,
-            quantity: 5,
+            quantity: 4,
           },
         ]);
-
-        yield* harness.push({
-          id: 'cmd_shopping_system_spec_3',
-          contractVersion:
-            userAggregateReleaseV1.contracts.updateCartItemQuantity.version,
-          aggregateName: userAggregateReleaseV1.name,
-          aggregateVersion: userAggregateReleaseV1.version,
-          kind: 'actor',
-          actorName: 'user',
-          actorVersion: 1,
-          claims: { aggregateId: 'user_one', userId: 'user_one' },
-          nodeId: 'node_shopping_system_spec_3',
-          sessionName: 'shopperSession',
-          pushIndex: 1,
-
-          aggregateId: 'user_one',
-          commandName: 'updateCartItemQuantity',
-          payload: { cartItemId: 'cit_one', quantity: 4 },
-        } as const);
-
-        const updated = yield* harness.systemApi.executeAggregateQuery({
-          aggregateName: userAggregateReleaseV1.name,
-          aggregateVersion: userAggregateReleaseV1.version,
-          aggregateId: 'user_one',
-          query: db.findMany(cartItemV1),
-        });
-        expect(updated).toMatchObject([{ id: 'cit_one', quantity: 4 }]);
       }).pipe(Effect.provide(sdk.NanoIdFactory)),
+  );
+
+  it.effect('enforces the shopper identity and selected Actor grants', () =>
+    Effect.gen(function* () {
+      const harness = yield* makeSystemHarness({ system });
+      const aggregateId = 'user_one';
+      const claims = { userId: aggregateId, aggregateId };
+      const wrongShopper = yield* harness
+        .openAggregateSession({
+          definition: shopperSessionDefinition,
+          aggregateId,
+          claims: { ...claims, userId: 'user_other' },
+        })
+        .pipe(Effect.flip);
+      expect(wrongShopper.code).toBe('aggregate-authorization-failed');
+
+      const ungranted = yield* harness
+        .openAggregateSession({
+          definition: {
+            ...shopperSessionDefinition,
+            contracts: { addReleaseCartItem: addReleaseCartItemV2 },
+          },
+          aggregateId,
+          claims,
+        })
+        .pipe(Effect.flip);
+      expect(ungranted.code).toBe('system-harness-command-forbidden');
+
+      const missingModels = yield* harness
+        .openAggregateSession({
+          definition: {
+            ...shopperSessionDefinition,
+            models: {},
+            modelNames: [],
+          },
+          aggregateId,
+          claims,
+        })
+        .pipe(Effect.flip);
+      expect(missingModels.code).toBe('actor-capability-mismatch');
+
+      const session = yield* harness.openAggregateSession({
+        definition: {
+          ...shopperSessionDefinition,
+          claimsSchema: Schema.Struct({
+            userId: Schema.NumberFromString,
+            aggregateId: Schema.String,
+          }),
+          contracts: {
+            updateCartItemQuantity: updateCartItemQuantityV1,
+          },
+        },
+        aggregateId: '32',
+        claims: { userId: 32, aggregateId: '32' },
+      });
+      const outsideSession = {
+        session,
+        contractName: 'addToCart',
+        payload: {
+          newCartId: 'crt_one',
+          newCartItemId: 'cit_one',
+          product: { id: 'prd_one', name: 'T-shirt', price: 2000 },
+          quantity: 1,
+        },
+      } as const;
+      const refused = yield* executeAggregateSessionCommand(
+        // @ts-expect-error This session selected only updateCartItemQuantity.
+        outsideSession,
+      ).pipe(Effect.flip);
+      expect(refused.code).toBe('system-harness-command-forbidden');
+    }).pipe(Effect.provide(sdk.NanoIdFactory)),
   );
 
   it.effect('refuses an overflowing addition without changing the line', () =>

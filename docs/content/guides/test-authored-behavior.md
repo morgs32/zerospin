@@ -117,6 +117,51 @@ Here `userAggregateReleaseV1` is Shopping's
 Query rows contain authored attributes and `id`, `createdAt` and `updatedAt`;
 complete resource envelope identity is described in [models and IDs](/handbook/models-and-ids).
 
+## Await a command from an Aggregate Actor session
+
+Use the app's session definition and an authenticated claims fixture. The harness
+opens the addressed Aggregate release, checks the Actor's grants, and runs its
+authorizer with the supplied identity.
+
+```ts
+import { executeAggregateSessionCommand } from '@zerospin/sdk/testing';
+import { cartV1 } from './zerospin/aggregates/user/models/cart/CartV1';
+import { userAggregateReleaseV3 } from './zerospin/aggregates/user/userAggregateReleaseV3';
+import { shopperSessionDefinition } from './zerospin/shopperSessionDefinition';
+
+const aggregateId = 'user_one';
+const session = yield* harness.openAggregateSession({
+  definition: shopperSessionDefinition,
+  aggregateId,
+  claims: { userId: aggregateId, aggregateId },
+});
+const outcome = yield* executeAggregateSessionCommand({
+  session,
+  contractName: 'addToCart',
+  payload: {
+    newCartId: 'crt_one',
+    newCartItemId: 'cit_one',
+    product: { id: 'prd_one', name: 'T-shirt', price: 2000 },
+    quantity: 2,
+  },
+});
+
+const release = userAggregateReleaseV3;
+const db = sdk.makeQueryDbVersion({ models: release.models });
+const cart = yield* harness.systemApi.executeAggregateQuery({
+  aggregateName: release.name,
+  aggregateVersion: release.version,
+  aggregateId,
+  query: db.findFirst(cartV1, { where: { id: { eq: 'crt_one' } }, with: { items: true } }),
+});
+```
+
+On `outcome.result._tag === 'Success'`, the addressed Aggregate's model
+changes are committed and immediately readable. An authored business rejection
+returns an `outcome` with `result._tag === 'Failure'`. Admission refusals fail
+the Effect. Call `flush()` separately when the test needs the effects of
+emitted commands, external work, or due Agent wakes.
+
 ## Control time and external services
 
 `flush()` runs queued operations and due wakes selected by the System's
