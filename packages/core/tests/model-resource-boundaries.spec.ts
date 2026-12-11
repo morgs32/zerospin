@@ -1229,6 +1229,7 @@ describe('Model rows, resource envelopes and query boundaries', () => {
         agentVersion: 1,
         db,
         contracts: {},
+        // @ts-expect-error Exercise Agent capture of an invalid JavaScript RAW predicate.
         selections: {
           folder: selection,
           entry: db.findMany(entryV1),
