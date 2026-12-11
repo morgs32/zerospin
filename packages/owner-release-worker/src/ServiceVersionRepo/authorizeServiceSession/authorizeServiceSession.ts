@@ -1,3 +1,4 @@
+import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { provideReleaseLayer } from '@zerospin/core/execution/provideReleaseLayer';
 import { runAuthoredCallback } from '@zerospin/core/execution/runAuthoredCallback';
@@ -45,18 +46,13 @@ export const authorizeServiceSession = makeFn(
         return selected.serviceSessionLock;
       }
 
-      const query = Object.create(null);
       for (const modelName of Object.keys(serviceRelease.models)) {
-        const modelQuery = Reflect.get(db.query, modelName);
-        if (modelQuery === undefined) {
-          return yield* Effect.fail(
-            makeZerospinError({
-              code: 'service-authorization-readable-query-required',
-              message: `Service authorization cannot resolve model query "${modelName}"`,
-            }),
-          );
+        if (db.query[modelName] === undefined) {
+          return yield* makeZerospinError({
+            code: 'service-authorization-readable-query-required',
+            message: `Service authorization cannot resolve model query "${modelName}"`,
+          });
         }
-        Reflect.set(query, modelName, modelQuery);
       }
 
       const context: Context.Context<unknown> =
@@ -75,7 +71,7 @@ export const authorizeServiceSession = makeFn(
         authorize.call(actor, {
           sessionName,
           claims: decodedClaims,
-          db: { query },
+          db: makeContractReadDb({ db, models: serviceRelease.models }),
         }),
       ).pipe(
         Effect.provideContext(context),

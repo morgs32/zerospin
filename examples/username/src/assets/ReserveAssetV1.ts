@@ -1,7 +1,6 @@
 import {
   ContractError,
   defineServiceContract,
-  findFirst,
   makeServiceContractRelease,
   modelId,
   primitives,
@@ -49,9 +48,7 @@ export const reserveAssetV1 = makeServiceContractRelease(
         size,
         sha256,
       } = payload;
-      const existing = yield* findFirst({
-        db,
-        model: db.models.asset,
+      const existing = yield* db.findFirst(db.models.asset, {
         where: { id: { eq: assetId } },
       });
       if (existing !== undefined) {

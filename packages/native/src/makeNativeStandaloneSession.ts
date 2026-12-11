@@ -114,7 +114,8 @@ export async function makeNativeStandaloneSession(props: {
           sessionDefinition,
           aggregateId,
         });
-        const { node, nodeId, definition, claims, db, readDb } = owner;
+        const { node, nodeId, definition, claims, db, withContractReads } =
+          owner;
         const replica = yield* openPersistentAggregateReplica({
           sessionDefinition,
           storageVersion: 11,
@@ -141,7 +142,7 @@ export async function makeNativeStandaloneSession(props: {
               node,
               sessionDefinition,
               db,
-              withContractReads: program => program(readDb),
+              withContractReads,
               aggregateId,
               expectedNodeId: nodeId,
             });

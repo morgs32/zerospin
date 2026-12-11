@@ -1,6 +1,5 @@
 /* oxlint-disable react-hooks/rules-of-hooks -- Effect Context service use is not a React hook. */
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
-import { findFirst } from '@zerospin/core/contracts/findFirst';
 import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
 import { makeServiceExternalContractRelease } from '@zerospin/core/contracts/make/makeServiceExternalContractRelease';
 import { ContractError } from '@zerospin/error';
@@ -42,9 +41,7 @@ export const recordReceiptDelivery = makeServiceContractRelease(
       operations,
       failures,
     }) {
-      const receipt = yield* findFirst({
-        db,
-        model: db.models.receipt,
+      const receipt = yield* db.findFirst(db.models.receipt, {
         where: { id: { eq: payload.receiptId } },
       });
       if (

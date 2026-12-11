@@ -1,7 +1,6 @@
 # Live queries
 
-`makeLiveQuery({ client, query })` keeps one synchronous Drizzle query
-and its result store. It supports select `.all()` and relational `.sync()` queries.
+`makeLiveQuery({ client, read })` captures a synchronous read callback and owns its result store.
 The returned `subscribe()` installs a committed-table listener before the catch-up
 read. Its idempotent cleanup removes that listener when the final subscriber leaves.
 No listener is acquired while the query store is constructed during React render.
@@ -16,25 +15,6 @@ to a savepoint are discarded before the outer commit publishes notifications.
 Reentrant commits are processed after the current read and store notification
 settle.
 
-React's session `useLiveQuery` result exposes `data` and `updatedAt`. Initial read
-failures reach the owning session boundary during render. A failed rerun reports
-its original value to `session.reportFailure({ origin: 'session', error })` and
-fences execution synchronously before notifying query observers. The query store
-records a distinguishable `{ error: unknown }` failure snapshot and ends its
-subscription; subsequent commits cannot revive it. The public hook rethrows an
-owned `SessionQueryError` when React observes that snapshot. Thrown `null` and
-`undefined` remain distinct from no failure and retain their diagnostic cause. No query-local `error` field or stale-data recovery path is
-exposed by that hook. A missing row is an ordinary successful result. Observer
-failures cannot change the committed write result.
+React’s `useLiveQuery` subscribes during the mounted effect lifetime and returns `{ data, updatedAt }`. Its scoped database methods return Effects. The whole authored computation runs synchronously inside table capture. A changed key reruns it with the new value, including null. Immutable keys are compared by value.
 
-React's `useLiveQuery` and `useLiveQueryOnDb` subscribe during the mounted effect
-lifetime. Database and query key determine the store.
-`useLiveQuery` configures a committed-read error callback that fails its session.
-The lower-level diagnostic `useLiveQueryOnDb` keeps `{ data, error, updatedAt }`
-and can recover on later commits when no terminal callback is configured. Its
-presentation error preserves a foreign thrown value in `cause`. It
-remains usable for diagnostic databases outside the failed session subtree.
-Query callbacks are captured when the database or key changes; recreating a
-callback on every render does not rebuild it. Keys use `es-toolkit` value equality
-for Dates, Maps, Sets and cycles, with function identity. Treat keys as immutable
-between renders and supply a new value for a semantic change.
+The hook throws an initial failure during render. On a failed reread the store records the original value, detaches the subscription and notifies React. The hook throws that value on its next render. A sibling query retains its subscription. DevTools diagnostic readers can opt into retrying after a later commit.

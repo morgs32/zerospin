@@ -13,14 +13,14 @@ reported `IZerospinError` or null. Lifecycle `status` decides whether the instan
 remains usable. Managed React hooks own construction and generation replacement.
 `SessionReady` throws the recorded terminal error to the nearest application error boundary.
 
-| Report or result       | Meaning                                                                         | Application response                                     |
-| ---------------------- | ------------------------------------------------------------------------------- | -------------------------------------------------------- |
-| Staging `Failure`      | Local validation or evaluation refused the command                              | Explain the refusal and permit corrected input           |
-| Admission refusal      | The command did not enter its authoritative command chain                       | Show the recognized refusal; inspect capability/identity |
-| Execution refusal      | An admitted command failed authoritative evaluation                             | Show the recognized refusal and read reconciled state    |
-| Recovery-origin report | Connected recovery restored usability but local work may be unconfirmed         | Notify through the existing failure subscription         |
-| Session-origin report  | Query, authentication or unrecovered startup/persistence/protocol defect failed | Show the application error boundary                      |
-| Missing query row      | The query succeeded without a matching row                                      | Present the ordinary empty state                         |
+| Report or result       | Meaning                                                                  | Application response                                     |
+| ---------------------- | ------------------------------------------------------------------------ | -------------------------------------------------------- |
+| Staging `Failure`      | Local validation or evaluation refused the command                       | Explain the refusal and permit corrected input           |
+| Admission refusal      | The command did not enter its authoritative command chain                | Show the recognized refusal; inspect capability/identity |
+| Execution refusal      | An admitted command failed authoritative evaluation                      | Show the recognized refusal and read reconciled state    |
+| Recovery-origin report | Connected recovery restored usability but local work may be unconfirmed  | Notify through the existing failure subscription         |
+| Session-origin report  | Authentication or unrecovered startup/persistence/protocol defect failed | Show the application error boundary                      |
+| Missing query row      | The query succeeded without a matching row                               | Present the ordinary empty state                         |
 
 Recognized command and recovery reports preserve lifecycle status and readiness.
 Their store occurrences preserve error fields, with fresh references even for
@@ -36,23 +36,16 @@ replace that first terminal error. Explicit disposal/reinitialization waits for
 cleanup and preserves the latest nonterminal error; only a fresh instance starts
 with null failure. `dispose()` resolves after asynchronous cleanup.
 
-`useLiveQuery` returns `{ data, updatedAt }` with no `error` field. Initial query
-failures throw an owned `SessionQueryError`; the owning boundary reports in
-`componentDidCatch`. Committed reread failures synchronously report session
-origin and end their subscription before React renders. Raw thrown null and
-undefined remain distinguishable failures. Diagnostic database hooks retain
-local error/recovery behavior without a terminal reporter. Foreign owned query
-errors propagate through nested boundaries to the correct owner.
+`useLiveQuery` returns `{ data, updatedAt }` with no `error` field. An uncaught typed query failure or authored exception reaches the nearest React error boundary as the original value. For a failed committed reread the query store retains the failure and the hook throws it on the next render. Sibling components retain their usable Session. Resetting the boundary retries the query.
 
-After the report commits, `SessionReady` throws the recorded `IZerospinError` during render. The nearest app error boundary can offer **Reload page** by calling `window.location.reload()`. Reload starts ordinary initialization and can encounter the same failure.
+For terminal Session failures, `SessionReady` throws the recorded `IZerospinError` during render. The nearest app error boundary can offer **Reload page** by calling `window.location.reload()`. Reload starts ordinary initialization and can encounter the same failure.
 An application-authored 404 presentation changes neither the error's status nor
 the document HTTP response.
 
 Transport recovery remains active when the browser explicitly reports
 `navigator.onLine === false`. An unexpected transport failure while apparently
 online is terminal. Browsers can report online without Internet access, so some
-Internet outages take this terminal path. Nested application error boundaries
-must let fatal query errors propagate to their owning session boundary.
+Internet outages take this terminal path.
 
 ## Recognize connection failures
 

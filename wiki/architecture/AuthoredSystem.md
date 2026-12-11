@@ -2050,12 +2050,7 @@ nonnull failure with `status !== 'failed'` presents a refusal or recovery notice
 without replaying the prior occurrence. Other hosts subscribe directly to the
 store and release that subscription with their own lifetime. Throwing store
 observers are isolated and logged. Managed construction failures become handle
-errors. The matching `SessionReady` reports an owned render-time query failure in
-`ReadyBoundary.componentDidCatch` and throws the recorded error on the next render. Foreign query
-errors propagate toward their owning session boundary. Ordinary UI render
-exceptions propagate to an enclosing React error boundary.
-Committed query reread failures report synchronously and end their subscription,
-fencing execution before React renders terminal UI. [Aggregate command
+errors. `useLiveQuery` throws an initial authored query failure during render. On a failed committed reread, the live-query store retains the original value and notifies React. The hook throws that value on the next render. Siblings keep their Session. [Aggregate command
 lifecycle](./browser/AggregateCommandLifecycle.md) traces the command boundaries.
 
 - [makeSessionFailureObserver](../../packages/browser/src/Node/makeSessionFailureObserver.ts) — recognizes a failure by Session submission coordinates and command name, removes the marker and reports the failure to the originating Session.
@@ -2245,12 +2240,11 @@ before initialization and publishes the recorded terminal error on failure.
 `SessionProvider` publishes an already-owned handle and keeps public children at
 the same React position. Definition lookup follows nearest matching context,
 including nested bindings of the same declaration. `SessionReady` gates only
-readers/commands for that definition and throws the recorded terminal error to the nearest app error boundary. Foreign query errors propagate to their
-matching session boundary. Connected and mock hooks use these same consumers;
+readers/commands for that definition and throws the recorded terminal error to the nearest app error boundary. Authored query failures propagate to the nearest React error boundary. Connected and mock hooks use these same consumers;
 there is no separately authored UI binding module.
 
 - [`SessionProvider.tsx:18-46`](../../packages/react/src/SessionProvider.tsx#L18-L46) — publishes the handle and resolves the nearest exact definition identity.
-- [`SessionReady.tsx:31-77`](../../packages/react/src/SessionReady.tsx#L31-L77) — gates availability and reports owned render-time query failures before throwing the recorded terminal error to the app boundary.
+- [`SessionReady.tsx:31-77`](../../packages/react/src/SessionReady.tsx#L31-L77) — gates availability and throws terminal Session failures to the app boundary.
 - [`makeConnectedAggregateSession.ts:92-111`](../../packages/browser/src/makeConnectedAggregateSession.ts#L92-L111) — passes the pure definition to core and supplies the runtime layer independently.
 - [Main-thread session bootstrap](./browser/bootstrapBrowserSession.md) — traces the captured admission and worker connection.
 

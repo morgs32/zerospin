@@ -103,14 +103,10 @@ export const applyPurchaseQuoteV1 = sdk.makeAggregateContractRelease(
       failures,
       operations,
     }) {
-      const cart = yield* sdk.findFirst({
-        db,
-        model: db.models.cart,
+      const cart = yield* db.findFirst(db.models.cart, {
         where: { id: { eq: snapshot.cartId } },
       });
-      const purchase = yield* sdk.findFirst({
-        db,
-        model: db.models.purchase,
+      const purchase = yield* db.findFirst(db.models.purchase, {
         where: { id: { eq: snapshot.purchaseId } },
         with: { items: true },
       });

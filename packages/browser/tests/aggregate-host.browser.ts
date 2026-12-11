@@ -24,7 +24,6 @@ import type { IAggregateNodeCommand } from '@zerospin/core/AggregateNode/types';
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
 import { stageAggregateSessionCommand } from '@zerospin/core/aggregateSession/stageCommand/stageAggregateSessionCommand';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
-import { findFirst } from '@zerospin/core/contracts/findFirst';
 import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
 import { nextCommandUuidV7 } from '@zerospin/core/contracts/nextCommandUuidV7';
 import type { IAggregateAuthenticationRequest } from '@zerospin/core/identity/types';
@@ -67,9 +66,7 @@ export const increment = makeAggregateContractRelease(
       db,
       operations,
     }) {
-      const row = yield* findFirst({
-        db,
-        model: db.models.counter,
+      const row = yield* db.findFirst(db.models.counter, {
         where: { id: { eq: 'cnt_host' } },
       });
       if (row === undefined) throw new Error('Missing seeded host counter');

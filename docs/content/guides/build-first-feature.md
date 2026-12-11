@@ -52,7 +52,6 @@ The board is nine characters: `.` means empty. `outcome()` in the same source fi
 This is the complete `src/contracts/createGameV1.ts` declaration:
 
 ```ts title="src/contracts/createGameV1.ts"
-import { findFirst } from '@zerospin/sdk/browser';
 import * as sdk from '@zerospin/sdk/browser';
 import { Effect } from 'effect';
 
@@ -78,7 +77,7 @@ export const createGame = sdk.makeAggregateContractRelease(
       if (
         claims === null ||
         payload.id !== claims.instanceId ||
-        (yield* findFirst({ db, model: db.models.game })) !== undefined
+        (yield* db.findFirst(db.models.game)) !== undefined
       ) {
         return yield* failures.invalidMove.make({ extra: null });
       }
@@ -211,7 +210,8 @@ import { useLiveQuery, useSession } from '@zerospin/react';
 const gameSession = useSession(gameSessionDefinition);
 const { data: current } = useLiveQuery({
   session: gameSession,
-  query: db => db.query.game.findFirst({ where: { id: { eq: id } } }),
+  key: id,
+  query: (db, gameId) => db.findFirst(db.models.game, { where: { id: { eq: gameId } } }),
 });
 
 // In the square's click handler, after checking that current is present:

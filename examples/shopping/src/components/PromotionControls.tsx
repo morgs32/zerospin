@@ -9,6 +9,7 @@ import {
 import { PromotionReservationStatus } from './PromotionReservationStatus';
 import { Button } from './ui/button';
 
+import { cartV1 } from '@/zerospin/aggregates/user/models/cart/CartV1';
 import { promotionReservationV1 } from '@/zerospin/services/promotion/models/promotionReservation/PromotionReservationV1';
 import { shopperSessionDefinition } from '@/zerospin/shopperSessionDefinition';
 
@@ -16,7 +17,7 @@ export function PromotionControls() {
   const session = useSession(shopperSessionDefinition);
   const { data: cart } = useLiveQuery({
     session,
-    query: db => db.query.cart.findFirst({}),
+    query: db => db.findFirst(cartV1),
   });
 
   if (!cart) return null;

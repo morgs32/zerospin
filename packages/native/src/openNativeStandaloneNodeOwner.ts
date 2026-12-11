@@ -8,11 +8,19 @@ import {
   GENESIS_EXECUTED_PREIMAGE,
   hashDispositionChain,
 } from '@zerospin/core/contracts/dispositionChainHash';
-import { makeAsyncContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
+import {
+  makeContractReadDb,
+  type IContractReadDb,
+} from '@zerospin/core/contracts/make/makeContractReadDb';
+import { fenceTransaction } from '@zerospin/core/drizzle/fenceTransaction';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
+import { makeSqliteDrizzle } from '@zerospin/core/drizzle/make/makeSqliteDrizzle';
 import { hashNodeValue, sessionKey } from '@zerospin/core/Node/sessionKey';
+import { isSoleAsyncSuspension } from '@zerospin/core/sessionExecution/isSoleAsyncSuspension';
 import { makeZerospinError } from '@zerospin/error';
+import { runSynchronousExit } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
+import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
@@ -54,7 +62,7 @@ export const openNativeStandaloneNodeOwner = Effect.fn(
     Effect.sync(() => openNativeSqlite('standalone_node')),
     owned => Effect.sync(() => owned.sqlite3.close(owned.db)),
   );
-  const { db, withRelations } = makeNativeNodeDb(client);
+  const db = makeNativeNodeDb(client);
   const context = yield* Effect.context<unknown>();
   const view = yield* Effect.acquireRelease(
     Effect.promise(() =>
@@ -97,11 +105,37 @@ export const openNativeStandaloneNodeOwner = Effect.fn(
     );
   }
   const models = sessionDefinition.models;
-  const resources = withRelations(makeResourceDbConfig({ models }).relations);
-  const readDb = makeAsyncContractReadDb({ query: resources.query, models });
+  const resources = makeSqliteDrizzle(client, makeResourceDbConfig({ models }));
+  const withContractReads = Effect.fn('nativeStandalone.withContractReads')(
+    function* <A, E, R>(
+      program: (db: IContractReadDb) => Effect.Effect<A, E, R>,
+    ) {
+      const context = yield* Effect.context<R>();
+      // The Node already opened standalone_command on this same connection.
+      const reads = fenceTransaction(resources);
+      let exit;
+      try {
+        exit = runSynchronousExit(
+          Effect.scoped(program(makeContractReadDb({ db: reads.tx, models }))),
+          Effect.runSyncExitWith(context),
+          reads.close,
+        );
+      } finally {
+        reads.close();
+      }
+      if (Exit.isFailure(exit) && isSoleAsyncSuspension(exit.cause)) {
+        return yield* makeZerospinError({
+          code: 'program-must-be-synchronous',
+          message:
+            'Programs and their capabilities must complete synchronously',
+        });
+      }
+      return yield* exit;
+    },
+  );
   return {
     db,
-    readDb,
+    withContractReads,
     node,
     key,
     claims,

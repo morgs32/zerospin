@@ -24,9 +24,7 @@ export const savePositionV2 = sdk.upgradeAggregateContractRelease(
     }),
     program: Effect.fn('savePositionV2.program')(function* (props) {
       const { db, payload, failures, operations } = props;
-      const current = yield* sdk.findFirst({
-        db,
-        model: db.models.game,
+      const current = yield* db.findFirst(db.models.game, {
         where: { id: { eq: payload.gameId } },
       });
       if (current === undefined) {

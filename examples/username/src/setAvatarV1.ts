@@ -21,9 +21,7 @@ export const setAvatarV1 = sdk.makeAggregateContractRelease(
       payload,
       operations,
     }) {
-      const avatar = yield* sdk.findFirst({
-        db,
-        model: db.models.avatar,
+      const avatar = yield* db.findFirst(db.models.avatar, {
         where: { id: { eq: avatarId } },
       });
       if (avatar === undefined)

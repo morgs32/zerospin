@@ -118,7 +118,7 @@ reinitialization waits for cleanup and preserves the latest nonterminal failure.
 Query, startup, persistence, authentication, protocol and unexpected
 connection failures stop the session. The common reporter fences execution and
 publishes `status: 'failed'`, a normalized `IZerospinError` and `initialized: null`
-atomically. Managed React hooks own acquisition and release. `SessionReady` reports its own render-time query failure once and throws the recorded terminal error to the nearest app error boundary.
+atomically. Managed React hooks own acquisition and release. `SessionReady` throws recorded terminal Session failures to the nearest app error boundary. Authored query failures reach that boundary directly and sibling queries retain the Session.
 The first terminal error survives cleanup; subsequent execution and initialization
 reject with it. A failed instance requires a fresh owner. Explicit offline
 transport recovery remains available.

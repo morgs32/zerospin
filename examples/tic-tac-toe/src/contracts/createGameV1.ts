@@ -1,4 +1,3 @@
-import { findFirst } from '@zerospin/sdk/browser';
 import * as sdk from '@zerospin/sdk/browser';
 import * as Effect from 'effect/Effect';
 
@@ -24,7 +23,7 @@ export const createGame = sdk.makeAggregateContractRelease(
       if (
         claims === null ||
         payload.id !== claims.instanceId ||
-        (yield* findFirst({ db, model: db.models.game })) !== undefined
+        (yield* db.findFirst(db.models.game)) !== undefined
       ) {
         return yield* failures.invalidMove.make({ extra: null });
       }

@@ -1,4 +1,3 @@
-import { findMany } from '@zerospin/core/contracts/findMany';
 import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
@@ -28,7 +27,7 @@ export const reservationsV1 = makeServiceRelease(reservationService, {
     countReservations: {
       input: Schema.Literal('all'),
       execute: db =>
-        findMany({ db, model: db.models.reservation }).pipe(
+        db.findMany(db.models.reservation).pipe(
           Effect.map(rows => ({
             count: rows.length,
             fields: Object.keys(db).sort(),

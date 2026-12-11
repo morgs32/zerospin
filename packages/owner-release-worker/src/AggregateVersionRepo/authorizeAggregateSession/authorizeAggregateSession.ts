@@ -2,6 +2,7 @@ import type { IAggregateSessionLock } from '@zerospin/core/aggregateSession/Aggr
 import type { ICommandOutcome } from '@zerospin/core/contracts/CommandOutcomeSchema';
 import type { DirectSystemAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { encodePayload } from '@zerospin/core/contracts/encodePayload';
+import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
 import { getOperationLeaves } from '@zerospin/core/contracts/operationSchema';
 import type { ICommand } from '@zerospin/core/contracts/types';
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
@@ -23,8 +24,7 @@ import * as Schema from 'effect/Schema';
  *
  * 1. Select the Repo-owned aggregate release and validate the session lock.
  * 2. Decode actor claims and check aggregate instance membership.
- * 3. Build the aggregate-owned query surface.
- * 4. Invoke the actor authorizer and return the checked session spec.
+ * 3. Invoke the actor authorizer and return the checked session spec.
  */
 export const authorizeAggregateSession = Effect.fn(
   'AggregateVersionRepo.authorizeAggregateSession',
@@ -93,21 +93,17 @@ export const authorizeAggregateSession = Effect.fn(
     return yield* makeZerospinError('actor-capability-mismatch');
   }
 
-  // 3 — expose only model queries owned by this aggregate release
-  const query = Object.create(null);
   for (const modelName of Object.keys(aggregateRelease.models)) {
-    const modelQuery = Reflect.get(db.query, modelName);
-    if (modelQuery === undefined) {
+    if (db.query[modelName] === undefined) {
       return yield* makeZerospinError({
         code: 'aggregate-authorization-readable-query-required',
         message: `Aggregate authorization cannot resolve model query "${modelName}"`,
         extra: { aggregateName, sessionName, modelName },
       });
     }
-    Reflect.set(query, modelName, modelQuery);
   }
 
-  // 4 — custom and default authorizers share the same invocation
+  // 3 — custom and default authorizers share the same invocation
   const context = yield* Effect.context<unknown>();
   const admissionBackpressure = new Set<unknown>();
   yield* Effect.suspend(() =>
@@ -115,7 +111,7 @@ export const authorizeAggregateSession = Effect.fn(
       aggregateId,
       sessionName,
       claims,
-      db: { query },
+      db: makeContractReadDb({ db, models: aggregateRelease.models }),
       executeCommand: Effect.fn('authorization.executeCommand')(function* (
         requested: Omit<ICommand, 'id'>,
       ) {

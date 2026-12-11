@@ -7,8 +7,6 @@ import type {
 } from '@zerospin/shapes';
 import type { AnyRelations, Many, One } from 'drizzle-orm';
 import type { SQLiteAsyncDatabase } from 'drizzle-orm/sqlite-core/async/db';
-import type { SQLiteSyncRelationalQuery } from 'drizzle-orm/sqlite-core/async/query';
-import type { AnySQLiteAsyncSelect } from 'drizzle-orm/sqlite-core/async/select';
 import type { SQLiteAsyncTransaction } from 'drizzle-orm/sqlite-core/async/session';
 import type { Brand } from 'effect';
 import type { UnionToIntersection } from 'type-fest';
@@ -219,20 +217,3 @@ export type ISqliteDrizzleDb<CONFIG extends IDbConfig = IDbConfig<any, any>> =
     query: ISqliteQueries<IDbConfigRelations<CONFIG>>;
     $client: ISqliteClient;
   };
-
-/** Model-only relational capability passed to authored session queries. */
-export type IModelQueryDb<MODELS extends IAnyModels> = Pick<
-  ISqliteDrizzleDb<
-    IDbConfig<
-      IResourceDrizzleSchemasFromModels<MODELS>,
-      IDrizzleRelationsFromModels<MODELS>
-    >
-  >,
-  'query' | '$client'
->;
-
-/** Relational/select queries `useLiveQuery` can run against a sync wa-sqlite Drizzle db. */
-export type ILiveRelationalQuery =
-  | AnySQLiteAsyncSelect
-  // oxlint-disable-next-line typescript/no-explicit-any -- Drizzle relational query union erases row types
-  | SQLiteSyncRelationalQuery<any>;

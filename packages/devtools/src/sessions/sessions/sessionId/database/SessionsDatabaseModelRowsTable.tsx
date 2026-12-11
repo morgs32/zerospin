@@ -100,7 +100,7 @@ function AggregateDatabaseRowsTable(props: {
   const { data, error, updatedAt } = useLiveQueryOnDb({
     db,
     deps: [modelKey],
-    query: () => session.getModelQuery(modelKey),
+    read: () => session.readModelRows(modelKey),
   });
   const rows = Array.isArray(data) ? data.filter(isRecord) : [];
 

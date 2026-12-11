@@ -60,8 +60,9 @@ definition={definition} fallback={...}>`.
    argument for changed nonterminal failures, including startup/recovery notices.
    It observes before initialization and through recovery; successful preservation
    stays silent. The app error boundary can offer **Reload page** using `window.location.reload()`.
-8. Query errors terminate the owning session; foreign session errors propagate to
-   the matching boundary. `useLiveQuery` keys contain changing query values.
+8. An authored query failure reaches the nearest React error boundary as its original value.
+   Siblings retain their Session. Return a self-contained synchronous Effect from
+   `query(db, key)`. Put changing inputs in `key`, including nullable inputs.
    Mock hooks use the same definition and consumers with decoded claims and complete
    seeds, no transport. Substitute provider services through Effect layers.
 9. Connected Aggregate and Service options accept `diagnostics` for optional startup spans.

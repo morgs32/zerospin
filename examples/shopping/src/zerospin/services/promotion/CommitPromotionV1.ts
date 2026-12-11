@@ -1,4 +1,3 @@
-import { findFirst } from '@zerospin/sdk/browser';
 import * as sdk from '@zerospin/sdk/browser';
 import * as Clock from 'effect/Clock';
 import * as Effect from 'effect/Effect';
@@ -45,9 +44,7 @@ export const commitPromotion = sdk.makeServiceContractRelease(
       db,
       operations,
     }) {
-      const row = yield* findFirst({
-        db,
-        model: db.models.promotionReservation,
+      const row = yield* db.findFirst(db.models.promotionReservation, {
         where: { id: { eq: payload.id } },
       });
       if (

@@ -2,7 +2,6 @@
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
 import { makeAggregateExternalContractRelease } from '@zerospin/core/contracts/make/makeAggregateExternalContractRelease';
-import { findFirst } from '@zerospin/sdk/browser';
 import * as sdk from '@zerospin/sdk/browser';
 import * as Effect from 'effect/Effect';
 
@@ -35,9 +34,7 @@ export const applyComputerMove = makeAggregateContractRelease(
       db,
       failures,
     }) {
-      const current = yield* findFirst({
-        db,
-        model: db.models.game,
+      const current = yield* db.findFirst(db.models.game, {
         where: { id: { eq: payload.id } },
       });
       if (

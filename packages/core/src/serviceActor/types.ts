@@ -1,9 +1,9 @@
 import type { IAnyError } from '@zerospin/error';
 import type { Effect } from 'effect';
 
+import type { IActorAuthorizationReadDb } from '../contracts/make/makeContractReadDb.ts';
 import type { IAnyOwnerGuard } from '../contracts/ownerGuards.ts';
 import type { IServiceContracts } from '../contracts/types.ts';
-import type { IDb } from '../drizzle/types.ts';
 import type {
   IClaimsSchema,
   IServiceActorClaimsSchema,
@@ -19,11 +19,12 @@ export type IServiceQuerySelections = Readonly<Record<string, ISelection>>;
 export type IServiceActorAuthorization<
   CLAIMS = Readonly<Record<string, unknown>>,
   R = never,
+  MODELS extends IAnyModels = IAnyModels,
 > = {
   bivarianceHack(props: {
     claims: CLAIMS;
     sessionName: string;
-    db: Readonly<Pick<IDb, 'query'>>;
+    db: IActorAuthorizationReadDb<MODELS>;
   }): Effect.Effect<void, IAnyError, R>;
 }['bivarianceHack'];
 export type IAnyServiceActorRelease = {

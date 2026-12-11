@@ -1,4 +1,3 @@
-import { findFirst } from '@zerospin/core/contracts/findFirst';
 import { makeServiceContractExtension } from '@zerospin/core/contracts/makeServiceContractExtension';
 import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
 import * as Effect from 'effect/Effect';
@@ -32,9 +31,7 @@ export const reservationWorkV1 = makeServiceRelease(reservationService, {
           if (payload.mode !== 'extend' && payload.mode !== 'rejectExtension') {
             return;
           }
-          const row = yield* findFirst({
-            db,
-            model: db.models.reservation,
+          const row = yield* db.findFirst(db.models.reservation, {
             where: { id: { eq: payload.reservationId } },
           });
           if (!row || payload.mode === 'rejectExtension') {

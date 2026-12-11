@@ -1,5 +1,4 @@
 import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
-import { findMany } from '@zerospin/core/contracts/findMany';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
@@ -24,7 +23,7 @@ export const accountV1 = makeAggregateRelease(accountAggregate, {
     countReservations: {
       input: Schema.Literal('all'),
       execute: db =>
-        findMany({ db, model: db.models.agentReservation }).pipe(
+        db.findMany(db.models.agentReservation).pipe(
           Effect.map(rows => ({
             count: rows.length,
             fields: Object.keys(db).sort(),

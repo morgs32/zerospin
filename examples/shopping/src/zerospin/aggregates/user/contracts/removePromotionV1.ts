@@ -66,9 +66,7 @@ export const removePromotionV1 = sdk.makeAggregateContractRelease(
       failures,
       operations,
     }) {
-      const cart = yield* sdk.findFirst({
-        db,
-        model: db.models.cart,
+      const cart = yield* db.findFirst(db.models.cart, {
         where: { id: { eq: payload.cartId } },
         with: { checkoutPurchase: true },
       });
@@ -78,9 +76,7 @@ export const removePromotionV1 = sdk.makeAggregateContractRelease(
         });
       }
       const state = cart.checkoutPurchase?.paymentState;
-      const purchases = yield* sdk.findMany({
-        db,
-        model: db.models.purchase,
+      const purchases = yield* db.findMany(db.models.purchase, {
         where: { reservationId: { eq: cart.promotion.reservationId } },
       });
       const claimed = purchases.filter(

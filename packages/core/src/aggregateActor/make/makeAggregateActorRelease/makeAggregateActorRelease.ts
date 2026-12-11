@@ -132,7 +132,8 @@ export type IAggregateActorReleaseProps<
     >;
   authorize?: IAggregateActorAuthorization<
     IAggregateActorClaimsSchema<EXTRA>['Type'],
-    AUTHORIZE_REQUIREMENTS
+    AUTHORIZE_REQUIREMENTS,
+    DB['models']
   >;
 };
 
@@ -152,7 +153,8 @@ export type IAggregateActorRelease<
   AUTHORIZE extends IAnyAggregateActorRelease['authorize'] =
     IAggregateActorAuthorization<
       IAggregateActorClaimsSchema<EXTRA>['Type'],
-      AUTHORIZE_REQUIREMENTS
+      AUTHORIZE_REQUIREMENTS,
+      DB['models']
     >,
 > = {
   readonly kind: 'aggregate';

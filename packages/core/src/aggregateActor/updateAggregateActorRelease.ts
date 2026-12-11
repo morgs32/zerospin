@@ -75,7 +75,8 @@ export function updateAggregateActorRelease<
         IAggregateActorClaimsSchema<
           IUpdatedActorClaims<PREVIOUS, CREDENTIALS, EXTRA>
         >['Type'],
-        AUTHORIZE_REQUIREMENTS
+        AUTHORIZE_REQUIREMENTS,
+        DB['models']
       >;
   } & (ISame<DB, PREVIOUS['db']> extends true ? unknown : { db: DB }) &
     (ISame<MODELS, PREVIOUS['exposedModels']> extends true

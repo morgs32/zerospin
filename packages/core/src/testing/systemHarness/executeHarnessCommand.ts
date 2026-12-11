@@ -26,6 +26,7 @@ import { validateAggregateCommand } from '../../contracts/validateAggregateComma
 import { validateServiceCommand } from '../../contracts/validateServiceCommand.ts';
 import { makeTx } from '../../drizzle/make/makeTx.ts';
 import type { ITx } from '../../drizzle/types.ts';
+import { isSoleAsyncSuspension } from '../../sessionExecution/isSoleAsyncSuspension.ts';
 import type { ISystem } from '../../system/types.ts';
 import { getByKeyOrThrow } from '../../utils/getByKeyOrThrow.ts';
 
@@ -330,5 +331,11 @@ export function executeHarnessCommand(props: {
   command: ISystemHarnessCommand;
   framework: boolean;
 }) {
-  return executeCommandTx(props.store.db, props);
+  return executeCommandTx(props.store.db, props).pipe(
+    Effect.catchCause(cause =>
+      isSoleAsyncSuspension(cause)
+        ? Effect.fail(makeZerospinError('program-must-be-synchronous'))
+        : Effect.failCause(cause),
+    ),
+  );
 }

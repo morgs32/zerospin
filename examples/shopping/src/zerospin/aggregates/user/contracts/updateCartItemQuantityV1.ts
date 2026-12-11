@@ -1,5 +1,4 @@
 import * as sdk from '@zerospin/sdk/browser';
-import { findFirst } from '@zerospin/sdk/browser';
 import * as Effect from 'effect/Effect';
 
 import { cartV1 } from '../models/cart/CartV1';
@@ -68,9 +67,7 @@ export const updateCartItemQuantityV1 = sdk.makeAggregateContractRelease(
       failures,
       operations,
     }) {
-      const item = yield* findFirst({
-        db,
-        model: db.models.cartItem,
+      const item = yield* db.findFirst(db.models.cartItem, {
         where: { id: { eq: payload.cartItemId } },
         with: { cart: { with: { checkoutPurchase: true } } },
       });

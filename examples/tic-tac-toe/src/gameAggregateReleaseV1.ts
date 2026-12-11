@@ -1,7 +1,6 @@
 import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
 import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
 import { makeZerospinError } from '@zerospin/error';
-import { findFirst } from '@zerospin/sdk/browser';
 import * as Effect from 'effect/Effect';
 
 import { deterministicComputerMove } from './chooseComputerMove';
@@ -29,9 +28,7 @@ export const aggregateRelease = makeAggregateRelease(
           payload,
           claims,
         }) {
-          const current = yield* findFirst({
-            db,
-            model: game,
+          const current = yield* db.findFirst(game, {
             where: { id: { eq: payload.id } },
           });
           if (

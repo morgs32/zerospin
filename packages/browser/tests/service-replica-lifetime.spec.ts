@@ -3,7 +3,6 @@ import { makeSessionLifecycle } from '@zerospin/browser/makeSessionLifecycle';
 import { makeSessionFailureObserver } from '@zerospin/browser/Node/makeSessionFailureObserver';
 import { makeServiceReplicaReceiver } from '@zerospin/browser/sessionReplica/makeServiceReplicaReceiver';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
-import { findFirst } from '@zerospin/core/contracts/findFirst';
 import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { makeSqliteDrizzle } from '@zerospin/core/drizzle/make/makeSqliteDrizzle';
@@ -55,9 +54,7 @@ const increment = makeServiceContractRelease(
     },
     operations: { update: counter.operations.update },
     program: Effect.fn('increment.program')(function* ({ db, operations }) {
-      const row = yield* findFirst({
-        db,
-        model: db.models.counter,
+      const row = yield* db.findFirst(db.models.counter, {
         where: { id: { eq: 'cnt_shared' } },
       });
       if (row === undefined) {

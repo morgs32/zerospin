@@ -117,7 +117,7 @@ replaying the last failure on remount. Choose whether a form or this subscriptio
 presents directly returned staging refusals to avoid duplicate messages; keep
 presentation for later admission and execution refusals.
 
-Terminal query, runtime and infrastructure errors publish
+Terminal Session runtime and infrastructure errors publish
 `status: 'failed'` and cause `SessionReady` to throw the recorded error to the nearest app error boundary.
 Cleanup cannot overwrite that error. Errors outside the session runtime need
 explicit `session.reportFailure({ origin: 'session', error })`. Explicit browser

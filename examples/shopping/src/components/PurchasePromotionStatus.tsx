@@ -3,7 +3,7 @@ import { useSession, useLiveQuery } from '@zerospin/react';
 
 import { PromotionReservationStatus } from './PromotionReservationStatus';
 
-import type { purchaseV1 } from '@/zerospin/aggregates/user/models/purchase/PurchaseV1';
+import { purchaseV1 } from '@/zerospin/aggregates/user/models/purchase/PurchaseV1';
 import { shopperSessionDefinition } from '@/zerospin/shopperSessionDefinition';
 
 interface IPurchasePromotionStatusProps {
@@ -17,8 +17,7 @@ export function PurchasePromotionStatus({
   const { data: purchase } = useLiveQuery({
     session,
     key: purchaseId,
-    query: (db, id) =>
-      db.query.purchase.findFirst({ where: { id: { eq: id } } }),
+    query: (db, id) => db.findFirst(purchaseV1, { where: { id: { eq: id } } }),
   });
 
   if (!purchase?.reservationId) return null;

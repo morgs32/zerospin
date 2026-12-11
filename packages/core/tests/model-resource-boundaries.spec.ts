@@ -5,7 +5,6 @@ import { makeAgentViewMaterialization } from '@zerospin/core/agent/materializeAg
 import { pendingAgentWakesDbConfig } from '@zerospin/core/agent/pendingAgentWakesDbConfig';
 import type { IAgentStagedCommand } from '@zerospin/core/agent/runAgentWake';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
-import { findFirst } from '@zerospin/core/contracts/findFirst';
 import { makeActorContractReadDb } from '@zerospin/core/contracts/make/makeActorContractReadDb';
 import { scopeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
 import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
@@ -20,6 +19,7 @@ import {
   captureReadProjections,
   makeProjectedReadModels,
 } from '@zerospin/core/contracts/readProjection';
+import { RowNotFound } from '@zerospin/core/contracts/RowNotFound';
 import { makeContractSpec } from '@zerospin/core/declaration/makeContractSpec';
 import { makeReleaseSpec } from '@zerospin/core/declaration/makeReleaseSpec';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
@@ -1655,7 +1655,7 @@ describe('Model rows, resource envelopes and query boundaries', () => {
           models,
         );
         expect(
-          yield* selected.read(entry, { with: { folder: true } }, false),
+          yield* selected.findMany(entry, { with: { folder: true } }),
         ).toEqual([
           {
             id: entryRow.id,
@@ -1672,7 +1672,7 @@ describe('Model rows, resource envelopes and query boundaries', () => {
           }),
           models,
         );
-        expect(yield* hidden.read(entry, {}, false)).toEqual([]);
+        expect(yield* hidden.findMany(entry)).toEqual([]);
       }).pipe(Effect.scoped),
   );
 
@@ -1690,7 +1690,7 @@ describe('Model rows, resource envelopes and query boundaries', () => {
         const entry = models.entry;
         if (entry === undefined) throw new Error('Missing Entry projection');
         expect(
-          yield* scoped.read(entry, { with: { folder: true } }, false),
+          yield* scoped.findMany(entryV1, { with: { folder: true } }),
         ).toEqual([
           {
             id: entryRow.id,
@@ -1704,11 +1704,7 @@ describe('Model rows, resource envelopes and query boundaries', () => {
           throw new Error('Missing Folder projection');
         }
         expect(
-          yield* scoped.read(
-            projectedFolder,
-            { with: { entries: true } },
-            true,
-          ),
+          yield* scoped.findFirst(projectedFolder, { with: { entries: true } }),
         ).toEqual({
           id: folderRow.id,
           label: folderRow.label,
@@ -1717,14 +1713,13 @@ describe('Model rows, resource envelopes and query boundaries', () => {
           ],
         });
         expect(
-          yield* scoped.read(
-            entry,
-            { columns: { id: false, folderId: false, slug: false } },
-            true,
-          ),
+          yield* scoped.findFirst(entry, {
+            columns: { id: false, folderId: false, slug: false },
+          }),
         ).toEqual({});
         const rejected = yield* scoped
-          .read(entry, { where: { note: { eq: null } } }, false)
+          // @ts-expect-error Exercise runtime scope checks for a JavaScript caller.
+          .findMany(entry, { where: { note: { eq: null } } })
           .pipe(Effect.exit);
         expect(Exit.isFailure(rejected)).toBe(true);
 
@@ -1734,6 +1729,13 @@ describe('Model rows, resource envelopes and query boundaries', () => {
             slug: primitives.text({ defaultValue: 'new' }),
             extra: primitives.text(),
           },
+        });
+        const wrongDeclaration = yield* Effect.exit(scoped.findFirst(entryV2));
+        if (Exit.isSuccess(wrongDeclaration)) {
+          throw new Error('Expected a model outside the read scope');
+        }
+        expect(Cause.squash(wrongDeclaration.cause)).toMatchObject({
+          code: 'contract-read-model-out-of-scope',
         });
         const projection = projections.entry;
         if (projection === undefined) {
@@ -1849,11 +1851,9 @@ describe('Model rows, resource envelopes and query boundaries', () => {
         }
         const uniqueScoped = scopeContractReadDb(uniqueDb.readDb, uniqueModels);
         expect(
-          yield* uniqueScoped.read(
-            uniqueFolder,
-            { with: { entries: true } },
-            true,
-          ),
+          yield* uniqueScoped.findFirst(uniqueFolder, {
+            with: { entries: true },
+          }),
         ).toEqual({
           id: folderRow.id,
           entries: { id: entryRow.id, folderId: folderRow.id },
@@ -1927,7 +1927,7 @@ describe('Model rows, resource envelopes and query boundaries', () => {
           claims: Schema.Null,
           program: ({ db }) =>
             Effect.gen(function* () {
-              const row = yield* findFirst({ db, model: db.models.entry });
+              const row = yield* db.findFirst(db.models.entry);
               expect(row).toEqual({ id: entryRow.id, slug: entryRow.slug });
             }),
         });
@@ -2111,9 +2111,26 @@ describe('Model rows, resource envelopes and query boundaries', () => {
           with: { folder: true as const },
           orderBy: { slug: 'asc' as const },
         };
-        expect(yield* readDb.read(entryV1, options, false)).toEqual([
+        expect(yield* readDb.findMany(entryV1, options)).toEqual([
           { ...entryRow, folder: folderRow },
         ]);
+        expect(yield* readDb.findFirstOrThrow(entryV1, options)).toEqual({
+          ...entryRow,
+          folder: folderRow,
+        });
+        expect(
+          yield* readDb.findFirstOrThrow(entryV1, {
+            columns: {},
+            with: { folder: { columns: { label: true } } },
+          }),
+        ).toEqual({ folder: { label: 'One' } });
+        const absent = { where: { slug: 'missing' } };
+        expect(yield* readDb.findFirst(entryV1, absent)).toBeUndefined();
+        expect(
+          (yield* Effect.flip(
+            readDb.findFirstOrThrow(entryV1, absent),
+          )).toJson(),
+        ).toEqual(RowNotFound.make().toJson());
         const prepared = queryDb.query.entry.findMany(options).prepareRead();
         const compiled = compileReadQuery({
           models: { folder: folderV1, entry: entryV1 },
@@ -2189,7 +2206,8 @@ describe('Model rows, resource envelopes and query boundaries', () => {
         ]) {
           expect(
             Exit.isFailure(
-              yield* readDb.read(entryV1, invalid, false).pipe(Effect.exit),
+              // @ts-expect-error JavaScript callers can supply invalid column and relation options.
+              yield* readDb.findMany(entryV1, invalid).pipe(Effect.exit),
             ),
           ).toBe(true);
           expect(() =>

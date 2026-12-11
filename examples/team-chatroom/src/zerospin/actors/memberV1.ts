@@ -27,11 +27,9 @@ export const memberV1 = makeAggregateActorRelease(
     exposedModels: models,
     contracts: { sendMessage: sendMessageV1 },
     authorize: Effect.fn('member.authorize')(function* ({ db, claims }) {
-      const member = db.query.membership
-        ?.findFirst({
-          where: { id: { eq: prefixId(membershipV1, claims.userId) } },
-        })
-        .sync();
+      const member = yield* db.findFirst(membershipV1, {
+        where: { id: { eq: prefixId(membershipV1, claims.userId) } },
+      });
       if (!member) return yield* makeZerospinError('team-member-not-found');
     }),
     selections: {

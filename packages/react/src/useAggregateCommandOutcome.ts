@@ -50,18 +50,21 @@ export function useAggregateCommandOutcome<
       initialized === null ||
       sessionId !== initialized.sessionId ||
       sessionIndex === undefined
-    )
+    ) {
       return null;
+    }
     const table = aggregateSessionRepoDbConfig.schema.commands;
     return makeLiveQuery({
       client: initialized.db.$client,
-      query: initialized.db
-        .select({
-          aggregateIndex: table.aggregateIndex,
-          failure: table.failure,
-        })
-        .from(table)
-        .where(eq(table.sessionIndex, sessionIndex)),
+      read: () =>
+        initialized.db
+          .select({
+            aggregateIndex: table.aggregateIndex,
+            failure: table.failure,
+          })
+          .from(table)
+          .where(eq(table.sessionIndex, sessionIndex))
+          .all(),
       onError: error => session.reportFailure({ origin: 'session', error }),
     });
   }, [initialized, sessionId, sessionIndex, session]);
@@ -74,8 +77,9 @@ export function useAggregateCommandOutcome<
   const row = snapshot?.data[0];
   if (row === undefined || snapshot?.failure !== null) return unknown;
   if (row.aggregateIndex === null) return { status: 'pending' };
-  if (row.failure === null)
+  if (row.failure === null) {
     return { status: 'succeeded', aggregateIndex: row.aggregateIndex };
+  }
   return {
     status: 'failed',
     aggregateIndex: row.aggregateIndex,

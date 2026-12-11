@@ -25,7 +25,7 @@ export function GameStatus(props: { gameId: `gam_${string}` }) {
     session,
     key: gameId,
     query: (db, gameId) =>
-      db.query.game.findFirst({ where: { id: { eq: gameId } } }),
+      db.findFirst(db.models.game, { where: { id: { eq: gameId } } }),
   });
   if (game === undefined) return <p>Start a game to create the board.</p>;
   const result = outcome(game.board);
@@ -43,12 +43,7 @@ bound model table, including relations. Projection selection capture is a
 different interface: it requires complete model rows and refuses partial
 `columns`, `with` or `extras` capture. Published selected resources reconstruct
 the bound `modelName` and `version`.
-`findFirstOrThrow` accepts the same options as `findFirst`, but missing data
-throws `No row found for <model>` and terminates a session live query. Prefer
-`findFirst` when absence is an ordinary empty state. An initialized empty view is different from an initialization failure. Mount this component inside `SessionReady definition={gameSessionDefinition}`.
-Its fallback handles loading. A failed query terminates its owning session, and the gate throws the recorded error to the nearest app error boundary. Ordinary UI exceptions reach that boundary unchanged.
-The query hook returns `{ data, updatedAt }` and has no `error` field. Committed
-reread failures report session origin and fence execution before React rerenders.
+`db.findFirstOrThrow` fails with `sdk.RowNotFound.make()` when the row is missing. Use `db.findFirst` when absence is an ordinary empty state and the view should keep watching. Mount the reader inside `SessionReady` after the Session initializes. An uncaught query failure reaches the nearest React error boundary as the original value and sibling components keep using the Session. Resetting the boundary retries the read.
 
 ## Type a row with selected relations
 
@@ -80,7 +75,7 @@ For multiple values, use a small key object with the values the query actually c
 const catalogSession = useSession(catalogSessionDefinition);
 const { data: products } = useLiveQuery({
   session: catalogSession,
-  query: db => db.query.product.findMany(),
+  query: db => db.findMany(db.models.product),
 });
 ```
 
@@ -90,7 +85,7 @@ Here `catalogSessionDefinition` is imported directly from `src/zerospin/catalogS
 
 The query observes committed SQLite table changes and reruns when relevant data changes. Aggregate optimism, confirmed server changes, rollback/rebase, and service projection updates can all change the local view. This removes the need to poll a server just to refresh data already synchronized into the session.
 
-SQLite automatically records the tables the query reads in browser and native sessions, including nested relations, joins, subqueries and views. An empty result still retains those dependencies. Changes to unrelated tables do not rerun the query, and writes rolled back to a savepoint do not trigger a reread. The lower-level `useLiveQueryOnDb`, exported at its package subpath, uses the same dependency tracking and remains available for diagnostic database reads with local error display and recovery when no terminal reporter is configured. Prefer the ordinary session hook for model queries.
+SQLite automatically records the tables the query reads in browser and native sessions, including nested relations, joins, subqueries and views. An empty result still retains those dependencies. Changes to unrelated tables do not rerun the query, and writes rolled back to a savepoint do not trigger a reread. A successful reread replaces the watched tables with the ones read on that run. Returning `Effect.succeed([])` for a null currency key reads zero tables. Changing the currency key starts a new read.
 
 The returned `updatedAt` is a query update timestamp. For canonical execution, inspect the authoritative domain state your actor exposes; browser history supplies no complete command `outcome`. See [synchronization boundaries](/handbook/sessions-and-synchronization#know-what-success-means).
 

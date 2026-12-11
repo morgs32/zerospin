@@ -1,7 +1,6 @@
 import {
   ContractError,
   defineServiceContract,
-  findFirst,
   makeServiceContractRelease,
   modelId,
 } from '@zerospin/sdk/browser';
@@ -22,9 +21,7 @@ export const markAssetReadyV1 = makeServiceContractRelease(
     },
     program: Effect.fn('assets.markAssetReady')(function* (props) {
       const { payload, db, operations, failures } = props;
-      const existing = yield* findFirst({
-        db,
-        model: db.models.asset,
+      const existing = yield* db.findFirst(db.models.asset, {
         where: { id: { eq: payload.assetId } },
       });
       if (existing === undefined) {

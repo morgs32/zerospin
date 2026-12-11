@@ -63,14 +63,10 @@ export const applyPromotionCommitmentV1 = sdk.makeAggregateContractRelease(
       db,
       operations,
     }) {
-      const purchase = yield* sdk.findFirst({
-        db,
-        model: db.models.purchase,
+      const purchase = yield* db.findFirst(db.models.purchase, {
         where: { id: { eq: payload.purchaseId } },
       });
-      const cart = yield* sdk.findFirst({
-        db,
-        model: db.models.cart,
+      const cart = yield* db.findFirst(db.models.cart, {
         where: { id: { eq: payload.cartId } },
       });
       if (

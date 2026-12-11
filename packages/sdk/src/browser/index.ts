@@ -98,8 +98,7 @@ export type {
 } from '@zerospin/core/contracts/types';
 export { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 
-export { findFirst } from '@zerospin/core/contracts/findFirst';
-export { findMany } from '@zerospin/core/contracts/findMany';
+export { RowNotFound } from '@zerospin/core/contracts/RowNotFound';
 
 export { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
 export { defineService } from '@zerospin/core/service/defineService';

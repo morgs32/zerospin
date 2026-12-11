@@ -275,7 +275,10 @@ describe('Native typed SystemApi', () => {
     const expected = {
       result: {
         _tag: 'Success',
-        success: { count: 0, fields: ['models', 'read'] },
+        success: {
+          count: 0,
+          fields: ['findFirst', 'findFirstOrThrow', 'findMany', 'models'],
+        },
       },
     };
     expect(await account.countReservations('all')).toEqual(expected);
@@ -1540,7 +1543,10 @@ it('reads an Aggregate release through the private Instance router from a Servic
   expect(await account.countReservations!('all')).toEqual({
     result: {
       _tag: 'Success',
-      success: { count: 0, fields: ['models', 'read'] },
+      success: {
+        count: 0,
+        fields: ['findFirst', 'findFirstOrThrow', 'findMany', 'models'],
+      },
     },
   });
 });

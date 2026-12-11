@@ -45,7 +45,7 @@ export const openAggregateNativeNodeOwner = Effect.fn(
     Effect.sync(() => openNativeSqlite(`node_${key}`)),
     owned => Effect.sync(() => owned.sqlite3.close(owned.db)),
   );
-  const { db } = makeNativeNodeDb(client);
+  const db = makeNativeNodeDb(client);
   const context = yield* Effect.context<unknown>();
   const view = yield* Effect.acquireRelease(
     Effect.promise(() =>

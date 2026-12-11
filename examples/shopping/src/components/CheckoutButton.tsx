@@ -7,6 +7,7 @@ import {
 
 import { Button } from './ui/button';
 
+import { cartV1 } from '@/zerospin/aggregates/user/models/cart/CartV1';
 import { purchaseV1 } from '@/zerospin/aggregates/user/models/purchase/PurchaseV1';
 import { shopperSessionDefinition } from '@/zerospin/shopperSessionDefinition';
 
@@ -15,7 +16,7 @@ export function CheckoutButton() {
   const { data: cart } = useLiveQuery({
     session,
     query: db =>
-      db.query.cart.findFirst({
+      db.findFirst(cartV1, {
         with: { items: true, checkoutPurchase: true },
       }),
   });
