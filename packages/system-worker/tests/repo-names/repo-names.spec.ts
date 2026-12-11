@@ -630,7 +630,9 @@ describe('Actor Release specs', () => {
 
     const replaced = updateAggregateActorRelease(inherited, {
       version: 3,
-      selections: { reservation: db.findMany(reservationV1, options) },
+      selections: {
+        reservation: db.findMany(reservationV1, { where: options.where }),
+      },
     });
     expect(replaced.capturedSelections.reservation).not.toBe(original);
     expect(replaced.capturedSelections.reservation.bind({}).params).toEqual([
