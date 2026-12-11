@@ -6,7 +6,13 @@ import { storybookUrl } from './storyTestOrigin.ts';
 const config: StorybookConfig = {
   stories: ['../src/**/*.stories.tsx'],
   framework: '@storybook/react-vite',
-  addons: ['@storybook/addon-vitest'],
+  addons: [
+    '@storybook/addon-vitest',
+    {
+      name: '@zerospin/storybook',
+      options: { configFile: '../zerospin.config.ts' },
+    },
+  ],
   viteFinal(config) {
     return mergeConfig(config, {
       server: {

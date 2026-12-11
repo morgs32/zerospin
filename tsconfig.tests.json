@@ -36,6 +36,7 @@
     "packages/cli/tests/**/*.ts",
     "packages/react/tests/**/*.ts",
     "packages/react/tests/**/*.tsx",
+    "packages/storybook/tests/**/*",
     "packages/system-worker/tests/**/*.ts",
     "tests/**/*.ts",
     "vitest.config.mts",

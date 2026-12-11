@@ -103,6 +103,7 @@
         "{workspaceRoot}/packages/cli/tests/fixtures/same-release/*.mjs",
         "{workspaceRoot}/packages/media-library/tests/**/*.ts",
         "{workspaceRoot}/packages/react/tests/**/*",
+        "{workspaceRoot}/packages/storybook/tests/**/*",
         "{workspaceRoot}/packages/system-worker/tests/**/*.ts",
         "{workspaceRoot}/packages/system-worker/src/**/*.ts",
         "{workspaceRoot}/examples/list-system/**/*",
@@ -140,6 +141,7 @@
               "@zerospin/media-library",
               "@zerospin/react",
               "@zerospin/sdk",
+              "@zerospin/storybook",
               "@zerospin/system-worker"
             ]
           }

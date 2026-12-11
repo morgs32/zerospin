@@ -1,0 +1,187 @@
+.zs-model-canvas {
+  --zs-ink: #20352f;
+  --zs-muted: #50665f;
+  --zs-border: #bdcec6;
+  --zs-accent: #08765d;
+  position: relative;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  color: var(--zs-ink);
+  background: #f6f8f5;
+  font:
+    14px/1.4 system-ui,
+    sans-serif;
+}
+
+.zs-model-canvas .react-flow {
+  --xy-background-pattern-dots-color-default: #b7c8bf;
+  --xy-edge-stroke-default: #437566;
+  --xy-edge-stroke-width-default: 1.5;
+}
+.zs-model-owner {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  border: 1px solid #c9d7d0;
+  border-radius: 12px;
+  background: rgb(232 240 234 / 52%);
+  pointer-events: none;
+}
+.zs-model-owner h2 {
+  margin: 0;
+  padding: 16px 26px;
+  font:
+    600 15px/24px system-ui,
+    sans-serif;
+  color: #365449;
+}
+.zs-model-card {
+  background: #fff;
+  border: 1px solid var(--zs-border);
+  border-radius: 8px;
+  box-shadow: 0 2px 5px rgb(23 60 43 / 8%);
+}
+.zs-model-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  box-sizing: border-box;
+  min-height: 46px;
+  padding: 8px 14px;
+  cursor: grab;
+}
+.zs-model-heading:active {
+  cursor: grabbing;
+}
+.zs-model-heading h3 {
+  overflow: hidden;
+  margin: 0;
+  font:
+    600 16px/24px system-ui,
+    sans-serif;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.zs-model-version {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 7px;
+  border: 1px solid var(--zs-border);
+  border-radius: 4px;
+  color: var(--zs-muted);
+  background: #f5f8f5;
+  font:
+    12px/18px ui-monospace,
+    monospace;
+}
+button.zs-model-version {
+  cursor: pointer;
+}
+.zs-model-menu-position {
+  z-index: 1000;
+}
+.zs-model-menu {
+  min-width: var(--anchor-width);
+  max-height: var(--available-height);
+  overflow-y: auto;
+  padding: 3px;
+  border: 1px solid #bdcec6;
+  border-radius: 5px;
+  background: #fff;
+  color: #20352f;
+  box-shadow: 0 4px 14px rgb(23 60 43 / 12%);
+  font:
+    13px/20px ui-monospace,
+    monospace;
+}
+.zs-model-option {
+  padding: 3px 8px;
+  border-radius: 2px;
+  cursor: pointer;
+}
+.zs-model-option[data-highlighted] {
+  background: #deeee6;
+}
+.zs-model-card table {
+  table-layout: fixed;
+  width: 100%;
+  border-spacing: 0;
+  color: var(--zs-ink);
+  text-align: left;
+  font:
+    12px/18px ui-monospace,
+    monospace;
+}
+.zs-model-card th,
+.zs-model-card td {
+  position: relative;
+  box-sizing: border-box;
+  padding: 0 10px;
+  border-top: 1px solid #dde6e0;
+  text-align: left;
+}
+.zs-model-card th:first-child {
+  width: 47%;
+  padding-left: 14px;
+}
+.zs-model-card th:last-child {
+  width: 19%;
+}
+.zs-model-card thead th {
+  height: 30px;
+  color: var(--zs-muted);
+  background: #f6f8f6;
+  font:
+    600 11px/18px system-ui,
+    sans-serif;
+}
+.zs-model-card tbody th,
+.zs-model-card td {
+  height: 32px;
+  font-weight: 400;
+}
+.zs-model-card td > span,
+.zs-model-card th > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.zs-model-canvas .react-flow__handle {
+  width: 7px;
+  height: 7px;
+  border: 1px solid #fff;
+  background: var(--zs-accent);
+}
+.zs-model-message {
+  position: absolute;
+  z-index: 5;
+  top: 12px;
+  left: 12px;
+  max-width: calc(100% - 24px);
+  box-sizing: border-box;
+  margin: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--zs-border);
+  border-radius: 6px;
+  background: #fff;
+}
+.zs-model-error {
+  border-color: #c68c63;
+  color: #794021;
+}
+.zs-model-error pre {
+  max-height: 30vh;
+  margin: 0;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font:
+    12px/1.5 ui-monospace,
+    monospace;
+}

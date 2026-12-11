@@ -41,7 +41,8 @@
       "files": [
         "examples/tic-tac-toe/tests/**/*.ts",
         "packages/core/tests/**/*.ts",
-        "packages/native/tests/**/*.ts"
+        "packages/native/tests/**/*.ts",
+        "packages/storybook/tests/**/*.ts"
       ],
       "rules": {
         "eslint/no-restricted-imports": [
@@ -71,7 +72,8 @@
     {
       "files": [
         "packages/devtools-storybook/.storybook/**/*.ts",
-        "packages/devtools-storybook/src/**/*.stories.tsx"
+        "packages/devtools-storybook/src/**/*.stories.tsx",
+        "packages/storybook/src/**/*.stories.tsx"
       ],
       "rules": {
         "import/no-default-export": "off"

@@ -32,6 +32,7 @@
     "@vitest/browser-playwright": "5.0.5",
     "@zerospin/browser": "workspace:*",
     "@zerospin/react": "workspace:*",
+    "@zerospin/storybook": "workspace:*",
     "http-proxy-middleware": "4.2.2",
     "react": "19.2.7",
     "react-dom": "19.2.7",
