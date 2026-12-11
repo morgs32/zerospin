@@ -18,6 +18,7 @@ const config: StorybookConfig = {
       optimizeDeps: {
         // Vite discovers the SharedWorker's imports only after the story opens its session.
         include: [
+          '@zerospin/browser > drizzle-orm/sqlite-core/table',
           '@zerospin/browser > drizzle-orm/sqlite-proxy',
           '@zerospin/browser > wa-sqlite',
           '@zerospin/browser > wa-sqlite/dist/wa-sqlite-async.mjs',
