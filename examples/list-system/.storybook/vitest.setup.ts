@@ -1,5 +1,5 @@
 import { expect } from 'storybook/test';
-import { afterEach, beforeEach, vi } from 'vitest';
+import { afterEach, beforeEach } from 'vitest';
 
 import { storybookUrl } from './storyTestOrigin';
 
@@ -37,37 +37,39 @@ function trackMatchers<T extends object>(
   });
 }
 
-vi.mock(import('./standalonePlay'), () => ({
-  async standalonePlay(run) {
-    enteredPlay = true;
-    let ranMatcher = false;
-    const trackExpect: ProxyHandler<typeof expect> = {
-      apply(target, receiver, args) {
-        return trackMatchers(Reflect.apply(target, receiver, args), () => {
-          ranMatcher = true;
-        });
-      },
-      get(target, key) {
-        if (key === 'soft') {
-          return new Proxy(target.soft, { apply: trackExpect.apply });
-        }
-        return Reflect.get(target, key);
-      },
-    };
-    await run(new Proxy(expect, trackExpect));
-    if (!ranMatcher) {
-      throw new Error(
-        'A standalone play must call a matcher on its supplied expect.',
-      );
-    }
-  },
-}));
+async function verifyListSystemPlay(
+  run: (assert: typeof expect) => Promise<void>,
+) {
+  enteredPlay = true;
+  let ranMatcher = false;
+  const trackExpect: ProxyHandler<typeof expect> = {
+    apply(target, receiver, args) {
+      return trackMatchers(Reflect.apply(target, receiver, args), () => {
+        ranMatcher = true;
+      });
+    },
+    get(target, key) {
+      if (key === 'soft') {
+        return new Proxy(target.soft, { apply: trackExpect.apply });
+      }
+      return Reflect.get(target, key);
+    },
+  };
+  await run(new Proxy(expect, trackExpect));
+  if (!ranMatcher) {
+    throw new Error(
+      'A standalone play must call a matcher on its supplied expect.',
+    );
+  }
+}
 
 beforeEach(() => {
   enteredPlay = false;
+  window.verifyListSystemPlay = verifyListSystemPlay;
 });
 
 afterEach(() => {
+  delete window.verifyListSystemPlay;
   if (!enteredPlay) {
     throw new Error(
       'A story tagged standalone-test must call standalonePlay in its play function.',

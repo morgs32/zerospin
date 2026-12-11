@@ -29,7 +29,7 @@
     "@types/node": "^25.9.4",
     "@types/react": "^19.2.17",
     "@types/react-dom": "^19.2.3",
-    "@vitest/browser-playwright": "5.0.5",
+    "@vitest/browser": "5.0.5",
     "@zerospin/browser": "workspace:*",
     "@zerospin/react": "workspace:*",
     "@zerospin/storybook": "workspace:*",

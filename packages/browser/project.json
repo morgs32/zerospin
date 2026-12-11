@@ -4,6 +4,9 @@
     "test:browser": {
       "dependsOn": ["lib"]
     },
+    "test:standalone-sync": {
+      "dependsOn": ["lib"]
+    },
     "lib": {
       "dependsOn": [
         {
