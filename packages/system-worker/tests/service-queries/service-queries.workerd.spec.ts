@@ -20,6 +20,8 @@ import * as actorResources from '../../src/serviceProjection/readServiceResource
 import { ServiceSessionApi } from '../../src/ServiceSessionApi/ServiceSessionApi.ts';
 import { reservationV1 as reservation } from '../declarations/models/reservationV1.ts';
 
+import { reservationsV1 } from './reservationsV1.ts';
+import { reservationsV2 } from './reservationsV2.ts';
 import { system } from './system.ts';
 
 it('reads declared ServiceVersionRepo rows through native queries and rejects an undeclared model', async () => {
@@ -66,18 +68,17 @@ it('reads declared ServiceVersionRepo rows through native queries and rejects an
   );
   expect(stored).toMatchObject([{ id: 'rsv_queries', expiresAt: 60_000 }]);
 
-  const queries = makeQueryDbVersion({ models: { reservation } });
+  const queries = makeQueryDbVersion({ models: reservationsV1.models });
   const selection = queries.findMany(reservation, {
     columns: { id: true, expiresAt: true, createdAt: true },
   });
   const api = getNativeSystemApi(getInstanceSystemId());
-  // Publication uses these same physical Repo names with two releases in its own project.
   expect(
     await Effect.runPromise(
       api
         .executeServiceQuery({
           serviceName: 'reservations',
-          serviceVersion: 2,
+          serviceVersion: 3,
           query: selection,
         })
         .pipe(Effect.flip),
@@ -139,6 +140,88 @@ it('reads declared ServiceVersionRepo rows through native queries and rejects an
     _tag: 'Failure',
     failure: { code: 'service-query-execution-failed' },
   });
+  const ref = {
+    serviceName: reservationsV2.name,
+    serviceVersion: reservationsV2.version,
+  };
+  const outcome = await Effect.runPromise(
+    api.executeServiceCommand(reservationsV2, {
+      contractName: 'createReservation',
+      payload: { reservationId: 'rsv_with_note', expiresAt: 120_000 },
+    }),
+  );
+  expect(outcome.result._tag).toBe('Success');
+
+  // Only release 2 creates a note. Release 1 also declares an unrelated model.
+  const options = {
+    where: { notes: { id: { eq: 'rnt_rsv_with_note' } } },
+    columns: { id: true },
+  } as const;
+  const query = queries.findMany(reservation, {
+    ...options,
+    with: { notes: { columns: { id: true } } },
+  });
+  expect(
+    await Effect.runPromise(
+      api.executeServiceQuery({ ...ref, serviceVersion: 1, query }),
+    ),
+  ).toEqual([]);
+  expect(
+    await Effect.runPromise(api.executeServiceQuery({ ...ref, query })),
+  ).toEqual([{ id: 'rsv_with_note', notes: [{ id: 'rnt_rsv_with_note' }] }]);
+
+  const filterRead = prepareReadQuery(
+    queries.findMany(reservation, options),
+  ).request;
+  expect(Object.keys(filterRead.models).sort()).toEqual([
+    'reservation',
+    'reservationNote',
+  ]);
+  await runInDurableObject(repo, async instance => {
+    using prepare = vi.spyOn(instance.db._.session, 'prepareQuery');
+    for (const invalid of [
+      {
+        ...filterRead,
+        models: {
+          ...filterRead.models,
+          reservationNote: {
+            ...filterRead.models.reservationNote!,
+            version: 2,
+          },
+        },
+      },
+      {
+        ...prepareReadQuery(selection).request,
+        config: { raw: 'unsupported' },
+      },
+      {
+        ...prepareReadQuery(selection).request,
+        config: { where: { id: { ilike: 'rsv%' } } },
+      },
+    ]) {
+      expect(
+        (await instance.executeServiceQuery(invalid)).result,
+      ).toMatchObject({
+        _tag: 'Failure',
+        failure: { code: 'service-query-execution-failed' },
+      });
+    }
+    expect(
+      prepare.mock.calls.filter(([, , , method]) => method === 'values'),
+    ).toEqual([]);
+  });
+  expect(
+    await Effect.runPromise(
+      api.executeServiceQuery({
+        ...ref,
+        serviceVersion: 1,
+        query: queries.findFirst(reservation, {
+          where: { id: { eq: 'rsv_queries' } },
+          columns: { expiresAt: true },
+        }),
+      }),
+    ),
+  ).toEqual({ expiresAt: 60_000 });
 });
 
 async function openReservationReads() {

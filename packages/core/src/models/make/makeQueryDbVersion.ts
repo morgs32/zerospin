@@ -1,10 +1,10 @@
 import {
-  sql,
   fillPlaceholders,
   getColumns,
   is,
   Param,
   Placeholder,
+  sql,
   SQL,
   Table,
   type Column,
@@ -40,10 +40,9 @@ import { encodeRowAsResource } from '../encodeRowAsResource.ts';
 import { assertSelectionQueryModels } from '../makeSelection.ts';
 import {
   compileReadQuery,
-  normalizeReadConfig,
+  prepareReadRequest,
   sqliteReadConfig,
 } from '../reads/compileReadQuery.ts';
-import type { IReadQuery } from '../reads/ReadQuerySchema.ts';
 import type { SelectionDefinitionSchema } from '../SelectionDefinitionSchema.ts';
 import type { ISelectionQuery } from '../SelectionQuerySchema.ts';
 import type { IAnyModels, IInferEncodedResource, IModel } from '../types.ts';
@@ -72,8 +71,9 @@ class ReadDescription<
         `Read must use the exact declared model for ${model.modelName}`,
       );
     }
-    if (!isPlainObject(options))
+    if (!isPlainObject(options)) {
       throw new Error('Read options must be a plain object');
+    }
     this[queryDb] = db;
     Object.freeze(this);
   }
@@ -337,22 +337,14 @@ export function prepareReadQuery<RESULT>(
     physicalTableNames: Readonly<Record<string, string>>;
   },
 ) {
-  const { models } = description[queryDb];
-  const { modelName } = description.model;
-  const request: IReadQuery = {
-    modelName,
+  const { models, config } = description[queryDb];
+  const { request, relatedModels } = prepareReadRequest({
+    models,
+    relations: config.relations,
+    modelName: description.model.modelName,
     mode: description.mode,
-    config: normalizeReadConfig({
-      models,
-      modelName,
-      config: description.options,
-    }),
-    models: mapValues(models, model => ({
-      modelName: model.modelName,
-      version: model.version,
-      columns: Object.keys(model.table.shape).sort(),
-    })),
-  };
+    config: description.options,
+  });
   const compiled = compileReadQuery({
     models: binding?.models ?? models,
     query: request,
@@ -370,6 +362,7 @@ export function prepareReadQuery<RESULT>(
   });
   return {
     request,
+    relatedModels,
     builtQuery: compiled.builtQuery,
     compilerVersion: compiled.compilerVersion,
     layout: compiled.layout,
@@ -446,6 +439,7 @@ export function prepareStructuredSelection(
   });
   return {
     request: read.request,
+    relatedModels: read.relatedModels,
     definition,
     buildSelection(statement: Query): ISelection {
       const bindings = describeSelectionBindings(statement.params);

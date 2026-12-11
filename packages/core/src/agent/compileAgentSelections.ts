@@ -1,5 +1,4 @@
 import type { Query } from 'drizzle-orm';
-import { Schema } from 'effect';
 import { mapValues } from 'es-toolkit';
 
 import type {
@@ -29,52 +28,12 @@ export function localAgentMembership(
   return compile(names);
 }
 
-const WhereSchema = Schema.Record(Schema.String, Schema.Unknown);
-
 /** Compile relation predicates over the related Agent selections in dependency order. */
 export function compileAgentSelections(props: {
   db: IAnyQueryDbVersion;
   selections: ReadonlyMap<string, IPreparedSelection>;
 }): Record<string, ISelection> {
   const { db, selections } = props;
-
-  function collectDependencies(
-    modelName: string,
-    where: unknown,
-    dependencies: Set<string>,
-  ): void {
-    if (where === undefined || typeof where === 'boolean') return;
-    const filter = Schema.decodeUnknownSync(WhereSchema)(where);
-    mapValues(filter, (operand, field) => {
-      if (field === 'AND' || field === 'OR' || field === 'NOT') {
-        for (const branch of Array.isArray(operand) ? operand : [operand]) {
-          collectDependencies(modelName, branch, dependencies);
-        }
-        return;
-      }
-      const relations = db.config.relations[modelName]!.relations;
-      if (!Object.hasOwn(relations, field)) return;
-      const relatedName = relations[field]!.targetTableName;
-      if (!selections.has(relatedName)) {
-        throw new Error(
-          `Agent relation ${modelName}.${field} requires a selected ${relatedName} view`,
-        );
-      }
-      dependencies.add(relatedName);
-      collectDependencies(relatedName, operand, dependencies);
-    });
-  }
-
-  const direct = new Map<string, Set<string>>();
-  for (const [modelName, selection] of selections) {
-    const dependencies = new Set<string>();
-    collectDependencies(
-      modelName,
-      selection.request.config.where,
-      dependencies,
-    );
-    direct.set(modelName, dependencies);
-  }
 
   const visiting = new Set<string>();
   const ordered = new Map<string, ReadonlySet<string>>();
@@ -86,7 +45,12 @@ export function compileAgentSelections(props: {
     }
     visiting.add(modelName);
     const dependencies = new Set<string>();
-    for (const relatedName of direct.get(modelName)!) {
+    for (const relatedName of selections.get(modelName)!.relatedModels) {
+      if (!selections.has(relatedName)) {
+        throw new Error(
+          `Agent relation on ${modelName} requires a selected ${relatedName} view`,
+        );
+      }
       for (const transitiveName of resolveDependencies(relatedName)) {
         dependencies.add(transitiveName);
       }

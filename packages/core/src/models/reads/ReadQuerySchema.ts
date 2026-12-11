@@ -1,20 +1,13 @@
 import * as Schema from 'effect/Schema';
 
-import { VersionSchema } from '../../declaration/VersionSchema.ts';
+import { ModelSpecSchema } from '../ModelSpecSchema.ts';
 
-/** Model identities, visible column names and declarative read options cross RPC. */
+/** The request binds each model traversed by the read to its portable declaration. */
 export const ReadQuerySchema = Schema.Struct({
   modelName: Schema.NonEmptyString,
   mode: Schema.Literals(['first', 'many']),
   config: Schema.Record(Schema.String, Schema.Unknown),
-  models: Schema.Record(
-    Schema.String,
-    Schema.Struct({
-      modelName: Schema.NonEmptyString,
-      version: VersionSchema,
-      columns: Schema.Array(Schema.NonEmptyString),
-    }),
-  ),
+  models: Schema.Record(Schema.String, ModelSpecSchema),
 });
 export type IReadQuery = typeof ReadQuerySchema.Type;
 

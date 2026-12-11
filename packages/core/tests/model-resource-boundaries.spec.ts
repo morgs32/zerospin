@@ -36,8 +36,8 @@ import {
 import {
   captureProjectionSource,
   captureSelections,
-  prepareReadQuery,
   makeQueryDbVersion,
+  prepareReadQuery,
 } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { modelRef } from '@zerospin/core/models/modelRef';
 import { compileReadQuery } from '@zerospin/core/models/reads/compileReadQuery';
@@ -2286,9 +2286,8 @@ describe('Model rows, resource envelopes and query boundaries', () => {
               models: {
                 ...prepared.request.models,
                 entry: {
-                  modelName: entryV1.modelName,
+                  ...prepared.request.models.entry!,
                   version: 2,
-                  columns: Object.keys(entryV1.table.shape).sort(),
                 },
               },
             },

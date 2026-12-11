@@ -1,6 +1,7 @@
 import { ensureZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
+import { isEqual } from 'es-toolkit';
 
 import type { IDb } from '../../drizzle/types.ts';
 import {
@@ -23,10 +24,15 @@ export const executeQuerySelection = Effect.fn('executeQuerySelection')(
     return yield* Effect.try({
       try: () => {
         const read = prepareReadQuery(selection);
-        const { builtQuery } = compileReadQuery({
+        const { builtQuery, layout } = compileReadQuery({
           models,
           query: read.request,
         });
+        if (!isEqual(read.layout, layout)) {
+          throw new Error(
+            'Owner read layout differs from the authored selection',
+          );
+        }
         const rows = Schema.decodeUnknownSync(
           ReadQueryResultSchema.fields.rows,
         )(
