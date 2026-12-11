@@ -7,6 +7,7 @@ import { makeSystemHarness } from '@zerospin/sdk/testing';
 import * as Effect from 'effect/Effect';
 
 import { reservationsAgentV1 } from '../src/zerospin/agents/reservationsAgentV1.ts';
+import { promotionReservationV1 } from '../src/zerospin/services/promotion/models/promotionReservation/PromotionReservationV1.ts';
 import type { PromotionDecisionSchema } from '../src/zerospin/services/promotion/promotionDecision.ts';
 import { promotionServiceReleaseV1 } from '../src/zerospin/services/promotion/promotionServiceReleaseV1.ts';
 import { shopperSessionDefinition } from '../src/zerospin/shopperSessionDefinition.ts';
@@ -94,12 +95,13 @@ export const systemHarnessExamples = Effect.gen(function* () {
   const db = sdk.makeQueryDbVersion({
     models: promotionServiceReleaseV1.models,
   });
-  const reservation = yield* harness.query(
-    { release: promotionServiceReleaseV1 },
-    db.query.promotionReservation.findFirst({
+  const reservation = yield* harness.systemApi.executeServiceQuery({
+    serviceName: promotionServiceReleaseV1.name,
+    serviceVersion: promotionServiceReleaseV1.version,
+    query: db.findFirst(promotionReservationV1, {
       where: { id: { eq: decision.reservationId } },
     }),
-  );
+  });
   if (reservation !== undefined) {
     expectTypeOf(reservation.expiresAt).toEqualTypeOf<number | null>();
     expectTypeOf(reservation.status).toEqualTypeOf<

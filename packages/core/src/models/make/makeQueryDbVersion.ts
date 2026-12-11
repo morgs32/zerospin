@@ -1,10 +1,10 @@
 import {
-  entityKind,
   fillPlaceholders,
   getColumns,
   is,
   Param,
   Placeholder,
+  sql,
   SQL,
   Table,
   type Column,
@@ -19,18 +19,16 @@ import type {
 } from 'drizzle-orm/relations';
 import { SQLiteAsyncPreparedQuery } from 'drizzle-orm/sqlite-core/async/session';
 import { SQLiteDialect } from 'drizzle-orm/sqlite-core/dialect';
-import {
-  RelationalQueryBuilder,
-  SQLiteRelationalQuery,
-  type SQLiteDBQueryConfigRoot,
-  type SQLiteRelationalQueryHKTBase,
-} from 'drizzle-orm/sqlite-core/query-builders/query';
-import { SQLiteSession } from 'drizzle-orm/sqlite-core/session';
-import { SQLiteTable } from 'drizzle-orm/sqlite-core/table';
+import type { SQLiteDBQueryConfigRoot } from 'drizzle-orm/sqlite-core/query-builders/query';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { isPlainObject, mapValues } from 'es-toolkit';
 
+import type {
+  IContractReadOptions,
+  IContractReadResult,
+  IExactContractReadOptions,
+} from '../../contracts/make/makeContractReadDb.ts';
 import { makeResourceDbConfig } from '../../drizzle/make/makeDbConfig/makeDbConfig.ts';
 import type { IDb, IDbConfig, IResourceDbConfig } from '../../drizzle/types.ts';
 import type { IClaimsSchema } from '../../identity/types.ts';
@@ -42,38 +40,86 @@ import { encodeRowAsResource } from '../encodeRowAsResource.ts';
 import { assertSelectionQueryModels } from '../makeSelection.ts';
 import {
   compileReadQuery,
-  normalizeReadConfig,
+  prepareReadRequest,
+  sqliteReadConfig,
 } from '../reads/compileReadQuery.ts';
-import type { IReadQuery } from '../reads/ReadQuerySchema.ts';
 import type { SelectionDefinitionSchema } from '../SelectionDefinitionSchema.ts';
 import type { ISelectionQuery } from '../SelectionQuerySchema.ts';
 import type { IAnyModels, IInferEncodedResource, IModel } from '../types.ts';
 
-class AuthoringSession extends SQLiteSession {
-  readonly identityEncoders = new Map<Column, Column['mapToDriverValue']>();
+const dialect = new SQLiteDialect({ codecs: durableSQLiteCodecs });
+const queryDb = Symbol.for('@zerospin/core/ReadDescription.queryDb');
+declare const resultType: unique symbol;
+declare const portable: unique symbol;
+
+/** An inert description. The executor supplies storage and decodes the result. */
+class ReadDescription<
+  RESULT = unknown,
+  MODEL extends IModel = IModel,
+  MODE extends 'many' | 'first' = 'many' | 'first',
+  PORTABLE extends boolean = true,
+> {
+  declare readonly [portable]: PORTABLE;
+  declare readonly [resultType]: RESULT;
+  readonly [queryDb]: IAnyQueryDbVersion;
 
   constructor(
-    dialect: SQLiteDialect,
-    readonly models: IAnyModels,
-    readonly config: IDbConfig,
+    db: IAnyQueryDbVersion,
+    readonly model: MODEL,
+    readonly mode: MODE,
+    readonly options: object,
   ) {
-    super(dialect);
-    const capture = (table: unknown) => {
-      if (!is(table, Table)) return;
-      for (const column of Object.values(getColumns(table))) {
-        this.identityEncoders.set(column, column.mapToDriverValue);
-      }
-    };
-    mapValues(config.schema, capture);
-    mapValues(config.relations, relation => capture(relation.table));
-  }
-
-  prepareQuery(): never {
-    throw new Error('Query database definitions cannot execute selections');
+    if (db.models[model.modelName] !== model) {
+      throw new Error(
+        `Read must use the exact declared model for ${model.modelName}`,
+      );
+    }
+    if (!isPlainObject(options)) {
+      throw new Error('Read options must be a plain object');
+    }
+    this.options = Object.freeze({ ...options });
+    this[queryDb] = db;
+    Object.freeze(this);
   }
 }
-export interface IQuerySelectionHKT extends SQLiteRelationalQueryHKTBase {
-  _type: QuerySelection<this['result']>;
+
+export type { ReadDescription };
+
+/** Infer the decoded rows from the same model, cardinality and options used to compile the read. */
+export function describeModelRead<
+  M extends IAnyModels,
+  MODEL extends M[keyof M],
+  MODE extends 'many' | 'first',
+  const Q extends Record<string, unknown>,
+>(
+  db: IAnyQueryDbVersion & { models: M },
+  model: MODEL,
+  mode: MODE,
+  options?: Q,
+) {
+  type IRow = IContractReadResult<M, IModelName<M, MODEL>, Q>;
+  return new ReadDescription<
+    MODE extends 'many' ? IRow[] : IRow | undefined,
+    MODEL,
+    MODE
+  >(db, model, mode, options === undefined ? {} : options);
+}
+
+export type IProjectionDescription<
+  MODEL extends IModel = IModel,
+  PORTABLE extends boolean = boolean,
+> = ReadDescription<MODEL['table']['codec']['Type'][], MODEL, 'many', PORTABLE>;
+
+export function isProjectionDescription(
+  value: unknown,
+): value is IProjectionDescription {
+  return (
+    value instanceof ReadDescription &&
+    value.mode === 'many' &&
+    Object.keys(value.options).every(key =>
+      ['where', 'orderBy', 'limit', 'offset'].includes(key),
+    )
+  );
 }
 
 function validateSelectionFields(
@@ -290,348 +336,268 @@ function describeSelectionBindings(
   });
 }
 
-/** Drizzle query construction is connection-free; only this adapter touches its compiler internals. */
-export class QuerySelection<TResult = unknown> extends SQLiteRelationalQuery<
-  IQuerySelectionHKT,
-  TResult
-> {
-  private readonly queryMode: 'first' | 'many';
-
-  constructor(...args: ConstructorParameters<typeof SQLiteRelationalQuery>) {
-    super(...args);
-    this.queryMode = args[7];
-  }
-
-  prepareRead(binding?: {
+export function prepareReadQuery<RESULT>(
+  description: ReadDescription<RESULT>,
+  binding?: {
     models: IAnyModels;
     physicalTableNames: Readonly<Record<string, string>>;
-  }) {
-    const session = this.session;
-    if (!(session instanceof AuthoringSession)) {
-      throw new Error('Reads must originate from a query database');
-    }
-    const request: IReadQuery = {
-      modelName: this.tableConfig.name,
-      mode: this.queryMode,
-      config: normalizeReadConfig({
-        models: session.models,
-        modelName: this.tableConfig.name,
-        config: this.config,
-      }),
-      models: mapValues(session.models, model => ({
-        modelName: model.modelName,
-        version: model.version,
-        columns: Object.keys(model.table.shape).sort(),
-      })),
-    };
-    const compiled = compileReadQuery({
-      models: binding?.models ?? session.models,
-      query: request,
-      ...(binding === undefined
-        ? {}
-        : { physicalTableNames: binding.physicalTableNames }),
-    });
-    const mapper = this.dialect.mapperGenerators.relationalRows({
-      isFirst: this.queryMode === 'first',
-      parseJson: true,
-      parseJsonIfString: false,
-      rootJsonMappers: false,
-      selection: compiled.selection,
-      arrayModeRoot: true,
-    });
-    return {
-      request,
-      builtQuery: compiled.builtQuery,
-      compilerVersion: compiled.compilerVersion,
-      layout: compiled.layout,
-      mapRows(rows: unknown[][]): TResult {
-        const unavailable = (): never => {
-          throw new Error(
-            'Read result mapping cannot execute a database query',
-          );
-        };
-        return new SQLiteAsyncPreparedQuery<{
-          type: 'sync';
-          run: never;
-          all: TResult;
-          get: never;
-          values: never;
-          execute: TResult;
-        }>(
-          'sync',
-          'all',
-          {
-            all: () => rows,
-            run: unavailable,
-            get: unavailable,
-          },
-          compiled.builtQuery,
-          mapper,
-          'arrays',
-          new NoopLogger(),
-          undefined,
-        ).all();
-      },
-    };
-  }
+  },
+) {
+  const { models, config } = description[queryDb];
+  const { request, relatedModels } = prepareReadRequest({
+    models,
+    relations: config.relations,
+    modelName: description.model.modelName,
+    mode: description.mode,
+    config: description.options,
+  });
+  const compiled = compileReadQuery({
+    models: binding?.models ?? models,
+    query: request,
+    ...(binding === undefined
+      ? {}
+      : { physicalTableNames: binding.physicalTableNames }),
+  });
+  const mapper = dialect.mapperGenerators.relationalRows({
+    isFirst: description.mode === 'first',
+    parseJson: true,
+    parseJsonIfString: false,
+    rootJsonMappers: false,
+    selection: compiled.selection,
+    arrayModeRoot: true,
+  });
+  return {
+    request,
+    relatedModels,
+    builtQuery: compiled.builtQuery,
+    compilerVersion: compiled.compilerVersion,
+    layout: compiled.layout,
+    mapRows(rows: unknown[][]): RESULT {
+      const unavailable = (): never => {
+        throw new Error('Read result mapping cannot execute a database query');
+      };
+      return new SQLiteAsyncPreparedQuery<{
+        type: 'sync';
+        run: never;
+        all: RESULT;
+        get: never;
+        values: never;
+        execute: RESULT;
+      }>(
+        'sync',
+        'all',
+        {
+          all: () => rows,
+          run: unavailable,
+          get: unavailable,
+        },
+        compiled.builtQuery,
+        mapper,
+        'arrays',
+        new NoopLogger(),
+        undefined,
+      ).all();
+    },
+  };
 }
 
-/** Actor and Agent declarations always select complete rows from one declared model. */
-export class ProjectionSelection<
-  MODEL extends IModel = IModel,
-> extends QuerySelection<MODEL['table']['codec']['Type'][]> {
-  static override readonly [entityKind] = 'ZerospinProjectionSelection';
-
-  constructor(
-    dialect: SQLiteDialect,
-    authoring: AuthoringSession,
-    readonly model: MODEL,
-    options: SQLiteDBQueryConfigRoot<'many'> | true,
+function projectionTable(
+  description: IProjectionDescription,
+  db: IAnyQueryDbVersion,
+  key: string,
+) {
+  if (
+    !isProjectionDescription(description) ||
+    description[queryDb] !== db ||
+    description.model !== db.models[key]
   ) {
-    const relation = authoring.config.relations[model.modelName];
-    if (
-      authoring.models[model.modelName] !== model ||
-      !relation ||
-      !is(relation.table, SQLiteTable)
-    ) {
-      throw new Error(
-        `Selection must use the exact declared model for ${model.modelName}`,
-      );
-    }
-    super(
-      'sync',
-      authoring.config.relations,
-      relation.table,
-      relation,
-      dialect,
-      authoring,
-      options,
-      'many',
-      true,
+    throw new Error(
+      `Selection ${key} must query its query database model as complete model rows`,
     );
-    this.validateSelectionShape();
   }
+  const table = db.config.relations[key]!;
+  validateSelectionFields(db.config.relations, table, description.options);
+  return table;
+}
 
-  private validateSelectionShape(): void {
-    if (
-      this.config !== true &&
-      Object.keys(this.config).some(
-        key => !['where', 'orderBy', 'limit', 'offset'].includes(key),
-      )
-    ) {
-      throw new Error(
-        'Selections require complete model rows with only where, orderBy, limit, or offset',
-      );
-    }
-  }
-
-  /** Capture against the query's own canonical model context. */
-  captureOwnSource() {
-    const session = this.session;
-    if (!(session instanceof AuthoringSession)) {
-      throw new Error('Selections must originate from a query database');
-    }
-    return this.capture({
-      db: session,
-      key: this.model.modelName,
-    });
-  }
-
-  private selectionSession(
-    db: Pick<IAnyQueryDbVersion, 'models' | 'config'>,
-    key: string,
-  ) {
-    const session = this.session;
-    if (!(session instanceof AuthoringSession)) {
-      throw new Error('Selections must originate from a query database');
-    }
-    if (
-      this.schema !== db.config.relations ||
-      this.tableConfig !== db.config.relations[key] ||
-      this.model !== db.models[key]
-    ) {
-      throw new Error(`Selection ${key} must query its query database model`);
-    }
-    this.validateSelectionShape();
-    validateSelectionFields(this.schema, this.tableConfig, this.config);
-    return session;
-  }
-
-  /** Prepare an Agent selection using the structured options that will actually execute. */
-  prepareStructuredSelection(props: { db: IAnyQueryDbVersion; key: string }) {
-    const { db, key } = props;
-    const model: IModel = this.model;
-    const session = this.selectionSession(db, key);
-    const read = this.prepareRead();
-    const { config } = read.request;
-    const orderBy = config.orderBy;
-    const definition = captureSelectionDefinition({
-      // Sort priority matters even though selection facts sort record keys.
-      config:
-        typeof orderBy === 'object' && orderBy !== null
-          ? { ...config, orderBy: Object.entries(orderBy) }
-          : config,
-      table: this.tableConfig,
-      relations: this.schema,
-      schema: db.config.schema,
-      identityEncoders: session.identityEncoders,
-      identityFields: [],
-    });
-    return {
-      request: read.request,
-      definition,
-      buildSelection(statement: Query): ISelection {
-        const bindings = describeSelectionBindings(statement.params);
-        const bind = (): Query => ({
-          ...statement,
-          params: statement.params.map(value =>
-            value instanceof Uint8Array ? new Uint8Array(value) : value,
-          ),
-        });
-        return {
-          model,
-          models: db.models,
-          definition,
-          query: { sql: statement.sql, bindings },
-          bind,
-          all(connection) {
-            const rows = connection._.session
-              .prepareQuery(bind(), 'arrays', false, 'all')
-              .all();
-            const mapped = read.mapRows(
-              Schema.decodeUnknownSync(
-                Schema.Array(Schema.Array(Schema.Unknown)),
-              )(rows).map(row => [...row]),
-            );
-            return Schema.decodeUnknownSync(
-              Schema.Array(Schema.toType(model.table.codec)),
-            )(mapped).map(row =>
-              Effect.runSync(encodeRowAsResource(model, row)),
-            );
-          },
-        };
-      },
-    };
-  }
-
-  capture(props: {
-    db: Pick<IAnyQueryDbVersion, 'models' | 'config'>;
-    key: string;
-    identity?: IClaimsSchema;
-  }) {
-    const { db, key, identity } = props;
-    const model: IModel = this.model;
-    const session = this.selectionSession(db, key);
-    const snapshot = snapshotSelectionCallbacks({
-      config: this.config,
-      schema: this.schema,
-      table: this.tableConfig,
-    });
-    const captureQuery = new ProjectionSelection(
-      this.dialect,
-      session,
-      this.model,
-      snapshot.config as typeof this.config,
-    );
-    const { query, builtQuery } = captureQuery._toSQL();
-    const selectionDefinition = captureSelectionDefinition({
-      config: snapshot.config,
-      table: this.tableConfig,
-      relations: this.schema,
-      schema: db.config.schema,
-      identityEncoders: session.identityEncoders,
-      tableAliases: snapshot.aliases,
-      identityFields:
-        identity === undefined ? [] : Object.keys(identity.fields),
-    });
-    const bindings = describeSelectionBindings(builtQuery.params, identity);
-    const compiled: Query = {
-      ...builtQuery,
-      params: builtQuery.params.map(value => {
-        if (is(value, Placeholder)) {
-          return new Placeholder(value['name']);
-        }
-        if (is(value, Param) && is(value.value, Placeholder)) {
-          const trusted = trustedIdentityEncoder({
-            encoder: value.encoder,
-            encoders: session.identityEncoders,
-          });
-          const originalEncoder = value.encoder;
-          const encoder = new Proxy(
-            { mapToDriverValue: trusted },
-            {
-              get(_target, key) {
-                if (key === 'mapToDriverValue') {
-                  return (input: unknown) =>
-                    trusted.call(originalEncoder, input);
-                }
-                return Reflect.get(originalEncoder, key, originalEncoder);
-              },
-              getPrototypeOf() {
-                return Object.getPrototypeOf(originalEncoder);
-              },
-            },
-          );
-          return new Param(
-            new Placeholder(value.value['name']),
-            encoder,
-            value.codec,
-          );
-        }
-        return value instanceof Uint8Array ? new Uint8Array(value) : value;
-      }),
-    };
-    const mapper = this.dialect.mapperGenerators.relationalRows({
-      isFirst: false,
-      parseJson: true,
-      parseJsonIfString: false,
-      rootJsonMappers: false,
-      selection: query.selection,
-      arrayModeRoot: true,
-    });
-    const definition: ISelectionQuery = { sql: compiled.sql, bindings };
-    const bind = (identity: Readonly<Record<string, unknown>>): Query => {
-      for (const binding of bindings) {
-        if (
-          binding.type === 'identity' &&
-          typeof identity[binding.name] !== 'string'
-        ) {
-          throw new Error(`Missing selection parameter ${binding.name}`);
-        }
-      }
+/** Prepare an Agent selection using the structured options that will actually execute. */
+export function prepareStructuredSelection(
+  description: IProjectionDescription<IModel, true>,
+  db: IAnyQueryDbVersion,
+  key: string,
+) {
+  const model = description.model;
+  const table = projectionTable(description, db, key);
+  const read = prepareReadQuery(description);
+  const { config } = read.request;
+  const orderBy = config.orderBy;
+  const definition = captureSelectionDefinition({
+    // Sort priority matters even though selection facts sort record keys.
+    config:
+      typeof orderBy === 'object' && orderBy !== null
+        ? { ...config, orderBy: Object.entries(orderBy) }
+        : config,
+    table,
+    relations: db.config.relations,
+    schema: db.config.schema,
+    identityEncoders: queryDbEncoders.get(db)!,
+    identityFields: [],
+  });
+  return {
+    request: read.request,
+    relatedModels: read.relatedModels,
+    definition,
+    buildSelection(statement: Query): ISelection {
+      const bindings = describeSelectionBindings(statement.params);
+      const bind = (): Query => ({
+        ...statement,
+        params: statement.params.map(value =>
+          value instanceof Uint8Array ? new Uint8Array(value) : value,
+        ),
+      });
       return {
-        ...compiled,
-        params: fillPlaceholders(compiled.params, { ...identity }),
+        model,
+        models: db.models,
+        definition,
+        query: { sql: statement.sql, bindings },
+        bind,
+        all(connection) {
+          const rows = connection._.session
+            .prepareQuery(bind(), 'arrays', false, 'all')
+            .all();
+          const mapped = read.mapRows(
+            Schema.decodeUnknownSync(
+              Schema.Array(Schema.Array(Schema.Unknown)),
+            )(rows).map(row => [...row]),
+          );
+          return Schema.decodeUnknownSync(
+            Schema.Array(Schema.toType(model.table.codec)),
+          )(mapped).map(row => Effect.runSync(encodeRowAsResource(model, row)));
+        },
       };
-    };
-    return {
-      model,
-      models: db.models,
-      definition: selectionDefinition,
-      query: definition,
-      bind,
-      all(db: Pick<IDb, '_'>, identity: Readonly<Record<string, string>>) {
-        const rows = db._.session
-          .prepareQuery(bind(identity), 'arrays', false, 'all', mapper)
-          .all();
-        return Schema.decodeUnknownSync(Schema.Array(Schema.Unknown))(rows).map(
-          row =>
-            Effect.runSync(
-              encodeRowAsResource(
-                model,
-                Schema.decodeUnknownSync(Schema.toType(model.table.codec))(row),
-              ),
-            ),
+    },
+  };
+}
+
+/** Identity placeholders are bound only within their declaring Actor. */
+export function captureProjectionSource(
+  description: IProjectionDescription,
+  db = description[queryDb],
+  key = description.model.modelName,
+  identity?: IClaimsSchema,
+) {
+  const model = description.model;
+  const table = projectionTable(description, db, key);
+  const snapshot = snapshotSelectionCallbacks({
+    config: description.options,
+    schema: db.config.relations,
+    table,
+  });
+  const query = dialect.buildRelationalQuery({
+    schema: db.config.relations,
+    table: table.table,
+    tableConfig: table,
+    queryConfig: sqliteReadConfig(
+      snapshot.config as typeof description.options,
+    ),
+    mode: 'many',
+    jsonb: sql`json`,
+  });
+  const builtQuery = dialect.sqlToQuery(query.sql);
+  const selectionDefinition = captureSelectionDefinition({
+    config: snapshot.config,
+    table,
+    relations: db.config.relations,
+    schema: db.config.schema,
+    identityEncoders: queryDbEncoders.get(db)!,
+    tableAliases: snapshot.aliases,
+    identityFields: identity === undefined ? [] : Object.keys(identity.fields),
+  });
+  const bindings = describeSelectionBindings(builtQuery.params, identity);
+  const compiled: Query = {
+    ...builtQuery,
+    params: builtQuery.params.map(value => {
+      if (is(value, Placeholder)) {
+        return new Placeholder(value['name']);
+      }
+      if (is(value, Param) && is(value.value, Placeholder)) {
+        const trusted = trustedIdentityEncoder({
+          encoder: value.encoder,
+          encoders: queryDbEncoders.get(db)!,
+        });
+        const originalEncoder = value.encoder;
+        const encoder = new Proxy(
+          { mapToDriverValue: trusted },
+          {
+            get(_target, key) {
+              if (key === 'mapToDriverValue') {
+                return (input: unknown) => trusted.call(originalEncoder, input);
+              }
+              return Reflect.get(originalEncoder, key, originalEncoder);
+            },
+            getPrototypeOf() {
+              return Object.getPrototypeOf(originalEncoder);
+            },
+          },
         );
-      },
+        return new Param(
+          new Placeholder(value.value['name']),
+          encoder,
+          value.codec,
+        );
+      }
+      return value instanceof Uint8Array ? new Uint8Array(value) : value;
+    }),
+  };
+  const mapper = dialect.mapperGenerators.relationalRows({
+    isFirst: false,
+    parseJson: true,
+    parseJsonIfString: false,
+    rootJsonMappers: false,
+    selection: query.selection,
+    arrayModeRoot: true,
+  });
+  const definition: ISelectionQuery = { sql: compiled.sql, bindings };
+  const bind = (identity: Readonly<Record<string, unknown>>): Query => {
+    for (const binding of bindings) {
+      if (
+        binding.type === 'identity' &&
+        typeof identity[binding.name] !== 'string'
+      ) {
+        throw new Error(`Missing selection parameter ${binding.name}`);
+      }
+    }
+    return {
+      ...compiled,
+      params: fillPlaceholders(compiled.params, { ...identity }),
     };
-  }
+  };
+  return {
+    model,
+    models: db.models,
+    definition: selectionDefinition,
+    query: definition,
+    bind,
+    all(db: Pick<IDb, '_'>, identity: Readonly<Record<string, string>>) {
+      const rows = db._.session
+        .prepareQuery(bind(identity), 'arrays', false, 'all', mapper)
+        .all();
+      return Schema.decodeUnknownSync(Schema.Array(Schema.Unknown))(rows).map(
+        row =>
+          Effect.runSync(
+            encodeRowAsResource(
+              model,
+              Schema.decodeUnknownSync(Schema.toType(model.table.codec))(row),
+            ),
+          ),
+      );
+    },
+  };
 }
 
 export type IAnyQueryDbVersion = Readonly<{
   models: IAnyModels;
   config: IDbConfig;
-  query: Readonly<Record<string, unknown>>;
 }>;
 
 type IProjectionOptions<
@@ -650,88 +616,110 @@ type IProjectionOptions<
   extras?: never;
 };
 
+type IModelName<
+  M extends IAnyModels,
+  MODEL extends IModel,
+> = MODEL['modelName'] & keyof M & string;
+type IReadShapeOptions<Q> = Q extends unknown
+  ? Extract<'columns' | 'with', keyof Q>
+  : never;
+type IPortableOptions<
+  M extends IAnyModels,
+  MODEL extends M[keyof M],
+  Q,
+> = IContractReadOptions<M, IModelName<M, MODEL>> &
+  IExactContractReadOptions<M, IModelName<M, MODEL>, Q>;
+
+type IFindRead<M extends IAnyModels, MODE extends 'first' | 'many'> = <
+  MODEL extends M[keyof M],
+  const Q extends Record<string, unknown> = {},
+>(
+  model: MODEL,
+  // Infer the literal first. Contextually intersecting recursive field filters
+  // while inferring a nested AND/OR array expands a combinatorial union.
+  options?: Q &
+    (NoInfer<Q> extends IPortableOptions<M, MODEL, Q>
+      ? unknown
+      : IPortableOptions<M, MODEL, Q>),
+) => [IReadShapeOptions<Q>] extends [never]
+  ? MODE extends 'many'
+    ? IProjectionDescription<MODEL, true>
+    : ReadDescription<MODEL['table']['codec']['Type'] | undefined>
+  : ReadDescription<
+      MODE extends 'many'
+        ? IContractReadResult<M, IModelName<M, MODEL>, Q>[]
+        : IContractReadResult<M, IModelName<M, MODEL>, Q> | undefined
+    >;
+
 export type IQueryDbVersion<M extends IAnyModels = IAnyModels> = Readonly<{
-  findMany<MODEL extends M[keyof M]>(
+  findMany: (<
+    MODEL extends M[keyof M],
+    const Q extends IProjectionOptions<M, IModelName<M, NoInfer<MODEL>>> = {},
+  >(
     model: MODEL,
-    options?: IProjectionOptions<
-      M,
-      NoInfer<MODEL['modelName']> & keyof M & string
-    >,
-  ): ProjectionSelection<MODEL>;
+    options?: Q &
+      IProjectionOptions<M, IModelName<M, NoInfer<MODEL>>> &
+      Record<
+        Exclude<keyof Q, keyof IProjectionOptions<M, IModelName<M, MODEL>>>,
+        never
+      >,
+  ) => IProjectionDescription<
+    MODEL,
+    Q extends IPortableOptions<M, MODEL, Q> ? true : false
+  >) &
+    IFindRead<M, 'many'>;
+  findFirst: IFindRead<M, 'first'>;
   models: M;
   config: IResourceDbConfig<M, Record<never, never>>;
-  query: {
-    [K in keyof IResourceDbConfig<
-      M,
-      Record<never, never>
-    >['relations']]: RelationalQueryBuilder<
-      'sync',
-      IResourceDbConfig<M, Record<never, never>>['relations'],
-      IResourceDbConfig<M, Record<never, never>>['relations'][K],
-      IQuerySelectionHKT
-    >;
-  };
 }>;
 
 export const QueryDbSchema = Schema.declare(
   (value: unknown): value is IAnyQueryDbVersion =>
-    typeof value === 'object' && value !== null && actorDbs.has(value),
+    typeof value === 'object' && value !== null && queryDbEncoders.has(value),
 );
-const actorDbs = new WeakSet<object>();
+const queryDbEncoders = new WeakMap<
+  object,
+  ReadonlyMap<Column, Column['mapToDriverValue']>
+>();
 
 export function makeQueryDbVersion<const M extends IAnyModels>(props: {
   models: M;
-}) {
+}): IQueryDbVersion<M> {
   const { models: declaredModels } = props;
   const models = Object.freeze({ ...declaredModels });
-  for (const name of Object.keys(models)) {
-    if (['models', 'config', 'query'].includes(name)) {
-      throw new Error(`Query database model name ${name} is reserved`);
-    }
-  }
   const config = makeResourceDbConfig({ models });
-  const dialect = new SQLiteDialect({ codecs: durableSQLiteCodecs });
-  const session = new AuthoringSession(dialect, models, config);
-  const query = mapValues(
-    config.relations,
-    relation =>
-      new RelationalQueryBuilder(
-        'sync',
-        config.relations,
-        relation.table,
-        relation,
-        dialect,
-        session,
-        true,
-        QuerySelection,
-      ),
-  );
+  const encoders = new Map<Column, Column['mapToDriverValue']>();
+  const captureEncoders = (table: unknown) => {
+    if (is(table, Table)) {
+      for (const column of Object.values(getColumns(table))) {
+        encoders.set(column, column.mapToDriverValue);
+      }
+    }
+  };
+  mapValues(config.schema, captureEncoders);
+  mapValues(config.relations, relation => captureEncoders(relation.table));
   const db = {
     models,
     config,
-    query,
-    findMany(model: IModel, options?: SQLiteDBQueryConfigRoot<'many'>) {
-      if (options !== undefined && !isPlainObject(options)) {
-        throw new Error('Projection options must be a plain object');
-      }
-      return new ProjectionSelection(
-        dialect,
-        session,
-        model,
-        options === undefined ? true : options,
-      );
+    findMany(model: M[keyof M], options: SQLiteDBQueryConfigRoot<'many'> = {}) {
+      return describeModelRead(db, model, 'many', options);
+    },
+    findFirst(model: M[keyof M], options: SQLiteDBQueryConfigRoot<'one'> = {}) {
+      return describeModelRead(db, model, 'first', options);
     },
   };
-  actorDbs.add(db);
+  queryDbEncoders.set(db, encoders);
   return Schema.decodeUnknownSync(
     Schema.declare<IQueryDbVersion<M>>(
       (value): value is IQueryDbVersion<M> =>
-        typeof value === 'object' && value !== null && actorDbs.has(value),
+        typeof value === 'object' &&
+        value !== null &&
+        queryDbEncoders.has(value),
     ),
   )(db);
 }
 
-export type IQuerySelections = Readonly<Record<string, ProjectionSelection>>;
+export type IQuerySelections = Readonly<Record<string, IProjectionDescription>>;
 export type ICapturedSelections<
   MODELS extends IAnyModels,
   SELECTIONS extends IQuerySelections,
@@ -780,10 +768,7 @@ export function captureSelections<
 ) {
   const declaredSelections: IQuerySelections = selections;
   const captured = mapValues(declaredSelections, (query, key) => {
-    if (
-      !(query instanceof ProjectionSelection) ||
-      db.models[key] === undefined
-    ) {
+    if (!isProjectionDescription(query) || db.models[key] === undefined) {
       throw new Error(`Invalid query selection ${key}`);
     }
     // Inheritance denotes the already captured declaration, not live options.
@@ -792,11 +777,7 @@ export function captureSelections<
       assertSelectionQueryModels({ selection: previous, models: db.models });
       return previous;
     }
-    return query.capture({
-      db,
-      key,
-      ...(identity === undefined ? {} : { identity }),
-    });
+    return captureProjectionSource(query, db, key, identity);
   });
   return Schema.decodeUnknownSync(
     Schema.declare<

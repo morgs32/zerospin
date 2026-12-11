@@ -1,41 +1,33 @@
 import type { IAnyError } from '@zerospin/error';
 import type { Effect } from 'effect';
 
+import type { IAggregateSessionDefinition } from '../../aggregateSession/types.ts';
 import type {
   IAggregateCommand,
-  IContractRelease,
   IContractFailure,
+  IContractRelease,
   IInferContractResult,
   IServiceCommand,
 } from '../../contracts/types.ts';
-import type { QuerySelection } from '../../models/make/makeQueryDbVersion.ts';
 import type { ISystem } from '../../system/types.ts';
 import type { ISystemApi } from '../../systemApi/ISystemApi.ts';
+
+import type {
+  IHarnessAggregateSession,
+  IOpenHarnessAggregateSessionProps,
+} from './harnessAggregateSession.ts';
 
 export type ISystemHarnessCommand = IAggregateCommand | IServiceCommand;
 
 export type ISystemHarnessApi = Pick<
   ISystemApi,
-  'executeServiceCommand' | 'executeServiceQuery'
+  'executeAggregateQuery' | 'executeServiceQuery'
 >;
 
-type IRegisteredAggregateRelease<SYSTEM extends ISystem> = {
-  [NAME in keyof SYSTEM['aggregates']]: SYSTEM['aggregates'][NAME]['releases'][keyof SYSTEM['aggregates'][NAME]['releases']];
-}[keyof SYSTEM['aggregates']];
-
-type IRegisteredServiceRelease<SYSTEM extends ISystem> = {
-  [NAME in keyof SYSTEM['services']]: SYSTEM['services'][NAME]['releases'][keyof SYSTEM['services'][NAME]['releases']];
-}[keyof SYSTEM['services']];
-
-export type ISystemHarnessOwner<SYSTEM extends ISystem> =
-  | Readonly<{
-      release: IRegisteredAggregateRelease<SYSTEM>;
-      aggregateId: string;
-    }>
-  | Readonly<{
-      release: IRegisteredServiceRelease<SYSTEM>;
-      aggregateId?: never;
-    }>;
+export type ISystemHarnessApplicationApi = Pick<
+  ISystemApi,
+  'executeServiceCommand' | 'executeServiceQuery'
+>;
 
 type IReleaseResult<
   RELEASE,
@@ -103,9 +95,9 @@ export interface ISystemHarness<SYSTEM extends ISystem> {
   push<COMMAND extends ISystemHarnessCommand>(
     command: COMMAND,
   ): Effect.Effect<ISystemHarnessResult<SYSTEM, COMMAND>, IContractFailure>;
+  openAggregateSession<D extends IAggregateSessionDefinition>(
+    props: IOpenHarnessAggregateSessionProps<D>,
+  ): Effect.Effect<IHarnessAggregateSession<D['contracts']>, IAnyError>;
   flush(): Effect.Effect<void, IAnyError>;
-  query<A>(
-    owner: ISystemHarnessOwner<SYSTEM>,
-    selection: QuerySelection<A>,
-  ): Effect.Effect<A, IAnyError>;
+  readonly systemApi: ISystemHarnessApi;
 }

@@ -14,7 +14,7 @@ as soon as evaluation returns.
 Use `makeSystemHarness` from `@zerospin/sdk/testing` in your application's Node
 tests when the assertion depends on what a registered command writes or what
 its follow-up work does. In Tic-Tac-Toe, `harness.push(...)` plays X and
-`harness.query(...)` reads the updated board from disposable SQLite. Calling
+`harness.systemApi.executeAggregateQuery(...)` reads the updated board from disposable SQLite. Calling
 `harness.flush()` runs the computer move with a test provider that chooses the
 center square. A second query sees both moves. Both tests live with the
 [Tic-Tac-Toe example](https://github.com/morgs32/zerospin/blob/main/examples/tic-tac-toe/tests/computer-move.spec.ts).
@@ -22,7 +22,7 @@ center square. A second query sees both moves. Both tests live with the
 ## Execute a command and query its owner
 
 This example uses Shopping's existing `system` and Promotion Service release.
-Resolve the two local imports from the Shopping source directory:
+Resolve the local imports from the Shopping source directory:
 
 ```ts
 import * as sdk from '@zerospin/sdk';
@@ -30,6 +30,7 @@ import { makeSystemHarness } from '@zerospin/sdk/testing';
 import { Effect } from 'effect';
 import { TestClock } from 'effect/testing';
 import { system } from './zerospin/system';
+import { promotionReservationV1 } from './zerospin/services/promotion/models/promotionReservation/PromotionReservationV1';
 import { promotionServiceReleaseV1 } from './zerospin/services/promotion/promotionServiceReleaseV1';
 
 const reservation = await Effect.runPromise(
@@ -57,12 +58,13 @@ const reservation = await Effect.runPromise(
     yield* TestClock.adjust('10 minutes');
     yield* harness.flush();
 
-    return yield* harness.query(
-      { release: promotionServiceReleaseV1 },
-      db.query.promotionReservation.findFirst({
+    return yield* harness.systemApi.executeServiceQuery({
+      serviceName: promotionServiceReleaseV1.name,
+      serviceVersion: promotionServiceReleaseV1.version,
+      query: db.findFirst(promotionReservationV1, {
         where: { id: { eq: 'prv_one' } },
       }),
-    );
+    });
   }).pipe(
     Effect.scoped,
     Effect.provide(TestClock.layer()),
@@ -88,28 +90,77 @@ canonical reads restricted by the contract's declared models. Direct external
 commands are refused; exercise their continuations through emitted work and
 `flush()`. Authentication and distributed admission need their runtime checks.
 
-`query(owner, selection)` accepts the exact registered release and an existing
-typed `QuerySelection`. Service reads need only `{ release }`. Aggregate reads
-also require the Aggregate instance:
+Pass a model read description to `harness.systemApi.executeServiceQuery` with
+the Service name and version. For an Aggregate, pass its name, version and ID
+to `harness.systemApi.executeAggregateQuery`. Both methods read committed
+model rows, including rows outside an Actor's selections. Reading leaves
+queued work pending until the test calls `flush()`.
 
 ```ts
+import { purchaseV1 } from './zerospin/aggregates/user/models/purchase/PurchaseV1';
+
 const userDb = sdk.makeQueryDbVersion({
   models: userAggregateReleaseV1.models,
 });
-const purchase =
-  yield *
-  harness.query(
-    { release: userAggregateReleaseV1, aggregateId: 'user_one' },
-    userDb.query.purchase.findFirst({
-      where: { id: { eq: 'pur_one' } },
-    }),
-  );
+const purchase = yield* harness.systemApi.executeAggregateQuery({
+  aggregateName: userAggregateReleaseV1.name,
+  aggregateVersion: userAggregateReleaseV1.version,
+  aggregateId: 'user_one',
+  query: userDb.findFirst(purchaseV1, {
+    where: { id: { eq: 'pur_one' } },
+  }),
+});
 ```
 
 Here `userAggregateReleaseV1` is Shopping's
 [registered User release](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/aggregates/user/userAggregateReleaseV1.ts).
 Query rows contain authored attributes and `id`, `createdAt` and `updatedAt`;
 complete resource envelope identity is described in [models and IDs](/handbook/models-and-ids).
+
+## Await a command from an Aggregate Actor session
+
+Use the app's session definition and an authenticated claims fixture. The harness
+opens the addressed Aggregate release, checks the Actor's grants, and runs its
+authorizer with the supplied identity.
+
+```ts
+import { executeAggregateSessionCommand } from '@zerospin/sdk/testing';
+import { cartV1 } from './zerospin/aggregates/user/models/cart/CartV1';
+import { userAggregateReleaseV3 } from './zerospin/aggregates/user/userAggregateReleaseV3';
+import { shopperSessionDefinition } from './zerospin/shopperSessionDefinition';
+
+const aggregateId = 'user_one';
+const session = yield* harness.openAggregateSession({
+  definition: shopperSessionDefinition,
+  aggregateId,
+  claims: { userId: aggregateId, aggregateId },
+});
+const outcome = yield* executeAggregateSessionCommand({
+  session,
+  contractName: 'addToCart',
+  payload: {
+    newCartId: 'crt_one',
+    newCartItemId: 'cit_one',
+    product: { id: 'prd_one', name: 'T-shirt', price: 2000 },
+    quantity: 2,
+  },
+});
+
+const release = userAggregateReleaseV3;
+const db = sdk.makeQueryDbVersion({ models: release.models });
+const cart = yield* harness.systemApi.executeAggregateQuery({
+  aggregateName: release.name,
+  aggregateVersion: release.version,
+  aggregateId,
+  query: db.findFirst(cartV1, { where: { id: { eq: 'crt_one' } }, with: { items: true } }),
+});
+```
+
+On `outcome.result._tag === 'Success'`, the addressed Aggregate's model
+changes are committed and immediately readable. An authored business rejection
+returns an `outcome` with `result._tag === 'Failure'`. Admission refusals fail
+the Effect. Call `flush()` separately when the test needs the effects of
+emitted commands, external work, or due Agent wakes.
 
 ## Control time and external services
 
@@ -139,9 +190,8 @@ const harness =
 
 Import `Layer` from `effect` and the application services from their defining
 modules. Read [Shopping's existing harness scenarios](https://github.com/morgs32/zerospin/blob/main/examples/shopping/tests/system.spec.ts)
-for the complete setup. The Layer factory receives
-`executeServiceCommand(release, { id, contractName, payload })` and
-`executeServiceQuery`. The command method accepts only the exact registered
+for the complete setup. The Layer factory receives `executeServiceQuery` and
+`executeServiceCommand(release, { contractName, payload })`. The command method accepts only the exact registered
 release's `system` grants and returns
 `outcome: { result: Success | Failure, finalizedAt }` directly; business Failure
 remains outcome data. It uses the same typed preparation as the administrative

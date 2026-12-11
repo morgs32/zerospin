@@ -248,7 +248,7 @@ The harness assumes distributed admission, delivery and persistence work. Its
 local outcomes and command cache establish no durable Chain history,
 recovery, browser replication or authentication result.
 
-- [`makeSystemHarness.ts`](../packages/core/src/testing/systemHarness/makeSystemHarness.ts) — provides `push`, `flush` and typed `query`.
+- [`makeSystemHarness.ts`](../packages/core/src/testing/systemHarness/makeSystemHarness.ts) — provides `push`, `flush` and committed Aggregate and Service reads on `systemApi`.
 - [`system.spec.ts`](../examples/shopping/tests/system.spec.ts) — exercises Shopping through visible SDK commands and expected business results.
 
 ## shape

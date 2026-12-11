@@ -396,7 +396,10 @@ const fixturePlacements: Readonly<
     releases: aggregateTimeReleases,
     runner: aggregateTimeRelease(6).release,
   },
-  'service-queries': { releases: [queryRelease], runner: queryRelease.release },
+  'service-queries': {
+    releases: publicationReleases,
+    runner: queryRelease.release,
+  },
   'alarm-registries': {
     releases: [alarmDispatcher],
     runner: alarmDispatcher.release,
@@ -1314,6 +1317,10 @@ async function makeFixturePlacement(
         systemName,
       ),
     );
+  }
+  if (project === 'service-queries') {
+    // The test hosts a native SystemApi on release 1 and reads both owner releases.
+    Object.assign(options.serviceBindings, ownerBindings);
   }
   if (project === 'service-replay') {
     const parallelWorker =

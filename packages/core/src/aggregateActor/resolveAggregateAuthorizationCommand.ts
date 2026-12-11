@@ -1,0 +1,62 @@
+import { makeZerospinError, mapParseError } from '@zerospin/error';
+import * as Effect from 'effect/Effect';
+import * as Schema from 'effect/Schema';
+
+import type { IAnyAggregateRelease } from '../aggregate/types.ts';
+import { getOperationLeaves } from '../contracts/operationSchema.ts';
+import type { ICommand } from '../contracts/types.ts';
+import { VersionSchema } from '../declaration/VersionSchema.ts';
+import { getByKeyOrThrow } from '../utils/getByKeyOrThrow.ts';
+
+export const resolveAggregateAuthorizationCommand = Effect.fn(
+  'resolveAggregateAuthorizationCommand',
+)(function* ({
+  aggregateRelease,
+  requested,
+}: {
+  aggregateRelease: IAnyAggregateRelease;
+  requested: Omit<ICommand, 'id'>;
+}) {
+  const command = yield* Schema.decodeUnknownEffect(
+    Schema.Struct({
+      commandName: Schema.String,
+      contractVersion: VersionSchema,
+      payload: Schema.Unknown,
+    }),
+  )(requested, { onExcessProperty: 'error' }).pipe(
+    mapParseError({
+      code: 'authorization-command-invalid',
+      prefix: 'Invalid authorization command',
+    }),
+  );
+  const contract = yield* getByKeyOrThrow({
+    record: aggregateRelease.system,
+    key: command.commandName,
+    recordKind: 'aggregate System grants',
+  });
+  if (contract.version !== command.contractVersion) {
+    return yield* makeZerospinError({
+      code: 'authorization-command-invalid',
+      message: `Contract ${command.commandName}@${command.contractVersion} is not registered on this release`,
+    });
+  }
+  if (contract.external !== undefined) {
+    return yield* makeZerospinError('authorization-command-external');
+  }
+  if (
+    contract.claims !== undefined ||
+    getOperationLeaves(contract.operations).some(
+      operation =>
+        operation.operationName === 'external' &&
+        (aggregateRelease.external[operation.contractName]?.version !==
+          operation.contractVersion ||
+          aggregateRelease.external[operation.contractName]?.external
+            ?.definition.externalOperation !== operation ||
+          aggregateRelease.external[operation.contractName]?.claims !==
+            undefined),
+    )
+  ) {
+    return yield* makeZerospinError('authorization-command-claims-required');
+  }
+  return { command, contract };
+});

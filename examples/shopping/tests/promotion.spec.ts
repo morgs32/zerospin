@@ -8,8 +8,11 @@ import * as Exit from 'effect/Exit';
 import * as TestClock from 'effect/testing/TestClock';
 
 import { openTestDb } from '../../../tests/support/openTestDb.ts';
+import { cartV1 } from '../src/zerospin/aggregates/user/models/cart/CartV1.ts';
+import { purchaseV1 } from '../src/zerospin/aggregates/user/models/purchase/PurchaseV1.ts';
 import { userAggregateReleaseV1 } from '../src/zerospin/aggregates/user/userAggregateReleaseV1.ts';
 import { shopperActorV1 } from '../src/zerospin/services/promotion/actors/shopperActorV1.ts';
+import { promotionReservationV1 } from '../src/zerospin/services/promotion/models/promotionReservation/PromotionReservationV1.ts';
 import { promotionServiceReleaseV1 } from '../src/zerospin/services/promotion/promotionServiceReleaseV1.ts';
 import { system } from '../src/zerospin/system.ts';
 
@@ -124,12 +127,13 @@ describe('Shopping promotion reservations', () => {
           reservationId: 'prv_one',
           purchaseId: null,
         });
-        const beforeDelivery = yield* harness.query(
-          { release: promotionServiceReleaseV1 },
-          promotionDb.query.promotionReservation.findFirst({
+        const beforeDelivery = yield* harness.systemApi.executeServiceQuery({
+          serviceName: promotionServiceReleaseV1.name,
+          serviceVersion: promotionServiceReleaseV1.version,
+          query: promotionDb.findFirst(promotionReservationV1, {
             where: { id: { eq: 'prv_one' } },
           }),
-        );
+        });
         expect(beforeDelivery).toBeUndefined();
 
         // Deliver Remove's release before draining Apply's queued reserve.
@@ -176,20 +180,25 @@ describe('Shopping promotion reservations', () => {
           code: 'promotion-conflict',
         });
 
-        const reservation = yield* harness.query(
-          { release: promotionServiceReleaseV1 },
-          promotionDb.query.promotionReservation.findFirst({
+        const reservation = yield* harness.systemApi.executeServiceQuery({
+          serviceName: promotionServiceReleaseV1.name,
+          serviceVersion: promotionServiceReleaseV1.version,
+          query: promotionDb.findFirst(promotionReservationV1, {
             where: { id: { eq: 'prv_one' } },
           }),
-        );
-        const cart = yield* harness.query(
-          { release: userAggregateReleaseV1, aggregateId: 'user_one' },
-          userDb.query.cart.findFirst({ where: { id: { eq: 'crt_one' } } }),
-        );
-        const purchases = yield* harness.query(
-          { release: userAggregateReleaseV1, aggregateId: 'user_one' },
-          userDb.query.purchase.findMany({}),
-        );
+        });
+        const cart = yield* harness.systemApi.executeAggregateQuery({
+          aggregateName: userAggregateReleaseV1.name,
+          aggregateVersion: userAggregateReleaseV1.version,
+          aggregateId: 'user_one',
+          query: userDb.findFirst(cartV1, { where: { id: { eq: 'crt_one' } } }),
+        });
+        const purchases = yield* harness.systemApi.executeAggregateQuery({
+          aggregateName: userAggregateReleaseV1.name,
+          aggregateVersion: userAggregateReleaseV1.version,
+          aggregateId: 'user_one',
+          query: userDb.findMany(purchaseV1),
+        });
         expect(reservation).toMatchObject({
           status: 'released',
           purchaseId: null,
@@ -256,12 +265,15 @@ describe('Shopping promotion reservations', () => {
             },
           } as const);
         }
-        const holds = yield* harness.query(
-          { release: promotionServiceReleaseV1 },
-          db.query.promotionReservation.findMany({
+        const holds = yield* harness.systemApi.executeServiceQuery({
+          serviceName: promotionServiceReleaseV1.name,
+          serviceVersion: promotionServiceReleaseV1.version,
+          query: db.findMany(promotionReservationV1, {
             where: { status: { eq: 'reserved' } },
           }),
-        );
+        });
+        // A shopper's projection filters on userId. This Service read includes every shopper.
+        expect(new Set(holds.map(hold => hold.aggregateId)).size).toBe(100);
         expect(holds).toHaveLength(100);
 
         yield* harness.push({
@@ -384,10 +396,11 @@ describe('Shopping promotion reservations', () => {
 
         yield* TestClock.adjust('10 minutes');
         yield* harness.flush();
-        const reservations = yield* harness.query(
-          { release: promotionServiceReleaseV1 },
-          db.query.promotionReservation.findMany({}),
-        );
+        const reservations = yield* harness.systemApi.executeServiceQuery({
+          serviceName: promotionServiceReleaseV1.name,
+          serviceVersion: promotionServiceReleaseV1.version,
+          query: db.findMany(promotionReservationV1),
+        });
         expect(reservations.filter(row => row.status === 'reserved')).toEqual(
           [],
         );

@@ -1,11 +1,7 @@
 import { makeZerospinError } from '@zerospin/error';
 import { isAttributeDescriptor } from '@zerospin/shapes';
 import type { AnyRelation } from 'drizzle-orm';
-import type {
-  BuildQueryResult,
-  DBQueryConfig,
-  EmptyFilter,
-} from 'drizzle-orm/relations';
+import type { BuildQueryResult, DBQueryConfig } from 'drizzle-orm/relations';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { mapValues } from 'es-toolkit';
@@ -46,19 +42,26 @@ type IScopedRelation<
 }
   ? T & keyof M & string
   : never;
-type IObjectWhere<M extends IReadModels, K extends keyof M & string> = Omit<
-  Exclude<
-    NonNullable<
-      DBQueryConfig<
-        'many',
-        IContractReadRelations<M>,
-        IContractReadRelations<M>[K]
-      >['where']
-    >,
-    EmptyFilter
-  >,
-  'RAW' | 'AND' | 'OR' | 'NOT' | keyof IContractReadRelations<M>[K]['relations']
-> & {
+type IFieldFilter<V> =
+  | Extract<V, string | number | bigint | boolean | null>
+  | ({
+      [OP in 'eq' | 'ne' | 'gt' | 'gte' | 'lt' | 'lte']?: V;
+    } & {
+      in?: V[];
+      notIn?: V[];
+      like?: string;
+      notLike?: string;
+      isNull?: true;
+      isNotNull?: true;
+      NOT?: IFieldFilter<V>;
+      AND?: IFieldFilter<V>[];
+      OR?: IFieldFilter<V>[];
+    });
+type IObjectWhere<M extends IReadModels, K extends keyof M & string> = {
+  [F in keyof M[K]['table']['codec']['Type']]?: IFieldFilter<
+    M[K]['table']['codec']['Type'][F]
+  >;
+} & {
   RAW?: never;
   AND?: IObjectWhere<M, K>[];
   OR?: IObjectWhere<M, K>[];
@@ -78,9 +81,11 @@ export type IContractReadOptions<
       IContractReadRelations<M>,
       IContractReadRelations<M>[K]
     >,
-    'where' | 'with' | 'extras' | 'orderBy'
+    'where' | 'with' | 'extras' | 'orderBy' | 'limit' | 'offset'
   >
 > & {
+  limit?: number;
+  offset?: number;
   extras?: never;
   where?: IObjectWhere<M, K>;
   orderBy?: Exclude<
@@ -99,6 +104,19 @@ export type IContractReadOptions<
           | IContractReadOptions<M, IScopedRelation<M, K, N>>;
       };
 };
+type IExactFieldFilter<Q> = Q extends object
+  ? {
+      [N in keyof Q]: N extends 'AND' | 'OR'
+        ? Q[N] extends readonly (infer B)[]
+          ? IExactFieldFilter<B>[]
+          : never
+        : N extends 'NOT'
+          ? IExactFieldFilter<Q[N]>
+          : N extends keyof Extract<IFieldFilter<never>, object>
+            ? Q[N]
+            : never;
+    }
+  : Q;
 type IExactWhere<M extends IReadModels, K extends keyof M & string, Q> = {
   [N in keyof Q]: N extends keyof IObjectWhere<M, K>
     ? N extends 'AND' | 'OR'
@@ -111,7 +129,7 @@ type IExactWhere<M extends IReadModels, K extends keyof M & string, Q> = {
           ? Q[N] extends boolean
             ? Q[N]
             : IExactWhere<M, IScopedRelation<M, K, N>, Q[N]>
-          : Q[N]
+          : IExactFieldFilter<Q[N]>
     : never;
 };
 export type IExactContractReadOptions<

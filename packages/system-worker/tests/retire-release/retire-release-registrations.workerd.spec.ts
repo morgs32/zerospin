@@ -1,4 +1,7 @@
-import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
+import {
+  makeQueryDbVersion,
+  prepareReadQuery,
+} from '@zerospin/core/models/make/makeQueryDbVersion';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { getAggregateVersionRepo } from '@zerospin/system-worker/AggregateVersionRepo/getAggregateVersionRepo';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
@@ -9,6 +12,7 @@ import { expect, it, vi } from 'vitest';
 
 import { SystemRepo } from '../../src/SystemRepo/SystemRepo.ts';
 import { listPinnedOwnerReleases } from '../../src/workerConfiguration/workerConfiguration.ts';
+import { reservationV1 } from '../declarations/models/reservationV1.ts';
 
 import { system } from './system.ts';
 
@@ -43,11 +47,10 @@ it('rejects the first Aggregate read and admission when retirement commits befor
     contractVersion: 1,
     payload: '{}',
   } as const;
-  const query = makeQueryDbVersion({
+  const db = makeQueryDbVersion({
     models: system.aggregates.account.releases[1].models,
-  })
-    .query.reservation.findMany({})
-    .prepareRead().request;
+  });
+  const query = prepareReadQuery(db.findMany(reservationV1)).request;
 
   const grant = Promise.withResolvers<void>();
   const register = SystemRepo.prototype.registerReleaseUse;

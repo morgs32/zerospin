@@ -1,6 +1,7 @@
 import {
   makeAgentCommandRef,
   makeAggregateAgentRelease,
+  type IAggregateAgentRelease,
 } from '@zerospin/browser';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
@@ -172,7 +173,7 @@ const editItem = makeAggregateContractRelease(
   },
 );
 const db = makeQueryDbVersion({ models: { item, flag } });
-export const positiveItems = makeAggregateAgentRelease({
+export const positiveItems: IAggregateAgentRelease = makeAggregateAgentRelease({
   agentName: 'positive-items',
   agentVersion: 1,
   aggregateName: 'fixture',

@@ -34,11 +34,14 @@ import {
   upgradeModelVersion,
 } from '@zerospin/core/models/make/makeModelVersion';
 import {
+  captureProjectionSource,
   captureSelections,
   makeQueryDbVersion,
+  prepareReadQuery,
 } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { modelRef } from '@zerospin/core/models/modelRef';
 import { compileReadQuery } from '@zerospin/core/models/reads/compileReadQuery';
+import { executeQuerySelection } from '@zerospin/core/models/reads/executeQuerySelection';
 import { makeSelectedResourceDelta } from '@zerospin/core/models/reads/makeSelectedResourceDelta';
 import { ReadQueryResultSchema } from '@zerospin/core/models/reads/ReadQuerySchema';
 import { readSelectedResources } from '@zerospin/core/models/reads/readSelectedResources';
@@ -675,10 +678,11 @@ describe('Model rows, resource envelopes and query boundaries', () => {
         yield* harness.flush();
         expect(evaluatedKinds).toHaveLength(evaluationsBeforeRetry + 1);
         expect(new Set(evaluatedKinds)).toEqual(new Set(['agent']));
-        const row = yield* harness.query(
-          { release: owner },
-          db.query.folder.findFirst(),
-        );
+        const row = yield* harness.systemApi.executeServiceQuery({
+          serviceName: owner.name,
+          serviceVersion: owner.version,
+          query: db.findFirst(folderV1),
+        });
         expect(row?.label).toBe(updatedAt.toISOString());
       }).pipe(
         Effect.provideService(CuidFactory, () =>
@@ -1058,14 +1062,42 @@ describe('Model rows, resource envelopes and query boundaries', () => {
       // @ts-expect-error Invalid JavaScript options must never select all rows.
       expect(() => db.findMany(folderV1, options)).toThrow('plain object');
     }
-    // @ts-expect-error Projections capture complete rows.
-    expect(() => db.findMany(folderV1, { columns: { id: true } })).toThrow(
-      'complete model rows',
+    const graphDb = makeQueryDbVersion({
+      models: { folder: folderV1, entry: entryV1 },
+    });
+    const selected = graphDb.findMany(folderV1, {
+      where: { label: { eq: 'One' } },
+      orderBy: { label: 'asc' },
+      limit: 1,
+      offset: 0,
+    });
+    expect(captureSelections(graphDb, { folder: selected }).folder.model).toBe(
+      folderV1,
     );
-    expect(() =>
-      // @ts-expect-error A portable read is not a projection declaration.
-      captureSelections(db, { folder: db.query.folder.findMany() }),
-    ).toThrow('Invalid query selection');
+    for (const read of [
+      graphDb.findFirst(folderV1),
+      graphDb.findMany(folderV1, { columns: { id: true } }),
+      graphDb.findMany(folderV1, { with: { entries: true } }),
+    ]) {
+      expect(() =>
+        captureSelections(graphDb, {
+          // @ts-expect-error Only whole-row findMany descriptions can be Actor selections.
+          folder: read,
+        }),
+      ).toThrow('Invalid query selection');
+      expect(() =>
+        makeServiceAgentRelease({
+          serviceName: 'files',
+          serviceVersion: 1,
+          agentName: 'observer',
+          agentVersion: 1,
+          db: graphDb,
+          contracts: {},
+          // @ts-expect-error Agents have the same projection constraint.
+          selections: { folder: read },
+        }),
+      ).toThrow('Invalid query selection');
+    }
   });
 
   it('rejects cyclic Agent selection dependencies', () => {
@@ -1197,6 +1229,7 @@ describe('Model rows, resource envelopes and query boundaries', () => {
         agentVersion: 1,
         db,
         contracts: {},
+        // @ts-expect-error Exercise Agent capture of an invalid JavaScript RAW predicate.
         selections: {
           folder: selection,
           entry: db.findMany(entryV1),
@@ -2155,7 +2188,79 @@ describe('Model rows, resource envelopes and query boundaries', () => {
             readDb.findFirstOrThrow(entryV1, absent),
           )).toJson(),
         ).toEqual(RowNotFound.make().toJson());
-        const prepared = queryDb.query.entry.findMany(options).prepareRead();
+        const folderOnly = queryDb.findFirst(folderV1, {
+          with: { entries: false },
+        });
+        const folderRequest = prepareReadQuery(folderOnly).request;
+        expect(folderRequest.config).toEqual({ with: {} });
+        expect(Object.keys(folderRequest.models)).toEqual(['folder']);
+        expect(
+          yield* executeQuerySelection({
+            db,
+            models: { folder: folderV1 },
+            selection: folderOnly,
+          }),
+        ).toEqual(folderRow);
+        const prepared = prepareReadQuery(queryDb.findMany(entryV1, options));
+        const offset = queryDb.findMany(entryV1, { offset: 1 });
+        expect(prepareReadQuery(offset).request.config).toEqual({ offset: 1 });
+        expect(
+          yield* executeQuerySelection({
+            db,
+            models: queryDb.models,
+            selection: offset,
+          }),
+        ).toEqual([]);
+        // Equivalent releases may declare the same columns in a different order.
+        const { details, note, slug, folderId } = entryV1.attributes;
+        const reorderedEntry = makeModelVersion(
+          defineModel({ name: 'entry', abbreviation: 'ent' }),
+          {
+            version: 1,
+            attributes: { details, note, slug, folderId },
+            indexes: entryV1.indexes,
+          },
+        );
+        expect(
+          yield* executeQuerySelection({
+            db,
+            models: { folder: folderV1, entry: reorderedEntry },
+            selection: queryDb.findFirst(folderV1, { with: { entries: true } }),
+          }),
+        ).toEqual({ ...folderRow, entries: [entryRow] });
+        const projected = captureProjectionSource(offset);
+        expect(projected.definition.config).toEqual(['record', { offset: 1 }]);
+        expect(projected.all(db, {})).toEqual([]);
+        expect(
+          yield* executeQuerySelection({
+            db,
+            models: queryDb.models,
+            selection: queryDb.findFirst(folderV1, {
+              with: { entries: { offset: 1 } },
+            }),
+          }),
+        ).toEqual({ ...folderRow, entries: [] });
+        expect(
+          yield* executeQuerySelection({
+            db,
+            models: queryDb.models,
+            selection: queryDb.findFirst(entryV1, { columns: { slug: true } }),
+          }),
+        ).toEqual({ slug: entryRow.slug });
+        expect(
+          yield* executeQuerySelection({
+            db,
+            models: queryDb.models,
+            selection: queryDb.findMany(entryV1, absent),
+          }),
+        ).toEqual([]);
+        expect(
+          yield* executeQuerySelection({
+            db,
+            models: queryDb.models,
+            selection: queryDb.findFirst(entryV1, absent),
+          }),
+        ).toBeUndefined();
         const compiled = compileReadQuery({
           models: { folder: folderV1, entry: entryV1 },
           query: prepared.request,
@@ -2179,9 +2284,11 @@ describe('Model rows, resource envelopes and query boundaries', () => {
             indexes: [],
           },
         );
-        const limited = makeQueryDbVersion({ models: { entry: limitedEntry } })
-          .query.entry.findMany()
-          .prepareRead();
+        const limited = prepareReadQuery(
+          makeQueryDbVersion({ models: { entry: limitedEntry } }).findMany(
+            limitedEntry,
+          ),
+        );
         const limitedQuery = compileReadQuery({
           models: { entry: limitedEntry },
           query: limited.request,
@@ -2211,9 +2318,8 @@ describe('Model rows, resource envelopes and query boundaries', () => {
               models: {
                 ...prepared.request.models,
                 entry: {
-                  modelName: entryV1.modelName,
+                  ...prepared.request.models.entry!,
                   version: 2,
-                  columns: Object.keys(entryV1.table.shape).sort(),
                 },
               },
             },
@@ -2248,18 +2354,18 @@ describe('Model rows, resource envelopes and query boundaries', () => {
         ]) {
           // Authored JavaScript can supply options without TypeScript's static rejection.
           expect(() =>
-            Reflect.apply(queryDb.findMany, queryDb, [
-              entryV1,
-              invalid,
-            ]).captureOwnSource(),
+            captureProjectionSource(
+              // @ts-expect-error The authored JavaScript options name undeclared fields.
+              queryDb.findMany(entryV1, invalid),
+            ),
           ).toThrow();
         }
-        const selection = queryDb
-          .findMany(entryV1, {
+        const selection = captureProjectionSource(
+          queryDb.findMany(entryV1, {
             where: options.where,
             orderBy: options.orderBy,
-          })
-          .captureOwnSource();
+          }),
+        );
         expect(selection.all(db, {})).toEqual([
           yield* encodeRowAsResource(entryV1, entryRow),
         ]);

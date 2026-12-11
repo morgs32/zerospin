@@ -1,4 +1,7 @@
-import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
+import {
+  makeQueryDbVersion,
+  prepareReadQuery,
+} from '@zerospin/core/models/make/makeQueryDbVersion';
 import type { IReadQueryResult } from '@zerospin/core/models/reads/ReadQuerySchema';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { System } from '@zerospin/core/system/System';
@@ -118,11 +121,11 @@ it('replays expired reservations at their original time while queries and new co
       updatedAt: new Date(now),
     },
   ]);
-  const beforeQuery = queries.query.reservation
-    .findMany({
+  const beforeQuery = prepareReadQuery(
+    queries.findMany(reservation, {
       where: { expiresAt: { gt: Date.now() } },
-    })
-    .prepareRead();
+    }),
+  );
   const before = await runInDurableObject(repo, instance =>
     instance.executeServiceQuery(beforeQuery.request),
   );
@@ -141,11 +144,11 @@ it('replays expired reservations at their original time while queries and new co
       db.select().from(resources).all(),
     ),
   ).toEqual(committed);
-  const afterQuery = queries.query.reservation
-    .findMany({
+  const afterQuery = prepareReadQuery(
+    queries.findMany(reservation, {
       where: { expiresAt: { gt: Date.now() } },
-    })
-    .prepareRead();
+    }),
+  );
   const after = await runInDurableObject(repo, instance =>
     instance.executeServiceQuery(afterQuery.request),
   );
@@ -179,7 +182,7 @@ it('replays expired reservations at their original time while queries and new co
     _tag: 'Success',
     success: original,
   });
-  const allQuery = queries.query.reservation.findMany().prepareRead();
+  const allQuery = prepareReadQuery(queries.findMany(reservation));
   const readReplayedRows = async () => {
     const { result }: IRpcEnvelope<IReadQueryResult> =
       await parallel.executeServiceQuery(allQuery.request);

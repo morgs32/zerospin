@@ -1,5 +1,6 @@
 import { expectTypeOf } from '@effect/vitest';
 /** Compile only: accepted example calls and intentional misuse never execute. */
+import { makeServiceAgentRelease } from '@zerospin/core/agent/makeServiceAgentRelease';
 import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
 import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
 import type { IAggregateActorAuthorization } from '@zerospin/core/aggregateActor/types';
@@ -27,7 +28,10 @@ import type {
   IServiceCommand,
 } from '@zerospin/core/contracts/types';
 import { upgradeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
-import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
+import {
+  makeQueryDbVersion,
+  type ReadDescription,
+} from '@zerospin/core/models/make/makeQueryDbVersion';
 import { modelId } from '@zerospin/core/models/modelId';
 import type { IInferCommandPayload } from '@zerospin/core/models/types';
 import { defineService } from '@zerospin/core/service/defineService';
@@ -59,10 +63,12 @@ import {
   playExternalOMove,
 } from '../../../examples/tic-tac-toe/src/contracts/playExternalOMoveV1.ts';
 import { aggregateRelease } from '../../../examples/tic-tac-toe/src/gameAggregateReleaseV1.ts';
+import { game } from '../../../examples/tic-tac-toe/src/gameV1.ts';
 
 import { acknowledgeV1 } from './fixtures/receipts/acknowledgeV1.ts';
 import { ReceiptDelivery } from './fixtures/receipts/ReceiptDelivery.ts';
 import { receiptsServiceReleaseV1 } from './fixtures/receipts/receiptsServiceReleaseV1.ts';
+import { receiptV1 } from './fixtures/receipts/receiptV1.ts';
 import {
   recordReceiptDelivery,
   sendExternalReceiptV1,
@@ -552,13 +558,35 @@ export function typedServiceReadExamples(api: ISystemApi) {
     ReturnType<typeof getNativeSystemApi>
   >().toEqualTypeOf<ISystemApi>();
   expectTypeOf<ISystemHarnessApi>().toEqualTypeOf<
-    Pick<ISystemApi, 'executeServiceCommand' | 'executeServiceQuery'>
+    Pick<ISystemApi, 'executeAggregateQuery' | 'executeServiceQuery'>
   >();
   const db = makeQueryDbVersion({ models: receiptsServiceReleaseV1.models });
+  makeServiceAgentRelease({
+    db,
+    serviceName: 'receipts',
+    serviceVersion: 1,
+    agentName: 'observer',
+    agentVersion: 1,
+    contracts: {},
+    selections: {
+      receipt: db.findMany(receiptV1),
+      // @ts-expect-error A projection name must address the same declared model.
+      typo: db.findMany(receiptV1),
+    },
+  });
+  const actorFilter = db.findMany(receiptV1, {
+    where: { id: { eq: 'rcp_one', ilike: '%' } },
+  });
+  api.executeServiceQuery({
+    serviceName: 'receipts',
+    serviceVersion: 1,
+    // @ts-expect-error The projection overload cannot send an unsupported SQLite operator.
+    query: actorFilter,
+  });
   const selected = api.executeServiceQuery({
     serviceName: 'receipts',
     serviceVersion: 1,
-    query: db.query.receipt.findFirst({
+    query: db.findFirst(receiptV1, {
       columns: { id: true, createdAt: true },
     }),
   });
@@ -572,7 +600,9 @@ export function typedServiceReadExamples(api: ISystemApi) {
     aggregateName: 'game',
     aggregateVersion: 1,
     aggregateId: 'game_one',
-    query: gameDb.query.game.findFirst({ columns: { board: true } }),
+    query: gameDb.findFirst(game, {
+      columns: { board: true },
+    }),
   });
   expectTypeOf<Effect.Success<typeof selectedGame>>().toEqualTypeOf<
     { board: string } | undefined
@@ -651,23 +681,61 @@ export function storedModelQueryExamples(
   });
 
   const queryDb = makeQueryDbVersion({ models: userAggregateReleaseV1.models });
-  queryDb.query.cart.findMany({
+  const selection = queryDb.findMany(cart, options);
+  assert<Equals<typeof selection, ReadDescription<ICart[]>>>();
+  assert<
+    Equals<
+      Extract<
+        keyof typeof selection,
+        | 'execute'
+        | 'sync'
+        | 'run'
+        | 'prepare'
+        | 'prepareRead'
+        | 'insert'
+        | 'update'
+        | 'delete'
+        | 'then'
+      >,
+      never
+    >
+  >();
+  queryDb.findFirst(cart, {
+    // @ts-expect-error Field boolean operators retain the portable comparison grammar.
+    where: { id: { NOT: { OR: [{ eq: 'crt_one', notIlike: '%' }] } } },
+  });
+  queryDb.findFirst(cart, {
+    // @ts-expect-error A filter-only relation also excludes array operators.
+    where: { items: { quantity: { AND: [{ gt: 1, arrayContains: [2] }] } } },
+  });
+  const firstRow = queryDb.findFirst(cart);
+  assert<
+    Equals<
+      typeof firstRow,
+      ReadDescription<typeof cart.table.codec.Type | undefined>
+    >
+  >();
+  const wholeRows = queryDb.findMany(cart, { limit: 1 });
+  expectTypeOf(wholeRows).toMatchTypeOf<
+    ReadDescription<(typeof cart.table.codec.Type)[]>
+  >();
+  queryDb.findMany(cart, {
     columns: { id: true },
     with: { items: { columns: { id: true }, orderBy: { quantity: 'desc' } } },
   });
-  queryDb.query.cart.findMany({
+  queryDb.findMany(cart, {
     // @ts-expect-error Portable authored reads do not expose model metadata columns.
     columns: { modelName: true },
   });
-  queryDb.query.cart.findMany({
+  queryDb.findMany(cart, {
     // @ts-expect-error Portable authored filters also use physical model fields.
     where: { version: { eq: 1 } },
   });
-  queryDb.query.cart.findMany({
+  queryDb.findMany(cart, {
     // @ts-expect-error Portable authored ordering excludes model identity.
     orderBy: { modelName: 'asc' },
   });
-  queryDb.query.cart.findMany({
+  queryDb.findMany(cart, {
     with: {
       items: {
         // @ts-expect-error Portable related rows have no version column.
@@ -675,7 +743,7 @@ export function storedModelQueryExamples(
       },
     },
   });
-  queryDb.query.cart.findMany({
+  queryDb.findMany(cart, {
     where: {
       items: {
         // @ts-expect-error Portable related filters exclude model identity.
@@ -683,7 +751,7 @@ export function storedModelQueryExamples(
       },
     },
   });
-  queryDb.query.cart.findMany({
+  queryDb.findMany(cart, {
     with: {
       items: {
         // @ts-expect-error Portable related ordering also excludes metadata.

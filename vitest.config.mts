@@ -1,3 +1,5 @@
+import { fileURLToPath } from 'node:url';
+
 import { configDefaults, defineConfig, mergeConfig } from 'vitest/config';
 
 import { workerdProjects } from './vitest.workerd.config.mts';
@@ -52,6 +54,20 @@ export default defineConfig(props => {
               'packages/storybook/tests/*.spec.{ts,tsx}',
               'packages/system-worker/tests/**/*.spec.ts',
             ],
+          },
+        },
+        {
+          resolve: {
+            alias: {
+              '@': fileURLToPath(
+                new URL('./examples/shopping/src', import.meta.url),
+              ),
+            },
+          },
+          test: {
+            name: 'shopping-components',
+            environment: 'jsdom',
+            include: ['examples/shopping/tests/*.spec.tsx'],
           },
         },
         ...workerdProjects.map(project =>

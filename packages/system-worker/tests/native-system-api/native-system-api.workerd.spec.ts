@@ -1,3 +1,4 @@
+import { it } from '@effect/vitest';
 import { resolveAgentCommand } from '@zerospin/core/agent/makeAgentCommandRef';
 import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
 import { makeAggregateActorRelease } from '@zerospin/core/aggregateActor/make/makeAggregateActorRelease/makeAggregateActorRelease';
@@ -36,7 +37,7 @@ import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Layer from 'effect/Layer';
 import * as Schema from 'effect/Schema';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, vi } from 'vitest';
 
 import { AggregateActorVersionChain } from '../../src/AggregateActorVersionChain/AggregateActorVersionChain.ts';
 import { aggregateActorVersionChainNameUtils } from '../../src/AggregateActorVersionChain/aggregateActorVersionChainName.ts';
@@ -293,6 +294,44 @@ describe('Native typed SystemApi', () => {
         .countReservations('all'),
     ).rejects.toThrow();
   });
+  it.effect('reads committed rows from the addressed Aggregate ID', () =>
+    Effect.gen(function* () {
+      const api = getNativeSystemApi(getInstanceSystemId());
+      yield* api.acceptSystemSpec();
+      yield* api.initialize();
+      const account = system.aggregates.account.releases[1];
+      const db = makeQueryDbVersion({ models: account.models });
+      const query = db.findFirst(agentReservationV1, {
+        columns: { id: true, expiresAt: true },
+      });
+      const accounts = [
+        ['alice', 100],
+        ['bob', 200],
+      ] as const;
+      for (const [aggregateId, expiresAt] of accounts) {
+        const outcome = yield* api.executeSystemAggregateCommand(account, {
+          aggregateId,
+          contractName: 'changeAggregateReservation',
+          payload: {
+            reservationId: 'arv_shared',
+            expiresAt,
+            action: 'create',
+          },
+        });
+        expect(outcome.result._tag).toBe('Success');
+      }
+      for (const [aggregateId, expected] of accounts) {
+        const row = yield* api.executeAggregateQuery({
+          aggregateName: account.name,
+          aggregateVersion: account.version,
+          aggregateId,
+          query,
+        });
+        expect(row).toEqual({ id: 'arv_shared', expiresAt: expected });
+      }
+    }),
+  );
+
   it('serves explicit historical Aggregate and Service releases until retirement', async () => {
     const catalog = env.SYSTEM_REPO.getByName('system');
     const historical = makeSystemSpec({ system });
@@ -316,7 +355,7 @@ describe('Native typed SystemApi', () => {
     const db = makeQueryDbVersion({
       models: { agentReservation: agentReservationV1 },
     });
-    const query = db.query.agentReservation.findMany({});
+    const query = db.findMany(agentReservationV1);
     const api = getNativeSystemApi(getInstanceSystemId());
     const aggregateRead = api.executeAggregateQuery({
       ...aggregate,

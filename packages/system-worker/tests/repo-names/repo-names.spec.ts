@@ -33,7 +33,10 @@ import {
   makeModelVersion,
   upgradeModelVersion,
 } from '@zerospin/core/models/make/makeModelVersion';
-import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
+import {
+  makeQueryDbVersion,
+  prepareReadQuery,
+} from '@zerospin/core/models/make/makeQueryDbVersion';
 import { modelRef } from '@zerospin/core/models/modelRef';
 import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
 import { makeServiceActorRelease } from '@zerospin/core/serviceActor/make/makeServiceActorRelease';
@@ -63,6 +66,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { expectTypeOf, vi } from 'vitest';
 
 import { receiptsServiceReleaseV1 } from '../../../core/tests/fixtures/receipts/receiptsServiceReleaseV1.ts';
+import { receiptV1 } from '../../../core/tests/fixtures/receipts/receiptV1.ts';
 import { sendExternalReceiptV1 } from '../../../core/tests/fixtures/receipts/sendExternalReceiptV1.ts';
 import { aggregateActorVersionRepoNameUtils } from '../../src/AggregateActorVersionRepo/aggregateActorVersionRepoName.ts';
 import { aggregateAgentNodeRepoMigratableDORepoConfig } from '../../src/AggregateAgentNodeRepo/aggregateAgentNodeRepoMigratableDORepoConfig.ts';
@@ -609,6 +613,7 @@ describe('Actor Release specs', () => {
     options.where.expiresAt.eq = 2;
     expression.append(sql.raw(' and 0 = 1'));
     raw.mockClear();
+    Object.assign(options, { columns: { id: true } });
 
     const inherited = updateAggregateActorRelease(actor, {
       version: 2,
@@ -625,7 +630,9 @@ describe('Actor Release specs', () => {
 
     const replaced = updateAggregateActorRelease(inherited, {
       version: 3,
-      selections: { reservation: db.findMany(reservationV1, options) },
+      selections: {
+        reservation: db.findMany(reservationV1, { where: options.where }),
+      },
     });
     expect(replaced.capturedSelections.reservation).not.toBe(original);
     expect(replaced.capturedSelections.reservation.bind({}).params).toEqual([
@@ -1592,8 +1599,8 @@ describe('SDK query responses', () => {
           models: receiptsServiceReleaseV1.models,
         });
         const columns = { createdAt: true, id: true, recipient: true } as const;
-        const selection = queries.query.receipt.findMany({ columns });
-        const read = selection.prepareRead();
+        const selection = queries.findMany(receiptV1, { columns });
+        const read = prepareReadQuery(selection);
         const response = {
           compilerVersion: read.compilerVersion,
           layout: read.layout,
@@ -1721,7 +1728,7 @@ describe('SDK query responses', () => {
           yield* empty.executeServiceQuery({
             serviceName: 'receipts',
             serviceVersion: 1,
-            query: queries.query.receipt.findFirst({ columns }),
+            query: queries.findFirst(receiptV1, { columns }),
           }),
         ).toBeUndefined();
         expect(
