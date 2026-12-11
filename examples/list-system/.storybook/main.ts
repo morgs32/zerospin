@@ -15,6 +15,16 @@ const config: StorybookConfig = {
   ],
   viteFinal(config) {
     return mergeConfig(config, {
+      optimizeDeps: {
+        // Vite discovers the SharedWorker's imports only after the story opens its session.
+        include: [
+          '@zerospin/browser > drizzle-orm/sqlite-proxy',
+          '@zerospin/browser > wa-sqlite',
+          '@zerospin/browser > wa-sqlite/dist/wa-sqlite-async.mjs',
+          '@zerospin/browser > wa-sqlite/src/examples/IDBBatchAtomicVFS.js',
+          'effect/Clock',
+        ],
+      },
       server: {
         allowedHosts: [storybookUrl.hostname],
         ...(process.env.PORTLESS_URL && {

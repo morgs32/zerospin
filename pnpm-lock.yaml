@@ -65,6 +65,9 @@ importers:
       '@zerospin/system-worker':
         specifier: workspace:*
         version: link:packages/system-worker
+      bun:
+        specifier: runtime:1.3.12
+        version: runtime:1.3.12
       effect:
         specifier: 4.0.2
         version: 4.0.2
@@ -121,7 +124,7 @@ importers:
         version: 6.3.2(typanion@3.14.0)
       vitest:
         specifier: 5.0.5
-        version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
+        version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/ui@5.0.5)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
 
   docs:
     dependencies:
@@ -145,7 +148,7 @@ importers:
         version: 4.0.2
       next:
         specifier: 16.4.5
-        version: 16.4.5(@babel/core@7.29.0)(@opentelemetry/api@1.9.1)(@playwright/test@1.65.1)(@types/node@22.20.4)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
+        version: 16.4.5(@babel/core@7.29.0)(@opentelemetry/api@1.9.1)(@types/node@22.20.4)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
       react:
         specifier: ^19.2.0
         version: 19.2.7
@@ -182,7 +185,7 @@ importers:
     devDependencies:
       '@storybook/nextjs-vite':
         specifier: 10.6.1
-        version: 10.6.1(@babel/core@7.29.0)(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(next@16.4.5(@babel/core@7.29.0)(@opentelemetry/api@1.9.1)(@playwright/test@1.65.1)(@types/node@22.20.4)(react-dom@19.2.7(react@19.2.7))(react@19.2.7))(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(rollup@4.60.3)(storybook@10.6.1(@types/react@19.2.17)(prettier@3.9.10)(react@19.2.7))(typescript@6.0.3)(vite@8.3.1(@types/node@22.20.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
+        version: 10.6.1(@babel/core@7.29.0)(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(next@16.4.5(@babel/core@7.29.0)(@opentelemetry/api@1.9.1)(@types/node@22.20.4)(react-dom@19.2.7(react@19.2.7))(react@19.2.7))(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(rollup@4.60.3)(storybook@10.6.1(@types/react@19.2.17)(prettier@3.9.10)(react@19.2.7))(typescript@6.0.3)(vite@8.3.1(@types/node@22.20.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
       '@types/hast':
         specifier: ^3.0.4
         version: 3.0.5
@@ -228,7 +231,7 @@ importers:
         version: 0.22.1
       '@storybook/addon-vitest':
         specifier: 10.6.1
-        version: 10.6.1(@vitest/browser-playwright@5.0.5)(@vitest/browser@5.1.1(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5))(react@19.2.7)(storybook@10.6.1(@types/react@19.2.17)(prettier@3.9.10)(react@19.2.7))(vitest@5.0.5)
+        version: 10.6.1(2567f9379fd709c2d1d731716a55035a)
       '@storybook/react-vite':
         specifier: 10.6.1
         version: 10.6.1(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(rollup@4.60.3)(storybook@10.6.1(@types/react@19.2.17)(prettier@3.9.10)(react@19.2.7))(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
@@ -241,9 +244,9 @@ importers:
       '@types/react-dom':
         specifier: ^19.2.3
         version: 19.2.3(@types/react@19.2.17)
-      '@vitest/browser-playwright':
+      '@vitest/browser':
         specifier: 5.0.5
-        version: 5.0.5(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5)
+        version: 5.0.5(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/ui@5.0.5)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))
       '@zerospin/browser':
         specifier: workspace:*
         version: link:../../packages/browser
@@ -270,7 +273,7 @@ importers:
         version: 8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)
       vitest:
         specifier: 5.0.5
-        version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
+        version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/ui@5.0.5)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
 
   examples/shopping:
     dependencies:
@@ -388,7 +391,7 @@ importers:
         version: 6.1.0
       oxlint:
         specifier: 1.87.0
-        version: 1.87.0(vite-plus@1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5))(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0))
+        version: 1.87.0(vite-plus@1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0))
       tailwindcss:
         specifier: ^4.3.0
         version: 4.3.0
@@ -721,9 +724,6 @@ importers:
       '@effect/language-service':
         specifier: ^0.87.2
         version: 0.87.2
-      '@playwright/test':
-        specifier: 1.65.1
-        version: 1.65.1
       '@types/node':
         specifier: ^25.6.2
         version: 25.9.4
@@ -816,7 +816,7 @@ importers:
         version: '@typescript/typescript6@6.0.2'
       vite-plus:
         specifier: ^1.8.0
-        version: 1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(@vitest/browser-playwright@5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5))(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(terser@5.51.2)(yaml@2.9.0)
+        version: 1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(terser@5.51.2)(yaml@2.9.0)
       wrangler:
         specifier: 4.152.0
         version: 4.152.0(@types/node@25.9.4)
@@ -1467,7 +1467,7 @@ importers:
         version: 8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)
       vitest:
         specifier: 5.0.5
-        version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
+        version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/ui@5.0.5)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
 
   packages/studio:
     dependencies:
@@ -1561,7 +1561,7 @@ importers:
         version: 3.0.3(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(storybook@10.6.1(@types/react@19.2.17)(prettier@3.9.10)(react@19.2.7))
       oxlint:
         specifier: 1.87.0
-        version: 1.87.0(vite-plus@1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5))(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0))
+        version: 1.87.0(vite-plus@1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0))
       rimraf:
         specifier: ^6.1.3
         version: 6.1.3
@@ -1597,7 +1597,7 @@ importers:
         version: 19.2.3(@types/react@19.2.17)
       oxlint:
         specifier: ^1.63.0
-        version: 1.87.0(vite-plus@1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5))(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0))
+        version: 1.87.0(vite-plus@1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0))
       react:
         specifier: 19.2.7
         version: 19.2.7
@@ -5361,11 +5361,6 @@ packages:
   '@pinojs/redact@0.4.0':
     resolution: {integrity: sha512-k2ENnmBugE/rzQfEcdWHcCY+/FM3VLzH9cYEsbdsoqrvzAKRhUZeRNhAZvB8OitQJ1TBed3yqWtdjzS6wJKBwg==}
 
-  '@playwright/test@1.65.1':
-    resolution: {integrity: sha512-y+NCIRm2LvY4slUVWvGh1nujJ8RF/hEisIsq2mtUPgdQC4L701bq5hZGMhrpeXjACvwvO9tj5dJqhvM6TP9lbw==}
-    engines: {node: '>=20'}
-    hasBin: true
-
   '@polka/url@1.0.0-next.29':
     resolution: {integrity: sha512-wwQAWhWSuHaag8c4q/KN/vCoeOJYshAIvMQwD4GpSb3OiZklFfvAgmj0VCBBImRpuF/aFgIRzllXlVX93Jevww==}
 
@@ -6804,12 +6799,6 @@ packages:
       react-server-dom-webpack:
         optional: true
 
-  '@vitest/browser-playwright@5.0.5':
-    resolution: {integrity: sha512-lcdThFUUcMV9mGGV1SUiZXPxfjgW4CssA7o3STxzh8WK0tT2r526kc12tZIBRZfoLMwkhxjLmMXkWXONzdsDQw==}
-    peerDependencies:
-      playwright: '*'
-      vitest: 5.0.5
-
   '@vitest/browser-preview@5.1.1':
     resolution: {integrity: sha512-HKTjVL3gVfc/GNcs2z1urdFN5bONsEUb9k+2E1rBL+774SqsPMrtCQ32CVpCbWB+I8ZTokjIFEFAzm+AjCd6RA==}
     peerDependencies:
@@ -7525,6 +7514,95 @@ packages:
 
   buffer@6.0.3:
     resolution: {integrity: sha512-FTiCpNxtwiZZHEZbcbTIcZjERVICn9yq/pDFkTl95/AxzD1naBctN7YO68riM/gLSDY7sdrMby8hofADYuuqOA==}
+
+  bun@runtime:1.3.12:
+    resolution:
+      type: variations
+      variants:
+        - resolution:
+            archive: zip
+            bin: bun
+            integrity: sha256-bEu4fdAT7RqNahbjV6PQlJWf1VMLTXBh9/NoDDx86hw=
+            prefix: bun-darwin-aarch64
+            type: binary
+            url: https://github.com/oven-sh/bun/releases/download/bun-v1.3.12/bun-darwin-aarch64.zip
+          targets:
+            - cpu: arm64
+              os: darwin
+        - resolution:
+            archive: zip
+            bin: bun
+            integrity: sha256-D1jFOj55R/HmJtL40oX5fBS3ytzKnAnrr8CunTW1jD0=
+            prefix: bun-darwin-x64
+            type: binary
+            url: https://github.com/oven-sh/bun/releases/download/bun-v1.3.12/bun-darwin-x64.zip
+          targets:
+            - cpu: x64
+              os: darwin
+        - resolution:
+            archive: zip
+            bin: bun
+            integrity: sha256-cxuquUW8RxwXJI6jdeZvcUQoedJZXFQEWz6GH06LmrE=
+            prefix: bun-linux-aarch64-musl
+            type: binary
+            url: https://github.com/oven-sh/bun/releases/download/bun-v1.3.12/bun-linux-aarch64-musl.zip
+          targets:
+            - cpu: arm64
+              os: linux
+              libc: musl
+        - resolution:
+            archive: zip
+            bin: bun
+            integrity: sha256-xAvA68oRvefXWvSXplSodNDH/Y1qjWAxwXPBDJBkKXs=
+            prefix: bun-linux-aarch64
+            type: binary
+            url: https://github.com/oven-sh/bun/releases/download/bun-v1.3.12/bun-linux-aarch64.zip
+          targets:
+            - cpu: arm64
+              os: linux
+        - resolution:
+            archive: zip
+            bin: bun
+            integrity: sha256-Wp+aIQLUvQ1SELT2vTRRUdIxBiOUcIUXfBswboWH3OY=
+            prefix: bun-linux-x64-musl
+            type: binary
+            url: https://github.com/oven-sh/bun/releases/download/bun-v1.3.12/bun-linux-x64-musl.zip
+          targets:
+            - cpu: x64
+              os: linux
+              libc: musl
+        - resolution:
+            archive: zip
+            bin: bun
+            integrity: sha256-Edw+4RvBaV4UlzfGyj1WGTAs9DRua4pux5iJZ+8B3cU=
+            prefix: bun-linux-x64
+            type: binary
+            url: https://github.com/oven-sh/bun/releases/download/bun-v1.3.12/bun-linux-x64.zip
+          targets:
+            - cpu: x64
+              os: linux
+        - resolution:
+            archive: zip
+            bin: bun.exe
+            integrity: sha256-bKwk6rQejX5rObTdO0vKXqDRGh9D+UEmvf9uhJ+ff1E=
+            prefix: bun-windows-aarch64
+            type: binary
+            url: https://github.com/oven-sh/bun/releases/download/bun-v1.3.12/bun-windows-aarch64.zip
+          targets:
+            - cpu: arm64
+              os: win32
+        - resolution:
+            archive: zip
+            bin: bun.exe
+            integrity: sha256-hB/5xd/8qjomINHj+H7lAPMqTKgwsAHK3no0eWCdSok=
+            prefix: bun-windows-x64
+            type: binary
+            url: https://github.com/oven-sh/bun/releases/download/bun-v1.3.12/bun-windows-x64.zip
+          targets:
+            - cpu: x64
+              os: win32
+    version: 1.3.12
+    hasBin: true
 
   bundle-name@4.1.1:
     resolution: {integrity: sha512-DdH81/zPLVS11EUgWq3tEu/xn+EzljlMYooDNdzWEnFha3R3NBMpMV1UqYIpjYHV/SgpFKMIX1Oh7o06SjM/oA==}
@@ -10422,16 +10500,6 @@ packages:
 
   pkg-types@1.3.1:
     resolution: {integrity: sha512-/Jm5M4RvtBFVkKWRu2BLUTNP8/M2a+UwuAX+ae4770q1qVGtfjG+WTCupoZixokjmHiry8uI+dlY8KXYV5HVVQ==}
-
-  playwright-core@1.65.1:
-    resolution: {integrity: sha512-hqPpz7blSMPxWVdoeE1yiBSzXsKiVOd2k+kjCvmUywD2GPO2Dd9HfcWnq9NN0GHbNZDFgZ9JfBFr+X5/BLo0qw==}
-    engines: {node: '>=20'}
-    hasBin: true
-
-  playwright@1.65.1:
-    resolution: {integrity: sha512-vJ1FuoOrNwOKHUIVEvSt3jT1L+wjjDpwhwIstKtfvTh8XIG4FG4bIFuvNdMxi81LGfAhUgUZleVFaOLY4RIUUw==}
-    engines: {node: '>=20'}
-    hasBin: true
 
   plur@5.1.0:
     resolution: {integrity: sha512-VP/72JeXqak2KiOzjgKtQen5y3IZHn+9GOuLDafPv0eXa47xq0At93XahYBs26MsifCQ4enGKwbjBTKgb9QJXg==}
@@ -13478,7 +13546,7 @@ snapshots:
       cjs-module-lexer: 1.2.3
       esbuild: 0.28.2
       miniflare: 5.20261019.2-beta(@types/node@25.9.4)
-      vitest: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
+      vitest: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/ui@5.0.5)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
       wrangler: 4.152.0(@types/node@25.9.4)
       zod: 4.6.5
     transitivePeerDependencies:
@@ -13592,7 +13660,7 @@ snapshots:
   '@effect/vitest@4.0.2(effect@4.0.2)(vitest@5.0.5)':
     dependencies:
       effect: 4.0.2
-      vitest: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
+      vitest: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/ui@5.0.5)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
 
   '@emnapi/core@1.10.0':
     dependencies:
@@ -15522,10 +15590,6 @@ snapshots:
 
   '@pinojs/redact@0.4.0': {}
 
-  '@playwright/test@1.65.1':
-    dependencies:
-      playwright: 1.65.1
-
   '@polka/url@1.0.0-next.29': {}
 
   '@poppinss/colors@4.1.6':
@@ -15832,15 +15896,14 @@ snapshots:
 
   '@stablelib/base64@1.0.1': {}
 
-  '@storybook/addon-vitest@10.6.1(@vitest/browser-playwright@5.0.5)(@vitest/browser@5.1.1(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5))(react@19.2.7)(storybook@10.6.1(@types/react@19.2.17)(prettier@3.9.10)(react@19.2.7))(vitest@5.0.5)':
+  '@storybook/addon-vitest@10.6.1(2567f9379fd709c2d1d731716a55035a)':
     dependencies:
       '@storybook/global': 5.0.0
       '@storybook/icons': 2.1.0(react@19.2.7)
       storybook: 10.6.1(@types/react@19.2.17)(prettier@3.9.10)(react@19.2.7)
     optionalDependencies:
-      '@vitest/browser': 5.1.1(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5)
-      '@vitest/browser-playwright': 5.0.5(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5)
-      vitest: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
+      '@vitest/browser': 5.0.5(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/ui@5.0.5)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))
+      vitest: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/ui@5.0.5)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
     transitivePeerDependencies:
       - react
 
@@ -15868,18 +15931,18 @@ snapshots:
     dependencies:
       react: 19.2.7
 
-  '@storybook/nextjs-vite@10.6.1(@babel/core@7.29.0)(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(next@16.4.5(@babel/core@7.29.0)(@opentelemetry/api@1.9.1)(@playwright/test@1.65.1)(@types/node@22.20.4)(react-dom@19.2.7(react@19.2.7))(react@19.2.7))(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(rollup@4.60.3)(storybook@10.6.1(@types/react@19.2.17)(prettier@3.9.10)(react@19.2.7))(typescript@6.0.3)(vite@8.3.1(@types/node@22.20.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))':
+  '@storybook/nextjs-vite@10.6.1(@babel/core@7.29.0)(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(next@16.4.5(@babel/core@7.29.0)(@opentelemetry/api@1.9.1)(@types/node@22.20.4)(react-dom@19.2.7(react@19.2.7))(react@19.2.7))(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(rollup@4.60.3)(storybook@10.6.1(@types/react@19.2.17)(prettier@3.9.10)(react@19.2.7))(typescript@6.0.3)(vite@8.3.1(@types/node@22.20.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))':
     dependencies:
       '@storybook/builder-vite': 10.6.1(storybook@10.6.1(@types/react@19.2.17)(prettier@3.9.10)(react@19.2.7))(vite@8.3.1(@types/node@22.20.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
       '@storybook/react': 10.6.1(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(storybook@10.6.1(@types/react@19.2.17)(prettier@3.9.10)(react@19.2.7))(typescript@6.0.3)
       '@storybook/react-vite': 10.6.1(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(rollup@4.60.3)(storybook@10.6.1(@types/react@19.2.17)(prettier@3.9.10)(react@19.2.7))(typescript@6.0.3)(vite@8.3.1(@types/node@22.20.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
-      next: 16.4.5(@babel/core@7.29.0)(@opentelemetry/api@1.9.1)(@playwright/test@1.65.1)(@types/node@22.20.4)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
+      next: 16.4.5(@babel/core@7.29.0)(@opentelemetry/api@1.9.1)(@types/node@22.20.4)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
       react: 19.2.7
       react-dom: 19.2.7(react@19.2.7)
       storybook: 10.6.1(@types/react@19.2.17)(prettier@3.9.10)(react@19.2.7)
       styled-jsx: 5.1.6(@babel/core@7.29.0)(react@19.2.7)
       vite: 8.3.1(@types/node@22.20.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)
-      vite-plugin-storybook-nextjs: 10.6.1(next@16.4.5(@babel/core@7.29.0)(@opentelemetry/api@1.9.1)(@playwright/test@1.65.1)(@types/node@22.20.4)(react-dom@19.2.7(react@19.2.7))(react@19.2.7))(rollup@4.60.3)(storybook@10.6.1(@types/react@19.2.17)(prettier@3.9.10)(react@19.2.7))(typescript@6.0.3)(vite@8.3.1(@types/node@22.20.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
+      vite-plugin-storybook-nextjs: 10.6.1(next@16.4.5(@babel/core@7.29.0)(@opentelemetry/api@1.9.1)(@types/node@22.20.4)(react-dom@19.2.7(react@19.2.7))(react@19.2.7))(rollup@4.60.3)(storybook@10.6.1(@types/react@19.2.17)(prettier@3.9.10)(react@19.2.7))(typescript@6.0.3)(vite@8.3.1(@types/node@22.20.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
     optionalDependencies:
       '@types/react': 19.2.17
       '@types/react-dom': 19.2.3(@types/react@19.2.17)
@@ -17146,39 +17209,12 @@ snapshots:
       react-server-dom-webpack: 19.2.7(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(webpack@5.112.2(@swc/core@1.15.33(@swc/helpers@0.5.21))(esbuild@0.28.2)(postcss@8.5.29))
     optional: true
 
-  '@vitest/browser-playwright@5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5)':
-    dependencies:
-      '@vitest/browser': 5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5)
-      '@vitest/mocker': 5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
-      playwright: 1.65.1
-      tinyrainbow: 3.2.0
-      vitest: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
-    transitivePeerDependencies:
-      - bufferutil
-      - msw
-      - utf-8-validate
-      - vite
-    optional: true
-
-  '@vitest/browser-playwright@5.0.5(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5)':
-    dependencies:
-      '@vitest/browser': 5.0.5(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5)
-      '@vitest/mocker': 5.0.5(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
-      playwright: 1.65.1
-      tinyrainbow: 3.2.0
-      vitest: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
-    transitivePeerDependencies:
-      - bufferutil
-      - msw
-      - utf-8-validate
-      - vite
-
   '@vitest/browser-preview@5.1.1(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vitest@5.1.1)':
     dependencies:
       '@testing-library/dom': 10.4.2
       '@testing-library/user-event': 14.6.13(@testing-library/dom@10.4.2)
       '@vitest/browser': 5.1.1(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vitest@5.1.1)
-      vitest: 5.1.1(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5))(@vitest/browser-preview@5.1.1)(@vitest/ui@5.1.1(vitest@5.1.1))(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))
+      vitest: 5.1.1(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-preview@5.1.1)(@vitest/ui@5.1.1(vitest@5.1.1))(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))
     transitivePeerDependencies:
       - bufferutil
       - msw
@@ -17190,7 +17226,7 @@ snapshots:
       '@testing-library/dom': 10.4.2
       '@testing-library/user-event': 14.6.13(@testing-library/dom@10.4.2)
       '@vitest/browser': 5.1.1(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vitest@5.1.1)
-      vitest: 5.1.1(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5))(@vitest/browser-preview@5.1.1)(@vitest/ui@5.1.1(vitest@5.1.1))(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
+      vitest: 5.1.1(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-preview@5.1.1)(@vitest/ui@5.1.1(vitest@5.1.1))(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
     transitivePeerDependencies:
       - bufferutil
       - msw
@@ -17203,7 +17239,7 @@ snapshots:
       '@testing-library/dom': 10.4.2
       '@testing-library/user-event': 14.6.13(@testing-library/dom@10.4.2)
       '@vitest/browser': 5.1.1(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vitest@5.1.1)
-      vitest: 5.1.1(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5))(@vitest/browser-preview@5.1.1)(@vitest/ui@5.1.1(vitest@5.1.1))(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
+      vitest: 5.1.1(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-preview@5.1.1)(@vitest/ui@5.1.1(vitest@5.1.1))(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
     transitivePeerDependencies:
       - bufferutil
       - msw
@@ -17216,7 +17252,7 @@ snapshots:
       '@testing-library/dom': 10.4.2
       '@testing-library/user-event': 14.6.13(@testing-library/dom@10.4.2)
       '@vitest/browser': 5.1.1(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.1.1)
-      vitest: 5.1.1(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5))(@vitest/browser-preview@5.1.1)(@vitest/ui@5.1.1(vitest@5.1.1))(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
+      vitest: 5.1.1(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-preview@5.1.1)(@vitest/ui@5.1.1(vitest@5.1.1))(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
     transitivePeerDependencies:
       - bufferutil
       - msw
@@ -17229,7 +17265,7 @@ snapshots:
       '@testing-library/dom': 10.4.2
       '@testing-library/user-event': 14.6.13(@testing-library/dom@10.4.2)
       '@vitest/browser': 5.1.1(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.1.1)
-      vitest: 5.1.1(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5))(@vitest/browser-preview@5.1.1)(@vitest/ui@5.1.1(vitest@5.1.1))(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
+      vitest: 5.1.1(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-preview@5.1.1)(@vitest/ui@5.1.1(vitest@5.1.1))(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
     transitivePeerDependencies:
       - bufferutil
       - msw
@@ -17237,36 +17273,17 @@ snapshots:
       - vite
     optional: true
 
-  '@vitest/browser@5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5)':
-    dependencies:
-      '@blazediff/core': 1.10.0
-      '@vitest/mocker': 5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
-      '@vitest/ui': 5.0.5(vitest@5.0.5)
-      '@vitest/utils': 5.0.5
-      magic-string: 1.4.5
-      pngjs: 7.0.0
-      sirv: 3.0.2
-      tinyrainbow: 3.2.0
-      vitest: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
-      ws: 8.23.1
-    transitivePeerDependencies:
-      - bufferutil
-      - msw
-      - utf-8-validate
-      - vite
-    optional: true
-
-  '@vitest/browser@5.0.5(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5)':
+  '@vitest/browser@5.0.5(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/ui@5.0.5)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))':
     dependencies:
       '@blazediff/core': 1.10.0
       '@vitest/mocker': 5.0.5(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
-      '@vitest/ui': 5.0.5(vitest@5.0.5)
+      '@vitest/ui': 5.0.5(vitest@5.0.5(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/ui@5.0.5)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))
       '@vitest/utils': 5.0.5
       magic-string: 1.4.5
       pngjs: 7.0.0
       sirv: 3.0.2
       tinyrainbow: 3.2.0
-      vitest: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
+      vitest: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/ui@5.0.5)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
       ws: 8.23.1
     transitivePeerDependencies:
       - bufferutil
@@ -17284,7 +17301,7 @@ snapshots:
       pngjs: 7.0.0
       sirv: 3.0.2
       tinyrainbow: 3.2.0
-      vitest: 5.1.1(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5))(@vitest/browser-preview@5.1.1)(@vitest/ui@5.1.1(vitest@5.1.1))(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))
+      vitest: 5.1.1(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-preview@5.1.1)(@vitest/ui@5.1.1(vitest@5.1.1))(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))
       ws: 8.23.1
     transitivePeerDependencies:
       - bufferutil
@@ -17302,7 +17319,7 @@ snapshots:
       pngjs: 7.0.0
       sirv: 3.0.2
       tinyrainbow: 3.2.0
-      vitest: 5.1.1(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5))(@vitest/browser-preview@5.1.1)(@vitest/ui@5.1.1(vitest@5.1.1))(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
+      vitest: 5.1.1(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-preview@5.1.1)(@vitest/ui@5.1.1(vitest@5.1.1))(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
       ws: 8.23.1
     transitivePeerDependencies:
       - bufferutil
@@ -17321,26 +17338,7 @@ snapshots:
       pngjs: 7.0.0
       sirv: 3.0.2
       tinyrainbow: 3.2.0
-      vitest: 5.1.1(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5))(@vitest/browser-preview@5.1.1)(@vitest/ui@5.1.1(vitest@5.1.1))(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
-      ws: 8.23.1
-    transitivePeerDependencies:
-      - bufferutil
-      - msw
-      - utf-8-validate
-      - vite
-    optional: true
-
-  '@vitest/browser@5.1.1(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5)':
-    dependencies:
-      '@blazediff/core': 1.10.0
-      '@vitest/mocker': 5.1.1(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
-      '@vitest/ui': 5.1.1(vitest@5.0.5)
-      '@vitest/utils': 5.1.1
-      magic-string: 1.4.5
-      pngjs: 7.0.0
-      sirv: 3.0.2
-      tinyrainbow: 3.2.0
-      vitest: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
+      vitest: 5.1.1(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-preview@5.1.1)(@vitest/ui@5.1.1(vitest@5.1.1))(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
       ws: 8.23.1
     transitivePeerDependencies:
       - bufferutil
@@ -17359,7 +17357,7 @@ snapshots:
       pngjs: 7.0.0
       sirv: 3.0.2
       tinyrainbow: 3.2.0
-      vitest: 5.1.1(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5))(@vitest/browser-preview@5.1.1)(@vitest/ui@5.1.1(vitest@5.1.1))(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
+      vitest: 5.1.1(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-preview@5.1.1)(@vitest/ui@5.1.1(vitest@5.1.1))(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
       ws: 8.23.1
     transitivePeerDependencies:
       - bufferutil
@@ -17378,7 +17376,7 @@ snapshots:
       pngjs: 7.0.0
       sirv: 3.0.2
       tinyrainbow: 3.2.0
-      vitest: 5.1.1(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5))(@vitest/browser-preview@5.1.1)(@vitest/ui@5.1.1(vitest@5.1.1))(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
+      vitest: 5.1.1(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-preview@5.1.1)(@vitest/ui@5.1.1(vitest@5.1.1))(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
       ws: 8.23.1
     transitivePeerDependencies:
       - bufferutil
@@ -17495,6 +17493,16 @@ snapshots:
 
   '@vitest/spy@5.1.1': {}
 
+  '@vitest/ui@5.0.5(vitest@5.0.5(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/ui@5.0.5)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))':
+    dependencies:
+      '@vitest/utils': 5.0.5
+      fflate: 0.8.3
+      flatted: 3.4.4
+      pathe: 2.0.3
+      sirv: 3.0.2
+      tinyrainbow: 3.2.0
+      vitest: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/ui@5.0.5)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
+
   '@vitest/ui@5.0.5(vitest@5.0.5)':
     dependencies:
       '@vitest/utils': 5.0.5
@@ -17503,17 +17511,7 @@ snapshots:
       pathe: 2.0.3
       sirv: 3.0.2
       tinyrainbow: 3.2.0
-      vitest: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
-
-  '@vitest/ui@5.1.1(vitest@5.0.5)':
-    dependencies:
-      '@vitest/utils': 5.1.1
-      fflate: 0.8.3
-      flatted: 3.4.4
-      pathe: 2.0.3
-      sirv: 3.0.2
-      tinyrainbow: 3.2.0
-      vitest: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
+      vitest: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/ui@5.0.5)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
     optional: true
 
   '@vitest/ui@5.1.1(vitest@5.1.1)':
@@ -17524,7 +17522,7 @@ snapshots:
       pathe: 2.0.3
       sirv: 3.0.2
       tinyrainbow: 3.2.0
-      vitest: 5.1.1(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5))(@vitest/browser-preview@5.1.1)(@vitest/ui@5.1.1(vitest@5.1.1))(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
+      vitest: 5.1.1(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-preview@5.1.1)(@vitest/ui@5.1.1(vitest@5.1.1))(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
 
   '@vitest/utils@3.2.4':
     dependencies:
@@ -18191,6 +18189,8 @@ snapshots:
     dependencies:
       base64-js: 1.5.1
       ieee754: 1.2.1
+
+  bun@runtime:1.3.12: {}
 
   bundle-name@4.1.1:
     dependencies:
@@ -20864,7 +20864,7 @@ snapshots:
 
   netmask@2.1.1: {}
 
-  next@16.4.5(@babel/core@7.29.0)(@opentelemetry/api@1.9.1)(@playwright/test@1.65.1)(@types/node@22.20.4)(react-dom@19.2.7(react@19.2.7))(react@19.2.7):
+  next@16.4.5(@babel/core@7.29.0)(@opentelemetry/api@1.9.1)(@types/node@22.20.4)(react-dom@19.2.7(react@19.2.7))(react@19.2.7):
     dependencies:
       '@next/env': 16.4.5
       '@swc/helpers': 0.5.23
@@ -20884,7 +20884,6 @@ snapshots:
       '@next/swc-win32-arm64-msvc': 16.4.5
       '@next/swc-win32-x64-msvc': 16.4.5
       '@opentelemetry/api': 1.9.1
-      '@playwright/test': 1.65.1
       sharp: 0.35.5(@types/node@22.20.4)
     transitivePeerDependencies:
       - '@babel/core'
@@ -21265,7 +21264,7 @@ snapshots:
       '@oxfmt/binding-win32-ia32-msvc': 0.48.0
       '@oxfmt/binding-win32-x64-msvc': 0.48.0
 
-  oxfmt@0.79.0(vite-plus@1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(@vitest/browser-playwright@5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5))(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(terser@5.51.2)(yaml@2.9.0)):
+  oxfmt@0.79.0(vite-plus@1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(terser@5.51.2)(yaml@2.9.0)):
     dependencies:
       tinypool: 2.2.0
     optionalDependencies:
@@ -21288,9 +21287,9 @@ snapshots:
       '@oxfmt/binding-win32-arm64-msvc': 0.79.0
       '@oxfmt/binding-win32-ia32-msvc': 0.79.0
       '@oxfmt/binding-win32-x64-msvc': 0.79.0
-      vite-plus: 1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(@vitest/browser-playwright@5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5))(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(terser@5.51.2)(yaml@2.9.0)
+      vite-plus: 1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(terser@5.51.2)(yaml@2.9.0)
 
-  oxfmt@0.79.0(vite-plus@1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5))(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0)):
+  oxfmt@0.79.0(vite-plus@1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0)):
     dependencies:
       tinypool: 2.2.0
     optionalDependencies:
@@ -21313,10 +21312,10 @@ snapshots:
       '@oxfmt/binding-win32-arm64-msvc': 0.79.0
       '@oxfmt/binding-win32-ia32-msvc': 0.79.0
       '@oxfmt/binding-win32-x64-msvc': 0.79.0
-      vite-plus: 1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5))(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0)
+      vite-plus: 1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0)
     optional: true
 
-  oxfmt@0.79.0(vite-plus@1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5))(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0)):
+  oxfmt@0.79.0(vite-plus@1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0)):
     dependencies:
       tinypool: 2.2.0
     optionalDependencies:
@@ -21339,7 +21338,7 @@ snapshots:
       '@oxfmt/binding-win32-arm64-msvc': 0.79.0
       '@oxfmt/binding-win32-ia32-msvc': 0.79.0
       '@oxfmt/binding-win32-x64-msvc': 0.79.0
-      vite-plus: 1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5))(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0)
+      vite-plus: 1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0)
     optional: true
 
   oxlint@1.63.0:
@@ -21364,7 +21363,7 @@ snapshots:
       '@oxlint/binding-win32-ia32-msvc': 1.63.0
       '@oxlint/binding-win32-x64-msvc': 1.63.0
 
-  oxlint@1.87.0(vite-plus@1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5))(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0)):
+  oxlint@1.87.0(vite-plus@1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0)):
     optionalDependencies:
       '@oxlint/binding-android-arm-eabi': 1.87.0
       '@oxlint/binding-android-arm64': 1.87.0
@@ -21385,9 +21384,9 @@ snapshots:
       '@oxlint/binding-win32-arm64-msvc': 1.87.0
       '@oxlint/binding-win32-ia32-msvc': 1.87.0
       '@oxlint/binding-win32-x64-msvc': 1.87.0
-      vite-plus: 1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5))(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0)
+      vite-plus: 1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0)
 
-  oxlint@1.87.0(vite-plus@1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5))(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0)):
+  oxlint@1.87.0(vite-plus@1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0)):
     optionalDependencies:
       '@oxlint/binding-android-arm-eabi': 1.87.0
       '@oxlint/binding-android-arm64': 1.87.0
@@ -21408,9 +21407,9 @@ snapshots:
       '@oxlint/binding-win32-arm64-msvc': 1.87.0
       '@oxlint/binding-win32-ia32-msvc': 1.87.0
       '@oxlint/binding-win32-x64-msvc': 1.87.0
-      vite-plus: 1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5))(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0)
+      vite-plus: 1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0)
 
-  oxlint@1.94.0(vite-plus@1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(@vitest/browser-playwright@5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5))(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(terser@5.51.2)(yaml@2.9.0)):
+  oxlint@1.94.0(vite-plus@1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(terser@5.51.2)(yaml@2.9.0)):
     optionalDependencies:
       '@oxlint/binding-android-arm-eabi': 1.94.0
       '@oxlint/binding-android-arm64': 1.94.0
@@ -21431,9 +21430,9 @@ snapshots:
       '@oxlint/binding-win32-arm64-msvc': 1.94.0
       '@oxlint/binding-win32-ia32-msvc': 1.94.0
       '@oxlint/binding-win32-x64-msvc': 1.94.0
-      vite-plus: 1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(@vitest/browser-playwright@5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5))(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(terser@5.51.2)(yaml@2.9.0)
+      vite-plus: 1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(terser@5.51.2)(yaml@2.9.0)
 
-  oxlint@1.94.0(vite-plus@1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5))(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0)):
+  oxlint@1.94.0(vite-plus@1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0)):
     optionalDependencies:
       '@oxlint/binding-android-arm-eabi': 1.94.0
       '@oxlint/binding-android-arm64': 1.94.0
@@ -21454,10 +21453,10 @@ snapshots:
       '@oxlint/binding-win32-arm64-msvc': 1.94.0
       '@oxlint/binding-win32-ia32-msvc': 1.94.0
       '@oxlint/binding-win32-x64-msvc': 1.94.0
-      vite-plus: 1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5))(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0)
+      vite-plus: 1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0)
     optional: true
 
-  oxlint@1.94.0(vite-plus@1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5))(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0)):
+  oxlint@1.94.0(vite-plus@1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0)):
     optionalDependencies:
       '@oxlint/binding-android-arm-eabi': 1.94.0
       '@oxlint/binding-android-arm64': 1.94.0
@@ -21478,7 +21477,7 @@ snapshots:
       '@oxlint/binding-win32-arm64-msvc': 1.94.0
       '@oxlint/binding-win32-ia32-msvc': 1.94.0
       '@oxlint/binding-win32-x64-msvc': 1.94.0
-      vite-plus: 1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5))(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0)
+      vite-plus: 1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0)
     optional: true
 
   p-cancelable@2.1.1: {}
@@ -21648,12 +21647,6 @@ snapshots:
       confbox: 0.1.8
       mlly: 1.8.2
       pathe: 2.0.3
-
-  playwright-core@1.65.1: {}
-
-  playwright@1.65.1:
-    dependencies:
-      playwright-core: 1.65.1
 
   plur@5.1.0:
     dependencies:
@@ -23246,13 +23239,13 @@ snapshots:
       '@types/unist': 3.0.3
       vfile-message: 4.0.3
 
-  vite-plugin-storybook-nextjs@10.6.1(next@16.4.5(@babel/core@7.29.0)(@opentelemetry/api@1.9.1)(@playwright/test@1.65.1)(@types/node@22.20.4)(react-dom@19.2.7(react@19.2.7))(react@19.2.7))(rollup@4.60.3)(storybook@10.6.1(@types/react@19.2.17)(prettier@3.9.10)(react@19.2.7))(typescript@6.0.3)(vite@8.3.1(@types/node@22.20.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)):
+  vite-plugin-storybook-nextjs@10.6.1(next@16.4.5(@babel/core@7.29.0)(@opentelemetry/api@1.9.1)(@types/node@22.20.4)(react-dom@19.2.7(react@19.2.7))(react@19.2.7))(rollup@4.60.3)(storybook@10.6.1(@types/react@19.2.17)(prettier@3.9.10)(react@19.2.7))(typescript@6.0.3)(vite@8.3.1(@types/node@22.20.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)):
     dependencies:
       '@next/env': 16.4.5
       '@rollup/pluginutils': 5.3.0(rollup@4.60.3)
       magic-string: 0.30.21
       module-alias: 2.3.4
-      next: 16.4.5(@babel/core@7.29.0)(@opentelemetry/api@1.9.1)(@playwright/test@1.65.1)(@types/node@22.20.4)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
+      next: 16.4.5(@babel/core@7.29.0)(@opentelemetry/api@1.9.1)(@types/node@22.20.4)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
       pathe: 2.0.3
       probe-image-size: 7.4.0
       semver: 7.8.5
@@ -23265,7 +23258,7 @@ snapshots:
       - supports-color
       - typescript
 
-  vite-plus@1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(@vitest/browser-playwright@5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5))(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(terser@5.51.2)(yaml@2.9.0):
+  vite-plus@1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(terser@5.51.2)(yaml@2.9.0):
     dependencies:
       '@oxc-project/runtime': 0.159.0
       '@oxc-project/types': 0.159.0
@@ -23277,13 +23270,12 @@ snapshots:
       '@vitest/snapshot': 5.1.1
       '@vitest/spy': 5.1.1
       '@vitest/utils': 5.1.1
-      oxfmt: 0.79.0(vite-plus@1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(@vitest/browser-playwright@5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5))(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(terser@5.51.2)(yaml@2.9.0))
-      oxlint: 1.94.0(vite-plus@1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(@vitest/browser-playwright@5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5))(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(terser@5.51.2)(yaml@2.9.0))
+      oxfmt: 0.79.0(vite-plus@1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(terser@5.51.2)(yaml@2.9.0))
+      oxlint: 1.94.0(vite-plus@1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(terser@5.51.2)(yaml@2.9.0))
       tsrs: 7.1.0-beta.tsrs4
       vite: '@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)'
-      vitest: 5.1.1(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5))(@vitest/browser-preview@5.1.1)(@vitest/ui@5.1.1(vitest@5.1.1))(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))
+      vitest: 5.1.1(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-preview@5.1.1)(@vitest/ui@5.1.1(vitest@5.1.1))(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))
     optionalDependencies:
-      '@vitest/browser-playwright': 5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5)
       '@voidzero-dev/vite-plus-darwin-arm64': 1.8.0
       '@voidzero-dev/vite-plus-darwin-x64': 1.8.0
       '@voidzero-dev/vite-plus-linux-arm64-gnu': 1.8.0
@@ -23292,7 +23284,6 @@ snapshots:
       '@voidzero-dev/vite-plus-linux-x64-musl': 1.8.0
       '@voidzero-dev/vite-plus-win32-arm64-msvc': 1.8.0
       '@voidzero-dev/vite-plus-win32-x64-msvc': 1.8.0
-      playwright: 1.65.1
     transitivePeerDependencies:
       - '@arethetypeswrong/core'
       - '@astrojs/compiler-rs'
@@ -23329,7 +23320,7 @@ snapshots:
       - vue-tsc
       - yaml
 
-  vite-plus@1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5))(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0):
+  vite-plus@1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0):
     dependencies:
       '@oxc-project/runtime': 0.159.0
       '@oxc-project/types': 0.159.0
@@ -23341,13 +23332,12 @@ snapshots:
       '@vitest/snapshot': 5.1.1
       '@vitest/spy': 5.1.1
       '@vitest/utils': 5.1.1
-      oxfmt: 0.79.0(vite-plus@1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5))(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0))
-      oxlint: 1.94.0(vite-plus@1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5))(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0))
+      oxfmt: 0.79.0(vite-plus@1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0))
+      oxlint: 1.94.0(vite-plus@1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0))
       tsrs: 7.1.0-beta.tsrs4
       vite: '@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0)'
-      vitest: 5.1.1(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5))(@vitest/browser-preview@5.1.1)(@vitest/ui@5.1.1(vitest@5.1.1))(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0))(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))
+      vitest: 5.1.1(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-preview@5.1.1)(@vitest/ui@5.1.1(vitest@5.1.1))(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0))(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))
     optionalDependencies:
-      '@vitest/browser-playwright': 5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5)
       '@voidzero-dev/vite-plus-darwin-arm64': 1.8.0
       '@voidzero-dev/vite-plus-darwin-x64': 1.8.0
       '@voidzero-dev/vite-plus-linux-arm64-gnu': 1.8.0
@@ -23356,7 +23346,6 @@ snapshots:
       '@voidzero-dev/vite-plus-linux-x64-musl': 1.8.0
       '@voidzero-dev/vite-plus-win32-arm64-msvc': 1.8.0
       '@voidzero-dev/vite-plus-win32-x64-msvc': 1.8.0
-      playwright: 1.65.1
     transitivePeerDependencies:
       - '@arethetypeswrong/core'
       - '@astrojs/compiler-rs'
@@ -23394,7 +23383,7 @@ snapshots:
       - yaml
     optional: true
 
-  vite-plus@1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5))(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0):
+  vite-plus@1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0):
     dependencies:
       '@oxc-project/runtime': 0.159.0
       '@oxc-project/types': 0.159.0
@@ -23406,13 +23395,12 @@ snapshots:
       '@vitest/snapshot': 5.1.1
       '@vitest/spy': 5.1.1
       '@vitest/utils': 5.1.1
-      oxfmt: 0.79.0(vite-plus@1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5))(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0))
-      oxlint: 1.94.0(vite-plus@1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5))(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0))
+      oxfmt: 0.79.0(vite-plus@1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0))
+      oxlint: 1.94.0(vite-plus@1.8.0(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/ui@5.1.1(vitest@5.1.1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0))
       tsrs: 7.1.0-beta.tsrs4
       vite: '@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0)'
-      vitest: 5.1.1(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5))(@vitest/browser-preview@5.1.1)(@vitest/ui@5.1.1(vitest@5.1.1))(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0))(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))
+      vitest: 5.1.1(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-preview@5.1.1)(@vitest/ui@5.1.1(vitest@5.1.1))(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0))(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))
     optionalDependencies:
-      '@vitest/browser-playwright': 5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5)
       '@voidzero-dev/vite-plus-darwin-arm64': 1.8.0
       '@voidzero-dev/vite-plus-darwin-x64': 1.8.0
       '@voidzero-dev/vite-plus-linux-arm64-gnu': 1.8.0
@@ -23421,7 +23409,6 @@ snapshots:
       '@voidzero-dev/vite-plus-linux-x64-musl': 1.8.0
       '@voidzero-dev/vite-plus-win32-arm64-msvc': 1.8.0
       '@voidzero-dev/vite-plus-win32-x64-msvc': 1.8.0
-      playwright: 1.65.1
     transitivePeerDependencies:
       - '@arethetypeswrong/core'
       - '@astrojs/compiler-rs'
@@ -23538,7 +23525,7 @@ snapshots:
     optionalDependencies:
       vite: 8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)
 
-  vitest@5.0.5(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)):
+  vitest@5.0.5(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/ui@5.0.5)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)):
     dependencies:
       '@types/chai': 5.2.3
       '@vitest/mocker': 5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
@@ -23557,13 +23544,12 @@ snapshots:
     optionalDependencies:
       '@opentelemetry/api': 1.9.1
       '@types/node': 25.9.4
-      '@vitest/browser-playwright': 5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5)
       '@vitest/ui': 5.0.5(vitest@5.0.5)
       jsdom: 27.4.0(@noble/hashes@2.4.0)
     transitivePeerDependencies:
       - msw
 
-  vitest@5.0.5(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5)(@vitest/ui@5.0.5)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)):
+  vitest@5.0.5(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/ui@5.0.5)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)):
     dependencies:
       '@types/chai': 5.2.3
       '@vitest/mocker': 5.0.5(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
@@ -23582,13 +23568,12 @@ snapshots:
     optionalDependencies:
       '@opentelemetry/api': 1.9.1
       '@types/node': 25.9.4
-      '@vitest/browser-playwright': 5.0.5(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5)
-      '@vitest/ui': 5.0.5(vitest@5.0.5)
+      '@vitest/ui': 5.0.5(vitest@5.0.5(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/ui@5.0.5)(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))
       jsdom: 27.4.0(@noble/hashes@2.4.0)
     transitivePeerDependencies:
       - msw
 
-  vitest@5.1.1(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5))(@vitest/browser-preview@5.1.1)(@vitest/ui@5.1.1(vitest@5.1.1))(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))):
+  vitest@5.1.1(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-preview@5.1.1)(@vitest/ui@5.1.1(vitest@5.1.1))(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))):
     dependencies:
       '@types/chai': 5.2.3
       '@vitest/mocker': 5.1.1(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))
@@ -23607,14 +23592,13 @@ snapshots:
     optionalDependencies:
       '@opentelemetry/api': 1.9.1
       '@types/node': 25.9.4
-      '@vitest/browser-playwright': 5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5)
       '@vitest/browser-preview': 5.1.1(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vitest@5.1.1)
       '@vitest/ui': 5.1.1(vitest@5.1.1)
       jsdom: 27.4.0(@noble/hashes@2.4.0)
     transitivePeerDependencies:
       - msw
 
-  vitest@5.1.1(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5))(@vitest/browser-preview@5.1.1)(@vitest/ui@5.1.1(vitest@5.1.1))(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0))(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))):
+  vitest@5.1.1(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-preview@5.1.1)(@vitest/ui@5.1.1(vitest@5.1.1))(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0))(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))):
     dependencies:
       '@types/chai': 5.2.3
       '@vitest/mocker': 5.1.1(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))
@@ -23633,7 +23617,6 @@ snapshots:
     optionalDependencies:
       '@opentelemetry/api': 1.9.1
       '@types/node': 25.9.4
-      '@vitest/browser-playwright': 5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5)
       '@vitest/browser-preview': 5.1.1(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.1.1)
       '@vitest/ui': 5.1.1(vitest@5.1.1)
       jsdom: 27.4.0(@noble/hashes@2.4.0)
@@ -23641,7 +23624,7 @@ snapshots:
       - msw
     optional: true
 
-  vitest@5.1.1(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5))(@vitest/browser-preview@5.1.1)(@vitest/ui@5.1.1(vitest@5.1.1))(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0))(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))):
+  vitest@5.1.1(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-preview@5.1.1)(@vitest/ui@5.1.1(vitest@5.1.1))(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0))(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))):
     dependencies:
       '@types/chai': 5.2.3
       '@vitest/mocker': 5.1.1(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(typescript@7.0.2)(yaml@2.9.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))
@@ -23660,7 +23643,6 @@ snapshots:
     optionalDependencies:
       '@opentelemetry/api': 1.9.1
       '@types/node': 25.9.4
-      '@vitest/browser-playwright': 5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5)
       '@vitest/browser-preview': 5.1.1(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.1.1)
       '@vitest/ui': 5.1.1(vitest@5.1.1)
       jsdom: 27.4.0(@noble/hashes@2.4.0)
@@ -23668,7 +23650,7 @@ snapshots:
       - msw
     optional: true
 
-  vitest@5.1.1(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5))(@vitest/browser-preview@5.1.1)(@vitest/ui@5.1.1(vitest@5.1.1))(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)):
+  vitest@5.1.1(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-preview@5.1.1)(@vitest/ui@5.1.1(vitest@5.1.1))(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)):
     dependencies:
       '@types/chai': 5.2.3
       '@vitest/mocker': 5.1.1(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
@@ -23687,14 +23669,13 @@ snapshots:
     optionalDependencies:
       '@opentelemetry/api': 1.9.1
       '@types/node': 25.9.4
-      '@vitest/browser-playwright': 5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5)
       '@vitest/browser-preview': 5.1.1(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.0.11(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.1.1)
       '@vitest/ui': 5.1.1(vitest@5.1.1)
       jsdom: 27.4.0(@noble/hashes@2.4.0)
     transitivePeerDependencies:
       - msw
 
-  vitest@5.1.1(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-playwright@5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5))(@vitest/browser-preview@5.1.1)(@vitest/ui@5.1.1(vitest@5.1.1))(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)):
+  vitest@5.1.1(@opentelemetry/api@1.9.1)(@types/node@25.9.4)(@vitest/browser-preview@5.1.1)(@vitest/ui@5.1.1(vitest@5.1.1))(jsdom@27.4.0(@noble/hashes@2.4.0))(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)):
     dependencies:
       '@types/chai': 5.2.3
       '@vitest/mocker': 5.1.1(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))
@@ -23713,7 +23694,6 @@ snapshots:
     optionalDependencies:
       '@opentelemetry/api': 1.9.1
       '@types/node': 25.9.4
-      '@vitest/browser-playwright': 5.0.5(msw@3.0.2(@types/node@25.9.4)(@typescript/typescript6@6.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(playwright@1.65.1)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.0.5)
       '@vitest/browser-preview': 5.1.1(msw@3.0.2(@types/node@25.9.4)(typescript@7.0.2)(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0)))(vite@8.3.4(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.0))(vitest@5.1.1)
       '@vitest/ui': 5.1.1(vitest@5.1.1)
       jsdom: 27.4.0(@noble/hashes@2.4.0)

@@ -13,4 +13,5 @@ run(['exec', 'vitest', 'run', ...vitestArgs]);
 if (vitestArgs.length === 0) {
   run(['--dir', 'examples/list-system', 'run', 'test:stories']);
   run(['--dir', 'packages/browser', 'run', 'test:browser']);
+  run(['--dir', 'packages/browser', 'run', 'test:standalone-sync']);
 }
