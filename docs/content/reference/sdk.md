@@ -221,8 +221,13 @@ const readProducts = Effect.gen(function* () {
 Run that Effect inside the application's backend runtime. The model-first `findMany` and `findFirst` calls describe the rows, relations and selected columns. The SystemApi executes the description against the specified release. Aggregate reads use
 `executeAggregateQuery` with the exact Aggregate name/version and `aggregateId`.
 `findFirst` returns `undefined` when absent; `findMany` returns `[]`.
-Declarative filters, ordering, limits and offsets are supported; callback SQL,
-`RAW`, placeholders and `extras` are refused at this remote boundary.
+The request includes the root model declaration and the declarations reached through
+`with` or relation filters in `where`. You can reuse the description on another
+release when those declarations match, even if that release has different
+unrelated models. The addressed release validates the model declarations,
+selected columns, filters, ordering, limit and offset before reading its rows.
+Use SQLite predicates such as `eq`, `in` and `like`. The read grammar rejects
+PostgreSQL-specific predicates, callback SQL, `RAW`, placeholders and `extras`.
 
 These are current materialized owner reads without Actor filtering. They create
 no admitted command, model changes, `serviceIndex` or command `outcome`, and

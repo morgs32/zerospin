@@ -36,8 +36,8 @@ import {
 import {
   captureProjectionSource,
   captureSelections,
-  prepareReadQuery,
   makeQueryDbVersion,
+  prepareReadQuery,
 } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { modelRef } from '@zerospin/core/models/modelRef';
 import { compileReadQuery } from '@zerospin/core/models/reads/compileReadQuery';
@@ -2187,6 +2187,19 @@ describe('Model rows, resource envelopes and query boundaries', () => {
             readDb.findFirstOrThrow(entryV1, absent),
           )).toJson(),
         ).toEqual(RowNotFound.make().toJson());
+        const folderOnly = queryDb.findFirst(folderV1, {
+          with: { entries: false },
+        });
+        const folderRequest = prepareReadQuery(folderOnly).request;
+        expect(folderRequest.config).toEqual({ with: {} });
+        expect(Object.keys(folderRequest.models)).toEqual(['folder']);
+        expect(
+          yield* executeQuerySelection({
+            db,
+            models: { folder: folderV1 },
+            selection: folderOnly,
+          }),
+        ).toEqual(folderRow);
         const prepared = prepareReadQuery(queryDb.findMany(entryV1, options));
         const offset = queryDb.findMany(entryV1, { offset: 1 });
         expect(prepareReadQuery(offset).request.config).toEqual({ offset: 1 });
@@ -2287,9 +2300,8 @@ describe('Model rows, resource envelopes and query boundaries', () => {
               models: {
                 ...prepared.request.models,
                 entry: {
-                  modelName: entryV1.modelName,
+                  ...prepared.request.models.entry!,
                   version: 2,
-                  columns: Object.keys(entryV1.table.shape).sort(),
                 },
               },
             },

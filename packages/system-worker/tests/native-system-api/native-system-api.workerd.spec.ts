@@ -293,6 +293,45 @@ describe('Native typed SystemApi', () => {
         .countReservations('all'),
     ).rejects.toThrow();
   });
+  it('reads committed rows from the addressed Aggregate ID', async () =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        const api = getNativeSystemApi(getInstanceSystemId());
+        yield* api.acceptSystemSpec();
+        yield* api.initialize();
+        const account = system.aggregates.account.releases[1];
+        const db = makeQueryDbVersion({ models: account.models });
+        const query = db.findFirst(agentReservationV1, {
+          columns: { id: true, expiresAt: true },
+        });
+        const accounts = [
+          ['alice', 100],
+          ['bob', 200],
+        ] as const;
+        for (const [aggregateId, expiresAt] of accounts) {
+          const outcome = yield* api.executeSystemAggregateCommand(account, {
+            aggregateId,
+            contractName: 'changeAggregateReservation',
+            payload: {
+              reservationId: 'arv_shared',
+              expiresAt,
+              action: 'create',
+            },
+          });
+          expect(outcome.result._tag).toBe('Success');
+        }
+        for (const [aggregateId, expected] of accounts) {
+          const row = yield* api.executeAggregateQuery({
+            aggregateName: account.name,
+            aggregateVersion: account.version,
+            aggregateId,
+            query,
+          });
+          expect(row).toEqual({ id: 'arv_shared', expiresAt: expected });
+        }
+      }),
+    ));
+
   it('serves explicit historical Aggregate and Service releases until retirement', async () => {
     const catalog = env.SYSTEM_REPO.getByName('system');
     const historical = makeSystemSpec({ system });
