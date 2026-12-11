@@ -623,12 +623,24 @@ type IModelName<
 type IReadShapeOptions<Q> = Q extends unknown
   ? Extract<'columns' | 'with', keyof Q>
   : never;
+type IPortableOptions<
+  M extends IAnyModels,
+  MODEL extends M[keyof M],
+  Q,
+> = IContractReadOptions<M, IModelName<M, MODEL>> &
+  IExactContractReadOptions<M, IModelName<M, MODEL>, Q>;
+
 type IFindRead<M extends IAnyModels, MODE extends 'first' | 'many'> = <
   MODEL extends M[keyof M],
-  const Q extends IContractReadOptions<M, IModelName<M, MODEL>> = {},
+  const Q extends Record<string, unknown> = {},
 >(
   model: MODEL,
-  options?: Q & IExactContractReadOptions<M, IModelName<M, MODEL>, NoInfer<Q>>,
+  // Infer the literal first. Contextually intersecting recursive field filters
+  // while inferring a nested AND/OR array expands a combinatorial union.
+  options?: Q &
+    (NoInfer<Q> extends IPortableOptions<M, MODEL, Q>
+      ? unknown
+      : IPortableOptions<M, MODEL, Q>),
 ) => [IReadShapeOptions<Q>] extends [never]
   ? MODE extends 'many'
     ? IProjectionDescription<MODEL, true>
@@ -640,14 +652,22 @@ type IFindRead<M extends IAnyModels, MODE extends 'first' | 'many'> = <
     >;
 
 export type IQueryDbVersion<M extends IAnyModels = IAnyModels> = Readonly<{
-  findMany: IFindRead<M, 'many'> &
-    (<MODEL extends M[keyof M]>(
-      model: MODEL,
-      options?: IProjectionOptions<
-        M,
-        NoInfer<MODEL['modelName']> & keyof M & string
+  findMany: (<
+    MODEL extends M[keyof M],
+    const Q extends IProjectionOptions<M, IModelName<M, NoInfer<MODEL>>> = {},
+  >(
+    model: MODEL,
+    options?: Q &
+      IProjectionOptions<M, IModelName<M, NoInfer<MODEL>>> &
+      Record<
+        Exclude<keyof Q, keyof IProjectionOptions<M, IModelName<M, MODEL>>>,
+        never
       >,
-    ) => IProjectionDescription<MODEL, false>);
+  ) => IProjectionDescription<
+    MODEL,
+    Q extends IPortableOptions<M, MODEL, Q> ? true : false
+  >) &
+    IFindRead<M, 'many'>;
   findFirst: IFindRead<M, 'first'>;
   models: M;
   config: IResourceDbConfig<M, Record<never, never>>;
