@@ -88,7 +88,7 @@ async function readAvatar(
   const avatar = await Effect.runPromise(
     api.executeAggregateQuery({
       ...owner,
-      query: userDb.query.avatar.findFirst({
+      query: userDb.findFirst(avatarV1, {
         where: { id: { eq: avatarId } },
       }),
     }),
@@ -98,7 +98,7 @@ async function readAvatar(
     api.executeServiceQuery({
       serviceName: 'assets',
       serviceVersion: 1,
-      query: assetsDb.query.asset.findFirst({ where: { id: { eq: id } } }),
+      query: assetsDb.findFirst(assetV1, { where: { id: { eq: id } } }),
     }),
   );
   if (!asset?.ready || asset.ownerAggregateId !== aggregateId)
@@ -143,7 +143,7 @@ async function uploadAvatar(
   const user = await Effect.runPromise(
     api.executeAggregateQuery({
       ...owner,
-      query: userDb.query.user.findFirst({ where: { id: { eq: userId } } }),
+      query: userDb.findFirst(userV1, { where: { id: { eq: userId } } }),
     }),
   );
   if (!user)

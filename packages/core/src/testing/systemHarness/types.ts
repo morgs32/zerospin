@@ -8,7 +8,7 @@ import type {
   IInferContractResult,
   IServiceCommand,
 } from '../../contracts/types.ts';
-import type { QuerySelection } from '../../models/make/makeQueryDbVersion.ts';
+import type { ReadDescription } from '../../models/make/makeQueryDbVersion.ts';
 import type { ISystem } from '../../system/types.ts';
 import type { ISystemApi } from '../../systemApi/ISystemApi.ts';
 
@@ -106,6 +106,6 @@ export interface ISystemHarness<SYSTEM extends ISystem> {
   flush(): Effect.Effect<void, IAnyError>;
   query<A>(
     owner: ISystemHarnessOwner<SYSTEM>,
-    selection: QuerySelection<A>,
+    selection: ReadDescription<A>,
   ): Effect.Effect<A, IAnyError>;
 }

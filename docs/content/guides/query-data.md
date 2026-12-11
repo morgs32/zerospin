@@ -39,9 +39,7 @@ Rows contain authored attributes and `id`, `createdAt` and `updatedAt`, without
 codecs, including selected columns and nested relations; invalid selected JSON
 fails the query. Use stored row fields in filters and ordering. Contract reads
 and portable read requests also validate column/filter/order names against the
-bound model table, including relations. Projection selection capture is a
-different interface: it requires complete model rows and refuses partial
-`columns`, `with` or `extras` capture. Published selected resources reconstruct
+bound model table, including relations. On a database declared with `makeQueryDbVersion({ models })`, `findFirst` and `findMany` produce inert descriptions for administrative reads. Actor and Agent selections accept `findMany(model, options?)` with complete rows and optional `where`, `orderBy`, `limit`, or `offset`. Published selected resources reconstruct
 the bound `modelName` and `version`.
 `db.findFirstOrThrow` fails with `sdk.RowNotFound.make()` when the row is missing. Use `db.findFirst` when absence is an ordinary empty state and the view should keep watching. Mount the reader inside `SessionReady` after the Session initializes. An uncaught query failure reaches the nearest React error boundary as the original value and sibling components keep using the Session. Resetting the boundary retries the read.
 

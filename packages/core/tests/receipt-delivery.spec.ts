@@ -90,7 +90,7 @@ describe('Receipt delivery', () => {
         yield* harness.flush();
         const db = makeQueryDbVersion({ models: release.models });
         expect(
-          yield* harness.query({ release }, db.query.receipt.findFirst({})),
+          yield* harness.query({ release }, db.findFirst(receiptV1)),
         ).toMatchObject({
           deliveryState: 'failed',
           providerReference: null,

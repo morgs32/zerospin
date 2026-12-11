@@ -26,7 +26,7 @@ import type {
 import { isModel } from '../../models/make/makeModelVersion.ts';
 import {
   captureSelections,
-  ProjectionSelection,
+  isProjectionDescription,
   QueryDbSchema,
   type IAnyQueryDbVersion,
   type ICapturedSelections,
@@ -65,10 +65,7 @@ const ServiceActorReleasePropsSchema = Schema.Struct({
   guards: Schema.optionalKey(OwnerGuardsSchema),
   selections: Schema.Record(
     Schema.String,
-    Schema.declare(
-      (input: unknown): input is ProjectionSelection =>
-        input instanceof ProjectionSelection,
-    ),
+    Schema.declare(isProjectionDescription),
   ),
   authorize: Schema.optionalKey(FunctionSchema),
 });

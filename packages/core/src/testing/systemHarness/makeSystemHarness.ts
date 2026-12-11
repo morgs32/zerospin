@@ -21,7 +21,7 @@ import {
 import { makeContractReadDb } from '../../contracts/make/makeContractReadDb.ts';
 import type { IServiceApiRead } from '../../contracts/serviceApiDependencies.ts';
 import { makeOwnerReleaseLayerProvider } from '../../execution/provideReleaseLayer.ts';
-import type { QuerySelection } from '../../models/make/makeQueryDbVersion.ts';
+import type { ReadDescription } from '../../models/make/makeQueryDbVersion.ts';
 import { executeQuerySelection } from '../../models/reads/executeQuerySelection.ts';
 import { System } from '../../system/System.ts';
 import type { ISystem } from '../../system/types.ts';
@@ -292,7 +292,7 @@ export function makeSystemHarness(
 
     const query = <A>(
       owner: ISystemHarnessOwner<ISystem>,
-      selection: QuerySelection<A>,
+      selection: ReadDescription<A>,
     ) =>
       Effect.gen(function* () {
         const store = yield* stores.get(owner);

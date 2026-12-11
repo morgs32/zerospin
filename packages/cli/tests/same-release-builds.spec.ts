@@ -287,7 +287,7 @@ it('retains a live Service build for in-flight work while queued work starts on 
   const specSource = await bundle(
     `
     import * as sdk from '@zerospin/sdk';
-    import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
+    import { makeQueryDbVersion, prepareReadQuery } from '@zerospin/core/models/make/makeQueryDbVersion';
     import { inventory, reservations, reservation, hold } from 'original-artifact';
     const spec = sdk.makeSystemSpec({ system: sdk.makeSystem({
       name: 'compatible-patch', aggregates: {}, services: {
@@ -299,7 +299,7 @@ it('retains a live Service build for in-flight work while queued work starts on 
     export class SystemRepo extends DurableObject {}
     export default { fetch(request, env) { return Response.json({ spec, systemId: 'sys_' + env.SYSTEM_REPO.idFromName('system').toString(),
       reservationTable: reservation.table.name, holdTable: hold.table.name,
-      query: makeQueryDbVersion({ models: { reservation } }).query.reservation.findMany({}).prepareRead().request,
+      query: prepareReadQuery(makeQueryDbVersion({ models: { reservation } }).findMany(reservation)).request,
     }); } };
   `,
     baseline,

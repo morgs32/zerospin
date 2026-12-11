@@ -3,7 +3,10 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import type { IDb } from '../../drizzle/types.ts';
-import type { QuerySelection } from '../make/makeQueryDbVersion.ts';
+import {
+  prepareReadQuery,
+  type ReadDescription,
+} from '../make/makeQueryDbVersion.ts';
 import type { IAnyModels } from '../types.ts';
 
 import { compileReadQuery } from './compileReadQuery.ts';
@@ -14,12 +17,12 @@ export const executeQuerySelection = Effect.fn('executeQuerySelection')(
   function* <A>(props: {
     db: IDb;
     models: IAnyModels;
-    selection: QuerySelection<A>;
+    selection: ReadDescription<A>;
   }) {
     const { db, models, selection } = props;
     return yield* Effect.try({
       try: () => {
-        const read = selection.prepareRead();
+        const read = prepareReadQuery(selection);
         const { builtQuery } = compileReadQuery({
           models,
           query: read.request,

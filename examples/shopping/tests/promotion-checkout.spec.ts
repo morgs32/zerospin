@@ -7,8 +7,12 @@ import * as Exit from 'effect/Exit';
 import * as Layer from 'effect/Layer';
 import * as TestClock from 'effect/testing/TestClock';
 
+import { cartV1 } from '../src/zerospin/aggregates/user/models/cart/CartV1.ts';
+import { cartItemV1 } from '../src/zerospin/aggregates/user/models/cartItem/CartItemV1.ts';
+import { purchaseV1 } from '../src/zerospin/aggregates/user/models/purchase/PurchaseV1.ts';
 import { userAggregateReleaseV1 } from '../src/zerospin/aggregates/user/userAggregateReleaseV1.ts';
 import { marketplaceServiceReleaseV1 } from '../src/zerospin/services/marketplace/marketplaceServiceReleaseV1.ts';
+import { promotionReservationV1 } from '../src/zerospin/services/promotion/models/promotionReservation/PromotionReservationV1.ts';
 import { promotionServiceReleaseV1 } from '../src/zerospin/services/promotion/promotionServiceReleaseV1.ts';
 import { ShoppingProviders } from '../src/zerospin/ShoppingProviders.ts';
 import { ShoppingProvidersLive } from '../src/zerospin/ShoppingProvidersLive.ts';
@@ -146,15 +150,15 @@ describe('Promotion checkout', () => {
 
         const declined = yield* harness.query(
           { release: userAggregateReleaseV1, aggregateId: 'user_one' },
-          userDb.query.purchase.findFirst({ where: { id: { eq: 'pur_one' } } }),
+          userDb.findFirst(purchaseV1, { where: { id: { eq: 'pur_one' } } }),
         );
         const retainedItems = yield* harness.query(
           { release: userAggregateReleaseV1, aggregateId: 'user_one' },
-          userDb.query.cartItem.findMany({}),
+          userDb.findMany(cartItemV1),
         );
         const released = yield* harness.query(
           { release: promotionServiceReleaseV1 },
-          promotionDb.query.promotionReservation.findFirst({
+          promotionDb.findFirst(promotionReservationV1, {
             where: { id: { eq: 'prv_one' } },
           }),
         );
@@ -230,17 +234,17 @@ describe('Promotion checkout', () => {
 
         const paid = yield* harness.query(
           { release: userAggregateReleaseV1, aggregateId: 'user_one' },
-          userDb.query.purchase.findFirst({ where: { id: { eq: 'pur_two' } } }),
+          userDb.findFirst(purchaseV1, { where: { id: { eq: 'pur_two' } } }),
         );
         const redeemed = yield* harness.query(
           { release: promotionServiceReleaseV1 },
-          promotionDb.query.promotionReservation.findFirst({
+          promotionDb.findFirst(promotionReservationV1, {
             where: { id: { eq: 'prv_two' } },
           }),
         );
         const cart = yield* harness.query(
           { release: userAggregateReleaseV1, aggregateId: 'user_one' },
-          userDb.query.cart.findFirst({ where: { id: { eq: 'crt_one' } } }),
+          userDb.findFirst(cartV1, { where: { id: { eq: 'crt_one' } } }),
         );
         expect(paid).toMatchObject({
           paymentState: 'paid',
@@ -434,15 +438,15 @@ describe('Promotion checkout', () => {
 
         const purchase = yield* harness.query(
           { release: userAggregateReleaseV1, aggregateId: 'user_one' },
-          userDb.query.purchase.findFirst({ where: { id: { eq: 'pur_one' } } }),
+          userDb.findFirst(purchaseV1, { where: { id: { eq: 'pur_one' } } }),
         );
         const items = yield* harness.query(
           { release: userAggregateReleaseV1, aggregateId: 'user_one' },
-          userDb.query.cartItem.findMany({}),
+          userDb.findMany(cartItemV1),
         );
         const reservation = yield* harness.query(
           { release: promotionServiceReleaseV1 },
-          promotionDb.query.promotionReservation.findFirst({
+          promotionDb.findFirst(promotionReservationV1, {
             where: { id: { eq: 'prv_one' } },
           }),
         );

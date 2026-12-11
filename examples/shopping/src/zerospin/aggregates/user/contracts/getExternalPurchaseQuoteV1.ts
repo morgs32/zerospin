@@ -28,7 +28,7 @@ export const getExternalPurchaseQuoteV1 =
             .executeServiceQuery({
               serviceName: 'marketplace',
               serviceVersion: 1,
-              query: marketplaceDb.query.product.findMany({
+              query: marketplaceDb.findMany(productV1, {
                 where: {
                   id: {
                     in: [

@@ -11,7 +11,10 @@ import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
 import type { IAnyAggregateRelease } from '../../aggregate/types.ts';
-import type { QuerySelection } from '../../models/make/makeQueryDbVersion.ts';
+import {
+  prepareReadQuery,
+  type ReadDescription,
+} from '../../models/make/makeQueryDbVersion.ts';
 import { ReadQueryResultSchema } from '../../models/reads/ReadQuerySchema.ts';
 import type { IAnyServiceRelease } from '../../service/types.ts';
 import type { ISystemApiRpc } from '../../systemApi/ISystemApiRpc.ts';
@@ -37,12 +40,12 @@ export function makeSystemApi(props: { rpc: IApi<ISystemApiRpc> }) {
     >(props: {
       serviceName: string;
       serviceVersion: number;
-      query: QuerySelection<TResult>;
+      query: ReadDescription<TResult>;
     }) {
       const { serviceName, serviceVersion, query } = props;
       return yield* Effect.gen(function* () {
         const read = yield* Effect.try({
-          try: () => query.prepareRead(),
+          try: () => prepareReadQuery(query),
           catch: error =>
             ensureZerospinError({ code: 'service-query-invalid', error }),
         });
@@ -130,12 +133,12 @@ export function makeSystemApi(props: { rpc: IApi<ISystemApiRpc> }) {
         aggregateName: string;
         aggregateVersion: number;
         aggregateId: string;
-        query: QuerySelection<TResult>;
+        query: ReadDescription<TResult>;
       }) {
         const { aggregateName, aggregateVersion, aggregateId, query } = props;
         return yield* Effect.gen(function* () {
           const read = yield* Effect.try({
-            try: () => query.prepareRead(),
+            try: () => prepareReadQuery(query),
             catch: error =>
               ensureZerospinError({ code: 'aggregate-query-invalid', error }),
           });

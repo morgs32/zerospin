@@ -168,7 +168,7 @@ it.each(['actor', 'agent'] as const)(
     }
     const query = makeQueryDbVersion({
       models: { reservation },
-    }).query.reservation.findMany();
+    }).findMany(reservation);
     // This test invokes the System Worker API inside the owner release's test isolate.
     using _servingSpec = vi
       .spyOn(workerConfiguration, 'readExecutingSystemSpec')

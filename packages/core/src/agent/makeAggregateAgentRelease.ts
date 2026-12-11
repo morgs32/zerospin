@@ -3,7 +3,11 @@ import * as Schema from 'effect/Schema';
 import type { IAggregateContractRelease } from '../contracts/types.ts';
 import { AuthoredNameSchema } from '../declaration/AuthoredNameSchema.ts';
 import { VersionSchema } from '../declaration/VersionSchema.ts';
-import type { IAnyQueryDbVersion } from '../models/make/makeQueryDbVersion.ts';
+import type {
+  IAnyQueryDbVersion,
+  IQuerySelections,
+  IValidQuerySelections,
+} from '../models/make/makeQueryDbVersion.ts';
 
 import {
   compileAgentRelease,
@@ -23,6 +27,7 @@ export function isAggregateAgentRelease(
 /** Bind an independently versioned Agent to its exact registered Aggregate release. */
 export function makeAggregateAgentRelease<
   const DB extends IAnyQueryDbVersion,
+  const SELECTIONS extends IQuerySelections,
   const PROPS extends IAgentReleaseProps & {
     aggregateName: string;
     aggregateVersion: number;
@@ -32,6 +37,8 @@ export function makeAggregateAgentRelease<
 >(
   props: PROPS & {
     db: DB;
+    selections: SELECTIONS &
+      IValidQuerySelections<NoInfer<DB['models']>, NoInfer<SELECTIONS>>;
     wakeRules?: IAuthoredWakeRules<NoInfer<DB['models']>>;
   } & Record<
       Exclude<

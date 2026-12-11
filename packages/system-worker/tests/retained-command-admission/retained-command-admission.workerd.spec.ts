@@ -16,6 +16,7 @@ import {
   readExecutingSystemSpec,
 } from '../../src/workerConfiguration/workerConfiguration.ts';
 import { accountV2 } from '../aggregate-time/accountV2.ts';
+import { reservationV1 } from '../declarations/models/reservationV1.ts';
 
 import { pinnedOlderConfig } from './system.ts';
 
@@ -54,7 +55,7 @@ it('enrolls an omitted Aggregate branch on the first query of a new instance', a
         aggregateId,
         aggregateName: 'account',
         aggregateVersion: 2,
-        query: db.query.reservation.findMany({}),
+        query: db.findMany(reservationV1),
       }),
     ),
   ).toEqual([]);

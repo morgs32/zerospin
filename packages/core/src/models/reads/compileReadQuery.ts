@@ -355,6 +355,22 @@ export function normalizeReadConfig(props: {
   });
 }
 
+/** SQLite requires LIMIT before OFFSET. A negative LIMIT preserves unbounded reads. */
+export function sqliteReadConfig(
+  config: DBQueryConfig<'many'>,
+): DBQueryConfig<'many'> {
+  const sqliteConfig = { ...config };
+  if (config.offset !== undefined && config.limit === undefined) {
+    sqliteConfig.limit = -1;
+  }
+  if (config.with !== undefined) {
+    sqliteConfig.with = mapValues(config.with, relation =>
+      typeof relation === 'object' ? sqliteReadConfig(relation) : relation,
+    );
+  }
+  return sqliteConfig;
+}
+
 function readLayout(
   selection: BuildRelationalQueryResult['selection'],
 ): Schema.Json[] {
@@ -427,7 +443,7 @@ export function compileReadQuery(props: {
     schema: relations,
     table: table.table,
     tableConfig: table,
-    queryConfig: config,
+    queryConfig: sqliteReadConfig(config),
     mode: read.mode,
     jsonb: sql`json`,
   });

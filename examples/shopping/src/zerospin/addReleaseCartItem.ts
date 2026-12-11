@@ -2,6 +2,7 @@ import * as sdk from '@zerospin/sdk';
 import * as Console from 'effect/Console';
 import * as Effect from 'effect/Effect';
 
+import { cartItemV1 } from './aggregates/user/models/cartItem/CartItemV1';
 import { system } from './system';
 import { latestUserRelease } from './userReleaseSelection';
 
@@ -27,7 +28,7 @@ export const seeds: sdk.ISeedProgram = api =>
       aggregateName: 'user',
       aggregateId,
       aggregateVersion: latestUserRelease,
-      query: db.query.cartItem.findFirst({
+      query: db.findFirst(cartItemV1, {
         where: { id: { eq: 'cit_release' } },
       }),
     });
