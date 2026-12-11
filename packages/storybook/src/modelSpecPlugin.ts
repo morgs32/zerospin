@@ -28,6 +28,12 @@ async function readModelData(
       {
         name: 'zerospin-model-dependencies',
         enforce: 'pre',
+        configEnvironment(_name, environment) {
+          // Transform linked authored packages on each read while sharing Zerospin release constructors.
+          if (environment.resolve?.external === true) {
+            environment.resolve.external = ['@zerospin/sdk', '@zerospin/core'];
+          }
+        },
         load(file) {
           // Observe files before evaluation, including the file that fails to load.
           if (isAbsolute(file)) watch(normalizePath(file));

@@ -1,4 +1,5 @@
 import {
+  mkdir,
   mkdtemp,
   readFile,
   realpath,
@@ -25,9 +26,23 @@ it('refreshes the virtual model data after aliased config dependencies break and
   const configFile = join(root, 'custom-system.ts');
   const declaration = join(root, 'model.ts');
   const broken = 'throw new Error("Repair the declaration")';
+  const linked = join(root, 'shared-models');
+  const linkedEntry = join(linked, 'model.js');
+  await mkdir(linked);
+  await mkdir(join(root, 'node_modules'));
+  await symlink(linked, join(root, 'node_modules', 'shared-models'), 'dir');
+  await writeFile(
+    join(linked, 'package.json'),
+    JSON.stringify({
+      name: 'shared-models',
+      type: 'module',
+      exports: './model.js',
+    }),
+  );
+  await writeFile(linkedEntry, 'export const fieldName = "archived"');
   await symlink(
-    fileURLToPath(new URL('../node_modules', import.meta.url)),
-    join(root, 'node_modules'),
+    fileURLToPath(new URL('../node_modules/@zerospin', import.meta.url)),
+    join(root, 'node_modules', '@zerospin'),
     'dir',
   );
   await writeFile(
@@ -69,8 +84,9 @@ it('refreshes the virtual model data after aliased config dependencies break and
   const source = (attribute: string) =>
     [
       "import * as sdk from '@zerospin/sdk';",
+      "import { fieldName } from 'shared-models';",
       "const item = sdk.defineModel({ name: 'item', abbreviation: 'itm' });",
-      `export const model = sdk.makeModelVersion(item, { version: 1, attributes: { ${attribute}: sdk.primitives.text() }, indexes: [] });`,
+      `export const model = sdk.makeModelVersion(item, { version: 1, attributes: { ${attribute}: sdk.primitives.text(), [fieldName]: sdk.primitives.boolean() }, indexes: [] });`,
     ].join('\n');
   const edit = async (contents: string, event: 'change' | 'add' = 'change') => {
     await writeFile(declaration, contents);
@@ -83,6 +99,10 @@ it('refreshes the virtual model data after aliased config dependencies break and
     await vi.waitFor(async () =>
       expect(await preview()).toContain('"description"'),
     );
+    expect(await preview()).toContain('"archived"');
+    await writeFile(linkedEntry, 'export const fieldName = "closed"');
+    server.watcher.emit('change', linkedEntry);
+    await vi.waitFor(async () => expect(await preview()).toContain('"closed"'));
     await edit(broken);
     await vi.waitFor(async () =>
       expect(await preview()).toContain('Repair the declaration'),
