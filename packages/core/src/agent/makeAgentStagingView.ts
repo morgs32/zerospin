@@ -18,12 +18,14 @@ import type { IAnyContracts } from '../contracts/types.ts';
 import { withCommandEvaluationClock } from '../contracts/withCommandEvaluationClock.ts';
 import { quoteSqliteIdentifier } from '../drizzle/definition/compileSqliteTableDefinition.ts';
 import type { ITx } from '../drizzle/types.ts';
-import type { QuerySelection } from '../models/make/makeQueryDbVersion.ts';
+import {
+  describeModelRead,
+  type ReadDescription,
+} from '../models/make/makeQueryDbVersion.ts';
 
 import type { IAgentRelease } from './AgentReleaseSchema.ts';
 import { localAgentMembership } from './compileAgentSelections.ts';
 import { resolveAgentCommand } from './makeAgentCommandRef.ts';
-import { bindAgentQueryDb } from './makeAgentWake.ts';
 import type { IAgentStagedCommand } from './runAgentWake.ts';
 
 export class AgentViewStorageError extends Error {
@@ -43,7 +45,7 @@ export function makeAgentStagingView(props: {
       physicalTableNames: Readonly<Record<string, string>>;
       bind(query: Query): Query;
     },
-  ): <RESULT>(query: QuerySelection<RESULT>) => RESULT;
+  ): <RESULT>(query: ReadDescription<RESULT>) => RESULT;
 }) {
   const { agent, ownerContracts, physicalTableNames, read } = props;
   const visibleNames = mapValues(
@@ -120,21 +122,22 @@ export function makeAgentStagingView(props: {
               claims: null,
             })
           : yield* makeZerospinError('contract-family-mismatch');
-    const selected = bindAgentQueryDb({
-      modelsDb: agent.db,
-      read: read(tx, optimistic),
-    });
+    const readSelected = read(tx, optimistic);
     const readDb = scopeContractReadDb(
       {
         read: (model, options, first) =>
           Effect.sync(() => {
-            const query = selected.query[model.modelName];
-            if (query === undefined) {
+            const declared = agent.db.models[model.modelName];
+            if (!declared)
               throw new Error(`Undeclared Agent read model ${model.modelName}`);
-            }
-            return first
-              ? query.findFirst(options).sync()
-              : query.findMany(options).sync();
+            return readSelected(
+              describeModelRead(
+                agent.db,
+                declared,
+                first ? 'first' : 'many',
+                options,
+              ),
+            );
           }),
       },
       agent.db.models,

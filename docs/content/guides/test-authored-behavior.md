@@ -22,7 +22,7 @@ center square. A second query sees both moves. Both tests live with the
 ## Execute a command and query its owner
 
 This example uses Shopping's existing `system` and Promotion Service release.
-Resolve the two local imports from the Shopping source directory:
+Resolve the local imports from the Shopping source directory:
 
 ```ts
 import * as sdk from '@zerospin/sdk';
@@ -30,6 +30,7 @@ import { makeSystemHarness } from '@zerospin/sdk/testing';
 import { Effect } from 'effect';
 import { TestClock } from 'effect/testing';
 import { system } from './zerospin/system';
+import { promotionReservationV1 } from './zerospin/services/promotion/models/promotionReservation/PromotionReservationV1';
 import { promotionServiceReleaseV1 } from './zerospin/services/promotion/promotionServiceReleaseV1';
 
 const reservation = await Effect.runPromise(
@@ -59,7 +60,7 @@ const reservation = await Effect.runPromise(
 
     return yield* harness.query(
       { release: promotionServiceReleaseV1 },
-      db.query.promotionReservation.findFirst({
+      db.findFirst(promotionReservationV1, {
         where: { id: { eq: 'prv_one' } },
       }),
     );
@@ -89,10 +90,12 @@ commands are refused; exercise their continuations through emitted work and
 `flush()`. Authentication and distributed admission need their runtime checks.
 
 `query(owner, selection)` accepts the exact registered release and an existing
-typed `QuerySelection`. Service reads need only `{ release }`. Aggregate reads
+typed read description. Service reads need only `{ release }`. Aggregate reads
 also require the Aggregate instance:
 
 ```ts
+import { purchaseV1 } from './zerospin/aggregates/user/models/purchase/PurchaseV1';
+
 const userDb = sdk.makeQueryDbVersion({
   models: userAggregateReleaseV1.models,
 });
@@ -100,7 +103,7 @@ const purchase =
   yield *
   harness.query(
     { release: userAggregateReleaseV1, aggregateId: 'user_one' },
-    userDb.query.purchase.findFirst({
+    userDb.findFirst(purchaseV1, {
       where: { id: { eq: 'pur_one' } },
     }),
   );

@@ -1,7 +1,10 @@
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
 import { defineModel } from '@zerospin/core/models/defineModel';
 import { makeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
-import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
+import {
+  makeQueryDbVersion,
+  captureProjectionSource,
+} from '@zerospin/core/models/make/makeQueryDbVersion';
 import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
 import { makeServiceActorRelease } from '@zerospin/core/serviceActor/make/makeServiceActorRelease';
 import { makeServiceSessionLock } from '@zerospin/core/serviceSession/make/makeServiceSessionLock';
@@ -1429,11 +1432,11 @@ it.each(['changed RAW selection', 'route-based Actor declaration'])(
     const repo = exports.SystemRepo.getByName('system');
     const candidate = JSON.parse(JSON.stringify(makeSystemSpec({ system })));
     const db = makeQueryDbVersion({ models: { reservation: reservationV1 } });
-    const definition = db
-      .findMany(reservationV1, {
+    const definition = captureProjectionSource(
+      db.findMany(reservationV1, {
         where: { RAW: row => sql`${row.id} IS NOT NULL` },
-      })
-      .captureOwnSource().definition;
+      }),
+    ).definition;
     candidate.services.reservations.actorVersions.operator[1].selections.reservation.definition =
       definition;
     candidate.hash = hashSystemSpec(candidate);

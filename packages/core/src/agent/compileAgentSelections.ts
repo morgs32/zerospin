@@ -5,13 +5,11 @@ import { mapValues } from 'es-toolkit';
 import type {
   IAnyQueryDbVersion,
   ISelection,
-  ProjectionSelection,
+  prepareStructuredSelection,
 } from '../models/make/makeQueryDbVersion.ts';
 import { compileReadQuery } from '../models/reads/compileReadQuery.ts';
 
-type IPreparedSelection = ReturnType<
-  ProjectionSelection['prepareStructuredSelection']
->;
+type IPreparedSelection = ReturnType<typeof prepareStructuredSelection>;
 
 // Optimistic changes begin with rows already selected by the owner. Reuse the
 // same relation dependency graph, binding each read to the Node's local tables.

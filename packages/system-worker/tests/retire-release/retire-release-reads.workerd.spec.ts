@@ -1,4 +1,7 @@
-import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
+import {
+  makeQueryDbVersion,
+  prepareReadQuery,
+} from '@zerospin/core/models/make/makeQueryDbVersion';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import * as aggregateQuery from '@zerospin/owner-release-worker/AggregateVersionRepo/executeAggregateQuery/executeAggregateQuery';
@@ -10,6 +13,7 @@ import * as Effect from 'effect/Effect';
 import { expect, it, vi } from 'vitest';
 
 import { accountV1 } from '../aggregate-time/accountV1.ts';
+import { reservationV1 } from '../declarations/models/reservationV1.ts';
 
 import { system } from './system.ts';
 
@@ -30,9 +34,8 @@ it('retains overlapping reads and fences a delayed idle reply after AggregateVer
     repoType: 'AggregateVersionRepo',
     durableObjectId: repo.id.toString(),
   } as const;
-  const query = makeQueryDbVersion({ models: accountV1.models })
-    .query.reservation.findMany({})
-    .prepareRead().request;
+  const db = makeQueryDbVersion({ models: accountV1.models });
+  const query = prepareReadQuery(db.findMany(reservationV1)).request;
   const read = () =>
     runInDurableObject(
       env.AGGREGATE_VERSION_REPO.getByName(repoName),

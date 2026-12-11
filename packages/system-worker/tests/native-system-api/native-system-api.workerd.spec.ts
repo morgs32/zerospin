@@ -316,7 +316,7 @@ describe('Native typed SystemApi', () => {
     const db = makeQueryDbVersion({
       models: { agentReservation: agentReservationV1 },
     });
-    const query = db.query.agentReservation.findMany({});
+    const query = db.findMany(agentReservationV1);
     const api = getNativeSystemApi(getInstanceSystemId());
     const aggregateRead = api.executeAggregateQuery({
       ...aggregate,

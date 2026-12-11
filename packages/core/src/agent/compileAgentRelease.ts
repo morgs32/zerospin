@@ -3,7 +3,9 @@ import { mapValues } from 'es-toolkit';
 
 import { AuthoredNameSchema } from '../declaration/AuthoredNameSchema.ts';
 import {
-  ProjectionSelection,
+  isProjectionDescription,
+  prepareStructuredSelection,
+  type IProjectionDescription,
   type IAnyQueryDbVersion,
 } from '../models/make/makeQueryDbVersion.ts';
 
@@ -18,7 +20,7 @@ export type IAgentReleaseProps = Readonly<{
   agentName: string;
   agentVersion: number;
   db: IAnyQueryDbVersion;
-  selections: Readonly<Record<string, ProjectionSelection>>;
+  selections: Readonly<Record<string, IProjectionDescription>>;
   contracts: IAgentCommandRefs;
 }>;
 
@@ -48,19 +50,16 @@ export function compileAgentRelease<const PROPS extends IAgentReleaseProps>(
   });
   const selections = new Map<
     string,
-    ReturnType<ProjectionSelection['prepareStructuredSelection']>
+    ReturnType<typeof prepareStructuredSelection>
   >();
   mapValues(props.selections, (query, name) => {
     if (
-      !(query instanceof ProjectionSelection) ||
+      !isProjectionDescription(query) ||
       props.db.models[name] === undefined
     ) {
       throw new Error(`Invalid query selection ${String(name)}`);
     }
-    selections.set(
-      name,
-      query.prepareStructuredSelection({ db: props.db, key: name }),
-    );
+    selections.set(name, prepareStructuredSelection(query, props.db, name));
   });
   mapValues(props.db.models, (_model, name) => {
     if (!selections.has(name)) {

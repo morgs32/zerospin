@@ -239,7 +239,7 @@ const readProducts = Effect.fn('readProducts')(function* () {
   return yield* api.executeServiceQuery({
     serviceName: 'marketplace',
     serviceVersion: 1,
-    query: db.query.product.findMany({
+    query: db.findMany(productV1, {
       where: { id: { in: productIds } },
     }),
   });

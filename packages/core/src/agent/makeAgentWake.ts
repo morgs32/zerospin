@@ -1,5 +1,4 @@
 import { makeAbbreviationIdSchema } from '@zerospin/shapes';
-import { RelationalQueryBuilder } from 'drizzle-orm/sqlite-core/query-builders/query';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { mapValues } from 'es-toolkit';
@@ -14,7 +13,8 @@ import type {
   IInferContractResult,
 } from '../contracts/types.ts';
 import {
-  QuerySelection,
+  describeModelRead,
+  type ReadDescription,
   type IAnyQueryDbVersion,
 } from '../models/make/makeQueryDbVersion.ts';
 import type {
@@ -43,25 +43,32 @@ export type IAgentQueryDb<MODELS extends IAnyModels = IAnyModels> = Readonly<{
 /** Construct reads with the Agent's model declarations and run only on its selected rows. */
 export function bindAgentQueryDb(props: {
   modelsDb: IAnyQueryDbVersion;
-  read<RESULT>(query: QuerySelection<RESULT>): RESULT;
+  read<RESULT>(query: ReadDescription<RESULT>): RESULT;
 }) {
-  const query = mapValues(props.modelsDb.query, builder => {
-    if (!(builder instanceof RelationalQueryBuilder)) {
-      throw new Error('Invalid Agent query database');
-    }
-    function bind(query: unknown) {
-      if (!(query instanceof QuerySelection)) {
-        throw new Error('Invalid Agent read');
-      }
-      return { sync: () => props.read(query) };
-    }
-    return {
-      findMany: (options: Record<string, unknown> = {}) =>
-        bind(builder.findMany(options)),
-      findFirst: (options: Record<string, unknown> = {}) =>
-        bind(builder.findFirst(options)),
-    };
-  });
+  const query = mapValues(props.modelsDb.models, model => ({
+    findMany: <const Q extends IContractReadOptions<IAnyModels, string> = {}>(
+      options?: Q & IExactContractReadOptions<IAnyModels, string, NoInfer<Q>>,
+    ) => {
+      const read = describeModelRead<IAnyModels, typeof model, 'many', Q>(
+        props.modelsDb,
+        model,
+        'many',
+        options,
+      );
+      return { sync: () => props.read(read) };
+    },
+    findFirst: <const Q extends IContractReadOptions<IAnyModels, string> = {}>(
+      options?: Q & IExactContractReadOptions<IAnyModels, string, NoInfer<Q>>,
+    ) => {
+      const read = describeModelRead<IAnyModels, typeof model, 'first', Q>(
+        props.modelsDb,
+        model,
+        'first',
+        options,
+      );
+      return { sync: () => props.read(read) };
+    },
+  }));
   return { query };
 }
 

@@ -1,4 +1,7 @@
-import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
+import {
+  makeQueryDbVersion,
+  prepareReadQuery,
+} from '@zerospin/core/models/make/makeQueryDbVersion';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeTelemetryCollector, makeTelemetryLayer } from '@zerospin/logger';
@@ -64,7 +67,7 @@ it('reads declared ServiceVersionRepo rows through native queries and rejects an
   expect(stored).toMatchObject([{ id: 'rsv_queries', expiresAt: 60_000 }]);
 
   const queries = makeQueryDbVersion({ models: { reservation } });
-  const selection = queries.query.reservation.findMany({
+  const selection = queries.findMany(reservation, {
     columns: { id: true, expiresAt: true, createdAt: true },
   });
   const api = getNativeSystemApi(getInstanceSystemId());
@@ -106,7 +109,7 @@ it('reads declared ServiceVersionRepo rows through native queries and rejects an
       api.executeServiceQuery({
         serviceName: 'reservations',
         serviceVersion: 1,
-        query: queries.query.reservation.findFirst({
+        query: queries.findFirst(reservation, {
           where: { id: { eq: 'rsv_missing' } },
         }),
       }),
@@ -117,7 +120,7 @@ it('reads declared ServiceVersionRepo rows through native queries and rejects an
       api.executeServiceQuery({
         serviceName: 'reservations',
         serviceVersion: 1,
-        query: queries.query.reservation.findMany({
+        query: queries.findMany(reservation, {
           where: { id: { eq: 'rsv_missing' } },
         }),
       }),
@@ -127,7 +130,7 @@ it('reads declared ServiceVersionRepo rows through native queries and rejects an
     (
       await runInDurableObject(repo, instance =>
         instance.executeServiceQuery({
-          ...selection.prepareRead().request,
+          ...prepareReadQuery(selection).request,
           modelName: 'undeclared',
         }),
       )
@@ -148,9 +151,8 @@ async function openReservationReads() {
   const release = { serviceName: 'reservations', serviceVersion: 1 };
   const repoName = `svr_${getInstanceSystemId()}/reservations/1`;
   const repo = env.SERVICE_VERSION_REPO.getByName(repoName);
-  const query = makeQueryDbVersion({ models: { reservation } })
-    .query.reservation.findMany({})
-    .prepareRead().request;
+  const db = makeQueryDbVersion({ models: { reservation } });
+  const query = prepareReadQuery(db.findMany(reservation)).request;
   const active = () =>
     catalog
       .reconcileReleaseUse(release)

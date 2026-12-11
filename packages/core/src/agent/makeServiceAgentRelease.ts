@@ -3,7 +3,11 @@ import * as Schema from 'effect/Schema';
 import type { IServiceContractRelease } from '../contracts/types.ts';
 import { AuthoredNameSchema } from '../declaration/AuthoredNameSchema.ts';
 import { VersionSchema } from '../declaration/VersionSchema.ts';
-import type { IAnyQueryDbVersion } from '../models/make/makeQueryDbVersion.ts';
+import type {
+  IAnyQueryDbVersion,
+  IQuerySelections,
+  IValidQuerySelections,
+} from '../models/make/makeQueryDbVersion.ts';
 
 import {
   compileAgentRelease,
@@ -23,6 +27,7 @@ export function isServiceAgentRelease(
 /** Bind an independently versioned Agent to its exact registered Service release. */
 export function makeServiceAgentRelease<
   const DB extends IAnyQueryDbVersion,
+  const SELECTIONS extends IQuerySelections,
   const PROPS extends IAgentReleaseProps & {
     serviceName: string;
     serviceVersion: number;
@@ -32,6 +37,8 @@ export function makeServiceAgentRelease<
 >(
   props: PROPS & {
     db: DB;
+    selections: SELECTIONS &
+      IValidQuerySelections<NoInfer<DB['models']>, NoInfer<SELECTIONS>>;
     wakeRules?: IAuthoredWakeRules<NoInfer<DB['models']>>;
   } & Record<
       Exclude<

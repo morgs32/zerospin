@@ -7,7 +7,10 @@ import type { IAnyContracts } from '../contracts/types.ts';
 import { compileSqliteTableDefinition } from '../drizzle/definition/compileSqliteTableDefinition.ts';
 import { makeDbConfig } from '../drizzle/make/makeDbConfig/makeDbConfig.ts';
 import type { IDb, ITx } from '../drizzle/types.ts';
-import type { QuerySelection } from '../models/make/makeQueryDbVersion.ts';
+import {
+  prepareReadQuery,
+  type ReadDescription,
+} from '../models/make/makeQueryDbVersion.ts';
 import type { IEncodedResourceShape, IRef } from '../models/types.ts';
 import {
   makeEncodedRowFromResource,
@@ -171,8 +174,8 @@ export function makeAgentViewMaterialization<CONTRACTS extends IAnyContracts>(
       bind(query: Query): Query;
     },
   ) {
-    return <RESULT>(query: QuerySelection<RESULT>): RESULT => {
-      const prepared = query.prepareRead({
+    return <RESULT>(query: ReadDescription<RESULT>): RESULT => {
+      const prepared = prepareReadQuery(query, {
         models: agent.db.models,
         physicalTableNames: options?.physicalTableNames ?? physicalTableNames,
       });

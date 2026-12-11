@@ -338,15 +338,12 @@ describe('Tic-Tac-Toe board and computer move', () => {
         });
         expect(requests).toBe(0);
         expect(
-          yield* harness.query(owner, queries.query.game.findFirst({})),
+          yield* harness.query(owner, queries.findFirst(game)),
         ).toMatchObject({ board: 'X........', computerMoveFailure: null });
         yield* harness.flush();
         yield* harness.flush();
         expect(requests).toBe(1);
-        const stored = yield* harness.query(
-          owner,
-          queries.query.game.findFirst({}),
-        );
+        const stored = yield* harness.query(owner, queries.findFirst(game));
         if (stored === undefined) expect.fail('Expected the applied Game');
         expect(stored).toMatchObject({
           id: 'gam_one',
@@ -447,7 +444,7 @@ describe('Tic-Tac-Toe board and computer move', () => {
         yield* harness.flush();
         expect(requests).toBe(1);
         expect(
-          yield* harness.query(owner, queries.query.game.findFirst({})),
+          yield* harness.query(owner, queries.findFirst(game)),
         ).toMatchObject({
           board: 'X........',
           computerMoveFailure:
@@ -774,8 +771,8 @@ it.effect(
           instanceId: 'gam_one',
         },
       });
-      expect(
-        yield* harness.query(owner, db.query.game.findMany({})),
-      ).toMatchObject([{ id: 'gam_one', board: 'X........' }]);
+      expect(yield* harness.query(owner, db.findMany(game))).toMatchObject([
+        { id: 'gam_one', board: 'X........' },
+      ]);
     }).pipe(Effect.provide(NanoIdFactory)),
 );

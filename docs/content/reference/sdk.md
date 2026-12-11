@@ -20,20 +20,21 @@ Call each Zerospin `make*` declaration constructor directly with its configurati
 
 ## Model and query authoring
 
-| Export                    | Inputs                                                  | Result and use                                                                                                 |
-| ------------------------- | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `defineModel`             | `{ name, abbreviation }`                                | Stable model identity for a version declaration                                                                |
-| `makeModelVersion`        | Model identity; `{ version, attributes, indexes, ... }` | Executable exact model with codecs, table, and resource shape; framework metadata is supplied automatically    |
-| `makeLimitedModelVersion` | Model identity; `{ version, attributes, indexes }`      | Browser-safe exposed attributes with canonical identity/version and framework fields                           |
-| `upgradeModelVersion`     | Previous model; `{ version, attributes, indexes? }`     | New model declaration; patch entries replace/add descriptors and `null` removes an existing attribute          |
-| `primitives`              | Primitive-specific options                              | Descriptors for model attributes and contract payload fields                                                   |
-| `makeQueryDbVersion`      | `{ models }`                                            | Typed query builder/database declaration for actor/agent selections; does not initialize a browser store       |
-| `db.findMany`             | Registered model declaration, options?                  | On the query database, declares a full-row Actor or Agent selection with `where`, `orderBy`, `limit`, `offset` |
-| `makeId`                  | Model declaration                                       | Effect returning a prefixed resource ID; requires `CuidFactory`                                                |
-| `makeIdSchema`            | Model definition with `abbreviation`                    | Effect Schema codec validating prefixed resource IDs; preserves the literal prefix type                        |
-| `prefixId`                | Model declaration, unprefixed suffix                    | Synchronous typed prefixed ID; throws if the suffix already has the same prefix                                |
-| `CuidFactory`             | Layer/service dependency                                | ID factory used by `makeId` and generated execution work                                                       |
-| `NanoIdFactory`           | Built-in Layer/service dependency                       | Nano ID generation support supplied by backend config                                                          |
+| Export                    | Inputs                                                  | Result and use                                                                                              |
+| ------------------------- | ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `defineModel`             | `{ name, abbreviation }`                                | Stable model identity for a version declaration                                                             |
+| `makeModelVersion`        | Model identity; `{ version, attributes, indexes, ... }` | Executable exact model with codecs, table, and resource shape; framework metadata is supplied automatically |
+| `makeLimitedModelVersion` | Model identity; `{ version, attributes, indexes }`      | Browser-safe exposed attributes with canonical identity/version and framework fields                        |
+| `upgradeModelVersion`     | Previous model; `{ version, attributes, indexes? }`     | New model declaration; patch entries replace/add descriptors and `null` removes an existing attribute       |
+| `primitives`              | Primitive-specific options                              | Descriptors for model attributes and contract payload fields                                                |
+| `makeQueryDbVersion`      | `{ models }`                                            | Describes typed administrative reads and whole-row Actor/Agent projections                                  |
+| `db.findMany`             | Registered model declaration, options?                  | Describes a list read. Whole-row reads can also declare an Actor or Agent projection.                       |
+| `db.findFirst`            | Registered model declaration, options?                  | Describes a read of the first matching row, with `undefined` for an empty result.                           |
+| `makeId`                  | Model declaration                                       | Effect returning a prefixed resource ID; requires `CuidFactory`                                             |
+| `makeIdSchema`            | Model definition with `abbreviation`                    | Effect Schema codec validating prefixed resource IDs; preserves the literal prefix type                     |
+| `prefixId`                | Model declaration, unprefixed suffix                    | Synchronous typed prefixed ID; throws if the suffix already has the same prefix                             |
+| `CuidFactory`             | Layer/service dependency                                | ID factory used by `makeId` and generated execution work                                                    |
+| `NanoIdFactory`           | Built-in Layer/service dependency                       | Nano ID generation support supplied by backend config                                                       |
 
 `primitives` exposes `text`, `integer`, `number`, `boolean`, `date`, `enum`, `json`, `foreignKey`, `ref`, `self`, `cursor`, and `primaryKey`. Common scalar options include `nullable`, `unique`, and `defaultValue` where that primitive supports them. `enum` supplies `values`; `json` supplies its Effect `schema`; `foreignKey` supplies an `abbreviation`. Model fields already have a primary key supplied by the framework.
 
@@ -194,6 +195,7 @@ import { SecretKey } from '@zerospin/core/services/SecretKey';
 import { getSystemApi } from '@zerospin/core/utils/getSystemApi/getSystemApi';
 import * as sdk from '@zerospin/sdk';
 import { Effect, Layer, Redacted } from 'effect';
+import { productV1 } from './models/product/ProductV1';
 import { marketplaceServiceReleaseV1 } from './marketplaceServiceReleaseV1';
 
 const readProducts = Effect.gen(function* () {
@@ -204,7 +206,7 @@ const readProducts = Effect.gen(function* () {
   return yield* systemApi.executeServiceQuery({
     serviceName: marketplaceServiceReleaseV1.name,
     serviceVersion: marketplaceServiceReleaseV1.version,
-    query: db.query.product.findMany({}),
+    query: db.findMany(productV1),
   });
 }).pipe(
   Effect.provide(
@@ -216,8 +218,7 @@ const readProducts = Effect.gen(function* () {
 );
 ```
 
-Run that Effect inside the application's backend runtime. The typed selection
-controls returned rows, relations and projected columns. Aggregate reads use
+Run that Effect inside the application's backend runtime. The model-first `findMany` and `findFirst` calls describe the rows, relations and selected columns. The SystemApi executes the description against the specified release. Aggregate reads use
 `executeAggregateQuery` with the exact Aggregate name/version and `aggregateId`.
 `findFirst` returns `undefined` when absent; `findMany` returns `[]`.
 Declarative filters, ordering, limits and offsets are supported; callback SQL,
