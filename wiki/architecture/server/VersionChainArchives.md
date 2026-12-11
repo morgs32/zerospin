@@ -140,13 +140,21 @@ Point reads and fanout pages are capped at the published head.
 
 ## Service publication
 
+ServiceVersionChain creates its Archive cursor at zero. When it adopts a branch
+checkpoint, it sets the cursor to the inherited position and starts the first
+local Archive at the next command. AggregateActorVersionChain and
+ServiceActorVersionChain seed their Archive cursors from their initial Actor
+checkpoints. From those starting positions, only a successful reply for a
+complete Archive delivery advances the cursor and prunes covered local rows.
+Projection subscribers enroll separately and advance their own cursors.
+
 ## Trigger
 
 1. ServiceVersionRepo delivers its complete pending publication to ServiceVersionChain.
-   - [`ServiceVersionRepo.ts:128-138`](../../../packages/owner-release-worker/src/ServiceVersionRepo/ServiceVersionRepo.ts#L128-L138) — sends complete pending evaluated commands to the same-key VersionChain.
+   - [`ServiceVersionRepo.ts:221-232`](../../../packages/owner-release-worker/src/ServiceVersionRepo/ServiceVersionRepo.ts#L221-L232) — sends complete pending evaluated commands to the same-key VersionChain.
 2. Publication and activation wake Archive delivery; the registered queue recovers interrupted or failed delivery.
-   - [`makeFanoutQueue.ts:403-406`](../../../packages/system-worker/src/makeFanoutQueue/makeFanoutQueue.ts#L403-L406) — arms durable recovery and starts a background drain without awaiting it.
-   - [`ServiceVersionChain.ts:330-357`](../../../packages/system-worker/src/ServiceVersionChain/ServiceVersionChain.ts#L330-L357) — initializes the persistent Archive subscriber and wakes its queue.
+   - [`makeFanoutQueue.ts:331-334`](../../../packages/system-worker/src/makeFanoutQueue/makeFanoutQueue.ts#L331-L334) — arms durable recovery and starts a background drain without awaiting it.
+   - [`ServiceVersionChain.ts:405-420`](../../../packages/system-worker/src/ServiceVersionChain/ServiceVersionChain.ts#L405-L420) — initializes the persistent Archive subscriber and wakes its queue.
 
 ```mermaid
 sequenceDiagram
@@ -161,7 +169,7 @@ sequenceDiagram
   par Publication reply
     ServiceVersionChain-->>ServiceVersionRepo: local publication acknowledgement
   and Independent archival
-    Note over archiveFanout,receiver: archiveFanoutSubscriber(...) returns receiver
+    Note over archiveFanout,receiver: openReceiver() returns the ServiceVersionChain delivery callback
     archiveFanout->>receiver: receiver.receive(...)
     receiver->>ServiceVersionChain: #deliverArchivePage(...)
     ServiceVersionChain->>archive: archive.appendEvaluatedCommands(...)
@@ -176,25 +184,25 @@ sequenceDiagram
 ## Annotated workflow steps
 
 1. ServiceVersionRepo publishes complete committed output to ServiceVersionChain.
-   - [`ServiceVersionRepo.ts:128-138`](../../../packages/owner-release-worker/src/ServiceVersionRepo/ServiceVersionRepo.ts#L128-L138) — sends complete pending evaluated commands to the same-key VersionChain.
+   - [`ServiceVersionRepo.ts:221-232`](../../../packages/owner-release-worker/src/ServiceVersionRepo/ServiceVersionRepo.ts#L221-L232) — sends complete pending evaluated commands to the same-key VersionChain.
 2. Publication returns after the local commit and scheduling archival; it does not await an Archive RPC. The two branches may complete in either order.
-   - [`ServiceVersionChain.ts:544-650`](../../../packages/system-worker/src/ServiceVersionChain/ServiceVersionChain.ts#L544-L650) — compares retained output, commits the new suffix and wakes archival before returning.
-   - [`makeFanoutQueue.ts:403-406`](../../../packages/system-worker/src/makeFanoutQueue/makeFanoutQueue.ts#L403-L406) — schedules delivery without awaiting an Archive acknowledgement.
+   - [`ServiceVersionChain.ts:763-794`](../../../packages/system-worker/src/ServiceVersionChain/ServiceVersionChain.ts#L763-L794) — compares retained output, commits the new suffix and wakes archival before returning.
+   - [`makeFanoutQueue.ts:331-334`](../../../packages/system-worker/src/makeFanoutQueue/makeFanoutQueue.ts#L331-L334) — schedules delivery without awaiting an Archive acknowledgement.
 3. Archive fanout obtains the returned subscriber receiver and invokes its receive method with the bounded page.
-   - [`makeFanoutQueue.ts:306-320`](../../../packages/system-worker/src/makeFanoutQueue/makeFanoutQueue.ts#L306-L320) — obtains the subscriber receiver, calls receiver.receive and disposes it afterward.
+   - [`makeFanoutQueue.ts:228-250`](../../../packages/system-worker/src/makeFanoutQueue/makeFanoutQueue.ts#L228-L250) — obtains the subscriber receiver, calls receiver.receive and disposes it afterward.
 4. The returned receiver's callback enters ServiceVersionChain's source-owned delivery procedure.
-   - [`ServiceVersionChain.ts:313-325`](../../../packages/system-worker/src/ServiceVersionChain/ServiceVersionChain.ts#L313-L325) — returns an inline receive callback that runs #deliverArchivePage through the configured runtime and RPC envelope wrapper.
+   - [`ServiceVersionChain.ts:368-378`](../../../packages/system-worker/src/ServiceVersionChain/ServiceVersionChain.ts#L368-L378) — returns an inline receive callback that runs #deliverArchivePage through the configured runtime and RPC envelope wrapper.
 5. ServiceVersionChain routes each portion to its assigned physical Archive without changing command positions or output.
-   - [`ServiceVersionChain.ts:403-413`](../../../packages/system-worker/src/ServiceVersionChain/ServiceVersionChain.ts#L403-L413) — resolves the current range and invokes its Archive append method.
+   - [`ServiceVersionChain.ts:469-481`](../../../packages/system-worker/src/ServiceVersionChain/ServiceVersionChain.ts#L469-L481) — resolves the current range and invokes its Archive append method.
 6. The Archive atomically appends its contiguous new suffix or compares exact complete output at existing positions before acknowledging.
-   - [`ServiceVersionArchive.ts:70-152`](../../../packages/system-worker/src/ServiceVersionArchive/ServiceVersionArchive.ts#L70-L152) — commits a contiguous physical suffix or verifies exact retained output.
+   - [`ServiceVersionArchive.ts:90-152`](../../../packages/system-worker/src/ServiceVersionArchive/ServiceVersionArchive.ts#L90-L152) — commits a contiguous physical suffix or verifies exact retained output.
 7. The delivery procedure finishes only after every portion has been retained. Partial delivery and lost replies leave source acknowledgement unchanged.
-   - [`ServiceVersionChain.ts:452-456`](../../../packages/system-worker/src/ServiceVersionChain/ServiceVersionChain.ts#L452-L456) — propagates failed portions and returns only after every offered row was acknowledged.
+   - [`ServiceVersionChain.ts:518-521`](../../../packages/system-worker/src/ServiceVersionChain/ServiceVersionChain.ts#L518-L521) — propagates failed portions and returns only after every offered row was acknowledged.
 8. The returned receiver resolves its delivery acknowledgement envelope to the fanout queue.
-   - [`ServiceVersionChain.ts:313-325`](../../../packages/system-worker/src/ServiceVersionChain/ServiceVersionChain.ts#L313-L325) — returns the configured runtime Promise after wrapping the delivery procedure's outcome in the worker RPC envelope.
+   - [`ServiceVersionChain.ts:368-378`](../../../packages/system-worker/src/ServiceVersionChain/ServiceVersionChain.ts#L368-L378) — returns the configured runtime Promise after wrapping the delivery procedure's outcome in the worker RPC envelope.
 9. Fanout acknowledgement advances the source's single Archive cursor and deletes covered local copies in the same synchronous transaction. Logical history remains retained in Archives.
-   - [`makeFanoutQueueStorage.ts:179-188`](../../../packages/system-worker/src/makeFanoutQueue/makeFanoutQueueStorage.ts#L179-L188) — updates the monotonic cursor and invokes the source callback in one transaction.
-   - [`ServiceVersionChain.ts:264-325`](../../../packages/system-worker/src/ServiceVersionChain/ServiceVersionChain.ts#L264-L325) — configures the singleton Archive subscriber and deletes only its acknowledged local prefix.
+   - [`makeFanoutQueueStorage.ts:135-144`](../../../packages/system-worker/src/makeFanoutQueue/makeFanoutQueueStorage.ts#L135-L144) — updates the monotonic cursor and invokes the source callback in one transaction.
+   - [`ServiceVersionChain.ts:334-367`](../../../packages/system-worker/src/ServiceVersionChain/ServiceVersionChain.ts#L334-L367) — configures the singleton Archive subscriber and deletes only its acknowledged local prefix.
 
 ## Physical ranges and rollover
 
@@ -241,7 +249,7 @@ remain valid at the cap and compare the complete command at its known domain
 position through local or archived history. ServiceVersionChain trusts the committed publication from its bound ServiceVersionRepo.
 
 - [`appendEvaluatedCommandsTx.ts:62-72`](../../../packages/system-worker/src/ServiceVersionChain/appendEvaluatedCommandsTx.ts#L62-L72) — counts new positions against the durable head and Archive cursor before inserts.
-- [`ServiceVersionChain.ts:544-650`](../../../packages/system-worker/src/ServiceVersionChain/ServiceVersionChain.ts#L544-L650) — compares complete old-position publications before inserting their genuinely new suffix.
+- [`ServiceVersionChain.ts:763-794`](../../../packages/system-worker/src/ServiceVersionChain/ServiceVersionChain.ts#L763-L794) — compares complete old-position publications before inserting their genuinely new suffix.
 
 Archive delivery and read pages contain at most 64 rows and use a 1 MiB encoded
 budget, allowing one larger valid command so a page can progress. Readers load rows
@@ -267,7 +275,7 @@ A caught-up Archive drain therefore cannot remove the shared recovery alarm whil
 projection subscribers still have pending history. Each queue releases only its
 own hold; the registry removes the alarm only after no named holds remain.
 
-- [`ServiceVersionChain.ts:330-357`](../../../packages/system-worker/src/ServiceVersionChain/ServiceVersionChain.ts#L330-L357) — arms both projection recovery holds before waking the Archive queue.
+- [`ServiceVersionChain.ts:405-420`](../../../packages/system-worker/src/ServiceVersionChain/ServiceVersionChain.ts#L405-L420) — arms both projection recovery holds before waking the Archive queue.
 - [Shared Repo alarm](../../../packages/system-worker/src/makeDORepo/makeRepoAlarms.ts) schedules the earliest remaining recovery or Agent wake after a hold clears.
 
 ## Actor exposed-command Archives
@@ -313,8 +321,8 @@ public and private history stays permanently recoverable, independently of Node
 acknowledgements. Actor archival changes neither the browser protocol nor initial
 snapshot installation. Agent history remains outside this milestone.
 
-- [`AggregateActorHistory.ts:150-157`](../../../packages/system-worker/src/AggregateActorVersionChain/AggregateActorHistory.ts#L150-L157) — deletes covered local Aggregate resolution children and public parents inside fanout acknowledgement.
-- [`ServiceActorHistory.ts:106-113`](../../../packages/system-worker/src/ServiceActorVersionChain/ServiceActorHistory.ts#L106-L113) — deletes covered local Service resolution children and public parents inside fanout acknowledgement.
+- [`AggregateActorHistory.ts:192-198`](../../../packages/system-worker/src/AggregateActorVersionChain/AggregateActorHistory.ts#L192-L198) — deletes covered local Aggregate resolution children and public parents inside fanout acknowledgement.
+- [`ServiceActorHistory.ts:160-166`](../../../packages/system-worker/src/ServiceActorVersionChain/ServiceActorHistory.ts#L160-L166) — deletes covered local Service resolution children and public parents inside fanout acknowledgement.
 
 Private prefix readers snapshot the archived prefix and local suffix before
 awaiting Archive summaries. Each nonempty fragment proves a contiguous push

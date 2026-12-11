@@ -17,9 +17,9 @@ import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
 import {
-  makeFanoutQueue,
+  makeArchiveFanoutQueue,
   type IFanoutDelivery,
-  type IFanoutQueue,
+  type IFanoutDeliveryQueue,
 } from '../makeFanoutQueue/makeFanoutQueue.js';
 import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { ImportedResourceCheckpointSchema } from '../resourceBranch/ImportedActorEnrollment.js';
@@ -43,10 +43,7 @@ import {
 import { appendExposedCommands } from './appendExposedCommands.js';
 import type { IServiceOutcomeOwner } from './serviceActorOutcomeOwner.js';
 import { serviceActorVersionChainDbConfig } from './serviceActorVersionChainDbConfig.js';
-import {
-  serviceActorVersionChainName,
-  type IServiceProjectionKey,
-} from './serviceActorVersionChainName.js';
+import type { IServiceProjectionKey } from './serviceActorVersionChainName.js';
 
 type IServiceActorHistoryError = IZerospinError | IZerospinErrorJson;
 
@@ -110,9 +107,8 @@ const initializeActorCheckpoint = makeTx(
 
 /** One logical immutable publication history, with asynchronous physical relocation. */
 export class ServiceActorHistory {
-  readonly archiveFanout: IFanoutQueue<
+  readonly archiveFanout: IFanoutDeliveryQueue<
     'archiveFanout',
-    IServiceProjectionKey,
     IServiceExposedPublication,
     IServiceActorHistoryError
   >;
@@ -126,28 +122,22 @@ export class ServiceActorHistory {
       background: (promise: Promise<unknown>) => void;
     },
   ) {
-    const { db, key, recoveryRegistry, managedRuntime, background } = props;
+    const { db, recoveryRegistry, managedRuntime, background } = props;
     const { archiveFanoutSubscribers, commandResolutions, exposedCommands } =
       serviceActorVersionChainDbConfig.schema;
-    this.archiveFanout = makeFanoutQueue({
+    this.archiveFanout = makeArchiveFanoutQueue({
       RpcTarget,
       managedRuntime,
       runInvocation: runWorkerInvocation,
       encodeRpcOutcome: makeWorkerRpcEnvelope,
       background,
-      name: 'archiveFanout',
-      concurrency: 1,
       db,
-      key,
       recoveryRegistry,
       subscriberTable: archiveFanoutSubscribers,
       subscriberIdentityColumns: {
         singletonId: archiveFanoutSubscribers.singletonId,
       },
       subscriberIndexColumn: archiveFanoutSubscribers.acknowledgedServiceIndex,
-      subscriberIdentityFromKey: () => Effect.succeed({ singletonId: 1 }),
-      subscriberKeyFromIdentity: () => Effect.succeed(key),
-      subscriberKeySchema: Schema.toType(serviceActorVersionChainName.keyCodec),
       readPage: page => {
         const head = this.readHead();
         if (page.maxIndex === 0 || page.afterIndex >= head.serviceIndex) {

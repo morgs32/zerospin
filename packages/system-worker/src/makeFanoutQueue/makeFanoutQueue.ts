@@ -17,6 +17,7 @@ import * as References from 'effect/References';
 import * as Schema from 'effect/Schema';
 import type * as Scope from 'effect/Scope';
 import * as Semaphore from 'effect/Semaphore';
+import { mapValues } from 'es-toolkit';
 
 import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import type {
@@ -50,18 +51,13 @@ export type IFanoutEnrollmentError = IZerospinError<
   | 'fanout-subscriber-index-invalid'
 >;
 
-export type IFanoutQueue<
-  NAME extends string = string,
-  KEY extends Readonly<Record<string, string | number | undefined>> = Readonly<
-    Record<string, string | number | undefined>
-  >,
-  ROW = unknown,
-  PAGE_ERROR = never,
+export type IFanoutDeliveryQueue<
+  NAME extends string,
+  ROW,
+  PAGE_ERROR,
 > = RpcTarget & {
   readonly name: NAME;
-  /** Type-only carriers; never assigned at runtime. */
   readonly _fanoutRow?: ROW;
-  readonly _subscriberKey?: KEY;
   /** Arm recovery and start queue-owned delivery without awaiting recipients. */
   readonly wake: () => Effect.Effect<void>;
   /** Lazily start an owned drain and await its captured tip without owning its cancellation. */
@@ -77,6 +73,17 @@ export type IFanoutQueue<
       IErrorJson<PAGE_ERROR | IZerospinError<'fanout-page-invalid'>>
     >
   >;
+};
+
+export type IFanoutQueue<
+  NAME extends string = string,
+  KEY extends Readonly<Record<string, string | number | undefined>> = Readonly<
+    Record<string, string | number | undefined>
+  >,
+  ROW = unknown,
+  PAGE_ERROR = never,
+> = IFanoutDeliveryQueue<NAME, ROW, PAGE_ERROR> & {
+  readonly _subscriberKey?: KEY;
   subscribe(
     props: KEY & { currentIndex: number },
   ): Promise<
@@ -115,59 +122,26 @@ export type IFanoutSubscriberRepo<QUEUE extends { readonly name: string }> = {
   };
 };
 
-type IFanoutQueueProps<
+type IFanoutDeliveryProps<
   NAME extends string,
-  KEY extends Readonly<Record<string, string | number | undefined>>,
-  SOURCE_KEY extends Readonly<Record<string, string | number | undefined>>,
-  TABLE extends IFanoutSubscriberTable,
   COLUMNS extends IFanoutIdentityColumns,
   ROW,
-  REPO_ERROR,
-  RECEIVE_ERROR,
   R,
-  INITIALIZATION_ERROR,
   PAGE_ERROR,
 > = {
   RpcTarget: typeof RpcTarget;
-  managedRuntime: ManagedRuntime.ManagedRuntime<
-    NoInfer<R>,
-    INITIALIZATION_ERROR
-  >;
+  managedRuntime: ManagedRuntime.ManagedRuntime<NoInfer<R>, unknown>;
   runInvocation: IWorkerInvocationRunner;
   encodeRpcOutcome: IWorkerRpcEncoder;
   background?: (promise: Promise<unknown>) => void;
   name: NAME;
   recoveryRegistry: IRecoveryRegistry;
   db: IDb;
-  subscriberTable: TABLE;
+  subscriberTable: IFanoutSubscriberTable;
   subscriberIdentityColumns: COLUMNS;
   subscriberIndexColumn: AnySQLiteColumn<{ data: number | null }>;
   /** Owner-enrolled subscribers receive only positions after this fixed prefix. */
   subscriberPrefixColumn?: AnySQLiteColumn<{ data: number; notNull: true }>;
-  subscriberIdentityFromKey(
-    key: KEY,
-  ): Effect.Effect<
-    IFanoutIdentity<COLUMNS>,
-    IZerospinError<
-      | 'repo-key-encode-failed'
-      | 'aggregate-version-unsupported'
-      | 'service-version-unsupported'
-      | 'actor-version-unsupported'
-      | 'agent-version-unsupported'
-    >
-  >;
-  subscriberKeyFromIdentity(
-    identity: IFanoutIdentity<COLUMNS>,
-  ): Effect.Effect<
-    KEY,
-    IZerospinError<
-      | 'repo-key-decode-failed'
-      | 'aggregate-version-unsupported'
-      | 'service-version-unsupported'
-      | 'actor-version-unsupported'
-      | 'agent-version-unsupported'
-    >
-  >;
   availableSubscriberIdentities?: readonly IFanoutIdentity<COLUMNS>[];
   /** Commit source-owned acknowledgement work with the subscriber cursor. */
   acknowledge?(
@@ -187,73 +161,46 @@ type IFanoutQueueProps<
       >;
   concurrency: number;
   subscribersWhere?: readonly (SQL | undefined)[];
-  subscriberKeySchema: Schema.Codec<NoInfer<KEY>>;
-  key: SOURCE_KEY;
   openReceiver(
-    key: NoInfer<KEY>,
-    source: NoInfer<SOURCE_KEY>,
-  ): Effect.Effect<
-    Disposable & {
-      receive(
-        delivery: IFanoutDelivery<NoInfer<ROW>>,
-      ): PromiseLike<IRpcEnvelope<void, RECEIVE_ERROR>>;
-    },
-    REPO_ERROR,
-    R
-  >;
+    identity: IFanoutIdentity<COLUMNS>,
+  ): Effect.Effect<IFanoutReceiver<ROW>, unknown, R>;
 };
 
-/** Durable subscriber state is separate from immutable owner history and scoped concurrent delivery. */
-export function makeFanoutQueue<
+type IFanoutReceiver<ROW, RECEIVE_ERROR = unknown> = Disposable & {
+  receive(
+    delivery: IFanoutDelivery<NoInfer<ROW>>,
+  ): PromiseLike<IRpcEnvelope<void, RECEIVE_ERROR>>;
+};
+
+function makeFanoutDelivery<
   NAME extends string,
-  KEY extends Readonly<Record<string, string | number | undefined>>,
-  SOURCE_KEY extends Readonly<Record<string, string | number | undefined>>,
-  TABLE extends IFanoutSubscriberTable,
   COLUMNS extends IFanoutIdentityColumns,
   ROW,
-  REPO_ERROR,
-  RECEIVE_ERROR,
-  R = never,
-  INITIALIZATION_ERROR = unknown,
-  PAGE_ERROR = never,
+  R,
+  PAGE_ERROR,
 >(
-  props: IFanoutQueueProps<
-    NAME,
-    KEY,
-    SOURCE_KEY,
-    TABLE,
-    COLUMNS,
-    ROW,
-    REPO_ERROR,
-    RECEIVE_ERROR,
-    R,
-    INITIALIZATION_ERROR,
-    PAGE_ERROR
+  props: Omit<
+    IFanoutDeliveryProps<NAME, COLUMNS, ROW, R, PAGE_ERROR>,
+    'name' | 'concurrency' | 'openReceiver' | 'readPage'
   >,
-): IFanoutQueue<NAME, KEY, ROW, PAGE_ERROR> {
-  const readPage = props.readPage.bind(props);
-  const {
+  {
     name,
-    recoveryRegistry,
-    openReceiver,
     concurrency,
-    subscriberKeyFromIdentity,
-    subscriberKeySchema,
-    key,
+    openReceiver,
+    readPage,
+  }: Pick<
+    IFanoutDeliveryProps<NAME, COLUMNS, ROW, R, PAGE_ERROR>,
+    'name' | 'concurrency' | 'openReceiver' | 'readPage'
+  >,
+) {
+  const storage = makeFanoutQueueStorage(props);
+  const {
+    recoveryRegistry,
     RpcTarget,
     managedRuntime,
     runInvocation,
     encodeRpcOutcome,
     background,
-    db,
-    subscriberTable,
-    subscriberIdentityColumns,
-    subscriberIndexColumn,
-    subscriberPrefixColumn,
-    subscriberIdentityFromKey,
-    availableSubscriberIdentities,
-    subscribersWhere,
-    acknowledge,
   } = props;
   if (!Number.isSafeInteger(concurrency) || concurrency < 1) {
     throw makeZerospinError({
@@ -261,21 +208,6 @@ export function makeFanoutQueue<
       message: 'Fanout concurrency must be a positive safe integer',
     });
   }
-  const storage = makeFanoutQueueStorage({
-    db,
-    key,
-    subscriberTable,
-    subscriberIdentityColumns,
-    subscriberIndexColumn,
-    subscriberIdentityFromKey,
-    ...(subscriberPrefixColumn === undefined ? {} : { subscriberPrefixColumn }),
-    ...(availableSubscriberIdentities === undefined
-      ? {}
-      : { availableSubscriberIdentities }),
-    ...(subscribersWhere === undefined ? {} : { subscribersWhere }),
-    ...(acknowledge === undefined ? {} : { acknowledge }),
-  });
-  const { enroll } = storage;
   const getSuffix = (page: { afterIndex: number; maxIndex?: number }) =>
     Effect.suspend(() => {
       const result = readPage(page);
@@ -302,13 +234,12 @@ export function makeFanoutQueue<
         }),
       );
     }
-    const subscriberKey = yield* subscriberKeyFromIdentity(subscriber.identity);
     const delivery = {
       rows: rows.map(entry => entry.row),
       lastIndex: page.lastIndex,
     };
     yield* Effect.acquireUseRelease(
-      openReceiver(subscriberKey, key),
+      openReceiver(subscriber.identity),
       receiver =>
         Effect.promise(() => receiver.receive(delivery)).pipe(
           Effect.flatMap(readRpcEnvelope),
@@ -321,7 +252,6 @@ export function makeFanoutQueue<
   class FanoutQueue extends RpcTarget {
     name: NAME;
     declare readonly _fanoutRow?: ROW;
-    declare readonly _subscriberKey?: KEY;
     readonly wake: IFanoutQueue['wake'];
     readonly drain: IFanoutQueue['drain'];
     readonly producerLease: IFanoutQueue['producerLease'] =
@@ -447,7 +377,187 @@ export function makeFanoutQueue<
         })().pipe(encodeRpcOutcome),
       );
     }
+  }
 
+  return { FanoutQueue, storage, getSuffix };
+}
+
+/** An Archive subscriber is initialized by its Chain and advances on durable delivery. */
+export function makeArchiveFanoutQueue<
+  COLUMNS extends IFanoutIdentityColumns,
+  ROW,
+  R = never,
+  PAGE_ERROR = never,
+>(
+  props: Omit<
+    IFanoutDeliveryProps<'archiveFanout', COLUMNS, ROW, R, PAGE_ERROR>,
+    | 'name'
+    | 'concurrency'
+    | 'subscriberPrefixColumn'
+    | 'availableSubscriberIdentities'
+    | 'subscribersWhere'
+  >,
+): IFanoutDeliveryQueue<'archiveFanout', ROW, PAGE_ERROR> {
+  const readPage = props.readPage.bind(props);
+  const openReceiver = props.openReceiver.bind(props);
+  const acknowledge = props.acknowledge?.bind(props);
+  const {
+    RpcTarget,
+    managedRuntime,
+    runInvocation,
+    encodeRpcOutcome,
+    background,
+    recoveryRegistry,
+    db,
+    subscriberTable,
+    subscriberIdentityColumns,
+    subscriberIndexColumn,
+  } = props;
+  const { FanoutQueue } = makeFanoutDelivery<
+    'archiveFanout',
+    COLUMNS,
+    ROW,
+    R,
+    PAGE_ERROR
+  >(
+    {
+      RpcTarget,
+      managedRuntime,
+      runInvocation,
+      encodeRpcOutcome,
+      ...(background === undefined ? {} : { background }),
+      recoveryRegistry,
+      db,
+      subscriberTable,
+      subscriberIdentityColumns,
+      subscriberIndexColumn,
+      ...(acknowledge === undefined ? {} : { acknowledge }),
+    },
+    { name: 'archiveFanout', concurrency: 1, readPage, openReceiver },
+  );
+  return new FanoutQueue();
+}
+
+export function makeFanoutQueue<
+  NAME extends string,
+  KEY extends Readonly<Record<string, string | number | undefined>>,
+  SOURCE_KEY extends Readonly<Record<string, string | number | undefined>>,
+  TABLE extends IFanoutSubscriberTable,
+  COLUMNS extends IFanoutIdentityColumns,
+  ROW,
+  REPO_ERROR,
+  RECEIVE_ERROR,
+  R = never,
+  INITIALIZATION_ERROR = unknown,
+  PAGE_ERROR = never,
+>(
+  props: Omit<
+    IFanoutDeliveryProps<NAME, COLUMNS, ROW, R, PAGE_ERROR>,
+    'openReceiver' | 'subscriberTable' | 'managedRuntime'
+  > & {
+    subscriberTable: TABLE;
+    managedRuntime: ManagedRuntime.ManagedRuntime<
+      NoInfer<R>,
+      INITIALIZATION_ERROR
+    >;
+    subscriberKeySchema: Schema.Codec<NoInfer<KEY>>;
+    key: SOURCE_KEY;
+    subscriberIdentityFromKey(
+      key: KEY,
+    ): Effect.Effect<
+      IFanoutIdentity<COLUMNS>,
+      IZerospinError<
+        | 'repo-key-encode-failed'
+        | 'aggregate-version-unsupported'
+        | 'service-version-unsupported'
+        | 'actor-version-unsupported'
+        | 'agent-version-unsupported'
+      >
+    >;
+    subscriberKeyFromIdentity(
+      identity: IFanoutIdentity<COLUMNS>,
+    ): Effect.Effect<
+      KEY,
+      IZerospinError<
+        | 'repo-key-decode-failed'
+        | 'aggregate-version-unsupported'
+        | 'service-version-unsupported'
+        | 'actor-version-unsupported'
+        | 'agent-version-unsupported'
+      >
+    >;
+    openReceiver(
+      key: NoInfer<KEY>,
+      source: NoInfer<SOURCE_KEY>,
+    ): Effect.Effect<IFanoutReceiver<ROW, RECEIVE_ERROR>, REPO_ERROR, R>;
+  },
+): IFanoutQueue<NAME, KEY, ROW, PAGE_ERROR> {
+  const key = props.key;
+  const openReceiver = props.openReceiver.bind(props);
+  const subscriberKeyFromIdentity = props.subscriberKeyFromIdentity.bind(props);
+  const subscriberIdentityFromKey = props.subscriberIdentityFromKey.bind(props);
+  const { FanoutQueue, getSuffix, storage } = makeFanoutDelivery<
+    NAME,
+    COLUMNS,
+    ROW,
+    R,
+    PAGE_ERROR
+  >(props, {
+    name: props.name,
+    concurrency: props.concurrency,
+    readPage: props.readPage.bind(props),
+    openReceiver: identity =>
+      subscriberKeyFromIdentity(identity).pipe(
+        Effect.flatMap(subscriberKey => openReceiver(subscriberKey, key)),
+      ),
+  });
+  const {
+    subscriberKeySchema,
+    subscriberIdentityColumns,
+    availableSubscriberIdentities,
+    managedRuntime,
+    encodeRpcOutcome,
+  } = props;
+  const sourceKey: Readonly<Record<string, string | number | undefined>> = key;
+  const getSubscriberIdentity = (params: KEY) =>
+    Effect.gen(function* () {
+      yield* Effect.all(
+        Object.values(
+          mapValues(sourceKey, (expected, field) =>
+            Reflect.get(params, field) === expected
+              ? Effect.void
+              : Effect.fail(
+                  makeZerospinError({
+                    code: 'fanout-subscriber-owner-mismatch',
+                    message: `Fanout subscriber key.${field} does not belong to this owner`,
+                  }),
+                ),
+          ),
+        ),
+      );
+      const identity = yield* subscriberIdentityFromKey(params);
+      if (
+        availableSubscriberIdentities !== undefined &&
+        !availableSubscriberIdentities.some(available =>
+          Object.values(
+            mapValues(
+              subscriberIdentityColumns,
+              (_, field) => available[field] === identity[field],
+            ),
+          ).every(Boolean),
+        )
+      ) {
+        return yield* Effect.fail(
+          makeZerospinError({
+            code: 'fanout-subscriber-unavailable',
+            message: `Fanout subscriber ${JSON.stringify(identity)} has no available receiving code`,
+          }),
+        );
+      }
+      return identity;
+    });
+
+  class SubscribableFanoutQueue extends FanoutQueue {
     async subscribe(subscribeProps: KEY & { currentIndex: number }) {
       // Enrollment cannot wait for a drain awaiting this receiver's activation.
       const producerLease = this.producerLease;
@@ -490,12 +600,13 @@ export function makeFanoutQueue<
                 }),
               );
             }
-            yield* enroll({ ...subscriberKey, currentIndex });
+            const identity = yield* getSubscriberIdentity(subscriberKey);
+            yield* storage.enroll(identity, currentIndex);
           }).pipe(Effect.ensuring(wake().pipe(Effect.exit)));
         })().pipe(Effect.scoped, encodeRpcOutcome),
       );
     }
   }
 
-  return new FanoutQueue();
+  return new SubscribableFanoutQueue();
 }

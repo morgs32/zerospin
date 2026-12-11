@@ -1,9 +1,5 @@
 import type { IDb, ITx } from '@zerospin/core/drizzle/types';
-import {
-  makeZerospinError,
-  prettyUnknownFailure,
-  type IZerospinError,
-} from '@zerospin/error';
+import { makeZerospinError, prettyUnknownFailure } from '@zerospin/error';
 import { and, asc, eq, getTableColumns, lt, sql, type SQL } from 'drizzle-orm';
 import type { AnySQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core';
 import * as Effect from 'effect/Effect';
@@ -27,7 +23,6 @@ export type IFanoutSubscriber<
 
 /** The subscriber store owns durable identity, enrollment and confirmed progress. */
 export const makeFanoutQueueStorage = <
-  KEY extends Readonly<Record<string, string | number | undefined>>,
   TABLE extends IFanoutSubscriberTable,
   COLUMNS extends IFanoutIdentityColumns,
 >(props: {
@@ -36,18 +31,6 @@ export const makeFanoutQueueStorage = <
   subscriberIdentityColumns: COLUMNS;
   subscriberIndexColumn: AnySQLiteColumn<{ data: number | null }>;
   subscriberPrefixColumn?: AnySQLiteColumn<{ data: number; notNull: true }>;
-  subscriberIdentityFromKey(
-    key: KEY,
-  ): Effect.Effect<
-    IFanoutIdentity<COLUMNS>,
-    IZerospinError<
-      | 'repo-key-encode-failed'
-      | 'aggregate-version-unsupported'
-      | 'service-version-unsupported'
-      | 'actor-version-unsupported'
-      | 'agent-version-unsupported'
-    >
-  >;
   availableSubscriberIdentities?: readonly IFanoutIdentity<COLUMNS>[];
   acknowledge?(
     tx: ITx,
@@ -55,17 +38,15 @@ export const makeFanoutQueueStorage = <
     deliveredThrough: number,
   ): void;
   subscribersWhere?: readonly (SQL | undefined)[];
-  key: Readonly<Record<string, string | number | undefined>>;
 }) => {
+  const acknowledgeDelivery = props.acknowledge?.bind(props);
   const {
     db,
     subscriberTable,
     subscriberIdentityColumns,
     subscriberIndexColumn,
     subscriberPrefixColumn,
-    subscriberIdentityFromKey,
     availableSubscriberIdentities,
-    key,
     subscribersWhere,
   } = props;
   const tableColumns = getTableColumns(subscriberTable);
@@ -122,43 +103,6 @@ export const makeFanoutQueueStorage = <
         ),
       ),
     )})`;
-  const getSubscriberIdentity = (params: KEY) =>
-    Effect.gen(function* () {
-      yield* Effect.all(
-        Object.values(
-          mapValues(key, (expected, field) =>
-            Reflect.get(params, field) === expected
-              ? Effect.void
-              : Effect.fail(
-                  makeZerospinError({
-                    code: 'fanout-subscriber-owner-mismatch',
-                    message: `Fanout subscriber key.${field} does not belong to this owner`,
-                  }),
-                ),
-          ),
-        ),
-      );
-      const identity = yield* subscriberIdentityFromKey(params);
-      if (
-        availableSubscriberIdentities !== undefined &&
-        !availableSubscriberIdentities.some(available =>
-          Object.values(
-            mapValues(
-              subscriberIdentityColumns,
-              (_, field) => available[field] === identity[field],
-            ),
-          ).every(Boolean),
-        )
-      ) {
-        return yield* Effect.fail(
-          makeZerospinError({
-            code: 'fanout-subscriber-unavailable',
-            message: `Fanout subscriber ${JSON.stringify(identity)} has no available receiving code`,
-          }),
-        );
-      }
-      return identity;
-    });
   const eligible = (
     tip: number,
     excluded: ReadonlySet<IFanoutIdentity<COLUMNS>>,
@@ -195,14 +139,14 @@ export const makeFanoutQueueStorage = <
           .set({ [indexField]: sql`max(${currentIndex}, ${index})` } as never)
           .where(matchesIdentity(identity))
           .run();
-        props.acknowledge?.(tx, identity, index);
+        acknowledgeDelivery?.(tx, identity, index);
       });
     });
   const enroll = (
-    subscribeProps: KEY & { currentIndex: number },
+    identity: IFanoutIdentity<COLUMNS>,
+    index: number,
   ): Effect.Effect<void, IFanoutEnrollmentError> =>
     Effect.gen(function* () {
-      const identity = yield* getSubscriberIdentity(subscribeProps);
       if (subscriberPrefixColumn !== undefined) {
         return yield* makeZerospinError({
           code: 'fanout-subscriber-enroll-failed',
@@ -213,18 +157,13 @@ export const makeFanoutQueueStorage = <
         try: () =>
           db.transaction(tx => {
             tx.insert(subscriberTable as never)
-              .values({
-                ...identity,
-                [indexField]: subscribeProps.currentIndex,
-              } as never)
+              .values({ ...identity, [indexField]: index } as never)
               .onConflictDoUpdate({
                 target: identityColumns,
-                set: {
-                  [indexField]: sql`max(${currentIndex}, ${subscribeProps.currentIndex})`,
-                },
+                set: { [indexField]: sql`max(${currentIndex}, ${index})` },
               })
               .run();
-            props.acknowledge?.(tx, identity, subscribeProps.currentIndex);
+            acknowledgeDelivery?.(tx, identity, index);
           }),
         catch: cause =>
           makeZerospinError({
