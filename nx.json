@@ -79,6 +79,7 @@
           "@zerospin/sdk",
           "@zerospin/server-only",
           "@zerospin/shapes",
+          "@zerospin/storybook",
           "@zerospin/studio",
           "@zerospin/system-diagrams",
           "@zerospin/system-worker",

@@ -4,6 +4,31 @@ description: Project authored system metadata with the SDK and render a standalo
 order: 13
 ---
 
+## Explore models in Storybook
+
+In an app that uses `@storybook/react-vite`, install the addon at the same Zerospin release as your SDK.
+
+```sh
+pnpm add -D @zerospin/storybook
+```
+
+Add this entry to the existing `addons` array in `.storybook/main.ts`. The config path is relative to the Storybook configuration directory.
+
+```ts
+addons: [
+  {
+    name: '@zerospin/storybook',
+    options: { configFile: '../zerospin.config.ts' },
+  },
+],
+```
+
+Open **Zerospin / Models**. Each Aggregate or Service groups its models on the canvas. A card starts on the model's latest declared version. Select a version on that card to see its fields, types, nullability, and outgoing references. A line connects a `modelRef` field to the referenced model's `id`. A `modelId` appears as a typed field.
+
+Drag cards to rearrange the diagram while inspecting it. During development, editing the config or an imported model refreshes the open story and keeps dragged cards in place. If an edit breaks the config, **Showing previous spec** appears with the error until the next valid edit. Reopening the story restores automatic layout.
+
+The addon reads the authored System in Node. A static Storybook includes the model declarations available at build time and can be served with the Zerospin backend offline.
+
 ## Install the component
 
 Add `@zerospin/system-diagrams` alongside the matching `@zerospin/sdk` release in your React application. React and React DOM `>=19 <19.3` are peer dependencies.

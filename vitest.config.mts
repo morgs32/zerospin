@@ -49,6 +49,7 @@ export default defineConfig(props => {
               'packages/media-library/tests/*.spec.ts',
               'packages/cli/tests/*.spec.ts',
               'packages/react/tests/*.spec.tsx',
+              'packages/storybook/tests/*.spec.{ts,tsx}',
               'packages/system-worker/tests/**/*.spec.ts',
             ],
           },

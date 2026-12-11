@@ -29,6 +29,7 @@
     "@types/react-dom": "^19.2.3",
     "@zerospin/browser": "workspace:*",
     "@zerospin/react": "workspace:*",
+    "@zerospin/storybook": "workspace:*",
     "react": "19.2.7",
     "react-dom": "19.2.7",
     "storybook": "10.6.1",

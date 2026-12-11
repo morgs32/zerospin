@@ -1,0 +1,54 @@
+{
+  "name": "@zerospin/storybook",
+  "version": "1.0.0-alpha.18",
+  "private": false,
+  "description": "Explore authored Zerospin models in React and Vite Storybook",
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "sideEffects": [
+    "**/*.css"
+  ],
+  "exports": {
+    "./preset": {
+      "types": "./dist/preset.d.ts",
+      "default": "./dist/preset.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "lib": "rimraf dist tsconfig.tsbuildinfo && tsc -b tsconfig.json && cp src/styles.css dist/styles.css",
+    "ts": "tsc -p tsconfig.json --noEmit",
+    "lint": "oxlint src tests",
+    "prepublishOnly": "pnpm run lib",
+    "test": "vitest run --root ../.. --project node packages/storybook/tests"
+  },
+  "dependencies": {
+    "@base-ui/react": "^1.9.0",
+    "@xyflow/react": "^12.12.0",
+    "@zerospin/core": "workspace:*",
+    "es-toolkit": "^1.52.0"
+  },
+  "devDependencies": {
+    "@storybook/react-vite": "10.6.1",
+    "@types/node": "^25.9.4",
+    "@types/react": "^19.2.17",
+    "@types/react-dom": "^19.2.3",
+    "@zerospin/sdk": "workspace:*",
+    "oxlint": "1.63.0",
+    "react": "19.2.7",
+    "react-dom": "19.2.7",
+    "rimraf": "^6.1.3",
+    "storybook": "10.6.1",
+    "vite": "8.0.11",
+    "vitest": "5.0.5"
+  },
+  "peerDependencies": {
+    "@storybook/react-vite": "^10.6.1",
+    "react": ">=19 <19.3",
+    "react-dom": ">=19 <19.3",
+    "storybook": "^10.6.1",
+    "vite": "^8.0.11"
+  }
+}

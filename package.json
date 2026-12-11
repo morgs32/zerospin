@@ -100,6 +100,7 @@
         "{workspaceRoot}/packages/cli/src/makeWranglerConfig.ts",
         "{workspaceRoot}/packages/cli/tests/fixtures/same-release/*.mjs",
         "{workspaceRoot}/packages/react/tests/**/*",
+        "{workspaceRoot}/packages/storybook/tests/**/*",
         "{workspaceRoot}/packages/system-worker/tests/**/*.ts",
         "{workspaceRoot}/packages/system-worker/src/**/*.ts",
         "{workspaceRoot}/examples/tic-tac-toe/src/**/*.ts",
@@ -135,6 +136,7 @@
               "@zerospin/media-library",
               "@zerospin/react",
               "@zerospin/sdk",
+              "@zerospin/storybook",
               "@zerospin/system-worker"
             ]
           }
