@@ -17,7 +17,7 @@ export const shopperActorV1 = sdk.makeServiceActorRelease(
     authentication: shoppingLogin,
     contracts: {},
     selections: {
-      promotionReservation: db.query.promotionReservation.findMany({
+      promotionReservation: db.findMany(promotionReservationV1, {
         where: { aggregateId: { eq: sql.placeholder('userId') } },
       }),
     },

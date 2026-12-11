@@ -62,7 +62,7 @@ const increment = makeAggregateContractRelease(
       db,
       operations,
     }) {
-      const row = yield* db.findFirst(db.models.counter, {
+      const row = yield* db.findFirst(counterV1, {
         where: { id: { eq: 'cnt_owned' } },
       });
       if (row === undefined) {

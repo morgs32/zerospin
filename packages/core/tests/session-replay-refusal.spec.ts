@@ -196,7 +196,7 @@ describe('Expected replay refusal preserves pending originals', () => {
               db,
               operations,
             }) {
-              const current = yield* db.findFirst(db.models.counter, {
+              const current = yield* db.findFirst(counterV1, {
                 where: { id: { eq: 'cnt_first' } },
               });
               if (current === undefined) {
@@ -567,7 +567,7 @@ describe('Expected replay refusal preserves pending originals', () => {
               db,
               operations,
             }) {
-              const current = yield* db.findFirst(db.models.counter, {
+              const current = yield* db.findFirst(counterV1, {
                 where: { id: { eq: 'cnt_first' } },
               });
               if (current === undefined) {

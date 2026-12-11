@@ -56,7 +56,7 @@ export const createTrackingLabelV1 = sdk.makeAggregateContractRelease(
       failures,
       operations,
     }) {
-      const purchase = yield* db.findFirst(db.models.purchase, {
+      const purchase = yield* db.findFirst(purchaseV1, {
         where: { id: { eq: payload.purchaseId } },
       });
       if (

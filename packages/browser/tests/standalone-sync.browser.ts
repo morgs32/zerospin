@@ -30,7 +30,7 @@ const increment = makeAggregateContractRelease(
       queueMicrotask(() => {
         suspended = true;
       });
-      const row = yield* db.findFirst(db.models.counter, {
+      const row = yield* db.findFirst(counter, {
         where: { id: { eq: 'cnt_host' } },
       });
       if (suspended) {

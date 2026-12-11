@@ -17,6 +17,6 @@ export const catalogActorV1 = sdk.makeServiceActorRelease(
       createProduct: createProductV1,
       deleteProduct: deleteProductV1,
     },
-    selections: { product: db.query.product.findMany({}) },
+    selections: { product: db.findMany(productV1) },
   },
 );

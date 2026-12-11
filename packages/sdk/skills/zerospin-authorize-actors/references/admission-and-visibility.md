@@ -7,7 +7,7 @@ checks, or admission-time aggregate provisioning.
 
 For a tenant-scoped service, verify the credential's subject and tenant membership
 before returning complete claims. Declare additional claims for policy and commands. The Service Actor selection can bind only verified `userId`. Use a row predicate tied to the user or their membership in the selected models, and validate related-row
-predicates as well. An unfiltered `findMany({})` deliberately selects every row.
+predicates as well. An unfiltered `db.findMany(model)` selects every row of that model.
 
 Read privacy has two independent parts. `selections` choose rows from the
 canonical query database; actor `exposedModels` choose exposed fields. To hide a secret

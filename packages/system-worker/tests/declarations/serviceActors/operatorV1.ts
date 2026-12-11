@@ -26,7 +26,7 @@ export const operatorV1 = makeServiceActorRelease(
       createReservation,
     },
     selections: {
-      reservation: reservationQueries.query.reservation.findMany({}),
+      reservation: reservationQueries.findMany(reservation),
     },
   },
 );

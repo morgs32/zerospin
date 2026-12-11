@@ -21,10 +21,10 @@ function purchasesRelease<const V extends number>(agentVersion: V) {
     agentName: 'purchases',
     db,
     selections: {
-      purchase: db.query.purchase.findMany({
+      purchase: db.findMany(purchaseV1, {
         where: { paymentState: { eq: 'paid' } },
       }),
-      purchaseItem: db.query.purchaseItem.findMany({
+      purchaseItem: db.findMany(purchaseItemV1, {
         where: { purchase: true },
       }),
     },

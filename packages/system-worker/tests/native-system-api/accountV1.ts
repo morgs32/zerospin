@@ -23,7 +23,7 @@ export const accountV1 = makeAggregateRelease(accountAggregate, {
     countReservations: {
       input: Schema.Literal('all'),
       execute: db =>
-        db.findMany(db.models.agentReservation).pipe(
+        db.findMany(agentReservationV1).pipe(
           Effect.map(rows => ({
             count: rows.length,
             fields: Object.keys(db).sort(),

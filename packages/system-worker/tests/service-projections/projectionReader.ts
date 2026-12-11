@@ -13,6 +13,6 @@ export const projectionReader = makeServiceAgentRelease({
   db: reservationQueries,
   contracts: {},
   selections: {
-    reservation: reservationQueries.query.reservation.findMany({}),
+    reservation: reservationQueries.findMany(reservation),
   },
 });

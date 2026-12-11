@@ -23,7 +23,7 @@ export const createGame = sdk.makeAggregateContractRelease(
       if (
         claims === null ||
         payload.id !== claims.instanceId ||
-        (yield* db.findFirst(db.models.game)) !== undefined
+        (yield* db.findFirst(game)) !== undefined
       ) {
         return yield* failures.invalidMove.make({ extra: null });
       }

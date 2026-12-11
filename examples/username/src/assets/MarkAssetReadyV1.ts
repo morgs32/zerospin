@@ -21,7 +21,7 @@ export const markAssetReadyV1 = makeServiceContractRelease(
     },
     program: Effect.fn('assets.markAssetReady')(function* (props) {
       const { payload, db, operations, failures } = props;
-      const existing = yield* db.findFirst(db.models.asset, {
+      const existing = yield* db.findFirst(assetV1, {
         where: { id: { eq: payload.assetId } },
       });
       if (existing === undefined) {

@@ -1,4 +1,5 @@
 import {
+  entityKind,
   fillPlaceholders,
   getColumns,
   is,
@@ -21,12 +22,14 @@ import { SQLiteDialect } from 'drizzle-orm/sqlite-core/dialect';
 import {
   RelationalQueryBuilder,
   SQLiteRelationalQuery,
+  type SQLiteDBQueryConfigRoot,
   type SQLiteRelationalQueryHKTBase,
 } from 'drizzle-orm/sqlite-core/query-builders/query';
 import { SQLiteSession } from 'drizzle-orm/sqlite-core/session';
+import { SQLiteTable } from 'drizzle-orm/sqlite-core/table';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
-import { mapValues } from 'es-toolkit';
+import { isPlainObject, mapValues } from 'es-toolkit';
 
 import { makeResourceDbConfig } from '../../drizzle/make/makeDbConfig/makeDbConfig.ts';
 import type { IDb, IDbConfig, IResourceDbConfig } from '../../drizzle/types.ts';
@@ -293,69 +296,10 @@ export class QuerySelection<TResult = unknown> extends SQLiteRelationalQuery<
   TResult
 > {
   private readonly queryMode: 'first' | 'many';
-  private readonly queryResultKind: unknown;
-  private readonly rootTable: ConstructorParameters<
-    typeof SQLiteRelationalQuery
-  >[2];
 
   constructor(...args: ConstructorParameters<typeof SQLiteRelationalQuery>) {
     super(...args);
-    this.queryResultKind = args[0];
     this.queryMode = args[7];
-    this.rootTable = args[2];
-  }
-
-  private validateSelectionShape(): void {
-    if (
-      this.queryMode !== 'many' ||
-      (this.config !== true &&
-        (this.config.columns !== undefined ||
-          this.config.with !== undefined ||
-          this.config.extras !== undefined))
-    ) {
-      throw new Error(
-        'Selections must use findMany and return complete model rows without columns, with, or extras',
-      );
-    }
-    validateSelectionFields(this.schema, this.tableConfig, this.config);
-  }
-
-  selectsAllRows(): boolean {
-    return (
-      this.queryMode === 'many' &&
-      (this.config === true ||
-        (this.config.where === undefined &&
-          (!('limit' in this.config) || this.config.limit === undefined) &&
-          this.config.offset === undefined))
-    );
-  }
-
-  /** Resolve the query's declared model without evaluating its selection. */
-  ownSourceModel() {
-    const session = this.session;
-    if (!(session instanceof AuthoringSession)) {
-      throw new Error('Selections must originate from a query database');
-    }
-    const key = this.tableConfig.name;
-    const model = session.models[key];
-    if (model === undefined) {
-      throw new Error(`Selection model ${key} is not declared`);
-    }
-    this.validateSelectionShape();
-    return model;
-  }
-
-  /** Capture against the query's own canonical model context. */
-  captureOwnSource() {
-    const session = this.session;
-    if (!(session instanceof AuthoringSession)) {
-      throw new Error('Selections must originate from a query database');
-    }
-    return this.capture({
-      db: { models: session.models, config: session.config, query: {} },
-      model: this.ownSourceModel(),
-      key: this.tableConfig.name,
-    });
   }
 
   prepareRead(binding?: {
@@ -430,29 +374,93 @@ export class QuerySelection<TResult = unknown> extends SQLiteRelationalQuery<
       },
     };
   }
+}
 
-  private selectionSession(db: IAnyQueryDbVersion, key: string) {
+/** Actor and Agent declarations always select complete rows from one declared model. */
+export class ProjectionSelection<
+  MODEL extends IModel = IModel,
+> extends QuerySelection<MODEL['table']['codec']['Type'][]> {
+  static override readonly [entityKind] = 'ZerospinProjectionSelection';
+
+  constructor(
+    dialect: SQLiteDialect,
+    authoring: AuthoringSession,
+    readonly model: MODEL,
+    options: SQLiteDBQueryConfigRoot<'many'> | true,
+  ) {
+    const relation = authoring.config.relations[model.modelName];
+    if (
+      authoring.models[model.modelName] !== model ||
+      !relation ||
+      !is(relation.table, SQLiteTable)
+    ) {
+      throw new Error(
+        `Selection must use the exact declared model for ${model.modelName}`,
+      );
+    }
+    super(
+      'sync',
+      authoring.config.relations,
+      relation.table,
+      relation,
+      dialect,
+      authoring,
+      options,
+      'many',
+      true,
+    );
+    this.validateSelectionShape();
+  }
+
+  private validateSelectionShape(): void {
+    if (
+      this.config !== true &&
+      Object.keys(this.config).some(
+        key => !['where', 'orderBy', 'limit', 'offset'].includes(key),
+      )
+    ) {
+      throw new Error(
+        'Selections require complete model rows with only where, orderBy, limit, or offset',
+      );
+    }
+  }
+
+  /** Capture against the query's own canonical model context. */
+  captureOwnSource() {
+    const session = this.session;
+    if (!(session instanceof AuthoringSession)) {
+      throw new Error('Selections must originate from a query database');
+    }
+    return this.capture({
+      db: session,
+      key: this.model.modelName,
+    });
+  }
+
+  private selectionSession(
+    db: Pick<IAnyQueryDbVersion, 'models' | 'config'>,
+    key: string,
+  ) {
     const session = this.session;
     if (!(session instanceof AuthoringSession)) {
       throw new Error('Selections must originate from a query database');
     }
     if (
       this.schema !== db.config.relations ||
-      this.rootTable !== db.config.relations[key]?.table
+      this.tableConfig !== db.config.relations[key] ||
+      this.model !== db.models[key]
     ) {
       throw new Error(`Selection ${key} must query its query database model`);
     }
     this.validateSelectionShape();
+    validateSelectionFields(this.schema, this.tableConfig, this.config);
     return session;
   }
 
   /** Prepare an Agent selection using the structured options that will actually execute. */
-  prepareStructuredSelection(props: {
-    db: IAnyQueryDbVersion;
-    model: IModel;
-    key: string;
-  }) {
-    const { db, model, key } = props;
+  prepareStructuredSelection(props: { db: IAnyQueryDbVersion; key: string }) {
+    const { db, key } = props;
+    const model: IModel = this.model;
     const session = this.selectionSession(db, key);
     const read = this.prepareRead();
     const { config } = read.request;
@@ -507,28 +515,23 @@ export class QuerySelection<TResult = unknown> extends SQLiteRelationalQuery<
   }
 
   capture(props: {
-    db: IAnyQueryDbVersion;
-    model: IModel;
+    db: Pick<IAnyQueryDbVersion, 'models' | 'config'>;
     key: string;
     identity?: IClaimsSchema;
   }) {
-    const { db, model, key, identity } = props;
+    const { db, key, identity } = props;
+    const model: IModel = this.model;
     const session = this.selectionSession(db, key);
     const snapshot = snapshotSelectionCallbacks({
       config: this.config,
       schema: this.schema,
       table: this.tableConfig,
     });
-    const captureQuery = new QuerySelection(
-      this.queryResultKind,
-      this.schema,
-      this.rootTable,
-      this.tableConfig,
+    const captureQuery = new ProjectionSelection(
       this.dialect,
-      this.session,
+      session,
+      this.model,
       snapshot.config as typeof this.config,
-      this.queryMode,
-      this.forbidJsonb,
     );
     const { query, builtQuery } = captureQuery._toSQL();
     const selectionDefinition = captureSelectionDefinition({
@@ -631,7 +634,30 @@ export type IAnyQueryDbVersion = Readonly<{
   query: Readonly<Record<string, unknown>>;
 }>;
 
+type IProjectionOptions<
+  M extends IAnyModels,
+  K extends keyof M & string,
+  R extends TablesRelationalConfig = IResourceDbConfig<
+    M,
+    Record<never, never>
+  >['relations'],
+> = Pick<
+  SQLiteDBQueryConfigRoot<'many', R, R[K]>,
+  'where' | 'orderBy' | 'limit' | 'offset'
+> & {
+  columns?: never;
+  with?: never;
+  extras?: never;
+};
+
 export type IQueryDbVersion<M extends IAnyModels = IAnyModels> = Readonly<{
+  findMany<MODEL extends M[keyof M]>(
+    model: MODEL,
+    options?: IProjectionOptions<
+      M,
+      NoInfer<MODEL['modelName']> & keyof M & string
+    >,
+  ): ProjectionSelection<MODEL>;
   models: M;
   config: IResourceDbConfig<M, Record<never, never>>;
   query: {
@@ -657,7 +683,7 @@ export function makeQueryDbVersion<const M extends IAnyModels>(props: {
   models: M;
 }) {
   const { models: declaredModels } = props;
-  const models = { ...declaredModels };
+  const models = Object.freeze({ ...declaredModels });
   for (const name of Object.keys(models)) {
     if (['models', 'config', 'query'].includes(name)) {
       throw new Error(`Query database model name ${name} is reserved`);
@@ -684,6 +710,17 @@ export function makeQueryDbVersion<const M extends IAnyModels>(props: {
     models,
     config,
     query,
+    findMany(model: IModel, options?: SQLiteDBQueryConfigRoot<'many'>) {
+      if (options !== undefined && !isPlainObject(options)) {
+        throw new Error('Projection options must be a plain object');
+      }
+      return new ProjectionSelection(
+        dialect,
+        session,
+        model,
+        options === undefined ? true : options,
+      );
+    },
   };
   actorDbs.add(db);
   return Schema.decodeUnknownSync(
@@ -694,7 +731,7 @@ export function makeQueryDbVersion<const M extends IAnyModels>(props: {
   )(db);
 }
 
-export type IQuerySelections = Readonly<Record<string, QuerySelection>>;
+export type IQuerySelections = Readonly<Record<string, ProjectionSelection>>;
 export type ICapturedSelections<
   MODELS extends IAnyModels,
   SELECTIONS extends IQuerySelections,
@@ -721,15 +758,8 @@ export type IValidQuerySelections<
   SELECTIONS extends IQuerySelections,
 > = {
   [K in keyof SELECTIONS]: K extends keyof MODELS
-    ? SELECTIONS[K]['_']['result'] extends {
-        [C in keyof MODELS[K]['table']['shape']]: unknown;
-      }[]
-      ? Exclude<
-          keyof SELECTIONS[K]['_']['result'][number],
-          keyof MODELS[K]['table']['shape']
-        > extends never
-        ? unknown
-        : never
+    ? SELECTIONS[K]['model'] extends MODELS[K]
+      ? unknown
       : never
     : never;
 };
@@ -750,8 +780,10 @@ export function captureSelections<
 ) {
   const declaredSelections: IQuerySelections = selections;
   const captured = mapValues(declaredSelections, (query, key) => {
-    const model = db.models[key];
-    if (model === undefined || !(query instanceof QuerySelection)) {
+    if (
+      !(query instanceof ProjectionSelection) ||
+      db.models[key] === undefined
+    ) {
       throw new Error(`Invalid query selection ${key}`);
     }
     // Inheritance denotes the already captured declaration, not live options.
@@ -762,7 +794,6 @@ export function captureSelections<
     }
     return query.capture({
       db,
-      model,
       key,
       ...(identity === undefined ? {} : { identity }),
     });

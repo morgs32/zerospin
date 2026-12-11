@@ -78,7 +78,7 @@ const Book = makeServiceContractRelease(defineServiceContract('Book'), {
   models: { reservation: { model: reservation, fields: ['bookedBy'] } },
   guard: Effect.fn(function* ({ payload, db, failures }) {
     if (payload.reservationId !== 'rsv_bob') return;
-    const alice = yield* db.findFirst(db.models.reservation, {
+    const alice = yield* db.findFirst(reservation, {
       where: { id: { eq: 'rsv_alice' } },
     });
     if (alice?.bookedBy !== 'original') {

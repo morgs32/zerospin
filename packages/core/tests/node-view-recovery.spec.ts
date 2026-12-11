@@ -307,7 +307,7 @@ describe('Node view recovery after a lost retention reply', () => {
               db,
               operations,
             }) {
-              const row = yield* db.findFirst(db.models.counter, {
+              const row = yield* db.findFirst(counterV1, {
                 where: { id: { eq: 'cnt_shared' } },
               });
               if (row === undefined) throw new Error('Missing seeded counter');
@@ -1606,7 +1606,7 @@ describe('Node view recovery after a lost retention reply', () => {
               db,
               operations,
             }) {
-              const row = yield* db.findFirst(db.models.counter, {
+              const row = yield* db.findFirst(counterV1, {
                 where: { id: { eq: 'cnt_shared' } },
               });
               if (row === undefined) throw new Error('Missing seeded counter');

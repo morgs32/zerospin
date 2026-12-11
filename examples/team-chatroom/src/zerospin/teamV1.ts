@@ -53,7 +53,7 @@ export const teamV1 = makeAggregateRelease(defineAggregate({ name: 'team' }), {
         { messageId }: { messageId: `msg_${string}` },
       ) =>
         db
-          .findMany(db.models.messageAttachment, {
+          .findMany(messageAttachmentV1, {
             where: { messageId: { eq: messageId } },
             orderBy: { position: 'asc' },
           })
@@ -73,7 +73,7 @@ export const teamV1 = makeAggregateRelease(defineAggregate({ name: 'team' }), {
         { userId, assetId }: typeof memberAttachmentInput.Type,
       ) =>
         Effect.gen(function* () {
-          const member = yield* db.findFirst(db.models.membership, {
+          const member = yield* db.findFirst(membershipV1, {
             where: { id: { eq: prefixId(membershipV1, userId) } },
           });
           if (!member) {
@@ -82,7 +82,7 @@ export const teamV1 = makeAggregateRelease(defineAggregate({ name: 'team' }), {
           if (!isAttachmentId(assetId)) {
             return yield* Effect.fail('team-attachment-not-found' as const);
           }
-          const attachment = yield* db.findFirst(db.models.messageAttachment, {
+          const attachment = yield* db.findFirst(messageAttachmentV1, {
             where: { id: { eq: assetId }, status: { eq: 'ready' } },
           });
           if (!attachment) {

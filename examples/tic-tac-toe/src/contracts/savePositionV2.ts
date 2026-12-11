@@ -1,7 +1,7 @@
 import * as sdk from '@zerospin/sdk/browser';
 import * as Effect from 'effect/Effect';
 
-import { turn } from '../gameV1';
+import { game, turn } from '../gameV1';
 import { savedPositionV2 } from '../savedPositionV2';
 
 import { savePositionV1 } from './savePositionV1';
@@ -24,7 +24,7 @@ export const savePositionV2 = sdk.upgradeAggregateContractRelease(
     }),
     program: Effect.fn('savePositionV2.program')(function* (props) {
       const { db, payload, failures, operations } = props;
-      const current = yield* db.findFirst(db.models.game, {
+      const current = yield* db.findFirst(game, {
         where: { id: { eq: payload.gameId } },
       });
       if (current === undefined) {

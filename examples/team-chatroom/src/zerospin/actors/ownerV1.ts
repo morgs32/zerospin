@@ -21,6 +21,6 @@ export const ownerV1 = makeAggregateActorRelease(
       aggregateId === claims.userId
         ? Effect.void
         : Effect.fail(makeZerospinError('user-aggregate-identity-mismatch')),
-    selections: { asset: db.query.asset.findMany({}) },
+    selections: { asset: db.findMany(assetV1) },
   },
 );

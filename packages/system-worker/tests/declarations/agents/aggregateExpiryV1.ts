@@ -20,7 +20,7 @@ export const aggregateExpiryV1 = makeAggregateAgentRelease({
   db,
   contracts: { expireAggregateReservation },
   selections: {
-    agentReservation: db.query.agentReservation.findMany({}),
+    agentReservation: db.findMany(agentReservationV1),
   },
   wakeRules: {
     reservationExpiry: {

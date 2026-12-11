@@ -41,7 +41,7 @@ export const recordReceiptDelivery = makeServiceContractRelease(
       operations,
       failures,
     }) {
-      const receipt = yield* db.findFirst(db.models.receipt, {
+      const receipt = yield* db.findFirst(receiptV1, {
         where: { id: { eq: payload.receiptId } },
       });
       if (

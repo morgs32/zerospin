@@ -21,7 +21,7 @@ export const expireAggregateReservationV1 = makeAggregateContractRelease(
       notSelected: ContractError.schema({ code: 'reservation-not-selected' }),
     },
     program: Effect.fn(function* ({ payload, db, failures }) {
-      const selected = yield* db.findFirst(db.models.agentReservation, {
+      const selected = yield* db.findFirst(agentReservationV1, {
         where: { id: { eq: payload.reservationId } },
       });
       if (selected === undefined) {

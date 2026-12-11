@@ -1429,8 +1429,8 @@ it.each(['changed RAW selection', 'route-based Actor declaration'])(
     const repo = exports.SystemRepo.getByName('system');
     const candidate = JSON.parse(JSON.stringify(makeSystemSpec({ system })));
     const db = makeQueryDbVersion({ models: { reservation: reservationV1 } });
-    const definition = db.query.reservation
-      .findMany({
+    const definition = db
+      .findMany(reservationV1, {
         where: { RAW: row => sql`${row.id} IS NOT NULL` },
       })
       .captureOwnSource().definition;
@@ -1766,7 +1766,7 @@ it('accepts and rereads normalized metadata whose repeated Actor bodies would ex
         claimsSchema: Schema.Struct({ note: largeText }),
         authenticate: () => Effect.succeed({ userId: 'viewer', note: 'large' }),
       },
-      selections: { largeNote: queries.query.largeNote.findMany({}) },
+      selections: { largeNote: queries.findMany(note) },
     },
   );
   const definition = { name: 'large-declarations' } as const;

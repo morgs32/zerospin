@@ -20,7 +20,7 @@ export const serviceExpiryV1 = makeServiceAgentRelease({
   db,
   contracts: { expireServiceReservation },
   selections: {
-    agentReservation: db.query.agentReservation.findMany({}),
+    agentReservation: db.findMany(agentReservationV1),
   },
   wakeRules: {
     reservationExpiry: {

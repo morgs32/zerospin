@@ -19,7 +19,7 @@ export const addTeamMemberV1 = makeAggregateContractRelease(
       operations,
     }) {
       const resourceId = prefixId(membershipV1, userId);
-      const member = yield* db.findFirst(db.models.membership, {
+      const member = yield* db.findFirst(membershipV1, {
         where: { id: { eq: resourceId } },
       });
       if (!member) {

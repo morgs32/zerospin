@@ -23,7 +23,7 @@ export const userV1 = makeAggregateRelease(defineAggregate({ name: 'user' }), {
         { assetId }: { assetId: string },
       ) =>
         db
-          .findFirst(db.models.asset, {
+          .findFirst(assetV1, {
             where: { assetId: { eq: assetId } },
           })
           .pipe(Effect.map(asset => Boolean(asset))),

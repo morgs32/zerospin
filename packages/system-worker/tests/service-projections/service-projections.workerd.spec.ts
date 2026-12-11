@@ -365,7 +365,7 @@ it('resumes paging across an owner write and publishes untouched rows when membe
   // An existing reservation becomes visible when the actor's membership row arrives.
   const operator = system.services.reservations.releases[1].actors.operator;
   const selection = captureSelections(operator.db, {
-    reservation: operator.db.query.reservation.findMany({
+    reservation: operator.db.findMany(reservation, {
       where: {
         RAW: row =>
           sql`${row.id} <> 'rsv_member' AND EXISTS (SELECT 1 FROM "reservation" WHERE "id" = 'rsv_member')`,

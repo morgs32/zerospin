@@ -360,8 +360,8 @@ describe('Model rows, resource envelopes and query boundaries', () => {
           db: view,
           contracts: {},
           selections: {
-            folder: view.query.folder.findMany({}),
-            entry: view.query.entry.findMany({}),
+            folder: view.findMany(folderV1, {}),
+            entry: view.findMany(entryV1, {}),
           },
           wakeRules: {
             expiry: {
@@ -461,7 +461,7 @@ describe('Model rows, resource envelopes and query boundaries', () => {
           db: modelsDb,
           contracts: { renameFolder: ref },
           selections: {
-            folder: modelsDb.query.folder.findMany({
+            folder: modelsDb.findMany(folderV1, {
               where: { label: { ne: 'hidden' } },
             }),
           },
@@ -619,7 +619,7 @@ describe('Model rows, resource envelopes and query boundaries', () => {
           agentVersion: 1,
           db,
           contracts: { recordDate: granted },
-          selections: { folder: db.query.folder.findMany() },
+          selections: { folder: db.findMany(folderV1) },
           wakeRules: {
             record: {
               selection: 'folder',
@@ -727,7 +727,7 @@ describe('Model rows, resource envelopes and query boundaries', () => {
             agentVersion: 1,
             db,
             contracts: {},
-            selections: { folder: db.query.folder.findMany() },
+            selections: { folder: db.findMany(folderV1) },
             wakeRules: {
               record: {
                 selection: 'folder',
@@ -858,8 +858,8 @@ describe('Model rows, resource envelopes and query boundaries', () => {
           db: view,
           contracts: {},
           selections: {
-            folder: view.query.folder.findMany(),
-            entry: view.query.entry.findMany({
+            folder: view.findMany(folderV1),
+            entry: view.findMany(entryV1, {
               where: { id: { ne: 'ent_hidden' }, folder: true },
               orderBy: { slug: 'asc' },
               offset: 1,
@@ -1017,10 +1017,10 @@ describe('Model rows, resource envelopes and query boundaries', () => {
         const queryDb = makeQueryDbVersion({ models });
         const selection = (label: string) =>
           captureSelections(queryDb, {
-            folder: queryDb.query.folder.findMany({
+            folder: queryDb.findMany(folderV1, {
               where: { label: { eq: label } },
             }),
-            child: queryDb.query.child.findMany({}),
+            child: queryDb.findMany(child, {}),
           });
         const read = (label: string) =>
           readSelectedResources({
@@ -1041,6 +1041,33 @@ describe('Model rows, resource envelopes and query boundaries', () => {
       }),
   );
 
+  it('captures only complete rows from the exact declared model', () => {
+    const db = makeQueryDbVersion({ models: { folder: folderV1 } });
+    expect(
+      captureSelections(db, { folder: db.findMany(folderV1) }).folder.model,
+    ).toBe(folderV1);
+    const sameNameAndVersion = makeModelVersion(folder, {
+      version: 1,
+      attributes: { label: primitives.text() },
+      indexes: [],
+    });
+    expect(() => db.findMany(sameNameAndVersion)).toThrow('declared model');
+    // @ts-expect-error Only models registered in this query database can be selected.
+    expect(() => db.findMany(entryV1)).toThrow('declared model');
+    for (const options of [null, false, true, []]) {
+      // @ts-expect-error Invalid JavaScript options must never select all rows.
+      expect(() => db.findMany(folderV1, options)).toThrow('plain object');
+    }
+    // @ts-expect-error Projections capture complete rows.
+    expect(() => db.findMany(folderV1, { columns: { id: true } })).toThrow(
+      'complete model rows',
+    );
+    expect(() =>
+      // @ts-expect-error A portable read is not a projection declaration.
+      captureSelections(db, { folder: db.query.folder.findMany() }),
+    ).toThrow('Invalid query selection');
+  });
+
   it('rejects cyclic Agent selection dependencies', () => {
     const db = makeQueryDbVersion({
       models: { folder: folderV1, entry: entryV1 },
@@ -1054,8 +1081,8 @@ describe('Model rows, resource envelopes and query boundaries', () => {
         db,
         contracts: {},
         selections: {
-          folder: db.query.folder.findMany({ where: { entries: true } }),
-          entry: db.query.entry.findMany({ where: { folder: true } }),
+          folder: db.findMany(folderV1, { where: { entries: true } }),
+          entry: db.findMany(entryV1, { where: { folder: true } }),
         },
       }),
     ).toThrow('Cyclic Agent selection dependency');
@@ -1083,15 +1110,12 @@ describe('Model rows, resource envelopes and query boundaries', () => {
       models: { folder: folderV1 },
       contracts: { readFolder, writeFolder },
     });
-    const db = makeQueryDbVersion({
-      models: {
-        folder: makeLimitedModelVersion(folder, {
-          version: 1,
-          attributes: {},
-          indexes: [],
-        }),
-      },
+    const limitedFolder = makeLimitedModelVersion(folder, {
+      version: 1,
+      attributes: {},
+      indexes: [],
     });
+    const db = makeQueryDbVersion({ models: { folder: limitedFolder } });
     const register = (contracts: {
       readFolder?: ReturnType<typeof makeAgentCommandRef<typeof readFolder>>;
       writeFolder?: ReturnType<typeof makeAgentCommandRef<typeof writeFolder>>;
@@ -1102,7 +1126,7 @@ describe('Model rows, resource envelopes and query boundaries', () => {
         serviceName: 'files',
         serviceVersion: 1,
         db,
-        selections: { folder: db.query.folder.findMany() },
+        selections: { folder: db.findMany(limitedFolder) },
         contracts,
       });
       return makeSystem({
@@ -1142,7 +1166,7 @@ describe('Model rows, resource envelopes and query boundaries', () => {
         agentVersion: 1,
         db,
         contracts: {},
-        selections: { folder: db.query.folder.findMany() },
+        selections: { folder: db.findMany(folderV1) },
         wakeRules: { first: rule, second: rule },
       });
     expect(Object.keys(release().wakeRules)).toEqual(['first', 'second']);
@@ -1155,7 +1179,7 @@ describe('Model rows, resource envelopes and query boundaries', () => {
       models: { folder: folderV1, entry: entryV1 },
     });
     let calls = 0;
-    const selection = db.query.folder.findMany({
+    const selection = db.findMany(folderV1, {
       where: {
         entries: {
           RAW: (row, { eq }) => {
@@ -1175,7 +1199,7 @@ describe('Model rows, resource envelopes and query boundaries', () => {
         contracts: {},
         selections: {
           folder: selection,
-          entry: db.query.entry.findMany(),
+          entry: db.findMany(entryV1),
         },
       }),
     ).toThrow(/RAW/);
@@ -1205,8 +1229,8 @@ describe('Model rows, resource envelopes and query boundaries', () => {
         db,
         contracts: {},
         selections: {
-          folder: db.query.folder.findMany({ where: { entries } }),
-          entry: db.query.entry.findMany(),
+          folder: db.findMany(folderV1, { where: { entries } }),
+          entry: db.findMany(visibleEntry),
         },
       }),
     ).toThrow(/slug/);
@@ -1220,7 +1244,7 @@ describe('Model rows, resource envelopes and query boundaries', () => {
         const db = makeQueryDbVersion({ models: { folder: folderV1 } });
         let calls = 0;
         const selections = captureSelections(db, {
-          folder: db.query.folder.findMany({
+          folder: db.findMany(folderV1, {
             where: {
               RAW: (row, { eq }) =>
                 eq(row.label, ++calls === 1 ? 'One' : 'Other'),
@@ -1245,7 +1269,7 @@ describe('Model rows, resource envelopes and query boundaries', () => {
         });
         expect(() =>
           captureSelections(db, {
-            folder: db.query.folder.findMany({
+            folder: db.findMany(folderV1, {
               where: {
                 RAW: () => sql`exists (select 1 from ${other.drizzleSchema})`,
               },
@@ -1268,7 +1292,7 @@ describe('Model rows, resource envelopes and query boundaries', () => {
         db,
         contracts: {},
         selections: {
-          folder: db.query.folder.findMany({ where: { entries: true } }),
+          folder: db.findMany(folderV1, { where: { entries: true } }),
         },
       }),
     ).toThrow('Agent view model entry requires a selection');
@@ -1282,13 +1306,13 @@ describe('Model rows, resource envelopes and query boundaries', () => {
     const entry = getColumns(db.config.schema.entry!).slug!;
     const root = (scoped: boolean) =>
       captureSelections(db, {
-        folder: db.query.folder.findMany({
+        folder: db.findMany(folderV1, {
           where: { RAW: row => sql`${scoped ? row.label : folder} = ${'One'}` },
         }),
       }).folder;
     const nested = (scoped: boolean) =>
       captureSelections(db, {
-        folder: db.query.folder.findMany({
+        folder: db.findMany(folderV1, {
           where: {
             entries: {
               RAW: row => sql`${scoped ? row.slug : entry} = ${'first'}`,
@@ -1331,7 +1355,7 @@ describe('Model rows, resource envelopes and query boundaries', () => {
     const db = makeQueryDbVersion({ models: { folder: tree } });
     let outerId: ReturnType<typeof sql> | undefined;
     const selected = captureSelections(db, {
-      folder: db.query.folder.findMany({
+      folder: db.findMany(tree, {
         where: {
           RAW: row => {
             outerId = sql`${row.id}`;
@@ -1361,7 +1385,7 @@ describe('Model rows, resource envelopes and query boundaries', () => {
       });
       let actorCalls = 0;
       const actor = captureSelections(db, {
-        folder: db.query.folder.findMany({
+        folder: db.findMany(folderV1, {
           where: {
             entries: {
               RAW: row =>
@@ -1391,7 +1415,7 @@ describe('Model rows, resource envelopes and query boundaries', () => {
     const db = makeQueryDbVersion({ models: { folder: folderV1 } });
     const identity = Schema.Struct({ folderId: Schema.String });
     const placeholder = sql.placeholder('folderId');
-    const custom = db.query.folder.findMany({
+    const custom = db.findMany(folderV1, {
       where: {
         RAW: row =>
           sql`${row.id} = ${sql.param(placeholder, {
@@ -1402,7 +1426,7 @@ describe('Model rows, resource envelopes and query boundaries', () => {
     expect(() => captureSelections(db, { folder: custom }, identity)).toThrow(
       'Identity placeholders require a canonical column or default encoder',
     );
-    const normal = db.query.folder.findMany({
+    const normal = db.findMany(folderV1, {
       where: {
         RAW: row => sql`${row.id} = ${sql.param(placeholder, row.id)}`,
       },
@@ -1422,7 +1446,7 @@ describe('Model rows, resource envelopes and query boundaries', () => {
           return Reflect.get(target, key, target);
         },
       });
-      const query = db.query.folder.findMany({
+      const query = db.findMany(folderV1, {
         where: {
           RAW: row => sql`${row.id} = ${sql.param(placeholder, forged)}`,
         },
@@ -1430,7 +1454,7 @@ describe('Model rows, resource envelopes and query boundaries', () => {
       expect(() => captureSelections(db, { folder: query }, identity)).toThrow(
         'Identity placeholders require a canonical column or default encoder',
       );
-      const scoped = db.query.folder.findMany({
+      const scoped = db.findMany(folderV1, {
         where: {
           RAW: row => {
             const forgedAlias = new Proxy(row.id, {
@@ -1468,7 +1492,7 @@ describe('Model rows, resource envelopes and query boundaries', () => {
     } finally {
       Object.defineProperty(column, 'mapToDriverValue', descriptor);
     }
-    const defaultQuery = db.query.folder.findMany({
+    const defaultQuery = db.findMany(folderV1, {
       where: { RAW: row => sql`${row.id} = ${sql.param(placeholder)}` },
     });
     const defaultSelection = captureSelections(
@@ -1507,7 +1531,7 @@ describe('Model rows, resource envelopes and query boundaries', () => {
     let innerCalls = 0;
     let nullCalls = 0;
     const selected = captureSelections(db, {
-      folder: db.query.folder.findMany({
+      folder: db.findMany(folderV1, {
         where: {
           RAW: row =>
             sql`${row.label} = ${sql.param('outer', {
@@ -1552,7 +1576,7 @@ describe('Model rows, resource envelopes and query boundaries', () => {
           authentication,
           authorize: () => Effect.void,
           selections: {
-            folder: db.query.folder.findMany({
+            folder: db.findMany(folderV1, {
               where: { id: { eq: sql.placeholder(name) } },
             }),
           },
@@ -1624,10 +1648,10 @@ describe('Model rows, resource envelopes and query boundaries', () => {
             },
             contracts: {},
             selections: {
-              folder: queryDb.query.folder.findMany({
+              folder: queryDb.findMany(folderV1, {
                 where: { id: { eq: sql.placeholder('userId') } },
               }),
-              entry: queryDb.query.entry.findMany({
+              entry: queryDb.findMany(entryV1, {
                 where: {
                   folderId: { eq: sql.placeholder('userId') },
                 },
@@ -1927,7 +1951,7 @@ describe('Model rows, resource envelopes and query boundaries', () => {
           claims: Schema.Null,
           program: ({ db }) =>
             Effect.gen(function* () {
-              const row = yield* db.findFirst(db.models.entry);
+              const row = yield* db.findFirst(entryV1);
               expect(row).toEqual({ id: entryRow.id, slug: entryRow.slug });
             }),
         });
@@ -2224,18 +2248,14 @@ describe('Model rows, resource envelopes and query boundaries', () => {
         ]) {
           // Authored JavaScript can supply options without TypeScript's static rejection.
           expect(() =>
-            Reflect.apply(queryDb.query.entry.findMany, queryDb.query.entry, [
+            Reflect.apply(queryDb.findMany, queryDb, [
+              entryV1,
               invalid,
             ]).captureOwnSource(),
           ).toThrow();
         }
-        expect(() =>
-          queryDb.query.entry
-            .findMany({ columns: { id: true } })
-            .captureOwnSource(),
-        ).toThrow('complete model rows');
-        const selection = queryDb.query.entry
-          .findMany({
+        const selection = queryDb
+          .findMany(entryV1, {
             where: options.where,
             orderBy: options.orderBy,
           })

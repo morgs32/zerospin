@@ -30,7 +30,7 @@ export const capabilityViewerV2 = makeServiceActorRelease(
       probeCapability: probeCapability2,
     },
     selections: {
-      reservation: reservationQueries.query.reservation.findMany({
+      reservation: reservationQueries.findMany(reservation, {
         where: {
           id: { eq: sql.placeholder('userId') },
         },

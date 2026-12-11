@@ -33,9 +33,9 @@ export const memberV1 = makeAggregateActorRelease(
       if (!member) return yield* makeZerospinError('team-member-not-found');
     }),
     selections: {
-      membership: db.query.membership.findMany({}),
-      message: db.query.message.findMany({}),
-      messageAttachment: db.query.messageAttachment.findMany({}),
+      membership: db.findMany(membershipV1),
+      message: db.findMany(messageV1),
+      messageAttachment: db.findMany(messageAttachmentV1),
     },
   },
 );

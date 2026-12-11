@@ -22,7 +22,7 @@ export const aggregateExpiryV2 = makeAggregateAgentRelease({
   db,
   contracts: { expireAggregateReservation },
   selections: {
-    agentReservation: db.query.agentReservation.findMany({
+    agentReservation: db.findMany(agentReservationV1, {
       where: { id: { eq: 'arv_1' } },
     }),
   },

@@ -34,7 +34,7 @@ export const playX = sdk.makeAggregateContractRelease(
       claims,
       db,
     }) {
-      const current = yield* db.findFirst(db.models.game, {
+      const current = yield* db.findFirst(game, {
         where: { id: { eq: payload.id } },
       });
       if (

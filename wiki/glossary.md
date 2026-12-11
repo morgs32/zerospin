@@ -761,7 +761,7 @@ through `external`. The owner rejects competing objects under the same name.
 
 An explicit selection of whole model fields, shared by a contract's guard and
 program. `models: { site: { model: siteV1, fields: ['userId'] } }` makes `id`
-and `userId` readable through `db.models.site`. Zerospin checks the selected
+and `userId` readable with `yield* db.findFirst(siteV1)`. Zerospin checks the selected
 release model's read shapes and scopes query results to those fields. A model may
 gain unrelated fields without changing the contract. Model mutation descriptors
 remain bound to their exact model version.

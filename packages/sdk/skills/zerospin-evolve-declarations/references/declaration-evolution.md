@@ -72,10 +72,10 @@ not model-row migrations or a promise to support every historic release.
 Omitted payload fields, models, operations, claims, failures, result, guard and
 program inherit from the canonical predecessor. Payload and model maps patch by
 key, with `null` removing an entry; operation maps keep omitted entries. Guard
-and program requirements and result types retain their inference. An inherited
-callback receives the executing declaration's `db.models` and recording
-operations. Use those bindings for version-sensitive reads and writes rather
-than capturing an old model or operation definition.
+and program requirements and result types retain their inference. Pass the imported model from the contract's read declaration to each read. If
+an upgrade replaces that declaration, update any inherited callback that reads
+with the previous model. Use the executing contract's injected recording
+operations for writes.
 
 These complete browser-safe modules add a payload field and replace
 the program while inheriting the result codec. Each version has one defining file; neither
