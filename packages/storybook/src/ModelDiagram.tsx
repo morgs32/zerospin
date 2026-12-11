@@ -11,6 +11,7 @@ import {
 } from '@xyflow/react';
 
 import {
+  layoutModelCards,
   makeModelDiagram,
   type IDiagramNode,
   type IModelOwnerNode,
@@ -40,9 +41,13 @@ export function ModelDiagram({ data }: { data: IModelDiagramData }) {
   const selectVersion = useCallback((id: string, version: number) => {
     setVersions(current => new Map(current).set(id, version));
   }, []);
-  const { nodes, edges } = useMemo(
-    () => makeModelDiagram(data, versions, positions, selectVersion),
-    [data, versions, positions, selectVersion],
+  const { owners, edges } = useMemo(
+    () => makeModelDiagram(data, versions, selectVersion),
+    [data, versions, selectVersion],
+  );
+  const nodes = useMemo(
+    () => layoutModelCards(owners, positions),
+    [owners, positions],
   );
   const moveCards: OnNodesChange<IDiagramNode> = changes => {
     const moved = new Map<string, XYPosition>();

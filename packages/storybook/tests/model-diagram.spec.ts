@@ -2,7 +2,7 @@ import { projectModelSpec } from '@zerospin/core/system/project/projectModelSpec
 import * as sdk from '@zerospin/sdk/browser';
 import { expect, it } from 'vitest';
 
-import { makeModelDiagram } from '../src/makeModelDiagram.js';
+import { layoutModelCards, makeModelDiagram } from '../src/makeModelDiagram.js';
 
 it('selects each owner-local model version independently and connects exactly its declared reference fields', () => {
   const cart = sdk.defineModel({ name: 'cart', abbreviation: 'crt' });
@@ -38,8 +38,9 @@ it('selects each owner-local model version independently and connects exactly it
     },
     services: { shop: { item: { 2: itemV2 } } },
   };
-  const graph = makeModelDiagram(data, new Map(), new Map(), () => {});
-  const cards = graph.nodes.filter(node => node.type === 'model');
+  const graph = makeModelDiagram(data, new Map(), () => {});
+  const nodes = layoutModelCards(graph.owners, new Map());
+  const cards = nodes.filter(node => node.type === 'model');
   expect(
     cards.map(node => [
       node.data.owner,
@@ -67,14 +68,34 @@ it('selects each owner-local model version independently and connects exactly it
   ]);
   expect(graph.edges).toHaveLength(1);
 
+  // The Service has one model. A drag can move it within its owner and keeps its world position.
+  const serviceItem = cards[2]!;
+  const service = nodes.find(node => node.id === serviceItem.parentId)!;
+  const draggedPosition = {
+    x: service.position.x + serviceItem.position.x + 120,
+    y: service.position.y + serviceItem.position.y + 40,
+  };
+  expect(service.width).toBeGreaterThan(
+    serviceItem.position.x + 120 + serviceItem.width!,
+  );
+  const dragged = layoutModelCards(
+    graph.owners,
+    new Map([[serviceItem.id, draggedPosition]]),
+  );
+  const movedItem = dragged.find(node => node.id === serviceItem.id)!;
+  const movedService = dragged.find(node => node.id === serviceItem.parentId)!;
+  expect({
+    x: movedItem.position.x + movedService.position.x,
+    y: movedItem.position.y + movedService.position.y,
+  }).toEqual(draggedPosition);
+
   const switched = makeModelDiagram(
     data,
     new Map([[aggregateItem.id, 2]]),
-    new Map(),
     () => {},
   );
   expect(
-    switched.nodes
+    layoutModelCards(switched.owners, new Map())
       .filter(node => node.type === 'model')
       .map(node => node.data.model.version),
   ).toEqual([1, 2, 2]);

@@ -40,47 +40,39 @@ function modelReferenceEdges(model: IModelSpec, ownerId: string): Edge[] {
   return edges;
 }
 
+type IProjectedModel = {
+  node: Omit<IModelCardNode, 'position'>;
+  height: number;
+};
+
+type IProjectedOwner = {
+  id: string;
+  label: string;
+  models: IProjectedModel[];
+};
+
 export function makeModelDiagram(
   data: IModelDiagramData,
   selectedVersions: ReadonlyMap<string, number>,
-  positions: ReadonlyMap<string, XYPosition>,
   selectVersion: (id: string, version: number) => void,
 ) {
-  const nodes: IDiagramNode[] = [];
+  const owners: IProjectedOwner[] = [];
   const edges: Edge[] = [];
-  let nextOwnerY = 0;
-
-  function addOwners(label: string, owners: IModelDiagramData['aggregates']) {
-    for (const ownerName of Object.keys(owners).sort()) {
-      const models = owners[ownerName]!;
-      const names = Object.keys(models).sort();
-      if (names.length === 0) continue;
+  function addOwners(label: string, registry: IModelDiagramData['aggregates']) {
+    for (const ownerName of Object.keys(registry).sort()) {
       const ownerId = label + '/' + encodeURIComponent(ownerName);
-      const modelId = (name: string) =>
-        ownerId + '/' + encodeURIComponent(name);
-      const cards: IModelCardNode[] = [];
-      const columns = Math.min(names.length, 3);
-      let rowY = nextOwnerY + ownerHeader;
-      let rowHeight = 0;
-      let left = 0;
-      let top = nextOwnerY;
-      let right = Math.max(600, margin + columns * (cardWidth + gap));
-      let bottom = nextOwnerY + 320;
-
-      for (const [index, name] of names.entries()) {
-        const id = modelId(name);
-        const versions = Object.values(models[name]!).sort(
+      const ownerLabel = label + ' ' + ownerName;
+      const models: IProjectedModel[] = [];
+      const declarations = registry[ownerName]!;
+      for (const name of Object.keys(declarations).sort()) {
+        const id = ownerId + '/' + encodeURIComponent(name);
+        const versions = Object.values(declarations[name]!).sort(
           (a, b) => b.version - a.version,
         );
         const model =
           versions.find(item => item.version === selectedVersions.get(id)) ??
           versions[0];
         if (!model) continue;
-        const column = index % columns;
-        if (index > 0 && column === 0) {
-          rowY += rowHeight + gap;
-          rowHeight = 0;
-        }
         // Reserve room for every version so switching one card leaves its neighbors in place.
         const height =
           78 +
@@ -88,57 +80,86 @@ export function makeModelDiagram(
             Math.max(
               ...versions.map(item => Object.keys(item.propertiesShape).length),
             );
-        rowHeight = Math.max(rowHeight, height);
-        const position = positions.get(id) ?? {
-          x: margin + column * (cardWidth + gap),
-          y: rowY,
-        };
-        left = Math.min(left, position.x - margin);
-        top = Math.min(top, position.y - ownerHeader);
-        right = Math.max(right, position.x + cardWidth + margin);
-        bottom = Math.max(bottom, position.y + height + gap);
-        cards.push({
-          id,
-          type: 'model',
-          parentId: ownerId,
-          position,
-          extent: 'parent',
-          zIndex: 2,
-          width: cardWidth,
-          dragHandle: '.zs-model-heading',
-          ariaLabel: label + ' ' + ownerName + ', model ' + name,
-          data: {
-            owner: label + ' ' + ownerName,
-            model,
-            versions: versions.map(item => item.version),
-            selectVersion,
+        models.push({
+          height,
+          node: {
+            id,
+            type: 'model',
+            parentId: ownerId,
+            extent: 'parent',
+            width: cardWidth,
+            zIndex: 2,
+            dragHandle: '.zs-model-heading',
+            ariaLabel: ownerLabel + ', model ' + name,
+            data: {
+              owner: ownerLabel,
+              model,
+              versions: versions.map(item => item.version),
+              selectVersion,
+            },
           },
         });
-
         edges.push(...modelReferenceEdges(model, ownerId));
       }
-
-      nodes.push({
-        type: 'owner',
-        id: ownerId,
-        position: { x: left, y: top },
-        width: right - left,
-        height: bottom - top,
-        data: { label: label + ' ' + ownerName },
-        draggable: false,
-        selectable: false,
-        focusable: false,
-      });
-      for (const card of cards) {
-        nodes.push({
-          ...card,
-          position: { x: card.position.x - left, y: card.position.y - top },
-        });
-      }
-      nextOwnerY = bottom + gap;
+      if (models.length)
+        owners.push({ id: ownerId, label: ownerLabel, models });
     }
   }
   addOwners('Aggregate', data.aggregates);
   addOwners('Service', data.services);
-  return { nodes, edges };
+  return { owners, edges };
+}
+
+/** Reposition cards and their group bounds without walking declarations on drag. */
+export function layoutModelCards(
+  owners: readonly IProjectedOwner[],
+  positions: ReadonlyMap<string, XYPosition>,
+) {
+  const nodes: IDiagramNode[] = [];
+  let nextOwnerY = 0;
+  for (const owner of owners) {
+    const columns = Math.min(owner.models.length, 3);
+    let rowY = nextOwnerY + ownerHeader;
+    let rowHeight = 0;
+    let left = 0;
+    let top = nextOwnerY;
+    let right = Math.max(600, margin + columns * (cardWidth + gap));
+    let bottom = nextOwnerY + 320;
+    const cards = owner.models.map(({ node, height }, index) => {
+      const column = index % columns;
+      if (index > 0 && column === 0) {
+        rowY += rowHeight + gap;
+        rowHeight = 0;
+      }
+      rowHeight = Math.max(rowHeight, height);
+      const position = positions.get(node.id) ?? {
+        x: margin + column * (cardWidth + gap),
+        y: rowY,
+      };
+      left = Math.min(left, position.x - margin);
+      top = Math.min(top, position.y - ownerHeader);
+      right = Math.max(right, position.x + cardWidth + margin);
+      bottom = Math.max(bottom, position.y + height + gap);
+      return { node, position };
+    });
+    nodes.push({
+      id: owner.id,
+      type: 'owner',
+      position: { x: left, y: top },
+      width: right - left,
+      height: bottom - top,
+      data: { label: owner.label },
+      draggable: false,
+      selectable: false,
+      focusable: false,
+    });
+    for (const { node, position } of cards) {
+      nodes.push({
+        ...node,
+        position: { x: position.x - left, y: position.y - top },
+      });
+    }
+    nextOwnerY = bottom + gap;
+  }
+  return nodes;
 }
