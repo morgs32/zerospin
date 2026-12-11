@@ -1,17 +1,17 @@
 # Tests
 
-Install Chromium once after installing workspace dependencies, then run the tests
-from the workspace root:
+Install workspace dependencies and Chrome or Chromium before running the tests.
+pnpm provisions the pinned Bun runtime for project commands. To select a
+specific Chromium executable, set `BUN_CHROME_PATH`. Run from the workspace root:
 
 ```sh
-pnpm --filter @zerospin/browser exec playwright install chromium
 pnpm nx run zerospin:test
 ```
 
 Nx builds the required libraries and typechecks the tests in `tsconfig.tests.json`.
 The full command runs the Node and workerd Vitest projects, List System's
-standalone Storybook tests, and the browser package's Playwright specs.
-Both browser suites run in headless Chromium. A failed check fails the full run.
+tagged Storybook stories, the Aggregate host check and the two-tab standalone
+sync check. Bun.WebView drives headless Chromium. A failed check fails the full run.
 
 | Owner                                                              | Runtime coverage                                                                                                                                                                                   |
 | ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -19,7 +19,7 @@ Both browser suites run in headless Chromium. A failed check fails the full run.
 | [Tic-Tac-Toe](../examples/tic-tac-toe/tests/computer-move.spec.ts) | Computer move success and chooser failure.                                                                                                                                                         |
 | [List System](../examples/list-system/src/ListSystem.stories.tsx)  | The `Add and reopen` story verifies that a list item is visible after reopening a standalone session.                                                                                              |
 | [Core](../packages/core/tests/receipt-delivery.spec.ts)            | Service receipt delivery success and failure, using test declarations in `fixtures/receipts/`.                                                                                                     |
-| [Browser](../packages/browser/tests/browser/)                      | Playwright exercises Aggregate command retention in a real SharedWorker with IndexedDB and wa-sqlite.                                                                                              |
+| [Browser](../packages/browser/tests/browser/)                      | Bun.WebView exercises Aggregate command retention and two-tab sync with a real SharedWorker, IndexedDB and wa-sqlite.                                                                              |
 | [System Worker](../packages/system-worker/tests/)                  | Real Durable Object admission, execution, retained history, projections, sockets, Agent deadlines and durable retry; direct `cloudflare:test` and Drizzle.                                         |
 
 Keep Node tests for an example's authored contracts in `examples/<name>/tests/`.
@@ -94,10 +94,10 @@ closed, Portless serves Vitest at the same URL for the duration of the run.
 pnpm nx run @zerospin/list-system-example:test:stories
 ```
 
-The [Aggregate host spec](../packages/browser/tests/browser/aggregate-host.spec.ts)
+The [Aggregate host spec](../packages/browser/tests/browser/aggregate-host.spec.mjs)
 retains a command through a SharedWorker client, closes the client to release
 the storage lease, and inspects the command and resource state in SQLite.
-Playwright opens the built fixture in a fresh Chromium context at
+Bun.WebView opens the built fixture in a fresh Chromium profile at
 [`https://tic-tac-toe.zerospin.localhost`](https://tic-tac-toe.zerospin.localhost).
 It reuses Tic-Tac-Toe's Vite service when it can serve the current checkout.
 Otherwise it asks Portless to start that service. The HTTPS proxy must be
@@ -105,6 +105,7 @@ available on port 443 for unattended runs.
 
 ```sh
 pnpm nx run @zerospin/browser:test:browser
+pnpm nx run @zerospin/browser:test:standalone-sync
 ```
 
 The [Aggregate](../packages/browser/tests/aggregate-host.browser.ts) and
@@ -143,8 +144,8 @@ Run Aggregate's `verifyAggregatePublicBootstrap`,
 then Service's `runServicePublicBrowserTests` and
 `runServicePublicDefinitionRefusal`, passing each preparation and its sibling
 host-worker URL. The public assertions dispose their sessions. These exports
-compile with the test program and run through the existing Playwright tool;
-Node Vitest does not execute them. [Plan 234](../wiki/archive/plans/234-plan-node-owned-optimistic-views-and-session-replicas.md#public-browser-bootstrap-staging-and-replacement--2026-10-27)
+compile with the test program. To exercise them on demand, open the fixture
+with Bun.WebView and call the exported checks inside the page. [Plan 234](../wiki/archive/plans/234-plan-node-owned-optimistic-views-and-session-replicas.md#public-browser-bootstrap-staging-and-replacement--2026-10-27)
 records the actual run and its limits.
 
 For the journal-only interruption window, use the existing Aggregate worker URL

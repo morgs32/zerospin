@@ -1,13 +1,3 @@
-/**
- * From the workspace root, build the browser library and its dependencies.
- *   pnpm nx run @zerospin/browser:lib
- * Start the configured Vite route in a second terminal. The explicit name also works in a worktree.
- *   cd examples/tic-tac-toe
- *   PORTLESS_PORT=443 PORTLESS_HTTPS=1 PORTLESS_WILDCARD=1 pnpm exec portless tic-tac-toe.zerospin pnpm run dev:app
- * Run in Chrome with Playwright from the workspace root.
- *   node packages/browser/tests/standalone-sync.chromium.mjs
- * Set PLAYWRIGHT_MODULE to an installed Playwright ESM entry if it lives outside the workspace.
- */
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import {
@@ -21,22 +11,26 @@ import {
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+/**
+ * From the workspace root, build the browser library and its dependencies.
+ *   pnpm nx run @zerospin/browser:lib
+ * Run this Chromium check alone against the configured Tic-Tac-Toe origin.
+ *   pnpm nx run @zerospin/browser:test:standalone-sync
+ */
+import * as Bun from 'bun';
 import { build } from 'esbuild';
 
-const { chromium } = await import(
-  process.env.PLAYWRIGHT_MODULE ?? 'playwright'
-);
+import {
+  serveBrowserFixture,
+  ticTacToeOrigin,
+} from './browser/serveBrowserFixture.mjs';
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const publicDir = join(root, 'examples/tic-tac-toe/public');
 const createdPublicDir = await mkdir(publicDir, { recursive: true });
 const assets = await mkdtemp(join(publicDir, 'standalone-sync-'));
-const origin = 'https://tic-tac-toe.zerospin.localhost';
-const url = `${origin}/${basename(assets)}`;
+const url = `${ticTacToeOrigin}/${basename(assets)}`;
 let runId = `standalone-sync-${randomUUID()}`;
-let browser;
-const deadline = setTimeout(() => {
-  void browser?.close();
-}, 90_000);
+const deadline = setTimeout(() => Bun.WebView.closeAll(), 90_000);
 try {
   await mkdir(join(assets, 'dist'));
   const output = await build({
@@ -74,15 +68,22 @@ try {
     join(assets, 'index.html'),
     '<!doctype html><meta charset="utf-8"><title>StandaloneNode fixture</title>',
   );
-  browser = await chromium.launch({ channel: 'chrome' });
-  const context = await browser.newContext({ ignoreHTTPSErrors: true });
+  await using _server = await serveBrowserFixture(
+    `${url}/index.html`,
+    'StandaloneNode fixture',
+  );
   const open = async () => {
-    const page = await context.newPage();
-    page.on('pageerror', error =>
-      console.error('Browser error', error.message),
-    );
-    await page.goto(`${url}/index.html`);
-    await page.evaluate(
+    const page = new Bun.WebView({
+      backend: {
+        type: 'chrome',
+        url: false,
+        argv: ['--allow-insecure-localhost'],
+      },
+      console,
+    });
+    await page.navigate(`${url}/index.html`);
+    await evaluate(
+      page,
       async ({ url, runId }) => {
         globalThis.fixture = await import(
           `${url}/fixture/standalone-sync.browser.js`
@@ -97,7 +98,8 @@ try {
     return page;
   };
   const inspect = (page, action = 'inspect') =>
-    page.evaluate(
+    evaluate(
+      page,
       ({ runId, action }) =>
         new Promise((resolve, reject) => {
           const channel = new BroadcastChannel(
@@ -119,19 +121,24 @@ try {
         }),
       { runId, action },
     );
-  const visible = (page, amount, index) =>
-    page.waitForFunction(
-      ({ amount, index }) => {
-        const state = globalThis.counter.read();
-        return (
-          state.status === 'ready' &&
-          state.amount === amount &&
-          state.index === index
-        );
-      },
-      { amount, index },
-      { timeout: 6000 },
+  const visible = async (page, amount, index) => {
+    const stop = performance.now() + 6000;
+    let state;
+    do {
+      state = await page.evaluate('globalThis.counter.read()');
+      if (
+        state.status === 'ready' &&
+        state.amount === amount &&
+        state.index === index
+      ) {
+        return;
+      }
+      await Bun.sleep(25);
+    } while (performance.now() < stop);
+    assert.fail(
+      `Expected ready counter ${amount} at ${index}; saw ${JSON.stringify(state)}`,
     );
+  };
   const assertCommitted = (data, amount, index) => {
     assert.equal(data.modelOpens, 1);
     assert.equal(data.amount, amount);
@@ -159,7 +166,7 @@ try {
   assertCommitted(initial, 7, 0);
   assert.equal(
     (
-      await first.evaluate(() =>
+      await evaluate(first, () =>
         globalThis.counter.setPushPaused({ pushPaused: true }),
       )
     )._tag,
@@ -169,7 +176,7 @@ try {
     [first, 8],
     [second, 9],
   ]) {
-    const result = await page.evaluate(() =>
+    const result = await evaluate(page, () =>
       globalThis.fixture.stageAggregateSessionCommand({
         session: globalThis.counter.session,
         contractName: 'increment',
@@ -190,7 +197,7 @@ try {
     [1, 2],
   );
   assert.equal(
-    (await first.evaluate(() => globalThis.counter.pushNow())).success?.status,
+    (await evaluate(first, () => globalThis.counter.pushNow())).success?.status,
     'pushed',
   );
   await Promise.all([visible(first, 9, 1), visible(second, 9, 1)]);
@@ -209,7 +216,7 @@ try {
   assert.deepEqual(restored.commands, committed.commands);
   assertCommitted(restored, 8, 1);
   assert.equal(
-    (await replacement.evaluate(() => globalThis.counter.pushNow())).success
+    (await evaluate(replacement, () => globalThis.counter.pushNow())).success
       ?.status,
     'pushed',
   );
@@ -219,7 +226,7 @@ try {
   assert.equal(final.refreshFaults, 1);
   assert.ok(committed.reads.includes(7) && final.reads.includes(8));
   assert.equal(
-    (await replacement.evaluate(() => globalThis.counter.pushNow())).success
+    (await evaluate(replacement, () => globalThis.counter.pushNow())).success
       ?.status,
     'empty',
   );
@@ -233,13 +240,13 @@ try {
   const observer = await open();
   assert.equal(
     (
-      await failing.evaluate(() =>
+      await evaluate(failing, () =>
         globalThis.counter.setPushPaused({ pushPaused: true }),
       )
     )._tag,
     'Success',
   );
-  const staged = await failing.evaluate(() =>
+  const staged = await evaluate(failing, () =>
     globalThis.fixture.stageAggregateSessionCommand({
       session: globalThis.counter.session,
       contractName: 'increment',
@@ -250,7 +257,7 @@ try {
   await Promise.all([visible(failing, 8, 0), visible(observer, 8, 0)]);
   const before = await inspect(observer, 'fail');
   assertCommitted(before, 7, 0);
-  const failed = await failing.evaluate(() => globalThis.counter.pushNow());
+  const failed = await evaluate(failing, () => globalThis.counter.pushNow());
   assert.equal(failed._tag, 'Failure');
   assert.equal(failed.failure.code, 'node-persistence-failed');
   assert.equal(failed.failure.extra.sqliteCode & 0xff, 19);
@@ -261,7 +268,7 @@ try {
   assert.deepEqual(retry.commands, before.commands);
   assert.deepEqual(retry.metadata, before.metadata);
   assert.equal(
-    (await failing.evaluate(() => globalThis.counter.pushNow())).success
+    (await evaluate(failing, () => globalThis.counter.pushNow())).success
       ?.status,
     'pushed',
   );
@@ -270,7 +277,7 @@ try {
   assertCommitted(recovered, 8, 1);
   assert.equal(recovered.generation, before.generation);
   assert.equal(
-    (await failing.evaluate(() => globalThis.counter.pushNow())).success
+    (await evaluate(failing, () => globalThis.counter.pushNow())).success
       ?.status,
     'empty',
   );
@@ -279,11 +286,16 @@ try {
   );
 } finally {
   clearTimeout(deadline);
-  await browser?.close();
+  Bun.WebView.closeAll();
   await rm(assets, { recursive: true, force: true });
   if (createdPublicDir) {
     await rmdir(publicDir).catch(error => {
       if (error.code !== 'ENOTEMPTY' && error.code !== 'EEXIST') throw error;
     });
   }
+}
+
+// WebView evaluates an expression in the page and waits for its result.
+function evaluate(page, fn, argument) {
+  return page.evaluate(`(${fn})(${JSON.stringify(argument) ?? ''})`);
 }
