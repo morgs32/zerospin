@@ -12,12 +12,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import type * as StorybookPreset from '@zerospin/storybook/preset';
 import { createServer } from 'vite';
 import { expect, it, vi } from 'vitest';
 
 // Storybook loads presets in Node. Share the same release constructors as the authored config.
-const { viteFinal }: typeof import('@zerospin/storybook/preset') =
-  createRequire(import.meta.url)('@zerospin/storybook/preset');
+const { viteFinal }: typeof StorybookPreset = createRequire(import.meta.url)(
+  '@zerospin/storybook/preset',
+);
 
 it('refreshes the virtual model data after aliased config dependencies break and recover', async () => {
   const root = await realpath(

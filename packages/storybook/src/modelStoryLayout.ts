@@ -16,8 +16,9 @@ const listeners = new Set<() => void>();
 
 function update(next: IModelStoryLayout) {
   // Storybook can remount React during HMR. Only leaving the selected story ends its layout.
-  if (layout === initial)
+  if (layout === initial) {
     getChannel()?.once(STORY_CHANGED, () => update(initial));
+  }
   layout = next;
   listeners.forEach(listener => listener());
 }

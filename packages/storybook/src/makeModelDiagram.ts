@@ -101,8 +101,9 @@ export function makeModelDiagram(
         });
         edges.push(...modelReferenceEdges(model, ownerId));
       }
-      if (models.length)
+      if (models.length) {
         owners.push({ id: ownerId, label: ownerLabel, models });
+      }
     }
   }
   addOwners('Aggregate', data.aggregates);
