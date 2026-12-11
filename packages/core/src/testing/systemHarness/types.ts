@@ -1,15 +1,21 @@
 import type { IAnyError } from '@zerospin/error';
 import type { Effect } from 'effect';
 
+import type { IAggregateSessionDefinition } from '../../aggregateSession/types.ts';
 import type {
   IAggregateCommand,
-  IContractRelease,
   IContractFailure,
+  IContractRelease,
   IInferContractResult,
   IServiceCommand,
 } from '../../contracts/types.ts';
 import type { ISystem } from '../../system/types.ts';
 import type { ISystemApi } from '../../systemApi/ISystemApi.ts';
+
+import type {
+  IHarnessAggregateSession,
+  IOpenHarnessAggregateSessionProps,
+} from './harnessAggregateSession.ts';
 
 export type ISystemHarnessCommand = IAggregateCommand | IServiceCommand;
 
@@ -89,6 +95,9 @@ export interface ISystemHarness<SYSTEM extends ISystem> {
   push<COMMAND extends ISystemHarnessCommand>(
     command: COMMAND,
   ): Effect.Effect<ISystemHarnessResult<SYSTEM, COMMAND>, IContractFailure>;
+  openAggregateSession<D extends IAggregateSessionDefinition>(
+    props: IOpenHarnessAggregateSessionProps<D>,
+  ): Effect.Effect<IHarnessAggregateSession<D['contracts']>, IAnyError>;
   flush(): Effect.Effect<void, IAnyError>;
   readonly systemApi: ISystemHarnessApi;
 }

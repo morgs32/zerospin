@@ -32,6 +32,7 @@ import type {
   IHarnessOwnerStore,
   IQueuedHarnessWork,
 } from './executionTypes.ts';
+import { openHarnessAggregateSession } from './harnessAggregateSession.ts';
 import { makeHarnessExecutor } from './makeHarnessExecutor.ts';
 import { makeHarnessStores } from './makeHarnessStores.ts';
 import { makeHarnessAgents } from './reconcileHarnessAgents.ts';
@@ -304,6 +305,17 @@ export function makeSystemHarness(
           ),
         );
 
-    return { push, flush, systemApi };
+    return {
+      push,
+      flush,
+      systemApi,
+      openAggregateSession: input =>
+        openHarnessAggregateSession(input, {
+          system,
+          executor,
+          stores,
+          provideReleaseLayer,
+        }).pipe(Effect.provide(context)),
+    } satisfies ISystemHarness<ISystem>;
   });
 }

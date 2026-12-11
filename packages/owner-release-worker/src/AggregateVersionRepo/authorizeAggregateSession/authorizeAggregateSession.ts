@@ -1,11 +1,10 @@
+import { resolveAggregateAuthorizationCommand } from '@zerospin/core/aggregateActor/resolveAggregateAuthorizationCommand';
 import type { IAggregateSessionLock } from '@zerospin/core/aggregateSession/AggregateSessionLockSchema';
 import type { ICommandOutcome } from '@zerospin/core/contracts/CommandOutcomeSchema';
 import type { DirectSystemAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { encodePayload } from '@zerospin/core/contracts/encodePayload';
 import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
-import { getOperationLeaves } from '@zerospin/core/contracts/operationSchema';
 import type { ICommand } from '@zerospin/core/contracts/types';
-import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { provideReleaseLayer } from '@zerospin/core/execution/provideReleaseLayer';
 import { runAuthoredCallback } from '@zerospin/core/execution/runAuthoredCallback';
@@ -115,49 +114,11 @@ export const authorizeAggregateSession = Effect.fn(
       executeCommand: Effect.fn('authorization.executeCommand')(function* (
         requested: Omit<ICommand, 'id'>,
       ) {
-        const command = yield* Schema.decodeUnknownEffect(
-          Schema.Struct({
-            commandName: Schema.String,
-            contractVersion: VersionSchema,
-            payload: Schema.Unknown,
-          }),
-        )(requested, { onExcessProperty: 'error' }).pipe(
-          mapParseError({
-            code: 'authorization-command-invalid',
-            prefix: 'Invalid authorization command',
-          }),
-        );
-        const contract = yield* getByKeyOrThrow({
-          record: aggregateRelease.system,
-          key: command.commandName,
-          recordKind: 'aggregate System grants',
-        });
-        if (contract.version !== command.contractVersion) {
-          return yield* makeZerospinError({
-            code: 'authorization-command-invalid',
-            message: `Contract ${command.commandName}@${command.contractVersion} is not registered on this release`,
-          });
-        }
-        if (contract.external !== undefined) {
-          return yield* makeZerospinError('authorization-command-external');
-        }
-        if (
-          contract.claims !== undefined ||
-          getOperationLeaves(contract.operations).some(
-            operation =>
-              operation.operationName === 'external' &&
-              (aggregateRelease.external[operation.contractName]?.version !==
-                operation.contractVersion ||
-                aggregateRelease.external[operation.contractName]?.external
-                  ?.definition.externalOperation !== operation ||
-                aggregateRelease.external[operation.contractName]?.claims !==
-                  undefined),
-          )
-        ) {
-          return yield* makeZerospinError(
-            'authorization-command-claims-required',
+        const { command, contract } =
+          yield* resolveAggregateAuthorizationCommand(
+            aggregateRelease,
+            requested,
           );
-        }
         const payload = yield* encodePayload(contract, {
           version: command.contractVersion,
           payload: command.payload,
