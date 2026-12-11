@@ -613,6 +613,7 @@ describe('Actor Release specs', () => {
     options.where.expiresAt.eq = 2;
     expression.append(sql.raw(' and 0 = 1'));
     raw.mockClear();
+    Object.assign(options, { columns: { id: true } });
 
     const inherited = updateAggregateActorRelease(actor, {
       version: 2,

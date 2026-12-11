@@ -102,8 +102,7 @@ function validateSessionGrants<D extends IAggregateSessionDefinition>(
 export const openHarnessAggregateSession = Effect.fn(
   'systemHarness.openAggregateSession',
 )(function* <D extends IAggregateSessionDefinition>(
-  input: IOpenHarnessAggregateSessionProps<D>,
-  host: {
+  props: IOpenHarnessAggregateSessionProps<D> & {
     system: ISystem;
     stores: Effect.Success<ReturnType<typeof makeHarnessStores>>;
     executor: IHarnessExecutor;
@@ -114,8 +113,8 @@ export const openHarnessAggregateSession = Effect.fn(
   IAnyError,
   unknown
 > {
-  const { definition, aggregateId, claims } = input;
-  const { executor, system, stores, provideReleaseLayer } = host;
+  const { definition, aggregateId, claims } = props;
+  const { executor, system, stores, provideReleaseLayer } = props;
   const {
     aggregateName,
     aggregateVersion,
@@ -168,10 +167,10 @@ export const openHarnessAggregateSession = Effect.fn(
           executeCommand: Effect.fn(
             'systemHarness.authorization.executeCommand',
           )(function* (command: Omit<ICommand, 'id'>) {
-            const requested = yield* resolveAggregateAuthorizationCommand(
-              release,
-              command,
-            );
+            const requested = yield* resolveAggregateAuthorizationCommand({
+              aggregateRelease: release,
+              requested: command,
+            });
             const execution = yield* executor.execute({
               ...requested.command,
               ...owner,

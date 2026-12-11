@@ -310,7 +310,8 @@ export function makeSystemHarness(
       flush,
       systemApi,
       openAggregateSession: input =>
-        openHarnessAggregateSession(input, {
+        openHarnessAggregateSession({
+          ...input,
           system,
           executor,
           stores,

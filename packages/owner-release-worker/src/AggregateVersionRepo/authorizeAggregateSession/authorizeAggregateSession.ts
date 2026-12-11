@@ -115,10 +115,10 @@ export const authorizeAggregateSession = Effect.fn(
         requested: Omit<ICommand, 'id'>,
       ) {
         const { command, contract } =
-          yield* resolveAggregateAuthorizationCommand(
+          yield* resolveAggregateAuthorizationCommand({
             aggregateRelease,
             requested,
-          );
+          });
         const payload = yield* encodePayload(contract, {
           version: command.contractVersion,
           payload: command.payload,

@@ -10,10 +10,13 @@ import { getByKeyOrThrow } from '../utils/getByKeyOrThrow.ts';
 
 export const resolveAggregateAuthorizationCommand = Effect.fn(
   'resolveAggregateAuthorizationCommand',
-)(function* (
-  aggregateRelease: IAnyAggregateRelease,
-  requested: Omit<ICommand, 'id'>,
-) {
+)(function* ({
+  aggregateRelease,
+  requested,
+}: {
+  aggregateRelease: IAnyAggregateRelease;
+  requested: Omit<ICommand, 'id'>;
+}) {
   const command = yield* Schema.decodeUnknownEffect(
     Schema.Struct({
       commandName: Schema.String,

@@ -2210,6 +2210,23 @@ describe('Model rows, resource envelopes and query boundaries', () => {
             selection: offset,
           }),
         ).toEqual([]);
+        // Equivalent releases may declare the same columns in a different order.
+        const { details, note, slug, folderId } = entryV1.attributes;
+        const reorderedEntry = makeModelVersion(
+          defineModel({ name: 'entry', abbreviation: 'ent' }),
+          {
+            version: 1,
+            attributes: { details, note, slug, folderId },
+            indexes: entryV1.indexes,
+          },
+        );
+        expect(
+          yield* executeQuerySelection({
+            db,
+            models: { folder: folderV1, entry: reorderedEntry },
+            selection: queryDb.findFirst(folderV1, { with: { entries: true } }),
+          }),
+        ).toEqual({ ...folderRow, entries: [entryRow] });
         const projected = captureProjectionSource(offset);
         expect(projected.definition.config).toEqual(['record', { offset: 1 }]);
         expect(projected.all(db, {})).toEqual([]);

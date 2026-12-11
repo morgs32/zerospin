@@ -50,13 +50,16 @@ import type { IAnyModels, IInferEncodedResource, IModel } from '../types.ts';
 const dialect = new SQLiteDialect({ codecs: durableSQLiteCodecs });
 const queryDb = Symbol.for('@zerospin/core/ReadDescription.queryDb');
 declare const resultType: unique symbol;
+declare const portable: unique symbol;
 
 /** An inert description. The executor supplies storage and decodes the result. */
 class ReadDescription<
   RESULT = unknown,
   MODEL extends IModel = IModel,
   MODE extends 'many' | 'first' = 'many' | 'first',
+  PORTABLE extends boolean = true,
 > {
+  declare readonly [portable]: PORTABLE;
   declare readonly [resultType]: RESULT;
   readonly [queryDb]: IAnyQueryDbVersion;
 
@@ -74,6 +77,7 @@ class ReadDescription<
     if (!isPlainObject(options)) {
       throw new Error('Read options must be a plain object');
     }
+    this.options = Object.freeze({ ...options });
     this[queryDb] = db;
     Object.freeze(this);
   }
@@ -101,8 +105,10 @@ export function describeModelRead<
   >(db, model, mode, options === undefined ? {} : options);
 }
 
-export type IProjectionDescription<MODEL extends IModel = IModel> =
-  ReadDescription<MODEL['table']['codec']['Type'][], MODEL, 'many'>;
+export type IProjectionDescription<
+  MODEL extends IModel = IModel,
+  PORTABLE extends boolean = boolean,
+> = ReadDescription<MODEL['table']['codec']['Type'][], MODEL, 'many', PORTABLE>;
 
 export function isProjectionDescription(
   value: unknown,
@@ -416,7 +422,7 @@ function projectionTable(
 
 /** Prepare an Agent selection using the structured options that will actually execute. */
 export function prepareStructuredSelection(
-  description: IProjectionDescription,
+  description: IProjectionDescription<IModel, true>,
   db: IAnyQueryDbVersion,
   key: string,
 ) {
@@ -625,7 +631,7 @@ type IFindRead<M extends IAnyModels, MODE extends 'first' | 'many'> = <
   options?: Q & IExactContractReadOptions<M, IModelName<M, MODEL>, NoInfer<Q>>,
 ) => [IReadShapeOptions<Q>] extends [never]
   ? MODE extends 'many'
-    ? IProjectionDescription<MODEL>
+    ? IProjectionDescription<MODEL, true>
     : ReadDescription<MODEL['table']['codec']['Type'] | undefined>
   : ReadDescription<
       MODE extends 'many'
@@ -634,14 +640,14 @@ type IFindRead<M extends IAnyModels, MODE extends 'first' | 'many'> = <
     >;
 
 export type IQueryDbVersion<M extends IAnyModels = IAnyModels> = Readonly<{
-  findMany: (<MODEL extends M[keyof M]>(
-    model: MODEL,
-    options?: IProjectionOptions<
-      M,
-      NoInfer<MODEL['modelName']> & keyof M & string
-    >,
-  ) => IProjectionDescription<MODEL>) &
-    IFindRead<M, 'many'>;
+  findMany: IFindRead<M, 'many'> &
+    (<MODEL extends M[keyof M]>(
+      model: MODEL,
+      options?: IProjectionOptions<
+        M,
+        NoInfer<MODEL['modelName']> & keyof M & string
+      >,
+    ) => IProjectionDescription<MODEL, false>);
   findFirst: IFindRead<M, 'first'>;
   models: M;
   config: IResourceDbConfig<M, Record<never, never>>;

@@ -574,6 +574,15 @@ export function typedServiceReadExamples(api: ISystemApi) {
       typo: db.findMany(receiptV1),
     },
   });
+  const actorFilter = db.findMany(receiptV1, {
+    where: { id: { eq: 'rcp_one', ilike: '%' } },
+  });
+  api.executeServiceQuery({
+    serviceName: 'receipts',
+    serviceVersion: 1,
+    // @ts-expect-error The projection overload cannot send an unsupported SQLite operator.
+    query: actorFilter,
+  });
   const selected = api.executeServiceQuery({
     serviceName: 'receipts',
     serviceVersion: 1,
@@ -691,6 +700,14 @@ export function storedModelQueryExamples(
       never
     >
   >();
+  queryDb.findFirst(cart, {
+    // @ts-expect-error Field boolean operators retain the portable comparison grammar.
+    where: { id: { NOT: { OR: [{ eq: 'crt_one', notIlike: '%' }] } } },
+  });
+  queryDb.findFirst(cart, {
+    // @ts-expect-error A filter-only relation also excludes array operators.
+    where: { items: { quantity: { AND: [{ gt: 1, arrayContains: [2] }] } } },
+  });
   const firstRow = queryDb.findFirst(cart);
   assert<
     Equals<

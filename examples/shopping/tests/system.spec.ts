@@ -8,6 +8,7 @@ import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Layer from 'effect/Layer';
+import * as Option from 'effect/Option';
 import * as Schema from 'effect/Schema';
 import * as TestClock from 'effect/testing/TestClock';
 
@@ -141,8 +142,10 @@ describe('Shopping cart', () => {
           aggregateId,
           claims: { ...claims, userId: 'user_other' },
         })
-        .pipe(Effect.flip);
-      expect(wrongShopper.code).toBe('aggregate-authorization-failed');
+        .pipe(Effect.exit);
+      expect(
+        Option.getOrUndefined(Exit.findErrorOption(wrongShopper))?.code,
+      ).toBe('aggregate-authorization-failed');
 
       const ungranted = yield* harness
         .openAggregateSession({
@@ -153,8 +156,10 @@ describe('Shopping cart', () => {
           aggregateId,
           claims,
         })
-        .pipe(Effect.flip);
-      expect(ungranted.code).toBe('system-harness-command-forbidden');
+        .pipe(Effect.exit);
+      expect(Option.getOrUndefined(Exit.findErrorOption(ungranted))?.code).toBe(
+        'system-harness-command-forbidden',
+      );
 
       const missingModels = yield* harness
         .openAggregateSession({
@@ -166,8 +171,10 @@ describe('Shopping cart', () => {
           aggregateId,
           claims,
         })
-        .pipe(Effect.flip);
-      expect(missingModels.code).toBe('actor-capability-mismatch');
+        .pipe(Effect.exit);
+      expect(
+        Option.getOrUndefined(Exit.findErrorOption(missingModels))?.code,
+      ).toBe('actor-capability-mismatch');
 
       const session = yield* harness.openAggregateSession({
         definition: {
@@ -196,8 +203,10 @@ describe('Shopping cart', () => {
       const refused = yield* executeAggregateSessionCommand(
         // @ts-expect-error This session selected only updateCartItemQuantity.
         outsideSession,
-      ).pipe(Effect.flip);
-      expect(refused.code).toBe('system-harness-command-forbidden');
+      ).pipe(Effect.exit);
+      expect(Option.getOrUndefined(Exit.findErrorOption(refused))?.code).toBe(
+        'system-harness-command-forbidden',
+      );
     }).pipe(Effect.provide(sdk.NanoIdFactory)),
   );
 

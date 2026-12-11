@@ -139,14 +139,19 @@ function normalizeFieldFilter(value: unknown, ancestors: Set<object>): unknown {
   }
 }
 
-function normalizeWhere(props: {
+interface IReadTraversal {
   schema: TablesRelationalConfig;
+  ancestors: Set<object>;
+  relatedModels: Set<string>;
+}
+
+function normalizeWhere(props: {
+  traversal: IReadTraversal;
   table: TableRelationalConfig;
   where: unknown;
-  relatedModels: Set<string>;
-  ancestors: Set<object>;
 }): Record<string, unknown> {
-  const { schema, table, where, ancestors, relatedModels } = props;
+  const { traversal, table, where } = props;
+  const { schema, ancestors, relatedModels } = traversal;
   const fields = getColumns(table.table);
   const filter = readRecord(where);
   if (ancestors.has(filter)) throw new Error('Read filters must not be cyclic');
@@ -165,10 +170,8 @@ function normalizeWhere(props: {
       if (value === undefined) return;
       if (key === 'NOT') {
         normalized[key] = normalizeWhere({
-          schema,
+          traversal,
           table,
-          ancestors,
-          relatedModels,
           where: value,
         });
       } else if (key === 'AND' || key === 'OR') {
@@ -177,10 +180,8 @@ function normalizeWhere(props: {
         }
         normalized[key] = value.map(item =>
           normalizeWhere({
-            schema,
+            traversal,
             table,
-            ancestors,
-            relatedModels,
             where: item,
           }),
         );
@@ -197,9 +198,7 @@ function normalizeWhere(props: {
           typeof value === 'boolean'
             ? value
             : normalizeWhere({
-                schema,
-                ancestors,
-                relatedModels,
+                traversal,
                 table: relatedTable,
                 where: value,
               });
@@ -218,13 +217,12 @@ function normalizeWhere(props: {
 }
 
 function normalizeConfig(props: {
-  schema: TablesRelationalConfig;
+  traversal: IReadTraversal;
   table: TableRelationalConfig;
   config: unknown;
-  relatedModels: Set<string>;
-  ancestors: Set<object>;
 }): Record<string, unknown> {
-  const { schema, table, config, ancestors, relatedModels } = props;
+  const { traversal, table, config } = props;
+  const { schema, ancestors, relatedModels } = traversal;
   if (config === true) return {};
   const record = readRecord(config);
   if (ancestors.has(record)) throw new Error('Read options must not be cyclic');
@@ -279,9 +277,7 @@ function normalizeConfig(props: {
             typeof selection === 'boolean'
               ? selection
               : normalizeConfig({
-                  schema,
-                  ancestors,
-                  relatedModels,
+                  traversal,
                   table: relatedTable,
                   config: selection,
                 });
@@ -293,10 +289,8 @@ function normalizeConfig(props: {
         );
       } else if (key === 'where') {
         normalized[key] = normalizeWhere({
-          schema,
+          traversal,
           table,
-          ancestors,
-          relatedModels,
           where: value,
         });
       } else if (key === 'orderBy') {
@@ -347,11 +341,9 @@ function normalizeReadOptions(props: {
   }
   const relatedModels = new Set<string>();
   const options = normalizeConfig({
-    schema: relations,
+    traversal: { schema: relations, relatedModels, ancestors: new Set() },
     table: relations[modelName]!,
     config,
-    relatedModels,
-    ancestors: new Set(),
   });
   return { options, relatedModels };
 }
@@ -386,15 +378,42 @@ export function prepareReadRequest(props: {
 /** SQLite requires LIMIT before OFFSET. A negative LIMIT preserves unbounded reads. */
 export function sqliteReadConfig(
   config: DBQueryConfig<'many'>,
+  binding?: { schema: TablesRelationalConfig; table: TableRelationalConfig },
 ): DBQueryConfig<'many'> {
   const sqliteConfig = { ...config };
   if (config.offset !== undefined && config.limit === undefined) {
     sqliteConfig.limit = -1;
   }
-  if (config.with !== undefined) {
-    sqliteConfig.with = mapValues(config.with, relation =>
-      typeof relation === 'object' ? sqliteReadConfig(relation) : relation,
+  // Drizzle uses table insertion order for whole rows and exclusions. Portable
+  // declarations compare by field name, so use the same positional layout on
+  // every compatible release. An explicit empty columns object selects none.
+  const columns = config.columns;
+  if (
+    binding &&
+    (columns === undefined ||
+      (Object.values(columns).includes(false) &&
+        !Object.values(columns).includes(true)))
+  ) {
+    sqliteConfig.columns = Object.fromEntries(
+      Object.keys(getColumns(binding.table.table))
+        .sort()
+        .filter(name => columns?.[name] !== false)
+        .map(name => [name, true]),
     );
+  }
+  if (config.with !== undefined) {
+    sqliteConfig.with = mapValues(config.with, (relation, name) => {
+      if (binding && relation) {
+        return sqliteReadConfig(relation === true ? {} : relation, {
+          schema: binding.schema,
+          table:
+            binding.schema[binding.table.relations[name]!.targetTableName]!,
+        });
+      }
+      return typeof relation === 'object'
+        ? sqliteReadConfig(relation)
+        : relation;
+    });
   }
   return sqliteConfig;
 }
@@ -448,7 +467,7 @@ export function compileReadQuery(props: {
     schema: relations,
     table: table.table,
     tableConfig: table,
-    queryConfig: sqliteReadConfig(options),
+    queryConfig: sqliteReadConfig(options, { schema: relations, table }),
     mode: read.mode,
     jsonb: sql`json`,
   });

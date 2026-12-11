@@ -8,6 +8,7 @@ import {
   type IProjectionDescription,
   type IAnyQueryDbVersion,
 } from '../models/make/makeQueryDbVersion.ts';
+import type { IModel } from '../models/types.ts';
 
 import { compileAgentSelections } from './compileAgentSelections.ts';
 import {
@@ -20,7 +21,7 @@ export type IAgentReleaseProps = Readonly<{
   agentName: string;
   agentVersion: number;
   db: IAnyQueryDbVersion;
-  selections: Readonly<Record<string, IProjectionDescription>>;
+  selections: Readonly<Record<string, IProjectionDescription<IModel, true>>>;
   contracts: IAgentCommandRefs;
 }>;
 
