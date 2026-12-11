@@ -13,14 +13,14 @@ reported `IZerospinError` or null. Lifecycle `status` decides whether the instan
 remains usable. Managed React hooks own construction and generation replacement.
 `SessionReady` throws the recorded terminal error to the nearest application error boundary.
 
-| Report or result       | Meaning                                                                         | Application response                                     |
-| ---------------------- | ------------------------------------------------------------------------------- | -------------------------------------------------------- |
-| Staging `Failure`      | Local validation or evaluation refused the command                              | Explain the refusal and permit corrected input           |
-| Admission refusal      | The command did not enter its authoritative command chain                       | Show the recognized refusal; inspect capability/identity |
-| Execution refusal      | An admitted command failed authoritative evaluation                             | Show the recognized refusal and read reconciled state    |
-| Recovery-origin report | Connected recovery restored usability but local work may be unconfirmed         | Notify through the existing failure subscription         |
+| Report or result       | Meaning                                                                  | Application response                                     |
+| ---------------------- | ------------------------------------------------------------------------ | -------------------------------------------------------- |
+| Staging `Failure`      | Local validation or evaluation refused the command                       | Explain the refusal and permit corrected input           |
+| Admission refusal      | The command did not enter its authoritative command chain                | Show the recognized refusal; inspect capability/identity |
+| Execution refusal      | An admitted command failed authoritative evaluation                      | Show the recognized refusal and read reconciled state    |
+| Recovery-origin report | Connected recovery restored usability but local work may be unconfirmed  | Notify through the existing failure subscription         |
 | Session-origin report  | Authentication or unrecovered startup/persistence/protocol defect failed | Show the application error boundary                      |
-| Missing query row      | The query succeeded without a matching row                                      | Present the ordinary empty state                         |
+| Missing query row      | The query succeeded without a matching row                               | Present the ordinary empty state                         |
 
 Recognized command and recovery reports preserve lifecycle status and readiness.
 Their store occurrences preserve error fields, with fresh references even for
