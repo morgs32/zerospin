@@ -21,7 +21,7 @@ import { getNativeSystemApi } from '../../src/getNativeSystemApi/getNativeSystem
 import { getServiceVersionChain } from '../../src/ownerOperations/releaseRepoNamespaces.ts';
 import { ServiceActorVersionChain } from '../../src/ServiceActorVersionChain/ServiceActorVersionChain.ts';
 import { serviceActorVersionChainNameUtils } from '../../src/ServiceActorVersionChain/serviceActorVersionChainName.ts';
-import { ServiceActorVersionRepo } from '../../src/ServiceActorVersionRepo/ServiceActorVersionRepo.ts';
+import type { ServiceActorVersionRepo } from '../../src/ServiceActorVersionRepo/ServiceActorVersionRepo.ts';
 import { serviceActorVersionRepoNameUtils } from '../../src/ServiceActorVersionRepo/serviceActorVersionRepoName.ts';
 import { ServiceAgentVersionChain } from '../../src/ServiceAgentVersionChain/ServiceAgentVersionChain.ts';
 import type { ServiceAgentVersionRepo } from '../../src/ServiceAgentVersionRepo/ServiceAgentVersionRepo.ts';
@@ -91,22 +91,26 @@ it.each(['actor', 'agent'] as const)(
     const history = await Effect.runPromise(
       getServiceVersionChain({ key: owner }),
     );
-    if (recipient === 'actor') {
-      await runInDurableObject(history, async (instance, { storage }) => {
-        // Deliver the retained page explicitly so the fault is caught within the projection.
-        vi.spyOn(instance.actorVersionRepoFanout, 'wake').mockReturnValue(
-          Effect.void,
-        );
-        await storage.deleteAlarm();
-      });
-    }
     await projection.awaitStartup();
     await runDurableObjectAlarm(projection);
-    if (recipient === 'actor') {
-      await runInDurableObject(history, (_, { storage }) =>
-        storage.deleteAlarm(),
+    // Every delivery must fail at the outbox insert until we inspect the rollback.
+    await runInDurableObject(projection, ({ db }: IProjection) => {
+      db.run(
+        sql`CREATE TRIGGER reject_selected_publication BEFORE INSERT ON exposedCommandOutbox BEGIN SELECT RAISE(ABORT, 'selected-publication-unavailable'); END`,
       );
-    }
+    });
+    const readProjection = () =>
+      runInDurableObject(projection, ({ db, schema }: IProjection) => ({
+        resources: db.select().from(resources).all(),
+        head: db.select().from(schema.materializationHead).all(),
+        outbox: db.select().from(schema.exposedCommandOutbox).all(),
+      }));
+    const enrolled = await readProjection();
+    expect(enrolled).toMatchObject({
+      resources: [],
+      head: [{ serviceIndex: 0 }],
+      outbox: [],
+    });
     const publication = vi
       .spyOn(
         recipient === 'actor'
@@ -161,11 +165,13 @@ it.each(['actor', 'agent'] as const)(
     const command = retained.success;
     const newCommandIds = vi.spyOn(shapeIds, 'makeIdFromAbbreviation');
     const providerRequests = recordReservationWorkRequests.length;
-    if (recipient === 'actor') {
-      await runInDurableObject(history, (_, { storage }) =>
-        storage.deleteAlarm(),
-      );
-    }
+    // Give Vitest a native Promise so it observes the RPC rejection only once.
+    await expect(Promise.resolve(history.onAlarm())).rejects.toThrow(
+      'Failed query: insert into "exposedCommandOutbox"',
+    );
+    expect(await readProjection()).toEqual(enrolled);
+    expect(publication).not.toHaveBeenCalled();
+
     const query = makeQueryDbVersion({
       models: { reservation },
     }).findMany(reservation);
@@ -213,54 +219,11 @@ it.each(['actor', 'agent'] as const)(
     );
 
     await runInDurableObject(projection, ({ db }: IProjection) => {
-      db.run(
-        sql`CREATE TRIGGER reject_selected_publication BEFORE INSERT ON exposedCommandOutbox BEGIN SELECT RAISE(ABORT, 'selected-publication-unavailable'); END`,
-      );
-    });
-    await runInDurableObject(projection, async (instance: IProjection) => {
-      const subscriber =
-        instance instanceof ServiceActorVersionRepo
-          ? instance.actorVersionRepoFanoutSubscriber(owner)
-          : instance.agentVersionRepoFanoutSubscriber(owner);
-      await expect(
-        subscriber.receive({ rows: [command], lastIndex: 1 }),
-      ).rejects.toThrow('Failed query');
-    });
-    expect(
-      await runInDurableObject(projection, ({ db, schema }: IProjection) => ({
-        resources: db.select().from(resources).all(),
-        head: db.select().from(schema.materializationHead).all(),
-        outbox: db.select().from(schema.exposedCommandOutbox).all(),
-      })),
-    ).toMatchObject({
-      resources: [],
-      head: [{ serviceIndex: 0 }],
-      outbox: [],
-    });
-
-    await runInDurableObject(projection, ({ db }: IProjection) => {
       db.run(sql`DROP TRIGGER reject_selected_publication`);
     });
-    using subscriber =
-      recipient === 'actor'
-        ? await env.SERVICE_ACTOR_VERSION_REPO.getByName(
-            Effect.runSync(serviceActorVersionRepoNameUtils.makeName(actorKey)),
-          ).actorVersionRepoFanoutSubscriber(owner)
-        : await env.SERVICE_AGENT_VERSION_REPO.getByName(
-            `sagr_${getInstanceSystemId()}/reservations/1/projection-reader/1`,
-          ).agentVersionRepoFanoutSubscriber(owner);
-    expect(
-      (await subscriber.receive({ rows: [command], lastIndex: 1 })).result._tag,
-    ).toBe('Success');
+    await history.onAlarm();
     await expect.poll(() => publication.mock.calls.length).toBeGreaterThan(0);
-    const pending = await runInDurableObject(
-      projection,
-      ({ db, schema }: IProjection) => ({
-        resources: db.select().from(resources).all(),
-        head: db.select().from(schema.materializationHead).all(),
-        outbox: db.select().from(schema.exposedCommandOutbox).all(),
-      }),
-    );
+    const pending = await readProjection();
     expect(pending.resources).toEqual(canonicalResources);
     expect(pending.resources[0]?.createdAt).toEqual(
       command.outcome.finalizedAt,
@@ -287,31 +250,30 @@ it.each(['actor', 'agent'] as const)(
       ),
     ).toEqual([]);
 
+    using subscriber =
+      recipient === 'actor'
+        ? await env.SERVICE_ACTOR_VERSION_REPO.getByName(
+            Effect.runSync(serviceActorVersionRepoNameUtils.makeName(actorKey)),
+          ).actorVersionRepoFanoutSubscriber(owner)
+        : await env.SERVICE_AGENT_VERSION_REPO.getByName(
+            `sagr_${getInstanceSystemId()}/reservations/1/projection-reader/1`,
+          ).agentVersionRepoFanoutSubscriber(owner);
     expect(
       (await subscriber.receive({ rows: [command], lastIndex: 1 })).result._tag,
     ).toBe('Success');
-    expect(
-      await runInDurableObject(projection, ({ db, schema }: IProjection) => ({
-        resources: db.select().from(resources).all(),
-        head: db.select().from(schema.materializationHead).all(),
-        outbox: db.select().from(schema.exposedCommandOutbox).all(),
-      })),
-    ).toEqual(pending);
+    expect(await readProjection()).toEqual(pending);
 
     expect(newCommandIds).not.toHaveBeenCalled();
     expect(recordReservationWorkRequests).toHaveLength(providerRequests);
+    // A background retry can clear the alarm as soon as publication resumes.
+    expect(
+      await runInDurableObject(projection, (_, { storage }) =>
+        storage.getAlarm(),
+      ),
+    ).not.toBeNull();
     publication.mockRestore();
-    await runInDurableObject(projection, (_, { storage }) =>
-      storage.setAlarm(Date.now() + 60_000),
-    );
     await runDurableObjectAlarm(projection);
-    await expect
-      .poll(() =>
-        runInDurableObject(projection, ({ db, schema }: IProjection) =>
-          db.select().from(schema.exposedCommandOutbox).all(),
-        ),
-      )
-      .toEqual([]);
+    await expect.poll(readProjection).toEqual({ ...pending, outbox: [] });
     // Both histories retain the published checkpoint even when Actor commands move into an Archive.
     expect(
       (await selectedHistory.getCheckpoint({ serviceIndex: 1 })).result,

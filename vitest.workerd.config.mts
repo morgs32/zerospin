@@ -72,7 +72,6 @@ interface IFixturePlacement {
   releases: readonly IFixtureRelease[];
   runner: 'system' | 'agent' | IOwnerRelease;
   pauseServiceOriginals?: true;
-  manualServiceProjection?: true;
 }
 
 function serviceRelease(
@@ -417,7 +416,6 @@ const fixturePlacements: Readonly<
   'service-projections-agent': {
     releases: projectionReleases,
     runner: 'agent',
-    manualServiceProjection: true,
   },
   'service-adapter-failures': {
     releases: serviceAdapterReleases,
@@ -855,12 +853,7 @@ function runnerName(project: string) {
 async function makeFixturePlacement(
   configPath: string,
   project: string,
-  {
-    releases,
-    runner,
-    pauseServiceOriginals,
-    manualServiceProjection,
-  }: IFixturePlacement,
+  { releases, runner, pauseServiceOriginals }: IFixturePlacement,
 ) {
   const { compatibilityDate, compatibilityFlags, bindings } = workerOptions;
   const common = { compatibilityDate, compatibilityFlags, modules: true };
@@ -1182,9 +1175,6 @@ async function makeFixturePlacement(
                       owner.release.serviceVersion === 2,
                     pauseServiceOriginals: true,
                   }
-                : {}),
-              ...(manualServiceProjection && 'serviceName' in owner.release
-                ? { manualServiceProjection: true }
                 : {}),
               ...(project === 'chain-command-delivery' &&
               'serviceName' in owner.release &&
@@ -1936,7 +1926,6 @@ async function bundleTestWorker(
     evaluateConfig?: boolean;
     pauseServicePublication?: boolean;
     pauseServiceOriginals?: boolean;
-    manualServiceProjection?: boolean;
     observeServiceReplayFrom?: string;
     gateDestinationOutcome?: boolean;
   },
@@ -1944,7 +1933,6 @@ async function bundleTestWorker(
   const wrapOwner =
     options?.withOwnerFaults ||
     options?.pauseAggregateAgentRetirement ||
-    options?.manualServiceProjection ||
     options?.gateDestinationOutcome ||
     options?.observeServiceReplayFrom !== undefined;
   const { outputFiles } = await build({
@@ -1981,22 +1969,6 @@ async function bundleTestWorker(
                     }
                     return super.appendEvaluatedCommands(input);
                   }
-                }
-              `
-                  : ''
-              }
-              ${
-                options?.manualServiceProjection
-                  ? `
-                import * as Effect from 'effect/Effect';
-                import { ServiceVersionChain as ReleaseHistory } from 'pinned-owner';
-                export class ServiceVersionChain extends ReleaseHistory {
-                  constructor(state, env) {
-                    super(state, env);
-                    this.actorVersionRepoFanout.wake = () => Effect.void;
-                    this.agentVersionRepoFanout.wake = () => Effect.void;
-                  }
-                  async onAlarm() {}
                 }
               `
                   : ''

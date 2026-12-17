@@ -260,7 +260,7 @@ export class ServiceVersionChain extends makeMigratableDORepo(
     return this.#actorVersionRepoFanout;
   }
 
-  protected readonly agentVersionRepoFanout: Pick<
+  readonly #agentVersionRepoFanout: Pick<
     IFanoutQueue,
     'name' | 'producerLease' | 'wake'
   > = makeFanoutQueue({
@@ -317,7 +317,7 @@ export class ServiceVersionChain extends makeMigratableDORepo(
       enrollAgentFromImportedCheckpoint({
         db: this.db,
         retirements: this.schema.retiredAgentSubscriptions,
-        fanout: this.agentVersionRepoFanout,
+        fanout: this.#agentVersionRepoFanout,
         enrollment,
         insert: (tx, agent, acknowledgedServiceIndex) =>
           tx
@@ -416,7 +416,7 @@ export class ServiceVersionChain extends makeMigratableDORepo(
       }
       // A caught-up Archive must not clear the shared alarm before projection recovery is armed.
       yield* this.recoveryRegistry.hold(this.#actorVersionRepoFanout.name);
-      yield* this.recoveryRegistry.hold(this.agentVersionRepoFanout.name);
+      yield* this.recoveryRegistry.hold(this.#agentVersionRepoFanout.name);
       yield* this.#archiveFanout.wake();
     });
   }
@@ -618,7 +618,7 @@ export class ServiceVersionChain extends makeMigratableDORepo(
           return yield* makeZerospinError('service-branch-checkpoint-mismatch');
         }
         yield* this.#actorVersionRepoFanout.producerLease;
-        yield* this.agentVersionRepoFanout.producerLease;
+        yield* this.#agentVersionRepoFanout.producerLease;
         if (this.env.ZEROSPIN_SERVICE_AGENT_NOTIFY && caughtUpThrough > 0) {
           yield* this.recoveryRegistry.hold('hosted-service-agent');
         }
@@ -629,7 +629,7 @@ export class ServiceVersionChain extends makeMigratableDORepo(
           commandId,
         });
         yield* this.#actorVersionRepoFanout.wake();
-        yield* this.agentVersionRepoFanout.wake();
+        yield* this.#agentVersionRepoFanout.wake();
       }).pipe(this.#appendSemaphore.withPermits(1), Effect.scoped, effect =>
         makeWorkerRpcEnvelope(effect),
       ),
@@ -745,7 +745,7 @@ export class ServiceVersionChain extends makeMigratableDORepo(
           }
         }
         yield* this.#actorVersionRepoFanout.producerLease;
-        yield* this.agentVersionRepoFanout.producerLease;
+        yield* this.#agentVersionRepoFanout.producerLease;
         yield* this.#archiveFanout.producerLease;
         yield* Effect.gen({ self: this }, function* () {
           const serviceRelease =
@@ -787,7 +787,7 @@ export class ServiceVersionChain extends makeMigratableDORepo(
           Effect.ensuring(
             Effect.gen({ self: this }, function* () {
               yield* this.#actorVersionRepoFanout.wake().pipe(Effect.exit);
-              yield* this.agentVersionRepoFanout.wake().pipe(Effect.exit);
+              yield* this.#agentVersionRepoFanout.wake().pipe(Effect.exit);
               yield* this.#archiveFanout.wake().pipe(Effect.exit);
             }),
           ),
