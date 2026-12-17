@@ -101,6 +101,63 @@ it('prints the CLI upgrade instruction for an unsupported bundle', async () => {
   ).rejects.toThrow('Upgrade the Zerospin CLI and redeploy.');
 });
 
+it('identifies failed Agent installations from the submitted selections without printing provider errors', async () => {
+  const secret = 'sk_' + randomBytes(32).toString('hex');
+  const service = {
+    serviceName: 'orders',
+    serviceVersion: 2,
+    agentName: 'expiry',
+    agentVersion: 3,
+  };
+  const aggregate = {
+    aggregateName: 'account',
+    aggregateVersion: 1,
+    aggregateId: 'acc_123',
+    agentName: 'notify',
+    agentVersion: 4,
+  };
+  const detail = [
+    service,
+    aggregate,
+    { ...aggregate, aggregateId: secret },
+    { ...aggregate, aggregateId: 'acc_123\nforged message' },
+    { ...aggregate, aggregateVersion: 2 },
+    { ...service, agentVersion: 4 },
+    { ...service, agentName: 'unknown' },
+  ]
+    .map(identity => JSON.stringify(identity) + ': Bearer ' + secret)
+    .join('\n');
+  vi.stubGlobal('fetch', async () => new Response(detail, { status: 409 }));
+  const systemSpec = {
+    ...bundle.systemSpec,
+    serviceAgents: {
+      orders: { expiry: { serviceVersion: 2, agentVersion: 3 } },
+    },
+    aggregateAgents: {
+      account: { notify: { aggregateVersion: 1, agentVersion: 4 } },
+    },
+  };
+  await expect(
+    sendCloudBundle(
+      getCloudDeployUrl(),
+      { ...bundle, systemSpec },
+      secret,
+      randomUUID(),
+    ),
+  ).rejects.toThrow(
+    new Error(
+      [
+        'Could not install Agent expiry@3 on Service orders@2.',
+        'Could not install Agent notify@4 on Aggregate account@1 (acc_123).',
+        'Could not install Agent notify@4 on Aggregate account@1.',
+      ].join('\n'),
+    ),
+  );
+  await expect(
+    sendCloudBundle(getCloudDeployUrl(), bundle, secret, randomUUID()),
+  ).rejects.toThrow(new Error('Cloud bundle submission failed with HTTP 409.'));
+});
+
 it('rejects a matching digest from a receipt-only server', async () => {
   const sha256 = createHash('sha256')
     .update(JSON.stringify(bundle))

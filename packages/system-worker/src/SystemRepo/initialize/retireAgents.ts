@@ -1,6 +1,7 @@
-import type { IDb } from '@zerospin/core/drizzle/types';
+import type { IDb, ITx } from '@zerospin/core/drizzle/types';
+import type { ISystemSpec } from '@zerospin/core/system/types';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, lte } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 
@@ -10,6 +11,8 @@ import {
   getServiceVersionChain,
 } from '../../ownerOperations/releaseRepoNamespaces.js';
 import { getServiceChain } from '../../ServiceChain/getServiceChain.js';
+import type { IAgentInstallation } from '../registerSystemSpec/recordAgentInstallations.js';
+import { removalKey } from '../registerSystemSpec/recordAgentRetirements.js';
 import { systemRepoDbConfig } from '../systemRepoDbConfig.js';
 
 const {
@@ -36,16 +39,64 @@ function serviceRetirement(row: typeof services.$inferSelect) {
   );
 }
 
-export function hasPendingAgentRetirements(db: IDb<typeof systemRepoDbConfig>) {
+/** All predecessor subscriptions through this version can release their retained fanout cursors. */
+export function acknowledgeAgentRetirements(
+  tx: ITx<typeof systemRepoDbConfig>,
+  installation: IAgentInstallation,
+  throughVersion: number,
+  kv: DurableObjectStorage['kv'],
+) {
+  const retired =
+    'aggregateName' in installation
+      ? tx
+          .update(aggregates)
+          .set({ admissionRetired: true })
+          .where(
+            and(
+              eq(aggregates.aggregateName, installation.aggregateName),
+              eq(aggregates.aggregateId, installation.aggregateId),
+              eq(aggregates.agentName, installation.agentName),
+              eq(aggregates.admissionRetired, false),
+              lte(aggregates.agentVersion, throughVersion),
+            ),
+          )
+          .returning()
+          .all()
+      : tx
+          .update(services)
+          .set({ admissionRetired: true })
+          .where(
+            and(
+              eq(services.serviceName, installation.serviceName),
+              eq(services.agentName, installation.agentName),
+              eq(services.admissionRetired, false),
+              lte(services.agentVersion, throughVersion),
+            ),
+          )
+          .returning()
+          .all();
+  const key = removalKey(installation);
+  const removedVersion = kv.get<number>(key);
+  if (removedVersion !== undefined && removedVersion <= throughVersion) {
+    kv.delete(key);
+  }
+  return retired.length > 0;
+}
+
+export function hasPendingAgentSubscriptionCleanup(
+  db: IDb<typeof systemRepoDbConfig>,
+) {
   return !!(
     db
       .select({ agentVersion: aggregates.agentVersion })
       .from(aggregates)
+      .where(eq(aggregates.admissionRetired, true))
       .limit(1)
       .get() ||
     db
       .select({ agentVersion: services.agentVersion })
       .from(services)
+      .where(eq(services.admissionRetired, true))
       .limit(1)
       .get()
   );
@@ -53,46 +104,59 @@ export function hasPendingAgentRetirements(db: IDb<typeof systemRepoDbConfig>) {
 
 export const retireAgentProducers = Effect.fn(
   'SystemRepo.retireAgentProducers',
-)(function* (db: IDb<typeof systemRepoDbConfig>, systemId: string) {
-  for (const row of db
-    .select()
-    .from(aggregates)
-    .where(eq(aggregates.admissionRetired, false))
-    .all()) {
-    const { aggregateId, aggregateName, agentName, agentVersion } = row;
-    const chain = yield* AggregateChain.getRepo({
-      key: { systemId, aggregateId, aggregateName },
-    });
-    yield* Effect.promise(() =>
-      chain.transitionAgentNodeProducer({
-        agentName,
-        agentVersion,
-        active: false,
-      }),
-    ).pipe(Effect.flatMap(readRpcEnvelope));
-    db.update(aggregates)
-      .set({ admissionRetired: true })
-      .where(aggregateRetirement(row))
-      .run();
+)(function* (props: {
+  db: IDb<typeof systemRepoDbConfig>;
+  systemId: string;
+  kv: DurableObjectStorage['kv'];
+  system: ISystemSpec;
+}) {
+  const { db, systemId, kv, system } = props;
+  // Removing a stalled replacement fences it and its predecessor in one Chain transaction.
+  // Keep an unacknowledged removal even if a later catalog re-adds the Agent.
+  const removals = new Map<string, IAgentInstallation>();
+  const pending = [
+    ...db
+      .select()
+      .from(aggregates)
+      .where(eq(aggregates.admissionRetired, false))
+      .all(),
+    ...db
+      .select()
+      .from(services)
+      .where(eq(services.admissionRetired, false))
+      .all(),
+  ];
+  for (const row of pending) {
+    const key = removalKey(row);
+    const selected =
+      'aggregateName' in row
+        ? system.aggregateAgents[row.aggregateName]?.[row.agentName]
+        : system.serviceAgents[row.serviceName]?.[row.agentName];
+    if (selected && kv.get<number>(key) !== row.agentVersion) continue;
+    if ((removals.get(key)?.agentVersion ?? 0) < row.agentVersion) {
+      removals.set(key, row);
+    }
   }
-  for (const row of db
-    .select()
-    .from(services)
-    .where(eq(services.admissionRetired, false))
-    .all()) {
-    const { serviceName, agentName, agentVersion } = row;
-    const chain = yield* getServiceChain({ key: { systemId, serviceName } });
+  for (const row of removals.values()) {
+    const { agentName, agentVersion } = row;
+    const chain =
+      'aggregateName' in row
+        ? yield* AggregateChain.getRepo({
+            key: {
+              systemId,
+              aggregateId: row.aggregateId,
+              aggregateName: row.aggregateName,
+            },
+          })
+        : yield* getServiceChain({
+            key: { systemId, serviceName: row.serviceName },
+          });
     yield* Effect.promise(() =>
-      chain.transitionAgentNodeProducer({
-        agentName,
-        agentVersion,
-        active: false,
-      }),
+      chain.retireAgentVersion({ agentName, agentVersion }),
     ).pipe(Effect.flatMap(readRpcEnvelope));
-    db.update(services)
-      .set({ admissionRetired: true })
-      .where(serviceRetirement(row))
-      .run();
+    db.transaction(tx =>
+      acknowledgeAgentRetirements(tx, row, agentVersion, kv),
+    );
   }
 });
 

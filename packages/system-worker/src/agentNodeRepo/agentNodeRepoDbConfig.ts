@@ -16,13 +16,7 @@ export const agentNodeRepoDbConfig = makeDbConfig({
         agentVersion: primitives.integer(),
         binding: primitives.json({ schema: Schema.Json }),
         status: primitives.enum({
-          values: [
-            'initializing',
-            'ready',
-            'initializationFailed',
-            'stopping',
-            'stopped',
-          ],
+          values: ['initializing', 'ready', 'initializationFailed', 'stopped'],
         }),
         error: primitives.text({ nullable: true }),
         materializedTables: primitives.json({

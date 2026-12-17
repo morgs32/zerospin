@@ -220,7 +220,7 @@ The independently deployed Cloudflare Worker for one named Agent of an Aggregate
 
 ## Checkpointed Agent initialization
 
-The agreed startup behavior for a backend Agent. Initialization is scheduled promptly for each registered owner instance. The final resource page’s inclusive checkpoint determines which evaluated commands the Agent projection inherits as initial state and where live delivery begins. Each Node becomes ready after installing its own verified snapshot and checkpoint.
+The startup behavior for a backend Agent. The final resource page’s inclusive checkpoint determines which evaluated commands the Agent projection inherits and where live delivery begins. Each Agent Node first commits its selected snapshot, checkpoint and wake schedule. It becomes ready when its owner Chain acknowledges activation of that Agent version.
 
 [Handbook](../docs/content/handbook/checkpointed-agent-initialization.md)
 

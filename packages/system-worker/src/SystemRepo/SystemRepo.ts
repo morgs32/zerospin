@@ -57,10 +57,14 @@ import { requireWorkerVersion } from '../workerConfiguration/requireWorkerVersio
 import {
   frameworkWorkerRuntime,
   readExecutingSystemSpec,
+  readServingSystemSpec,
   runWorkerPromise,
 } from '../workerConfiguration/workerConfiguration.js';
 
-import { getAcceptedSystemSpec } from './getAcceptedSystemSpec/getAcceptedSystemSpec.js';
+import {
+  AgentCatalogSelectionSchema,
+  getAcceptedSystemSpec,
+} from './getAcceptedSystemSpec/getAcceptedSystemSpec.js';
 import { getAggregateIds } from './getAggregateIds/getAggregateIds.js';
 import { getExecutableOwnerSpec } from './getExecutableOwnerSpec/getExecutableOwnerSpec.js';
 import { getHostedSystemSpec } from './getHostedSystemSpec/getHostedSystemSpec.js';
@@ -77,10 +81,13 @@ import {
   decodeHostedDeployment,
   hostedDeployment,
 } from './hostedDeployment/hostedDeployment.js';
-import { initialize, initializeOwners } from './initialize/initialize.js';
 import {
-  hasPendingAgentRetirements,
-  retireAgentProducers,
+  activateSelectedAgents,
+  initialize,
+  initializeOwners,
+} from './initialize/initialize.js';
+import {
+  hasPendingAgentSubscriptionCleanup,
   retireAgentSubscriptions,
 } from './initialize/retireAgents.js';
 import {
@@ -93,6 +100,10 @@ import { registerHostedRepo } from './registerHostedRepo/registerHostedRepo.js';
 import { registerRepo } from './registerRepo/registerRepo.js';
 import { findAuthoredNameConflict } from './registerSystemSpec/authoredNameReservations.js';
 import { readAcceptedSystemSpecs } from './registerSystemSpec/readAcceptedSystemSpecs.js';
+import {
+  recordFailedAggregateAgentInstallation,
+  type IAgentInstallation,
+} from './registerSystemSpec/recordAgentInstallations.js';
 import { registerSystemSpec } from './registerSystemSpec/registerSystemSpec.js';
 import { reconcileReleaseUse } from './releaseUse/reconcileReleaseUse.js';
 import {
@@ -148,6 +159,7 @@ const serviceExecution = Schema.Struct({
 const acceptedSystemSpecSelection = Schema.Union([
   Schema.Undefined,
   OwnerReleaseIdentitySchema.fields.specHash,
+  AgentCatalogSelectionSchema,
   OwnerReleaseSchema,
 ]);
 
@@ -375,14 +387,14 @@ export class SystemRepo extends SystemRepoBase {
     this.recoveryRegistry.register(
       'retireAgentSubscriptions',
       Effect.gen({ self: this }, function* () {
-        if (!hasPendingAgentRetirements(this.db)) {
+        if (!hasPendingAgentSubscriptionCleanup(this.db)) {
           return yield* this.recoveryRegistry.release(
             'retireAgentSubscriptions',
           );
         }
         yield* this.recoveryRegistry.hold('retireAgentSubscriptions');
         yield* retireAgentSubscriptions(this.db, this.key.systemId);
-        if (!hasPendingAgentRetirements(this.db)) {
+        if (!hasPendingAgentSubscriptionCleanup(this.db)) {
           yield* this.recoveryRegistry.release('retireAgentSubscriptions');
         }
       }),
@@ -516,6 +528,7 @@ export class SystemRepo extends SystemRepoBase {
       ).pipe(
         Effect.andThen(
           initialize({
+            retryLaterAggregates: expectedVersionId === undefined,
             systemId: this.key.systemId,
             db: this.db,
             kv: this.ctx.storage.kv,
@@ -572,8 +585,17 @@ export class SystemRepo extends SystemRepoBase {
         }),
       scheduleRecovery: () =>
         runWorkerPromise(this.recoveryRegistry.hold('initializeOwners')),
-      retireProducers: () =>
-        runWorkerPromise(retireAgentProducers(this.db, this.key.systemId)),
+      activateAgents: (system, retryFailed) =>
+        runWorkerPromise(
+          activateSelectedAgents({
+            systemId: this.key.systemId,
+            db: this.db,
+            kv: this.ctx.storage.kv,
+            recoveryRegistry: this.recoveryRegistry,
+            system,
+            retryFailed,
+          }),
+        ),
     });
   }
 
@@ -977,24 +999,40 @@ export class SystemRepo extends SystemRepoBase {
     return readSystemWorkerStorageLayout(this.db, this.ctx.storage);
   }
 
-  /** Newly created Aggregates resolve automatic Agents from the serving SystemRepo. */
-  async getSelectedAggregateAgentInstallations(aggregateName: string) {
-    const spec = await runWorkerPromise(
+  // A serving executable can change before its catalog registration commits.
+  async #selectedAgentSpec() {
+    const serving = readServingSystemSpec();
+    if (serving && serving.hash === readCurrentSystemSpecHash(this.db)) {
+      return serving;
+    }
+    return runWorkerPromise(
       getAcceptedSystemSpec({ db: this.db, selection: undefined }),
     );
+  }
+
+  /** Newly created Aggregates and warm Nodes resolve the currently accepted selections. */
+  async getSelectedAggregateAgentInstallations(aggregateName: string) {
+    const spec = await this.#selectedAgentSpec();
     return Object.values(
       mapValues(
         spec?.aggregateAgents[aggregateName] ?? {},
-        (installation, agentName) => ({
-          agentName,
-          ...installation,
-        }),
+        (installation, agentName) => ({ agentName, ...installation }),
       ),
     );
   }
 
-  /** Read the current SystemSpec, an exact hash, or a retained declaration for either owner family. */
-  getAcceptedSystemSpec(input?: string | IOwnerRelease) {
+  async getSelectedServiceAgentInstallations(serviceName: string) {
+    const spec = await this.#selectedAgentSpec();
+    return Object.values(
+      mapValues(
+        spec?.serviceAgents[serviceName] ?? {},
+        (installation, agentName) => ({ agentName, ...installation }),
+      ),
+    );
+  }
+
+  /** Read the current SystemSpec, an exact hash, or the retained declaration of an owner release or selected Agent. */
+  getAcceptedSystemSpec(input?: typeof acceptedSystemSpecSelection.Type) {
     return runWorkerPromise(
       Schema.decodeUnknownEffect(acceptedSystemSpecSelection)(input, {
         onExcessProperty: 'error',
@@ -1183,6 +1221,39 @@ export class SystemRepo extends SystemRepoBase {
           );
         yield* registerAggregate(this.db, { aggregateName, aggregateId });
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
+    );
+  }
+
+  /** Leave a failed automatic installation available for explicit retry after registration. */
+  recordFailedAggregateAgentInstallation(
+    input: Extract<IAgentInstallation, { aggregateId: string }>,
+  ) {
+    return runWorkerPromise(
+      Effect.gen({ self: this }, function* () {
+        const installation = yield* Schema.decodeUnknownEffect(
+          Schema.Struct({
+            ...AgentCatalogSelectionSchema.members[0].fields,
+            aggregateId: Schema.NonEmptyString,
+          }),
+        )(input, { onExcessProperty: 'error' }).pipe(
+          mapParseError({
+            code: 'aggregate-registration-invalid',
+            prefix: 'Invalid failed Aggregate Agent installation',
+          }),
+        );
+        const spec = yield* getAcceptedSystemSpec({
+          db: this.db,
+          selection: undefined,
+        });
+        if (!spec || !(yield* hasAggregate({ db: this.db, ...installation }))) {
+          return yield* makeZerospinError('aggregate-registration-invalid');
+        }
+        recordFailedAggregateAgentInstallation(
+          this.ctx.storage.kv,
+          spec,
+          installation,
+        );
+      }).pipe(makeWorkerRpcEnvelope),
     );
   }
 

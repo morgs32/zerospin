@@ -1,8 +1,13 @@
 import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
 
-import type { IOwnerRelease } from '@zerospin/core/system/ownerReleaseDeployment';
+import {
+  OwnerReleaseSchema,
+  type IOwnerRelease,
+} from '@zerospin/core/system/ownerReleaseDeployment';
 import type { ISystemSpec } from '@zerospin/core/system/types';
+import * as Option from 'effect/Option';
+import * as Schema from 'effect/Schema';
 
 import type { IDeploymentAgent } from './utils/planAgentWorkers.js';
 
@@ -12,6 +17,67 @@ export interface ICloudBundle {
   modules: readonly ((IOwnerRelease | IDeploymentAgent) & {
     javascript: string;
   })[];
+}
+
+const agent = { agentName: Schema.String, agentVersion: Schema.Number };
+const readInstallation = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Union([
+      Schema.Struct({
+        ...OwnerReleaseSchema.members[0].fields,
+        ...agent,
+        aggregateId: Schema.NonEmptyString,
+      }),
+      Schema.Struct({ ...OwnerReleaseSchema.members[1].fields, ...agent }),
+    ]),
+  ),
+  { onExcessProperty: 'error' },
+);
+
+/** SystemRepo appends an untrusted failure message after each installation identity. */
+function failedAgentInstallations(
+  detail: string,
+  spec: ISystemSpec,
+  secretKey: string,
+) {
+  const failures = new Set<string>();
+  for (const line of detail.split('\n')) {
+    const end = line.indexOf('}: ');
+    if (end < 0) continue;
+    const decoded = readInstallation(line.slice(0, end + 1));
+    if (Option.isNone(decoded)) continue;
+    const installation = decoded.value;
+    const { agentName, agentVersion } = installation;
+    const message = `Could not install Agent ${agentName}@${agentVersion} on`;
+    if ('aggregateName' in installation) {
+      const { aggregateName, aggregateVersion, aggregateId } = installation;
+      const selected = spec.aggregateAgents[aggregateName]?.[agentName];
+      if (
+        selected?.agentVersion !== agentVersion ||
+        selected.aggregateVersion !== aggregateVersion
+      ) {
+        continue;
+      }
+      const showId =
+        /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(aggregateId) &&
+        !/sk_|pk_|bearer/i.test(aggregateId) &&
+        !aggregateId.includes(secretKey);
+      failures.add(
+        `${message} Aggregate ${aggregateName}@${aggregateVersion}${showId ? ' (' + aggregateId + ')' : ''}.`,
+      );
+    } else {
+      const { serviceName, serviceVersion } = installation;
+      const selected = spec.serviceAgents[serviceName]?.[agentName];
+      if (
+        selected?.agentVersion !== agentVersion ||
+        selected.serviceVersion !== serviceVersion
+      ) {
+        continue;
+      }
+      failures.add(`${message} Service ${serviceName}@${serviceVersion}.`);
+    }
+  }
+  return Array.from(failures).join('\n');
 }
 
 export async function sendCloudBundle(
@@ -51,6 +117,14 @@ export async function sendCloudBundle(
     });
   if (!response.ok) {
     const detail = await response.text().catch(() => '');
+    if (response.status === 409) {
+      const failures = failedAgentInstallations(
+        detail,
+        bundle.systemSpec,
+        secretKey,
+      );
+      if (failures) throw new Error(failures);
+    }
     if (
       response.status === 422 &&
       (/^Unsupported bundle version\. Accepted: [0-9, ]+$/.test(detail) ||

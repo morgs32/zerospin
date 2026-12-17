@@ -20,6 +20,7 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { checkAdmission } from '../checkAdmission.js';
+import { getAcceptedAgentSpec } from '../getSystemSpec/getSystemSpec.js';
 import { getInstanceSystemId } from '../workerConfiguration/getInstanceSystemId.js';
 import { readAuthoredWorkerConfig } from '../workerConfiguration/workerConfiguration.js';
 
@@ -131,12 +132,25 @@ export const validateReleaseAdmission = Effect.fn('validateReleaseAdmission')(
           serviceName: command.serviceName,
           serviceVersion: command.serviceVersion,
         };
-    const registered = yield* getEmittingSystemSpec(release);
+    // The Chain matched this Agent to its active producer before the lookup and
+    // rechecks the same version in the append transaction after the owner RPC.
+    const registered =
+      command.kind === 'agent'
+        ? yield* getAcceptedAgentSpec({
+            ...release,
+            agentName: command.agentName,
+            agentVersion: command.agentVersion,
+          })
+        : yield* getEmittingSystemSpec(release);
     const hosted = yield* acquireHostedOwner(release);
     const worker = hosted ?? env[getOwnerReleaseBindingName(release)];
     const serviceWorker = env.ZEROSPIN_HOSTED_SERVICE_DISPATCH ?? worker;
     // A staged executor can already answer RPC while its release is still unpublished.
-    if (hosted || (!aggregate && env.ZEROSPIN_HOSTED_SERVICE_DISPATCH)) {
+    if (
+      command.kind === 'agent' ||
+      hosted ||
+      (!aggregate && env.ZEROSPIN_HOSTED_SERVICE_DISPATCH)
+    ) {
       yield* checkAdmissionGrant(command, registered);
     }
     const validate = aggregate

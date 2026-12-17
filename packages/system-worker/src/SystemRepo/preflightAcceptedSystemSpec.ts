@@ -10,7 +10,10 @@ import { checkSystemSpecCompatibility } from './registerSystemSpec/checkSystemSp
 import { readAcceptedSystemSpecs } from './registerSystemSpec/readAcceptedSystemSpecs.js';
 import { readCurrentSystemSpecHash } from './requireAcceptedSystemSpec.js';
 import { checkExecutableReleaseDependencies } from './retireRelease/readExecutableReleaseDependencies.js';
-import type { systemRepoDbConfig } from './systemRepoDbConfig.js';
+import {
+  PENDING_OWNER_INITIALIZATION,
+  type systemRepoDbConfig,
+} from './systemRepoDbConfig.js';
 
 export const SYSTEM_REPO_PREFLIGHT_PREFIX = 'SystemRepo catalog preflight: ';
 
@@ -92,6 +95,21 @@ export const preflightAcceptedSystemSpec = Effect.fn(
       retained,
       currentHash,
     );
+    // An unfinished Agent promotion needs the exact work set frozen by its catalog transaction.
+    const pending = props.kv.get(PENDING_OWNER_INITIALIZATION);
+    if (
+      pending !== undefined &&
+      pending !== currentHash &&
+      incumbent &&
+      (Object.keys(incumbent.aggregateAgents).length ||
+        Object.keys(incumbent.serviceAgents).length)
+    ) {
+      return yield* makeZerospinError({
+        code: 'system-spec-invalid',
+        message:
+          'Pending Agent initialization does not identify the current SystemSpec. Finish initialization on the serving deployment first.',
+      });
+    }
     return {
       acceptedOwnerReleases: [...acceptedPins.values()],
       incumbentSystemSpec: incumbent ?? null,

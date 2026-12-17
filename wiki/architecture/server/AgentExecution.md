@@ -1,37 +1,58 @@
 ---
 title: Agent selected rows and pending wakes
+updated: 2026-12-17
 ---
 
 # Agent selected rows and pending wakes
 
 An independent Agent release binds one Aggregate or Service release. System assembly validates its selected models and claims-free ordinary contract grants. The active Agent Node Repo runs the automation under the Agent’s identity.
 
+## Trigger
+
+1. SystemRepo records installations for each changed Service Agent and every registered instance of each changed Aggregate Agent, including instances without a Node. Unchanged selections keep their checkpoints and any unfinished installation.
+   - [`recordAgentInstallations.ts:68-113`](../../../packages/system-worker/src/SystemRepo/registerSystemSpec/recordAgentInstallations.ts#L68-L113) — retains matching work and reads affected Aggregate IDs in the catalog transaction.
+2. A later Aggregate registration initializes the current selection through its own AggregateChain. If installation fails, SystemRepo records it for the next explicit retry or deployment. The instance stays outside the promotion already in progress.
+   - [`initializeAgentNodes.ts:17-39`](../../../packages/system-worker/src/AggregateChain/initializeAgentNodes.ts#L17-L39) — initializes each named Node and reports a persisted failure.
+   - [`recordAgentInstallations.ts:40-66`](../../../packages/system-worker/src/SystemRepo/registerSystemSpec/recordAgentInstallations.ts#L40-L66) — tracks failed registrations separately and retries only bindings that are still selected.
+
+## Installing a Service Agent
+
 ```mermaid
 sequenceDiagram
-  participant AgentWorker
-  participant ServiceVersionRepo
-  participant ServiceVersionChain
-  participant ServiceAgentVersionChain
-  participant ServiceAgentVersionRepo
+  participant SystemRepo
   participant ServiceAgentNodeRepo
+  participant ServiceAgentVersionRepo
   participant ServiceChain
-  ServiceAgentVersionRepo->>AgentWorker: advanceServiceAgentEnrollment(key)
-  AgentWorker->>ServiceVersionRepo: readPage(cursor)
-  AgentWorker->>ServiceAgentVersionRepo: importOwnerPage(cursor, page)
-  AgentWorker->>ServiceAgentVersionChain: initializeCheckpoint(checkpoint)
-  AgentWorker->>ServiceVersionChain: enrollAgentFromImportedCheckpoint(...)
-  ServiceAgentNodeRepo->>ServiceAgentVersionRepo: repo.getNodeSnapshot()
-  ServiceAgentNodeRepo->>ServiceChain: chain.admitFromServiceAgentNode(...)
+  SystemRepo->>ServiceAgentNodeRepo: node.initialize(...)
+  opt No committed checkpoint for this installation
+    ServiceAgentNodeRepo->>ServiceAgentVersionRepo: repo.finishEnrollment()
+    ServiceAgentNodeRepo->>ServiceAgentVersionRepo: repo.getNodeSnapshot()
+    ServiceAgentNodeRepo->>ServiceAgentNodeRepo: Commit selected rows, wakes and checkpoint
+  end
+  ServiceAgentNodeRepo->>ServiceChain: chain.activateAgentVersion(...)
+  ServiceChain-->>ServiceAgentNodeRepo: Activation committed
+  ServiceAgentNodeRepo-->>SystemRepo: Installation complete
 ```
 
 ## Annotated workflow steps
 
-1. The projection alarm calls AgentWorker. AgentWorker reads a bounded owner page and the projection commits it with its cursor. At the final checkpoint AgentWorker initializes the Agent VersionChain, then enrolls delivery on the owner VersionChain. The projection records their acknowledgements before releasing its alarm.
-   - [`AgentEnrollmentWorker.ts`](../../../packages/system-worker/src/projection/AgentEnrollmentWorker.ts) — enrolls the Agent release at its imported checkpoint on ServiceVersionChain.
-2. The active Agent Node reads a snapshot from the versioned projection.
-   - [`ServiceAgentNodeRepo.ts:99–118`](../../../packages/agent-worker/src/ServiceAgentNodeRepo.ts#L99-L118) — reads the snapshot through the projection Repo binding.
-3. The active Node delivers a recorded wake command to the root Chain.
-   - [`ServiceAgentNodeRepo.ts:186–208`](../../../packages/agent-worker/src/ServiceAgentNodeRepo.ts#L186-L208) — submits the frozen command under its Agent version and push index.
+1. SystemRepo requests the selected owner and Agent versions.
+   - [`initializeAgentNodes.ts:35-49`](../../../packages/system-worker/src/SystemRepo/initialize/initializeAgentNodes.ts#L35-L49) — rechecks the selection before invoking the Node.
+2. The Node waits for the projection to finish enrollment. The projection alarm can also advance it.
+   - [`AgentEnrollmentWorker.ts:93-121`](../../../packages/system-worker/src/projection/AgentEnrollmentWorker.ts#L93-L121) — imports owner pages, initializes the Agent VersionChain at the inclusive checkpoint and enrolls delivery on the owner VersionChain.
+   - [`makeAgentEnrollment.ts:33-52`](../../../packages/system-worker/src/projection/makeAgentEnrollment.ts#L33-L52) — records acknowledgement and serializes enrollment with alarm recovery.
+3. The Node reads selected resources and their checkpoint.
+   - [`ServiceAgentNodeRepo.ts:112-122`](../../../packages/agent-worker/src/ServiceAgentNodeRepo.ts#L112-L122) — calls the exact projection’s `getNodeSnapshot()` after enrollment.
+4. The Node verifies the source and commits the snapshot while its status is still `initializing`.
+   - [`makeAgentNodeRuntime.ts:197-244`](../../../packages/agent-worker/src/runtime/makeAgentNodeRuntime.ts#L197-L244) — installs the view and derived wakes, writes the checkpoint, or records a wake-rule failure.
+5. The Node checks that its installation is still selected and asks ServiceChain to switch admission.
+   - [`makeAgentNodeRuntime.ts:171-185`](../../../packages/agent-worker/src/runtime/makeAgentNodeRuntime.ts#L171-L185) — checks the current installation before activation.
+   - [`ServiceAgentNodeRepo.ts:148-161`](../../../packages/agent-worker/src/ServiceAgentNodeRepo.ts#L148-L161) — calls `activateAgentVersion` on the bound ServiceChain.
+6. ServiceChain commits the new producer or acknowledges an earlier activation of the same version.
+   - [`transitionAgentNodeProducerTx.ts:17-52`](../../../packages/system-worker/src/agentNodeProducer/transitionAgentNodeProducerTx.ts#L17-L52) — preserves a live checkpoint on retry and rejects a retired version.
+7. The Node records `ready` after the reply. SystemRepo clears that installation and releases the predecessor subscription for cleanup.
+   - [`makeAgentNodeRuntime.ts:246-259`](../../../packages/agent-worker/src/runtime/makeAgentNodeRuntime.ts#L246-L259) — reuses a matching checkpoint on recovery, even when the snapshot is empty.
+   - [`initializeAgentNodes.ts:117-137`](../../../packages/system-worker/src/SystemRepo/initialize/initializeAgentNodes.ts#L117-L137) — retains failed installations and rechecks the selection before clearing successful ones.
 
 ## Worker placement
 
@@ -57,7 +78,7 @@ The Agent declaration uses structured conditions over declared models and fields
 Relation predicates evaluate against the related model’s selected rows.
 Compilation checks the dependency graph and rejects cycles and `where.RAW`.
 
-AggregateAgentNodeRepo and ServiceAgentNodeRepo each own a stable, migratable Durable Object. During installation the Node obtains selected resources and their checkpoint from the projection. It loads its selected tables, evaluates each wake rule on its selected rows, and commits the view, pending deadlines and checkpoint together. Subscription catches up from this checkpoint before the Node processes due wakes. Historical changes used to build the projection do not invoke authored wake programs.
+AggregateAgentNodeRepo and ServiceAgentNodeRepo each own a stable, migratable Durable Object. After [checkpointed initialization](../../../docs/content/handbook/checkpointed-agent-initialization.md), subscription catches up from the installed checkpoint before the Node processes due wakes. Historical changes used to build the projection do not invoke authored wake programs.
 
 ## Updating deadlines
 
@@ -73,8 +94,6 @@ After catching up, the Node scans due wakes. Inside each wake transaction it del
 
 A successful callback commits wake consumption, the original command inputs for optimistic replay and the frozen outbox entries together. `AggregateChain.admitFromAggregateAgentNode` and `ServiceChain.admitFromServiceAgentNode` assign the canonical command ID when appending a fresh private push position. The Agent Node checks the returned version and acknowledged push position before deleting its outbox entry. Selected history carries the originating installation’s private push position and removes the matching optimistic input, even on an empty delta or owner refusal. Pending inputs replay in producer order against the current confirmed view. These acknowledgments can arrive in either order.
 
-Each fresh Agent VersionRepo imports the exact owner release's resources. The final page supplies the inclusive checkpoint for its owner VersionChain subscription. If it covers 120, the first eligible command is 121. Each Agent Node separately installs its selected resources, snapshot checkpoint and ready state before running wakes. [Checkpointed Agent initialization](../../../docs/content/handbook/checkpointed-agent-initialization.md)
-
 Before checking due wakes, the Node reads the published index of its exact owner VersionChain with `getEvaluatedCommandPage({ afterIndex: 0, maxIndex: 0 })`. It catches up through that index from the Agent VersionChain. If the owner has published a cancellation at 41 and the Agent VersionChain is still at 40, the due wake waits for the selected change at 41. Commands published after the captured index can still race with the wake.
 
 WakeRegistry supplies Agent deadlines and due work to the shared Repo alarm. Recording a command, durable admission by the owner Chain and execution by the addressed owner release are separate steps. Commands should validate occurrence identity and eligibility at execution time when stale or repeated invocations matter.
@@ -87,17 +106,30 @@ with its retained binding. `ServiceAgentNodeRepo` compares `agentVersion` and
 `serviceVersion`. A match resumes the installed version with its pending wakes, staged commands, frozen deliveries and push checkpoint.
 To change behavior, declare and select a new release.
 
-Registration stores the accepted SystemSpec and `currentSystemSpecHash` atomically.
-Replacing or removing a selected version permanently retires it for future
-selection. Restoring that Agent's behavior requires a higher version. The
-Agent Node Repo clears retired materialization, pending wakes and outstanding
-deliveries. Each AggregateChain or ServiceChain switches admission when
-`transitionAgentNodeProducer` commits locally. Until then a delayed push from
-the former version can still append. Afterward even a covered retry from that
-version fails. Admission of the next `pushIndex` advances the installed
-version's checkpoint in the append transaction.
-Initialization failure pauses the installation until explicit dev/deploy retry
-or replacement. A retry captures a fresh snapshot.
+Registration permanently retires the predecessor for future selection. The Agent Node discards its old view, pending wakes and outstanding deliveries. A push already sent can still reach a Chain where the predecessor is active. The Chain resolves its exact accepted grant even when the serving SystemSpec omits that Agent version. The addressed owner release must still support the contract and validate the payload. The append transaction rechecks the active producer. After the switch even a covered predecessor retry fails.
+
+- [`getAcceptedSystemSpec.ts:42-57`](../../../packages/system-worker/src/SystemRepo/getAcceptedSystemSpec/getAcceptedSystemSpec.ts#L42-L57) — matches the owner name and version together with the selected Agent name and version.
+- [`admitServiceAgentCommandTx.ts:30-47`](../../../packages/system-worker/src/ServiceChain/admitServiceAgentCommandTx.ts#L30-L47) — checks the producer before acknowledging a retry and advances its checkpoint with a fresh append.
+- [`admitAggregateAgentCommandTx.ts:54-69`](../../../packages/system-worker/src/AggregateChain/admitAggregateAgentCommandTx.ts#L54-L69) — enforces the same order on the addressed Aggregate instance.
+
+Each Chain switches independently. Deployment waits for all affected Chains to acknowledge activation. An interrupted Node retries from its committed checkpoint without waiting for a business deadline. A retained `initializationFailed` error blocks success and pauses automatic retries. Explicit dev or deploy retry takes a fresh snapshot.
+
+- [`makeAgentNodeRuntime.ts:384-445`](../../../packages/agent-worker/src/runtime/makeAgentNodeRuntime.ts#L384-L445) — schedules incomplete installations, repeats activation after a lost reply and checks `retryFailed` for a persisted failure.
+
+With no successor, SystemRepo calls `retireAgentVersion` for the last selected version. Retiring version 2 during installation closes version 1 and prevents a delayed version 2 activation. A stale retirement leaves a newer live producer intact. Removal can complete before the old Node wakes to stop. After local retirement or replacement, SystemRepo retries `retireAgentSubscription` on the exact former owner VersionChain until it acknowledges cleanup. This work can outlive deployment.
+
+- [`retireAgents.ts:105-160`](../../../packages/system-worker/src/SystemRepo/initialize/retireAgents.ts#L105-L160) — records the Chain’s retirement acknowledgement for the affected instance.
+- [`retireAgents.ts:163-211`](../../../packages/system-worker/src/SystemRepo/initialize/retireAgents.ts#L163-L211) — deletes each pending cleanup row only after the corresponding VersionChain replies.
+
+## Hosted deployment
+
+SystemRepo commits the verified executable pins and selected catalog together and releases the wake pause so the replacement can register and install. It keeps the deployment attempt pending while the affected Chains switch. An interrupted attempt resumes with its verified pins. A retained installation error yields a failed deployment result. Only after all required acknowledgements can SystemRepo advance the serving order and record a successful result. A newer attempt can replace or remove a stalled selection. Before overwriting the same Agent address, it must prepare restoration for the exact installed executable.
+
+- [`hostedDeployment.ts:481-554`](../../../packages/system-worker/src/SystemRepo/hostedDeployment/hostedDeployment.ts#L481-L554) — checks the current installation before transferring a pending attempt.
+- [`hostedDeployment.ts:755-811`](../../../packages/system-worker/src/SystemRepo/hostedDeployment/hostedDeployment.ts#L755-L811) — reuses verified pins on recovery and starts Agent installation after publishing the selection.
+- [`hostedDeployment.ts:812-854`](../../../packages/system-worker/src/SystemRepo/hostedDeployment/hostedDeployment.ts#L812-L854) — rechecks the attempt and catalog before recording failure or completing deployment.
+
+## Authored behavior
 
 `validateAgentReleases` resolves each typed command reference against the exact
 owner release and checks its name, version and eligibility as a claims-free

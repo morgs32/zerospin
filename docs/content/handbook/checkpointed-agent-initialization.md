@@ -8,9 +8,11 @@ order: 11
 
 ## When an Agent starts
 
-Suppose Shopping adds a rewards Agent to its user Aggregate. Deployment schedules initialization for every registered user. Registering another user schedules the selected rewards Agent for that user. The application does not need to request a Node.
+Suppose Shopping adds a rewards Agent to its user Aggregate. Deployment covers every registered user, including users who have never had a rewards Agent. A user registered later gets the selected Agent automatically. Redeploying an unchanged Agent preserves its checkpoint and pending wakes.
 
-During promotion, deployment may return once the selected Agent version is serving, the affected owner Chains have durably retired its predecessor for command admission, and initialization is durably scheduled. Each Agent Node can run when it has committed its own verified snapshot, matching checkpoint, and ready state. Different users’ Nodes can become ready at different times.
+When Shopping replaces `rewards@1` with `rewards@2`, each user’s Agent Node commits its selected rows, checkpoint and wake schedule together. It then asks that user’s AggregateChain to activate version 2. Until that transaction commits, the Chain can still admit valid version 1 pushes already in flight, even if the new deployment omits version 1. Afterward it rejects version 1 retries.
+
+Each user’s Agent can start independently. Deployment waits for every affected AggregateChain to acknowledge activation, even when the snapshot is empty. A Service Agent follows the same rule with one ServiceChain. If initialization records a wake-rule error, fix the cause and retry development startup or deployment. Ordinary alarms leave that failure paused.
 
 ## Where live delivery starts
 

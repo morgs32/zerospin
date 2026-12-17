@@ -34,7 +34,9 @@ export function makeAggregateAgentNodeRuntime<E, R>(props: {
   ownerRelease:
     | Pick<IAggregateRelease, 'version' | 'contracts' | 'layer'>
     | undefined;
-  authorizeWake?: () => Effect.Effect<void | number, unknown>;
+  checkInstallation(
+    installation: IExpectedAgentInstallation,
+  ): Effect.Effect<void | number, unknown>;
   wakeRegistry: IWakeRegistry;
   captureSnapshot(): Effect.Effect<
     Extract<IAgentNodeSnapshot, { aggregateVersion: number }>,
@@ -43,10 +45,7 @@ export function makeAggregateAgentNodeRuntime<E, R>(props: {
   >;
   subscribe(): Effect.Effect<void, E, R>;
   catchup(): Effect.Effect<void, E, R>;
-  transitionProducer(
-    agentVersion: number,
-    active: boolean,
-  ): Effect.Effect<void, E, R>;
+  activateAgentVersion(agentVersion: number): Effect.Effect<void, E, R>;
   admit(delivery: IDelivery): Effect.Effect<void, E, R>;
 }) {
   const admit = props.admit.bind(props);
@@ -173,8 +172,8 @@ export function makeAggregateAgentNodeRuntime<E, R>(props: {
     wakeRegistry,
     subscribe,
     catchup,
-    ...(props.authorizeWake && { authorizeWake: props.authorizeWake }),
-    transitionProducer: props.transitionProducer,
+    checkInstallation: props.checkInstallation,
+    activateAgentVersion: props.activateAgentVersion,
     source,
     storage,
     captureSnapshot: () =>

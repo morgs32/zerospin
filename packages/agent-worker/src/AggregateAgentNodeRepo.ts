@@ -32,7 +32,7 @@ import type * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Struct from 'effect/Struct';
 
-import { checkHostedAgentWake } from './runtime/checkHostedAgentWake.js';
+import { checkAgentInstallation } from './runtime/checkAgentInstallation.js';
 import { makeAggregateAgentNodeRuntime } from './runtime/makeAggregateAgentNodeRuntime.js';
 import { readPublishedOwnerIndex } from './runtime/readPublishedOwnerIndex.js';
 
@@ -96,13 +96,26 @@ export class AggregateAgentNodeRepo extends makeMigratableDORepo(
       getAggregateAgentInstallation(this.key, this.#config.system),
     ),
     ownerRelease: this.#release,
-    authorizeWake: () =>
-      checkHostedAgentWake('AggregateAgentNodeRepo', this.name, this.schema),
+    checkInstallation: installation =>
+      checkAgentInstallation({
+        repoType: 'AggregateAgentNodeRepo',
+        repoName: this.name,
+        schema: this.schema,
+        agentName: this.key.agentName,
+        installation,
+        readSelections: () =>
+          this.env.SYSTEM_REPO.getByName(
+            'system',
+          ).getSelectedAggregateAgentInstallations(this.key.aggregateName),
+      }),
     wakeRegistry: this.wakeRegistry,
     captureSnapshot: () =>
       agentNodeOperation(
         Effect.gen({ self: this }, function* () {
           const repo = yield* getSnapshotRepo({ key: this.#sourceKey });
+          yield* Effect.promise(() => repo.finishEnrollment()).pipe(
+            Effect.flatMap(readRpcEnvelope),
+          );
           return yield* Effect.promise(() => repo.getNodeSnapshot()).pipe(
             Effect.flatMap(readRpcEnvelope),
           );
@@ -132,7 +145,7 @@ export class AggregateAgentNodeRepo extends makeMigratableDORepo(
           ).pipe(Effect.flatMap(readRpcEnvelope));
         }),
       ),
-    transitionProducer: (agentVersion, active) =>
+    activateAgentVersion: agentVersion =>
       agentNodeOperation(
         Effect.gen({ self: this }, function* () {
           const chain = yield* getChain({
@@ -142,13 +155,10 @@ export class AggregateAgentNodeRepo extends makeMigratableDORepo(
               aggregateId: this.key.aggregateId,
             },
           });
-          yield* Effect.promise(() =>
-            chain.transitionAgentNodeProducer({
-              agentName: this.key.agentName,
-              agentVersion,
-              active,
-            }),
-          ).pipe(Effect.flatMap(readRpcEnvelope));
+          const version = { agentName: this.key.agentName, agentVersion };
+          yield* Effect.promise(() => chain.activateAgentVersion(version)).pipe(
+            Effect.flatMap(readRpcEnvelope),
+          );
         }),
       ),
     admit: delivery =>

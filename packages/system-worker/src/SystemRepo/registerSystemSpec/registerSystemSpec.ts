@@ -13,6 +13,7 @@ import * as Schema from 'effect/Schema';
 
 import type { systemRepoDbConfig } from '../systemRepoDbConfig.js';
 
+import { retryFailedAggregateInstallations } from './recordAgentInstallations.js';
 import {
   prepareSystemSpecRegistration,
   registerSystemSpecTx,
@@ -72,7 +73,12 @@ export const registerSystemSpec = makeFn('SystemRepo.registerSystemSpec')(
       spec,
       ownerReleases,
     });
-    if (registration === null) return;
+    if (registration === null) {
+      props.db.transaction(() =>
+        retryFailedAggregateInstallations(props.kv, spec),
+      );
+      return;
+    }
     yield* props.scheduleRecovery();
     yield* registerSystemSpecTx(db, props.kv, registration);
   },

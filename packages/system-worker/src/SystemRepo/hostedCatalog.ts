@@ -222,7 +222,7 @@ export const prepareHostedCatalog = Effect.fn(
   return { spec, pins, registration };
 });
 
-/** Participate in the same storage transaction as the serving order and wake gate. */
+/** Publish the selected catalog and exact pins in the transaction that opens the wake gate. */
 export function commitHostedCatalog(
   tx: ITx<typeof systemRepoDbConfig>,
   kv: DurableObjectStorage['kv'],

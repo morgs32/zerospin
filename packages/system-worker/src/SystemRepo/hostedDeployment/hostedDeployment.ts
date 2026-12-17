@@ -25,7 +25,7 @@ import { findAuthoredNameConflict } from '../registerSystemSpec/authoredNameRese
 import { checkAgentSelections } from '../registerSystemSpec/checkAgentSelections.js';
 import { checkSystemSpecCompatibility } from '../registerSystemSpec/checkSystemSpecCompatibility.js';
 import { readAcceptedSystemSpecs } from '../registerSystemSpec/readAcceptedSystemSpecs.js';
-import { recordAgentRetirements } from '../registerSystemSpec/recordAgentRetirements.js';
+import { retryFailedAggregateInstallations } from '../registerSystemSpec/recordAgentInstallations.js';
 import { readCurrentSystemSpecHash } from '../requireAcceptedSystemSpec.js';
 import { checkExecutableReleaseDependencies } from '../retireRelease/readExecutableReleaseDependencies.js';
 import type { systemRepoDbConfig } from '../systemRepoDbConfig.js';
@@ -155,6 +155,8 @@ interface IServing {
   servingOrder: number;
   specHash: string;
   pins: readonly IPin[];
+  /** Pins describe the installed Workers. Only a completed activation advances the serving identity. */
+  activationPending?: true;
 }
 interface IReceipt {
   status: 'complete';
@@ -239,7 +241,7 @@ export const decodeHostedDeployment = (input: unknown): ICommand =>
     onExcessProperty: 'error',
   });
 
-/** Registration and result are committed with the same SQLite transaction as the wake fence. */
+/** Open the verified catalog for installation before publishing a successful deployment result. */
 export async function hostedDeployment(props: {
   command: ICommand;
   db: IDb<typeof systemRepoDbConfig>;
@@ -247,7 +249,10 @@ export async function hostedDeployment(props: {
   systemId: string;
   beginWithRecovery: (persist: () => void) => Promise<void>;
   scheduleRecovery: () => Promise<void>;
-  retireProducers: () => Promise<void>;
+  activateAgents: (
+    spec: IBegin['spec'],
+    retryFailed: boolean,
+  ) => Promise<readonly string[]>;
 }) {
   const { db, kv, command, systemId } = props;
   if (command.action === 'readProgram') {
@@ -276,7 +281,11 @@ export async function hostedDeployment(props: {
   const serving = readHostedServing(kv);
   const pending = kv.get<IPending>(pendingKey);
   const snapshot = () => ({
-    ...serving,
+    servingDeploymentId: serving.servingDeploymentId,
+    servingAttemptId: serving.servingAttemptId,
+    servingOrder: serving.servingOrder,
+    specHash: serving.specHash,
+    pins: serving.pins,
     retainedOwners: readRetainedHostedOwners(kv),
     configurations: pending?.configurations ?? {},
     savedBuilds: serving.pins
@@ -442,18 +451,19 @@ export async function hostedDeployment(props: {
       command.action !== 'begin' ||
       acceptanceOrder <= pending.intent.acceptanceOrder ||
       pending.displaced ||
-      pending.writes?.length ||
-      pending.verifiedPins
+      pending.writes?.length
     ) {
       throw new Error('hosted-deployment-busy');
     }
     // A newer reuse may take the guard before the old attempt changes any Worker.
     // Only its verified commit advances the serving order and supersedes the old attempt.
-    const canTransfer = pending.rejected
-      ? kv.get(receiptKey(pending.intent.attemptId))
-      : !pending.observed?.length &&
-        command.spec.hash === serving.specHash &&
-        matchesPinnedBuilds(command.modules, serving.pins);
+    const canTransfer =
+      pending.verifiedPins ||
+      (pending.rejected
+        ? kv.get(receiptKey(pending.intent.attemptId))
+        : !pending.observed?.length &&
+          command.spec.hash === serving.specHash &&
+          matchesPinnedBuilds(command.modules, serving.pins));
     if (!canTransfer) throw new Error('hosted-deployment-busy');
   }
   if (command.action === 'begin') {
@@ -496,7 +506,14 @@ export async function hostedDeployment(props: {
       ) {
         continue;
       }
-      if ('agentName' in old.release) paused.add(addr);
+      if ('agentName' in old.release) {
+        // A verified installation may have changed the incumbent before its serving order advanced.
+        // A replacement must be able to restore that exact installation if provider writes fail.
+        if (m && recover && !configurations?.[old.installationId]) {
+          return { status: 'retryPreparation' } as const;
+        }
+        paused.add(addr);
+      }
     }
     for (const m of command.modules) {
       if (
@@ -519,6 +536,19 @@ export async function hostedDeployment(props: {
     }
     const persist = () =>
       db.transaction(() => {
+        if (transferring && pending.verifiedPins) {
+          // The installed selection can be replaced or removed even if its snapshot never finishes.
+          const receipt: IReceipt = {
+            status: 'complete',
+            outcome: 'failed',
+            deploymentId: '',
+            reason: 'A newer deployment interrupted Agent activation.',
+          };
+          kv.put(receiptKey(pending.intent.attemptId), {
+            order: pending.intent.acceptanceOrder,
+            result: receipt,
+          });
+        }
         if (recover) {
           kv.put('hosted-recovery:' + attemptId, {
             attemptId,
@@ -532,7 +562,9 @@ export async function hostedDeployment(props: {
           configurations: configurations ?? {},
           paused: [...paused],
           observed: pending?.observed ?? [],
-          ...(transferring && !pending.rejected ? { displaced: pending } : {}),
+          ...(transferring && !pending.rejected && !pending.verifiedPins
+            ? { displaced: pending }
+            : {}),
         });
       });
     if (recover) await props.beginWithRecovery(persist);
@@ -721,61 +753,83 @@ export async function hostedDeployment(props: {
     throw new Error('hosted-deployment-conflict');
   }
   const reused =
+    !serving.activationPending &&
     serving.specHash === pending.intent.spec.hash &&
     sameManifest(serving.pins, pins);
   if (pending.verifiedPins && !sameManifest(pending.verifiedPins, pins)) {
     throw new Error('hosted-deployment-conflict');
   }
-  const prepared = reused
-    ? undefined
-    : await Effect.runPromise(
-        prepareHostedCatalog(
-          db,
-          kv,
-          systemId,
-          pending.intent.spec,
-          pins.map(({ release, versionId, buildSha256, installationId }) => ({
-            release,
-            versionId,
-            buildSha256,
-            installationId,
-          })),
-        ),
-      );
-  if (prepared && !pending.verifiedPins) {
+  const prepared =
+    reused || pending.verifiedPins
+      ? undefined
+      : await Effect.runPromise(
+          prepareHostedCatalog(
+            db,
+            kv,
+            systemId,
+            pending.intent.spec,
+            pins.map(({ release, versionId, buildSha256, installationId }) => ({
+              release,
+              versionId,
+              buildSha256,
+              installationId,
+            })),
+          ),
+        );
+  if (!pending.verifiedPins) {
+    if (prepared?.registration) await props.scheduleRecovery();
     db.transaction(tx => {
       const current = kv.get<IPending>(pendingKey);
       if (!isEqual(current, pending)) {
         throw new Error('hosted-deployment-conflict');
       }
-      const previous = prepared.registration?.previous;
-      if (previous) recordAgentRetirements(tx, previous, prepared.spec);
-      kv.put<IPending>(pendingKey, { ...pending, verifiedPins: pins });
+      // The replacement must be able to register against its exact pin to capture a snapshot.
+      // Keep the verified attempt recoverable until every affected Chain replies.
+      if (prepared) {
+        commitHostedCatalog(tx, kv, prepared);
+        kv.put<IServing>(servingKey, {
+          ...serving,
+          specHash: prepared.spec.hash,
+          pins,
+          activationPending: true,
+        });
+      }
+      if (!prepared?.registration) {
+        retryFailedAggregateInstallations(kv, pending.intent.spec);
+      }
+      kv.put<IPending>(pendingKey, {
+        ...pending,
+        verifiedPins: pins,
+        paused: [],
+        observed: [],
+      });
     });
   }
-  if (prepared) {
-    await props.retireProducers();
-    await props.scheduleRecovery();
-  }
-  return db.transaction(tx => {
+  const failures = await props.activateAgents(
+    pending.intent.spec,
+    !pending.verifiedPins,
+  );
+  return db.transaction(() => {
     const current = kv.get<IPending>(pendingKey);
     const completed = kv.get<{ order: number; result: IReceipt }>(key);
     if (completed) return result(completed.result);
     if (
       current?.intent.attemptId !== attemptId ||
-      (!reused && !sameManifest(current.verifiedPins ?? [], pins))
+      readCurrentSystemSpecHash(db) !== pending.intent.spec.hash ||
+      !sameManifest(current.verifiedPins ?? [], pins)
     ) {
       throw new Error('hosted-deployment-conflict');
     }
-    if (prepared) {
-      // Retirement was journaled before contacting the Chains. Publish the catalog with its serving order.
-      commitHostedCatalog(tx, kv, {
-        ...prepared,
-        registration: prepared.registration && {
-          ...prepared.registration,
-          previous: undefined,
-        },
-      });
+    if (failures.length > 0) {
+      const receipt: IReceipt = {
+        status: 'complete',
+        outcome: 'failed',
+        deploymentId: '',
+        reason: failures.join('\n'),
+      };
+      kv.put(key, { order: acceptanceOrder, result: receipt });
+      kv.delete(pendingKey);
+      return result(receipt);
     }
     const deploymentId = reused
       ? serving.servingDeploymentId

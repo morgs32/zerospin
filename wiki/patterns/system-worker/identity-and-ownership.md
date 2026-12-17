@@ -29,18 +29,21 @@ Their separate durable ownership requires local selected materialization.
 Commit resource/checkpoint changes, wake reconciliation and frozen commands
 synchronously together. A present checkpoint initializes index zero too.
 
-AggregateAgentNodeRepo and ServiceAgentNodeRepo allocate a dense `pushIndex`
-with each frozen command. The outbox preserves the command ID, Agent version,
-owner release and contract version. The addressed Chain checks the locally
-installed `agentVersion` before acknowledging a covered position. For a fresh
-push it validates the grant and commits the admitted command and checkpoint
-advance together. A matching acknowledgement permits deleting the delivery.
+Allocate a dense `pushIndex` in AggregateAgentNodeRepo or ServiceAgentNodeRepo
+when freezing a delivery. Preserve the Agent, owner release, contract version
+and payload. The receiving Chain assigns the canonical command ID on first
+admission. Commit the admitted command and producer checkpoint together.
+Check the locally active `agentVersion` even on a covered retry. Delete the
+delivery only after a matching acknowledgement.
 
-Retrying initialization of the same version preserves its sequence. Registration
-retires a removed or replaced Agent version for future selection. Each Chain
-stops admitting its pushes when the local producer transition commits. The
-Agent Node abandons outstanding deliveries on replacement or removal. Commands
-already admitted remain in the Chain for execution and replay.
+Keep catalog selection and local admission distinct. Commit selected rows,
+checkpoint and wakes before calling `chain.activateAgentVersion(...)`. Resolve
+fresh pushes against the exact accepted owner and Agent release selected by
+the active producer, even if the serving declaration omits it. Recheck the
+producer in the append transaction. Preserve its checkpoint on repeat activation.
+For removal, SystemRepo calls `chain.retireAgentVersion(...)`. Neither operation
+changes previously admitted commands. Wait for all affected Chains before
+reporting deployment success.
 [Agent release lifecycle](../../adrs/029-independent-agent-command-callbacks.md)
 
 Studio reads administrative declaration metadata and Repo tables. Agent execution reads selected resources from the bound backend Agent projection.

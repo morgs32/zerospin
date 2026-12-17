@@ -28,9 +28,10 @@ import * as Schema from 'effect/Schema';
 
 import { readActiveProducerPosition } from '../agentNodeProducer/agentNodeProducerPosition.js';
 import {
-  transitionAgentNodeProducerTx,
-  type IAgentNodeProducerTransition,
-} from '../agentNodeProducer/transitionAgentNodeProducerTx.js';
+  AgentNodeVersionSchema,
+  type IAgentNodeVersion,
+} from '../agentNodeProducer/AgentNodeVersionSchema.js';
+import { transitionAgentNodeProducerTx } from '../agentNodeProducer/transitionAgentNodeProducerTx.js';
 import type { IAggregateReplayAdapterRequest } from '../aggregateReplayAdapter/AggregateReplayAdapterRequestSchema.js';
 import {
   dispatchAggregateReplayAdapter,
@@ -970,10 +971,44 @@ export class AggregateChain
     );
   }
 
-  transitionAgentNodeProducer(props: IAgentNodeProducerTransition) {
+  activateAgentVersion(props: IAgentNodeVersion) {
     return runWorkerPromise(
-      transitionAgentNodeProducerTx(this.db, props).pipe(effect =>
-        makeWorkerRpcEnvelope(effect),
+      Schema.decodeUnknownEffect(AgentNodeVersionSchema)(props, {
+        onExcessProperty: 'error',
+      }).pipe(
+        mapParseError({
+          code: 'agent-node-producer-version-invalid',
+          prefix: 'Invalid Agent Node producer version',
+        }),
+        Effect.flatMap(({ agentName, agentVersion }) =>
+          transitionAgentNodeProducerTx(
+            this.db,
+            { agentName, agentVersion },
+            'activate',
+          ),
+        ),
+        makeWorkerRpcEnvelope,
+      ),
+    );
+  }
+
+  retireAgentVersion(props: IAgentNodeVersion) {
+    return runWorkerPromise(
+      Schema.decodeUnknownEffect(AgentNodeVersionSchema)(props, {
+        onExcessProperty: 'error',
+      }).pipe(
+        mapParseError({
+          code: 'agent-node-producer-version-invalid',
+          prefix: 'Invalid Agent Node producer version',
+        }),
+        Effect.flatMap(({ agentName, agentVersion }) =>
+          transitionAgentNodeProducerTx(
+            this.db,
+            { agentName, agentVersion },
+            'retire',
+          ),
+        ),
+        makeWorkerRpcEnvelope,
       ),
     );
   }

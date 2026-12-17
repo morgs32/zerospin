@@ -234,7 +234,7 @@ it('keeps a pending hosted cutover’s dependencies executable and rejects a ret
         systemId: getInstanceSystemId(),
         beginWithRecovery: async persist => persist(),
         scheduleRecovery: async () => {},
-        retireProducers: async () => {},
+        activateAgents: async () => [],
       });
     const attempt = { attemptId: crypto.randomUUID(), acceptanceOrder: 1 };
     const candidate = { spec: withBookings, modules };
@@ -411,7 +411,7 @@ it.each([
             throw new Error('Unexpected recovery alarm');
           },
           scheduleRecovery: async () => {},
-          retireProducers: async () => {},
+          activateAgents: async () => [],
         });
       const attempt = { attemptId: crypto.randomUUID(), acceptanceOrder: 1 };
       const candidate = {

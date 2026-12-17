@@ -22,9 +22,19 @@ export const initializeAgentNodes = Effect.fn(
     const node = yield* getAggregateAgentNodeRepo({
       key: { ...key, agentName },
     });
-    yield* Effect.promise(() => node.initialize(false, binding)).pipe(
-      Effect.flatMap(readRpcEnvelope),
-    );
+    const failure = yield* Effect.promise(() =>
+      node.initialize(false, binding),
+    ).pipe(Effect.flatMap(readRpcEnvelope));
+    if (failure !== null) {
+      yield* Effect.promise(() =>
+        systemRepo.recordFailedAggregateAgentInstallation({
+          aggregateName: key.aggregateName,
+          aggregateId: key.aggregateId,
+          agentName,
+          ...binding,
+        }),
+      ).pipe(Effect.flatMap(readRpcEnvelope));
+    }
   }
   yield* recoveryRegistry.release('initializeAgentNodes');
 });

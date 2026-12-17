@@ -1437,6 +1437,13 @@ function serviceAgentRootFaults() {
     import { env } from 'cloudflare:workers';
     import { ServiceChain as OwnerChain } from ${JSON.stringify(resolve(systemWorker))};
     export class ServiceChain extends OwnerChain {
+      async activateAgentVersion(input) {
+        const result = await super.activateAgentVersion(input);
+        if (input.agentVersion === 2 && await env.BUCKET.head('service-agent-test/lose-activation-reply')) {
+          throw new Error('activation acknowledgement interrupted');
+        }
+        return result;
+      }
       async admitFromServiceAgentNode(input) {
         const key = 'service-agent-test/admission/' + crypto.randomUUID();
         await env.BUCKET.put(key, JSON.stringify(input));
@@ -1511,13 +1518,18 @@ function aggregateAgentRootFaults() {
         return result;
       }
 
-      async transitionAgentNodeProducer(input) {
-        const result = await super.transitionAgentNodeProducer(input);
-        await env.BUCKET.put('aggregate-agent-test/transition/' + crypto.randomUUID(), JSON.stringify(input));
-        const fault = 'aggregate-agent-test/lose-transition-reply';
+      async activateAgentVersion(input) {
+        if (input.agentVersion === 2 && await env.BUCKET.head('aggregate-agent-test/before-activation/' + this.key.aggregateId))
+          throw new Error('activation interrupted before commit');
+        return super.activateAgentVersion(input);
+      }
+      async retireAgentVersion(input) {
+        const result = await super.retireAgentVersion(input);
+        await env.BUCKET.put('aggregate-agent-test/retirement/' + crypto.randomUUID(), JSON.stringify(input));
+        const fault = 'aggregate-agent-test/lose-retirement-reply';
         if (result.result._tag === 'Success' && await env.BUCKET.head(fault)) {
           await env.BUCKET.delete(fault);
-          throw new Error('lost transition acknowledgement');
+          throw new Error('lost retirement acknowledgement');
         }
         return result;
       }

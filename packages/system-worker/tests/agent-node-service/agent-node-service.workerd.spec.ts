@@ -23,6 +23,7 @@ import { getServiceVersionChain } from '../../src/ownerOperations/releaseRepoNam
 import { AgentEnrollmentWorker } from '../../src/projection/AgentEnrollmentWorker.ts';
 import { ServiceAgentVersionChain } from '../../src/ServiceAgentVersionChain/ServiceAgentVersionChain.ts';
 import { serviceAgentVersionChainNameUtils } from '../../src/ServiceAgentVersionChain/serviceAgentVersionChainName.ts';
+import { ServiceAgentVersionRepo } from '../../src/ServiceAgentVersionRepo/ServiceAgentVersionRepo.ts';
 import { serviceAgentVersionRepoNameUtils } from '../../src/ServiceAgentVersionRepo/serviceAgentVersionRepoName.ts';
 import type { ServiceChain } from '../../src/ServiceChain/ServiceChain.ts';
 import {
@@ -561,7 +562,10 @@ it('restores the 10:00 wake after a 9:59 recovery hold and admits the Service Ag
     commandName: 'expireServiceReservation',
   });
   for (const { override, code } of [
-    { override: { contractVersion: 2 }, code: 'admission-contract-not-found' },
+    {
+      override: { contractVersion: 2 },
+      code: 'command-admission-grant-invalid',
+    },
     {
       override: {
         commandName: 'changeServiceReservation',
@@ -710,10 +714,9 @@ it('keeps frozen delivery for invalid acknowledgements and acknowledges compacte
   ).toEqual({ _tag: 'Success', success: null });
   expect(
     (
-      await source().transitionAgentNodeProducer({
+      await source().activateAgentVersion({
         agentName: key.agentName,
         agentVersion: 2,
-        active: true,
       })
     ).result._tag,
   ).toBe('Success');
@@ -1120,8 +1123,6 @@ it('persists initialization failure, pauses alarms, and retries through System i
   expect(
     (await env.SYSTEM_REPO.getByName('system').initialize()).result,
   ).toMatchObject({ _tag: 'Success' });
-  expect((await state()).initialization?.status).toBe('initializing');
-  await finishScheduledInitialization();
   expect((await state()).initialization?.status).toBe('ready');
   expect((await state()).wakes.map(wake => wake.resourceId)).toEqual(['arv_1']);
 }, 20000);
@@ -1283,13 +1284,16 @@ it.each(['replace', 'remove'] as const)(
     };
     const reconcile = async () => {
       await evictDurableObject(node());
-      expect((await systemRepo.initialize()).result).toMatchObject({
+      const result = await systemRepo.initialize();
+      expect(result.result).toMatchObject({
         _tag: 'Success',
-        success: [],
+        success: selector.fail
+          ? [expect.stringContaining('service-expiry')]
+          : [],
       });
-      if (registry['service-expiry']) {
-        expect((await state()).initialization?.status).toBe('initializing');
-        await finishScheduledInitialization();
+      if (registry['service-expiry'] && !selector.fail) {
+        expect((await state()).initialization?.status).toBe('ready');
+        await node().onAlarm();
       }
     };
     await change('arv_1', now + 1000);
@@ -1310,6 +1314,7 @@ it.each(['replace', 'remove'] as const)(
         Reflect.deleteProperty(registry, 'service-expiry');
       } else {
         Reflect.set(declaration, 'active', 2);
+        Reflect.deleteProperty(declaration.releases, 1);
       }
       const binding =
         transition === 'remove'
@@ -1335,6 +1340,18 @@ it.each(['replace', 'remove'] as const)(
       await clearRootInputs('admission');
       selector.fail = transition === 'replace';
       await reconcile();
+      if (transition === 'remove') {
+        expect(
+          (await source().admitFromServiceAgentNode(old)).result,
+        ).toMatchObject({
+          _tag: 'Failure',
+          failure: { code: 'agent-node-producer-version-conflict' },
+        });
+        expect((await node().initialize(false, null, 1)).result._tag).toBe(
+          'Success',
+        );
+        await clearRootInputs('admission');
+      }
       expect((await state()).pending).toEqual([]);
       expect(await readRootInputs<IAdmission>('admission')).toEqual([]);
       if (transition === 'remove') {
@@ -1393,25 +1410,16 @@ it.each(['replace', 'remove'] as const)(
       const fresh = await firstAdmission();
       expect(fresh).toMatchObject({ pushIndex: 1 });
       expect(fresh.command.agentVersion).toBe(2);
-      for (const active of [true, false]) {
-        expect(
-          (
-            await source().transitionAgentNodeProducer({
-              agentName: 'service-expiry',
-              agentVersion: 1,
-              active,
-            })
-          ).result._tag,
-        ).toBe(active ? 'Failure' : 'Success');
-      }
+      const stale = { agentName: 'service-expiry', agentVersion: 1 };
+      expect((await source().activateAgentVersion(stale)).result._tag).toBe(
+        'Failure',
+      );
+      expect((await source().retireAgentVersion(stale)).result._tag).toBe(
+        'Success',
+      );
       expect(
-        (
-          await source().transitionAgentNodeProducer({
-            agentName: 'service-expiry',
-            agentVersion: 2,
-            active: true,
-          })
-        ).result._tag,
+        (await source().activateAgentVersion({ ...stale, agentVersion: 2 }))
+          .result._tag,
       ).toBe('Success');
       expect(
         (await source().admitFromServiceAgentNode(fresh)).result,
@@ -1422,6 +1430,192 @@ it.each(['replace', 'remove'] as const)(
       expect((await state()).pending).toEqual([]);
     } finally {
       Reflect.set(registry, 'service-expiry', declaration);
+      Reflect.set(declaration.releases, 1, agent);
+      Reflect.set(declaration, 'active', 1);
+    }
+  },
+  20000,
+);
+
+it.each(['activate', 'remove'] as const)(
+  'preserves the exact accepted grant until the Chain can %s the replacement',
+  async action => {
+    const registry = system.serviceAgents['agent-reservations'];
+    const declaration = registry['service-expiry'];
+    const catalog = env.SYSTEM_REPO.getByName('system');
+    const fixture = env.AGENT_TEST_SYSTEM_REPO.getByName('system');
+    const accept = async () =>
+      expect(
+        (await fixture.acceptFixtureSystemSpec(makeSystemSpec({ system })))
+          .result._tag,
+      ).toBe('Success');
+    const old: IAdmission = {
+      source: {
+        systemId: ownerKey.systemId,
+        serviceName: ownerKey.serviceName,
+        agentName: 'service-expiry',
+      },
+      pushIndex: 1,
+      command: {
+        kind: 'agent',
+        agentName: 'service-expiry',
+        agentVersion: 1,
+        serviceName: ownerKey.serviceName,
+        serviceVersion: 1,
+        contractVersion: 1,
+        commandName: 'expireServiceReservation',
+        payload: JSON.stringify({ reservationId: 'arv_1' }),
+      },
+    };
+    await initialize();
+    Reflect.set(declaration, 'active', 2);
+    Reflect.deleteProperty(declaration.releases, 1);
+    try {
+      await accept();
+      await evictDurableObject(node());
+      const hold = rootControl + 'hold-capture';
+      const paused = rootControl + 'capture-paused';
+      await env.BUCKET.put(hold, '');
+      const capture = vi
+        .spyOn(ServiceAgentVersionRepo.prototype, 'getNodeSnapshot')
+        .mockImplementation(async () => {
+          await env.BUCKET.put(paused, '');
+          while (await env.BUCKET.head(hold)) {
+            await new Promise(resolve => setTimeout(resolve, 20));
+          }
+          throw new Error('snapshot interrupted');
+        });
+      const interrupted = () =>
+        catalog.initialize().then(
+          reply => reply.result._tag === 'Failure',
+          () => true,
+        );
+      let completed = false;
+      const installing = interrupted().finally(() => {
+        completed = true;
+      });
+      try {
+        await expect
+          .poll(async () => !!(await env.BUCKET.head(paused)))
+          .toBe(true);
+        expect(completed).toBe(false);
+        // V1's retained grant permits expiry only, even though the owner also exposes changes.
+        expect(
+          (
+            await source().admitFromServiceAgentNode({
+              ...old,
+              command: {
+                ...old.command,
+                commandName: 'changeServiceReservation',
+                payload: JSON.stringify({
+                  reservationId: 'arv_1',
+                  expiresAt: now,
+                  action: 'update',
+                }),
+              },
+            })
+          ).result,
+        ).toMatchObject({
+          _tag: 'Failure',
+          failure: { code: 'command-admission-grant-invalid' },
+        });
+        expect(
+          (await source().admitFromServiceAgentNode(old)).result._tag,
+        ).toBe('Success');
+      } finally {
+        await env.BUCKET.delete(hold);
+      }
+      expect(await installing).toBe(true);
+      capture.mockRestore();
+      const original = (await source().getServiceCommand({ serviceIndex: 1 }))
+        .result;
+      if (original._tag === 'Failure' || !original.success) {
+        expect.fail('Missing admitted v1 command');
+      }
+      const originalId = original.success.id;
+      if (action === 'remove') {
+        Reflect.deleteProperty(registry, 'service-expiry');
+        await accept();
+        expect((await catalog.initialize()).result).toMatchObject({
+          _tag: 'Success',
+          success: [],
+        });
+        expect(
+          (
+            await source().activateAgentVersion({
+              agentName: 'service-expiry',
+              agentVersion: 2,
+            })
+          ).result._tag,
+        ).toBe('Failure');
+        expect(
+          (await source().admitFromServiceAgentNode(old)).result,
+        ).toMatchObject({
+          _tag: 'Failure',
+          failure: { code: 'agent-node-producer-version-conflict' },
+        });
+        return;
+      }
+      const fault = rootControl + 'lose-activation-reply';
+      await env.BUCKET.put(fault, '');
+      expect(await interrupted()).toBe(true);
+      expect((await state()).initialization?.status).toBe('initializing');
+      expect((await state()).wakes).toEqual([]);
+      const first = {
+        ...old,
+        command: { ...old.command, agentVersion: 2 },
+      };
+      expect(
+        (await source().admitFromServiceAgentNode(first)).result._tag,
+      ).toBe('Success');
+      for (const pushIndex of [1, 2]) {
+        expect(
+          (await source().admitFromServiceAgentNode({ ...old, pushIndex }))
+            .result,
+        ).toMatchObject({
+          _tag: 'Failure',
+          failure: { code: 'agent-node-producer-version-conflict' },
+        });
+      }
+      await env.BUCKET.delete(fault);
+      await evictDurableObject(node());
+      const recapture = vi.spyOn(
+        ServiceAgentVersionRepo.prototype,
+        'getNodeSnapshot',
+      );
+      expect((await catalog.initialize()).result).toMatchObject({
+        _tag: 'Success',
+        success: [],
+      });
+      expect(recapture).not.toHaveBeenCalled();
+      const second = { ...first, pushIndex: 2 };
+      for (let attempt = 0; attempt < 2; attempt++) {
+        expect(
+          (await source().admitFromServiceAgentNode(second)).result,
+        ).toMatchObject({
+          _tag: 'Success',
+          success: { acknowledgedPushIndex: 2 },
+        });
+      }
+      for (const [index, command] of [
+        { agentVersion: 1, pushIndex: 1, id: originalId },
+        { agentVersion: 2, pushIndex: 1 },
+        { agentVersion: 2, pushIndex: 2 },
+      ].entries()) {
+        const serviceIndex = index + 1;
+        expect(
+          (await source().getServiceCommand({ serviceIndex })).result,
+        ).toMatchObject({
+          _tag: 'Success',
+          success: { serviceIndex, ...command },
+        });
+      }
+      expect(
+        (await source().getServiceCommand({ serviceIndex: 4 })).result,
+      ).toMatchObject({ _tag: 'Success', success: null });
+    } finally {
+      Reflect.set(registry, 'service-expiry', declaration);
+      Reflect.set(declaration.releases, 1, agent);
       Reflect.set(declaration, 'active', 1);
     }
   },

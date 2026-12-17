@@ -10,7 +10,10 @@ export class ServiceAgentVersionRepos extends Context.Service<
     getRepo: (
       props: Parameters<typeof ServiceAgentVersionRepo.getRepo>[0],
     ) => Effect.Effect<
-      Pick<ServiceAgentVersionRepo, 'getRepoTableRows' | 'getNodeSnapshot'>,
+      Pick<
+        ServiceAgentVersionRepo,
+        'getRepoTableRows' | 'getNodeSnapshot' | 'finishEnrollment'
+      >,
       Effect.Error<ReturnType<typeof ServiceAgentVersionRepo.getRepo>>
     >;
   }

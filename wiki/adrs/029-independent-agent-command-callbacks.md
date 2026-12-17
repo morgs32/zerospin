@@ -60,12 +60,23 @@ replacing it permanently retires that version. A later selection for the same
 Agent must exceed every previously selected version. Declaring an inactive
 version leaves it available for future selection.
 
-Each AggregateChain or ServiceChain admits pushes from its locally installed
-`agentVersion` until its producer transition commits. An earlier version may
-still append after registration and before that transition. The Chain checks
-the installed version even on a covered retry. A fresh append advances
-`pushIndex` in the same transaction. Replacement and removal preserve previously
-admitted commands. Retrying an older transition cannot reopen the old sequence.
+**Activation amendment (2026-12-03).** [MOR-578](https://linear.app/morganatwork/issue/MOR-578)
+separates catalog selection from command admission. Each installing Agent Node
+commits its selected resources, checkpoint and derived wake schedule before
+calling `activateAgentVersion` on its AggregateChain or ServiceChain. Until that
+Chain commits activation, a valid in-flight push can still use the predecessor’s
+exact accepted grant, even if its declaration was omitted. The owner release
+must still support the contract. After activation even a covered retry from
+the predecessor fails. First admission assigns the canonical command ID and
+advances the producer checkpoint atomically. Repeating activation preserves progress.
+
+Each Chain switches independently. Deployment waits for activation acknowledgements
+from every affected Chain, including registered Aggregates with no previous Node.
+With no successor, SystemRepo calls `retireAgentVersion` for the last selection.
+That transaction fences earlier versions and prevents a delayed installation
+from reopening admission. Previously admitted commands retain their execution
+and replay paths. Cleanup of the exact former subscription can finish after
+promotion.
 
 Failed installation persists an error and pauses callbacks. Explicit
 `zerospin dev` or `zerospin deploy` retries against a fresh view. Ordinary alarms
