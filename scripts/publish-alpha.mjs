@@ -150,7 +150,9 @@ async function registryState({ name, integrity: expected }) {
   return { name, exists: Boolean(published), tags: metadata['dist-tags'] };
 }
 
-function npm(args, cwd) {
+// npm checks the current project's devEngines even for an explicit tarball.
+// Keep publication outside the Bun workspace and verification in its empty project.
+function npm(args, cwd = artifacts) {
   execFileSync(
     'npm',
     [
