@@ -51,49 +51,6 @@ jobs:
     with:
       commit: ${{ matrix.commit }}
 
-  # One-time recovery of the tested alpha.19 artifacts. The original run's
-  # checks and Swift jobs passed before npm refused the workspace devEngines.
-  recover-alpha-19:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.before == '0fd0085a736fd875ab7905a2492cbdd62aba5de1'
-    runs-on: ubuntu-latest
-    environment: npm-alpha
-    concurrency:
-      group: zerospin-public-npm-alpha
-      queue: max
-    env:
-      REGISTRY: https://registry.npmjs.org/
-      RELEASE: 0fd0085a736fd875ab7905a2492cbdd62aba5de1
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 2
-          persist-credentials: false
-      - name: Use the original release with only the corrected publisher
-        run: |
-          test "$(git rev-parse HEAD^)" = "$RELEASE"
-          git diff --exit-code "$RELEASE" HEAD -- . ':!scripts/publish-alpha.mjs' ':!.github/workflows/ci.yml'
-          git switch --detach "$RELEASE"
-          git show "$GITHUB_SHA:scripts/publish-alpha.mjs" > scripts/publish-alpha.mjs
-      - uses: ./.github/actions/release-tools
-        with:
-          registry-url: ${{ env.REGISTRY }}
-      - uses: actions/download-artifact@v8
-        with:
-          github-token: ${{ github.token }}
-          run-id: '50070130084'
-          name: alpha-0fd0085a736fd875ab7905a2492cbdd62aba5de1
-          path: ${{ runner.temp }}/alpha
-      - name: Stage original tarballs
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: node scripts/publish-alpha.mjs stage "$RUNNER_TEMP/alpha" "$REGISTRY"
-      - name: Install and start the SDK and CLI
-        run: node scripts/publish-alpha.mjs verify "$RUNNER_TEMP/alpha" "$REGISTRY"
-      - name: Advance and confirm alpha tags
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: node scripts/publish-alpha.mjs promote "$RUNNER_TEMP/alpha" "$REGISTRY"
-
   # Preserve the required branch-protection check for PRs.
   required-ci:
     name: Required CI
