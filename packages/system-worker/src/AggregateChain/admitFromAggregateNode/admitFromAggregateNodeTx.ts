@@ -12,7 +12,7 @@ import * as Schema from 'effect/Schema';
 import { isNextNodePushIndex } from '../../nextNodePushIndex.js';
 import type { aggregateChainDbConfig } from '../aggregateChainDbConfig.js';
 import { appendAggregateCommand } from '../appendAggregateCommand.js';
-import { grantForSession } from '../grantForSession.js';
+import { hasCurrentSessionGrant } from '../applySessionAccessTx.js';
 import { prepareAggregateAdmission } from '../prepareAggregateAdmission.js';
 
 import {
@@ -48,11 +48,7 @@ export const admitFromAggregateNodeTx = makeTx(
     if (
       (producer?.grantId ?? undefined) !== props.grantId ||
       (props.grantId !== undefined &&
-        grantForSession(tx, {
-          actorName: command.actorName,
-          userId: String(command.claims.userId),
-          grantId: props.grantId,
-        }).endedAt !== null)
+        !hasCurrentSessionGrant(tx, command, props.grantId))
     ) {
       return yield* makeZerospinError('session-access-revoked');
     }

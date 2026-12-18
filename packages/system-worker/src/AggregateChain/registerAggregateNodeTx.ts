@@ -5,7 +5,7 @@ import { eq } from 'drizzle-orm';
 import { isEqual } from 'es-toolkit';
 
 import { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
-import { grantForSession } from './grantForSession.js';
+import { hasCurrentSessionGrant } from './applySessionAccessTx.js';
 
 /** Register a fresh producer or verify an existing producer without advancing it. */
 export const registerAggregateNodeTx = makeTx(
@@ -32,15 +32,11 @@ export const registerAggregateNodeTx = makeTx(
     claims,
     create,
   } = props;
-  if (props.grantId !== undefined) {
-    const grant = grantForSession(tx, {
-      actorName,
-      userId: String(claims.userId),
-      grantId: props.grantId,
-    });
-    if (grant.endedAt !== null) {
-      return yield* makeZerospinError('session-access-revoked');
-    }
+  if (
+    props.grantId !== undefined &&
+    !hasCurrentSessionGrant(tx, props, props.grantId)
+  ) {
+    return yield* makeZerospinError('session-access-revoked');
   }
   const table = aggregateChainDbConfig.schema.nodeProducers;
   const row = tx.select().from(table).where(eq(table.nodeId, nodeId)).get();
