@@ -20,6 +20,7 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { mapValues, omitBy } from 'es-toolkit';
 
+import { rowChanges } from '../drizzle/rowChanges.ts';
 import { sqliteEffect } from '../drizzle/sqliteEffect.ts';
 import type { IDbConfig, ITx } from '../drizzle/types.ts';
 import type { IInferAttributesSchema } from '../models/types.ts';
@@ -108,6 +109,8 @@ function applyOperationWithWrite<CONFIG extends IDbConfig, WRITE_ERROR>(
           });
     const { model, operationName, resourceId } = operation;
     const codecs = operationCodecs(model);
+    const changes = rowChanges(tx);
+    const tableName = physicalTableName ?? model.modelName;
     if (operation.modelVersion !== model.version) {
       return yield* makeZerospinError({
         code: 'operation-model-version-invalid',
@@ -140,6 +143,7 @@ function applyOperationWithWrite<CONFIG extends IDbConfig, WRITE_ERROR>(
         yield* write(() =>
           tx.delete(table).where(eq(table.id, resourceId)).run(),
         );
+        changes?.append(tableName, { before: resourceRow });
         break;
       }
       case 'create': {
@@ -171,6 +175,14 @@ function applyOperationWithWrite<CONFIG extends IDbConfig, WRITE_ERROR>(
             })
             .run(),
         );
+        changes?.append(tableName, {
+          after: {
+            id: resourceId,
+            createdAt: appliedAt,
+            updatedAt: appliedAt,
+            ...operation.body.attributes,
+          },
+        });
         break;
       }
       case 'update': {
@@ -226,6 +238,10 @@ function applyOperationWithWrite<CONFIG extends IDbConfig, WRITE_ERROR>(
             .where(eq(table.id, resourceId))
             .run(),
         );
+        changes?.append(tableName, {
+          before: resourceRow,
+          after: { ...resourceRow, ...attributes, updatedAt: appliedAt },
+        });
         break;
       }
       case 'move': {
@@ -272,6 +288,14 @@ function applyOperationWithWrite<CONFIG extends IDbConfig, WRITE_ERROR>(
             .where(eq(table.id, resourceId))
             .run(),
         );
+        changes?.append(tableName, {
+          before: resourceRow,
+          after: {
+            ...resourceRow,
+            [body.property]: body.nextId,
+            updatedAt: appliedAt,
+          },
+        });
         break;
       }
       default: {

@@ -9,6 +9,7 @@ import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 
 import { fenceTransaction } from '../fenceTransaction.ts';
+import { makeRowObservation } from '../rowChanges.ts';
 import type { IDb, IDbConfig, ITx } from '../types.ts';
 
 let inTxAlready = false;
@@ -61,8 +62,12 @@ export function makeTx(name: string) {
               throw new Error('nested-transaction-not-allowed');
             }
             try {
-              return db.transaction(nativeTx => {
-                const transaction = fenceTransaction(nativeTx);
+              const observer = makeRowObservation(db);
+              const result = db.transaction(nativeTx => {
+                const transaction = fenceTransaction(
+                  nativeTx,
+                  observer?.collect(nativeTx),
+                );
                 inTxAlready = true;
                 try {
                   const exit = runSynchronousExit(
@@ -83,6 +88,8 @@ export function makeTx(name: string) {
                   inTxAlready = false;
                 }
               });
+              observer?.publish();
+              return result;
             } catch (cause) {
               // Only the exact sentinel can turn a completed rollback into a result.
               if (cause === rollback && captured !== undefined) return captured;

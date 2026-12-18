@@ -1,6 +1,8 @@
 import * as SQLite from '@livestore/wa-sqlite';
 import SQLiteESMFactory from '@livestore/wa-sqlite/dist/wa-sqlite.mjs';
 
+import { RowChanges } from '../../rowChanges.ts';
+import type { ISqliteClient, ITableChangeListener } from '../../types.ts';
 import type { ISQLiteModuleFactory } from './waSqliteModuleFactory/waSqliteModuleFactory.ts';
 
 type ISqliteControl = { savepoint: boolean; operation: string; name: string };
@@ -39,14 +41,9 @@ function controlStatement(sql: string) {
  */
 export async function makeInMemorySQLite3(
   moduleFactory: ISQLiteModuleFactory = SQLiteESMFactory,
-): Promise<{
+): Promise<Pick<ISqliteClient, 'captureReadTables' | 'subscribeToTableChanges' | 'flushTableChanges'> & {
   sqlite3: ReturnType<typeof SQLite.Factory>;
   db: ReturnType<ReturnType<typeof SQLite.Factory>['open_v2Sync']>;
-  captureReadTables<T>(read: () => T): { result: T; tables: ReadonlySet<string> };
-  subscribeToTableChanges(
-    listener: (changedTableNames: ReadonlySet<string>) => void,
-  ): () => void;
-  flushTableChanges(restoredTableNames?: ReadonlySet<string>): void;
 }> {
   const module = await moduleFactory();
   const sqlite3 = SQLite.Factory(module);
@@ -60,9 +57,8 @@ export async function makeInMemorySQLite3(
   let preparingControls: ISqliteControl[] | undefined;
   let dropsSchemaObject = false;
   let readTables: Set<string> | undefined;
-  const tableChangeListeners = new Set<
-    (changedTableNames: ReadonlySet<string>) => void
-  >();
+  const tableChangeListeners = new Set<ITableChangeListener>();
+  let pendingChanges = new RowChanges();
   let didCommit = false;
   let isFlushing = false;
 
@@ -219,7 +215,8 @@ export async function makeInMemorySQLite3(
         tableChangeListeners.delete(listener);
       };
     },
-    flushTableChanges(restoredTableNames) {
+    flushTableChanges(restoredTableNames, changes) {
+      if (changes) pendingChanges.merge(changes);
       for (const name of restoredTableNames ?? []) committedTableNames.add(name);
       if (isFlushing || sqlite3.get_autocommit(db) === 0) return;
       settleCommit();
@@ -227,14 +224,20 @@ export async function makeInMemorySQLite3(
       const previousReadTables = readTables;
       readTables = undefined;
       try {
-        while (committedTableNames.size > 0 && sqlite3.get_autocommit(db) !== 0) {
+        while (sqlite3.get_autocommit(db) !== 0) {
+          if (!committedTableNames.size) {
+            pendingChanges.clear();
+            break;
+          }
           const names = new Set(committedTableNames);
           committedTableNames.clear();
+          const rows = pendingChanges;
+          pendingChanges = new RowChanges();
           // A listener's write queues the next batch, after every listener sees this one.
           for (const listener of [...tableChangeListeners]) {
             if (!tableChangeListeners.has(listener)) continue;
             try {
-              listener(names);
+              listener(names, rows);
             } catch (cause) {
               console.error('SQLite committed-table observer threw', cause);
             }

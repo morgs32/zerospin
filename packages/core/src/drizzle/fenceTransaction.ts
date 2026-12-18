@@ -1,3 +1,5 @@
+import { RowChanges, transactionRows } from './rowChanges.ts';
+
 const queryMethods = [
   'getSQL',
   'prepare',
@@ -20,7 +22,10 @@ const queryMethods = [
 ];
 
 /** Restrict transaction-owned query builders to the native SQL callback's lifetime. */
-export function fenceTransaction<TX extends object>(transaction: TX) {
+export function fenceTransaction<TX extends object>(
+  transaction: TX,
+  changes?: RowChanges,
+) {
   let open = true;
   const proxies = new WeakMap<object, object>();
   const wrap = (value: unknown, queryRecord = false): unknown => {
@@ -46,12 +51,28 @@ export function fenceTransaction<TX extends object>(transaction: TX) {
   };
   const handler: ProxyHandler<object> = {
     get(source, key) {
+      if (key === transactionRows && changes) return changes;
       const member: unknown = Reflect.get(source, key, source);
       if (typeof member !== 'function') return wrap(member, key === 'query');
       return (...args: unknown[]) => {
         if (!open) throw new Error('transaction-handle-closed');
         if (key === 'transaction' && typeof args[0] === 'function') {
           const callback = args[0];
+          if (changes) {
+            // Durable SQLite nests transactionSync. Promote rows only on release.
+            const child = new RowChanges();
+            args[0] = (nested: object) => {
+              const savepoint = fenceTransaction(nested, child);
+              try {
+                return Reflect.apply(callback, undefined, [savepoint.tx]);
+              } finally {
+                savepoint.close();
+              }
+            };
+            const result = Reflect.apply(member, source, args);
+            changes.merge(child);
+            return wrap(result);
+          }
           args[0] = (nested: unknown) =>
             Reflect.apply(callback, undefined, [wrap(nested)]);
         }

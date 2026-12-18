@@ -87,10 +87,10 @@ export function useLiveQuery<MODELS extends IAnyModels, KEY, A, E>(
             }),
       );
     }
-    const readDb = makeContractReadDb({ db, models });
     return makeLiveQuery({
       client: db.$client,
-      read: () => {
+      read: dependencies => {
+        const readDb = makeContractReadDb({ db, models, dependencies });
         const program =
           'key' in props ? props.query(readDb, props.key) : props.query(readDb);
         const exit = runSynchronousExit(program, Effect.runSyncExit);

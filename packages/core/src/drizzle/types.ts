@@ -1,9 +1,9 @@
 import type {
   IAnyDrizzleSchemas,
-  IReference,
-  INullPart,
   IAnyTables,
   IDrizzleSchema,
+  INullPart,
+  IReference,
 } from '@zerospin/shapes';
 import type { AnyRelations, Many, One } from 'drizzle-orm';
 import type { SQLiteAsyncDatabase } from 'drizzle-orm/sqlite-core/async/db';
@@ -12,11 +12,14 @@ import type { Brand } from 'effect';
 import type { UnionToIntersection } from 'type-fest';
 
 import type { IAnyModels, IModel } from '../models/types.ts';
+import type { IRowChanges } from './rowChanges.ts';
 import type { ISqliteQueries } from './SqliteRelationalQueryBuilder.ts';
 import type { IBoundDatabaseDefinition } from './definition/bindDatabaseDefinition.ts';
 import type { ISqliteTableDefinition } from './definition/compileSqliteTableDefinition.ts';
 
 export type ISqliteStatementParameter = number | string | Uint8Array | bigint | null;
+
+export type ITableChangeListener = (names: ReadonlySet<string>, changes?: IRowChanges) => void;
 
 /** Synchronous SQLite C API boundary shared by native and browser engines. */
 export type ISqliteClient = {
@@ -34,8 +37,8 @@ export type ISqliteClient = {
   };
   /** Execute one synchronous read and collect its physical SQLite dependencies. */
   captureReadTables<T>(read: () => T): { result: T; tables: ReadonlySet<string> };
-  subscribeToTableChanges(listener: (names: ReadonlySet<string>) => void): () => void;
-  flushTableChanges(restoredTableNames?: ReadonlySet<string>): void;
+  subscribeToTableChanges(listener: ITableChangeListener): () => void;
+  flushTableChanges(restoredTableNames?: ReadonlySet<string>, changes?: IRowChanges): void;
 };
 
 export type ISqliteRunResult = {

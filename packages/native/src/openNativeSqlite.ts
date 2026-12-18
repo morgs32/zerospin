@@ -1,4 +1,8 @@
-import type { ISqliteClient } from '@zerospin/core/drizzle/types';
+import { RowChanges } from '@zerospin/core/drizzle/rowChanges';
+import type {
+  ISqliteClient,
+  ITableChangeListener,
+} from '@zerospin/core/drizzle/types';
 import * as Schema from 'effect/Schema';
 
 declare const __zerospinSQLite: (request: Record<string, unknown>) => unknown;
@@ -35,7 +39,8 @@ export function openNativeSqlite(
   const tableResult = Schema.decodeUnknownSync(
     Schema.Struct({ tables: Schema.Array(Schema.String) }),
   );
-  const listeners = new Set<(tables: ReadonlySet<string>) => void>();
+  const listeners = new Set<ITableChangeListener>();
+  let pendingChanges = new RowChanges();
   return {
     db,
     sqlite3: {
@@ -114,7 +119,8 @@ export function openNativeSqlite(
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    flushTableChanges(restored) {
+    flushTableChanges(restored, changes) {
+      if (changes) pendingChanges.merge(changes);
       for (const name of restored ?? []) pendingRestoredNames.add(name);
       if (isFlushing) return;
       isFlushing = true;
@@ -127,6 +133,8 @@ export function openNativeSqlite(
           if (committedNames === null) return;
           const names = new Set([...committedNames, ...pendingRestoredNames]);
           pendingRestoredNames.clear();
+          const rows = pendingChanges;
+          pendingChanges = new RowChanges();
           if (names.size === 0) return;
           const previous = readTables;
           readTables = undefined;
@@ -134,7 +142,7 @@ export function openNativeSqlite(
             for (const listener of [...listeners]) {
               if (!listeners.has(listener)) continue;
               try {
-                listener(names);
+                listener(names, rows);
               } catch (cause) {
                 console.error('Native SQLite observer failed', cause);
               }

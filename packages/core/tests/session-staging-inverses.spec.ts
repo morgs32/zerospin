@@ -12,6 +12,10 @@ import { makeInitializedAggregateSession } from '@zerospin/core/aggregateSession
 import { stageAggregateSessionCommand } from '@zerospin/core/aggregateSession/stageCommand/stageAggregateSessionCommand';
 import { stageAggregateSessionCommandTx } from '@zerospin/core/aggregateSession/stageCommand/stageAggregateSessionCommandTx/stageAggregateSessionCommandTx';
 import type { IAggregateCommandSession } from '@zerospin/core/aggregateSession/types';
+import {
+  applyDeferredOperationTx,
+  applyOperationTx,
+} from '@zerospin/core/contracts/applyOperationTx';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
 import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
@@ -28,11 +32,17 @@ import { makeInMemorySQLite3 } from '@zerospin/core/drizzle/make/makeInMemorySQL
 import { makeSqliteDrizzle } from '@zerospin/core/drizzle/make/makeSqliteDrizzle';
 import { makeTx, rehearse } from '@zerospin/core/drizzle/make/makeTx';
 import { provisionDb } from '@zerospin/core/drizzle/provisionDb/provisionDb';
+import {
+  subscribeToRowChanges,
+  type IRowChanges,
+} from '@zerospin/core/drizzle/rowChanges';
+import { withSavepoint } from '@zerospin/core/drizzle/withSavepoint';
 import { applyInverseOperationTx } from '@zerospin/core/models/applyInverseOperationTx';
 import { defineModel } from '@zerospin/core/models/defineModel';
 import { encodeRowAsResource } from '@zerospin/core/models/encodeRowAsResource';
 import { makeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
 import { modelRef } from '@zerospin/core/models/modelRef';
+import { makePredicateDependencies } from '@zerospin/core/models/reads/predicateDependencies';
 import { defineService } from '@zerospin/core/service/defineService';
 import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
 import type { IServiceNodeCommand } from '@zerospin/core/ServiceNode/types';
@@ -126,6 +136,88 @@ const originalEntry = {
   details: { labels: ['first', '雪'], enabled: true },
 };
 const genesisHash = '0'.repeat(64);
+
+it.effect(
+  'matches only committed operations and widens ranges and relations to their models',
+  () =>
+    Effect.gen(function* () {
+      const { db } = yield* openTestDb(models);
+      const missing = makePredicateDependencies();
+      const range = makePredicateDependencies();
+      const relation = makePredicateDependencies();
+      yield* Effect.exit(
+        makeContractReadDb({
+          db,
+          models,
+          dependencies: missing,
+        }).findFirstOrThrow(folderV1, { where: { label: 'Bob' } }),
+      );
+      yield* makeContractReadDb({ db, models, dependencies: range }).findMany(
+        folderV1,
+        { where: { label: { gt: 'Z' } } },
+      );
+      yield* makeContractReadDb({
+        db,
+        models,
+        dependencies: relation,
+      }).findMany(entryV1, { where: { folder: false } });
+
+      const rows: IRowChanges[] = [];
+      const tables = vi.fn();
+      const stopRows = subscribeToRowChanges(db, changes => rows.push(changes));
+      const stopTables = db.$client.subscribeToTableChanges(tables);
+      const operation = {
+        model: folderV1,
+        modelVersion: 1,
+        operationName: 'create',
+        resourceId: 'fld_one',
+        body: { attributes: { label: 'Bob' } },
+      } as const;
+      const write = makeTx('commitFolder')(function* (tx, rollback: boolean) {
+        yield* Effect.exit(
+          withSavepoint({
+            tx,
+            program: ({ tx }) =>
+              Effect.gen(function* () {
+                yield* applyOperationTx({
+                  tx,
+                  operation,
+                  appliedAt: createdAt,
+                });
+                return yield* Effect.fail('rollback-to-savepoint');
+              }),
+          }),
+        );
+        yield* withSavepoint({
+          tx,
+          program: ({ tx }) =>
+            applyDeferredOperationTx({
+              tx,
+              operation: {
+                ...operation,
+                body: { attributes: { label: 'Carol' } },
+              },
+              appliedAt: createdAt,
+            }),
+        });
+        expect(rows).toHaveLength(0);
+        expect(tables).not.toHaveBeenCalled();
+        if (rollback) return yield* Effect.fail('rollback');
+      });
+      expect(Exit.isFailure(yield* Effect.exit(write(db, true)))).toBe(true);
+      yield* write(db, false);
+      stopRows();
+      stopTables();
+      expect(tables).toHaveBeenCalledTimes(1);
+      expect(rows).toHaveLength(1);
+      expect(missing.matches(rows[0]!)).toBe(false);
+      expect(
+        missing.matches(new Map([['folder', [{ after: { label: 'Bob' } }]]])),
+      ).toBe(true);
+      expect(range.matches(rows[0]!)).toBe(true);
+      expect(relation.matches(rows[0]!)).toBe(true);
+    }),
+);
 
 describe('StandaloneNode committed models and pending replay', () => {
   const oldFolder = {
