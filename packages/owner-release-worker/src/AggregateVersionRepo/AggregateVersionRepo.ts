@@ -77,6 +77,7 @@ import { makeReleaseApi } from '../makeReleaseApi.js';
 import { authorizeAggregateSession } from './authorizeAggregateSession/authorizeAggregateSession.js';
 import { awaitEvaluatedCommand } from './awaitEvaluatedCommand/awaitEvaluatedCommand.js';
 import { catchupMaterialization } from './catchupMaterialization/catchupMaterialization.js';
+import { checkSessionAccess } from './checkSessionAccess.js';
 import { executeAggregateQuery } from './executeAggregateQuery/executeAggregateQuery.js';
 import { finalizeCommandRows } from './finalizeCommand/finalizeCommandRows.js';
 import { initializeAggregatePredecessor } from './initializeAggregatePredecessor.js';
@@ -525,7 +526,26 @@ export class AggregateVersionRepo
     );
   }
 
-  /** A lagging release must catch up before its Actor can decide current access. */
+  /** Pull one fixed finalized prefix before evaluating access, without forcing pending originals. */
+  async checkSessionAccess(props: { actorName: string; userId: string }) {
+    return this.#pinnedReads.run('checkSessionAccess', () =>
+      authoredReleaseRepoRuntime.managedRuntime.runPromise(
+        catchupMaterialization({ repo: this, key: this.key }).pipe(
+          Effect.andThen(
+            checkSessionAccess({
+              ...props,
+              db: this.db,
+              aggregateRelease: this.#getRelease(),
+              aggregateId: this.key.aggregateId,
+            }),
+          ),
+          effect => makeWorkerRpcEnvelope(effect),
+        ),
+      ),
+    );
+  }
+
+  /** Authorize the session before an access check can create its grant. */
   async authorizeAggregateSession(props: {
     sessionName: string;
     claims: Readonly<Record<string, unknown>>;
@@ -538,22 +558,11 @@ export class AggregateVersionRepo
   > {
     const { sessionName, claims, aggregateSessionLock } = props;
     const actor =
-      requireAuthoredWorkerConfig().system.aggregates[this.key.aggregateName]
-        ?.releases[this.key.aggregateVersion]?.actors[
-        aggregateSessionLock.origin.actorName
-      ];
-    // Finish the captured original prefix, then pull just this release's replay.
-    // Neither call runs inside the materialization transaction or its execution queue.
-    const prepare =
-      actor?.sessionAccess === undefined
-        ? Effect.void
-        : Effect.gen({ self: this }, function* () {
-            const chain = yield* getAggregateChain({ key: this.key });
-            yield* Effect.promise(() => chain.executeCommandsThrough()).pipe(
-              Effect.flatMap(readRpcEnvelope),
-            );
-            yield* catchupMaterialization({ repo: this, key: this.key });
-          });
+      this.#getRelease().actors[aggregateSessionLock.origin.actorName];
+    // A protected authorizer can read local membership before issuing its own commands.
+    const prepare = actor?.sessionAccess
+      ? catchupMaterialization({ repo: this, key: this.key })
+      : Effect.void;
     return this.#pinnedReads.run('authorizeAggregateSession', () =>
       authoredReleaseRepoRuntime.managedRuntime.runPromise(
         prepare.pipe(
@@ -564,10 +573,7 @@ export class AggregateVersionRepo
               claims,
               aggregateSessionLock,
               db: this.db,
-              systemId: this.key.systemId,
-              aggregateId: this.key.aggregateId,
-              aggregateName: this.key.aggregateName,
-              aggregateVersion: this.key.aggregateVersion,
+              ...this.key,
             }),
           ),
           Effect.provideService(AggregateVersionChains, {

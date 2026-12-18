@@ -1,5 +1,6 @@
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { IDb, ITx } from '@zerospin/core/drizzle/types';
+import type { ISystemSpec } from '@zerospin/core/system/types';
 import { makeZerospinError } from '@zerospin/error';
 import { and, eq } from 'drizzle-orm';
 
@@ -26,6 +27,18 @@ export function readCurrentSessionGrant(
       ),
     )
     .get();
+}
+
+/** Check the registered Actor declaration even when a Node omits its grant. */
+export function matchesActorSessionAccess(
+  spec: ISystemSpec,
+  aggregateName: string,
+  { actorName, actorVersion }: { actorName: string; actorVersion: number },
+  grantId: string | undefined,
+) {
+  const actor =
+    spec.aggregates[aggregateName]?.actorVersions[actorName]?.[actorVersion];
+  return (actor?.sessionAccess !== undefined) === (grantId !== undefined);
 }
 
 export function hasCurrentSessionGrant(

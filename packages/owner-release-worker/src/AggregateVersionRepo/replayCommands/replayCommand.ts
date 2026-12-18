@@ -8,7 +8,10 @@ import {
 } from '@zerospin/error';
 import type { IAdmittedAggregateCommand } from '@zerospin/system-worker/AggregateChain/types';
 import type { IAggregateReplayAdapterRequest } from '@zerospin/system-worker/aggregateReplayAdapter/AggregateReplayAdapterRequestSchema';
-import { materializeCommandTx } from '@zerospin/system-worker/AggregateVersionRepo/materializeCommandTx';
+import {
+  materializeCommandTx,
+  wasSessionAccessRevoked,
+} from '@zerospin/system-worker/AggregateVersionRepo/materializeCommandTx';
 import { readAggregateMaterializationHead } from '@zerospin/system-worker/AggregateVersionRepo/readAggregateMaterializationHead';
 import { findExecutionContract } from '@zerospin/system-worker/AggregateVersionRepo/utils/findExecutionContract';
 import {
@@ -100,7 +103,8 @@ export const replayCommand = Effect.fn('AggregateVersionRepo.replayCommand')(
     if (
       prepareReplayPayload !== undefined &&
       retainedCommand === null &&
-      command.payload !== null
+      command.payload !== null &&
+      !wasSessionAccessRevoked(command)
     ) {
       const receivingContract = findExecutionContract(
         aggregateRelease,

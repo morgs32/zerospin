@@ -12,7 +12,10 @@ import * as Schema from 'effect/Schema';
 import { isNextNodePushIndex } from '../../nextNodePushIndex.js';
 import type { aggregateChainDbConfig } from '../aggregateChainDbConfig.js';
 import { appendAggregateCommand } from '../appendAggregateCommand.js';
-import { hasCurrentSessionGrant } from '../applySessionAccessTx.js';
+import {
+  hasCurrentSessionGrant,
+  matchesActorSessionAccess,
+} from '../applySessionAccessTx.js';
 import { prepareAggregateAdmission } from '../prepareAggregateAdmission.js';
 
 import {
@@ -46,6 +49,13 @@ export const admitFromAggregateNodeTx = makeTx(
     }
     const producer = yield* readAggregateNodeProducer(tx, command);
     if (
+      (registered !== undefined &&
+        !matchesActorSessionAccess(
+          registered,
+          key.aggregateName,
+          command,
+          props.grantId,
+        )) ||
       (producer?.grantId ?? undefined) !== props.grantId ||
       (props.grantId !== undefined &&
         !hasCurrentSessionGrant(tx, command, props.grantId))

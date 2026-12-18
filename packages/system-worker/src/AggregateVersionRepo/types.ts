@@ -82,13 +82,17 @@ export interface IAggregateVersionRepo {
   getRepoTableRows(props: {
     tableName: string;
   }): Promise<IRpcEnvelope<IRepoTableData, IZerospinErrorJson>>;
+  checkSessionAccess(props: {
+    actorName: string;
+    userId: string;
+  }): Promise<IRpcEnvelope<Date | null, IZerospinErrorJson>>;
   authorizeAggregateSession(props: {
     sessionName: string;
     claims: Readonly<Record<string, unknown>>;
     aggregateSessionLock: IAggregateSessionLock;
   }): Promise<
     IRpcEnvelope<
-      { aggregateSessionLock: IAggregateSessionLock; sessionAccess?: boolean },
+      { aggregateSessionLock: IAggregateSessionLock; sessionAccess: boolean },
       IZerospinErrorJson
     >
   >;
