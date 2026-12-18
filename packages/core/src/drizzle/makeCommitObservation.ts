@@ -1,3 +1,4 @@
+import type { IRowChanges } from './rowChanges.ts';
 import type { ISqliteClient } from './types.ts';
 
 /** Delay table-change observation until statement execution and the outer transaction settle. */
@@ -9,9 +10,9 @@ export function makeCommitObservation(client: ISqliteClient) {
     beginTransaction() {
       transactionDepth += 1;
     },
-    finishTransaction() {
+    finishTransaction(changes?: IRowChanges) {
       transactionDepth -= 1;
-      this.flushWhenSettled();
+      this.flushWhenSettled(changes);
     },
     beginExecution() {
       executionDepth += 1;
@@ -20,10 +21,10 @@ export function makeCommitObservation(client: ISqliteClient) {
       executionDepth -= 1;
       this.flushWhenSettled();
     },
-    flushWhenSettled() {
+    flushWhenSettled(changes?: IRowChanges) {
       if (transactionDepth !== 0 || executionDepth !== 0) return;
       try {
-        client.flushTableChanges();
+        client.flushTableChanges(undefined, changes);
       } catch (cause) {
         // Publication happens after SQLite settled; it cannot change its result.
         console.error('SQLite committed-table observation failed', cause);

@@ -1,12 +1,16 @@
 import { act, Component, StrictMode, useState, type ReactNode } from 'react';
 // @vitest-environment jsdom
 
+import { it } from '@effect/vitest';
 import { aggregateSessionRepoDbConfig } from '@zerospin/core/aggregateSession/aggregateSessionRepoDbConfig';
 import { makeAggregateSession } from '@zerospin/core/aggregateSession/make/makeAggregateSession';
 import { makeInitializedAggregateSession } from '@zerospin/core/aggregateSession/makeInitializedAggregateSession';
 import type { IAggregateSessionDefinition } from '@zerospin/core/aggregateSession/types';
+import { applyOperationTx } from '@zerospin/core/contracts/applyOperationTx';
+import type { IAnyOperation } from '@zerospin/core/contracts/types';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { makeSqliteDrizzle } from '@zerospin/core/drizzle/make/makeSqliteDrizzle';
+import { makeTx, rehearse } from '@zerospin/core/drizzle/make/makeTx';
 import { provisionDb } from '@zerospin/core/drizzle/provisionDb/provisionDb';
 import { MonotonicFactory } from '@zerospin/core/services/MonotonicFactory';
 import { PublishableKey } from '@zerospin/core/services/PublishableKey';
@@ -49,7 +53,7 @@ import * as Layer from 'effect/Layer';
 import * as Redacted from 'effect/Redacted';
 import * as Schema from 'effect/Schema';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, vi } from 'vitest';
 import { createStore } from 'zustand/vanilla';
 
 import { openTestDb } from '../../../tests/support/openTestDb.ts';
@@ -419,6 +423,120 @@ it('observes only the authoritative result of the exact staged command', async (
     ),
   );
 });
+
+it.effect(
+  'reruns only for committed changes entering, leaving or matching the current predicate',
+  () =>
+    Effect.gen(function* () {
+      const member = makeModelVersion(
+        defineModel({ name: 'member', abbreviation: 'mem' }),
+        {
+          version: 1,
+          attributes: { userId: primitives.text(), role: primitives.text() },
+          indexes: [],
+        },
+      );
+      const models = { member };
+      const read = vi.fn();
+
+      const { db } = yield* openTestDb(models);
+      const session = {
+        models,
+        store: createStore(() => ({
+          status: 'ready' as const,
+          failure: null,
+          initialized: { db },
+        })),
+      };
+      function Member({ userId }: { userId: string }) {
+        const { data } = useLiveQuery({
+          session,
+          key: userId,
+          query: (db, key) =>
+            Effect.gen(function* () {
+              read(key);
+              db.findMany(member); // Constructing a read alone tracks nothing.
+              const row = yield* db.findFirst(member, {
+                where: {
+                  AND: [
+                    { userId: { eq: key } },
+                    { OR: [{ role: 'admin' }, { role: 'writer' }] },
+                  ],
+                },
+              });
+              return row?.role ?? 'missing';
+            }),
+        });
+        return <p>{data}</p>;
+      }
+      const write = makeTx('changeMember')(function* (
+        tx,
+        operation: IAnyOperation,
+      ) {
+        yield* applyOperationTx({ tx, operation, appliedAt: new Date(0) });
+      });
+      const row = {
+        model: member,
+        modelVersion: 1,
+        resourceId: 'mem_one',
+      } as const;
+      const carol = {
+        ...row,
+        operationName: 'create',
+        body: { attributes: { userId: 'Carol', role: 'admin' } },
+      } as const;
+      const remove = { ...row, operationName: 'delete', body: {} } as const;
+      const commit = (operation: IAnyOperation) =>
+        Effect.promise(() =>
+          act(async () => {
+            Effect.runSync(write(db, operation));
+          }),
+        );
+      const updateBob = (role: string) =>
+        commit({
+          ...row,
+          operationName: 'update',
+          body: { attributes: { userId: 'Bob', role } },
+        });
+
+      yield* Effect.promise(() =>
+        act(async () => root.render(<Member userId="Bob" />)),
+      );
+      read.mockClear();
+      yield* rehearse(db, tx =>
+        applyOperationTx({
+          tx,
+          appliedAt: new Date(0),
+          operation: {
+            ...carol,
+            body: { attributes: { userId: 'Bob', role: 'admin' } },
+          },
+        }),
+      );
+      yield* commit(carol);
+      yield* updateBob('reader');
+      expect(read).not.toHaveBeenCalled();
+      yield* updateBob('admin');
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(container.textContent).toBe('admin');
+      yield* updateBob('reader');
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(container.textContent).toBe('missing');
+
+      yield* Effect.promise(() =>
+        act(async () => root.render(<Member userId="Carol" />)),
+      );
+      read.mockClear();
+      yield* updateBob('writer');
+      yield* commit(remove);
+      expect(read).not.toHaveBeenCalled();
+      yield* commit(carol);
+      expect(read).toHaveBeenCalledTimes(1);
+      yield* commit(remove);
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(container.textContent).toBe('missing');
+    }),
+);
 
 it('tracks the tables read for the current key and isolates a committed query failure', async () => {
   const room = makeModelVersion(

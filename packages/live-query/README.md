@@ -5,6 +5,11 @@ The returned `subscribe()` installs a committed-table listener before the catch-
 read. Its idempotent cleanup removes that listener when the final subscriber leaves.
 No listener is acquired while the query store is constructed during React render.
 
+React’s scoped `findFirst`, `findFirstOrThrow` and `findMany` Effects record equality
+predicates when executed, even on a miss. Each commit checks both the preceding
+and new row against those predicates. Ranges and relation reads watch their
+participating models. Untracked SQL reads and writes use table notifications.
+
 Browser and native SQLite drivers collect table reads through `SQLITE_READ`
 authorizer callbacks during statement preparation and automatic repreparation.
 This includes joins, subqueries, raw predicates and the underlying tables of

@@ -19,6 +19,7 @@ import {
   makeCommitObservation,
   type ICommitObservation,
 } from './makeCommitObservation.ts';
+import { RowChanges, transactionRows } from './rowChanges.ts';
 import type { ISqliteClient, ISqliteRunResult } from './types.ts';
 
 type ISqliteSessionOptions = {
@@ -113,17 +114,21 @@ export class SqliteSession<
     );
     this.run(sql.raw(`begin${config.behavior ? ` ${config.behavior}` : ''}`));
     this.observation.beginTransaction();
+    let committed = false;
 
     try {
       const result = transaction(tx);
       this.run(sql`commit`);
+      committed = true;
       return result;
     } catch (cause) {
       this.run(sql`rollback`);
       throw cause;
     } finally {
       // COMMIT or ROLLBACK settles before isolated observers can run.
-      this.observation.finishTransaction();
+      this.observation.finishTransaction(
+        committed ? tx[transactionRows] : undefined,
+      );
     }
   }
 }
@@ -132,6 +137,7 @@ export class SqliteTransaction<
   TRelations extends AnyRelations,
 > extends SQLiteAsyncTransaction<'sync', ISqliteRunResult, TRelations> {
   static override readonly [entityKind]: string = 'SqliteTransaction';
+  readonly [transactionRows] = new RowChanges();
 
   constructor(
     resultType: 'sync',
@@ -182,6 +188,7 @@ export class SqliteTransaction<
       tx.run(sql.raw(`release savepoint ${savepointName}`));
       throw cause;
     }
+    this[transactionRows].merge(tx[transactionRows]);
     return result;
   }
 }

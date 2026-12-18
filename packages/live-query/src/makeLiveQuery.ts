@@ -1,4 +1,8 @@
 import type { ISqliteClient } from '@zerospin/core/drizzle/types';
+import {
+  makePredicateDependencies,
+  type IPredicateDependencies,
+} from '@zerospin/core/models/reads/predicateDependencies';
 import { createStore } from 'zustand/vanilla';
 
 function makeQueryDiagnostic(error: unknown): Error {
@@ -10,21 +14,27 @@ function makeQueryDiagnostic(error: unknown): Error {
 /** One synchronous query store and its committed-table subscription. */
 export function makeLiveQuery<RESULT>(props: {
   client: ISqliteClient;
-  read: () => RESULT;
+  read: (dependencies: IPredicateDependencies) => RESULT;
   /** Diagnostic readers can retain their last value and retry after a relevant commit. */
   retryOnCommit?: boolean;
   onError?: (error: unknown) => void;
 }) {
   const { client, read, retryOnCommit = false, onError } = props;
-  const initialRead = client.captureReadTables(read);
-  let watchedTables = initialRead.tables;
+  const capture = () => {
+    const dependencies = makePredicateDependencies();
+    return {
+      dependencies,
+      ...client.captureReadTables(() => read(dependencies)),
+    };
+  };
+  let snapshot = capture();
   const store = createStore<{
     data: RESULT;
     error: Error | undefined;
     failure: { readonly error: unknown } | null;
     updatedAt: Date | undefined;
   }>()(() => ({
-    data: initialRead.result,
+    data: snapshot.result,
     error: undefined,
     failure: null,
     updatedAt: undefined,
@@ -52,8 +62,7 @@ export function makeLiveQuery<RESULT>(props: {
         pendingReads -= 1;
         let next: Partial<ReturnType<typeof store.getState>>;
         try {
-          const snapshot = client.captureReadTables(read);
-          watchedTables = snapshot.tables;
+          snapshot = capture();
           next = {
             data: snapshot.result,
             error: undefined,
@@ -90,10 +99,14 @@ export function makeLiveQuery<RESULT>(props: {
     subscriptions += 1;
     if (subscriptions === 1 && !failed) {
       // Install before catch-up so reentrant committed writes are queued.
-      detach = client.subscribeToTableChanges(changedTables => {
-        if (changedTables.size === 0) return;
-        if ([...watchedTables].some(name => changedTables.has(name))) {
-          runQuery();
+      detach = client.subscribeToTableChanges((tables, changes) => {
+        const { dependencies } = snapshot;
+        if (changes && dependencies.matches(changes)) return runQuery();
+        // Raw SQL readers or writes lack row detail. Keep SQLite's table fallback.
+        for (const table of tables) {
+          if (!snapshot.tables.has(table)) continue;
+          if (changes?.has(table) && dependencies.tracks(table)) continue;
+          return runQuery();
         }
       });
       runQuery();
