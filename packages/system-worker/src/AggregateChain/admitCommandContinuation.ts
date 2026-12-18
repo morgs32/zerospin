@@ -7,6 +7,7 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import type { ICommandDelivery } from '../commandOperations/makeCommandDeliveryQueue.js';
+import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import type { CommandContinuationResponseSchema } from '../ownerOperations/ownerOperationSchema.js';
 
 import { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
@@ -57,16 +58,16 @@ const admitCommandContinuationTx = makeTx(
 /** Hold a failed mapper result across a rolled-back child admission. */
 export const admitCommandContinuation = Effect.fn(
   'AggregateChain.admitCommandContinuation',
-)(function* <E, R>(
+)(function* (
   db: IDb<typeof aggregateChainDbConfig>,
   props: {
     delivery: ICommandDelivery;
     continuation: typeof CommandContinuationResponseSchema.Type;
     key: { aggregateId: string; aggregateName: string };
-    producerLease: Effect.Effect<unknown, E, R>;
+    commitWithRecovery: IRecoveryRegistry['commitWithRecovery'];
   },
 ) {
-  const { delivery, continuation, producerLease } = props;
+  const { delivery, continuation, commitWithRecovery } = props;
   if (
     continuation?.payload === null &&
     delivery.continuationFailure === undefined
@@ -86,6 +87,5 @@ export const admitCommandContinuation = Effect.fn(
       )
       .run();
   }
-  yield* producerLease;
-  yield* admitCommandContinuationTx(db, props);
+  yield* admitCommandContinuationTx(db, props).pipe(commitWithRecovery);
 });

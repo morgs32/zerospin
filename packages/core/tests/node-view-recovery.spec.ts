@@ -72,6 +72,7 @@ import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Fiber from 'effect/Fiber';
 import * as Schema from 'effect/Schema';
+import * as TestClock from 'effect/testing/TestClock';
 import { vi } from 'vitest';
 
 import { catalogSessionDefinition } from '../../../examples/shopping/src/zerospin/catalogSessionDefinition.ts';
@@ -2940,13 +2941,26 @@ describe('Session composition', () => {
         expect(yield* Effect.promise(() => retiredWaiting)).toMatchObject({
           code: 'outbox-source-replaced',
         });
+        vi.stubGlobal('navigator', { onLine: false });
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            vi.unstubAllGlobals();
+          }),
+        );
+        receive.mockRejectedValueOnce(
+          Object.assign(new Error('Offline'), { retryable: true }),
+        );
         pending = [{ ...command, sessionIndex: 4 }];
         const replacementWaiting = handoff
           .waitForRetention(4)
           .catch(error => error);
         handoff.observe();
         thirdReply.reject(new Error('Retired transport rejected'));
+        yield* Effect.promise(() => setImmediate());
+        expect(receive).toHaveBeenCalledTimes(2);
+        yield* TestClock.adjust('250 millis');
         expect(yield* Effect.promise(() => replacementWaiting)).toBeUndefined();
+        expect(receive).toHaveBeenCalledTimes(3);
         yield* handoff.dispose;
         expect(retained).toEqual([
           firstRetention,

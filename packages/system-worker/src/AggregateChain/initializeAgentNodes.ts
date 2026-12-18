@@ -3,17 +3,15 @@ import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 
 import { getAggregateAgentNodeRepo } from '../AggregateAgentNodeRepo/getAggregateAgentNodeRepo.js';
-import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 
 /** Child initialization runs from recovery after the AggregateChain constructor gate opens. */
 export const initializeAgentNodes = Effect.fn(
   'AggregateChain.initializeAgentNodes',
-)(function* (props: {
-  key: { systemId: string; aggregateId: string; aggregateName: string };
-  recoveryRegistry: Pick<IRecoveryRegistry, 'release'>;
+)(function* (key: {
+  systemId: string;
+  aggregateId: string;
+  aggregateName: string;
 }) {
-  const { key, recoveryRegistry } = props;
-
   const systemRepo = env.SYSTEM_REPO.getByName('system');
   const selections = yield* Effect.promise(() =>
     systemRepo.getSelectedAggregateAgentInstallations(key.aggregateName),
@@ -36,5 +34,4 @@ export const initializeAgentNodes = Effect.fn(
       ).pipe(Effect.flatMap(readRpcEnvelope));
     }
   }
-  yield* recoveryRegistry.release('initializeAgentNodes');
 });

@@ -107,7 +107,6 @@ export class AggregateActorVersionChain extends makeMigratableDORepo(
       yield* reconcileConnectionLocks(this.db, <T>() =>
         this.getConnections<T>(),
       );
-      yield* this.#history.archiveFanout.wake();
     });
   }
 

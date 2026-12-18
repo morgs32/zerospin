@@ -28,6 +28,7 @@ export class GameReplayWriter extends AggregateVersionRepo {
     head: unknown[];
   }) {
     const { db, schema, key } = this;
+    const { commitWithRecovery } = this.repoAlarms;
     const release = system.aggregates.game.releases[3];
     const gameRows = makeDrizzleSchemaFromTable(release.models.game.table);
     const positions = makeDrizzleSchemaFromTable(
@@ -44,6 +45,7 @@ export class GameReplayWriter extends AggregateVersionRepo {
           } = command;
           const replay = {
             row,
+            commitWithRecovery,
             aggregateRelease: release,
             key,
             mode: 'replay' as const,
@@ -117,6 +119,7 @@ export class GameReplayWriter extends AggregateVersionRepo {
         };
         const updated = yield* materializeCommandTx(db, {
           row,
+          commitWithRecovery,
           aggregateRelease: release,
           key,
           mode: 'original',

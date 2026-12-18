@@ -11,14 +11,11 @@ import type { RpcTarget } from 'cloudflare:workers';
 import type { SQL } from 'drizzle-orm';
 import type { AnySQLiteColumn } from 'drizzle-orm/sqlite-core';
 import * as Effect from 'effect/Effect';
-import * as Exit from 'effect/Exit';
 import type * as ManagedRuntime from 'effect/ManagedRuntime';
-import * as References from 'effect/References';
 import * as Schema from 'effect/Schema';
-import type * as Scope from 'effect/Scope';
-import * as Semaphore from 'effect/Semaphore';
 import { mapValues } from 'es-toolkit';
 
+import { makeDeliveryDrain } from '../makeRecoveryRegistry/makeDeliveryDrain.js';
 import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import type {
   IWorkerInvocationRunner,
@@ -58,12 +55,7 @@ export type IFanoutDeliveryQueue<
 > = RpcTarget & {
   readonly name: NAME;
   readonly _fanoutRow?: ROW;
-  /** Arm recovery and start queue-owned delivery without awaiting recipients. */
-  readonly wake: () => Effect.Effect<void>;
-  /** Lazily start an owned drain and await its captured tip without owning its cancellation. */
-  readonly drain: () => Effect.Effect<void, unknown>;
-  /** Hold a local producer across a commit shared by several queues. */
-  readonly producerLease: Effect.Effect<void, never, Scope.Scope>;
+  readonly drain: (throughIndex?: number) => Effect.Effect<void, unknown>;
   getPage(props: {
     afterIndex: number;
     maxIndex?: number;
@@ -149,6 +141,7 @@ type IFanoutDeliveryProps<
     identity: IFanoutIdentity<COLUMNS>,
     deliveredThrough: number,
   ): void;
+  readTip(): number;
   readPage(page: {
     afterIndex: number;
     maxIndex?: number;
@@ -196,6 +189,7 @@ function makeFanoutDelivery<
   const storage = makeFanoutQueueStorage(props);
   const {
     recoveryRegistry,
+    readTip,
     RpcTarget,
     managedRuntime,
     runInvocation,
@@ -213,12 +207,10 @@ function makeFanoutDelivery<
       const result = readPage(page);
       return Effect.isEffect(result) ? result : Effect.succeed(result);
     });
-  const semaphore = Semaphore.makeUnsafe(1);
-  let activeProducers = 0;
-  let producerRevision = 0;
   const deliverFanoutSubscriber = Effect.fn(function* (
     subscriber: IFanoutSubscriber<IFanoutIdentity<COLUMNS>>,
     boundary: number,
+    acknowledged: () => void,
   ): Effect.fn.Return<void, unknown, R> {
     const page = yield* getSuffix({
       afterIndex: subscriber.currentIndex,
@@ -247,100 +239,46 @@ function makeFanoutDelivery<
       receiver => Effect.sync(() => receiver[Symbol.dispose]()),
     );
     yield* storage.acknowledge(subscriber.identity, deliveredThrough);
+    acknowledged();
   });
 
   class FanoutQueue extends RpcTarget {
-    name: NAME;
     declare readonly _fanoutRow?: ROW;
-    readonly wake: IFanoutQueue['wake'];
-    readonly drain: IFanoutQueue['drain'];
-    readonly producerLease: IFanoutQueue['producerLease'] =
-      Effect.acquireRelease(
-        Effect.gen(function* () {
-          activeProducers += 1;
-          yield* recoveryRegistry.hold(name).pipe(
-            Effect.onExit(exit =>
-              Exit.isFailure(exit)
-                ? Effect.sync(() => {
-                    producerRevision += 1;
-                    activeProducers -= 1;
-                  })
-                : Effect.void,
+    readonly name = name;
+    readonly #wait = makeDeliveryDrain({
+      name,
+      recoveryRegistry,
+      managedRuntime,
+      runInvocation,
+      ...(background === undefined ? {} : { background }),
+      pending: (through = readTip()) =>
+        storage.eligible(through, new Set(), 1).length > 0,
+      deliver: (acknowledged, through, failed) =>
+        runFanoutDeliveries({
+          concurrency,
+          readTip: () =>
+            through === undefined ? readTip() : Math.min(through, readTip()),
+          eligible: storage.eligible,
+          deliver: (subscriber, boundary) =>
+            deliverFanoutSubscriber(subscriber, boundary, acknowledged).pipe(
+              Effect.tapCause(cause => Effect.sync(() => failed(cause))),
             ),
-          );
-        }),
-        () =>
-          Effect.sync(() => {
-            producerRevision += 1;
-            activeProducers -= 1;
-          }),
-      );
-
-    constructor() {
-      super();
-      this.name = name;
-      const drain = Effect.fn(`${name}.drain`)(function* () {
-        return yield* Effect.gen(function* () {
-          const revision = producerRevision;
-          yield* recoveryRegistry.hold(name);
-          const failure = yield* runFanoutDeliveries({
-            concurrency,
-            readTip: () =>
-              getSuffix({ afterIndex: 0, maxIndex: 0 }).pipe(
-                Effect.map(page => page.lastIndex),
-              ),
-            eligible: storage.eligible,
-            deliver: deliverFanoutSubscriber,
-          });
-          if (failure !== undefined) return yield* Effect.failCause(failure);
-          yield* Effect.suspend(() =>
-            activeProducers === 0 && producerRevision === revision
-              ? recoveryRegistry.release(name)
-              : recoveryRegistry.hold(name),
-          ).pipe(Effect.provideService(References.PreventSchedulerYield, true));
         }).pipe(
           Effect.scoped,
-          semaphore.withPermits(1),
-          Effect.onExit(exit =>
-            Exit.isFailure(exit) ? recoveryRegistry.hold(name) : Effect.void,
+          Effect.flatMap(failure =>
+            failure === undefined ? Effect.void : Effect.failCause(failure),
           ),
-        );
-      });
-      recoveryRegistry.register(
-        name,
-        // Configured Repo recovery dispatch already owns the invocation's capture and runtime.
-        drain(),
+        ),
+    });
+
+    readonly drain = (throughIndex?: number) =>
+      Effect.suspend(() =>
+        this.#wait(
+          throughIndex === undefined
+            ? readTip()
+            : Math.min(throughIndex, readTip()),
+        ),
       );
-      const startDrain = () => {
-        const program = drain();
-        const settled = managedRuntime.runPromiseExit(runInvocation(program));
-        // Retain a rejecting delivery Promise while awaited Effects recover the original Cause.
-        const promise = settled.then(exit =>
-          Exit.isSuccess(exit)
-            ? exit.value
-            : Effect.runSync(Effect.failCause(exit.cause)),
-        );
-        void promise.catch(() => undefined);
-        try {
-          background?.(promise);
-        } catch {
-          // A host retention failure cannot replace the scheduled delivery.
-        }
-        return settled;
-      };
-      this.wake = Effect.fn(`${name}.wake`)(function* () {
-        yield* recoveryRegistry.hold(name);
-        startDrain();
-      });
-      this.drain = () =>
-        Effect.promise(startDrain).pipe(
-          Effect.flatMap(exit =>
-            Exit.isSuccess(exit)
-              ? Effect.succeed(exit.value)
-              : Effect.failCause(exit.cause),
-          ),
-        );
-    }
 
     async getPage(pageProps: { afterIndex: number; maxIndex?: number }) {
       return managedRuntime.runPromise(
@@ -379,7 +317,7 @@ function makeFanoutDelivery<
     }
   }
 
-  return { FanoutQueue, storage, getSuffix };
+  return { FanoutQueue, storage };
 }
 
 /** An Archive subscriber is initialized by its Chain and advances on durable delivery. */
@@ -399,6 +337,7 @@ export function makeArchiveFanoutQueue<
   >,
 ): IFanoutDeliveryQueue<'archiveFanout', ROW, PAGE_ERROR> {
   const readPage = props.readPage.bind(props);
+  const readTip = props.readTip.bind(props);
   const openReceiver = props.openReceiver.bind(props);
   const acknowledge = props.acknowledge?.bind(props);
   const {
@@ -427,6 +366,7 @@ export function makeArchiveFanoutQueue<
       encodeRpcOutcome,
       ...(background === undefined ? {} : { background }),
       recoveryRegistry,
+      readTip,
       db,
       subscriberTable,
       subscriberIdentityColumns,
@@ -493,10 +433,11 @@ export function makeFanoutQueue<
   },
 ): IFanoutQueue<NAME, KEY, ROW, PAGE_ERROR> {
   const key = props.key;
+  const readTip = props.readTip.bind(props);
   const openReceiver = props.openReceiver.bind(props);
   const subscriberKeyFromIdentity = props.subscriberKeyFromIdentity.bind(props);
   const subscriberIdentityFromKey = props.subscriberIdentityFromKey.bind(props);
-  const { FanoutQueue, getSuffix, storage } = makeFanoutDelivery<
+  const { FanoutQueue, storage } = makeFanoutDelivery<
     NAME,
     COLUMNS,
     ROW,
@@ -513,6 +454,7 @@ export function makeFanoutQueue<
   });
   const {
     subscriberKeySchema,
+    recoveryRegistry,
     subscriberIdentityColumns,
     availableSubscriberIdentities,
     managedRuntime,
@@ -560,8 +502,7 @@ export function makeFanoutQueue<
   class SubscribableFanoutQueue extends FanoutQueue {
     async subscribe(subscribeProps: KEY & { currentIndex: number }) {
       // Enrollment cannot wait for a drain awaiting this receiver's activation.
-      const producerLease = this.producerLease;
-      const wake = this.wake;
+
       return managedRuntime.runPromise(
         makeFn('FanoutQueue.subscribe')(function* () {
           const subscriberKey = yield* Schema.decodeUnknownEffect(
@@ -586,24 +527,20 @@ export function makeFanoutQueue<
               prefix: 'Invalid fanout subscriber index',
             }),
           );
-          yield* producerLease;
-          yield* Effect.gen(function* () {
-            const { lastIndex } = yield* getSuffix({
-              afterIndex: 0,
-              maxIndex: 0,
-            });
-            if (currentIndex > lastIndex) {
-              return yield* Effect.fail(
-                makeZerospinError({
-                  code: 'fanout-subscriber-index-invalid',
-                  message: `Fanout subscriber index ${currentIndex} exceeds the committed source tip ${lastIndex}`,
-                }),
-              );
-            }
-            const identity = yield* getSubscriberIdentity(subscriberKey);
-            yield* storage.enroll(identity, currentIndex);
-          }).pipe(Effect.ensuring(wake().pipe(Effect.exit)));
-        })().pipe(Effect.scoped, encodeRpcOutcome),
+          const lastIndex = readTip();
+          if (currentIndex > lastIndex) {
+            return yield* Effect.fail(
+              makeZerospinError({
+                code: 'fanout-subscriber-index-invalid',
+                message: `Fanout subscriber index ${currentIndex} exceeds the committed source tip ${lastIndex}`,
+              }),
+            );
+          }
+          const identity = yield* getSubscriberIdentity(subscriberKey);
+          yield* storage
+            .enroll(identity, currentIndex)
+            .pipe(recoveryRegistry.commitWithRecovery);
+        })().pipe(encodeRpcOutcome),
       );
     }
   }

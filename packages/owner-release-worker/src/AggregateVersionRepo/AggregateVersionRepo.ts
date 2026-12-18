@@ -319,13 +319,13 @@ export class AggregateVersionRepo
           source,
         ) =>
           Effect.gen({ self: this }, function* () {
-            yield* this.#aggregateVersionChainOutbox.producerLease;
             yield* replayCommands({
               source,
               rows,
               db: this.db,
               key: this.key,
               execution: this.#execution,
+              commitWithRecovery: this.repoAlarms.commitWithRecovery,
               prepareReplayPayload: this.prepareReplayPayload,
             }).pipe(
               Effect.provideService(AggregateChains, {
@@ -334,16 +334,13 @@ export class AggregateVersionRepo
               Effect.provideService(AggregateVersionChains, {
                 getRepo: getAggregateVersionChain,
               }),
-              Effect.ensuring(
-                this.#aggregateVersionChainOutbox.wake().pipe(Effect.exit),
-              ),
             );
             const throughIndex = rows.at(-1)?.aggregateIndex;
             // AggregateChain compacts only after replay has reached the VersionChain.
             if (throughIndex !== undefined) {
               yield* this.#aggregateVersionChainOutbox.drain(throughIndex);
             }
-          }).pipe(Effect.scoped),
+          }),
       }).pipe(
         Effect.provideService(AggregateChains, {
           getRepo: getAggregateChain,
@@ -361,7 +358,7 @@ export class AggregateVersionRepo
     return Effect.runSync(Effect.failCause(exit.cause));
   }
 
-  /** Arm retained output recovery and commit the captured finalized prefix before opening. */
+  /** Commit the captured finalized prefix before opening. */
   override onRepoStartup() {
     return Effect.gen({ self: this }, function* () {
       const aggregateRelease =
@@ -371,15 +368,13 @@ export class AggregateVersionRepo
         aggregateRelease?.branchFrom !== undefined ||
         aggregateRelease?.rebuildFrom !== undefined
       ) {
-        if (aggregateRelease.rebuildFrom !== undefined) {
-          yield* this.#aggregateVersionChainOutbox.producerLease;
-        }
         yield* initializeAggregatePredecessor({
           storage: this.ctx.storage,
           db: this.db,
           key: this.key,
           aggregateRelease,
           execution: this.#execution,
+          commitWithRecovery: this.repoAlarms.commitWithRecovery,
           prepareReplayPayload: this.prepareReplayPayload,
           publishThrough: index =>
             this.#aggregateVersionChainOutbox.drain(index),
@@ -393,13 +388,7 @@ export class AggregateVersionRepo
         );
       }
       yield* catchupMaterialization({ repo: this, key: this.key });
-      yield* this.#invocations.recover;
-    }).pipe(
-      Effect.scoped,
-      Effect.ensuring(
-        this.#aggregateVersionChainOutbox.wake().pipe(Effect.exit),
-      ),
-    );
+    }).pipe(Effect.scoped);
   }
 
   readonly #finalizeCommandSubscriber: IOriginalCommandSubscriber =
@@ -411,27 +400,22 @@ export class AggregateVersionRepo
       receive: (
         rows: Parameters<typeof finalizeCommandRows>[0]['rows'],
       ): IOriginalCommandProgram =>
-        Effect.gen({ self: this }, function* () {
-          yield* this.#aggregateVersionChainOutbox.producerLease;
-          return yield* finalizeCommandRows({
-            rows,
-            db: this.db,
-            key: this.key,
-            execution: this.#execution,
-            replayThrough: index =>
-              this.replayCommandsFanoutSubscriber(this.key).catchup(index),
-          }).pipe(
-            Effect.provideService(AggregateChains, {
-              getRepo: getAggregateChain,
-            }),
-            Effect.provideService(AggregateVersionChains, {
-              getRepo: acquisition => getAggregateVersionChain(acquisition),
-            }),
-            Effect.ensuring(
-              this.#aggregateVersionChainOutbox.wake().pipe(Effect.exit),
-            ),
-          );
-        }).pipe(Effect.scoped),
+        finalizeCommandRows({
+          rows,
+          db: this.db,
+          key: this.key,
+          execution: this.#execution,
+          commitWithRecovery: this.repoAlarms.commitWithRecovery,
+          replayThrough: index =>
+            this.replayCommandsFanoutSubscriber(this.key).catchup(index),
+        }).pipe(
+          Effect.provideService(AggregateChains, {
+            getRepo: getAggregateChain,
+          }),
+          Effect.provideService(AggregateVersionChains, {
+            getRepo: getAggregateVersionChain,
+          }),
+        ),
     });
 
   get finalizeCommandSubscriber(): IOriginalCommandSubscriber {
@@ -475,7 +459,7 @@ export class AggregateVersionRepo
         if (!release) {
           return yield* makeZerospinError('aggregate-version-unsupported');
         }
-        return yield* Effect.try({
+        const page = yield* Effect.try({
           try: () => readPage(this.db, release, cursor, minimumAggregateIndex),
           catch: error =>
             ensureZerospinError({
@@ -483,6 +467,14 @@ export class AggregateVersionRepo
               error,
             }),
         });
+        // Branch import verifies this checkpoint against published history. Projection
+        // enrollment reads resources without a branch floor and can proceed immediately.
+        if (minimumAggregateIndex !== undefined && page.checkpoint !== null) {
+          yield* this.#aggregateVersionChainOutbox.drain(
+            page.checkpoint.caughtUpThrough,
+          );
+        }
+        return page;
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
     );
   }

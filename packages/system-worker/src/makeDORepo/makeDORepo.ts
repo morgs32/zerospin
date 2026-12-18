@@ -292,7 +292,9 @@ export function makeDORepo<
 
     constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
       super(ctx, env);
-      this.repoAlarms = makeRepoAlarms<SERVICES>(ctx.storage);
+      this.repoAlarms = makeRepoAlarms<SERVICES>(ctx.storage, operation => {
+        ctx.waitUntil(this.#runtime.runPromiseExit(runInvocation(operation)));
+      });
       const boundConfig = new.target[agentWorkerConfig];
       this[agentWorkerConfig] = boundConfig;
       this.#runtime =

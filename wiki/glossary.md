@@ -597,7 +597,7 @@ activation. Membership failure propagates from activation, and the next addresse
 activation retries registration.
 
 - [`registerAggregate.ts`](../packages/system-worker/src/SystemRepo/registerAggregate/registerAggregate.ts) — inserts the Aggregate identity without changing physical Repo metadata.
-- [`AggregateChain.ts`](../packages/system-worker/src/AggregateChain/AggregateChain.ts) — awaits membership registration before recovery holds and queue wakeups.
+- [`AggregateChain.ts`](../packages/system-worker/src/AggregateChain/AggregateChain.ts) — awaits Aggregate registration before enrolling releases.
 
 ## Executing Worker version
 
@@ -868,51 +868,46 @@ Delivery advances subscriber progress without deleting retained commands.
 
 ## recovery registry
 
-The concrete Repo's coordinator for named recovery procedures sharing its one
-Durable Object alarm. Construction and registration are inert.
-`recoveryHolds: Set<string>` protects queue work, including producers preparing
-uncommitted writes. `hold(name)` ensures a durable alarm about one second ahead,
-preserving an earlier alarm even for an already held name. `release(name)` removes
-the alarm only after the last hold; every alarm runs all registered procedures
-against durable state, independently of the reconstructed Set.
+Each Repo registers local pending-work checks and independent delivery operations.
+Its single physical alarm reads those checks again after eviction. Before a
+synchronous producer transaction, `repoAlarms.commitWithRecovery` calls
+`storage.setAlarm(Date.now())` under the same permit used to retire an idle
+alarm. An arm failure prevents the write. Rollback can leave an empty pass.
 
-RecoveryRegistry handles interrupted delivery and backlog recovery. It owns no
-business deadlines and is never installed alongside WakeRegistry on one Repo.
-The concrete `onAlarm(): Promise<void>` runs its registry Effect through the
-configured managed runtime and invocation wrapper once.
-
-- [`makeRecoveryRegistry.ts`](../packages/system-worker/src/makeRecoveryRegistry/makeRecoveryRegistry.ts) — owns recovery protection and independent procedure outcomes.
+- [Repo alarms](../packages/system-worker/src/makeDORepo/makeRepoAlarms.ts) protect discovery before reading durable state.
+- [Recovery registry](../packages/system-worker/src/makeRecoveryRegistry/makeRecoveryRegistry.ts) supplies delivery work independently of Agent deadlines.
 
 ## wake registry
 
-The separate alarm owner used by AggregateAgentNodeRepo and ServiceAgentNodeRepo.
-Named Agent passes supply synchronous durable next-wake readers. WakeRegistry
-establishes one-second retry protection before invoking readers or executing a
-pass, then reconciles the alarm from keyed pending wakes and pending delivery. A failed reader leaves the protection intact. Failed or
-interrupted passes retain retry protection. The Agent pass catches up and
-runs authored wake callbacks before recording commands; the registry does not
-decide business eligibility. Overdue failed work retries after one second.
+AggregateAgentNodeRepo and ServiceAgentNodeRepo register durable business
+deadlines and Agent callbacks with the same Repo alarm. The earliest deadline
+can precede the next delivery retry. The Agent Node commits wake consumption
+with any resulting commands.
 
-Concrete Repos construct either WakeRegistry or RecoveryRegistry before dependent
-fields. `makeMigratableDORepo` constructs neither; initialized alarm dispatch
-reaches the concrete `onAlarm()` once through native or PartyServer dispatch.
+- [Wake registry](../packages/system-worker/src/makeWakeRegistry/makeWakeRegistry.ts) supplies the next deadline and the registered Agent operations.
 
-- [`makeWakeRegistry.ts`](../packages/system-worker/src/makeWakeRegistry/makeWakeRegistry.ts) — schedules Agent passes from durable responsibility.
+## queue drain
 
-## queue wake and drain
+The Repo alarm starts eligible background drains with `ctx.waitUntil`.
+Each fanout or outbox queue runs one delivery at a time and checks for more
+work after success. An explicit `drain(throughIndex)` can start or join that
+work during activation. The first committed acknowledgement covering its
+prefix releases the caller. A failure reaches uncovered waiters immediately
+and remains available for one second. An interrupted waiter leaves delivery
+running. Eviction can forget the cooldown.
 
-A queue's local `wake()` Effect establishes required durable recovery and
-schedules background progress. Its completion proves neither external observation
-recording nor admitted-command execution. A local `drain(...)` Effect awaits the
-requested delivery and acknowledgement, honoring the queue's numeric bound or
-captured fanout tip. Both methods are lazy until run. Queue construction registers
-recovery without starting work. Invocation dispatch exposes `wake`;
-outbox and fanout queues also expose awaited `drain`. Fanout delivery remains
-queue-owned when a caller stops waiting. Alarm registrations retain their own
-completion semantics so delivery failures remain visible to the recovery registry.
+- [Delivery drain](../packages/system-worker/src/makeRecoveryRegistry/makeDeliveryDrain.ts) checks committed coverage before joining or returning a saved failure.
 
-- [`makeInvocationDispatch.ts`](../packages/system-worker/src/externalOperations/makeInvocationDispatch.ts) — dispatches each release’s assignments in enqueue order.
-- [`makeOutboxQueue.ts`](../packages/system-worker/src/makeOutboxQueue/makeOutboxQueue.ts), [`makeFanoutQueue.ts`](../packages/system-worker/src/makeFanoutQueue/makeFanoutQueue.ts) — separate background wake from awaited delivery.
+## recorded command checkpoint
+
+At a destination AggregateChain or ServiceChain, one row per source Chain
+records the latest admitted `(sourceIndex, operationIndex)` and its
+`destinationIndex`. Positions compare lexicographically and may skip operations.
+An equal retry recovers the canonical `id` from retained or published history
+and checks the exact frozen input. A lower position is stale and has no assignment.
+The source Chain saves `destinationOutcome` before dispatching the next
+operation to that destination across any release. Continuation recovery uses
+the saved `outcome` independently.
 
 ## command chain
 
@@ -1147,15 +1142,17 @@ available finalized prefix from its first page and commits through that fixed
 position. Source Chains retain authored release enrollment; VersionRepos use
 `.catchup()`, while dynamic actor/agent projections catch up and enroll with
 `.subscribe()`. A checkpoint ahead of the finalized prefix succeeds unchanged.
-Recovery for pending publication/fanout and external work is armed independently,
-including when no new replay is needed. Startup does not execute pending originals
-or await outgoing delivery; interrupted replay resumes from committed progress.
+Each producer arms recovery before committing pending work. After durable
+ServiceChain enrollment, SystemRepo waits for the new ServiceVersionRepo to
+finish any branch import and reach its fixed startup boundary before activation.
+Later replay can continue after activation. Interrupted replay resumes from
+committed progress.
 Ordinary snapshots, queries and authorization then read current committed state,
 without promising every earlier admitted command. Command-specific predecessor
 replay and result waits remain.
 
-- [`AggregateVersionRepo.ts`](../packages/owner-release-worker/src/AggregateVersionRepo/AggregateVersionRepo.ts) — arms complete output publication and awaits local finalized replay during activation.
-- [`ServiceVersionRepo.ts`](../packages/owner-release-worker/src/ServiceVersionRepo/ServiceVersionRepo.ts) — establishes complete output recovery and awaits the Service finalized prefix.
+- [`AggregateVersionRepo.ts`](../packages/owner-release-worker/src/AggregateVersionRepo/AggregateVersionRepo.ts) — awaits local finalized replay during activation.
+- [`ServiceVersionRepo.ts`](../packages/owner-release-worker/src/ServiceVersionRepo/ServiceVersionRepo.ts) — imports the branch before awaiting the fixed finalized prefix.
 - [`runFanoutCatchup.ts`](../packages/system-worker/src/makeFanoutSubscriber/runFanoutCatchup.ts) — fixes the first available boundary and rereads committed progress after each page.
 
 ## suffix
@@ -1928,7 +1925,7 @@ It retains no command execution or projected history.
 
 Selected changes, wake changes and the checkpoint commit together. Replacement rebuilds the selected view and schedule, abandoning outstanding deliveries. Commands already admitted remain with the owner Chain.
 
-Each Repo owns one WakeRegistry for physical alarm scheduling. Agent VersionChains
+Each Agent Node attaches its WakeRegistry to the shared Repo alarm. Agent VersionChains
 retain selected history and advance Node subscriber acknowledgement without
 deleting that history.
 
@@ -2047,7 +2044,7 @@ Each VersionRepo constructs it once, stores it as complete pending publication
 and returns it from original finalization. Its VersionChain retains that complete
 value across local `commands` and Archive ranges. Both actor and agent queues
 deliver from the same logical history without second payload tables or backfill.
-Each retains its own subscriber cursors, leases and alarms. Projection acknowledgement
+Each retains its own subscriber cursors and uses the same Repo alarm. Projection acknowledgement
 does not delete history; Archive acknowledgement permits removing covered local copies. Model members derive
 command association from parent `id`. External members derive initiating command
 from parent `id`, and their emitting release from the bound
@@ -2205,7 +2202,11 @@ Ordinary aggregate and service ingress decodes a complete page once and processe
 
 ## transport retry and durable redelivery
 
-One outbox drain retries only native Error rejections marked `retryable: true` and not `overloaded: true`. Each attempt releases its receiver before backoff. Subscriber refusals, decoded receiver refusals and malformed envelopes end the drain immediately. Pending durable rows remain until acknowledgement; a later alarm can redeliver them. Mixed Causes remain intact and are not persisted as final subscriber refusal.
+Durable Object outboxes make one transport attempt per delivery. A failure
+leaves the pending rows for the Repo alarm and pauses that queue for one second.
+Browser Session handoff retains its offline retry policy for native errors
+marked `retryable: true` unless marked `overloaded: true`. The authored external
+request Effect controls provider retries independently.
 
 ## completed authored declaration
 

@@ -99,9 +99,7 @@ export class ServiceActorVersionChain extends makeMigratableDORepo(
   }
 
   override onRepoStartup() {
-    return reconcileConnectionLocks(this.db, <T>() =>
-      this.getConnections<T>(),
-    ).pipe(Effect.andThen(this.#history.archiveFanout.wake()));
+    return reconcileConnectionLocks(this.db, <T>() => this.getConnections<T>());
   }
 
   /** Commit complete selected history before acknowledgement; sockets follow that durable append. */

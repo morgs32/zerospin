@@ -101,13 +101,17 @@ import { admitFromServiceNode } from './admitFromServiceNode/admitFromServiceNod
 import { admitRecordedServiceCommand } from './admitRecordedServiceCommand.js';
 import { admitServiceAgentCommandTx } from './admitServiceAgentCommandTx.js';
 import { compactServiceHistory } from './compactServiceHistory.js';
+import {
+  enrollServiceReleases,
+  pendingServiceBranches,
+  readServiceEnrollment,
+  reserveServiceRelease,
+  type IServiceEnrollment,
+} from './enrollServiceReleases/enrollServiceReleases.js';
 import { executeCommandsThrough } from './executeCommandsThrough/executeCommandsThrough.js';
 import { executeDirectSystemCommand } from './executeDirectSystemCommand/executeDirectSystemCommand.js';
 import { inspectWork } from './inspectWork.js';
-import {
-  enrollRegisteredServiceReleases,
-  onRepoStartup,
-} from './onRepoStartup/onRepoStartup.js';
+import { onRepoStartup } from './onRepoStartup/onRepoStartup.js';
 import { prepareRecordedServiceDelivery } from './prepareRecordedServiceDelivery.js';
 import { readPendingServiceCommand } from './readPendingServiceCommand.js';
 import { readReplayCommandsPage } from './readReplayCommandsPage.js';
@@ -260,6 +264,16 @@ export class ServiceChain
     } & Cloudflare.Env,
   ) {
     super(ctx, env);
+    this.recoveryRegistry.register(
+      'commandOperationOutbox',
+      this.#commandOperationQueue.deliver,
+      this.#commandOperationQueue.pending,
+    );
+    this.recoveryRegistry.register(
+      'externalInvocationDispatch',
+      this.#invocationDispatch.deliver,
+      this.#invocationDispatch.pending,
+    );
     // Grant only the original-command outbox access to the release's receiver.
     this.#getOriginalCommandReceiver = bindReleaseRepo(
       'SERVICE_VERSION_REPO',
@@ -275,17 +289,9 @@ export class ServiceChain
     this.recoveryRegistry.register(
       'initializeServiceBranches',
       Effect.gen({ self: this }, function* () {
-        const pending = yield* enrollRegisteredServiceReleases(
-          this.db,
-          this.key,
-          this.recoveryRegistry,
-        );
-        if (pending.length === 0) {
-          yield* this.recoveryRegistry.release('initializeServiceBranches');
-          return;
-        }
+        const pending = pendingServiceBranches(this.db).all();
         // Opening the child lets its startup resume the resource import. Child
-        // RPCs can enter this Chain while the alarm awaits startup.
+        // RPCs can enter this Chain while the background operation awaits startup.
         const outcomes = yield* Effect.forEach(
           pending,
           ({ serviceVersion }) =>
@@ -301,6 +307,7 @@ export class ServiceChain
         const failed = outcomes.find(Exit.isFailure);
         if (failed) return yield* Effect.failCause(failed.cause);
       }),
+      () => !!pendingServiceBranches(this.db).get(),
     );
   }
 
@@ -366,6 +373,9 @@ export class ServiceChain
       serviceName: Schema.String,
       serviceVersion: VersionSchema,
     }),
+    readTip: () =>
+      this.db.select().from(this.schema.finalizedPosition).get()?.lastIndex ??
+      0,
     readPage: page => this.#readReplayPage(page),
     openReceiver: (key, source) =>
       getServiceVersionRepo({ key }).pipe(
@@ -412,7 +422,8 @@ export class ServiceChain
               },
             ];
       },
-      hasPending: () => readPendingServiceCommand(this.db) !== undefined,
+      hasPending: throughIndex =>
+        readPendingServiceCommand(this.db, throughIndex) !== undefined,
       acknowledge: (
         indices,
         finalizations: readonly IEvaluatedServiceCommand[],
@@ -445,32 +456,6 @@ export class ServiceChain
         });
         return yield* Effect.promise(() => repo.executeCommandSubscriber);
       }),
-    afterAcknowledge: () =>
-      Effect.gen({ self: this }, function* () {
-        if (
-          this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY ||
-          this.env.ZEROSPIN_HOSTED_SERVICE_DISPATCH
-        ) {
-          yield* this.recoveryRegistry.hold('initializeServiceBranches');
-          yield* enrollRegisteredServiceReleases(
-            this.db,
-            this.key,
-            this.recoveryRegistry,
-          );
-        }
-        yield* this.#replayCommandsFanout.producerLease;
-        yield* this.#commandOperationQueue.producerLease;
-        yield* this.#invocationDispatch
-          .wake()
-          .pipe(
-            Effect.ensuring(
-              this.#replayCommandsFanout.wake().pipe(Effect.exit),
-            ),
-            Effect.ensuring(
-              this.#commandOperationQueue.wake().pipe(Effect.exit),
-            ),
-          );
-      }).pipe(Effect.scoped),
   });
 
   get executeCommandOutbox(): IWorkerOutboxQueue<
@@ -483,14 +468,15 @@ export class ServiceChain
   }
 
   readonly #commandOperationQueue = makeCommandDeliveryQueue({
-    managedRuntime: frameworkWorkerRuntime,
-    runInvocation: runWorkerInvocation,
-    background: promise => this.ctx.waitUntil(promise),
+    background: effect =>
+      this.ctx.waitUntil(
+        runWorkerPromise(runWorkerInvocation(effect)).catch(() => undefined),
+      ),
     db: this.db,
     source: this.key,
     admit: delivery =>
       admitRecordedCommandFromServiceChain({ source: this.key, delivery }),
-    recoveryRegistry: this.recoveryRegistry,
+    commitWithRecovery: this.repoAlarms.commitWithRecovery,
     outboxTable: this.schema.commandOperationOutbox,
     indexColumnName: 'serviceIndex',
     readPending: () => {
@@ -593,16 +579,13 @@ export class ServiceChain
           continuation,
           delivery,
           key: this.key,
-          producerLease: this.#executeCommandOutbox.producerLease,
-        }).pipe(
-          Effect.ensuring(this.#executeCommandOutbox.wake().pipe(Effect.exit)),
-        );
+          commitWithRecovery: this.repoAlarms.commitWithRecovery,
+        });
       }).pipe(Effect.scoped),
   });
 
   readonly #invocationDispatch = makeInvocationDispatch({
     db: this.db,
-    recoveryRegistry: this.recoveryRegistry,
     background: effect => this.ctx.waitUntil(runWorkerPromise(effect)),
     progress: this.schema.externalInvocationProgress,
     progressVersion: this.schema.externalInvocationProgress.serviceVersion,
@@ -671,17 +654,28 @@ export class ServiceChain
     );
   }
 
-  /** Establish the base and authored materializer before serving this activation. */
   override onRepoStartup() {
-    return Effect.gen({ self: this }, function* () {
-      yield* onRepoStartup({
-        db: this.db,
-        key: this.key,
-        recoveryRegistry: this.recoveryRegistry,
-      });
-      yield* this.#invocationDispatch.wake();
-      yield* this.#commandOperationQueue.wake();
+    return onRepoStartup({
+      db: this.db,
+      key: this.key,
+      hosted: !!(
+        this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY ||
+        this.env.ZEROSPIN_HOSTED_SERVICE_DISPATCH ||
+        readServiceEnrollment(this.ctx.storage.kv)
+      ),
+      recoveryRegistry: this.recoveryRegistry,
     });
+  }
+
+  async enrollServiceReleases(input: IServiceEnrollment) {
+    return runWorkerPromise(
+      enrollServiceReleases({
+        db: this.db,
+        kv: this.ctx.storage.kv,
+        recoveryRegistry: this.recoveryRegistry,
+        input,
+      }).pipe(makeWorkerRpcEnvelope),
+    );
   }
 
   async admitFromServiceNode(props: {
@@ -710,15 +704,13 @@ export class ServiceChain
         if (commands.length === 0) {
           return [];
         }
-        yield* this.#executeCommandOutbox.producerLease;
         return yield* admitFromServiceNode({
           commands,
           db: this.db,
           key: this.key,
           admission: this.#releaseWork.admission,
-        }).pipe(
-          Effect.ensuring(this.#executeCommandOutbox.wake().pipe(Effect.exit)),
-        );
+          commitWithRecovery: this.repoAlarms.commitWithRecovery,
+        });
       }).pipe(Effect.scoped, effect => makeWorkerRpcEnvelope(effect)),
     );
   }
@@ -774,19 +766,18 @@ export class ServiceChain
           props,
           command => this.#validateFreshCommand(command),
         );
-        yield* this.#executeCommandOutbox.producerLease;
         return yield* admitRecordedServiceCommand(
           this.db,
           {
             ...delivery,
             key: this.key,
+            commitWithRecovery: this.repoAlarms.commitWithRecovery,
           },
           registered,
         ).pipe(
           Effect.provideService(ServiceVersionChains, {
             getRepo: getServiceVersionChain,
           }),
-          Effect.ensuring(this.#executeCommandOutbox.wake().pipe(Effect.exit)),
         );
       }).pipe(Effect.scoped, effect => makeWorkerRpcEnvelope(effect)),
     );
@@ -806,19 +797,18 @@ export class ServiceChain
           props,
           command => this.#validateFreshCommand(command),
         );
-        yield* this.#executeCommandOutbox.producerLease;
         return yield* admitRecordedServiceCommand(
           this.db,
           {
             ...delivery,
             key: this.key,
+            commitWithRecovery: this.repoAlarms.commitWithRecovery,
           },
           registered,
         ).pipe(
           Effect.provideService(ServiceVersionChains, {
             getRepo: getServiceVersionChain,
           }),
-          Effect.ensuring(this.#executeCommandOutbox.wake().pipe(Effect.exit)),
         );
       }).pipe(Effect.scoped, effect => makeWorkerRpcEnvelope(effect)),
     );
@@ -896,7 +886,6 @@ export class ServiceChain
         ) {
           return yield* makeZerospinError('service-command-producer-mismatch');
         }
-        yield* this.#executeCommandOutbox.producerLease;
         const readPosition = () =>
           readActiveProducerPosition(
             this.db,
@@ -930,9 +919,7 @@ export class ServiceChain
           this.db,
           props,
           registered,
-        ).pipe(
-          Effect.ensuring(this.#executeCommandOutbox.wake().pipe(Effect.exit)),
-        );
+        ).pipe(this.repoAlarms.commitWithRecovery);
       }).pipe(Effect.scoped, effect => makeWorkerRpcEnvelope(effect)),
     );
   }
@@ -951,14 +938,25 @@ export class ServiceChain
             prefix: 'Invalid Service branch',
           }),
         );
-        // A hosted catalog can add a release while this Chain remains active.
-        yield* this.recoveryRegistry.hold('initializeServiceBranches');
-        yield* enrollRegisteredServiceReleases(
-          this.db,
-          this.key,
-          this.recoveryRegistry,
+        const spec = yield* getEmittingSystemSpec({
+          serviceName: this.key.serviceName,
           serviceVersion,
-        );
+        });
+        const branch =
+          spec.services[this.key.serviceName]?.releases[serviceVersion];
+        if (branch?.branchFrom === undefined) {
+          return yield* makeZerospinError('service-branch-predecessor-missing');
+        }
+        // An addressed release may be dormant. Reserve its suffix without changing membership.
+        yield* Effect.try({
+          try: () =>
+            this.db.transaction(tx => reserveServiceRelease(tx, branch, false)),
+          catch: error =>
+            ensureZerospinError({
+              code: 'service-replay-enrollment-failed',
+              error,
+            }),
+        }).pipe(this.repoAlarms.commitWithRecovery);
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
     );
   }
@@ -993,7 +991,6 @@ export class ServiceChain
         if (releases[serviceVersion]?.branchFrom === undefined) {
           return yield* makeZerospinError('service-branch-predecessor-missing');
         }
-        yield* this.#replayCommandsFanout.producerLease;
         yield* Effect.try({
           try: () =>
             this.db.transaction(tx =>
@@ -1007,13 +1004,12 @@ export class ServiceChain
               code: 'service-branch-acknowledgement-failed',
               error,
             }),
-        });
-        yield* this.#replayCommandsFanout.wake();
-      }).pipe(Effect.scoped, effect => makeWorkerRpcEnvelope(effect)),
+        }).pipe(this.repoAlarms.commitWithRecovery);
+      }).pipe(makeWorkerRpcEnvelope),
     );
   }
 
-  /** Allocate one fresh System invocation under the original-delivery lease. */
+  /** Arm recovery before appending the direct System command. */
   async admitDirectSystemCommand(props: {
     command: typeof DirectSystemServiceCommandSchema.Type;
   }) {
@@ -1033,8 +1029,7 @@ export class ServiceChain
         key: this.key,
         submission,
         admission: this.#releaseWork.admission,
-        producerLease: this.#executeCommandOutbox.producerLease,
-        wake: () => this.#executeCommandOutbox.wake(),
+        commitWithRecovery: this.repoAlarms.commitWithRecovery,
         readPage: page => this.#readReplayPage(page),
       }).pipe(Effect.scoped, effect => makeWorkerRpcEnvelope(effect)),
     );
@@ -1069,7 +1064,6 @@ export class ServiceChain
     input: typeof DirectSystemServiceCommandSchema.Type,
   ) {
     return Effect.gen({ self: this }, function* () {
-      yield* this.#executeCommandOutbox.producerLease;
       const command = yield* Schema.decodeUnknownEffect(
         DirectSystemServiceCommandSchema,
       )(input, { onExcessProperty: 'error' }).pipe(
@@ -1086,9 +1080,7 @@ export class ServiceChain
           key: this.key,
         },
         registered,
-      ).pipe(
-        Effect.ensuring(this.#executeCommandOutbox.wake().pipe(Effect.exit)),
-      );
+      ).pipe(this.repoAlarms.commitWithRecovery);
     }).pipe(Effect.scoped);
   }
 

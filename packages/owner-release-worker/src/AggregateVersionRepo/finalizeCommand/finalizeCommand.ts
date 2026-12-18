@@ -7,6 +7,7 @@ import { makeZerospinError } from '@zerospin/error';
 import type { IAdmittedAggregateCommand } from '@zerospin/system-worker/AggregateChain/types';
 import { materializeCommandTx } from '@zerospin/system-worker/AggregateVersionRepo/materializeCommandTx';
 import { readAggregateMaterializationHead } from '@zerospin/system-worker/AggregateVersionRepo/readAggregateMaterializationHead';
+import type { IRecoveryRegistry } from '@zerospin/system-worker/makeRecoveryRegistry/makeRecoveryRegistry';
 import type * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
@@ -38,9 +39,11 @@ export const finalizeCommand = Effect.fn(
   };
   command: IAdmittedAggregateCommand;
   execution: Semaphore.Semaphore;
+  commitWithRecovery: IRecoveryRegistry['commitWithRecovery'];
   replayThrough(index: number): ReturnType<IReplaySubscriber['catchup']>;
 }) {
-  const { db, key, command, execution, replayThrough } = props;
+  const { db, key, command, execution, commitWithRecovery, replayThrough } =
+    props;
   if (
     command.aggregateName !== key.aggregateName ||
     command.aggregateId !== key.aggregateId
@@ -102,6 +105,7 @@ export const finalizeCommand = Effect.fn(
       });
       return yield* materializeCommandTx(db, {
         row: command,
+        commitWithRecovery,
         aggregateRelease,
         key,
         mode: 'original',

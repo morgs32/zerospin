@@ -28,7 +28,10 @@ import { appendExposedCommands } from './appendExposedCommands.js';
 import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
 
 import { getCheckpoint } from './getCheckpoint.js';
-import { readAggregateAgentPage } from './readAggregateAgentPage.js';
+import {
+  readAggregateAgentPage,
+  readAggregateAgentTip,
+} from './readAggregateAgentPage.js';
 
 export class AggregateAgentVersionChain extends makeMigratableDORepo(
   DurableObject<Cloudflare.Env>,
@@ -47,9 +50,7 @@ export class AggregateAgentVersionChain extends makeMigratableDORepo(
   readonly #nodeFanout = makeAgentNodeFanout({
     RpcTarget,
     managedRuntime: this.#config.managedRuntime,
-    runInvocation: runWorkerInvocation,
     encodeRpcOutcome: makeWorkerRpcEnvelope,
-    background: promise => this.ctx.waitUntil(promise),
     db: this.db,
     key: this.key,
     recoveryRegistry: this.recoveryRegistry,
@@ -63,6 +64,7 @@ export class AggregateAgentVersionChain extends makeMigratableDORepo(
         agent.agentVersion === this.key.agentVersion
       );
     },
+    readTip: () => readAggregateAgentTip(this.db),
     readPage: page => readAggregateAgentPage(this.db, page),
     deliver: delivery =>
       Effect.gen({ self: this }, function* () {
@@ -92,17 +94,13 @@ export class AggregateAgentVersionChain extends makeMigratableDORepo(
           this.db,
           checkpoint,
           genesisDispositionChainHash(),
-        ),
+        ).pipe(this.repoAlarms.commitWithRecovery),
       ),
     );
   }
 
   get nodeFanout() {
     return this.#nodeFanout;
-  }
-
-  override onRepoStartup() {
-    return this.#nodeFanout.wake();
   }
 
   appendExposedCommands(props: {
@@ -113,13 +111,9 @@ export class AggregateAgentVersionChain extends makeMigratableDORepo(
     )[];
   }) {
     return this.#config.managedRuntime.runPromise(
-      Effect.gen({ self: this }, function* () {
-        yield* this.#nodeFanout.producerLease;
-        yield* appendExposedCommands(this.db, { ...props, key: this.key });
-      }).pipe(
-        Effect.ensuring(this.#nodeFanout.wake().pipe(Effect.exit)),
-        Effect.scoped,
-        effect => makeWorkerRpcEnvelope(effect),
+      appendExposedCommands(this.db, { ...props, key: this.key }).pipe(
+        this.repoAlarms.commitWithRecovery,
+        makeWorkerRpcEnvelope,
       ),
     );
   }

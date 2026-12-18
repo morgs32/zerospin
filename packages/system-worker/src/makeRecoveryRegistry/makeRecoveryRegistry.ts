@@ -6,31 +6,68 @@ import type { IRepoAlarms } from '../makeDORepo/makeRepoAlarms.js';
 export const makeRecoveryRegistry = <SERVICES>(
   repoAlarms: IRepoAlarms<SERVICES>,
 ) => {
-  const holds = new Set<string>();
-  const operations = new Map<string, Effect.Effect<void, unknown, SERVICES>>();
+  const deliveries = new Map<
+    string,
+    {
+      pending: () => boolean;
+      start: () => void;
+    }
+  >();
   repoAlarms.attach({
-    readNextWakeAt: () => (holds.size ? Date.now() + 1_000 : null),
-    operations: () => operations.values(),
+    readNextWakeAt() {
+      for (const delivery of deliveries.values()) {
+        if (delivery.pending()) return Date.now() + 1_000;
+      }
+      return null;
+    },
+    background() {
+      const ready = [];
+      for (const delivery of deliveries.values()) {
+        if (delivery.pending()) ready.push(delivery.start);
+      }
+      return ready;
+    },
   });
 
+  function registerDrain(
+    name: string,
+    pending: () => boolean,
+    start: () => void,
+  ) {
+    invariant(
+      !deliveries.has(name),
+      `Recovery operation already registered: ${name}`,
+    );
+    deliveries.set(name, { pending, start });
+  }
+
   return {
-    hold: Effect.fn('RecoveryRegistry.hold')(function* (name: string) {
-      holds.add(name);
-      yield* repoAlarms.reconcile(true);
-    }),
-    release: Effect.fn('RecoveryRegistry.release')(function* (name: string) {
-      holds.delete(name);
-      yield* repoAlarms.reconcile(holds.size > 0);
-    }),
+    commitWithRecovery: repoAlarms.commitWithRecovery,
+    registerDrain,
     register(
       name: string,
       operation: Effect.Effect<void, unknown, SERVICES>,
+      pending: () => boolean,
     ): void {
-      invariant(
-        !operations.has(name),
-        `Recovery operation already registered: ${name}`,
+      let live = false;
+      let retryAt = 0;
+      const run = operation.pipe(
+        Effect.onExit(exit =>
+          Effect.sync(() => {
+            live = false;
+            retryAt = exit._tag === 'Failure' ? Date.now() + 1_000 : 0;
+          }),
+        ),
       );
-      operations.set(name, operation);
+      registerDrain(
+        name,
+        () => live || pending(),
+        () => {
+          if (live || retryAt > Date.now()) return;
+          live = true;
+          repoAlarms.start(run);
+        },
+      );
     },
   };
 };

@@ -4,10 +4,9 @@ import { makeZerospinError } from '@zerospin/error';
 import { and, eq, gt, lte } from 'drizzle-orm';
 import type { AnySQLiteColumn } from 'drizzle-orm/sqlite-core';
 import * as Effect from 'effect/Effect';
-import * as Semaphore from 'effect/Semaphore';
 
 import type { aggregateChainDbConfig } from '../AggregateChain/aggregateChainDbConfig.js';
-import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
+import { makeDeliveryAttempts } from '../makeRecoveryRegistry/makeDeliveryAttempts.js';
 import type { serviceChainDbConfig } from '../ServiceChain/serviceChainDbConfig.js';
 
 import type { IEnqueueAcknowledgement } from './invocationStorage.js';
@@ -28,7 +27,6 @@ export function makeInvocationDispatch<E, R>(props: {
     row: unknown,
   ): Effect.Effect<IEnqueueAcknowledgement, E, R>;
   background(effect: Effect.Effect<void, unknown, R>): void;
-  recoveryRegistry: IRecoveryRegistry;
 }) {
   const {
     db,
@@ -36,11 +34,10 @@ export function makeInvocationDispatch<E, R>(props: {
     outbox,
     progressVersion,
     outboxVersion,
-    recoveryRegistry,
+    background,
+    enqueue,
   } = props;
-  const name = 'externalInvocationDispatch';
-  const liveReleases = new Set<number>();
-  const scheduling = Semaphore.makeUnsafe(1);
+  const attempt = makeDeliveryAttempts<number>();
   const pending = () =>
     db
       .select({ version: progressVersion })
@@ -102,28 +99,18 @@ export function makeInvocationDispatch<E, R>(props: {
           'external-invocation-assignment-missing',
         );
       }
-      const reply = yield* props.enqueue(version, row);
+      const reply = yield* enqueue(version, row);
       yield* acknowledge(db, version, next, reply.acknowledgedEnqueueIndex);
     }
   });
-  const releaseIfIdle = Effect.suspend(() =>
-    pending().limit(1).get() ? Effect.void : recoveryRegistry.release(name),
-  ).pipe(scheduling.withPermits(1));
-  const wake = Effect.fn('Chain.wakeInvocationDispatch')(function* () {
-    const releases = pending().all();
-    if (!releases.length) return yield* recoveryRegistry.release(name);
-    yield* recoveryRegistry.hold(name);
-    for (const { version } of releases) {
-      if (liveReleases.has(version)) continue;
-      liveReleases.add(version);
-      props.background(
-        deliver(version).pipe(
-          Effect.ensuring(Effect.sync(() => liveReleases.delete(version))),
-          Effect.andThen(releaseIfIdle),
-        ),
-      );
-    }
-  }, scheduling.withPermits(1));
-  recoveryRegistry.register(name, wake());
-  return { wake };
+
+  return {
+    pending: () => pending().limit(1).get() !== undefined,
+    deliver: Effect.sync(() => {
+      for (const { version } of pending().all()) {
+        const delivery = attempt(version, deliver(version));
+        if (delivery) background(delivery);
+      }
+    }),
+  };
 }

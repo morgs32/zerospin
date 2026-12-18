@@ -56,10 +56,12 @@ async function initializeActorProjection(
   );
   await repo.awaitStartup();
   await runDurableObjectAlarm(repo);
-  expect((await repo.getInitializationStatus()).result).toEqual({
-    _tag: 'Success',
-    success: { status: 'ready' },
-  });
+  await expect
+    .poll(async () => (await repo.getInitializationStatus()).result)
+    .toEqual({
+      _tag: 'Success',
+      success: { status: 'ready' },
+    });
 }
 
 it('blocks retirement through a cached Aggregate session snapshot and retains its published history after retirement', async () => {
@@ -685,14 +687,18 @@ it('compacts Aggregate commands only after acknowledged VersionChain publication
   });
   dropAvcReply.mockRestore();
   await evictDurableObject(history);
+  await evictDurableObject(avr);
   await runDurableObjectAlarm(avr);
   await source.onAlarm();
   await expect
-    .poll(async () => ({
-      replay: (await rows('replaySubscribers'))[0],
-      progress: await rows('commandProgress'),
-      local: await rows('commands'),
-    }))
+    .poll(
+      async () => ({
+        replay: (await rows('replaySubscribers'))[0],
+        progress: await rows('commandProgress'),
+        local: await rows('commands'),
+      }),
+      { timeout: 4000 },
+    )
     .toEqual({
       replay: {
         aggregateVersion: 1,
@@ -737,7 +743,7 @@ it('compacts Aggregate commands only after acknowledged VersionChain publication
     },
   });
   const progress = await rows('commandProgress');
-  const mapping = await rows('recordedCommandAdmissions');
+  const mapping = await rows('recordedCommandCheckpoints');
   expect(mapping).toEqual([
     {
       source: JSON.stringify([getInstanceSystemId(), 'dispatcher']),
@@ -758,7 +764,7 @@ it('compacts Aggregate commands only after acknowledged VersionChain publication
     failure: { code: 'aggregate-history-missing' },
   });
   expect(await rows('commandProgress')).toEqual(progress);
-  expect(await rows('recordedCommandAdmissions')).toEqual(mapping);
+  expect(await rows('recordedCommandCheckpoints')).toEqual(mapping);
   expect((await source.admitFromServiceChain(delivery)).result).toEqual(first);
   expect(
     (
@@ -797,7 +803,7 @@ it('compacts Aggregate commands only after acknowledged VersionChain publication
   const sibling = (
     await source.admitFromServiceChain({
       ...delivery,
-      position: { ...delivery.position, operationIndex: 2 },
+      position: { ...delivery.position, operationIndex: 8 },
     })
   ).result;
   if (sibling._tag === 'Failure') expect.fail(sibling.failure.message);
@@ -1035,9 +1041,7 @@ it('retains independent Aggregate actor cursors and never regresses them on enro
     history,
     async (instance, { storage }) => {
       // Enrollment reports receiver progress; pause pushes to keep this check focused on retained cursors.
-      vi.spyOn(instance.actorVersionChainFanout, 'wake').mockReturnValue(
-        Effect.void,
-      );
+      vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 86_400_000);
       expect(
         (await instance.getEvaluatedCommand({ aggregateIndex: 1 })).result,
       ).toEqual({ _tag: 'Success', success: null });
@@ -1108,9 +1112,7 @@ it('retains independent Aggregate actor cursors and never regresses them on enro
   const reconstructed = await runInDurableObject(
     history,
     async (instance, { storage }) => {
-      vi.spyOn(instance.actorVersionChainFanout, 'wake').mockReturnValue(
-        Effect.void,
-      );
+      vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 86_400_000);
       const before = instance.db
         .select()
         .from(instance.schema.actorVersionChainFanoutSubscribers)
@@ -1223,6 +1225,7 @@ it('archives Aggregate Actor public/private pairs and recovers both cursors afte
       },
     }),
   );
+  vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 86_400_000);
   // Invalid public fields cannot enter an Archive through a table codec alone.
   expect(
     (
@@ -1253,23 +1256,38 @@ it('archives Aggregate Actor public/private pairs and recovers both cursors afte
   expect(
     (await history.appendExposedCommands({ sourceKey, commands })).result._tag,
   ).toBe('Success');
-  await runDurableObjectAlarm(history);
-  await expect
-    .poll(() =>
-      runInDurableObject(history, instance => ({
-        archived: instance.db
-          .select()
-          .from(instance.schema.archiveFanoutSubscribers)
-          .get()?.acknowledgedAggregateIndex,
-        public: instance.db.select().from(instance.schema.exposedCommands).all()
-          .length,
-        private: instance.db
-          .select()
-          .from(instance.schema.commandResolutions)
-          .all().length,
-      })),
-    )
-    .toEqual({ archived: 3, public: 0, private: 0 });
+  await evictDurableObject(history);
+  const append = AggregateActorVersionArchive.prototype.appendExposedCommands;
+  let lost = false;
+  const publish = vi
+    .spyOn(AggregateActorVersionArchive.prototype, 'appendExposedCommands')
+    .mockImplementation(
+      async function (this: AggregateActorVersionArchive, props) {
+        const reply = await append.call(this, props);
+        if (!lost && reply.result._tag === 'Success') {
+          lost = true;
+          throw new Error('Lost Aggregate Actor Archive reply');
+        }
+        return reply;
+      },
+    );
+  expect(
+    (await history.getCheckpoint({ aggregateIndex: 3 })).result,
+  ).toMatchObject({ success: { aggregateIndex: 3 } });
+  expect(publish).not.toHaveBeenCalled();
+  const retained = () =>
+    runInDurableObject(history, ({ db, schema }) => ({
+      archived: db.select().from(schema.archiveFanoutSubscribers).get()
+        ?.acknowledgedAggregateIndex,
+      public: db.select().from(schema.exposedCommands).all().length,
+      private: db.select().from(schema.commandResolutions).all().length,
+    }));
+  expect(await runDurableObjectAlarm(history)).toBe(true);
+  await expect.poll(() => lost).toBe(true);
+  expect(await retained()).toEqual({ archived: 0, public: 3, private: 3 });
+  await evictDurableObject(history);
+  expect(await runDurableObjectAlarm(history)).toBe(true);
+  await expect.poll(retained).toEqual({ archived: 3, public: 0, private: 0 });
   expect(
     await runInDurableObject(history, instance =>
       instance.db.select().from(instance.schema.archives).all(),
@@ -1559,9 +1577,7 @@ it('bounds Aggregate Actor unarchived backlog while accepting exact retries at c
   expect((await history.getCheckpoint({ aggregateIndex: 0 })).result._tag).toBe(
     'Failure',
   );
-  await runInDurableObject(history, instance => {
-    vi.spyOn(instance.archiveFanout, 'wake').mockReturnValue(Effect.void);
-  });
+  vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 86_400_000);
   const commands = Array.from({ length: 65 }, (_, offset) =>
     Schema.decodeUnknownSync(Schema.toType(AggregateExposedPublicationSchema))({
       aggregateIndex: checkpoint.caughtUpThrough + offset + 1,
@@ -2159,6 +2175,7 @@ it('keeps cold Actor history available under the actual retired System while ref
         dispositionChainHash: publication.dispositionChainHash,
       },
     });
+    await runDurableObjectAlarm(history);
     await expect
       .poll(() =>
         runInDurableObject(

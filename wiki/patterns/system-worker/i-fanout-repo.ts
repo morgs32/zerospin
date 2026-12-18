@@ -30,7 +30,7 @@
  * Other owners bind their existing physical-name column as one identity field.
  * availableSubscriberIdentities applies the owner's authored release membership consistently
  * to enrollment and selection, retaining unavailable releases' rows and cursors.
- * Activation holds recovery before atomically inserting missing authored releases
+ * Enrollment arms recovery before atomically inserting missing authored releases
  * with zero acknowledged progress. AggregateChain pins pendingBranchFloor to
  * its compaction floor for a branch and holds replay to that release. Branch
  * acknowledgement sets initializationThroughIndex to the verified final-page
@@ -74,25 +74,17 @@
  * backlog. Store no suspension/failure gate and expose no manual resume. Enrollment
  * and acknowledgement advance cursors monotonically. Enrollment uses one atomic
  * local upsert outside the drain semaphore, so cold receiver activation cannot
- * deadlock against a drain waiting for that receiver. Its source-tip check and
- * upsert share a scoped producer lease; producer revisions fence empty-drain release
- * and enrollment explicitly wakes delivery even after failure or interruption.
+ * deadlock against a drain waiting for that receiver. Validate the source tip
+ * before protecting the synchronous membership transaction.
  *
- * Arm recovery before producer writes by acquiring producerLease in Effect.scoped.
- * Lease release only updates producer bookkeeping; explicitly call wake afterward.
- * Use Effect.ensuring(wake().pipe(Effect.exit)) when failed or interrupted production
- * can retain earlier commits, preserving the producer result or Cause. For one commit
- * feeding several queues, acquire all producerLease values before writing and
- * explicitly wake every affected queue afterward.
- * The active-producer count and revision prevent an empty concurrent drain from
- * releasing a producer's durable alarm hold. Release the hold only after a settled
- * drain observes no recoverable work, zero producers and a matching revision. Every
- * hold writes a durable wake-up; renew after unsuccessful drains, including when a
- * fired alarm was consumed. Source-read failure and interruption preserve their
- * Causes and durable recovery. An in-memory lease alone cannot schedule retry.
- * Construction registers lazy alarm recovery without starting work. wake returns a
- * lazy scheduling Effect; drain returns a lazy Effect awaiting queue-owned delivery.
- * Interrupting that wait does not cancel the delivery retained by the owner runtime.
+ * Complete remote checks before calling repoAlarms.commitWithRecovery. This arms
+ * one alarm under the permit shared with idle alarm retirement, then runs the
+ * local transaction. One arm covers every queue fed by that commit.
+ * Construction registers local pending checks. Only the alarm starts background
+ * delivery. Skip live drains and retry a failed queue after one second.
+ * Successful drains check for newer work. Explicit drain(throughIndex) waits for
+ * committed coverage of that prefix and can start delivery during activation.
+ * Interrupting that wait leaves delivery running under the owner runtime.
  *
  * A subscriber exposes NAME + 'Subscriber' as a prototype method returning the
  * shared makeFanoutSubscriber capability. Bind its exact source/receiver keys,
@@ -117,6 +109,6 @@
  * @bad Persist a subscriber failure or require explicit resume before retry.
  * @bad Retry a failed recipient again within the same drain when the source tip grows.
  * @bad Hold the drain semaphore while enrolling a cold receiver.
- * @bad Release recovery while a producer lease or a newer producer revision exists.
+ * @bad Clear the shared Repo alarm on completion of one queue.
  */
 export {};

@@ -11,6 +11,7 @@ import { isEqual } from 'es-toolkit';
 import { findPublishedExternalCommand } from '../externalOperations/evaluateForegroundCommand.js';
 import { externalOperationAt } from '../externalOperations/externalOperationAt.js';
 import { AggregateExternalContinuationSchema } from '../externalOperations/invocationStorage.js';
+import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { getEmittingSystemSpec } from '../ownerOperations/getEmittingSystemSpec.js';
 
 import { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
@@ -61,8 +62,8 @@ export const admitExternalContinuation = Effect.fn(
 )(function* <E, R>(
   props: IAggregateContinuationHistory<E, R> & {
     submission: IAggregateExternalContinuation;
-    producerLease: Effect.Effect<unknown, E, R>;
-    wake: () => Effect.Effect<unknown, E, R>;
+    admission: (version: number) => Effect.Effect<unknown, E, R>;
+    commitWithRecovery: IRecoveryRegistry['commitWithRecovery'];
   },
 ) {
   const { db, key } = props;
@@ -102,7 +103,9 @@ export const admitExternalContinuation = Effect.fn(
       'external-continuation-assignment-mismatch',
     );
   }
-  const grant = yield* props.producerLease.pipe(Effect.result);
+  const grant = yield* props
+    .admission(pending.aggregateVersion)
+    .pipe(Effect.result);
   if (Result.isFailure(grant)) {
     // A competing submission may have committed before retirement refused this one.
     if (readPending() === undefined) return yield* readPriorAdmission;
@@ -133,7 +136,7 @@ export const admitExternalContinuation = Effect.fn(
     );
   }
   const admitted = yield* admitExternalContinuationTx(db, submission).pipe(
-    Effect.ensuring(props.wake().pipe(Effect.exit)),
+    props.commitWithRecovery,
   );
   return admitted ?? (yield* readPriorAdmission);
 });

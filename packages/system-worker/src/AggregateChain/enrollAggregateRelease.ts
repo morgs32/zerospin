@@ -109,7 +109,6 @@ export const readAggregateEnrollment = Effect.fn(
     ),
   );
   if (!spec) return undefined;
-  yield* recoveryRegistry.hold('initializeAggregateBranches');
   yield* Effect.try({
     try: () =>
       db.transaction(tx =>
@@ -125,10 +124,6 @@ export const readAggregateEnrollment = Effect.fn(
         code: 'aggregate-replay-enrollment-failed',
         error,
       }),
-  });
-  // Recovery can finish an earlier branch while this enrollment awaits its alarm.
-  if (pendingAggregateBranches(db).get()) {
-    yield* recoveryRegistry.hold('initializeAggregateBranches');
-  }
+  }).pipe(recoveryRegistry.commitWithRecovery);
   return enrolled();
 });

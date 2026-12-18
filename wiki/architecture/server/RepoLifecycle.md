@@ -1,7 +1,16 @@
 ---
 title: Repo construction, activation and storage lifecycle
-updated: 2026-12-17
+updated: 2026-12-18
 sources:
+  - path: packages/system-worker/src/SystemRepo/registerSystemSpec/recordAgentInstallations.ts
+    sha: 14769ab1bea879efdf766b83b8a157d726272475
+    lines: 61-101
+  - path: packages/system-worker/src/SystemRepo/hostedCatalog.ts
+    sha: 6df2d5855f5e6b907aadb8f29d25395a4374b126
+    lines: 231-278
+  - path: packages/system-worker/src/ServiceChain/enrollServiceReleases/enrollServiceReleases.ts
+    sha: 321648ffc3f922fb66fd9399d2e234cc94ddb2eb
+    lines: 1-132
   - path: packages/system-worker/src/runWorkerInvocation/runWorkerInvocation.ts
     sha: 19a63143ab16acb4e6d18fd56b126fd6c17ad793
     lines: 22-70
@@ -12,7 +21,7 @@ sources:
     sha: 8ab8a309fd7e8999259ec739d335e0fdc48e185f
     lines: 18-75
   - path: packages/system-worker/src/makeDORepo/makeDORepo.ts
-    sha: 2d909cf049aef9c8f097765aaf6a836ada705dff
+    sha: e5f49275612b4ccc3da33149cfe39dd0ccf53c24
     lines: 102-350
   - path: packages/system-worker/src/SystemRepo/registerRepo/registerRepo.ts
     sha: 6c740fc8d74d059c17e6d4e3bba0d87082926d4c
@@ -21,23 +30,29 @@ sources:
     sha: 076d487b177bc5ed8e3aec57dccc1a8160925b45
     lines: 34-108
   - path: packages/system-worker/src/AggregateActorVersionRepo/AggregateActorVersionRepo.ts
-    sha: 8ca41a301698733e5ae5f84937c5b8b420b9c9f2
+    sha: 22359e4f81d4fbf6485c0f0587f9854f8d657c6c
     lines: 65-74
   - path: packages/system-worker/src/makeMigratableDORepo/makeMigratableDORepoConfig.ts
     sha: e2837cc0d6db49da3766e74f0ae75a924fd90d11
     lines: 23-90
   - path: packages/system-worker/src/SystemRepo/registerSystemSpec/registerSystemSpec.ts
-    sha: d673cb788a9cdd5d0317f8101169bbb9db690592
-    lines: 32-83
+    sha: 96e463a89175e7d5495952ec2bc3391d3ead5d4a
+    lines: 32-92
   - path: packages/system-worker/src/SystemRepo/registerSystemSpec/registerSystemSpecTx.ts
-    sha: e56dd8f3fba6f272f27ba8ceec4c5e571ca4d36b
-    lines: 82-145
+    sha: f974af7cf62daa02485deac933d46354b307de2a
+    lines: 82-155
   - path: packages/system-worker/src/SystemRepo/registerAggregate/registerAggregate.ts
     sha: 691c7bc4654a15d4c720c40b0d5e02f75bafd297
     lines: 13-19
-  - path: packages/system-worker/src/AggregateChain/onRepoStartup/onRepoStartup.ts
-    sha: af482e0a84350a02b9852c6c14e6f77bd33a4d27
-    lines: 18-40
+  - path: packages/system-worker/src/SystemRepo/initialize/initialize.ts
+    sha: d3dbefac9c8e1a5f983ee6e649846a1eb6e950c5
+    lines: 37-197
+  - path: packages/system-worker/src/SystemRepo/hostedDeployment/hostedDeployment.ts
+    sha: 8033e39960acd0add2f00984dde0485319239318
+    lines: 784-863
+  - path: packages/system-worker/src/AggregateChain/enrollAggregateReleases/enrollAggregateReleases.ts
+    sha: 4ae24cda98069ff0aef40c9ef166af1a1fb5e947
+    lines: 1-62
   - path: packages/system-worker/src/makeMigratableDORepo/migrationHistory.ts
     sha: dbb33b273a1dbd27d3f918c3b1cb7c5d5c7cdc2e
     lines: 15-81
@@ -66,17 +81,17 @@ sources:
     sha: e3da55758e19152c4892b4ba392dd372ea94ec77
     lines: 112-123
   - path: packages/system-worker/src/SystemRepo/SystemRepo.ts
-    sha: 150917a3f799a16894ef8a8c66661c73c9d2ead4
-    lines: 680-687
+    sha: a89d677471648eaf3fb15fb1846dbc2b54b02755
+    lines: 659-668
   - path: packages/system-worker/src/ServiceChain/admitExternalContinuation.ts
-    sha: 9abda9103da8f1bcf0db9d8018e6c14fa780f01b
+    sha: b9b5fa778d4761f15275f8c62d807cbd9174c989
     lines: 107-115
   - path: packages/system-worker/src/AggregateChain/admitExternalContinuation.ts
-    sha: fd77d44f8bedca629c8ff94ad4493d7ffe8f0638
+    sha: f9c1b50db2eb5fc8da9625b38e983f6f9d508c7c
     lines: 109-116
   - path: packages/system-worker/src/SystemRepo/preflightAcceptedSystemSpec.ts
-    sha: ed12e07cf0926575bbb5ad9d52d0e95428501431
-    lines: 84-112
+    sha: 5662fd8a3d2c12a18aa4046234832ddcf5e90426
+    lines: 84-117
 ---
 
 # Repo construction, activation and storage lifecycle
@@ -166,15 +181,27 @@ Production classes supply `repoType` and `system` together. The factory derives 
 - [`makeDORepo.ts:108-133`](../../../packages/system-worker/src/makeDORepo/makeDORepo.ts#L108-L133) — types the paired System registration options and standalone omission.
 - [`makeMigratableDORepoConfig.ts:60-90`](../../../packages/system-worker/src/makeMigratableDORepo/makeMigratableDORepoConfig.ts#L60-L90) — normalizes optional bootstrap/abbreviation and constructs exact physical-name parsing.
 
-The **whole SystemSpec is accepted or rejected**. `registerSystemSpec` validates portable candidate content and recomputes its hash. Its candidate may come from a different executing Cloudflare Worker version. Under the SystemRepo input gate, it compares immutable version facts against all retained snapshots. A changed selection arms the recovery alarm before one synchronous transaction retains the snapshot and owner pins, selects the current hash, records affected Agent installations and retirements and records the selected hash for owner initialization. Read-only preflight rejects unfinished Agent initialization that does not identify the current catalog. Finish that work on the serving deployment before switching. Deployment waits for [each affected Chain to acknowledge activation or removal](./AgentExecution.md#initialization-and-replacement). Submitting the same catalog again preserves its selection and requeues failed installations for later Aggregate registrations. Conflict retains no partial facts. Omitted versions remain protected by older permanent snapshots. Registration and ticket issuance check membership. Executable callbacks, codec transforms and SQL schemas are outside that metadata hash. See [SystemApi](../SystemApi.md#whole-systemspec-acceptance-and-hash-gates) and [AuthoredSystem](../AuthoredSystem.md#accepted-systemspec-hash-gates).
+The **whole SystemSpec is accepted or rejected**. `registerSystemSpec` validates portable candidate content and recomputes its hash. Its candidate may come from a different executing Cloudflare Worker version. Under the SystemRepo input gate, it compares immutable version facts against all retained snapshots. A changed selection arms the recovery alarm before one synchronous transaction retains the snapshot and owner pins, selects the current hash, records affected Agent installations and retirements and records the selected hash for owner initialization. Read-only preflight rejects incompatible pending owner initialization records and a pending hash that differs from the current catalog. Finish that work on the serving deployment before switching. Deployment waits for [each affected Chain to acknowledge activation or removal](./AgentExecution.md#initialization-and-replacement). Submitting the same catalog again or reusing verified hosted pins preserves the selection. When SystemRepo requeues a failed installation on a later Aggregate, the same transaction records `retryFailed: true` on that pending Agent installation and schedules owner initialization. A superseding catalog preserves the retry while it still selects that installation. The alarm can resume it after eviction, even if the caller never reaches `initialize()`. Conflict retains no partial facts. Omitted versions remain protected by older permanent snapshots. Registration and ticket issuance check membership. Executable callbacks, codec transforms and SQL schemas are outside that metadata hash. See [SystemApi](../SystemApi.md#whole-systemspec-acceptance-and-hash-gates) and [AuthoredSystem](../AuthoredSystem.md#accepted-systemspec-hash-gates).
 
-- [`registerSystemSpec.ts:32-83`](../../../packages/system-worker/src/SystemRepo/registerSystemSpec/registerSystemSpec.ts#L32-L83) — checks the candidate hash and handles failed installations even when the catalog is unchanged.
-- [`registerSystemSpecTx.ts:82-138`](../../../packages/system-worker/src/SystemRepo/registerSystemSpec/registerSystemSpecTx.ts#L82-L138) — checks retained declarations and records pending Agent work in the catalog transaction.
+- [`registerSystemSpec.ts:32-92`](../../../packages/system-worker/src/SystemRepo/registerSystemSpec/registerSystemSpec.ts#L32-L92) — checks the candidate hash and handles failed installations even when the catalog is unchanged.
+- [`registerSystemSpecTx.ts:82-155`](../../../packages/system-worker/src/SystemRepo/registerSystemSpec/registerSystemSpecTx.ts#L82-L155) — checks retained declarations and records pending Agent work in the catalog transaction.
 
-Physical registration can survive later schema/bootstrap/activation failure and is not proof of readiness. AggregateChain separately registers its Aggregate name/ID during owner activation, before recovery wakes. A failed membership insert leaves physical metadata and initialized storage; the next activation retries it. Catalogue membership can also precede later activation failure. Discovery reads do not repair either catalogue or materialized resources. Agent initialization retains its own recovery ownership.
+### Hosted readiness
+
+`SystemRepo.hostedDeployment` commits verified pins and pending initialization together under `commitWithRecovery`. [`commitHostedCatalog`](../../../packages/system-worker/src/SystemRepo/hostedCatalog.ts) records the attempt ID, acceptance order and affected Services, including omitted Services and work still owed by a superseded attempt. The pending record identifies newly listed versions that still need startup. The prior deployment ID remains serving during initialization.
+
+1. `SystemRepo.initializeOwners` calls [`ServiceChain.enrollServiceReleases`](../../../packages/system-worker/src/ServiceChain/enrollServiceReleases/enrollServiceReleases.ts) with complete desired membership on both warm and cold Chains. The Chain stores its highest applied order and request in the same transaction as subscriber changes, branch floors and rebuild watermarks. It preserves existing progress and returns the applied order and attempt ID. An exact retry recovers that reply. An older request returns current progress without replacing membership. A conflicting equal order fails.
+2. After every affected Chain acknowledges this attempt, `SystemRepo` waits for each newly listed `ServiceVersionRepo.awaitStartup()`. Startup imports any branch and materializes through the finalized prefix captured at startup. Subsequent replay proceeds asynchronously. An omitted release keeps its cursor, stops ordinary replay and completes any pending branch import so `acknowledgeServiceBranch` can release its compaction floor.
+3. Each registered Aggregate instance refreshes replay membership and compaction floors on `AggregateChain.enrollAggregateReleases()`. The selected AggregateVersionRepos finish startup. The affected Chains acknowledge Agent activation or removal after snapshot installation.
+4. `SystemRepo` checks the current attempt, order, selected hash and verified pins before publishing the serving decision. A lost reply or interrupted startup leaves the attempt recoverable. A delayed acknowledgement cannot clear a newer attempt’s initialization.
+
+- [`initialize.ts:77-197`](../../../packages/system-worker/src/SystemRepo/initialize/initialize.ts#L77-L197) — enrolls Service releases, awaits VersionRepo startup, initializes registered Aggregates and then waits for Agent activation.
+- [`hostedDeployment.ts:815-863`](../../../packages/system-worker/src/SystemRepo/hostedDeployment/hostedDeployment.ts#L815-L863) — checks the pending attempt, selection and verified pins again before recording a failed installation or publishing the serving decision.
+
+Physical registration can survive later schema/bootstrap/activation failure and is not proof of readiness. AggregateChain separately registers its Aggregate name/ID during owner activation, before enrolling releases. A failed membership insert leaves physical metadata and initialized storage; the next activation retries it. Catalogue membership can also precede later activation failure. Discovery reads do not repair either catalogue or materialized resources. Agent initialization retains its own recovery ownership.
 
 - [`registerAggregate.ts:13-19`](../../../packages/system-worker/src/SystemRepo/registerAggregate/registerAggregate.ts#L13-L19) — inserts idempotent Aggregate membership independently of physical Repo metadata.
-- [`onRepoStartup.ts:18-40`](../../../packages/system-worker/src/AggregateChain/onRepoStartup/onRepoStartup.ts#L18-L40) — registers the Aggregate before recovery holds and authored release enrollment.
+- [`enrollAggregateReleases.ts:20-61`](../../../packages/system-worker/src/AggregateChain/enrollAggregateReleases/enrollAggregateReleases.ts#L20-L61) — reserves recovery and enrolls the Aggregate releases against the current catalog.
 
 ## Current schema mechanisms and hard cutovers
 
@@ -203,7 +230,7 @@ VersionRepo activation catches up one captured finalized prefix and leaves origi
 
 ## Explicit alarm ownership
 
-`makeDORepo` owns the physical alarm. Recovery-owning Repos attach RecoveryRegistry before constructing queues. Agent Node Repos attach WakeRegistry before constructing their runtime. Each registry supplies its pending deadlines and operations. Releasing the last recovery hold preserves the earliest Agent deadline. For each delivery, the base `onAlarm` arms a one-second recovery alarm before invoking operations and reconciles every source after they settle. PartyServer calls this same hook through its initialized alarm path. [Delivery and recovery](./DeliveryAndRecovery.md#independent-failures-and-durable-recovery) · [Agent execution](./AgentExecution.md#initialization-and-replacement)
+`makeDORepo` owns the physical alarm. Recovery-owning Repos attach RecoveryRegistry before constructing queues. Agent Node Repos attach WakeRegistry before constructing their runtime. Before a producer commits, `repoAlarms.commitWithRecovery` arms an immediate alarm under the scheduling permit. `onAlarm` uses that same permit to protect a successor, inspect current durable obligations and retain the earliest Agent deadline. It starts eligible background drains independently via `ctx.waitUntil` outside the permit. A busy or cooling drain leaves recovery armed. Only an idle alarm can retire delivery recovery. PartyServer calls this same hook through its initialized alarm path. [Delivery and recovery](./DeliveryAndRecovery.md#independent-failures-and-durable-recovery) · [Agent execution](./AgentExecution.md#initialization-and-replacement)
 
 - [Repo alarm scheduling](../../../packages/system-worker/src/makeDORepo/makeRepoAlarms.ts)
 
@@ -240,7 +267,7 @@ sequenceDiagram
 4. SystemRepo rechecks the current registrations and executable dependencies in one synchronous transaction. A still-executable extension can pin a command destination. An authored read can pin an exact method even when the active read count is zero.
    - [`retireRelease.ts:51–66`](../../../packages/system-worker/src/SystemRepo/retireRelease/retireRelease.ts#L51-L66) — combines observed blockers with currently registered generations before the marker write.
 5. A blocked release stays available. Once retirement commits, a Chain or read owner requesting a fresh grant receives `owner-release-retired`. A completed admission remains available through retained or published history.
-   - [`SystemRepo.ts:680–687`](../../../packages/system-worker/src/SystemRepo/SystemRepo.ts#L680-L687) — checks the marker inside registration before accepting a new use.
+   - [`SystemRepo.ts:659-668`](../../../packages/system-worker/src/SystemRepo/SystemRepo.ts#L659-L668) — checks the marker inside registration before accepting a new use.
    - [`admitExternalContinuation.ts:107–115`](../../../packages/system-worker/src/ServiceChain/admitExternalContinuation.ts#L107-L115) — resolves the original serviceIndex when the pending assignment is absent or its continuation is already admitted.
    - [`admitExternalContinuation.ts:109–116`](../../../packages/system-worker/src/AggregateChain/admitExternalContinuation.ts#L109-L116) — resolves the original aggregateIndex on the equivalent Aggregate path.
 

@@ -1,6 +1,6 @@
 ---
 title: System API
-updated: 2026-12-04
+updated: 2026-12-18
 sources:
   - path: packages/core/src/utils/getSystemApi/getSystemApi.ts
     sha: 79a4fc84c099ef7d06b7e4205cdf3df39f00191c
@@ -33,8 +33,8 @@ sources:
     sha: 3b5a4db822a0f4312b43536d5110b22a84e34e8e
     lines: 1-35
   - path: packages/system-worker/src/SystemRepo/registerSystemSpec/registerSystemSpec.ts
-    sha: b6417c63016febfa170d77b37e24a1fd4e3ccc0e
-    lines: 1-44
+    sha: 96e463a89175e7d5495952ec2bc3391d3ead5d4a
+    lines: 1-92
   - path: packages/system-worker/src/SystemRepo/registerRepo/registerRepo.ts
     sha: 6c740fc8d74d059c17e6d4e3bba0d87082926d4c
     lines: 1-51
@@ -120,8 +120,8 @@ sources:
     sha: 877bea014af6143612b1a5ca29ed1de87a8293f7
     lines: 1-416
   - path: packages/system-worker/src/SystemRepo/systemRepoDbConfig.ts
-    sha: 4fee50b7aa46276217d460cecd846fa23dfa7caa
-    lines: 1-60
+    sha: 1d0732af32624cf44bf5fe674a135b07ff4cff9d
+    lines: 1-138
   - path: packages/system-worker/src/AggregateApi/authenticate/authenticate.ts
     sha: ecade01acafc796f748e1fcc230d9041046cbbe3
     lines: 1-41
@@ -171,17 +171,17 @@ sources:
     sha: 8fce4ed6b833ec60927dc9fc229cac6ba0758d61
     lines: 1-47
   - path: packages/system-worker/src/SystemRepo/registerSystemSpec/registerSystemSpecTx.ts
-    sha: 0f5a2cfae7f6429fe0a86551be8b714fbcc05c52
-    lines: 1-105
+    sha: f974af7cf62daa02485deac933d46354b307de2a
+    lines: 1-155
   - path: packages/system-worker/src/SystemRepo/requireAcceptedSystemSpec.ts
     sha: 77081553f759f154cd0ba8d57a6c6fe246b4f883
     lines: 1-32
   - path: packages/system-worker/src/makeDORepo/makeDORepo.ts
-    sha: 2d909cf049aef9c8f097765aaf6a836ada705dff
+    sha: e5f49275612b4ccc3da33149cfe39dd0ccf53c24
     lines: 102-350
   - path: packages/system-worker/src/AggregateChain/AggregateChain.ts
-    sha: 1d669105f0b8375e7e66b08c43771bebfed403e8
-    lines: 1-503
+    sha: f4dd35cb0634e6a36bd8df00009983d1dfae25f0
+    lines: 1-1113
   - path: packages/system-worker/src/SystemRepo/registerAggregate/registerAggregate.ts
     sha: 691c7bc4654a15d4c720c40b0d5e02f75bafd297
     lines: 1-19
@@ -424,17 +424,17 @@ Native declaration APIs, operation execution and browser session locks are uncha
 - [`hashSystemSpec.ts:41-46`](../../packages/core/src/system/hashSystemSpec.ts#L41-L46) — canonically hashes typed portable content excluding its hash field.
 - [`registerSystemSpec.ts:14-44`](../../packages/system-worker/src/SystemRepo/registerSystemSpec/registerSystemSpec.ts#L14-L44) — decodes supplied metadata before verifying its hash and entering acceptance.
 
-Child constructors pass the hash derived from their configured executable System through ordinary registration, before local SQL, migration, bootstrap or activation. SystemRepo requires hash membership before writing physical Repo metadata. AggregateChain separately awaits `registerAggregate` during `onRepoStartup`, after durable local initialization and before recovery holds or queue wakeups. SystemRepo retains its self-registration exemption, allowing initial acceptance; standalone Repos keep their independent lifecycle. A hash is a content identifier, not an authorization token or proof that an arbitrary caller supplied its actual compiled declarations.
+Child constructors pass the hash derived from their configured executable System through ordinary registration, before local SQL, migration, bootstrap or activation. SystemRepo requires hash membership before writing physical Repo metadata. AggregateChain separately awaits `registerAggregate` during `onRepoStartup`, after durable local initialization and before release enrollment. SystemRepo retains its self-registration exemption, allowing initial acceptance; standalone Repos keep their independent lifecycle. A hash is a content identifier, not an authorization token or proof that an arbitrary caller supplied its actual compiled declarations.
 
 - [`makeDORepo.ts:270-280`](../../packages/system-worker/src/makeDORepo/makeDORepo.ts#L270-L280) — derives the configured SystemSpec hash and awaits registration before child schema initialization.
 - [`registerRepo.ts:27-49`](../../packages/system-worker/src/SystemRepo/registerRepo/registerRepo.ts#L27-L49) — requires the accepted hash before the physical metadata upsert, without writing Aggregate membership.
 - [`requireAcceptedSystemSpec.ts:9-32`](../../packages/system-worker/src/SystemRepo/requireAcceptedSystemSpec.ts#L9-L32) — validates a hash and reads accepted snapshot membership without comparing components.
-- [`AggregateChain.ts:375-383`](../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L377-L385) — awaits the separate Aggregate membership RPC before later activation work.
+- [`AggregateChain.ts:740-751`](../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L740-L751) — awaits the separate Aggregate membership RPC before later activation work.
 - [`registerAggregate.ts:8-19`](../../packages/system-worker/src/SystemRepo/registerAggregate/registerAggregate.ts#L8-L19) — idempotently inserts the Aggregate name/ID pair in its own synchronous transaction.
 
 Physical metadata may exist before Aggregate membership. SystemRepo schedules Aggregate Agent initialization for registered instances. A membership refusal prevents activation completion without undoing physical registration; the next addressed activation retries. Membership can survive a later activation failure, so neither catalogue proves completed activation. The detailed ordering is shown in [Accepted SystemSpec hash gates](./AuthoredSystem.md#accepted-systemspec-hash-gates).
 
-- [`AggregateChain.ts:375-398`](../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L377-L400) — propagates membership refusal before existing recovery holds, enrollment and queue wakeups.
+- [`AggregateChain.ts:740-751`](../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L740-L751) — propagates membership refusal before release enrollment.
 
 Ticket issuance separately checks SystemRepo's own executing SystemSpec hash locally, after validating the current session authority and before generating/retaining a secret. It never substitutes the submitted candidate's hash for that local check. Spending a ticket retains its expiry, family and one-use guarantees. There is no acceptance comparison or hash RPC per replayed command; recorded payload, authority, history and operation decoding remain enforced.
 

@@ -30,14 +30,12 @@ export type IOutboxDeliveryFailure<
   SUBSCRIBER_ERROR,
   RECEIVE_ERROR,
   ACKNOWLEDGE_ERROR,
-  COMPLETION_ERROR,
   ACTIVITY_ERROR = never,
 > =
   | PREPARE_ERROR
   | SUBSCRIBER_ERROR
   | RECEIVE_ERROR
   | ACKNOWLEDGE_ERROR
-  | COMPLETION_ERROR
   | ACTIVITY_ERROR
   | IAnyError;
 
@@ -50,7 +48,6 @@ type IOutboxDeliveryProps<
   SUBSCRIBER_ERROR = never,
   RECEIVE_ERROR = never,
   ACKNOWLEDGE_ERROR = never,
-  COMPLETION_ERROR = never,
   DIAGNOSTIC_ERROR = never,
   R = never,
   ACTIVITY_ERROR = never,
@@ -58,7 +55,7 @@ type IOutboxDeliveryProps<
   name: NAME;
   readPage(throughIndex?: number): readonly { row: STORED; index: number }[];
   hasPending(): boolean;
-  /** Hosts with explicit connectivity state can refuse transient transport retries. */
+  /** Browser handoffs opt into transient transport retries. Durable Objects retry from their alarm. */
   retryTransport?(): boolean;
   prepare(
     rows: readonly STORED[],
@@ -80,7 +77,6 @@ type IOutboxDeliveryProps<
     page: readonly { row: STORED; index: number }[],
     receipt: RECEIPT,
   ): Effect.Effect<void, ACKNOWLEDGE_ERROR, R>;
-  afterAcknowledge?(): Effect.Effect<void, COMPLETION_ERROR, R>;
   recordFailure?(
     page: readonly { row: STORED; index: number }[],
     failure: IOutboxDeliveryFailure<
@@ -88,7 +84,6 @@ type IOutboxDeliveryProps<
       SUBSCRIBER_ERROR,
       RECEIVE_ERROR,
       ACKNOWLEDGE_ERROR,
-      COMPLETION_ERROR,
       ACTIVITY_ERROR
     >,
   ): Effect.Effect<void, DIAGNOSTIC_ERROR, R>;
@@ -104,7 +99,6 @@ export function makeOutboxDelivery<
   SUBSCRIBER_ERROR = never,
   RECEIVE_ERROR = never,
   ACKNOWLEDGE_ERROR = never,
-  COMPLETION_ERROR = never,
   DIAGNOSTIC_ERROR = never,
   R = never,
 >(
@@ -117,7 +111,6 @@ export function makeOutboxDelivery<
     SUBSCRIBER_ERROR,
     RECEIVE_ERROR,
     ACKNOWLEDGE_ERROR,
-    COMPLETION_ERROR,
     DIAGNOSTIC_ERROR,
     R
   > & { isActive?: never },
@@ -129,8 +122,7 @@ export function makeOutboxDelivery<
       PREPARE_ERROR,
       SUBSCRIBER_ERROR,
       RECEIVE_ERROR,
-      ACKNOWLEDGE_ERROR,
-      COMPLETION_ERROR
+      ACKNOWLEDGE_ERROR
     >
   | DIAGNOSTIC_ERROR,
   R
@@ -144,7 +136,6 @@ export function makeOutboxDelivery<
   SUBSCRIBER_ERROR = never,
   RECEIVE_ERROR = never,
   ACKNOWLEDGE_ERROR = never,
-  COMPLETION_ERROR = never,
   DIAGNOSTIC_ERROR = never,
   R = never,
 >(
@@ -157,7 +148,6 @@ export function makeOutboxDelivery<
     SUBSCRIBER_ERROR,
     RECEIVE_ERROR,
     ACKNOWLEDGE_ERROR,
-    COMPLETION_ERROR,
     DIAGNOSTIC_ERROR,
     R,
     IZerospinError<'outbox-source-inactive'>
@@ -171,7 +161,6 @@ export function makeOutboxDelivery<
       SUBSCRIBER_ERROR,
       RECEIVE_ERROR,
       ACKNOWLEDGE_ERROR,
-      COMPLETION_ERROR,
       IZerospinError<'outbox-source-inactive'>
     >
   | DIAGNOSTIC_ERROR,
@@ -186,7 +175,6 @@ export function makeOutboxDelivery<
   SUBSCRIBER_ERROR = never,
   RECEIVE_ERROR = never,
   ACKNOWLEDGE_ERROR = never,
-  COMPLETION_ERROR = never,
   DIAGNOSTIC_ERROR = never,
   R = never,
 >(
@@ -199,7 +187,6 @@ export function makeOutboxDelivery<
     SUBSCRIBER_ERROR,
     RECEIVE_ERROR,
     ACKNOWLEDGE_ERROR,
-    COMPLETION_ERROR,
     DIAGNOSTIC_ERROR,
     R,
     IZerospinError<'outbox-source-inactive'>
@@ -213,7 +200,6 @@ export function makeOutboxDelivery<
       SUBSCRIBER_ERROR,
       RECEIVE_ERROR,
       ACKNOWLEDGE_ERROR,
-      COMPLETION_ERROR,
       IZerospinError<'outbox-source-inactive'>
     >
   | DIAGNOSTIC_ERROR,
@@ -225,7 +211,6 @@ export function makeOutboxDelivery<
   const releaseSubscriber = props.release?.bind(props);
   const prepare = props.prepare.bind(props);
   const acknowledge = props.acknowledge.bind(props);
-  const afterAcknowledge = props.afterAcknowledge?.bind(props);
   const recordFailure = props.recordFailure?.bind(props);
   const readPage = props.readPage.bind(props);
   const { name, hasPending } = props;
@@ -252,7 +237,7 @@ export function makeOutboxDelivery<
                   try: () => subscriber.receive(rows),
                   catch: cause => {
                     if (
-                      retryTransport?.() === false ||
+                      retryTransport?.() !== true ||
                       !(cause instanceof Error) ||
                       !('retryable' in cause) ||
                       cause.retryable !== true ||
@@ -308,7 +293,6 @@ export function makeOutboxDelivery<
     const receipt = yield* readRpcEnvelope(envelope);
     yield* check();
     yield* acknowledge(page, receipt);
-    yield* afterAcknowledge?.() ?? Effect.void;
   });
   const finishOutboxPageDelivery = Effect.fn(function* (
     page: readonly { row: STORED; index: number }[],

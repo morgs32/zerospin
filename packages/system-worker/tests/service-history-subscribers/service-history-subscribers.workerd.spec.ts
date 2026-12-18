@@ -141,6 +141,9 @@ it('keeps Actor names, users and release versions in separate resource views wit
     );
     await actor.awaitStartup();
     await runDurableObjectAlarm(actor);
+    await expect
+      .poll(async () => (await actor.getInitializationStatus()).result)
+      .toMatchObject({ success: { status: 'ready' } });
   }
   await runInDurableObject(history, instance =>
     requireAuthoredWorkerConfig().managedRuntime.runPromise(
@@ -235,6 +238,9 @@ testV2(
       env.SERVICE_ACTOR_VERSION_REPO.getByName(parallelName);
     expect((await parallelActor.awaitStartup()).result._tag).toBe('Success');
     await runDurableObjectAlarm(parallelActor);
+    await expect
+      .poll(async () => (await parallelActor.getInitializationStatus()).result)
+      .toMatchObject({ success: { status: 'ready' } });
     await runInDurableObject(parallelHistory, instance =>
       requireAuthoredWorkerConfig().managedRuntime.runPromise(
         instance.actorVersionRepoFanout.drain(),
@@ -269,6 +275,9 @@ it('rejects invalid enrollment and receiver keys before changing membership or m
   );
   expect((await actor.awaitStartup()).result._tag).toBe('Success');
   await runDurableObjectAlarm(actor);
+  await expect
+    .poll(async () => (await actor.getInitializationStatus()).result)
+    .toMatchObject({ success: { status: 'ready' } });
   await runInDurableObject(history, instance =>
     requireAuthoredWorkerConfig().managedRuntime.runPromise(
       instance.actorVersionRepoFanout.drain(),
@@ -328,6 +337,9 @@ it('retains the original subscriber and checkpoint while receiving code or defin
   );
   expect((await actor.awaitStartup()).result._tag).toBe('Success');
   await runDurableObjectAlarm(actor);
+  await expect
+    .poll(async () => (await actor.getInitializationStatus()).result)
+    .toMatchObject({ success: { status: 'ready' } });
   const receive =
     ServiceActorVersionRepo.prototype.actorVersionRepoFanoutSubscriber;
   const unavailable = vi
@@ -477,6 +489,9 @@ testV2(
     );
     expect((await parallel.awaitStartup()).result._tag).toBe('Success');
     await runDurableObjectAlarm(parallel);
+    await expect
+      .poll(async () => (await parallel.getInitializationStatus()).result)
+      .toMatchObject({ success: { status: 'ready' } });
     expect(
       await runInDurableObject(parallel, ({ db, schema }) => ({
         resources: db.select().from(resources).all(),

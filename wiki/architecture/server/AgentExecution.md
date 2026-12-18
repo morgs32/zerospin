@@ -1,6 +1,6 @@
 ---
 title: Agent selected rows and pending wakes
-updated: 2026-12-17
+updated: 2026-12-18
 ---
 
 # Agent selected rows and pending wakes
@@ -12,7 +12,7 @@ An independent Agent release binds one Aggregate or Service release. System asse
 1. SystemRepo records installations for each changed Service Agent and every registered instance of each changed Aggregate Agent, including instances without a Node. Unchanged selections keep their checkpoints and any unfinished installation.
    - [`recordAgentInstallations.ts:68-113`](../../../packages/system-worker/src/SystemRepo/registerSystemSpec/recordAgentInstallations.ts#L68-L113) — retains matching work and reads affected Aggregate IDs in the catalog transaction.
 2. A later Aggregate registration initializes the current selection through its own AggregateChain. If installation fails, SystemRepo records it for the next explicit retry or deployment. The instance stays outside the promotion already in progress.
-   - [`initializeAgentNodes.ts:17-39`](../../../packages/system-worker/src/AggregateChain/initializeAgentNodes.ts#L17-L39) — initializes each named Node and reports a persisted failure.
+   - [`initializeAgentNodes.ts:17-37`](../../../packages/system-worker/src/AggregateChain/initializeAgentNodes.ts#L17-L37) — initializes each named Node and reports a persisted failure.
    - [`recordAgentInstallations.ts:40-66`](../../../packages/system-worker/src/SystemRepo/registerSystemSpec/recordAgentInstallations.ts#L40-L66) — tracks failed registrations separately and retries only bindings that are still selected.
 
 ## Installing a Service Agent
@@ -84,7 +84,9 @@ AggregateAgentNodeRepo and ServiceAgentNodeRepo each own a stable, migratable Du
 
 Each entry in `wakeRules` names a selection. For each confirmed row in that selection, `wakeAt({ row, db })` returns an absolute millisecond deadline or `null`. Its synchronous queries can read other selected rows. For example, a change to one purchase item can change the deadline for its purchase.
 
-On a nonempty selected delta, the Node computes deadlines against the complete confirmed view before and after applying all changes. It compares them by rule and resource. A changed timestamp schedules the occurrence. A transition to null or removal cancels it. Equal deadlines preserve the pending or consumed state. A later transition from null to the same timestamp schedules a new occurrence. The delta, checkpoint and deadline changes commit together.
+On a nonempty selected delta, the Node computes deadlines against the complete confirmed view before and after applying all changes. It compares them by rule and resource. A changed timestamp schedules the occurrence. A transition to null or removal cancels it. Equal deadlines preserve the pending or consumed state. A later transition from null to the same timestamp schedules a new occurrence. Before applying each selected delta, `AgentNodeRepo.applySelectedDelta` arms the shared Repo alarm. The delta, checkpoint and deadline changes commit together. An interrupted installation resumes from its durable selection and checkpoint.
+
+- [Selected delta](../../../packages/agent-worker/src/runtime/makeAgentNodeRuntime.ts#L270-L314) — guards the local transaction that applies each command and advances the selected head.
 
 ## Firing a wake
 
@@ -92,7 +94,7 @@ After catching up, the Node scans due wakes. Inside each wake transaction it del
 
 `yield* stageCommand(ref, payload)` evaluates the granted contract locally and returns its typed result. Local model changes become visible to the next query or stage. The addressed owner executes the command authoritatively and dispatches its external effects. A refused stage leaves earlier successful stages intact if the author catches the failure. When a failure escapes the program, its stages roll back before `onFailure` starts. An unhandled failure restores the pending wake and rolls back the transaction.
 
-A successful callback commits wake consumption, the original command inputs for optimistic replay and the frozen outbox entries together. `AggregateChain.admitFromAggregateAgentNode` and `ServiceChain.admitFromServiceAgentNode` assign the canonical command ID when appending a fresh private push position. The Agent Node checks the returned version and acknowledged push position before deleting its outbox entry. Selected history carries the originating installation’s private push position and removes the matching optimistic input, even on an empty delta or owner refusal. Pending inputs replay in producer order against the current confirmed view. These acknowledgments can arrive in either order.
+The Agent Node arms recovery before running the synchronous wake transaction. A successful callback commits wake consumption, the original command inputs for optimistic replay and the frozen outbox entries together. `AggregateChain.admitFromAggregateAgentNode` and `ServiceChain.admitFromServiceAgentNode` assign the canonical command ID when appending a fresh private push position. The Agent Node checks the returned version and acknowledged push position before deleting its outbox entry. Selected history carries the originating installation’s private push position and removes the matching optimistic input, even on an empty delta or owner refusal. Pending inputs replay in producer order against the current confirmed view. These acknowledgments can arrive in either order.
 
 Before checking due wakes, the Node reads the published index of its exact owner VersionChain with `getEvaluatedCommandPage({ afterIndex: 0, maxIndex: 0 })`. It catches up through that index from the Agent VersionChain. If the owner has published a cancellation at 41 and the Agent VersionChain is still at 40, the due wake waits for the selected change at 41. Commands published after the captured index can still race with the wake.
 

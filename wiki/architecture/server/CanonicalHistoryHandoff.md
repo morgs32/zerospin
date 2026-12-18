@@ -1,13 +1,13 @@
 ---
 title: Canonical History Handoff
-updated: 2026-12-05
+updated: 2026-12-18
 sources:
   - path: packages/owner-release-worker/src/ServiceVersionRepo/replayCommands/replayCommand.ts
-    sha: f316f968dc6f5541684dce8c8cbf1507620e3433
-    lines: 1-177
-  - path: packages/system-worker/src/ServiceChain/onRepoStartup/onRepoStartup.ts
-    sha: 1b3fc7afe2353e6b79bb40f0eb45e7d701ac4314
-    lines: 1-63
+    sha: defaa162bb2501c0bdbb0fcdfbffe8e21738f7f4
+    lines: 1-163
+  - path: packages/system-worker/src/ServiceChain/enrollServiceReleases/enrollServiceReleases.ts
+    sha: 321648ffc3f922fb66fd9399d2e234cc94ddb2eb
+    lines: 1-132
   - path: packages/system-worker/src/ServiceChain/getPublishedServiceHistory.ts
     sha: 917e34116ca388e33de2246362dc949bbcb10880
     lines: 1-31
@@ -18,23 +18,23 @@ sources:
     sha: 3d39e8d294ba27a905cf029a18db3ea003df7057
     lines: 1-101
   - path: packages/system-worker/src/AggregateChain/AggregateChain.ts
-    sha: 1d669105f0b8375e7e66b08c43771bebfed403e8
-    lines: 1-1007
+    sha: f4dd35cb0634e6a36bd8df00009983d1dfae25f0
+    lines: 1-1113
   - path: packages/system-worker/src/ServiceChain/ServiceChain.ts
-    sha: 8509828ebbf66c757307683035577e3f28590bfa
-    lines: 1-889
+    sha: 8294fe3195807b032a756b1342d9d206e73ca14f
+    lines: 1-1165
   - path: packages/system-worker/src/makeFanoutQueue/makeFanoutQueue.ts
-    sha: 8d3fdd39975c954bf3348e5859e16c31c175e9aa
-    lines: 1-507
+    sha: bbd44d38eccfd339a014f46b01c729e58e6a425f
+    lines: 1-549
   - path: packages/owner-release-worker/src/ServiceVersionRepo/ServiceVersionRepo.ts
-    sha: 85ce210a1080d9f36e058f4e789eff176f7368cf
-    lines: 1-356
+    sha: 1ffffca33bf63d60c8dce96c23d3ee42c2901dd9
+    lines: 1-513
   - path: packages/system-worker/src/makeFanoutSubscriber/makeFanoutSubscriber.ts
     sha: da73e81eede9e189506c48ea6ad3d0a313254d25
     lines: 1-213
   - path: packages/system-worker/src/ServiceVersionChain/ServiceVersionChain.ts
-    sha: 7d0830608c43d10ae3c0f558104d88b20b5f1a74
-    lines: 1-726
+    sha: d7676026070fbcbeb178094b79eec5992ad84139
+    lines: 1-835
   - path: packages/system-worker/src/makeFanoutQueue/makeFanoutQueueStorage.ts
     sha: 10dbb9657ace5e9f2a0590ddcadff203ea4cbd7c
     lines: 1-238
@@ -42,8 +42,8 @@ sources:
     sha: 4fc64c51928b70761d84443ec20e2f0fc6b3e562
     lines: 1-61
   - path: packages/owner-release-worker/src/AggregateVersionRepo/AggregateVersionRepo.ts
-    sha: ac122cda355a2583006bddfac4a28b85e0b70e4e
-    lines: 1-487
+    sha: 6e022fca970cadd0e01aef5113b0c3ba159c6cdb
+    lines: 1-570
   - path: packages/system-worker/src/ServiceChain/readServiceCommand.ts
     sha: 414a07edf9cdd2ebe81dd10eb3f11c2216de67a6
     lines: 1-60
@@ -72,11 +72,11 @@ sources:
     sha: f4f1cf551cefb2a49db215bbfd4dba8747d7f614
     lines: 1-875
   - path: packages/system-worker/src/ServiceChain/admitRecordedServiceCommand.ts
-    sha: 847b703a245c4f500a70a0f7e86f53fc69ea2721
-    lines: 1-86
+    sha: 3391544c3a8588a4dbdcaa125dd0be48a07cd5e8
+    lines: 1-89
   - path: packages/system-worker/src/AggregateChain/admitRecordedAggregateCommand.ts
-    sha: 438fa8b4b95330932bad5a83de56243d5cf14f50
-    lines: 1-111
+    sha: 36eae59f67c0c00becd5e8049c546df5ae689bfc
+    lines: 1-96
   - path: packages/agent-worker/src/runtime/allocateAgentPushIndex.ts
     sha: e32393c9e11936b6f95f71505247645f01919106
     lines: 1-21
@@ -87,35 +87,35 @@ sources:
     sha: f7798156bcf81725c1135837da62227b6bf6592a
     lines: 1-73
   - path: packages/system-worker/src/ServiceChain/admitExternalContinuation.ts
-    sha: 8b656095558562323aeec91daa0674f3aa805540
-    lines: 1-173
+    sha: b9b5fa778d4761f15275f8c62d807cbd9174c989
+    lines: 1-218
   - path: packages/system-worker/src/AggregateChain/admitExternalContinuation.ts
-    sha: e3ade435ac6bc32e0d3d98898da60a90d9a614f2
-    lines: 1-176
+    sha: f9c1b50db2eb5fc8da9625b38e983f6f9d508c7c
+    lines: 1-216
   - path: packages/owner-release-worker/src/AggregateVersionRepo/authorizeAggregateSession/authorizeAggregateSession.ts
     sha: 6ea4d758390e5208fb276cd0aaba0141a025387a
     lines: 1-214
   - path: packages/system-worker/src/SystemRepo/systemRepoDbConfig.ts
-    sha: 4fee50b7aa46276217d460cecd846fa23dfa7caa
-    lines: 1-60
-  - path: packages/system-worker/src/AggregateChain/onRepoStartup/onRepoStartup.ts
-    sha: 7d859a315b11f8b15eb3d65ed5d98b5854b49387
-    lines: 1-73
+    sha: 1d0732af32624cf44bf5fe674a135b07ff4cff9d
+    lines: 1-138
+  - path: packages/system-worker/src/AggregateChain/enrollAggregateReleases/enrollAggregateReleases.ts
+    sha: 4ae24cda98069ff0aef40c9ef166af1a1fb5e947
+    lines: 1-62
   - path: packages/owner-release-worker/src/AggregateVersionRepo/initializeAggregatePredecessor.ts
-    sha: 773e85f81543c5d58fa4713120713c88cffe33ac
-    lines: 1-158
+    sha: 28a5245b5771f8d5d6bc8c974d79cfeda6c6201e
+    lines: 1-164
   - path: packages/system-worker/src/AggregateChain/readAggregateBranchPage/readAggregateBranchPage.ts
     sha: 1db741813a3fa792d0fe0781acc6cc83970b8df5
     lines: 1-39
   - path: packages/system-worker/src/AggregateChain/acknowledgeAggregateBranch/acknowledgeAggregateBranch.ts
-    sha: b1c6ecda68e6d8c990db0884366496dfe35e1f63
-    lines: 1-80
+    sha: 9610227dcf176d6f34d031d9fa73426b2551cac4
+    lines: 1-68
   - path: packages/system-worker/src/AggregateChain/executeCommandsThrough/executeCommandsThrough.ts
-    sha: 1bf34283378af756485581fc7c07f6e641f0d274
-    lines: 1-51
+    sha: 57ca2d618d46bb2bf33dc345aa011bcbd41d6ed5
+    lines: 1-50
   - path: packages/system-worker/src/AggregateVersionChain/initializeBranchHistory/initializeBranchHistory.ts
-    sha: 2342f0b6bd8810399b4fbb75ab6c2914e0b5178f
-    lines: 1-139
+    sha: 241ffe4a3efd0b1bcc897da637086b8ed5921fc3
+    lines: 1-136
   - path: packages/system-worker/src/resourceBranch/readResourceChangePage.ts
     sha: cc8238d0d7c74b3281a91060f906ff4181808e51
     lines: 1-190
@@ -134,10 +134,10 @@ and publication are durable.
 
 1. `makeSystem` validates Aggregate and Service predecessors.
    - [`validateReleaseRegistries.ts:21-74`](../../../packages/core/src/system/make/makeSystem/validateReleaseRegistries.ts#L21-L74) — requires a registered earlier predecessor for each child release of either owner.
-2. `AggregateChain` enrolls newly listed releases when it activates for the deployment.
-   - [`onRepoStartup.ts:40-59`](../../../packages/system-worker/src/AggregateChain/onRepoStartup/onRepoStartup.ts#L40-L59) — saves the current compaction floor for a branch and the admitted position for a rebuild.
-3. `ServiceChain` enrolls each listed Service release.
-   - [`onRepoStartup.ts:51-69`](../../../packages/system-worker/src/ServiceChain/onRepoStartup/onRepoStartup.ts#L51-L69) — stores the Service branch floor or rebuild watermark with the new subscriber.
+2. `AggregateChain` enrolls newly listed releases at startup and when a hosted deployment reaches an already-running Chain.
+   - [`enrollAggregateReleases.ts:39-46`](../../../packages/system-worker/src/AggregateChain/enrollAggregateReleases/enrollAggregateReleases.ts#L39-L46) — passes the current compaction floor and admitted position to each release’s enrollment.
+3. `SystemRepo` delivers hosted Service membership, including omissions, to each affected `ServiceChain`. Self-hosted Chains read the configured release inventory during startup.
+   - [`enrollServiceReleases.ts`](../../../packages/system-worker/src/ServiceChain/enrollServiceReleases/enrollServiceReleases.ts) — stores the Service branch floor or rebuild watermark with the new subscriber.
 
 ## Aggregate predecessor and replay
 
@@ -183,7 +183,7 @@ sequenceDiagram
 5. For a positive checkpoint, the child’s `AggregateVersionChain` verifies the predecessor’s published `dispositionChainHash` at that exact position. Genesis uses the known genesis hash. If publication lags, startup retries from the committed final page.
    - [`initializeBranchHistory.ts:71-101`](../../../packages/system-worker/src/AggregateVersionChain/initializeBranchHistory/initializeBranchHistory.ts#L71-L101) — reads the predecessor’s evaluated command, checks the hash and adopts the verified checkpoint.
 6. `AggregateChain` records the acknowledged position and releases the pin in one transaction. Replay to the child begins at `caughtUpThrough + 1`. Repeating the acknowledgement preserves later replay progress.
-   - [`acknowledgeAggregateBranch.ts:47-80`](../../../packages/system-worker/src/AggregateChain/acknowledgeAggregateBranch/acknowledgeAggregateBranch.ts#L47-L80) — checks for a repeated acknowledgement, commits the branch point and wakes replay.
+   - [`acknowledgeAggregateBranch.ts:34-60`](../../../packages/system-worker/src/AggregateChain/acknowledgeAggregateBranch/acknowledgeAggregateBranch.ts#L34-L60) — checks for a repeated acknowledgement, commits the branch point under alarm protection and makes suffix replay eligible.
 7. A rebuild reads its declared predecessor and fixed enrollment watermark. It republishes any locally materialized prefix left by an interrupted startup.
    - [`initializeAggregatePredecessor.ts:58-69`](../../../packages/owner-release-worker/src/AggregateVersionRepo/initializeAggregatePredecessor.ts#L58-L69) — requests the fixed position and drains publication through the existing local head.
 8. If the rebuild still needs commands, it asks `AggregateChain` to catch the predecessor’s publication up through the watermark.
@@ -198,8 +198,8 @@ A command addressed to the child can wait for its startup while the child
 reads the predecessor’s earlier state. The recovery alarm also opens pending
 branches independently of client traffic.
 
-- [`executeCommandsThrough.ts:39-51`](../../../packages/system-worker/src/AggregateChain/executeCommandsThrough/executeCommandsThrough.ts#L39-L51) — drains original delivery through the requested admitted position.
-- [`AggregateChain.ts:161-181`](../../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L161-L181) — opens each branch that still holds a compaction pin, including a release removed from ordinary replay.
+- [`executeCommandsThrough.ts:39-50`](../../../packages/system-worker/src/AggregateChain/executeCommandsThrough/executeCommandsThrough.ts#L39-L50) — drains original delivery through the requested admitted position.
+- [`AggregateChain.ts:183-211`](../../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L183-L211) — opens each branch that still holds a compaction pin, including a release removed from ordinary replay.
 
 Aggregate and Service resource pages contain up to 64 rows and budget 1 MiB of UTF-8 JSON, including deletion markers, escaped resource values and the checkpoint. A single larger row travels alone so the importer can advance its cursor. The encoded staging row must fit the deployed Durable Object SQLite row limit, and the RPC value must fit the 32 MiB serialized message limit. [Cloudflare SQLite storage limits](https://developers.cloudflare.com/durable-objects/platform/limits/#sql-storage-limits) · [Workers RPC limitations](https://developers.cloudflare.com/workers/runtime-apis/rpc/#limitations)
 
@@ -220,7 +220,7 @@ sequenceDiagram
 ## Annotated workflow steps
 
 1. ServiceChain delivers finalized commands to the enrolled release.
-   - [`makeFanoutQueue.ts:307-319`](../../../packages/system-worker/src/makeFanoutQueue/makeFanoutQueue.ts#L307-L319) — opens the release subscriber and calls its receive method.
+   - [`makeFanoutQueue.ts:229-241`](../../../packages/system-worker/src/makeFanoutQueue/makeFanoutQueue.ts#L229-L241) — opens the release subscriber and calls its receive method.
 2. ServiceVersionRepo drains its evaluated-command outbox through the delivered position.
    - [`ServiceVersionRepo.ts:147-160`](../../../packages/owner-release-worker/src/ServiceVersionRepo/ServiceVersionRepo.ts#L147-L160) — publishes complete evaluated commands with `appendEvaluatedCommands`.
 3. ServiceVersionChain commits the evaluated commands and acknowledges the append.
@@ -288,19 +288,22 @@ authored authorization refusals retain their normal classification.
 
 ## Retry responsibility after local input deletion
 
-For each recorded System operation, the receiving Chain keeps a lifetime mapping
-from the source Chain address, `sourceIndex` and `operationIndex` to the
-`destinationIndex`. It assigns the command ID on append. After compaction a retry
-reads the published command at the mapped index and compares the exact frozen
-input before returning the original assignment. Siblings can arrive in any order.
+The destination AggregateChain or ServiceChain keeps the latest admitted
+`(sourceIndex, operationIndex, destinationIndex)` per source Chain. Each source
+sends the oldest unresolved position per destination across releases. The
+destination reads local or published history to verify an equal-position retry
+and recover its canonical `id`. A lower position is stale and gets no assignment.
+The source saves `destinationOutcome` before advancing to the next admission.
+A pending continuation cannot delay that next admission.
+
 Agent Node Repos allocate a dense `pushIndex` with each frozen command for the
 installed `agentVersion`. The index survives an empty outbox and same-version
 initialization retries. The receiving Chain verifies its locally installed version
 before acknowledging a covered push and advances the checkpoint on fresh admission. Direct System calls
 allocate a fresh command identity; they do not provide arbitrary lifetime ID lookup.
 
-- [admitRecordedServiceCommand.ts](../../../packages/system-worker/src/ServiceChain/admitRecordedServiceCommand.ts) — recovers the original Service ID and checks the exact frozen input at the mapped index.
-- [admitRecordedAggregateCommand.ts](../../../packages/system-worker/src/AggregateChain/admitRecordedAggregateCommand.ts) — commits a new mapping with the append and reads the mapped Aggregate command on retry.
+- [admitRecordedServiceCommand.ts](../../../packages/system-worker/src/ServiceChain/admitRecordedServiceCommand.ts) — recovers the original Service ID and checks the exact frozen input at the checkpoint’s destination index.
+- [admitRecordedAggregateCommand.ts](../../../packages/system-worker/src/AggregateChain/admitRecordedAggregateCommand.ts) — advances the source checkpoint with the append and reads the admitted Aggregate command on retry.
 - [`allocateAgentPushIndex.ts:6-21`](../../../packages/agent-worker/src/runtime/allocateAgentPushIndex.ts#L6-L21) — increments the durable producer counter without deriving it from pending rows.
 - [`admitServiceAgentCommandTx.ts:68-92`](../../../packages/system-worker/src/ServiceChain/admitServiceAgentCommandTx.ts#L68-L92) — checks dense Agent progress and commits it with fresh admission.
 - [`admitAggregateAgentCommandTx.ts:41-70`](../../../packages/system-worker/src/AggregateChain/admitAggregateAgentCommandTx.ts#L41-L70) — commits Agent admission and its producer checkpoint together.

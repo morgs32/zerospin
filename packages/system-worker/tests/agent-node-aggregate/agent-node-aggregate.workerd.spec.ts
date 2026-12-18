@@ -1,3 +1,4 @@
+import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import type { IRepoTableData, ISystemSpec } from '@zerospin/core/system/types';
 import type { IRpcEnvelope } from '@zerospin/logger';
@@ -116,14 +117,48 @@ function projection(
   );
 }
 
-async function finishScheduledInitialization() {
+async function waitForOwnerPublication(destinationIndex: number) {
+  const chain = await Effect.runPromise(
+    getAggregateVersionChain({ key: ownerKey }),
+  );
+  await expect
+    .poll(
+      async () =>
+        (await chain.getEvaluatedCommandPage({ afterIndex: 0, maxIndex: 0 }))
+          .result,
+    )
+    .toMatchObject({
+      _tag: 'Success',
+      success: { lastIndex: destinationIndex },
+    });
+}
+
+async function publishAgentChanges() {
   const repo = projection();
   const owner = await Effect.runPromise(
     getAggregateVersionChain({ key: ownerKey }),
   );
-  await repo.onAlarm();
+  const { result } = await owner.getEvaluatedCommandPage({
+    afterIndex: 0,
+    maxIndex: 0,
+  });
+  if (result._tag === 'Failure') expect.fail(JSON.stringify(result));
   await owner.onAlarm();
-  await repo.onAlarm();
+  await expect
+    .poll(
+      async () =>
+        (await runInDurableObject(repo, instance => instance.getNodeSnapshot()))
+          .result,
+      { timeout: 3_000 },
+    )
+    .toMatchObject({
+      _tag: 'Success',
+      success: { aggregateIndex: result.success.lastIndex },
+    });
+}
+
+async function finishScheduledInitialization() {
+  await publishAgentChanges();
   await node().onAlarm();
 }
 
@@ -185,6 +220,7 @@ async function invoke(
       })
     ).result._tag,
   ).toBe('Success');
+  await waitForOwnerPublication(admitted.result.success.destinationIndex);
 }
 async function change(id: string, expiresAt: number, action = 'create') {
   await invoke('changeAggregateReservation', {
@@ -328,15 +364,28 @@ it('installs the imported owner checkpoint and delivers only its evaluated suffi
   );
   expect((await secondOwner.awaitStartup()).result._tag).toBe('Success');
   for (let i = 1; i <= 64; i++) await change(`arv_${i}`, now + 1000);
+  await expect
+    .poll(async () => {
+      await source().onAlarm();
+      const { result }: IRpcEnvelope<IRepoTableData> =
+        await source().getRepoTableRows({ tableName: 'commandProgress' });
+      return result;
+    })
+    .toMatchObject({
+      _tag: 'Success',
+      success: { rows: [{ compactedThroughIndex: 64 }] },
+    });
   await change('arv_deleted', now + 1000);
   await change('arv_deleted', now + 1000, 'delete');
   const repo = projection();
   await repo.onAlarm();
-  expect(
-    await runInDurableObject(repo, ({ db, schema }) =>
-      db.select().from(schema.branchImport).get(),
-    ),
-  ).toMatchObject({ lastIndex: 64, caughtUpThrough: null });
+  await expect
+    .poll(() =>
+      runInDurableObject(repo, ({ db, schema }) =>
+        db.select().from(schema.branchImport).get(),
+      ),
+    )
+    .toMatchObject({ lastIndex: 64, caughtUpThrough: null });
   expect(
     (await runInDurableObject(repo, instance => instance.getNodeSnapshot()))
       .result._tag,
@@ -354,14 +403,8 @@ it('installs the imported owner checkpoint and delivers only its evaluated suffi
         });
       },
     );
-  expect(
-    await runInDurableObject(repo, instance =>
-      instance.onAlarm().then(
-        () => true,
-        () => false,
-      ),
-    ),
-  ).toBe(false);
+  await repo.onAlarm();
+  await expect.poll(() => initialize.mock.calls.length).toBe(1);
   expect(
     (await runInDurableObject(repo, instance => instance.getNodeSnapshot()))
       .result._tag,
@@ -374,9 +417,6 @@ it('installs the imported owner checkpoint and delivers only its evaluated suffi
   initialize.mockRestore();
   await evictDurableObject(repo);
   await repo.onAlarm();
-  const owner = await Effect.runPromise(
-    getAggregateVersionChain({ key: ownerKey }),
-  );
   const history = env.AGGREGATE_AGENT_VERSION_CHAIN.getByName(
     Effect.runSync(
       aggregateAgentVersionChainNameUtils.makeName({
@@ -386,16 +426,18 @@ it('installs the imported owner checkpoint and delivers only its evaluated suffi
       }),
     ),
   );
-  expect(
-    (await history.getCheckpoint({ aggregateIndex: 66 })).result,
-  ).toMatchObject({
-    _tag: 'Success',
-    success: {
-      aggregateIndex: 66,
-      dispositionChainHash: initial?.dispositionChainHash,
-    },
-  });
-  await owner.onAlarm();
+  await expect
+    .poll(
+      async () => (await history.getCheckpoint({ aggregateIndex: 66 })).result,
+    )
+    .toMatchObject({
+      _tag: 'Success',
+      success: {
+        aggregateIndex: 66,
+        dispositionChainHash: initial?.dispositionChainHash,
+      },
+    });
+  await publishAgentChanges();
   const { result } = await runInDurableObject(repo, instance =>
     instance.getNodeSnapshot(),
   );
@@ -521,6 +563,8 @@ it('preserves an Aggregate wake and frozen command across eviction', async () =>
   await evictDurableObject(node());
   expect(await state()).toEqual(installed);
   // The selected delta settles the prediction while the delivery still awaits its acknowledgement.
+  await waitForOwnerPublication(3);
+  await publishAgentChanges();
   expect(await alarm()).toBe(false);
   expect((await state()).predictions).toEqual([]);
   expect((await state()).pending).toEqual(installed.pending);
@@ -760,7 +804,7 @@ it('bounds pending Agent publications and resumes the offered page after Chain r
     Effect.runSync(aggregateAgentVersionRepoNameUtils.makeName(key)),
   );
   expect((await repo.awaitStartup()).result._tag).toBe('Success');
-  await repo.onAlarm();
+  expect((await repo.finishEnrollment()).result._tag).toBe('Success');
   const subscriber = await repo.agentVersionChainFanoutSubscriber({
     systemId: key.systemId,
     aggregateName: key.aggregateName,
@@ -865,15 +909,21 @@ it('bounds pending Agent publications and resumes the offered page after Chain r
     await evictDurableObject(repo);
     publication.mockRestore();
     expect((await repo.awaitStartup()).result._tag).toBe('Success');
-    await sourceHistory.onAlarm();
     await repo.onAlarm();
-    expect(
-      (await runInDurableObject(repo, instance => instance.getNodeSnapshot()))
-        .result,
-    ).toMatchObject({
-      _tag: 'Success',
-      success: { aggregateIndex: 65 },
-    });
+    await sourceHistory.onAlarm();
+    await expect
+      .poll(
+        async () =>
+          (
+            await runInDurableObject(repo, instance =>
+              instance.getNodeSnapshot(),
+            )
+          ).result,
+      )
+      .toMatchObject({
+        _tag: 'Success',
+        success: { aggregateIndex: 65 },
+      });
     expect(
       await runInDurableObject(repo, ({ db, schema }) =>
         db.select().from(schema.exposedCommandOutbox).all(),
@@ -963,29 +1013,67 @@ it('processes the captured command backlog before firing an obsolete wake', asyn
   });
 }, 20000);
 
-it('retries a failed installation on a later Aggregate only on explicit initialization', async () => {
-  const catalog = env.SYSTEM_REPO.getByName('system');
-  expect((await catalog.initialize()).result).toEqual({
-    _tag: 'Success',
-    success: [],
-  });
-  await change('arv_1', now + 1000);
-  aggregateExpirySelectorState.fail = true;
-  await source().onAlarm();
-  expect((await state()).initialization?.status).toBe('initializationFailed');
-  aggregateExpirySelectorState.fail = false;
-  await evictDurableObject(node());
-  await node().onAlarm();
-  expect((await state()).initialization?.status).toBe('initializationFailed');
-  expect((await catalog.initialize()).result).toEqual({
-    _tag: 'Success',
-    success: [],
-  });
-  expect(await state()).toMatchObject({
-    initialization: { status: 'ready', agentVersion: 1 },
-    wakes: [{ resourceId: 'arv_1', at: now + 1000 }],
-  });
-}, 20000);
+it.each([
+  'explicit initialization',
+  'same-hash registration followed by supersession',
+])(
+  'retries a failed installation on a later Aggregate on %s',
+  async retry => {
+    const catalog = env.SYSTEM_REPO.getByName('system');
+    expect((await catalog.initialize()).result).toEqual({
+      _tag: 'Success',
+      success: [],
+    });
+    await change('arv_1', now + 1000);
+    aggregateExpirySelectorState.fail = true;
+    await source().onAlarm();
+    await expect
+      .poll(async () => (await state()).initialization?.status)
+      .toBe('initializationFailed');
+    aggregateExpirySelectorState.fail = false;
+    await evictDurableObject(node());
+    await node().onAlarm();
+    expect((await state()).initialization?.status).toBe('initializationFailed');
+    if (retry === 'explicit initialization') {
+      expect((await catalog.initialize()).result).toEqual({
+        _tag: 'Success',
+        success: [],
+      });
+    } else {
+      const deployment = env.AGENT_TEST_SYSTEM_REPO.getByName('system');
+      await deployment.onAlarm();
+      expect(
+        (await deployment.acceptFixtureSystemSpec(makeSystemSpec({ system })))
+          .result._tag,
+      ).toBe('Success');
+      expect(await deployment.getRecoveryAlarm()).not.toBeNull();
+      // The new catalog drops Aggregate V2 but keeps the failed V1 Agent selected.
+      const next = makeSystem({
+        name: system.name,
+        aggregates: {
+          'agent-account': {
+            releases: { 1: system.aggregates['agent-account'].releases[1] },
+            agents,
+          },
+        },
+      });
+      expect(
+        (
+          await deployment.acceptFixtureSystemSpec(
+            makeSystemSpec({ system: next }),
+          )
+        ).result._tag,
+      ).toBe('Success');
+      await evictDurableObject(deployment);
+      await deployment.onAlarm();
+    }
+    await expect.poll(state).toMatchObject({
+      initialization: { status: 'ready', agentVersion: 1 },
+      wakes: [{ resourceId: 'arv_1', at: now + 1000 }],
+    });
+  },
+  20000,
+);
 
 it('retries Aggregate retirement after the Chain commits and the reply is lost', async () => {
   await change('arv_1', now + 1000);
@@ -1145,18 +1233,11 @@ it('waits for each covered Aggregate activation and recovers a committed snapsho
       await expect
         .poll(async () => !!(await env.BUCKET.head(paused)))
         .toBe(true);
-      await expect.poll(pending).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            aggregateId: second.aggregateId,
-            admissionRetired: true,
-          }),
-          expect.objectContaining({
-            aggregateId: ownerKey.aggregateId,
-            admissionRetired: false,
-          }),
-        ]),
-      );
+      await expect
+        .poll(pending)
+        .toMatchObject([
+          { aggregateId: ownerKey.aggregateId, admissionRetired: false },
+        ]);
       expect(finished).toBe(false);
       const switched = env.AGGREGATE_CHAIN.getByName(
         `ac_${ownerKey.systemId}/${second.aggregateId}/agent-account`,
@@ -1194,6 +1275,8 @@ it('waits for each covered Aggregate activation and recovers a committed snapsho
     ).not.toBeNull();
     await evictDurableObject(node());
     await env.BUCKET.delete(beforeActivation);
+    await waitForOwnerPublication(2);
+    await publishAgentChanges();
     const recapture = vi.spyOn(
       AggregateAgentVersionRepo.prototype,
       'getNodeSnapshot',
@@ -1219,15 +1302,12 @@ it('waits for each covered Aggregate activation and recovers a committed snapsho
         })
       ).result,
     ).toMatchObject({ _tag: 'Success', success: { acknowledgedPushIndex: 2 } });
-    expect(
-      await deployedCatalog.onAlarm().then(
-        () => '',
-        error => String(error),
-      ),
-    ).toContain('pause subscription retirement');
-    expect(await pending()).toMatchObject([
-      { aggregateId: ownerKey.aggregateId, admissionRetired: true },
-    ]);
+    await deployedCatalog.onAlarm();
+    await expect
+      .poll(pending)
+      .toMatchObject([
+        { aggregateId: ownerKey.aggregateId, admissionRetired: true },
+      ]);
     const installation = async (aggregateId: string, agentName: string) => {
       const stub = env.AGGREGATE_AGENT_NODE_REPO.getByName(
         `aanr_${ownerKey.systemId}/agent-account/${aggregateId}/${agentName}`,
@@ -1251,28 +1331,42 @@ it('waits for each covered Aggregate activation and recovers a committed snapsho
       getAggregateVersionChain({ key: ownerKey }),
     );
     const expectAddedCursor = async (acknowledgedAggregateIndex: number) => {
-      const { result } = await history.getRepoTableRows({
-        tableName: 'agentVersionChainFanoutSubscribers',
-      });
-      expect(result).toMatchObject({
-        _tag: 'Success',
-        success: {
-          rows: expect.arrayContaining([
-            { agentName: newName, agentVersion: 1, acknowledgedAggregateIndex },
-          ]),
-        },
-      });
+      await expect
+        .poll(
+          async () => {
+            const { result }: IRpcEnvelope<IRepoTableData> =
+              await history.getRepoTableRows({
+                tableName: 'agentVersionChainFanoutSubscribers',
+              });
+            return result;
+          },
+          { timeout: 3_000 },
+        )
+        .toMatchObject({
+          _tag: 'Success',
+          success: {
+            rows: expect.arrayContaining([
+              {
+                agentName: newName,
+                agentVersion: 1,
+                acknowledgedAggregateIndex,
+              },
+            ]),
+          },
+        });
     };
     await change('arv_added', now + 1000);
-    await added.onAlarm();
-    expect((await addedSnapshot()).result).toMatchObject({
-      _tag: 'Success',
-      success: { aggregateIndex: 4, resources: [{ id: 'arv_added' }] },
-    });
+    await history.onAlarm();
+    await expect
+      .poll(async () => (await addedSnapshot()).result, { timeout: 3_000 })
+      .toMatchObject({
+        _tag: 'Success',
+        success: { aggregateIndex: 4, resources: [{ id: 'arv_added' }] },
+      });
     await evictDurableObject(deployedCatalog);
     await env.BUCKET.delete(pausedRetirement);
     await deployedCatalog.onAlarm();
-    expect(await pending()).toEqual([]);
+    await expect.poll(pending).toEqual([]);
     await expectAddedCursor(4);
     await change('arv_added', now + 2000, 'update');
     await history.onAlarm();
@@ -1302,13 +1396,17 @@ it('waits for each covered Aggregate activation and recovers a committed snapsho
     );
     expect((await chain.awaitStartup()).result._tag).toBe('Success');
     await chain.onAlarm();
-    expect(await installation(third, 'aggregate-expiry')).toMatchObject({
-      agentVersion: 2,
-      status: 'ready',
-    });
-    expect(await installation(third, newName)).toMatchObject({
-      agentVersion: 1,
-    });
+    await expect
+      .poll(() => installation(third, 'aggregate-expiry'))
+      .toMatchObject({
+        agentVersion: 2,
+        status: 'ready',
+      });
+    await expect
+      .poll(() => installation(third, newName))
+      .toMatchObject({
+        agentVersion: 1,
+      });
   } finally {
     Reflect.deleteProperty(agents, newName);
     Reflect.set(agents, 'aggregate-expiry', aggregateExpiryV1);

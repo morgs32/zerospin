@@ -132,6 +132,7 @@ const initializeActorCheckpoint = makeTx(
 
 /** Actor history owns archival and fixed-prefix reads; sockets retain only admission state. */
 export class AggregateActorHistory {
+  readonly #commitWithRecovery: IRecoveryRegistry['commitWithRecovery'];
   readonly db: IDb;
   readonly key: IAggregateActorHistoryKey;
   readonly archiveFanout: IFanoutDeliveryQueue<
@@ -147,6 +148,7 @@ export class AggregateActorHistory {
     managedRuntime: ManagedRuntime.ManagedRuntime<never, unknown>;
     background: (promise: Promise<unknown>) => void;
   }) {
+    this.#commitWithRecovery = props.recoveryRegistry.commitWithRecovery;
     this.db = props.db;
     this.key = props.key;
     this.archiveFanout = makeArchiveFanoutQueue({
@@ -163,6 +165,7 @@ export class AggregateActorHistory {
       },
       subscriberIndexColumn:
         archiveFanoutSubscribers.acknowledgedAggregateIndex,
+      readTip: () => this.readHead().aggregateIndex,
       readPage: page =>
         Effect.sync(() => {
           const head = this.readHead().aggregateIndex;
@@ -614,7 +617,6 @@ export class AggregateActorHistory {
         }
         previous = command.aggregateIndex;
       }
-      yield* this.archiveFanout.producerLease;
       const fresh = yield* Effect.try({
         try: () =>
           this.db.transaction(tx => {
@@ -654,7 +656,7 @@ export class AggregateActorHistory {
           }),
         catch: error =>
           ensureZerospinError({ code: 'exposed-command-append-failed', error }),
-      });
+      }).pipe(this.#commitWithRecovery);
       return fresh.map(publication => ({
         output: makeAggregateExposedCommand({
           ...publication,
@@ -662,9 +664,6 @@ export class AggregateActorHistory {
         }),
         commandResolution: publication.commandResolution,
       }));
-    }).pipe(
-      Effect.scoped,
-      Effect.ensuring(this.archiveFanout.wake().pipe(Effect.exit)),
-    );
+    });
   }
 }

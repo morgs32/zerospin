@@ -6,9 +6,9 @@ import * as Queue from 'effect/Queue';
 import type { IFanoutSubscriber } from './makeFanoutQueueStorage.js';
 
 /** Complete one fixed source prefix, settling each recipient independently before reporting Causes. */
-export const runFanoutDeliveries = <IDENTITY, E, R>(props: {
+export const runFanoutDeliveries = <IDENTITY, R>(props: {
   concurrency: number;
-  readTip(): Effect.Effect<number, E, R>;
+  readTip(): number;
   eligible(
     tip: number,
     excluded: ReadonlySet<IDENTITY>,
@@ -30,7 +30,7 @@ export const runFanoutDeliveries = <IDENTITY, E, R>(props: {
       identity: IDENTITY;
       exit: Exit.Exit<void, unknown>;
     }>();
-    const boundary = yield* readTip();
+    const boundary = readTip();
     let failure: Cause.Cause<unknown> | undefined;
     return yield* Effect.gen(function* () {
       for (;;) {

@@ -6,6 +6,7 @@ import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 
 import { AggregateChain } from '../../AggregateChain/AggregateChain.js';
+import type { IRecoveryRegistry } from '../../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import {
   getAggregateVersionChain,
   getServiceVersionChain,
@@ -46,41 +47,37 @@ export function acknowledgeAgentRetirements(
   throughVersion: number,
   kv: DurableObjectStorage['kv'],
 ) {
-  const retired =
-    'aggregateName' in installation
-      ? tx
-          .update(aggregates)
-          .set({ admissionRetired: true })
-          .where(
-            and(
-              eq(aggregates.aggregateName, installation.aggregateName),
-              eq(aggregates.aggregateId, installation.aggregateId),
-              eq(aggregates.agentName, installation.agentName),
-              eq(aggregates.admissionRetired, false),
-              lte(aggregates.agentVersion, throughVersion),
-            ),
-          )
-          .returning()
-          .all()
-      : tx
-          .update(services)
-          .set({ admissionRetired: true })
-          .where(
-            and(
-              eq(services.serviceName, installation.serviceName),
-              eq(services.agentName, installation.agentName),
-              eq(services.admissionRetired, false),
-              lte(services.agentVersion, throughVersion),
-            ),
-          )
-          .returning()
-          .all();
+  if ('aggregateName' in installation) {
+    tx.update(aggregates)
+      .set({ admissionRetired: true })
+      .where(
+        and(
+          eq(aggregates.aggregateName, installation.aggregateName),
+          eq(aggregates.aggregateId, installation.aggregateId),
+          eq(aggregates.agentName, installation.agentName),
+          eq(aggregates.admissionRetired, false),
+          lte(aggregates.agentVersion, throughVersion),
+        ),
+      )
+      .run();
+  } else {
+    tx.update(services)
+      .set({ admissionRetired: true })
+      .where(
+        and(
+          eq(services.serviceName, installation.serviceName),
+          eq(services.agentName, installation.agentName),
+          eq(services.admissionRetired, false),
+          lte(services.agentVersion, throughVersion),
+        ),
+      )
+      .run();
+  }
   const key = removalKey(installation);
   const removedVersion = kv.get<number>(key);
   if (removedVersion !== undefined && removedVersion <= throughVersion) {
     kv.delete(key);
   }
-  return retired.length > 0;
 }
 
 export function hasPendingAgentSubscriptionCleanup(
@@ -109,8 +106,9 @@ export const retireAgentProducers = Effect.fn(
   systemId: string;
   kv: DurableObjectStorage['kv'];
   system: ISystemSpec;
+  recoveryRegistry: Pick<IRecoveryRegistry, 'commitWithRecovery'>;
 }) {
-  const { db, systemId, kv, system } = props;
+  const { db, systemId, kv, system, recoveryRegistry } = props;
   // Removing a stalled replacement fences it and its predecessor in one Chain transaction.
   // Keep an unacknowledged removal even if a later catalog re-adds the Agent.
   const removals = new Map<string, IAgentInstallation>();
@@ -154,9 +152,11 @@ export const retireAgentProducers = Effect.fn(
     yield* Effect.promise(() =>
       chain.retireAgentVersion({ agentName, agentVersion }),
     ).pipe(Effect.flatMap(readRpcEnvelope));
-    db.transaction(tx =>
-      acknowledgeAgentRetirements(tx, row, agentVersion, kv),
-    );
+    yield* Effect.sync(() =>
+      db.transaction(tx =>
+        acknowledgeAgentRetirements(tx, row, agentVersion, kv),
+      ),
+    ).pipe(recoveryRegistry.commitWithRecovery);
   }
 });
 

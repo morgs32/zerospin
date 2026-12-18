@@ -32,7 +32,6 @@ export function makeAgentEnrollment<R>(props: {
   const enrollment = Semaphore.makeUnsafe(1);
   const advance = Effect.gen(function* () {
     if (ready()) return;
-    yield* recoveryRegistry.hold(name);
     const enrolled = yield* Effect.promise(props.advance).pipe(
       Effect.flatMap(readRpcEnvelope),
     );
@@ -43,14 +42,22 @@ export function makeAgentEnrollment<R>(props: {
         .run();
       tx.delete(resourceBranchDbConfig.schema.resourceChangeIndex).run();
     });
-    yield* recoveryRegistry.release(name);
   }).pipe(enrollment.withPermits(1));
-  recoveryRegistry.register(name, advance);
+  recoveryRegistry.register(name, advance, () => !ready());
   return {
     finish: Effect.gen(function* () {
       while (!ready()) yield* advance;
     }),
-    start: () => (ready() ? Effect.void : recoveryRegistry.hold(name)),
+    start: Effect.fn('AgentEnrollment.start')(function* () {
+      const { branchImport } = resourceBranchDbConfig.schema;
+      if (db.select().from(branchImport).get()) return;
+      yield* Effect.sync(() => {
+        db.insert(branchImport)
+          .values({ singletonId: 1 })
+          .onConflictDoNothing()
+          .run();
+      }).pipe(recoveryRegistry.commitWithRecovery);
+    }),
     importOwnerPage: Effect.fn('AgentVersionRepo.importOwnerPage')(function* (
       cursor: IResourceBranchCursor | null,
       page: IResourceBranchPage,

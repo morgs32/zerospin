@@ -148,10 +148,12 @@ beforeEach(async () => {
   );
   await repo.awaitStartup();
   await runDurableObjectAlarm(repo);
-  expect((await repo.getInitializationStatus()).result).toEqual({
-    _tag: 'Success',
-    success: { status: 'ready' },
-  });
+  await expect
+    .poll(async () => (await repo.getInitializationStatus()).result)
+    .toEqual({
+      _tag: 'Success',
+      success: { status: 'ready' },
+    });
 });
 afterEach(async () => {
   for (const { socket } of joined) {

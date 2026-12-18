@@ -406,9 +406,6 @@ describeInvocation?.('Service version repo invocation', () => {
       await runInDurableObject(source(), ({ db }) => {
         db.run(sql`DROP TRIGGER hold_child_outcome`);
       });
-      expect((await source().executeCommandsThrough(2)).result._tag).toBe(
-        'Success',
-      );
       await expect
         .poll(() => assignment(2), window)
         .toMatchObject({ parentServiceIndex: 2 });
@@ -710,7 +707,7 @@ describeInvocation?.('Service version repo invocation', () => {
     80_000,
   );
 
-  it('admits the callback before its enqueue reply and advances each pinned release independently', async () => {
+  it('admits the callback before its enqueue reply and cools down only the failed release', async () => {
     const control = getRepoControl();
     await control.setLostEnqueueReplyIndex(1);
     try {
@@ -760,6 +757,24 @@ describeInvocation?.('Service version repo invocation', () => {
             }),
           },
         });
+      expect(
+        (
+          await source().admitDirectSystemCommand({
+            command: {
+              kind: 'system',
+              serviceName: 'reservations',
+              serviceVersion: 1,
+              commandName: 'performReservationWork',
+              contractVersion: 1,
+              payload: JSON.stringify({
+                reservationId: 'rsv_next',
+                mode: 'noop',
+                expiresAt: 1,
+              }),
+            },
+          })
+        ).result._tag,
+      ).toBe('Success');
       const { result } = await source().executeDirectSystemCommand({
         command: {
           kind: 'system',
@@ -792,7 +807,7 @@ describeInvocation?.('Service version repo invocation', () => {
         .toMatchObject([
           {
             serviceVersion: 1,
-            lastEnqueueIndex: 1,
+            lastEnqueueIndex: 2,
             acknowledgedEnqueueIndex: 0,
           },
           {
@@ -801,6 +816,9 @@ describeInvocation?.('Service version repo invocation', () => {
             acknowledgedEnqueueIndex: 1,
           },
         ]);
+      await scheduler.wait(100);
+      await runDurableObjectAlarm(source());
+      expect(await control.getEnqueueDeliveries()).toHaveLength(1);
     } finally {
       await control.setLostEnqueueReplyIndex(null);
     }
@@ -814,7 +832,7 @@ describeInvocation?.('Service version repo invocation', () => {
       )
       .toEqual([]);
     expect(
-      (await source().getServiceCommand({ serviceIndex: 5 })).result,
+      (await source().getServiceCommand({ serviceIndex: 7 })).result,
     ).toMatchObject({ success: null });
   }, 15_000);
 
@@ -1000,7 +1018,7 @@ describeInvocation?.('Service version repo invocation', () => {
     expect(
       (await source().getServiceCommand({ serviceIndex: 3 })).result,
     ).toEqual({ _tag: 'Success', success: null });
-  });
+  }, 15_000);
 
   it('returns a verified conflict with an unfinished sibling and preserves the parent outcome', async () => {
     const repo = await getRepo();
@@ -1254,9 +1272,6 @@ it('redelivers the original mapper failure from published history after reservat
       await runInDurableObject(chain, ({ db }) => {
         db.run(sql`DROP TRIGGER hold_child_outcome`);
       });
-      expect(
-        (await chain.executeCommandsThrough(serviceIndex)).result._tag,
-      ).toBe('Success');
       await expect
         .poll(
           () =>
@@ -1679,6 +1694,7 @@ testPinnedReleases(
         .poll(
           async () =>
             (await olderHistory.getEvaluatedCommand({ serviceIndex })).result,
+          { timeout: 5_000 },
         )
         .toMatchObject({
           _tag: 'Success',

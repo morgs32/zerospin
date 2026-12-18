@@ -9,6 +9,10 @@ import { isEqual } from 'es-toolkit';
 
 import { validateHostedBundleManifest } from '../../hostedBundleManifest.js';
 import {
+  HostedDeploymentAttemptSchema,
+  type IHostedDeploymentAttempt,
+} from '../../hostedDeploymentAttempt.js';
+import {
   hostedPlacement,
   pendingHostedCutoverKey,
 } from '../hostedAgentWakeGate.js';
@@ -63,12 +67,7 @@ const pin = Schema.Struct({
   versionId: Schema.NonEmptyString,
   namespaceIds: Schema.Record(Schema.NonEmptyString, Schema.NonEmptyString),
 });
-const attempt = {
-  attemptId: Schema.String.check(
-    Schema.isPattern(/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/iu),
-  ),
-  acceptanceOrder: VersionSchema,
-};
+const attempt = HostedDeploymentAttemptSchema.fields;
 const candidate = {
   ...attempt,
   configurations: Schema.optionalKey(
@@ -247,14 +246,15 @@ export async function hostedDeployment(props: {
   db: IDb<typeof systemRepoDbConfig>;
   kv: IKv;
   systemId: string;
-  beginWithRecovery: (persist: () => void) => Promise<void>;
-  scheduleRecovery: () => Promise<void>;
-  activateAgents: (
+  commitWithRecovery: (persist: () => void) => Promise<void>;
+  awaitReadiness: (
     spec: IBegin['spec'],
     retryFailed: boolean,
+    attempt: IHostedDeploymentAttempt,
   ) => Promise<readonly string[]>;
 }) {
-  const { db, kv, command, systemId } = props;
+  const { db, kv, command, systemId, commitWithRecovery, awaitReadiness } =
+    props;
   if (command.action === 'readProgram') {
     return readHostedProgram(kv, command.buildSha256);
   }
@@ -567,7 +567,7 @@ export async function hostedDeployment(props: {
             : {}),
         });
       });
-    if (recover) await props.beginWithRecovery(persist);
+    if (recover) await commitWithRecovery(persist);
     else persist();
     return { status: 'ready' } as const;
   }
@@ -640,46 +640,51 @@ export async function hostedDeployment(props: {
     }
     return { status: 'ready' } as const;
   }
-  if (command.action === 'rejectLive') {
-    const claim = pending.writes?.find(
-      write => write.writeId === command.writeId,
-    );
-    if (!claim || claim.revision === command.revision || pending.verifiedPins) {
-      throw new Error('hosted-deployment-conflict');
-    }
-    kv.put('hosted-recovery:' + attemptId, {
-      attemptId,
-      acceptanceOrder,
-      hash: pending.intent.spec.hash,
-    });
-    kv.put<IPending>(pendingKey, {
-      ...pending,
-      rejected: true,
-      failedWrites: [...(pending.failedWrites ?? []), claim],
-      writes: (pending.writes ?? []).filter(
-        write =>
-          hostedPlacement(write.release) !== hostedPlacement(claim.release) ||
-          write.revision === command.revision,
-      ),
-    });
-    return { status: 'rejected' } as const;
-  }
-  if (command.action === 'rejectWrite') {
+  if (command.action === 'rejectLive' || command.action === 'rejectWrite') {
     const writes = pending.writes ?? [];
-    // A sibling may already have proven this conditional request impossible via newer provider bytes.
-    if (writes.some(w => w.writeId === command.writeId)) {
-      kv.put('hosted-recovery:' + attemptId, {
-        attemptId,
-        acceptanceOrder,
-        hash: pending.intent.spec.hash,
-      });
-      kv.put<IPending>(pendingKey, {
-        ...pending,
-        rejected: true,
-        writes: writes.filter(w => w.writeId !== command.writeId),
-      });
+    const claim = writes.find(write => write.writeId === command.writeId);
+    let rejection: Pick<IPending, 'writes' | 'failedWrites'>;
+    if (command.action === 'rejectLive') {
+      if (
+        !claim ||
+        claim.revision === command.revision ||
+        pending.verifiedPins
+      ) {
+        throw new Error('hosted-deployment-conflict');
+      }
+      rejection = {
+        failedWrites: [...(pending.failedWrites ?? []), claim],
+        writes: writes.filter(
+          write =>
+            hostedPlacement(write.release) !== hostedPlacement(claim.release) ||
+            write.revision === command.revision,
+        ),
+      };
+    } else {
+      // A sibling may already have proven this conditional request impossible via newer provider bytes.
+      if (!claim) return { status: 'ready' } as const;
+      rejection = { writes: writes.filter(write => write !== claim) };
     }
-    return { status: 'ready' } as const;
+    await commitWithRecovery(() =>
+      db.transaction(() => {
+        if (!isEqual(kv.get(pendingKey), pending)) {
+          throw new Error('hosted-deployment-conflict');
+        }
+        kv.put('hosted-recovery:' + attemptId, {
+          attemptId,
+          acceptanceOrder,
+          hash: pending.intent.spec.hash,
+        });
+        kv.put<IPending>(pendingKey, {
+          ...pending,
+          rejected: true,
+          ...rejection,
+        });
+      }),
+    );
+    return command.action === 'rejectLive'
+      ? ({ status: 'rejected' } as const)
+      : ({ status: 'ready' } as const);
   }
   if (command.action === 'observePin') {
     if (
@@ -777,37 +782,40 @@ export async function hostedDeployment(props: {
           ),
         );
   if (!pending.verifiedPins) {
-    if (prepared?.registration) await props.scheduleRecovery();
-    db.transaction(tx => {
-      const current = kv.get<IPending>(pendingKey);
-      if (!isEqual(current, pending)) {
-        throw new Error('hosted-deployment-conflict');
-      }
-      // The replacement must be able to register against its exact pin to capture a snapshot.
-      // Keep the verified attempt recoverable until every affected Chain replies.
-      if (prepared) {
-        commitHostedCatalog(tx, kv, prepared);
-        kv.put<IServing>(servingKey, {
-          ...serving,
-          specHash: prepared.spec.hash,
-          pins,
-          activationPending: true,
+    await commitWithRecovery(() =>
+      db.transaction(tx => {
+        const current = kv.get<IPending>(pendingKey);
+        if (!isEqual(current, pending)) {
+          throw new Error('hosted-deployment-conflict');
+        }
+        // Owners and Agents need their exact pins to register. Publish success only
+        // after materialization and each affected Chain's activation acknowledgement.
+        if (prepared) {
+          commitHostedCatalog(tx, kv, prepared, { attemptId, acceptanceOrder });
+          kv.put<IServing>(servingKey, {
+            ...serving,
+            specHash: prepared.spec.hash,
+            pins,
+            activationPending: true,
+          });
+        }
+        retryFailedAggregateInstallations(kv, pending.intent.spec, {
+          attemptId,
+          acceptanceOrder,
         });
-      }
-      if (!prepared?.registration) {
-        retryFailedAggregateInstallations(kv, pending.intent.spec);
-      }
-      kv.put<IPending>(pendingKey, {
-        ...pending,
-        verifiedPins: pins,
-        paused: [],
-        observed: [],
-      });
-    });
+        kv.put<IPending>(pendingKey, {
+          ...pending,
+          verifiedPins: pins,
+          paused: [],
+          observed: [],
+        });
+      }),
+    );
   }
-  const failures = await props.activateAgents(
+  const failures = await awaitReadiness(
     pending.intent.spec,
     !pending.verifiedPins,
+    { attemptId, acceptanceOrder },
   );
   return db.transaction(() => {
     const current = kv.get<IPending>(pendingKey);
@@ -815,6 +823,7 @@ export async function hostedDeployment(props: {
     if (completed) return result(completed.result);
     if (
       current?.intent.attemptId !== attemptId ||
+      current.intent.acceptanceOrder !== acceptanceOrder ||
       readCurrentSystemSpecHash(db) !== pending.intent.spec.hash ||
       !sameManifest(current.verifiedPins ?? [], pins)
     ) {

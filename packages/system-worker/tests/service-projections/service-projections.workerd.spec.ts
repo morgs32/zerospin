@@ -107,6 +107,9 @@ test(`${recipient} projection commits resources, checkpoint and pending selected
       head: db.select().from(schema.materializationHead).all(),
       outbox: db.select().from(schema.exposedCommandOutbox).all(),
     }));
+  await expect
+    .poll(async () => (await readProjection()).head)
+    .toMatchObject([{ serviceIndex: 0 }]);
   const enrolled = await readProjection();
   expect(enrolled).toMatchObject({
     resources: [],
@@ -165,10 +168,17 @@ test(`${recipient} projection commits resources, checkpoint and pending selected
   const command = retained.success;
   const newCommandIds = vi.spyOn(shapeIds, 'makeIdFromAbbreviation');
   const providerRequests = recordReservationWorkRequests.length;
-  // Give Vitest a native Promise so it observes the RPC rejection only once.
-  await expect(Promise.resolve(history.onAlarm())).rejects.toThrow(
-    'Failed query: insert into "exposedCommandOutbox"',
-  );
+  using subscriber =
+    recipient === 'actor'
+      ? await env.SERVICE_ACTOR_VERSION_REPO.getByName(
+          Effect.runSync(serviceActorVersionRepoNameUtils.makeName(actorKey)),
+        ).actorVersionRepoFanoutSubscriber(owner)
+      : await env.SERVICE_AGENT_VERSION_REPO.getByName(
+          `sagr_${getInstanceSystemId()}/reservations/1/projection-reader/1`,
+        ).agentVersionRepoFanoutSubscriber(owner);
+  await expect(
+    Promise.resolve(subscriber.receive({ rows: [command], lastIndex: 1 })),
+  ).rejects.toThrow('Failed query: insert into "exposedCommandOutbox"');
   expect(await readProjection()).toEqual(enrolled);
   expect(publication).not.toHaveBeenCalled();
 
@@ -222,6 +232,10 @@ test(`${recipient} projection commits resources, checkpoint and pending selected
     db.run(sql`DROP TRIGGER reject_selected_publication`);
   });
   await history.onAlarm();
+  await expect
+    .poll(async () => (await readProjection()).head, { timeout: 4000 })
+    .toMatchObject([{ serviceIndex: 1 }]);
+  await runDurableObjectAlarm(projection);
   await expect.poll(() => publication.mock.calls.length).toBeGreaterThan(0);
   const pending = await readProjection();
   expect(pending.resources).toEqual(canonicalResources);
@@ -248,14 +262,6 @@ test(`${recipient} projection commits resources, checkpoint and pending selected
     ),
   ).toEqual([]);
 
-  using subscriber =
-    recipient === 'actor'
-      ? await env.SERVICE_ACTOR_VERSION_REPO.getByName(
-          Effect.runSync(serviceActorVersionRepoNameUtils.makeName(actorKey)),
-        ).actorVersionRepoFanoutSubscriber(owner)
-      : await env.SERVICE_AGENT_VERSION_REPO.getByName(
-          `sagr_${getInstanceSystemId()}/reservations/1/projection-reader/1`,
-        ).agentVersionRepoFanoutSubscriber(owner);
   expect(
     (await subscriber.receive({ rows: [command], lastIndex: 1 })).result._tag,
   ).toBe('Success');
@@ -270,6 +276,7 @@ test(`${recipient} projection commits resources, checkpoint and pending selected
     ),
   ).not.toBeNull();
   publication.mockRestore();
+  vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 1000);
   await runDurableObjectAlarm(projection);
   await expect.poll(readProjection).toEqual({ ...pending, outbox: [] });
   // Both histories retain the published checkpoint even when Actor commands move into an Archive.
@@ -358,18 +365,23 @@ it('resumes paging across an owner write and publishes untouched rows when membe
   const actor = env.SERVICE_ACTOR_VERSION_REPO.getByName(
     Effect.runSync(serviceActorVersionRepoNameUtils.makeName(key)),
   );
+  vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 86_400_000);
   await actor.awaitStartup();
   await runDurableObjectAlarm(actor);
-  expect((await actor.getInitializationStatus()).result).toMatchObject({
-    success: { status: 'initializing' },
-  });
-  expect(
-    await runInDurableObject(actor, ({ db, schema }) => ({
-      staged: db.select().from(schema.resourceChangeIndex).all().length,
-      resources: db.select().from(resources).all().length,
-      cursor: db.select().from(schema.actorEnrollment).get()?.resourceId,
-    })),
-  ).toEqual({ staged: 1, resources: 0, cursor: 'rsv_import' });
+  await expect
+    .poll(async () => (await actor.getInitializationStatus()).result)
+    .toMatchObject({
+      success: { status: 'initializing' },
+    });
+  await expect
+    .poll(() =>
+      runInDurableObject(actor, ({ db, schema }) => ({
+        staged: db.select().from(schema.resourceChangeIndex).all().length,
+        resources: db.select().from(resources).all().length,
+        cursor: db.select().from(schema.actorEnrollment).get()?.resourceId,
+      })),
+    )
+    .toEqual({ staged: 1, resources: 0, cursor: 'rsv_import' });
 
   await createReservation(2, 'rsv_duringImport');
   await evictDurableObject(actor);
@@ -378,29 +390,33 @@ it('resumes paging across an owner write and publishes untouched rows when membe
     'notifyReady',
   ).mockRejectedValueOnce(new Error('Ready acknowledgement lost'));
   await actor.awaitStartup();
-  await expect(runDurableObjectAlarm(actor)).rejects.toThrow();
-  expect((await actor.getInitializationStatus()).result).toMatchObject({
-    success: { status: 'ready' },
-  });
+  await runDurableObjectAlarm(actor);
+  await expect
+    .poll(async () => (await actor.getInitializationStatus()).result)
+    .toMatchObject({
+      success: { status: 'ready' },
+    });
   await evictDurableObject(actor);
   await actor.awaitStartup();
   await runDurableObjectAlarm(actor);
-  expect(
-    await runInDurableObject(actor, ({ db, schema }) => ({
-      imported: db
-        .select()
-        .from(resources)
-        .all()
-        .map(resource => resource.id)
-        .sort(),
-      staged: db.select().from(schema.resourceChangeIndex).all().length,
-      enrollment: db.select().from(schema.actorEnrollment).get(),
-    })),
-  ).toMatchObject({
-    imported: ['rsv_duringImport', 'rsv_import'],
-    staged: 0,
-    enrollment: { caughtUpThrough: 2, ready: true, notified: true },
-  });
+  await expect
+    .poll(() =>
+      runInDurableObject(actor, ({ db, schema }) => ({
+        imported: db
+          .select()
+          .from(resources)
+          .all()
+          .map(resource => resource.id)
+          .sort(),
+        staged: db.select().from(schema.resourceChangeIndex).all().length,
+        enrollment: db.select().from(schema.actorEnrollment).get(),
+      })),
+    )
+    .toMatchObject({
+      imported: ['rsv_duringImport', 'rsv_import'],
+      staged: 0,
+      enrollment: { caughtUpThrough: 2, ready: true, notified: true },
+    });
 
   const history = env.SERVICE_ACTOR_VERSION_CHAIN.getByName(
     Effect.runSync(serviceActorVersionChainNameUtils.makeName(key)),
@@ -408,6 +424,7 @@ it('resumes paging across an owner write and publishes untouched rows when membe
   expect(
     (await history.getCheckpoint({ serviceIndex: 2 })).result,
   ).toMatchObject({ success: { serviceIndex: 2 } });
+  vi.mocked(Date.now).mockRestore();
   await createReservation(3, 'rsv_member');
   await expect
     .poll(async () => {
@@ -454,9 +471,11 @@ it('reports a conflicting first checkpoint as a terminal initialization failure'
   );
   await actor.awaitStartup();
   await runDurableObjectAlarm(actor);
-  expect((await actor.getInitializationStatus()).result).toMatchObject({
-    success: { status: 'failed', code: 'actor-initial-checkpoint-conflict' },
-  });
+  await expect
+    .poll(async () => (await actor.getInitializationStatus()).result)
+    .toMatchObject({
+      success: { status: 'failed', code: 'actor-initial-checkpoint-conflict' },
+    });
   expect(
     (await history.getCheckpoint({ serviceIndex: 1 })).result,
   ).toMatchObject({
@@ -489,9 +508,11 @@ it('reports a SQLite constraint conflict during final install and preserves the 
     db.insert(schema.materializationHead).values(existing).run();
   });
   await runDurableObjectAlarm(actor);
-  expect((await actor.getInitializationStatus()).result).toMatchObject({
-    success: { status: 'failed', code: 'actor-resource-install-conflict' },
-  });
+  await expect
+    .poll(async () => (await actor.getInitializationStatus()).result)
+    .toMatchObject({
+      success: { status: 'failed', code: 'actor-resource-install-conflict' },
+    });
   expect(
     await runInDurableObject(actor, ({ db, schema }) =>
       db.select().from(schema.materializationHead).all(),

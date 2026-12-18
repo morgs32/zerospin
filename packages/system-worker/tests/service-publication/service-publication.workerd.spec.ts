@@ -9,9 +9,8 @@ import {
   runDurableObjectAlarm,
   runInDurableObject,
 } from 'cloudflare:test';
-import { env } from 'cloudflare:workers';
+import { env, exports, withEnv } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
-import * as Exit from 'effect/Exit';
 import { afterEach, expect, vi } from 'vitest';
 
 import { getServiceVersionChain } from '../../src/ownerOperations/releaseRepoNamespaces.ts';
@@ -19,6 +18,8 @@ import { ServiceChain } from '../../src/ServiceChain/ServiceChain.ts';
 import { ServiceVersionArchive } from '../../src/ServiceVersionArchive/ServiceVersionArchive.ts';
 import { ServiceVersionChain } from '../../src/ServiceVersionChain/ServiceVersionChain.ts';
 import { getServiceVersionRepo } from '../../src/ServiceVersionRepo/getServiceVersionRepo.ts';
+import { readHostedServing } from '../../src/SystemRepo/hostedDeployment/hostedDeployment.ts';
+import { SystemRepo } from '../../src/SystemRepo/SystemRepo.ts';
 import {
   configureServingSystemSpec,
   listPinnedOwnerReleases,
@@ -31,7 +32,7 @@ import {
   reservationEvaluations,
   resetReservationEvaluations,
 } from './createReservationV1.ts';
-import config, { pinnedOlderConfig, system } from './system.ts';
+import { pinnedOlderConfig, system } from './system.ts';
 
 const it = testIn('service-publication');
 const testV1 = testIn('service-publication-v1');
@@ -81,6 +82,7 @@ testV1(
 
     let archiveFault: 'before commit' | 'after commit' | null = 'before commit';
     let lostArchiveReplies = 0;
+    const sent: number[][] = [];
     const appendArchive =
       ServiceVersionArchive.prototype.appendEvaluatedCommands;
     vi.spyOn(
@@ -88,6 +90,7 @@ testV1(
       'appendEvaluatedCommands',
     ).mockImplementation(async function (this: ServiceVersionArchive, props) {
       if (this.key.serviceVersion !== 1) return appendArchive.call(this, props);
+      sent.push(props.commands.map(command => command.serviceIndex));
       if (archiveFault === 'before commit') {
         throw new Error('Archive unavailable');
       }
@@ -119,6 +122,7 @@ testV1(
     expect((await source.executeCommandsThrough(1)).result).toMatchObject({
       _tag: 'Success',
     });
+    await runDurableObjectAlarm(repo);
     await expect.poll(() => lostReplies).toBeGreaterThan(0);
 
     const pending = await runInDurableObject(repo, ({ db, schema }) => ({
@@ -174,10 +178,13 @@ testV1(
     ).toEqual(pending.outbox);
     expect(reservationEvaluations).toBe(evaluations);
     await expect
-      .poll(async () => {
-        await source.onAlarm();
-        return compactedThrough();
-      })
+      .poll(
+        async () => {
+          await source.onAlarm();
+          return compactedThrough();
+        },
+        { timeout: 4_000 },
+      )
       .toBe(1);
     const rows = async (tableName: string) => {
       const { result }: IRpcEnvelope<IRepoTableData> =
@@ -188,7 +195,7 @@ testV1(
       return result.success.rows;
     };
     const progress = await rows('admissionPosition');
-    const mapping = await rows('recordedCommandAdmissions');
+    const mapping = await rows('recordedCommandCheckpoints');
     expect(mapping).toEqual([
       {
         source: JSON.stringify([getInstanceSystemId(), 'reservations']),
@@ -211,7 +218,7 @@ testV1(
       },
     );
     expect(await rows('admissionPosition')).toEqual(progress);
-    expect(await rows('recordedCommandAdmissions')).toEqual(mapping);
+    expect(await rows('recordedCommandCheckpoints')).toEqual(mapping);
     expect((await source.admitFromServiceChain(delivery)).result).toEqual(
       admission,
     );
@@ -227,7 +234,7 @@ testV1(
       failure: { code: 'service-recorded-command-conflict' },
     });
     expect(await rows('admissionPosition')).toEqual(progress);
-    expect(await rows('recordedCommandAdmissions')).toEqual(mapping);
+    expect(await rows('recordedCommandCheckpoints')).toEqual(mapping);
 
     expect(
       (await source.getServiceCommand({ serviceIndex: 1 })).result,
@@ -236,17 +243,20 @@ testV1(
       success: { id, serviceIndex: 1 },
     });
 
-    archiveFault = 'after commit';
+    await evictDurableObject(history);
+    const attempts = sent.length;
     expect(
-      Exit.isFailure(
-        await runInDurableObject(history, instance =>
-          config.managedRuntime.runPromise(
-            instance.archiveFanout.drain().pipe(Effect.exit),
-          ),
-        ),
+      (await history.getEvaluatedCommand({ serviceIndex: 1 })).result,
+    ).toEqual(retainedCommand);
+    expect(sent).toHaveLength(attempts);
+    archiveFault = 'after commit';
+    expect(await runDurableObjectAlarm(history)).toBe(true);
+    await expect.poll(() => lostArchiveReplies).toBe(1);
+    expect(
+      await runInDurableObject(history, ({ db, schema }) =>
+        db.select().from(schema.commands).all(),
       ),
-    ).toBe(true);
-    expect(lostArchiveReplies).toBeGreaterThan(0);
+    ).toEqual(pending.outbox);
     expect(
       await runInDurableObject(history, ({ db, schema }) =>
         db.select().from(schema.archiveFanoutSubscribers).all(),
@@ -254,14 +264,17 @@ testV1(
     ).toMatchObject([{ acknowledgedServiceIndex: 0 }]);
     archiveFault = null;
     await evictDurableObject(history);
-    await runInDurableObject(history, instance =>
-      config.managedRuntime.runPromise(instance.archiveFanout.drain()),
-    );
-    expect(
-      await runInDurableObject(history, ({ db, schema }) =>
-        db.select().from(schema.commands).all(),
-      ),
-    ).toEqual([]);
+    expect(await runDurableObjectAlarm(history)).toBe(true);
+    await expect
+      .poll(() =>
+        runInDurableObject(history, ({ db, schema }) => ({
+          rows: db.select().from(schema.commands).all(),
+          cursor: db.select().from(schema.archiveFanoutSubscribers).get()
+            ?.acknowledgedServiceIndex,
+        })),
+      )
+      .toEqual({ rows: [], cursor: 1 });
+    expect(sent.slice(-2)).toEqual([[1], [1]]);
     expect(
       (await history.getEvaluatedCommand({ serviceIndex: 1 })).result,
     ).toEqual(retainedCommand);
@@ -300,6 +313,8 @@ it('restores the branch predecessor through enrollment and evaluates the next co
       },
     });
   try {
+    // Register the complete executable snapshot without starting its newly listed release.
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000);
     const first = makeSystemSpec({ system: pinnedOlderConfig().system });
     // The fixture owner Workers were built with the full declaration.
     expect(
@@ -309,7 +324,10 @@ it('restores the branch predecessor through enrollment and evaluates the next co
     expect(
       (await catalog.registerSystemSpec({ spec: first })).result._tag,
     ).toBe('Success');
-    expect((await catalog.initialize()).result._tag).toBe('Success');
+    clock.mockRestore();
+    expect((await catalog.initialize()).result).toMatchObject({
+      _tag: 'Success',
+    });
     expect((await admit(1)).result._tag).toBe('Success');
     expect((await source.executeCommandsThrough(1)).result._tag).toBe(
       'Success',
@@ -325,12 +343,66 @@ it('restores the branch predecessor through enrollment and evaluates the next co
         _tag: 'Success',
         success: { rows: [{ compactedThroughIndex: 1 }] },
       });
+    // Observe enrollment and omission before the native alarm can finish the branch.
+    const paused = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000);
     select(current);
     expect(
       (await catalog.registerSystemSpec({ spec: current })).result._tag,
     ).toBe('Success');
+    const selection = {
+      attemptId: crypto.randomUUID(),
+      acceptanceOrder: 10,
+      releases: [{ version: 1 }, { version: 2, branchFrom: 1 }],
+    };
+    expect(
+      (await source.enrollServiceReleases(selection)).result,
+    ).toMatchObject({
+      _tag: 'Success',
+      success: { acceptanceOrder: 10, attemptId: selection.attemptId },
+    });
+    const enrollment: IRpcEnvelope<IRepoTableData> =
+      await source.getRepoTableRows({ tableName: 'replaySubscribers' });
+    expect(enrollment.result).toMatchObject({
+      success: {
+        rows: expect.arrayContaining([
+          expect.objectContaining({
+            serviceVersion: 2,
+            listed: true,
+            pendingBranchFloor: 1,
+          }),
+        ]),
+      },
+    });
+    const omission = {
+      acceptanceOrder: 11,
+      attemptId: crypto.randomUUID(),
+      releases: [{ version: 1 }],
+    };
+    const applied = (await source.enrollServiceReleases(omission)).result;
+    expect(applied).toMatchObject({ success: { acceptanceOrder: 11 } });
+    expect((await source.enrollServiceReleases(omission)).result).toEqual(
+      applied,
+    );
+    expect(
+      (await source.enrollServiceReleases({ ...omission, releases: [] })).result
+        ._tag,
+    ).toBe('Failure');
+    expect((await source.enrollServiceReleases(selection)).result).toEqual(
+      applied,
+    );
+    // The self-hosted fixture binds its executable inventory at construction.
     await evictDurableObject(source);
     expect((await source.awaitStartup()).result._tag).toBe('Success');
+    const subscribers = async () => {
+      const { result }: IRpcEnvelope<IRepoTableData> =
+        await source.getRepoTableRows({ tableName: 'replaySubscribers' });
+      if (result._tag !== 'Success') expect.fail(JSON.stringify(result));
+      return result.success.rows.find(row => row.serviceVersion === 2);
+    };
+    expect(await subscribers()).toMatchObject({
+      listed: false,
+      pendingBranchFloor: 1,
+    });
     const acknowledge = ServiceChain.prototype.acknowledgeServiceBranch;
     let lostAcknowledgement = false;
     vi.spyOn(
@@ -344,6 +416,8 @@ it('restores the branch predecessor through enrollment and evaluates the next co
       }
       return reply;
     });
+    paused.mockRestore();
+    expect(await runDurableObjectAlarm(source)).toBe(true);
     const openChild = () =>
       Effect.runPromise(
         getServiceVersionRepo({
@@ -384,7 +458,38 @@ it('restores the branch predecessor through enrollment and evaluates the next co
       _tag: 'Success',
       success: { outcome: { result: { _tag: 'Success', success: null } } },
     });
+    const original = await Effect.runPromise(
+      getServiceVersionRepo({
+        key: { systemId, serviceName, serviceVersion: 1 },
+      }),
+    );
+    expect((await original.readPage(null, 1)).result).toMatchObject({
+      _tag: 'Success',
+      success: { rows: [{ resourceId: 'rsv_branch_1' }] },
+    });
+    expect(await subscribers()).toMatchObject({
+      listed: false,
+      pendingBranchFloor: null,
+      acknowledgedServiceIndex: 1,
+    });
     expect((await admit(2)).result._tag).toBe('Success');
+    expect((await source.executeCommandsThrough(2)).result._tag).toBe(
+      'Success',
+    );
+    await source.onAlarm();
+    expect(await subscribers()).toMatchObject({
+      listed: false,
+      acknowledgedServiceIndex: 1,
+    });
+    expect(
+      (
+        await source.enrollServiceReleases({
+          ...selection,
+          attemptId: crypto.randomUUID(),
+          acceptanceOrder: 12,
+        })
+      ).result._tag,
+    ).toBe('Success');
     expect(
       (await child.awaitEvaluatedCommand({ serviceIndex: 2 })).result,
     ).toMatchObject({
@@ -443,15 +548,8 @@ it('restores the branch predecessor through enrollment and evaluates the next co
       _tag: 'Failure',
       failure: { code: 'service-branch-history-page-out-of-range' },
     });
-    const subscriberProgress = async () => {
-      const { result }: IRpcEnvelope<IRepoTableData> =
-        await source.getRepoTableRows({
-          tableName: 'replaySubscribers',
-        });
-      if (result._tag !== 'Success') expect.fail(JSON.stringify(result));
-      return result.success.rows.find(row => row.serviceVersion === 2)
-        ?.acknowledgedServiceIndex;
-    };
+    const subscriberProgress = async () =>
+      (await subscribers())?.acknowledgedServiceIndex;
     await expect.poll(subscriberProgress).toBe(2);
     expect(
       (
@@ -475,7 +573,218 @@ it('restores the branch predecessor through enrollment and evaluates the next co
       _tag: 'Success',
       success: { serviceIndex: 2 },
     });
+    expect(
+      (
+        await source.executeDirectSystemCommand({
+          command: {
+            kind: 'system',
+            serviceName,
+            serviceVersion: 2,
+            contractVersion: 2,
+            commandName: 'createReservation',
+            payload: JSON.stringify({
+              reservationId: 'rsv_branch_3',
+              expiresAt: 60_000,
+            }),
+          },
+        })
+      ).result,
+    ).toMatchObject({
+      _tag: 'Success',
+      success: { result: { _tag: 'Success', success: 'evaluated-by-v2' } },
+    });
   } finally {
     select(current);
   }
 }, 20_000);
+
+it('activates after the new branch imports its fixed startup prefix while later replay is held', async () => {
+  const systemId = getInstanceSystemId();
+  const serviceName = 'reservations';
+  const catalog = exports.SystemRepo.getByName('system');
+  const spec = makeSystemSpec({ system });
+  const older = makeSystemSpec({ system: pinnedOlderConfig().system });
+  const owners = listPinnedOwnerReleases();
+  const modules = owners.map(({ release }) => ({
+    release,
+    buildSha256: 'a'.repeat(64),
+  }));
+  const pins = owners.map(({ versionId }, i) => ({
+    ...modules[i]!,
+    installationId: crypto.randomUUID(),
+    versionId,
+    namespaceIds: { Repo: 'owner' },
+  }));
+  // Both fixture Workers register the full immutable snapshot. Drive catalog activation explicitly.
+  const paused = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000);
+  expect(
+    (await catalog.registerSystemSpec({ spec, ownerReleases: owners })).result,
+  ).toMatchObject({ _tag: 'Success' });
+  await runInDurableObject(catalog, async (_, state) => {
+    const source = env.SERVICE_CHAIN.getByName(`sc_${systemId}/reservations`);
+    const credential = 'hosted-branch';
+    const routing = { ...env, ZEROSPIN_HOSTED_DEPLOYMENT_KEY: credential };
+    const repo = new SystemRepo(state, routing);
+    const deploy = (input: unknown) =>
+      withEnv(routing, () => repo.hostedDeployment(credential, input));
+    const first = { attemptId: crypto.randomUUID(), acceptanceOrder: 1 };
+    const next = {
+      attemptId: '00000000-0000-0000-0000-000000000002',
+      acceptanceOrder: 2,
+    };
+    await deploy({
+      action: 'begin',
+      ...first,
+      spec: older,
+      modules: modules.slice(0, 1),
+    });
+    const serving = await deploy({
+      action: 'commit',
+      ...first,
+      pins: pins.slice(0, 1),
+    });
+    expect(serving).toMatchObject({ outcome: 'activated' });
+    const command = {
+      serviceName,
+      serviceVersion: 1,
+      contractVersion: 1,
+      kind: 'system' as const,
+      commandName: 'createReservation',
+      payload: JSON.stringify({
+        reservationId: 'rsv_initial',
+        expiresAt: 60_000,
+      }),
+    };
+    expect(
+      (await source.executeDirectSystemCommand({ command })).result,
+    ).toMatchObject({ _tag: 'Success' });
+    await deploy({ action: 'begin', ...next, spec, modules });
+    const { servingDeploymentId } = readHostedServing(state.storage.kv);
+    const enroll = ServiceChain.prototype.enrollServiceReleases;
+    vi.spyOn(
+      ServiceChain.prototype,
+      'enrollServiceReleases',
+    ).mockImplementationOnce(async function (this: ServiceChain, request) {
+      const applied = await enroll.call(this, request);
+      expect(applied.result).toMatchObject({ success: next });
+      throw new Error('lost committed enrollment reply');
+    });
+    await expect(deploy({ action: 'commit', ...next, pins })).rejects.toThrow(
+      'lost committed enrollment reply',
+    );
+    expect(await deploy({ action: 'read' })).toMatchObject({
+      servingDeploymentId,
+      servingOrder: 1,
+      pendingAttemptId: next.attemptId,
+    });
+    await runInDurableObject(source, ({ db, schema }) => {
+      expect(db.select().from(schema.replaySubscribers).all()).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ serviceVersion: 2, listed: true }),
+        ]),
+      );
+    });
+    vi.spyOn(
+      ServiceChain.prototype,
+      'readServiceBranchPage',
+    ).mockRejectedValueOnce(new Error('interrupted branch import'));
+    await expect(deploy({ action: 'commit', ...next, pins })).rejects.toThrow(
+      'interrupted branch import',
+    );
+
+    expect(await deploy({ action: 'read' })).toMatchObject({
+      servingDeploymentId,
+      servingOrder: 1,
+      pendingAttemptId: next.attemptId,
+    });
+    await runInDurableObject(source, chain => {
+      const replay = chain.replayCommandsFanout;
+      const getPage = replay.getPage.bind(replay);
+      const prototype: typeof replay = Object.getPrototypeOf(replay);
+      vi.spyOn(prototype, 'getPage').mockImplementationOnce(async page => {
+        const prefix = await getPage(page);
+        expect(prefix.result).toMatchObject({ success: { lastIndex: 1 } });
+        // Admit and execute a later command through the original release after the
+        // new release captured its boundary. Its replay alarm is still paused.
+        expect(
+          (
+            await chain.executeDirectSystemCommand({
+              command: {
+                ...command,
+                payload: JSON.stringify({
+                  reservationId: 'rsv_later',
+                  expiresAt: 60_000,
+                }),
+              },
+            })
+          ).result,
+        ).toMatchObject({ _tag: 'Success' });
+        const original = await Effect.runPromise(
+          getServiceVersionRepo({
+            key: { systemId, serviceName, serviceVersion: 1 },
+          }),
+        );
+        expect((await original.readPage(null, 2)).result).toMatchObject({
+          success: { checkpoint: { caughtUpThrough: 2 } },
+        });
+        return prefix;
+      });
+    });
+    const activation = deploy({ action: 'commit', ...next, pins });
+    expect(await activation).toMatchObject({
+      outcome: 'activated',
+      servingOrder: 2,
+    });
+    const child = await Effect.runPromise(
+      getServiceVersionRepo({
+        key: { systemId, serviceName, serviceVersion: 2 },
+      }),
+    );
+    expect((await child.readPage(null, 1)).result).toMatchObject({
+      success: {
+        rows: [{ resourceId: 'rsv_initial' }],
+        checkpoint: { caughtUpThrough: 1 },
+      },
+    });
+    paused.mockRestore();
+    expect(await runDurableObjectAlarm(source)).toBe(true);
+    await expect
+      .poll(async () => (await child.readPage(null, 2)).result)
+      .toMatchObject({
+        success: {
+          rows: [{ resourceId: 'rsv_initial' }, { resourceId: 'rsv_later' }],
+          checkpoint: { caughtUpThrough: 2 },
+        },
+      });
+  });
+});
+
+it('applies a hosted Service inventory larger than SQLite’s bound parameter limit', async () => {
+  const catalog = exports.SystemRepo.getByName('system');
+  expect(
+    (await catalog.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
+      .result._tag,
+  ).toBe('Success');
+  const source = env.SERVICE_CHAIN.getByName(
+    `sc_${getInstanceSystemId()}/reservations`,
+  );
+  const releases = Array.from({ length: 101 }, (_, i) => ({ version: i + 1 }));
+  expect(
+    (
+      await source.enrollServiceReleases({
+        acceptanceOrder: 1,
+        attemptId: crypto.randomUUID(),
+        releases,
+      })
+    ).result._tag,
+  ).toBe('Success');
+  await runInDurableObject(source, ({ db, schema }) => {
+    expect(
+      db
+        .select()
+        .from(schema.replaySubscribers)
+        .all()
+        .filter(row => row.listed),
+    ).toHaveLength(releases.length);
+  });
+});

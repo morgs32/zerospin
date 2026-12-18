@@ -138,6 +138,7 @@ export class ServiceActorHistory {
         singletonId: archiveFanoutSubscribers.singletonId,
       },
       subscriberIndexColumn: archiveFanoutSubscribers.acknowledgedServiceIndex,
+      readTip: () => this.readHead().serviceIndex,
       readPage: page => {
         const head = this.readHead();
         if (page.maxIndex === 0 || page.afterIndex >= head.serviceIndex) {
@@ -480,16 +481,12 @@ export class ServiceActorHistory {
           return yield* makeZerospinError('exposed-command-index-gap');
         }
       }
-      yield* this.archiveFanout.producerLease;
       return yield* appendExposedCommands(this.props.db, {
         ...props,
         key: this.props.key,
         commands,
-      });
-    }).pipe(
-      Effect.ensuring(this.archiveFanout.wake().pipe(Effect.exit)),
-      Effect.scoped,
-    );
+      }).pipe(this.props.recoveryRegistry.commitWithRecovery);
+    });
   }
 
   getResolvedThrough(props: {

@@ -79,7 +79,11 @@ it('permanently retires only the exact Agent enrollment across eviction', async 
   });
   await runInDurableObject(history, ({ db, schema }) => {
     expect(
-      db.select().from(schema.agentVersionRepoFanoutSubscribers).all(),
+      db
+        .select()
+        .from(schema.agentVersionRepoFanoutSubscribers)
+        .all()
+        .filter(row => row.agentName === old.agentName),
     ).toEqual([{ ...selected, acknowledgedServiceIndex: 121 }]);
   });
 });
@@ -153,9 +157,16 @@ it('retains history while subscribers acknowledge independently and a committed 
   );
   await slow.getInitializationStatus();
   await runDurableObjectAlarm(slow);
+  await expect
+    .poll(async () => (await slow.getInitializationStatus()).result)
+    .toMatchObject({ success: { status: 'ready' } });
   await healthy.getInitializationStatus();
   await runDurableObjectAlarm(healthy);
+  await expect
+    .poll(async () => (await healthy.getInitializationStatus()).result)
+    .toMatchObject({ success: { status: 'ready' } });
   const resources = makeDrizzleSchemaFromTable(reservation.table);
+  const healthyReply = Promise.withResolvers<void>();
   let fault: 'before commit' | 'after commit' | null = 'before commit';
   const attempts: {
     userId: string;
@@ -175,6 +186,7 @@ it('retains history while subscribers acknowledge independently and a committed 
     vi.spyOn(subscriberPrototype, 'receive').mockImplementation(
       async (delivery: Parameters<typeof receive>[0]) => {
         attempts.push({ userId, delivery });
+        if (userId === 'healthy') await healthyReply.promise;
         if (userId === 'slow' && fault === 'before commit') {
           throw new Error('Projection unavailable before commit');
         }
@@ -226,15 +238,32 @@ it('retains history while subscribers acknowledge independently and a committed 
     (await history.appendEvaluatedCommands({ commands: [command] })).result
       ._tag,
   ).toBe('Success');
-  expect(
-    Exit.isFailure(
-      await runInDurableObject(history, instance =>
-        config.managedRuntime.runPromise(
-          instance.actorVersionRepoFanout.drain().pipe(Effect.exit),
-        ),
+  await runDurableObjectAlarm(history);
+  // A failed recipient must release uncovered callers even if a sibling is still in flight.
+  try {
+    await expect.poll(() => attempts.length).toBe(2);
+    const failed = await runInDurableObject(history, instance =>
+      config.managedRuntime.runPromiseExit(
+        instance.actorVersionRepoFanout.drain(),
       ),
-    ),
-  ).toBe(true);
+    );
+    expect(Exit.isFailure(failed)).toBe(true);
+  } finally {
+    healthyReply.resolve();
+  }
+  await expect
+    .poll(() =>
+      runInDurableObject(
+        history,
+        ({ db, schema }) =>
+          db
+            .select()
+            .from(schema.actorVersionRepoFanoutSubscribers)
+            .orderBy(schema.actorVersionRepoFanoutSubscribers.userId)
+            .get()?.acknowledgedServiceIndex,
+      ),
+    )
+    .toBe(1);
   expect(
     await runInDurableObject(slow, ({ db, schema }) => ({
       resources: db.select().from(resources).all(),
@@ -280,6 +309,10 @@ it('retains history while subscribers acknowledge independently and a committed 
   ).toEqual([]);
   const retained = (await history.getEvaluatedCommand({ serviceIndex: 1 }))
     .result;
+  await evictDurableObject(history);
+  history = env.SERVICE_VERSION_CHAIN.getByName(
+    `svc_${getInstanceSystemId()}/reservations/1`,
+  );
   fault = 'after commit';
   expect(
     Exit.isFailure(
@@ -410,7 +443,7 @@ it('retains history while subscribers acknowledge independently and a committed 
     .toBeNull();
 }, 20_000);
 
-it('bounds each drain, closes the enrollment gap and retains recovery while a producer is active', async () => {
+it('recovers Archive delivery independently of a held Actor and catches up during enrollment', async () => {
   const key = {
     systemId: getInstanceSystemId(),
     serviceName: 'reservations',
@@ -438,6 +471,13 @@ it('bounds each drain, closes the enrollment gap and retains recovery while a pr
   );
   await slow.getInitializationStatus();
   await runDurableObjectAlarm(slow);
+  await expect
+    .poll(async () => (await slow.getInitializationStatus()).result)
+    .toMatchObject({ success: { status: 'ready' } });
+  const agent = env.SERVICE_AGENT_VERSION_REPO.getByName(
+    `sagr_${getInstanceSystemId()}/reservations/1/projection-reader/1`,
+  );
+  expect((await agent.finishEnrollment()).result._tag).toBe('Success');
   const commands: IEvaluatedServiceCommand[] = [];
   let previousDispositionChainHash = genesisDispositionChainHash();
   for (let serviceIndex = 1; serviceIndex <= 67; serviceIndex++) {
@@ -467,46 +507,46 @@ it('bounds each drain, closes the enrollment gap and retains recovery while a pr
     });
     previousDispositionChainHash = dispositionChainHash;
   }
+  vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 86_400_000);
   let releaseArchive: (() => void) | undefined;
   let blockArchive = true;
   let lostArchiveReplies = 0;
   const appendArchive = ServiceVersionArchive.prototype.appendEvaluatedCommands;
-  vi.spyOn(
-    ServiceVersionArchive.prototype,
-    'appendEvaluatedCommands',
-  ).mockImplementation(async function (this: ServiceVersionArchive, props) {
-    if (blockArchive && this.key.firstServiceIndex === 1) {
-      await new Promise<void>(resolve => {
-        releaseArchive = resolve;
-      });
-    }
-    if (
-      this.key.firstServiceIndex === 1 &&
-      (props.commands.at(-1)?.serviceIndex ?? 0) >= 66
-    ) {
-      return config.managedRuntime.runPromise(
-        makeWorkerRpcEnvelope(
-          Effect.fail(
-            makeZerospinError({
-              code: 'service-version-archive-full',
-              extra: { lastServiceIndex: 65 },
-            }),
+  const archiveSends = vi
+    .spyOn(ServiceVersionArchive.prototype, 'appendEvaluatedCommands')
+    .mockImplementation(async function (this: ServiceVersionArchive, props) {
+      if (blockArchive && this.key.firstServiceIndex === 1) {
+        await new Promise<void>(resolve => {
+          releaseArchive = resolve;
+        });
+      }
+      if (
+        this.key.firstServiceIndex === 1 &&
+        (props.commands.at(-1)?.serviceIndex ?? 0) >= 66
+      ) {
+        return config.managedRuntime.runPromise(
+          makeWorkerRpcEnvelope(
+            Effect.fail(
+              makeZerospinError({
+                code: 'service-version-archive-full',
+                extra: { lastServiceIndex: 65 },
+              }),
+            ),
           ),
-        ),
-      );
-    }
-    const reply = await appendArchive.call(this, props);
-    if (
-      this.key.firstServiceIndex === 1 &&
-      props.commands.some(command => command.serviceIndex === 65) &&
-      lostArchiveReplies === 0 &&
-      reply.result._tag === 'Success'
-    ) {
-      lostArchiveReplies += 1;
-      throw new Error('Lost Archive reply after command 65 committed');
-    }
-    return reply;
-  });
+        );
+      }
+      const reply = await appendArchive.call(this, props);
+      if (
+        this.key.firstServiceIndex === 1 &&
+        props.commands.some(command => command.serviceIndex === 65) &&
+        lostArchiveReplies === 0 &&
+        reply.result._tag === 'Success'
+      ) {
+        lostArchiveReplies += 1;
+        throw new Error('Lost Archive reply after command 65 committed');
+      }
+      return reply;
+    });
   const attempts: {
     userId: string;
     delivery: Parameters<IServiceProjectionSubscriber['receive']>[0];
@@ -527,7 +567,7 @@ it('bounds each drain, closes the enrollment gap and retains recovery while a pr
       async (delivery: Parameters<typeof receive>[0]) => {
         attempts.push({ userId, delivery });
         const reply = await receive.call(subscriber, delivery);
-        if (userId === 'slow' && delivery.rows.at(-1)?.serviceIndex === 64) {
+        if (userId === 'slow' && delivery.rows.at(-1)?.serviceIndex === 10) {
           await new Promise<void>(resolve => {
             releaseReply = resolve;
           });
@@ -540,10 +580,16 @@ it('bounds each drain, closes the enrollment gap and retains recovery while a pr
   expect(
     (
       await history.appendEvaluatedCommands({
-        commands: commands.slice(0, 64),
+        commands: commands.slice(0, 10),
       })
     ).result._tag,
   ).toBe('Success');
+  await evictDurableObject(history);
+  expect(
+    (await history.getEvaluatedCommand({ serviceIndex: 10 })).result,
+  ).toMatchObject({ success: commands[9] });
+  expect(archiveSends).not.toHaveBeenCalled();
+  expect(await runDurableObjectAlarm(history)).toBe(true);
   await expect
     .poll(() => releaseReply !== undefined && releaseArchive !== undefined)
     .toBe(true);
@@ -560,6 +606,33 @@ it('bounds each drain, closes the enrollment gap and retains recovery while a pr
     _tag: 'Success',
     success: commands[0],
   });
+  expect(
+    (
+      await history.appendEvaluatedCommands({
+        commands: commands.slice(10, 11),
+      })
+    ).result._tag,
+  ).toBe('Success');
+  expect(await runDurableObjectAlarm(history)).toBe(true);
+  await expect
+    .poll(() =>
+      runInDurableObject(
+        history,
+        ({ db, schema }) =>
+          db.select().from(schema.agentVersionRepoFanoutSubscribers).get()
+            ?.acknowledgedServiceIndex,
+      ),
+    )
+    .toBe(11);
+  expect(archiveSends).toHaveBeenCalledTimes(1);
+  expect(attempts).toHaveLength(1);
+  expect(
+    (
+      await history.appendEvaluatedCommands({
+        commands: commands.slice(11, 64),
+      })
+    ).result._tag,
+  ).toBe('Success');
   expect(
     (
       await history.appendEvaluatedCommands({
@@ -586,15 +659,23 @@ it('bounds each drain, closes the enrollment gap and retains recovery while a pr
     ),
     () => releaseArchive?.(),
   );
-  await runInDurableObject(history, instance =>
-    config.managedRuntime.runPromise(instance.archiveFanout.drain()),
-  );
-  expect(attempts.map(attempt => attempt.delivery.rows.length)).toEqual([64]);
+  // Releasing 10 must deliver the newer suffix without another alarm.
+  await expect
+    .poll(() =>
+      runInDurableObject(
+        history,
+        ({ db, schema }) =>
+          db.select().from(schema.archiveFanoutSubscribers).get()
+            ?.acknowledgedServiceIndex,
+      ),
+    )
+    .toBe(64);
+  expect(attempts.map(attempt => attempt.delivery.rows.length)).toEqual([10]);
   expect(
     await runInDurableObject(slow, ({ db, schema }) =>
       db.select().from(schema.materializationHead).all(),
     ),
-  ).toMatchObject([{ serviceIndex: 64 }]);
+  ).toMatchObject([{ serviceIndex: 10 }]);
   expect(
     await runInDurableObject(history, ({ db, schema }) =>
       db.select().from(schema.actorVersionRepoFanoutSubscribers).all(),
@@ -606,7 +687,7 @@ it('bounds each drain, closes the enrollment gap and retains recovery while a pr
         instance.actorVersionRepoFanout.subscribe({
           ...actor,
           userId: 'slow',
-          currentIndex: 64,
+          currentIndex: 10,
         }),
       )
     ).result._tag,
@@ -615,7 +696,7 @@ it('bounds each drain, closes the enrollment gap and retains recovery while a pr
     await runInDurableObject(history, ({ db, schema }) =>
       db.select().from(schema.actorVersionRepoFanoutSubscribers).all(),
     ),
-  ).toMatchObject([{ acknowledgedServiceIndex: 64 }]);
+  ).toMatchObject([{ acknowledgedServiceIndex: 10 }]);
   expect(
     (
       await history.appendEvaluatedCommands({
@@ -623,6 +704,7 @@ it('bounds each drain, closes the enrollment gap and retains recovery while a pr
       })
     ).result._tag,
   ).toBe('Success');
+  await runDurableObjectAlarm(history);
   await expect.poll(() => lostArchiveReplies).toBe(1);
   expect(
     (
@@ -631,6 +713,7 @@ it('bounds each drain, closes the enrollment gap and retains recovery while a pr
       })
     ).result._tag,
   ).toBe('Success');
+  vi.mocked(Date.now).mockRestore();
   await runInDurableObject(slow, () => releaseReply?.());
   await runInDurableObject(history, instance =>
     config.managedRuntime.runPromise(instance.actorVersionRepoFanout.drain()),
@@ -640,7 +723,7 @@ it('bounds each drain, closes the enrollment gap and retains recovery while a pr
       attempt.delivery.rows.map(row => row.serviceIndex),
     ),
   ).toEqual(Array.from({ length: 66 }, (_, index) => index + 1));
-  expect(attempts[0]?.delivery.lastIndex).toBe(64);
+  expect(attempts[0]?.delivery.lastIndex).toBe(10);
   expect(
     attempts.slice(1).every(attempt => attempt.delivery.lastIndex === 66),
   ).toBe(true);
@@ -692,6 +775,9 @@ it('bounds each drain, closes the enrollment gap and retains recovery while a pr
   });
   await late.getInitializationStatus();
   await runDurableObjectAlarm(late);
+  await expect
+    .poll(async () => (await late.getInitializationStatus()).result)
+    .toMatchObject({ success: { status: 'ready' } });
   await runInDurableObject(history, instance =>
     config.managedRuntime.runPromise(instance.actorVersionRepoFanout.drain()),
   );
@@ -731,14 +817,15 @@ it('bounds each drain, closes the enrollment gap and retains recovery while a pr
     { userId: 'late', acknowledgedServiceIndex: 67 },
     { userId: 'slow', acknowledgedServiceIndex: 67 },
   ]);
-  await runInDurableObject(history, instance =>
-    config.managedRuntime.runPromise(instance.archiveFanout.drain()),
-  );
-  expect(
-    await runInDurableObject(history, ({ db, schema }) =>
-      db.select().from(schema.commands).all(),
-    ),
-  ).toEqual([]);
+  await evictDurableObject(history);
+  await runDurableObjectAlarm(history);
+  await expect
+    .poll(() =>
+      runInDurableObject(history, ({ db, schema }) =>
+        db.select().from(schema.commands).all(),
+      ),
+    )
+    .toEqual([]);
   expect(
     await runInDurableObject(history, ({ db, schema }) =>
       db.select().from(schema.archives).all(),
@@ -760,18 +847,6 @@ it('bounds each drain, closes the enrollment gap and retains recovery while a pr
     },
   });
   await runInDurableObject(history, async (instance, { storage }) => {
-    await config.managedRuntime.runPromise(
-      Effect.scoped(
-        Effect.gen(function* () {
-          yield* instance.actorVersionRepoFanout.producerLease;
-          yield* Effect.promise(() => instance.onAlarm());
-          expect(
-            yield* Effect.promise(() => storage.getAlarm()),
-          ).not.toBeNull();
-        }),
-      ),
-    );
-    expect(await storage.getAlarm()).not.toBeNull();
     await instance.onAlarm();
     expect(await storage.getAlarm()).toBeNull();
   });

@@ -396,9 +396,12 @@ testHistoricalReplay(
         finalizedAt: new Date(1_000),
       },
     });
-    await runInDurableObject(repo, async ({ db, schema, key, dbConfig }) => {
+    await runInDurableObject(repo, async instance => {
+      const { db, schema, key, dbConfig } = instance;
+      const { commitWithRecovery } = instance.repoAlarms;
       const evaluated = await config.managedRuntime.runPromise(
         materializeCommandTx(db, {
+          commitWithRecovery,
           row: retained,
           serviceRelease: executionRelease,
           key,
@@ -501,6 +504,7 @@ testHistoricalReplay(
       expect(prepared.value).toMatchObject({ sourceHasExtension: false });
       const replayed = await config.managedRuntime.runPromise(
         materializeCommandTx(db, {
+          commitWithRecovery,
           row: next,
           key,
           serviceRelease: receiving,
@@ -560,6 +564,7 @@ testHistoricalReplay(
       });
       const extensionReplayed = await config.managedRuntime.runPromise(
         materializeCommandTx(db, {
+          commitWithRecovery,
           row: withExtension,
           key,
           serviceRelease: receiving,
@@ -610,6 +615,7 @@ testHistoricalReplay(
       });
       const originalEvaluated = await config.managedRuntime.runPromise(
         materializeCommandTx(db, {
+          commitWithRecovery,
           row: originalCommand,
           serviceRelease: receiving,
           key,

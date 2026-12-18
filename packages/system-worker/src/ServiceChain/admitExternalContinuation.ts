@@ -11,6 +11,7 @@ import { isEqual } from 'es-toolkit';
 import { findPublishedExternalCommand } from '../externalOperations/evaluateForegroundCommand.js';
 import { externalOperationAt } from '../externalOperations/externalOperationAt.js';
 import { ServiceExternalContinuationSchema } from '../externalOperations/invocationStorage.js';
+import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { getEmittingSystemSpec } from '../ownerOperations/getEmittingSystemSpec.js';
 
 import { appendServiceCommand } from './appendServiceCommand.js';
@@ -62,8 +63,7 @@ export const admitExternalContinuation = Effect.fn(
   props: IServiceContinuationHistory<E, R> & {
     submission: IServiceExternalContinuation;
     admission: (version: number) => Effect.Effect<unknown, E, R>;
-    producerLease: Effect.Effect<unknown, E, R>;
-    wake: () => Effect.Effect<unknown, E, R>;
+    commitWithRecovery: IRecoveryRegistry['commitWithRecovery'];
   },
 ) {
   const { db, key } = props;
@@ -138,9 +138,8 @@ export const admitExternalContinuation = Effect.fn(
       'external-continuation-assignment-mismatch',
     );
   }
-  yield* props.producerLease;
   const admitted = yield* admitExternalContinuationTx(db, submission).pipe(
-    Effect.ensuring(props.wake().pipe(Effect.exit)),
+    props.commitWithRecovery,
   );
   return admitted ?? (yield* readPriorAdmission);
 });

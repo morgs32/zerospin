@@ -3,12 +3,16 @@ import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { IDb, ITx } from '@zerospin/core/drizzle/types';
 import type { ISystemSpec } from '@zerospin/core/system/types';
 import { makeZerospinError } from '@zerospin/error';
-import { and, eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 
-import type { IRecordedPosition } from '../commandOperations/recordedCommandProducer.js';
+import {
+  readRecordedPosition,
+  writeRecordedPosition,
+  type IRecordedPosition,
+} from '../commandOperations/recordedCommandProducer.js';
+import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 
-import { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
+import type { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
 import { appendAggregateCommand } from './appendAggregateCommand.js';
 import { prepareAggregateAdmission } from './prepareAggregateAdmission.js';
 import { readAggregateCommand } from './readAggregateCommand.js';
@@ -18,42 +22,25 @@ type IAggregateKey = {
   aggregateName: string;
   aggregateId: string;
 };
-export function readRecordedAggregateCommandAdmission(
-  db: Pick<ITx<typeof aggregateChainDbConfig>, 'select'>,
-  source: string,
-  position: IRecordedPosition,
-) {
-  const table = aggregateChainDbConfig.schema.recordedCommandAdmissions;
-  return db
-    .select()
-    .from(table)
-    .where(
-      and(
-        eq(table.source, source),
-        eq(table.sourceIndex, position.sourceIndex),
-        eq(table.operationIndex, position.operationIndex),
-      ),
-    )
-    .get();
-}
 
 type IRecordedDelivery = {
+  commitWithRecovery: IRecoveryRegistry['commitWithRecovery'];
   key: IAggregateKey;
   source: string;
   position: IRecordedPosition;
   command: typeof DirectSystemAggregateCommandSchema.Type;
 };
 
-/** Resolve the source position and append only when the mapping is absent. */
+/** Recheck progress after remote validation, then advance the checkpoint with admission. */
 const admitRecordedCommandTx = makeTx('AggregateChain.admitRecordedCommandTx')(
   function* (
     tx: ITx<typeof aggregateChainDbConfig>,
-    props: IRecordedDelivery,
+    props: Omit<IRecordedDelivery, 'commitWithRecovery'>,
     registered: ISystemSpec | undefined,
   ) {
     const { key, source, position, command } = props;
-    const mapped = readRecordedAggregateCommandAdmission(tx, source, position);
-    if (mapped) return { destinationIndex: mapped.destinationIndex, id: null };
+    const prior = readRecordedPosition(tx, source, position);
+    if (prior) return yield* prior;
     if (
       command.aggregateName !== key.aggregateName ||
       command.aggregateId !== key.aggregateId
@@ -63,14 +50,12 @@ const admitRecordedCommandTx = makeTx('AggregateChain.admitRecordedCommandTx')(
     yield* prepareAggregateAdmission(tx, command, registered);
     const admitted = yield* appendAggregateCommand(tx, command);
     const destinationIndex = admitted.aggregateIndex;
-    tx.insert(aggregateChainDbConfig.schema.recordedCommandAdmissions)
-      .values({ source, ...position, destinationIndex })
-      .run();
+    writeRecordedPosition(tx, source, position, destinationIndex);
     return { destinationIndex, id: admitted.id };
   },
 );
 
-/** A mapped retry may need published history. Read it after the SQLite transaction. */
+/** A retry may need published history. Read it after the SQLite transaction. */
 export const admitRecordedAggregateCommand = Effect.fn(
   'AggregateChain.admitRecordedAggregateCommand',
 )(function* (
@@ -78,12 +63,12 @@ export const admitRecordedAggregateCommand = Effect.fn(
   props: IRecordedDelivery,
   registered: ISystemSpec | undefined,
 ) {
-  const { command, position } = props;
+  const { command, position, key, source, commitWithRecovery } = props;
   const { destinationIndex, id } = yield* admitRecordedCommandTx(
     db,
-    props,
+    { command, position, key, source },
     registered,
-  );
+  ).pipe(commitWithRecovery);
   const acknowledgement = {
     acknowledgedSourceIndex: position.sourceIndex,
     acknowledgedOperationIndex: position.operationIndex,
@@ -92,7 +77,7 @@ export const admitRecordedAggregateCommand = Effect.fn(
   if (id !== null) return { ...acknowledgement, id };
   const retained = yield* readAggregateCommand({
     db,
-    key: props.key,
+    key,
     aggregateIndex: destinationIndex,
   });
   if (!retained) return yield* makeZerospinError('aggregate-history-missing');

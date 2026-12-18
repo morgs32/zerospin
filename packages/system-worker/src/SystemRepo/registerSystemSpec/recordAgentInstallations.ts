@@ -3,12 +3,20 @@ import type { ISystemSpec } from '@zerospin/core/system/types';
 import { eq } from 'drizzle-orm';
 import { mapValues } from 'es-toolkit';
 
-import { systemRepoDbConfig } from '../systemRepoDbConfig.js';
+import type { IHostedDeploymentAttempt } from '../../hostedDeploymentAttempt.js';
+import {
+  PENDING_OWNER_INITIALIZATION,
+  systemRepoDbConfig,
+  type IOwnerInitialization,
+} from '../systemRepoDbConfig.js';
 
 export type IAgentInstallation = (
   | { aggregateName: string; aggregateId: string; aggregateVersion: number }
   | { serviceName: string; serviceVersion: number }
 ) & { agentName: string; agentVersion: number };
+export type IPendingAgentInstallation = IAgentInstallation & {
+  retryFailed?: true;
+};
 
 export const installationPrefix = 'pending-agent-installation/';
 const failedAggregatePrefix = 'failed-aggregate-agent-installation/';
@@ -54,15 +62,30 @@ export function recordFailedAggregateAgentInstallation(
 export function retryFailedAggregateInstallations(
   kv: DurableObjectStorage['kv'],
   system: ISystemSpec,
+  attempt?: IHostedDeploymentAttempt,
 ) {
+  let queued = false;
   for (const [key, installation] of kv.list<IAgentInstallation>({
     prefix: failedAggregatePrefix,
   })) {
     if (isSelected(system, installation)) {
-      kv.put(installationPrefix + installationKey(installation), installation);
+      // A superseding catalog keeps a selected installation but replaces its own initialization marker.
+      kv.put<IPendingAgentInstallation>(
+        installationPrefix + installationKey(installation),
+        { ...installation, retryFailed: true },
+      );
+      queued = true;
     }
     kv.delete(key);
   }
+  if (!queued) return;
+  // Reusing an already initialized catalog also needs an alarm after eviction.
+  const pending = kv.get<IOwnerInitialization>(PENDING_OWNER_INITIALIZATION);
+  const hosted = pending?.hosted ?? (attempt && { ...attempt, services: [] });
+  kv.put<IOwnerInitialization>(PENDING_OWNER_INITIALIZATION, {
+    hash: system.hash,
+    ...(hosted && { hosted }),
+  });
 }
 
 /** Freeze the affected instances in the catalog transaction and retain unfinished selections. */
@@ -72,8 +95,7 @@ export function recordAgentInstallations(
   previous: ISystemSpec | undefined,
   next: ISystemSpec,
 ) {
-  retryFailedAggregateInstallations(kv, next);
-  for (const [key, installation] of kv.list<IAgentInstallation>({
+  for (const [key, installation] of kv.list<IPendingAgentInstallation>({
     prefix: installationPrefix,
   })) {
     if (!isSelected(next, installation)) kv.delete(key);

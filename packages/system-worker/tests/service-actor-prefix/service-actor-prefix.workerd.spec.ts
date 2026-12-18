@@ -14,7 +14,6 @@ import {
 import { env } from 'cloudflare:workers';
 import { eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
-import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -87,10 +86,12 @@ beforeEach(async () => {
   );
   await repo.awaitStartup();
   await runDurableObjectAlarm(repo);
-  expect((await repo.getInitializationStatus()).result).toEqual({
-    _tag: 'Success',
-    success: { status: 'ready' },
-  });
+  await expect
+    .poll(async () => (await repo.getInitializationStatus()).result)
+    .toEqual({
+      _tag: 'Success',
+      success: { status: 'ready' },
+    });
 });
 afterEach(async () => {
   for (const socket of sockets) socket.close();
@@ -276,6 +277,8 @@ it('publishes and proves snapshot N even when N+1 commits during its checkpoint 
   });
   expect(checkpoint).not.toHaveBeenCalled();
   publication.mockRestore();
+  await evictDurableObject(repo);
+  await repo.awaitStartup();
   checkpoint.mockRestore();
   const originalCheckpoint = ServiceActorVersionChain.prototype.getCheckpoint;
   let checkpointReached = false;
@@ -810,6 +813,8 @@ it('archives complete private publications through lost replies and rollover whi
           : null,
     }),
   );
+  vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 86_400_000);
+  let archiveAttempts = 0;
   let archiveFault: 'offline' | 'lost reply' | null = 'offline';
   let lostReplies = 0;
   const appendArchive =
@@ -819,6 +824,7 @@ it('archives complete private publications through lost replies and rollover whi
     'appendExposedCommands',
   ).mockImplementation(
     async function (this: ServiceActorVersionArchive, props) {
+      archiveAttempts++;
       if (archiveFault === 'offline') throw new Error('Archive unavailable');
       const reply = await appendArchive.call(this, props);
       if (archiveFault === 'lost reply' && reply.result._tag === 'Success') {
@@ -857,17 +863,14 @@ it('archives complete private publications through lost replies and rollover whi
       })
     ).result._tag,
   ).toBe('Success');
+  await evictDurableObject(chain);
+  expect(
+    (await chain.getCheckpoint({ serviceIndex: 64 })).result,
+  ).toMatchObject({ success: { serviceIndex: 64 } });
+  expect(archiveAttempts).toBe(0);
   archiveFault = 'lost reply';
-  await expect
-    .poll(
-      async () =>
-        Exit.isFailure(
-          await runInDurableObject(chain, instance =>
-            Effect.runPromise(instance.archiveFanout.drain().pipe(Effect.exit)),
-          ),
-        ) && lostReplies > 0,
-    )
-    .toBe(true);
+  expect(await runDurableObjectAlarm(chain)).toBe(true);
+  await expect.poll(() => lostReplies).toBe(1);
   expect(
     await runInDurableObject(chain, ({ db, schema }) => ({
       head: db.select().from(schema.historyHead).get(),
@@ -883,9 +886,17 @@ it('archives complete private publications through lost replies and rollover whi
   });
   archiveFault = null;
   await evictDurableObject(chain);
-  await runInDurableObject(chain, instance =>
-    Effect.runPromise(instance.archiveFanout.drain()),
-  );
+  expect(await runDurableObjectAlarm(chain)).toBe(true);
+  await expect
+    .poll(() =>
+      runInDurableObject(chain, ({ db, schema }) => ({
+        cursor: db.select().from(schema.archiveFanoutSubscribers).get()
+          ?.acknowledgedServiceIndex,
+        publicCount: db.select().from(schema.exposedCommands).all().length,
+        privateCount: db.select().from(schema.commandResolutions).all().length,
+      })),
+    )
+    .toEqual({ cursor: 64, publicCount: 0, privateCount: 0 });
   const firstArchive = env.SERVICE_ACTOR_VERSION_ARCHIVE.getByName(
     Effect.runSync(
       serviceActorVersionArchiveNameUtils.makeName({
@@ -912,9 +923,17 @@ it('archives complete private publications through lost replies and rollover whi
       })
     ).result._tag,
   ).toBe('Success');
-  await runInDurableObject(chain, instance =>
-    Effect.runPromise(instance.archiveFanout.drain()),
-  );
+  expect(await runDurableObjectAlarm(chain)).toBe(true);
+  await expect
+    .poll(() =>
+      runInDurableObject(
+        chain,
+        ({ db, schema }) =>
+          db.select().from(schema.archiveFanoutSubscribers).get()
+            ?.acknowledgedServiceIndex,
+      ),
+    )
+    .toBe(66);
   expect(
     await runInDurableObject(chain, ({ db, schema }) => ({
       ranges: db.select().from(schema.archives).all(),
@@ -1279,6 +1298,7 @@ it('keeps cold Actor history and archival recovery available after release remov
         },
       },
     });
+    await runDurableObjectAlarm(chain);
     await expect
       .poll(() =>
         runInDurableObject(

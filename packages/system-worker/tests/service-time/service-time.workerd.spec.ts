@@ -243,6 +243,7 @@ testReplayClock.each(['original', 'replay'] as const)(
         Clock.clockWith(liveClock =>
           Effect.gen(function* () {
             const command = yield* materializeCommandTx(instance.db, {
+              commitWithRecovery: instance.repoAlarms.commitWithRecovery,
               row: occurrence,
               serviceRelease: system.services.reservations.releases[2],
               key: instance.key,

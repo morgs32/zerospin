@@ -5,33 +5,38 @@ import type { ISystemSpec } from '@zerospin/core/system/types';
 import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 
-import type { IRecordedPosition } from '../commandOperations/recordedCommandProducer.js';
+import {
+  readRecordedPosition,
+  writeRecordedPosition,
+  type IRecordedPosition,
+} from '../commandOperations/recordedCommandProducer.js';
+import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { checkAdmissionGrant } from '../ownerOperations/admissionGrant.js';
 
 import { appendServiceCommand } from './appendServiceCommand.js';
-import { readRecordedServiceCommandAdmission } from './prepareRecordedServiceDelivery.js';
 import { readServiceCommand } from './readServiceCommand.js';
-import { serviceChainDbConfig } from './serviceChainDbConfig.js';
+import type { serviceChainDbConfig } from './serviceChainDbConfig.js';
 
 type IServiceKey = { systemId: string; serviceName: string };
 
 type IRecordedDelivery = {
+  commitWithRecovery: IRecoveryRegistry['commitWithRecovery'];
   key: IServiceKey;
   source: string;
   position: IRecordedPosition;
   command: typeof DirectSystemServiceCommandSchema.Type;
 };
 
-/** Resolve the source position and append only when the mapping is absent. */
+/** Recheck progress after remote validation, then advance the checkpoint with admission. */
 const admitRecordedCommandTx = makeTx('ServiceChain.admitRecordedCommandTx')(
   function* (
     tx: ITx<typeof serviceChainDbConfig>,
-    props: IRecordedDelivery,
+    props: Omit<IRecordedDelivery, 'commitWithRecovery'>,
     registered: ISystemSpec | undefined,
   ) {
     const { key, source, position, command } = props;
-    const mapped = readRecordedServiceCommandAdmission(tx, source, position);
-    if (mapped) return { destinationIndex: mapped.destinationIndex, id: null };
+    const prior = readRecordedPosition(tx, source, position);
+    if (prior) return yield* prior;
     if (command.serviceName !== key.serviceName) {
       return yield* makeZerospinError('service-command-scope-mismatch');
     }
@@ -41,14 +46,12 @@ const admitRecordedCommandTx = makeTx('ServiceChain.admitRecordedCommandTx')(
     yield* checkAdmissionGrant(command, registered);
     const admitted = yield* appendServiceCommand(tx, command);
     const destinationIndex = admitted.serviceIndex;
-    tx.insert(serviceChainDbConfig.schema.recordedCommandAdmissions)
-      .values({ source, ...position, destinationIndex })
-      .run();
+    writeRecordedPosition(tx, source, position, destinationIndex);
     return { destinationIndex, id: admitted.id };
   },
 );
 
-/** A mapped retry may need published history. Read it after the SQLite transaction. */
+/** A retry may need published history. Read it after the SQLite transaction. */
 export const admitRecordedServiceCommand = Effect.fn(
   'ServiceChain.admitRecordedServiceCommand',
 )(function* (
@@ -56,19 +59,19 @@ export const admitRecordedServiceCommand = Effect.fn(
   props: IRecordedDelivery,
   registered: ISystemSpec | undefined,
 ) {
-  const { command, position } = props;
+  const { command, position, key, source, commitWithRecovery } = props;
   const { destinationIndex, id } = yield* admitRecordedCommandTx(
     db,
-    props,
+    { command, position, key, source },
     registered,
-  );
+  ).pipe(commitWithRecovery);
   const acknowledgement = {
     acknowledgedSourceIndex: position.sourceIndex,
     acknowledgedOperationIndex: position.operationIndex,
     destinationIndex,
   };
   if (id !== null) return { ...acknowledgement, id };
-  const retained = yield* readServiceCommand(db, props.key, destinationIndex);
+  const retained = yield* readServiceCommand(db, key, destinationIndex);
   if (!retained) {
     return yield* makeZerospinError('service-admitted-history-missing');
   }

@@ -103,43 +103,6 @@ export class ServiceVersionChain extends makeMigratableDORepo(
 ) {
   readonly recoveryRegistry = makeRecoveryRegistry(this.repoAlarms);
 
-  constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
-    super(ctx, env);
-    const notifier = env.ZEROSPIN_SERVICE_AGENT_NOTIFY;
-    if (notifier) {
-      this.recoveryRegistry.register(
-        'hosted-service-agent',
-        Effect.gen({ self: this }, function* () {
-          const acknowledged =
-            ctx.storage.kv.get<number>('hosted-service-agent') ?? 0;
-          const tip = readTip(this.db);
-          if (tip > acknowledged) {
-            yield* this.recoveryRegistry.hold('hosted-service-agent');
-            yield* Effect.tryPromise(() =>
-              notifier.serviceHistoryAdvanced(tip),
-            );
-            ctx.storage.kv.put(
-              'hosted-service-agent',
-              Math.max(
-                tip,
-                ctx.storage.kv.get<number>('hosted-service-agent') ?? 0,
-              ),
-            );
-          }
-          // Keep the alarm while a newer publication is committing or awaits delivery.
-          yield* Effect.gen({ self: this }, function* () {
-            if (
-              readTip(this.db) <=
-              (ctx.storage.kv.get<number>('hosted-service-agent') ?? 0)
-            ) {
-              yield* this.recoveryRegistry.release('hosted-service-agent');
-            }
-          }).pipe(this.#appendSemaphore.withPermits(1));
-        }),
-      );
-    }
-  }
-
   #resolveFanoutActor(actorName: string) {
     return Effect.gen({ self: this }, function* () {
       const serviceRelease =
@@ -216,6 +179,7 @@ export class ServiceVersionChain extends makeMigratableDORepo(
       actorVersion: VersionSchema,
       userId: Schema.String,
     }),
+    readTip: () => readTip(this.db),
     readPage: page => this.#readPage(page),
     openReceiver: (key, source) =>
       getServiceActorVersionRepo({ key }).pipe(
@@ -233,7 +197,7 @@ export class ServiceVersionChain extends makeMigratableDORepo(
       enrollActorFromImportedCheckpoint({
         enrollment: props,
         resolveActor: actorName => this.#resolveFanoutActor(actorName),
-        fanout: this.#actorVersionRepoFanout,
+        commitWithRecovery: this.repoAlarms.commitWithRecovery,
         insertSubscriber: (actorName, userId, acknowledgedServiceIndex) =>
           this.db
             .insert(this.schema.actorVersionRepoFanoutSubscribers)
@@ -260,44 +224,46 @@ export class ServiceVersionChain extends makeMigratableDORepo(
     return this.#actorVersionRepoFanout;
   }
 
-  readonly #agentVersionRepoFanout: Pick<
-    IFanoutQueue,
-    'name' | 'producerLease' | 'wake'
-  > = makeFanoutQueue({
-    RpcTarget,
-    managedRuntime: authoredReleaseRepoRuntime.managedRuntime,
-    runInvocation: runWorkerInvocation,
-    background: promise => this.ctx.waitUntil(promise),
-    encodeRpcOutcome: makeWorkerRpcEnvelope,
-    concurrency: 100,
-    name: 'agentVersionRepoFanout',
-    db: this.db,
-    key: this.key,
-    recoveryRegistry: this.recoveryRegistry,
-    subscriberTable: this.schema.agentVersionRepoFanoutSubscribers,
-    subscriberIdentityColumns: {
-      agentName: this.schema.agentVersionRepoFanoutSubscribers.agentName,
-      agentVersion: this.schema.agentVersionRepoFanoutSubscribers.agentVersion,
-    },
-    subscriberIndexColumn:
-      this.schema.agentVersionRepoFanoutSubscribers.acknowledgedServiceIndex,
-    subscriberIdentityFromKey: ({
-      agentName,
-      agentVersion,
-    }: typeof ServiceAgentProjectionKeySchema.Type) =>
-      Effect.succeed({ agentName, agentVersion }),
-    subscriberKeyFromIdentity: identity =>
-      Effect.succeed({ ...this.key, ...identity }),
-    subscriberKeySchema: ServiceAgentProjectionKeySchema,
-    readPage: page => this.#readPage(page),
-    openReceiver: ({ agentName, agentVersion }) =>
-      Effect.promise(() =>
-        this.env.INSTANCE_ROUTER.openServiceAgentProjection({
-          agentName,
-          agentVersion,
-        }),
-      ),
-  });
+  constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
+    super(ctx, env);
+    makeFanoutQueue({
+      RpcTarget,
+      managedRuntime: authoredReleaseRepoRuntime.managedRuntime,
+      runInvocation: runWorkerInvocation,
+      background: promise => this.ctx.waitUntil(promise),
+      encodeRpcOutcome: makeWorkerRpcEnvelope,
+      concurrency: 100,
+      name: 'agentVersionRepoFanout',
+      db: this.db,
+      key: this.key,
+      recoveryRegistry: this.recoveryRegistry,
+      subscriberTable: this.schema.agentVersionRepoFanoutSubscribers,
+      subscriberIdentityColumns: {
+        agentName: this.schema.agentVersionRepoFanoutSubscribers.agentName,
+        agentVersion:
+          this.schema.agentVersionRepoFanoutSubscribers.agentVersion,
+      },
+      subscriberIndexColumn:
+        this.schema.agentVersionRepoFanoutSubscribers.acknowledgedServiceIndex,
+      subscriberIdentityFromKey: ({
+        agentName,
+        agentVersion,
+      }: typeof ServiceAgentProjectionKeySchema.Type) =>
+        Effect.succeed({ agentName, agentVersion }),
+      subscriberKeyFromIdentity: identity =>
+        Effect.succeed({ ...this.key, ...identity }),
+      subscriberKeySchema: ServiceAgentProjectionKeySchema,
+      readTip: () => readTip(this.db),
+      readPage: page => this.#readPage(page),
+      openReceiver: ({ agentName, agentVersion }) =>
+        Effect.promise(() =>
+          this.env.INSTANCE_ROUTER.openServiceAgentProjection({
+            agentName,
+            agentVersion,
+          }),
+        ),
+    });
+  }
 
   retireAgentSubscription(agent: typeof AgentSubscription.Type) {
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
@@ -306,6 +272,7 @@ export class ServiceVersionChain extends makeMigratableDORepo(
         this.schema.retiredAgentSubscriptions,
         this.schema.agentVersionRepoFanoutSubscribers,
         agent,
+        this.repoAlarms.commitWithRecovery,
       ).pipe(effect => makeWorkerRpcEnvelope(effect)),
     );
   }
@@ -317,7 +284,7 @@ export class ServiceVersionChain extends makeMigratableDORepo(
       enrollAgentFromImportedCheckpoint({
         db: this.db,
         retirements: this.schema.retiredAgentSubscriptions,
-        fanout: this.#agentVersionRepoFanout,
+        commitWithRecovery: this.repoAlarms.commitWithRecovery,
         enrollment,
         insert: (tx, agent, acknowledgedServiceIndex) =>
           tx
@@ -349,6 +316,7 @@ export class ServiceVersionChain extends makeMigratableDORepo(
     },
     subscriberIndexColumn:
       this.schema.archiveFanoutSubscribers.acknowledgedServiceIndex,
+    readTip: () => readTip(this.db),
     readPage: page => {
       const lastIndex = readTip(this.db);
       if (page.afterIndex >= Math.min(page.maxIndex ?? lastIndex, lastIndex)) {
@@ -382,7 +350,7 @@ export class ServiceVersionChain extends makeMigratableDORepo(
   }
 
   override onRepoStartup() {
-    return Effect.gen({ self: this }, function* () {
+    return Effect.sync(() => {
       this.db.transaction(tx => {
         tx.insert(this.schema.historyHead)
           .values({
@@ -407,17 +375,6 @@ export class ServiceVersionChain extends makeMigratableDORepo(
           .onConflictDoNothing()
           .run();
       });
-      if (
-        this.env.ZEROSPIN_SERVICE_AGENT_NOTIFY &&
-        readTip(this.db) >
-          (this.ctx.storage.kv.get<number>('hosted-service-agent') ?? 0)
-      ) {
-        yield* this.recoveryRegistry.hold('hosted-service-agent');
-      }
-      // A caught-up Archive must not clear the shared alarm before projection recovery is armed.
-      yield* this.recoveryRegistry.hold(this.#actorVersionRepoFanout.name);
-      yield* this.recoveryRegistry.hold(this.#agentVersionRepoFanout.name);
-      yield* this.#archiveFanout.wake();
     });
   }
 
@@ -617,20 +574,15 @@ export class ServiceVersionChain extends makeMigratableDORepo(
         if (dispositionChainHash !== expectedHash) {
           return yield* makeZerospinError('service-branch-checkpoint-mismatch');
         }
-        yield* this.#actorVersionRepoFanout.producerLease;
-        yield* this.#agentVersionRepoFanout.producerLease;
-        if (this.env.ZEROSPIN_SERVICE_AGENT_NOTIFY && caughtUpThrough > 0) {
-          yield* this.recoveryRegistry.hold('hosted-service-agent');
-        }
-        adoptBranchCheckpoint(this.db, {
-          predecessorVersion,
-          caughtUpThrough,
-          dispositionChainHash,
-          commandId,
-        });
-        yield* this.#actorVersionRepoFanout.wake();
-        yield* this.#agentVersionRepoFanout.wake();
-      }).pipe(this.#appendSemaphore.withPermits(1), Effect.scoped, effect =>
+        yield* Effect.sync(() =>
+          adoptBranchCheckpoint(this.db, {
+            predecessorVersion,
+            caughtUpThrough,
+            dispositionChainHash,
+            commandId,
+          }),
+        ).pipe(this.repoAlarms.commitWithRecovery);
+      }).pipe(this.#appendSemaphore.withPermits(1), effect =>
         makeWorkerRpcEnvelope(effect),
       ),
     );
@@ -744,9 +696,6 @@ export class ServiceVersionChain extends makeMigratableDORepo(
             );
           }
         }
-        yield* this.#actorVersionRepoFanout.producerLease;
-        yield* this.#agentVersionRepoFanout.producerLease;
-        yield* this.#archiveFanout.producerLease;
         yield* Effect.gen({ self: this }, function* () {
           const serviceRelease =
             requireAuthoredWorkerConfig().system.services[this.key.serviceName]
@@ -772,27 +721,12 @@ export class ServiceVersionChain extends makeMigratableDORepo(
               );
             }
           }
-          if (
-            this.env.ZEROSPIN_SERVICE_AGENT_NOTIFY &&
-            (commands.at(-1)?.serviceIndex ?? 0) > tip
-          ) {
-            yield* this.recoveryRegistry.hold('hosted-service-agent');
-          }
           yield* appendEvaluatedCommandsTx(this.db, {
             commands: commands.filter(command => command.serviceIndex > tip),
             serviceRelease,
-          });
-        }).pipe(
-          this.#appendSemaphore.withPermits(1),
-          Effect.ensuring(
-            Effect.gen({ self: this }, function* () {
-              yield* this.#actorVersionRepoFanout.wake().pipe(Effect.exit);
-              yield* this.#agentVersionRepoFanout.wake().pipe(Effect.exit);
-              yield* this.#archiveFanout.wake().pipe(Effect.exit);
-            }),
-          ),
-        );
-      }).pipe(Effect.scoped, effect => makeWorkerRpcEnvelope(effect)),
+          }).pipe(this.repoAlarms.commitWithRecovery);
+        }).pipe(this.#appendSemaphore.withPermits(1));
+      }).pipe(effect => makeWorkerRpcEnvelope(effect)),
     );
   }
 

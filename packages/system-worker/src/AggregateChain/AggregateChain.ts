@@ -21,7 +21,6 @@ import { type IRpcEnvelope } from '@zerospin/logger';
 import { deserialize, serialize } from 'capnweb';
 import { DurableObject, RpcTarget } from 'cloudflare:workers';
 import { asc, isNull } from 'drizzle-orm';
-import * as Deferred from 'effect/Deferred';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
@@ -50,10 +49,10 @@ import { makeCommandDeliveryQueue } from '../commandOperations/makeCommandDelive
 import {
   aggregateCommandProducer,
   deliveryPositionSchema,
+  readRecordedPosition,
   serviceCommandProducer,
 } from '../commandOperations/recordedCommandProducer.js';
 import { makeInvocationDispatch } from '../externalOperations/makeInvocationDispatch.js';
-import { getSystemSpec } from '../getSystemSpec/getSystemSpec.js';
 import {
   makeFanoutQueue,
   type IFanoutQueue,
@@ -109,19 +108,16 @@ import {
   type IAggregateExternalContinuation,
 } from './admitExternalContinuation.js';
 import { admitFromAggregateNode } from './admitFromAggregateNode/admitFromAggregateNode.js';
-import {
-  admitRecordedAggregateCommand,
-  readRecordedAggregateCommandAdmission,
-} from './admitRecordedAggregateCommand.js';
+import { admitRecordedAggregateCommand } from './admitRecordedAggregateCommand.js';
 import { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
 import { aggregateChainMigratableDORepoConfig } from './aggregateChainMigratableDORepoConfig.js';
 import { compactAggregateHistory } from './compactAggregateHistory.js';
 import { pendingAggregateBranches } from './enrollAggregateRelease.js';
+import { enrollAggregateReleases } from './enrollAggregateReleases/enrollAggregateReleases.js';
 import { executeCommandsThrough } from './executeCommandsThrough/executeCommandsThrough.js';
 import { executeDirectSystemCommand } from './executeDirectSystemCommand/executeDirectSystemCommand.js';
 import { initializeAgentNodes } from './initializeAgentNodes.js';
 import { inspectAggregateReleaseWork } from './inspectAggregateReleaseWork.js';
-import { onRepoStartup } from './onRepoStartup/onRepoStartup.js';
 import { readAdmittedAggregateCommand } from './readAdmittedAggregateCommand.js';
 import { readAggregateBranchPage } from './readAggregateBranchPage/readAggregateBranchPage.js';
 import { readAggregateCommand } from './readAggregateCommand.js';
@@ -176,12 +172,24 @@ export class AggregateChain
   constructor(ctx: DurableObjectState, workerEnv: Cloudflare.Env) {
     super(ctx, workerEnv);
     this.recoveryRegistry.register(
+      'commandOperationOutbox',
+      this.#commandOperationQueue.deliver,
+      this.#commandOperationQueue.pending,
+    );
+    this.recoveryRegistry.register(
+      'externalInvocationDispatch',
+      this.#invocationDispatch.deliver,
+      this.#invocationDispatch.pending,
+    );
+    this.recoveryRegistry.register(
       'initializeAggregateBranches',
       this.#initializeBranches,
+      () => !!pendingAggregateBranches(this.db).get(),
     );
     this.recoveryRegistry.register(
       'initializeAgentNodes',
       this.#initializeAgentNodes,
+      () => !this.#scheduledAgentsInitialized,
     );
   }
 
@@ -201,10 +209,6 @@ export class AggregateChain
       { concurrency: 'unbounded' },
     );
     yield* Exit.asVoidAll(outcomes);
-    // Another pinned branch can enroll while a child startup is in flight.
-    if (!pending.get()) {
-      yield* this.recoveryRegistry.release('initializeAggregateBranches');
-    }
   });
 
   protected readonly callAggregateReplaySourceAdapter: ICallAggregateReplaySourceAdapter =
@@ -247,13 +251,7 @@ export class AggregateChain
   #scheduledAgentsInitialized = false;
 
   readonly #initializeAgentNodes = Effect.gen({ self: this }, function* () {
-    if (this.#scheduledAgentsInitialized) {
-      return;
-    }
-    yield* initializeAgentNodes({
-      key: this.key,
-      recoveryRegistry: this.recoveryRegistry,
-    });
+    yield* initializeAgentNodes(this.key);
     this.#scheduledAgentsInitialized = true;
   });
 
@@ -291,6 +289,9 @@ export class AggregateChain
     name: 'replayCommandsFanout',
     recoveryRegistry: this.recoveryRegistry,
     db: this.db,
+    readTip: () =>
+      this.db.select().from(this.schema.commandProgress).get()
+        ?.finalizedThroughIndex ?? 0,
     readPage: page => this.#readReplayPage(page),
     acknowledge: tx =>
       compactAggregateHistory(tx, this.#replayAggregateVersions),
@@ -339,8 +340,6 @@ export class AggregateChain
     return this.#replayCommandsFanout;
   }
 
-  #finalizationAdvanced = Deferred.makeUnsafe<void>();
-
   readonly #finalizeCommandOutbox: IWorkerOutboxQueue<
     'finalizeCommandOutbox',
     IAdmittedAggregateCommand,
@@ -358,7 +357,8 @@ export class AggregateChain
     outboxTable: this.schema.commands,
     indexColumnName: 'aggregateIndex',
     storage: {
-      hasPending: () => readDeliverableAggregateCommand(this.db) !== undefined,
+      hasPending: throughIndex =>
+        readDeliverableAggregateCommand(this.db, throughIndex) !== undefined,
       readPage: (throughIndex?: number) => {
         const row = readDeliverableAggregateCommand(this.db, throughIndex);
         return row === undefined
@@ -400,28 +400,6 @@ export class AggregateChain
         });
         return yield* Effect.promise(() => repo.finalizeCommandSubscriber);
       }),
-    // Original delivery keeps recovery until replay owns its own durable wake.
-    afterAcknowledge: () =>
-      Effect.gen({ self: this }, function* () {
-        const advanced = this.#finalizationAdvanced;
-        this.#finalizationAdvanced = Deferred.makeUnsafe<void>();
-        yield* Deferred.succeed(advanced, undefined);
-        if (pendingAggregateBranches(this.db).get()) {
-          yield* this.recoveryRegistry.hold('initializeAggregateBranches');
-        }
-        yield* this.#replayCommandsFanout.producerLease;
-        yield* this.#commandOperationQueue.producerLease;
-        yield* this.#invocationDispatch
-          .wake()
-          .pipe(
-            Effect.ensuring(
-              this.#replayCommandsFanout.wake().pipe(Effect.exit),
-            ),
-            Effect.ensuring(
-              this.#commandOperationQueue.wake().pipe(Effect.exit),
-            ),
-          );
-      }).pipe(Effect.scoped),
   });
 
   get finalizeCommandOutbox(): IWorkerOutboxQueue<
@@ -434,14 +412,15 @@ export class AggregateChain
   }
 
   readonly #commandOperationQueue = makeCommandDeliveryQueue({
-    managedRuntime: frameworkWorkerRuntime,
-    runInvocation: runWorkerInvocation,
-    background: promise => this.ctx.waitUntil(promise),
+    background: effect =>
+      this.ctx.waitUntil(
+        runWorkerPromise(runWorkerInvocation(effect)).catch(() => undefined),
+      ),
     db: this.db,
     source: this.key,
     admit: delivery =>
       admitRecordedCommandFromAggregateChain({ source: this.key, delivery }),
-    recoveryRegistry: this.recoveryRegistry,
+    commitWithRecovery: this.repoAlarms.commitWithRecovery,
     outboxTable: this.schema.commandOperationOutbox,
     indexColumnName: 'aggregateIndex',
     readPending: () => {
@@ -509,16 +488,13 @@ export class AggregateChain
           continuation,
           delivery,
           key: this.key,
-          producerLease: this.#finalizeCommandOutbox.producerLease,
-        }).pipe(
-          Effect.ensuring(this.#finalizeCommandOutbox.wake().pipe(Effect.exit)),
-        );
+          commitWithRecovery: this.repoAlarms.commitWithRecovery,
+        });
       }).pipe(Effect.scoped),
   });
 
   readonly #invocationDispatch = makeInvocationDispatch({
     db: this.db,
-    recoveryRegistry: this.recoveryRegistry,
     background: effect => this.ctx.waitUntil(runWorkerPromise(effect)),
     progress: this.schema.externalInvocationProgress,
     progressVersion: this.schema.externalInvocationProgress.aggregateVersion,
@@ -647,45 +623,11 @@ export class AggregateChain
           aggregateVersion,
           caughtUpThrough,
           db: this.db,
-          listedAggregateVersions: this.#replayAggregateVersions,
-          replayCommandsFanout: this.#replayCommandsFanout,
-        });
+          listedAggregateVersions: () => this.#replayAggregateVersions,
+        }).pipe(this.repoAlarms.commitWithRecovery);
       }).pipe(makeWorkerRpcEnvelope),
     );
   }
-
-  /** Wait for the prefix commit while the original outbox continues delivering. */
-  readonly #awaitFinalizedPrefix = (aggregateIndex: number) =>
-    Effect.gen({ self: this }, function* () {
-      const readProgress = () =>
-        this.db.select().from(this.schema.commandProgress).get();
-      let progress = readProgress();
-      if (progress === undefined) {
-        return yield* makeZerospinError('aggregate-command-progress-missing');
-      }
-      if (progress.finalizedThroughIndex >= aggregateIndex) return;
-      yield* this.#finalizeCommandOutbox.wake();
-      for (;;) {
-        const advanced = this.#finalizationAdvanced;
-        progress = readProgress();
-        if (progress === undefined) {
-          return yield* makeZerospinError('aggregate-command-progress-missing');
-        }
-        if (progress.finalizedThroughIndex >= aggregateIndex) return;
-        yield* Deferred.await(advanced);
-      }
-    }).pipe(
-      Effect.timeoutOrElse({
-        duration: '5 seconds',
-        orElse: () =>
-          Effect.fail(
-            makeZerospinError({
-              code: 'aggregate-predecessor-finalization-pending',
-              extra: { retryable: true },
-            }),
-          ),
-      }),
-    );
 
   /** Complete the named predecessor's publication through the enrolled watermark. */
   async catchupAggregatePredecessor(props: {
@@ -700,7 +642,22 @@ export class AggregateChain
           this.recoveryRegistry,
         );
         if (point.aggregateIndex === 0) return;
-        yield* this.#awaitFinalizedPrefix(point.aggregateIndex);
+        yield* executeCommandsThrough({
+          db: this.db,
+          aggregateIndex: point.aggregateIndex,
+          finalizeCommandOutbox: this.#finalizeCommandOutbox,
+        }).pipe(
+          Effect.timeoutOrElse({
+            duration: '5 seconds',
+            orElse: () =>
+              Effect.fail(
+                makeZerospinError({
+                  code: 'aggregate-predecessor-finalization-pending',
+                  extra: { retryable: true },
+                }),
+              ),
+          }),
+        );
         const key = { ...this.key, aggregateVersion: point.aggregateVersion };
         const history = yield* getAggregateVersionChain({ key });
         const publishedThrough = () =>
@@ -767,12 +724,21 @@ export class AggregateChain
     );
   }
 
-  /** Register Aggregate membership, enroll authored releases and retain recovery before admitting events. */
+  readonly #enrollReleases = enrollAggregateReleases({
+    db: this.db,
+    key: this.key,
+    recoveryRegistry: this.recoveryRegistry,
+    listedReleases: this.#listedReleases,
+  });
 
+  /** Refresh both replay fanout and compaction before opening a newly registered release. */
+  async enrollAggregateReleases() {
+    return runWorkerPromise(this.#enrollReleases.pipe(makeWorkerRpcEnvelope));
+  }
+
+  /** Register Aggregate membership, enroll authored releases and retain recovery before admitting events. */
   override onRepoStartup() {
     return Effect.gen({ self: this }, function* () {
-      // SystemRepo resolves the serving selection even during a Worker code update.
-      yield* this.recoveryRegistry.hold('initializeAgentNodes');
       const systemRepo = this.env.SYSTEM_REPO.getByName('system');
       yield* Effect.promise(() =>
         systemRepo.registerAggregate({
@@ -780,20 +746,7 @@ export class AggregateChain
           aggregateId: this.key.aggregateId,
         }),
       ).pipe(Effect.flatMap(readRpcEnvelope));
-      const system = yield* getSystemSpec(this.key.systemId);
-      this.#listedReleases.push(
-        ...Object.values(
-          system.aggregates[this.key.aggregateName]?.releases ?? {},
-        ).map(release => ({ aggregateVersion: release.version })),
-      );
-      yield* onRepoStartup({
-        system,
-        db: this.db,
-        key: this.key,
-        recoveryRegistry: this.recoveryRegistry,
-      });
-      yield* this.#invocationDispatch.wake();
-      yield* this.#commandOperationQueue.wake();
+      yield* this.#enrollReleases;
     });
   }
 
@@ -813,15 +766,13 @@ export class AggregateChain
             prefix: 'Invalid aggregate input',
           }),
         );
-        yield* this.#finalizeCommandOutbox.producerLease;
         return yield* admitFromAggregateNode({
           commands,
           db: this.db,
           key: this.key,
           admission: this.#releaseWork.admission,
-        }).pipe(
-          Effect.ensuring(this.#finalizeCommandOutbox.wake().pipe(Effect.exit)),
-        );
+          commitWithRecovery: this.repoAlarms.commitWithRecovery,
+        });
       }).pipe(Effect.scoped, effect => makeWorkerRpcEnvelope(effect)),
     );
   }
@@ -881,16 +832,15 @@ export class AggregateChain
         makeZerospinError('aggregate-producer-binding-invalid'),
       );
     }
-    const recorded = () =>
-      readRecordedAggregateCommandAdmission(this.db, source, position) !==
-      undefined;
-    if (recorded()) return Effect.succeed(undefined);
+    const hasPriorPosition = () =>
+      readRecordedPosition(this.db, source, position) !== undefined;
+    if (hasPriorPosition()) return Effect.succeed(undefined);
     if (!this.#isThisAggregate(command)) {
       return Effect.fail(makeZerospinError('aggregate-command-owner-mismatch'));
     }
     return this.#validateFreshCommand(command).pipe(
       Effect.catch(error =>
-        recorded() ? Effect.succeed(undefined) : Effect.fail(error),
+        hasPriorPosition() ? Effect.succeed(undefined) : Effect.fail(error),
       ),
     );
   }
@@ -909,7 +859,6 @@ export class AggregateChain
             command: DirectSystemAggregateCommandSchema,
           }),
         )(props, { onExcessProperty: 'error' });
-        yield* this.#finalizeCommandOutbox.producerLease;
         const source = aggregateCommandProducer.address(decoded.source);
         const registered = yield* this.#validateUnrecordedCommand(
           source,
@@ -921,13 +870,13 @@ export class AggregateChain
             ...decoded,
             source,
             key: this.key,
+            commitWithRecovery: this.repoAlarms.commitWithRecovery,
           },
           registered,
         ).pipe(
           Effect.provideService(AggregateVersionChains, {
             getRepo: getAggregateVersionChain,
           }),
-          Effect.ensuring(this.#finalizeCommandOutbox.wake().pipe(Effect.exit)),
         );
       }).pipe(Effect.scoped, effect => makeWorkerRpcEnvelope(effect)),
     );
@@ -947,7 +896,6 @@ export class AggregateChain
             command: DirectSystemAggregateCommandSchema,
           }),
         )(props, { onExcessProperty: 'error' });
-        yield* this.#finalizeCommandOutbox.producerLease;
         const source = serviceCommandProducer.address(decoded.source);
         const registered = yield* this.#validateUnrecordedCommand(
           source,
@@ -959,13 +907,13 @@ export class AggregateChain
             ...decoded,
             source,
             key: this.key,
+            commitWithRecovery: this.repoAlarms.commitWithRecovery,
           },
           registered,
         ).pipe(
           Effect.provideService(AggregateVersionChains, {
             getRepo: getAggregateVersionChain,
           }),
-          Effect.ensuring(this.#finalizeCommandOutbox.wake().pipe(Effect.exit)),
         );
       }).pipe(Effect.scoped, effect => makeWorkerRpcEnvelope(effect)),
     );
@@ -1047,7 +995,6 @@ export class AggregateChain
         if (!matchesAggregateAgentProducer(this.key, source, command)) {
           return yield* makeZerospinError('aggregate-producer-binding-invalid');
         }
-        yield* this.#finalizeCommandOutbox.producerLease;
         const readPosition = () =>
           readActiveProducerPosition(
             this.db,
@@ -1084,14 +1031,12 @@ export class AggregateChain
             key: this.key,
           },
           registered,
-        ).pipe(
-          Effect.ensuring(this.#finalizeCommandOutbox.wake().pipe(Effect.exit)),
-        );
+        ).pipe(this.repoAlarms.commitWithRecovery);
       }).pipe(Effect.scoped, effect => makeWorkerRpcEnvelope(effect)),
     );
   }
 
-  /** Allocate one fresh System invocation under the original-delivery lease. */
+  /** Arm recovery before appending the direct System command. */
   async admitDirectSystemCommand(props: {
     command: typeof DirectSystemAggregateCommandSchema.Type;
   }) {
@@ -1110,12 +1055,8 @@ export class AggregateChain
         db: this.db,
         key: this.key,
         submission,
-        producerLease: this.#finalizeCommandOutbox.producerLease.pipe(
-          Effect.andThen(() =>
-            this.#releaseWork.admission(submission.command.aggregateVersion),
-          ),
-        ),
-        wake: () => this.#finalizeCommandOutbox.wake(),
+        admission: this.#releaseWork.admission,
+        commitWithRecovery: this.repoAlarms.commitWithRecovery,
         readPage: page => this.#readReplayPage(page),
       }).pipe(Effect.scoped, effect => makeWorkerRpcEnvelope(effect)),
     );
@@ -1150,7 +1091,6 @@ export class AggregateChain
     input: typeof DirectSystemAggregateCommandSchema.Type,
   ) {
     return Effect.gen({ self: this }, function* () {
-      yield* this.#finalizeCommandOutbox.producerLease;
       const command = yield* Schema.decodeUnknownEffect(
         DirectSystemAggregateCommandSchema,
       )(input, { onExcessProperty: 'error' }).pipe(
@@ -1167,9 +1107,7 @@ export class AggregateChain
         command,
         key: this.key,
         systemSpec,
-      }).pipe(
-        Effect.ensuring(this.#finalizeCommandOutbox.wake().pipe(Effect.exit)),
-      );
+      }).pipe(this.repoAlarms.commitWithRecovery);
     }).pipe(Effect.scoped);
   }
 }

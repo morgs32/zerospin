@@ -1025,8 +1025,20 @@ aggregateTest(
     const actor = env.AGGREGATE_ACTOR_VERSION_REPO.getByName(
       Effect.runSync(aggregateActorVersionRepoNameUtils.makeName(key)),
     );
+    // Drive one import page at a time while the original commands change the source.
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000);
     await actor.awaitStartup();
     await runDurableObjectAlarm(actor);
+    clock.mockRestore();
+    await expect
+      .poll(() =>
+        runInDurableObject(
+          actor,
+          ({ db, schema }) =>
+            db.select().from(schema.actorEnrollment).get()?.lastIndex,
+        ),
+      )
+      .toBe(64);
     const resources = makeDrizzleSchemaFromTable(agentReservationV1.table);
     const ids: (typeof resources.$inferSelect.id)[] = [
       'arv_page1',
@@ -1034,9 +1046,6 @@ aggregateTest(
     ];
     await runInDurableObject(actor, ({ db, schema }) => {
       const { resourceChangeIndex } = schema;
-      expect(db.select().from(schema.actorEnrollment).get()).toMatchObject({
-        lastIndex: 64,
-      });
       const staged = db
         .select()
         .from(resourceChangeIndex)
@@ -1060,9 +1069,11 @@ aggregateTest(
       'Success',
     );
     await runDurableObjectAlarm(actor);
-    expect((await actor.getInitializationStatus()).result).toMatchObject({
-      success: { status: 'ready' },
-    });
+    await expect
+      .poll(async () => (await actor.getInitializationStatus()).result)
+      .toMatchObject({
+        success: { status: 'ready' },
+      });
     await runInDurableObject(actor, ({ db, schema }) => {
       expect(db.select().from(schema.materializationHead).get()).toMatchObject({
         aggregateIndex: 67,
@@ -1208,6 +1219,11 @@ aggregateTest(
     );
     await projectionRepo.awaitStartup();
     await runDurableObjectAlarm(projectionRepo);
+    await expect
+      .poll(async () => (await projectionRepo.getInitializationStatus()).result)
+      .toMatchObject({
+        success: { status: 'ready' },
+      });
     expect(
       await session.getSnapshot({
         args: [{ nodeId: null }],
@@ -1744,6 +1760,11 @@ serviceTest(
     );
     await projectionRepo.awaitStartup();
     await runDurableObjectAlarm(projectionRepo);
+    await expect
+      .poll(async () => (await projectionRepo.getInitializationStatus()).result)
+      .toMatchObject({
+        success: { status: 'ready' },
+      });
     expect(
       await session.getSnapshot({
         args: [{ nodeId: null }],

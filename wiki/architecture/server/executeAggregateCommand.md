@@ -1,6 +1,6 @@
 ---
 title: Aggregate Command Execution
-updated: 2026-12-04
+updated: 2026-12-18
 sources:
   - path: packages/system-worker/src/AggregateVersionRepo/readAggregateMaterializationHead.ts
     sha: 88098a7318aeb053b66d3e8a3a170011fd1069c6
@@ -12,14 +12,14 @@ sources:
     sha: 47d59f6323aafcf72fd4c32dd75f539ddc4820a8
     lines: 1-133
   - path: packages/system-worker/src/AggregateVersionRepo/materializeCommandTx.ts
-    sha: edb04f7cf121ed85514d4ab840c8eef53e8d5af8
-    lines: 1-55
+    sha: ac7b7f4dc9e50a3cec3f87a01b9538054a20b1ad
+    lines: 1-94
   - path: packages/system-worker/src/AggregateVersionRepo/utils/retainEvaluatedCommandTx.ts
     sha: 3733c9296b3cd11cf15d6138901b0c3977dcf0c4
     lines: 1-45
   - path: packages/owner-release-worker/src/AggregateVersionRepo/finalizeCommand/finalizeCommand.ts
-    sha: 32f7f4c72c768919a9b3d086a38c2d30e752653c
-    lines: 1-109
+    sha: fd23e3608c5f86dd698dae9939fba093dfa10a5c
+    lines: 1-125
   - path: packages/system-worker/src/AggregateVersionRepo/utils/resolveAggregateExecution.ts
     sha: 4641e91c98ac2da80fe2c5880dfcb8869e49f51c
     lines: 1-143
@@ -39,17 +39,14 @@ sources:
     sha: a43ff05834756b5ce88efe68067d5f1de90411a0
     lines: 1-128
   - path: packages/system-worker/src/externalOperations/makeInvocationDispatch.ts
-    sha: 7008eab5ec9dafab1d3f69be79aa57e731e07e04
-    lines: 1-129
+    sha: 32f1c77f13d5db6e547995f6ed85f0cc1b8add40
+    lines: 1-116
   - path: packages/system-worker/src/AggregateChain/readAdmittedAggregateCommand.ts
     sha: 457726d3b42c80a29d4657b916338853a406d2b9
     lines: 1-28
   - path: packages/system-worker/src/AggregateVersionRepo/utils/makeEvaluatedAggregateCommand.ts
     sha: f8e990c84d82b3cf8f2976d2ba5ab6b53eb105f5
     lines: 1-49
-  - path: packages/core/src/contracts/decodeExternalCommandInput.ts
-    sha: 6a62f687307ad0f036aba04bb592d22d420dcaf0
-    lines: 1-66
   - path: packages/system-worker/src/AggregateVersionChain/evaluatedAggregateCommand.ts
     sha: 89662fbdfe4f2b4fc84d9a15cdf4baf5881cc43c
     lines: 1-190
@@ -66,20 +63,20 @@ sources:
     sha: fbe2c24aa298b7064eab6896535685213547200d
     lines: 1-144
   - path: packages/owner-release-worker/src/AggregateVersionRepo/finalizeCommand/finalizeCommandRows.ts
-    sha: ee3c73cff8144491e44428ef0e067829ce9023af
-    lines: 1-35
+    sha: 420cfc5d012ff3c66e5e2b67fd32c66c7928348d
+    lines: 1-51
   - path: packages/owner-release-worker/src/AggregateVersionRepo/validateCommandIdentity.ts
     sha: e1229dd21f1ed09389167288b4cd34610a9ceb45
     lines: 1-77
   - path: packages/system-worker/src/makeOutboxQueue/makeOutboxQueue.ts
-    sha: 1d88a6f82c5b13ea85492cd7b951f84b4f61c060
-    lines: 1-349
+    sha: d9813277f3d30ed60df15856866f001b2a1da5be
+    lines: 1-305
   - path: packages/system-worker/src/AggregateChain/AggregateChain.ts
-    sha: 1d669105f0b8375e7e66b08c43771bebfed403e8
-    lines: 1-1007
+    sha: f4dd35cb0634e6a36bd8df00009983d1dfae25f0
+    lines: 1-1113
   - path: packages/owner-release-worker/src/AggregateVersionRepo/AggregateVersionRepo.ts
-    sha: ac122cda355a2583006bddfac4a28b85e0b70e4e
-    lines: 1-487
+    sha: 6e022fca970cadd0e01aef5113b0c3ba159c6cdb
+    lines: 1-570
   - path: packages/owner-release-worker/src/AggregateVersionRepo/awaitEvaluatedCommand/awaitEvaluatedCommand.ts
     sha: 4fb1a513f60426684576b52d2a89080f9cba8c4b
     lines: 1-43
@@ -87,8 +84,8 @@ sources:
     sha: 08815a0e33e8b7f8c77c5589433cd5286daa064d
     lines: 1-18
   - path: packages/system-worker/src/AggregateChain/admitExternalContinuation.ts
-    sha: e3ade435ac6bc32e0d3d98898da60a90d9a614f2
-    lines: 1-194
+    sha: f9c1b50db2eb5fc8da9625b38e983f6f9d508c7c
+    lines: 1-216
   - path: packages/system-worker/src/AggregateVersionRepo/utils/readAggregateCommandTx.ts
     sha: c8b5abf229386244597bad820a86bdad74f45566
     lines: 1-81
@@ -108,8 +105,8 @@ sources:
     sha: 5746d5b653948378f462a85501e7f2c3619059cb
     lines: 1-30
   - path: packages/system-worker/src/AggregateVersionChain/AggregateVersionChain.ts
-    sha: 5e87f55267ea1d301aae3c60249083b77707be82
-    lines: 1-572
+    sha: cedf1d8b3ddf46e252ae4cf1430ce476c0a23b8e
+    lines: 1-659
   - path: packages/system-worker/src/AggregateChain/compactAggregateHistory.ts
     sha: 4fc64c51928b70761d84443ec20e2f0fc6b3e562
     lines: 1-61
@@ -123,8 +120,8 @@ sources:
     sha: 06ec51b7e51828f690de26526c96c261921e5fe2
     lines: 1-51
   - path: packages/system-worker/src/externalOperations/invocationRunner.ts
-    sha: 1a2d3839b0a6657835e5c99f9073efc2c0049daf
-    lines: 1-312
+    sha: 417409dc994c138e56ee6fe2bcc70a2e871995f3
+    lines: 1-377
 ---
 
 AggregateVersionRepo evaluates synchronous command guards/programs and applies model
@@ -155,12 +152,12 @@ sequenceDiagram
   end
   AggregateVersionRepo-->>AggregateChain: complete original output
   AggregateChain->>AggregateChain: recordOriginalCommandOutcomeTx(...)
-  AggregateChain->>AggregateVersionRepo: repo.enqueueInvocation(assignment)
+  AggregateChain->>AggregateVersionRepo: repo.enqueueInvocation(...)
   AggregateVersionRepo-->>AggregateChain: acknowledgedEnqueueIndex
-  AggregateVersionRepo->>external: external.request({ payload, serviceApis })
+  AggregateVersionRepo->>external: external.request(...)
   external-->>AggregateVersionRepo: provider response or failure
-  AggregateVersionRepo->>AggregateVersionRepo: buildExternalContinuation(release, { ...assignment, externalOutcome })
-  AggregateVersionRepo->>AggregateChain: chain.admitExternalContinuation(submission)
+  AggregateVersionRepo->>AggregateVersionRepo: buildExternalContinuation(...)
+  AggregateVersionRepo->>AggregateChain: chain.admitExternalContinuation(...)
   AggregateChain-->>AggregateVersionRepo: aggregateIndex
 ```
 
@@ -177,25 +174,30 @@ sequenceDiagram
 5. Fresh execution commits resources/refusal, checkpoint and complete publication in one synchronous transaction.
    - [`retainEvaluatedCommandTx.ts:1-42`](../../../packages/system-worker/src/AggregateVersionRepo/utils/retainEvaluatedCommandTx.ts#L1-L42) — stores the full operation batch alongside checkpoint advancement in the resource transaction.
 6. Publish that evaluated command independently of original RPC return.
-   - [`AggregateVersionRepo.ts:1-373`](../../../packages/owner-release-worker/src/AggregateVersionRepo/AggregateVersionRepo.ts#L1-L373) — arms publication before production and schedules delivery without awaiting it in original return.
+   - [`AggregateVersionRepo.ts:1-373`](../../../packages/owner-release-worker/src/AggregateVersionRepo/AggregateVersionRepo.ts#L1-L373) — registers pending publication for alarm recovery and preserves explicit replay waits.
 7. Return full committed output to the calling admission Chain.
    - [`finalizeCommandRows.ts:1-28`](../../../packages/owner-release-worker/src/AggregateVersionRepo/finalizeCommand/finalizeCommandRows.ts#L1-L28) — preserves the complete finalization result.
 8. Set `commands.outcome`, advance only `commandProgress.finalizedThroughIndex` and retain pending command deliveries and external assignments with the parent Aggregate position atomically before dispatch. Preserve `commandProgress.admittedThroughIndex`.
    - [`recordOriginalCommandOutcomeTx.ts:74-144`](../../../packages/system-worker/src/AggregateChain/recordOriginalCommandOutcomeTx.ts#L74-L144) — validates the immediate predecessor, retains outcome and finalization progress, then freezes complete pending deliveries without changing admission progress; equal outcomes return before these writes.
-9. AggregateChain delivers the next contiguous assignment to the pinned release.
-   - [`deliver`](../../../packages/system-worker/src/externalOperations/makeInvocationDispatch.ts#L91-L106) — reads and sends the first unacknowledged enqueue index for that release.
-10. AggregateVersionRepo acknowledges durable enqueue and starts that ID independently of other invocations.
-    - [`enqueueInvocation`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L284-L300) — checks the release cursor, commits the invocation and starts it in the background.
-11. Claim the ID and invoke the authored request with the frozen payload and declared Service API methods.
-    - [`requestInvocation`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L96-L116) — selects the exact external declaration and provides its release Layer and pinned read capability.
+9. The AggregateChain alarm starts a separate delivery for each release with pending assignments.
+   - [`deliver`](../../../packages/system-worker/src/externalOperations/makeInvocationDispatch.ts#L76-L114) — sends `acknowledgedEnqueueIndex + 1` and reads the next assignment only after committing coverage.
+10. AggregateVersionRepo acknowledges the invocation and its enqueue cursor after both commit.
+    - [`enqueueInvocation`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L280-L294) — arms recovery before committing the assignment and returning coverage.
+11. The AggregateVersionRepo alarm claims each non-live invocation. A saved `externalOutcome` or submission skips the provider request.
+    - [`makeInvocationRunner`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L270-L278) — starts independent background work for each pending `enqueueIndex` without a live request.
+    - [`requestInvocation`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L109-L130) — selects the exact external declaration and provides its release Layer and pinned read capability.
 12. Record the external outcome. Recovery uses this observation if execution stops before mapping.
-    - [`run`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L175-L192) — persists the response or request failure and marks the row observed.
+    - [`run`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L184-L199) — persists the response or request failure and marks the row observed.
 13. Select the registered branch and store the complete ordinary System command and any payload failure.
-    - [`run`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L194-L223) — maps the saved observation, binds the parent position and persists the exact submission.
+    - [`run`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L200-L230) — maps the saved observation, binds the parent position and persists the exact submission.
 14. AggregateVersionRepo calls `admitExternalContinuation` with the stored submission.
-    - [`run`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L226-L256) — sends the saved command and retains a verified content conflict for this ID.
+    - [`run`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L233-L263) — sends the saved command and retains a verified content conflict for this ID.
 15. AggregateVersionRepo deletes the stored submission after validating the returned `aggregateIndex` exceeds `parentAggregateIndex`. An invalid acknowledgement leaves the submission available for redelivery.
-    - [`AggregateChain.admitExternalContinuation`](../../../packages/system-worker/src/AggregateChain/admitExternalContinuation.ts#L135-L194) — returns the admitted index, recovers an exact duplicate from local or published history and rejects different content.
+    - [`AggregateChain.admitExternalContinuation`](../../../packages/system-worker/src/AggregateChain/admitExternalContinuation.ts#L138-L215) — returns the admitted index, recovers an exact duplicate from local or published history and rejects different content.
+
+A predecessor's final branch page must be usable by `AggregateVersionChain.initializeBranchHistory`. When AggregateChain requests a branch floor, `AggregateVersionRepo.readPage` waits for publication through the returned checkpoint after closing the resource read transaction. Projection enrollment can read resources without this wait.
+
+- [`AggregateVersionRepo.readPage`](../../../packages/owner-release-worker/src/AggregateVersionRepo/AggregateVersionRepo.ts#L449-L477) — drains the publication outbox through `checkpoint.caughtUpThrough` for the final branch page.
 
 AggregateVersionRepo reads its current materializationHead before catch-up and fresh
 evaluation. The head contains only singletonId, aggregateIndex and dispositionChainHash;

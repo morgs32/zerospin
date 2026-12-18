@@ -327,13 +327,15 @@ it.each([
       'Success',
     );
     await expect
-      .poll(() =>
-        runInDurableObject(
-          source,
-          ({ db, schema }) =>
-            db.select().from(schema.commandOperationOutbox).get()
-              ?.destinationOutcome,
-        ),
+      .poll(
+        () =>
+          runInDurableObject(
+            source,
+            ({ db, schema }) =>
+              db.select().from(schema.commandOperationOutbox).get()
+                ?.destinationOutcome,
+          ),
+        { timeout: 3_000 },
       )
       .toEqual(expect.any(String));
     const retained = await runInDurableObject(source, ({ db, schema }) => ({
@@ -1022,6 +1024,123 @@ it('logs independent admission refusals from an Aggregate source', async () => {
   ).toEqual([]);
 }, 20_000);
 
+it('orders Service admissions through outcome retention while other destinations and rolled-back continuations progress independently', async () => {
+  const systemRepo = env.SYSTEM_REPO.getByName('system');
+  expect(
+    (await systemRepo.registerSystemSpec({ spec: registered })).result._tag,
+  ).toBe('Success');
+  expect((await systemRepo.initialize()).result._tag).toBe('Success');
+  const source = env.SERVICE_CHAIN.getByName(
+    `sc_${getInstanceSystemId()}/dispatcher`,
+  );
+  const destination = env.SERVICE_CHAIN.getByName(
+    `sc_${getInstanceSystemId()}/reservations`,
+  );
+  const other = env.AGGREGATE_CHAIN.getByName(
+    `ac_${getInstanceSystemId()}/acc_destination/account`,
+  );
+  const serviceAdmission = ServiceChain.prototype.admitFromServiceChain;
+  const attempts: number[] = [];
+  let loseReply = true;
+  vi.spyOn(ServiceChain.prototype, 'admitFromServiceChain').mockImplementation(
+    async function (this: ServiceChain, props) {
+      attempts.push(props.position.sourceIndex);
+      const reply = await serviceAdmission.call(this, props);
+      if (loseReply && props.position.sourceIndex === 1) {
+        throw new Error('Lost admission reply after commit');
+      }
+      return reply;
+    },
+  );
+  for (const [commandName, payload] of [
+    ['dispatchWithContinuation', { reservationId: 'rsv_first', expiresAt: -2 }],
+    [
+      'dispatchWork',
+      {
+        reservationId: 'rsv_second',
+        expiresAt: 60_000,
+        aggregateId: 'acc_destination',
+      },
+    ],
+  ] as const) {
+    const result = await source.admitDirectSystemCommand({
+      command: {
+        kind: 'system',
+        serviceName: 'dispatcher',
+        serviceVersion: 1,
+        contractVersion: 1,
+        commandName,
+        payload: JSON.stringify(payload),
+      },
+    });
+    expect(result.result._tag).toBe('Success');
+  }
+  expect((await source.executeCommandsThrough(2)).result._tag).toBe('Success');
+  await runDurableObjectAlarm(source);
+  await expect.poll(() => attempts.length).toBeGreaterThan(0);
+  await new Promise(resolve => setTimeout(resolve, 100));
+  await runDurableObjectAlarm(source);
+  await expect
+    .poll(() =>
+      runInDurableObject(
+        other,
+        ({ db, schema }) =>
+          db.select().from(schema.commandProgress).get()?.admittedThroughIndex,
+      ),
+    )
+    .toBe(1);
+  expect(attempts).toEqual([1]);
+  expect((await destination.executeCommandsThrough(1)).result._tag).toBe(
+    'Success',
+  );
+  await runDurableObjectAlarm(destination);
+  await expect
+    .poll(() =>
+      runInDurableObject(destination, ({ db, schema }) =>
+        db.select().from(schema.commands).all(),
+      ),
+    )
+    .toEqual([]);
+  await evictDurableObject(destination);
+  await evictDurableObject(source);
+  await runInDurableObject(source, ({ db }) => {
+    db.run(
+      sql`CREATE TRIGGER block_first_child BEFORE DELETE ON commandOperationOutbox WHEN OLD.serviceIndex = 1 BEGIN SELECT RAISE(ABORT, 'blocked'); END`,
+    );
+  });
+  loseReply = false;
+  await runDurableObjectAlarm(source);
+  await expect
+    .poll(() =>
+      runInDurableObject(source, ({ db, schema }) =>
+        db.select().from(schema.commandOperationOutbox).all(),
+      ),
+    )
+    .toMatchObject([
+      { serviceIndex: 1, destinationOutcome: expect.any(String) },
+    ]);
+  expect(attempts).toEqual([1, 1, 2]);
+  expect(
+    await runInDurableObject(destination, ({ db, schema }) =>
+      db.select().from(schema.recordedCommandCheckpoints).all(),
+    ),
+  ).toMatchObject([{ sourceIndex: 2, operationIndex: 0, destinationIndex: 2 }]);
+  await runInDurableObject(source, ({ db }) => {
+    db.run(sql`DROP TRIGGER block_first_child`);
+  });
+  await evictDurableObject(source);
+  await runDurableObjectAlarm(source);
+  await expect
+    .poll(
+      async () => (await source.getServiceCommand({ serviceIndex: 3 })).result,
+    )
+    .toMatchObject({
+      _tag: 'Success',
+      success: { commandName: 'recordReservationRefusal' },
+    });
+  expect(attempts).toEqual([1, 1, 2]);
+}, 20_000);
+
 it.each(['ServiceChain', 'AggregateChain'] as const)(
   '%s retries frozen deliveries using producer coverage after receiver pruning and eviction',
   async sourceName => {
@@ -1187,11 +1306,13 @@ it.each(['ServiceChain', 'AggregateChain'] as const)(
     );
     await runDurableObjectAlarm(service);
     await expect
-      .poll(() =>
-        runInDurableObject(
-          service,
-          ({ db, schema }) => db.select().from(schema.commands).all().length,
-        ),
+      .poll(
+        () =>
+          runInDurableObject(
+            service,
+            ({ db, schema }) => db.select().from(schema.commands).all().length,
+          ),
+        { timeout: 3_000 },
       )
       .toBe(0);
     await evictDurableObject(service);
@@ -1216,14 +1337,17 @@ it.each(['ServiceChain', 'AggregateChain'] as const)(
     );
     await runDurableObjectAlarm(aggregate);
     await expect
-      .poll(() =>
-        runInDurableObject(
-          aggregate,
-          ({ db, schema }) => db.select().from(schema.commands).all().length,
-        ),
+      .poll(
+        () =>
+          runInDurableObject(
+            aggregate,
+            ({ db, schema }) => db.select().from(schema.commands).all().length,
+          ),
+        { timeout: 3_000 },
       )
       .toBe(0);
     await evictDurableObject(aggregate);
+    await evictDurableObject(source);
     loseAggregateReply = false;
     await runDurableObjectAlarm(source);
     await expect
@@ -1751,7 +1875,7 @@ it('retains Aggregate producer checkpoints independently and rolls back ordered 
   });
 });
 
-it('admits out-of-order recorded Aggregate commands once at capacity', async () => {
+it('rejects stale Aggregate positions and leaves the checkpoint unchanged at capacity', async () => {
   expect(
     (
       await env.SYSTEM_REPO.getByName('system').registerSystemSpec({
@@ -1762,7 +1886,8 @@ it('admits out-of-order recorded Aggregate commands once at capacity', async () 
   const source = env.AGGREGATE_CHAIN.getByName(
     `ac_${getInstanceSystemId()}/acc_capacity/account`,
   );
-  await runInDurableObject(source, async ({ db, schema, key }, { storage }) => {
+  await runInDurableObject(source, async (chain, { storage }) => {
+    const { db, schema, key, repoAlarms } = chain;
     const command = {
       aggregateName: key.aggregateName,
       aggregateId: key.aggregateId,
@@ -1773,37 +1898,58 @@ it('admits out-of-order recorded Aggregate commands once at capacity', async () 
       kind: 'system' as const,
     };
     const producer = { systemId: key.systemId, serviceName: 'dispatcher' };
+    const delivery = {
+      key,
+      command,
+      source: serviceCommandProducer.address(producer),
+      commitWithRecovery: repoAlarms.commitWithRecovery,
+    };
     for (let index = 1; index <= 64; index += 1) {
       await config.managedRuntime.runPromise(
         admitRecordedAggregateCommand(
           db,
           {
-            key,
-            source: serviceCommandProducer.address(producer),
-            position: { sourceIndex: (65 - index) * 2, operationIndex: 3 },
-            command,
+            ...delivery,
+            position: { sourceIndex: index * 2, operationIndex: 3 },
           },
           registered,
         ),
       );
     }
-    const before = db.select().from(schema.recordedCommandAdmissions).all();
-    expect(before).toHaveLength(64);
+    const before = db.select().from(schema.recordedCommandCheckpoints).all();
+    expect(before).toEqual([
+      {
+        source: serviceCommandProducer.address(producer),
+        sourceIndex: 128,
+        operationIndex: 3,
+        destinationIndex: 64,
+      },
+    ]);
+    await expect(
+      config.managedRuntime.runPromise(
+        admitRecordedAggregateCommand(
+          db,
+          {
+            ...delivery,
+            position: { sourceIndex: 126, operationIndex: 3 },
+          },
+          undefined,
+        ),
+      ),
+    ).rejects.toMatchObject({ code: 'recorded-command-position-stale' });
     expect(
       await config.managedRuntime.runPromise(
         admitRecordedAggregateCommand(
           db,
           {
-            key,
-            source: serviceCommandProducer.address(producer),
-            position: { sourceIndex: 2, operationIndex: 3 },
-            command,
+            ...delivery,
+            position: { sourceIndex: 128, operationIndex: 3 },
           },
           undefined,
         ),
       ),
     ).toEqual({
-      acknowledgedSourceIndex: 2,
+      acknowledgedSourceIndex: 128,
       acknowledgedOperationIndex: 3,
       destinationIndex: 64,
       id: expect.stringMatching(/^cmd_account_/u),
@@ -1813,9 +1959,8 @@ it('admits out-of-order recorded Aggregate commands once at capacity', async () 
         admitRecordedAggregateCommand(
           db,
           {
-            key,
-            source: serviceCommandProducer.address(producer),
-            position: { sourceIndex: 2, operationIndex: 3 },
+            ...delivery,
+            position: { sourceIndex: 128, operationIndex: 3 },
             command: {
               ...command,
               payload: '{"changed":true}',
@@ -1830,16 +1975,14 @@ it('admits out-of-order recorded Aggregate commands once at capacity', async () 
         admitRecordedAggregateCommand(
           db,
           {
-            key,
-            source: serviceCommandProducer.address(producer),
-            position: { sourceIndex: 130, operationIndex: 3 },
-            command,
+            ...delivery,
+            position: { sourceIndex: 128, operationIndex: 4 },
           },
           registered,
         ),
       ),
     ).rejects.toMatchObject({ code: 'aggregate-admission-backlog-full' });
-    expect(db.select().from(schema.recordedCommandAdmissions).all()).toEqual(
+    expect(db.select().from(schema.recordedCommandCheckpoints).all()).toEqual(
       before,
     );
     expect(

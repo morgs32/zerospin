@@ -15,6 +15,7 @@ import {
   PreparedAggregateReplayPayloadSchema,
   type IPreparedAggregateReplayPayload,
 } from '@zerospin/system-worker/AggregateVersionRepo/utils/resolveAggregateExecution';
+import type { IRecoveryRegistry } from '@zerospin/system-worker/makeRecoveryRegistry/makeRecoveryRegistry';
 import type * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
@@ -41,10 +42,19 @@ export const replayCommand = Effect.fn('AggregateVersionRepo.replayCommand')(
     };
     command: IAdmittedAggregateCommand;
     execution: Semaphore.Semaphore;
+    commitWithRecovery: IRecoveryRegistry['commitWithRecovery'];
     source: 'pull' | 'push' | 'predecessor';
     prepareReplayPayload?: IPrepareReplayPayload | undefined;
   }) {
-    const { db, key, command, execution, source, prepareReplayPayload } = props;
+    const {
+      db,
+      key,
+      command,
+      execution,
+      commitWithRecovery,
+      source,
+      prepareReplayPayload,
+    } = props;
     if (command.outcome === null) {
       return yield* makeZerospinError('aggregate-replay-command-pending');
     }
@@ -150,6 +160,7 @@ export const replayCommand = Effect.fn('AggregateVersionRepo.replayCommand')(
     const committed = yield* execution.withPermits(1)(
       materializeCommandTx(db, {
         row: command,
+        commitWithRecovery,
         aggregateRelease,
         key,
         mode: 'replay',

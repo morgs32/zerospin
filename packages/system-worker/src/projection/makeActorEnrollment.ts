@@ -222,8 +222,6 @@ export function makeActorEnrollment<R>(props: {
     name,
     Effect.gen(function* () {
       if (progress()?.notified) return;
-      // Re-arm even if the host interrupts this invocation before its final acknowledgement.
-      yield* recoveryRegistry.hold(name);
       yield* initialize().pipe(
         Effect.catch(error => {
           if (!isPermanentImportFailure(error.code)) return Effect.fail(error);
@@ -241,8 +239,8 @@ export function makeActorEnrollment<R>(props: {
           : history.notifyReady(),
       ).pipe(Effect.flatMap(readRpcEnvelope));
       db.update(actorEnrollment).set({ notified: true }).run();
-      yield* recoveryRegistry.release(name);
     }),
+    () => progress()?.notified === false,
   );
 
   return {
@@ -256,12 +254,13 @@ export function makeActorEnrollment<R>(props: {
       }
     }),
     start: Effect.fn('ActorEnrollment.start')(function* () {
-      if (progress()?.notified) return;
-      yield* recoveryRegistry.hold(name);
-      db.insert(actorEnrollment)
-        .values({ singletonId: 1 })
-        .onConflictDoNothing()
-        .run();
+      if (progress() !== undefined) return;
+      yield* Effect.sync(() => {
+        db.insert(actorEnrollment)
+          .values({ singletonId: 1 })
+          .onConflictDoNothing()
+          .run();
+      }).pipe(recoveryRegistry.commitWithRecovery);
     }),
   };
 }

@@ -156,7 +156,7 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
                   rows,
                   db: this.db,
                   key: this.key,
-                }),
+                }).pipe(this.repoAlarms.commitWithRecovery),
                 outbox: this.#exposedCommandOutbox,
                 currentIndex: () => this.#materializedIndex(),
               }),

@@ -175,6 +175,7 @@ it.each([
     const exit = await runInDurableObject(repo, instance =>
       config.managedRuntime.runPromise(
         materializeCommandTx(instance.db, {
+          commitWithRecovery: instance.repoAlarms.commitWithRecovery,
           row: command,
           serviceRelease,
           key: instance.key,
@@ -238,6 +239,7 @@ it.each([
         };
         const evaluated = await config.managedRuntime.runPromise(
           materializeCommandTx(instance.db, {
+            commitWithRecovery: instance.repoAlarms.commitWithRecovery,
             row: next,
             serviceRelease,
             key: instance.key,
@@ -359,6 +361,7 @@ it.each(['guard', 'program'] as const)(
     const result = await runInDurableObject(repo, instance =>
       config.managedRuntime.runPromise(
         materializeCommandTx(instance.db, {
+          commitWithRecovery: instance.repoAlarms.commitWithRecovery,
           row: command,
           serviceRelease,
           key: instance.key,
@@ -476,6 +479,7 @@ for (const failure of [
       const exit = await runInDurableObject(repo, instance =>
         config.managedRuntime.runPromise(
           materializeCommandTx(instance.db, {
+            commitWithRecovery: instance.repoAlarms.commitWithRecovery,
             row: command,
             serviceRelease,
             key: instance.key,
@@ -498,6 +502,7 @@ for (const failure of [
         const next = await runInDurableObject(repo, instance =>
           config.managedRuntime.runPromise(
             materializeCommandTx(instance.db, {
+              commitWithRecovery: instance.repoAlarms.commitWithRecovery,
               row: {
                 ...command,
                 id: 'cmd_after_refusal',

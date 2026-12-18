@@ -5,8 +5,8 @@ import { ReleaseSpecSchema } from '../declaration/ReleaseSpecSchemas.ts';
 import { VersionSchema } from '../declaration/VersionSchema.ts';
 import { sha256 } from '../utils/sha256.ts';
 
-/** Fixed storage for receiving Chain command identity and lifetime producer assignments. */
-export const SYSTEM_WORKER_STORAGE_LAYOUT = 'chain-assigned-command-ids-v1';
+/** Fixed storage for ordered recorded command checkpoints and hosted enrollment. */
+export const SYSTEM_WORKER_STORAGE_LAYOUT = 'ordered-recorded-commands-v1';
 export function systemWorkerStorageLayoutMismatch(
   source: string,
   observed: unknown,

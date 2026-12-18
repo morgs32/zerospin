@@ -315,6 +315,7 @@ testPinnedOwners(
           .poll(
             async () =>
               (await history.getEvaluatedCommand({ aggregateIndex })).result,
+            recoveryWindow,
           )
           .toMatchObject({
             _tag: 'Success',
@@ -464,6 +465,7 @@ testPinnedOwners(
         .poll(
           async () =>
             (await history.getEvaluatedCommand({ aggregateIndex: 9 })).result,
+          recoveryWindow,
         )
         .toMatchObject({
           _tag: 'Success',
@@ -585,6 +587,7 @@ testPinnedOwners(
                 aggregateIndex: nextIndex + 1,
               })
             ).result,
+          recoveryWindow,
         )
         .toMatchObject({
           _tag: 'Success',
@@ -663,6 +666,7 @@ testGameReplay(
       config.managedRuntime.runPromise(
         Effect.gen(function* () {
           const { db, schema, key } = instance;
+          const { commitWithRecovery } = instance.repoAlarms;
           const release = system.aggregates.game.releases[2];
           const create: IAdmittedAggregateCommand = {
             id: 'cmd_game_create',
@@ -687,6 +691,7 @@ testGameReplay(
             outcome: null,
           };
           const created = yield* materializeCommandTx(db, {
+            commitWithRecovery,
             row: create,
             aggregateRelease: release,
             key,
@@ -752,6 +757,7 @@ testGameReplay(
           };
           newCommandIds.mockClear();
           const restored = yield* materializeCommandTx(db, {
+            commitWithRecovery,
             row: { ...x, outcome },
             aggregateRelease: release,
             key,
@@ -762,6 +768,7 @@ testGameReplay(
           expect(newCommandIds).not.toHaveBeenCalled();
 
           const saved = yield* materializeCommandTx(db, {
+            commitWithRecovery,
             row: {
               ...x,
               id: 'cmd_game_old_save',
@@ -801,6 +808,7 @@ testGameReplay(
           const { payload, failure, ...contract } = continuation;
           if (payload === null) throw failure;
           const observed = yield* materializeCommandTx(db, {
+            commitWithRecovery,
             row: {
               ...contract,
               payload,
@@ -821,6 +829,7 @@ testGameReplay(
             mode: 'original',
           });
           const moved = yield* materializeCommandTx(db, {
+            commitWithRecovery,
             row: {
               ...x,
               id: 'cmd_game_original_x',
@@ -907,12 +916,14 @@ testGameReplay(
       config.managedRuntime.runPromise(
         Effect.gen(function* () {
           const { db, key } = instance;
+          const { commitWithRecovery } = instance.repoAlarms;
           const {
             operations: _operations,
             dispositionChainHash: _hash,
             ...row
           } = newSavedCommand;
           const reversed = yield* materializeCommandTx(db, {
+            commitWithRecovery,
             row,
             aggregateRelease: system.aggregates.game.releases[2],
             key,
@@ -933,6 +944,7 @@ testGameReplay(
           ]);
           expect(
             yield* materializeCommandTx(db, {
+              commitWithRecovery,
               row,
               aggregateRelease: system.aggregates.game.releases[2],
               key,
@@ -982,6 +994,7 @@ testFinishedGame(
       config.managedRuntime.runPromise(
         Effect.gen(function* () {
           const { db, key } = instance;
+          const { commitWithRecovery } = instance.repoAlarms;
           const release = system.aggregates.game.releases[3];
           const gameRows = shapeIds.makeDrizzleSchemaFromTable(
             release.models.game.table,
@@ -1014,6 +1027,7 @@ testFinishedGame(
             outcome: null,
           };
           const created = yield* materializeCommandTx(db, {
+            commitWithRecovery,
             row: create,
             aggregateRelease: release,
             key,
@@ -1030,6 +1044,7 @@ testFinishedGame(
               throw new Error('Command-created Game is missing');
             }
             const moved = yield* materializeCommandTx(db, {
+              commitWithRecovery,
               row: {
                 ...create,
                 id: `cmd_finished_x_${square}`,
@@ -1071,6 +1086,7 @@ testFinishedGame(
             const { payload, failure, ...contract } = continuation;
             if (payload === null) throw failure;
             const observed = yield* materializeCommandTx(db, {
+              commitWithRecovery,
               row: {
                 ...contract,
                 payload,
@@ -1096,6 +1112,7 @@ testFinishedGame(
             board: 'XXXOO....',
           });
           const saved = yield* materializeCommandTx(db, {
+            commitWithRecovery,
             row: {
               ...create,
               id: 'cmd_finished_save',
@@ -1136,6 +1153,7 @@ testFinishedGame(
             },
           ]) {
             const refused = yield* materializeCommandTx(db, {
+              commitWithRecovery,
               row: {
                 ...create,
                 id: `cmd_refuse_${positionId}`,
@@ -1313,6 +1331,7 @@ testAccountV2.each([
     const exit = await runInDurableObject(repo, instance =>
       config.managedRuntime.runPromise(
         materializeCommandTx(instance.db, {
+          commitWithRecovery: instance.repoAlarms.commitWithRecovery,
           row: command,
           aggregateRelease,
           key: instance.key,
@@ -1376,6 +1395,7 @@ testAccountV2.each([
         };
         const evaluated = await config.managedRuntime.runPromise(
           materializeCommandTx(instance.db, {
+            commitWithRecovery: instance.repoAlarms.commitWithRecovery,
             row: next,
             aggregateRelease,
             key: instance.key,
@@ -1627,6 +1647,7 @@ testAccountV1(
               success: { acknowledgedEnqueueIndex: enqueueIndex },
             },
           );
+          await instance.onAlarm();
           const work = await Promise.allSettled(pending.splice(0));
           expect(work).toContainEqual(
             expect.objectContaining({
@@ -1732,6 +1753,7 @@ testAccountV1.each(['accept', 'refuse'] as const)(
     const result = await runInDurableObject(repo, instance =>
       config.managedRuntime.runPromise(
         materializeCommandTx(instance.db, {
+          commitWithRecovery: instance.repoAlarms.commitWithRecovery,
           row: command,
           aggregateRelease,
           key: instance.key,
@@ -1838,6 +1860,7 @@ testAccountV2.each(['guard', 'program'] as const)(
     const result = await runInDurableObject(repo, instance =>
       config.managedRuntime.runPromise(
         materializeCommandTx(instance.db, {
+          commitWithRecovery: instance.repoAlarms.commitWithRecovery,
           row: command,
           aggregateRelease,
           key: instance.key,
@@ -1953,6 +1976,7 @@ for (const failure of [
       const exit = await runInDurableObject(repo, instance =>
         config.managedRuntime.runPromise(
           materializeCommandTx(instance.db, {
+            commitWithRecovery: instance.repoAlarms.commitWithRecovery,
             row: command,
             aggregateRelease,
             key: instance.key,
@@ -1975,6 +1999,7 @@ for (const failure of [
         const next = await runInDurableObject(repo, instance =>
           config.managedRuntime.runPromise(
             materializeCommandTx(instance.db, {
+              commitWithRecovery: instance.repoAlarms.commitWithRecovery,
               row: {
                 ...command,
                 id: 'cmd_after_refusal',
@@ -2596,8 +2621,8 @@ describeOutbox?.('Aggregate external operation outbox', () => {
             db,
             key,
             submission,
-            producerLease: Effect.void,
-            wake: () => Effect.void,
+            admission: () => Effect.void,
+            commitWithRecovery: effect => effect,
             readPage: () =>
               Effect.die('Expected the pending Aggregate assignment'),
           }),
@@ -2623,17 +2648,16 @@ describeOutbox?.('Aggregate external operation outbox', () => {
         await runInDurableObject(source, ({ db }) => {
           db.run(sql`DROP TRIGGER hold_child_outcome`);
         });
-        expect((await source.executeCommandsThrough(2)).result._tag).toBe(
-          'Success',
-        );
         await expect
-          .poll(() =>
-            runInDurableObject(
-              source,
-              ({ db, schema }) =>
-                db.select().from(schema.commandProgress).get()
-                  ?.compactedThroughIndex,
-            ),
+          .poll(
+            () =>
+              runInDurableObject(
+                source,
+                ({ db, schema }) =>
+                  db.select().from(schema.commandProgress).get()
+                    ?.compactedThroughIndex,
+              ),
+            { timeout: 5_000 },
           )
           .toBe(2);
       }

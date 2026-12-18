@@ -1,21 +1,21 @@
 ---
 title: Selected resources, history and session delivery
-updated: 2026-11-27
+updated: 2026-12-18
 sources:
   - path: packages/system-worker/src/AggregateActorVersionRepo/AggregateActorVersionRepo.ts
-    sha: 6a308aab10934ebbf244d64525c81523a86ac02b
-    lines: 69-159
+    sha: 22359e4f81d4fbf6485c0f0587f9854f8d657c6c
+    lines: 69-165
   - path: packages/system-worker/src/AggregateAgentVersionRepo/AggregateAgentVersionRepo.ts
-    sha: 184f286b462d0032e77dda42d2241eb629efcb8c
+    sha: 136882ffec731887ead29798a7f4fa08b7510c26
     lines: 62-75
   - path: packages/system-worker/src/ServiceActorVersionRepo/ServiceActorVersionRepo.ts
-    sha: 00de683bee5c7f628a5a2ad123439398f145a490
+    sha: b81b4a8e7f1a43a9337b633ebccea285de72f483
     lines: 65-153
   - path: packages/system-worker/src/ServiceAgentVersionRepo/ServiceAgentVersionRepo.ts
-    sha: 15f052634d92bad08d4ff136aa310f1478086a5d
+    sha: 4bc85fb8c2e864b368487c7c976d9e357b7190de
     lines: 60-73
   - path: packages/system-worker/src/AggregateVersionChain/AggregateVersionChain.ts
-    sha: 24e368ae0ad9917aef12f4c7d9ac7beb6f8a7dbc
+    sha: cedf1d8b3ddf46e252ae4cf1430ce476c0a23b8e
     lines: 115-215
   - path: packages/system-worker/src/aggregateProjection/applyEvaluatedCommands/applyEvaluatedCommandsTx.ts
     sha: 12c58429fe7297535e4953a7267a10ea29a5a741
@@ -48,7 +48,7 @@ sources:
     sha: 28b66546dc20d2939e5d3bfec5023d75f82550a0
     lines: 6-13
   - path: packages/system-worker/src/ServiceVersionChain/ServiceVersionChain.ts
-    sha: c2fd8d3825e1fc4669de255f2c58c54b82e39c8d
+    sha: d7676026070fbcbeb178094b79eec5992ad84139
     lines: 120-225
   - path: packages/system-worker/src/aggregateProjection/getSnapshot/getSnapshot.ts
     sha: bdef83f2e0b96560d8e516a41354fa197520eb8e
@@ -96,11 +96,11 @@ sources:
     sha: 1d504c5fc6189d7e3e82c181de61cc8ac59fe097
     lines: 10-47
   - path: packages/system-worker/src/AggregateActorVersionChain/AggregateActorHistory.ts
-    sha: ad7cb96f265aa7fb49000c953dc023563ec2e1d4
-    lines: 1-623
+    sha: c38d5e7f577119c52497f2b2a0a20b746281aafe
+    lines: 1-669
   - path: packages/system-worker/src/ServiceActorVersionChain/ServiceActorHistory.ts
-    sha: eeb7e2d3dd44210008d2ff82f1f4ff5f9c0488a2
-    lines: 1-632
+    sha: 4b3db2375ea290dac022a8c1f56de3b5a4df822d
+    lines: 1-688
   - path: packages/system-worker/src/AggregateActorVersionChain/aggregateActorVersionChainMigratableDORepoConfig.ts
     sha: 7ba6015c936c24c6a993eb7f31d859c07ae11bcc
     lines: 7-12
@@ -138,11 +138,11 @@ sequenceDiagram
    - [`applyEvaluatedCommandsTx.ts:37-104`](../../../packages/system-worker/src/aggregateProjection/applyEvaluatedCommands/applyEvaluatedCommandsTx.ts#L37-L104) — validates each evaluated command, replays new contiguous Actor positions and computes selected output.
    - [`applyEvaluatedCommandsTx.ts:100-141`](../../../packages/system-worker/src/aggregateProjection/applyEvaluatedCommands/applyEvaluatedCommandsTx.ts#L100-L141) — inserts the selected delta and private resolution, then updates `materializationHead` within the same transaction.
 3. Return after projection commitment, independently of selected-history delivery.
-   - [`AggregateActorVersionRepo.ts:109-159`](../../../packages/system-worker/src/AggregateActorVersionRepo/AggregateActorVersionRepo.ts#L109-L159) — holds publication recovery around the resource transaction and schedules outgoing delivery on every exit.
+   - [`AggregateActorVersionRepo.ts:140-165`](../../../packages/system-worker/src/AggregateActorVersionRepo/AggregateActorVersionRepo.ts#L140-L165) — arms recovery before committing the selected view, pending publication and materialization head.
 4. Publish the complete frozen message outside SQL to its matching Chain.
    - [`makeExposedCommandOutbox.ts:89-104`](../../../packages/system-worker/src/aggregateProjection/makeExposedCommandOutbox.ts#L89-L104) — selects the exact Actor or Agent Chain and calls `appendExposedCommands` with the source key.
 5. Acknowledge once the logical head covers every offered position; commit only the fresh contiguous suffix and preserve the first public/private pair at covered positions.
-   - [`AggregateActorHistory.ts:547-622`](../../../packages/system-worker/src/AggregateActorVersionChain/AggregateActorHistory.ts#L547-L622) — validates source/order, ignores covered positions without Archive reads and atomically commits the fresh suffix with its logical head.
+   - [`AggregateActorHistory.ts:589-661`](../../../packages/system-worker/src/AggregateActorVersionChain/AggregateActorHistory.ts#L589-L661) — validates source/order, ignores covered positions without Archive reads and atomically commits the fresh suffix with its logical head.
 
 ## Identity, selection and transaction ownership
 
@@ -182,16 +182,16 @@ Selected Actor public history has five fields: canonical admitted command `id`, 
 
 - [`applyEvaluatedCommandsTx.ts:106-136`](../../../packages/system-worker/src/aggregateProjection/applyEvaluatedCommands/applyEvaluatedCommandsTx.ts#L106-L136) — constructs and passes one complete nullable resolution without rebuilding Actor identity.
 - [`applyEvaluatedCommandsTx.ts:100-141`](../../../packages/system-worker/src/aggregateProjection/applyEvaluatedCommands/applyEvaluatedCommandsTx.ts#L100-L141) — retains that resolution with selected output and checkpoint in the resource transaction.
-- [`AggregateActorHistory.ts:547-622`](../../../packages/system-worker/src/AggregateActorVersionChain/AggregateActorHistory.ts#L547-L622) — returns complete newly committed public/private publications for post-commit live broadcast.
-- [`ServiceActorHistory.ts:401-439`](../../../packages/system-worker/src/ServiceActorVersionChain/ServiceActorHistory.ts#L401-L439) — validates Service publication and commits only fresh positions before returning broadcasts.
+- [`AggregateActorHistory.ts:589-661`](../../../packages/system-worker/src/AggregateActorVersionChain/AggregateActorHistory.ts#L589-L661) — returns complete newly committed public/private publications for post-commit live broadcast.
+- [`ServiceActorHistory.ts:449-490`](../../../packages/system-worker/src/ServiceActorVersionChain/ServiceActorHistory.ts#L449-L490) — validates Service publication and commits only fresh positions before returning broadcasts.
 - [`serviceAgentVersionChainDbConfig.ts:6-13`](../../../packages/system-worker/src/ServiceAgentVersionChain/serviceAgentVersionChainDbConfig.ts#L6-L13) — retains public Agent history and Node delivery acknowledgement only.
 
 A selected Chain publication acknowledgement permits deletion of its projection Repo's pending delivery. Actor Archive acknowledgement separately permits relocating covered local public/private copies while preserving complete logical history. A lost acknowledgement repeats the frozen message rather than recomputing a delta from newer resources. VersionChain subscriber acknowledgement advances only the source subscriber cursor; it may lag a committed projection after a lost reply. Actor subscribers store name/path plus acknowledgement and derive Actor version from the bound release. Agent subscribers retain name/version plus acknowledgement. Catch-up/enrollment and independent retry are detailed in [Delivery and recovery](./DeliveryAndRecovery.md#fanout-catch-up-and-enrollment).
 
 Actor publication acknowledgement proves position coverage, not equality with retry bytes. AAVR/SAVR freezes one immutable publication per contiguous position alongside resource changes; AAVC/SAVC trusts that bound producer and uses its durable logical head for covered retries. Structurally valid changed retries are ignored without insertion, broadcast or an Archive lookup. Physical Archive append still compares complete pairs exactly. Source binding, fixed-shape validation and fresh-position continuity remain required.
 
-- [`AggregateActorHistory.ts:547-622`](../../../packages/system-worker/src/AggregateActorVersionChain/AggregateActorHistory.ts#L547-L622) — acknowledges covered Aggregate positions from the local head while committing only new publications.
-- [`ServiceActorHistory.ts:401-439`](../../../packages/system-worker/src/ServiceActorVersionChain/ServiceActorHistory.ts#L401-L439) — applies the same coverage contract to the complete offered Service range.
+- [`AggregateActorHistory.ts:589-661`](../../../packages/system-worker/src/AggregateActorVersionChain/AggregateActorHistory.ts#L589-L661) — acknowledges covered Aggregate positions from the local head while committing only new publications.
+- [`ServiceActorHistory.ts:449-490`](../../../packages/system-worker/src/ServiceActorVersionChain/ServiceActorHistory.ts#L449-L490) — applies the same coverage contract to the complete offered Service range.
 
 - [`AggregateVersionChain.ts:121-145`](../../../packages/system-worker/src/AggregateVersionChain/AggregateVersionChain.ts#L121-L145) — stores Actor name/path and checks release-derived version before membership changes.
 - [`AggregateVersionChain.ts:197-215`](../../../packages/system-worker/src/AggregateVersionChain/AggregateVersionChain.ts#L197-L215) — retains Agent name/version identity and available release bindings.

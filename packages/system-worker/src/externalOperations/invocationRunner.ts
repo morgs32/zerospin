@@ -21,8 +21,8 @@ import { makeShapeCodecs } from '@zerospin/shapes';
 import { eq, ne } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
-import * as Semaphore from 'effect/Semaphore';
 
+import { makeDeliveryAttempts } from '../makeRecoveryRegistry/makeDeliveryAttempts.js';
 import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { runWorkerPromise } from '../workerConfiguration/workerConfiguration.js';
 
@@ -46,8 +46,6 @@ const PendingInvocationSteps = Schema.Array(
     conflict: invocationFields.conflict,
   }),
 );
-
-const recoveryName = 'externalInvocations';
 
 const claimInvocationTx = makeTx('VersionRepo.claimInvocation')(function* (
   tx: ITx<typeof invocationDbConfig>,
@@ -76,6 +74,15 @@ const enqueueInvocationTx = makeTx('VersionRepo.enqueueInvocation')(function* (
   tx: ITx<typeof invocationDbConfig>,
   work: IAssignment,
 ) {
+  const acknowledgedEnqueueIndex =
+    tx.select().from(invocationDbConfig.schema.externalInvocationProgress).get()
+      ?.acknowledgedEnqueueIndex ?? 0;
+  if (work.enqueueIndex <= acknowledgedEnqueueIndex) {
+    return { acknowledgedEnqueueIndex };
+  }
+  if (work.enqueueIndex !== acknowledgedEnqueueIndex + 1) {
+    return yield* makeZerospinError('external-invocation-enqueue-gap');
+  }
   const row = yield* invocationTable.encodeRow({
     enqueueIndex: work.enqueueIndex,
     parentCommandId: work.parentCommandId,
@@ -97,6 +104,7 @@ const enqueueInvocationTx = makeTx('VersionRepo.enqueueInvocation')(function* (
       set: { acknowledgedEnqueueIndex: work.enqueueIndex },
     })
     .run();
+  return { acknowledgedEnqueueIndex: work.enqueueIndex };
 });
 
 const requestInvocation = Effect.fn('VersionRepo.requestInvocation')(function* (
@@ -144,11 +152,20 @@ export function makeInvocationRunner<
     submission: SUBMISSION,
   ): Promise<IRpcEnvelope<NoInfer<ACKNOWLEDGEMENT>, IZerospinErrorJson>>;
 }) {
-  const { db, recoveryRegistry } = props;
-  const scheduling = Semaphore.makeUnsafe(1);
-  const live = new Set<number>();
+  const background = props.background.bind(props);
+  const getRelease = props.getRelease.bind(props);
+  const acknowledgementSchema = props.acknowledgementSchema.bind(props);
+  const admit = props.admit.bind(props);
+  const {
+    db,
+    recoveryRegistry,
+    assignment,
+    submission: submissionSchema,
+    destination,
+  } = props;
+  const attempt = makeDeliveryAttempts<number>();
   const submissionField = invocationFields.submission.pipe(
-    Schema.decodeTo(Schema.NullOr(props.submission)),
+    Schema.decodeTo(Schema.NullOr(submissionSchema)),
   );
   const pending = () =>
     db
@@ -161,127 +178,116 @@ export function makeInvocationRunner<
         ne(invocationDbConfig.schema.externalInvocations.status, 'conflict'),
       );
 
-  const releaseIfIdle = Effect.suspend(() =>
-    live.size || pending().limit(1).get()
-      ? Effect.void
-      : recoveryRegistry.release(recoveryName),
-  ).pipe(scheduling.withPermits(1));
-
   async function run(enqueueIndex: number): Promise<void> {
-    if (live.has(enqueueIndex)) return;
-    live.add(enqueueIndex);
-    try {
-      const position = eq(
-        invocationDbConfig.schema.externalInvocations.enqueueIndex,
-        enqueueIndex,
-      );
-      const row = await Effect.runPromise(claimInvocationTx(db, enqueueIndex));
-      if (!row || row.status === 'conflict') return;
-      const work = Schema.decodeUnknownSync(props.assignment)(row.assignment);
-      let submission: SUBMISSION;
-      if (row.submission === null) {
-        const release = props.getRelease();
-        let externalOutcome: IExternalOutcome;
-        if (row.externalOutcome === null) {
-          externalOutcome = await runWorkerPromise(
-            requestInvocation(release, work),
-          );
-          db.update(invocationDbConfig.schema.externalInvocations)
-            .set({
-              externalOutcome: Schema.encodeSync(
-                invocationFields.externalOutcome,
-              )(externalOutcome),
-              status: 'observed',
-            })
-            .where(position)
-            .run();
-        } else {
-          externalOutcome = row.externalOutcome;
-        }
-        const mapped = await runWorkerPromise(
-          provideReleaseLayer(
-            release,
-            buildExternalContinuation(release, { ...work, externalOutcome }),
-          ),
+    const position = eq(
+      invocationDbConfig.schema.externalInvocations.enqueueIndex,
+      enqueueIndex,
+    );
+    const row = await Effect.runPromise(claimInvocationTx(db, enqueueIndex));
+    if (!row || row.status === 'conflict') return;
+    const work = Schema.decodeUnknownSync(assignment)(row.assignment);
+    let submission: SUBMISSION;
+    if (row.submission === null) {
+      const release = getRelease();
+      let externalOutcome: IExternalOutcome;
+      if (row.externalOutcome === null) {
+        externalOutcome = await runWorkerPromise(
+          requestInvocation(release, work),
         );
-        const { failure, ...continuation } = mapped;
-        const parent =
-          'parentServiceIndex' in work
-            ? { parentServiceIndex: work.parentServiceIndex }
-            : { parentAggregateIndex: work.parentAggregateIndex };
-        submission = Schema.decodeUnknownSync(props.submission)({
-          ...parent,
-          parentCommandId: work.parentCommandId,
-          operationIndex: work.operationIndex,
-          command: {
-            ...props.destination,
-            ...continuation,
-            kind: 'system',
-          },
-          failure,
-        });
         db.update(invocationDbConfig.schema.externalInvocations)
           .set({
-            submission: Schema.encodeSync(submissionField)(submission),
-            status: 'submitting',
+            externalOutcome: Schema.encodeSync(
+              invocationFields.externalOutcome,
+            )(externalOutcome),
+            status: 'observed',
           })
           .where(position)
           .run();
       } else {
-        submission = Schema.decodeUnknownSync(props.submission)(row.submission);
+        externalOutcome = row.externalOutcome;
       }
-
-      const decodeAcknowledgement = Schema.decodeUnknownEffect(
-        props.acknowledgementSchema(submission),
-        { onExcessProperty: 'error' },
-      );
-      const reply = await Effect.runPromise(
-        readRpcEnvelope(await props.admit(submission)).pipe(
-          Effect.flatMap(decodeAcknowledgement),
-          mapParseError({
-            code: 'external-continuation-acknowledgement-invalid',
-            prefix: 'Invalid external continuation acknowledgement',
-          }),
-          Effect.result,
+      const mapped = await runWorkerPromise(
+        provideReleaseLayer(
+          release,
+          buildExternalContinuation(release, { ...work, externalOutcome }),
         ),
       );
-      if (reply._tag === 'Failure') {
-        if (reply.failure.code !== 'external-continuation-content-conflict') {
-          throw new Error(reply.failure.message);
-        }
-        db.update(invocationDbConfig.schema.externalInvocations)
-          .set({
-            status: 'conflict',
-            conflict: Schema.encodeSync(invocationFields.conflict)(
-              reply.failure,
-            ),
-          })
-          .where(position)
-          .run();
-      } else {
-        db.delete(invocationDbConfig.schema.externalInvocations)
-          .where(position)
-          .run();
+      const { failure, ...continuation } = mapped;
+      const parent =
+        'parentServiceIndex' in work
+          ? { parentServiceIndex: work.parentServiceIndex }
+          : { parentAggregateIndex: work.parentAggregateIndex };
+      submission = Schema.decodeUnknownSync(submissionSchema)({
+        ...parent,
+        parentCommandId: work.parentCommandId,
+        operationIndex: work.operationIndex,
+        command: {
+          ...destination,
+          ...continuation,
+          kind: 'system',
+        },
+        failure,
+      });
+      db.update(invocationDbConfig.schema.externalInvocations)
+        .set({
+          submission: Schema.encodeSync(submissionField)(submission),
+          status: 'submitting',
+        })
+        .where(position)
+        .run();
+    } else {
+      submission = Schema.decodeUnknownSync(submissionSchema)(row.submission);
+    }
+
+    const decodeAcknowledgement = Schema.decodeUnknownEffect(
+      acknowledgementSchema(submission),
+      { onExcessProperty: 'error' },
+    );
+    const reply = await Effect.runPromise(
+      readRpcEnvelope(await admit(submission)).pipe(
+        Effect.flatMap(decodeAcknowledgement),
+        mapParseError({
+          code: 'external-continuation-acknowledgement-invalid',
+          prefix: 'Invalid external continuation acknowledgement',
+        }),
+        Effect.result,
+      ),
+    );
+    if (reply._tag === 'Failure') {
+      if (reply.failure.code !== 'external-continuation-content-conflict') {
+        throw new Error(reply.failure.message);
       }
-    } finally {
-      live.delete(enqueueIndex);
-      await Effect.runPromise(releaseIfIdle);
+      db.update(invocationDbConfig.schema.externalInvocations)
+        .set({
+          status: 'conflict',
+          conflict: Schema.encodeSync(invocationFields.conflict)(reply.failure),
+        })
+        .where(position)
+        .run();
+    } else {
+      db.delete(invocationDbConfig.schema.externalInvocations)
+        .where(position)
+        .run();
     }
   }
 
-  const recover = Effect.gen(function* () {
-    const work = pending().all();
-    if (work.length === 0) return yield* releaseIfIdle;
-    yield* recoveryRegistry.hold(recoveryName);
-    for (const { enqueueIndex } of work) {
-      if (!live.has(enqueueIndex)) props.background(run(enqueueIndex));
-    }
-  });
-  recoveryRegistry.register(recoveryName, recover);
+  recoveryRegistry.registerDrain(
+    'externalInvocations',
+    () => pending().limit(1).get() !== undefined,
+    () => {
+      for (const { enqueueIndex } of pending().all()) {
+        const delivery = attempt(
+          enqueueIndex,
+          Effect.promise(() => run(enqueueIndex)),
+        );
+        if (delivery) background(Effect.runPromise(delivery));
+      }
+    },
+  );
 
   const enqueueInvocation = Effect.fn('VersionRepo.enqueueInvocation')(
     function* (input: WORK) {
-      const work = yield* Schema.decodeUnknownEffect(props.assignment)(input, {
+      const work = yield* Schema.decodeUnknownEffect(assignment)(input, {
         onExcessProperty: 'error',
       }).pipe(
         mapParseError({
@@ -289,23 +295,10 @@ export function makeInvocationRunner<
           prefix: 'Invalid external invocation',
         }),
       );
-      const acknowledgedEnqueueIndex =
-        db
-          .select()
-          .from(invocationDbConfig.schema.externalInvocationProgress)
-          .get()?.acknowledgedEnqueueIndex ?? 0;
-      if (work.enqueueIndex <= acknowledgedEnqueueIndex) {
-        return { acknowledgedEnqueueIndex };
-      }
-      if (work.enqueueIndex !== acknowledgedEnqueueIndex + 1) {
-        return yield* makeZerospinError('external-invocation-enqueue-gap');
-      }
-      yield* recoveryRegistry.hold(recoveryName);
-      yield* enqueueInvocationTx(db, work);
-      props.background(run(work.enqueueIndex));
-      return { acknowledgedEnqueueIndex: work.enqueueIndex };
+      return yield* enqueueInvocationTx(db, work).pipe(
+        recoveryRegistry.commitWithRecovery,
+      );
     },
-    scheduling.withPermits(1),
   );
   const inspectInvocation = Effect.fn('VersionRepo.inspectInvocation')(
     function* (input: IExternalOperationPosition) {
@@ -378,7 +371,6 @@ export function makeInvocationRunner<
 
   return {
     enqueueInvocation,
-    recover,
     inspectInvocation,
     inspectPendingInvocations,
   };

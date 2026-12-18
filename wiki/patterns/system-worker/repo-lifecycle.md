@@ -22,13 +22,16 @@ attaches `makeRecoveryRegistry(this.repoAlarms)` before its queues and
 Registration is inert. PartyServer invokes the same base `onAlarm` hook after
 its own initialization.
 
-RecoveryRegistry holds names with pending work. A hold rearms the one-second
-alarm and preserves earlier scheduled work. Releasing the final hold reconciles
-all Agent deadlines. Alarm dispatch runs every registered recovery Effect
-against durable state, including after cold activation, and settles all outcomes
-before propagating failures. Queue holds release only after recoverable work
-settles with no active producer or newer revision. Subscriptions belong to
-`onRepoStartup`.
+Finish remote validation before acquiring the scheduling permit. Wrap each
+synchronous producer transaction in `repoAlarms.commitWithRecovery`. The Repo
+awaits `storage.setAlarm(Date.now())` before the transaction. If arming fails,
+skip the commit. A rollback can leave an empty pass. Only the alarm retires
+recovery. Under the same permit it protects the next pass and checks durable
+cursors, pending rows, live deliveries, cooldowns and Agent deadlines.
+Outside the permit, start independent eligible drains with `ctx.waitUntil`,
+skip busy drains, and leave an earlier business deadline intact. A successful
+drain checks again for newer work. A failed queue waits one second before
+another attempt. Eviction can discard the in-memory cooldown.
 
 WakeRegistry owns named Agent passes and synchronous durable next-wake readers.
 Establish a one-second retry alarm before invoking readers or executing passes;
@@ -75,8 +78,7 @@ whole-snapshot membership precede metadata writes. Registration cannot accept a
 new snapshot. Every child, including AggregateChain, records physical metadata
 through this ordinary operation. AggregateChain separately awaits
 `SystemRepo.registerAggregate({ aggregateName, aggregateId })` first during
-`onRepoStartup`, after durable local initialization and before recovery holds or
-queue wakeups. That idempotent membership insert commits independently. Failure
+`onRepoStartup`, after durable local initialization and before release enrollment. That idempotent membership insert commits independently. Failure
 prevents activation completion while physical registration remains committed;
 the next addressed activation retries both operations. Discovery omits the
 Aggregate during the gap and does not trigger repair. Membership may survive a
@@ -85,7 +87,27 @@ Preserve AggregateChain's existing Agent initialization recovery for identities
 missed by SystemRepo's concurrent catalogue scan. SystemRepo is
 exempt from self-registration so initial acceptance can run. The factory does not
 import application config; standalone consumers omit system registration and
-provide their own namespace bindings. Normalize absent bootstrap to `null`, write no marker without a callback, and confirm successful bootstrap SQL and its marker with `storage.sync()` before fallible activation. Override `onRepoStartup()` for per-activation preparation after durable schema/bootstrap and before completing the constructor concurrency block. `awaitStartup()` explicitly wakes a Repo through that gate; do not expose an initialization Promise. AggregateChain and ServiceChain hold original/replay recovery before transactionally enrolling new authored releases. AggregateChain pins the current compaction floor for each new branch and saves the admitted position as the watermark for each new rebuild. Both Chains start actual acknowledgements at zero and preserve dormant cursor rows. Enrollment and dispatch use the same authored membership. VersionRepo activation awaits local `catchupMaterialization` through the existing replay subscriber `.catchup()`; AggregateChain and ServiceChain keep authored release enrollment. Agent projections import their owner release’s resource pages and enroll from the inclusive checkpoint. A fresh Actor projection imports its own release’s resource pages and durably enrolls from the inclusive checkpoint. Subsequent cold activation drains pending Actor publication and catches up through a captured published prefix without overwriting the subscriber acknowledgement. Do not hold an execution permit or SQL transaction across subscriber RPCs. Queue drains own alarms and delivery recovery; retain holds before committing pending delivery. Source-bound capabilities validate exact owner identity and retained projection progress. Fanout enrollment holds a scoped producer lease across source-tip validation and its atomic upsert, independently of the delivery semaphore; its revision protects that wake from concurrent empty-drain release.
+provide their own namespace bindings. Normalize absent bootstrap to `null`, write no marker without a callback, and confirm successful bootstrap SQL and its marker with `storage.sync()` before fallible activation. Override `onRepoStartup()` for per-activation preparation after durable schema/bootstrap and before completing the constructor concurrency block. `awaitStartup()` explicitly wakes a Repo through that gate; do not expose an initialization Promise. Both Chains arm recovery before enrolling releases. Pin the compaction floor for each new branch, capture the admitted position for each new rebuild and preserve dormant cursors. VersionRepo activation awaits local `catchupMaterialization` through the existing replay subscriber’s `.catchup()`. Agent projections import their owner release’s resource pages and enroll from the inclusive checkpoint. A fresh Actor projection imports its own release’s resource pages and durably enrolls from the inclusive checkpoint. Subsequent cold activation drains pending Actor publication and catches up through a captured published prefix without overwriting the subscriber acknowledgement. Do not hold an execution permit or SQL transaction across subscriber RPCs. Source-bound capabilities validate exact owner identity and retained projection progress. Finish source-tip validation before committing fanout enrollment under the Repo scheduling permit.
+
+**Wait for hosted readiness.** At verified catalog acceptance, persist the
+attempt ID, acceptance order and each affected Service’s outstanding work with
+the selected hash. Carry forward unfinished omissions when a newer selection
+supersedes an attempt. `SystemRepo.initializeOwners` sends complete membership
+to `ServiceChain.enrollServiceReleases` even when the Chain is warm. The Chain
+commits the highest order, membership, initialization checkpoints and branch
+floors together. Ignore stale orders, acknowledge exact retries and reject
+conflicting requests with the same order. Omitted releases stop ordinary replay.
+Keep unfinished branch imports recoverable until their acknowledgement releases
+the floor.
+
+After every affected Chain replies with the correct attempt and order,
+wait for `ServiceVersionRepo.awaitStartup()` on newly enrolled releases.
+Include required imports and the finalized prefix captured at startup.
+Later replay proceeds independently. Preserve existing Aggregate initialization
+and affected Chains’ post-snapshot Agent activation acknowledgements. Keep the
+previous deployment serving until `SystemRepo.hostedDeployment` verifies the
+attempt, order, selected hash and pins and records the new serving decision.
+Self-hosted ServiceChains read their Worker’s static declaration at startup.
 
 **Accept the whole SystemSpec once.** SystemRepo retains complete immutable
 snapshots in `acceptedSystemSpecs`, with unique `hash` and typed JSON `spec`.
@@ -163,7 +185,7 @@ stay on the platform.
 
 **Submission permission belongs at trusted ingress.** Actor authentication, authorization and session capabilities establish permitted contracts and exact claims/Origin/owner/Node binding. Agent Node Repos produce their compiled permitted contracts and stamp their own Agent identity; frozen retries retain that input. AggregateChain and ServiceChain resolve ordinary contracts through the enclosing release and preserve owner identity, exact release-selected contract-version payload decoding, ordinary/external restrictions, non-Actor null producer tuples and claims-free requirements, idempotency and ordering. Fresh admission checks the exact Actor/Agent/System grant; a claims-free contract alone grants nothing. Actor push recovery and recorded System/Agent producer checkpoints recover covered positions before fresh declaration or grant checks, preserving frozen delivery after a Node binding changes. Do not reconstruct lifetime arbitrary-ID lookup from a pruned local command table. External observation uses the originating release's exact external registration and pending-work authority. VersionRepos still resolve Actor-aware execution contracts, interpret complete claims and run guards. Declaration lookup inside admission and execution transactions stays synchronous.
 
-**Activation owns VersionRepo materialization.** Await the real local `catchupMaterialization` inside the existing constructor gate. An Aggregate branch reads its predecessor’s resource pages even when the floor is zero. It installs the final checkpoint before requesting history verification and acknowledgement. An Aggregate rebuild first initializes through the admitted position saved at enrollment. It can wake original delivery and wait for finalization through that position. For ordinary startup replay, capture one finalized source prefix through the first replay page and commit through that fixed position. Preserve a local execution checkpoint ahead of that source prefix. Arm existing publication/fanout and external-operation/command recovery even when no replay is needed. Aggregate replay acknowledgement proves VersionChain publication even during startup catch-up. Service replay acknowledgement reports local materialization. The stable ServiceChain reads the selected ServiceVersionChain’s published position before adopting history or pruning. Outside the Aggregate proof, startup does not wait for background publication, projection fanout or external requests, or call its own Repo through an RPC stub. VersionRepo replay commits each command independently, so interrupted later pages preserve earlier resource/checkpoint/output commits. The fixed prefix bounds history followed, not total duration; failure must leave initialization failed. Ordinary queries, session authorization and snapshots read current committed local state after activation without forcing backlog execution or source-tip replay. Preserve original N's predecessor replay through N-1 and explicit command-result waits; remove public progress and unused `flush` controls.
+**Activation owns VersionRepo materialization.** Await the real local `catchupMaterialization` inside the existing constructor gate. An Aggregate branch reads its predecessor’s resource pages even when the floor is zero. It installs the final checkpoint before requesting history verification and acknowledgement. An Aggregate rebuild first initializes through the admitted position saved at enrollment. It can wake original delivery and wait for finalization through that position. For ordinary startup replay, capture one finalized source prefix through the first replay page and commit through that fixed position. Preserve a local execution checkpoint ahead of that source prefix. Every producer arms the Repo alarm before its commit, including publication and external operations. Aggregate replay acknowledgement proves VersionChain publication even during startup catch-up. Service replay acknowledgement reports local materialization. The stable ServiceChain reads the selected ServiceVersionChain’s published position before adopting history or pruning. Outside the Aggregate proof, startup does not wait for background publication, projection fanout or external requests, or call its own Repo through an RPC stub. VersionRepo replay commits each command independently, so interrupted later pages preserve earlier resource/checkpoint/output commits. The fixed prefix bounds history followed, not total duration; failure must leave initialization failed. Ordinary queries, session authorization and snapshots read current committed local state after activation without forcing backlog execution or source-tip replay. Preserve original N's predecessor replay through N-1 and explicit command-result waits; remove public progress and unused `flush` controls.
 
 **Aggregate and Service ownership separate retention from pending delivery.** AggregateVersionRepo
 commits resources, its minimal materialization head (`materializationHead` in both AggregateVersionRepo and ServiceVersionRepo) and complete history publication
@@ -194,7 +216,7 @@ Repos commit resources, progress and complete selected publication together; Agg
 and AggregateAgentVersionRepo use materializationHead with singletonId, aggregateIndex
 and dispositionChainHash in singleton slot 1. Their
 Chains commit immutable projected history before acknowledging publication. Arm
-all affected recovery holds before producer commits. Delete each pending message
+the Repo alarm before each producer commit. Delete each pending message
 only after its own receiver commits. Recover duplicate finalization from a pending
 evaluated-command publication or permanent AggregateVersionChain history, without reevaluation.
 
@@ -214,16 +236,15 @@ producer's frozen publication. Ignore changed covered retries without Archive
 reads or rebroadcast; physical Archive append still compares the complete
 public/private pair exactly.
 
-The Chain's original-delivery completion hook acquires the replay `producerLease`
-before external recovery and explicitly calls replay `wake()` on exit, including
-retries with no pending originals. The producer revision prevents an older replay
-drain from clearing the newly finalized prefix's recovery before the queued pass
-starts. Outbox and fanout `producerLease`
-Effects arm durable recovery before pending-row production or retained-history
-append and protect it with active-producer counts and revisions. Releasing a lease
-only updates that bookkeeping. Callers explicitly run `wake()` afterward; use an
-exit-preserving finalizer where earlier commits can survive failure or interruption.
-Await `drain()` only when delivery acknowledgement is required.
+For both Chains use `recordOriginalCommandOutcomeTx` under
+`commitWithRecovery` to retain the original `outcome`, advance finalized progress
+and freeze follow-on work atomically. Notify Aggregate finalization waiters
+after commit. Use `drain(throughIndex)` for an explicit acknowledgement wait.
+Return as soon as a committed acknowledgement covers that prefix. Fail only
+uncovered waiters when delivery fails. A later caller checks coverage first,
+then receives the saved failure during cooldown if still uncovered.
+Each Durable Object outbox makes one transport attempt per delivery.
+
 ServiceVersionRepo and ServiceActorVersionRepo have the corresponding resource,
 materializationHead (singletonId, serviceIndex, dispositionChainHash in slot 1) and complete-message responsibilities; ServiceVersionChain and
 ServiceActorVersionChain retain complete `commands`/selected history respectively.
@@ -241,8 +262,7 @@ ServiceChain checks the selected ServiceVersionChain's published progress
 before adopting its prefix or pruning commands. A materialization acknowledgement
 can precede publication. See
 [Version Chain Archives](../../architecture/server/VersionChainArchives.md) and
-[Canonical History Handoff](../../architecture/server/CanonicalHistoryHandoff.md). Preserve distinct outbox
-original-completion hooks, producer leases, receiving transactions and alarm recovery.
+[Canonical History Handoff](../../architecture/server/CanonicalHistoryHandoff.md). Keep receiver transactions separate from the sending Repo’s alarm and acknowledgement transaction.
 ServiceVersionChain actor membership stores exactly nonnullable actorName, userId
 and acknowledgedServiceIndex, with a unique actor pair. Its exact bound Service
 release supplies actor[actorName].version for receiving-key reconstruction. Keep
@@ -264,9 +284,10 @@ ServiceChain commits each frozen external assignment with its parent’s outcome
 Include externalCommandId, external contract name and version, payload,
 parentServiceIndex, serviceVersion and the next contiguous enqueueIndex for that
 release. Equal retained outcomes return before assignment. Keep the assignment
-until ServiceVersionRepo acknowledges enqueue and ServiceChain admits the
-continuation. Record an early callback on the assignment if the enqueue reply
-is still outstanding.
+in `externalOperationOutbox` until ServiceVersionRepo acknowledges enqueue.
+Advance `acknowledgedEnqueueIndex` and delete covered assignments together.
+`pendingExternalOperations` remains until continuation admission, which can
+precede the enqueue reply.
 
 ServiceVersionRepo records the external outcome, then stores the ordinary
 continuation and any payload construction failure before calling
@@ -275,13 +296,12 @@ durable phase. Keep a conflicting submission available for inspection. Exact
 redelivery recovers the original serviceIndex from retained or published
 history. The executor clears its pending delivery after acknowledgement.
 ServiceChain evaluates the admitted continuation and retains its own outcome.
-Reconcile assignment dispatch on startup and after original finalization,
-including recovery after the outcome commits and before dispatch begins.
+The Chain alarm discovers the next contiguous assignment per release from durable progress, including after eviction before dispatch.
 
 Service output uses one ordered model/command/external `operations` union, deriving
 repeated member context from parent command ID/Origin and the bound executing release.
 Keep exact versions, stable external IDs and sparse authored `operationIndex`. Preserve the activation-owned fixed finalized prefix and
-all publication/external recovery holds when changing owners.
+alarm protection for publication and external assignments when changing owners.
 RPC, source proof, catch-up and publication remain outside
 synchronous transactions and execution permits. Capture snapshot resources/checkpoint
 N locally, then validate publication through exactly N. Only Actor snapshots read private producer completion; Agent snapshots contain the coherent public graph/checkpoint.
@@ -336,6 +356,10 @@ Before assigning traffic, the CLI reads the actual staged SystemWorker version's
 matching framework layout. Promotion recovery checks the same version binding
 even when the candidate and serving SystemSpec hashes match.
 A populated catalog also needs its durable current SystemSpec hash.
+Reject incompatible retained recorded command mappings and pending owner
+initialization records before writing any candidate state. Each destination
+Chain now retains one checkpoint per source Chain. Old unordered mappings
+cannot establish ordered delivery.
 
 For a SystemSpec format migration, use the raw-byte digest to verify the exact
 source row reviewed for conversion and the exact text copied to provenance.

@@ -1,28 +1,31 @@
 import type { IDb } from '@zerospin/core/drizzle/types';
+import type { ISystemSpec } from '@zerospin/core/system/types';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
-import { mapValues } from 'es-toolkit';
+import { isEqual, mapValues } from 'es-toolkit';
 
+import { AggregateChain } from '../../AggregateChain/AggregateChain.js';
+import { getAggregateVersionRepo } from '../../AggregateVersionRepo/getAggregateVersionRepo.js';
 import { getSystemSpec } from '../../getSystemSpec/getSystemSpec.js';
+import type { IHostedDeploymentAttempt } from '../../hostedDeploymentAttempt.js';
 import type { IRecoveryRegistry } from '../../makeRecoveryRegistry/makeRecoveryRegistry.js';
-import { ServiceChains } from '../../repoServices/ServiceChains.js';
-import { ServiceVersionRepos } from '../../repoServices/ServiceVersionRepos.js';
+import { getServiceChain } from '../../ServiceChain/getServiceChain.js';
+import { getServiceVersionRepo } from '../../ServiceVersionRepo/getServiceVersionRepo.js';
 import { getAcceptedSystemSpec } from '../getAcceptedSystemSpec/getAcceptedSystemSpec.js';
+import { getAggregateIds } from '../getAggregateIds/getAggregateIds.js';
 import { retryFailedAggregateInstallations } from '../registerSystemSpec/recordAgentInstallations.js';
 import { requireCurrentSystemSpec } from '../requireAcceptedSystemSpec.js';
 import {
   PENDING_OWNER_INITIALIZATION,
+  type IOwnerInitialization,
   type systemRepoDbConfig,
 } from '../systemRepoDbConfig.js';
 
 import { initializeAgentNodes } from './initializeAgentNodes.js';
-import {
-  hasPendingAgentSubscriptionCleanup,
-  retireAgentProducers,
-} from './retireAgents.js';
+import { retireAgentProducers } from './retireAgents.js';
 
 const readInitializationSpec = Effect.fn('SystemRepo.readInitializationSpec')(
   function* (db: IDb<typeof systemRepoDbConfig>) {
@@ -33,93 +36,198 @@ const readInitializationSpec = Effect.fn('SystemRepo.readInitializationSpec')(
   },
 );
 
-/** Both deployment paths must observe every replacement activation and every explicit removal. */
-export const activateSelectedAgents = Effect.fn(
-  'SystemRepo.activateSelectedAgents',
-)(function* (props: Parameters<typeof initializeAgentNodes>[0]) {
-  const { db, system, recoveryRegistry } = props;
-  yield* requireCurrentSystemSpec(db, system.hash);
-  yield* retireAgentProducers(props);
-  if (hasPendingAgentSubscriptionCleanup(db)) {
-    yield* recoveryRegistry.hold('retireAgentSubscriptions');
-  }
-  const failures = yield* initializeAgentNodes(props);
-  yield* requireCurrentSystemSpec(db, system.hash);
-  return failures;
+/** Each existing Aggregate has its own enrollment checkpoint and materialized history. */
+const initializeHostedAggregates = Effect.fn(
+  'SystemRepo.initializeHostedAggregates',
+)(function* (
+  db: IDb<typeof systemRepoDbConfig>,
+  systemId: string,
+  system: ISystemSpec,
+) {
+  yield* Effect.all(
+    mapValues(system.aggregates, (aggregate, aggregateName) =>
+      Effect.gen(function* () {
+        const ids = yield* getAggregateIds({ db, aggregateName });
+        yield* Effect.forEach(
+          ids,
+          aggregateId =>
+            Effect.gen(function* () {
+              const key = { systemId, aggregateName, aggregateId };
+              const chain = yield* AggregateChain.getRepo({ key });
+              yield* Effect.promise(() => chain.enrollAggregateReleases()).pipe(
+                Effect.flatMap(readRpcEnvelope),
+              );
+              for (const release of Object.values(aggregate.releases)) {
+                const repo = yield* getAggregateVersionRepo({
+                  key: { ...key, aggregateVersion: release.version },
+                });
+                yield* Effect.promise(() => repo.awaitStartup()).pipe(
+                  Effect.flatMap(readRpcEnvelope),
+                );
+              }
+            }),
+          { concurrency: 8, discard: true },
+        );
+      }),
+    ),
+    { concurrency: 1 },
+  );
 });
 
-/** Recover owners and registered Agent Node Repos before releasing the initialization hold. */
+const initializeServices = Effect.fn('SystemRepo.initializeServices')(
+  function* (
+    systemId: string,
+    system: ISystemSpec,
+    hosted: IOwnerInitialization['hosted'],
+  ) {
+    const services =
+      hosted?.services ??
+      Object.values(
+        mapValues(system.services, (service, serviceName) => ({
+          serviceName,
+          startupVersions: Object.values(service.releases).map(
+            release => release.version,
+          ),
+        })),
+      );
+    for (const { serviceName } of services) {
+      const chain = yield* getServiceChain({ key: { systemId, serviceName } });
+      if (!hosted) {
+        yield* Effect.promise(() => chain.awaitStartup()).pipe(
+          Effect.flatMap(readRpcEnvelope),
+        );
+        continue;
+      }
+      const { acceptanceOrder, attemptId } = hosted;
+      const releases = Object.values(
+        system.services[serviceName]?.releases ?? {},
+      ).map(({ version, branchFrom, rebuildFrom }) => ({
+        version,
+        ...(branchFrom !== undefined ? { branchFrom } : {}),
+        ...(rebuildFrom !== undefined ? { rebuildFrom } : {}),
+      }));
+      const applied = yield* Effect.promise(() =>
+        chain.enrollServiceReleases({
+          acceptanceOrder,
+          attemptId,
+          releases,
+        }),
+      ).pipe(Effect.flatMap(readRpcEnvelope));
+      if (
+        applied.acceptanceOrder !== acceptanceOrder ||
+        applied.attemptId !== attemptId
+      ) {
+        return yield* makeZerospinError('service-replay-enrollment-failed');
+      }
+    }
+    // Each startup captures its own finalized prefix. Later replay cannot extend this wait.
+    for (const { serviceName, startupVersions } of services) {
+      for (const serviceVersion of startupVersions) {
+        const repo = yield* getServiceVersionRepo({
+          key: { systemId, serviceName, serviceVersion },
+        });
+        yield* Effect.promise(() => repo.awaitStartup()).pipe(
+          Effect.flatMap(readRpcEnvelope),
+        );
+      }
+    }
+  },
+);
+
 export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
   function* (props: {
     systemId: string;
     kv: DurableObjectStorage['kv'];
     db: IDb<typeof systemRepoDbConfig>;
-    recoveryRegistry: Pick<IRecoveryRegistry, 'release' | 'hold'>;
+    recoveryRegistry: Pick<IRecoveryRegistry, 'commitWithRecovery'>;
+    system?: ISystemSpec;
+    attempt?: IHostedDeploymentAttempt;
     retryFailed?: boolean;
   }) {
-    const { systemId, recoveryRegistry, db, kv } = props;
-    const system = yield* readInitializationSpec(db);
+    const {
+      systemId,
+      db,
+      kv,
+      attempt,
+      recoveryRegistry,
+      system: supplied,
+      retryFailed = false,
+    } = props;
+    const system = supplied ?? (yield* readInitializationSpec(db));
     yield* requireCurrentSystemSpec(db, system.hash);
-    const serviceChains = yield* ServiceChains;
-    const serviceVersionRepos = yield* ServiceVersionRepos;
-    yield* Effect.all(
-      mapValues(system.services, (_versions, serviceName) =>
-        Effect.gen(function* () {
-          const chain = yield* serviceChains.getRepo({
-            key: { systemId, serviceName },
-          });
-          yield* Effect.promise(() => chain.awaitStartup()).pipe(
-            Effect.flatMap(readRpcEnvelope),
-          );
-        }),
-      ),
-      { concurrency: 1 },
-    );
-    yield* Effect.all(
-      mapValues(system.services, (versions, serviceName) =>
-        Effect.all(
-          mapValues(versions.releases, serviceRelease =>
-            Effect.gen(function* () {
-              const repo = yield* serviceVersionRepos.getRepo({
-                key: {
-                  systemId,
-                  serviceName,
-                  serviceVersion: serviceRelease.version,
-                },
-              });
-              yield* Effect.promise(() => repo.awaitStartup()).pipe(
-                Effect.flatMap(readRpcEnvelope),
-              );
-            }),
-          ),
-          { concurrency: 1 },
-        ),
-      ),
-      { concurrency: 1 },
-    );
-    const failures = yield* activateSelectedAgents({ ...props, system });
-    kv.delete(PENDING_OWNER_INITIALIZATION);
-    yield* recoveryRegistry.release('initializeOwners');
+    const pending = kv.get<IOwnerInitialization>(PENDING_OWNER_INITIALIZATION);
+    if (pending) {
+      const { hosted } = pending;
+      if (
+        pending.hash !== system.hash ||
+        (attempt &&
+          (hosted?.attemptId !== attempt.attemptId ||
+            hosted.acceptanceOrder !== attempt.acceptanceOrder))
+      ) {
+        return yield* makeZerospinError('system-spec-not-accepted');
+      }
+      if (hosted || !env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY) {
+        yield* initializeServices(systemId, system, hosted);
+      }
+      const current = kv.get<IOwnerInitialization>(
+        PENDING_OWNER_INITIALIZATION,
+      );
+      if ((hosted || current) && !isEqual(current, pending)) {
+        return yield* makeZerospinError('system-spec-not-accepted');
+      }
+      if (hosted) yield* initializeHostedAggregates(db, systemId, system);
+      yield* requireCurrentSystemSpec(db, system.hash);
+    }
+    // Verified reuse can still retry an Agent that failed on a later Aggregate.
+    const catalog = { db, system, systemId, kv, recoveryRegistry };
+    yield* retireAgentProducers(catalog);
+    const { failures, covered } = yield* initializeAgentNodes({
+      ...catalog,
+      retryFailed,
+    });
+    yield* requireCurrentSystemSpec(db, system.hash);
+    if (
+      covered &&
+      pending &&
+      isEqual(kv.get(PENDING_OWNER_INITIALIZATION), pending)
+    ) {
+      kv.delete(PENDING_OWNER_INITIALIZATION);
+    }
     return failures;
   },
 );
 
-/** Explicit RPC initialization acquires the same recovery hold as scheduled recovery. */
 export const initialize = makeFn('SystemRepo.initialize')(function* (props: {
   retryLaterAggregates: boolean;
   systemId: string;
   kv: DurableObjectStorage['kv'];
   db: IDb<typeof systemRepoDbConfig>;
-  recoveryRegistry: Pick<IRecoveryRegistry, 'hold' | 'release'>;
+  recoveryRegistry: Pick<IRecoveryRegistry, 'commitWithRecovery'>;
 }) {
-  const { recoveryRegistry, db, kv, retryLaterAggregates } = props;
+  const { systemId, recoveryRegistry, db, kv, retryLaterAggregates } = props;
   const system = yield* readInitializationSpec(db);
-  yield* requireCurrentSystemSpec(db, system.hash);
-  if (retryLaterAggregates) {
-    db.transaction(() => retryFailedAggregateInstallations(kv, system));
-  }
-  yield* recoveryRegistry.hold('initializeOwners');
-  yield* requireCurrentSystemSpec(db, system.hash);
-  kv.put(PENDING_OWNER_INITIALIZATION, system.hash);
-  return yield* initializeOwners({ ...props, retryFailed: true });
+  yield* requireCurrentSystemSpec(db, system.hash).pipe(
+    Effect.map(() =>
+      db.transaction(() => {
+        if (
+          !env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY &&
+          !kv.get(PENDING_OWNER_INITIALIZATION)
+        ) {
+          kv.put<IOwnerInitialization>(PENDING_OWNER_INITIALIZATION, {
+            hash: system.hash,
+          });
+        }
+        if (retryLaterAggregates) retryFailedAggregateInstallations(kv, system);
+      }),
+    ),
+    recoveryRegistry.commitWithRecovery,
+  );
+  return yield* initializeOwners({
+    systemId,
+    db,
+    kv,
+    recoveryRegistry,
+    system,
+    retryFailed: true,
+  });
 });

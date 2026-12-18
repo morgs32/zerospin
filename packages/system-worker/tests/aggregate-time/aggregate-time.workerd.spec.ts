@@ -202,9 +202,13 @@ testSystem(
       .spyOn(AggregateChain.prototype, 'onAlarm')
       .mockResolvedValue(undefined);
     await acceptAccountReleases(1, 2, 3, 7);
-    await evictDurableObject(source);
+    expect((await source.enrollAggregateReleases()).result._tag).toBe(
+      'Success',
+    );
     const child = await aggregateRepo('acc_branch', 2);
     expect((await child.awaitStartup()).result._tag).toBe('Success');
+    expect(await readReservations(child, 1)).toEqual(resources);
+    expect(await readReservations(parent, 1)).toEqual(resources);
     expect(
       (await source.prepareAggregatePredecessor({ aggregateVersion: 3 }))
         .result,
@@ -432,6 +436,10 @@ testV2(
 testSystem(
   'finishes an original addressed to a release waiting for its predecessor prefix',
   async () => {
+    // Exercise the explicit original wait before any background delivery.
+    using _alarm = vi
+      .spyOn(AggregateChain.prototype, 'onAlarm')
+      .mockResolvedValue(undefined);
     await acceptAccountReleases(1);
     const source = env.AGGREGATE_CHAIN.getByName(
       `ac_${getInstanceSystemId()}/acc_drain/account`,
@@ -459,9 +467,6 @@ testSystem(
       'Success',
     );
     const second = await admit(2);
-    await acceptAccountReleases(1, 2);
-    await evictDurableObject(source);
-
     const pages: number[] = [];
     const readPage = AggregateChain.prototype.readAggregateBranchPage;
     const mark = vi
@@ -480,6 +485,8 @@ testSystem(
         }
         return page;
       });
+    await acceptAccountReleases(1, 2);
+    await evictDurableObject(source);
     try {
       expect((await source.executeCommandsThrough(2)).result._tag).toBe(
         'Success',
@@ -529,6 +536,7 @@ testV3(
     await runInDurableObject(repo, async (instance, { storage }) => {
       const retained = await config.managedRuntime.runPromise(
         materializeCommandTx(instance.db, {
+          commitWithRecovery: instance.repoAlarms.commitWithRecovery,
           row: command,
           aggregateRelease: system.aggregates.account.releases[3],
           key: instance.key,
@@ -543,6 +551,7 @@ testV3(
     await runInDurableObject(repo, async (instance, { storage }) => {
       const retained = await config.managedRuntime.runPromise(
         materializeCommandTx(instance.db, {
+          commitWithRecovery: instance.repoAlarms.commitWithRecovery,
           row: {
             ...command,
             id: 'cmd_extension_failure',
@@ -632,6 +641,7 @@ testV4(
     await runInDurableObject(replay, async (instance, { storage }) => {
       const retained = await config.managedRuntime.runPromise(
         materializeCommandTx(instance.db, {
+          commitWithRecovery: instance.repoAlarms.commitWithRecovery,
           row: { ...command, id: commandId, outcome: original },
           aggregateRelease: system.aggregates.account.releases[4],
           key: instance.key,
@@ -678,6 +688,7 @@ testV4(
     await runInDurableObject(replayRepo, async (instance, { storage }) => {
       const replay = await config.managedRuntime.runPromise(
         materializeCommandTx(instance.db, {
+          commitWithRecovery: instance.repoAlarms.commitWithRecovery,
           row: { ...command, id: commandId, outcome: original },
           aggregateRelease: system.aggregates.account.releases[4],
           key: instance.key,
@@ -725,6 +736,7 @@ testV5(
     await runInDurableObject(replayRepo, async (instance, { storage }) => {
       const replay = await config.managedRuntime.runPromise(
         materializeCommandTx(instance.db, {
+          commitWithRecovery: instance.repoAlarms.commitWithRecovery,
           row: { ...command, id: commandId, outcome: original },
           aggregateRelease: system.aggregates.account.releases[5],
           key: instance.key,
@@ -780,6 +792,7 @@ testV6.each([
     await runInDurableObject(replayRepo, async (instance, { storage }) => {
       const replay = await config.managedRuntime.runPromise(
         materializeCommandTx(instance.db, {
+          commitWithRecovery: instance.repoAlarms.commitWithRecovery,
           row: { ...command, id: commandId, outcome: original },
           aggregateRelease: system.aggregates.account.releases[6],
           key: instance.key,
@@ -816,6 +829,7 @@ testV6('decodes source JSON once during server materialization', async () => {
   await runInDurableObject(repo, async instance => {
     const retained = await config.managedRuntime.runPromise(
       materializeCommandTx(instance.db, {
+        commitWithRecovery: instance.repoAlarms.commitWithRecovery,
         row: {
           id: 'cmd_codec_server',
           commandName: 'observeCodec',
@@ -877,6 +891,7 @@ testV2.each(['original', 'replay'] as const)(
         Clock.clockWith(liveClock =>
           Effect.gen(function* () {
             const retained = yield* materializeCommandTx(instance.db, {
+              commitWithRecovery: instance.repoAlarms.commitWithRecovery,
               row: command,
               aggregateRelease: system.aggregates.account.releases[2],
               key: instance.key,

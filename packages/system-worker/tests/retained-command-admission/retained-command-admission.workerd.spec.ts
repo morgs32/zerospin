@@ -39,7 +39,9 @@ beforeEach(async () => {
     (await catalog.registerSystemSpec({ spec: current, ownerReleases })).result
       ._tag,
   ).toBe('Success');
-  expect((await catalog.initialize()).result._tag).toBe('Success');
+  expect((await catalog.initialize()).result).toMatchObject({
+    _tag: 'Success',
+  });
 });
 
 afterEach(() => reset());

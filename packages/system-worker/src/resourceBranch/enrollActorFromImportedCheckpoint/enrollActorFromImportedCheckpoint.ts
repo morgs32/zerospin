@@ -2,7 +2,7 @@ import { makeZerospinError, mapParseError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import type { IFanoutQueue } from '../../makeFanoutQueue/makeFanoutQueue.js';
+import type { IRecoveryRegistry } from '../../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { ImportedActorEnrollment } from '../ImportedActorEnrollment.js';
 
 /** An owner resource commit may precede publication. Only first enrollment may start ahead. */
@@ -16,7 +16,7 @@ export const enrollActorFromImportedCheckpoint = Effect.fn(
     userId: string,
     acknowledgedIndex: number,
   ): void;
-  fanout: Pick<IFanoutQueue, 'wake' | 'producerLease'>;
+  commitWithRecovery: IRecoveryRegistry['commitWithRecovery'];
 }) {
   const { actorName, userId, actorVersion, checkpoint } =
     yield* Schema.decodeUnknownEffect(ImportedActorEnrollment)(
@@ -31,7 +31,7 @@ export const enrollActorFromImportedCheckpoint = Effect.fn(
   if (actor.version !== actorVersion) {
     return yield* makeZerospinError('actor-version-unsupported');
   }
-  yield* props.fanout.producerLease;
-  props.insertSubscriber(actorName, userId, checkpoint.caughtUpThrough);
-  yield* props.fanout.wake();
-}, Effect.scoped);
+  yield* Effect.sync(() =>
+    props.insertSubscriber(actorName, userId, checkpoint.caughtUpThrough),
+  ).pipe(props.commitWithRecovery);
+});

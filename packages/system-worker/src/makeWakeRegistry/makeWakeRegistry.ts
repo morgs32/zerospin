@@ -23,7 +23,8 @@ export const makeWakeRegistry = <SERVICES>(
       }
       return next;
     },
-    operations: () =>
+    // A pass also checks the current installation and catches up the selected view.
+    agentWakes: () =>
       Array.from(registrations.values(), registration => registration.run),
   });
 
@@ -35,7 +36,8 @@ export const makeWakeRegistry = <SERVICES>(
       );
       registrations.set(name, registration);
     },
-    reconcile: () => repoAlarms.reconcile(true),
+    commitWithRecovery: repoAlarms.commitWithRecovery,
+    reconcile: repoAlarms.reconcile,
   };
 };
 

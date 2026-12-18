@@ -7,6 +7,7 @@ import {
   makeZerospinError,
   mapParseError,
 } from '@zerospin/error';
+import type { IRecoveryRegistry } from '@zerospin/system-worker/makeRecoveryRegistry/makeRecoveryRegistry';
 import { ServiceChains } from '@zerospin/system-worker/repoServices/ServiceChains';
 import type { IServiceCommandOccurrence } from '@zerospin/system-worker/ServiceChain/types';
 import {
@@ -36,9 +37,10 @@ export const replayCommand = Effect.fn('ServiceVersionRepo.replayCommand')(
     };
     command: IServiceCommandOccurrence;
     execution: Semaphore.Semaphore;
+    commitWithRecovery: IRecoveryRegistry['commitWithRecovery'];
     source: 'pull' | 'push';
   }) {
-    const { db, key, command, execution, source } = props;
+    const { db, key, command, execution, commitWithRecovery, source } = props;
     if (command.outcome === null) {
       return yield* makeZerospinError('service-replay-command-pending');
     }
@@ -138,6 +140,7 @@ export const replayCommand = Effect.fn('ServiceVersionRepo.replayCommand')(
     const committed = yield* execution.withPermits(1)(
       materializeCommandTx(db, {
         row: command,
+        commitWithRecovery,
         serviceRelease,
         key,
         mode: 'replay',

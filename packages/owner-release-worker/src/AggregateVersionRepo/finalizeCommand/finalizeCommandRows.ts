@@ -22,14 +22,11 @@ export const finalizeCommandRows = Effect.fn(
   IAnyError,
   Effect.Services<ReturnType<typeof finalizeCommand>>
 > => {
-  const { rows, db, key, execution, replayThrough } = props;
+  const { rows, ...execution } = props;
   return Effect.forEach(rows, command =>
     finalizeCommand({
       command,
-      db,
-      key,
-      execution,
-      replayThrough,
+      ...execution,
     }).pipe(
       Effect.catchCause(cause =>
         Effect.failCause(

@@ -391,6 +391,8 @@ export function createNativeSystem(system: ISystem) {
           run(
             materializeCommandTx(repo.db, {
               row: admittedCommand,
+              // Native recovery drains admitted commands synchronously on open.
+              commitWithRecovery: transaction => transaction,
               aggregateRelease: release!,
               key,
               mode: 'original',

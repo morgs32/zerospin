@@ -14,6 +14,7 @@ import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
 import { getHostedReleases } from '../hostedBundleManifest.js';
+import type { IHostedDeploymentAttempt } from '../hostedDeploymentAttempt.js';
 
 import { getAcceptedSystemSpec } from './getAcceptedSystemSpec/getAcceptedSystemSpec.js';
 import { readAcceptedSystemSpecs } from './registerSystemSpec/readAcceptedSystemSpecs.js';
@@ -21,7 +22,11 @@ import {
   prepareSystemSpecRegistration,
   writeSystemSpecRegistration,
 } from './registerSystemSpec/registerSystemSpecTx.js';
-import type { systemRepoDbConfig } from './systemRepoDbConfig.js';
+import {
+  PENDING_OWNER_INITIALIZATION,
+  type IOwnerInitialization,
+  type systemRepoDbConfig,
+} from './systemRepoDbConfig.js';
 
 const agentFields = {
   agentName: Schema.NonEmptyString,
@@ -227,10 +232,48 @@ export function commitHostedCatalog(
   tx: ITx<typeof systemRepoDbConfig>,
   kv: DurableObjectStorage['kv'],
   catalog: Effect.Success<ReturnType<typeof prepareHostedCatalog>>,
+  attempt: IHostedDeploymentAttempt,
 ) {
-  if (catalog.registration) {
-    Effect.runSync(writeSystemSpecRegistration(tx, kv, catalog.registration));
+  const pending = kv.get<IOwnerInitialization>(PENDING_OWNER_INITIALIZATION);
+  const { registration, spec } = catalog;
+  if (registration) {
+    Effect.runSync(writeSystemSpecRegistration(tx, kv, registration));
   }
+  // Superseding a verified attempt must also deliver omissions still owed to warm Chains.
+  const previous = registration ? registration.previous : spec;
+  const owed = new Map(
+    pending?.hosted?.services.map(row => [
+      row.serviceName,
+      row.startupVersions,
+    ]),
+  );
+  const names = new Set([
+    ...Object.keys(previous?.services ?? {}),
+    ...Object.keys(spec.services),
+    ...owed.keys(),
+  ]);
+  const services = [];
+  for (const serviceName of names) {
+    const prior = previous?.services[serviceName]?.releases ?? {};
+    const desired = spec.services[serviceName]?.releases ?? {};
+    if (
+      !owed.has(serviceName) &&
+      isEqual(Object.keys(prior), Object.keys(desired))
+    ) {
+      continue;
+    }
+    const startupVersions = Object.values(desired)
+      .map(release => release.version)
+      .filter(
+        version => !prior[version] || owed.get(serviceName)?.includes(version),
+      );
+    services.push({ serviceName, startupVersions });
+  }
+  const { acceptanceOrder, attemptId } = attempt;
+  kv.put<IOwnerInitialization>(PENDING_OWNER_INITIALIZATION, {
+    hash: spec.hash,
+    hosted: { acceptanceOrder, attemptId, services },
+  });
   writeHostedPins(kv, catalog.spec.hash, catalog.pins);
 }
 

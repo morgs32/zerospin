@@ -3,6 +3,7 @@ import type { ISystemSpec } from '@zerospin/core/system/types';
 import { makeZerospinError } from '@zerospin/error';
 import { sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
+import * as Schema from 'effect/Schema';
 
 import { findAuthoredNameConflict } from './registerSystemSpec/authoredNameReservations.js';
 import { checkAgentSelections } from './registerSystemSpec/checkAgentSelections.js';
@@ -11,6 +12,7 @@ import { readAcceptedSystemSpecs } from './registerSystemSpec/readAcceptedSystem
 import { readCurrentSystemSpecHash } from './requireAcceptedSystemSpec.js';
 import { checkExecutableReleaseDependencies } from './retireRelease/readExecutableReleaseDependencies.js';
 import {
+  OwnerInitializationSchema,
   PENDING_OWNER_INITIALIZATION,
   type systemRepoDbConfig,
 } from './systemRepoDbConfig.js';
@@ -99,15 +101,13 @@ export const preflightAcceptedSystemSpec = Effect.fn(
     const pending = props.kv.get(PENDING_OWNER_INITIALIZATION);
     if (
       pending !== undefined &&
-      pending !== currentHash &&
-      incumbent &&
-      (Object.keys(incumbent.aggregateAgents).length ||
-        Object.keys(incumbent.serviceAgents).length)
+      (!Schema.is(OwnerInitializationSchema)(pending) ||
+        pending.hash !== currentHash)
     ) {
       return yield* makeZerospinError({
         code: 'system-spec-invalid',
         message:
-          'Pending Agent initialization does not identify the current SystemSpec. Finish initialization on the serving deployment first.',
+          'Pending owner initialization does not identify the current SystemSpec. Finish initialization on the serving deployment first.',
       });
     }
     return {

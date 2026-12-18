@@ -3,6 +3,7 @@ import { makeZerospinError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
 import * as Effect from 'effect/Effect';
 
+import type { IRecoveryRegistry } from '../../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { isNextNodePushIndex } from '../../nextNodePushIndex.js';
 import { validateReleaseAdmission } from '../../ownerOperations/validateReleaseAdmission.js';
 
@@ -16,6 +17,7 @@ export const admitFromAggregateNode = makeFn(
   'AggregateChain.admitFromAggregateNode',
 )(function* <E, R>(props: {
   commands: readonly unknown[];
+  commitWithRecovery: IRecoveryRegistry['commitWithRecovery'];
   db: IDb;
   key: { systemId: string; aggregateId: string; aggregateName: string };
   admission: (version: number) => Effect.Effect<unknown, E, R>;
@@ -53,6 +55,7 @@ export const admitFromAggregateNode = makeFn(
     entries.push({ command, registered });
   }
   return yield* admitFromAggregateNodeTx(db, { entries, key }).pipe(
+    props.commitWithRecovery,
     Effect.catchCause(cause => classifyAggregateAdmissionFailure(cause)),
   );
 });

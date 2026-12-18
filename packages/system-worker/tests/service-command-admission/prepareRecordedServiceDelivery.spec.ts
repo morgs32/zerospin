@@ -78,12 +78,12 @@ it('rejects invalid recorded deliveries before requesting fresh admission', asyn
   expect(validateFresh).toHaveBeenCalledExactlyOnceWith(command);
 });
 
-it('skips fresh release validation when the source operation already has a mapping', async () => {
+it('skips fresh release validation for a retry of the latest recorded position', async () => {
   const db = await Effect.runPromise(
     makeProvisionedInMemorySqljsDb({ dbConfig: serviceChainDbConfig }),
   );
   const source = { systemId: key.systemId, serviceName: 'checkout' };
-  db.insert(serviceChainDbConfig.schema.recordedCommandAdmissions)
+  db.insert(serviceChainDbConfig.schema.recordedCommandCheckpoints)
     .values({
       source: serviceCommandProducer.address(source),
       ...position,

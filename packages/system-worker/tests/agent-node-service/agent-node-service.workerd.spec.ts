@@ -18,7 +18,6 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { afterEach, beforeEach, expect, vi } from 'vitest';
 
-import { makeRecoveryRegistry } from '../../src/makeRecoveryRegistry/makeRecoveryRegistry.ts';
 import { getServiceVersionChain } from '../../src/ownerOperations/releaseRepoNamespaces.ts';
 import { AgentEnrollmentWorker } from '../../src/projection/AgentEnrollmentWorker.ts';
 import { ServiceAgentVersionChain } from '../../src/ServiceAgentVersionChain/ServiceAgentVersionChain.ts';
@@ -92,6 +91,29 @@ afterEach(async () => {
   resetServiceExpirySelectorState();
   await reset();
 });
+it('leaves cold Agent history reads idle and arms delivery before subscribing', async () => {
+  const key = { ...ownerKey, agentName: agent.agentName, agentVersion: 1 };
+  const history = env.SERVICE_AGENT_VERSION_CHAIN.getByName(
+    Effect.runSync(serviceAgentVersionChainNameUtils.makeName(key)),
+  );
+  await runInDurableObject(history, async (chain, { storage }) => {
+    expect(
+      (await chain.nodeFanout.getPage({ afterIndex: 0 })).result._tag,
+    ).toBe('Success');
+    expect(await storage.getAlarm()).toBeNull();
+    const subscribed = await chain.nodeFanout.subscribe({
+      ...key,
+      currentIndex: 0,
+    });
+    expect(subscribed.result._tag).toBe('Success');
+    expect(await storage.getAlarm()).toBe(now);
+  });
+  await history.onAlarm();
+  await runInDurableObject(history, async (_, { storage }) => {
+    expect(await storage.getAlarm()).toBeNull();
+  });
+});
+
 it('keeps an old Service Agent history wake pending until the replacement is confirmed', async () => {
   const name = Effect.runSync(
     serviceAgentVersionChainNameUtils.makeName({
@@ -205,14 +227,48 @@ function projection() {
   );
 }
 
-async function finishScheduledInitialization() {
+async function waitForOwnerPublication(destinationIndex: number) {
+  const chain = await Effect.runPromise(
+    getServiceVersionChain({ key: ownerKey }),
+  );
+  await expect
+    .poll(
+      async () =>
+        (await chain.getEvaluatedCommandPage({ afterIndex: 0, maxIndex: 0 }))
+          .result,
+    )
+    .toMatchObject({
+      _tag: 'Success',
+      success: { lastIndex: destinationIndex },
+    });
+}
+
+async function publishAgentChanges() {
   const repo = projection();
   const owner = await Effect.runPromise(
     getServiceVersionChain({ key: ownerKey }),
   );
-  await repo.onAlarm();
+  const { result } = await owner.getEvaluatedCommandPage({
+    afterIndex: 0,
+    maxIndex: 0,
+  });
+  if (result._tag === 'Failure') expect.fail(JSON.stringify(result));
   await owner.onAlarm();
-  await repo.onAlarm();
+  await expect
+    .poll(
+      async () =>
+        (await runInDurableObject(repo, instance => instance.getNodeSnapshot()))
+          .result,
+      { timeout: 3_000 },
+    )
+    .toMatchObject({
+      _tag: 'Success',
+      success: { serviceIndex: result.success.lastIndex },
+    });
+}
+
+async function finishScheduledInitialization() {
+  await publishAgentChanges();
   await node().onAlarm();
 }
 
@@ -276,6 +332,7 @@ async function invoke(
     (await awaitOwnerCommandResult(admitted.result.success.destinationIndex))
       .result._tag,
   ).toBe('Success');
+  await waitForOwnerPublication(admitted.result.success.destinationIndex);
 }
 async function change(id: string, expiresAt: number, action = 'create') {
   await invoke('changeServiceReservation', {
@@ -509,7 +566,7 @@ it('orders recorded, Node, Agent, direct and external admissions across both Ser
   });
 }, 20_000);
 
-it('restores the 10:00 wake after a 9:59 recovery hold and admits the Service Agent command', async () => {
+it('restores the 10:00 wake after a 9:59 recovery alarm and admits the Service Agent command', async () => {
   const ten = Date.UTC(2030, 0, 1, 10);
   const nineFiftyNine = ten - 60_000;
   vi.mocked(Date.now).mockReturnValue(nineFiftyNine);
@@ -524,10 +581,9 @@ it('restores the 10:00 wake after a 9:59 recovery hold and admits the Service Ag
     [['arv_1', ten]],
   );
   await runInDurableObject(node(), async (repo, { storage }) => {
-    const recovery = makeRecoveryRegistry(repo.repoAlarms);
-    await Effect.runPromise(recovery.hold('delivery'));
-    expect(await storage.getAlarm()).toBe(nineFiftyNine + 1_000);
-    await Effect.runPromise(recovery.release('delivery'));
+    await Effect.runPromise(repo.repoAlarms.commitWithRecovery(Effect.void));
+    expect(await storage.getAlarm()).toBe(nineFiftyNine);
+    await repo.onAlarm();
     expect(await storage.getAlarm()).toBe(ten);
   });
   vi.mocked(Date.now).mockReturnValue(ten);
@@ -588,6 +644,8 @@ it('restores the 10:00 wake after a 9:59 recovery hold and admits the Service Ag
       ).result,
     ).toMatchObject({ _tag: 'Failure', failure: { code } });
   }
+  await waitForOwnerPublication(3);
+  await publishAgentChanges();
   expect(await alarm()).toBe(true);
   expect((await state()).producer).toBe(1);
 }, 20000);
@@ -836,7 +894,7 @@ it('bounds pending Agent publications and resumes the offered page after Chain r
     Effect.runSync(serviceAgentVersionRepoNameUtils.makeName(key)),
   );
   expect((await repo.awaitStartup()).result._tag).toBe('Success');
-  await repo.onAlarm();
+  expect((await repo.finishEnrollment()).result._tag).toBe('Success');
   const subscriber = await repo.agentVersionRepoFanoutSubscriber({
     systemId: key.systemId,
     serviceName: key.serviceName,
@@ -938,15 +996,21 @@ it('bounds pending Agent publications and resumes the offered page after Chain r
     await evictDurableObject(repo);
     publication.mockRestore();
     expect((await repo.awaitStartup()).result._tag).toBe('Success');
-    await sourceHistory.onAlarm();
     await repo.onAlarm();
-    expect(
-      (await runInDurableObject(repo, instance => instance.getNodeSnapshot()))
-        .result,
-    ).toMatchObject({
-      _tag: 'Success',
-      success: { serviceIndex: 65 },
-    });
+    await sourceHistory.onAlarm();
+    await expect
+      .poll(
+        async () =>
+          (
+            await runInDurableObject(repo, instance =>
+              instance.getNodeSnapshot(),
+            )
+          ).result,
+      )
+      .toMatchObject({
+        _tag: 'Success',
+        success: { serviceIndex: 65 },
+      });
     expect(
       await runInDurableObject(repo, ({ db, schema }) =>
         db.select().from(schema.exposedCommandOutbox).all(),
@@ -1082,6 +1146,17 @@ it('retains a wake and rolls back its command when consumption cannot commit', a
   const deadline = now + 1000;
   const wakes = [{ resourceId: 'arv_1', at: deadline }];
   await change('arv_1', deadline);
+  await publishAgentChanges();
+  const history = env.SERVICE_AGENT_VERSION_CHAIN.getByName(
+    Effect.runSync(
+      serviceAgentVersionChainNameUtils.makeName({
+        ...ownerKey,
+        agentName: agent.agentName,
+        agentVersion: 1,
+      }),
+    ),
+  );
+  await history.onAlarm();
   await expect.poll(state, { timeout: 10000 }).toMatchObject({
     head: { serviceIndex: 1 },
     wakes,
@@ -1349,11 +1424,11 @@ it.each(['replace', 'remove'] as const)(
       if (transition === 'remove') {
         expect((await state()).initialization?.status).toBe('stopped');
         expect((await state()).wakes).toEqual([]);
+        await evictDurableObject(node());
+        expect(await alarm()).toBe(true);
         expect(
           await runInDurableObject(node(), (_, ctx) => ctx.storage.getAlarm()),
         ).toBeNull();
-        await evictDurableObject(node());
-        expect(await alarm()).toBe(true);
         expect(await readRootInputs<IAdmission>('admission')).toEqual([]);
         Reflect.set(agents, 'service-expiry', serviceExpiryV2);
         await register();

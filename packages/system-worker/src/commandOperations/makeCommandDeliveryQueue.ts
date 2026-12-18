@@ -9,12 +9,9 @@ import type { IAnyError, IZerospinErrorJson } from '@zerospin/error';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import type { AnySQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core';
 import * as Effect from 'effect/Effect';
-import * as Exit from 'effect/Exit';
-import type * as ManagedRuntime from 'effect/ManagedRuntime';
-import * as References from 'effect/References';
 import * as Schema from 'effect/Schema';
 
-import type { IOutboxQueueRuntime } from '../makeOutboxQueue/makeOutboxQueue.js';
+import { makeDeliveryAttempts } from '../makeRecoveryRegistry/makeDeliveryAttempts.js';
 import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 
 import type { IRecordedCommandOutcome } from './admitRecordedCommand.js';
@@ -29,40 +26,40 @@ export type ICommandDelivery = {
 
 const outcomeJson = Schema.fromJsonString(CommandOutcomeSchema);
 
-/** Schedule each retained command independently and recover uncertain admissions. */
-export function makeCommandDeliveryQueue<
-  INDEX extends string,
-  R,
-  INITIALIZATION_ERROR = unknown,
->(
-  props: Pick<
-    IOutboxQueueRuntime<R, INITIALIZATION_ERROR>,
-    'runInvocation' | 'background'
-  > & {
-    managedRuntime: ManagedRuntime.ManagedRuntime<R, INITIALIZATION_ERROR>;
-    db: IDb;
-    source: { systemId: string } & (
-      | { aggregateId: string; aggregateName: string }
-      | { serviceName: string }
-    );
-    recoveryRegistry: IRecoveryRegistry;
-    outboxTable: SQLiteTable &
-      Record<INDEX | 'operationIndex', AnySQLiteColumn<{ data: number }>> & {
-        destinationOutcome: AnySQLiteColumn<{ data: string | null }>;
-      };
-    indexColumnName: INDEX;
-    readPending(): readonly ICommandDelivery[];
-    admit(
-      delivery: ICommandDelivery,
-    ): Effect.Effect<IRecordedCommandOutcome, IAnyError | IZerospinErrorJson>;
-    acknowledge(
-      delivery: ICommandDelivery,
-      outcome: ICommandOutcome,
-    ): Effect.Effect<void, unknown, R>;
-  },
-) {
+function destinationChain(recorded: IRecordedCommand) {
+  return recorded.type === 'service'
+    ? JSON.stringify([recorded.command.serviceName])
+    : JSON.stringify([
+        recorded.command.aggregateName,
+        recorded.command.aggregateId,
+      ]);
+}
+
+/** Releases share a destination Chain. A saved outcome frees its next admission. */
+export function makeCommandDeliveryQueue<INDEX extends string, R>(props: {
+  background(effect: Effect.Effect<void, unknown, R>): void;
+  db: IDb;
+  source: { systemId: string } & (
+    | { aggregateId: string; aggregateName: string }
+    | { serviceName: string }
+  );
+  commitWithRecovery: IRecoveryRegistry['commitWithRecovery'];
+  outboxTable: SQLiteTable &
+    Record<INDEX | 'operationIndex', AnySQLiteColumn<{ data: number }>> & {
+      destinationOutcome: AnySQLiteColumn<{ data: string | null }>;
+    };
+  indexColumnName: INDEX;
+  readPending(): readonly ICommandDelivery[];
+  admit(
+    delivery: ICommandDelivery,
+  ): Effect.Effect<IRecordedCommandOutcome, IAnyError | IZerospinErrorJson>;
+  acknowledge(
+    delivery: ICommandDelivery,
+    outcome: ICommandOutcome,
+  ): Effect.Effect<void, unknown, R>;
+}) {
   const {
-    recoveryRegistry,
+    commitWithRecovery,
     db,
     source,
     outboxTable,
@@ -70,11 +67,10 @@ export function makeCommandDeliveryQueue<
     readPending,
     admit,
     acknowledge,
-    managedRuntime,
-    runInvocation,
     background,
   } = props;
-  const name = 'commandOperationOutbox';
+  const admitDestination = makeDeliveryAttempts<string>();
+  const continueOperation = makeDeliveryAttempts<string>();
   const destinationOutcome = outboxTable.destinationOutcome;
   const position = (delivery: ICommandDelivery) =>
     and(
@@ -86,9 +82,6 @@ export function makeCommandDeliveryQueue<
   const settle = Effect.fn('commandOperationOutbox.settle')(function* (
     delivery: ICommandDelivery,
   ) {
-    if (delivery.destinationOutcome !== null) {
-      return yield* acknowledge(delivery, delivery.destinationOutcome);
-    }
     const result = yield* admit(delivery);
     const where = position(delivery);
     const unresolved = and(where, isNull(destinationOutcome));
@@ -121,81 +114,67 @@ export function makeCommandDeliveryQueue<
     }
 
     const encoded = Schema.encodeSync(outcomeJson)(result.outcome);
-    const retained = db.transaction(tx => {
-      tx.run(sql`UPDATE ${outboxTable}
+    yield* Effect.sync(() => {
+      db.run(sql`UPDATE ${outboxTable}
         SET ${sql.identifier(destinationOutcome.name)} = ${encoded}
         WHERE ${unresolved}`);
-      return tx.get<{ outcome: unknown }>(sql`
-        SELECT ${destinationOutcome} AS outcome FROM ${outboxTable} WHERE ${where}
-      `);
-    });
-    if (retained === undefined) return;
-    yield* acknowledge(
-      delivery,
-      Schema.decodeUnknownSync(outcomeJson)(retained.outcome),
+    }).pipe(commitWithRecovery);
+  });
+
+  const resumeContinuation = (delivery: ICommandDelivery) => {
+    if (delivery.destinationOutcome === null) return;
+    const attempt = continueOperation(
+      JSON.stringify([delivery.sourceIndex, delivery.operationIndex]),
+      acknowledge(delivery, delivery.destinationOutcome),
     );
-  });
-  const inFlight = new Set<string>();
-  let activeProducers = 0;
-  let producerRevision = 0;
-  const producerLease = Effect.acquireRelease(
-    Effect.gen(function* () {
-      activeProducers += 1;
-      yield* recoveryRegistry.hold(name).pipe(
-        Effect.onExit(exit =>
-          Exit.isFailure(exit)
-            ? Effect.sync(() => {
-                activeProducers -= 1;
-                producerRevision += 1;
-              })
-            : Effect.void,
-        ),
+    if (attempt) background(attempt);
+  };
+
+  const deliver = Effect.fn('commandOperationOutbox.deliver')(function* (
+    destination: string,
+    first: ICommandDelivery,
+  ) {
+    let current: ICommandDelivery | undefined = first;
+    while (current) {
+      const { sourceIndex, operationIndex } = current;
+      yield* settle(current);
+      const pending = readPending();
+      const saved = pending.find(
+        row =>
+          row.sourceIndex === sourceIndex &&
+          row.operationIndex === operationIndex,
       );
-    }),
-    () =>
-      Effect.sync(() => {
-        activeProducers -= 1;
-        producerRevision += 1;
-      }),
-  );
-  const reconcile = Effect.fn('commandOperationOutbox.reconcile')(function* () {
-    const revision = producerRevision;
-    const pending = readPending();
-    if (pending.length > 0) return yield* recoveryRegistry.hold(name);
-    yield* Effect.suspend(() =>
-      activeProducers === 0 && revision === producerRevision
-        ? recoveryRegistry.release(name)
-        : Effect.void,
-    ).pipe(Effect.provideService(References.PreventSchedulerYield, true));
-  });
-  const wake = Effect.fn('commandOperationOutbox.wake')(function* () {
-    yield* recoveryRegistry.hold(name);
-    const pending = readPending();
-    for (const delivery of pending) {
-      const position = JSON.stringify([
-        delivery.sourceIndex,
-        delivery.operationIndex,
-      ]);
-      if (inFlight.has(position)) continue;
-      inFlight.add(position);
-      const promise = Promise.resolve()
-        .then(() =>
-          managedRuntime.runPromise(
-            runInvocation(settle(delivery).pipe(Effect.ensuring(reconcile()))),
-          ),
-        )
-        .finally(() => {
-          inFlight.delete(position);
-        });
-      const retained = promise.catch(() => undefined);
-      try {
-        background?.(retained);
-      } catch {
-        /* recovery remains armed */
-      }
+      if (saved) resumeContinuation(saved);
+      current = pending.find(
+        row =>
+          row.destinationOutcome === null &&
+          destinationChain(row.command) === destination,
+      );
     }
-    if (pending.length === 0) yield* reconcile();
   });
-  recoveryRegistry.register(name, wake());
-  return { producerLease, wake };
+
+  return {
+    pending: () =>
+      db
+        .select({ index: outboxTable[indexColumnName] })
+        .from(outboxTable)
+        .limit(1)
+        .get() !== undefined,
+    deliver: Effect.sync(() => {
+      // readPending orders by (sourceIndex, operationIndex). The first claim for a
+      // destination keeps later operations behind it through uncertain replies.
+      for (const delivery of readPending()) {
+        if (delivery.destinationOutcome !== null) {
+          resumeContinuation(delivery);
+          continue;
+        }
+        const destination = destinationChain(delivery.command);
+        const attempt = admitDestination(
+          destination,
+          deliver(destination, delivery),
+        );
+        if (attempt) background(attempt);
+      }
+    }),
+  };
 }

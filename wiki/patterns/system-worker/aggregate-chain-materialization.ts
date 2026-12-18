@@ -18,7 +18,7 @@
  * AggregateChain validates
  * identity, designated release and finalized predecessor in its acknowledgement
  * transaction before selecting later originals. Null AggregateChain.commands.outcome
- * means pending original delivery. First receipt sets that outcome and inserts complete
+ * means pending original delivery. Original acknowledgement sets the outcome and inserts complete
  * pending requests atomically; exact-outcome retries return without recreating requests.
  * AC retains no evaluated-command history or dispositionChainHash; AVC keeps complete equality.
  * No dispatch flag or reverse outcome queue remains.
@@ -28,8 +28,9 @@
  * On redelivery it compares that input with the complete evaluated command from its
  * outbox or AggregateVersionChain, outside SQL and the permit, and returns the saved outcome.
  * Missing/unavailable history fails recovery; it cannot authorize execution.
- * The original-delivery completion hook acquires/releases the replay producer lease
- * before releasing its alarm, including recovery with no pending original rows.
+ * Arm the Repo alarm before recordOriginalCommandOutcomeTx commits the original
+ * outcome, finalized position and emitted work. Notify finalization waiters after
+ * that commit. The Repo alarm reads the new prefix and pending rows independently.
  * replayCommandsFanout exposes only the contiguous finalized prefix; a fresh receiving
  * version runs its own program and guards against its owned state in index order.
  * Replay validates recorded source provenance and input before retaining a
@@ -42,8 +43,9 @@
  * Await local catchupMaterialization during VersionRepo activation inside the existing
  * constructor gate. Pull one fixed finalized prefix using the existing .catchup();
  * source Chains retain authored release membership. A local checkpoint ahead of
- * that prefix is valid after a lost original reply. Arm publication/fanout and
- * output recovery even without new replay; AggregateChain owns external recovery; remote delivery does not gate startup.
+ * that prefix is valid after a lost original reply. Producers arm publication
+ * recovery before each local transaction. AggregateChain owns external assignment
+ * delivery and AggregateVersionRepo resumes unfinished provider work.
  * Ordinary queries, authorization and snapshots read current committed state
  * without forced source-tip replay or original execution. Explicit authorizer
  * commands and command-specific predecessor/result waits remain.

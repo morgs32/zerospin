@@ -218,8 +218,7 @@ it('retains complete pending requests with the original outcome and does not all
       db,
       key,
       submission,
-      producerLease: Effect.void,
-      wake: () => Effect.void,
+      commitWithRecovery: effect => effect,
       readPage: () => Effect.die('Expected the pending assignment'),
     });
     db.update(schema.externalInvocationProgress)
@@ -317,8 +316,7 @@ it('keeps an acknowledged assignment pending under admission backpressure and ad
       db,
       key,
       submission,
-      producerLease: Effect.void,
-      wake: () => Effect.void,
+      commitWithRecovery: effect => effect,
       readPage: () => Effect.die('Expected the pending assignment'),
     });
     const before = db.select().from(schema.pendingExternalOperations).all();

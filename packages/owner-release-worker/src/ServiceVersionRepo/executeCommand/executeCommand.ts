@@ -4,6 +4,7 @@ import { System } from '@zerospin/core/system/System';
 import { getByKeyOrThrow } from '@zerospin/core/utils/getByKeyOrThrow';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError } from '@zerospin/error';
+import type { IRecoveryRegistry } from '@zerospin/system-worker/makeRecoveryRegistry/makeRecoveryRegistry';
 import type { IServiceCommandOccurrence } from '@zerospin/system-worker/ServiceChain/types';
 import { env } from 'cloudflare:workers';
 import type * as Context from 'effect/Context';
@@ -47,9 +48,18 @@ export const executeCommand = Effect.fn('ServiceVersionRepo.executeCommand')(
     command: IServiceCommandOccurrence;
     builds?: ReadonlyMap<string, IAnyServiceRelease> | undefined;
     execution: Semaphore.Semaphore;
+    commitWithRecovery: IRecoveryRegistry['commitWithRecovery'];
     replayThrough(index: number): ReturnType<IReplaySubscriber['catchup']>;
   }) {
-    const { db, key, command, execution, replayThrough } = props;
+    const {
+      db,
+      key,
+      command,
+      execution,
+      commitWithRecovery,
+      builds,
+      replayThrough,
+    } = props;
     if (command.serviceName !== key.serviceName) {
       return yield* makeZerospinError('service-command-owner-mismatch');
     }
@@ -88,7 +98,7 @@ export const executeCommand = Effect.fn('ServiceVersionRepo.executeCommand')(
           return;
         }
         let serviceRelease: IAnyServiceRelease;
-        if (props.builds === undefined) {
+        if (builds === undefined) {
           const system = yield* System;
           const registry = yield* getByKeyOrThrow({
             record: system.services,
@@ -115,7 +125,7 @@ export const executeCommand = Effect.fn('ServiceVersionRepo.executeCommand')(
                 cause: String(cause),
               }),
           });
-          const build = props.builds.get(buildId);
+          const build = builds.get(buildId);
           if (build === undefined) {
             return yield* makeZerospinError(
               'service-execution-build-unavailable',
@@ -125,6 +135,7 @@ export const executeCommand = Effect.fn('ServiceVersionRepo.executeCommand')(
         }
         return yield* materializeCommandTx(db, {
           row: command,
+          commitWithRecovery,
           serviceRelease,
           key,
           mode: 'original',

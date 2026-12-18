@@ -5,6 +5,7 @@ import { makeFn } from '@zerospin/logger';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
+import type { IRecoveryRegistry } from '../../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { isNextNodePushIndex } from '../../nextNodePushIndex.js';
 import { validateReleaseAdmission } from '../../ownerOperations/validateReleaseAdmission.js';
 import type { makeChainReleaseWork } from '../../SystemRepo/releaseUse/makeChainReleaseWork.js';
@@ -17,6 +18,7 @@ import { readServiceNodeProducer } from './serviceNodePushIndex.js';
 export const admitFromServiceNode = makeFn('ServiceChain.admitFromServiceNode')(
   function* (props: {
     commands: readonly unknown[];
+    commitWithRecovery: IRecoveryRegistry['commitWithRecovery'];
     db: IDb;
     key: { systemId: string; serviceName: string };
     admission: ReturnType<typeof makeChainReleaseWork>['admission'];
@@ -76,6 +78,7 @@ export const admitFromServiceNode = makeFn('ServiceChain.admitFromServiceNode')(
       validated.push({ command, registered });
     }
     return yield* admitFromServiceNodeTx(db, validated).pipe(
+      props.commitWithRecovery,
       Effect.catchCause(cause => classifyServiceAdmissionFailure(cause)),
     );
   },

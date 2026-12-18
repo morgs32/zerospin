@@ -3,7 +3,6 @@ import { ensureZerospinError, makeZerospinError } from '@zerospin/error';
 import { eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 
-import type { AggregateChain } from '../AggregateChain.js';
 import { aggregateChainDbConfig } from '../aggregateChainDbConfig.js';
 import { compactAggregateHistory } from '../compactAggregateHistory.js';
 
@@ -13,20 +12,10 @@ export const acknowledgeAggregateBranch = Effect.fn(
   db: IDb;
   aggregateVersion: number;
   caughtUpThrough: number;
-  listedAggregateVersions: readonly number[];
-  replayCommandsFanout: Pick<
-    AggregateChain['replayCommandsFanout'],
-    'producerLease' | 'wake'
-  >;
+  listedAggregateVersions: () => readonly number[];
 }) {
-  const {
-    db,
-    aggregateVersion,
-    caughtUpThrough,
-    listedAggregateVersions,
-    replayCommandsFanout,
-  } = props;
-  yield* replayCommandsFanout.producerLease;
+  const { db, aggregateVersion, caughtUpThrough, listedAggregateVersions } =
+    props;
   yield* Effect.try({
     try: () =>
       db.transaction(tx => {
@@ -68,7 +57,7 @@ export const acknowledgeAggregateBranch = Effect.fn(
           })
           .where(versionMatches)
           .run();
-        compactAggregateHistory(tx, listedAggregateVersions);
+        compactAggregateHistory(tx, listedAggregateVersions());
       }),
     catch: error =>
       ensureZerospinError({
@@ -76,5 +65,4 @@ export const acknowledgeAggregateBranch = Effect.fn(
         error,
       }),
   });
-  yield* replayCommandsFanout.wake();
-}, Effect.scoped);
+});

@@ -4,6 +4,7 @@ import { defineModel } from '@zerospin/core/models/defineModel';
 import { makeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
 import { modelRef } from '@zerospin/core/models/modelRef';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
+import { makeZerospinError } from '@zerospin/error';
 import { readPage } from '@zerospin/owner-release-worker/ServiceVersionRepo/readPage';
 import { ServiceVersionRepo } from '@zerospin/owner-release-worker/VersionRepos';
 import { makeDrizzleSchemaFromTable, primitives } from '@zerospin/shapes';
@@ -23,6 +24,7 @@ import {
   importBranchPage,
   readBranchImport,
 } from '../../src/resourceBranch/importBranchPage.ts';
+import { makeWorkerRpcEnvelope } from '../../src/runWorkerInvocation/runWorkerInvocation.ts';
 import { ServiceVersionChain } from '../../src/ServiceVersionChain/ServiceVersionChain.ts';
 import {
   reservationWorkEvaluations,
@@ -87,7 +89,13 @@ it('commits resources, checkpoint and complete output together, then recovers th
   );
   const publication = vi
     .spyOn(ServiceVersionChain.prototype, 'appendEvaluatedCommands')
-    .mockRejectedValue(new Error('Publication unavailable before commit'));
+    .mockResolvedValue(
+      await Effect.runPromise(
+        makeWorkerRpcEnvelope(
+          Effect.fail(makeZerospinError('publication-unavailable')),
+        ),
+      ),
+    );
   using subscriber = await repo.executeCommandSubscriber;
   // Admit through the root Chain while this test controls each owner delivery.
   vi.spyOn(
@@ -184,21 +192,36 @@ it('commits resources, checkpoint and complete output together, then recovers th
   expect(pending.head).toMatchObject([{ serviceIndex: 1 }]);
   expect(pending.outbox).toHaveLength(1);
   expect(
+    await runInDurableObject(repo, (_, { storage }) => storage.getAlarm()),
+  ).not.toBeNull();
+  // Projection enrollment can read the resources. A branch also needs published history.
+  expect((await repo.readPage(null)).result).toMatchObject({
+    success: { checkpoint: { caughtUpThrough: 1 } },
+  });
+  expect((await repo.readPage(null, 0)).result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'publication-unavailable' },
+  });
+  expect(
     await runInDurableObject(history, ({ db, schema }) =>
       db.select().from(schema.commands).all(),
     ),
   ).toEqual([]);
 
   publication.mockRestore();
-  await runDurableObjectAlarm(repo);
   await expect
-    .poll(() =>
-      runInDurableObject(repo, ({ db, schema }) =>
-        db.select().from(schema.serviceVersionChainOutbox).all(),
-      ),
+    .poll(
+      () =>
+        runInDurableObject(repo, ({ db, schema }) =>
+          db.select().from(schema.serviceVersionChainOutbox).all(),
+        ),
+      { timeout: 5_000 },
     )
     .toEqual([]);
   expect((await subscriber.receive([command])).result).toEqual(result);
+  expect((await repo.readPage(null, 0)).result).toMatchObject({
+    success: { checkpoint: { caughtUpThrough: 1 } },
+  });
   expect(reservationWorkEvaluations).toBe(evaluations);
   expect(await env.BUCKET.head(readbackKey)).toBeNull();
   expect(

@@ -241,7 +241,7 @@ export function makeAgentNodeRuntime<
         materializedTables: materialization.definitions,
       });
       tx.update(schema.initializationState).set(installed).run();
-    })(db);
+    })(db).pipe(wakeRegistry.commitWithRecovery);
   });
   const finishInstallation = Effect.fn('AgentNodeRepo.finishInstallation')(
     function* () {
@@ -310,9 +310,8 @@ export function makeAgentNodeRuntime<
           index: command.index,
           dispositionChainHash: command.dispositionChainHash,
         });
-      })(db);
+      })(db).pipe(wakeRegistry.commitWithRecovery);
     }
-    yield* wakeRegistry.reconcile();
   });
   const synchronize = Effect.fn('AgentNodeRepo.synchronizeAndRunWakes')(
     function* (agentVersion: number) {
@@ -358,7 +357,9 @@ export function makeAgentNodeRuntime<
                 tx.insert(schema.pendingAgentCommands).values(row).run();
               }),
             });
-          })(db).pipe(program => provideReleaseLayer(ownerRelease, program));
+          })(db).pipe(wakeRegistry.commitWithRecovery, program =>
+            provideReleaseLayer(ownerRelease, program),
+          );
         }
       }
     },
@@ -422,7 +423,9 @@ export function makeAgentNodeRuntime<
         ) {
           return yield* makeZerospinError('agent-node-deployment-pending');
         }
-        const state = yield* beginInstallation(db, removedAgentVersion);
+        const state = yield* beginInstallation(db, removedAgentVersion).pipe(
+          wakeRegistry.commitWithRecovery,
+        );
         if (!state || state.status === 'stopped') return null;
         if (state.status === 'ready') {
           // An alarm may have activated first, or the prior initialize reply may have been lost.
@@ -431,12 +434,12 @@ export function makeAgentNodeRuntime<
         }
         if (state.status === 'initializationFailed') {
           if (!retryFailed) return state.error;
-          db.update(schema.initializationState)
-            .set({ status: 'initializing', error: null })
-            .run();
+          yield* Effect.sync(() => {
+            db.update(schema.initializationState)
+              .set({ status: 'initializing', error: null })
+              .run();
+          }).pipe(wakeRegistry.commitWithRecovery);
         }
-        // Arm recovery before crossing either RPC boundary.
-        yield* wakeRegistry.reconcile();
         yield* finishInstallation();
         return readState()?.error ?? null;
       }).pipe(

@@ -24,12 +24,10 @@ import {
 } from 'drizzle-orm';
 import type { AnySQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core';
 import * as Effect from 'effect/Effect';
-import * as Exit from 'effect/Exit';
 import type * as ManagedRuntime from 'effect/ManagedRuntime';
-import * as References from 'effect/References';
 import * as Schema from 'effect/Schema';
-import type * as Scope from 'effect/Scope';
 
+import { makeDeliveryDrain } from '../makeRecoveryRegistry/makeDeliveryDrain.js';
 import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import type { IWorkerInvocationRunner } from '../runWorkerInvocation/runWorkerInvocation.js';
 
@@ -49,15 +47,9 @@ export type IWorkerOutboxQueue<
   RECEIPT,
   E,
   R = never,
-> = RpcTarget &
-  IOutboxQueue<NAME, ROW, RECEIPT, E, R> & {
-    /** Arm recovery and start queue-owned delivery without awaiting acknowledgement. */
-    readonly wake: () => Effect.Effect<void>;
-    /** Hold durable recovery across pending-row production. */
-    readonly producerLease: Effect.Effect<void, never, Scope.Scope>;
-  };
+> = RpcTarget & IOutboxQueue<NAME, ROW, RECEIPT, E, R>;
 
-/** Registers lazy recovery; wake schedules delivery and drain awaits acknowledgement. */
+/** Deliver pending rows once per attempt and settle prefix waits on committed coverage. */
 export const makeOutboxQueue = <
   NAME extends string,
   INDEX extends string,
@@ -68,7 +60,6 @@ export const makeOutboxQueue = <
   PREPARE_ERROR = never,
   SUBSCRIBER_ERROR = never,
   RECEIVE_ERROR = never,
-  COMPLETION_ERROR = never,
   R = never,
   INITIALIZATION_ERROR = unknown,
 >(
@@ -80,8 +71,6 @@ export const makeOutboxQueue = <
     outboxTable: TABLE;
     indexColumnName: INDEX;
     recoveryRegistry: IRecoveryRegistry;
-    /** Complete acknowledgement side effects before releasing delivery recovery. */
-    afterAcknowledge?(): Effect.Effect<void, COMPLETION_ERROR, R>;
     subscriber(
       rows: readonly ROW[],
     ): Effect.Effect<
@@ -103,7 +92,7 @@ export const makeOutboxQueue = <
         }
       | {
           storage: {
-            hasPending(): boolean;
+            hasPending(throughIndex?: number): boolean;
             readPage(
               throughIndex?: number,
             ): readonly { row: ROW; index: number }[];
@@ -122,12 +111,10 @@ export const makeOutboxQueue = <
     PREPARE_ERROR,
     SUBSCRIBER_ERROR,
     RECEIVE_ERROR,
-    IAnyError,
-    COMPLETION_ERROR
+    IAnyError
   >,
   R
 > => {
-  const afterAcknowledge = props.afterAcknowledge?.bind(props);
   const acknowledge = props.acknowledge?.bind(props);
   const {
     name,
@@ -149,14 +136,11 @@ export const makeOutboxQueue = <
     throw new Error('Invalid outbox page size');
   }
   const indexColumn = outboxTable[indexColumnName];
-  let activeProducers = 0;
-  let producerRevision = 0;
   const pageWhere = (indices: readonly number[]) =>
     and(where, inArray(indexColumn, [...indices]));
   const shared = {
     name,
     subscriber,
-    afterAcknowledge: () => afterAcknowledge?.() ?? Effect.void,
     release: (
       subscriber: IOutboxSubscriber<
         IOutboxQueue<NAME, ROW, RECEIPT>,
@@ -197,7 +181,24 @@ export const makeOutboxQueue = <
           }),
       });
     });
-  const delivery = (() => {
+  const pending = (throughIndex?: number) =>
+    suppliedStorage === undefined
+      ? db
+          .select({ index: indexColumn })
+          .from(outboxTable)
+          .where(
+            and(
+              where,
+              isNotNull(indexColumn),
+              throughIndex === undefined
+                ? undefined
+                : lte(indexColumn, throughIndex),
+            ),
+          )
+          .limit(1)
+          .get() !== undefined
+      : suppliedStorage.hasPending(throughIndex);
+  const makeDelivery = (acknowledged: () => void) => {
     if (suppliedStorage === undefined) {
       return makeOutboxDelivery({
         ...shared,
@@ -217,13 +218,7 @@ export const makeOutboxQueue = <
             .orderBy(asc(indexColumn))
             .limit(pageSize)
             .all(),
-        hasPending: () =>
-          db
-            .select({ index: indexColumn })
-            .from(outboxTable)
-            .where(and(where, isNotNull(indexColumn)))
-            .limit(1)
-            .get() !== undefined,
+        hasPending: pending,
         prepare,
         acknowledge: (page, receipt: RECEIPT) =>
           Effect.try({
@@ -244,7 +239,7 @@ export const makeOutboxQueue = <
                 code: 'outbox-acknowledgement-failed',
                 error,
               }),
-          }),
+          }).pipe(Effect.tap(Effect.sync(acknowledged))),
       });
     }
     const storage = suppliedStorage;
@@ -252,7 +247,7 @@ export const makeOutboxQueue = <
     return makeOutboxDelivery({
       ...shared,
       readPage: (throughIndex?: number) => storage.readPage(throughIndex),
-      hasPending: () => storage.hasPending(),
+      hasPending: pending,
       prepare: rows => Effect.succeed(rows),
       ...(writeFailure === undefined
         ? {}
@@ -279,74 +274,32 @@ export const makeOutboxQueue = <
               code: 'outbox-acknowledgement-failed',
               error,
             }),
-        }),
+        }).pipe(
+          recoveryRegistry.commitWithRecovery,
+          Effect.tap(Effect.sync(acknowledged)),
+        ),
     });
-  })();
+  };
+  const drain = makeDeliveryDrain({
+    name,
+    recoveryRegistry,
+    managedRuntime,
+    runInvocation,
+    pending,
+    ...(background === undefined ? {} : { background }),
+    deliver: (acknowledged, through) =>
+      makeDelivery(acknowledged).drain(through),
+  });
   class OutboxQueue extends RpcTarget {
     readonly name = name;
     declare readonly _outboxTypes?: { row: ROW; receipt: RECEIPT };
-    readonly producerLease: Effect.Effect<void, never, Scope.Scope> =
-      Effect.acquireRelease(
-        Effect.gen(function* () {
-          activeProducers += 1;
-          yield* recoveryRegistry.hold(name).pipe(
-            Effect.onExit(exit =>
-              Exit.isFailure(exit)
-                ? Effect.sync(() => {
-                    producerRevision += 1;
-                    activeProducers -= 1;
-                  })
-                : Effect.void,
-            ),
-          );
-        }),
-        () =>
-          Effect.sync(() => {
-            producerRevision += 1;
-            activeProducers -= 1;
-          }),
-      );
-
-    constructor() {
-      super();
-      recoveryRegistry.register(
-        name,
-        // Configured Repo recovery dispatch already owns the invocation's capture and runtime.
-        this.drain(),
-      );
-    }
-
-    readonly wake = Effect.fn(`${name}.wake`)(() =>
-      Effect.gen({ self: this }, function* () {
-        yield* recoveryRegistry.hold(name);
-        const program = this.drain();
-        const delivery = managedRuntime.runPromise(runInvocation(program));
-        void delivery.catch(() => undefined);
-        try {
-          background?.(delivery);
-        } catch {
-          // A host retention failure cannot replace the scheduled delivery.
-        }
-      }),
-    );
-    readonly hasPending = delivery.hasPending;
-    readonly drain = Effect.fn(`${name}.drain`)((throughIndex?: number) =>
-      Effect.gen(function* () {
-        const revision = producerRevision;
-        yield* recoveryRegistry.hold(name);
-        yield* delivery.drain(throughIndex);
-        if (!(yield* delivery.hasPending())) {
-          // A prior receipt may have committed before its completion hook failed.
-          yield* afterAcknowledge?.() ?? Effect.void;
-          yield* Effect.suspend(() =>
-            activeProducers === 0 && producerRevision === revision
-              ? recoveryRegistry.release(name)
-              : Effect.void,
-          ).pipe(Effect.provideService(References.PreventSchedulerYield, true));
-        }
-      }),
-    );
+    readonly hasPending = () =>
+      Effect.try({
+        try: () => pending(),
+        catch: error =>
+          ensureZerospinError({ code: 'outbox-read-failed', error }),
+      });
+    readonly drain = drain;
   }
-  const queue = new OutboxQueue();
-  return queue;
+  return new OutboxQueue();
 };

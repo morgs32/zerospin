@@ -21,7 +21,7 @@ import { reset, runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
-import { expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 // oxlint-disable-next-line eslint/no-restricted-imports -- Exercise the Shopping release's actual cross-owner command declaration.
 import { userAggregateReleaseV1 } from '../../../../examples/shopping/src/zerospin/aggregates/user/userAggregateReleaseV1.ts';
@@ -43,8 +43,16 @@ import { compactServiceHistory } from '../../src/ServiceChain/compactServiceHist
 
 import config, { system } from './system.ts';
 
-it('registers a Service Node before its first admitted command', async () => {
+// Inspect the committed admission before background execution can consume the fixture.
+beforeEach(() => {
+  vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 86_400_000);
+});
+afterEach(async () => {
+  vi.restoreAllMocks();
   await reset();
+});
+
+it('registers a Service Node before its first admitted command', async () => {
   const systemRepo = env.SYSTEM_REPO.getByName('system');
   expect(
     (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
@@ -104,7 +112,7 @@ it('registers a Service Node before its first admitted command', async () => {
       lastCommandId: null,
     },
   ]);
-  await runInDurableObject(chain, async ({ db, key }) => {
+  await runInDurableObject(chain, async ({ db, key, repoAlarms }) => {
     const previous = env.ZEROSPIN_LOCAL_DEVELOPMENT;
     env.ZEROSPIN_LOCAL_DEVELOPMENT = 'true';
     try {
@@ -132,6 +140,7 @@ it('registers a Service Node before its first admitted command', async () => {
       };
       const missing = await config.managedRuntime.runPromise(
         admitFromServiceNode({
+          commitWithRecovery: repoAlarms.commitWithRecovery,
           admission: () => Effect.void,
           db,
           key,
@@ -144,6 +153,7 @@ it('registers a Service Node before its first admitted command', async () => {
       });
       const admitted = await config.managedRuntime.runPromise(
         admitFromServiceNode({
+          commitWithRecovery: repoAlarms.commitWithRecovery,
           admission: () => Effect.void,
           db,
           key,
@@ -246,7 +256,6 @@ it('round-trips flat command variants and refuses contradictory envelopes', () =
 });
 
 it('binds each Node push once while independent producers survive history pruning', async () => {
-  await reset();
   const systemRepo = env.SYSTEM_REPO.getByName('system');
   expect(
     (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
@@ -257,7 +266,8 @@ it('binds each Node push once while independent producers survive history prunin
     `sc_${getInstanceSystemId()}/reservations`,
   );
 
-  await runInDurableObject(source, async ({ db, schema, key }, { storage }) => {
+  await runInDurableObject(source, async chain => {
+    const { db, schema, key, repoAlarms } = chain;
     const inputs = [
       { nodeId: 'node_one', pushIndex: 1 },
       { nodeId: 'node_one', pushIndex: 2 },
@@ -282,13 +292,13 @@ it('binds each Node push once while independent producers survive history prunin
     }));
     const admitted = await config.managedRuntime.runPromise(
       admitFromServiceNode({
+        commitWithRecovery: repoAlarms.commitWithRecovery,
         admission: () => Effect.void,
         db,
         key,
         commands: inputs,
       }),
     );
-    await storage.deleteAlarm();
     expect(admitted).toEqual(
       inputs.map(() => ({
         _tag: 'Admitted',
@@ -342,6 +352,7 @@ it('binds each Node push once while independent producers survive history prunin
     ]) {
       const rejected = await config.managedRuntime.runPromise(
         admitFromServiceNode({
+          commitWithRecovery: repoAlarms.commitWithRecovery,
           admission: () => Effect.void,
           db,
           key,
@@ -361,13 +372,16 @@ it('binds each Node push once while independent producers survive history prunin
     ).toEqual(before);
     const conflict = await config.managedRuntime.runPromise(
       admitFromServiceNode({
+        commitWithRecovery: repoAlarms.commitWithRecovery,
         admission: () => Effect.void,
         db,
         key,
         commands: [{ ...inputs[0], id: 'cmd_conflict' }],
       }).pipe(Effect.flip),
     );
-    expect(conflict).toMatchObject({ code: 'service-admission-encode-failed' });
+    expect(conflict).toMatchObject({
+      code: 'service-admission-encode-failed',
+    });
     for (const changed of [
       { pushIndex: 1, actorVersion: 2 },
       {
@@ -378,6 +392,7 @@ it('binds each Node push once while independent producers survive history prunin
     ]) {
       const failure = await config.managedRuntime.runPromise(
         admitFromServiceNode({
+          commitWithRecovery: repoAlarms.commitWithRecovery,
           admission: () => Effect.void,
           db,
           key,
@@ -417,6 +432,7 @@ it('binds each Node push once while independent producers survive history prunin
     };
     const failed = await config.managedRuntime.runPromise(
       admitFromServiceNode({
+        commitWithRecovery: repoAlarms.commitWithRecovery,
         admission: () => Effect.void,
         db,
         key,
@@ -459,6 +475,7 @@ it('binds each Node push once while independent producers survive history prunin
     const savedProgress = db.select().from(schema.admissionPosition).all();
     const acknowledgements = await config.managedRuntime.runPromise(
       admitFromServiceNode({
+        commitWithRecovery: repoAlarms.commitWithRecovery,
         admission: () => Effect.void,
         db,
         key,
@@ -479,12 +496,10 @@ it('binds each Node push once while independent producers survive history prunin
     expect(db.select().from(schema.admissionPosition).all()).toEqual(
       savedProgress,
     );
-    await storage.deleteAlarm();
   });
 });
 
 it("admits Shopping's frozen commitPromotion once when AggregateChain repeats delivery", async () => {
-  await reset();
   const systemRepo = env.SYSTEM_REPO.getByName('system');
   expect(
     (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
@@ -531,38 +546,34 @@ it("admits Shopping's frozen commitPromotion once when AggregateChain repeats de
   const chain = env.SERVICE_CHAIN.getByName(
     `sc_${getInstanceSystemId()}/promotion`,
   );
-  await runInDurableObject(chain, async ({ db, key, schema }) => {
+  await runInDurableObject(chain, async ({ db, key, schema, repoAlarms }) => {
     const delivery = {
       key,
       command,
-      source: {
+      commitWithRecovery: repoAlarms.commitWithRecovery,
+      source: aggregateCommandProducer.address({
         systemId: key.systemId,
         aggregateName: 'user',
         aggregateId: 'agg_shop',
-      },
+      }),
       position: { sourceIndex: 8, operationIndex: 1 },
     };
-    const admit = () =>
-      config.managedRuntime.runPromise(
-        admitRecordedServiceCommand(
-          db,
-          {
-            ...delivery,
-            source: aggregateCommandProducer.address(delivery.source),
-          },
-          shoppingSpec,
-        ),
-      );
-    const first = await admit(); // The reply is lost after ServiceChain commits.
-    expect(await admit()).toMatchObject({ destinationIndex: 1 });
+    // Repeat the same delivery after losing the first admission reply.
+    const first = await config.managedRuntime.runPromise(
+      admitRecordedServiceCommand(db, delivery, shoppingSpec),
+    );
+    expect(
+      await config.managedRuntime.runPromise(
+        admitRecordedServiceCommand(db, delivery, shoppingSpec),
+      ),
+    ).toEqual(first);
     expect(db.select().from(schema.commands).all()).toMatchObject([
       { id: first.id, commandName: 'commitPromotion', serviceIndex: 1 },
     ]);
   });
 });
 
-it('admits out-of-order recorded commands once at capacity', async () => {
-  await reset();
+it('keeps one sparse recorded checkpoint and recovers only its assignment at capacity', async () => {
   const systemRepo = env.SYSTEM_REPO.getByName('system');
   const spec = makeSystemSpec({ system });
   expect((await systemRepo.registerSystemSpec({ spec })).result._tag).toBe(
@@ -571,7 +582,8 @@ it('admits out-of-order recorded commands once at capacity', async () => {
   const source = env.SERVICE_CHAIN.getByName(
     `sc_${getInstanceSystemId()}/reservations`,
   );
-  await runInDurableObject(source, async ({ db, key, schema }, { storage }) => {
+  await runInDurableObject(source, async chain => {
+    const { db, schema, key, repoAlarms } = chain;
     const producer = { systemId: key.systemId, serviceName: 'origin' };
     const command = Schema.decodeUnknownSync(DirectSystemServiceCommandSchema)({
       commandName: 'performReservationWork',
@@ -585,39 +597,65 @@ it('admits out-of-order recorded commands once at capacity', async () => {
       }),
       kind: 'system',
     });
+    const delivery = {
+      key,
+      command,
+      source: serviceCommandProducer.address(producer),
+      commitWithRecovery: repoAlarms.commitWithRecovery,
+    };
     for (let index = 1; index <= 64; index += 1) {
       await config.managedRuntime.runPromise(
         admitRecordedServiceCommand(
           db,
           {
-            key,
-            source: serviceCommandProducer.address(producer),
-            position: { sourceIndex: (65 - index) * 3, operationIndex: 2 },
-            command,
+            ...delivery,
+            position: { sourceIndex: index * 3, operationIndex: 2 },
           },
           spec,
         ),
       );
     }
     const admitted = db.select().from(schema.admissionPosition).get();
-    const retained = db.select().from(schema.recordedCommandAdmissions).all();
-    expect(retained).toHaveLength(64);
+    const retained = db.select().from(schema.recordedCommandCheckpoints).all();
+    expect(retained).toEqual([
+      {
+        source: serviceCommandProducer.address(producer),
+        sourceIndex: 192,
+        operationIndex: 2,
+        destinationIndex: 64,
+      },
+    ]);
+    for (const position of [
+      { sourceIndex: 189, operationIndex: 2 },
+      { sourceIndex: 192, operationIndex: 1 },
+    ]) {
+      await expect(
+        config.managedRuntime.runPromise(
+          admitRecordedServiceCommand(
+            db,
+            {
+              ...delivery,
+              position,
+            },
+            undefined,
+          ),
+        ),
+      ).rejects.toMatchObject({ code: 'recorded-command-position-stale' });
+    }
     expect(
       await config.managedRuntime.runPromise(
         admitRecordedServiceCommand(
           db,
           {
-            key,
-            source: serviceCommandProducer.address(producer),
+            ...delivery,
             position: { sourceIndex: 195, operationIndex: 0 },
-            command,
           },
           spec,
         ).pipe(Effect.flip),
       ),
     ).toMatchObject({ code: 'service-admission-backlog-full' });
     expect(db.select().from(schema.admissionPosition).get()).toEqual(admitted);
-    expect(db.select().from(schema.recordedCommandAdmissions).all()).toEqual(
+    expect(db.select().from(schema.recordedCommandCheckpoints).all()).toEqual(
       retained,
     );
     const last = db.select().from(schema.commands).all().at(-1);
@@ -627,16 +665,14 @@ it('admits out-of-order recorded commands once at capacity', async () => {
         admitRecordedServiceCommand(
           db,
           {
-            key,
-            source: serviceCommandProducer.address(producer),
-            position: { sourceIndex: 3, operationIndex: 2 },
-            command,
+            ...delivery,
+            position: { sourceIndex: 192, operationIndex: 2 },
           },
           undefined,
         ),
       ),
     ).toEqual({
-      acknowledgedSourceIndex: 3,
+      acknowledgedSourceIndex: 192,
       acknowledgedOperationIndex: 2,
       destinationIndex: 64,
       id: last.id,
@@ -646,9 +682,8 @@ it('admits out-of-order recorded commands once at capacity', async () => {
         admitRecordedServiceCommand(
           db,
           {
-            key,
-            source: serviceCommandProducer.address(producer),
-            position: { sourceIndex: 3, operationIndex: 2 },
+            ...delivery,
+            position: { sourceIndex: 192, operationIndex: 2 },
             command: {
               ...command,
               payload: '{changed}',
@@ -659,7 +694,6 @@ it('admits out-of-order recorded commands once at capacity', async () => {
       ),
     ).toMatchObject({ code: 'service-recorded-command-conflict' });
     expect(db.select().from(schema.admissionPosition).get()).toEqual(admitted);
-    await storage.deleteAlarm();
   });
 });
 

@@ -1,7 +1,10 @@
 ---
 title: Authored System and Worker Topology
-updated: 2026-12-04
+updated: 2026-12-18
 sources:
+  - path: packages/system-worker/src/makeRecoveryRegistry/makeDeliveryDrain.ts
+    sha: f5126c13aa34ad387491536fa3e21c46455d9358
+    lines: 1-106
   - path: packages/cli/src/deploy/utils/makeSystemWorkerEntrypoint.ts
     sha: 2ad202edc88c4c0d65dc3decad9d2769cecc0662
     lines: 1-11
@@ -54,11 +57,11 @@ sources:
     sha: 22fb59ae5101f2f61f89c5796515d4b08758ff72
     lines: 1-16
   - path: packages/system-worker/src/ServiceAgentVersionRepo/ServiceAgentVersionRepo.ts
-    sha: 15f052634d92bad08d4ff136aa310f1478086a5d
-    lines: 1-130
+    sha: 4bc85fb8c2e864b368487c7c976d9e357b7190de
+    lines: 1-178
   - path: packages/system-worker/src/ServiceAgentVersionChain/ServiceAgentVersionChain.ts
-    sha: e8eb19ddafbb06960362ee900ecce54c29d8aed5
-    lines: 1-257
+    sha: 54000f4841fb8f873a7e1564b080b470aa12cb8e
+    lines: 1-136
   - path: packages/system-worker/src/ServiceAgentVersionChain/appendExposedCommands.ts
     sha: 437269c0ff7e865a93aa285a0226cb4bee30ae1e
     lines: 1-72
@@ -302,12 +305,12 @@ sources:
   - path: packages/system-worker/src/AggregateApi/authenticate/authenticateAggregate/utils/authenticateAggregateClaims.ts
     sha: acfcc5b645a45545e4770f26e766e20454aeed81
     lines: 1-81
-  - path: packages/system-worker/src/AggregateChain/onRepoStartup/onRepoStartup.ts
-    sha: 7d859a315b11f8b15eb3d65ed5d98b5854b49387
-    lines: 1-73
+  - path: packages/system-worker/src/AggregateChain/enrollAggregateReleases/enrollAggregateReleases.ts
+    sha: 4ae24cda98069ff0aef40c9ef166af1a1fb5e947
+    lines: 1-62
   - path: packages/owner-release-worker/src/AggregateVersionRepo/AggregateVersionRepo.ts
-    sha: ac122cda355a2583006bddfac4a28b85e0b70e4e
-    lines: 1-487
+    sha: 6e022fca970cadd0e01aef5113b0c3ba159c6cdb
+    lines: 1-570
   - path: packages/system-worker/src/AggregateVersionRepo/aggregateVersionRepoDbConfig.ts
     sha: ee887c5cf59c5058d436eecb0bb651742c9c94f3
     lines: 1-21
@@ -318,20 +321,20 @@ sources:
     sha: 7d26bd32b31a274f497231de3d48cc4564e4130b
     lines: 1-43
   - path: packages/owner-release-worker/src/AggregateVersionRepo/finalizeCommand/finalizeCommand.ts
-    sha: c7a60d916ad4cddf4f4e332f0d33b26cfdea45c0
-    lines: 1-121
+    sha: fd23e3608c5f86dd698dae9939fba093dfa10a5c
+    lines: 1-125
   - path: packages/owner-release-worker/src/ServiceVersionRepo/executeCommand/executeCommand.ts
-    sha: f91a38004c1424c8f4ba3b99dbcbf5dbe1e8257f
-    lines: 1-105
+    sha: 5a0e646e610f381c0550c3c9668d59eb66edbe62
+    lines: 1-157
   - path: packages/system-worker/src/SystemApi/acceptSystemSpec/acceptSystemSpec.ts
     sha: 3b5a4db822a0f4312b43536d5110b22a84e34e8e
     lines: 1-203
   - path: packages/system-worker/src/SystemRepo/SystemRepo.ts
-    sha: 944f20db153b0a6b06042ccd8bdc5eb2cc18ae20
-    lines: 1-805
+    sha: a89d677471648eaf3fb15fb1846dbc2b54b02755
+    lines: 1-1286
   - path: packages/system-worker/src/SystemRepo/registerSystemSpec/registerSystemSpec.ts
-    sha: b6417c63016febfa170d77b37e24a1fd4e3ccc0e
-    lines: 1-44
+    sha: 96e463a89175e7d5495952ec2bc3391d3ead5d4a
+    lines: 1-92
   - path: packages/system-worker/src/SystemRepo/getAggregateIds/getAggregateIds.ts
     sha: 70f5699b047283ca8dbe65900033509b28eac3a1
     lines: 1-24
@@ -342,20 +345,20 @@ sources:
     sha: 99d6f63946b776accb6c51aeccf2b331eeea801d
     lines: 1-34
   - path: packages/system-worker/src/SystemRepo/initialize/initialize.ts
-    sha: 9aa9f4a2894068907efa1c6de84d38ad3ff35e0d
-    lines: 1-75
+    sha: d3dbefac9c8e1a5f983ee6e649846a1eb6e950c5
+    lines: 1-233
   - path: packages/system-worker/src/SystemRepo/registerRepo/registerRepo.ts
     sha: 6c740fc8d74d059c17e6d4e3bba0d87082926d4c
     lines: 1-51
   - path: packages/system-worker/src/SystemRepo/systemRepoDbConfig.ts
-    sha: 4fee50b7aa46276217d460cecd846fa23dfa7caa
-    lines: 1-60
+    sha: 1d0732af32624cf44bf5fe674a135b07ff4cff9d
+    lines: 1-138
   - path: packages/shapes/src/utils/syncCodec.ts
     sha: 3e07a3d77c9d7df3c1c17ba0e5b11799e91e6636
     lines: 1-44
   - path: packages/system-worker/src/externalOperations/makeInvocationDispatch.ts
-    sha: 7008eab5ec9dafab1d3f69be79aa57e731e07e04
-    lines: 1-129
+    sha: 32f1c77f13d5db6e547995f6ed85f0cc1b8add40
+    lines: 1-116
   - path: packages/system-worker/src/checkAdmission.ts
     sha: c2d60c551a7360af0a4336876416371569ba7ab4
     lines: 1-41
@@ -369,11 +372,11 @@ sources:
     sha: bb7d22565d7d81c3944371c8ce43da0dfe935630
     lines: 1-17
   - path: packages/system-worker/src/makeRecoveryRegistry/makeRecoveryRegistry.ts
-    sha: 007893bcc7a7c06dce1c1945c0d0d9adabf30e4b
-    lines: 1-87
+    sha: 398f8f3e1a22340da7537f06c303a9324e2ada4f
+    lines: 1-77
   - path: packages/system-worker/src/makeFanoutQueue/makeFanoutQueue.ts
-    sha: 47200bd8244595baa6467f6187c9647d27455b39
-    lines: 1-503
+    sha: bbd44d38eccfd339a014f46b01c729e58e6a425f
+    lines: 1-549
   - path: packages/system-worker/src/makeMigratableDORepo/migrationLedgerDbConfig.ts
     sha: e5c40658afafee4a6e5fcf742d997038d4c2269f
     lines: 1-15
@@ -396,11 +399,11 @@ sources:
     sha: 66c1f5fa7990a50ec99193e85238257d2e41b342
     lines: 1-70
   - path: packages/system-worker/src/makeDORepo/makeDORepo.ts
-    sha: f7d779a711347d56d628e10b8e91166a833be541
-    lines: 102-350
+    sha: e5f49275612b4ccc3da33149cfe39dd0ccf53c24
+    lines: 102-447
   - path: packages/system-worker/src/makeOutboxQueue/makeOutboxQueue.ts
-    sha: 1d88a6f82c5b13ea85492cd7b951f84b4f61c060
-    lines: 1-349
+    sha: d9813277f3d30ed60df15856866f001b2a1da5be
+    lines: 1-305
   - path: packages/core/src/service/make/makeServiceRelease.ts
     sha: 0b36ad01d62e5c1c71330d194bc425d37758ef4f
     lines: 1-221
@@ -420,8 +423,8 @@ sources:
     sha: 0242f2bf019addc4ef33881c57379f8ed3d29b19
     lines: 1-332
   - path: packages/core/src/outbox/makeOutboxDelivery.ts
-    sha: e95196975ed354617da541935d2b5ecbd51ebd52
-    lines: 1-345
+    sha: 498f48b8ce01bc0b45e7f334275a5d01e514e061
+    lines: 1-344
   - path: packages/core/src/sessionFailure/types.ts
     sha: e8b051af93c3440ad3d2b85928149a4c3df79e47
     lines: 1-20
@@ -582,11 +585,11 @@ sources:
     sha: a43ff05834756b5ce88efe68067d5f1de90411a0
     lines: 1-146
   - path: packages/system-worker/src/AggregateChain/admitExternalContinuation.ts
-    sha: e3ade435ac6bc32e0d3d98898da60a90d9a614f2
-    lines: 1-176
+    sha: f9c1b50db2eb5fc8da9625b38e983f6f9d508c7c
+    lines: 1-216
   - path: packages/system-worker/src/ServiceChain/admitExternalContinuation.ts
-    sha: 8b656095558562323aeec91daa0674f3aa805540
-    lines: 1-173
+    sha: b9b5fa778d4761f15275f8c62d807cbd9174c989
+    lines: 1-218
   - path: packages/core/src/contracts/operationCodecs.ts
     sha: d958351e9252bb468214df8f122ae93e646f3575
     lines: 1-270
@@ -639,23 +642,23 @@ sources:
     sha: 19a63143ab16acb4e6d18fd56b126fd6c17ad793
     lines: 1-70
   - path: packages/system-worker/src/AggregateActorVersionChain/AggregateActorVersionChain.ts
-    sha: 565214046ae0816dba8b2c50144b43b97fb5541e
-    lines: 1-142
+    sha: be0c47c558985a7460bf4fb2e479c6cddccaef9e
+    lines: 1-197
   - path: packages/system-worker/src/aggregateSessionChain/onMessage/admitAggregateSocketCommand.ts
     sha: 172f7d57e57db5b94e9e036f45fcc3e31ce045b8
     lines: 1-104
   - path: packages/system-worker/src/AggregateChain/AggregateChain.ts
-    sha: 1d669105f0b8375e7e66b08c43771bebfed403e8
-    lines: 1-1007
+    sha: f4dd35cb0634e6a36bd8df00009983d1dfae25f0
+    lines: 1-1113
   - path: packages/system-worker/src/ServiceChain/ServiceChain.ts
-    sha: 8509828ebbf66c757307683035577e3f28590bfa
+    sha: 8294fe3195807b032a756b1342d9d206e73ca14f
     lines: 2-504
-  - path: packages/system-worker/src/ServiceChain/onRepoStartup/onRepoStartup.ts
-    sha: ee1e8c0866cdb2fe6d666f1f7a3ca3601bb0556d
-    lines: 1-47
-  - path: packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts
-    sha: e0573bacadae731bef48cc837a3670586cb9a797
+  - path: packages/system-worker/src/ServiceChain/enrollServiceReleases/enrollServiceReleases.ts
+    sha: 321648ffc3f922fb66fd9399d2e234cc94ddb2eb
     lines: 1-132
+  - path: packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts
+    sha: 81e323402d0296b3f9bccf48331d172969a6cc38
+    lines: 1-174
   - path: packages/system-worker/src/exportTelemetryBatch/makeOtlpTelemetryBatch.ts
     sha: e8a69cd4eee02c3947eab1b6d9a0ecb054a38db0
     lines: 1-170
@@ -675,26 +678,26 @@ sources:
     sha: 22c848ca9ab0ad2c08eefa12cd11a24e353442c6
     lines: 1-59
   - path: packages/owner-release-worker/src/ServiceVersionRepo/ServiceVersionRepo.ts
-    sha: fea1c5d43b789f6f99007ca43805c449088dd74e
-    lines: 1-335
+    sha: 1ffffca33bf63d60c8dce96c23d3ee42c2901dd9
+    lines: 1-513
   - path: packages/system-worker/src/makeFanoutQueue/makeFanoutQueueStorage.ts
     sha: 935d70087ed6e24790e6edbf8c945bdf685d5c7b
     lines: 1-220
   - path: packages/system-worker/src/makeFanoutQueue/runFanoutDeliveries.ts
-    sha: bcd5d54ad82de6906ce4d94ee010ae280f4deb0f
-    lines: 1-64
+    sha: a4f29c6140a1508cca3f5b393f7931347a796307
+    lines: 1-72
   - path: packages/core/src/contracts/decodeExternalCommandInput.ts
     sha: 6a62f687307ad0f036aba04bb592d22d420dcaf0
     lines: 1-66
   - path: packages/system-worker/src/AggregateChain/aggregateChainDbConfig.ts
-    sha: dd37d7d3f6ec32aa77082df2517b7f52ecdedc48
-    lines: 1-132
+    sha: 7cbad918dc1321d616d91dda96bc250dcdd39505
+    lines: 1-170
   - path: packages/owner-release-worker/src/ServiceVersionRepo/serviceVersionRepoDbConfig.ts
     sha: 036352f89b159efe43028f2bd1d7824095839450
     lines: 1-20
   - path: packages/system-worker/src/AggregateVersionChain/AggregateVersionChain.ts
-    sha: 24e368ae0ad9917aef12f4c7d9ac7beb6f8a7dbc
-    lines: 1-649
+    sha: cedf1d8b3ddf46e252ae4cf1430ce476c0a23b8e
+    lines: 1-659
   - path: packages/system-worker/src/AggregateVersionChain/aggregateVersionChainDbConfig.ts
     sha: 7fc22679187fcc66bb183f2fdfd3e42a4f8603dd
     lines: 1-61
@@ -705,8 +708,8 @@ sources:
     sha: fbe2c24aa298b7064eab6896535685213547200d
     lines: 1-175
   - path: packages/owner-release-worker/src/AggregateVersionRepo/finalizeCommand/finalizeCommandRows.ts
-    sha: c06e980e8961fbb5b8e543a7f486fd69e8de99ee
-    lines: 1-40
+    sha: 420cfc5d012ff3c66e5e2b67fd32c66c7928348d
+    lines: 1-51
   - path: packages/owner-release-worker/src/AggregateVersionRepo/validateCommandIdentity.ts
     sha: 313ef35e625db80ed9e5a589cbe591451dbd616b
     lines: 1-80
@@ -813,14 +816,14 @@ sources:
     sha: 8143391105afe4d9dfcce545423e8caf449091ba
     lines: 65-95
   - path: packages/owner-release-worker/src/ServiceVersionRepo/materializeCommandTx.ts
-    sha: 6b38194ce4f1548d97a371d6c42844aa2a5a3f55
-    lines: 1-55
+    sha: 048d45a381940ac4d56644a747c8f23bed5e96e4
+    lines: 1-78
   - path: packages/owner-release-worker/src/ServiceVersionRepo/utils/executeServiceOccurrence.ts
     sha: b16fa25696e036f0b75099b109e3c401240a4900
     lines: 1-151
   - path: packages/agent-worker/src/runtime/makeAgentNodeRuntime.ts
-    sha: 3cf9aec4f6e2df1df6d794dc10ffd8b28086eff0
-    lines: 1-369
+    sha: 4ed228c5488a869d876bca0f0d023a053d9557f5
+    lines: 1-456
   - path: packages/shapes/src/compileDescriptor.ts
     sha: 8ff4dbb4fb624c8f32d2fd6bcfee9d2ba965ab46
     lines: 1-213
@@ -918,8 +921,8 @@ sources:
     sha: c19213272996d8f07bf79fe53943ddf691f3b8f3
     lines: 1-198
   - path: packages/system-worker/src/ServiceVersionChain/ServiceVersionChain.ts
-    sha: c2fd8d3825e1fc4669de255f2c58c54b82e39c8d
-    lines: 1-901
+    sha: d7676026070fbcbeb178094b79eec5992ad84139
+    lines: 1-835
   - path: packages/system-worker/src/AggregateAgentNodeRepo/aggregateAgentNodeRepoDbConfig.ts
     sha: fd716c6e5bca012cf1eb136089a32491fe42827c
     lines: 1-31
@@ -927,14 +930,14 @@ sources:
     sha: d09f3b359e87b6dcdc4d3a9ea4d4d2c7eb92c0db
     lines: 1-31
   - path: packages/system-worker/src/makeWakeRegistry/makeWakeRegistry.ts
-    sha: b65c2bad741b4150dbcad8b630e3f86a4397349d
-    lines: 1-119
+    sha: 6b700e8fa911155fbf6fef85fce465e333b13fb2
+    lines: 1-46
   - path: packages/system-worker/src/serviceAgentProjection/captureServiceAgentSnapshot.ts
     sha: e85eb27584406e24fe88833a2511ec0ee998b001
     lines: 1-105
   - path: packages/system-worker/src/SystemRepo/initialize/initializeAgentNodes.ts
-    sha: db995a0f6f6e25e8e47eace34c8a0e18295ea681
-    lines: 1-112
+    sha: 95ce5cb86e7024c6824600377ee6a4ead5c1fd3f
+    lines: 1-152
   - path: packages/core/src/agent/getScheduledAggregateAgentReleases.ts
     sha: ab92ed12fccc59bf14dd1c6ef8f9fdc7cd21f00b
     lines: 1-22
@@ -1047,8 +1050,8 @@ sources:
     sha: 8fce4ed6b833ec60927dc9fc229cac6ba0758d61
     lines: 1-47
   - path: packages/system-worker/src/SystemRepo/registerSystemSpec/registerSystemSpecTx.ts
-    sha: 0f5a2cfae7f6429fe0a86551be8b714fbcc05c52
-    lines: 1-105
+    sha: f974af7cf62daa02485deac933d46354b307de2a
+    lines: 1-155
   - path: packages/system-worker/src/SystemRepo/requireAcceptedSystemSpec.ts
     sha: 77081553f759f154cd0ba8d57a6c6fe246b4f883
     lines: 1-32
@@ -1059,19 +1062,19 @@ sources:
     sha: 7d3254f8174e50df89f47123e8ea2be11efdcb02
     lines: 19-86
   - path: packages/owner-release-worker/src/ServiceVersionRepo/replayCommands/replayCommand.ts
-    sha: 35704d923abb9638dde45df8a9f349b856644e20
+    sha: defaa162bb2501c0bdbb0fcdfbffe8e21738f7f4
     lines: 42-157
   - path: packages/owner-release-worker/src/ServiceVersionRepo/validateCommandIdentity.ts
     sha: ff8f9a3889532431ac8fee46756afd7edbcac080
     lines: 27-53
   - path: packages/owner-release-worker/src/AggregateVersionRepo/initializeAggregatePredecessor.ts
-    sha: 773e85f81543c5d58fa4713120713c88cffe33ac
-    lines: 1-158
+    sha: 28a5245b5771f8d5d6bc8c974d79cfeda6c6201e
+    lines: 1-164
   - path: packages/owner-release-worker/src/AggregateVersionRepo/readEvaluatedCommand/findEvaluatedCommand.ts
     sha: def8cdddf566dc3586c605a015a69df8210e7b76
     lines: 41-73
   - path: packages/owner-release-worker/src/AggregateVersionRepo/replayCommands/replayCommand.ts
-    sha: 984eeffa07d5176110219ed8672818da673aee16
+    sha: 913af58b767c7830faa0c82ac6566c659e020de9
     lines: 48-169
   - path: packages/system-worker/src/AggregateVersionRepo/utils/retainEvaluatedCommandTx.ts
     sha: 3733c9296b3cd11cf15d6138901b0c3977dcf0c4
@@ -1113,8 +1116,8 @@ sources:
     sha: 8775ec91ccb2c4ec4616ed1c1a4588dc28ae3322
     lines: 10-32
   - path: packages/system-worker/src/SystemRepo/preflightAcceptedSystemSpec.ts
-    sha: 6bde6bbc1fdaff02dd45ac36887a48e544b6c4b5
-    lines: 1-112
+    sha: 5662fd8a3d2c12a18aa4046234832ddcf5e90426
+    lines: 1-127
   - path: packages/system-worker/src/AggregateActorVersionChain/aggregateActorVersionChainMigratableDORepoConfig.ts
     sha: 7ba6015c936c24c6a993eb7f31d859c07ae11bcc
     lines: 7-12
@@ -1125,8 +1128,8 @@ sources:
     sha: 8de8599fb359bb0b259fac7a77cbe967fff9690e
     lines: 1-262
   - path: packages/system-worker/src/externalOperations/invocationRunner.ts
-    sha: 1a2d3839b0a6657835e5c99f9073efc2c0049daf
-    lines: 1-312
+    sha: 417409dc994c138e56ee6fe2bcc70a2e871995f3
+    lines: 1-377
 ---
 
 # Authored System and Static Worker
@@ -1283,12 +1286,12 @@ sequenceDiagram
 5. Invoke the owning activation hook only after schema and bootstrap are durable.
    - [`makeDORepo.ts:285-304`](../../packages/system-worker/src/makeDORepo/makeDORepo.ts#L285-L304) — initializes schema, confirms bootstrap durability and awaits `onRepoStartup`.
 6. Register Aggregate catalogue membership before later activation work.
-   - [`AggregateChain.ts:761-769`](../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L761-L769) — addresses its SystemRepo and awaits `registerAggregate` with its exact Aggregate name and ID.
+   - [`AggregateChain.ts:740-748`](../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L740-L748) — addresses its SystemRepo and awaits `registerAggregate` with its exact Aggregate name and ID.
 7. Commit membership independently of physical Repo registration.
-   - [`SystemRepo.ts:208-228`](../../packages/system-worker/src/SystemRepo/SystemRepo.ts#L208-L228) — validates the identity once and delegates to the typed membership procedure.
+   - [`SystemRepo.ts:1184-1204`](../../packages/system-worker/src/SystemRepo/SystemRepo.ts#L1184-L1204) — validates the identity once and delegates to the typed membership procedure.
    - [`registerAggregate.ts:8-19`](../../packages/system-worker/src/SystemRepo/registerAggregate/registerAggregate.ts#L8-L19) — inserts the name/ID pair idempotently in its own synchronous transaction.
-8. Complete activation after existing recovery holds, release enrollment and queue wakeups.
-   - [`AggregateChain.ts:771-778`](../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L771-L778) — preserves the scheduled-Agent hold and existing activation work after membership succeeds.
+8. Complete activation after Agent initialization recovery and release enrollment are protected.
+   - [`AggregateChain.ts:727-750`](../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L727-L750) — enrolls releases under alarm protection after membership succeeds.
 
 Hash refusal prevents local initialization. Membership refusal propagates from
 activation while physical registration remains committed; the next addressed
@@ -1299,7 +1302,7 @@ AggregateChain's existing Agent initialization recovery handles identities misse
 by SystemRepo's concurrent catalogue scan.
 
 - [`makeDORepo.ts:270-304`](../../packages/system-worker/src/makeDORepo/makeDORepo.ts#L270-L304) — sequences hash-gated registration, local initialization and awaited activation without a cross-Repo transaction.
-- [`AggregateChain.ts:770-772`](../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L770-L772) — retains scheduled-Agent initialization recovery before opening the constructor gate.
+- [`AggregateChain.ts:189-193`](../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L189-L193) — retains scheduled-Agent initialization recovery before opening the constructor gate.
 
 Version-owned Repos still require their exact executable release and Actor/Agent view. Removing scoped selectors does not restore retired declarations from portable JSON. Aggregate and Service Agent Version Chains validate the enclosing Agent declaration while resolving their database configuration. Agent Node removal retains its existing delivery/drain behavior.
 
@@ -1333,7 +1336,7 @@ finalized commands from `AggregateChain`.
 - [`initializeAggregatePredecessor.ts:127-157`](../../packages/owner-release-worker/src/AggregateVersionRepo/initializeAggregatePredecessor.ts#L127-L157) — installs branch resources and verifies inherited history before acknowledging the final checkpoint.
 - [`initializeAggregatePredecessor.ts:71-103`](../../packages/owner-release-worker/src/AggregateVersionRepo/initializeAggregatePredecessor.ts#L71-L103) — bounds rebuild pages by the enrolled position and publishes each replayed page.
 - [`validateReleaseRegistries.ts:26-71`](../../packages/core/src/system/make/makeSystem/validateReleaseRegistries.ts#L26-L71) — requires the exact registered earlier Aggregate predecessor.
-- [`onRepoStartup.ts:40-59`](../../packages/system-worker/src/AggregateChain/onRepoStartup/onRepoStartup.ts#L40-L59) — records the branch compaction floor or rebuild watermark for each newly enrolled release.
+- [`enrollAggregateReleases.ts:39-46`](../../packages/system-worker/src/AggregateChain/enrollAggregateReleases/enrollAggregateReleases.ts#L39-L46) — enrolls each release using the current command progress before compacting retained history.
 - [`compactAggregateHistory.ts:23-53`](../../packages/system-worker/src/AggregateChain/compactAggregateHistory.ts#L23-L53) — bounds deletion by finalized progress, durable publication, and release delivery obligations.
 
 A Service registry entry contains its releases. `ServiceChain` retains admitted commands. Recorded System and Agent producer checkpoints preserve retry progress.
@@ -1344,13 +1347,14 @@ for the runtime sequence.
 
 - [`preflightAcceptedSystemSpec.ts:25-50`](../../packages/system-worker/src/SystemRepo/preflightAcceptedSystemSpec.ts#L25-L50) — checks each retained snapshot against the current codec and recomputes its hash before the candidate can change storage.
 
-Generic Worker factories require the composition root's execution policies: `makeMigratableDORepo` and `makeFanoutQueue` require `runInvocation` and `encodeRpcOutcome`; `makeOutboxQueue` requires `runInvocation`; both subscriber factories require `encodeRpcOutcome`. The generic factories retain no default Worker runtime or application-config import. Recovery registration receives the plain drain Effect because Repo recovery dispatch already owns capture/runtime. Direct background drain entry invokes the supplied policy once, preserving the original Cause and receiver acknowledgement.
+The composition root supplies `runInvocation` and `encodeRpcOutcome` to the
+Repo and fanout factories. Each Repo registers local pending-work checks and
+launch functions. A drain owns one invocation for its lifetime, whether started
+by the Repo alarm or by a caller waiting for a specific prefix.
 
-- [`makeDORepo.ts:103-106`](../../packages/system-worker/src/makeDORepo/makeDORepo.ts#L103-L106) — requires both injected policies alongside the existing managed runtime.
-- [`makeDORepo.ts:339-350`](../../packages/system-worker/src/makeDORepo/makeDORepo.ts#L339-L350) — wraps recovery once and encodes the ready RPC at its boundary.
-- [`makeFanoutQueue.ts:132-133`](../../packages/system-worker/src/makeFanoutQueue/makeFanoutQueue.ts#L132-L133) — requires both fanout queue policies.
-- [`makeFanoutQueue.ts:346-353`](../../packages/system-worker/src/makeFanoutQueue/makeFanoutQueue.ts#L346-L353) — registers plain recovery drain and applies `runInvocation` only at direct background entry.
-- [`makeOutboxQueue.ts:309-320`](../../packages/system-worker/src/makeOutboxQueue/makeOutboxQueue.ts#L309-L320) — registers its plain drain and applies the supplied invocation policy when `wake` starts background delivery.
+- [`makeDORepo.ts:293-303`](../../packages/system-worker/src/makeDORepo/makeDORepo.ts#L293-L303) — binds the Repo alarm to the configured runtime and `ctx.waitUntil`.
+- [`makeFanoutQueue.ts:248-272`](../../packages/system-worker/src/makeFanoutQueue/makeFanoutQueue.ts#L248-L272) — supplies the subscriber cursor check and bounded delivery procedure.
+- [`makeOutboxQueue.ts:283-293`](../../packages/system-worker/src/makeOutboxQueue/makeOutboxQueue.ts#L283-L293) — binds the pending row check and the outbox delivery operation.
 - [`makeFanoutSubscriber.ts:101-105`](../../packages/system-worker/src/makeFanoutSubscriber/makeFanoutSubscriber.ts#L101-L105) — requires its boundary encoder.
 - [`makeOutboxSubscriber.ts:49-52`](../../packages/system-worker/src/makeOutboxSubscriber/makeOutboxSubscriber.ts#L49-L52) — requires the corresponding outbox subscriber encoder.
 
@@ -1420,9 +1424,8 @@ uses `.catchup()` rather than enrolling again. A local materializationHead above
 the finalized source prefix succeeds unchanged after a lost original reply.
 
 The Aggregate sequence below shows the shared lifecycle. Each VersionRepo replay
-receiver acquires its publication queue's producer lease before producing pending
-rows. Activation explicitly wakes publication on exit, including when the captured
-prefix has no new rows. AggregateVersionRepo waits for publication through the last index of each replayed page before returning it to the subscriber. Failed later
+receiver arms the Repo alarm before committing pending publication rows.
+ServiceVersionRepo waits for publication on pushed replay. AggregateVersionRepo waits for publication through the last index of each replayed page before returning it to the subscriber. Failed later
 pages preserve previously committed command rows for restart; a fixed prefix bounds
 followed history rather than total startup duration.
 
@@ -1445,7 +1448,6 @@ sequenceDiagram
   end
   FanoutSubscriber-->>catchupMaterialization: fixed finalized prefix committed
   catchupMaterialization-->>AggregateVersionRepo: local replay complete
-  AggregateVersionRepo->>AggregateVersionRepo: #aggregateVersionChainOutbox.wake() on exit
   AggregateVersionRepo-->>makeDORepo: activation complete
 ```
 
@@ -1454,8 +1456,8 @@ sequenceDiagram
 1. Invoke and await the concrete owner activation after durable schema and optional bootstrap.
    - [`makeDORepo.ts:289-304`](../../packages/system-worker/src/makeDORepo/makeDORepo.ts#L289-L304) — confirms bootstrap writes before awaiting `this.onRepoStartup()` inside constructor startup.
 2. Enter the owner's named local materialization procedure.
-   - [`AggregateVersionRepo.ts:296-329`](../../packages/owner-release-worker/src/AggregateVersionRepo/AggregateVersionRepo.ts#L296-L329) — initializes a declared predecessor, calls `catchupMaterialization` and registers publication wake on exit.
-   - [`ServiceVersionRepo.ts:110-114`](../../packages/owner-release-worker/src/ServiceVersionRepo/ServiceVersionRepo.ts#L110-L114) — enters the corresponding Service catch-up with its own publication finalizer.
+   - [`AggregateVersionRepo.ts:362-390`](../../packages/owner-release-worker/src/AggregateVersionRepo/AggregateVersionRepo.ts#L362-L390) — initializes a declared predecessor and calls `catchupMaterialization`.
+   - [`ServiceVersionRepo.ts:185-189`](../../packages/owner-release-worker/src/ServiceVersionRepo/ServiceVersionRepo.ts#L185-L189) — awaits Service branch initialization before catch-up.
 3. Call the existing source-bound replay subscriber's `catchup()` without new enrollment or a public progress RPC.
    - [`catchupMaterialization.ts:13-16`](../../packages/owner-release-worker/src/AggregateVersionRepo/catchupMaterialization/catchupMaterialization.ts#L13-L16) — obtains the Aggregate subscriber and awaits its catch-up envelope.
    - [`catchupMaterialization.ts:12-15`](../../packages/owner-release-worker/src/ServiceVersionRepo/catchupMaterialization/catchupMaterialization.ts#L12-L15) — invokes the separate Service finalized-prefix catch-up path.
@@ -1468,10 +1470,10 @@ sequenceDiagram
    - [`replayCommand.ts:42-47`](../../packages/owner-release-worker/src/ServiceVersionRepo/replayCommands/replayCommand.ts#L42-L47) — rejects pending Service commands and invokes identity validation against ServiceChain for pushed rows.
    - [`validateCommandIdentity.ts:27-53`](../../packages/owner-release-worker/src/ServiceVersionRepo/validateCommandIdentity.ts#L27-L53) — uses the admitted row from a pulled page directly. For a push it obtains the row at the delivered index through the hosted replay RPC or the bound replay queue.
 6. Commit replay resources, checkpoint and evaluated output. AggregateVersionRepo then publishes through the page’s last index.
-   - [`AggregateVersionRepo.ts:249-277`](../../packages/owner-release-worker/src/AggregateVersionRepo/AggregateVersionRepo.ts#L249-L277) — holds the producer lease through replay, wakes publication on exit from replay and drains pending publication through the page’s last Aggregate index before returning.
+   - [`AggregateVersionRepo.ts:322-341`](../../packages/owner-release-worker/src/AggregateVersionRepo/AggregateVersionRepo.ts#L322-L341) — arms recovery before replay commits and drains pending publication through the page’s last Aggregate index before returning.
    - [`replayCommand.ts:149-169`](../../packages/owner-release-worker/src/AggregateVersionRepo/replayCommands/replayCommand.ts#L149-L169) — runs the synchronous materialization transaction under the execution permit, then validates committed identity or recovers a concurrent commit.
    - [`retainEvaluatedCommandTx.ts:19-44`](../../packages/system-worker/src/AggregateVersionRepo/utils/retainEvaluatedCommandTx.ts#L19-L44) — inserts complete pending output and advances the materialization head within that resource transaction.
-   - [`ServiceVersionRepo.ts:225-243`](../../packages/owner-release-worker/src/ServiceVersionRepo/ServiceVersionRepo.ts#L225-L243) — protects Service replay with its own producer lease, bound history services and publication wake.
+   - [`ServiceVersionRepo.ts:309-326`](../../packages/owner-release-worker/src/ServiceVersionRepo/ServiceVersionRepo.ts#L309-L326) — arms the Repo alarm before committing Service replay with pending publication.
    - [`replayCommand.ts:138-157`](../../packages/owner-release-worker/src/ServiceVersionRepo/replayCommands/replayCommand.ts#L138-L157) — commits Service replay under the execution permit and compares the saved result with the delivered command, including a result recovered after a concurrent commit.
 7. Return from the owner’s replay Effect and read its durable cursor before requesting another page.
    - [`runFanoutCatchup.ts:89-100`](../../packages/system-worker/src/makeFanoutSubscriber/runFanoutCatchup.ts#L89-L100) — requires newly committed progress before requesting another page and fails a nonadvancing receiver.
@@ -1480,13 +1482,10 @@ sequenceDiagram
    - [`runFanoutCatchup.ts:101-104`](../../packages/system-worker/src/makeFanoutSubscriber/runFanoutCatchup.ts#L101-L104) — releases the acquired queue capability on pass exit.
 9. Propagate the catch-up envelope to owner activation without converting a failed replay into readiness.
    - [`catchupMaterialization.ts:14-16`](../../packages/owner-release-worker/src/AggregateVersionRepo/catchupMaterialization/catchupMaterialization.ts#L14-L16) — consumes the subscriber result through `readRpcEnvelope` before the materialization Effect returns.
-10. Run the activation publication finalizer, including when replay produced no rows.
-    - [`AggregateVersionRepo.ts:324-329`](../../packages/owner-release-worker/src/AggregateVersionRepo/AggregateVersionRepo.ts#L324-L329) — executes `aggregateVersionChainOutbox.wake()` on activation exit without awaiting delivery acknowledgement.
-    - [`ServiceVersionRepo.ts:110-113`](../../packages/owner-release-worker/src/ServiceVersionRepo/ServiceVersionRepo.ts#L110-L113) — explicitly wakes Service publication on the same exit boundary.
-11. Finish the constructor gate after the complete activation Effect; outgoing delivery remains independently recoverable.
+10. Finish the constructor gate after the complete activation Effect; outgoing delivery remains independently recoverable.
     - [`makeDORepo.ts:304-308`](../../packages/system-worker/src/makeDORepo/makeDORepo.ts#L304-L308) — awaits the supplied runtime/invocation startup before `blockConcurrencyWhile` resolves.
 
-AggregateChain and ServiceChain resume dispatch of their unacknowledged assignments on activation. AggregateVersionRepo and ServiceVersionRepo recover running invocations and stored continuations.
+The AggregateChain and ServiceChain recovery alarms resume dispatch of unacknowledged assignments. AggregateVersionRepo and ServiceVersionRepo recover running invocations and stored continuations.
 
 - [Ordered assignment delivery](../../packages/system-worker/src/externalOperations/makeInvocationDispatch.ts)
 - [Per-ID invocation recovery](../../packages/system-worker/src/externalOperations/invocationRunner.ts)
@@ -1512,26 +1511,26 @@ Fanout catch-up invokes `runFanoutCatchup` directly. Subscription invokes `subsc
 
 Concrete Repos attach RecoveryRegistry and WakeRegistry to `makeDORepo` before constructing their dependent queues. RecoveryRegistry protects pending delivery. WakeRegistry supplies durable Agent deadlines and frozen Agent command delivery. Registration remains inert. The base Repo reconciles both sources on the same physical alarm and dispatches their operations through its configured runtime.
 
-- [`makeDORepo.ts:339-350`](../../packages/system-worker/src/makeDORepo/makeDORepo.ts#L339-L350) — chooses inherited alarm or concrete hook without constructing a registry.
+- [`makeDORepo.ts:430-447`](../../packages/system-worker/src/makeDORepo/makeDORepo.ts#L430-L447) — runs the physical alarm through the configured runtime and exposes the startup acknowledgement.
 
-[RepoLifecycle](./server/RepoLifecycle.md#explicit-alarm-ownership) owns construction and alarm dispatch. [DeliveryAndRecovery](./server/DeliveryAndRecovery.md#independent-failures-and-durable-recovery) owns producer leases, durable recovery holds, fixed-boundary drains and external request uncertainty. [AgentExecution](./server/AgentExecution.md#rebinding-removal-and-recovery) owns durable deadline readers, one-shot wake attempts and watchdog reconciliation. These procedures do not change canonical command admission/execution ownership.
+[RepoLifecycle](./server/RepoLifecycle.md#explicit-alarm-ownership) owns construction and alarm dispatch. [DeliveryAndRecovery](./server/DeliveryAndRecovery.md#independent-failures-and-durable-recovery) owns alarm protection, fixed-boundary drains and external request uncertainty. [AgentExecution](./server/AgentExecution.md#initialization-and-replacement) owns durable deadline readers, one-shot wake attempts and watchdog reconciliation. These procedures do not change canonical command admission/execution ownership.
 
 ## Authored replay release membership
 
-AggregateChain retains `replaySubscribers(aggregateVersion, acknowledgedAggregateIndex)`; ServiceChain retains `replaySubscribers(serviceVersion, acknowledgedServiceIndex)`. The release alone identifies its receiving VersionRepo within the bound Chain; zero is the nonnullable initial acknowledgement. The Chain reconstructs the complete receiver key from its own identity and the receiving release. Authored aggregate or service release membership supplies executable code availability for both enrollment and delivery. Activation holds original and replay recovery before transactionally inserting missing authored releases at zero with conflict-do-nothing. Removed releases retain dormant rows and cursors; returning code resumes that history. The retained command's source release still owns original execution, independently of each receiving release. Other releases replay the finalized admitted prefix without producing external work. Receipt recovery does not make an omitted release executable.
+AggregateChain retains `replaySubscribers(aggregateVersion, acknowledgedAggregateIndex)`; ServiceChain retains `replaySubscribers(serviceVersion, acknowledgedServiceIndex)`. The release alone identifies its receiving VersionRepo within the bound Chain; zero is the nonnullable initial acknowledgement. The Chain reconstructs the complete receiver key from its own identity and the receiving release. Authored aggregate or service release membership supplies executable code availability for both enrollment and delivery. Enrollment arms the Repo alarm before inserting new subscriber rows at zero. The hosted catalog sends an ordered, complete membership request to each affected ServiceChain. Removed releases retain dormant rows and cursors; returning code resumes that history. The retained command's source release still owns original execution, independently of each receiving release. Other releases replay the finalized admitted prefix without producing external work. Recovery respects the same release membership.
 
-- [`onRepoStartup.ts:17-38`](../../packages/system-worker/src/AggregateChain/onRepoStartup/onRepoStartup.ts#L17-L38) — holds original/replay recovery and inserts authored releases at zero with on-conflict preservation of existing acknowledgements.
-- [`AggregateChain.ts:273-290`](../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L273-L290) — binds the release/cursor columns, reconstructs receiving keys from Chain context and supplies the authored availability list.
-- [`serviceChainDbConfig.ts:78-84`](../../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts#L78-L84) — declares only the receiving service release and its nonnullable acknowledgement.
-- [`onRepoStartup.ts:18-39`](../../packages/system-worker/src/ServiceChain/onRepoStartup/onRepoStartup.ts#L18-L39) — holds both recovery alarms before atomically inserting missing authored service releases without changing retained cursors.
-- [`ServiceChain.ts:114-127`](../../packages/system-worker/src/ServiceChain/ServiceChain.ts#L114-L127) — binds service release identity and acknowledgement, reconstructs owner-qualified receiving keys and supplies the same authored release set to enrollment and dispatch.
+- [`enrollAggregateReleases.ts:20-61`](../../packages/system-worker/src/AggregateChain/enrollAggregateReleases/enrollAggregateReleases.ts#L20-L61) — arms recovery before enrolling authored releases against the stored command progress.
+- [`AggregateChain.ts:282-322`](../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L282-L322) — binds the release/cursor columns, reconstructs receiving keys from Chain context and supplies the authored availability list.
+- [`serviceChainDbConfig.ts:163-174`](../../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts#L163-L174) — stores release membership, the initialization boundary, branch floor and acknowledgement.
+- [`enrollServiceReleases.ts`](../../packages/system-worker/src/ServiceChain/enrollServiceReleases/enrollServiceReleases.ts) — atomically updates listed releases without changing retained cursors.
+- [`ServiceChain.ts:319-344`](../../packages/system-worker/src/ServiceChain/ServiceChain.ts#L319-L344) — selects listed releases after the pending branch floor clears.
 
 ## Recovery and inspection
 
 Original outboxes, finalized-prefix replay and canonical result fanout each recover from their actual durable source and subscriber cursor. Each fanout drain fixes one source tip, so ongoing production cannot extend the pass. Missing history for a selected lagging recipient fails its attempt and retains recovery. Fanout recipient errors and defects settle independently, preserve acknowledgement and exclude the recipient only for that drain; later durable alarms retry backlog without stored suspension or manual resume. Source-wide failures and interruption preserve their complete Causes and recovery. The recovery registry coordinates wake-ups; authored aggregate or service release membership determines receiving code availability. Aggregate and Service result recovery use complete pending Aggregate or Service evaluated commands, or permanent VersionChain history, without reevaluation. Command-specific waits remain; public flush/progress controls are absent. Aggregate and Service projection Repos commit resources/progress/pending publication together; separate Chains commit projected history before broadcasting and isolate connection failures afterward. SystemApi inspection accepts registered table names instead of arbitrary SQL. Application diagnostics use local capture and optional OTLP, without diagnostic SQL or a provider-query API.
 
 - [`runFanoutDeliveries.ts:19-55`](../../packages/system-worker/src/makeFanoutQueue/runFanoutDeliveries.ts#L19-L55) — fixes one source tip, captures every child Exit and combines recipient Causes after independent settlement.
-- [`makeFanoutQueue.ts:301-343`](../../packages/system-worker/src/makeFanoutQueue/makeFanoutQueue.ts#L301-L343) — unsuccessful drains renew a durable alarm; settled drains release only with no active producer or changed revision.
+- [`makeDeliveryDrain.ts`](../../packages/system-worker/src/makeRecoveryRegistry/makeDeliveryDrain.ts) — a single drain resolves each waiter at its own acknowledged prefix. An unsuccessful drain retains the retry deadline while durable work keeps the alarm armed.
 
 [Plan 222](../archive/plans/222-plan-remove-system-log-repo-and-admission-audit.md) removes SystemLogRepo and retires its permanent admission-attempt audit guarantee under [ADR 017](../adrs/017-admission-without-durable-audit.md). Admission has no durable audit prerequisite or replacement SQL owner. Optional, sampled diagnostics do not promise complete or permanent audit history. Existing storage/deployment transitions require the normal empty-storage cutover; this source change performs no deployed data deletion or reset. Scoped verification completed on 2026-10-23: public Aggregate/Service admission and authorization, diagnostic failure containment, seventeen-kind configuration generation and representative native/PartyServer registration pass within the 101-test System Worker suite. These local proofs do not establish network RPC transport or deployed activation. Plan 143 retains its separate hosted-provider arrival/indexing obligation.
 
@@ -1616,7 +1615,7 @@ release the admission claim before that invocation offers diagnostics for export
 
 - [`runWorkerInvocation.ts:54-69`](../../packages/system-worker/src/runWorkerInvocation/runWorkerInvocation.ts#L54-L69) — captures the Repo program, reports its own root and observes failures escaping envelope construction.
 - [`makeDORepo.ts:306-323`](../../packages/system-worker/src/makeDORepo/makeDORepo.ts#L306-L323) — captures owner startup through the injected invocation procedure and throws a native `Error` containing the formatted failed Cause at the activation gate. This prevents Workerd from replacing a plain encoded failure with `#<Object>`.
-- [`makeDORepo.ts:339-350`](../../packages/system-worker/src/makeDORepo/makeDORepo.ts#L339-L350) — delegates the inherited/concrete alarm hook and uses the injected encoder for readiness.
+- [`makeDORepo.ts:430-447`](../../packages/system-worker/src/makeDORepo/makeDORepo.ts#L430-L447) — delegates the inherited/concrete alarm hook and uses the injected encoder for readiness.
 - [`AggregateActorVersionChain.ts:117-123`](../../packages/system-worker/src/AggregateActorVersionChain/AggregateActorVersionChain.ts#L117-L123) — gives each incoming actor socket message one owning invocation.
 - [`admitAggregateSocketCommand.ts:47-86`](../../packages/system-worker/src/aggregateSessionChain/onMessage/admitAggregateSocketCommand.ts#L47-L86) — sends the admission outcome and releases its synchronous claim before returning to the outer exporter.
 
@@ -1627,15 +1626,12 @@ Readable native failure diagnostics use the System Worker-local `reportWorkerFai
 - [`runWorkerInvocation.ts:54-69`](../../packages/system-worker/src/runWorkerInvocation/runWorkerInvocation.ts#L54-L69) — observes envelope-construction defects inside the existing mask before pending interruption resumes; resolved `Failure` results remain values.
 - [`makeDORepo.ts:246-261`](../../packages/system-worker/src/makeDORepo/makeDORepo.ts#L246-L261) — reports the final synchronous initialization Exit after `runSynchronousExit` before preserving the original constructor throw/value behavior; no asynchronous exporter runs there.
 
-Detached outbox/fanout drains retain the complete drain-plus-export Promise
-through the owning Repo's background hook. Drains already run by an owning
-alarm reuse that capture instead of opening another collector. This lifetime
-wiring is independent of a provider's indexing or retention.
+The Repo retains the complete delivery and telemetry export Promise through
+`ctx.waitUntil`. This keeps the drain independent of the alarm invocation
+and any caller that stops waiting after its prefix commits.
 
-- [`AggregateChain.ts:322-330`](../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L322-L330) — supplies the shared runtime, invocation procedure and ctx.waitUntil background hook to its outbox.
-- [`makeOutboxQueue.ts:316-327`](../../packages/system-worker/src/makeOutboxQueue/makeOutboxQueue.ts#L316-L327) — passes the complete detached delivery invocation to the host retention hook.
-- [`makeOutboxQueue.ts:307-313`](../../packages/system-worker/src/makeOutboxQueue/makeOutboxQueue.ts#L307-L313) — leaves configured alarm drains inside the alarm's existing invocation.
-- [`makeFanoutQueue.ts:351-366`](../../packages/system-worker/src/makeFanoutQueue/makeFanoutQueue.ts#L351-L366) — retains its complete drain invocation and returns the original Promise to awaiting callers.
+- [`AggregateChain.ts:348-355`](../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L348-L355) — supplies the configured runtime and background hook to the original command outbox.
+- [`makeDeliveryDrain.ts:80-106`](../../packages/system-worker/src/makeRecoveryRegistry/makeDeliveryDrain.ts#L80-L106) — retains the running invocation and detaches a cancelled caller.
 
 Effect owns named function spans and failure stacks. Production and ordinary
 tests do not automatically snapshot function arguments or results. Diagnostic
@@ -1941,17 +1937,12 @@ The [delivery and recovery workflow](server/DeliveryAndRecovery.md) describes
 ordered enqueue, independent completion, exact redelivery after compaction,
 verified conflicts and recovery at each durable boundary.
 
-Original delivery retains its alarm through acknowledgement and completion.
-AggregateChain and ServiceChain completion hooks acquire the scoped replay
-`producerLease`, arm external recovery and explicitly wake replay on exit before
-original recovery can release. The revision prevents an older drain with a
-pre-finalization tip from clearing recovery before the queued replay pass starts.
-A restarted original drain repeats that hook even when every admitted command has a retained
-`outcome`, preserving a wake lost after acknowledgement commit. Before appending the external continuation, the Chain acquires the original
-execution queue’s producer lease. It wakes that queue after the transaction,
-including when the continuation arrived before enqueue acknowledgement.
+Both Chains commit original `outcome` retention and pending work under
+`commitWithRecovery`. The alarm reads durable replay cursors and assignment
+progress independently. Continuation admission arms the same Repo alarm
+before adding the child, including when enqueue acknowledgement is still pending.
 
-- [`AggregateChain.admitExternalContinuation`](../../packages/system-worker/src/AggregateChain/admitExternalContinuation.ts#L135-L140) — holds the producer lease around admission and wakes original Aggregate execution.
+- [`AggregateChain.admitExternalContinuation`](../../packages/system-worker/src/AggregateChain/admitExternalContinuation.ts#L135-L140) — arms recovery before continuation admission.
 - [`ServiceChain.admitExternalContinuation`](../../packages/system-worker/src/ServiceChain/admitExternalContinuation.ts#L133-L138) — applies the corresponding Service execution handoff.
 
 Changing an actor's database requires rebuilding its selections against that definition. Selections have no independent identity or version; the actor version locks their compiled SQL and parameter bindings along with selected model declarations.
@@ -2196,7 +2187,7 @@ Node view capture validates full owned input, known coordinates and compact fina
 - [`ServiceNode.ts:159-206`](../../packages/core/src/ServiceNode/ServiceNode.ts#L159-L206) — requires schema 22 for nonempty Service Node storage and stamps fresh storage at that version.
 - [`openPersistentAggregateReplica.ts:66-102`](../../packages/native/src/openPersistentAggregateReplica.ts#L66-L102) — refuses unsupported nonempty Native replica storage before provisioning and stamps fresh storage at schema 11.
 
-Worker entrypoints provide the framework runtime and select each release's Layer for its authored callbacks. Materializers evaluate each command inside a scoped native business savepoint, then classify its complete Cause after rollback. Aggregate finalization atomically retains resources, materialization head and one complete pending `IEvaluatedAggregateCommand`; its original reply returns that same value for synchronous AggregateChain outcome retention. ServiceVersionRepo has the corresponding resource/checkpoint/pending publication commit and exact returned original outcome; ServiceVersionChain retains complete output in commands. External-emission preparation belongs inside that savepoint. Admission acquires outbox holds and external provenance before its complete synchronous preparation/retention phase. Aggregate projection Repos apply operations, compute selected deltas and retain progress plus complete pending publication atomically. Their separate Chains retain immutable selected output and sockets. Snapshot capture fixes resources/checkpoint N locally before exact publication/private-prefix recovery outside SQL. ServiceActorVersionRepo owns the corresponding selected application and captured-N publication/private-prefix recovery through ServiceActorVersionChain.
+Worker entrypoints provide the framework runtime and select each release's Layer for its authored callbacks. Materializers evaluate each command inside a scoped native business savepoint, then classify its complete Cause after rollback. Aggregate finalization atomically retains resources, materialization head and one complete pending `IEvaluatedAggregateCommand`; its original reply returns that same value for synchronous AggregateChain outcome retention. ServiceVersionRepo has the corresponding resource/checkpoint/pending publication commit and exact returned original outcome; ServiceVersionChain retains complete output in commands. External-emission preparation belongs inside that savepoint. Admission verifies external provenance and arms recovery before its complete synchronous preparation/retention phase. Aggregate projection Repos apply operations, compute selected deltas and retain progress plus complete pending publication atomically. Their separate Chains retain immutable selected output and sockets. Snapshot capture fixes resources/checkpoint N locally before exact publication/private-prefix recovery outside SQL. ServiceActorVersionRepo owns the corresponding selected application and captured-N publication/private-prefix recovery through ServiceActorVersionChain.
 
 Server and tab programs and their dependencies must reach a synchronous exit; standalone worker evaluation awaits SQLite reads through its asynchronous interpreter. Named recording methods return void Effects after constructing validated deferred descriptions; programs return only their domain result, and guards and reads remain Effects. Domain failures retain the normal failed command outcome; suspended work is interrupted and flushed before rollback so it cannot resume. Session staging constructs, evaluates, and commits one command without an asynchronous gap. AVR and SVR evaluate and commit each command in its owning transaction before starting the next program. AVR atomically commits owned operations and complete pending publication. Programs observe state before their emitted operations apply.
 
@@ -3104,8 +3095,8 @@ verification separately from Plan 214's historical results.
 
 Plan 215 removes only ServiceVersionChain's physical actor fanout copy and unused
 shared fanout-copy hooks. Complete commands directly supply bounded delivery and
-catch-up; subscriber cursors, exact source/privacy checks, receiving transactions,
-producer leases and alarms retain their responsibilities. No fanout payload backfill or
+catch-up. Subscriber cursors, exact source/privacy checks, receiving transactions
+and alarm recovery retain their responsibilities. No fanout payload backfill or
 per-subscriber payload-pruning machinery remains. Archive acknowledgement now permits
 physical command relocation while archive-backed readers preserve the same logical
 history; see [Version Chain Archives](./server/VersionChainArchives.md). Empty affected ServiceVersionChain storage is required. [Plan 215](../archive/plans/215-plan-service-commands-backed-actor-fanout.md) completed

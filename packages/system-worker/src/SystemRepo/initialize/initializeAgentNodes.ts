@@ -12,7 +12,7 @@ import type { IRecoveryRegistry } from '../../makeRecoveryRegistry/makeRecoveryR
 import { getServiceAgentNodeRepo } from '../../ServiceAgentNodeRepo/getServiceAgentNodeRepo.js';
 import {
   installationPrefix,
-  type IAgentInstallation,
+  type IPendingAgentInstallation,
 } from '../registerSystemSpec/recordAgentInstallations.js';
 import { requireCurrentSystemSpec } from '../requireAcceptedSystemSpec.js';
 import type { systemRepoDbConfig } from '../systemRepoDbConfig.js';
@@ -72,7 +72,7 @@ export const initializeAgentNodes = Effect.fn(
   systemId: string;
   db: IDb<typeof systemRepoDbConfig>;
   kv: DurableObjectStorage['kv'];
-  recoveryRegistry: Pick<IRecoveryRegistry, 'hold'>;
+  recoveryRegistry: Pick<IRecoveryRegistry, 'commitWithRecovery'>;
   retryFailed?: boolean;
   system: ISystemSpec;
 }) {
@@ -86,12 +86,12 @@ export const initializeAgentNodes = Effect.fn(
   } = props;
   const checkCurrentSelection = requireCurrentSystemSpec(db, system.hash);
   yield* checkCurrentSelection;
-  const pending = Array.from(
-    kv.list<IAgentInstallation>({ prefix: installationPrefix }),
+  const pending = new Map(
+    kv.list<IPendingAgentInstallation>({ prefix: installationPrefix }),
   );
   const errors = yield* Effect.forEach(
     pending,
-    ([key, installation]) =>
+    ([key, { retryFailed: requested, ...installation }]) =>
       Effect.gen(function* () {
         const { agentName, agentVersion } = installation;
         const service = 'serviceName' in installation;
@@ -117,24 +117,24 @@ export const initializeAgentNodes = Effect.fn(
         const error = yield* initializeNode({
           getRepo: node,
           binding,
-          retryFailed,
+          retryFailed: retryFailed || requested === true,
           checkCurrentSelection,
         });
         if (error !== null) return `${JSON.stringify(installation)}: ${error}`;
-        yield* checkCurrentSelection;
-        const retireSubscriptions = db.transaction(tx => {
-          const retired = acknowledgeAgentRetirements(
-            tx,
-            installation,
-            agentVersion - 1,
-            kv,
-          );
-          kv.delete(key);
-          return retired;
-        });
-        if (retireSubscriptions) {
-          yield* recoveryRegistry.hold('retireAgentSubscriptions');
-        }
+        yield* checkCurrentSelection.pipe(
+          Effect.map(() =>
+            db.transaction(tx => {
+              acknowledgeAgentRetirements(
+                tx,
+                installation,
+                agentVersion - 1,
+                kv,
+              );
+              kv.delete(key);
+            }),
+          ),
+          recoveryRegistry.commitWithRecovery,
+        );
         return null;
       }).pipe(Effect.exit),
     { concurrency: 8 },
@@ -144,5 +144,9 @@ export const initializeAgentNodes = Effect.fn(
     if (Exit.isFailure(result)) return yield* Effect.failCause(result.cause);
     if (result.value !== null) failures.push(result.value);
   }
-  return failures;
+  // An equal registration can enqueue a later Aggregate while these RPCs are in flight.
+  const covered = Array.from(kv.list({ prefix: installationPrefix })).every(
+    ([key]) => pending.has(key),
+  );
+  return { failures, covered };
 });

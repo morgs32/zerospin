@@ -26,6 +26,9 @@ export const initializeAggregatePredecessor = Effect.fn(
     key: Parameters<typeof replayCommand>[0]['key'];
     aggregateRelease: IAnyAggregateRelease;
     execution: Parameters<typeof replayCommand>[0]['execution'];
+    commitWithRecovery: Parameters<
+      typeof replayCommand
+    >[0]['commitWithRecovery'];
     prepareReplayPayload: Parameters<
       typeof replayCommand
     >[0]['prepareReplayPayload'];
@@ -34,8 +37,10 @@ export const initializeAggregatePredecessor = Effect.fn(
     const {
       db,
       key,
+      storage,
       aggregateRelease,
       execution,
+      commitWithRecovery,
       prepareReplayPayload,
       publishThrough,
     } = props;
@@ -49,7 +54,7 @@ export const initializeAggregatePredecessor = Effect.fn(
       return yield* importAggregateBranch({
         db,
         progress: branchProgress,
-        storage: props.storage,
+        storage,
         key,
         release: aggregateRelease,
         source,
@@ -96,6 +101,7 @@ export const initializeAggregatePredecessor = Effect.fn(
         db,
         key,
         execution,
+        commitWithRecovery,
         prepareReplayPayload,
       });
       yield* publishThrough(last.aggregateIndex);

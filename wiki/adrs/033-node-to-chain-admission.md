@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-03
 
-**Status:** Amended 2026-12-05. Implementation, clean-storage verification and the next available alpha release are authorized under [MOR-587](https://linear.app/morganatwork/issue/MOR-587/assign-uuidv7-command-ids-on-first-chain-admission-and-acknowledge).
+**Status:** Amended 2026-12-18 for [MOR-645](https://linear.app/morganatwork/issue/MOR-645/drive-background-delivery-from-one-repo-alarm-and-order-recorded). The earlier [MOR-587](https://linear.app/morganatwork/issue/MOR-587/assign-uuidv7-command-ids-on-first-chain-admission-and-acknowledge) release and reset authorization applies only to that cutover.
 
 ## Release cutover
 
@@ -63,13 +63,19 @@ These decisions replace the Node allocation, retry acknowledgement and final-com
 
 ### Chain-to-Chain admission replies
 
-The source Chain, `sourceIndex` and `operationIndex` identify one recorded operation. Siblings can arrive independently. On first admission, the receiving AggregateChain or ServiceChain commits the operation’s assignment with the admitted command. A matching retry returns the original `{ id, destinationIndex }`, including after compaction. It appends nothing and leaves the receiving Chain’s admission position and last committed UUIDv7 unchanged.
+The source Chain, `sourceIndex` and `operationIndex` identify one recorded operation. The source sends the oldest unresolved position to each destination Chain. A Service or an addressed Aggregate instance has one Chain across its releases. Distinct destinations proceed independently. Positions compare by `sourceIndex` first, then by `operationIndex`. Gaps are expected when intervening operations go elsewhere.
 
-The source checks the acknowledged source position and uses `destinationIndex` to call the addressed release’s `AggregateVersionRepo.awaitEvaluatedCommand({ aggregateIndex })` or `ServiceVersionRepo.awaitEvaluatedCommand({ serviceIndex })`. It checks the evaluated command’s `id` against the returned `id` before recording its `outcome`. [AggregateChain admission](../../packages/system-worker/src/AggregateChain/admitRecordedAggregateCommand.ts) · [ServiceChain admission](../../packages/system-worker/src/ServiceChain/admitRecordedServiceCommand.ts) · [Outcome lookup](../../packages/system-worker/src/commandOperations/admitRecordedCommand.ts)
+Each destination keeps one `recordedCommandCheckpoints` row per source Chain. [AggregateChain admission](../../packages/system-worker/src/AggregateChain/admitRecordedAggregateCommand.ts) and [ServiceChain admission](../../packages/system-worker/src/ServiceChain/admitRecordedServiceCommand.ts) recheck that row inside the synchronous transaction.
 
-The receiving AggregateChain or ServiceChain keeps one `recordedCommandAdmissions` row per admitted source operation for its lifetime. The four fields are `source`, `sourceIndex`, `operationIndex`, and `destinationIndex`. The first three form the unique key. On first admission the Chain appends the command and inserts the mapping in the same transaction. The mapping survives compaction and completion of the source operation because a delayed request can still arrive.
+- A greater position appends the admitted command and saves its `sourceIndex`, `operationIndex` and `destinationIndex` together. Rollback or capacity failure advances neither admission nor the checkpoint.
+- At the same position, even at capacity, [readAggregateCommand](../../packages/system-worker/src/AggregateChain/readAggregateCommand.ts) or [readServiceCommand](../../packages/system-worker/src/ServiceChain/readServiceCommand.ts) reads the command from local or published history outside the transaction. The frozen address, release, command name, contract version and encoded payload string must match exactly. A match recovers the original `id` and `destinationIndex`. A conflict is a refusal. Unavailable history leaves the checkpoint intact for retry.
+- A lower position returns `recorded-command-position-stale` without an assignment. A later checkpoint cannot prove that an earlier operation reached this Chain.
 
-On a retry, `readAggregateCommand` or `readServiceCommand` reads the command at the mapped index from local commands or, after compaction, from published history. The receiving Chain compares the frozen destination address and release, command name, contract version and exact encoded payload string. A match returns the recovered command’s `id` and the mapped `destinationIndex`. A mismatch returns the existing recorded-command conflict. If the command cannot be read, the mapping stays intact and recovery retries the read at that same index. Finding the mapping rules out another append. The published-history read takes place outside the synchronous admission transaction. The source still observes the addressed release’s execution `outcome` separately. [AggregateChain read](../../packages/system-worker/src/AggregateChain/readAggregateCommand.ts) · [ServiceChain read](../../packages/system-worker/src/ServiceChain/readServiceCommand.ts)
+The source [checks the echoed position](../../packages/system-worker/src/commandOperations/admitRecordedCommand.ts) and calls the addressed release’s `AggregateVersionRepo.awaitEvaluatedCommand({ aggregateIndex })` or `ServiceVersionRepo.awaitEvaluatedCommand({ serviceIndex })`. After checking the canonical `id`, [makeCommandDeliveryQueue](../../packages/system-worker/src/commandOperations/makeCommandDeliveryQueue.ts) saves `destinationOutcome` before sending another command to that destination. Otherwise the next admission could overwrite the assignment needed to recover a lost reply. A terminal refusal consumes the unresolved operation without a continuation. Transport uncertainty and capacity leave it pending.
+
+Either result releases the destination. The source chooses the continuation from `outcome.result._tag` independently. It resumes from `destinationOutcome` and any saved `continuationFailure`, appending the child when present and deleting the pending row in one transaction. Rollback retries only that continuation. A retryable failure pauses the affected destination or continuation for one second in the current activation. The Repo alarm drives retries.
+
+The `ordered-recorded-commands-v1` storage layout requires empty affected storage. Read-only preflight rejects a retained catalog using the former unordered assignments before changing durable state.
 
 ### External continuations
 

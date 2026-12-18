@@ -10,6 +10,8 @@
 
 **Aggregate publication supersession:** [ADR 028](028-archive-backed-aggregate-publication.md) replaces the AggregateVersionChain local suffix, Archive subscriber and local publication acknowledgement. The Service and Actor workflows and the physical Archive rules below remain governing.
 
+**Recovery amendment (2026-12-18)** — [MOR-645](https://linear.app/morganatwork/issue/MOR-645) replaces activation-time queue scheduling in decision 6. Physical retention and acknowledgement rules remain in force.
+
 ## Context
 
 AggregateVersionChain and ServiceVersionChain cannot retain an indefinitely growing
@@ -44,8 +46,10 @@ replace the originating release's immutable evaluated output.
    directory or per-publication canonical-input RPC.
 6. Bound the unarchived suffix and reject new publication retryably when it is
    full. VersionRepo retains its complete pending publication for recovery without
-   reevaluation. Preserve projection recovery holds during cold activation before
-   an already-caught-up Archive queue can release its own alarm responsibility.
+   reevaluation. Arm the shared Repo alarm before committing the suffix. Cold
+   history reads leave delivery to that alarm. Only the alarm checks all durable
+   cursors and outstanding work under the producer scheduling permit before
+   retiring. Archive, Actor and Agent drains progress independently.
 7. Actor Chains archive complete exposed publications in
    AggregateActorVersionArchive and ServiceActorVersionArchive. Each Archive key
    retains the complete source Actor projection identity and first domain index.

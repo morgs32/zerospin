@@ -3,6 +3,7 @@ import type { IResourceDbConfig, ITx } from '@zerospin/core/drizzle/types';
 import { provideReleaseLayer } from '@zerospin/core/execution/provideReleaseLayer';
 import type { IAnyModels } from '@zerospin/core/models/types';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
+import type { IRecoveryRegistry } from '@zerospin/system-worker/makeRecoveryRegistry/makeRecoveryRegistry';
 import type { IServiceCommandOccurrence } from '@zerospin/system-worker/ServiceChain/types';
 import type { IPreparedServiceReplayInput } from '@zerospin/system-worker/serviceReplayAdapter/prepareServiceReplaySource';
 import type { IEvaluatedServiceCommand } from '@zerospin/system-worker/ServiceVersionChain/evaluatedServiceCommand';
@@ -59,9 +60,14 @@ const materialize = makeTx('ServiceVersionRepo.materializeCommandTx')(
   },
 );
 
-export function materializeCommandTx(...args: Parameters<typeof materialize>) {
-  const [, props] = args;
-  const program = materialize(...args);
+export function materializeCommandTx(
+  db: Parameters<typeof materialize>[0],
+  props: Parameters<typeof materialize>[1] & {
+    commitWithRecovery: IRecoveryRegistry['commitWithRecovery'];
+  },
+) {
+  // Acquire the authored Layer outside the Repo scheduling permit.
+  const program = props.commitWithRecovery(materialize(db, props));
   if (
     props.row.payload === null ||
     (props.mode === 'replay' && props.retainedCommand !== null)

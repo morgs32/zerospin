@@ -6,6 +6,7 @@ import type { IAnyModels } from '@zerospin/core/models/types';
 
 import type { IAdmittedAggregateCommand } from '../AggregateChain/types.js';
 import type { IEvaluatedAggregateCommand } from '../AggregateVersionChain/evaluatedAggregateCommand.js';
+import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 
 import type { aggregateVersionRepoDbConfig } from './aggregateVersionRepoDbConfig.js';
 import { executeAggregateCommandTx } from './utils/executeAggregateCommandTx.js';
@@ -75,9 +76,14 @@ const materialize = makeTx('AggregateVersionRepo.materializeCommandTx')(
   },
 );
 
-export function materializeCommandTx(...args: Parameters<typeof materialize>) {
-  const [, props] = args;
-  const program = materialize(...args);
+export function materializeCommandTx(
+  db: Parameters<typeof materialize>[0],
+  props: Parameters<typeof materialize>[1] & {
+    commitWithRecovery: IRecoveryRegistry['commitWithRecovery'];
+  },
+) {
+  // Acquire the authored Layer outside the Repo scheduling permit.
+  const program = props.commitWithRecovery(materialize(db, props));
   if (
     props.row.payload === null ||
     (props.mode === 'replay' && props.retainedCommand !== null)

@@ -161,6 +161,7 @@ export class AggregateVersionChain extends makeMigratableDORepo(
       actorVersion: VersionSchema,
       userId: Schema.String,
     }),
+    readTip: () => this.#readHead()?.aggregateIndex ?? 0,
     readPage: page => this.#readPage(page),
     openReceiver: (key, source) =>
       getAggregateActorVersionRepo({ key }).pipe(
@@ -178,7 +179,7 @@ export class AggregateVersionChain extends makeMigratableDORepo(
       enrollActorFromImportedCheckpoint({
         enrollment: props,
         resolveActor: actorName => this.#resolveFanoutActor(actorName),
-        fanout: this.#actorVersionChainFanout,
+        commitWithRecovery: this.repoAlarms.commitWithRecovery,
         insertSubscriber: (actorName, userId, acknowledgedAggregateIndex) =>
           this.db
             .insert(this.schema.actorVersionChainFanoutSubscribers)
@@ -206,45 +207,48 @@ export class AggregateVersionChain extends makeMigratableDORepo(
     return this.#actorVersionChainFanout;
   }
 
-  readonly #agentVersionChainFanout: Pick<
-    IFanoutQueue,
-    'name' | 'producerLease' | 'wake'
-  > = makeFanoutQueue({
-    RpcTarget,
-    managedRuntime: authoredReleaseRepoRuntime.managedRuntime,
-    runInvocation: runWorkerInvocation,
-    background: promise => this.ctx.waitUntil(promise),
-    encodeRpcOutcome: makeWorkerRpcEnvelope,
-    concurrency: 100,
-    name: 'agentVersionChainFanout',
-    db: this.db,
-    key: this.key,
-    recoveryRegistry: this.recoveryRegistry,
-    subscriberTable: this.schema.agentVersionChainFanoutSubscribers,
-    subscriberIdentityColumns: {
-      agentName: this.schema.agentVersionChainFanoutSubscribers.agentName,
-      agentVersion: this.schema.agentVersionChainFanoutSubscribers.agentVersion,
-    },
-    subscriberIndexColumn:
-      this.schema.agentVersionChainFanoutSubscribers.acknowledgedAggregateIndex,
-    subscriberIdentityFromKey: ({
-      agentName,
-      agentVersion,
-    }: typeof AggregateAgentProjectionKeySchema.Type) =>
-      Effect.succeed({ agentName, agentVersion }),
-    subscriberKeyFromIdentity: identity =>
-      Effect.succeed({ ...this.key, ...identity }),
-    subscriberKeySchema: AggregateAgentProjectionKeySchema,
-    readPage: page => this.#readPage(page),
-    openReceiver: ({ aggregateId, agentName, agentVersion }) =>
-      Effect.promise(() =>
-        this.env.INSTANCE_ROUTER.openAggregateAgentProjection({
-          aggregateId,
-          agentName,
-          agentVersion,
-        }),
-      ),
-  });
+  constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
+    super(ctx, env);
+    makeFanoutQueue({
+      RpcTarget,
+      managedRuntime: authoredReleaseRepoRuntime.managedRuntime,
+      runInvocation: runWorkerInvocation,
+      background: promise => this.ctx.waitUntil(promise),
+      encodeRpcOutcome: makeWorkerRpcEnvelope,
+      concurrency: 100,
+      name: 'agentVersionChainFanout',
+      db: this.db,
+      key: this.key,
+      recoveryRegistry: this.recoveryRegistry,
+      subscriberTable: this.schema.agentVersionChainFanoutSubscribers,
+      subscriberIdentityColumns: {
+        agentName: this.schema.agentVersionChainFanoutSubscribers.agentName,
+        agentVersion:
+          this.schema.agentVersionChainFanoutSubscribers.agentVersion,
+      },
+      subscriberIndexColumn:
+        this.schema.agentVersionChainFanoutSubscribers
+          .acknowledgedAggregateIndex,
+      subscriberIdentityFromKey: ({
+        agentName,
+        agentVersion,
+      }: typeof AggregateAgentProjectionKeySchema.Type) =>
+        Effect.succeed({ agentName, agentVersion }),
+      subscriberKeyFromIdentity: identity =>
+        Effect.succeed({ ...this.key, ...identity }),
+      subscriberKeySchema: AggregateAgentProjectionKeySchema,
+      readTip: () => this.#readHead()?.aggregateIndex ?? 0,
+      readPage: page => this.#readPage(page),
+      openReceiver: ({ aggregateId, agentName, agentVersion }) =>
+        Effect.promise(() =>
+          this.env.INSTANCE_ROUTER.openAggregateAgentProjection({
+            aggregateId,
+            agentName,
+            agentVersion,
+          }),
+        ),
+    });
+  }
 
   retireAgentSubscription(agent: typeof AgentSubscription.Type) {
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
@@ -253,6 +257,7 @@ export class AggregateVersionChain extends makeMigratableDORepo(
         this.schema.retiredAgentSubscriptions,
         this.schema.agentVersionChainFanoutSubscribers,
         agent,
+        this.repoAlarms.commitWithRecovery,
       ).pipe(effect => makeWorkerRpcEnvelope(effect)),
     );
   }
@@ -264,7 +269,7 @@ export class AggregateVersionChain extends makeMigratableDORepo(
       enrollAgentFromImportedCheckpoint({
         db: this.db,
         retirements: this.schema.retiredAgentSubscriptions,
-        fanout: this.#agentVersionChainFanout,
+        commitWithRecovery: this.repoAlarms.commitWithRecovery,
         enrollment,
         insert: (tx, agent, acknowledgedAggregateIndex) =>
           tx
@@ -460,7 +465,7 @@ export class AggregateVersionChain extends makeMigratableDORepo(
   }
 
   override onRepoStartup() {
-    return Effect.gen({ self: this }, function* () {
+    return Effect.sync(() => {
       this.db.transaction(tx => {
         const createdHead = tx
           .insert(historyHead)
@@ -479,8 +484,6 @@ export class AggregateVersionChain extends makeMigratableDORepo(
           .onConflictDoNothing()
           .run();
       });
-      yield* this.recoveryRegistry.hold(this.#actorVersionChainFanout.name);
-      yield* this.recoveryRegistry.hold(this.#agentVersionChainFanout.name);
     });
   }
 
@@ -492,9 +495,8 @@ export class AggregateVersionChain extends makeMigratableDORepo(
         db: this.db,
         key: this.key,
         checkpoint,
-        actorFanout: this.#actorVersionChainFanout,
-        agentFanout: this.#agentVersionChainFanout,
-      }).pipe(Effect.scoped, this.#append.withPermits(1), effect =>
+        commitWithRecovery: this.repoAlarms.commitWithRecovery,
+      }).pipe(this.#append.withPermits(1), effect =>
         makeWorkerRpcEnvelope(effect),
       ),
     );
@@ -539,8 +541,6 @@ export class AggregateVersionChain extends makeMigratableDORepo(
             extra: { retryable: true },
           });
         }
-        yield* this.#actorVersionChainFanout.producerLease;
-        yield* this.#agentVersionChainFanout.producerLease;
         const head = this.#readHead()?.aggregateIndex ?? 0;
         let previousIndex = 0;
         for (const command of commands) {
@@ -568,24 +568,24 @@ export class AggregateVersionChain extends makeMigratableDORepo(
           aggregateRelease,
         });
         yield* this.#appendToArchives(fresh);
-        const published = this.db.transaction(tx =>
-          tx
-            .update(historyHead)
-            .set({
-              aggregateIndex: last.aggregateIndex,
-              commandId: last.id,
-              dispositionChainHash: last.dispositionChainHash,
-            })
-            .where(eq(historyHead.singletonId, 1))
-            .returning({ aggregateIndex: historyHead.aggregateIndex })
-            .get(),
-        );
+        const published = yield* Effect.sync(() =>
+          this.db.transaction(tx =>
+            tx
+              .update(historyHead)
+              .set({
+                aggregateIndex: last.aggregateIndex,
+                commandId: last.id,
+                dispositionChainHash: last.dispositionChainHash,
+              })
+              .where(eq(historyHead.singletonId, 1))
+              .returning({ aggregateIndex: historyHead.aggregateIndex })
+              .get(),
+          ),
+        ).pipe(this.repoAlarms.commitWithRecovery);
         if (published === undefined) {
           return yield* makeZerospinError('aggregate-history-missing');
         }
-        yield* this.#actorVersionChainFanout.wake().pipe(Effect.exit);
-        yield* this.#agentVersionChainFanout.wake().pipe(Effect.exit);
-      }).pipe(Effect.scoped, this.#append.withPermits(1), effect =>
+      }).pipe(this.#append.withPermits(1), effect =>
         makeWorkerRpcEnvelope(effect),
       ),
     );

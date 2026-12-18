@@ -242,7 +242,7 @@ it('places Repo namespaces on the configured System, owner and Agent Workers', a
         ...(environment === 'production'
           ? {
               ZEROSPIN_SYSTEM_SPEC_HASH: '',
-              ZEROSPIN_STORAGE_LAYOUT: 'chain-assigned-command-ids-v1',
+              ZEROSPIN_STORAGE_LAYOUT: 'ordered-recorded-commands-v1',
             }
           : {}),
       });

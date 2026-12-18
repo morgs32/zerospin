@@ -1,13 +1,13 @@
 ---
 title: Service Command Admission
-updated: 2026-12-04
+updated: 2026-12-18
 sources:
   - path: packages/system-worker/src/ServiceChain/ServiceChain.ts
-    sha: 8509828ebbf66c757307683035577e3f28590bfa
+    sha: 8294fe3195807b032a756b1342d9d206e73ca14f
     lines: 2-920
   - path: packages/system-worker/src/ServiceChain/admitFromServiceNode/admitFromServiceNode.ts
-    sha: 4f5bcc47e64c69492cd25d28c7ddb644d7dcc7c1
-    lines: 1-39
+    sha: 58e2f3f6dbb9db799e2e29caaf13bac71d74e5a5
+    lines: 1-86
   - path: packages/system-worker/src/executeDirectServiceCommand/executeDirectServiceCommand.ts
     sha: abddb73818da867a65fe01d8dee4523c4196a9d8
     lines: 1-26
@@ -27,11 +27,11 @@ sources:
     sha: 3e1928e285efe963d146f3a6a8591b6a23fead13
     lines: 1-55
   - path: packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts
-    sha: e0573bacadae731bef48cc837a3670586cb9a797
-    lines: 130-151
+    sha: 81e323402d0296b3f9bccf48331d172969a6cc38
+    lines: 41-151
   - path: packages/system-worker/src/ServiceChain/admitExternalContinuation.ts
-    sha: 8b656095558562323aeec91daa0674f3aa805540
-    lines: 1-191
+    sha: b9b5fa778d4761f15275f8c62d807cbd9174c989
+    lines: 1-218
   - path: packages/system-worker/src/ServiceActorVersionChain/onMessage/admitServiceSocketCommand.ts
     sha: 4c10a999be0f487d8e2c4893689ada4778211eba
     lines: 1-107
@@ -66,8 +66,8 @@ sources:
     sha: fba96bb56bf257f9897bf9856dab08b6d9c650a9
     lines: 1-101
   - path: packages/system-worker/src/externalOperations/invocationRunner.ts
-    sha: 1a2d3839b0a6657835e5c99f9073efc2c0049daf
-    lines: 1-312
+    sha: 417409dc994c138e56ee6fe2bcc70a2e871995f3
+    lines: 1-377
 ---
 
 ServiceChain durably orders complete admitted commands. Admission assigns
@@ -78,8 +78,8 @@ retention and selected publication follow through separate durable boundaries.
 ## Trigger
 
 1. Actor sessions, automatic Agents and administrative callers submit ordinary input to the ServiceChain bound to `serviceName`.
-   - [`ServiceChain.ts:341-375`](../../../packages/system-worker/src/ServiceChain/ServiceChain.ts#L343-L377) — decodes the RPC page, holds original-delivery recovery and wakes execution after admission.
-   - [`admitFromServiceNode.ts:17-37`](../../../packages/system-worker/src/ServiceChain/admitFromServiceNode/admitFromServiceNode.ts#L17-L37) — decodes the Service Node batch, checks the bound Service name and validates fresh admissions before one transaction.
+   - [`ServiceChain.ts:681-718`](../../../packages/system-worker/src/ServiceChain/ServiceChain.ts#L681-L718) — decodes the RPC page and passes the Repo alarm guard to Service Node admission.
+   - [`admitFromServiceNode.ts:17-84`](../../../packages/system-worker/src/ServiceChain/admitFromServiceNode/admitFromServiceNode.ts#L17-L84) — decodes the Service Node batch, checks the bound Service name and validates fresh admissions before one transaction.
 2. Administrative Service execution sends the ID-less command to the bound ServiceChain.
    - [`executeDirectServiceCommand`](../../../packages/system-worker/src/executeDirectServiceCommand/executeDirectServiceCommand.ts#L15-L26) — calls `chain.executeDirectSystemCommand({ command })` and decodes the returned outcome.
 
