@@ -29,13 +29,13 @@ export const aggregateChainDbConfig = makeDbConfig({
         grantId: primitives.text({ primaryKey: true }),
         actorName: primitives.text(),
         userId: primitives.text(),
+        accessSince: primitives.date(),
         startedAt: primitives.integer(),
-        endedAt: primitives.integer({ nullable: true }),
       },
       indexes: [
         {
-          name: 'session_grant_start',
-          columns: ['actorName', 'userId', 'startedAt'],
+          name: 'session_grant_subject',
+          columns: ['actorName', 'userId'],
           unique: true,
         },
       ],
