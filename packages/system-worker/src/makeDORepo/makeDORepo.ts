@@ -400,10 +400,23 @@ export function makeDORepo<
           if (
             exit.cause.reasons.length === 1 &&
             reason !== undefined &&
-            Cause.isFailReason(reason) &&
-            reason.error.code === 'agent-node-deployment-pending'
+            Cause.isFailReason(reason)
           ) {
-            throw new Error(reason.error.code);
+            const { code } = reason.error;
+            if (code === 'agent-node-deployment-pending') throw new Error(code);
+            // Startup rejects before awaitStartup can return an RPC envelope. Only
+            // preserve a terminal signal for an authored, synchronous adapter failure.
+            if (
+              env.ZEROSPIN_HOSTED_REGISTRATION &&
+              (repoType === 'AggregateVersionRepo' ||
+                repoType === 'ServiceVersionRepo') &&
+              (code === 'contract-payload-adapter-missing' ||
+                code === 'contract-payload-adapter-failed' ||
+                code === 'contract-payload-adapter-output-invalid' ||
+                code === 'aggregate-predecessor-initialization-refused')
+            ) {
+              throw new Error('hosted-owner-adapter-refused');
+            }
           }
           throw new Error(prettyUnknownFailure(exit.cause));
         }

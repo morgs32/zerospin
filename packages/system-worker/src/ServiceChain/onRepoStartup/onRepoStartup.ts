@@ -12,12 +12,13 @@ import { serviceChainDbConfig } from '../serviceChainDbConfig.js';
 /** Newly registered executors subscribe from the retained beginning; existing cursors keep their position. */
 export const enrollRegisteredServiceReleases = Effect.fn(
   'ServiceChain.enrollRegisteredServiceReleases',
-)(function* (
-  db: IDb,
-  key: { systemId: string; serviceName: string },
-  recoveryRegistry: IRecoveryRegistry,
-  branchVersion?: number,
-) {
+)(function* (props: {
+  db: IDb;
+  key: { systemId: string; serviceName: string };
+  recoveryRegistry: IRecoveryRegistry;
+  branchVersion?: number | undefined;
+}) {
+  const { db, key, recoveryRegistry, branchVersion } = props;
   const { systemId, serviceName } = key;
   const spec =
     branchVersion === undefined
@@ -99,11 +100,11 @@ export const onRepoStartup = Effect.fn('ServiceChain.onRepoStartup')(
       .run();
     // Arm recovery before enrollment can leave durable work behind.
     yield* recoveryRegistry.hold('initializeServiceBranches');
-    const pending = yield* enrollRegisteredServiceReleases(
+    const pending = yield* enrollRegisteredServiceReleases({
       db,
       key,
       recoveryRegistry,
-    );
+    });
     if (pending.length === 0) {
       yield* recoveryRegistry.release('initializeServiceBranches');
     }

@@ -428,6 +428,14 @@ it.each([
     'failed. Cannot register Service cart. This System instance reserved that name for an Aggregate.',
   ],
   [
+    {
+      status: 'failed',
+      reason:
+        'Cannot initialize Aggregate account@2. Historical command adaptation failed.',
+    },
+    'failed. Cannot initialize Aggregate account@2. Historical command adaptation failed.',
+  ],
+  [
     { status: 'superseded', reason: 'A newer deployment is serving.' },
     'was superseded. A newer deployment is serving.',
   ],

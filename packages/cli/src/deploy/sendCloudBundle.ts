@@ -124,6 +124,7 @@ function deploymentFailure(
     /^Cannot register Service [a-z0-9-]+\. This System instance reserved that name for an Aggregate\.$/,
     /^Cannot select [a-z0-9-]+\/[a-z0-9-]+@[1-9]\d*\. Selecting a new Agent installation requires a version above [1-9]\d*\.$/,
     /^The submitted executables differ from the accepted pins for this SystemSpec\.$/,
+    /^Cannot initialize (?:Aggregate|Service) [a-z0-9-]+@[1-9]\d*\. Historical command adaptation failed\.$/,
     /^Cannot change accepted release (?:Aggregate|Service) [a-z0-9-]+@[1-9]\d*\. Bump its version\.$/,
     /^Cannot (?:replace|remove) Agent [a-z0-9-]+ on (?:Aggregate|Service) [a-z0-9-]+@[1-9]\d*\.$/,
     /^The provider rejected (?:Agent [a-z0-9-]+@[1-9]\d* on )?(?:Aggregate|Service) [a-z0-9-]+@[1-9]\d* \(HTTP (?:400|401|403|413|422)\)\.$/,

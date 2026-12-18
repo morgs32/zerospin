@@ -276,11 +276,11 @@ export class ServiceChain
     this.recoveryRegistry.register(
       'initializeServiceBranches',
       Effect.gen({ self: this }, function* () {
-        const pending = yield* enrollRegisteredServiceReleases(
-          this.db,
-          this.key,
-          this.recoveryRegistry,
-        );
+        const pending = yield* enrollRegisteredServiceReleases({
+          db: this.db,
+          key: this.key,
+          recoveryRegistry: this.recoveryRegistry,
+        });
         if (pending.length === 0) {
           yield* this.recoveryRegistry.release('initializeServiceBranches');
           return;
@@ -452,11 +452,11 @@ export class ServiceChain
           this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY ||
           this.env.ZEROSPIN_HOSTED_SERVICE_DISPATCH
         ) {
-          yield* enrollServiceReleases(
-            this.db,
-            this.key,
-            this.recoveryRegistry,
-          );
+          yield* enrollServiceReleases({
+            db: this.db,
+            key: this.key,
+            recoveryRegistry: this.recoveryRegistry,
+          });
         }
         yield* this.#replayCommandsFanout.producerLease;
         yield* this.#commandOperationQueue.producerLease;
@@ -687,9 +687,11 @@ export class ServiceChain
   /** A warm Chain must enroll new rebuilds and reserve branch history before the owner opens. */
   async enrollServiceReleases() {
     return runWorkerPromise(
-      enrollServiceReleases(this.db, this.key, this.recoveryRegistry).pipe(
-        makeWorkerRpcEnvelope,
-      ),
+      enrollServiceReleases({
+        db: this.db,
+        key: this.key,
+        recoveryRegistry: this.recoveryRegistry,
+      }).pipe(makeWorkerRpcEnvelope),
     );
   }
 
@@ -961,12 +963,12 @@ export class ServiceChain
           }),
         );
         // A hosted catalog can add a release while this Chain remains active.
-        yield* enrollServiceReleases(
-          this.db,
-          this.key,
-          this.recoveryRegistry,
-          serviceVersion,
-        );
+        yield* enrollServiceReleases({
+          db: this.db,
+          key: this.key,
+          recoveryRegistry: this.recoveryRegistry,
+          branchVersion: serviceVersion,
+        });
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
     );
   }

@@ -5,16 +5,13 @@ import { enrollRegisteredServiceReleases } from '../onRepoStartup/onRepoStartup.
 /** Arm recovery before a warm Chain reserves newly registered branch history. */
 export const enrollServiceReleases = Effect.fn(
   'ServiceChain.enrollServiceReleases',
-)(function* (
-  ...[db, key, recoveryRegistry, branchVersion]: Parameters<
-    typeof enrollRegisteredServiceReleases
-  >
-) {
+)(function* (props: Parameters<typeof enrollRegisteredServiceReleases>[0]) {
+  const { db, key, recoveryRegistry, branchVersion } = props;
   yield* recoveryRegistry.hold('initializeServiceBranches');
-  yield* enrollRegisteredServiceReleases(
+  yield* enrollRegisteredServiceReleases({
     db,
     key,
     recoveryRegistry,
     branchVersion,
-  );
+  });
 });
