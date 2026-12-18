@@ -8,6 +8,8 @@ export interface IRowChange {
 export type IRowChanges = ReadonlyMap<string, readonly IRowChange[]>;
 
 export class RowChanges extends Map<string, IRowChange[]> {
+  replacedTables?: ReadonlySet<string>;
+
   append(name: string, change: IRowChange) {
     const changes = this.get(name);
     if (changes) changes.push(change);
@@ -37,6 +39,7 @@ export function rowChanges(tx: object) {
 export function replaceRowChanges(tx: object, changes: IRowChanges) {
   const rows = rowChanges(tx);
   if (!rows) return;
+  rows.replacedTables = new Set(changes.keys());
   for (const [name, delta] of changes) rows.set(name, [...delta]);
 }
 
