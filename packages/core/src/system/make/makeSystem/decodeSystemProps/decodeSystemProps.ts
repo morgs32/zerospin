@@ -2,7 +2,7 @@ import * as Schema from 'effect/Schema';
 
 import { AggregateAgentReleaseSchema } from '../../../../agent/AggregateAgentReleaseSchema.ts';
 import { ServiceAgentReleaseSchema } from '../../../../agent/ServiceAgentReleaseSchema.ts';
-import { AggregateReleaseSchema } from '../../../../aggregate/make/makeAggregateRelease.ts';
+import { AggregateReleaseSchema } from '../../../../aggregate/AggregateReleaseSchema.ts';
 import {
   AuthoredNameSchema,
   makeAuthoredNameRegistry,

@@ -19,6 +19,7 @@ export { makeAggregateActorRelease } from '@zerospin/core/aggregateActor/make/ma
 export type { IAggregateActorRelease } from '@zerospin/core/aggregateActor/make/makeAggregateActorRelease/makeAggregateActorRelease';
 export type {
   IAggregateActorAuthorization,
+  IAggregateActorSessionAccess,
   IAggregateQuerySelections,
   IAnyAggregateActorRelease,
 } from '@zerospin/core/aggregateActor/types';

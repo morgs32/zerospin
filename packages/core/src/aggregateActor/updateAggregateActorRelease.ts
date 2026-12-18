@@ -1,6 +1,7 @@
 import type * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
+import type { IAggregateApiDependencies } from '../contracts/aggregateApiDependencies.ts';
 import type { IAggregateContracts } from '../contracts/types.ts';
 import type {
   IAggregateActorClaimsSchema,
@@ -63,6 +64,7 @@ export function updateAggregateActorRelease<
     PREVIOUS['authorize'],
   AUTHORIZE_REQUIREMENTS = never,
   const CREDENTIALS extends Schema.Codec<unknown, unknown> = never,
+  const DEPENDENCIES extends IAggregateApiDependencies = {},
 >(
   previous: PREVIOUS,
   changes: {
@@ -72,7 +74,7 @@ export function updateAggregateActorRelease<
     exposedModels?: MODELS;
     selections?: SELECTIONS & IValidQuerySelections<DB['models'], SELECTIONS>;
     contracts?: CONTRACTS;
-    sessionAccess?: IAggregateActorSessionAccess<DB['models']>;
+    sessionAccess?: IAggregateActorSessionAccess<DB['models'], DEPENDENCIES>;
     authorize?: AUTHORIZE &
       IAggregateActorAuthorization<
         IAggregateActorClaimsSchema<
@@ -115,6 +117,7 @@ export function updateAggregateActorRelease<
   [CREDENTIALS] extends [never]
     ? PREVIOUS['authentication']['credentialsSchema']
     : CREDENTIALS,
+  DEPENDENCIES,
   AUTHORIZE
 >;
 export function updateAggregateActorRelease(

@@ -1,6 +1,10 @@
 import type { IAnyError } from '@zerospin/error';
 import type { Effect } from 'effect';
 
+import type {
+  IAggregateApiDependencies,
+  IBoundAggregateApis,
+} from '../contracts/aggregateApiDependencies.ts';
 import type { ICommandOutcome } from '../contracts/CommandOutcomeSchema.ts';
 import type { IActorAuthorizationReadDb } from '../contracts/make/makeContractReadDb.ts';
 import type { IAggregateContracts, ICommand } from '../contracts/types.ts';
@@ -18,15 +22,23 @@ import type { IAnyModels } from '../models/types.ts';
 
 export type IAggregateQuerySelections = Readonly<Record<string, ISelection>>;
 
-/** The users entitled to this Actor on the current Aggregate instance. Read synchronously from its models. */
+/** Return the start of this user's uninterrupted access period, or null to deny. */
 export type IAggregateActorSessionAccess<
   MODELS extends IAnyModels = IAnyModels,
+  DEPENDENCIES extends IAggregateApiDependencies = IAggregateApiDependencies,
 > = {
-  bivarianceHack(props: {
-    aggregateId: string;
-    db: IActorAuthorizationReadDb<MODELS>;
-  }): Effect.Effect<readonly string[], IAnyError>;
-}['bivarianceHack'];
+  readonly aggregateApis?: DEPENDENCIES;
+  readonly check: {
+    bivarianceHack(props: {
+      aggregateId: string;
+      userId: string;
+      db: IActorAuthorizationReadDb<MODELS>;
+      aggregateApis: string extends keyof DEPENDENCIES
+        ? unknown
+        : IBoundAggregateApis<DEPENDENCIES>;
+    }): Effect.Effect<Date | null, IAnyError>;
+  }['bivarianceHack'];
+};
 
 export type IAggregateActorAuthorization<
   CLAIMS = Readonly<Record<string, unknown>>,

@@ -1,3 +1,5 @@
+import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
+import { updateAggregateActorRelease } from '@zerospin/core/aggregateActor/updateAggregateActorRelease';
 import { hashSystemSpec } from '@zerospin/core/system/hashSystemSpec';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
@@ -20,6 +22,7 @@ import {
   registerSystemSpecTx,
 } from '../../src/SystemRepo/registerSystemSpec/registerSystemSpecTx.ts';
 import { systemRepoDbConfig } from '../../src/SystemRepo/systemRepoDbConfig.ts';
+import { viewerV1 } from '../declarations/aggregateActors/viewerV1.ts';
 import { reservationsV1 } from '../native-system-api/reservationsV1.ts';
 
 import { accountV1 } from './accountV1.ts';
@@ -315,6 +318,84 @@ it('identifies both the external contract and the exact Service API method it re
     _tag: 'Success',
     success: { status: 'retired', release: reservations },
   });
+});
+
+it('keeps an idle sessionAccess provider pinned until the older caller retires', async () => {
+  const catalog = exports.SystemRepo.getByName('system');
+  const reader = updateAggregateActorRelease(viewerV1, {
+    version: 2,
+    sessionAccess: {
+      aggregateApis: { membership: accountV1 },
+      check: Effect.fn(function* ({ userId, aggregateApis: { membership } }) {
+        const { count } = yield* membership(userId).countReservations('all');
+        return count ? new Date(1) : null;
+      }),
+    },
+  });
+  const inboxV1 = makeAggregateRelease(
+    { name: 'inbox' },
+    {
+      version: 1,
+      actors: { viewer: reader },
+    },
+  );
+  const local = updateAggregateActorRelease(reader, {
+    version: 3,
+    sessionAccess: { check: () => Effect.succeed(null) },
+  });
+  const inboxV2 = makeAggregateRelease(
+    { name: 'inbox' },
+    {
+      version: 2,
+      branchFrom: inboxV1,
+      actors: { viewer: local },
+    },
+  );
+  const initial = makeSystemSpec({
+    system: makeSystem({
+      name: system.name,
+      aggregates: {
+        account: { releases: { 1: accountV1 } },
+        inbox: { releases: { 1: inboxV1 } },
+      },
+    }),
+  });
+  const newer = makeSystemSpec({
+    system: makeSystem({
+      name: system.name,
+      aggregates: {
+        account: { releases: { 1: accountV1 } },
+        inbox: { releases: { 1: inboxV1, 2: inboxV2 } },
+      },
+    }),
+  });
+  const source = { aggregateName: 'inbox', aggregateVersion: 1 };
+  const provider = { aggregateName: 'account', aggregateVersion: 1 };
+  for (const spec of [initial, newer]) {
+    expect((await catalog.registerSystemSpec({ spec })).result._tag).toBe(
+      'Success',
+    );
+  }
+  expect((await catalog.retireRelease(provider)).result).toMatchObject({
+    _tag: 'Success',
+    success: {
+      status: 'blocked',
+      blockers: ['accountSummary', 'countReservations'].map(method => ({
+        status: 'dependency',
+        source,
+        caller: 'viewer.sessionAccess.membership',
+        binding: 'read',
+        release: provider,
+        method,
+      })),
+    },
+  });
+  for (const release of [source, provider]) {
+    expect((await catalog.retireRelease(release)).result).toEqual({
+      _tag: 'Success',
+      success: { status: 'retired', release },
+    });
+  }
 });
 
 function spec(

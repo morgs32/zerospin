@@ -1,10 +1,12 @@
 import { makeAggregateActorRelease } from '@zerospin/core/aggregateActor/make/makeAggregateActorRelease/makeAggregateActorRelease';
+import { makeIdSchema } from '@zerospin/core/models/make/makeIdSchema';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { agentReservationV1 } from '../declarations/models/agentReservationV1.ts';
 
+const isReservationId = Schema.is(makeIdSchema(agentReservationV1));
 const accountQueries = makeQueryDbVersion({
   models: { agentReservation: agentReservationV1 },
 });
@@ -20,10 +22,15 @@ export const holderV1 = makeAggregateActorRelease(
       authenticate: ({ aggregateId, credentials }) =>
         Effect.succeed({ aggregateId, ...credentials }),
     },
-    sessionAccess: ({ db }) =>
-      db
-        .findMany(agentReservationV1)
-        .pipe(Effect.map(rows => rows.map(row => row.id))),
+    sessionAccess: {
+      check: Effect.fn(function* ({ db, userId }) {
+        if (!isReservationId(userId)) return null;
+        const reservation = yield* db.findFirst(agentReservationV1, {
+          where: { id: { eq: userId } },
+        });
+        return reservation?.createdAt ?? null;
+      }),
+    },
     selections: {
       agentReservation: accountQueries.findMany(agentReservationV1),
     },

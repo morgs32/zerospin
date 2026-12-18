@@ -17,12 +17,26 @@ type IActorSpecDeclaration = Pick<
   | 'claimsSchema'
   | 'authentication'
   | 'capturedSelections'
->;
+> &
+  Pick<IAnyAggregateActorRelease, 'sessionAccess'>;
 
 export function makeActorSpec(actor: IActorSpecDeclaration): IActorSpec {
   return {
     name: actor.name,
     version: actor.version,
+    ...(actor.sessionAccess
+      ? {
+          sessionAccess: {
+            aggregateApis: projectSortedRecord(
+              actor.sessionAccess.aggregateApis ?? {},
+              provider => ({
+                aggregateName: provider.name,
+                aggregateVersion: provider.version,
+              }),
+            ),
+          },
+        }
+      : {}),
     contracts: projectSortedRecord(
       actor.contracts,
       (contract: IContractRelease) => contract.version,

@@ -10,8 +10,10 @@ import * as Schema from 'effect/Schema';
 import { mapValues } from 'es-toolkit';
 
 import type { IAnyAggregateRelease } from '../../aggregate/types.ts';
+import { checkAggregateSessionAccess } from '../../aggregateActor/checkAggregateSessionAccess.ts';
 import { resolveAggregateAuthorizationCommand } from '../../aggregateActor/resolveAggregateAuthorizationCommand.ts';
 import type { IAggregateSessionDefinition } from '../../aggregateSession/types.ts';
+import type { IAggregateApiRead } from '../../contracts/aggregateApiDependencies.ts';
 import type { ICommandOutcome } from '../../contracts/CommandOutcomeSchema.ts';
 import { makeContractReadDb } from '../../contracts/make/makeContractReadDb.ts';
 import type { IAggregateContracts, ICommand } from '../../contracts/types.ts';
@@ -104,6 +106,7 @@ export const openHarnessAggregateSession = Effect.fn(
 )(function* <D extends IAggregateSessionDefinition>(
   props: IOpenHarnessAggregateSessionProps<D> & {
     system: ISystem;
+    readAggregateApi: IAggregateApiRead;
     stores: Effect.Success<ReturnType<typeof makeHarnessStores>>;
     executor: IHarnessExecutor;
     provideReleaseLayer: ReturnType<typeof makeOwnerReleaseLayerProvider>;
@@ -185,11 +188,14 @@ export const openHarnessAggregateSession = Effect.fn(
   );
 
   if (actor.sessionAccess) {
-    const users = yield* actor.sessionAccess({
+    const accessSince = yield* checkAggregateSessionAccess({
+      sessionAccess: actor.sessionAccess,
+      userId: actorClaims.userId,
       aggregateId,
       db: makeContractReadDb({ db: store.db, models: release.models }),
+      readAggregateApi: props.readAggregateApi,
     });
-    if (!users.includes(actorClaims.userId)) {
+    if (accessSince === null) {
       return yield* makeZerospinError('session-access-revoked');
     }
   }
