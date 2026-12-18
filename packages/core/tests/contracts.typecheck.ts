@@ -494,15 +494,15 @@ export function integerVersionExamples() {
   const system = makeSystem({
     name: 'integer-revisions',
     aggregates: {
-      user: { releases: { 1: userAggregateReleaseV1 } },
+      game: { releases: { 1: aggregateRelease } },
     },
   });
-  const aggregateVersion: 1 = system.aggregates.user.releases[1].version;
+  const aggregateVersion: 1 = system.aggregates.game.releases[1].version;
   makeSystem({
     name: 'unsupported-aggregate-canonical',
     aggregates: {
-      user: {
-        releases: { 1: userAggregateReleaseV1 },
+      game: {
+        releases: { 1: aggregateRelease },
         // @ts-expect-error Aggregate registries contain only releases and agents.
         canonical: 1,
       },
@@ -527,10 +527,10 @@ export function integerVersionExamples() {
   makeSystem({
     name: 'mismatched-revisions',
     aggregates: {
-      user: {
+      game: {
         releases: {
           // @ts-expect-error A registry key must equal its declaration's integer revision.
-          2: userAggregateReleaseV1,
+          2: aggregateRelease,
         },
       },
     },
@@ -538,10 +538,10 @@ export function integerVersionExamples() {
   makeSystem({
     name: 'quoted-revisions',
     aggregates: {
-      user: {
+      game: {
         releases: {
           // @ts-expect-error Authored registry keys use numeric literals.
-          '1': userAggregateReleaseV1,
+          '1': aggregateRelease,
         },
       },
     },

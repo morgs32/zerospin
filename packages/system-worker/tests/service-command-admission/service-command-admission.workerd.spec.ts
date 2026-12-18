@@ -26,6 +26,8 @@ import { expect, it } from 'vitest';
 // oxlint-disable-next-line eslint/no-restricted-imports -- Exercise the Shopping release's actual cross-owner command declaration.
 import { userAggregateReleaseV1 } from '../../../../examples/shopping/src/zerospin/aggregates/user/userAggregateReleaseV1.ts';
 // oxlint-disable-next-line eslint/no-restricted-imports -- Exercise the Shopping release's actual cross-owner command declaration.
+import { marketplaceServiceReleaseV1 } from '../../../../examples/shopping/src/zerospin/services/marketplace/marketplaceServiceReleaseV1.ts';
+// oxlint-disable-next-line eslint/no-restricted-imports -- Exercise the Shopping release's actual cross-owner command declaration.
 import { promotionServiceReleaseV1 } from '../../../../examples/shopping/src/zerospin/services/promotion/promotionServiceReleaseV1.ts';
 import {
   aggregateCommandProducer,
@@ -492,7 +494,10 @@ it("admits Shopping's frozen commitPromotion once when AggregateChain repeats de
     system: makeSystem({
       name: 'shopping',
       aggregates: { user: { releases: { 1: userAggregateReleaseV1 } } },
-      services: { promotion: { releases: { 1: promotionServiceReleaseV1 } } },
+      services: {
+        marketplace: { releases: { 1: marketplaceServiceReleaseV1 } },
+        promotion: { releases: { 1: promotionServiceReleaseV1 } },
+      },
     }),
   });
   const { applyPurchaseQuote } = userAggregateReleaseV1.contracts;
