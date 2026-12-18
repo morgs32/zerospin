@@ -13,10 +13,7 @@ import { isEqual } from 'es-toolkit';
 import type { Connection } from 'partyserver';
 
 import type { AggregateActorHistory } from '../../AggregateActorVersionChain/AggregateActorHistory.js';
-import {
-  readSessionCutoff,
-  requireSessionGrant,
-} from '../../AggregateChain/sessionAccess.js';
+import { requireSessionGrant } from '../../AggregateChain/sessionAccess.js';
 import type { IAggregateProjectionKey } from '../../aggregateProjection/resolveAggregateProjectionView.js';
 import { AggregateChains } from '../../repoServices/AggregateChains.js';
 import type { IAggregateConnectionCapabilities } from '../connectionCapabilities.js';
@@ -226,24 +223,8 @@ export const replayAggregateSocketCommands = makeFn(
       const beforeOutcome = outcomeIndex;
       const page = yield* readPage(boundary.aggregateIndex);
       // The immutable page may have crossed a removal while an Archive read awaited.
-      const cutoff = yield* readSessionCutoff(grant);
+      yield* requireSessionGrant(grant);
       if (!active()) return;
-      if (cutoff !== undefined) {
-        const commands = page.commands.filter(
-          command => command.aggregateIndex < cutoff,
-        );
-        if (commands.length > 0) {
-          connection.send(JSON.stringify({ type: 'commands', commands }));
-        }
-        disposeConnection({
-          db,
-          key,
-          connection,
-          code: 4003,
-          reason: 'session-access-revoked',
-        });
-        return;
-      }
       for (const command of page.commands) {
         if (command.aggregateIndex <= aggregateIndex) continue;
         if (command.aggregateIndex !== aggregateIndex + 1) {

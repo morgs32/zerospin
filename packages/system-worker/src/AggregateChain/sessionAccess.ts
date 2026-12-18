@@ -11,16 +11,20 @@ interface ISession {
   aggregateVersion: number;
   actorName: string;
   claims: Readonly<Record<string, unknown>>;
-  sessionAccess?: boolean | undefined;
-  grantId?: string | undefined;
-  afterAggregateIndex?: number | undefined;
 }
 
 const readGrant = Effect.fn('AggregateChain.readGrant')(function* (
   props: ISession,
+  access: { freshOpen: true } | { grantId: string },
 ) {
-  const { systemId, aggregateName, aggregateId, actorName, claims, grantId } =
-    props;
+  const {
+    systemId,
+    aggregateName,
+    aggregateVersion,
+    aggregateId,
+    actorName,
+    claims,
+  } = props;
   const userId = claims.userId;
   if (typeof userId !== 'string' || !userId) {
     return yield* makeZerospinError('session-access-revoked');
@@ -33,48 +37,33 @@ const readGrant = Effect.fn('AggregateChain.readGrant')(function* (
     chain.getSessionGrant({
       actorName,
       userId,
-      ...(grantId === undefined ? {} : { grantId }),
+      aggregateVersion,
+      ...access,
     }),
   ).pipe(Effect.flatMap(readRpcEnvelope));
 });
 
 /** Authorize a new capability after the addressed release admitted the user. */
 export const readSessionGrant = Effect.fn('readSessionGrant')(function* (
-  props: ISession,
+  props: ISession & { sessionAccess: boolean },
 ) {
   if (!props.sessionAccess) return undefined;
-  const grant = yield* readGrant(props);
-  if (grant.endedAt !== null) {
-    return yield* makeZerospinError('session-access-revoked');
-  }
+  const grant = yield* readGrant(props, { freshOpen: true });
   return grant.grantId;
 });
 
 export const requireSessionGrant = Effect.fn('requireSessionGrant')(function* (
-  props: ISession,
+  props: ISession & {
+    grantId?: string | undefined;
+    afterAggregateIndex?: number | undefined;
+  },
 ) {
-  if (props.grantId === undefined) {
-    if (props.sessionAccess) {
-      return yield* makeZerospinError('session-access-revoked');
-    }
-    return;
-  }
-  const grant = yield* readGrant(props);
-  if (grant.endedAt !== null) {
-    return yield* makeZerospinError('session-access-revoked');
-  }
+  if (props.grantId === undefined) return;
+  const grant = yield* readGrant(props, { grantId: props.grantId });
   if (
     props.afterAggregateIndex !== undefined &&
     props.afterAggregateIndex < grant.startedAt
   ) {
     return yield* makeZerospinError('session-grant-snapshot-required');
   }
-});
-
-export const readSessionCutoff = Effect.fn('readSessionCutoff')(function* (
-  props: ISession,
-) {
-  if (props.grantId === undefined) return undefined;
-  const grant = yield* readGrant(props);
-  return grant.endedAt ?? undefined;
 });

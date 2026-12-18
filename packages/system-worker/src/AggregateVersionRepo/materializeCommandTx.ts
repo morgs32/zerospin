@@ -1,5 +1,4 @@
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
-import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { IResourceDbConfig, ITx } from '@zerospin/core/drizzle/types';
 import { provideReleaseLayer } from '@zerospin/core/execution/provideReleaseLayer';
@@ -19,23 +18,15 @@ import type { IPreparedAggregateReplayPayload } from './utils/resolveAggregateEx
 import { restoreEvaluatedCommandTx } from './utils/restoreEvaluatedCommandTx.js';
 import { retainEvaluatedCommandTx } from './utils/retainEvaluatedCommandTx.js';
 
-/** Capture transitions only in the release performing original execution. */
-const actorUsers = Effect.fn('AggregateVersionRepo.actorUsers')(function* (
-  tx: Parameters<typeof readAggregateCommandTx>[0],
-  release: IAnyAggregateRelease,
-  aggregateId: string,
-) {
-  const users = new Map<string, Set<string>>();
-  for (const actor of Object.values(release.actors)) {
-    if (!actor.sessionAccess) continue;
-    const allowed = yield* actor.sessionAccess({
-      aggregateId,
-      db: makeContractReadDb({ db: tx, models: release.models }),
-    });
-    users.set(actor.name, new Set(allowed));
-  }
-  return users;
-});
+export function wasSessionAccessRevoked(command: IAdmittedAggregateCommand) {
+  const result = command.outcome?.result;
+  return (
+    command.kind === 'actor' &&
+    result?._tag === 'Failure' &&
+    result.failure.scope === undefined &&
+    result.failure.code === 'session-access-revoked'
+  );
+}
 
 /** Execute one ordered admitted command and commit its output, outcome and progress atomically. */
 const materialize = makeTx('AggregateVersionRepo.materializeCommandTx')(
@@ -55,6 +46,7 @@ const materialize = makeTx('AggregateVersionRepo.materializeCommandTx')(
     } & (
       | {
           mode: 'original';
+          accessGranted?: boolean;
           retainedCommand?: never;
           preparedReplayPayload?: never;
         }
@@ -64,6 +56,7 @@ const materialize = makeTx('AggregateVersionRepo.materializeCommandTx')(
           preparedReplayPayload?: IPreparedAggregateReplayPayload | undefined;
         }
     ),
+    denied: boolean,
   ) {
     const {
       row,
@@ -82,16 +75,6 @@ const materialize = makeTx('AggregateVersionRepo.materializeCommandTx')(
         retainedCommand,
       });
     }
-    const prior =
-      mode === 'original'
-        ? yield* actorUsers(tx, aggregateRelease, key.aggregateId)
-        : undefined;
-    const denied =
-      row.kind === 'actor' &&
-      (row.sessionAccessRevoked === true ||
-        (row.outcome?.result._tag === 'Failure' &&
-          row.outcome.result.failure.code === 'session-access-revoked') ||
-        prior?.get(row.actorName)?.has(String(row.claims.userId)) === false);
     const execution = denied
       ? {
           kind: 'failure' as const,
@@ -110,29 +93,6 @@ const materialize = makeTx('AggregateVersionRepo.materializeCommandTx')(
       commandContext,
       execution,
     );
-    if (prior?.size && execution.kind === 'success') {
-      const next = yield* actorUsers(tx, aggregateRelease, key.aggregateId);
-      const changes = [];
-      for (const [actorName, users] of prior) {
-        const updated = next.get(actorName)!;
-        for (const userId of users) {
-          if (!updated.has(userId)) {
-            changes.push({ actorName, userId, allowed: false });
-          }
-        }
-        for (const userId of updated) {
-          if (!users.has(userId)) {
-            changes.push({ actorName, userId, allowed: true });
-          }
-        }
-      }
-      if (changes.length) {
-        return yield* retainEvaluatedCommandTx(tx, {
-          ...command,
-          sessionAccessChanges: changes,
-        });
-      }
-    }
     return yield* retainEvaluatedCommandTx(tx, command);
   },
 );
@@ -143,11 +103,24 @@ export function materializeCommandTx(
     commitWithRecovery: IRecoveryRegistry['commitWithRecovery'];
   },
 ) {
-  // Acquire the authored Layer outside the Repo scheduling permit.
-  const program = props.commitWithRecovery(materialize(db, props));
+  const { row, mode, aggregateRelease } = props;
   if (
-    props.row.payload === null ||
-    (props.mode === 'replay' && props.retainedCommand !== null)
+    mode === 'original' &&
+    row.kind === 'actor' &&
+    aggregateRelease.actors[row.actorName]?.sessionAccess !== undefined &&
+    props.accessGranted === undefined
+  ) {
+    return Effect.fail(makeZerospinError('session-access-unavailable'));
+  }
+  const denied =
+    mode === 'original'
+      ? props.accessGranted === false
+      : wasSessionAccessRevoked(row);
+  const program = props.commitWithRecovery(materialize(db, props, denied));
+  if (
+    denied ||
+    row.payload === null ||
+    (mode === 'replay' && props.retainedCommand !== null)
   ) {
     return program;
   }

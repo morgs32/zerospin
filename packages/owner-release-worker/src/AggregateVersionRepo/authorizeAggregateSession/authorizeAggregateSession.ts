@@ -168,15 +168,5 @@ export const authorizeAggregateSession = Effect.fn(
       });
     }),
   );
-  if (actor.sessionAccess) {
-    const users = yield* actor.sessionAccess({
-      aggregateId,
-      db: makeContractReadDb({ db, models: aggregateRelease.models }),
-    });
-    if (!users.includes(claims.userId)) {
-      return yield* makeZerospinError('session-access-revoked');
-    }
-    return { ...sessionSpec, sessionAccess: true };
-  }
-  return sessionSpec;
+  return { ...sessionSpec, sessionAccess: actor.sessionAccess !== undefined };
 }, Effect.scoped);

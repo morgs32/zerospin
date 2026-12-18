@@ -8,11 +8,13 @@ import type { IAdmittedAggregateCommand } from '@zerospin/system-worker/Aggregat
 import { materializeCommandTx } from '@zerospin/system-worker/AggregateVersionRepo/materializeCommandTx';
 import { readAggregateMaterializationHead } from '@zerospin/system-worker/AggregateVersionRepo/readAggregateMaterializationHead';
 import type { IRecoveryRegistry } from '@zerospin/system-worker/makeRecoveryRegistry/makeRecoveryRegistry';
+import { AggregateChains } from '@zerospin/system-worker/repoServices/AggregateChains';
 import type * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import type * as Semaphore from 'effect/Semaphore';
 
+import { checkSessionAccess } from '../checkSessionAccess.js';
 import { readEvaluatedCommand } from '../readEvaluatedCommand/readEvaluatedCommand.js';
 import type { replayCommand } from '../replayCommands/replayCommand.js';
 import type { replayCommandsFanoutSubscriber } from '../replayCommandsFanoutSubscriber/replayCommandsFanoutSubscriber.js';
@@ -86,11 +88,10 @@ export const finalizeCommand = Effect.fn(
   const context: Context.Context<unknown> = yield* Effect.context<unknown>();
   const committed = yield* execution.withPermits(1)(
     Effect.gen(function* () {
-      if (
-        command.aggregateIndex <=
-        readAggregateMaterializationHead(db).aggregateIndex
-      ) {
-        return;
+      const { aggregateIndex } = readAggregateMaterializationHead(db);
+      if (command.aggregateIndex <= aggregateIndex) return;
+      if (command.aggregateIndex !== aggregateIndex + 1) {
+        return yield* makeZerospinError('aggregate-execution-gap');
       }
       const system = yield* System;
       const registry = yield* getByKeyOrThrow({
@@ -103,7 +104,37 @@ export const finalizeCommand = Effect.fn(
         key: key.aggregateVersion,
         recordKind: 'listed versions',
       });
+      let accessGranted = true;
+      if (
+        command.kind === 'actor' &&
+        aggregateRelease.actors[command.actorName]?.sessionAccess
+      ) {
+        const { actorName, nodeId, claims } = command;
+        const userId = claims.userId;
+        if (typeof userId !== 'string' || !userId) {
+          return yield* makeZerospinError(
+            'aggregate-original-delivery-invalid',
+          );
+        }
+        const accessSince = yield* checkSessionAccess({
+          db,
+          aggregateRelease,
+          aggregateId: key.aggregateId,
+          actorName,
+          userId,
+        });
+        const chain = yield* (yield* AggregateChains).getRepo({ key });
+        accessGranted = yield* Effect.promise(() =>
+          chain.applyOriginalSessionAccess({
+            actorName,
+            userId,
+            nodeId,
+            accessSince,
+          }),
+        ).pipe(Effect.flatMap(readRpcEnvelope));
+      }
       return yield* materializeCommandTx(db, {
+        accessGranted,
         row: command,
         commitWithRecovery,
         aggregateRelease,

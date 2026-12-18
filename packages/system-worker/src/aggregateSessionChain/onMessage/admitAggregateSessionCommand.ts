@@ -5,7 +5,6 @@ import { makeFn } from '@zerospin/logger';
 import * as Effect from 'effect/Effect';
 import { isEqual } from 'es-toolkit';
 
-import { requireSessionGrant } from '../../AggregateChain/sessionAccess.js';
 import type { IAggregateProjectionKey } from '../../aggregateProjection/resolveAggregateProjectionView.js';
 import { AggregateChains } from '../../repoServices/AggregateChains.js';
 import type { IAggregateConnectionCapabilities } from '../connectionCapabilities.js';
@@ -47,11 +46,6 @@ export const admitAggregateSessionCommand = makeFn(
       'aggregate-session-command-contract-unavailable',
     );
   }
-  yield* requireSessionGrant({
-    ...key,
-    claims: admission.claims,
-    grantId: admission.grantId,
-  });
   const chains = yield* AggregateChains;
   const chain = yield* chains.getRepo({ key });
   const acknowledgements = yield* Effect.promise(() =>

@@ -12,7 +12,6 @@ import {
 } from '@zerospin/core/system/ownerReleaseDeployment';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import {
-  isZerospinError,
   makeZerospinError,
   mapParseError,
   type IZerospinError,
@@ -21,7 +20,7 @@ import {
 import { type IRpcEnvelope } from '@zerospin/logger';
 import { deserialize, serialize } from 'capnweb';
 import { DurableObject, RpcTarget } from 'cloudflare:workers';
-import { asc, isNull } from 'drizzle-orm';
+import { asc, eq, isNull } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
@@ -65,6 +64,7 @@ import {
   type IWorkerOutboxQueue,
 } from '../makeOutboxQueue/makeOutboxQueue.js';
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
+import { getEmittingSystemSpec } from '../ownerOperations/getEmittingSystemSpec.js';
 import {
   isOwnerReleaseFetcher,
   openHostedOwner,
@@ -112,15 +112,19 @@ import { admitFromAggregateNode } from './admitFromAggregateNode/admitFromAggreg
 import { admitRecordedAggregateCommand } from './admitRecordedAggregateCommand.js';
 import { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
 import { aggregateChainMigratableDORepoConfig } from './aggregateChainMigratableDORepoConfig.js';
+import {
+  applySessionAccessTx,
+  matchesActorSessionAccess,
+} from './applySessionAccessTx.js';
 import { compactAggregateHistory } from './compactAggregateHistory.js';
 import { pendingAggregateBranches } from './enrollAggregateRelease.js';
 import { enrollAggregateReleases } from './enrollAggregateReleases/enrollAggregateReleases.js';
 import { executeCommandsThrough } from './executeCommandsThrough/executeCommandsThrough.js';
 import { executeDirectSystemCommand } from './executeDirectSystemCommand/executeDirectSystemCommand.js';
 import {
-  grantForSession,
-  sessionRevokedBeforeExecution,
-} from './grantForSession.js';
+  getSessionGrant,
+  type ISessionGrantRequest,
+} from './getSessionGrant.js';
 import { initializeAgentNodes } from './initializeAgentNodes.js';
 import { inspectAggregateReleaseWork } from './inspectAggregateReleaseWork.js';
 import { readAdmittedAggregateCommand } from './readAdmittedAggregateCommand.js';
@@ -370,14 +374,7 @@ export class AggregateChain
           ? []
           : [
               {
-                row: {
-                  ...readAdmittedAggregateCommand(row, this.key),
-                  ...(row.kind === 'actor' &&
-                  row.nodeId !== null &&
-                  sessionRevokedBeforeExecution(this.db, row.nodeId)
-                    ? { sessionAccessRevoked: true as const }
-                    : {}),
-                },
+                row: readAdmittedAggregateCommand(row, this.key),
                 index: row.aggregateIndex,
               },
             ];
@@ -723,31 +720,38 @@ export class AggregateChain
     );
   }
 
-  /** Drain through a captured admission tip before exposing protected data.
-   * That includes any committed original whose receipt has not reached the Chain yet. */
-  async getSessionGrant(props: {
+  async getSessionGrant(props: ISessionGrantRequest) {
+    return runWorkerPromise(
+      getSessionGrant(this.db, this.key, props).pipe(effect =>
+        makeWorkerRpcEnvelope(effect),
+      ),
+    );
+  }
+
+  /** The producer is immutable. A later grant for this user cannot authorize its pending commands. */
+  async applyOriginalSessionAccess(props: {
     actorName: string;
     userId: string;
-    grantId?: string;
-  }): Promise<
-    IRpcEnvelope<
-      { grantId: string; startedAt: number; endedAt: number | null },
-      IZerospinErrorJson
-    >
-  > {
+    nodeId: string;
+    accessSince: Date | null;
+  }): Promise<IRpcEnvelope<boolean, IZerospinErrorJson>> {
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
-        yield* executeCommandsThrough({
-          db: this.db,
-          finalizeCommandOutbox: this.#finalizeCommandOutbox,
+        const { nodeProducers } = this.schema;
+        const producer = this.db
+          .select({ grantId: nodeProducers.grantId })
+          .from(nodeProducers)
+          .where(eq(nodeProducers.nodeId, props.nodeId))
+          .get();
+        if (!producer?.grantId) return false;
+        const grant = yield* applySessionAccessTx(this.db, {
+          actorName: props.actorName,
+          userId: props.userId,
+          accessSince: props.accessSince,
+          expectedGrantId: producer.grantId,
+          freshOpen: false,
         });
-        return yield* Effect.try({
-          try: () => this.db.transaction(tx => grantForSession(tx, props)),
-          catch: error =>
-            isZerospinError(error)
-              ? error
-              : makeZerospinError('session-grant-unavailable'),
-        });
+        return grant !== null;
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
     );
   }
@@ -845,6 +849,25 @@ export class AggregateChain
             create: Schema.Boolean,
           }),
         )(props, { onExcessProperty: 'error' });
+        const { aggregateName } = this.key;
+        const { aggregateVersion, actorName, actorVersion, grantId } =
+          registration;
+        const spec = yield* getEmittingSystemSpec({
+          aggregateName,
+          aggregateVersion,
+        });
+        if (
+          spec.aggregates[aggregateName]?.releases[aggregateVersion]?.actors[
+            actorName
+          ] !== actorVersion
+        ) {
+          return yield* makeZerospinError('node-admission-identity-mismatch');
+        }
+        if (
+          !matchesActorSessionAccess(spec, aggregateName, registration, grantId)
+        ) {
+          return yield* makeZerospinError('session-access-revoked');
+        }
         return yield* registerAggregateNodeTx(this.db, registration);
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
     );

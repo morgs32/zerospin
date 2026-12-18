@@ -6,6 +6,7 @@ import * as Effect from 'effect/Effect';
 import type { IRecoveryRegistry } from '../../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { isNextNodePushIndex } from '../../nextNodePushIndex.js';
 import { validateReleaseAdmission } from '../../ownerOperations/validateReleaseAdmission.js';
+import { getSessionGrant } from '../getSessionGrant.js';
 
 import { admitFromAggregateNodeTx } from './admitFromAggregateNodeTx.js';
 import { readAggregateNodeProducer } from './aggregateNodePushIndex.js';
@@ -32,6 +33,21 @@ export const admitFromAggregateNode = makeFn(
   const entries = [];
   for (const command of commands) {
     const durablePosition = yield* readAggregateNodeProducer(db, command);
+    if ((durablePosition?.grantId ?? undefined) !== props.grantId) {
+      return yield* makeZerospinError('session-access-revoked');
+    }
+    if (props.grantId !== undefined) {
+      const { actorName, aggregateVersion, claims } = command;
+      if (typeof claims.userId !== 'string' || !claims.userId) {
+        return yield* makeZerospinError('session-access-revoked');
+      }
+      yield* getSessionGrant(db, key, {
+        actorName,
+        aggregateVersion,
+        userId: claims.userId,
+        grantId: props.grantId,
+      });
+    }
     const lastPushIndex = Math.max(
       batchPositions.get(command.nodeId) ?? 0,
       durablePosition?.lastPushIndex ?? 0,

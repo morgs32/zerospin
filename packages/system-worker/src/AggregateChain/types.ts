@@ -6,8 +6,6 @@ import type { PublicFailureSchema } from '@zerospin/error';
 export type IAdmittedAggregateCommand =
   typeof RetainedAggregateCommandSchema.Type &
     Readonly<{
-      /** Internal ordered original delivery only. Never accepted from a Node. */
-      sessionAccessRevoked?: true;
       aggregateIndex: number;
       outcome: ICommandOutcome | null;
       payloadFailure?: typeof PublicFailureSchema.Type;

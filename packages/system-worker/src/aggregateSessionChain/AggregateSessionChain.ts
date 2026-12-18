@@ -3,8 +3,8 @@ import { System } from '@zerospin/core/system/System';
 import type { ISystem } from '@zerospin/core/system/types';
 import type { IErrorJson } from '@zerospin/error';
 import type { IRpcEnvelope } from '@zerospin/logger';
+import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
-import type * as Exit from 'effect/Exit';
 import { isEqual } from 'es-toolkit';
 import {
   type Connection,
@@ -14,7 +14,7 @@ import {
 } from 'partyserver';
 
 import type { AggregateActorHistory } from '../AggregateActorVersionChain/AggregateActorHistory.js';
-import { readSessionCutoff } from '../AggregateChain/sessionAccess.js';
+import { requireSessionGrant } from '../AggregateChain/sessionAccess.js';
 import type { IAggregateProjectionKey } from '../aggregateProjection/resolveAggregateProjectionView.js';
 import type { IAggregateProjectionBroadcast } from '../aggregateProjection/types.js';
 import { filterAggregateBrowserCommand } from '../filterAggregateBrowserCommand/filterAggregateBrowserCommand.js';
@@ -71,7 +71,7 @@ export class AggregateSessionChain {
   broadcast(
     rows: readonly IAggregateProjectionBroadcast[],
     connections: readonly Connection<IAggregateSessionConnectionState>[],
-    cutoffs: ReadonlyMap<string, Exit.Exit<number | undefined, unknown>>,
+    checks: ReadonlyMap<string, 'allowed' | 'revoked' | 'unavailable'>,
   ): void {
     for (const connection of connections) {
       try {
@@ -107,23 +107,25 @@ export class AggregateSessionChain {
         // Replay checks its own fixed pages. A resumed socket can already have
         // crossed this broadcast while the grant read was in flight.
         if (state.phase === 'replaying') continue;
-        const checked =
-          state.grantId === undefined ? undefined : cutoffs.get(state.grantId);
-        if (state.grantId !== undefined && checked?._tag !== 'Success') {
+        if (
+          state.grantId !== undefined &&
+          checks.get(state.grantId) !== 'allowed'
+        ) {
+          const revoked = checks.get(state.grantId) === 'revoked';
           disposeConnection({
             db: this.db,
             key: this.key,
             connection,
-            code: 1011,
-            reason: 'session-access-unavailable',
+            code: revoked ? 4003 : 1011,
+            reason: revoked
+              ? 'session-access-revoked'
+              : 'session-access-unavailable',
           });
           continue;
         }
-        const cutoff = checked?._tag === 'Success' ? checked.value : undefined;
         if (state.phase === 'live') {
           let deliveredThrough = state.deliveredThrough;
           for (const { output, commandResolution } of rows) {
-            if (cutoff !== undefined && output.aggregateIndex >= cutoff) break;
             if (deliveredThrough !== undefined) {
               if (output.aggregateIndex <= deliveredThrough) continue;
               if (output.aggregateIndex !== deliveredThrough + 1) {
@@ -169,15 +171,6 @@ export class AggregateSessionChain {
             connection.setState({ ...state, deliveredThrough });
           }
         }
-        if (cutoff !== undefined) {
-          disposeConnection({
-            db: this.db,
-            key: this.key,
-            connection,
-            code: 4003,
-            reason: 'session-access-revoked',
-          });
-        }
       } catch {
         try {
           disposeConnection({
@@ -210,22 +203,30 @@ export class AggregateSessionChain {
       const connections = Array.from(
         this.getConnections<IAggregateSessionConnectionState>(),
       );
-      // Read the original Aggregate's durable cutoff after the immutable outputs
-      // are known. A temporary outage must fence sockets without undoing publication.
-      const cutoffs = new Map<string, Exit.Exit<number | undefined, unknown>>();
+      // Check each grant once per batch. Access failure must not undo publication.
+      const checks = new Map<string, 'allowed' | 'revoked' | 'unavailable'>();
       for (const connection of connections) {
         const state = connection.state;
-        if (state?.grantId === undefined || cutoffs.has(state.grantId)) {
-          continue;
-        }
-        const cutoff = yield* readSessionCutoff({
+        if (state?.grantId === undefined || checks.has(state.grantId)) continue;
+        const check = yield* requireSessionGrant({
           ...this.key,
           claims: state.claims,
           grantId: state.grantId,
         }).pipe(Effect.provide(AggregateProjectionReposLive), Effect.exit);
-        cutoffs.set(state.grantId, cutoff);
+        checks.set(
+          state.grantId,
+          check._tag === 'Success'
+            ? 'allowed'
+            : check.cause.reasons.some(
+                  reason =>
+                    Cause.isFailReason(reason) &&
+                    reason.error.code === 'session-access-revoked',
+                )
+              ? 'revoked'
+              : 'unavailable',
+        );
       }
-      this.broadcast(rows, connections, cutoffs);
+      this.broadcast(rows, connections, checks);
     });
   }
 
