@@ -6,7 +6,7 @@ import { getCloudDeployUrl } from '../dist/deploy/deployCloud.js';
 import { sendCloudBundle } from '../dist/deploy/sendCloudBundle.js';
 
 const bundle = {
-  bundleVersion: 1,
+  bundleVersion: 3 as const,
   systemSpec: {
     systemName: 'shopping',
     aggregates: {},
@@ -45,12 +45,17 @@ it.each([
       const body = await request.text();
       expect(body === JSON.stringify(bundle)).toBe(true);
       return Response.json({
-        installation: 'verified',
+        attemptId,
+        status: 'activated',
+        deploymentId: 'deployment-a',
+        servingDeploymentId: 'deployment-a',
         sha256: createHash('sha256').update(body).digest('hex'),
       });
     });
     vi.stubGlobal('fetch', fetch);
-    await sendCloudBundle(deployUrl, bundle, secretKey, attemptId);
+    await expect(
+      sendCloudBundle(deployUrl, bundle, secretKey, attemptId),
+    ).resolves.toBe('deployment-a');
     expect(fetch).toHaveBeenCalledTimes(1);
 
     fetch.mockResolvedValueOnce(Response.json({ sha256: suffix }));
@@ -85,20 +90,38 @@ it.each([
   },
 );
 
-it('prints the CLI upgrade instruction for an unsupported bundle', async () => {
+it.each([
+  ['2', 'Upgrade Cloud and redeploy.'],
+  ['4', 'Upgrade the Zerospin CLI and redeploy.'],
+])(
+  'identifies which side to upgrade when Cloud accepts %s',
+  async (accepted, message) => {
+    vi.stubGlobal(
+      'fetch',
+      async () =>
+        new Response('Unsupported bundle version. Accepted: ' + accepted, {
+          status: 422,
+        }),
+    );
+    await expect(
+      sendCloudBundle(
+        new URL('https://example.test/deploy'),
+        bundle,
+        'test',
+        randomUUID(),
+      ),
+    ).rejects.toThrow(message);
+  },
+);
+
+it('requires Cloud to upgrade its incompatible packaged Instance Worker', async () => {
   vi.stubGlobal(
     'fetch',
-    async () =>
-      new Response('Unsupported bundle version. Accepted: 2', { status: 422 }),
+    async () => new Response('Upgrade Cloud and redeploy.', { status: 503 }),
   );
   await expect(
-    sendCloudBundle(
-      new URL('https://example.test/deploy'),
-      bundle,
-      'test',
-      randomUUID(),
-    ),
-  ).rejects.toThrow('Upgrade the Zerospin CLI and redeploy.');
+    sendCloudBundle(getCloudDeployUrl(), bundle, 'test', randomUUID()),
+  ).rejects.toThrow('Upgrade Cloud and redeploy.');
 });
 
 it('identifies failed Agent installations from the submitted selections without printing provider errors', async () => {
@@ -158,20 +181,31 @@ it('identifies failed Agent installations from the submitted selections without 
   ).rejects.toThrow(new Error('Cloud bundle submission failed with HTTP 409.'));
 });
 
-it('rejects a matching digest from a receipt-only server', async () => {
-  const sha256 = createHash('sha256')
-    .update(JSON.stringify(bundle))
-    .digest('hex');
-  vi.stubGlobal('fetch', async () => Response.json({ sha256 }));
-  await expect(
-    sendCloudBundle(
-      new URL('http://localhost/deploy'),
-      bundle,
-      'test',
-      randomUUID(),
-    ),
-  ).rejects.toThrow('installation');
-});
+it.each([
+  {},
+  { installation: 'verified' },
+  { status: 'activated', deploymentId: 'a', servingDeploymentId: 'b' },
+  {
+    status: 'activated',
+    attemptId: 'other',
+    deploymentId: 'a',
+    servingDeploymentId: 'a',
+  },
+])(
+  'rejects a matching digest without serving confirmation: %o',
+  async receipt => {
+    const sha256 = createHash('sha256')
+      .update(JSON.stringify(bundle))
+      .digest('hex');
+    const attemptId = randomUUID();
+    vi.stubGlobal('fetch', async () =>
+      Response.json({ attemptId, ...receipt, sha256 }),
+    );
+    await expect(
+      sendCloudBundle(getCloudDeployUrl(), bundle, 'test', attemptId),
+    ).rejects.toThrow('serving');
+  },
+);
 
 it.each(['headers', 'body'] as const)(
   'resends the same bytes and attempt ID once after losing the response %s',
@@ -192,7 +226,10 @@ it.each(['headers', 'body'] as const)(
       })
       .mockResolvedValueOnce(
         Response.json({
-          installation: 'verified',
+          attemptId,
+          status: 'reused',
+          deploymentId: 'deployment-a',
+          servingDeploymentId: 'deployment-a',
           sha256: createHash('sha256').update(body).digest('hex'),
         }),
       );

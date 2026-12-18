@@ -9,15 +9,24 @@ import type { ISystemSpec } from '@zerospin/core/system/types';
 import * as Option from 'effect/Option';
 import * as Schema from 'effect/Schema';
 
-import type { IDeploymentAgent } from './utils/planAgentWorkers.js';
+import type { ILoadedAgentRelease } from './loadReleaseSources.js';
 
 export interface ICloudBundle {
-  bundleVersion: number;
+  bundleVersion: 3;
   systemSpec: ISystemSpec;
-  modules: readonly ((IOwnerRelease | IDeploymentAgent) & {
+  modules: readonly ((IOwnerRelease | ILoadedAgentRelease['release']) & {
     javascript: string;
   })[];
 }
+
+const readServingDeployment = Schema.decodeUnknownOption(
+  Schema.Struct({
+    attemptId: Schema.String,
+    status: Schema.Literals(['activated', 'reused']),
+    deploymentId: Schema.NonEmptyString,
+    servingDeploymentId: Schema.NonEmptyString,
+  }),
+);
 
 const agent = { agentName: Schema.String, agentVersion: Schema.Number };
 const readInstallation = Schema.decodeUnknownOption(
@@ -125,12 +134,24 @@ export async function sendCloudBundle(
       );
       if (failures) throw new Error(failures);
     }
-    if (
-      response.status === 422 &&
-      (/^Unsupported bundle version\. Accepted: [0-9, ]+$/.test(detail) ||
-        detail === 'Upgrade the Zerospin CLI and redeploy.')
-    ) {
-      throw new Error('Upgrade the Zerospin CLI and redeploy.');
+    if (response.status === 503 && detail === 'Upgrade Cloud and redeploy.') {
+      throw new Error(detail);
+    }
+    if (response.status === 422) {
+      const versions =
+        /^Unsupported bundle version\. Accepted: (\d+(?:, \d+)*)$/.exec(
+          detail,
+        )?.[1];
+      if (
+        versions
+          ?.split(', ')
+          .every(version => Number(version) < bundle.bundleVersion)
+      ) {
+        throw new Error('Upgrade Cloud and redeploy.');
+      }
+      if (versions || detail === 'Upgrade the Zerospin CLI and redeploy.') {
+        throw new Error('Upgrade the Zerospin CLI and redeploy.');
+      }
     }
     const safe =
       /^(?:Instance Worker installation unconfirmed\.|Cloudflare rejected the Instance Worker upload \(HTTP (?:400|401|403|413|422)\)\.|Installed Instance Worker requires a runtime upgrade\.|(?:SYSTEM_REPO|AGGREGATE_CHAIN|SERVICE_CHAIN) expected [a-zA-Z0-9_/-]+, observed [a-zA-Z0-9_/-]+)$/.test(
@@ -151,12 +172,13 @@ export async function sendCloudBundle(
   if (sent !== received) {
     throw new Error(`Cloud bundle digest mismatch: sent ${sent}.`);
   }
+  const serving = readServingDeployment(reply);
   if (
-    !reply ||
-    typeof reply !== 'object' ||
-    !('installation' in reply) ||
-    reply.installation !== 'verified'
+    Option.isNone(serving) ||
+    serving.value.attemptId !== attemptId ||
+    serving.value.deploymentId !== serving.value.servingDeploymentId
   ) {
-    throw new Error('Cloud did not verify the Instance Worker installation.');
+    throw new Error('Cloud did not confirm this deployment is serving.');
   }
+  return serving.value.deploymentId;
 }

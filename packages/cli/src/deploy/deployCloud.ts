@@ -108,7 +108,7 @@ export const deployCloud = Effect.fn('deployCloud')(function* (cwd: string) {
         }
         await sendCloudBundle(
           deployUrl,
-          { bundleVersion: 2, systemSpec, modules },
+          { bundleVersion: 3, systemSpec, modules },
           secretKey,
           attemptId,
         );

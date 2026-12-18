@@ -15,7 +15,7 @@ export default function Deploy() {
     <ProcedureStep status={status}>
       <ProcedureStepLoading message="Compiling Cloud bundle..." />
       <ProcedureStepSuccess>
-        <Text>Instance Worker installation verified</Text>
+        <Text>Cloud deployment is serving</Text>
       </ProcedureStepSuccess>
       <ProcedureStepError description="Cloud deployment failed" error={error} />
     </ProcedureStep>
