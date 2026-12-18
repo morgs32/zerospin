@@ -458,10 +458,8 @@ it.effect(
               db.findMany(member); // Constructing a read alone tracks nothing.
               const row = yield* db.findFirst(member, {
                 where: {
-                  AND: [
-                    { userId: { eq: key } },
-                    { OR: [{ role: 'admin' }, { role: 'writer' }] },
-                  ],
+                  userId: { eq: key },
+                  role: { OR: ['admin', 'writer'] },
                 },
               });
               return row?.role ?? 'missing';
