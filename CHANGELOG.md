@@ -1,3 +1,7 @@
+## 1.0.0-alpha.21
+
+Fixed missing relative import extensions in Browser, React, and Devtools so Node.js can load the published ES modules during server rendering. Corrected the relative type import in Storybook’s generated declaration.
+
 ## 1.0.0-alpha.20
 
 In `makeSystem`, move each Agent release from `aggregateAgents` or `serviceAgents` into its Aggregate or Service’s `agents` map alongside `releases`. Use the Agent release directly and remove its `{ releases, active }` wrapper.
