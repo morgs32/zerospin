@@ -216,11 +216,13 @@ it('rejects an extension whose destination retires between deployment preflight 
   });
 });
 
+/**
+ * 1. Activate a hosted baseline with an exact pin for every Worker.
+ * 2. Keep the dependency executable during preparation, then fail the upload.
+ * 3. Retire the dependency and reject a new inspection without writing a receipt.
+ */
 it('keeps pending hosted dependencies executable and rejects a retired dependency before acceptance', async () => {
   const catalog = exports.SystemRepo.getByName('system');
-  expect(
-    (await catalog.registerSystemSpec({ spec: original })).result._tag,
-  ).toBe('Success');
   const modules = getHostedReleases(withBookings).map(release => ({
     release,
     buildSha256: 'a'.repeat(64),
@@ -235,13 +237,42 @@ it('keeps pending hosted dependencies executable and rejects a retired dependenc
         scheduleRecovery: async () => {},
         awaitReadiness: async () => [],
       });
-    const attempt = { attemptId: crypto.randomUUID(), acceptanceOrder: 1 };
+    // 1. Exercise the same catalog and pin transaction as a hosted deployment.
+    const baseline = { attemptId: crypto.randomUUID(), acceptanceOrder: 1 };
+    const installed = getHostedReleases(original).map(release => ({
+      release,
+      buildSha256: 'a'.repeat(64),
+    }));
+    expect(
+      await execute({
+        action: 'begin',
+        ...baseline,
+        expectedServingOrder: 0,
+        spec: original,
+        modules: installed,
+      }),
+    ).toEqual({ status: 'ready' });
+    const pins = installed.map((module, index) => ({
+      ...module,
+      installationId: crypto.randomUUID(),
+      versionId: 'worker-' + index,
+      namespaceIds: { Repo: 'namespace-' + index },
+    }));
+    expect(
+      await execute({ action: 'commit', ...baseline, pins }),
+    ).toMatchObject({
+      outcome: 'activated',
+      servingOrder: 1,
+    });
+
+    // 2. An unfinished addition protects its dependency until the upload fails.
+    const attempt = { attemptId: crypto.randomUUID(), acceptanceOrder: 2 };
     const candidate = { spec: withBookings, modules };
     expect(
       await execute({
         ...attempt,
         action: 'begin',
-        expectedServingOrder: 0,
+        expectedServingOrder: 1,
         ...candidate,
       }),
     ).toEqual({ status: 'ready' });
@@ -253,10 +284,11 @@ it('keeps pending hosted dependencies executable and rejects a retired dependenc
       action: 'fail',
       reason: 'Provider rejected the upload.',
     });
+    // 3. Retirement makes a retry incompatible at read-only inspection.
     expect((await instance.retireRelease(reservations)).result).toMatchObject({
       success: { status: 'retired' },
     });
-    const retry = { attemptId: crypto.randomUUID(), acceptanceOrder: 2 };
+    const retry = { attemptId: crypto.randomUUID(), acceptanceOrder: 3 };
     const before = await execute({ action: 'read' });
     const failure = await execute({
       action: 'inspect',
