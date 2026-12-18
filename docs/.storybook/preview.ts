@@ -1,6 +1,5 @@
 import type { Preview } from '@storybook/nextjs-vite';
-
-import '../src/styles.css';
+import '#/styles.css';
 
 const preview: Preview = {
   decorators: [
@@ -11,4 +10,5 @@ const preview: Preview = {
   ],
 };
 
+// oxlint-disable-next-line import/no-default-export -- Storybook loads the default preview export.
 export default preview;

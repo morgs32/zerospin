@@ -12,4 +12,5 @@ const config: StorybookConfig = {
   }),
 };
 
+// oxlint-disable-next-line import/no-default-export -- Storybook loads the default configuration export.
 export default config;
