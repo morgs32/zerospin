@@ -832,8 +832,16 @@ export class AggregateNodeSynchronization {
               this.scheduleRetry();
               return;
             }
+            // A failed upgrade hides the HTTP status. Recheck the grant with
+            // a fresh ticket before resuming replay or pushing pending work.
+            const opaqueGrantCheck =
+              !opened &&
+              event.code === 1006 &&
+              before.identity.grantId !== undefined;
             const error = makeZerospinError({
-              code: 'node-subscription-closed',
+              code: opaqueGrantCheck
+                ? 'session-access-unavailable'
+                : 'node-subscription-closed',
               extra: {
                 endpoint,
                 phase: live ? 'live' : opened ? 'replaying' : 'connecting',

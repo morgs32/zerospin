@@ -277,6 +277,11 @@ describe('Node network errors', () => {
       outcome: 'access-unavailable',
     },
     {
+      family: 'aggregate',
+      Synchronization: AggregateNodeSynchronization,
+      outcome: 'revoked-at-upgrade',
+    },
+    {
       family: 'service',
       Synchronization: ServiceNodeSynchronization,
       outcome: 'checkpoint-conflict',
@@ -300,8 +305,15 @@ describe('Node network errors', () => {
           TestSocket.current = this;
           queueMicrotask(() => {
             if (url.searchParams.get('ticket') === 'expired') {
+              this.dispatchEvent(new Event('error'));
               this.close();
-              this.dispatchEvent(new Event('close'));
+              this.dispatchEvent(
+                Object.assign(new Event('close'), {
+                  code: 1006,
+                  reason: '',
+                  wasClean: false,
+                }),
+              );
               return;
             }
             this.readyState = 1;
@@ -390,7 +402,9 @@ describe('Node network errors', () => {
           completedAt: '2026-11-16T00:00:00.000Z',
         },
       };
+      const identity = { claims: {}, grantId: 'original' };
       const snapshot = {
+        identity,
         metadata: {
           nodeId: 'node_one',
           [indexField]: 0,
@@ -431,9 +445,8 @@ describe('Node network errors', () => {
         serviceVersion: 1,
       } as ConstructorParameters<typeof AggregateNodeSynchronization>[1] &
         ConstructorParameters<typeof ServiceNodeSynchronization>[1];
-      const verified = { identity: { claims: {}, grantId: 'original' } };
       const authenticate = vi.fn(async () => ({
-        ...verified,
+        identity,
         ticket: 'retry',
       }));
       const authentication = {
@@ -469,7 +482,7 @@ describe('Node network errors', () => {
         expect(sent).toEqual([]);
         first.ready();
         using ready = await opening;
-        const initial = { ...verified, ticket: 'ticket', readySocket: ready };
+        const initial = { identity, ticket: 'ticket', readySocket: ready };
         authenticate.mockResolvedValueOnce(initial);
         await driver.resume();
         expect(TestSocket.current).toBe(first);
@@ -539,14 +552,33 @@ describe('Node network errors', () => {
           }),
         );
         expect(synchronization).toBe('online');
-        if (outcome === 'access-unavailable') {
+        if (
+          outcome === 'access-unavailable' ||
+          outcome === 'revoked-at-upgrade'
+        ) {
           vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-          // The in-flight push loses its socket, ticket refresh fails, then replay
-          // closes once before the same grant and pending push can resume.
+          // The hosted upgrade fails before open. Only a fresh ticket can establish access.
+          authenticate.mockResolvedValueOnce({ identity, ticket: 'expired' });
+          first.unavailable();
+          await vi.advanceTimersByTimeAsync(3000);
+          expect(synchronization).toBe('offline');
+          expect(revoked).not.toHaveBeenCalled();
+          if (outcome === 'revoked-at-upgrade') {
+            authenticate.mockRejectedValueOnce(
+              makeZerospinError('session-access-revoked'),
+            );
+            await vi.advanceTimersByTimeAsync(3000);
+            expect(revoked).toHaveBeenCalledTimes(1);
+            expect(synchronization).toBe('blocked');
+            expect(resumes).toBe(1);
+            expect(sent).toHaveLength(2);
+            expect(recover).not.toHaveBeenCalled();
+            return;
+          }
+          // Ticket refresh and replay each fail once before the pending push resumes.
           authenticate.mockRejectedValueOnce(
             makeZerospinError('session-access-unavailable'),
           );
-          first.unavailable();
           await vi.advanceTimersByTimeAsync(6000);
           expect(synchronization).toBe('offline');
           expect(sent).toHaveLength(2);
