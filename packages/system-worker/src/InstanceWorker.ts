@@ -22,8 +22,14 @@ export default class InstanceWorker extends SystemWorker {
 
   async getHostedBindingProofs(challenge: string) {
     const router = this.env.ZEROSPIN_HOSTED_INSTANCE_ROUTING;
-    if (!router) throw new Error('Missing hosted Instance routing');
+    const versionId = this.env.ZEROSPIN_VERSION_METADATA?.id;
+    const buildSha256 = this.env.ZEROSPIN_BUILD_SHA256;
+    if (!router || !versionId || !buildSha256) {
+      throw new Error('Missing hosted Instance identity or routing');
+    }
     return {
+      versionId,
+      buildSha256,
       ZEROSPIN_HOSTED_INSTANCE_ROUTING:
         await router.proveHostedBinding(challenge),
     };

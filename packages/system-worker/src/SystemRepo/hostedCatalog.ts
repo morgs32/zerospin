@@ -122,13 +122,14 @@ export function hasHostedPin(
 /** Check the complete provider manifest before any serving state changes. */
 export const prepareHostedCatalog = Effect.fn(
   'SystemRepo.prepareHostedCatalog',
-)(function* (
-  db: IDb<typeof systemRepoDbConfig>,
-  kv: DurableObjectStorage['kv'],
-  systemId: string,
-  spec: ISystemSpec,
-  pins: readonly IHostedReleasePin[],
-) {
+)(function* (props: {
+  db: IDb<typeof systemRepoDbConfig>;
+  kv: DurableObjectStorage['kv'];
+  systemId: string;
+  spec: ISystemSpec;
+  pins: readonly IHostedReleasePin[];
+}) {
+  const { db, kv, systemId, spec, pins } = props;
   if (hashSystemSpec(spec) !== spec.hash) {
     return yield* makeZerospinError('system-spec-hash-mismatch');
   }

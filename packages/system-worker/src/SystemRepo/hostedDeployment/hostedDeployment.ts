@@ -6,7 +6,10 @@ import * as Result from 'effect/Result';
 import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
-import { validateHostedBundleManifest } from '../../hostedBundleManifest.js';
+import {
+  matchesHostedReleases,
+  validateHostedBundleManifest,
+} from '../../hostedBundleManifest.js';
 import {
   commitHostedCatalog,
   HostedReleasePinSchema,
@@ -142,16 +145,15 @@ function checkHostedCandidate(
     modules.map(m => m.release),
   );
   const builds = new Map(modules.map(m => [hostedPlacement(m.release), m]));
-  for (const { release, buildSha256 } of readRetainedHostedOwners(kv)) {
+  const retainedOwners = readRetainedHostedOwners(kv);
+  for (const { release, buildSha256 } of retainedOwners) {
     const submitted = builds.get(hostedPlacement(release));
     if (submitted && submitted.buildSha256 !== buildSha256) {
       return `Cannot change accepted release ${ownerLabel(release)}. Bump its version.`;
     }
   }
-  for (const { release, buildSha256 } of readHostedPins(
-    kv,
-    readHostedServing(kv).specHash,
-  )) {
+  const currentPins = readHostedPins(kv, readHostedServing(kv).specHash);
+  for (const { release, buildSha256 } of currentPins) {
     if (!('agentName' in release)) continue;
     const submitted = builds.get(hostedPlacement(release));
     if (
@@ -178,6 +180,24 @@ function checkHostedCandidate(
   );
   if (Result.isFailure(compatibility)) {
     return compatibility.failure.message;
+  }
+  // A missing KV manifest must never make an accepted Agent look uninstalled.
+  const { incumbentSystemSpec, acceptedOwnerReleases } = compatibility.success;
+  const retained = new Map(
+    retainedOwners.map(pin => [hostedPlacement(pin.release), pin]),
+  );
+  if (
+    (incumbentSystemSpec &&
+      !matchesHostedReleases(
+        incumbentSystemSpec,
+        currentPins.map(pin => pin.release),
+      )) ||
+    acceptedOwnerReleases.some(
+      pin =>
+        retained.get(hostedPlacement(pin.release))?.versionId !== pin.versionId,
+    )
+  ) {
+    return 'Cannot verify the installed Worker pins for the accepted SystemSpec.';
   }
   return undefined;
 }
@@ -319,7 +339,7 @@ export async function hostedDeployment(props: {
     if (reason) return fail(reason);
     const prepared = reused
       ? undefined
-      : Effect.runSync(prepareHostedCatalog(db, kv, systemId, spec, pins));
+      : Effect.runSync(prepareHostedCatalog({ db, kv, systemId, spec, pins }));
     db.transaction(tx => {
       if (prepared) commitHostedCatalog(tx, kv, prepared);
       if (!prepared?.registration) retryFailedAggregateInstallations(kv, spec);
