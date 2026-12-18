@@ -5,7 +5,7 @@ import type {
   IDevtoolsServiceSessionEntry,
 } from '../types.js';
 
-import { SessionsDataCell } from './SessionsDataCell';
+import { SessionsDataCell } from './SessionsDataCell.js';
 
 export function SessionsClaimsCell(props: {
   readonly session: IDevtoolsAggregateSessionEntry;

@@ -9,12 +9,12 @@ import type {
   IDevtoolsAggregateSessionEntry,
   IDevtoolsServiceSessionEntry,
 } from '../../types.js';
-import { zerospinDevtoolsStore } from '../../zerospinDevtoolsStore';
+import { zerospinDevtoolsStore } from '../../zerospinDevtoolsStore.js';
 import {
   ServiceSessionsClaimsCell,
   SessionsClaimsCell,
-} from '../SessionsClaimsCell';
-import { SessionsDataCell } from '../SessionsDataCell';
+} from '../SessionsClaimsCell.js';
+import { SessionsDataCell } from '../SessionsDataCell.js';
 
 const styles = {
   root: {

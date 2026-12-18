@@ -15,7 +15,7 @@ import { Cause, Effect, Exit } from 'effect';
 import { isEqual } from 'es-toolkit';
 import { useStore } from 'zustand/react';
 
-import { SessionQueryError } from './SessionQueryError';
+import { SessionQueryError } from './SessionQueryError.js';
 
 type ILiveQuerySession<MODELS extends IAnyModels> = {
   readonly store: {

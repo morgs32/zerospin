@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import type { Table } from '@tanstack/react-table';
 
-import { sessionsDatabaseTabStyles } from '../database/sessionsDatabaseTabStyles';
+import { sessionsDatabaseTabStyles } from '../database/sessionsDatabaseTabStyles.js';
 
 export function SessionsCommandsColumnPicker(props: {
   readonly table: Table<Record<string, unknown>>;

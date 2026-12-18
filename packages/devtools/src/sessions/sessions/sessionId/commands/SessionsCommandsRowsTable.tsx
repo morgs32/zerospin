@@ -12,18 +12,18 @@ import { serviceSessionRepoDbConfig } from '@zerospin/core/serviceSession/servic
 import type {
   IDevtoolsAggregateSessionEntry,
   IDevtoolsServiceSessionEntry,
-} from '../../../../types';
-import { useLiveQueryOnDb } from '../../../../useLiveQueryOnDb';
-import { SessionsDataCell } from '../../../SessionsDataCell';
-import { sessionsDatabaseTabStyles } from '../database/sessionsDatabaseTabStyles';
+} from '../../../../types.js';
+import { useLiveQueryOnDb } from '../../../../useLiveQueryOnDb.js';
+import { SessionsDataCell } from '../../../SessionsDataCell.js';
+import { sessionsDatabaseTabStyles } from '../database/sessionsDatabaseTabStyles.js';
 
-import { SessionsCommandsColumnPicker } from './SessionsCommandsColumnPicker';
+import { SessionsCommandsColumnPicker } from './SessionsCommandsColumnPicker.js';
 import {
   formatCommandCellValue,
   isSessionsCommandsCopyCellColumn,
   makeSessionsCommandsTableColumns,
   truncateCommandDisplayText,
-} from './sessionsCommandsTableColumns';
+} from './sessionsCommandsTableColumns.js';
 
 export const SessionsCommandsTableBody = memo(
   function SessionsCommandsTableBody(props: {

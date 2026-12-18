@@ -15,7 +15,7 @@ import {
   makeSessionLifetime,
   type ISessionBootstrap,
 } from './sessionLifecycle/SessionLifetime.ts';
-import type { ISessionRuntimeServices } from './sessionRuntime';
+import type { ISessionRuntimeServices } from './sessionRuntime.ts';
 
 /** A stable session selects one disposable lifetime for each execution. */
 export function makeSessionLifecycle<APP_SERVICES, INFRASTRUCTURE>(props: {

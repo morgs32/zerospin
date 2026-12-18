@@ -7,8 +7,8 @@ import type {
   IDevtoolsServiceSessionEntry,
 } from '../../../types.js';
 
-import { SessionPushControls } from './SessionPushControls';
-import { useAggregateSession, useServiceSession } from './useSession';
+import { SessionPushControls } from './SessionPushControls.js';
+import { useAggregateSession, useServiceSession } from './useSession.js';
 
 const styles = {
   paneRoot: {

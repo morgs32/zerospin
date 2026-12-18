@@ -2,6 +2,8 @@ import { useSyncExternalStore } from 'react';
 
 import initialState from 'virtual:zerospin-storybook-models';
 
+import type { IModelDiagramState } from './modelData.js';
+
 let state = initialState;
 const listeners = new Set<() => void>();
 if (import.meta.hot) {
@@ -19,6 +21,6 @@ function subscribe(listener: () => void) {
   };
 }
 
-export function useModelSpec() {
+export function useModelSpec(): IModelDiagramState {
   return useSyncExternalStore(subscribe, () => state);
 }

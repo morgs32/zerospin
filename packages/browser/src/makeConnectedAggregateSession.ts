@@ -30,7 +30,7 @@ import {
   subscribeConnectedUser,
   type IConnectedUserBinding,
 } from './connectedUser.ts';
-import { makeSessionLifecycle } from './makeSessionLifecycle';
+import { makeSessionLifecycle } from './makeSessionLifecycle.ts';
 import { openAggregateSessionReplica } from './sessionReplica/openAggregateSessionReplica.ts';
 import type { ISessionRuntimeServices } from './sessionRuntime.ts';
 

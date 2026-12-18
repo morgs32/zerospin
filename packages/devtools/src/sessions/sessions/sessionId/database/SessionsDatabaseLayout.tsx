@@ -2,9 +2,9 @@ import { useState } from 'react';
 
 import { Outlet, useNavigate, useParams } from 'react-router';
 
-import { useAggregateSession, useServiceSession } from '../useSession';
+import { useAggregateSession, useServiceSession } from '../useSession.js';
 
-import { sessionsDatabaseTabStyles } from './sessionsDatabaseTabStyles';
+import { sessionsDatabaseTabStyles } from './sessionsDatabaseTabStyles.js';
 
 export function SessionsDatabaseLayout() {
   const aggregateSession = useAggregateSession();

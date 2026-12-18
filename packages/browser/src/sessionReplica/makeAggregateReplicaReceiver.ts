@@ -25,7 +25,7 @@ import { isEqual } from 'es-toolkit';
 
 import { type makeSessionFailureObserver } from '../Node/makeSessionFailureObserver.ts';
 import { sessionNodeState } from '../Node/sessionNodeState.ts';
-import type { ISessionRuntimeServices } from '../sessionRuntime';
+import type { ISessionRuntimeServices } from '../sessionRuntime.ts';
 import type { IStagedCommandRecovery } from '../stagedCommandJournal/recoverStagedCommands.ts';
 
 import type { openAggregateReplica } from './openAggregateReplica.ts';
