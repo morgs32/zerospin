@@ -9,7 +9,6 @@ import {
 import { acquireWorkerPort } from '@zerospin/browser/Node/acquireWorkerPort';
 import { isNodeAdmissionBackpressure } from '@zerospin/browser/Node/isNodeAdmissionBackpressure';
 import { isNodeAdmissionRejected } from '@zerospin/browser/Node/isNodeAdmissionRejected';
-import { makeSocketAttempt } from '@zerospin/browser/Node/makeSocketAttempt';
 import { makeWorkerConnectionDiagnostics } from '@zerospin/browser/Node/makeWorkerConnectionDiagnostics';
 import { makeWorkerConnections } from '@zerospin/browser/Node/makeWorkerConnections';
 import {
@@ -223,41 +222,44 @@ describe('Node network errors', () => {
       vi.unstubAllGlobals();
     }
   });
-  it('treats a revoked initial ticket as terminal before bootstrapping a snapshot', async () => {
-    class RevokedSocket extends EventTarget {
-      constructor() {
-        super();
-        queueMicrotask(() =>
-          this.dispatchEvent(
-            Object.assign(new Event('close'), {
-              code: 4003,
-              reason: 'session-access-revoked',
-            }),
-          ),
-        );
-      }
+  it.each([
+    [4003, 'session-access-revoked'],
+    [1011, 'session-access-unavailable'],
+  ] as const)(
+    'reports an initial %i close as %s before fetching a snapshot',
+    async (code, reason) => {
+      class ClosedSocket extends EventTarget {
+        constructor() {
+          super();
+          queueMicrotask(() =>
+            this.dispatchEvent(
+              Object.assign(new Event('close'), { code, reason }),
+            ),
+          );
+        }
 
-      close() {
-        /* The server already closed the test transport. */
+        close() {
+          /* The server already closed the test transport. */
+        }
       }
-    }
-    vi.stubGlobal('WebSocket', RevokedSocket);
-    const refresh = vi.fn(async () => 'ticket');
-    try {
-      await expect(
-        openActorSocket(
-          'https://example.test',
-          'ws-aggregate-session-commands',
-          refresh,
-          new AbortController().signal,
-          'first',
-        ),
-      ).rejects.toMatchObject({ code: 'session-access-revoked' });
-      expect(refresh).not.toHaveBeenCalled();
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  });
+      vi.stubGlobal('WebSocket', ClosedSocket);
+      const refresh = vi.fn(async () => 'ticket');
+      try {
+        await expect(
+          openActorSocket(
+            'https://example.test',
+            'ws-aggregate-session-commands',
+            refresh,
+            new AbortController().signal,
+            'first',
+          ),
+        ).rejects.toMatchObject({ code: reason });
+        expect(refresh).not.toHaveBeenCalled();
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
   it.each([
     {
       family: 'aggregate',
@@ -268,6 +270,11 @@ describe('Node network errors', () => {
       family: 'aggregate',
       Synchronization: AggregateNodeSynchronization,
       outcome: 'access-revoked',
+    },
+    {
+      family: 'aggregate',
+      Synchronization: AggregateNodeSynchronization,
+      outcome: 'access-unavailable',
     },
     {
       family: 'service',
@@ -304,13 +311,38 @@ describe('Node network errors', () => {
                 data: JSON.stringify({ type: 'initializing' }),
               }),
             );
+            if (url.searchParams.get('ticket') === 'retry') this.ready();
           });
+        }
+
+        ready() {
+          this.dispatchEvent(
+            new MessageEvent('message', {
+              data: JSON.stringify({ type: 'ready' }),
+            }),
+          );
+        }
+
+        unavailable() {
+          this.close();
+          this.dispatchEvent(
+            Object.assign(new Event('close'), {
+              code: 1011,
+              reason: 'session-access-unavailable',
+            }),
+          );
         }
 
         send(data: string) {
           const message = JSON.parse(data);
           if (message.type === 'resume') {
             resumes += 1;
+            if (outcome === 'access-unavailable' && resumes === 2) {
+              queueMicrotask(() => this.unavailable());
+              return;
+            }
+            // A repeated readiness notification cannot start another resume.
+            queueMicrotask(() => this.ready());
             queueMicrotask(() =>
               this.dispatchEvent(
                 new MessageEvent('message', {
@@ -368,7 +400,10 @@ describe('Node network errors', () => {
         outcomeIndex: 0,
       };
       const admitted = vi.fn();
+      const admissionRejected = vi.fn();
       const node = {
+        authenticated: async () => {},
+        admissionRejected,
         status: () => ({
           synchronization,
           failure: null,
@@ -396,7 +431,13 @@ describe('Node network errors', () => {
         serviceVersion: 1,
       } as ConstructorParameters<typeof AggregateNodeSynchronization>[1] &
         ConstructorParameters<typeof ServiceNodeSynchronization>[1];
+      const verified = { identity: { claims: {}, grantId: 'original' } };
+      const authenticate = vi.fn(async () => ({
+        ...verified,
+        ticket: 'retry',
+      }));
       const authentication = {
+        authenticate,
         clear: () => {},
       } as unknown as ConstructorParameters<
         typeof AggregateNodeSynchronization
@@ -414,42 +455,23 @@ describe('Node network errors', () => {
         undefined,
         revoked,
       );
-      driver.resumeProgram = () => Effect.void;
-      const attempt = makeSocketAttempt(() => true);
       try {
-        const open = Reflect.get(driver, 'openSocket');
-        if (typeof open !== 'function') {
-          throw new Error('Missing socket opener');
-        }
         const ticket = vi.fn(async () => 'ticket');
         const opening = openActorSocket(
           request.apiUrl,
           `ws-${family}-session-commands`,
           ticket,
-          attempt.signal,
+          new AbortController().signal,
           'expired',
         );
         await vi.waitFor(() => expect(TestSocket.current?.readyState).toBe(1));
         const first = TestSocket.current!;
         expect(sent).toEqual([]);
-        first.dispatchEvent(
-          new MessageEvent('message', {
-            data: JSON.stringify({ type: 'ready' }),
-          }),
-        );
+        first.ready();
         using ready = await opening;
-        const resuming = Reflect.apply(open, driver, [
-          attempt,
-          snapshot,
-          ready.take(),
-        ]);
-        // A repeated readiness notification cannot start another resume.
-        first.dispatchEvent(
-          new MessageEvent('message', {
-            data: JSON.stringify({ type: 'ready' }),
-          }),
-        );
-        await resuming;
+        const initial = { ...verified, ticket: 'ticket', readySocket: ready };
+        authenticate.mockResolvedValueOnce(initial);
+        await driver.resume();
         expect(TestSocket.current).toBe(first);
         expect(ticket).toHaveBeenCalledTimes(1);
         expect(resumes).toBe(1);
@@ -517,6 +539,26 @@ describe('Node network errors', () => {
           }),
         );
         expect(synchronization).toBe('online');
+        if (outcome === 'access-unavailable') {
+          vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+          // The in-flight push loses its socket, ticket refresh fails, then replay
+          // closes once before the same grant and pending push can resume.
+          authenticate.mockRejectedValueOnce(
+            makeZerospinError('session-access-unavailable'),
+          );
+          first.unavailable();
+          await vi.advanceTimersByTimeAsync(6000);
+          expect(synchronization).toBe('offline');
+          expect(sent).toHaveLength(2);
+          await vi.advanceTimersByTimeAsync(3000);
+          expect(synchronization).toBe('online');
+          expect(resumes).toBe(3);
+          expect(sent[2]).toEqual(sent[1]);
+          expect(admissionRejected).not.toHaveBeenCalled();
+          expect(recover).not.toHaveBeenCalled();
+          expect(revoked).not.toHaveBeenCalled();
+          return;
+        }
         if (outcome === 'access-revoked') {
           first.dispatchEvent(
             Object.assign(new Event('close'), {
@@ -547,8 +589,8 @@ describe('Node network errors', () => {
           ),
         );
       } finally {
-        await attempt.stop();
         await driver.stop();
+        vi.useRealTimers();
         vi.unstubAllGlobals();
       }
     },
@@ -975,6 +1017,7 @@ describe('Node network errors', () => {
       'node-storage-upgrade-journal-invalid',
       'node-storage-upgrade-predecessor-pending',
       'session-access-revoked',
+      'session-access-unavailable',
       'session-grant-snapshot-required',
     ]) {
       expect(

@@ -68,6 +68,7 @@ export function nodeRpcErrorFor<const CODE extends string>(
 }
 export const snapshotFailureCodes = [
   'session-access-revoked',
+  'session-access-unavailable',
   'session-grant-snapshot-required',
   ...nodeStorageUpgradeFailureCodes,
   'node-read-tables-snapshot-required',

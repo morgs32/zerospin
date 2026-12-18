@@ -29,6 +29,7 @@ export function shouldResetConnectedNode(props: {
   }
   return ![
     'session-access-revoked',
+    'session-access-unavailable',
     'session-grant-snapshot-required',
     'node-read-tables-snapshot-required',
     'node-development-history-mismatch',

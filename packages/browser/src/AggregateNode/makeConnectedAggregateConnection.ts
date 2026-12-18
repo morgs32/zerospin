@@ -805,7 +805,9 @@ export function makeConnectedAggregateConnection(props: {
           disposed ||
           code === 'node-signed-out' ||
           code === 'node-tab-detached' ||
-          code === 'node-authentication-cancelled'
+          code === 'node-authentication-cancelled' ||
+          // AggregateNodeSynchronization retries this outage on the same Node.
+          code === 'session-access-unavailable'
         ) {
           return;
         }
