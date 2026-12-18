@@ -2,6 +2,8 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import '@zerospin/server-only';
 
+import { AggregateReleaseSchema } from '../../../aggregate/AggregateReleaseSchema.ts';
+import type { IAggregateApiDependencies } from '../../../contracts/aggregateApiDependencies.ts';
 import type { IAssertContractOperationsInModels } from '../../../contracts/assertOperationsUseModels.ts';
 import type { IExternalContractDefinition } from '../../../contracts/externalContract.ts';
 import { isAggregateContract } from '../../../contracts/make/constructContractRelease.ts';
@@ -69,7 +71,14 @@ const AggregateActorReleasePropsSchema = Schema.Struct({
       isAggregateContract(input),
     ),
   ),
-  sessionAccess: Schema.optionalKey(FunctionSchema),
+  sessionAccess: Schema.optionalKey(
+    Schema.Struct({
+      aggregateApis: Schema.optionalKey(
+        Schema.Record(Schema.NonEmptyString, AggregateReleaseSchema),
+      ),
+      check: FunctionSchema,
+    }),
+  ),
   authorize: Schema.optionalKey(FunctionSchema),
 });
 
@@ -117,6 +126,7 @@ export type IAggregateActorReleaseProps<
     unknown,
     unknown
   >,
+  DEPENDENCIES extends IAggregateApiDependencies = {},
 > = {
   version: VERSION;
   authentication: IAggregateAuthentication<CREDENTIALS, EXTRA>;
@@ -129,7 +139,7 @@ export type IAggregateActorReleaseProps<
       MODELS,
       IAggregateActorClaimsSchema<EXTRA>['Type']
     >;
-  sessionAccess?: IAggregateActorSessionAccess<DB['models']>;
+  sessionAccess?: IAggregateActorSessionAccess<DB['models'], DEPENDENCIES>;
   authorize?: IAggregateActorAuthorization<
     IAggregateActorClaimsSchema<EXTRA>['Type'],
     AUTHORIZE_REQUIREMENTS,
@@ -150,6 +160,7 @@ export type IAggregateActorRelease<
     unknown,
     unknown
   >,
+  DEPENDENCIES extends IAggregateApiDependencies = IAggregateApiDependencies,
   AUTHORIZE extends IAnyAggregateActorRelease['authorize'] =
     IAggregateActorAuthorization<
       IAggregateActorClaimsSchema<EXTRA>['Type'],
@@ -174,7 +185,10 @@ export type IAggregateActorRelease<
   readonly __contractRequirements?: IInferContractExecutionRequirements<
     CONTRACTS[keyof CONTRACTS]
   >;
-  readonly sessionAccess?: IAggregateActorSessionAccess<DB['models']>;
+  readonly sessionAccess?: IAggregateActorSessionAccess<
+    DB['models'],
+    DEPENDENCIES
+  >;
   readonly authorize: AUTHORIZE;
   readonly __authorizeRequirements?: AUTHORIZE_REQUIREMENTS;
 };
@@ -189,6 +203,7 @@ export function makeAggregateActorRelease<
   const CONTRACTS extends IAggregateContracts,
   const EXTRA extends IClaimsSchema = Schema.Struct<{}>,
   AUTHORIZE_REQUIREMENTS = never,
+  const DEPENDENCIES extends IAggregateApiDependencies = {},
 >(
   actorDefinition: { name: NAME },
   props: IAggregateActorReleaseProps<
@@ -199,7 +214,8 @@ export function makeAggregateActorRelease<
     SELECTIONS,
     CONTRACTS,
     AUTHORIZE_REQUIREMENTS,
-    CREDENTIALS
+    CREDENTIALS,
+    DEPENDENCIES
   >,
 ): NoInfer<
   IAggregateActorRelease<
@@ -211,7 +227,8 @@ export function makeAggregateActorRelease<
     SELECTIONS,
     CONTRACTS,
     AUTHORIZE_REQUIREMENTS,
-    CREDENTIALS
+    CREDENTIALS,
+    DEPENDENCIES
   >
 >;
 export function makeAggregateActorRelease(

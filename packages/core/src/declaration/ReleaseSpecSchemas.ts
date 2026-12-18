@@ -15,6 +15,17 @@ const jsonSchema = Schema.Unknown.check(
 );
 
 export const ActorSpecSchema = Schema.Struct({
+  sessionAccess: Schema.optionalKey(
+    Schema.Struct({
+      aggregateApis: Schema.Record(
+        Schema.String,
+        Schema.Struct({
+          aggregateName: AuthoredNameSchema,
+          aggregateVersion: VersionSchema,
+        }),
+      ).check(Schema.isPropertyNames(Schema.NonEmptyString)),
+    }),
+  ),
   contracts: Schema.Record(Schema.String, VersionSchema),
   name: Schema.String,
   version: VersionSchema,
