@@ -199,7 +199,7 @@ export async function hostedDeployment(props: {
     retryFailed: boolean,
   ) => Promise<readonly string[]>;
 }) {
-  const { db, kv, command, systemId } = props;
+  const { db, kv, command, systemId, scheduleRecovery, awaitReadiness } = props;
 
   const serving = readHostedServing(kv);
   const snapshot = () => ({
@@ -305,7 +305,7 @@ export async function hostedDeployment(props: {
   if (resuming && !sameSelection) throw new Error('hosted-deployment-conflict');
   const reused = !serving.activationPending && sameSelection;
   if (!resuming) {
-    if (serving.specHash !== spec.hash) await props.scheduleRecovery();
+    if (serving.specHash !== spec.hash) await scheduleRecovery();
     // Another attempt may have completed or registered a catalog while arming owner recovery.
     const decided = completed();
     if (decided) return decided;
@@ -332,7 +332,7 @@ export async function hostedDeployment(props: {
     });
   }
   // A lost acknowledgement leaves the exact selection resumable by the Organization.
-  const failures = await props.awaitReadiness(spec, !resuming);
+  const failures = await awaitReadiness(spec, !resuming);
   return db.transaction(() => {
     const decided = completed();
     if (decided) return decided;

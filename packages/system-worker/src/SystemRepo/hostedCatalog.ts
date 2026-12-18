@@ -6,9 +6,8 @@ import {
   OwnerReleaseSchema,
   type IOwnerReleaseIdentity,
 } from '@zerospin/core/system/ownerReleaseDeployment';
-import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
 import type { ISystemSpec } from '@zerospin/core/system/types';
-import { makeZerospinError, mapParseError } from '@zerospin/error';
+import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
@@ -59,7 +58,7 @@ export const HostedReleasePinSchema = Schema.Struct({
     Schema.NonEmptyString,
   ).check(Schema.isMinProperties(1)),
 });
-export type IHostedReleasePin = typeof HostedReleasePinSchema.Type;
+type IHostedReleasePin = typeof HostedReleasePinSchema.Type;
 export type IHostedReleaseScope = typeof HostedReleaseScopeSchema.Type;
 
 function releaseKey(release: IHostedReleaseScope['release']) {
@@ -127,21 +126,9 @@ export const prepareHostedCatalog = Effect.fn(
   db: IDb<typeof systemRepoDbConfig>,
   kv: DurableObjectStorage['kv'],
   systemId: string,
-  candidate: ISystemSpec,
-  input: readonly IHostedReleasePin[],
+  spec: ISystemSpec,
+  pins: readonly IHostedReleasePin[],
 ) {
-  const invalid = mapParseError({
-    code: 'system-spec-invalid',
-    prefix: 'Invalid hosted deployment catalog',
-  });
-  const spec = yield* Schema.decodeUnknownEffect(SystemSpecSchema)(candidate, {
-    onExcessProperty: 'error',
-  }).pipe(invalid);
-  const pins = yield* Schema.decodeUnknownEffect(
-    Schema.Array(HostedReleasePinSchema),
-  )(input, {
-    onExcessProperty: 'error',
-  }).pipe(invalid);
   if (hashSystemSpec(spec) !== spec.hash) {
     return yield* makeZerospinError('system-spec-hash-mismatch');
   }
