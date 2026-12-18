@@ -10,6 +10,7 @@ import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeZerospinError } from '@zerospin/error';
 import { emptyTelemetryBatch } from '@zerospin/logger';
 import { finalizeCommand } from '@zerospin/owner-release-worker/AggregateVersionRepo/finalizeCommand/finalizeCommand';
+import { makeSessionAccessCheck } from '@zerospin/owner-release-worker/AggregateVersionRepo/makeSessionAccessCheck';
 import { replayCommand } from '@zerospin/owner-release-worker/AggregateVersionRepo/replayCommands/replayCommand';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
@@ -150,6 +151,11 @@ it.effect(
         key,
         db,
         replayThrough,
+        checkSessionAccess: makeSessionAccessCheck({
+          db,
+          aggregateRelease: first,
+          aggregateId: key.aggregateId,
+        }),
         execution: yield* Semaphore.make(1),
         commitWithRecovery: <A, E, R>(tx: Effect.Effect<A, E, R>) => tx,
       };
@@ -199,7 +205,7 @@ it.effect(
       expect(program).toHaveBeenCalledTimes(1);
       recordOriginalCommandOutcomeTx(chain, [1], [recovered], key);
 
-      // The Node's original grant is no longer current, even though the check succeeds.
+      // AggregateChain rechecks the Node's grant even when the local decision is cached.
       const denied = yield* finalizeCommand({ ...props, command: pending() });
       expect(denied).toMatchObject({
         operations: [],
@@ -213,7 +219,7 @@ it.effect(
       expect(program).toHaveBeenCalledTimes(1);
       recordOriginalCommandOutcomeTx(chain, [2], [denied], key);
       expect(readDeliverableAggregateCommand(chain)).toBeUndefined();
-      expect(check).toHaveBeenCalledTimes(3);
+      expect(check).toHaveBeenCalledTimes(2);
       expect(replayThrough.mock.calls).toEqual([[0], [0], [1]]);
 
       const { rows } = yield* history;
@@ -233,7 +239,7 @@ it.effect(
         expect(program).toHaveBeenCalledTimes(2);
       }
       expect(readAggregateMaterializationHead(parallel).aggregateIndex).toBe(2);
-      expect(check).toHaveBeenCalledTimes(3);
+      expect(check).toHaveBeenCalledTimes(2);
       expect(applyOriginalSessionAccess).toHaveBeenCalledTimes(2);
     }).pipe(
       Effect.provide([
