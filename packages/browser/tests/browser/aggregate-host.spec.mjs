@@ -75,11 +75,17 @@ test('fresh Actor access clears only the interrupted grant from the browser', as
       staleAccess: 'session-access-revoked',
     });
   }
-  expect(
-    await view.evaluate(
-      'import("./aggregate-host.driver.js").then(driver => driver.deniedCredentials())',
-    ),
-  ).toEqual({ failure: 'session-access-revoked', retained: false });
+  for (const phase of ['credentials', 'socket', 'replay']) {
+    expect(
+      await view.evaluate(
+        `import("./aggregate-host.driver.js").then(driver => driver.deniedAccess("${phase}"))`,
+      ),
+    ).toEqual({
+      failure: 'session-access-revoked',
+      offline: 'node-offline-identity-missing',
+      retained: false,
+    });
+  }
   expect(
     await view.evaluate(
       'import("./aggregate-host.driver.js").then(driver => driver.lateGrantResponses())',
