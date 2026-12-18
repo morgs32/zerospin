@@ -827,6 +827,7 @@ export class AggregateChain
   /** Establish or verify the authenticated Node's producer binding. */
   async registerNode(props: {
     grantId?: string;
+    aggregateIndex?: number;
     nodeId: string;
     aggregateVersion: number;
     sessionName: string;
@@ -846,6 +847,9 @@ export class AggregateChain
             actorVersion: VersionSchema,
             claims: Schema.Record(Schema.String, Schema.Unknown),
             grantId: Schema.optionalKey(Schema.NonEmptyString),
+            aggregateIndex: Schema.optionalKey(
+              Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+            ),
             create: Schema.Boolean,
           }),
         )(props, { onExcessProperty: 'error' });
@@ -867,6 +871,28 @@ export class AggregateChain
           !matchesActorSessionAccess(spec, aggregateName, registration, grantId)
         ) {
           return yield* makeZerospinError('session-access-revoked');
+        }
+        if (grantId !== undefined) {
+          const { userId } = registration.claims;
+          if (typeof userId !== 'string' || !userId) {
+            return yield* makeZerospinError('session-access-revoked');
+          }
+          const grant = yield* getSessionGrant(this.db, this.key, {
+            actorName,
+            userId,
+            aggregateVersion,
+            grantId,
+          });
+          // Only a snapshot can establish a protected producer. Resume can
+          // verify its cursor but cannot create a binding for an old Node.
+          const { aggregateIndex, create } = registration;
+          if (
+            aggregateIndex === undefined
+              ? create
+              : aggregateIndex < grant.startedAt
+          ) {
+            return yield* makeZerospinError('session-grant-snapshot-required');
+          }
         }
         return yield* registerAggregateNodeTx(this.db, registration);
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),

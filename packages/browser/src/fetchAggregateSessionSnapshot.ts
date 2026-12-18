@@ -28,6 +28,7 @@ export const fetchAggregateSessionSnapshot = makeFn(
   aggregateVersion: number;
   sessionName: string;
   nodeId: string | null;
+  expectedGrantId?: string;
   aggregateSessionLock: IAggregateSessionLock;
 }): Effect.fn.Return<
   IAggregateSessionSnapshot,
@@ -68,7 +69,12 @@ export const fetchAggregateSessionSnapshot = makeFn(
         aggregateSessionLock,
       }),
   );
-  const snapshot = yield* sessionApi.getSnapshot({ nodeId });
+  const snapshot = yield* sessionApi.getSnapshot({
+    nodeId,
+    ...(props.expectedGrantId === undefined
+      ? {}
+      : { expectedGrantId: props.expectedGrantId }),
+  });
   return yield* Schema.decodeUnknownEffect(
     Schema.toType(AggregateSessionSnapshotSchema),
   )(snapshot).pipe(

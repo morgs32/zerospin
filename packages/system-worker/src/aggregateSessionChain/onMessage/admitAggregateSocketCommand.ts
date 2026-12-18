@@ -1,5 +1,6 @@
 import type { IAggregateSocketClientMessage } from '@zerospin/core/aggregateSession/AggregateSocketProtocolSchema';
 import type { IDb } from '@zerospin/core/drizzle/types';
+import { makeZerospinError } from '@zerospin/error';
 import { emptyTelemetryBatch, encodeRpcExit, makeFn } from '@zerospin/logger';
 import * as Effect from 'effect/Effect';
 import { isEqual } from 'es-toolkit';
@@ -67,21 +68,16 @@ export const admitAggregateSocketCommand = makeFn(
           ),
         );
         const settled = yield* encodeRpcExit(exit, emptyTelemetryBatch());
+        // Access outages must leave the original staged command retryable.
+        if (
+          settled.result._tag === 'Failure' &&
+          (settled.result.failure.code === 'session-access-revoked' ||
+            settled.result.failure.code === 'session-access-unavailable')
+        ) {
+          return yield* makeZerospinError(settled.result.failure.code);
+        }
         yield* Effect.sync(() => {
           if (connection.readyState !== 1) return;
-          if (
-            settled.result._tag === 'Failure' &&
-            settled.result.failure.code === 'session-access-revoked'
-          ) {
-            disposeConnection({
-              db,
-              key,
-              connection,
-              code: 4003,
-              reason: 'session-access-revoked',
-            });
-            return;
-          }
           connection.send(
             JSON.stringify(
               settled.result._tag === 'Success'

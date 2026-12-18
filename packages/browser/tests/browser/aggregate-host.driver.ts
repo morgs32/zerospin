@@ -25,11 +25,13 @@ export async function retainIncrement() {
   return inspect(prepared);
 }
 
-export async function replaceGrant() {
+export async function replaceGrant(development: boolean) {
   const runId = crypto.randomUUID();
   const prepared = await prepare(
     runId,
-    'https://plan283-production-grant-' + runId + '.invalid',
+    development
+      ? `https://zerospin.qrk.localhost/__zerospin-test__/plan283-dev-reset-grant-${runId}`
+      : 'https://plan283-production-grant-' + runId + '.invalid',
     'monday',
   );
   const { request, claims, aggregateId, revision, key: oldKey } = prepared;
@@ -102,7 +104,11 @@ export async function replaceGrant() {
       otherMailbox: await exists(otherKey),
       resumed,
       freshSnapshot: observer.events.some(
-        e => e.type === 'snapshot' && e.nodeId === null,
+        e =>
+          e.type === 'snapshot' &&
+          !!e.nodeId &&
+          e.nodeId ===
+            observer.events.find(event => event.type === 'resume')?.nodeId,
       ),
       freshNode: observer.events.some(
         e => e.type === 'resume' && !!e.nodeId && e.nodeId !== prepared.nodeId,

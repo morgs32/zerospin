@@ -57,22 +57,24 @@ test('fresh Actor access clears only the interrupted grant from the browser', as
   });
   using _deadline = setTimeout(() => view.close(), 25_000);
   await view.navigate(url.href);
-  expect(
-    await view.evaluate(
-      'import("./aggregate-host.driver.js").then(driver => driver.replaceGrant())',
-    ),
-  ).toEqual({
-    continued: true,
-    interrupted: false,
-    otherMailbox: true,
-    resumed: 'thursday',
-    freshSnapshot: true,
-    freshNode: true,
-    oldPush: false,
-    oldJournal: null,
-    otherJournal: 'pending',
-    staleAccess: 'session-access-revoked',
-  });
+  for (const development of [false, true]) {
+    expect(
+      await view.evaluate(
+        `import("./aggregate-host.driver.js").then(driver => driver.replaceGrant(${development}))`,
+      ),
+    ).toEqual({
+      continued: true,
+      interrupted: false,
+      otherMailbox: true,
+      resumed: 'thursday',
+      freshSnapshot: true,
+      freshNode: true,
+      oldPush: false,
+      oldJournal: null,
+      otherJournal: 'pending',
+      staleAccess: 'session-access-revoked',
+    });
+  }
   expect(
     await view.evaluate(
       'import("./aggregate-host.driver.js").then(driver => driver.deniedCredentials())',

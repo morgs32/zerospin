@@ -4,7 +4,10 @@ import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import { requireSessionGrant } from '../../AggregateChain/sessionAccess.js';
+import {
+  registerSessionNode,
+  requireSessionGrant,
+} from '../../AggregateChain/sessionAccess.js';
 import { rpcMethod, rpcRequestSchema } from '../../makeRpcApi/makeRpcApi.js';
 import { AggregateActorVersionChains } from '../../repoServices/AggregateActorVersionChains.js';
 import { Initialized } from '../Initialized.js';
@@ -18,6 +21,7 @@ export const getBrowserCommands = rpcMethod({
         Schema.Tuple([
           Schema.Struct({
             aggregateVersion: VersionSchema,
+            nodeId: Schema.optionalKey(Schema.NonEmptyString),
             afterAggregateIndex: Schema.Number.check(
               Schema.isInt(),
               Schema.isGreaterThanOrEqualTo(0),
@@ -34,9 +38,8 @@ export const getBrowserCommands = rpcMethod({
   linked: true,
 })(
   function* (args) {
-    const [{ aggregateVersion, afterAggregateIndex }] = args;
+    const [{ aggregateVersion, afterAggregateIndex, nodeId }] = args;
     const authResults = yield* Initialized;
-    yield* requireSessionGrant({ ...authResults, afterAggregateIndex });
     if (aggregateVersion !== authResults.aggregateVersion) {
       return yield* makeZerospinError({
         code: 'aggregate-version-unavailable',
@@ -56,7 +59,7 @@ export const getBrowserCommands = rpcMethod({
         userId: authResults.claims.userId,
       },
     });
-    return yield* Effect.promise(() =>
+    const page = yield* Effect.promise(() =>
       chain.getBrowserCommands({
         afterAggregateIndex,
         definition: {
@@ -67,11 +70,22 @@ export const getBrowserCommands = rpcMethod({
           modelNames: Object.keys(authResults.aggregateSessionLock.models),
         },
       }),
-    ).pipe(
-      Effect.flatMap(envelope => readRpcEnvelope(envelope)),
-      Effect.tap(() => requireSessionGrant(authResults)),
-      Effect.map(page => ({ tip: page.tip, commands: page.commands })),
-    );
+    ).pipe(Effect.flatMap(readRpcEnvelope));
+    if (authResults.grantId !== undefined) {
+      if (nodeId === undefined) {
+        yield* requireSessionGrant(authResults);
+        return yield* makeZerospinError('session-grant-snapshot-required');
+      }
+      const registered = yield* registerSessionNode(authResults, {
+        nodeId,
+        aggregateIndex: afterAggregateIndex,
+        create: false,
+      });
+      if (!registered) {
+        return yield* makeZerospinError('node-producer-not-registered');
+      }
+    }
+    return { tip: page.tip, commands: page.commands };
   },
   {
     onSuccess: success => ({ _tag: 'Success' as const, success }),

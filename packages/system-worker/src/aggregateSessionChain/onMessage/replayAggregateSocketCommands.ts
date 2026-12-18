@@ -4,7 +4,6 @@ import type {
 } from '@zerospin/core/aggregateSession/AggregateSocketProtocolSchema';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { System } from '@zerospin/core/system/System';
-import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
 import { env } from 'cloudflare:workers';
@@ -13,9 +12,11 @@ import { isEqual } from 'es-toolkit';
 import type { Connection } from 'partyserver';
 
 import type { AggregateActorHistory } from '../../AggregateActorVersionChain/AggregateActorHistory.js';
-import { requireSessionGrant } from '../../AggregateChain/sessionAccess.js';
+import {
+  registerSessionNode,
+  requireSessionGrant,
+} from '../../AggregateChain/sessionAccess.js';
 import type { IAggregateProjectionKey } from '../../aggregateProjection/resolveAggregateProjectionView.js';
-import { AggregateChains } from '../../repoServices/AggregateChains.js';
 import type { IAggregateConnectionCapabilities } from '../connectionCapabilities.js';
 import type { IAggregateSessionConnectionState } from '../connectionState.js';
 import { disposeConnection } from '../disposeConnection.js';
@@ -69,36 +70,18 @@ export const replayAggregateSocketCommands = makeFn(
     claims: admission.claims,
     grantId: admission.grantId,
   };
-  yield* requireSessionGrant({
-    ...grant,
-    afterAggregateIndex: resume.aggregateIndex,
-  });
-  const local = env.ZEROSPIN_LOCAL_DEVELOPMENT === 'true';
-  if (local || admission.grantId !== undefined) {
-    const chains = yield* AggregateChains;
-    const chain = yield* chains.getRepo({
-      key: {
-        systemId: key.systemId,
-        aggregateId: key.aggregateId,
-        aggregateName: key.aggregateName,
-      },
-    });
-    const registered = yield* Effect.promise(() =>
-      chain.registerNode({
+  if (
+    env.ZEROSPIN_LOCAL_DEVELOPMENT === 'true' ||
+    admission.grantId !== undefined
+  ) {
+    const registered = yield* registerSessionNode(
+      { ...key, ...admission },
+      {
         nodeId: resume.nodeId,
-        ...(admission.grantId === undefined
-          ? {}
-          : { grantId: admission.grantId }),
-        aggregateVersion: admission.aggregateVersion,
-        sessionName: admission.sessionName,
-        actorName: key.actorName,
-        actorVersion: key.actorVersion,
-        claims: admission.claims,
-        // Development registration also verifies the System history. Production
-        // binds the Node to its current grant on first authenticated resume.
-        create: !local,
-      }),
-    ).pipe(Effect.flatMap(readRpcEnvelope));
+        aggregateIndex: resume.aggregateIndex,
+        create: false,
+      },
+    );
     if (connection.readyState !== 1 || !isEqual(connection.state, admission)) {
       return;
     }

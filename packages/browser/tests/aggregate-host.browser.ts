@@ -512,7 +512,8 @@ export function installHostRecoveryTransport(props: {
       ? newHttpBatchRpcResponse(
           request,
           gateway(url, {
-            ...(label.startsWith('plan283-production-grant-')
+            ...(label.startsWith('plan283-production-grant-') ||
+            label.startsWith('plan283-dev-reset-grant-')
               ? { grantId: 'thursday' }
               : {}),
             record: event => record(url, event),
@@ -862,10 +863,18 @@ export function installAggregateRecoveryBackend(
 
     registerNode(input: {
       args: readonly [
-        { nodeId: string; create: boolean; developmentHistoryId?: string },
+        {
+          nodeId: string;
+          create: boolean;
+          developmentHistoryId?: string;
+          expectedGrantId?: string;
+        },
       ];
     }) {
       const { nodeId, create } = input.args[0];
+      if (input.args[0].expectedGrantId !== this.observation.grantId) {
+        throw new Error('Expected the current grant on registration');
+      }
       if (
         create &&
         !registrationRaced &&
@@ -924,7 +933,15 @@ export function installAggregateRecoveryBackend(
       };
     }
 
-    async getSnapshot(input: { args: readonly [{ nodeId: string | null }] }) {
+    async getSnapshot(input: {
+      args: readonly [{ nodeId: string | null; expectedGrantId?: string }];
+    }) {
+      if (input.args[0].expectedGrantId !== this.observation.grantId) {
+        throw new Error('Expected the current grant on the snapshot request');
+      }
+      if (this.observation.grantId && input.args[0].nodeId) {
+        registered.add(input.args[0].nodeId);
+      }
       this.observation.record({
         type: 'snapshot',
         nodeId: input.args[0].nodeId,
