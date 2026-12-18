@@ -1,8 +1,8 @@
 import * as SQLite from '@livestore/wa-sqlite';
 import SQLiteESMFactory from '@livestore/wa-sqlite/dist/wa-sqlite.mjs';
 
-import { RowChanges } from '../../rowChanges.ts';
-import type { ISqliteClient, ITableChangeListener } from '../../types.ts';
+import { observeSqliteTables } from '../../observeSqliteTables.ts';
+import type { ISqliteClient } from '../../types.ts';
 import type { ISQLiteModuleFactory } from './waSqliteModuleFactory/waSqliteModuleFactory.ts';
 
 type ISqliteControl = { savepoint: boolean; operation: string; name: string };
@@ -49,22 +49,25 @@ export async function makeInMemorySQLite3(
   const sqlite3 = SQLite.Factory(module);
   const db = sqlite3.open_v2Sync(':memory:');
   sqlite3.exec(db, 'PRAGMA foreign_keys = ON;');
-  const pendingTableNames = new Set<string>();
-  const committedTableNames = new Set<string>();
-  const savepoints: { name: string; tables: Set<string> }[] = [];
+  let pendingWrites = new Map<string, number>();
+  const committedWrites = new Map<string, number>();
+  const savepoints: { name: string; writes: Map<string, number> }[] = [];
   const controls = new Map<number, ISqliteControl>();
   const schemaDropStatements = new Set<number>();
   let preparingControls: ISqliteControl[] | undefined;
   let dropsSchemaObject = false;
-  let readTables: Set<string> | undefined;
-  const tableChangeListeners = new Set<ITableChangeListener>();
-  let pendingChanges = new RowChanges();
   let didCommit = false;
-  let isFlushing = false;
+  const { recordRead, ...observation } = observeSqliteTables(add => {
+    if (sqlite3.get_autocommit(db) === 0) return false;
+    settleCommit();
+    committedWrites.forEach(add);
+    committedWrites.clear();
+    return true;
+  });
 
   sqlite3.set_authorizer(db, (_context, action, name, detail) => {
     if (schemaDropActions.has(action)) dropsSchemaObject = true;
-    if (action === SQLite.SQLITE_READ && name) readTables?.add(name);
+    if (action === SQLite.SQLITE_READ && name) recordRead(name);
     if (action === SQLite.SQLITE_SAVEPOINT || action === SQLite.SQLITE_TRANSACTION) {
       preparingControls?.push({ savepoint: action === SQLite.SQLITE_SAVEPOINT, operation: name ?? '', name: detail ?? '' });
     }
@@ -76,8 +79,10 @@ export async function makeInMemorySQLite3(
 
   const settleCommit = () => {
     if (!didCommit || sqlite3.get_autocommit(db) === 0) return;
-    for (const name of pendingTableNames) committedTableNames.add(name);
-    pendingTableNames.clear();
+    for (const [name, count] of pendingWrites) {
+      committedWrites.set(name, (committedWrites.get(name) ?? 0) + count);
+    }
+    pendingWrites.clear();
     savepoints.length = 0;
     didCommit = false;
   };
@@ -86,14 +91,14 @@ export async function makeInMemorySQLite3(
     if (control === undefined) return;
     if (!control.savepoint) {
       if (control.operation === 'ROLLBACK') {
-        pendingTableNames.clear();
+        pendingWrites.clear();
         savepoints.length = 0;
         didCommit = false;
       }
       return;
     }
     if (control.operation === 'BEGIN') {
-      savepoints.push({ name: control.name, tables: new Set(pendingTableNames) });
+      savepoints.push({ name: control.name, writes: new Map(pendingWrites) });
       return;
     }
     const foldName = (name: string) => name.replace(/[A-Z]/g, letter => letter.toLowerCase());
@@ -101,8 +106,7 @@ export async function makeInMemorySQLite3(
     const frame = savepoints[index];
     if (frame === undefined) throw new Error('Missing SQLite savepoint observation');
     if (control.operation === 'ROLLBACK') {
-      pendingTableNames.clear();
-      for (const name of frame.tables) pendingTableNames.add(name);
+      pendingWrites = new Map(frame.writes);
       savepoints.splice(index + 1);
     } else if (control.operation === 'RELEASE') {
       savepoints.splice(index);
@@ -158,7 +162,7 @@ export async function makeInMemorySQLite3(
     } catch (cause) {
       // An implicit/full transaction rollback may follow a failed step.
       if (sqlite3.get_autocommit(db) !== 0) {
-        pendingTableNames.clear();
+        pendingWrites.clear();
         savepoints.length = 0;
         didCommit = false;
       }
@@ -178,75 +182,19 @@ export async function makeInMemorySQLite3(
     }
   };
 
-  // 1 — SQLite invokes this callback from inside sqlite3_step. Record only the
-  // table name here; preparing or stepping a live query in this callback would
-  // reenter the same connection before the write statement has finished.
+  // Count writes inside sqlite3_step. A live query here would reenter the
+  // connection before the write statement has finished.
   sqlite3.update_hook(db, (_updateType, _databaseName, tableName, _rowId) => {
     if (tableName !== null) {
-      pendingTableNames.add(tableName);
+      pendingWrites.set(tableName, (pendingWrites.get(tableName) ?? 0) + 1);
     }
   });
 
-  // 2 — The commit hook has the same reentrancy restriction. Its only job is
-  // to distinguish committed work from table names recorded before rollback.
+  // Wait until SQLite finishes committing before publishing the counts.
   sqlite3.commit_hook(db, () => {
     didCommit = true;
     return 0;
   });
 
-  return {
-    sqlite3,
-    db,
-    captureReadTables(read) {
-      const previous = readTables;
-      const tables = new Set<string>();
-      readTables = tables;
-      try {
-        return { result: read(), tables };
-      } finally {
-        readTables = previous;
-        for (const name of tables) previous?.add(name);
-      }
-    },
-    subscribeToTableChanges(listener) {
-      tableChangeListeners.add(listener);
-
-      return () => {
-        tableChangeListeners.delete(listener);
-      };
-    },
-    flushTableChanges(restoredTableNames, changes) {
-      if (changes) pendingChanges.merge(changes);
-      for (const name of restoredTableNames ?? []) committedTableNames.add(name);
-      if (isFlushing || sqlite3.get_autocommit(db) === 0) return;
-      settleCommit();
-      isFlushing = true;
-      const previousReadTables = readTables;
-      readTables = undefined;
-      try {
-        while (sqlite3.get_autocommit(db) !== 0) {
-          if (!committedTableNames.size) {
-            pendingChanges.clear();
-            break;
-          }
-          const names = new Set(committedTableNames);
-          committedTableNames.clear();
-          const rows = pendingChanges;
-          pendingChanges = new RowChanges();
-          // A listener's write queues the next batch, after every listener sees this one.
-          for (const listener of [...tableChangeListeners]) {
-            if (!tableChangeListeners.has(listener)) continue;
-            try {
-              listener(names, rows);
-            } catch (cause) {
-              console.error('SQLite committed-table observer threw', cause);
-            }
-          }
-        }
-      } finally {
-        readTables = previousReadTables;
-        isFlushing = false;
-      }
-    },
-  };
+  return { sqlite3, db, ...observation };
 }

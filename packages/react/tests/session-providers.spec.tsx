@@ -439,7 +439,7 @@ it.effect(
       const models = { member };
       const read = vi.fn();
 
-      const { db } = yield* openTestDb(models);
+      const { db, config } = yield* openTestDb(models);
       const session = {
         models,
         store: createStore(() => ({
@@ -519,6 +519,47 @@ it.effect(
       expect(container.textContent).toBe('admin');
       yield* updateBob('reader');
       expect(read).toHaveBeenCalledTimes(2);
+      expect(container.textContent).toBe('missing');
+
+      // Row detail for Carol must not hide a raw update to Bob in the same commit.
+      const secondCarol = { ...carol, resourceId: 'mem_two' } as const;
+      const bob = eq(config.schema.member.id, row.resourceId);
+      const mixed = makeTx('changeMembers')(function* (tx) {
+        yield* applyOperationTx({
+          tx,
+          operation: secondCarol,
+          appliedAt: new Date(0),
+        });
+        tx.update(config.schema.member)
+          .set({ role: 'writer' })
+          .where(bob)
+          .run();
+      });
+      yield* Effect.promise(() =>
+        act(async () => {
+          Effect.runSync(mixed(db));
+        }),
+      );
+      expect(read).toHaveBeenCalledTimes(3);
+      expect(container.textContent).toBe('writer');
+
+      // A listener's raw and tracked commits share the next notification.
+      const stop = db.$client.subscribeToTableChanges(() => {
+        stop();
+        db.update(config.schema.member)
+          .set({ role: 'reader' })
+          .where(bob)
+          .run();
+        Effect.runSync(
+          write(db, { ...remove, resourceId: secondCarol.resourceId }),
+        );
+      });
+      yield* commit({
+        ...secondCarol,
+        operationName: 'update',
+        body: { attributes: { role: 'reader' } },
+      });
+      expect(read).toHaveBeenCalledTimes(4);
       expect(container.textContent).toBe('missing');
 
       yield* Effect.promise(() =>

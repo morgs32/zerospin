@@ -1,9 +1,7 @@
-import { RowChanges } from '@zerospin/core/drizzle/rowChanges';
-import type {
-  ISqliteClient,
-  ITableChangeListener,
-} from '@zerospin/core/drizzle/types';
+import { observeSqliteTables } from '@zerospin/core/drizzle/observeSqliteTables';
+import type { ISqliteClient } from '@zerospin/core/drizzle/types';
 import * as Schema from 'effect/Schema';
+import { mapValues } from 'es-toolkit';
 
 declare const __zerospinSQLite: (request: Record<string, unknown>) => unknown;
 
@@ -30,18 +28,23 @@ export function openNativeSqlite(
     id: number,
     props: Record<string, unknown> = {},
   ) => __zerospinSQLite({ method, id, ...props });
-  const pendingRestoredNames = new Set<string>();
-  let isFlushing = false;
-  let readTables: Set<string> | undefined;
+  const committedWrites = Schema.decodeUnknownSync(
+    Schema.NullOr(Schema.Record(Schema.String, Schema.Number)),
+  );
+  const { recordRead, ...observation } = observeSqliteTables(add => {
+    const writes = committedWrites(call('flush', db));
+    if (writes === null) return false;
+    mapValues(writes, add);
+    return true;
+  });
   const recordReadTables = (tables: readonly string[]) => {
-    for (const name of tables) readTables?.add(name);
+    for (const name of tables) recordRead(name);
   };
   const tableResult = Schema.decodeUnknownSync(
     Schema.Struct({ tables: Schema.Array(Schema.String) }),
   );
-  const listeners = new Set<ITableChangeListener>();
-  let pendingChanges = new RowChanges();
   return {
+    ...observation,
     db,
     sqlite3: {
       exec: (id, sql) => {
@@ -103,57 +106,6 @@ export function openNativeSqlite(
       changes: id =>
         Schema.decodeUnknownSync(Schema.Number)(call('changes', id)),
       close: id => call('close', id),
-    },
-    captureReadTables(read) {
-      const previous = readTables;
-      const tables = new Set<string>();
-      readTables = tables;
-      try {
-        return { result: read(), tables };
-      } finally {
-        readTables = previous;
-        for (const name of tables) previous?.add(name);
-      }
-    },
-    subscribeToTableChanges(listener) {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    flushTableChanges(restored, changes) {
-      if (changes) pendingChanges.merge(changes);
-      for (const name of restored ?? []) pendingRestoredNames.add(name);
-      if (isFlushing) return;
-      isFlushing = true;
-      try {
-        while (true) {
-          const committedNames = Schema.decodeUnknownSync(
-            Schema.NullOr(Schema.Array(Schema.String)),
-          )(call('flush', db));
-          // The host is still inside a transaction; retain restored names until settlement.
-          if (committedNames === null) return;
-          const names = new Set([...committedNames, ...pendingRestoredNames]);
-          pendingRestoredNames.clear();
-          const rows = pendingChanges;
-          pendingChanges = new RowChanges();
-          if (names.size === 0) return;
-          const previous = readTables;
-          readTables = undefined;
-          try {
-            for (const listener of [...listeners]) {
-              if (!listeners.has(listener)) continue;
-              try {
-                listener(names, rows);
-              } catch (cause) {
-                console.error('Native SQLite observer failed', cause);
-              }
-            }
-          } finally {
-            readTables = previous;
-          }
-        }
-      } finally {
-        isFlushing = false;
-      }
     },
   };
 }
