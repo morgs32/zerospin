@@ -125,8 +125,13 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.commit }}
-      - uses: ./.github/actions/release-tools
+      - uses: pnpm/action-setup@v6
         with:
+          run_install: false
+      - uses: actions/setup-node@v7
+        with:
+          # Node 24.14.1 keeps enqueuing FormData after readUpload cancels an oversized request.
+          node-version: 24.24.0
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Prepare browser tests
