@@ -31,10 +31,11 @@ export function getCloudDeployUrl() {
   return new URL('deploy', base.endsWith('/') ? base : base + '/');
 }
 
-export const deployCloud = Effect.fn('deployCloud')(function* (
-  cwd: string,
-  progress?: (message: string) => void,
-) {
+export const deployCloud = Effect.fn('deployCloud')(function* (props: {
+  cwd: string;
+  progress?: (message: string) => void;
+}) {
+  const { cwd, progress } = props;
   const attemptId = randomUUID();
   loadEnv({
     path: [path.join(cwd, '.env.local'), path.join(cwd, '.env')],

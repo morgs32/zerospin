@@ -25,7 +25,7 @@ const progressMessages = {
   workerVerified: 'verified the Instance Worker.',
   awaitingReadiness: 'is waiting for readiness.',
 };
-const deploymentId = Schema.String.check(
+const DeploymentIdSchema = Schema.String.check(
   Schema.isPattern(/^[a-zA-Z0-9_-]{1,128}$/),
 );
 const readDeployment = Schema.decodeUnknownOption(
@@ -41,8 +41,8 @@ const readDeployment = Schema.decodeUnknownOption(
     Schema.Struct({
       attemptId: Schema.String,
       status: Schema.Literals(['activated', 'reused']),
-      deploymentId,
-      servingDeploymentId: deploymentId,
+      deploymentId: DeploymentIdSchema,
+      servingDeploymentId: DeploymentIdSchema,
     }),
     Schema.Struct({
       attemptId: Schema.String,
@@ -120,6 +120,10 @@ function deploymentFailure(
   secretKey: string,
 ) {
   const allowed = [
+    /^Cannot register Aggregate [a-z0-9-]+\. This System instance reserved that name for a Service\.$/,
+    /^Cannot register Service [a-z0-9-]+\. This System instance reserved that name for an Aggregate\.$/,
+    /^Cannot select [a-z0-9-]+\/[a-z0-9-]+@[1-9]\d*\. Selecting a new Agent installation requires a version above [1-9]\d*\.$/,
+    /^The submitted executables differ from the accepted pins for this SystemSpec\.$/,
     /^Cannot change accepted release (?:Aggregate|Service) [a-z0-9-]+@[1-9]\d*\. Bump its version\.$/,
     /^Cannot (?:replace|remove) Agent [a-z0-9-]+ on (?:Aggregate|Service) [a-z0-9-]+@[1-9]\d*\.$/,
     /^The provider rejected (?:Agent [a-z0-9-]+@[1-9]\d* on )?(?:Aggregate|Service) [a-z0-9-]+@[1-9]\d* \(HTTP (?:400|401|403|413|422)\)\.$/,

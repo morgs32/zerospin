@@ -10,7 +10,11 @@ import { useProgram } from '../../ProcedureStep/useProgram.js';
 export default function Deploy() {
   const { write } = useStderr();
   const { data, error, status } = useProgram({
-    fetcher: () => deployCloud(process.cwd(), message => write(message + '\n')),
+    fetcher: () =>
+      deployCloud({
+        cwd: process.cwd(),
+        progress: message => write(message + '\n'),
+      }),
   });
   return (
     <ProcedureStep status={status}>

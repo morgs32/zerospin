@@ -1,7 +1,10 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 
+import { it } from '@effect/vitest';
+import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
-import { afterEach, expect, it, vi } from 'vitest';
+import * as Exit from 'effect/Exit';
+import { afterEach, expect, vi } from 'vitest';
 
 import { deployCloud, getCloudDeployUrl } from '../dist/deploy/deployCloud.js';
 import { sendCloudBundle } from '../dist/deploy/sendCloudBundle.js';
@@ -130,6 +133,7 @@ it('requires Cloud to upgrade its incompatible packaged Instance Worker', async 
 });
 
 it.each([
+  'Cannot register Aggregate cart. This System instance reserved that name for a Service.',
   'Cannot change accepted release Aggregate account@2. Bump its version.',
   'Cannot replace Agent reminders on Service catalog@1.',
   'Cannot remove Agent expiry on Aggregate shopping-cart@1.',
@@ -346,15 +350,19 @@ it('does not retry a complete malformed receipt', async () => {
   expect(fetch).toHaveBeenCalledTimes(1);
 });
 
-it('requires the Instance secret before compiling or submitting', async () => {
-  vi.stubEnv('ZEROSPIN_SECRET_KEY', ' ');
-  const fetch = vi.fn<typeof globalThis.fetch>();
-  vi.stubGlobal('fetch', fetch);
-  await expect(Effect.runPromise(deployCloud(process.cwd()))).rejects.toThrow(
-    'Set ZEROSPIN_SECRET_KEY',
-  );
-  expect(fetch).not.toHaveBeenCalled();
-});
+it.effect('requires the Instance secret before compiling or submitting', () =>
+  Effect.gen(function* () {
+    vi.stubEnv('ZEROSPIN_SECRET_KEY', ' ');
+    const fetch = vi.fn<typeof globalThis.fetch>();
+    vi.stubGlobal('fetch', fetch);
+    const result = yield* Effect.exit(deployCloud({ cwd: process.cwd() }));
+    expect(Exit.isFailure(result) && Cause.squash(result.cause)).toMatchObject({
+      code: 'deploy-invalid-config',
+      message: 'Set ZEROSPIN_SECRET_KEY before deploying to Cloud.',
+    });
+    expect(fetch).not.toHaveBeenCalled();
+  }),
+);
 
 it('follows authenticated progress without resubmitting and confirms the serving ID', async () => {
   const attemptId = randomUUID();
@@ -410,6 +418,14 @@ it.each([
         'The provider rejected Agent reminders@1 on Aggregate cart@1 (HTTP 403).',
     },
     'failed. The provider rejected Agent reminders@1 on Aggregate cart@1 (HTTP 403).',
+  ],
+  [
+    {
+      status: 'failed',
+      reason:
+        'Cannot register Service cart. This System instance reserved that name for an Aggregate.',
+    },
+    'failed. Cannot register Service cart. This System instance reserved that name for an Aggregate.',
   ],
   [
     { status: 'superseded', reason: 'A newer deployment is serving.' },
