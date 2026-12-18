@@ -14,7 +14,7 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import type * as Semaphore from 'effect/Semaphore';
 
-import { checkSessionAccess } from '../checkSessionAccess.js';
+import type { makeSessionAccessCheck } from '../makeSessionAccessCheck.js';
 import { readEvaluatedCommand } from '../readEvaluatedCommand/readEvaluatedCommand.js';
 import type { replayCommand } from '../replayCommands/replayCommand.js';
 import type { replayCommandsFanoutSubscriber } from '../replayCommandsFanoutSubscriber/replayCommandsFanoutSubscriber.js';
@@ -40,12 +40,20 @@ export const finalizeCommand = Effect.fn(
     aggregateVersion: number;
   };
   command: IAdmittedAggregateCommand;
+  checkSessionAccess: ReturnType<typeof makeSessionAccessCheck>;
   execution: Semaphore.Semaphore;
   commitWithRecovery: IRecoveryRegistry['commitWithRecovery'];
   replayThrough(index: number): ReturnType<IReplaySubscriber['catchup']>;
 }) {
-  const { db, key, command, execution, commitWithRecovery, replayThrough } =
-    props;
+  const {
+    db,
+    key,
+    command,
+    execution,
+    commitWithRecovery,
+    replayThrough,
+    checkSessionAccess,
+  } = props;
   if (
     command.aggregateName !== key.aggregateName ||
     command.aggregateId !== key.aggregateId
@@ -116,13 +124,7 @@ export const finalizeCommand = Effect.fn(
             'aggregate-original-delivery-invalid',
           );
         }
-        const accessSince = yield* checkSessionAccess({
-          db,
-          aggregateRelease,
-          aggregateId: key.aggregateId,
-          actorName,
-          userId,
-        });
+        const accessSince = yield* checkSessionAccess({ actorName, userId });
         const chain = yield* (yield* AggregateChains).getRepo({ key });
         accessGranted = yield* Effect.promise(() =>
           chain.applyOriginalSessionAccess({

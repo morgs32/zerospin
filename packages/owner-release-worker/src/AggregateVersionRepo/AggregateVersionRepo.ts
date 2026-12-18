@@ -77,10 +77,10 @@ import { makeReleaseApi } from '../makeReleaseApi.js';
 import { authorizeAggregateSession } from './authorizeAggregateSession/authorizeAggregateSession.js';
 import { awaitEvaluatedCommand } from './awaitEvaluatedCommand/awaitEvaluatedCommand.js';
 import { catchupMaterialization } from './catchupMaterialization/catchupMaterialization.js';
-import { checkSessionAccess } from './checkSessionAccess.js';
 import { executeAggregateQuery } from './executeAggregateQuery/executeAggregateQuery.js';
 import { finalizeCommandRows } from './finalizeCommand/finalizeCommandRows.js';
 import { initializeAggregatePredecessor } from './initializeAggregatePredecessor.js';
+import { makeSessionAccessCheck } from './makeSessionAccessCheck.js';
 import { readPage } from './readPage.js';
 import type { replayCommand } from './replayCommands/replayCommand.js';
 import { replayCommands } from './replayCommands/replayCommands.js';
@@ -229,6 +229,12 @@ export class AggregateVersionRepo
       ),
     );
   }
+
+  readonly #checkSessionAccess = makeSessionAccessCheck({
+    db: this.db,
+    aggregateRelease: this.#getRelease(),
+    aggregateId: this.key.aggregateId,
+  });
 
   readonly #execution = Effect.runSync(Semaphore.make(1));
   readonly #aggregateVersionChainOutbox: IWorkerOutboxQueue<
@@ -403,6 +409,7 @@ export class AggregateVersionRepo
       ): IOriginalCommandProgram =>
         finalizeCommandRows({
           rows,
+          checkSessionAccess: this.#checkSessionAccess,
           db: this.db,
           key: this.key,
           execution: this.#execution,
@@ -531,14 +538,7 @@ export class AggregateVersionRepo
     return this.#pinnedReads.run('checkSessionAccess', () =>
       authoredReleaseRepoRuntime.managedRuntime.runPromise(
         catchupMaterialization({ repo: this, key: this.key }).pipe(
-          Effect.andThen(
-            checkSessionAccess({
-              ...props,
-              db: this.db,
-              aggregateRelease: this.#getRelease(),
-              aggregateId: this.key.aggregateId,
-            }),
-          ),
+          Effect.andThen(this.#checkSessionAccess(props)),
           effect => makeWorkerRpcEnvelope(effect),
         ),
       ),
