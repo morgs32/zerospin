@@ -189,9 +189,12 @@ it('initializes simultaneous branches at independent checkpoints and rebuilds at
     .spyOn(AggregateChain.prototype, 'onAlarm')
     .mockResolvedValue(undefined);
   await acceptAccountReleases(1, 2, 3, 7);
-  await evictDurableObject(source);
+  // The original Chain stays warm as it reserves branch history and rebuild watermarks.
+  expect((await source.enrollAggregateReleases()).result._tag).toBe('Success');
   const child = await aggregateRepo('acc_branch', 2);
   expect((await child.awaitStartup()).result._tag).toBe('Success');
+  expect(await readReservations(child, 1)).toEqual(resources);
+  expect(await readReservations(parent, 1)).toEqual(resources);
   expect(
     (await source.prepareAggregatePredecessor({ aggregateVersion: 3 })).result,
   ).toMatchObject({
@@ -205,25 +208,26 @@ it('initializes simultaneous branches at independent checkpoints and rebuilds at
   const rebuild = await aggregateRepo('acc_branch', 3);
   expect((await rebuild.awaitStartup()).result._tag).toBe('Success');
   expect((await source.executeCommandsThrough(2)).result._tag).toBe('Success');
-  using subscriber = await child.replayCommandsFanoutSubscriber(
-    aggregateKey('acc_branch', 2),
-  );
-  expect((await subscriber.catchup(2)).result._tag).toBe('Success');
-  expect(await readReservations(child, 2)).toEqual(resources);
   const history = await aggregateHistory('acc_branch', 2);
+  // A command addressed to the original release must reach the warm Chain's new subscriber.
+  await expect
+    .poll(
+      async () =>
+        (await history.getEvaluatedCommand({ aggregateIndex: 2 })).result,
+    )
+    .toMatchObject({
+      _tag: 'Success',
+      success: {
+        commandName: 'observeTime',
+        outcome: { result: { _tag: 'Success' } },
+      },
+    });
+  expect(await readReservations(child, 2)).toEqual(resources);
   expect(
     (await history.getEvaluatedCommand({ aggregateIndex: 1 })).result,
   ).toEqual(
     (await predecessor.getEvaluatedCommand({ aggregateIndex: 1 })).result,
   );
-  expect(
-    (await history.getEvaluatedCommand({ aggregateIndex: 2 })).result,
-  ).toMatchObject({
-    success: {
-      commandName: 'observeTime',
-      outcome: { result: { _tag: 'Success' } },
-    },
-  });
   expect(
     (
       await (
@@ -270,6 +274,24 @@ it('initializes simultaneous branches at independent checkpoints and rebuilds at
       (await nestedHistory.getEvaluatedCommandPage(request)).result,
     ).toEqual((await history.getEvaluatedCommandPage(request)).result);
   }
+  expect(
+    (
+      await source.executeDirectSystemCommand({
+        command: {
+          kind: 'system',
+          aggregateId: 'acc_branch',
+          aggregateName: 'account',
+          aggregateVersion: 2,
+          commandName: 'observeTime',
+          contractVersion: 2,
+          payload: '{}',
+        },
+      })
+    ).result,
+  ).toMatchObject({
+    _tag: 'Success',
+    success: { result: { _tag: 'Success' } },
+  });
 });
 
 it('recovers interrupted branch publication with an empty predecessor and a retained replay suffix', async () => {

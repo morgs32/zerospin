@@ -53,7 +53,6 @@ import {
   serviceCommandProducer,
 } from '../commandOperations/recordedCommandProducer.js';
 import { makeInvocationDispatch } from '../externalOperations/makeInvocationDispatch.js';
-import { getSystemSpec } from '../getSystemSpec/getSystemSpec.js';
 import {
   makeFanoutQueue,
   type IFanoutQueue,
@@ -117,11 +116,11 @@ import { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
 import { aggregateChainMigratableDORepoConfig } from './aggregateChainMigratableDORepoConfig.js';
 import { compactAggregateHistory } from './compactAggregateHistory.js';
 import { pendingAggregateBranches } from './enrollAggregateRelease.js';
+import { enrollAggregateReleases } from './enrollAggregateReleases/enrollAggregateReleases.js';
 import { executeCommandsThrough } from './executeCommandsThrough/executeCommandsThrough.js';
 import { executeDirectSystemCommand } from './executeDirectSystemCommand/executeDirectSystemCommand.js';
 import { initializeAgentNodes } from './initializeAgentNodes.js';
 import { inspectAggregateReleaseWork } from './inspectAggregateReleaseWork.js';
-import { onRepoStartup } from './onRepoStartup/onRepoStartup.js';
 import { readAdmittedAggregateCommand } from './readAdmittedAggregateCommand.js';
 import { readAggregateBranchPage } from './readAggregateBranchPage/readAggregateBranchPage.js';
 import { readAggregateCommand } from './readAggregateCommand.js';
@@ -647,7 +646,7 @@ export class AggregateChain
           aggregateVersion,
           caughtUpThrough,
           db: this.db,
-          listedAggregateVersions: this.#replayAggregateVersions,
+          listedAggregateVersions: () => this.#replayAggregateVersions,
           replayCommandsFanout: this.#replayCommandsFanout,
         });
       }).pipe(makeWorkerRpcEnvelope),
@@ -767,6 +766,18 @@ export class AggregateChain
     );
   }
 
+  readonly #enrollReleases = enrollAggregateReleases({
+    db: this.db,
+    key: this.key,
+    recoveryRegistry: this.recoveryRegistry,
+    listedReleases: this.#listedReleases,
+  });
+
+  /** Refresh both replay fanout and compaction before opening a newly registered release. */
+  async enrollAggregateReleases() {
+    return runWorkerPromise(this.#enrollReleases.pipe(makeWorkerRpcEnvelope));
+  }
+
   /** Register Aggregate membership, enroll authored releases and retain recovery before admitting events. */
 
   override onRepoStartup() {
@@ -780,18 +791,8 @@ export class AggregateChain
           aggregateId: this.key.aggregateId,
         }),
       ).pipe(Effect.flatMap(readRpcEnvelope));
-      const system = yield* getSystemSpec(this.key.systemId);
-      this.#listedReleases.push(
-        ...Object.values(
-          system.aggregates[this.key.aggregateName]?.releases ?? {},
-        ).map(release => ({ aggregateVersion: release.version })),
-      );
-      yield* onRepoStartup({
-        system,
-        db: this.db,
-        key: this.key,
-        recoveryRegistry: this.recoveryRegistry,
-      });
+      yield* this.recoveryRegistry.hold('finalizeCommandOutbox');
+      yield* this.#enrollReleases;
       yield* this.#invocationDispatch.wake();
       yield* this.#commandOperationQueue.wake();
     });

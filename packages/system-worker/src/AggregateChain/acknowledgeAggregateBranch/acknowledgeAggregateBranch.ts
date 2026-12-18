@@ -13,7 +13,7 @@ export const acknowledgeAggregateBranch = Effect.fn(
   db: IDb;
   aggregateVersion: number;
   caughtUpThrough: number;
-  listedAggregateVersions: readonly number[];
+  listedAggregateVersions: () => readonly number[];
   replayCommandsFanout: Pick<
     AggregateChain['replayCommandsFanout'],
     'producerLease' | 'wake'
@@ -68,7 +68,7 @@ export const acknowledgeAggregateBranch = Effect.fn(
           })
           .where(versionMatches)
           .run();
-        compactAggregateHistory(tx, listedAggregateVersions);
+        compactAggregateHistory(tx, listedAggregateVersions());
       }),
     catch: error =>
       ensureZerospinError({

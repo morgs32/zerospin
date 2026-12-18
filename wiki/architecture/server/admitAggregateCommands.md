@@ -1,6 +1,6 @@
 ---
 title: Aggregate Command Admission
-updated: 2026-12-04
+updated: 2026-12-18
 sources:
   - path: packages/system-worker/src/aggregateSessionChain/disposeConnection.ts
     sha: c3c3acd316d0ac02bf885e567ba4009d879b0691
@@ -89,9 +89,9 @@ sources:
   - path: packages/system-worker/src/AggregateChain/readReplayPage.ts
     sha: 54b19d698388d8994d3b89f730e0cb028698beab
     lines: 1-91
-  - path: packages/system-worker/src/AggregateChain/onRepoStartup/onRepoStartup.ts
-    sha: 5e4b8456f692d5628e31643873127e16edbd1f8f
-    lines: 26-39
+  - path: packages/system-worker/src/AggregateChain/enrollAggregateReleases/enrollAggregateReleases.ts
+    sha: 41daebc668747cde74e44dcb77fbb892fdafa3ff
+    lines: 1-64
   - path: packages/system-worker/src/AggregateChain/admitExternalContinuation.ts
     sha: e3ade435ac6bc32e0d3d98898da60a90d9a614f2
     lines: 1-176
@@ -296,7 +296,7 @@ A missing progress row fails with `aggregate-command-progress-missing`. The fixe
 schema requires empty affected AggregateChain storage.
 
 - [`aggregateChainDbConfig.ts:14-22`](../../../packages/system-worker/src/AggregateChain/aggregateChainDbConfig.ts#L14-L22) — declares the singleton and its three progress indexes.
-- [`onRepoStartup.ts:26-39`](../../../packages/system-worker/src/AggregateChain/onRepoStartup/onRepoStartup.ts#L26-L39) — inserts slot 1 with all indexes at zero and preserves an existing row.
+- [`enrollAggregateReleases.ts:30-40`](../../../packages/system-worker/src/AggregateChain/enrollAggregateReleases/enrollAggregateReleases.ts#L30-L40) — inserts slot 1 with all indexes at zero and preserves an existing row.
 - [`appendAggregateCommand.ts:18-58`](../../../packages/system-worker/src/AggregateChain/appendAggregateCommand.ts#L18-L58) — checks progress, bounds the next index and advances admission with the new command.
 - [`recordOriginalCommandOutcomeTx.ts:74-144`](../../../packages/system-worker/src/AggregateChain/recordOriginalCommandOutcomeTx.ts#L74-L144) — requires the immediate finalized predecessor and retains the outcome and pending work.
 - [`compactAggregateHistory.ts:24-54`](../../../packages/system-worker/src/AggregateChain/compactAggregateHistory.ts#L24-L54) — uses confirmed publication and each owed replay position to bound deletion and update compacted progress.

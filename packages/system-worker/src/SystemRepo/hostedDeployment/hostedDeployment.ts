@@ -249,7 +249,7 @@ export async function hostedDeployment(props: {
   systemId: string;
   beginWithRecovery: (persist: () => void) => Promise<void>;
   scheduleRecovery: () => Promise<void>;
-  activateAgents: (
+  awaitReadiness: (
     spec: IBegin['spec'],
     retryFailed: boolean,
   ) => Promise<readonly string[]>;
@@ -783,8 +783,8 @@ export async function hostedDeployment(props: {
       if (!isEqual(current, pending)) {
         throw new Error('hosted-deployment-conflict');
       }
-      // The replacement must be able to register against its exact pin to capture a snapshot.
-      // Keep the verified attempt recoverable until every affected Chain replies.
+      // Owners and Agents need their exact pins to register. Publish success only
+      // after materialization and each affected Chain's activation acknowledgement.
       if (prepared) {
         commitHostedCatalog(tx, kv, prepared);
         kv.put<IServing>(servingKey, {
@@ -805,7 +805,7 @@ export async function hostedDeployment(props: {
       });
     });
   }
-  const failures = await props.activateAgents(
+  const failures = await props.awaitReadiness(
     pending.intent.spec,
     !pending.verifiedPins,
   );

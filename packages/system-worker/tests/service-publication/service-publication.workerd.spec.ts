@@ -313,6 +313,21 @@ it('restores the branch predecessor through enrollment and evaluates the next co
     expect(
       (await catalog.registerSystemSpec({ spec: current })).result._tag,
     ).toBe('Success');
+    expect((await source.enrollServiceReleases()).result._tag).toBe('Success');
+    const enrollment: IRpcEnvelope<IRepoTableData> =
+      await source.getRepoTableRows({ tableName: 'replaySubscribers' });
+    expect(enrollment.result).toMatchObject({
+      success: {
+        rows: expect.arrayContaining([
+          expect.objectContaining({
+            serviceVersion: 2,
+            listed: true,
+            pendingBranchFloor: 1,
+          }),
+        ]),
+      },
+    });
+    // The self-hosted fixture binds its executable inventory at construction.
     await evictDurableObject(source);
     expect((await source.awaitStartup()).result._tag).toBe('Success');
     const acknowledge = ServiceChain.prototype.acknowledgeServiceBranch;
@@ -367,6 +382,15 @@ it('restores the branch predecessor through enrollment and evaluates the next co
     ).toMatchObject({
       _tag: 'Success',
       success: { outcome: { result: { _tag: 'Success', success: null } } },
+    });
+    const original = await Effect.runPromise(
+      getServiceVersionRepo({
+        key: { systemId, serviceName, serviceVersion: 1 },
+      }),
+    );
+    expect((await original.readPage(null, 1)).result).toMatchObject({
+      _tag: 'Success',
+      success: { rows: [{ resourceId: 'rsv_branch_1' }] },
     });
     expect((await admit(2)).result._tag).toBe('Success');
     expect(
@@ -458,6 +482,26 @@ it('restores the branch predecessor through enrollment and evaluates the next co
     expect((await history.getInputCheckpoint()).result).toMatchObject({
       _tag: 'Success',
       success: { serviceIndex: 2 },
+    });
+    expect(
+      (
+        await source.executeDirectSystemCommand({
+          command: {
+            kind: 'system',
+            serviceName,
+            serviceVersion: 2,
+            contractVersion: 2,
+            commandName: 'createReservation',
+            payload: JSON.stringify({
+              reservationId: 'rsv_branch_3',
+              expiresAt: 60_000,
+            }),
+          },
+        })
+      ).result,
+    ).toMatchObject({
+      _tag: 'Success',
+      success: { result: { _tag: 'Success', success: 'evaluated-by-v2' } },
     });
   } finally {
     select(current);

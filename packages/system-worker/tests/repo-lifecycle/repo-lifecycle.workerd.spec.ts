@@ -358,7 +358,7 @@ it('waits for every overlapping provider write to settle before reopening a reje
         db: instance.db,
         beginWithRecovery: async persist => persist(),
         scheduleRecovery: async () => {},
-        activateAgents: async () => [],
+        awaitReadiness: async () => [],
       });
     await call({ action: 'begin', ...rejected, spec, modules });
     const first = crypto.randomUUID(),
@@ -399,6 +399,131 @@ it('waits for every overlapping provider write to settle before reopening a reje
       outcome: 'failed',
     });
   });
+});
+
+it('waits for owner materialization before confirming a hosted release without Agents', async () => {
+  const spec = makeSystemSpec({
+    system: makeSystem({
+      name: 'shopping',
+      aggregates: { account: system.aggregates.account },
+      services: {
+        'agent-reservations': { releases: { 1: agentReservationsV1 } },
+      },
+    }),
+  });
+  const release = { serviceName: 'agent-reservations', serviceVersion: 1 };
+  const modules = [
+    { release, buildSha256: 'a'.repeat(64) },
+    {
+      release: { aggregateName: 'account', aggregateVersion: 1 },
+      buildSha256: 'b'.repeat(64),
+    },
+  ];
+  const pins = modules.map(module => ({
+    ...module,
+    installationId: crypto.randomUUID(),
+    versionId: 'v1',
+    namespaceIds: { Repo: 'owner' },
+  }));
+  const first = { attemptId: crypto.randomUUID(), acceptanceOrder: 1 };
+  const attempt = { attemptId: crypto.randomUUID(), acceptanceOrder: 2 };
+  await runInDurableObject(
+    exports.SystemRepo.getByName('system'),
+    async (_, state) => {
+      const credential = 'hosted-readiness';
+      const routing = { ...env, ZEROSPIN_HOSTED_DEPLOYMENT_KEY: credential };
+      const repo = new SystemRepo(state, routing);
+      const execute = (command: unknown) =>
+        withEnv(routing, () => repo.hostedDeployment(credential, command));
+      const initial = makeSystemSpec({
+        system: makeSystem({
+          name: 'shopping',
+          aggregates: { account: system.aggregates.account },
+          services: {},
+        }),
+      });
+      await execute({
+        action: 'begin',
+        ...first,
+        spec: initial,
+        modules: modules.slice(1),
+      });
+      const serving = await execute({
+        action: 'commit',
+        ...first,
+        pins: pins.slice(1),
+      });
+      expect(serving).toMatchObject({ outcome: 'activated', servingOrder: 1 });
+      await repo.registerAggregate({
+        aggregateName: 'account',
+        aggregateId: 'acc_warm',
+      });
+      const entered = Promise.withResolvers<void>();
+      const materialized = Promise.withResolvers<void>();
+      const done = {
+        result: { _tag: 'Success', success: undefined },
+        telemetry: emptyTelemetryBatch(),
+      };
+      const enroll = vi.fn(async () => done);
+      Reflect.set(routing, 'SERVICE_CHAIN', {
+        getByName: () => ({ enrollServiceReleases: enroll }),
+      });
+      const startService = vi
+        .fn(async () => done)
+        .mockRejectedValueOnce(new Error('interrupted owner startup'));
+      Reflect.set(routing, 'SERVICE_VERSION_REPO', {
+        getByName: () => ({ awaitStartup: startService }),
+      });
+      const enrollAggregate = vi.fn(async () => done);
+      Reflect.set(routing, 'AGGREGATE_CHAIN', {
+        getByName: () => ({ enrollAggregateReleases: enrollAggregate }),
+      });
+      Reflect.set(routing, 'AGGREGATE_VERSION_REPO', {
+        getByName: () => ({
+          awaitStartup: async () => {
+            entered.resolve();
+            await materialized.promise;
+            return done;
+          },
+        }),
+      });
+      await execute({ action: 'begin', ...attempt, spec, modules });
+      await expect(
+        execute({ action: 'commit', ...attempt, pins }),
+      ).rejects.toThrow('interrupted owner startup');
+      expect(state.storage.kv.get(PENDING_OWNER_INITIALIZATION)).toBe(
+        spec.hash,
+      );
+      const commit = execute({ action: 'commit', ...attempt, pins });
+      try {
+        expect(await Promise.race([entered.promise, commit])).toBeUndefined();
+        expect(enroll).toHaveBeenCalled();
+        expect(enrollAggregate).toHaveBeenCalled();
+        expect(startService).toHaveBeenCalledTimes(2);
+        await expect(
+          execute({ action: 'receipt', ...attempt }),
+        ).rejects.toThrow('hosted-deployment-incomplete');
+        expect(await execute({ action: 'read' })).toMatchObject({
+          servingOrder: 1,
+          servingAttemptId: first.attemptId,
+        });
+        const { namespaceIds: _namespaceIds, versionId, ...scope } = pins[1]!;
+        expect(
+          (await repo.getHostedSystemSpec(credential, scope, versionId)).result
+            ._tag,
+        ).toBe('Success');
+      } finally {
+        materialized.resolve();
+      }
+      expect(await commit).toMatchObject({
+        outcome: 'activated',
+        servingOrder: 2,
+      });
+      expect(
+        state.storage.kv.get(PENDING_OWNER_INITIALIZATION),
+      ).toBeUndefined();
+    },
+  );
 });
 
 it('keeps the successful reuse order and resumes a cutover interrupted after catalog persistence', async () => {
@@ -451,7 +576,10 @@ it('keeps the successful reuse order and resumes a cutover interrupted after cat
       })
       .mockRejectedValueOnce(new Error('lost activation reply'));
     const ownerNamespace = {
-      getByName: () => ({ awaitStartup: async () => reply(null) }),
+      getByName: () => ({
+        awaitStartup: async () => reply(null),
+        enrollServiceReleases: async () => reply(null),
+      }),
     };
     Reflect.set(routing, 'SERVICE_CHAIN', ownerNamespace);
     Reflect.set(routing, 'SERVICE_VERSION_REPO', ownerNamespace);
@@ -693,13 +821,20 @@ it('keeps the successful reuse order and resumes a cutover interrupted after cat
       spec: replacement,
       modules: replacementModules,
     });
-    expect(
-      await execute({ action: 'commit', ...change, pins: replacementPins }),
-    ).toMatchObject({
+    const failure = await execute({
+      action: 'commit',
+      ...change,
+      pins: replacementPins,
+    });
+    expect(failure).toMatchObject({
       outcome: 'failed',
-      reason: expect.stringContaining('invalid wake deadline'),
+      reason: expect.stringMatching(/service-expiry.*invalid wake deadline/),
       servingOrder: 3,
     });
+    expect(await execute({ action: 'receipt', ...change })).toEqual(failure);
+    expect(
+      await execute({ action: 'commit', ...change, pins: replacementPins }),
+    ).toEqual(failure);
     const interrupted = { attemptId: crypto.randomUUID(), acceptanceOrder: 7 };
     await execute({
       action: 'begin',

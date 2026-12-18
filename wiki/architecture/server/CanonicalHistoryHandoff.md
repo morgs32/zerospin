@@ -1,6 +1,6 @@
 ---
 title: Canonical History Handoff
-updated: 2026-12-05
+updated: 2026-12-18
 sources:
   - path: packages/owner-release-worker/src/ServiceVersionRepo/replayCommands/replayCommand.ts
     sha: f316f968dc6f5541684dce8c8cbf1507620e3433
@@ -98,9 +98,9 @@ sources:
   - path: packages/system-worker/src/SystemRepo/systemRepoDbConfig.ts
     sha: 4fee50b7aa46276217d460cecd846fa23dfa7caa
     lines: 1-60
-  - path: packages/system-worker/src/AggregateChain/onRepoStartup/onRepoStartup.ts
-    sha: 7d859a315b11f8b15eb3d65ed5d98b5854b49387
-    lines: 1-73
+  - path: packages/system-worker/src/AggregateChain/enrollAggregateReleases/enrollAggregateReleases.ts
+    sha: 41daebc668747cde74e44dcb77fbb892fdafa3ff
+    lines: 1-64
   - path: packages/owner-release-worker/src/AggregateVersionRepo/initializeAggregatePredecessor.ts
     sha: 773e85f81543c5d58fa4713120713c88cffe33ac
     lines: 1-158
@@ -134,8 +134,8 @@ and publication are durable.
 
 1. `makeSystem` validates Aggregate and Service predecessors.
    - [`validateReleaseRegistries.ts:21-74`](../../../packages/core/src/system/make/makeSystem/validateReleaseRegistries.ts#L21-L74) — requires a registered earlier predecessor for each child release of either owner.
-2. `AggregateChain` enrolls newly listed releases when it activates for the deployment.
-   - [`onRepoStartup.ts:40-59`](../../../packages/system-worker/src/AggregateChain/onRepoStartup/onRepoStartup.ts#L40-L59) — saves the current compaction floor for a branch and the admitted position for a rebuild.
+2. `AggregateChain` enrolls newly listed releases at startup and when a hosted deployment reaches an already-running Chain.
+   - [`enrollAggregateReleases.ts:41-48`](../../../packages/system-worker/src/AggregateChain/enrollAggregateReleases/enrollAggregateReleases.ts#L41-L48) — passes the current compaction floor and admitted position to each release’s enrollment.
 3. `ServiceChain` enrolls each listed Service release.
    - [`onRepoStartup.ts:51-69`](../../../packages/system-worker/src/ServiceChain/onRepoStartup/onRepoStartup.ts#L51-L69) — stores the Service branch floor or rebuild watermark with the new subscriber.
 

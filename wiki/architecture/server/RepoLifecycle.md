@@ -1,6 +1,6 @@
 ---
 title: Repo construction, activation and storage lifecycle
-updated: 2026-12-17
+updated: 2026-12-18
 sources:
   - path: packages/system-worker/src/runWorkerInvocation/runWorkerInvocation.ts
     sha: 19a63143ab16acb4e6d18fd56b126fd6c17ad793
@@ -35,9 +35,15 @@ sources:
   - path: packages/system-worker/src/SystemRepo/registerAggregate/registerAggregate.ts
     sha: 691c7bc4654a15d4c720c40b0d5e02f75bafd297
     lines: 13-19
-  - path: packages/system-worker/src/AggregateChain/onRepoStartup/onRepoStartup.ts
-    sha: af482e0a84350a02b9852c6c14e6f77bd33a4d27
-    lines: 18-40
+  - path: packages/system-worker/src/SystemRepo/initialize/initialize.ts
+    sha: 5d0ee6cac8c5f344b14be73756c656daacb38dac
+    lines: 110-157
+  - path: packages/system-worker/src/SystemRepo/hostedDeployment/hostedDeployment.ts
+    sha: e6136e99a1f4e990890cf95765a6a616151a6335
+    lines: 808-850
+  - path: packages/system-worker/src/AggregateChain/enrollAggregateReleases/enrollAggregateReleases.ts
+    sha: 41daebc668747cde74e44dcb77fbb892fdafa3ff
+    lines: 1-64
   - path: packages/system-worker/src/makeMigratableDORepo/migrationHistory.ts
     sha: dbb33b273a1dbd27d3f918c3b1cb7c5d5c7cdc2e
     lines: 15-81
@@ -171,10 +177,15 @@ The **whole SystemSpec is accepted or rejected**. `registerSystemSpec` validates
 - [`registerSystemSpec.ts:32-83`](../../../packages/system-worker/src/SystemRepo/registerSystemSpec/registerSystemSpec.ts#L32-L83) — checks the candidate hash and handles failed installations even when the catalog is unchanged.
 - [`registerSystemSpecTx.ts:82-138`](../../../packages/system-worker/src/SystemRepo/registerSystemSpec/registerSystemSpecTx.ts#L82-L138) — checks retained declarations and records pending Agent work in the catalog transaction.
 
+A hosted `commit` waits for owner materialization and the selected Agents’ post-snapshot Chain acknowledgements. Existing clients continue to use their pins. A warm AggregateChain refreshes its replay and compaction inventory together with the branch floors and rebuild watermarks. An interrupted commit uses the same pending selection on retry.
+
+- [`initialize.ts:110-157`](../../../packages/system-worker/src/SystemRepo/initialize/initialize.ts#L110-L157) — enrolls Service releases, awaits VersionRepo startup, initializes registered Aggregates and then waits for Agent activation.
+- [`hostedDeployment.ts:808-850`](../../../packages/system-worker/src/SystemRepo/hostedDeployment/hostedDeployment.ts#L808-L850) — checks the pending attempt, selection and verified pins again before recording a failed installation or publishing the serving decision.
+
 Physical registration can survive later schema/bootstrap/activation failure and is not proof of readiness. AggregateChain separately registers its Aggregate name/ID during owner activation, before recovery wakes. A failed membership insert leaves physical metadata and initialized storage; the next activation retries it. Catalogue membership can also precede later activation failure. Discovery reads do not repair either catalogue or materialized resources. Agent initialization retains its own recovery ownership.
 
 - [`registerAggregate.ts:13-19`](../../../packages/system-worker/src/SystemRepo/registerAggregate/registerAggregate.ts#L13-L19) — inserts idempotent Aggregate membership independently of physical Repo metadata.
-- [`onRepoStartup.ts:18-40`](../../../packages/system-worker/src/AggregateChain/onRepoStartup/onRepoStartup.ts#L18-L40) — registers the Aggregate before recovery holds and authored release enrollment.
+- [`enrollAggregateReleases.ts:20-44`](../../../packages/system-worker/src/AggregateChain/enrollAggregateReleases/enrollAggregateReleases.ts#L20-L44) — reserves recovery and enrolls the Aggregate releases against the current catalog.
 
 ## Current schema mechanisms and hard cutovers
 

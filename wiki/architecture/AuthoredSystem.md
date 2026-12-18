@@ -1,6 +1,6 @@
 ---
 title: Authored System and Worker Topology
-updated: 2026-12-04
+updated: 2026-12-18
 sources:
   - path: packages/cli/src/deploy/utils/makeSystemWorkerEntrypoint.ts
     sha: 2ad202edc88c4c0d65dc3decad9d2769cecc0662
@@ -302,9 +302,9 @@ sources:
   - path: packages/system-worker/src/AggregateApi/authenticate/authenticateAggregate/utils/authenticateAggregateClaims.ts
     sha: acfcc5b645a45545e4770f26e766e20454aeed81
     lines: 1-81
-  - path: packages/system-worker/src/AggregateChain/onRepoStartup/onRepoStartup.ts
-    sha: 7d859a315b11f8b15eb3d65ed5d98b5854b49387
-    lines: 1-73
+  - path: packages/system-worker/src/AggregateChain/enrollAggregateReleases/enrollAggregateReleases.ts
+    sha: 41daebc668747cde74e44dcb77fbb892fdafa3ff
+    lines: 1-64
   - path: packages/owner-release-worker/src/AggregateVersionRepo/AggregateVersionRepo.ts
     sha: ac122cda355a2583006bddfac4a28b85e0b70e4e
     lines: 1-487
@@ -1333,7 +1333,7 @@ finalized commands from `AggregateChain`.
 - [`initializeAggregatePredecessor.ts:127-157`](../../packages/owner-release-worker/src/AggregateVersionRepo/initializeAggregatePredecessor.ts#L127-L157) — installs branch resources and verifies inherited history before acknowledging the final checkpoint.
 - [`initializeAggregatePredecessor.ts:71-103`](../../packages/owner-release-worker/src/AggregateVersionRepo/initializeAggregatePredecessor.ts#L71-L103) — bounds rebuild pages by the enrolled position and publishes each replayed page.
 - [`validateReleaseRegistries.ts:26-71`](../../packages/core/src/system/make/makeSystem/validateReleaseRegistries.ts#L26-L71) — requires the exact registered earlier Aggregate predecessor.
-- [`onRepoStartup.ts:40-59`](../../packages/system-worker/src/AggregateChain/onRepoStartup/onRepoStartup.ts#L40-L59) — records the branch compaction floor or rebuild watermark for each newly enrolled release.
+- [`enrollAggregateReleases.ts:41-48`](../../packages/system-worker/src/AggregateChain/enrollAggregateReleases/enrollAggregateReleases.ts#L41-L48) — enrolls each release using the current command progress before compacting retained history.
 - [`compactAggregateHistory.ts:23-53`](../../packages/system-worker/src/AggregateChain/compactAggregateHistory.ts#L23-L53) — bounds deletion by finalized progress, durable publication, and release delivery obligations.
 
 A Service registry entry contains its releases. `ServiceChain` retains admitted commands. Recorded System and Agent producer checkpoints preserve retry progress.
@@ -1520,7 +1520,7 @@ Concrete Repos attach RecoveryRegistry and WakeRegistry to `makeDORepo` before c
 
 AggregateChain retains `replaySubscribers(aggregateVersion, acknowledgedAggregateIndex)`; ServiceChain retains `replaySubscribers(serviceVersion, acknowledgedServiceIndex)`. The release alone identifies its receiving VersionRepo within the bound Chain; zero is the nonnullable initial acknowledgement. The Chain reconstructs the complete receiver key from its own identity and the receiving release. Authored aggregate or service release membership supplies executable code availability for both enrollment and delivery. Activation holds original and replay recovery before transactionally inserting missing authored releases at zero with conflict-do-nothing. Removed releases retain dormant rows and cursors; returning code resumes that history. The retained command's source release still owns original execution, independently of each receiving release. Other releases replay the finalized admitted prefix without producing external work. Receipt recovery does not make an omitted release executable.
 
-- [`onRepoStartup.ts:17-38`](../../packages/system-worker/src/AggregateChain/onRepoStartup/onRepoStartup.ts#L17-L38) — holds original/replay recovery and inserts authored releases at zero with on-conflict preservation of existing acknowledgements.
+- [`enrollAggregateReleases.ts:20-44`](../../packages/system-worker/src/AggregateChain/enrollAggregateReleases/enrollAggregateReleases.ts#L20-L44) — holds replay and branch recovery before enrolling authored releases against the stored command progress.
 - [`AggregateChain.ts:273-290`](../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L273-L290) — binds the release/cursor columns, reconstructs receiving keys from Chain context and supplies the authored availability list.
 - [`serviceChainDbConfig.ts:78-84`](../../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts#L78-L84) — declares only the receiving service release and its nonnullable acknowledgement.
 - [`onRepoStartup.ts:18-39`](../../packages/system-worker/src/ServiceChain/onRepoStartup/onRepoStartup.ts#L18-L39) — holds both recovery alarms before atomically inserting missing authored service releases without changing retained cursors.

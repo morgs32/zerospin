@@ -101,6 +101,7 @@ import { admitFromServiceNode } from './admitFromServiceNode/admitFromServiceNod
 import { admitRecordedServiceCommand } from './admitRecordedServiceCommand.js';
 import { admitServiceAgentCommandTx } from './admitServiceAgentCommandTx.js';
 import { compactServiceHistory } from './compactServiceHistory.js';
+import { enrollServiceReleases } from './enrollServiceReleases/enrollServiceReleases.js';
 import { executeCommandsThrough } from './executeCommandsThrough/executeCommandsThrough.js';
 import { executeDirectSystemCommand } from './executeDirectSystemCommand/executeDirectSystemCommand.js';
 import { inspectWork } from './inspectWork.js';
@@ -451,8 +452,7 @@ export class ServiceChain
           this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY ||
           this.env.ZEROSPIN_HOSTED_SERVICE_DISPATCH
         ) {
-          yield* this.recoveryRegistry.hold('initializeServiceBranches');
-          yield* enrollRegisteredServiceReleases(
+          yield* enrollServiceReleases(
             this.db,
             this.key,
             this.recoveryRegistry,
@@ -682,6 +682,15 @@ export class ServiceChain
       yield* this.#invocationDispatch.wake();
       yield* this.#commandOperationQueue.wake();
     });
+  }
+
+  /** A warm Chain must enroll new rebuilds and reserve branch history before the owner opens. */
+  async enrollServiceReleases() {
+    return runWorkerPromise(
+      enrollServiceReleases(this.db, this.key, this.recoveryRegistry).pipe(
+        makeWorkerRpcEnvelope,
+      ),
+    );
   }
 
   async admitFromServiceNode(props: {
@@ -952,8 +961,7 @@ export class ServiceChain
           }),
         );
         // A hosted catalog can add a release while this Chain remains active.
-        yield* this.recoveryRegistry.hold('initializeServiceBranches');
-        yield* enrollRegisteredServiceReleases(
+        yield* enrollServiceReleases(
           this.db,
           this.key,
           this.recoveryRegistry,

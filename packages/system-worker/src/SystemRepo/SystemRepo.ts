@@ -42,17 +42,13 @@ import { makeMigratableDORepoConfig } from '../makeMigratableDORepo/makeMigratab
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { getAggregateActorVersionChain } from '../ownerOperations/releaseRepoNamespaces.js';
 import { AggregateActorVersionChains } from '../repoServices/AggregateActorVersionChains.js';
-import { ServiceChains } from '../repoServices/ServiceChains.js';
 
 import './registerRepo/systemRepoNamespaces.js';
-import { ServiceVersionRepos } from '../repoServices/ServiceVersionRepos.js';
 import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
 } from '../runWorkerInvocation/runWorkerInvocation.js';
 import { serviceAgentNodeRepoMigratableDORepoConfig } from '../ServiceAgentNodeRepo/serviceAgentNodeRepoMigratableDORepoConfig.js';
-import { ServiceChain } from '../ServiceChain/ServiceChain.js';
-import { getServiceVersionRepo } from '../ServiceVersionRepo/getServiceVersionRepo.js';
 import { requireWorkerVersion } from '../workerConfiguration/requireWorkerVersion.js';
 import {
   frameworkWorkerRuntime,
@@ -81,11 +77,7 @@ import {
   decodeHostedDeployment,
   hostedDeployment,
 } from './hostedDeployment/hostedDeployment.js';
-import {
-  activateSelectedAgents,
-  initialize,
-  initializeOwners,
-} from './initialize/initialize.js';
+import { initialize, initializeOwners } from './initialize/initialize.js';
 import {
   hasPendingAgentSubscriptionCleanup,
   retireAgentSubscriptions,
@@ -440,12 +432,7 @@ export class SystemRepo extends SystemRepoBase {
       systemId: this.key.systemId,
       db: this.db,
       kv: this.ctx.storage.kv,
-    }).pipe(
-      Effect.provideService(ServiceChains, { getRepo: ServiceChain.getRepo }),
-      Effect.provideService(ServiceVersionRepos, {
-        getRepo: getServiceVersionRepo,
-      }),
-    );
+    });
 
     this.recoveryRegistry.register(
       'initializeOwners',
@@ -535,10 +522,6 @@ export class SystemRepo extends SystemRepoBase {
             recoveryRegistry: this.recoveryRegistry,
           }),
         ),
-        Effect.provideService(ServiceChains, { getRepo: ServiceChain.getRepo }),
-        Effect.provideService(ServiceVersionRepos, {
-          getRepo: getServiceVersionRepo,
-        }),
         makeWorkerRpcEnvelope,
       ),
     );
@@ -585,9 +568,9 @@ export class SystemRepo extends SystemRepoBase {
         }),
       scheduleRecovery: () =>
         runWorkerPromise(this.recoveryRegistry.hold('initializeOwners')),
-      activateAgents: (system, retryFailed) =>
+      awaitReadiness: (system, retryFailed) =>
         runWorkerPromise(
-          activateSelectedAgents({
+          initializeOwners({
             systemId: this.key.systemId,
             db: this.db,
             kv: this.ctx.storage.kv,
