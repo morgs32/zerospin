@@ -333,6 +333,10 @@ describeInvocation?.('Service version repo invocation', () => {
       await Promise.all([cleanup, control.holdEnqueue(null)]);
     }
     await expect.poll(reconcile, window).toEqual([]);
+    // Let both releases finish replay before the fixture removes their history.
+    await runInDurableObject(chain, instance =>
+      Effect.runPromise(instance.replayCommandsFanout.drain()),
+    );
   });
 
   it('covers the admitted continuation and the next v1 assignment with the same registration', async () => {
@@ -710,6 +714,9 @@ describeInvocation?.('Service version repo invocation', () => {
   it('admits the callback before its enqueue reply and cools down only the failed release', async () => {
     const control = getRepoControl();
     await control.setLostEnqueueReplyIndex(1);
+    // Keep the other release's RPCs inside the first release's cooldown even on a slow runner.
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
     try {
       expect(
         (
@@ -816,11 +823,12 @@ describeInvocation?.('Service version repo invocation', () => {
             acknowledgedEnqueueIndex: 1,
           },
         ]);
-      await scheduler.wait(100);
+      clock.mockReturnValue(now + 100);
       await runDurableObjectAlarm(source());
       expect(await control.getEnqueueDeliveries()).toHaveLength(1);
     } finally {
       await control.setLostEnqueueReplyIndex(null);
+      clock.mockRestore();
     }
     await expect
       .poll(

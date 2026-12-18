@@ -42,16 +42,13 @@ const recipient = isWorkerdProject('service-projections-agent')
   ? 'agent'
   : 'actor';
 
-beforeEach(() => {
-  resetRecordReservationWork();
-});
-
 type IProjection = ServiceActorVersionRepo | ServiceAgentVersionRepo;
 type ISelectedChain = ServiceActorVersionChain | ServiceAgentVersionChain;
 
 const resources = shapeIds.makeDrizzleSchemaFromTable(reservation.table);
 
 beforeEach(async () => {
+  resetRecordReservationWork();
   await reset();
   const systemRepo = env.SYSTEM_REPO.getByName('system');
   expect(
@@ -60,7 +57,10 @@ beforeEach(async () => {
   ).toBe('Success');
   expect((await systemRepo.initialize()).result._tag).toBe('Success');
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await reset();
+});
 
 test(`${recipient} projection commits resources, checkpoint and pending selected publication together at finalizedAt`, async () => {
   const owner = {
