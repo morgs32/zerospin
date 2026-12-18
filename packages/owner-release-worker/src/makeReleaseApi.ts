@@ -12,6 +12,7 @@ import { mapValues } from 'es-toolkit';
 interface IReleaseApiProps {
   pinnedReads: ReturnType<typeof makePinnedReads>;
   methods?: readonly string[] | undefined;
+  catchup?: Effect.Effect<void, unknown> | undefined;
   release: { api: IReleaseApi; models: IAnyModels };
   db: Pick<IDb, 'query'>;
   storage: Pick<DurableObjectStorage, 'transactionSync'>;
@@ -23,6 +24,7 @@ export function makeReleaseApi({
   release,
   pinnedReads,
   methods,
+  catchup,
   db,
   storage,
 }: IReleaseApiProps): unknown {
@@ -34,8 +36,9 @@ export function makeReleaseApi({
     Object.defineProperty(ReleaseApi.prototype, name, {
       async value(input: unknown) {
         const args = Schema.decodeUnknownSync(method.input)(input);
-        const { result } = await pinnedReads.run(name, () =>
-          storage.transactionSync(() => {
+        const { result } = await pinnedReads.run(name, async () => {
+          if (catchup) await Effect.runPromise(catchup);
+          return storage.transactionSync(() => {
             const reader = makeContractReadDb({ db, models: release.models });
             const result = Effect.runSync(
               Effect.match(method.execute(reader, args), {
@@ -44,8 +47,8 @@ export function makeReleaseApi({
               }),
             );
             return { result };
-          }),
-        );
+          });
+        });
         return { result };
       },
     });
