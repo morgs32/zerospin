@@ -360,13 +360,17 @@ export class AggregateNode {
     });
   }
 
+  static makeNodeId() {
+    return Effect.runPromise(
+      makeIdFromAbbreviation({
+        abbreviation: coreAbbreviations.node,
+      }).pipe(Effect.provide(NanoIdFactory)),
+    );
+  }
+
   private async insertProducer(retainedSessionKey: string) {
     await this.db.insert(this.nodeTables.metadata).values({
-      nodeId: await Effect.runPromise(
-        makeIdFromAbbreviation({
-          abbreviation: coreAbbreviations.node,
-        }).pipe(Effect.provide(NanoIdFactory)),
-      ),
+      nodeId: await AggregateNode.makeNodeId(),
       aggregateId: this.definition.identity.aggregateId,
       sessionKey: retainedSessionKey,
       admittedThroughPushIndex: 0,
@@ -1337,18 +1341,20 @@ export class AggregateNode {
   async resetConnectedBaseline(
     baseline: IAggregateNodeBaseline,
     assertCurrent: () => void = () => {},
+    registeredNodeId?: string,
   ): Promise<void> {
     this.gate.assertOpen();
     if (this.standalone !== undefined) {
       throw makeZerospinError('standalone-capability-stale');
     }
-    await this.replaceBaseline(baseline, true, assertCurrent);
+    await this.replaceBaseline(baseline, true, assertCurrent, registeredNodeId);
   }
 
   private async replaceBaseline(
     baseline: IAggregateNodeBaseline,
     connected: boolean,
     assertCurrent: () => void = () => {},
+    registeredNodeId?: string,
   ): Promise<void> {
     await this.gate.run(async () => {
       assertCurrent();
@@ -1375,11 +1381,7 @@ export class AggregateNode {
           value: makeEncodedRowFromResource(resource, model),
         };
       });
-      const nodeId = await Effect.runPromise(
-        makeIdFromAbbreviation({
-          abbreviation: coreAbbreviations.node,
-        }).pipe(Effect.provide(NanoIdFactory)),
-      );
+      const nodeId = registeredNodeId ?? (await AggregateNode.makeNodeId());
       await this.gate.transaction(async () => {
         if (connected) this.gate.assertOpen();
         await this.db.run(sql`PRAGMA defer_foreign_keys = ON`);

@@ -345,14 +345,15 @@ export class AggregateSessionChain {
       Effect.provideService(System, this.system),
       Effect.provide(AggregateProjectionReposLive),
       Effect.catch(error =>
-        error.code === 'session-access-revoked'
+        error.code === 'session-access-revoked' ||
+        error.code === 'session-access-unavailable'
           ? Effect.sync(() =>
               disposeConnection({
                 db: this.db,
                 key: this.key,
                 connection,
-                code: 4003,
-                reason: 'session-access-revoked',
+                code: error.code === 'session-access-revoked' ? 4003 : 1011,
+                reason: error.code,
               }),
             )
           : Effect.fail(error),

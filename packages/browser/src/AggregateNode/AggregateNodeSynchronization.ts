@@ -348,6 +348,21 @@ export class AggregateNodeSynchronization {
     });
   }
 
+  private async verifyRegistration(
+    nodeId: string,
+    verified: IVerifiedAggregateAdmission,
+  ) {
+    const { admission, identity, developmentHistory } = verified;
+    const registration = await aggregateNodeNetwork(
+      this.request,
+      admission,
+      identity.claims,
+    ).register(nodeId, false, developmentHistory?.id, identity.grantId);
+    if (registration === 'missing') {
+      throw makeZerospinError('node-producer-not-registered');
+    }
+  }
+
   private connect(
     attempt: ReturnType<typeof makeSocketAttempt>,
     admitted?: IVerifiedAggregateAdmission,
@@ -380,24 +395,13 @@ export class AggregateNodeSynchronization {
       });
       this.connectingNodeId = before.metadata.nodeId;
       const { admission } = verified;
-      const registration = yield* Effect.tryPromise({
+      yield* Effect.tryPromise({
         try: () =>
           attempt.wait(
-            aggregateNodeNetwork(
-              this.request,
-              admission,
-              verified.identity.claims,
-            ).register(
-              before.metadata.nodeId,
-              false,
-              verified.developmentHistory?.id,
-            ),
+            this.verifyRegistration(before.metadata.nodeId, verified),
           ),
         catch: connectionFailure,
       });
-      if (registration === 'missing') {
-        return yield* makeZerospinError('node-producer-not-registered');
-      }
       const ticketProgram = aggregateNodeNetwork(
         this.request,
         admission,
@@ -646,21 +650,9 @@ export class AggregateNodeSynchronization {
                   const verified = await attempt.wait(
                     this.authentication.authenticate(),
                   );
-                  const { admission } = verified;
-                  const registration = await attempt.wait(
-                    aggregateNodeNetwork(
-                      this.request,
-                      admission,
-                      verified.identity.claims,
-                    ).register(
-                      before.metadata.nodeId,
-                      false,
-                      verified.developmentHistory?.id,
-                    ),
+                  await attempt.wait(
+                    this.verifyRegistration(before.metadata.nodeId, verified),
                   );
-                  if (registration === 'missing') {
-                    throw makeZerospinError('node-producer-not-registered');
-                  }
                 }
                 const { type: _type, ...details } = message;
                 throw makeZerospinError({
@@ -699,21 +691,9 @@ export class AggregateNodeSynchronization {
                   const verified = await attempt.wait(
                     this.authentication.authenticate(),
                   );
-                  const { admission } = verified;
-                  const registration = await attempt.wait(
-                    aggregateNodeNetwork(
-                      this.request,
-                      admission,
-                      verified.identity.claims,
-                    ).register(
-                      before.metadata.nodeId,
-                      false,
-                      verified.developmentHistory?.id,
-                    ),
+                  await attempt.wait(
+                    this.verifyRegistration(before.metadata.nodeId, verified),
                   );
-                  if (registration === 'missing') {
-                    throw makeZerospinError('node-producer-not-registered');
-                  }
                 }
                 this.node.admissionRejected({
                   sessionId: pending.command.sessionId,

@@ -249,9 +249,20 @@ export function makeAggregateWorkerRuntime(props: {
         admission: IAggregateAuthenticationRequest,
         recoverySignal: AbortSignal,
         nodeId: string | null = null,
+        newNodeId?: string,
       ) => {
+        // Recovery validates the snapshot before replacing storage. Reserve
+        // the same fresh producer for registration and installation.
+        const { grantId } = definition.identity;
+        const registeredNodeId =
+          grantId !== undefined && nodeId === null
+            ? (newNodeId ?? (await AggregateNode.makeNodeId()))
+            : undefined;
         const snapshot = await awaitConnectionStep(
-          aggregateNodeNetwork(request, admission).snapshot(nodeId),
+          aggregateNodeNetwork(request, admission).snapshot(
+            registeredNodeId ?? nodeId,
+            grantId,
+          ),
           recoverySignal,
         );
         if (snapshot.grantId !== definition.identity.grantId) {
@@ -296,6 +307,7 @@ export function makeAggregateWorkerRuntime(props: {
         }
         return {
           baseline,
+          registeredNodeId,
           developmentHistory: localDevelopmentHistory(request.apiUrl, snapshot),
           environment: snapshot.environment,
           identity: verified.identity,
@@ -548,7 +560,11 @@ export function makeAggregateWorkerRuntime(props: {
               if (fresh.environment !== 'production') throw error;
               await storage.recreate(assertCurrent);
               await node.initializeConnectedStorage(true);
-              await node.resetConnectedBaseline(fresh.baseline, assertCurrent);
+              await node.resetConnectedBaseline(
+                fresh.baseline,
+                assertCurrent,
+                fresh.registeredNodeId,
+              );
               lossWarningPending = true;
               console.warn(
                 'Connected Node recovery: fresh producer installed; local work may be unconfirmed',
@@ -813,6 +829,7 @@ export function makeAggregateWorkerRuntime(props: {
                   await node.resetConnectedBaseline(
                     fresh.baseline,
                     assertRecovering,
+                    fresh.registeredNodeId,
                   );
                   lossWarningPending = true;
                   await synchronizeReplacement(fresh.identity);
@@ -1071,7 +1088,9 @@ export function makeAggregateWorkerRuntime(props: {
           }
           if (
             verified.environment === 'dev' &&
-            isLocalNodeEndpoint(request.apiUrl)
+            isLocalNodeEndpoint(request.apiUrl) &&
+            (definition.identity.grantId === undefined ||
+              hasAggregateNodeCheckpoint(attachedSnapshot.metadata))
           ) {
             const canCreateRegistration =
               !hasAggregateNodeCheckpoint(attachedSnapshot.metadata) &&
@@ -1083,6 +1102,7 @@ export function makeAggregateWorkerRuntime(props: {
                 attachedSnapshot.metadata.nodeId,
                 canCreateRegistration,
                 verified.developmentHistory?.id,
+                verified.identity.grantId,
               ),
               signal,
             );
@@ -1103,7 +1123,12 @@ export function makeAggregateWorkerRuntime(props: {
             }
           }
           if (!hasAggregateNodeCheckpoint(attachedSnapshot.metadata)) {
-            const fresh = await readReplacement(verified.admission, signal);
+            const fresh = await readReplacement(
+              verified.admission,
+              signal,
+              null,
+              attachedSnapshot.metadata.nodeId,
+            );
             if (
               fresh.developmentHistory?.id !== verified.developmentHistory?.id
             ) {

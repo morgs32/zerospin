@@ -28,6 +28,7 @@ export const aggregateNodeNetwork = (
       nodeId: string,
       create: boolean,
       developmentHistoryId?: string,
+      expectedGrantId?: string,
     ) => {
       if (!isLocalNodeEndpoint(request.apiUrl)) {
         return Promise.resolve('not-local' as const);
@@ -63,6 +64,7 @@ export const aggregateNodeNetwork = (
           return yield* sessionApi.registerNode({
             nodeId,
             create,
+            ...(expectedGrantId === undefined ? {} : { expectedGrantId }),
             ...(developmentHistoryId === undefined
               ? {}
               : { developmentHistoryId }),
@@ -82,12 +84,13 @@ export const aggregateNodeNetwork = (
         throw error;
       });
     },
-    snapshot: async (nodeId: string | null) => {
+    snapshot: async (nodeId: string | null, expectedGrantId?: string) => {
       const snapshot = await runNodeNetwork(
         fetchAggregateSessionSnapshot({
           ...common,
           aggregateSessionLock: request.lock,
           nodeId,
+          ...(expectedGrantId === undefined ? {} : { expectedGrantId }),
         }).pipe(
           // A newly authorized release may still be applying the grant's checkpoint.
           Effect.retry({

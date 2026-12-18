@@ -67,3 +67,39 @@ export const requireSessionGrant = Effect.fn('requireSessionGrant')(function* (
     return yield* makeZerospinError('session-grant-snapshot-required');
   }
 });
+
+/** Bind the producer to the exact authenticated session or verify that binding. */
+export const registerSessionNode = Effect.fn('registerSessionNode')(function* (
+  session: ISession & {
+    actorVersion: number;
+    sessionName: string;
+    grantId?: string;
+  },
+  node: { nodeId: string; create: boolean; aggregateIndex?: number },
+) {
+  const {
+    systemId,
+    aggregateName,
+    aggregateId,
+    grantId,
+    actorName,
+    actorVersion,
+    aggregateVersion,
+    claims,
+    sessionName,
+  } = session;
+  const chain = yield* (yield* AggregateChains).getRepo({
+    key: { systemId, aggregateName, aggregateId },
+  });
+  return yield* Effect.promise(() =>
+    chain.registerNode({
+      ...node,
+      ...(grantId === undefined ? {} : { grantId }),
+      aggregateVersion,
+      actorName,
+      actorVersion,
+      claims,
+      sessionName,
+    }),
+  ).pipe(Effect.flatMap(readRpcEnvelope));
+});

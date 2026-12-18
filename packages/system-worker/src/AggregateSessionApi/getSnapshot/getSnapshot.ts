@@ -4,11 +4,13 @@ import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import { requireSessionGrant } from '../../AggregateChain/sessionAccess.js';
+import {
+  registerSessionNode,
+  requireSessionGrant,
+} from '../../AggregateChain/sessionAccess.js';
 import { readDevelopmentHistory } from '../../developmentHistory.js';
 import { rpcMethod, rpcRequestSchema } from '../../makeRpcApi/makeRpcApi.js';
 import { AggregateActorVersionRepos } from '../../repoServices/AggregateActorVersionRepos.js';
-import { AggregateChains } from '../../repoServices/AggregateChains.js';
 import { Initialized } from '../Initialized.js';
 
 /** Decode the request before executing the authorized session operation. */
@@ -19,7 +21,8 @@ export const getSnapshot = rpcMethod({
       Schema.mutable(
         Schema.Tuple([
           Schema.Struct({
-            nodeId: Schema.NullOr(Schema.String),
+            nodeId: Schema.NullOr(Schema.NonEmptyString),
+            expectedGrantId: Schema.optionalKey(Schema.NonEmptyString),
           }),
         ]),
       ),
@@ -32,39 +35,11 @@ export const getSnapshot = rpcMethod({
   linked: true,
 })(
   function* (args) {
-    const [{ nodeId }] = args;
+    const [{ nodeId, expectedGrantId }] = args;
     const authResults = yield* Initialized;
-    yield* requireSessionGrant(authResults);
-
-    const aggregateVersion = authResults.aggregateVersion;
-    // Recovery snapshots disclose private Node progress. A regrant can start a
-    // new Node, but cannot assume the previous grant's producer identity.
-    if (nodeId !== null && authResults.grantId !== undefined) {
-      const chains = yield* AggregateChains;
-      const chain = yield* chains.getRepo({
-        key: {
-          systemId: authResults.systemId,
-          aggregateName: authResults.aggregateName,
-          aggregateId: authResults.aggregateId,
-        },
-      });
-      const { grantId, actorName, actorVersion, claims, sessionName } =
-        authResults;
-      const registered = yield* Effect.promise(() =>
-        chain.registerNode({
-          nodeId,
-          aggregateVersion,
-          sessionName,
-          actorName,
-          actorVersion,
-          claims,
-          grantId,
-          create: false,
-        }),
-      ).pipe(Effect.flatMap(readRpcEnvelope));
-      if (!registered) {
-        return yield* makeZerospinError('node-producer-not-registered');
-      }
+    const { aggregateVersion, grantId } = authResults;
+    if (expectedGrantId !== undefined && expectedGrantId !== grantId) {
+      return yield* makeZerospinError('session-access-revoked');
     }
     const actorRepos = yield* AggregateActorVersionRepos;
     const projectionRepo = yield* actorRepos.getRepo({
@@ -78,7 +53,7 @@ export const getSnapshot = rpcMethod({
         userId: authResults.claims.userId,
       },
     });
-    return yield* Effect.promise(() =>
+    const snapshot = yield* Effect.promise(() =>
       projectionRepo.getSnapshot({
         aggregateId: authResults.aggregateId,
         aggregateName: authResults.aggregateName,
@@ -88,45 +63,37 @@ export const getSnapshot = rpcMethod({
         sessionName: authResults.sessionName,
         nodeId,
       }),
-    ).pipe(
-      Effect.flatMap(envelope => readRpcEnvelope(envelope)),
-      Effect.flatMap(snapshot =>
-        Effect.gen(function* () {
-          // A removal or regrant may have committed while the projection caught up.
-          yield* requireSessionGrant({
-            ...authResults,
-            afterAggregateIndex: snapshot.aggregateIndex,
-          });
-          const developmentHistory = readDevelopmentHistory(
-            authResults.systemId,
-          );
-          return {
-            ...(developmentHistory === undefined ? {} : { developmentHistory }),
-            environment: env.ZEROSPIN_ENVIRONMENT,
-            aggregateId: snapshot.aggregateId,
-            aggregateName: snapshot.aggregateName,
-            aggregateVersion: snapshot.aggregateVersion,
-            actorName: snapshot.actorName,
-            actorVersion: snapshot.actorVersion,
-            claims: snapshot.claims,
-            ...(authResults.grantId === undefined
-              ? {}
-              : { grantId: authResults.grantId }),
-            sessionName: snapshot.sessionName,
-            aggregateIndex: snapshot.aggregateIndex,
-
-            dispositionChainHash: snapshot.dispositionChainHash,
-            resolvedThrough: snapshot.resolvedThrough,
-            resources: snapshot.resources.filter(resource =>
-              Object.hasOwn(
-                authResults.aggregateSessionLock.models,
-                resource.modelName,
-              ),
-            ),
-          };
-        }),
+    ).pipe(Effect.flatMap(readRpcEnvelope));
+    // Check after publication. A fresh Node cannot resume from a cursor
+    // until AggregateChain has recorded this grant's snapshot binding.
+    if (nodeId !== null && grantId !== undefined) {
+      const registered = yield* registerSessionNode(authResults, {
+        nodeId,
+        aggregateIndex: snapshot.aggregateIndex,
+        create: expectedGrantId !== undefined,
+      });
+      if (!registered) {
+        return yield* makeZerospinError('node-producer-not-registered');
+      }
+    } else {
+      yield* requireSessionGrant({
+        ...authResults,
+        afterAggregateIndex: snapshot.aggregateIndex,
+      });
+    }
+    const developmentHistory = readDevelopmentHistory(authResults.systemId);
+    return {
+      ...snapshot,
+      ...(developmentHistory === undefined ? {} : { developmentHistory }),
+      environment: env.ZEROSPIN_ENVIRONMENT,
+      ...(grantId === undefined ? {} : { grantId }),
+      resources: snapshot.resources.filter(resource =>
+        Object.hasOwn(
+          authResults.aggregateSessionLock.models,
+          resource.modelName,
+        ),
       ),
-    );
+    };
   },
   {
     onSuccess: success => ({ _tag: 'Success' as const, success }),

@@ -20,6 +20,7 @@ import {
   type ITelemetryBatch,
 } from '@zerospin/logger';
 import { authorizeAggregateSession } from '@zerospin/owner-release-worker/AggregateVersionRepo/authorizeAggregateSession/authorizeAggregateSession';
+import { AggregateVersionRepo } from '@zerospin/owner-release-worker/VersionRepos';
 import { createServerClient } from '@zerospin/sdk/server';
 import { makeDrizzleSchemaFromTable } from '@zerospin/shapes';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
@@ -46,6 +47,7 @@ import { AggregateActorVersionRepo } from '../../src/AggregateActorVersionRepo/A
 import { aggregateActorVersionRepoNameUtils } from '../../src/AggregateActorVersionRepo/aggregateActorVersionRepoName.ts';
 import { AggregateApi } from '../../src/AggregateApi/AggregateApi.ts';
 import { appendAggregateCommand } from '../../src/AggregateChain/appendAggregateCommand.ts';
+import * as sessionAccess from '../../src/AggregateChain/sessionAccess.ts';
 import { GatewayApi } from '../../src/GatewayApi/GatewayApi.ts';
 import { GatewayRequest } from '../../src/GatewayApi/GatewayRequest.ts';
 import { getNativeSystemApi } from '../../src/getNativeSystemApi/getNativeSystemApi.ts';
@@ -194,8 +196,14 @@ systemTest(
       (await chain.admitFromAggregateNode({ commands: [command] })).result,
     ).toMatchObject(denied);
     expect(
-      (await chain.registerNode({ ...producer, create: true, grantId })).result
-        ._tag,
+      (
+        await chain.registerNode({
+          ...producer,
+          create: true,
+          grantId,
+          aggregateIndex: 1,
+        })
+      ).result._tag,
     ).toBe('Success');
 
     expect(
@@ -1120,8 +1128,15 @@ aggregateTest(
     await expect
       .poll(async () => (await projection.getInitializationStatus()).result)
       .toMatchObject({ success: { status: 'ready' } });
+    const originalNode = {
+      nodeId: 'node_holder',
+      expectedGrantId: issued.success.grantId!,
+    };
     const baseline = (
-      await first.getSnapshot({ args: [{ nodeId: null }], traceContext: null })
+      await first.getSnapshot({
+        args: [originalNode],
+        traceContext: null,
+      })
     ).result;
     expect(baseline).toMatchObject({
       success: { aggregateIndex: 1, grantId: issued.success.grantId },
@@ -1155,14 +1170,50 @@ aggregateTest(
       await expect.poll(() => frames.at(-1)?.type).toBe('ready');
       return { socket, frames, closed };
     }
-    const { socket, frames, closed } = await connect(live.success.ticket);
-    const resume = JSON.stringify({
+    const cursor = {
       type: 'resume',
       nodeId: 'node_holder',
       outcomeIndex: 0,
       aggregateIndex: 1,
       dispositionChainHash: baseline.success.dispositionChainHash,
-    });
+    };
+    const unchecked = await connect(live.success.ticket);
+    unchecked.socket.send(
+      JSON.stringify({ ...cursor, nodeId: 'node_without_snapshot' }),
+    );
+    await expect
+      .poll(() => unchecked.frames.at(-1))
+      .toMatchObject({
+        type: 'state-required',
+        reason: 'node-producer-not-registered',
+      });
+    const reconnect = (await sameGrant.createWebSocketTicket(ticketRequest))
+      .result;
+    if (reconnect._tag !== 'Success') expect.fail(JSON.stringify(reconnect));
+    const interrupted = await connect(reconnect.success.ticket);
+    const resume = JSON.stringify(cursor);
+    const outage = vi
+      .spyOn(AggregateVersionRepo.prototype, 'checkSessionAccess')
+      .mockResolvedValueOnce(
+        await Effect.runPromise(
+          makeWorkerRpcEnvelope(
+            Effect.fail(makeZerospinError('session-access-unavailable')),
+          ),
+        ),
+      );
+    interrupted.socket.send(resume);
+    await expect
+      .poll(() => interrupted.closed.at(0))
+      .toEqual({
+        code: 1011,
+        reason: 'session-access-unavailable',
+      });
+    expect(interrupted.frames.at(-1)?.type).toBe('ready');
+    outage.mockRestore();
+    const resumed = (await first.createWebSocketTicket(ticketRequest)).result;
+    if (resumed._tag !== 'Success') expect.fail(JSON.stringify(resumed));
+    expect(resumed.success.grantId).toBe(issued.success.grantId);
+    const { socket, frames, closed } = await connect(resumed.success.ticket);
     socket.send(resume);
     await expect.poll(() => frames.at(-1)?.type).toBe('replay-complete');
     const waiting = (await first.createWebSocketTicket(ticketRequest)).result;
@@ -1173,6 +1224,7 @@ aggregateTest(
     // Pause one authenticated replay during its Archive lookup, before it fixes
     // the page boundary. Original execution and live delivery must keep moving.
     const gate = Promise.withResolvers<void>();
+    const releaseSnapshot = Promise.withResolvers<void>();
     const getCheckpoint = AggregateActorHistory.prototype.getCheckpoint;
     const pending = vi
       .spyOn(AggregateActorHistory.prototype, 'getCheckpoint')
@@ -1200,6 +1252,25 @@ aggregateTest(
       await expect
         .poll(() => frames.at(-1))
         .toMatchObject({ type: 'commands', commands: [{ aggregateIndex: 2 }] });
+      // The snapshot already passed its check. Delay the reply until after removal.
+      const register = sessionAccess.registerSessionNode;
+      let checked = false;
+      vi.spyOn(sessionAccess, 'registerSessionNode').mockImplementationOnce(
+        (session, node) =>
+          register(session, node).pipe(
+            Effect.tap(() =>
+              Effect.promise(() => {
+                checked = true;
+                return releaseSnapshot.promise;
+              }),
+            ),
+          ),
+      );
+      const checkedSnapshot = first.getSnapshot({
+        args: [{ nodeId: 'node_holder' }],
+        traceContext: null,
+      });
+      await expect.poll(() => checked).toBe(true);
       await source.admitDirectSystemCommand({
         command: {
           ...change,
@@ -1217,6 +1288,10 @@ aggregateTest(
       expect(
         (await first.createWebSocketTicket(ticketRequest)).result,
       ).toMatchObject(denied);
+      releaseSnapshot.resolve();
+      expect((await checkedSnapshot).result).toMatchObject({
+        success: { aggregateIndex: 2 },
+      });
       const revoked = await identity.openSession(request);
       expect(
         (await revoked.createWebSocketTicket(ticketRequest)).result,
@@ -1259,7 +1334,13 @@ aggregateTest(
       expect(
         (
           await first.registerNode({
-            args: [{ nodeId: 'node_new', create: true }],
+            args: [
+              {
+                nodeId: 'node_new',
+                create: true,
+                expectedGrantId: issued.success.grantId!,
+              },
+            ],
             traceContext: null,
           })
         ).result,
@@ -1267,7 +1348,13 @@ aggregateTest(
       expect(
         (
           await first.getBrowserCommands({
-            args: [{ aggregateVersion: 1, afterAggregateIndex: 1 }],
+            args: [
+              {
+                aggregateVersion: 1,
+                afterAggregateIndex: 1,
+                nodeId: 'node_holder',
+              },
+            ],
             traceContext: null,
           })
         ).result,
@@ -1298,8 +1385,44 @@ aggregateTest(
       ).toMatchObject({ success: { startedAt: 5 } });
       expect(
         (
+          await fresh.registerNode({
+            args: [{ ...originalNode, create: false }],
+            traceContext: null,
+          })
+        ).result,
+      ).toMatchObject(denied);
+      const freshNode = {
+        nodeId: 'node_new',
+        expectedGrantId: replacement.success.grantId!,
+      };
+      const freshCursor = {
+        aggregateVersion: 1,
+        afterAggregateIndex: 5,
+        nodeId: freshNode.nodeId,
+      };
+      const staleSnapshot = vi
+        .spyOn(AggregateActorVersionRepo.prototype, 'getSnapshot')
+        .mockResolvedValueOnce({
+          result: baseline,
+          telemetry: emptyTelemetryBatch(),
+        });
+      expect(
+        (await fresh.getSnapshot({ args: [freshNode], traceContext: null }))
+          .result,
+      ).toMatchObject({ failure: { code: 'session-grant-snapshot-required' } });
+      staleSnapshot.mockRestore();
+      expect(
+        (
           await fresh.getBrowserCommands({
-            args: [{ aggregateVersion: 1, afterAggregateIndex: 1 }],
+            args: [freshCursor],
+            traceContext: null,
+          })
+        ).result,
+      ).toMatchObject({ failure: { code: 'node-producer-not-registered' } });
+      expect(
+        (
+          await fresh.getBrowserCommands({
+            args: [{ ...freshCursor, afterAggregateIndex: 1 }],
             traceContext: null,
           })
         ).result,
@@ -1307,7 +1430,7 @@ aggregateTest(
       expect(
         (
           await fresh.getSnapshot({
-            args: [{ nodeId: 'node_holder' }],
+            args: [{ ...freshNode, nodeId: originalNode.nodeId }],
             traceContext: null,
           })
         ).result,
@@ -1319,7 +1442,7 @@ aggregateTest(
           async () =>
             (
               await fresh.getSnapshot({
-                args: [{ nodeId: null }],
+                args: [freshNode],
                 traceContext: null,
               })
             ).result,
@@ -1334,7 +1457,16 @@ aggregateTest(
             ]),
           },
         });
+      expect(
+        (
+          await fresh.getBrowserCommands({
+            args: [freshCursor],
+            traceContext: null,
+          })
+        ).result,
+      ).toMatchObject({ success: { commands: [], tip: 5 } });
     } finally {
+      releaseSnapshot.resolve();
       gate.resolve();
       pending.mockRestore();
     }
