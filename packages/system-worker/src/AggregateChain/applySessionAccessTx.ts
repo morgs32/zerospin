@@ -70,7 +70,17 @@ export const applySessionAccessTx = makeTx(
 ) {
   const { actorName, userId, expectedGrantId, freshOpen, accessSince } = props;
   const current = readCurrentSessionGrant(tx, props);
-  if ((current?.grantId ?? null) !== expectedGrantId) return null;
+  // Concurrent fresh opens may reuse the same uninterrupted period without
+  // changing it. A capability or producer must also own this exact grant.
+  const expected = (current?.grantId ?? null) === expectedGrantId;
+  if (
+    current &&
+    (expected || freshOpen) &&
+    current.accessSince.getTime() === accessSince?.getTime()
+  ) {
+    return current;
+  }
+  if (!expected) return null;
   if (
     accessSince === undefined ||
     (accessSince !== null && !Number.isFinite(accessSince.getTime()))
@@ -78,9 +88,6 @@ export const applySessionAccessTx = makeTx(
     return yield* makeZerospinError('session-grant-unavailable');
   }
   if (current) {
-    if (current.accessSince.getTime() === accessSince?.getTime()) {
-      return current;
-    }
     tx.delete(sessionGrants)
       .where(eq(sessionGrants.grantId, current.grantId))
       .run();

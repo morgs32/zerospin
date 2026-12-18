@@ -70,6 +70,13 @@ it.effect(
         freshOpen: false,
       };
       db.update(commandProgress).set({ finalizedThroughIndex: 5 }).run();
+      // Two first opens observed no grant before either access check returned.
+      expect(
+        yield* applySessionAccessTx(db, {
+          ...open,
+          accessSince: new Date(100),
+        }),
+      ).toEqual(seed);
       expect(
         yield* applySessionAccessTx(db, {
           ...check,
