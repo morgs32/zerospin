@@ -139,6 +139,7 @@ export class AggregateNodeSynchronization {
     readonly checkHistory?: (
       verified: IVerifiedAggregateAdmission,
     ) => Promise<void>,
+    readonly onAccessRevoked?: () => void,
   ) {}
 
   async enable() {
@@ -279,6 +280,7 @@ export class AggregateNodeSynchronization {
                   error instanceof Error && 'code' in error
                     ? String(error.code)
                     : null;
+                if (code === 'session-access-revoked') this.onAccessRevoked?.();
                 if (
                   code === 'node-authentication-rejected' ||
                   isNodeAdmissionRejected(error)
@@ -399,12 +401,16 @@ export class AggregateNodeSynchronization {
         admission,
         verified.identity.claims,
       ).ticketProgram();
-      const socketOrTicket =
-        verified.readySocket?.take() ??
-        verified.ticket ??
-        (yield* diagnostics
+      let socketOrTicket = verified.readySocket?.take() ?? verified.ticket;
+      if (socketOrTicket === undefined) {
+        const issued = yield* diagnostics
           ? ticketProgram.pipe(Effect.withSpan('node.websocket.ticket'))
-          : ticketProgram).ticket;
+          : ticketProgram;
+        if (issued.grantId !== verified.identity.grantId) {
+          return yield* makeZerospinError('session-access-revoked');
+        }
+        socketOrTicket = issued.ticket;
+      }
       delete verified.ticket;
       if (!attempt.active()) {
         if (typeof socketOrTicket !== 'string') socketOrTicket.close();
@@ -536,6 +542,12 @@ export class AggregateNodeSynchronization {
               }
             } catch (recoveryFailure) {
               error = recoveryFailure;
+            }
+            if (
+              isZerospinError(error) &&
+              error.code === 'session-access-revoked'
+            ) {
+              this.onAccessRevoked?.();
             }
             this.node.connectionState('blocked', error);
           })().catch(failure => this.node.connectionState('blocked', failure));
@@ -790,6 +802,13 @@ export class AggregateNodeSynchronization {
         void attempt
           .enqueue(async () => {
             if (failed || this.stopped) return;
+            if (
+              event.code === 4003 &&
+              event.reason === 'session-access-revoked'
+            ) {
+              fail(makeZerospinError('session-access-revoked'));
+              return;
+            }
             failed = true;
             clearTimeout(timeout);
             if (this.socket === socket) this.socket = null;

@@ -1,3 +1,9 @@
+## 1.0.0-alpha.22
+
+Aggregate Actors can declare `sessionAccess` to revoke live access across releases. The browser exposes a stable `grantId` for each uninterrupted period of access. After removal and regrant it clears the retired session and loads a fresh snapshot. Bind any application outbox to the grant.
+
+Declare the rule for the same Actor in every registered Aggregate release. This alpha changes the Aggregate runtime storage layout. Finish pending work on the old runtime and initialize fresh development storage before switching.
+
 ## 1.0.0-alpha.21
 
 Fixed missing relative import extensions in Browser, React, and Devtools so Node.js can load the published ES modules during server rendering. Corrected the relative type import in Storybook’s generated declaration.

@@ -1,6 +1,6 @@
 import { assertSessionClaims } from '@zerospin/core/identity/assertSessionClaims';
 import type { IAggregateAuthenticationRequest } from '@zerospin/core/identity/types';
-import { makeZerospinError } from '@zerospin/error';
+import { isZerospinError, makeZerospinError } from '@zerospin/error';
 
 import { awaitConnectionStep } from '../Node/awaitConnectionStep.ts';
 import { BrowserRpc } from '../Node/BrowserRpc.ts';
@@ -14,16 +14,19 @@ import { aggregateSessionDiscovery } from './aggregateSessionDiscovery.ts';
 import { makeAggregateNodeDefinition } from './makeAggregateNodeDefinition.ts';
 import type { IAggregateNodeResolution } from './verifiedAggregateAdmission.ts';
 
-export async function resolveAggregateNode(props: {
-  request: IAggregateNodeRequest;
-  aggregateId: string;
-  getAdmission(): Promise<IAggregateAuthenticationRequest>;
-  boundClaims?: Readonly<Record<string, unknown>> | undefined;
-  revision: number;
-  userId: string;
-  offline: boolean;
-  signal: AbortSignal;
-}): Promise<IAggregateNodeResolution> {
+export async function resolveAggregateNode(
+  props: {
+    request: IAggregateNodeRequest;
+    aggregateId: string;
+    getAdmission(): Promise<IAggregateAuthenticationRequest>;
+    boundClaims?: Readonly<Record<string, unknown>> | undefined;
+    revision: number;
+    userId: string;
+    offline: boolean;
+    signal: AbortSignal;
+  },
+  retryGrant = true,
+): Promise<IAggregateNodeResolution> {
   const {
     request,
     aggregateId,
@@ -46,14 +49,26 @@ export async function resolveAggregateNode(props: {
       request,
       entry.claims,
       aggregateId,
+      entry.grantId,
     );
     return { request, definition, revision, online: false };
   }
+  const subject = { request, aggregateId, userId, revision };
+  const expectedVersion = await aggregateSessionDiscovery.grantVersion(subject);
+  const rejectAdmission = async (error: unknown): Promise<never> => {
+    if (isZerospinError(error) && error.code === 'session-access-revoked') {
+      await aggregateSessionDiscovery.observeGrant({
+        ...subject,
+        expectedVersion,
+      });
+    }
+    throw error;
+  };
   // Provider errors are not evidence that the server is unreachable.
   let timer: ReturnType<typeof setTimeout> | undefined;
   const admission = await awaitConnectionStep(
     Promise.race([
-      getAdmission(),
+      getAdmission().catch(rejectAdmission),
       new Promise<never>((_, reject) => {
         timer = setTimeout(
           () =>
@@ -78,7 +93,7 @@ export async function resolveAggregateNode(props: {
     signal,
     () => BrowserRpc.run(network.ticketProgram()),
     { timeoutMs: 10_000 },
-  );
+  ).catch(rejectAdmission);
   if (ticket.aggregateId !== aggregateId) {
     throw makeZerospinError('session-aggregate-selection-mismatch');
   }
@@ -86,8 +101,32 @@ export async function resolveAggregateNode(props: {
     throw makeZerospinError('node-authentication-identity-mismatch');
   }
   assertSessionClaims(boundClaims, ticket.claims);
+  if (ticket.grantId !== undefined) {
+    try {
+      await aggregateSessionDiscovery.observeGrant({
+        ...subject,
+        expectedVersion,
+        grantId: ticket.grantId,
+      });
+    } catch (error) {
+      // Two concurrent first admissions cannot be ordered by opaque grant IDs.
+      if (
+        retryGrant &&
+        isZerospinError(error) &&
+        error.code === 'session-grant-changed'
+      ) {
+        return resolveAggregateNode(props, false);
+      }
+      throw error;
+    }
+  }
   const definition = await awaitConnectionStep(
-    makeAggregateNodeDefinition(request, ticket.claims, ticket.aggregateId),
+    makeAggregateNodeDefinition(
+      request,
+      ticket.claims,
+      ticket.aggregateId,
+      ticket.grantId,
+    ),
     signal,
   );
   return {

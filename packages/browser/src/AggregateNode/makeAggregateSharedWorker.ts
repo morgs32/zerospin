@@ -28,6 +28,7 @@ import {
   AggregateSharedWorkerApi,
   type IAggregateSharedWorkerHost,
 } from './AggregateSharedWorkerApi.ts';
+import { subscribeToGrantRetirement } from './clearAggregateJournals.ts';
 import { makeAggregateWorkerRuntime } from './makeAggregateWorkerRuntime.ts';
 import { resolveAggregateNode } from './resolveAggregateNode.ts';
 
@@ -327,6 +328,12 @@ export function makeAggregateSharedWorker(props: {
       },
     };
   });
+  const unsubscribeRetirement = subscribeToGrantRetirement(keys => {
+    for (const key of keys) {
+      const entry = identities.get(key);
+      if (entry) void retire(entry).catch(() => undefined);
+    }
+  });
   const unsubscribe = subscribeConnectedUser(() => {
     void readConnectedUser()
       .then(selection =>
@@ -339,6 +346,7 @@ export function makeAggregateSharedWorker(props: {
       .catch(() => undefined);
   });
   return () => {
+    unsubscribeRetirement();
     unsubscribe();
     return connections.close();
   };

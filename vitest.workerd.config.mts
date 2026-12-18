@@ -113,6 +113,7 @@ const nativeReservations = serviceRelease(
 );
 const nativeReleases = [
   nativeAccount,
+  aggregateRelease('account', 2, 'accountV2.ts', 'accountV2'),
   nativeReservations,
   aggregateRelease(
     'agent-account',

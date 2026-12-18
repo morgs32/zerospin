@@ -3,6 +3,8 @@ import * as Effect from 'effect/Effect';
 import * as Result from 'effect/Result';
 import * as Schema from 'effect/Schema';
 
+import { requireSessionGrant } from '../../AggregateChain/sessionAccess.js';
+import { AggregateProjectionReposLive } from '../../repoServices/AggregateProjectionReposLive.js';
 import { consumeSessionWebSocketTicket } from '../sessionWebSocketTickets/consumeSessionWebSocketTicket.js';
 import type { systemRepoDbConfig } from '../systemRepoDbConfig.js';
 
@@ -71,6 +73,23 @@ export const handleFetch = Effect.fn('SystemRepo.handleFetch', { root: true })(
         },
         { status: invalid ? 401 : (admission.failure.status ?? 500) },
       );
+    }
+    const spent = admission.success;
+    if (spent.kind === 'aggregateActor' && spent.grantId !== undefined) {
+      const allowed = yield* requireSessionGrant({
+        ...spent,
+        systemId,
+        actorName: spent.aggregateSessionLock.origin.actorName,
+      }).pipe(Effect.provide(AggregateProjectionReposLive), Effect.result);
+      if (Result.isFailure(allowed)) {
+        return Response.json(
+          { message: 'Failed to admit WebSocket connection' },
+          {
+            status:
+              allowed.failure.code === 'session-access-revoked' ? 401 : 503,
+          },
+        );
+      }
     }
     return yield* forwardSessionSocket({
       request,

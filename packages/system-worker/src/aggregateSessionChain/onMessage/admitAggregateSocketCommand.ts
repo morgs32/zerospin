@@ -69,6 +69,19 @@ export const admitAggregateSocketCommand = makeFn(
         const settled = yield* encodeRpcExit(exit, emptyTelemetryBatch());
         yield* Effect.sync(() => {
           if (connection.readyState !== 1) return;
+          if (
+            settled.result._tag === 'Failure' &&
+            settled.result.failure.code === 'session-access-revoked'
+          ) {
+            disposeConnection({
+              db,
+              key,
+              connection,
+              code: 4003,
+              reason: 'session-access-revoked',
+            });
+            return;
+          }
           connection.send(
             JSON.stringify(
               settled.result._tag === 'Success'

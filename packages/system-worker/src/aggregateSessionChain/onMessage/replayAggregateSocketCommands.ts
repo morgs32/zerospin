@@ -13,6 +13,10 @@ import { isEqual } from 'es-toolkit';
 import type { Connection } from 'partyserver';
 
 import type { AggregateActorHistory } from '../../AggregateActorVersionChain/AggregateActorHistory.js';
+import {
+  readSessionCutoff,
+  requireSessionGrant,
+} from '../../AggregateChain/sessionAccess.js';
 import type { IAggregateProjectionKey } from '../../aggregateProjection/resolveAggregateProjectionView.js';
 import { AggregateChains } from '../../repoServices/AggregateChains.js';
 import type { IAggregateConnectionCapabilities } from '../connectionCapabilities.js';
@@ -63,7 +67,17 @@ export const replayAggregateSocketCommands = makeFn(
     stateRequired({ type: 'state-required', reason: 'node-identity-mismatch' });
     return;
   }
-  if (env.ZEROSPIN_LOCAL_DEVELOPMENT === 'true') {
+  const grant = {
+    ...key,
+    claims: admission.claims,
+    grantId: admission.grantId,
+  };
+  yield* requireSessionGrant({
+    ...grant,
+    afterAggregateIndex: resume.aggregateIndex,
+  });
+  const local = env.ZEROSPIN_LOCAL_DEVELOPMENT === 'true';
+  if (local || admission.grantId !== undefined) {
     const chains = yield* AggregateChains;
     const chain = yield* chains.getRepo({
       key: {
@@ -75,12 +89,17 @@ export const replayAggregateSocketCommands = makeFn(
     const registered = yield* Effect.promise(() =>
       chain.registerNode({
         nodeId: resume.nodeId,
+        ...(admission.grantId === undefined
+          ? {}
+          : { grantId: admission.grantId }),
         aggregateVersion: admission.aggregateVersion,
         sessionName: admission.sessionName,
         actorName: key.actorName,
         actorVersion: key.actorVersion,
         claims: admission.claims,
-        create: false,
+        // Development registration also verifies the System history. Production
+        // binds the Node to its current grant on first authenticated resume.
+        create: !local,
       }),
     ).pipe(Effect.flatMap(readRpcEnvelope));
     if (connection.readyState !== 1 || !isEqual(connection.state, admission)) {
@@ -94,6 +113,12 @@ export const replayAggregateSocketCommands = makeFn(
       return;
     }
   }
+  const replaying = {
+    ...admission,
+    phase: 'replaying' as const,
+    nodeId: resume.nodeId,
+  };
+  connection.setState(replaying);
   const checkpointAtResume = yield* history
     .getCheckpoint(resume.aggregateIndex)
     .pipe(
@@ -133,7 +158,7 @@ export const replayAggregateSocketCommands = makeFn(
     );
   // The checkpoint lookup may have awaited an Archive after this connection was disposed.
   if (
-    !isEqual(connection.state, admission) ||
+    !isEqual(connection.state, replaying) ||
     readCurrentCapabilities() === null
   ) {
     stateRequired({
@@ -142,12 +167,6 @@ export const replayAggregateSocketCommands = makeFn(
     });
     return;
   }
-  const replaying = {
-    ...admission,
-    phase: 'replaying' as const,
-    nodeId: resume.nodeId,
-  };
-  connection.setState(replaying);
   const active = () =>
     connection.readyState === 1 &&
     isEqual(connection.state, replaying) &&
@@ -206,7 +225,25 @@ export const replayAggregateSocketCommands = makeFn(
       const beforeAggregate = aggregateIndex;
       const beforeOutcome = outcomeIndex;
       const page = yield* readPage(boundary.aggregateIndex);
+      // The immutable page may have crossed a removal while an Archive read awaited.
+      const cutoff = yield* readSessionCutoff(grant);
       if (!active()) return;
+      if (cutoff !== undefined) {
+        const commands = page.commands.filter(
+          command => command.aggregateIndex < cutoff,
+        );
+        if (commands.length > 0) {
+          connection.send(JSON.stringify({ type: 'commands', commands }));
+        }
+        disposeConnection({
+          db,
+          key,
+          connection,
+          code: 4003,
+          reason: 'session-access-revoked',
+        });
+        return;
+      }
       for (const command of page.commands) {
         if (command.aggregateIndex <= aggregateIndex) continue;
         if (command.aggregateIndex !== aggregateIndex + 1) {
@@ -227,6 +264,7 @@ export const replayAggregateSocketCommands = makeFn(
       }
       yield* Effect.yieldNow;
     }
+    yield* requireSessionGrant(grant);
     // No Archive RPC can interleave the final head check, completion frame and live marker.
     const live = yield* Effect.sync(() => {
       if (!active()) return true;
@@ -265,6 +303,9 @@ export const replayAggregateSocketCommands = makeFn(
         phase: 'live',
         nodeId: resume.nodeId,
         admissionPushIndex: null,
+        ...(admission.grantId === undefined
+          ? {}
+          : { deliveredThrough: aggregateIndex }),
       });
       return true;
     });

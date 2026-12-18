@@ -17,6 +17,7 @@ export const admitFromAggregateNode = makeFn(
   'AggregateChain.admitFromAggregateNode',
 )(function* <E, R>(props: {
   commands: readonly unknown[];
+  grantId?: string | undefined;
   commitWithRecovery: IRecoveryRegistry['commitWithRecovery'];
   db: IDb;
   key: { systemId: string; aggregateId: string; aggregateName: string };
@@ -54,7 +55,11 @@ export const admitFromAggregateNode = makeFn(
     batchPositions.set(command.nodeId, command.pushIndex);
     entries.push({ command, registered });
   }
-  return yield* admitFromAggregateNodeTx(db, { entries, key }).pipe(
+  return yield* admitFromAggregateNodeTx(db, {
+    entries,
+    key,
+    grantId: props.grantId,
+  }).pipe(
     props.commitWithRecovery,
     Effect.catchCause(cause => classifyAggregateAdmissionFailure(cause)),
   );

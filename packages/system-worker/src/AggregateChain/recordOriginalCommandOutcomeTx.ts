@@ -11,6 +11,7 @@ import {
 } from '../AggregateVersionChain/evaluatedAggregateCommand.js';
 
 import { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
+import { recordAccessChanges } from './grantForSession.js';
 import { readAdmittedAggregateCommand } from './readAdmittedAggregateCommand.js';
 
 /** Retain the original outcome with complete pending command deliveries and external requests atomically. */
@@ -58,6 +59,7 @@ export function recordOriginalCommandOutcomeTx(
     const { outcome: originalOutcome, ...admittedInput } = input;
     const {
       outcome: _evaluatedOutcome,
+      sessionAccessChanges,
       operations: _operations,
       dispositionChainHash: _dispositionChainHash,
       ...evaluatedInput
@@ -84,7 +86,7 @@ export function recordOriginalCommandOutcomeTx(
     }
     if (
       command.outcome.result._tag === 'Failure' &&
-      command.operations.length !== 0
+      (command.operations.length !== 0 || sessionAccessChanges !== undefined)
     ) {
       throw makeZerospinError('aggregate-original-output-invalid');
     }
@@ -97,6 +99,9 @@ export function recordOriginalCommandOutcomeTx(
         throw makeZerospinError('aggregate-original-operation-index-invalid');
       }
       previous = operation.operationIndex;
+    }
+    if (sessionAccessChanges) {
+      recordAccessChanges(tx, command.aggregateIndex, sessionAccessChanges);
     }
     tx.update(commands)
       .set({

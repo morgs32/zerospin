@@ -28,6 +28,8 @@ export function shouldResetConnectedNode(props: {
     return false;
   }
   return ![
+    'session-access-revoked',
+    'session-grant-snapshot-required',
     'node-read-tables-snapshot-required',
     'node-development-history-mismatch',
     'node-development-system-starting',

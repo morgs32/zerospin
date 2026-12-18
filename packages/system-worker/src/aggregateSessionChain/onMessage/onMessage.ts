@@ -93,6 +93,9 @@ export const onMessage = makeFn('AggregateSessionChain.onMessage')(
         { phase: 'awaiting-resume' }
       > = {
         phase: 'awaiting-resume',
+        ...(admission.grantId === undefined
+          ? {}
+          : { grantId: admission.grantId }),
         issuedNodeId: admission.issuedNodeId,
         aggregateId: admission.aggregateId,
         aggregateName: admission.aggregateName,

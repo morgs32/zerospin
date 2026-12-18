@@ -12,6 +12,7 @@ import {
 } from '@zerospin/core/system/ownerReleaseDeployment';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import {
+  isZerospinError,
   makeZerospinError,
   mapParseError,
   type IZerospinError,
@@ -75,8 +76,8 @@ import {
   type AggregateAdmissionInputSchema,
 } from '../ownerOperations/validateReleaseAdmission.js';
 import { AggregateVersionChains } from '../repoServices/AggregateVersionChains.js';
-import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
 import { resourcePageRequest } from '../resourceBranch/readResourceChangePage.js';
+import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
 import type {
   IResourceBranchCursor,
   IResourceBranchPage,
@@ -116,6 +117,10 @@ import { pendingAggregateBranches } from './enrollAggregateRelease.js';
 import { enrollAggregateReleases } from './enrollAggregateReleases/enrollAggregateReleases.js';
 import { executeCommandsThrough } from './executeCommandsThrough/executeCommandsThrough.js';
 import { executeDirectSystemCommand } from './executeDirectSystemCommand/executeDirectSystemCommand.js';
+import {
+  grantForSession,
+  sessionRevokedBeforeExecution,
+} from './grantForSession.js';
 import { initializeAgentNodes } from './initializeAgentNodes.js';
 import { inspectAggregateReleaseWork } from './inspectAggregateReleaseWork.js';
 import { readAdmittedAggregateCommand } from './readAdmittedAggregateCommand.js';
@@ -365,7 +370,14 @@ export class AggregateChain
           ? []
           : [
               {
-                row: readAdmittedAggregateCommand(row, this.key),
+                row: {
+                  ...readAdmittedAggregateCommand(row, this.key),
+                  ...(row.kind === 'actor' &&
+                  row.nodeId !== null &&
+                  sessionRevokedBeforeExecution(this.db, row.nodeId)
+                    ? { sessionAccessRevoked: true as const }
+                    : {}),
+                },
                 index: row.aggregateIndex,
               },
             ];
@@ -711,6 +723,35 @@ export class AggregateChain
     );
   }
 
+  /** Drain through a captured admission tip before exposing protected data.
+   * That includes any committed original whose receipt has not reached the Chain yet. */
+  async getSessionGrant(props: {
+    actorName: string;
+    userId: string;
+    grantId?: string;
+  }): Promise<
+    IRpcEnvelope<
+      { grantId: string; startedAt: number; endedAt: number | null },
+      IZerospinErrorJson
+    >
+  > {
+    return runWorkerPromise(
+      Effect.gen({ self: this }, function* () {
+        yield* executeCommandsThrough({
+          db: this.db,
+          finalizeCommandOutbox: this.#finalizeCommandOutbox,
+        });
+        return yield* Effect.try({
+          try: () => this.db.transaction(tx => grantForSession(tx, props)),
+          catch: error =>
+            isZerospinError(error)
+              ? error
+              : makeZerospinError('session-grant-unavailable'),
+        });
+      }).pipe(effect => makeWorkerRpcEnvelope(effect)),
+    );
+  }
+
   /** Capture admission once and request original progress through that bounded position. */
   async executeCommandsThrough(
     aggregateIndex?: number,
@@ -753,6 +794,7 @@ export class AggregateChain
   /** Acknowledge each Node position after the complete batch has committed. */
   async admitFromAggregateNode(props: {
     commands: readonly (typeof AggregateNodePushSchema.Type)[];
+    grantId?: string;
   }) {
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
@@ -768,6 +810,7 @@ export class AggregateChain
         );
         return yield* admitFromAggregateNode({
           commands,
+          grantId: props.grantId,
           db: this.db,
           key: this.key,
           admission: this.#releaseWork.admission,
@@ -779,6 +822,7 @@ export class AggregateChain
 
   /** Establish or verify the authenticated Node's producer binding. */
   async registerNode(props: {
+    grantId?: string;
     nodeId: string;
     aggregateVersion: number;
     sessionName: string;
@@ -797,6 +841,7 @@ export class AggregateChain
             actorName: Schema.NonEmptyString,
             actorVersion: VersionSchema,
             claims: Schema.Record(Schema.String, Schema.Unknown),
+            grantId: Schema.optionalKey(Schema.NonEmptyString),
             create: Schema.Boolean,
           }),
         )(props, { onExcessProperty: 'error' });

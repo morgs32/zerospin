@@ -3,6 +3,7 @@ import { makeAggregateNodeDefinition } from '@zerospin/browser/AggregateNode/mak
 import {
   clearConnectedUser,
   readConnectedUser,
+  type IConnectedUserAuth,
 } from '@zerospin/browser/connectedUser';
 import { makeConnectedAggregateSession } from '@zerospin/browser/makeConnectedAggregateSession';
 import { acquireWorkerPort } from '@zerospin/browser/Node/acquireWorkerPort';
@@ -48,7 +49,7 @@ type IPublicAggregateDefinition = Omit<typeof definition, 'sessionName'> & {
 export function makePublicAggregate(
   prepared: IAggregateHostPrepared,
   workerUrl: string,
-  getCredentials = () =>
+  getCredentials: IConnectedUserAuth['getCredentials'] = () =>
     Effect.succeed({ token: JSON.stringify(prepared.claims) }),
   sessionDefinition: IPublicAggregateDefinition = definition,
   diagnostics = false,

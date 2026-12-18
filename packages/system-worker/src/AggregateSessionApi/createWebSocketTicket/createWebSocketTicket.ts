@@ -6,6 +6,7 @@ import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
+import { requireSessionGrant } from '../../AggregateChain/sessionAccess.js';
 import { readDevelopmentHistory } from '../../developmentHistory.js';
 import { rpcMethod, rpcRequestSchema } from '../../makeRpcApi/makeRpcApi.js';
 import { SystemRepos } from '../../repoServices/SystemRepos.js';
@@ -24,6 +25,7 @@ export const createWebSocketTicket = rpcMethod({
 })(
   function* (_args) {
     const authResults = yield* Initialized;
+    yield* requireSessionGrant(authResults);
     return yield* Effect.gen(function* () {
       const {
         aggregateSessionLock,
@@ -31,7 +33,7 @@ export const createWebSocketTicket = rpcMethod({
         aggregateName,
         aggregateVersion,
         claims,
-
+        grantId,
         systemId: configuredSystemId,
       } = authResults;
       // decode configuredSystemId as the system abbreviation ID
@@ -52,6 +54,7 @@ export const createWebSocketTicket = rpcMethod({
         systemRepo.createSessionWebSocketTicket({
           admission: {
             kind: 'aggregateActor',
+            ...(grantId === undefined ? {} : { grantId }),
             aggregateVersion,
             aggregateId,
             aggregateName,
@@ -66,6 +69,7 @@ export const createWebSocketTicket = rpcMethod({
       const developmentHistory = readDevelopmentHistory(systemId);
       return {
         ticket,
+        ...(grantId === undefined ? {} : { grantId }),
         claims,
         aggregateId,
         environment: env.ZEROSPIN_ENVIRONMENT,

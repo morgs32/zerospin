@@ -12,6 +12,7 @@ import * as Schema from 'effect/Schema';
 import { isNextNodePushIndex } from '../../nextNodePushIndex.js';
 import type { aggregateChainDbConfig } from '../aggregateChainDbConfig.js';
 import { appendAggregateCommand } from '../appendAggregateCommand.js';
+import { grantForSession } from '../grantForSession.js';
 import { prepareAggregateAdmission } from '../prepareAggregateAdmission.js';
 
 import {
@@ -26,6 +27,7 @@ export const admitFromAggregateNodeTx = makeTx(
 )(function* (
   tx: ITx<typeof aggregateChainDbConfig>,
   props: {
+    grantId?: string | undefined;
     entries: readonly {
       command: typeof AggregateNodePushSchema.Type;
       registered: ISystemSpec | undefined;
@@ -43,6 +45,17 @@ export const admitFromAggregateNodeTx = makeTx(
       return yield* makeZerospinError('aggregate-command-scope-mismatch');
     }
     const producer = yield* readAggregateNodeProducer(tx, command);
+    if (
+      (producer?.grantId ?? undefined) !== props.grantId ||
+      (props.grantId !== undefined &&
+        grantForSession(tx, {
+          actorName: command.actorName,
+          userId: String(command.claims.userId),
+          grantId: props.grantId,
+        }).endedAt !== null)
+    ) {
+      return yield* makeZerospinError('session-access-revoked');
+    }
     if (
       !(yield* isNextNodePushIndex(
         producer?.lastPushIndex ?? 0,

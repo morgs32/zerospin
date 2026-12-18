@@ -37,6 +37,7 @@ import {
 import type { IAnyModels } from '../../../models/types.ts';
 import type {
   IAggregateActorAuthorization,
+  IAggregateActorSessionAccess,
   IAnyAggregateActorRelease,
 } from '../../types.ts';
 
@@ -68,6 +69,7 @@ const AggregateActorReleasePropsSchema = Schema.Struct({
       isAggregateContract(input),
     ),
   ),
+  sessionAccess: Schema.optionalKey(FunctionSchema),
   authorize: Schema.optionalKey(FunctionSchema),
 });
 
@@ -127,6 +129,7 @@ export type IAggregateActorReleaseProps<
       MODELS,
       IAggregateActorClaimsSchema<EXTRA>['Type']
     >;
+  sessionAccess?: IAggregateActorSessionAccess<DB['models']>;
   authorize?: IAggregateActorAuthorization<
     IAggregateActorClaimsSchema<EXTRA>['Type'],
     AUTHORIZE_REQUIREMENTS,
@@ -171,6 +174,7 @@ export type IAggregateActorRelease<
   readonly __contractRequirements?: IInferContractExecutionRequirements<
     CONTRACTS[keyof CONTRACTS]
   >;
+  readonly sessionAccess?: IAggregateActorSessionAccess<DB['models']>;
   readonly authorize: AUTHORIZE;
   readonly __authorizeRequirements?: AUTHORIZE_REQUIREMENTS;
 };
@@ -234,6 +238,7 @@ export function constructAggregateActorRelease(
     authentication,
     selections,
     contracts,
+    sessionAccess,
     authorize,
   } = Schema.decodeUnknownSync(AggregateActorReleasePropsSchema, {
     onExcessProperty: 'error',
@@ -265,6 +270,7 @@ export function constructAggregateActorRelease(
       previous,
     ),
     contracts,
+    ...(sessionAccess === undefined ? {} : { sessionAccess }),
     authorize: authorize ?? allowAggregateSession,
   });
 }

@@ -39,6 +39,7 @@ import * as Layer from 'effect/Layer';
 import * as Schema from 'effect/Schema';
 import { afterEach, describe, expect, vi } from 'vitest';
 
+import { AggregateActorHistory } from '../../src/AggregateActorVersionChain/AggregateActorHistory.ts';
 import { AggregateActorVersionChain } from '../../src/AggregateActorVersionChain/AggregateActorVersionChain.ts';
 import { aggregateActorVersionChainNameUtils } from '../../src/AggregateActorVersionChain/aggregateActorVersionChainName.ts';
 import { AggregateActorVersionRepo } from '../../src/AggregateActorVersionRepo/AggregateActorVersionRepo.ts';
@@ -93,6 +94,116 @@ afterEach(async () => {
   Reflect.deleteProperty(SystemApi.prototype, 'healthcheck');
   await reset();
 });
+
+systemTest(
+  'an admitted Actor command cannot execute under a regrant in another release',
+  async () => {
+    const systemRepo = env.SYSTEM_REPO.getByName('system');
+    expect(
+      (
+        await systemRepo.registerSystemSpec({
+          spec: makeSystemSpec({ system }),
+        })
+      ).result._tag,
+    ).toBe('Success');
+    const aggregateId = 'acc_grant_order';
+    const chain = env.AGGREGATE_CHAIN.getByName(
+      `ac_${getInstanceSystemId()}/${aggregateId}/account`,
+    );
+    const userId = 'arv_carol';
+    const owner = { aggregateName: 'account', aggregateId };
+    const grant = {
+      ...owner,
+      kind: 'system' as const,
+      aggregateVersion: 1,
+      commandName: 'changeAggregateReservation',
+      contractVersion: 1,
+      payload: JSON.stringify({
+        reservationId: userId,
+        action: 'create',
+        expiresAt: 1,
+      }),
+    };
+    await chain.admitDirectSystemCommand({ command: grant });
+    const subject = { userId, actorName: 'holder' };
+    const granted = (await chain.getSessionGrant(subject)).result;
+    if (granted._tag !== 'Success') expect.fail(JSON.stringify(granted));
+    expect(granted.success.startedAt).toBe(1);
+    const grantId = granted.success.grantId;
+    const producer = {
+      nodeId: 'node_carol',
+      aggregateVersion: 2,
+      actorName: 'holder',
+      actorVersion: 2,
+      claims: { userId, aggregateId },
+      sessionName: 'reader',
+    };
+    expect(
+      (await chain.registerNode({ ...producer, create: true, grantId })).result
+        ._tag,
+    ).toBe('Success');
+
+    // Admit all three positions before delivery. The original command must be
+    // refused even though its addressed release can already see Carol again.
+    const admitted = await runInDurableObject(chain, ({ db }) =>
+      db.transaction(tx => {
+        Effect.runSync(
+          appendAggregateCommand(tx, {
+            ...grant,
+            payload: JSON.stringify({
+              reservationId: userId,
+              action: 'delete',
+              expiresAt: 0,
+            }),
+          }),
+        );
+        Effect.runSync(appendAggregateCommand(tx, grant));
+        return Effect.runSync(
+          appendAggregateCommand(tx, {
+            ...owner,
+            ...producer,
+            kind: 'actor',
+            pushIndex: 1,
+            commandName: 'receiveCommand',
+            contractVersion: 1,
+            payload: '{}',
+          }),
+        );
+      }),
+    );
+    const finished = await chain.executeCommandsThrough(4);
+    expect(finished.result).toMatchObject({ _tag: 'Success' });
+    const retained = (await chain.getAggregateCommand({ aggregateIndex: 4 }))
+      .result;
+    expect(retained).toMatchObject({
+      _tag: 'Success',
+      success: {
+        id: admitted.id,
+        aggregateIndex: 4,
+        outcome: {
+          result: {
+            _tag: 'Failure',
+            failure: { code: 'session-access-revoked' },
+          },
+          finalizedAt: expect.any(Date),
+        },
+      },
+    });
+    expect(
+      (await chain.getSessionGrant({ ...subject, grantId })).result,
+    ).toMatchObject({ success: { endedAt: 2 } });
+    const replacement = (await chain.getSessionGrant(subject)).result;
+    expect(replacement).toMatchObject({
+      success: { startedAt: 3, endedAt: null },
+    });
+    expect(
+      (await chain.registerNode({ ...producer, create: true, grantId })).result,
+    ).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'session-access-revoked' },
+    });
+  },
+);
 
 systemTest(
   'reports escaping RPC encoding failures while ordinary refusals stay quiet',
@@ -857,6 +968,341 @@ describeSystem?.('Native typed SystemApi', () => {
       }),
     ));
 });
+
+aggregateTest(
+  'retires an Actor capability and an unspent ticket across removal and regrant',
+  async () => {
+    const systemRepo = env.NATIVE_TEST_SYSTEM_REPO.getByName('system');
+    expect(
+      (
+        await systemRepo.registerSystemSpec({
+          spec: makeSystemSpec({ system }),
+        })
+      ).result._tag,
+    ).toBe('Success');
+    const aggregateId = 'acc_access';
+    const source = env.AGGREGATE_CHAIN.getByName(
+      `ac_${getInstanceSystemId()}/${aggregateId}/account`,
+    );
+    const actor = system.aggregates.account.releases[1].actors.holder;
+    const definition = {
+      aggregateName: 'account',
+      aggregateVersion: 1,
+      actorName: actor.name,
+      actorVersion: actor.version,
+    };
+    const aggregateSessionLock = makeAggregateSessionLock({
+      ...definition,
+      sessionName: 'reader',
+      claimsSchema: actor.claimsSchema,
+      models: actor.exposedModels,
+      modelNames: Object.keys(actor.exposedModels),
+      contracts: actor.contracts,
+    });
+    const identity = await new AggregateApi({
+      systemName: system.name,
+      ...definition,
+    }).authenticate({
+      aggregateId,
+      credentials: { userId: 'arv_carol' },
+    });
+    const request = { sessionName: 'reader', aggregateSessionLock };
+    const ticketRequest: { args: []; traceContext: null } = {
+      args: [],
+      traceContext: null,
+    };
+    const denied = {
+      _tag: 'Failure',
+      failure: { code: 'session-access-revoked' },
+    };
+    const initial = await identity.openSession(request);
+    expect(
+      (await initial.createWebSocketTicket(ticketRequest)).result,
+    ).toMatchObject(denied);
+    const change = {
+      kind: 'system' as const,
+      aggregateId,
+      aggregateName: 'account',
+      aggregateVersion: 1,
+      commandName: 'changeAggregateReservation',
+      contractVersion: 1,
+    };
+    const grant = {
+      ...change,
+      payload: JSON.stringify({
+        reservationId: 'arv_carol',
+        action: 'create',
+        expiresAt: 1,
+      }),
+    };
+    // The first release has already materialized the denied state. Grant access
+    // in another release, and open immediately without waiting for its fanout.
+    await source.admitDirectSystemCommand({
+      command: { ...grant, aggregateVersion: 2 },
+    });
+    expect((await source.executeCommandsThrough(1)).result._tag).toBe(
+      'Success',
+    );
+    const first = await identity.openSession(request);
+    const issued = (await first.createWebSocketTicket(ticketRequest)).result;
+    if (issued._tag !== 'Success') {
+      expect.fail('Expected an active Actor grant');
+    }
+    expect(issued.success.grantId).toEqual(expect.any(String));
+    const sameGrant = await identity.openSession(request);
+    const live = (await sameGrant.createWebSocketTicket(ticketRequest)).result;
+    if (live._tag !== 'Success') expect.fail('Expected an uninterrupted grant');
+    expect(live.success.grantId).toBe(issued.success.grantId);
+    const projection = env.AGGREGATE_ACTOR_VERSION_REPO.getByName(
+      Effect.runSync(
+        aggregateActorVersionRepoNameUtils.makeName({
+          systemId: getInstanceSystemId(),
+          ...definition,
+          aggregateId,
+          userId: 'arv_carol',
+        }),
+      ),
+    );
+    await projection.awaitStartup();
+    await runDurableObjectAlarm(projection);
+    await expect
+      .poll(async () => (await projection.getInitializationStatus()).result)
+      .toMatchObject({ success: { status: 'ready' } });
+    const baseline = (
+      await first.getSnapshot({ args: [{ nodeId: null }], traceContext: null })
+    ).result;
+    expect(baseline).toMatchObject({
+      success: { aggregateIndex: 1, grantId: issued.success.grantId },
+    });
+    if (baseline._tag !== 'Success') {
+      expect.fail('Expected the initial snapshot');
+    }
+    async function connect(ticket: string) {
+      const response = await systemRepo.fetch(
+        new Request(
+          `https://tickets.example/ws-aggregate-session-commands?ticket=${ticket}`,
+          { headers: { Upgrade: 'websocket', 'x-zerospin-grant': 'forged' } },
+        ),
+      );
+      expect(response.status).toBe(101);
+      const socket = response.webSocket;
+      if (socket === null) expect.fail('Expected an Actor WebSocket');
+      const frames: (typeof AggregateSocketServerMessageSchema.Type)[] = [];
+      socket.addEventListener('message', event => {
+        frames.push(
+          Schema.decodeUnknownSync(
+            Schema.fromJsonString(AggregateSocketServerMessageSchema),
+          )(event.data, { onExcessProperty: 'error' }),
+        );
+      });
+      const closed: { code: number; reason: string }[] = [];
+      socket.addEventListener('close', event => {
+        closed.push({ code: event.code, reason: event.reason });
+      });
+      socket.accept();
+      await expect.poll(() => frames.at(-1)?.type).toBe('ready');
+      return { socket, frames, closed };
+    }
+    const { socket, frames, closed } = await connect(live.success.ticket);
+    const resume = JSON.stringify({
+      type: 'resume',
+      nodeId: 'node_holder',
+      outcomeIndex: 0,
+      aggregateIndex: 1,
+      dispositionChainHash: baseline.success.dispositionChainHash,
+    });
+    socket.send(resume);
+    await expect.poll(() => frames.at(-1)?.type).toBe('replay-complete');
+    const waiting = (await first.createWebSocketTicket(ticketRequest)).result;
+    if (waiting._tag !== 'Success') {
+      expect.fail('Expected another ticket for this grant');
+    }
+    const lagging = await connect(waiting.success.ticket);
+    // Pause one authenticated replay during its Archive lookup, before it fixes
+    // the page boundary. Original execution and live delivery must keep moving.
+    const gate = Promise.withResolvers<void>();
+    const getCheckpoint = AggregateActorHistory.prototype.getCheckpoint;
+    const pending = vi
+      .spyOn(AggregateActorHistory.prototype, 'getCheckpoint')
+      .mockImplementationOnce(function (this: AggregateActorHistory, index) {
+        return Effect.promise(() => gate.promise).pipe(
+          Effect.andThen(getCheckpoint.call(this, index)),
+        );
+      });
+    try {
+      lagging.socket.send(resume);
+      await expect.poll(() => pending.mock.calls.length).toBeGreaterThan(0);
+      await source.admitDirectSystemCommand({
+        command: {
+          ...change,
+          payload: JSON.stringify({
+            reservationId: 'arv_earlier',
+            action: 'create',
+            expiresAt: 2,
+          }),
+        },
+      });
+      expect((await source.executeCommandsThrough(2)).result._tag).toBe(
+        'Success',
+      );
+      await expect
+        .poll(() => frames.at(-1))
+        .toMatchObject({ type: 'commands', commands: [{ aggregateIndex: 2 }] });
+      await source.admitDirectSystemCommand({
+        command: {
+          ...change,
+          aggregateVersion: 2,
+          payload: JSON.stringify({
+            reservationId: 'arv_carol',
+            action: 'delete',
+            expiresAt: 0,
+          }),
+        },
+      });
+      expect((await source.executeCommandsThrough(3)).result._tag).toBe(
+        'Success',
+      );
+      expect(
+        (await first.createWebSocketTicket(ticketRequest)).result,
+      ).toMatchObject(denied);
+      const revoked = await identity.openSession(request);
+      expect(
+        (await revoked.createWebSocketTicket(ticketRequest)).result,
+      ).toMatchObject(denied);
+      await source.admitDirectSystemCommand({
+        command: {
+          ...change,
+          aggregateVersion: 2,
+          payload: JSON.stringify({
+            reservationId: 'arv_during',
+            action: 'create',
+            expiresAt: 4,
+          }),
+        },
+      });
+      expect(
+        (
+          await source.admitDirectSystemCommand({
+            command: { ...grant, aggregateVersion: 2 },
+          })
+        ).result,
+      ).toMatchObject({ _tag: 'Success' });
+      expect((await source.executeCommandsThrough(5)).result._tag).toBe(
+        'Success',
+      );
+      // A v1 admission must see the v2 regrant even if background replay still lags.
+      const fresh = await identity.openSession(request);
+
+      expect(
+        (await first.createWebSocketTicket(ticketRequest)).result,
+      ).toMatchObject(denied);
+      expect(
+        (
+          await first.getSnapshot({
+            args: [{ nodeId: null }],
+            traceContext: null,
+          })
+        ).result,
+      ).toMatchObject(denied);
+      expect(
+        (
+          await first.registerNode({
+            args: [{ nodeId: 'node_new', create: true }],
+            traceContext: null,
+          })
+        ).result,
+      ).toMatchObject(denied);
+      expect(
+        (
+          await first.getBrowserCommands({
+            args: [{ aggregateVersion: 1, afterAggregateIndex: 1 }],
+            traceContext: null,
+          })
+        ).result,
+      ).toMatchObject(denied);
+      const stale = await systemRepo.fetch(
+        new Request(
+          `https://tickets.example/ws-aggregate-session-commands?ticket=${issued.success.ticket}`,
+          { headers: { Upgrade: 'websocket' } },
+        ),
+      );
+      expect(stale.status).toBe(401);
+      expect(
+        (
+          await source.getSessionGrant({
+            actorName: 'holder',
+            userId: 'arv_carol',
+          })
+        ).result,
+      ).toMatchObject({ success: { endedAt: null, startedAt: 5 } });
+
+      const replacement = (await fresh.createWebSocketTicket(ticketRequest))
+        .result;
+      if (replacement._tag !== 'Success') {
+        expect.fail(JSON.stringify(replacement));
+      }
+      expect(replacement.success.grantId).toEqual(expect.any(String));
+      expect(replacement.success.grantId).not.toBe(issued.success.grantId);
+      expect(
+        (
+          await fresh.getBrowserCommands({
+            args: [{ aggregateVersion: 1, afterAggregateIndex: 1 }],
+            traceContext: null,
+          })
+        ).result,
+      ).toMatchObject({ failure: { code: 'session-grant-snapshot-required' } });
+      expect(
+        (
+          await fresh.getSnapshot({
+            args: [{ nodeId: 'node_holder' }],
+            traceContext: null,
+          })
+        ).result,
+      ).toMatchObject({
+        failure: { code: 'node-admission-identity-mismatch' },
+      });
+      await expect
+        .poll(
+          async () =>
+            (
+              await fresh.getSnapshot({
+                args: [{ nodeId: null }],
+                traceContext: null,
+              })
+            ).result,
+        )
+        .toMatchObject({
+          success: {
+            aggregateIndex: 5,
+            grantId: replacement.success.grantId,
+            resources: expect.arrayContaining([
+              expect.objectContaining({ id: 'arv_during' }),
+              expect.objectContaining({ id: 'arv_earlier' }),
+            ]),
+          },
+        });
+    } finally {
+      gate.resolve();
+      pending.mockRestore();
+    }
+    await expect
+      .poll(() => closed.at(0))
+      .toEqual({ code: 4003, reason: 'session-access-revoked' });
+    await expect
+      .poll(() => lagging.closed.at(0))
+      .toEqual({ code: 4003, reason: 'session-access-revoked' });
+    for (const delivered of [frames, lagging.frames]) {
+      expect(
+        delivered.flatMap(frame =>
+          frame.type === 'commands'
+            ? frame.commands.map(command => command.aggregateIndex)
+            : [],
+        ),
+      ).toEqual([2]);
+    }
+  },
+  20_000,
+);
 
 aggregateTest(
   'forwards retained Aggregate Actor admissions once with only their trusted headers',

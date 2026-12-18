@@ -4,6 +4,7 @@ import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
+import { requireSessionGrant } from '../../AggregateChain/sessionAccess.js';
 import { readDevelopmentHistory } from '../../developmentHistory.js';
 import { rpcMethod, rpcRequestSchema } from '../../makeRpcApi/makeRpcApi.js';
 import { AggregateChains } from '../../repoServices/AggregateChains.js';
@@ -33,8 +34,9 @@ export const registerNode = rpcMethod({
 })(
   function* (args) {
     const [{ nodeId, create, developmentHistoryId }] = args;
-    if (env.ZEROSPIN_LOCAL_DEVELOPMENT !== 'true') return 'not-local' as const;
     const session = yield* Initialized;
+    yield* requireSessionGrant(session);
+    if (env.ZEROSPIN_LOCAL_DEVELOPMENT !== 'true') return 'not-local' as const;
     const history = readDevelopmentHistory(session.systemId);
     if (history?.id !== developmentHistoryId) {
       return yield* Effect.fail(
@@ -56,6 +58,7 @@ export const registerNode = rpcMethod({
     const registered = yield* Effect.promise(() =>
       chain.registerNode({
         nodeId,
+        ...(session.grantId === undefined ? {} : { grantId: session.grantId }),
         aggregateVersion: session.aggregateVersion,
         sessionName: session.sessionName,
         actorName: session.actorName,

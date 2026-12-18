@@ -4,6 +4,7 @@ import type { ISystem } from '@zerospin/core/system/types';
 import type { IErrorJson } from '@zerospin/error';
 import type { IRpcEnvelope } from '@zerospin/logger';
 import * as Effect from 'effect/Effect';
+import type * as Exit from 'effect/Exit';
 import { isEqual } from 'es-toolkit';
 import {
   type Connection,
@@ -13,6 +14,7 @@ import {
 } from 'partyserver';
 
 import type { AggregateActorHistory } from '../AggregateActorVersionChain/AggregateActorHistory.js';
+import { readSessionCutoff } from '../AggregateChain/sessionAccess.js';
 import type { IAggregateProjectionKey } from '../aggregateProjection/resolveAggregateProjectionView.js';
 import type { IAggregateProjectionBroadcast } from '../aggregateProjection/types.js';
 import { filterAggregateBrowserCommand } from '../filterAggregateBrowserCommand/filterAggregateBrowserCommand.js';
@@ -66,70 +68,127 @@ export class AggregateSessionChain {
   }
 
   /** Publish only committed output. A failed send affects its connection, never the retained acknowledgement. */
-  broadcast(rows: readonly IAggregateProjectionBroadcast[]): void {
-    for (const { output, commandResolution } of rows) {
-      for (const connection of this.getConnections<IAggregateSessionConnectionState>()) {
-        try {
-          const state = connection.state;
-          if (state === null) continue;
-          const capabilities = Effect.runSync(
-            readAggregateConnectionCapabilities({
-              db: this.db,
-              key: this.key,
-              connectionId: connection.id,
-              admission: state,
-            }).pipe(Effect.provideService(System, this.system)),
-          );
-          if (capabilities === null) {
-            try {
-              connection.send(
-                JSON.stringify({
-                  type: 'state-required',
-                  reason: 'connection-state-invalid',
-                }),
-              );
-            } finally {
-              disposeConnection({
-                db: this.db,
-                key: this.key,
-                connection,
-                code: 4003,
-                reason: 'state-required',
-              });
-            }
-            continue;
-          }
-          if (state?.phase !== 'live') continue;
-          const ownsCompletion =
-            commandResolution !== null &&
-            isEqual(commandResolution.claims, state.claims) &&
-            commandResolution.sessionName === state.sessionName &&
-            commandResolution.nodeId === state.nodeId;
-          const delivered = Effect.runSync(
-            filterAggregateBrowserCommand({
-              modelNames: capabilities.modelNames,
-              output: {
-                ...output,
-                failure: ownsCompletion ? output.failure : null,
-              },
-              ...(ownsCompletion && { pushIndex: commandResolution.pushIndex }),
-            }),
-          );
-          connection.send(
-            JSON.stringify({ type: 'commands', commands: [delivered] }),
-          );
-        } catch {
+  broadcast(
+    rows: readonly IAggregateProjectionBroadcast[],
+    connections: readonly Connection<IAggregateSessionConnectionState>[],
+    cutoffs: ReadonlyMap<string, Exit.Exit<number | undefined, unknown>>,
+  ): void {
+    for (const connection of connections) {
+      try {
+        const state = connection.state;
+        if (state === null) continue;
+        const capabilities = Effect.runSync(
+          readAggregateConnectionCapabilities({
+            db: this.db,
+            key: this.key,
+            connectionId: connection.id,
+            admission: state,
+          }).pipe(Effect.provideService(System, this.system)),
+        );
+        if (capabilities === null) {
           try {
+            connection.send(
+              JSON.stringify({
+                type: 'state-required',
+                reason: 'connection-state-invalid',
+              }),
+            );
+          } finally {
             disposeConnection({
               db: this.db,
               key: this.key,
               connection,
-              code: 1011,
-              reason: 'aggregate-session-command-send-failed',
+              code: 4003,
+              reason: 'state-required',
             });
-          } catch {
-            /* Connection disposal is already outside business commit. */
           }
+          continue;
+        }
+        // Replay checks its own fixed pages. A resumed socket can already have
+        // crossed this broadcast while the grant read was in flight.
+        if (state.phase === 'replaying') continue;
+        const checked =
+          state.grantId === undefined ? undefined : cutoffs.get(state.grantId);
+        if (state.grantId !== undefined && checked?._tag !== 'Success') {
+          disposeConnection({
+            db: this.db,
+            key: this.key,
+            connection,
+            code: 1011,
+            reason: 'session-access-unavailable',
+          });
+          continue;
+        }
+        const cutoff = checked?._tag === 'Success' ? checked.value : undefined;
+        if (state.phase === 'live') {
+          let deliveredThrough = state.deliveredThrough;
+          for (const { output, commandResolution } of rows) {
+            if (cutoff !== undefined && output.aggregateIndex >= cutoff) break;
+            if (deliveredThrough !== undefined) {
+              if (output.aggregateIndex <= deliveredThrough) continue;
+              if (output.aggregateIndex !== deliveredThrough + 1) {
+                disposeConnection({
+                  db: this.db,
+                  key: this.key,
+                  connection,
+                  code: 1011,
+                  reason: 'aggregate-session-replay-required',
+                });
+                break;
+              }
+            }
+            const ownsCompletion =
+              commandResolution !== null &&
+              isEqual(commandResolution.claims, state.claims) &&
+              commandResolution.sessionName === state.sessionName &&
+              commandResolution.nodeId === state.nodeId;
+            const delivered = Effect.runSync(
+              filterAggregateBrowserCommand({
+                modelNames: capabilities.modelNames,
+                output: {
+                  ...output,
+                  failure: ownsCompletion ? output.failure : null,
+                },
+                ...(ownsCompletion && {
+                  pushIndex: commandResolution.pushIndex,
+                }),
+              }),
+            );
+            connection.send(
+              JSON.stringify({ type: 'commands', commands: [delivered] }),
+            );
+            if (deliveredThrough !== undefined) {
+              deliveredThrough = output.aggregateIndex;
+            }
+          }
+          if (
+            connection.readyState === 1 &&
+            deliveredThrough !== undefined &&
+            deliveredThrough !== state.deliveredThrough
+          ) {
+            connection.setState({ ...state, deliveredThrough });
+          }
+        }
+        if (cutoff !== undefined) {
+          disposeConnection({
+            db: this.db,
+            key: this.key,
+            connection,
+            code: 4003,
+            reason: 'session-access-revoked',
+          });
+        }
+      } catch {
+        try {
+          disposeConnection({
+            db: this.db,
+            key: this.key,
+            connection,
+            code: 1011,
+            reason: 'aggregate-session-command-send-failed',
+          });
+        } catch {
+          /* Connection disposal is already outside business commit. */
         }
       }
     }
@@ -141,10 +200,32 @@ export class AggregateSessionChain {
       | IAggregateExposedPublication
       | IAggregateAgentExposedPublication
     )[];
-  }) {
+  }): Effect.Effect<
+    void,
+    Effect.Error<ReturnType<AggregateActorHistory['appendExposedCommands']>>
+  > {
     return Effect.gen({ self: this }, function* () {
       const rows = yield* this.actorHistory.appendExposedCommands(props);
-      this.broadcast(rows);
+      if (rows.length === 0) return;
+      const connections = Array.from(
+        this.getConnections<IAggregateSessionConnectionState>(),
+      );
+      // Read the original Aggregate's durable cutoff after the immutable outputs
+      // are known. A temporary outage must fence sockets without undoing publication.
+      const cutoffs = new Map<string, Exit.Exit<number | undefined, unknown>>();
+      for (const connection of connections) {
+        const state = connection.state;
+        if (state?.grantId === undefined || cutoffs.has(state.grantId)) {
+          continue;
+        }
+        const cutoff = yield* readSessionCutoff({
+          ...this.key,
+          claims: state.claims,
+          grantId: state.grantId,
+        }).pipe(Effect.provide(AggregateProjectionReposLive), Effect.exit);
+        cutoffs.set(state.grantId, cutoff);
+      }
+      this.broadcast(rows, connections, cutoffs);
     });
   }
 
@@ -262,6 +343,19 @@ export class AggregateSessionChain {
     }).pipe(
       Effect.provideService(System, this.system),
       Effect.provide(AggregateProjectionReposLive),
+      Effect.catch(error =>
+        error.code === 'session-access-revoked'
+          ? Effect.sync(() =>
+              disposeConnection({
+                db: this.db,
+                key: this.key,
+                connection,
+                code: 4003,
+                reason: 'session-access-revoked',
+              }),
+            )
+          : Effect.fail(error),
+      ),
       Effect.catchCause(cause =>
         Effect.logError('Aggregate socket synchronization failed', cause).pipe(
           Effect.andThen(

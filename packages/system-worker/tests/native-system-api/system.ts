@@ -7,12 +7,13 @@ import { agentAccountV1 } from '../declarations/aggregates/agentAccountV1.ts';
 import { agentReservationsV1 } from '../declarations/services/agentReservationsV1.ts';
 
 import { accountV1 } from './accountV1.ts';
+import { accountV2 } from './accountV2.ts';
 import { reservationsV1 } from './reservationsV1.ts';
 
 export const system = makeSystem({
   name: 'service-publication',
   aggregates: {
-    account: { releases: { 1: accountV1 } },
+    account: { releases: { 1: accountV1, 2: accountV2 } },
     'agent-account': {
       releases: { 1: agentAccountV1 },
       agents: { 'aggregate-expiry': aggregateExpiryV1 },

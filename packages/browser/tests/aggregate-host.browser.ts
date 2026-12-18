@@ -111,6 +111,7 @@ export const standaloneDefinition = makeAggregateSessionDefinition<ISystem>()({
 export async function prepare(
   runId: string,
   apiUrl = 'https://plan234-host.invalid',
+  grantId?: string,
 ) {
   const aggregateId = `host-${runId}`;
   const claims = { aggregateId, userId: runId, memberId: runId };
@@ -128,6 +129,7 @@ export async function prepare(
     request,
     claims,
     aggregateId,
+    grantId,
   );
   const key = await sessionKey(nodeDefinition.identity);
   const namespace = makeAggregateNodeNamespace(key);
@@ -184,6 +186,8 @@ export async function prepare(
       claims,
       aggregateId,
       revision,
+      undefined,
+      grantId,
     );
   } finally {
     await closeNodeStorageOwner({
@@ -384,6 +388,7 @@ export type IHostRecoveryEvent = {
 };
 
 export type IHostBackendObservation = {
+  grantId?: string;
   record(event: Omit<IHostRecoveryEvent, 'worker'>): void;
   historyReplaced(): boolean;
   raceRegistration(): boolean;
@@ -507,6 +512,9 @@ export function installHostRecoveryTransport(props: {
       ? newHttpBatchRpcResponse(
           request,
           gateway(url, {
+            ...(label.startsWith('plan283-production-grant-')
+              ? { grantId: 'thursday' }
+              : {}),
             record: event => record(url, event),
             systemStarting: () => {
               if (
@@ -926,6 +934,9 @@ export function installAggregateRecoveryBackend(
         result: {
           _tag: 'Success',
           success: {
+            ...(this.observation.grantId
+              ? { grantId: this.observation.grantId }
+              : {}),
             environment: this.environment,
             ...(this.localReset
               ? {
@@ -986,6 +997,9 @@ export function installAggregateRecoveryBackend(
           _tag: 'Success',
           success: {
             ticket: 'fixture',
+            ...(this.observation.grantId
+              ? { grantId: this.observation.grantId }
+              : {}),
             claims: this.claims,
             environment: this.environment,
             ...(this.localReset

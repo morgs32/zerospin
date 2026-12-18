@@ -23,6 +23,7 @@ import {
 } from './make/makeAggregateActorRelease/makeAggregateActorRelease.ts';
 import type {
   IAggregateActorAuthorization,
+  IAggregateActorSessionAccess,
   IAnyAggregateActorRelease,
 } from './types.ts';
 
@@ -38,6 +39,7 @@ const ChangesSchema = Schema.Struct({
   authentication: Schema.optionalKey(Schema.Unknown),
   selections: Schema.optionalKey(Schema.Unknown),
   contracts: Schema.optionalKey(Schema.Unknown),
+  sessionAccess: Schema.optionalKey(Schema.Unknown),
   authorize: Schema.optionalKey(Schema.Unknown),
 });
 
@@ -70,6 +72,7 @@ export function updateAggregateActorRelease<
     exposedModels?: MODELS;
     selections?: SELECTIONS & IValidQuerySelections<DB['models'], SELECTIONS>;
     contracts?: CONTRACTS;
+    sessionAccess?: IAggregateActorSessionAccess<DB['models']>;
     authorize?: AUTHORIZE &
       IAggregateActorAuthorization<
         IAggregateActorClaimsSchema<
@@ -130,6 +133,7 @@ export function updateAggregateActorRelease(
       db: actor.db,
       exposedModels: actor.exposedModels,
       authentication: actor.authentication,
+      ...(actor.sessionAccess ? { sessionAccess: actor.sessionAccess } : {}),
       authorize: actor.authorize,
       ...fields,
       selections: merge(

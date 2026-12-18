@@ -16,6 +16,7 @@ import type { IAggregateNodeRequest } from './aggregateNodeRequest.ts';
 import { makeAggregateNodeDefinition } from './makeAggregateNodeDefinition.ts';
 
 const ReadSchema = Schema.Struct({
+  grantId: Schema.optionalKey(Schema.NonEmptyString),
   claims: Schema.Record(Schema.String, Schema.Unknown),
   nodeId: Schema.NonEmptyString,
   offset: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
@@ -68,6 +69,7 @@ export function makeAggregateTabJournal(props: {
           request,
           read.claims,
           aggregateId,
+          read.grantId,
         );
         assertSessionClaims(boundClaims, definition.identity.claims);
         const identityKey = await sessionKey(definition.identity);
@@ -161,7 +163,7 @@ export function makeAggregateTabJournal(props: {
 /** Read every current journal page before acknowledging its retained Session positions. */
 export async function readAggregateTabJournal(
   journal: IAggregateTabJournal,
-  claims: IAggregateNodeIdentity['claims'],
+  identity: IAggregateNodeIdentity,
   nodeId: string,
   signal: AbortSignal,
   visitPage: (commands: readonly IAggregateJournalOriginal[]) => Promise<void>,
@@ -169,7 +171,16 @@ export async function readAggregateTabJournal(
   let offset = 0;
   for (;;) {
     const result = await awaitConnectionStep(
-      journal.read({ claims, nodeId, offset }).catch(restoreRpcError),
+      journal
+        .read({
+          claims: identity.claims,
+          ...(identity.grantId === undefined
+            ? {}
+            : { grantId: identity.grantId }),
+          nodeId,
+          offset,
+        })
+        .catch(restoreRpcError),
       signal,
     );
     const decoded = Schema.decodeUnknownOption(PageSchema, {
@@ -208,7 +219,7 @@ export async function recoverAggregateTabJournal(props: {
   );
   await readAggregateTabJournal(
     journal,
-    identity.claims,
+    identity,
     snapshot.metadata.nodeId,
     signal,
     async commands => {

@@ -67,6 +67,8 @@ export function nodeRpcErrorFor<const CODE extends string>(
   };
 }
 export const snapshotFailureCodes = [
+  'session-access-revoked',
+  'session-grant-snapshot-required',
   ...nodeStorageUpgradeFailureCodes,
   'node-read-tables-snapshot-required',
   'node-development-history-mismatch',

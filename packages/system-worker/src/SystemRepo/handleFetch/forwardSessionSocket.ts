@@ -66,6 +66,9 @@ export const forwardSessionSocket = Effect.fn(
           return repo;
         })
       : yield* Effect.gen(function* () {
+          if (admission.grantId !== undefined) {
+            headers.set('x-zerospin-grant', admission.grantId);
+          }
           const common = {
             systemId,
             aggregateId: admission.aggregateId,

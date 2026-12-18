@@ -59,6 +59,7 @@ export const onConnect = Effect.fn('AggregateSessionChain.onConnect')(
         refuse('session-identity-invalid');
         return;
       }
+      const grantId = request.headers.get('x-zerospin-grant');
       yield* installConnection({
         db,
         key,
@@ -66,6 +67,7 @@ export const onConnect = Effect.fn('AggregateSessionChain.onConnect')(
         lock,
         admission: {
           phase: 'awaiting-resume',
+          ...(grantId === null ? {} : { grantId }),
           claims: decodedClaims.success,
           issuedNodeId: nodeIdentityResult.success,
           aggregateVersion: key.aggregateVersion,

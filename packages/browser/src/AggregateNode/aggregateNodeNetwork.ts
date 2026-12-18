@@ -3,6 +3,7 @@ import { getApi } from '@zerospin/core/utils/getApi/getApi';
 import { isZerospinError, makeZerospinError } from '@zerospin/error';
 import type { GatewayApi } from '@zerospin/system-worker/GatewayApi/GatewayApi';
 import * as Effect from 'effect/Effect';
+import * as Schedule from 'effect/Schedule';
 
 import { createAggregateSessionWebSocketTicketForAuthentication } from '../createAggregateSessionWebSocketTicket.ts';
 import { fetchAggregateSessionSnapshot } from '../fetchAggregateSessionSnapshot.ts';
@@ -87,7 +88,14 @@ export const aggregateNodeNetwork = (
           ...common,
           aggregateSessionLock: request.lock,
           nodeId,
-        }),
+        }).pipe(
+          // A newly authorized release may still be applying the grant's checkpoint.
+          Effect.retry({
+            times: 12,
+            schedule: Schedule.spaced(250),
+            while: error => error.code === 'session-grant-snapshot-required',
+          }),
+        ),
         { endpoint: request.apiUrl, operation: 'getSnapshot' },
       );
       if (

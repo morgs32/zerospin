@@ -521,11 +521,7 @@ export class AggregateVersionRepo
     );
   }
 
-  /*
-   * 1. Bind this DO's aggregate identity and release into the authorize props.
-   * 2. Run AggregateVersionRepo.authorizeAggregateSession on this db.
-   * 3. makeWorkerRpcEnvelope the Effect result at the Durable Object boundary.
-   */
+  /** A lagging release must catch up before its Actor can decide current access. */
   async authorizeAggregateSession(props: {
     sessionName: string;
     claims: Readonly<Record<string, unknown>>;
@@ -537,22 +533,39 @@ export class AggregateVersionRepo
     >
   > {
     const { sessionName, claims, aggregateSessionLock } = props;
-    // 1 — retain only session input; aggregate identity comes from this Repo
-    // 2 — authorizeAggregateSession(...)
-    // 3 — authoredReleaseRepoRuntime.managedRuntime.runPromise(...pipe(makeWorkerRpcEnvelope))
+    const actor =
+      requireAuthoredWorkerConfig().system.aggregates[this.key.aggregateName]
+        ?.releases[this.key.aggregateVersion]?.actors[
+        aggregateSessionLock.origin.actorName
+      ];
+    // Finish the captured original prefix, then pull just this release's replay.
+    // Neither call runs inside the materialization transaction or its execution queue.
+    const prepare =
+      actor?.sessionAccess === undefined
+        ? Effect.void
+        : Effect.gen({ self: this }, function* () {
+            const chain = yield* getAggregateChain({ key: this.key });
+            yield* Effect.promise(() => chain.executeCommandsThrough()).pipe(
+              Effect.flatMap(readRpcEnvelope),
+            );
+            yield* catchupMaterialization({ repo: this, key: this.key });
+          });
     return this.#pinnedReads.run('authorizeAggregateSession', () =>
       authoredReleaseRepoRuntime.managedRuntime.runPromise(
-        authorizeAggregateSession({
-          executeSystemAggregateCommand,
-          sessionName,
-          claims,
-          aggregateSessionLock,
-          db: this.db,
-          systemId: this.key.systemId,
-          aggregateId: this.key.aggregateId,
-          aggregateName: this.key.aggregateName,
-          aggregateVersion: this.key.aggregateVersion,
-        }).pipe(
+        prepare.pipe(
+          Effect.andThen(
+            authorizeAggregateSession({
+              executeSystemAggregateCommand,
+              sessionName,
+              claims,
+              aggregateSessionLock,
+              db: this.db,
+              systemId: this.key.systemId,
+              aggregateId: this.key.aggregateId,
+              aggregateName: this.key.aggregateName,
+              aggregateVersion: this.key.aggregateVersion,
+            }),
+          ),
           Effect.provideService(AggregateVersionChains, {
             getRepo: getAggregateVersionChain,
           }),

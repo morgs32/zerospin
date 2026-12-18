@@ -15,6 +15,7 @@ export type IAggregateNodeIdentity = Readonly<{
   actorVersion: number;
   sessionName: string;
   claims: Readonly<Record<string, unknown>>;
+  grantId?: string;
   definitionHash: string;
 }>;
 export type IAggregateNodeDefinition = Readonly<{

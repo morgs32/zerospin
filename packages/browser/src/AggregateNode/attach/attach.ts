@@ -9,6 +9,7 @@ import type { ITelemetryBatch } from '@zerospin/logger';
 import { RpcStub } from 'capnweb';
 import * as Effect from 'effect/Effect';
 
+import { restoreRpcError } from '../../Node/publicRpcError.ts';
 import type { IAggregateBrowserSessionApi } from '../AggregateBrowserSessionApi.ts';
 import type {
   AggregateAttachmentSchema,
@@ -83,7 +84,7 @@ export const attach: (props: IAttachProps) => IAttachResult = Effect.fn(
       try: () =>
         runtime.attach(
           attachment,
-          () => Promise.resolve(provider()),
+          () => Promise.resolve(provider()).catch(restoreRpcError),
           signal,
           observer,
           notice === undefined

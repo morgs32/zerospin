@@ -28,6 +28,14 @@ export const EvaluatedAggregateOperationSchema = Schema.Union([
 export type IEvaluatedAggregateOperation =
   typeof EvaluatedAggregateOperationSchema.Type;
 
+const AccessChanges = Schema.Array(
+  Schema.Struct({
+    actorName: Schema.NonEmptyString,
+    userId: Schema.NonEmptyString,
+    allowed: Schema.Boolean,
+  }),
+);
+
 /** Full admitted input and its immutable release-local evaluation. */
 export const EvaluatedAggregateCommandSchema =
   RetainedAggregateCommandSchema.mapMembers(
@@ -42,6 +50,7 @@ export const EvaluatedAggregateCommandSchema =
         dispositionChainHash: Schema.String.check(
           Schema.isPattern(/^[a-f0-9]{64}$/u),
         ),
+        sessionAccessChanges: Schema.optionalKey(AccessChanges),
         operations: Schema.Array(EvaluatedAggregateOperationSchema),
       }),
     ),
@@ -90,6 +99,10 @@ export const evaluatedAggregateCommandShape = {
   }),
   outcome: primitives.json({ schema: CommandOutcomeSchema }),
   dispositionChainHash: primitives.text(),
+  sessionAccessChanges: primitives.json({
+    schema: AccessChanges,
+    nullable: true,
+  }),
   operations: primitives.json({
     schema: Schema.Array(EvaluatedAggregateOperationSchema),
   }),
@@ -121,6 +134,7 @@ export function encodeAggregateEvaluatedCommandRow(
   return {
     ...command,
     ...encodeAggregateCommandProvenance(command),
+    sessionAccessChanges: command.sessionAccessChanges ?? null,
     payloadFailure: command.payloadFailure ?? null,
   };
 }
@@ -210,6 +224,9 @@ export function decodeAggregateEvaluatedCommandRow(
           : { payloadFailure: row.payloadFailure }),
         outcome: row.outcome,
         dispositionChainHash: row.dispositionChainHash,
+        ...(row.sessionAccessChanges == null
+          ? {}
+          : { sessionAccessChanges: row.sessionAccessChanges }),
         operations: row.operations,
       }),
     ),

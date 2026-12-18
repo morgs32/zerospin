@@ -24,6 +24,7 @@ export class AggregateChains extends Context.Service<
         | 'executeCommandsThrough'
         | 'admitFromAggregateNode'
         | 'registerNode'
+        | 'getSessionGrant'
         | 'getAggregateCommand'
         | 'prepareAggregatePredecessor'
         | 'catchupAggregatePredecessor'

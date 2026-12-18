@@ -10,6 +10,7 @@ const admission = {
 };
 const actorAdmission = {
   ...admission,
+  grantId: Schema.optionalKey(Schema.NonEmptyString),
   claims: Schema.Record(Schema.String, Schema.Unknown),
 };
 
@@ -29,6 +30,7 @@ export const AggregateActorSessionConnectionStateSchema = Schema.Union([
     ...actorAdmission,
     phase: Schema.Literal('live'),
     nodeId: Schema.NonEmptyString,
+    deliveredThrough: Schema.optionalKey(Schema.Int),
     admissionPushIndex: Schema.NullOr(
       Schema.Int.check(Schema.isGreaterThan(0)),
     ),

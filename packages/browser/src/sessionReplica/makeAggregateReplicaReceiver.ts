@@ -291,6 +291,7 @@ export const makeAggregateReplicaReceiver = Effect.fn(
             admitted: {
               sessionId,
               aggregateId,
+              grantId: identity.grantId,
               actorName: definition.actorName,
               actorVersion: definition.actorVersion,
               claims: decodedClaims,
@@ -354,6 +355,7 @@ export const makeAggregateReplicaReceiver = Effect.fn(
                   admitted: {
                     sessionId: prepared.sessionId,
                     aggregateId: prepared.aggregateId,
+                    grantId: prepared.grantId,
                     actorName: definition.actorName,
                     actorVersion: definition.actorVersion,
                     claims: prepared.claims,

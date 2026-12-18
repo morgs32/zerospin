@@ -18,6 +18,16 @@ import type { IAnyModels } from '../models/types.ts';
 
 export type IAggregateQuerySelections = Readonly<Record<string, ISelection>>;
 
+/** The users entitled to this Actor on the current Aggregate instance. Read synchronously from its models. */
+export type IAggregateActorSessionAccess<
+  MODELS extends IAnyModels = IAnyModels,
+> = {
+  bivarianceHack(props: {
+    aggregateId: string;
+    db: IActorAuthorizationReadDb<MODELS>;
+  }): Effect.Effect<readonly string[], IAnyError>;
+}['bivarianceHack'];
+
 export type IAggregateActorAuthorization<
   CLAIMS = Readonly<Record<string, unknown>>,
   R = never,
@@ -46,6 +56,7 @@ export type IAnyAggregateActorRelease = {
   readonly __contractRequirements?: unknown;
   readonly claimsSchema: IAggregateActorClaimsSchema<IClaimsSchema>;
   readonly authentication: IAggregateAuthentication;
+  readonly sessionAccess?: IAggregateActorSessionAccess;
   readonly authorize: {
     bivarianceHack(props: unknown): Effect.Effect<void, IAnyError, unknown>;
   }['bivarianceHack'];

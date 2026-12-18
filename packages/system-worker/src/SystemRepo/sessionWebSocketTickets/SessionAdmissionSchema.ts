@@ -25,6 +25,7 @@ export const SessionAdmissionSchema = Schema.Union([
   Schema.Struct({
     ...aggregateFields,
     kind: Schema.Literal('aggregateActor'),
+    grantId: Schema.optionalKey(Schema.NonEmptyString),
     nodeId: Schema.NullOr(Schema.NonEmptyString),
     claims: Schema.StructWithRest(aggregateActorClaimsSchema, [
       Schema.Record(Schema.String, Schema.Unknown),

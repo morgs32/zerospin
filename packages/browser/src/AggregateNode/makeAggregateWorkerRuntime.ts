@@ -254,10 +254,14 @@ export function makeAggregateWorkerRuntime(props: {
           aggregateNodeNetwork(request, admission).snapshot(nodeId),
           recoverySignal,
         );
+        if (snapshot.grantId !== definition.identity.grantId) {
+          throw makeZerospinError('session-access-revoked');
+        }
         const verified = await makeAggregateNodeDefinition(
           request,
           snapshot.claims,
           snapshot.aggregateId,
+          snapshot.grantId,
         );
         if (
           recoverySignal.aborted ||
@@ -328,6 +332,9 @@ export function makeAggregateWorkerRuntime(props: {
               historyProof?.id
             ) {
               throw makeZerospinError('node-development-history-replaced');
+            }
+            if (refreshed.grantId !== definition.identity.grantId) {
+              throw makeZerospinError('session-access-revoked');
             }
             return refreshed.ticket;
           },
@@ -590,10 +597,14 @@ export function makeAggregateWorkerRuntime(props: {
                     code: 'node-authentication-cancelled',
                   });
                 }
+                if (ticket.grantId !== definition.identity.grantId) {
+                  throw makeZerospinError('session-access-revoked');
+                }
                 const verified = await makeAggregateNodeDefinition(
                   request,
                   ticket.claims,
                   ticket.aggregateId,
+                  ticket.grantId,
                 );
                 return {
                   status: 'verified',
@@ -858,6 +869,25 @@ export function makeAggregateWorkerRuntime(props: {
                 layer: telemetryLayer,
               },
               checkSynchronizationHistory,
+              () => {
+                const { grantId } = definition.identity;
+                if (
+                  grantId === undefined ||
+                  typeof claims.userId !== 'string'
+                ) {
+                  return;
+                }
+                // Cleanup waits for this owner to release its lease, after synchronization exits.
+                void aggregateSessionDiscovery
+                  .observeGrant({
+                    request,
+                    aggregateId,
+                    userId: claims.userId,
+                    revision,
+                    revokedGrantId: grantId,
+                  })
+                  .catch(() => undefined);
+              },
             );
           let recoveryScheduled = false;
           node.setConnectedRecoveryHandler(failure => {
@@ -1179,6 +1209,7 @@ export function makeAggregateWorkerRuntime(props: {
               aggregateId,
               revision,
               verified?.developmentHistory ?? historyProof,
+              definition.identity.grantId,
             );
           }
           await check();

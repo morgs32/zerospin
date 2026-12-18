@@ -85,7 +85,7 @@ export interface IAggregateVersionRepo {
     aggregateSessionLock: IAggregateSessionLock;
   }): Promise<
     IRpcEnvelope<
-      { aggregateSessionLock: IAggregateSessionLock },
+      { aggregateSessionLock: IAggregateSessionLock; sessionAccess?: boolean },
       IZerospinErrorJson
     >
   >;

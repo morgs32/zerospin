@@ -184,6 +184,15 @@ export const openHarnessAggregateSession = Effect.fn(
     }),
   );
 
+  if (actor.sessionAccess) {
+    const users = yield* actor.sessionAccess({
+      aggregateId,
+      db: makeContractReadDb({ db: store.db, models: release.models }),
+    });
+    if (!users.includes(actorClaims.userId)) {
+      return yield* makeZerospinError('session-access-revoked');
+    }
+  }
   const nextNodeId = yield* MonotonicFactory;
   const actorCommandFields = {
     ...owner,

@@ -14,14 +14,37 @@ import {
 } from './selectDevelopmentStorage.ts';
 
 const entrySchema = Schema.Struct({
+  grantId: Schema.optionalKey(Schema.NonEmptyString),
+  grantScope: Schema.optionalKey(Schema.NonEmptyString),
   reference: Schema.String,
   claims: Schema.Record(Schema.String, Schema.Unknown),
   developmentStorage: Schema.optional(RememberedDevelopmentStorage),
 });
 
+const grantState = Schema.Struct({
+  version: Schema.Number,
+  grantId: Schema.optionalKey(Schema.NonEmptyString),
+});
+
+// Shared by all releases, session definitions and claims for one Actor grant.
+export async function readGrantState(tx: IDBTransaction, scope: string) {
+  const value = await readDiscoveryValue(tx.objectStore('user'), scope);
+  return value === undefined
+    ? { version: 0, grantId: undefined }
+    : Schema.decodeUnknownSync(grantState)(value);
+}
+
 export function makeSessionDiscovery(entries: 'aggregates' | 'services') {
   async function readEntry(tx: IDBTransaction, key: string) {
     const raw = await readDiscoveryValue(tx.objectStore(entries), key);
+    if (
+      raw !== null &&
+      typeof raw === 'object' &&
+      'retired' in raw &&
+      raw.retired === true
+    ) {
+      throw makeZerospinError('session-access-revoked');
+    }
     return raw === undefined
       ? undefined
       : Schema.decodeUnknownSync(entrySchema)(raw);
@@ -72,6 +95,7 @@ export function makeSessionDiscovery(entries: 'aggregates' | 'services') {
         async tx => {
           assertSelectedRevision(await readUserSelection(tx), revision);
           if (offline) await checkReference(tx, key);
+          else if (entries === 'aggregates') await readEntry(tx, key);
         },
       );
     },
@@ -115,6 +139,7 @@ export function makeSessionDiscovery(entries: 'aggregates' | 'services') {
       claims: Readonly<Record<string, unknown>>,
       revision: number,
       proof?: IDevelopmentHistory,
+      grant?: { grantId: string; grantScope: string },
     ) {
       return discoveryTransaction(
         ['user', 'references', entries],
@@ -125,6 +150,17 @@ export function makeSessionDiscovery(entries: 'aggregates' | 'services') {
           if (selection.userId !== claims.userId) {
             throw makeZerospinError('node-authentication-identity-mismatch');
           }
+          if (grant) {
+            const current = await readGrantState(tx, grant.grantScope);
+            if (current.version === 0) {
+              tx.objectStore('user').put(
+                { version: 1, grantId: grant.grantId },
+                grant.grantScope,
+              );
+            } else if (current.grantId !== grant.grantId) {
+              throw makeZerospinError('session-access-revoked');
+            }
+          }
           const prior = await readEntry(tx, key);
           const developmentStorage = selectDevelopmentStorage(
             prior?.developmentStorage,
@@ -132,7 +168,7 @@ export function makeSessionDiscovery(entries: 'aggregates' | 'services') {
             true,
           );
           tx.objectStore(entries).put(
-            { reference, claims, developmentStorage },
+            { reference, claims, developmentStorage, ...grant },
             key,
           );
           tx.objectStore('references').put(key, reference);

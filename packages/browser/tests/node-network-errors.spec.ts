@@ -223,12 +223,60 @@ describe('Node network errors', () => {
       vi.unstubAllGlobals();
     }
   });
+  it('treats a revoked initial ticket as terminal before bootstrapping a snapshot', async () => {
+    class RevokedSocket extends EventTarget {
+      constructor() {
+        super();
+        queueMicrotask(() =>
+          this.dispatchEvent(
+            Object.assign(new Event('close'), {
+              code: 4003,
+              reason: 'session-access-revoked',
+            }),
+          ),
+        );
+      }
+
+      close() {
+        /* The server already closed the test transport. */
+      }
+    }
+    vi.stubGlobal('WebSocket', RevokedSocket);
+    const refresh = vi.fn(async () => 'ticket');
+    try {
+      await expect(
+        openActorSocket(
+          'https://example.test',
+          'ws-aggregate-session-commands',
+          refresh,
+          new AbortController().signal,
+          'first',
+        ),
+      ).rejects.toMatchObject({ code: 'session-access-revoked' });
+      expect(refresh).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
   it.each([
-    { family: 'aggregate', Synchronization: AggregateNodeSynchronization },
-    { family: 'service', Synchronization: ServiceNodeSynchronization },
+    {
+      family: 'aggregate',
+      Synchronization: AggregateNodeSynchronization,
+      outcome: 'checkpoint-conflict',
+    },
+    {
+      family: 'aggregate',
+      Synchronization: AggregateNodeSynchronization,
+      outcome: 'access-revoked',
+    },
+    {
+      family: 'service',
+      Synchronization: ServiceNodeSynchronization,
+      outcome: 'checkpoint-conflict',
+    },
   ] as const)(
-    'resumes the $family socket, waits for admission after the final frame before the next push, and recovers a rejected checkpoint',
-    async ({ family, Synchronization }) => {
+    'resumes the $family socket, waits for admission before pushing and handles $outcome',
+    async ({ family, Synchronization, outcome }) => {
       const indexField =
         family === 'aggregate' ? 'aggregateIndex' : 'serviceIndex';
       const sent: unknown[] = [];
@@ -355,12 +403,16 @@ describe('Node network errors', () => {
       >[2] &
         ConstructorParameters<typeof ServiceNodeSynchronization>[2];
       const recover = vi.fn(async () => true);
+      const revoked = vi.fn();
       const driver = new Synchronization(
         node,
         request,
         authentication,
         async send => send(),
         recover,
+        undefined,
+        undefined,
+        revoked,
       );
       driver.resumeProgram = () => Effect.void;
       const attempt = makeSocketAttempt(() => true);
@@ -465,6 +517,18 @@ describe('Node network errors', () => {
           }),
         );
         expect(synchronization).toBe('online');
+        if (outcome === 'access-revoked') {
+          first.dispatchEvent(
+            Object.assign(new Event('close'), {
+              code: 4003,
+              reason: 'session-access-revoked',
+            }),
+          );
+          await vi.waitFor(() => expect(revoked).toHaveBeenCalledTimes(1));
+          expect(recover).not.toHaveBeenCalled();
+          expect(synchronization).toBe('blocked');
+          return;
+        }
         TestSocket.current!.dispatchEvent(
           new MessageEvent('message', {
             data: JSON.stringify({
@@ -632,7 +696,7 @@ describe('Node network errors', () => {
       const visit = vi.fn(async () => {});
       await readAggregateTabJournal(
         journal,
-        claims,
+        binding.identity,
         'node_original',
         new AbortController().signal,
         visit,
@@ -910,6 +974,8 @@ describe('Node network errors', () => {
       'node-storage-upgrade-migration-failed',
       'node-storage-upgrade-journal-invalid',
       'node-storage-upgrade-predecessor-pending',
+      'session-access-revoked',
+      'session-grant-snapshot-required',
     ]) {
       expect(
         shouldResetConnectedNode({

@@ -68,10 +68,15 @@ export async function openActorSocket(
       }
     };
     // The ticket acquired during identity resolution can expire while another tab holds the Node lease.
-    const onClose = () =>
-      initializing || usedInitialTicket
-        ? admission.resolve(false)
-        : admission.reject(closed());
+    const onClose = (event: CloseEvent) => {
+      if (event.code === 4003 && event.reason === 'session-access-revoked') {
+        admission.reject(makeZerospinError('session-access-revoked'));
+      } else if (initializing || usedInitialTicket) {
+        admission.resolve(false);
+      } else {
+        admission.reject(closed());
+      }
+    };
     const onError = () => socket.close();
     socket.addEventListener('message', onMessage);
     socket.addEventListener('close', onClose);

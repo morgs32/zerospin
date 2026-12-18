@@ -9,6 +9,7 @@ import { agentReservationV1 } from '../declarations/models/agentReservationV1.ts
 
 import { completeCountV1 } from './completeCountV1.ts';
 import { countReservationsV1 } from './countReservationsV1.ts';
+import { holderV1 } from './holderV1.ts';
 import { requestCountV1 } from './requestCountV1.ts';
 import { viewerV1 } from './viewerV1.ts';
 
@@ -31,7 +32,7 @@ export const accountV1 = makeAggregateRelease(accountAggregate, {
         ),
     },
   },
-  actors: { viewer: viewerV1 },
+  actors: { viewer: viewerV1, holder: holderV1 },
   system: {
     requestCount: requestCountV1,
     changeAggregateReservation: changeAggregateReservationV1,

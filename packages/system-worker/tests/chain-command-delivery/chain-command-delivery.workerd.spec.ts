@@ -132,6 +132,7 @@ it('registers an Aggregate Node before its first admitted command', async () => 
   ).toEqual([
     {
       ...binding,
+      grantId: null,
       claims: JSON.stringify(binding.claims),
       lastPushIndex: 0,
       lastCommandId: null,

@@ -90,6 +90,7 @@ export function makeManagedSession<
           unsubscribe: () => {},
         };
         active = owner;
+        let opened = false;
         let previousFailure = session.store.getState().failure;
         const observe = () => {
           if (!mounted || generation !== attempt || active !== owner) return;
@@ -97,6 +98,13 @@ export function makeManagedSession<
           const isReady =
             state.status === 'ready' && state.initialized !== null;
           const error = state.status === 'failed' ? state.failure : null;
+          // An old capability may have been revoked and replaced while the tab was offline.
+          // Only a previously ready session gets a fresh admission. A denial must settle.
+          if (opened && error?.code === 'session-access-revoked') {
+            replace();
+            return;
+          }
+          opened ||= isReady;
           if (
             snapshot.isReady !== isReady ||
             snapshot.error !== error ||

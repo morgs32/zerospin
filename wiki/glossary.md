@@ -2251,6 +2251,15 @@ An Actor access grant is one uninterrupted period during which a user has access
 to an Aggregate instance through that Actor. Its `grantId` stays the same across
 reconnects and session replacements, and changes when access ends and is granted again.
 
+The Actor declares `sessionAccess({db, aggregateId})` as a scoped read returning
+the authorized user IDs. The original AggregateVersionRepo records changes in
+that set alongside the successful command. AggregateChain applies the changes
+in command order for all releases. A grant starts at the grant command's
+`aggregateIndex`, or at zero for a seed member on first authorized admission.
+The removal position is exclusive. Replay cannot reopen a closed grant.
+A new grant requires a fresh snapshot of the Actor selection. Applications
+use the grant identity to isolate their own queued work and handle navigation.
+
 ## Actor and Agent declaration scope
 
 The model and contract facts belonging to one exact Actor or Agent version

@@ -4,6 +4,7 @@ import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
+import { requireSessionGrant } from '../../AggregateChain/sessionAccess.js';
 import { rpcMethod, rpcRequestSchema } from '../../makeRpcApi/makeRpcApi.js';
 import { AggregateActorVersionChains } from '../../repoServices/AggregateActorVersionChains.js';
 import { Initialized } from '../Initialized.js';
@@ -35,6 +36,7 @@ export const getBrowserCommands = rpcMethod({
   function* (args) {
     const [{ aggregateVersion, afterAggregateIndex }] = args;
     const authResults = yield* Initialized;
+    yield* requireSessionGrant({ ...authResults, afterAggregateIndex });
     if (aggregateVersion !== authResults.aggregateVersion) {
       return yield* makeZerospinError({
         code: 'aggregate-version-unavailable',
@@ -67,6 +69,7 @@ export const getBrowserCommands = rpcMethod({
       }),
     ).pipe(
       Effect.flatMap(envelope => readRpcEnvelope(envelope)),
+      Effect.tap(() => requireSessionGrant(authResults)),
       Effect.map(page => ({ tip: page.tip, commands: page.commands })),
     );
   },

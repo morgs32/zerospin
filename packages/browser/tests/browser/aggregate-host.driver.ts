@@ -1,5 +1,18 @@
-import { connect, inspect, prepare } from '../aggregate-host.browser';
+import { aggregateSessionDiscovery } from '@zerospin/browser/AggregateNode/aggregateSessionDiscovery';
+import { makeAggregateNodeDefinition } from '@zerospin/browser/AggregateNode/makeAggregateNodeDefinition';
+import { makeAggregateNodeNamespace } from '@zerospin/browser/Node/nodeStorageNamespaces';
+import { sessionKey } from '@zerospin/core/Node/sessionKey';
+import { makeZerospinError } from '@zerospin/error';
+import * as Effect from 'effect/Effect';
+
+import {
+  connect,
+  inspect,
+  observeHostRecovery,
+  prepare,
+} from '../aggregate-host.browser';
 import * as bundledWorker from '../aggregate-host.worker?sharedworker&url';
+import { makePublicAggregate } from '../aggregate-public.browser';
 
 export async function retainIncrement() {
   const prepared = await prepare(crypto.randomUUID());
@@ -10,4 +23,182 @@ export async function retainIncrement() {
     await client.close();
   }
   return inspect(prepared);
+}
+
+export async function replaceGrant() {
+  const runId = crypto.randomUUID();
+  const prepared = await prepare(
+    runId,
+    'https://plan283-production-grant-' + runId + '.invalid',
+    'monday',
+  );
+  const { request, claims, aggregateId, revision, key: oldKey } = prepared;
+  const other = aggregateId + '-other';
+  const otherClaims = { ...claims, aggregateId: other };
+  const otherKey = await sessionKey(
+    (await makeAggregateNodeDefinition(request, otherClaims, other, 'monday'))
+      .identity,
+  );
+  await aggregateSessionDiscovery.remember(
+    request,
+    otherClaims,
+    other,
+    revision,
+    undefined,
+    'monday',
+  );
+  await new Promise<void>((resolve, reject) => {
+    const open = indexedDB.open(makeAggregateNodeNamespace(otherKey));
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      open.result.close();
+      resolve();
+    };
+  });
+  const journal = (key: string) => 'aggregate:' + key + ':node:session:1';
+  for (const key of [oldKey, otherKey]) {
+    localStorage.setItem(journal(key), 'pending');
+  }
+  const exists = async (key: string) =>
+    (await indexedDB.databases()).some(
+      db => db.name === makeAggregateNodeNamespace(key),
+    );
+  const offline = await connect(prepared, bundledWorker.default);
+  await offline.retain(1);
+  await aggregateSessionDiscovery.observeGrant({
+    expectedVersion: await aggregateSessionDiscovery.grantVersion({
+      request,
+      aggregateId,
+      userId: claims.userId,
+      revision,
+    }),
+    request,
+    aggregateId,
+    userId: claims.userId,
+    revision,
+    grantId: 'monday',
+  });
+  const continued = await exists(oldKey);
+  const observer = observeHostRecovery(request.apiUrl);
+  const fresh = makePublicAggregate(prepared, bundledWorker.default);
+  try {
+    await fresh.initialize();
+    const state = fresh.store.getState();
+    if (state.status !== 'ready') {
+      throw new Error(
+        'grant replacement failed ' + JSON.stringify(state.failure),
+      );
+    }
+    await observer.waitFor(() =>
+      observer.events.some(e => e.type === 'resume'),
+    );
+    const staleAccess = await aggregateSessionDiscovery
+      .check(oldKey, revision, true)
+      .catch(error => error.code);
+    const resumed = state.initialized?.grantId;
+    return {
+      continued,
+      interrupted: await exists(oldKey),
+      otherMailbox: await exists(otherKey),
+      resumed,
+      freshSnapshot: observer.events.some(
+        e => e.type === 'snapshot' && e.nodeId === null,
+      ),
+      freshNode: observer.events.some(
+        e => e.type === 'resume' && !!e.nodeId && e.nodeId !== prepared.nodeId,
+      ),
+      oldPush: observer.events.some(e => e.type === 'push'),
+      oldJournal: localStorage.getItem(journal(oldKey)),
+      otherJournal: localStorage.getItem(journal(otherKey)),
+      staleAccess,
+    };
+  } finally {
+    observer.close();
+    await fresh.dispose();
+    await offline.close().catch(() => undefined);
+  }
+}
+
+export async function deniedCredentials() {
+  const prepared = await prepare(crypto.randomUUID(), undefined, 'monday');
+  const denied = makePublicAggregate(prepared, bundledWorker.default, () =>
+    Effect.fail(makeZerospinError('session-access-revoked')),
+  );
+  try {
+    await denied.initialize().catch(() => undefined);
+    return {
+      failure: denied.store.getState().failure?.code,
+      retained: (await indexedDB.databases()).some(
+        db => db.name === prepared.namespace,
+      ),
+    };
+  } finally {
+    await denied.dispose();
+  }
+}
+
+export async function lateGrantResponses() {
+  const prepared = await prepare(crypto.randomUUID(), undefined, 'monday');
+  const { request, aggregateId, claims, revision } = prepared;
+  const context = { request, aggregateId, userId: claims.userId, revision };
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const denied = makePublicAggregate(prepared, bundledWorker.default, () =>
+    Effect.gen(function* () {
+      entered.resolve();
+      yield* Effect.promise(() => release.promise);
+      return yield* makeZerospinError('session-access-revoked');
+    }),
+  );
+  try {
+    const opening = denied.initialize().catch(() => undefined);
+    await entered.promise;
+    const expectedVersion =
+      await aggregateSessionDiscovery.grantVersion(context);
+    const replacement = { ...context, expectedVersion, grantId: 'thursday' };
+    // Fail after retirement commits, before any old database can be deleted.
+    const databases = indexedDB.databases;
+    let interrupted = false;
+    try {
+      indexedDB.databases = async () => {
+        throw new Error('storage suspended');
+      };
+      await aggregateSessionDiscovery.observeGrant(replacement);
+    } catch (error) {
+      if (!(error instanceof Error) || error.message !== 'storage suspended') {
+        throw error;
+      }
+      interrupted = true;
+    } finally {
+      indexedDB.databases = databases;
+    }
+    await aggregateSessionDiscovery.observeGrant(replacement);
+    const retainedOldStorage = (await indexedDB.databases()).some(
+      db => db.name === prepared.namespace,
+    );
+    await aggregateSessionDiscovery.remember(
+      request,
+      claims,
+      aggregateId,
+      revision,
+      undefined,
+      'thursday',
+    );
+    release.resolve();
+    await opening;
+    const stale = await aggregateSessionDiscovery
+      .observeGrant({ ...context, expectedVersion, grantId: 'monday' })
+      .catch(error => error.code);
+    return {
+      stale,
+      interrupted,
+      retainedOldStorage,
+      retained: (
+        await aggregateSessionDiscovery.find(request, aggregateId, revision)
+      ).grantId,
+    };
+  } finally {
+    release.resolve();
+    await denied.dispose();
+  }
 }

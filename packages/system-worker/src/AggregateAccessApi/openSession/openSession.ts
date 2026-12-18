@@ -7,6 +7,7 @@ import * as Schema from 'effect/Schema';
 import * as SchemaIssue from 'effect/SchemaIssue';
 import { isEqual } from 'es-toolkit';
 
+import { readSessionGrant } from '../../AggregateChain/sessionAccess.js';
 import { AggregateSessionApi } from '../../AggregateSessionApi/AggregateSessionApi.js';
 import { AggregateSessionApiFailure } from '../../AggregateSessionApi/AggregateSessionApiFailure/AggregateSessionApiFailure.js';
 import type { IAggregateVersionRepo } from '../../AggregateVersionRepo/types.js';
@@ -88,7 +89,17 @@ export const openSession = rpcMethod({
         claims,
       }),
     ).pipe(Effect.flatMap(envelope => readRpcEnvelope(envelope)));
+    const grantId = yield* readSessionGrant({
+      systemId: getInstanceSystemId(),
+      aggregateId,
+      aggregateName: access.aggregateName,
+      aggregateVersion: access.aggregateVersion,
+      actorName,
+      claims,
+      sessionAccess: sessionSpec.sessionAccess,
+    });
     return {
+      ...(grantId === undefined ? {} : { grantId }),
       aggregateVersion: access.aggregateVersion,
       aggregateId,
       aggregateName: access.aggregateName,
