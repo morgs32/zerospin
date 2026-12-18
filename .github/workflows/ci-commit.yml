@@ -114,6 +114,28 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      # The browser fixtures need Chrome and the Portless proxy on this runner.
+      NX_NO_CLOUD: 'true'
+      VITEST_MAX_WORKERS: '2'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.commit }}
+      - uses: ./.github/actions/release-tools
+        with:
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Prepare browser tests
+        run: |
+          echo "BUN_CHROME_PATH=$(command -v google-chrome)" >> "$GITHUB_ENV"
+          echo '127.0.0.1 list-system.zerospin.localhost tic-tac-toe.zerospin.localhost' | sudo tee -a /etc/hosts
+          pnpm exec portless proxy start --port 443 --https --wildcard
+      - run: pnpm exec nx run zerospin:test --outputStyle=stream
+
   swift:
     runs-on: macos-15
     timeout-minutes: 30
@@ -130,7 +152,7 @@ jobs:
       - run: pnpm exec nx run zerospin-swift:build
 
   publish-alpha:
-    needs: [checks, swift]
+    needs: [checks, tests, swift]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.checks.outputs.version != ''
     uses: ./.github/workflows/publish-alpha.yml
     secrets:

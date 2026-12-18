@@ -19,6 +19,13 @@ export default defineConfig(props => {
 
   return {
     test: {
+      ...(process.env.GITHUB_ACTIONS === 'true'
+        ? {
+            reporters: ['verbose', 'github-actions'],
+            hideSkippedTests: true,
+            silent: 'passed-only' as const,
+          }
+        : {}),
       projects: [
         {
           ...(profile
