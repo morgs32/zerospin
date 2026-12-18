@@ -658,90 +658,25 @@ const projectVariants: Readonly<Record<string, readonly string[] | undefined>> =
     ],
     'service-history-subscribers': ['service-history-subscribers-v2'],
     'service-projections': ['service-projections-agent'],
-    'service-publication': [
-      'service-publication-v1',
-      'service-publication-pinned',
-    ],
+    'service-publication': ['service-publication-v1'],
     'service-replay': ['service-replay-historical'],
     'service-time': ['service-time-replay-clock'],
   };
 
-const isolateTestPatterns: Readonly<Record<string, RegExp | undefined>> = {
-  'agent-node-service-split':
-    /Agent wake delivery|retains one hosted admission receipt/u,
-  'aggregate-adapter-account-v1':
-    /holds Aggregate release work|records the ordinary continuation|payload adaptation during|rejects unavailable Aggregate invocation input/u,
-  'aggregate-adapter-account-v2':
-    /retains Aggregate support refusals|retains an evaluated Aggregate/u,
-  'aggregate-adapter-failures': /Aggregate external operation outbox/u,
-  'aggregate-adapter-failures-pinned':
-    /across independently pinned Aggregate owner Workers/u,
-  'aggregate-adapter-game-finished': /saves finished Games/u,
-  'aggregate-adapter-game-replay': /replays saved Game positions/u,
-  'aggregate-history-fanout':
-    /^(?!.*initializes AggregateChain with one progress table).*$/u,
-  'aggregate-history-fanout-root':
-    /initializes AggregateChain with one progress table/u,
-  'aggregate-time':
-    /initializes simultaneous branches|finishes an original addressed/u,
-  'aggregate-time-v2':
-    /recovers interrupted branch publication|freezes Aggregate adapters|publishes an inherited Aggregate checkpoint|resumes a partially imported Aggregate branch|bounds Aggregate resource pages/u,
-  'aggregate-time-v3': /applies a server extension/u,
-  'aggregate-time-v4':
-    /replays an originating extension|replays only extensions/u,
-  'aggregate-time-v5': /allows replay to succeed/u,
-  'aggregate-time-v6':
-    /evaluates both declared extensions|decodes source JSON once/u,
-  'native-system-api':
-    /reports escaping|reports a native|Native typed SystemApi/u,
-  'native-system-api-aggregate':
-    /executes the declared Service read|denies an owner release without a private Aggregate API grant|forwards retained Aggregate Actor admissions|imports an updated Aggregate resource|preserves authenticated Aggregate identity|preserves actual authorization command backpressure/u,
-  'native-system-api-service':
-    /authenticates Service credentials|reads an Aggregate release through the private Instance router/u,
-  'repo-lifecycle':
-    /^(?!.*(?:AggregateVersionRepo construction failure|PartyServer Actor alarm)).*$/u,
-  'repo-lifecycle-aggregate': /AggregateVersionRepo construction failure/,
-  'repo-lifecycle-service': /PartyServer Actor alarm/,
-  'service-adapter-failures':
-    /retains Service support refusals|retains an evaluated Service/u,
-  'service-adapter-failures-v1': /payload adaptation during/u,
-  'service-external-delivery-pinned':
-    /across independently pinned Service releases/u,
-  'service-history-subscribers':
-    /^(?!.*(?:materializes a separate release view|starts future release projections)).*$/u,
-  'service-history-subscribers-v2':
-    /materializes a separate release view|starts future release projections/u,
-  'service-projections': /^(?!.*agent projection commits resources).*$/u,
-  'service-projections-agent': /agent projection commits resources/u,
-  'service-publication':
-    /^(?!.*retries a lost publication reply after ServiceVersionRepo eviction).*$/u,
-  'service-publication-pinned': /pinned/iu,
-  'service-publication-v1':
-    /retries a lost publication reply after ServiceVersionRepo eviction/u,
-  'service-replay': /restores remote retained output/u,
-  'service-replay-historical': /materializes retained V1/u,
-  'service-time': /replays expired reservations/u,
-  'service-time-replay-clock': /freezes Service evaluation/u,
-};
-
 export const workerdProjects = specPaths.flatMap(specPath => {
   const name = basename(specPath, '.workerd.spec.ts');
-  return [name, ...(projectVariants[name] ?? [])].map(project =>
-    workerdProject(specPath, project),
-  );
+  const projects = [name, ...(projectVariants[name] ?? [])];
+  return projects.map(project => workerdProject(specPath, project, projects));
 });
 
-function workerdProject(specPath: string, name: string) {
+function workerdProject(specPath: string, name: string, projects: string[]) {
   const configPath = join(dirname(specPath), 'system.ts');
   if (!existsSync(configPath)) {
     throw new Error(`Missing Workerd System: ${configPath}`);
   }
   const placement = fixturePlacements[name];
-  const pattern = isolateTestPatterns[name];
   const pinnedAggregate = name === 'aggregate-adapter-failures-pinned';
-  const pinnedService =
-    name === 'service-external-delivery-pinned' ||
-    name === 'service-publication-pinned';
+  const pinnedService = name === 'service-external-delivery-pinned';
   if (placement === undefined && !pinnedAggregate && !pinnedService) {
     throw new Error('Missing Workerd owner placement for ' + name);
   }
@@ -821,7 +756,7 @@ function workerdProject(specPath: string, name: string) {
       // Fetch modules individually: the pool expands Vitest's warm graph into one WebSocket frame.
       fsModuleCache: false,
       include: [specPath],
-      ...(pattern === undefined ? {} : { testNamePattern: pattern }),
+      provide: { workerd: { name, projects } },
     },
   });
 }
@@ -911,6 +846,7 @@ async function makeFixturePlacement(
     "import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';",
     `const fixture = ${snapshot}; configureFixtureSnapshot(JSON.stringify({ ...fixture, ownerReleases: fixture.ownerReleases.map(pin => ({ ...pin, systemId: getInstanceSystemId() })) }));`,
   ].join('\n');
+  // Separate Miniflare storage isolates the long disconnect case's idle release archives.
   const externalDelivery =
     project === 'service-external-delivery' ||
     project === 'service-external-delivery-disconnect';
@@ -945,13 +881,6 @@ async function makeFixturePlacement(
     ...common,
     bindings: {
       ...bindings,
-      // Separate Miniflare storage keeps the long disconnect case's idle release archives isolated.
-      ...(externalDelivery && {
-        EXTERNAL_DELIVERY_SCENARIO:
-          project === 'service-external-delivery-disconnect'
-            ? 'disconnect'
-            : 'delivery',
-      }),
       ...(fileSessions && {
         ...fileSessions.clerk,
         TEST_CLERK_SESSIONS: fileSessions.sessions,
@@ -1170,9 +1099,6 @@ async function makeFixturePlacement(
               ...(pauseServiceOriginals
                 ? {
                     withOwnerFaults: true,
-                    pauseServicePublication:
-                      'serviceVersion' in owner.release &&
-                      owner.release.serviceVersion === 2,
                     pauseServiceOriginals: true,
                   }
                 : {}),
@@ -1796,17 +1722,15 @@ async function pinnedServiceWorkers(configPath: string, project: string) {
     pinnedOwner(older, olderRelease, olderScript, olderSpec.hash),
     pinnedOwner(newer, newerRelease, newerScript, systemSpec.hash),
   ];
-  if (project === 'service-external-delivery-pinned') {
-    const { release, source, exportName } = externalDeliveryUsers;
-    const script = await bundlePinnedOwner({
-      configPath,
-      sourcePath: join(dirname(configPath), source),
-      exportName,
-      release,
-      host: olderHost,
-    });
-    owners.push(pinnedOwner('pinned-users', release, script, olderSpec.hash));
-  }
+  const { release, source, exportName } = externalDeliveryUsers;
+  const script = await bundlePinnedOwner({
+    configPath,
+    sourcePath: join(dirname(configPath), source),
+    exportName,
+    release,
+    host: olderHost,
+  });
+  owners.push(pinnedOwner('pinned-users', release, script, olderSpec.hash));
   const ownerReleases = owners.map(({ name, bindings }) => ({
     release: bindings.ZEROSPIN_OWNER_RELEASE,
     versionId: name,
@@ -1851,8 +1775,6 @@ async function pinnedServiceWorkers(configPath: string, project: string) {
       },
       r2Buckets: { BUCKET: 'BUCKET', PINNED_PROVIDER: bucket },
       serviceBindings: {
-        PINNED_OLDER_OWNER: older,
-        PINNED_NEWER_OWNER: newer,
         ...Object.fromEntries(
           ownerReleases.map(({ release, versionId }) => [
             getOwnerReleaseBindingName(release),
@@ -1890,7 +1812,6 @@ async function bundlePinnedOwner({
   });
   return bundleTestWorker({ contents }, configPath, undefined, {
     withOwnerFaults,
-    pauseServicePublication: 'serviceName' in release,
   });
 }
 
@@ -1936,7 +1857,6 @@ async function bundleTestWorker(
     withOwnerFaults?: boolean;
     pauseAggregateAgentRetirement?: boolean;
     evaluateConfig?: boolean;
-    pauseServicePublication?: boolean;
     pauseServiceOriginals?: boolean;
     observeServiceReplayFrom?: string;
     gateDestinationOutcome?: boolean;
@@ -1965,21 +1885,6 @@ async function bundleTestWorker(
                       throw new Error('pause subscription retirement');
                     }
                     return super.retireAgentSubscription(input);
-                  }
-                }
-              `
-                  : ''
-              }
-              ${
-                options?.pauseServicePublication
-                  ? `
-                import { ServiceVersionChain as ReleaseHistory } from 'pinned-owner';
-                export class ServiceVersionChain extends ReleaseHistory {
-                  async appendEvaluatedCommands(input) {
-                    if (await env.PINNED_PROVIDER.head('pause-service-publication')) {
-                      throw new Error('Pause ServiceVersionChain publication');
-                    }
-                    return super.appendEvaluatedCommands(input);
                   }
                 }
               `

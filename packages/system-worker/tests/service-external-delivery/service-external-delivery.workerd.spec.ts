@@ -18,7 +18,7 @@ import { env } from 'cloudflare:workers';
 import { eq, getTableName, sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, vi } from 'vitest';
 
 import {
   getServiceVersionArchive,
@@ -30,12 +30,20 @@ import type { IServiceVersionRepo } from '../../src/ServiceVersionRepo/types.ts'
 import type { IChainWorkStep } from '../../src/SystemRepo/releaseUse/makeChainReleaseWork.ts';
 import { SystemRepo } from '../../src/SystemRepo/SystemRepo.ts';
 import { reservationV1 } from '../declarations/models/reservationV1.ts';
+import { isWorkerdProject, testIn } from '../workerdProject.ts';
 
 import type {
   ExternalDeliveryControls,
   ExternalDeliveryRepo,
 } from './externalDeliveryTestWorkers.ts';
 import { pinnedOlderConfig, system } from './system.ts';
+
+const it = testIn('service-external-delivery');
+const testDisconnect = testIn('service-external-delivery-disconnect');
+const testPinnedReleases = testIn('service-external-delivery-pinned');
+const describeInvocation = isWorkerdProject('service-external-delivery-pinned')
+  ? undefined
+  : describe;
 
 const operationPosition = Schema.decodeUnknownSync(
   ExternalOperationPositionSchema,
@@ -44,7 +52,6 @@ const operationPosition = Schema.decodeUnknownSync(
 declare global {
   namespace Cloudflare {
     interface Env {
-      EXTERNAL_DELIVERY_SCENARIO?: 'delivery' | 'disconnect';
       EXTERNAL_DELIVERY_V1_CONTROL: Service<ExternalDeliveryControls>;
       EXTERNAL_DELIVERY_V2_CONTROL: Service<ExternalDeliveryControls>;
       EXTERNAL_DELIVERY_V1_REPO: DurableObjectNamespace<ExternalDeliveryRepo>;
@@ -61,9 +68,6 @@ const fixture = {
   serviceName: 'reservations',
   serviceVersion: 1,
 } as const;
-
-const it = test.runIf(env.EXTERNAL_DELIVERY_SCENARIO === 'delivery');
-const disconnect = test.runIf(env.EXTERNAL_DELIVERY_SCENARIO === 'disconnect');
 
 const release = { serviceName: 'reservations', serviceVersion: 1 };
 const chainName = `sc_${fixture.systemId}/reservations`;
@@ -176,7 +180,7 @@ afterEach(async () => {
   await reset();
 });
 
-describe('Service version repo invocation', () => {
+describeInvocation?.('Service version repo invocation', () => {
   const window = { timeout: 5_000 };
 
   const source = () =>
@@ -443,7 +447,7 @@ describe('Service version repo invocation', () => {
     await expect.poll(reconcile, window).toEqual([]);
   });
 
-  disconnect(
+  testDisconnect(
     'admits the Users@1 username for 43 before the held lookup for 42 after a disconnect and ServiceChain restart',
     async () => {
       const repo = await getRepo();
@@ -1504,7 +1508,7 @@ it('admits a successful ordinary continuation for a recorded provider failure', 
   expect(await getReservationWorkRequests()).toHaveLength(requestCount);
 }, 20_000);
 
-test.skipIf(env.PINNED_OLDER_SERVICE_REPO === undefined)(
+testPinnedReleases(
   'replays source-validated continuations across independently pinned Service releases',
   async () => {
     const source = env.SERVICE_CHAIN.getByName(

@@ -17,7 +17,7 @@ import { env } from 'cloudflare:workers';
 import { getTableName } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, vi } from 'vitest';
 
 import type { IOwnerReleaseWorkerBinding } from '../../src/ownerOperations/ownerReleaseWorkerBindings.ts';
 import { prepareServiceReplaySource } from '../../src/serviceReplayAdapter/prepareServiceReplaySource.ts';
@@ -32,12 +32,16 @@ import {
   resetRecordReservationWork,
 } from '../declarations/contracts/recordReservationWorkV1.ts';
 import { reservationV1 as reservation } from '../declarations/models/reservationV1.ts';
+import { testIn } from '../workerdProject.ts';
 
 import {
   replayEvaluationsPath,
   reservationWorkExtensionInputs,
 } from './reservationsV2.ts';
 import config, { system } from './system.ts';
+
+const it = testIn('service-replay');
+const testHistoricalReplay = testIn('service-replay-historical');
 
 declare global {
   namespace Cloudflare {
@@ -292,320 +296,336 @@ it('restores remote retained output without evaluation and evaluates a parallel 
   ).toEqual(parallelResult.result);
 }, 20_000);
 
-it('materializes retained V1 through omitted V2 codecs into the execution release', async () => {
-  const v1 = makeServiceContractRelease(
-    defineServiceContract('recordHistoricalReservation'),
-    {
-      version: 1,
-      payload: {
-        reservationId: shapeIds.primitives.id({ abbreviation: 'rsv' }),
-        expiresAt: shapeIds.primitives.integer(),
-      },
-      operations: { createReservation: reservation.operations.create },
-      program: Effect.fn(function* (props) {
-        const { payload, operations } = props;
-        yield* operations.createReservation({
-          resourceId: payload.reservationId,
-          attributes: { expiresAt: payload.expiresAt },
-        });
-      }),
-    },
-  );
-  const v2 = upgradeServiceContractRelease(v1, {
-    version: 2,
-    payload: { expiresAt: shapeIds.primitives.text() },
-    up: props => {
-      const { payload } = props;
-      return Effect.succeed({
-        ...payload,
-        expiresAt: String(payload.expiresAt),
-      });
-    },
-  });
-  const v3 = upgradeServiceContractRelease(v2, {
-    version: 3,
-    payload: { expiresAt: shapeIds.primitives.integer() },
-    up: props => {
-      const { payload } = props;
-      return Effect.succeed({
-        ...payload,
-        expiresAt: Number(payload.expiresAt) + 5,
-      });
-    },
-  });
-  const executionRelease = makeServiceRelease(
-    { name: 'reservations' },
-    {
-      version: 2,
-      models: { reservation },
-      actors: {},
-      system: { recordHistoricalReservation: v3 },
-      external: {},
-    },
-  );
-  const replaySystem = makeSystem({
-    name: 'historical-replay-domain',
-    aggregates: {},
-    services: {
-      reservations: { releases: { 2: executionRelease } },
-    },
-  });
-  expect(
-    Object.keys(
-      makeSystemSpec({ system: replaySystem }).services.reservations
-        ?.releases ?? {},
-    ),
-  ).toEqual(['2']);
-  // Accept the configured Worker to activate its existing reservation database.
-  // The explicit System dependency below isolates materialization; acceptance
-  // and binding to executing code are verified at their separate lifecycle seam.
-  const systemRepo = env.SYSTEM_REPO.getByName('system');
-  expect(
-    (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
-      .result._tag,
-  ).toBe('Success');
-  const repo = env.SERVICE_VERSION_REPO.getByName(
-    `svr_${getInstanceSystemId()}/reservations/2`,
-  );
-  const retained = Schema.decodeUnknownSync(
-    Schema.toType(ServiceChainedCommandSchema),
-  )({
-    id: 'cmd_historical_materialization',
-    commandName: 'recordHistoricalReservation',
-    contractVersion: 1,
-    serviceName: 'reservations',
-    serviceVersion: 1,
-    serviceIndex: 1,
-    kind: 'system',
-    dispositionChainHash: null,
-    payload: JSON.stringify({ reservationId: 'rsv_historical', expiresAt: 7 }),
-    outcome: {
-      result: { _tag: 'Success', success: null },
-      finalizedAt: new Date(1_000),
-    },
-  });
-  await runInDurableObject(repo, async ({ db, schema, key, dbConfig }) => {
-    const evaluated = await config.managedRuntime.runPromise(
-      materializeCommandTx(db, {
-        row: retained,
-        serviceRelease: executionRelease,
-        key,
-        mode: 'replay',
-        retainedCommand: null,
-      }).pipe(Effect.provideService(System, replaySystem)),
-    );
-    if (evaluated === undefined) {
-      throw new Error('Historical materialization was skipped');
-    }
-    const resources = shapeIds.makeDrizzleSchemaFromTable(reservation.table);
-    expect(db.select().from(resources).all()).toMatchObject([
-      { id: 'rsv_historical', expiresAt: 12 },
-    ]);
-    expect(db.select().from(schema.materializationHead).all()).toEqual([
+testHistoricalReplay(
+  'materializes retained V1 through omitted V2 codecs into the execution release',
+  async () => {
+    const v1 = makeServiceContractRelease(
+      defineServiceContract('recordHistoricalReservation'),
       {
-        singletonId: 1,
-        serviceIndex: 1,
-        dispositionChainHash: evaluated.dispositionChainHash,
+        version: 1,
+        payload: {
+          reservationId: shapeIds.primitives.id({ abbreviation: 'rsv' }),
+          expiresAt: shapeIds.primitives.integer(),
+        },
+        operations: { createReservation: reservation.operations.create },
+        program: Effect.fn(function* (props) {
+          const { payload, operations } = props;
+          yield* operations.createReservation({
+            resourceId: payload.reservationId,
+            attributes: { expiresAt: payload.expiresAt },
+          });
+        }),
       },
-    ]);
-    const row = db.select().from(schema.serviceVersionChainOutbox).get();
-    const output = await config.managedRuntime.runPromise(
-      dbConfig.tables.serviceVersionChainOutbox
-        .decodeRow(row)
-        .pipe(Effect.flatMap(decodeServiceEvaluatedCommandRow)),
     );
-    expect(output).toEqual(evaluated);
-    expect(output).toMatchObject({
-      id: retained.id,
-      contractVersion: 1,
-      serviceIndex: 1,
-      outcome: {
-        result: { _tag: 'Success' },
-        finalizedAt: retained.outcome?.finalizedAt,
+    const v2 = upgradeServiceContractRelease(v1, {
+      version: 2,
+      payload: { expiresAt: shapeIds.primitives.text() },
+      up: props => {
+        const { payload } = props;
+        return Effect.succeed({
+          ...payload,
+          expiresAt: String(payload.expiresAt),
+        });
       },
-      operations: [
-        { modelName: 'reservation', modelVersion: 1, operationName: 'create' },
-      ],
     });
-    const extensionReplayInputs: Array<{
-      commandId: string;
-      kind: string;
-      hasNestedCommand: boolean;
-      payload: unknown;
-    }> = [];
-    // A newly declared extension must not reinterpret pre-extension history.
-    const receiving = makeServiceRelease(
+    const v3 = upgradeServiceContractRelease(v2, {
+      version: 3,
+      payload: { expiresAt: shapeIds.primitives.integer() },
+      up: props => {
+        const { payload } = props;
+        return Effect.succeed({
+          ...payload,
+          expiresAt: Number(payload.expiresAt) + 5,
+        });
+      },
+    });
+    const executionRelease = makeServiceRelease(
       { name: 'reservations' },
       {
         version: 2,
         models: { reservation },
+        actors: {},
         system: { recordHistoricalReservation: v3 },
-        extensions: {
-          recordHistoricalReservation: makeServiceContractExtension(v3, {
-            models: {},
-            operations: {},
-            program: Effect.fn(function* (input) {
-              extensionReplayInputs.push({
-                commandId: input.commandId,
-                kind: input.kind,
-                hasNestedCommand: 'command' in input,
-                payload: input.payload,
-              });
-            }),
-          }),
-        },
+        external: {},
       },
     );
-    const originating = makeServiceRelease(
-      { name: 'reservations' },
-      {
-        version: 1,
-        models: { reservation },
-        system: { recordHistoricalReservation: v1 },
-      },
-    );
-    const next = {
-      ...retained,
-      id: 'cmd_before_extension' as const,
-      serviceIndex: 2,
-      dispositionChainHash: evaluated.dispositionChainHash,
-      payload: JSON.stringify({
-        reservationId: 'rsv_before_extension',
-        expiresAt: 10,
-      }),
-    };
-    const prepared = prepareServiceReplaySource(originating, {
-      command: next,
-      receivingContractVersion: v3.version,
-      finalizedAt: new Date(1_000),
-    });
-    if (prepared._tag === 'Failure') {
-      expect.fail('Source replay preparation failed');
-    }
-    expect(prepared.value).toMatchObject({ sourceHasExtension: false });
-    const replayed = await config.managedRuntime.runPromise(
-      materializeCommandTx(db, {
-        row: next,
-        key,
-        serviceRelease: receiving,
-        mode: 'replay',
-        retainedCommand: null,
-        preparedReplayInput: prepared.value,
-      }),
-    );
-    expect(replayed?.outcome.result._tag).toBe('Success');
-    expect(extensionReplayInputs).toEqual([]);
-    expect(db.select().from(resources).all()).toMatchObject(
-      expect.arrayContaining([
-        expect.objectContaining({ id: 'rsv_before_extension', expiresAt: 15 }),
-      ]),
-    );
-
-    const originatingWithExtension = makeServiceRelease(
-      { name: 'reservations' },
-      {
-        version: 1,
-        models: { reservation },
-        system: { recordHistoricalReservation: v1 },
-        extensions: {
-          recordHistoricalReservation: makeServiceContractExtension(v1, {
-            models: {},
-            operations: {},
-            program: () => Effect.void,
-          }),
-        },
-      },
-    );
-    const withExtension = {
-      ...next,
-      id: 'cmd_with_extension' as const,
-      serviceIndex: 3,
-      payload: JSON.stringify({
-        reservationId: 'rsv_extension_replay',
-        expiresAt: 10,
-      }),
-    };
-    const preparedWithExtension = prepareServiceReplaySource(
-      originatingWithExtension,
-      {
-        command: withExtension,
-        receivingContractVersion: v3.version,
-        finalizedAt: new Date(1_000),
-      },
-    );
-    if (preparedWithExtension._tag === 'Failure') {
-      expect.fail('Source replay preparation failed');
-    }
-    expect(preparedWithExtension.value).toMatchObject({
-      sourceHasExtension: true,
-    });
-    const extensionReplayed = await config.managedRuntime.runPromise(
-      materializeCommandTx(db, {
-        row: withExtension,
-        key,
-        serviceRelease: receiving,
-        mode: 'replay',
-        retainedCommand: null,
-        preparedReplayInput: preparedWithExtension.value,
-      }),
-    );
-    expect(extensionReplayed?.outcome.result._tag).toBe('Success');
-    expect(extensionReplayInputs).toMatchObject([
-      {
-        commandId: withExtension.id,
-        kind: 'system',
-        hasNestedCommand: false,
-        payload: {
-          reservationId: 'rsv_extension_replay',
-          expiresAt: 15,
-        },
-      },
-    ]);
-    expect(db.select().from(resources).all()).toMatchObject(
-      expect.arrayContaining([
-        expect.objectContaining({
-          id: 'rsv_extension_replay',
-          expiresAt: 15,
-        }),
-      ]),
-    );
-
-    const originalCommand = {
-      ...withExtension,
-      id: 'cmd_original_extension' as const,
-      contractVersion: v3.version,
-      serviceVersion: 2,
-      serviceIndex: 4,
-      outcome: null,
-      payload: JSON.stringify({
-        reservationId: 'rsv_original_extension',
-        expiresAt: 20,
-      }),
-    };
-    const originalSystem = makeSystem({
+    const replaySystem = makeSystem({
       name: 'historical-replay-domain',
       aggregates: {},
       services: {
-        reservations: { releases: { 2: receiving } },
+        reservations: { releases: { 2: executionRelease } },
       },
     });
-    const originalEvaluated = await config.managedRuntime.runPromise(
-      materializeCommandTx(db, {
-        row: originalCommand,
-        serviceRelease: receiving,
-        key,
-        mode: 'original',
-      }).pipe(Effect.provideService(System, originalSystem)),
+    expect(
+      Object.keys(
+        makeSystemSpec({ system: replaySystem }).services.reservations
+          ?.releases ?? {},
+      ),
+    ).toEqual(['2']);
+    // Accept the configured Worker to activate its existing reservation database.
+    // The explicit System dependency below isolates materialization; acceptance
+    // and binding to executing code are verified at their separate lifecycle seam.
+    const systemRepo = env.SYSTEM_REPO.getByName('system');
+    expect(
+      (
+        await systemRepo.registerSystemSpec({
+          spec: makeSystemSpec({ system }),
+        })
+      ).result._tag,
+    ).toBe('Success');
+    const repo = env.SERVICE_VERSION_REPO.getByName(
+      `svr_${getInstanceSystemId()}/reservations/2`,
     );
-    expect(originalEvaluated?.outcome.result._tag).toBe('Success');
-    expect(extensionReplayInputs).toContainEqual({
-      commandId: originalCommand.id,
+    const retained = Schema.decodeUnknownSync(
+      Schema.toType(ServiceChainedCommandSchema),
+    )({
+      id: 'cmd_historical_materialization',
+      commandName: 'recordHistoricalReservation',
+      contractVersion: 1,
+      serviceName: 'reservations',
+      serviceVersion: 1,
+      serviceIndex: 1,
       kind: 'system',
-      hasNestedCommand: false,
-      payload: {
-        reservationId: 'rsv_original_extension',
-        expiresAt: 20,
+      dispositionChainHash: null,
+      payload: JSON.stringify({
+        reservationId: 'rsv_historical',
+        expiresAt: 7,
+      }),
+      outcome: {
+        result: { _tag: 'Success', success: null },
+        finalizedAt: new Date(1_000),
       },
     });
-  });
-});
+    await runInDurableObject(repo, async ({ db, schema, key, dbConfig }) => {
+      const evaluated = await config.managedRuntime.runPromise(
+        materializeCommandTx(db, {
+          row: retained,
+          serviceRelease: executionRelease,
+          key,
+          mode: 'replay',
+          retainedCommand: null,
+        }).pipe(Effect.provideService(System, replaySystem)),
+      );
+      if (evaluated === undefined) {
+        throw new Error('Historical materialization was skipped');
+      }
+      const resources = shapeIds.makeDrizzleSchemaFromTable(reservation.table);
+      expect(db.select().from(resources).all()).toMatchObject([
+        { id: 'rsv_historical', expiresAt: 12 },
+      ]);
+      expect(db.select().from(schema.materializationHead).all()).toEqual([
+        {
+          singletonId: 1,
+          serviceIndex: 1,
+          dispositionChainHash: evaluated.dispositionChainHash,
+        },
+      ]);
+      const row = db.select().from(schema.serviceVersionChainOutbox).get();
+      const output = await config.managedRuntime.runPromise(
+        dbConfig.tables.serviceVersionChainOutbox
+          .decodeRow(row)
+          .pipe(Effect.flatMap(decodeServiceEvaluatedCommandRow)),
+      );
+      expect(output).toEqual(evaluated);
+      expect(output).toMatchObject({
+        id: retained.id,
+        contractVersion: 1,
+        serviceIndex: 1,
+        outcome: {
+          result: { _tag: 'Success' },
+          finalizedAt: retained.outcome?.finalizedAt,
+        },
+        operations: [
+          {
+            modelName: 'reservation',
+            modelVersion: 1,
+            operationName: 'create',
+          },
+        ],
+      });
+      const extensionReplayInputs: Array<{
+        commandId: string;
+        kind: string;
+        hasNestedCommand: boolean;
+        payload: unknown;
+      }> = [];
+      // A newly declared extension must not reinterpret pre-extension history.
+      const receiving = makeServiceRelease(
+        { name: 'reservations' },
+        {
+          version: 2,
+          models: { reservation },
+          system: { recordHistoricalReservation: v3 },
+          extensions: {
+            recordHistoricalReservation: makeServiceContractExtension(v3, {
+              models: {},
+              operations: {},
+              program: Effect.fn(function* (input) {
+                extensionReplayInputs.push({
+                  commandId: input.commandId,
+                  kind: input.kind,
+                  hasNestedCommand: 'command' in input,
+                  payload: input.payload,
+                });
+              }),
+            }),
+          },
+        },
+      );
+      const originating = makeServiceRelease(
+        { name: 'reservations' },
+        {
+          version: 1,
+          models: { reservation },
+          system: { recordHistoricalReservation: v1 },
+        },
+      );
+      const next = {
+        ...retained,
+        id: 'cmd_before_extension' as const,
+        serviceIndex: 2,
+        dispositionChainHash: evaluated.dispositionChainHash,
+        payload: JSON.stringify({
+          reservationId: 'rsv_before_extension',
+          expiresAt: 10,
+        }),
+      };
+      const prepared = prepareServiceReplaySource(originating, {
+        command: next,
+        receivingContractVersion: v3.version,
+        finalizedAt: new Date(1_000),
+      });
+      if (prepared._tag === 'Failure') {
+        expect.fail('Source replay preparation failed');
+      }
+      expect(prepared.value).toMatchObject({ sourceHasExtension: false });
+      const replayed = await config.managedRuntime.runPromise(
+        materializeCommandTx(db, {
+          row: next,
+          key,
+          serviceRelease: receiving,
+          mode: 'replay',
+          retainedCommand: null,
+          preparedReplayInput: prepared.value,
+        }),
+      );
+      expect(replayed?.outcome.result._tag).toBe('Success');
+      expect(extensionReplayInputs).toEqual([]);
+      expect(db.select().from(resources).all()).toMatchObject(
+        expect.arrayContaining([
+          expect.objectContaining({
+            id: 'rsv_before_extension',
+            expiresAt: 15,
+          }),
+        ]),
+      );
+
+      const originatingWithExtension = makeServiceRelease(
+        { name: 'reservations' },
+        {
+          version: 1,
+          models: { reservation },
+          system: { recordHistoricalReservation: v1 },
+          extensions: {
+            recordHistoricalReservation: makeServiceContractExtension(v1, {
+              models: {},
+              operations: {},
+              program: () => Effect.void,
+            }),
+          },
+        },
+      );
+      const withExtension = {
+        ...next,
+        id: 'cmd_with_extension' as const,
+        serviceIndex: 3,
+        payload: JSON.stringify({
+          reservationId: 'rsv_extension_replay',
+          expiresAt: 10,
+        }),
+      };
+      const preparedWithExtension = prepareServiceReplaySource(
+        originatingWithExtension,
+        {
+          command: withExtension,
+          receivingContractVersion: v3.version,
+          finalizedAt: new Date(1_000),
+        },
+      );
+      if (preparedWithExtension._tag === 'Failure') {
+        expect.fail('Source replay preparation failed');
+      }
+      expect(preparedWithExtension.value).toMatchObject({
+        sourceHasExtension: true,
+      });
+      const extensionReplayed = await config.managedRuntime.runPromise(
+        materializeCommandTx(db, {
+          row: withExtension,
+          key,
+          serviceRelease: receiving,
+          mode: 'replay',
+          retainedCommand: null,
+          preparedReplayInput: preparedWithExtension.value,
+        }),
+      );
+      expect(extensionReplayed?.outcome.result._tag).toBe('Success');
+      expect(extensionReplayInputs).toMatchObject([
+        {
+          commandId: withExtension.id,
+          kind: 'system',
+          hasNestedCommand: false,
+          payload: {
+            reservationId: 'rsv_extension_replay',
+            expiresAt: 15,
+          },
+        },
+      ]);
+      expect(db.select().from(resources).all()).toMatchObject(
+        expect.arrayContaining([
+          expect.objectContaining({
+            id: 'rsv_extension_replay',
+            expiresAt: 15,
+          }),
+        ]),
+      );
+
+      const originalCommand = {
+        ...withExtension,
+        id: 'cmd_original_extension' as const,
+        contractVersion: v3.version,
+        serviceVersion: 2,
+        serviceIndex: 4,
+        outcome: null,
+        payload: JSON.stringify({
+          reservationId: 'rsv_original_extension',
+          expiresAt: 20,
+        }),
+      };
+      const originalSystem = makeSystem({
+        name: 'historical-replay-domain',
+        aggregates: {},
+        services: {
+          reservations: { releases: { 2: receiving } },
+        },
+      });
+      const originalEvaluated = await config.managedRuntime.runPromise(
+        materializeCommandTx(db, {
+          row: originalCommand,
+          serviceRelease: receiving,
+          key,
+          mode: 'original',
+        }).pipe(Effect.provideService(System, originalSystem)),
+      );
+      expect(originalEvaluated?.outcome.result._tag).toBe('Success');
+      expect(extensionReplayInputs).toContainEqual({
+        commandId: originalCommand.id,
+        kind: 'system',
+        hasNestedCommand: false,
+        payload: {
+          reservationId: 'rsv_original_extension',
+          expiresAt: 20,
+        },
+      });
+    });
+  },
+);

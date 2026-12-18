@@ -68,8 +68,16 @@ import * as workerConfiguration from '../../src/workerConfiguration/workerConfig
 import { WorkerTelemetry } from '../../src/WorkerTelemetry/WorkerTelemetry.ts';
 import { aggregateExpiryV1 as aggregateExpiry1 } from '../declarations/agents/aggregateExpiryV1.ts';
 import { agentReservationV1 } from '../declarations/models/agentReservationV1.ts';
+import { isWorkerdProject, testIn } from '../workerdProject.ts';
 
 import config, { system } from './system.ts';
+
+const systemTest = testIn('native-system-api');
+const describeSystem = isWorkerdProject('native-system-api')
+  ? describe
+  : undefined;
+const aggregateTest = testIn('native-system-api-aggregate');
+const serviceTest = testIn('native-system-api-service');
 
 declare global {
   namespace Cloudflare {
@@ -86,68 +94,79 @@ afterEach(async () => {
   await reset();
 });
 
-it('reports escaping RPC encoding failures while ordinary refusals stay quiet', async () => {
-  const diagnostic = vi.spyOn(console, 'error').mockImplementation(() => {});
-  const refusal = makeZerospinError('diagnostic-test-refused');
-  const envelope = await config.managedRuntime.runPromise(
-    makeWorkerRpcEnvelope(Effect.fail(refusal)),
-  );
-  expect(envelope.result).toMatchObject({
-    _tag: 'Failure',
-    failure: { code: refusal.code },
-  });
-  expect(diagnostic).not.toHaveBeenCalled();
+systemTest(
+  'reports escaping RPC encoding failures while ordinary refusals stay quiet',
+  async () => {
+    const diagnostic = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const refusal = makeZerospinError('diagnostic-test-refused');
+    const envelope = await config.managedRuntime.runPromise(
+      makeWorkerRpcEnvelope(Effect.fail(refusal)),
+    );
+    expect(envelope.result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: refusal.code },
+    });
+    expect(diagnostic).not.toHaveBeenCalled();
 
-  const defect = { code: 'diagnostic-test-defect', detail: 'unhandled object' };
-  await expect(
-    config.managedRuntime.runPromise(makeWorkerRpcEnvelope(Effect.die(defect))),
-  ).rejects.toBe(defect);
-  expect(diagnostic).toHaveBeenCalledTimes(1);
-  expect(diagnostic.mock.calls[0]?.[0]).toContain('makeWorkerRpcEnvelope');
-  expect(diagnostic.mock.calls[0]?.[0]).toContain(defect.code);
-  expect(diagnostic.mock.calls[0]?.[0]).toContain(defect.detail);
+    const defect = {
+      code: 'diagnostic-test-defect',
+      detail: 'unhandled object',
+    };
+    await expect(
+      config.managedRuntime.runPromise(
+        makeWorkerRpcEnvelope(Effect.die(defect)),
+      ),
+    ).rejects.toBe(defect);
+    expect(diagnostic).toHaveBeenCalledTimes(1);
+    expect(diagnostic.mock.calls[0]?.[0]).toContain('makeWorkerRpcEnvelope');
+    expect(diagnostic.mock.calls[0]?.[0]).toContain(defect.code);
+    expect(diagnostic.mock.calls[0]?.[0]).toContain(defect.detail);
 
-  const cause = Cause.combine(
-    Cause.fail(refusal),
-    Cause.die(new Error('diagnostic-test-composite-defect')),
-  );
-  await expect(
-    config.managedRuntime.runPromise(
-      makeWorkerRpcEnvelope(Effect.failCause(cause)),
-    ),
-  ).rejects.toBe(cause);
-  expect(diagnostic).toHaveBeenCalledTimes(2);
-  expect(diagnostic.mock.calls[1]?.[0]).toContain(refusal.code);
-  expect(diagnostic.mock.calls[1]?.[0]).toContain(
-    'diagnostic-test-composite-defect',
-  );
-});
+    const cause = Cause.combine(
+      Cause.fail(refusal),
+      Cause.die(new Error('diagnostic-test-composite-defect')),
+    );
+    await expect(
+      config.managedRuntime.runPromise(
+        makeWorkerRpcEnvelope(Effect.failCause(cause)),
+      ),
+    ).rejects.toBe(cause);
+    expect(diagnostic).toHaveBeenCalledTimes(2);
+    expect(diagnostic.mock.calls[1]?.[0]).toContain(refusal.code);
+    expect(diagnostic.mock.calls[1]?.[0]).toContain(
+      'diagnostic-test-composite-defect',
+    );
+  },
+);
 
-it('reports a native API callback defect with its method name and original error', async () => {
-  const diagnostic = vi.spyOn(console, 'error').mockImplementation(() => {});
-  const callbackDefect = new Error('diagnostic-test-callback-defect');
-  const Api = makeRpcApi('DiagnosticApi', {
-    callback: rpcMethod({
-      name: 'DiagnosticApi.callback',
-      schema: Schema.Struct({}),
-      parseError: {
-        code: 'diagnostic-test-request-invalid',
-        prefix: 'Invalid diagnostic request',
-      },
-    })(() => Effect.succeed('ready'), {
-      onSuccess: () => {
-        throw callbackDefect;
-      },
-      onFailure: failure => failure,
-    }),
-  });
-  await expect(new Api().callback({})).rejects.toBe(callbackDefect);
-  expect(diagnostic).toHaveBeenCalledTimes(1);
-  expect(diagnostic.mock.calls[0]?.[0]).toContain('DiagnosticApi.callback');
-  expect(diagnostic.mock.calls[0]?.[0]).toContain(callbackDefect.message);
-});
+systemTest(
+  'reports a native API callback defect with its method name and original error',
+  async () => {
+    const diagnostic = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const callbackDefect = new Error('diagnostic-test-callback-defect');
+    const Api = makeRpcApi('DiagnosticApi', {
+      callback: rpcMethod({
+        name: 'DiagnosticApi.callback',
+        schema: Schema.Struct({}),
+        parseError: {
+          code: 'diagnostic-test-request-invalid',
+          prefix: 'Invalid diagnostic request',
+        },
+      })(() => Effect.succeed('ready'), {
+        onSuccess: () => {
+          throw callbackDefect;
+        },
+        onFailure: failure => failure,
+      }),
+    });
+    await expect(new Api().callback({})).rejects.toBe(callbackDefect);
+    expect(diagnostic).toHaveBeenCalledTimes(1);
+    expect(diagnostic.mock.calls[0]?.[0]).toContain('DiagnosticApi.callback');
+    expect(diagnostic.mock.calls[0]?.[0]).toContain(callbackDefect.message);
+  },
+);
 
-describe('Native typed SystemApi', () => {
+describeSystem?.('Native typed SystemApi', () => {
   const release = { serviceName: 'reservations', serviceVersion: 1 };
   const page = { rows: [], checkpoint: null };
   class Repo extends RpcTarget {
@@ -839,1014 +858,1073 @@ describe('Native typed SystemApi', () => {
     ));
 });
 
-it('forwards retained Aggregate Actor admissions once with only their trusted headers', async () => {
-  const systemRepo = env.NATIVE_TEST_SYSTEM_REPO.getByName('system');
-  expect(
-    (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
-      .result._tag,
-  ).toBe('Success');
-  const actor = system.aggregates.account.releases[1].actors.viewer;
-  const actorLock = Schema.decodeUnknownSync(
-    SessionAdmissionSchema.members[0].fields.aggregateSessionLock,
-  )(
-    makeAggregateSessionLock({
+aggregateTest(
+  'forwards retained Aggregate Actor admissions once with only their trusted headers',
+  async () => {
+    const systemRepo = env.NATIVE_TEST_SYSTEM_REPO.getByName('system');
+    expect(
+      (
+        await systemRepo.registerSystemSpec({
+          spec: makeSystemSpec({ system }),
+        })
+      ).result._tag,
+    ).toBe('Success');
+    const actor = system.aggregates.account.releases[1].actors.viewer;
+    const actorLock = Schema.decodeUnknownSync(
+      SessionAdmissionSchema.members[0].fields.aggregateSessionLock,
+    )(
+      makeAggregateSessionLock({
+        aggregateName: 'account',
+        aggregateVersion: 1,
+        actorName: actor.name,
+        actorVersion: actor.version,
+        sessionName: 'reader',
+        claimsSchema: actor.claimsSchema,
+        models: actor.exposedModels,
+        modelNames: Object.keys(actor.exposedModels),
+        contracts: actor.contracts,
+      }),
+      { onExcessProperty: 'error' },
+    );
+    const actorClaims = {
+      aggregateId: 'acc_forwarded',
+      userId: '雪/../viewer',
+    };
+    const path = '/ws-aggregate-session-commands';
+    const forwarded: { key: object; request: Request }[] = [];
+    vi.spyOn(AggregateActorVersionChain.prototype, 'fetch').mockImplementation(
+      async function (this: AggregateActorVersionChain, request: Request) {
+        forwarded.push({ key: this.key, request });
+        return new Response('Aggregate Actor forwarded', { status: 200 });
+      },
+    );
+    const api = new AggregateApi({
+      systemName: system.name,
       aggregateName: 'account',
       aggregateVersion: 1,
       actorName: actor.name,
       actorVersion: actor.version,
-      sessionName: 'reader',
-      claimsSchema: actor.claimsSchema,
-      models: actor.exposedModels,
-      modelNames: Object.keys(actor.exposedModels),
-      contracts: actor.contracts,
-    }),
-    { onExcessProperty: 'error' },
-  );
-  const actorClaims = { aggregateId: 'acc_forwarded', userId: '雪/../viewer' };
-  const path = '/ws-aggregate-session-commands';
-  const forwarded: { key: object; request: Request }[] = [];
-  vi.spyOn(AggregateActorVersionChain.prototype, 'fetch').mockImplementation(
-    async function (this: AggregateActorVersionChain, request: Request) {
-      forwarded.push({ key: this.key, request });
-      return new Response('Aggregate Actor forwarded', { status: 200 });
-    },
-  );
-  const api = new AggregateApi({
-    systemName: system.name,
-    aggregateName: 'account',
-    aggregateVersion: 1,
-    actorName: actor.name,
-    actorVersion: actor.version,
-  });
-  const authenticatedActor = await api.authenticate({
-    aggregateId: 'acc_forwarded',
-    credentials: { userId: '雪/../viewer' },
-  });
-  const session = await authenticatedActor.openSession({
-    sessionName: actorLock.sessionName,
-    aggregateSessionLock: actorLock,
-  });
-  const issued = await session.createWebSocketTicket({
-    args: [],
-    traceContext: null,
-  });
-  if (issued.result._tag !== 'Success') {
-    expect.fail('Expected an authenticated Aggregate Actor ticket');
-  }
-  const ticket = issued.result.success.ticket;
-  const url = `https://tickets.example${path}?ticket=${ticket}`;
-  const request = new Request(url, {
-    headers: {
-      Upgrade: 'websocket',
-      'x-zerospin-origin': 'caller-origin',
-      'x-zerospin-claims': 'caller-claims',
-      'x-zerospin-producer': 'caller-node',
-      'x-zerospin-unissued': 'caller-authority',
-      'x-forward-test': 'retained',
-    },
-  });
-  expect((await systemRepo.fetch(request)).status).toBe(200);
-  expect(forwarded).toHaveLength(1);
-  const [received] = forwarded;
-  if (received === undefined) {
-    expect.fail('Expected the addressed Chain fetch');
-  }
-  expect(received.key).toEqual({
-    systemId: getInstanceSystemId(),
-    aggregateName: 'account',
-    aggregateVersion: 1,
-    aggregateId: 'acc_forwarded',
-    actorName: actor.name,
-    actorVersion: actor.version,
-    userId: actorClaims.userId,
-  });
-  const forwardedUrl = new URL(received.request.url);
-  expect(forwardedUrl.pathname).toBe(path);
-  expect(forwardedUrl.search).toBe('');
-  expect(received.request.url).not.toContain(ticket);
-  expect(received.request.headers.get('x-forward-test')).toBe('retained');
-  expect(
-    Object.fromEntries(
-      Array.from(received.request.headers).filter(([name]) =>
-        name.startsWith('x-zerospin-'),
+    });
+    const authenticatedActor = await api.authenticate({
+      aggregateId: 'acc_forwarded',
+      credentials: { userId: '雪/../viewer' },
+    });
+    const session = await authenticatedActor.openSession({
+      sessionName: actorLock.sessionName,
+      aggregateSessionLock: actorLock,
+    });
+    const issued = await session.createWebSocketTicket({
+      args: [],
+      traceContext: null,
+    });
+    if (issued.result._tag !== 'Success') {
+      expect.fail('Expected an authenticated Aggregate Actor ticket');
+    }
+    const ticket = issued.result.success.ticket;
+    const url = `https://tickets.example${path}?ticket=${ticket}`;
+    const request = new Request(url, {
+      headers: {
+        Upgrade: 'websocket',
+        'x-zerospin-origin': 'caller-origin',
+        'x-zerospin-claims': 'caller-claims',
+        'x-zerospin-producer': 'caller-node',
+        'x-zerospin-unissued': 'caller-authority',
+        'x-forward-test': 'retained',
+      },
+    });
+    expect((await systemRepo.fetch(request)).status).toBe(200);
+    expect(forwarded).toHaveLength(1);
+    const [received] = forwarded;
+    if (received === undefined) {
+      expect.fail('Expected the addressed Chain fetch');
+    }
+    expect(received.key).toEqual({
+      systemId: getInstanceSystemId(),
+      aggregateName: 'account',
+      aggregateVersion: 1,
+      aggregateId: 'acc_forwarded',
+      actorName: actor.name,
+      actorVersion: actor.version,
+      userId: actorClaims.userId,
+    });
+    const forwardedUrl = new URL(received.request.url);
+    expect(forwardedUrl.pathname).toBe(path);
+    expect(forwardedUrl.search).toBe('');
+    expect(received.request.url).not.toContain(ticket);
+    expect(received.request.headers.get('x-forward-test')).toBe('retained');
+    expect(
+      Object.fromEntries(
+        Array.from(received.request.headers).filter(([name]) =>
+          name.startsWith('x-zerospin-'),
+        ),
       ),
-    ),
-  ).toEqual({
-    'x-zerospin-claims': expect.any(String),
-    'x-zerospin-producer': 'null',
-    'x-zerospin-aggregate-session-lock': JSON.stringify(actorLock),
-  });
-  expect(
-    JSON.parse(received.request.headers.get('x-zerospin-claims')!),
-  ).toEqual(actorClaims);
-  expect((await systemRepo.fetch(new Request(request))).status).toBe(401);
-  expect(forwarded).toHaveLength(1);
-});
+    ).toEqual({
+      'x-zerospin-claims': expect.any(String),
+      'x-zerospin-producer': 'null',
+      'x-zerospin-aggregate-session-lock': JSON.stringify(actorLock),
+    });
+    expect(
+      JSON.parse(received.request.headers.get('x-zerospin-claims')!),
+    ).toEqual(actorClaims);
+    expect((await systemRepo.fetch(new Request(request))).status).toBe(401);
+    expect(forwarded).toHaveLength(1);
+  },
+);
 
-it('imports an updated Aggregate resource and a deletion after both were staged on an earlier page', async () => {
-  const systemId = getInstanceSystemId();
-  const key = {
-    systemId,
-    aggregateName: 'account',
-    aggregateVersion: 1,
-    aggregateId: 'acc_import',
-    actorName: 'viewer',
-    actorVersion: 1,
-    userId: 'reader',
-  };
-  const systemRepo = env.SYSTEM_REPO.getByName('system');
-  expect(
-    (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
-      .result._tag,
-  ).toBe('Success');
-  const source = env.AGGREGATE_CHAIN.getByName(
-    `ac_${getInstanceSystemId()}/acc_import/account`,
-  );
-  async function changeReservation(
-    reservationId: string,
-    action: 'create' | 'update' | 'delete',
-    expiresAt: number,
-  ) {
+aggregateTest(
+  'imports an updated Aggregate resource and a deletion after both were staged on an earlier page',
+  async () => {
+    const systemId = getInstanceSystemId();
+    const key = {
+      systemId,
+      aggregateName: 'account',
+      aggregateVersion: 1,
+      aggregateId: 'acc_import',
+      actorName: 'viewer',
+      actorVersion: 1,
+      userId: 'reader',
+    };
+    const systemRepo = env.SYSTEM_REPO.getByName('system');
     expect(
       (
-        await source.admitDirectSystemCommand({
-          command: {
-            kind: 'system',
-            aggregateId: key.aggregateId,
-            aggregateName: key.aggregateName,
-            aggregateVersion: key.aggregateVersion,
-            commandName: 'changeAggregateReservation',
-            contractVersion: 1,
-            payload: JSON.stringify({ reservationId, action, expiresAt }),
-          },
+        await systemRepo.registerSystemSpec({
+          spec: makeSystemSpec({ system }),
         })
       ).result._tag,
     ).toBe('Success');
-  }
-  for (let index = 1; index <= 65; index++) {
-    await changeReservation(`arv_page${index}`, 'create', 100);
-  }
-  expect((await source.executeCommandsThrough(65)).result._tag).toBe('Success');
-  const actor = env.AGGREGATE_ACTOR_VERSION_REPO.getByName(
-    Effect.runSync(aggregateActorVersionRepoNameUtils.makeName(key)),
-  );
-  await actor.awaitStartup();
-  await runDurableObjectAlarm(actor);
-  const resources = makeDrizzleSchemaFromTable(agentReservationV1.table);
-  const ids: (typeof resources.$inferSelect.id)[] = ['arv_page1', 'arv_page2'];
-  await runInDurableObject(actor, ({ db, schema }) => {
-    const { resourceChangeIndex } = schema;
-    expect(db.select().from(schema.actorEnrollment).get()).toMatchObject({
-      lastIndex: 64,
-    });
-    const staged = db
-      .select()
-      .from(resourceChangeIndex)
-      .where(inArray(resourceChangeIndex.resourceId, ids))
-      .orderBy(resourceChangeIndex.resourceId)
-      .all();
-    expect(
-      staged.map(row => [
-        row.resourceId,
-        JSON.parse(row.pendingResource!).expiresAt,
-      ]),
-    ).toEqual([
-      ['arv_page1', 100],
-      ['arv_page2', 100],
-    ]);
-    expect(db.select().from(resources).all()).toEqual([]);
-  });
-  await changeReservation('arv_page1', 'update', 200);
-  await changeReservation('arv_page2', 'delete', 0);
-  expect((await source.executeCommandsThrough(67)).result._tag).toBe('Success');
-  await runDurableObjectAlarm(actor);
-  expect((await actor.getInitializationStatus()).result).toMatchObject({
-    success: { status: 'ready' },
-  });
-  await runInDurableObject(actor, ({ db, schema }) => {
-    expect(db.select().from(schema.materializationHead).get()).toMatchObject({
-      aggregateIndex: 67,
-    });
-    expect(db.select().from(resources).all()).toHaveLength(64);
-    expect(
-      db
-        .select({ id: resources.id, expiresAt: resources.expiresAt })
-        .from(resources)
-        .where(inArray(resources.id, ids))
-        .all(),
-    ).toEqual([{ id: 'arv_page1', expiresAt: 200 }]);
-  });
-}, 20_000);
-
-it('preserves authenticated Aggregate identity and later authorization when diagnostic delivery fails', async () => {
-  const spec = makeSystemSpec({ system });
-  expect(
-    (await env.SYSTEM_REPO.getByName('system').registerSystemSpec({ spec }))
-      .result._tag,
-  ).toBe('Success');
-  const batches: ITelemetryBatch[] = [];
-  const telemetry = Effect.runSync(
-    WorkerTelemetry.pipe(Effect.provide(WorkerTelemetryLive)),
-  );
-  vi.spyOn(telemetry, 'emit').mockImplementation(({ batch }) => {
-    batches.push(batch);
-    return Effect.die(new Error('Fixture diagnostic delivery unavailable'));
-  });
-  const actor = system.aggregates.account.releases[1].actors.viewer;
-  const definition = {
-    aggregateName: 'account',
-    aggregateVersion: 1,
-    actorName: 'viewer',
-    actorVersion: 1,
-    sessionName: 'reader',
-    claimsSchema: actor.claimsSchema,
-    models: actor.exposedModels,
-    modelNames: Object.keys(actor.exposedModels),
-    contracts: actor.contracts,
-  };
-  const lock = makeAggregateSessionLock(definition);
-  const api = new AggregateApi({
-    systemName: system.name,
-    aggregateName: 'account',
-    aggregateVersion: 1,
-    actorName: 'viewer',
-    actorVersion: 1,
-  });
-  const originalSnapshot = AggregateActorVersionRepo.prototype.getSnapshot;
-  const snapshotRead = vi
-    .spyOn(AggregateActorVersionRepo.prototype, 'getSnapshot')
-    .mockImplementation(function (this: AggregateActorVersionRepo, props) {
-      expect(this.key).toEqual({
-        systemId: getInstanceSystemId(),
-        aggregateId: 'acc_admitted',
-        aggregateName: 'account',
-        aggregateVersion: 1,
-        actorName: 'viewer',
-        actorVersion: 1,
-        userId: 'reader/../space',
-      });
-      return originalSnapshot.call(this, props);
-    });
-  for (const { credentials, code } of [
-    {
-      credentials: { userId: 'refused' },
-      code: 'aggregate-authentication-failed',
-    },
-    {
-      credentials: { userId: 'mismatched' },
-      code: 'identity-aggregate-id-mismatch',
-    },
-    {
-      credentials: { userId: 'reader', extra: true },
-      code: 'authentication-credentials-invalid',
-    },
-  ]) {
-    const authenticatedActor = await api.authenticate({
-      aggregateId: 'acc_admitted',
-      credentials,
-    });
-    const refused = await authenticatedActor.openSession({
-      sessionName: lock.sessionName,
-      aggregateSessionLock: lock,
-    });
-    const snapshot = await refused.getSnapshot({
-      args: [{ nodeId: null }],
-      traceContext: null,
-    });
-    expect(snapshot).toMatchObject({
-      result: { _tag: 'Failure', failure: { code } },
-    });
-    if (code === 'aggregate-authentication-failed') {
-      const admissionSpan = batches
-        .flatMap(batch => batch.spans)
-        .find(
-          span =>
-            span.name === 'AggregateApi.authenticate' &&
-            span.status === 'error',
-        );
-      expect(admissionSpan?.attributes?.['error.cause']).toContain(
-        'fixture-aggregate-authentication-refused',
-      );
-      if (process.env['ZEROSPIN_PROFILE'] === '1') {
-        expect(
-          JSON.stringify(admissionSpan?.attributes?.['function.exit']),
-        ).toContain('fixture-aggregate-authentication-refused');
-      } else {
-        expect(admissionSpan?.attributes?.['function.exit']).toBeUndefined();
-      }
-      expect(snapshot).not.toHaveProperty('result.failure.cause');
-      expect(JSON.stringify(snapshot.result)).not.toContain(
-        'Fixture diagnostic delivery unavailable',
-      );
-    }
-  }
-  expect(snapshotRead).not.toHaveBeenCalled();
-  const authenticatedActor = await api.authenticate({
-    aggregateId: 'acc_admitted',
-    credentials: { userId: 'reader/../space' },
-  });
-  const session = await authenticatedActor.openSession({
-    sessionName: lock.sessionName,
-    aggregateSessionLock: lock,
-  });
-  const projectionRepo = env.AGGREGATE_ACTOR_VERSION_REPO.getByName(
-    Effect.runSync(
-      aggregateActorVersionRepoNameUtils.makeName({
-        systemId: getInstanceSystemId(),
-        aggregateId: 'acc_admitted',
-        aggregateName: 'account',
-        aggregateVersion: 1,
-        actorName: 'viewer',
-        actorVersion: 1,
-        userId: 'reader/../space',
-      }),
-    ),
-  );
-  await projectionRepo.awaitStartup();
-  await runDurableObjectAlarm(projectionRepo);
-  expect(
-    await session.getSnapshot({ args: [{ nodeId: null }], traceContext: null }),
-  ).toMatchObject({
-    result: {
-      _tag: 'Success',
-      success: {
-        aggregateId: 'acc_admitted',
-        aggregateName: 'account',
-        aggregateVersion: 1,
-        sessionName: 'reader',
-        actorName: 'viewer',
-        actorVersion: 1,
-        claims: { aggregateId: 'acc_admitted', userId: 'reader/../space' },
-        aggregateIndex: 0,
-        resources: [],
-      },
-    },
-  });
-  const unavailable = new AggregateApi({
-    systemName: system.name,
-    aggregateName: 'account',
-    aggregateVersion: 2,
-    actorName: 'viewer',
-    actorVersion: 1,
-  });
-  const unavailableAccess = await unavailable.authenticate({
-    aggregateId: 'acc_admitted',
-    credentials: { userId: 'reader/../space' },
-  });
-  const unavailableSession = await unavailableAccess.openSession({
-    sessionName: lock.sessionName,
-    aggregateSessionLock: lock,
-  });
-  expect(
-    await unavailableSession.getSnapshot({
-      args: [{ nodeId: null }],
-      traceContext: null,
-    }),
-  ).toMatchObject({
-    result: {
-      _tag: 'Failure',
-      failure: {
-        code: 'identity-aggregate-unavailable',
-        message: expect.stringContaining(
-          'Refresh the page to load the latest app.',
-        ),
-      },
-    },
-  });
-  expect(
-    await session.getBrowserCommands({
-      args: [{ aggregateVersion: 2, afterAggregateIndex: 0 }],
-      traceContext: null,
-    }),
-  ).toMatchObject({
-    result: {
-      _tag: 'Failure',
-      failure: {
-        code: 'aggregate-version-unavailable',
-        message:
-          'The requested version is not available through this capability',
-      },
-    },
-  });
-  for (const { sessionName, aggregateSessionLock, code } of [
-    {
-      sessionName: 'reader',
-      aggregateSessionLock: makeAggregateSessionLock({
-        ...definition,
-        actorName: 'auditor',
-      }),
-      code: 'actor-capability-mismatch',
-    },
-    {
-      sessionName: 'refused',
-      aggregateSessionLock: { ...lock, sessionName: 'refused' },
-      code: 'aggregate-authorization-failed',
-    },
-  ]) {
-    const refused = await authenticatedActor.openSession({
-      sessionName,
-      aggregateSessionLock,
-    });
-    expect(
-      await refused.getSnapshot({
-        args: [{ nodeId: null }],
-        traceContext: null,
-      }),
-    ).toMatchObject({
-      result: { _tag: 'Failure', failure: { code } },
-    });
-  }
-  expect(snapshotRead).toHaveBeenCalledTimes(1);
-  const projectionKey = {
-    systemId: getInstanceSystemId(),
-    aggregateId: 'acc_admitted',
-    aggregateName: 'account',
-    aggregateVersion: 1,
-    actorName: 'viewer',
-    actorVersion: 1,
-    userId: 'reader/../space',
-  };
-  const claims = { aggregateId: 'acc_admitted', userId: 'reader/../space' };
-  const request = {
-    aggregateId: projectionKey.aggregateId,
-    aggregateName: projectionKey.aggregateName,
-    actorName: projectionKey.actorName,
-    actorVersion: projectionKey.actorVersion,
-    claims,
-    sessionName: 'reader',
-    nodeId: 'node_private',
-  };
-  const projection = env.AGGREGATE_ACTOR_VERSION_REPO.getByName(
-    Effect.runSync(aggregateActorVersionRepoNameUtils.makeName(projectionKey)),
-  );
-  await runInDurableObject(projection, async instance => {
-    expect(
-      (await instance.getSnapshot({ ...request, actorVersion: 2 })).result,
-    ).toMatchObject({
-      _tag: 'Failure',
-      failure: { code: 'projection-state-owner-mismatch' },
-    });
-  });
-  const history = env.AGGREGATE_ACTOR_VERSION_CHAIN.getByName(
-    Effect.runSync(aggregateActorVersionChainNameUtils.makeName(projectionKey)),
-  );
-  expect(
-    (
-      await history.appendExposedCommands({
-        sourceKey: projectionKey,
-        commands: [
-          {
-            id: 'cmd_private_completion',
-            commandName: 'changeAggregateReservation',
-            aggregateIndex: 1,
-            dispositionChainHash: '1'.repeat(64),
-            delta: { upserted: [], deleted: [] },
-            commandResolution: {
-              nodeId: request.nodeId,
-              pushIndex: 1,
-              sessionName: request.sessionName,
-              claims: { ...claims, department: 'finance' },
-              failure: {
-                _tag: 'ZerospinError',
-                code: 'fixture-private-completion',
-                message: 'Private completion',
-                status: null,
-                extra: null,
-              },
-            },
-          },
-        ],
-      })
-    ).result._tag,
-  ).toBe('Success');
-  const recovery = {
-    nodeId: request.nodeId,
-    actorName: request.actorName,
-    actorVersion: request.actorVersion,
-    claims: { ...claims, department: 'finance' },
-    sessionName: request.sessionName,
-    throughAggregateIndex: 1,
-  };
-  expect((await history.getResolvedThrough(recovery)).result).toEqual({
-    _tag: 'Success',
-    success: 1,
-  });
-  expect(
-    (
-      await history.getResolvedThrough({
-        ...recovery,
-        claims: { ...claims, department: 'support' },
-      })
-    ).result,
-  ).toMatchObject({
-    _tag: 'Failure',
-    failure: { code: 'node-recovery-caller-mismatch' },
-  });
-  const replay = {
-    afterAggregateIndex: 0,
-    afterPushIndex: 0,
-    nodeId: request.nodeId,
-    definition: {
-      name: request.sessionName,
-      actorName: recovery.actorName,
-      actorVersion: recovery.actorVersion,
-      claims: recovery.claims,
-      modelNames: [],
-    },
-  };
-  await runInDurableObject(history, async instance => {
-    expect((await instance.getBrowserCommands(replay)).result).toMatchObject({
-      _tag: 'Success',
-      success: {
-        commands: [{ failure: { code: 'fixture-private-completion' } }],
-        pushThrough: 1,
-      },
-    });
-    expect(
-      (await instance.getBrowserCommands({ ...replay, nodeId: 'node_other' }))
-        .result,
-    ).toMatchObject({
-      _tag: 'Success',
-      success: { commands: [{ failure: null }], pushThrough: 0 },
-    });
-  });
-  const socketResponse = await history.fetch(
-    new Request('https://actor.example/observe', {
-      headers: {
-        Upgrade: 'websocket',
-        'x-zerospin-claims': JSON.stringify(claims),
-        'x-zerospin-producer': JSON.stringify('node_socket'),
-        'x-zerospin-aggregate-session-lock': JSON.stringify(lock),
-      },
-    }),
-  );
-  expect(socketResponse.status).toBe(101);
-  const socket = socketResponse.webSocket;
-  if (socket === null) expect.fail('Expected an Actor WebSocket');
-  const frames: (typeof AggregateSocketServerMessageSchema.Type)[] = [];
-  socket.addEventListener('message', event => {
-    frames.push(
-      Schema.decodeUnknownSync(
-        Schema.fromJsonString(AggregateSocketServerMessageSchema),
-      )(event.data, { onExcessProperty: 'error' }),
+    const source = env.AGGREGATE_CHAIN.getByName(
+      `ac_${getInstanceSystemId()}/acc_import/account`,
     );
-  });
-  socket.accept();
-  try {
-    await expect.poll(() => frames.at(-1)?.type).toBe('ready');
-    socket.send(
-      JSON.stringify({
-        type: 'resume',
-        nodeId: 'node_socket',
-        aggregateIndex: 1,
-        dispositionChainHash: '1'.repeat(64),
-        outcomeIndex: 0,
-      }),
-    );
-    await expect
-      .poll(() => frames.at(-1))
-      .toEqual({
-        type: 'replay-complete',
-        aggregateIndex: 1,
-        dispositionChainHash: '1'.repeat(64),
-        outcomeIndex: 0,
-      });
-    socket.send(
-      JSON.stringify({
-        type: 'pushAggregateCommand',
-        command: {
-          commandName: 'changeAggregateReservation',
-          contractVersion: 1,
-          payload: '{}',
-          aggregateId: projectionKey.aggregateId,
-          aggregateName: projectionKey.aggregateName,
-          aggregateVersion: projectionKey.aggregateVersion,
-          kind: 'actor',
-          actorName: projectionKey.actorName,
-          actorVersion: projectionKey.actorVersion,
-          claims: { ...claims, department: 'forged' },
-          nodeId: 'node_socket',
-          sessionName: request.sessionName,
-          pushIndex: 1,
-        },
-      }),
-    );
-    await expect
-      .poll(() => frames.at(-1))
-      .toMatchObject({
-        type: 'aggregateCommandAdmissionFailed',
-        failure: { code: 'aggregate-session-command-identity-mismatch' },
-      });
-  } finally {
-    socket.close(1000, 'Actor check complete');
-  }
-  const spans = batches.flatMap(batch => batch.spans);
-  expect(spans).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({
-        name: 'AggregateApi.authenticate',
-        status: 'ok',
-      }),
-      expect.objectContaining({
-        name: 'AggregateApi.authenticate',
-        status: 'error',
-      }),
-      expect.objectContaining({
-        name: 'AggregateApi.authenticateAggregateClaims',
-      }),
-      expect.objectContaining({
-        name: 'AggregateVersionRepo.authorizeAggregateSession',
-      }),
-    ]),
-  );
-});
-
-it('executes the declared Service read and returns its Aggregate command outcome while the callback still awaits cleanup', async () => {
-  const spec = makeSystemSpec({ system });
-  expect(
-    (await env.SYSTEM_REPO.getByName('system').registerSystemSpec({ spec }))
-      .result._tag,
-  ).toBe('Success');
-  const chain = env.AGGREGATE_CHAIN.getByName(
-    `ac_${getInstanceSystemId()}/acc_count/account`,
-  );
-  const repo = env.AGGREGATE_VERSION_REPO.getByName(
-    `avr_${getInstanceSystemId()}/acc_count/account/1`,
-  );
-  // Preserve the same submitting row that survives a lost admission reply.
-  await runInDurableObject(repo, (_, { storage }) => {
-    storage.sql.exec(
-      'CREATE TRIGGER hold_submission BEFORE DELETE ON externalInvocations BEGIN SELECT RAISE(IGNORE); END',
-    );
-  });
-  try {
-    const result = await chain.executeDirectSystemCommand({
-      command: {
-        kind: 'system',
-        aggregateName: 'account',
-        aggregateId: 'acc_count',
-        aggregateVersion: 1,
-        commandName: 'requestCount',
-        contractVersion: 1,
-        payload: '{}',
-      },
-    });
-    expect(result.result).toMatchObject({
-      _tag: 'Success',
-      success: { result: { _tag: 'Success' } },
-    });
-    const child = (await chain.getAggregateCommand({ aggregateIndex: 2 }))
-      .result;
-    if (
-      child._tag !== 'Success' ||
-      child.success?.kind !== 'system' ||
-      !child.success.externalOrigin
+    async function changeReservation(
+      reservationId: string,
+      action: 'create' | 'update' | 'delete',
+      expiresAt: number,
     ) {
-      throw new Error(
-        'Expected the admitted completeCount command with its external origin',
-      );
-    }
-    expect(child.success).toMatchObject({
-      commandName: 'completeCount',
-      payload: '{"count":0}',
-      outcome: { result: { _tag: 'Success' } },
-    });
-    expect(
-      (await repo.inspectInvocation(child.success.externalOrigin)).result,
-    ).toMatchObject({
-      success: {
-        invocation: {
-          status: 'submitting',
-          submission: {
-            ...child.success.externalOrigin,
-            command: { commandName: 'completeCount' },
-            failure: null,
-          },
-        },
-      },
-    });
-  } finally {
-    await runInDurableObject(repo, (_, { storage }) => {
-      storage.sql.exec('DROP TRIGGER hold_submission');
-    });
-  }
-  await expect(
-    async () =>
-      await env.INSTANCE_ROUTER.getExternalServiceApi(
-        'countReservations',
-        'undeclared',
-      ),
-  ).rejects.toThrow('not granted');
-});
-
-it('denies an owner release without a private Aggregate API grant', async () => {
-  const spec = makeSystemSpec({ system });
-  expect(
-    (await env.SYSTEM_REPO.getByName('system').registerSystemSpec({ spec }))
-      .result._tag,
-  ).toBe('Success');
-  await expect(
-    async () =>
-      await env.INSTANCE_ROUTER.getAggregateApi({
-        aggregateName: 'account',
-        aggregateVersion: 1,
-        aggregateId: 'acc_private',
-      }),
-  ).rejects.toThrow('not granted');
-});
-
-it('reads an Aggregate release through the private Instance router from a Service release', async () => {
-  const spec = makeSystemSpec({ system });
-  expect(
-    getReleaseDependencies(spec, {
-      serviceName: 'reservations',
-      serviceVersion: 1,
-    }),
-  ).toContainEqual({
-    binding: 'read',
-    release: { aggregateName: 'account', aggregateVersion: 1 },
-    method: 'countReservations',
-  });
-  expect(
-    (await env.SYSTEM_REPO.getByName('system').registerSystemSpec({ spec }))
-      .result._tag,
-  ).toBe('Success');
-  using account = await env.INSTANCE_ROUTER.getAggregateApi({
-    aggregateName: 'account',
-    aggregateVersion: 1,
-    aggregateId: 'acc_service_read',
-  });
-  await expect(async () => await account.accountSummary!({})).rejects.toThrow(
-    'does not implement',
-  );
-  expect(await account.countReservations!('all')).toEqual({
-    result: {
-      _tag: 'Success',
-      success: {
-        count: 0,
-        fields: ['findFirst', 'findFirstOrThrow', 'findMany', 'models'],
-      },
-    },
-  });
-});
-
-it('authenticates Service credentials and preserves owner authorization when diagnostic delivery fails', async () => {
-  const spec = makeSystemSpec({ system });
-  expect(
-    (await env.SYSTEM_REPO.getByName('system').registerSystemSpec({ spec }))
-      .result._tag,
-  ).toBe('Success');
-  const batches: ITelemetryBatch[] = [];
-  const telemetry = Effect.runSync(
-    WorkerTelemetry.pipe(Effect.provide(WorkerTelemetryLive)),
-  );
-  vi.spyOn(telemetry, 'emit').mockImplementation(({ batch }) => {
-    batches.push(batch);
-    return Effect.die(new Error('Fixture diagnostic delivery unavailable'));
-  });
-  const actor = system.services.reservations.releases[1].actors.operator;
-  const claims = { userId: 'service reader', department: 'finance' };
-  const lock = makeServiceSessionLock({
-    kind: 'service',
-    serviceName: 'reservations',
-    serviceVersion: 1,
-    actorName: 'operator',
-    actorVersion: 1,
-    sessionName: 'operator',
-    claimsSchema: actor.claimsSchema,
-    contracts: actor.contracts,
-    models: actor.exposedModels,
-    modelNames: Object.keys(actor.exposedModels),
-  });
-  const api = new ServiceApi({
-    systemName: system.name,
-    serviceName: 'reservations',
-    serviceVersion: 1,
-  });
-  const originalSnapshot = ServiceActorVersionRepo.prototype.getSnapshot;
-  const snapshotRead = vi
-    .spyOn(ServiceActorVersionRepo.prototype, 'getSnapshot')
-    .mockImplementation(function (this: ServiceActorVersionRepo, props) {
-      expect(this.key).toEqual({
-        systemId: getInstanceSystemId(),
-        serviceName: 'reservations',
-        serviceVersion: 1,
-        actorName: 'operator',
-        actorVersion: 1,
-        userId: 'service reader',
-      });
-      return originalSnapshot.call(this, props);
-    });
-  const malformed = await api.admit({
-    actorName: 'operator',
-    actorVersion: 1,
-    credentials: { passcode: 2468 },
-  });
-  const refused = await malformed.authorize({
-    sessionName: lock.sessionName,
-    serviceSessionLock: lock,
-  });
-  expect(
-    await refused.getSnapshot({ args: [{ nodeId: null }], traceContext: null }),
-  ).toMatchObject({
-    result: {
-      _tag: 'Failure',
-      failure: { code: 'authentication-credentials-invalid' },
-    },
-  });
-  expect(snapshotRead).not.toHaveBeenCalled();
-  const access = await api.admit({
-    actorName: 'operator',
-    actorVersion: 1,
-    credentials: { passcode: '2468' },
-  });
-  const session = await access.authorize({
-    sessionName: lock.sessionName,
-    serviceSessionLock: lock,
-  });
-  const projectionRepo = env.SERVICE_ACTOR_VERSION_REPO.getByName(
-    Effect.runSync(
-      serviceActorVersionRepoNameUtils.makeName({
-        systemId: getInstanceSystemId(),
-        serviceName: 'reservations',
-        serviceVersion: 1,
-        actorName: 'operator',
-        actorVersion: 1,
-        userId: 'service reader',
-      }),
-    ),
-  );
-  await projectionRepo.awaitStartup();
-  await runDurableObjectAlarm(projectionRepo);
-  expect(
-    await session.getSnapshot({ args: [{ nodeId: null }], traceContext: null }),
-  ).toMatchObject({
-    result: {
-      _tag: 'Success',
-      success: {
-        serviceName: 'reservations',
-        serviceVersion: 1,
-        actorName: 'operator',
-        actorVersion: 1,
-        sessionName: 'operator',
-        claims,
-        serviceIndex: 0,
-        resources: [],
-      },
-    },
-  });
-  for (const { sessionName, serviceSessionLock, code } of [
-    {
-      sessionName: 'operator',
-      serviceSessionLock: { ...lock, actorName: 'auditor', contracts: {} },
-      code: 'service-actor-target-mismatch',
-    },
-    {
-      sessionName: 'refused',
-      serviceSessionLock: { ...lock, sessionName: 'refused' },
-      code: 'service-authorization-failed',
-    },
-  ]) {
-    const refused = await access.authorize({ sessionName, serviceSessionLock });
-    expect(
-      await refused.getSnapshot({
-        args: [{ nodeId: null }],
-        traceContext: null,
-      }),
-    ).toMatchObject({
-      result: { _tag: 'Failure', failure: { code } },
-    });
-  }
-  expect(snapshotRead).toHaveBeenCalledTimes(1);
-  const spans = batches.flatMap(batch => batch.spans);
-  expect(spans).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({ name: 'ServiceApi.admit', status: 'ok' }),
-      expect.objectContaining({ name: 'ServiceApi.admit', status: 'error' }),
-      expect.objectContaining({ name: 'ServiceApi.authenticateServiceClaims' }),
-      expect.objectContaining({
-        name: 'ServiceVersionRepo.authorizeServiceSession',
-      }),
-    ]),
-  );
-});
-
-it('preserves actual authorization command backpressure while normalizing authored copies of its code', async () => {
-  expect(
-    (
-      await env.SYSTEM_REPO.getByName('system').registerSystemSpec({
-        spec: makeSystemSpec({ system }),
-      })
-    ).result._tag,
-  ).toBe('Success');
-  const repo = env.AGGREGATE_VERSION_REPO.getByName(
-    `avr_${getInstanceSystemId()}/acc_authorization_pressure/account/1`,
-  );
-  const original = system.aggregates.account.releases[1];
-  for (const mode of ['framework', 'forged', 'copied'] as const) {
-    const viewer = makeAggregateActorRelease(
-      { name: 'viewer' },
-      {
-        version: 1,
-        db: original.actors.viewer.db,
-        exposedModels: original.actors.viewer.exposedModels,
-        authentication: original.actors.viewer.authentication,
-        selections: {},
-        contracts: {},
-        authorize: ({ executeCommand }) => {
-          if (mode === 'forged') {
-            return Effect.fail(
-              makeZerospinError('aggregate-admission-backlog-full'),
-            );
-          }
-          const execution = executeCommand({
-            commandName: 'changeAggregateReservation',
-            contractVersion: 1,
-            payload: {
-              reservationId: 'arv_authorization',
-              expiresAt: 1_000,
-              action: 'create',
+      expect(
+        (
+          await source.admitDirectSystemCommand({
+            command: {
+              kind: 'system',
+              aggregateId: key.aggregateId,
+              aggregateName: key.aggregateName,
+              aggregateVersion: key.aggregateVersion,
+              commandName: 'changeAggregateReservation',
+              contractVersion: 1,
+              payload: JSON.stringify({ reservationId, action, expiresAt }),
             },
-          });
-          return (
-            mode === 'copied'
-              ? execution.pipe(
-                  Effect.catch(() =>
-                    Effect.fail(
-                      makeZerospinError('aggregate-admission-backlog-full'),
-                    ),
-                  ),
-                )
-              : execution
-          ).pipe(Effect.asVoid);
-        },
-      },
+          })
+        ).result._tag,
+      ).toBe('Success');
+    }
+    for (let index = 1; index <= 65; index++) {
+      await changeReservation(`arv_page${index}`, 'create', 100);
+    }
+    expect((await source.executeCommandsThrough(65)).result._tag).toBe(
+      'Success',
     );
-    const release = makeAggregateRelease(original.definition, {
-      version: 1,
-      models: original.models,
-      api: original.api,
-      actors: { viewer },
-      system: original.system,
-      contracts: { completeCount: original.contracts.completeCount },
-      external: original.external,
+    const actor = env.AGGREGATE_ACTOR_VERSION_REPO.getByName(
+      Effect.runSync(aggregateActorVersionRepoNameUtils.makeName(key)),
+    );
+    await actor.awaitStartup();
+    await runDurableObjectAlarm(actor);
+    const resources = makeDrizzleSchemaFromTable(agentReservationV1.table);
+    const ids: (typeof resources.$inferSelect.id)[] = [
+      'arv_page1',
+      'arv_page2',
+    ];
+    await runInDurableObject(actor, ({ db, schema }) => {
+      const { resourceChangeIndex } = schema;
+      expect(db.select().from(schema.actorEnrollment).get()).toMatchObject({
+        lastIndex: 64,
+      });
+      const staged = db
+        .select()
+        .from(resourceChangeIndex)
+        .where(inArray(resourceChangeIndex.resourceId, ids))
+        .orderBy(resourceChangeIndex.resourceId)
+        .all();
+      expect(
+        staged.map(row => [
+          row.resourceId,
+          JSON.parse(row.pendingResource!).expiresAt,
+        ]),
+      ).toEqual([
+        ['arv_page1', 100],
+        ['arv_page2', 100],
+      ]);
+      expect(db.select().from(resources).all()).toEqual([]);
     });
-    const localSystem = makeSystem({
-      name: system.name,
-      aggregates: { account: { releases: { 1: release } } },
-      services: { reservations: system.services.reservations },
+    await changeReservation('arv_page1', 'update', 200);
+    await changeReservation('arv_page2', 'delete', 0);
+    expect((await source.executeCommandsThrough(67)).result._tag).toBe(
+      'Success',
+    );
+    await runDurableObjectAlarm(actor);
+    expect((await actor.getInitializationStatus()).result).toMatchObject({
+      success: { status: 'ready' },
     });
-    const lock = makeAggregateSessionLock({
+    await runInDurableObject(actor, ({ db, schema }) => {
+      expect(db.select().from(schema.materializationHead).get()).toMatchObject({
+        aggregateIndex: 67,
+      });
+      expect(db.select().from(resources).all()).toHaveLength(64);
+      expect(
+        db
+          .select({ id: resources.id, expiresAt: resources.expiresAt })
+          .from(resources)
+          .where(inArray(resources.id, ids))
+          .all(),
+      ).toEqual([{ id: 'arv_page1', expiresAt: 200 }]);
+    });
+  },
+  20_000,
+);
+
+aggregateTest(
+  'preserves authenticated Aggregate identity and later authorization when diagnostic delivery fails',
+  async () => {
+    const spec = makeSystemSpec({ system });
+    expect(
+      (await env.SYSTEM_REPO.getByName('system').registerSystemSpec({ spec }))
+        .result._tag,
+    ).toBe('Success');
+    const batches: ITelemetryBatch[] = [];
+    const telemetry = Effect.runSync(
+      WorkerTelemetry.pipe(Effect.provide(WorkerTelemetryLive)),
+    );
+    vi.spyOn(telemetry, 'emit').mockImplementation(({ batch }) => {
+      batches.push(batch);
+      return Effect.die(new Error('Fixture diagnostic delivery unavailable'));
+    });
+    const actor = system.aggregates.account.releases[1].actors.viewer;
+    const definition = {
       aggregateName: 'account',
       aggregateVersion: 1,
       actorName: 'viewer',
       actorVersion: 1,
       sessionName: 'reader',
-      claimsSchema: viewer.claimsSchema,
-      models: viewer.exposedModels,
-      modelNames: Object.keys(viewer.exposedModels),
-      contracts: viewer.contracts,
+      claimsSchema: actor.claimsSchema,
+      models: actor.exposedModels,
+      modelNames: Object.keys(actor.exposedModels),
+      contracts: actor.contracts,
+    };
+    const lock = makeAggregateSessionLock(definition);
+    const api = new AggregateApi({
+      systemName: system.name,
+      aggregateName: 'account',
+      aggregateVersion: 1,
+      actorName: 'viewer',
+      actorVersion: 1,
     });
-    const failure = await runInDurableObject(repo, async ({ db, key }) => {
-      const backpressure = makeZerospinError({
-        code: 'aggregate-admission-backlog-full',
-        extra: { retryable: true },
+    const originalSnapshot = AggregateActorVersionRepo.prototype.getSnapshot;
+    const snapshotRead = vi
+      .spyOn(AggregateActorVersionRepo.prototype, 'getSnapshot')
+      .mockImplementation(function (this: AggregateActorVersionRepo, props) {
+        expect(this.key).toEqual({
+          systemId: getInstanceSystemId(),
+          aggregateId: 'acc_admitted',
+          aggregateName: 'account',
+          aggregateVersion: 1,
+          actorName: 'viewer',
+          actorVersion: 1,
+          userId: 'reader/../space',
+        });
+        return originalSnapshot.call(this, props);
       });
-      const exit = await config.managedRuntime.runPromise(
-        authorizeAggregateSession({
-          ...key,
-          db,
+    for (const { credentials, code } of [
+      {
+        credentials: { userId: 'refused' },
+        code: 'aggregate-authentication-failed',
+      },
+      {
+        credentials: { userId: 'mismatched' },
+        code: 'identity-aggregate-id-mismatch',
+      },
+      {
+        credentials: { userId: 'reader', extra: true },
+        code: 'authentication-credentials-invalid',
+      },
+    ]) {
+      const authenticatedActor = await api.authenticate({
+        aggregateId: 'acc_admitted',
+        credentials,
+      });
+      const refused = await authenticatedActor.openSession({
+        sessionName: lock.sessionName,
+        aggregateSessionLock: lock,
+      });
+      const snapshot = await refused.getSnapshot({
+        args: [{ nodeId: null }],
+        traceContext: null,
+      });
+      expect(snapshot).toMatchObject({
+        result: { _tag: 'Failure', failure: { code } },
+      });
+      if (code === 'aggregate-authentication-failed') {
+        const admissionSpan = batches
+          .flatMap(batch => batch.spans)
+          .find(
+            span =>
+              span.name === 'AggregateApi.authenticate' &&
+              span.status === 'error',
+          );
+        expect(admissionSpan?.attributes?.['error.cause']).toContain(
+          'fixture-aggregate-authentication-refused',
+        );
+        if (process.env['ZEROSPIN_PROFILE'] === '1') {
+          expect(
+            JSON.stringify(admissionSpan?.attributes?.['function.exit']),
+          ).toContain('fixture-aggregate-authentication-refused');
+        } else {
+          expect(admissionSpan?.attributes?.['function.exit']).toBeUndefined();
+        }
+        expect(snapshot).not.toHaveProperty('result.failure.cause');
+        expect(JSON.stringify(snapshot.result)).not.toContain(
+          'Fixture diagnostic delivery unavailable',
+        );
+      }
+    }
+    expect(snapshotRead).not.toHaveBeenCalled();
+    const authenticatedActor = await api.authenticate({
+      aggregateId: 'acc_admitted',
+      credentials: { userId: 'reader/../space' },
+    });
+    const session = await authenticatedActor.openSession({
+      sessionName: lock.sessionName,
+      aggregateSessionLock: lock,
+    });
+    const projectionRepo = env.AGGREGATE_ACTOR_VERSION_REPO.getByName(
+      Effect.runSync(
+        aggregateActorVersionRepoNameUtils.makeName({
+          systemId: getInstanceSystemId(),
+          aggregateId: 'acc_admitted',
+          aggregateName: 'account',
+          aggregateVersion: 1,
+          actorName: 'viewer',
+          actorVersion: 1,
+          userId: 'reader/../space',
+        }),
+      ),
+    );
+    await projectionRepo.awaitStartup();
+    await runDurableObjectAlarm(projectionRepo);
+    expect(
+      await session.getSnapshot({
+        args: [{ nodeId: null }],
+        traceContext: null,
+      }),
+    ).toMatchObject({
+      result: {
+        _tag: 'Success',
+        success: {
+          aggregateId: 'acc_admitted',
+          aggregateName: 'account',
+          aggregateVersion: 1,
           sessionName: 'reader',
-          claims: { aggregateId: key.aggregateId, userId: 'one' },
-          aggregateSessionLock: lock,
-          executeSystemAggregateCommand: ({ command }) => {
-            expect(command).not.toHaveProperty('id');
-            return Effect.fail(backpressure);
-          },
-        }).pipe(Effect.provideService(System, localSystem), Effect.exit),
+          actorName: 'viewer',
+          actorVersion: 1,
+          claims: { aggregateId: 'acc_admitted', userId: 'reader/../space' },
+          aggregateIndex: 0,
+          resources: [],
+        },
+      },
+    });
+    const unavailable = new AggregateApi({
+      systemName: system.name,
+      aggregateName: 'account',
+      aggregateVersion: 2,
+      actorName: 'viewer',
+      actorVersion: 1,
+    });
+    const unavailableAccess = await unavailable.authenticate({
+      aggregateId: 'acc_admitted',
+      credentials: { userId: 'reader/../space' },
+    });
+    const unavailableSession = await unavailableAccess.openSession({
+      sessionName: lock.sessionName,
+      aggregateSessionLock: lock,
+    });
+    expect(
+      await unavailableSession.getSnapshot({
+        args: [{ nodeId: null }],
+        traceContext: null,
+      }),
+    ).toMatchObject({
+      result: {
+        _tag: 'Failure',
+        failure: {
+          code: 'identity-aggregate-unavailable',
+          message: expect.stringContaining(
+            'Refresh the page to load the latest app.',
+          ),
+        },
+      },
+    });
+    expect(
+      await session.getBrowserCommands({
+        args: [{ aggregateVersion: 2, afterAggregateIndex: 0 }],
+        traceContext: null,
+      }),
+    ).toMatchObject({
+      result: {
+        _tag: 'Failure',
+        failure: {
+          code: 'aggregate-version-unavailable',
+          message:
+            'The requested version is not available through this capability',
+        },
+      },
+    });
+    for (const { sessionName, aggregateSessionLock, code } of [
+      {
+        sessionName: 'reader',
+        aggregateSessionLock: makeAggregateSessionLock({
+          ...definition,
+          actorName: 'auditor',
+        }),
+        code: 'actor-capability-mismatch',
+      },
+      {
+        sessionName: 'refused',
+        aggregateSessionLock: { ...lock, sessionName: 'refused' },
+        code: 'aggregate-authorization-failed',
+      },
+    ]) {
+      const refused = await authenticatedActor.openSession({
+        sessionName,
+        aggregateSessionLock,
+      });
+      expect(
+        await refused.getSnapshot({
+          args: [{ nodeId: null }],
+          traceContext: null,
+        }),
+      ).toMatchObject({
+        result: { _tag: 'Failure', failure: { code } },
+      });
+    }
+    expect(snapshotRead).toHaveBeenCalledTimes(1);
+    const projectionKey = {
+      systemId: getInstanceSystemId(),
+      aggregateId: 'acc_admitted',
+      aggregateName: 'account',
+      aggregateVersion: 1,
+      actorName: 'viewer',
+      actorVersion: 1,
+      userId: 'reader/../space',
+    };
+    const claims = { aggregateId: 'acc_admitted', userId: 'reader/../space' };
+    const request = {
+      aggregateId: projectionKey.aggregateId,
+      aggregateName: projectionKey.aggregateName,
+      actorName: projectionKey.actorName,
+      actorVersion: projectionKey.actorVersion,
+      claims,
+      sessionName: 'reader',
+      nodeId: 'node_private',
+    };
+    const projection = env.AGGREGATE_ACTOR_VERSION_REPO.getByName(
+      Effect.runSync(
+        aggregateActorVersionRepoNameUtils.makeName(projectionKey),
+      ),
+    );
+    await runInDurableObject(projection, async instance => {
+      expect(
+        (await instance.getSnapshot({ ...request, actorVersion: 2 })).result,
+      ).toMatchObject({
+        _tag: 'Failure',
+        failure: { code: 'projection-state-owner-mismatch' },
+      });
+    });
+    const history = env.AGGREGATE_ACTOR_VERSION_CHAIN.getByName(
+      Effect.runSync(
+        aggregateActorVersionChainNameUtils.makeName(projectionKey),
+      ),
+    );
+    expect(
+      (
+        await history.appendExposedCommands({
+          sourceKey: projectionKey,
+          commands: [
+            {
+              id: 'cmd_private_completion',
+              commandName: 'changeAggregateReservation',
+              aggregateIndex: 1,
+              dispositionChainHash: '1'.repeat(64),
+              delta: { upserted: [], deleted: [] },
+              commandResolution: {
+                nodeId: request.nodeId,
+                pushIndex: 1,
+                sessionName: request.sessionName,
+                claims: { ...claims, department: 'finance' },
+                failure: {
+                  _tag: 'ZerospinError',
+                  code: 'fixture-private-completion',
+                  message: 'Private completion',
+                  status: null,
+                  extra: null,
+                },
+              },
+            },
+          ],
+        })
+      ).result._tag,
+    ).toBe('Success');
+    const recovery = {
+      nodeId: request.nodeId,
+      actorName: request.actorName,
+      actorVersion: request.actorVersion,
+      claims: { ...claims, department: 'finance' },
+      sessionName: request.sessionName,
+      throughAggregateIndex: 1,
+    };
+    expect((await history.getResolvedThrough(recovery)).result).toEqual({
+      _tag: 'Success',
+      success: 1,
+    });
+    expect(
+      (
+        await history.getResolvedThrough({
+          ...recovery,
+          claims: { ...claims, department: 'support' },
+        })
+      ).result,
+    ).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'node-recovery-caller-mismatch' },
+    });
+    const replay = {
+      afterAggregateIndex: 0,
+      afterPushIndex: 0,
+      nodeId: request.nodeId,
+      definition: {
+        name: request.sessionName,
+        actorName: recovery.actorName,
+        actorVersion: recovery.actorVersion,
+        claims: recovery.claims,
+        modelNames: [],
+      },
+    };
+    await runInDurableObject(history, async instance => {
+      expect((await instance.getBrowserCommands(replay)).result).toMatchObject({
+        _tag: 'Success',
+        success: {
+          commands: [{ failure: { code: 'fixture-private-completion' } }],
+          pushThrough: 1,
+        },
+      });
+      expect(
+        (await instance.getBrowserCommands({ ...replay, nodeId: 'node_other' }))
+          .result,
+      ).toMatchObject({
+        _tag: 'Success',
+        success: { commands: [{ failure: null }], pushThrough: 0 },
+      });
+    });
+    const socketResponse = await history.fetch(
+      new Request('https://actor.example/observe', {
+        headers: {
+          Upgrade: 'websocket',
+          'x-zerospin-claims': JSON.stringify(claims),
+          'x-zerospin-producer': JSON.stringify('node_socket'),
+          'x-zerospin-aggregate-session-lock': JSON.stringify(lock),
+        },
+      }),
+    );
+    expect(socketResponse.status).toBe(101);
+    const socket = socketResponse.webSocket;
+    if (socket === null) expect.fail('Expected an Actor WebSocket');
+    const frames: (typeof AggregateSocketServerMessageSchema.Type)[] = [];
+    socket.addEventListener('message', event => {
+      frames.push(
+        Schema.decodeUnknownSync(
+          Schema.fromJsonString(AggregateSocketServerMessageSchema),
+        )(event.data, { onExcessProperty: 'error' }),
       );
-      if (exit._tag !== 'Failure') {
-        expect.fail('Expected authorization rejection');
+    });
+    socket.accept();
+    try {
+      await expect.poll(() => frames.at(-1)?.type).toBe('ready');
+      socket.send(
+        JSON.stringify({
+          type: 'resume',
+          nodeId: 'node_socket',
+          aggregateIndex: 1,
+          dispositionChainHash: '1'.repeat(64),
+          outcomeIndex: 0,
+        }),
+      );
+      await expect
+        .poll(() => frames.at(-1))
+        .toEqual({
+          type: 'replay-complete',
+          aggregateIndex: 1,
+          dispositionChainHash: '1'.repeat(64),
+          outcomeIndex: 0,
+        });
+      socket.send(
+        JSON.stringify({
+          type: 'pushAggregateCommand',
+          command: {
+            commandName: 'changeAggregateReservation',
+            contractVersion: 1,
+            payload: '{}',
+            aggregateId: projectionKey.aggregateId,
+            aggregateName: projectionKey.aggregateName,
+            aggregateVersion: projectionKey.aggregateVersion,
+            kind: 'actor',
+            actorName: projectionKey.actorName,
+            actorVersion: projectionKey.actorVersion,
+            claims: { ...claims, department: 'forged' },
+            nodeId: 'node_socket',
+            sessionName: request.sessionName,
+            pushIndex: 1,
+          },
+        }),
+      );
+      await expect
+        .poll(() => frames.at(-1))
+        .toMatchObject({
+          type: 'aggregateCommandAdmissionFailed',
+          failure: { code: 'aggregate-session-command-identity-mismatch' },
+        });
+    } finally {
+      socket.close(1000, 'Actor check complete');
+    }
+    const spans = batches.flatMap(batch => batch.spans);
+    expect(spans).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          name: 'AggregateApi.authenticate',
+          status: 'ok',
+        }),
+        expect.objectContaining({
+          name: 'AggregateApi.authenticate',
+          status: 'error',
+        }),
+        expect.objectContaining({
+          name: 'AggregateApi.authenticateAggregateClaims',
+        }),
+        expect.objectContaining({
+          name: 'AggregateVersionRepo.authorizeAggregateSession',
+        }),
+      ]),
+    );
+  },
+);
+
+aggregateTest(
+  'executes the declared Service read and returns its Aggregate command outcome while the callback still awaits cleanup',
+  async () => {
+    const spec = makeSystemSpec({ system });
+    expect(
+      (await env.SYSTEM_REPO.getByName('system').registerSystemSpec({ spec }))
+        .result._tag,
+    ).toBe('Success');
+    const chain = env.AGGREGATE_CHAIN.getByName(
+      `ac_${getInstanceSystemId()}/acc_count/account`,
+    );
+    const repo = env.AGGREGATE_VERSION_REPO.getByName(
+      `avr_${getInstanceSystemId()}/acc_count/account/1`,
+    );
+    // Preserve the same submitting row that survives a lost admission reply.
+    await runInDurableObject(repo, (_, { storage }) => {
+      storage.sql.exec(
+        'CREATE TRIGGER hold_submission BEFORE DELETE ON externalInvocations BEGIN SELECT RAISE(IGNORE); END',
+      );
+    });
+    try {
+      const result = await chain.executeDirectSystemCommand({
+        command: {
+          kind: 'system',
+          aggregateName: 'account',
+          aggregateId: 'acc_count',
+          aggregateVersion: 1,
+          commandName: 'requestCount',
+          contractVersion: 1,
+          payload: '{}',
+        },
+      });
+      expect(result.result).toMatchObject({
+        _tag: 'Success',
+        success: { result: { _tag: 'Success' } },
+      });
+      const child = (await chain.getAggregateCommand({ aggregateIndex: 2 }))
+        .result;
+      if (
+        child._tag !== 'Success' ||
+        child.success?.kind !== 'system' ||
+        !child.success.externalOrigin
+      ) {
+        throw new Error(
+          'Expected the admitted completeCount command with its external origin',
+        );
       }
-      const reason = exit.cause.reasons[0];
-      if (reason === undefined || !Cause.isFailReason(reason)) {
-        expect.fail('Expected one typed authorization failure');
-      }
-      const error = reason.error;
-      return {
+      expect(child.success).toMatchObject({
+        commandName: 'completeCount',
+        payload: '{"count":0}',
+        outcome: { result: { _tag: 'Success' } },
+      });
+      expect(
+        (await repo.inspectInvocation(child.success.externalOrigin)).result,
+      ).toMatchObject({
+        success: {
+          invocation: {
+            status: 'submitting',
+            submission: {
+              ...child.success.externalOrigin,
+              command: { commandName: 'completeCount' },
+              failure: null,
+            },
+          },
+        },
+      });
+    } finally {
+      await runInDurableObject(repo, (_, { storage }) => {
+        storage.sql.exec('DROP TRIGGER hold_submission');
+      });
+    }
+    await expect(
+      async () =>
+        await env.INSTANCE_ROUTER.getExternalServiceApi(
+          'countReservations',
+          'undeclared',
+        ),
+    ).rejects.toThrow('not granted');
+  },
+);
+
+aggregateTest(
+  'denies an owner release without a private Aggregate API grant',
+  async () => {
+    const spec = makeSystemSpec({ system });
+    expect(
+      (await env.SYSTEM_REPO.getByName('system').registerSystemSpec({ spec }))
+        .result._tag,
+    ).toBe('Success');
+    await expect(
+      async () =>
+        await env.INSTANCE_ROUTER.getAggregateApi({
+          aggregateName: 'account',
+          aggregateVersion: 1,
+          aggregateId: 'acc_private',
+        }),
+    ).rejects.toThrow('not granted');
+  },
+);
+
+serviceTest(
+  'reads an Aggregate release through the private Instance router from a Service release',
+  async () => {
+    const spec = makeSystemSpec({ system });
+    expect(
+      getReleaseDependencies(spec, {
+        serviceName: 'reservations',
+        serviceVersion: 1,
+      }),
+    ).toContainEqual({
+      binding: 'read',
+      release: { aggregateName: 'account', aggregateVersion: 1 },
+      method: 'countReservations',
+    });
+    expect(
+      (await env.SYSTEM_REPO.getByName('system').registerSystemSpec({ spec }))
+        .result._tag,
+    ).toBe('Success');
+    using account = await env.INSTANCE_ROUTER.getAggregateApi({
+      aggregateName: 'account',
+      aggregateVersion: 1,
+      aggregateId: 'acc_service_read',
+    });
+    await expect(async () => await account.accountSummary!({})).rejects.toThrow(
+      'does not implement',
+    );
+    expect(await account.countReservations!('all')).toEqual({
+      result: {
+        _tag: 'Success',
+        success: {
+          count: 0,
+          fields: ['findFirst', 'findFirstOrThrow', 'findMany', 'models'],
+        },
+      },
+    });
+  },
+);
+
+serviceTest(
+  'authenticates Service credentials and preserves owner authorization when diagnostic delivery fails',
+  async () => {
+    const spec = makeSystemSpec({ system });
+    expect(
+      (await env.SYSTEM_REPO.getByName('system').registerSystemSpec({ spec }))
+        .result._tag,
+    ).toBe('Success');
+    const batches: ITelemetryBatch[] = [];
+    const telemetry = Effect.runSync(
+      WorkerTelemetry.pipe(Effect.provide(WorkerTelemetryLive)),
+    );
+    vi.spyOn(telemetry, 'emit').mockImplementation(({ batch }) => {
+      batches.push(batch);
+      return Effect.die(new Error('Fixture diagnostic delivery unavailable'));
+    });
+    const actor = system.services.reservations.releases[1].actors.operator;
+    const claims = { userId: 'service reader', department: 'finance' };
+    const lock = makeServiceSessionLock({
+      kind: 'service',
+      serviceName: 'reservations',
+      serviceVersion: 1,
+      actorName: 'operator',
+      actorVersion: 1,
+      sessionName: 'operator',
+      claimsSchema: actor.claimsSchema,
+      contracts: actor.contracts,
+      models: actor.exposedModels,
+      modelNames: Object.keys(actor.exposedModels),
+    });
+    const api = new ServiceApi({
+      systemName: system.name,
+      serviceName: 'reservations',
+      serviceVersion: 1,
+    });
+    const originalSnapshot = ServiceActorVersionRepo.prototype.getSnapshot;
+    const snapshotRead = vi
+      .spyOn(ServiceActorVersionRepo.prototype, 'getSnapshot')
+      .mockImplementation(function (this: ServiceActorVersionRepo, props) {
+        expect(this.key).toEqual({
+          systemId: getInstanceSystemId(),
+          serviceName: 'reservations',
+          serviceVersion: 1,
+          actorName: 'operator',
+          actorVersion: 1,
+          userId: 'service reader',
+        });
+        return originalSnapshot.call(this, props);
+      });
+    const malformed = await api.admit({
+      actorName: 'operator',
+      actorVersion: 1,
+      credentials: { passcode: 2468 },
+    });
+    const refused = await malformed.authorize({
+      sessionName: lock.sessionName,
+      serviceSessionLock: lock,
+    });
+    expect(
+      await refused.getSnapshot({
+        args: [{ nodeId: null }],
+        traceContext: null,
+      }),
+    ).toMatchObject({
+      result: {
+        _tag: 'Failure',
+        failure: { code: 'authentication-credentials-invalid' },
+      },
+    });
+    expect(snapshotRead).not.toHaveBeenCalled();
+    const access = await api.admit({
+      actorName: 'operator',
+      actorVersion: 1,
+      credentials: { passcode: '2468' },
+    });
+    const session = await access.authorize({
+      sessionName: lock.sessionName,
+      serviceSessionLock: lock,
+    });
+    const projectionRepo = env.SERVICE_ACTOR_VERSION_REPO.getByName(
+      Effect.runSync(
+        serviceActorVersionRepoNameUtils.makeName({
+          systemId: getInstanceSystemId(),
+          serviceName: 'reservations',
+          serviceVersion: 1,
+          actorName: 'operator',
+          actorVersion: 1,
+          userId: 'service reader',
+        }),
+      ),
+    );
+    await projectionRepo.awaitStartup();
+    await runDurableObjectAlarm(projectionRepo);
+    expect(
+      await session.getSnapshot({
+        args: [{ nodeId: null }],
+        traceContext: null,
+      }),
+    ).toMatchObject({
+      result: {
+        _tag: 'Success',
+        success: {
+          serviceName: 'reservations',
+          serviceVersion: 1,
+          actorName: 'operator',
+          actorVersion: 1,
+          sessionName: 'operator',
+          claims,
+          serviceIndex: 0,
+          resources: [],
+        },
+      },
+    });
+    for (const { sessionName, serviceSessionLock, code } of [
+      {
+        sessionName: 'operator',
+        serviceSessionLock: { ...lock, actorName: 'auditor', contracts: {} },
+        code: 'service-actor-target-mismatch',
+      },
+      {
+        sessionName: 'refused',
+        serviceSessionLock: { ...lock, sessionName: 'refused' },
+        code: 'service-authorization-failed',
+      },
+    ]) {
+      const refused = await access.authorize({
+        sessionName,
+        serviceSessionLock,
+      });
+      expect(
+        await refused.getSnapshot({
+          args: [{ nodeId: null }],
+          traceContext: null,
+        }),
+      ).toMatchObject({
+        result: { _tag: 'Failure', failure: { code } },
+      });
+    }
+    expect(snapshotRead).toHaveBeenCalledTimes(1);
+    const spans = batches.flatMap(batch => batch.spans);
+    expect(spans).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: 'ServiceApi.admit', status: 'ok' }),
+        expect.objectContaining({ name: 'ServiceApi.admit', status: 'error' }),
+        expect.objectContaining({
+          name: 'ServiceApi.authenticateServiceClaims',
+        }),
+        expect.objectContaining({
+          name: 'ServiceVersionRepo.authorizeServiceSession',
+        }),
+      ]),
+    );
+  },
+);
+
+aggregateTest(
+  'preserves actual authorization command backpressure while normalizing authored copies of its code',
+  async () => {
+    expect(
+      (
+        await env.SYSTEM_REPO.getByName('system').registerSystemSpec({
+          spec: makeSystemSpec({ system }),
+        })
+      ).result._tag,
+    ).toBe('Success');
+    const repo = env.AGGREGATE_VERSION_REPO.getByName(
+      `avr_${getInstanceSystemId()}/acc_authorization_pressure/account/1`,
+    );
+    const original = system.aggregates.account.releases[1];
+    for (const mode of ['framework', 'forged', 'copied'] as const) {
+      const viewer = makeAggregateActorRelease(
+        { name: 'viewer' },
+        {
+          version: 1,
+          db: original.actors.viewer.db,
+          exposedModels: original.actors.viewer.exposedModels,
+          authentication: original.actors.viewer.authentication,
+          selections: {},
+          contracts: {},
+          authorize: ({ executeCommand }) => {
+            if (mode === 'forged') {
+              return Effect.fail(
+                makeZerospinError('aggregate-admission-backlog-full'),
+              );
+            }
+            const execution = executeCommand({
+              commandName: 'changeAggregateReservation',
+              contractVersion: 1,
+              payload: {
+                reservationId: 'arv_authorization',
+                expiresAt: 1_000,
+                action: 'create',
+              },
+            });
+            return (
+              mode === 'copied'
+                ? execution.pipe(
+                    Effect.catch(() =>
+                      Effect.fail(
+                        makeZerospinError('aggregate-admission-backlog-full'),
+                      ),
+                    ),
+                  )
+                : execution
+            ).pipe(Effect.asVoid);
+          },
+        },
+      );
+      const release = makeAggregateRelease(original.definition, {
+        version: 1,
+        models: original.models,
+        api: original.api,
+        actors: { viewer },
+        system: original.system,
+        contracts: { completeCount: original.contracts.completeCount },
+        external: original.external,
+      });
+      const localSystem = makeSystem({
+        name: system.name,
+        aggregates: { account: { releases: { 1: release } } },
+        services: { reservations: system.services.reservations },
+      });
+      const lock = makeAggregateSessionLock({
+        aggregateName: 'account',
+        aggregateVersion: 1,
+        actorName: 'viewer',
+        actorVersion: 1,
+        sessionName: 'reader',
+        claimsSchema: viewer.claimsSchema,
+        models: viewer.exposedModels,
+        modelNames: Object.keys(viewer.exposedModels),
+        contracts: viewer.contracts,
+      });
+      const failure = await runInDurableObject(repo, async ({ db, key }) => {
+        const backpressure = makeZerospinError({
+          code: 'aggregate-admission-backlog-full',
+          extra: { retryable: true },
+        });
+        const exit = await config.managedRuntime.runPromise(
+          authorizeAggregateSession({
+            ...key,
+            db,
+            sessionName: 'reader',
+            claims: { aggregateId: key.aggregateId, userId: 'one' },
+            aggregateSessionLock: lock,
+            executeSystemAggregateCommand: ({ command }) => {
+              expect(command).not.toHaveProperty('id');
+              return Effect.fail(backpressure);
+            },
+          }).pipe(Effect.provideService(System, localSystem), Effect.exit),
+        );
+        if (exit._tag !== 'Failure') {
+          expect.fail('Expected authorization rejection');
+        }
+        const reason = exit.cause.reasons[0];
+        if (reason === undefined || !Cause.isFailReason(reason)) {
+          expect.fail('Expected one typed authorization failure');
+        }
+        const error = reason.error;
+        return {
+          code:
+            typeof error === 'object' && error !== null && 'code' in error
+              ? error.code
+              : null,
+          sameFailure: error === backpressure,
+        };
+      });
+      expect(failure).toEqual({
         code:
-          typeof error === 'object' && error !== null && 'code' in error
-            ? error.code
-            : null,
-        sameFailure: error === backpressure,
-      };
-    });
-    expect(failure).toEqual({
-      code:
-        mode === 'framework'
-          ? 'aggregate-admission-backlog-full'
-          : 'aggregate-authorization-failed',
-      sameFailure: mode === 'framework',
-    });
-  }
-});
+          mode === 'framework'
+            ? 'aggregate-admission-backlog-full'
+            : 'aggregate-authorization-failed',
+        sameFailure: mode === 'framework',
+      });
+    }
+  },
+);

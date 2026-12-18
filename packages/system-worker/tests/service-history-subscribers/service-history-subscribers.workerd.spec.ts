@@ -11,7 +11,7 @@ import {
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, vi } from 'vitest';
 
 import { ServiceActorVersionChain } from '../../src/ServiceActorVersionChain/ServiceActorVersionChain.ts';
 import { ServiceActorVersionRepo } from '../../src/ServiceActorVersionRepo/ServiceActorVersionRepo.ts';
@@ -23,8 +23,12 @@ import {
 import { EvaluatedServiceCommandSchema } from '../../src/ServiceVersionChain/evaluatedServiceCommand.ts';
 import { requireAuthoredWorkerConfig } from '../../src/workerConfiguration/workerConfiguration.ts';
 import { reservationV1 as reservation } from '../declarations/models/reservationV1.ts';
+import { testIn } from '../workerdProject.ts';
 
 import { system } from './system.ts';
+
+const it = testIn('service-history-subscribers');
+const testV2 = testIn('service-history-subscribers-v2');
 
 const sourceKey = {
   systemId: getInstanceSystemId(),
@@ -214,39 +218,43 @@ it('keeps Actor names, users and release versions in separate resource views wit
   ).toEqual(subscribers);
 });
 
-it('materializes a separate release view without the prior Actor private resolution', async () => {
-  const parallelHistory = env.SERVICE_VERSION_CHAIN.getByName(
-    `svc_${getInstanceSystemId()}/reservations/2`,
-  );
-  expect(
-    (await parallelHistory.appendEvaluatedCommands({ commands: [command] }))
-      .result._tag,
-  ).toBe('Success');
-  const parallelName = Effect.runSync(
-    serviceActorVersionRepoNameUtils.makeName(parallelKey),
-  );
-  const parallelActor = env.SERVICE_ACTOR_VERSION_REPO.getByName(parallelName);
-  expect((await parallelActor.awaitStartup()).result._tag).toBe('Success');
-  await runDurableObjectAlarm(parallelActor);
-  await runInDurableObject(parallelHistory, instance =>
-    requireAuthoredWorkerConfig().managedRuntime.runPromise(
-      instance.actorVersionRepoFanout.drain(),
-    ),
-  );
-  expect(
-    await runInDurableObject(parallelActor, ({ db, schema, key }) => ({
-      key,
-      resources: db.select().from(resources).all(),
-      head: db.select().from(schema.materializationHead).all(),
-      outbox: db.select().from(schema.exposedCommandOutbox).all(),
-    })),
-  ).toMatchObject({
-    key: parallelKey,
-    resources: expectedResources,
-    head: [{ serviceIndex: 1 }],
-    outbox: [{ commandResolution: null }],
-  });
-});
+testV2(
+  'materializes a separate release view without the prior Actor private resolution',
+  async () => {
+    const parallelHistory = env.SERVICE_VERSION_CHAIN.getByName(
+      `svc_${getInstanceSystemId()}/reservations/2`,
+    );
+    expect(
+      (await parallelHistory.appendEvaluatedCommands({ commands: [command] }))
+        .result._tag,
+    ).toBe('Success');
+    const parallelName = Effect.runSync(
+      serviceActorVersionRepoNameUtils.makeName(parallelKey),
+    );
+    const parallelActor =
+      env.SERVICE_ACTOR_VERSION_REPO.getByName(parallelName);
+    expect((await parallelActor.awaitStartup()).result._tag).toBe('Success');
+    await runDurableObjectAlarm(parallelActor);
+    await runInDurableObject(parallelHistory, instance =>
+      requireAuthoredWorkerConfig().managedRuntime.runPromise(
+        instance.actorVersionRepoFanout.drain(),
+      ),
+    );
+    expect(
+      await runInDurableObject(parallelActor, ({ db, schema, key }) => ({
+        key,
+        resources: db.select().from(resources).all(),
+        head: db.select().from(schema.materializationHead).all(),
+        outbox: db.select().from(schema.exposedCommandOutbox).all(),
+      })),
+    ).toMatchObject({
+      key: parallelKey,
+      resources: expectedResources,
+      head: [{ serviceIndex: 1 }],
+      outbox: [{ commandResolution: null }],
+    });
+  },
+);
 
 it('rejects invalid enrollment and receiver keys before changing membership or materialization', async () => {
   const history = env.SERVICE_VERSION_CHAIN.getByName(
@@ -461,16 +469,19 @@ it('retains the original subscriber and checkpoint while receiving code or defin
   });
 });
 
-it('starts future release projections without prior release state', async () => {
-  const parallel = env.SERVICE_ACTOR_VERSION_REPO.getByName(
-    Effect.runSync(serviceActorVersionRepoNameUtils.makeName(parallelKey)),
-  );
-  expect((await parallel.awaitStartup()).result._tag).toBe('Success');
-  await runDurableObjectAlarm(parallel);
-  expect(
-    await runInDurableObject(parallel, ({ db, schema }) => ({
-      resources: db.select().from(resources).all(),
-      head: db.select().from(schema.materializationHead).all(),
-    })),
-  ).toMatchObject({ resources: [], head: [{ serviceIndex: 0 }] });
-});
+testV2(
+  'starts future release projections without prior release state',
+  async () => {
+    const parallel = env.SERVICE_ACTOR_VERSION_REPO.getByName(
+      Effect.runSync(serviceActorVersionRepoNameUtils.makeName(parallelKey)),
+    );
+    expect((await parallel.awaitStartup()).result._tag).toBe('Success');
+    await runDurableObjectAlarm(parallel);
+    expect(
+      await runInDurableObject(parallel, ({ db, schema }) => ({
+        resources: db.select().from(resources).all(),
+        head: db.select().from(schema.materializationHead).all(),
+      })),
+    ).toMatchObject({ resources: [], head: [{ serviceIndex: 0 }] });
+  },
+);

@@ -14,15 +14,19 @@ import { evictDurableObject, reset, runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import * as Clock from 'effect/Clock';
 import * as Effect from 'effect/Effect';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, vi } from 'vitest';
 
 import type { IServiceCommandOccurrence } from '../../src/ServiceChain/types.ts';
 import type { ServiceVersionChain } from '../../src/ServiceVersionChain/ServiceVersionChain.ts';
 import { requireAuthoredWorkerConfig } from '../../src/workerConfiguration/workerConfiguration.ts';
 import { reservationV1 as reservation } from '../declarations/models/reservationV1.ts';
+import { testIn } from '../workerdProject.ts';
 
 import { evaluationTimes, resetEvaluationTimes } from './observeTimeV2.ts';
 import { system } from './system.ts';
+
+const it = testIn('service-time');
+const testReplayClock = testIn('service-time-replay-clock');
 
 declare global {
   namespace Cloudflare {
@@ -200,7 +204,7 @@ it('replays expired reservations at their original time while queries and new co
   expect(await readReplayedRows()).toEqual(committed);
 }, 20_000);
 
-it.each(['original', 'replay'] as const)(
+testReplayClock.each(['original', 'replay'] as const)(
   'freezes Service evaluation at finalizedAt during %s evaluation',
   async mode => {
     const systemRepo = env.SYSTEM_REPO.getByName('system');

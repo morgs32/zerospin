@@ -33,7 +33,7 @@ import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Fiber from 'effect/Fiber';
 import * as Schema from 'effect/Schema';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, vi } from 'vitest';
 
 import type { AggregateChain } from '../../src/AggregateChain/AggregateChain.ts';
 import { aggregateVersionChainNameUtils } from '../../src/AggregateVersionChain/aggregateVersionChainName.ts';
@@ -79,9 +79,14 @@ import { aggregateExpiryV2 } from '../agent-node-aggregate/aggregateExpiryV2.ts'
 import { serviceExpiryV2 } from '../agent-node-service/serviceExpiryV2.ts';
 import { reservationV1 } from '../declarations/models/reservationV1.ts';
 import { agentReservationsV1 } from '../declarations/services/agentReservationsV1.ts';
+import { testIn } from '../workerdProject.ts';
 
 import './retireRelease.ts';
 import config, { system } from './system.ts';
+
+const it = testIn('repo-lifecycle');
+const aggregateTest = testIn('repo-lifecycle-aggregate');
+const serviceTest = testIn('repo-lifecycle-service');
 
 it('admits the hosted release at its exact Repo address and fences a removed Agent', async () => {
   const serviceName = 'agent-reservations';
@@ -758,60 +763,69 @@ it('prints complete escaping invocation failures without changing their values',
   ).rejects.toBe(failure);
 });
 
-it('prints the final synchronous AggregateVersionRepo construction failure before rethrowing', async () => {
-  const systemId = getInstanceSystemId();
-  const systemRepo = env.SYSTEM_REPO.getByName('system');
-  expect(
-    (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
-      .result._tag,
-  ).toBe('Success');
-  const chain = env.AGGREGATE_VERSION_CHAIN.getByName(
-    Effect.runSync(
-      aggregateVersionChainNameUtils.makeName({
-        systemId,
-        aggregateId: 'acc_construction',
-        aggregateName: 'account',
-        aggregateVersion: 1,
-      }),
-    ),
-  );
-  const output = vi.spyOn(console, 'error').mockImplementation(() => {});
-  await runInDurableObject(chain, (_chain, state) => {
-    expect(() => new AggregateVersionRepo(state, env)).toThrow();
-    expect(output.mock.calls.map(([message]) => message).join('\n')).toContain(
-      '[zerospin] AGGREGATE_VERSION_REPO.initialize',
+aggregateTest(
+  'prints the final synchronous AggregateVersionRepo construction failure before rethrowing',
+  async () => {
+    const systemId = getInstanceSystemId();
+    const systemRepo = env.SYSTEM_REPO.getByName('system');
+    expect(
+      (
+        await systemRepo.registerSystemSpec({
+          spec: makeSystemSpec({ system }),
+        })
+      ).result._tag,
+    ).toBe('Success');
+    const chain = env.AGGREGATE_VERSION_CHAIN.getByName(
+      Effect.runSync(
+        aggregateVersionChainNameUtils.makeName({
+          systemId,
+          aggregateId: 'acc_construction',
+          aggregateName: 'account',
+          aggregateVersion: 1,
+        }),
+      ),
     );
-    expect(output.mock.calls.map(([message]) => message).join('\n')).toContain(
-      getInstanceSystemId(),
-    );
+    const output = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await runInDurableObject(chain, (_chain, state) => {
+      expect(() => new AggregateVersionRepo(state, env)).toThrow();
+      expect(
+        output.mock.calls.map(([message]) => message).join('\n'),
+      ).toContain('[zerospin] AGGREGATE_VERSION_REPO.initialize');
+      expect(
+        output.mock.calls.map(([message]) => message).join('\n'),
+      ).toContain(getInstanceSystemId());
 
-    output.mockClear();
-    const SuspendedRepo = makeMigratableDORepo(DurableObject<Cloudflare.Env>, {
-      namespaceBinding: 'AGGREGATE_VERSION_REPO',
-      managedRuntime: config.managedRuntime,
-      runInvocation: runWorkerInvocation,
-      encodeRpcOutcome: makeWorkerRpcEnvelope,
-      migratableDORepoConfig: {
-        nameUtils: {
-          ...aggregateVersionRepoNameUtils,
-          parseName: () =>
-            Effect.never.pipe(
-              Effect.ensuring(
-                Effect.die(new Error('initialization cleanup failed')),
-              ),
-            ),
+      output.mockClear();
+      const SuspendedRepo = makeMigratableDORepo(
+        DurableObject<Cloudflare.Env>,
+        {
+          namespaceBinding: 'AGGREGATE_VERSION_REPO',
+          managedRuntime: config.managedRuntime,
+          runInvocation: runWorkerInvocation,
+          encodeRpcOutcome: makeWorkerRpcEnvelope,
+          migratableDORepoConfig: {
+            nameUtils: {
+              ...aggregateVersionRepoNameUtils,
+              parseName: () =>
+                Effect.never.pipe(
+                  Effect.ensuring(
+                    Effect.die(new Error('initialization cleanup failed')),
+                  ),
+                ),
+            },
+            dbConfig: () => Effect.succeed(systemRepoDbConfig),
+            bootstrap: null,
+            migrations: [],
+          },
         },
-        dbConfig: () => Effect.succeed(systemRepoDbConfig),
-        bootstrap: null,
-        migrations: [],
-      },
+      );
+      expect(() => new SuspendedRepo(state, env)).toThrow();
+      expect(
+        output.mock.calls.map(([message]) => message).join('\n'),
+      ).toContain('initialization cleanup failed');
     });
-    expect(() => new SuspendedRepo(state, env)).toThrow();
-    expect(output.mock.calls.map(([message]) => message).join('\n')).toContain(
-      'initialization cleanup failed',
-    );
-  });
-});
+  },
+);
 
 it('hands native Errors to the Durable Object activation gate', async () => {
   const output = vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -1054,86 +1068,92 @@ it('requires an idle Chain inspection to release a Chain registration', async ()
   expect(inspect).toHaveBeenCalledTimes(1);
 });
 
-it('dispatches the PartyServer Actor alarm once after schema and activation', async () => {
-  const systemRepo = env.SYSTEM_REPO.getByName('system');
-  expect(
-    (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
-      .result._tag,
-  ).toBe('Success');
+serviceTest(
+  'dispatches the PartyServer Actor alarm once after schema and activation',
+  async () => {
+    const systemRepo = env.SYSTEM_REPO.getByName('system');
+    expect(
+      (
+        await systemRepo.registerSystemSpec({
+          spec: makeSystemSpec({ system }),
+        })
+      ).result._tag,
+    ).toBe('Success');
 
-  const partyEvents: string[] = [];
-  const partyActivation = ServiceActorVersionChain.prototype.onRepoStartup;
-  vi.spyOn(
-    ServiceActorVersionChain.prototype,
-    'onRepoStartup',
-  ).mockImplementation(function (this: ServiceActorVersionChain) {
-    return Effect.sync(() => {
-      expect(this.db.select().from(this.schema.connectionLocks).all()).toEqual(
-        [],
-      );
-      partyEvents.push('activation');
-    }).pipe(Effect.andThen(partyActivation.call(this)));
-  });
-  const partyStart = ServiceActorVersionChain.prototype.onStart;
-  vi.spyOn(ServiceActorVersionChain.prototype, 'onStart').mockImplementation(
-    function (this: ServiceActorVersionChain, props) {
-      expect(partyEvents).toEqual(['activation']);
-      partyEvents.push('start');
-      return partyStart.call(this, props);
-    },
-  );
-  const partyAlarm = ServiceActorVersionChain.prototype.onAlarm;
-  vi.spyOn(ServiceActorVersionChain.prototype, 'onAlarm').mockImplementation(
-    async function (this: ServiceActorVersionChain) {
-      expect(partyEvents).toEqual(['activation', 'start']);
-      partyEvents.push('alarm');
-      await partyAlarm.call(this);
-    },
-  );
-  const chainName = Effect.runSync(
-    serviceActorVersionChainNameUtils.makeName({
-      systemId: getInstanceSystemId(),
-      serviceName: 'reservations',
-      serviceVersion: 1,
-      actorName: 'operator',
-      actorVersion: 1,
-      userId: 'lifecycle',
-    }),
-  );
-  const chain = env.SERVICE_ACTOR_VERSION_CHAIN.getByName(chainName);
-  await runInDurableObject(chain, (_, { storage }) =>
-    storage.setAlarm(Date.now() + 60_000),
-  );
-  expect(partyEvents).toEqual(['activation']);
-  expect(await runDurableObjectAlarm(chain)).toBe(true);
-  expect((await chain.awaitStartup()).result._tag).toBe('Success');
-  expect(partyEvents).toEqual(['activation', 'start', 'alarm']);
-
-  expect(
-    (
-      await systemRepo.getRepoRegistrations({
-        repoType: 'ServiceActorVersionChain',
-      })
-    ).result,
-  ).toEqual({
-    _tag: 'Success',
-    success: expect.arrayContaining([
-      {
-        repoType: 'ServiceActorVersionChain',
-        repoName: chainName,
-        tableNames: [
-          'initialCheckpoint',
-          'historyHead',
-          'archives',
-          'archiveFanoutSubscribers',
-          'exposedCommands',
-          'commandResolutions',
-          'connectionLocks',
-        ],
+    const partyEvents: string[] = [];
+    const partyActivation = ServiceActorVersionChain.prototype.onRepoStartup;
+    vi.spyOn(
+      ServiceActorVersionChain.prototype,
+      'onRepoStartup',
+    ).mockImplementation(function (this: ServiceActorVersionChain) {
+      return Effect.sync(() => {
+        expect(
+          this.db.select().from(this.schema.connectionLocks).all(),
+        ).toEqual([]);
+        partyEvents.push('activation');
+      }).pipe(Effect.andThen(partyActivation.call(this)));
+    });
+    const partyStart = ServiceActorVersionChain.prototype.onStart;
+    vi.spyOn(ServiceActorVersionChain.prototype, 'onStart').mockImplementation(
+      function (this: ServiceActorVersionChain, props) {
+        expect(partyEvents).toEqual(['activation']);
+        partyEvents.push('start');
+        return partyStart.call(this, props);
       },
-    ]),
-  });
-});
+    );
+    const partyAlarm = ServiceActorVersionChain.prototype.onAlarm;
+    vi.spyOn(ServiceActorVersionChain.prototype, 'onAlarm').mockImplementation(
+      async function (this: ServiceActorVersionChain) {
+        expect(partyEvents).toEqual(['activation', 'start']);
+        partyEvents.push('alarm');
+        await partyAlarm.call(this);
+      },
+    );
+    const chainName = Effect.runSync(
+      serviceActorVersionChainNameUtils.makeName({
+        systemId: getInstanceSystemId(),
+        serviceName: 'reservations',
+        serviceVersion: 1,
+        actorName: 'operator',
+        actorVersion: 1,
+        userId: 'lifecycle',
+      }),
+    );
+    const chain = env.SERVICE_ACTOR_VERSION_CHAIN.getByName(chainName);
+    await runInDurableObject(chain, (_, { storage }) =>
+      storage.setAlarm(Date.now() + 60_000),
+    );
+    expect(partyEvents).toEqual(['activation']);
+    expect(await runDurableObjectAlarm(chain)).toBe(true);
+    expect((await chain.awaitStartup()).result._tag).toBe('Success');
+    expect(partyEvents).toEqual(['activation', 'start', 'alarm']);
+
+    expect(
+      (
+        await systemRepo.getRepoRegistrations({
+          repoType: 'ServiceActorVersionChain',
+        })
+      ).result,
+    ).toEqual({
+      _tag: 'Success',
+      success: expect.arrayContaining([
+        {
+          repoType: 'ServiceActorVersionChain',
+          repoName: chainName,
+          tableNames: [
+            'initialCheckpoint',
+            'historyHead',
+            'archives',
+            'archiveFanoutSubscribers',
+            'exposedCommands',
+            'commandResolutions',
+            'connectionLocks',
+          ],
+        },
+      ]),
+    });
+  },
+);
 
 it.each([
   [

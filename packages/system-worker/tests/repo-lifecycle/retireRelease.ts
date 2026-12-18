@@ -2,11 +2,14 @@ import { hashSystemSpec } from '@zerospin/core/system/hashSystemSpec';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import { env } from 'cloudflare:workers';
-import { expect, it, vi } from 'vitest';
+import { expect, vi } from 'vitest';
 
 import { AggregateChain } from '../../src/AggregateChain/AggregateChain.ts';
+import { testIn } from '../workerdProject.ts';
 
 import { system } from './system.ts';
+
+const it = testIn('repo-lifecycle');
 
 it('refuses a hash-matching candidate with a missing release contract before catalog acceptance', async () => {
   const catalog = env.SYSTEM_REPO.getByName('system');

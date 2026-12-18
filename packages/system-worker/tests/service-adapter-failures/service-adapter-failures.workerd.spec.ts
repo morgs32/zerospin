@@ -17,12 +17,16 @@ import { sql } from 'drizzle-orm';
 import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect } from 'vitest';
 
 import type { IServiceCommandOccurrence } from '../../src/ServiceChain/types.ts';
 import { reservationV1 as reservation } from '../declarations/models/reservationV1.ts';
+import { testIn } from '../workerdProject.ts';
 
 import config, { system } from './system.ts';
+
+const it = testIn('service-adapter-failures');
+const testV1 = testIn('service-adapter-failures-v1');
 
 afterEach(() => reset());
 
@@ -392,7 +396,7 @@ for (const failure of [
   'async',
   'refused',
 ] as const) {
-  it.each(['original', 'replay'] as const)(
+  testV1.each(['original', 'replay'] as const)(
     `handles Service ${failure} payload adaptation during %s execution`,
     async mode => {
       const systemRepo = env.SYSTEM_REPO.getByName('system');

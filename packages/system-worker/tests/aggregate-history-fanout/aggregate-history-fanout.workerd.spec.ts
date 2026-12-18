@@ -16,7 +16,7 @@ import { env } from 'cloudflare:workers';
 import { eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, vi } from 'vitest';
 
 import { AggregateActorVersionArchive } from '../../src/AggregateActorVersionArchive/AggregateActorVersionArchive.ts';
 import { aggregateActorVersionArchiveNameUtils } from '../../src/AggregateActorVersionArchive/aggregateActorVersionArchiveName.ts';
@@ -36,8 +36,12 @@ import { AggregateVersionArchive } from '../../src/AggregateVersionArchive/Aggre
 import { AggregateVersionChain } from '../../src/AggregateVersionChain/AggregateVersionChain.ts';
 import { EvaluatedAggregateCommandSchema } from '../../src/AggregateVersionChain/evaluatedAggregateCommand.ts';
 import { requireAuthoredWorkerConfig } from '../../src/workerConfiguration/workerConfiguration.ts';
+import { testIn } from '../workerdProject.ts';
 
 import { system } from './system.ts';
+
+const it = testIn('aggregate-history-fanout');
+const testAggregateChain = testIn('aggregate-history-fanout-root');
 
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -464,51 +468,57 @@ it('replays an Aggregate command published between ready and resume before the f
   }
 });
 
-it('initializes AggregateChain with one progress table and no legacy history tables', async () => {
-  const systemRepo = env.SYSTEM_REPO.getByName('system');
-  expect(
-    (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
-      .result._tag,
-  ).toBe('Success');
-  const source = env.AGGREGATE_CHAIN.getByName(
-    `ac_${getInstanceSystemId()}/acc_handoff/account`,
-  );
-  expect((await source.awaitStartup()).result._tag).toBe('Success');
-  await runInDurableObject(source, ({ db, schema }, { storage }) => {
-    expect(db.select().from(schema.commandProgress).all()).toEqual([
-      {
-        singleton: 1,
-        aggregateName: 'account',
-        admittedThroughIndex: 0,
-        lastUuidV7: null,
-        finalizedThroughIndex: 0,
-        compactedThroughIndex: 0,
-      },
-    ]);
+testAggregateChain(
+  'initializes AggregateChain with one progress table and no legacy history tables',
+  async () => {
+    const systemRepo = env.SYSTEM_REPO.getByName('system');
     expect(
-      storage.sql
-        .exec<{ name: string }>('PRAGMA table_info(commandProgress)')
-        .toArray()
-        .map(column => column.name),
-    ).toEqual([
-      'singleton',
-      'aggregateName',
-      'admittedThroughIndex',
-      'lastUuidV7',
-      'finalizedThroughIndex',
-      'compactedThroughIndex',
-    ]);
-    expect(
-      storage.sql
-        .exec<{
-          name: string;
-        }>(
-          "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('admissionPosition', 'finalizedPosition', 'canonicalHistory')",
-        )
-        .toArray(),
-    ).toEqual([]);
-  });
-});
+      (
+        await systemRepo.registerSystemSpec({
+          spec: makeSystemSpec({ system }),
+        })
+      ).result._tag,
+    ).toBe('Success');
+    const source = env.AGGREGATE_CHAIN.getByName(
+      `ac_${getInstanceSystemId()}/acc_handoff/account`,
+    );
+    expect((await source.awaitStartup()).result._tag).toBe('Success');
+    await runInDurableObject(source, ({ db, schema }, { storage }) => {
+      expect(db.select().from(schema.commandProgress).all()).toEqual([
+        {
+          singleton: 1,
+          aggregateName: 'account',
+          admittedThroughIndex: 0,
+          lastUuidV7: null,
+          finalizedThroughIndex: 0,
+          compactedThroughIndex: 0,
+        },
+      ]);
+      expect(
+        storage.sql
+          .exec<{ name: string }>('PRAGMA table_info(commandProgress)')
+          .toArray()
+          .map(column => column.name),
+      ).toEqual([
+        'singleton',
+        'aggregateName',
+        'admittedThroughIndex',
+        'lastUuidV7',
+        'finalizedThroughIndex',
+        'compactedThroughIndex',
+      ]);
+      expect(
+        storage.sql
+          .exec<{
+            name: string;
+          }>(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('admissionPosition', 'finalizedPosition', 'canonicalHistory')",
+          )
+          .toArray(),
+      ).toEqual([]);
+    });
+  },
+);
 
 it('recovers a delivered Aggregate original after a lost acknowledgement without reading it from AggregateChain', async () => {
   const systemRepo = env.SYSTEM_REPO.getByName('system');
