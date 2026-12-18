@@ -19,7 +19,11 @@ function trackMatchers<T extends object>(
   return new Proxy(assertion, {
     get(target, key) {
       const value = Reflect.get(target, key);
-      if (key === 'not' || key === 'resolves' || key === 'rejects') {
+      if (
+        (key === 'not' || key === 'resolves' || key === 'rejects') &&
+        (typeof value === 'function' ||
+          (typeof value === 'object' && value !== null))
+      ) {
         return trackMatchers(value, onMatcher);
       }
       if (
