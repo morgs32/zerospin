@@ -27,6 +27,7 @@ import {
   nodeRpcErrorFor,
   snapshotFailureCodes,
 } from '../Node/nodeRpcErrorFor.ts';
+import { actorSocketAccessFailure } from '../Node/openActorSocket.ts';
 import { shouldResetConnectedNode } from '../Node/shouldResetConnectedNode.ts';
 import { isDevelopmentSystemStarting } from '../Node/waitForDevelopmentSystem.ts';
 
@@ -307,6 +308,7 @@ export class AggregateNodeSynchronization {
                 if (
                   !Cause.hasDies(cause) &&
                   (isDevelopmentSystemStarting(this.request.apiUrl, error) ||
+                    code === 'session-access-unavailable' ||
                     code === 'node-credentials-timeout' ||
                     code === 'node-authentication-unavailable' ||
                     (this.verifiedLocalHistory &&
@@ -530,6 +532,14 @@ export class AggregateNodeSynchronization {
           void (async () => {
             await attempt.stop();
             if (this.stopped || generation !== this.generation) return;
+            if (
+              isZerospinError(error) &&
+              error.code === 'session-access-unavailable'
+            ) {
+              this.node.connectionState('offline', error);
+              this.scheduleRetry();
+              return;
+            }
             try {
               if (
                 shouldResetConnectedNode({
@@ -802,11 +812,9 @@ export class AggregateNodeSynchronization {
         void attempt
           .enqueue(async () => {
             if (failed || this.stopped) return;
-            if (
-              event.code === 4003 &&
-              event.reason === 'session-access-revoked'
-            ) {
-              fail(makeZerospinError('session-access-revoked'));
+            const accessFailure = actorSocketAccessFailure(event);
+            if (accessFailure) {
+              fail(accessFailure);
               return;
             }
             failed = true;

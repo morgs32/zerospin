@@ -8,6 +8,16 @@ export type IReadyActorSocket = Disposable & {
   take(): WebSocket | undefined;
 };
 
+export function actorSocketAccessFailure(event: CloseEvent) {
+  if (
+    (event.code === 4003 && event.reason === 'session-access-revoked') ||
+    (event.code === 1011 && event.reason === 'session-access-unavailable')
+  ) {
+    return makeZerospinError(event.reason);
+  }
+  return undefined;
+}
+
 const decodeReadiness = Schema.decodeUnknownSync(
   Schema.fromJsonString(ActorSocketReadinessSchema),
 );
@@ -69,8 +79,9 @@ export async function openActorSocket(
     };
     // The ticket acquired during identity resolution can expire while another tab holds the Node lease.
     const onClose = (event: CloseEvent) => {
-      if (event.code === 4003 && event.reason === 'session-access-revoked') {
-        admission.reject(makeZerospinError('session-access-revoked'));
+      const failure = actorSocketAccessFailure(event);
+      if (failure) {
+        admission.reject(failure);
       } else if (initializing || usedInitialTicket) {
         admission.resolve(false);
       } else {
