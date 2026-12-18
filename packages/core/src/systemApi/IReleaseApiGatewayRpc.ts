@@ -5,10 +5,22 @@ import { VersionSchema } from '../declaration/VersionSchema.ts';
 
 import type { IReleaseApiMethods, IReleaseApiRpc } from './IReleaseApiRpc.ts';
 
-export const AggregateApiAddress = Schema.Struct({
+const AggregateApiRelease = Schema.Struct({
   aggregateName: Schema.NonEmptyString,
   aggregateVersion: VersionSchema,
+});
+
+export const AggregateApiAddress = Schema.Struct({
+  ...AggregateApiRelease.fields,
   aggregateId: Schema.NonEmptyString,
+});
+
+export const NamedAggregateApiAddress = Schema.Struct({
+  ...AggregateApiAddress.fields,
+  caller: AggregateApiRelease,
+  actorName: Schema.NonEmptyString,
+  callback: Schema.Literal('sessionAccess'),
+  alias: Schema.NonEmptyString,
 });
 
 export const ServiceApiAddress = Schema.Struct({
@@ -27,6 +39,9 @@ export interface IReleaseApiGatewayRpc extends RpcTarget {
 
 /** Private InstanceRouter binding presented to an authored owner release. */
 export interface IInstanceAggregateApiBinding {
+  getNamedAggregateApi(
+    address: typeof NamedAggregateApiAddress.Type,
+  ): Promise<Disposable & IReleaseApiMethods>;
   getAggregateApi(
     address: typeof AggregateApiAddress.Type,
   ): Promise<Disposable & IReleaseApiMethods>;

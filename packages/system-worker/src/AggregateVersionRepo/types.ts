@@ -58,7 +58,10 @@ export interface IAggregateVersionRepo {
       never
     >
   >;
-  getReleaseApi(methods?: readonly string[]): IReleaseApiRpc;
+  getReleaseApi(
+    methods?: readonly string[],
+    freshness?: 'finalized',
+  ): IReleaseApiRpc;
   readPage(
     cursor: IResourceBranchCursor | null,
     minimumAggregateIndex?: number,

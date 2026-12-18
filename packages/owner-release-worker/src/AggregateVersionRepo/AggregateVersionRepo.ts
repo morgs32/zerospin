@@ -494,7 +494,7 @@ export class AggregateVersionRepo
   }
 
   /** Issue this materialization’s declared read capability. */
-  getReleaseApi(methods?: readonly string[]) {
+  getReleaseApi(methods?: readonly string[], freshness?: 'finalized') {
     const release = this.#getRelease();
     return makeReleaseApi({
       pinnedReads: this.#pinnedReads,
@@ -502,6 +502,10 @@ export class AggregateVersionRepo
       db: this.db,
       storage: this.ctx.storage,
       methods,
+      catchup:
+        freshness === 'finalized'
+          ? catchupMaterialization({ repo: this, key: this.key })
+          : undefined,
     });
   }
 

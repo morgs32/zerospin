@@ -3,13 +3,17 @@ import {
   OwnerReleaseSchema,
   type IOwnerRelease,
 } from '@zerospin/core/system/ownerReleaseDeployment';
-import { AggregateApiAddress } from '@zerospin/core/systemApi/IReleaseApiGatewayRpc';
+import {
+  AggregateApiAddress,
+  type NamedAggregateApiAddress,
+} from '@zerospin/core/systemApi/IReleaseApiGatewayRpc';
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { AgentSubscription } from './agentSubscriptions/agentSubscriptions.js';
 import { getAggregateVersionRepo } from './AggregateVersionRepo/getAggregateVersionRepo.js';
+import { openNamedAggregateApi } from './AggregateVersionRepo/readAggregateApi.js';
 import { getEmittingSystemSpec } from './ownerOperations/getEmittingSystemSpec.js';
 import {
   getAggregateAgentVersionRepo,
@@ -58,6 +62,13 @@ export class InstanceRouter extends WorkerEntrypoint<
       }),
     );
     return await repo.getReleaseApi(methods);
+  }
+
+  getNamedAggregateApi(address: typeof NamedAggregateApiAddress.Type) {
+    const release = Schema.decodeUnknownSync(OwnerReleaseSchema)(
+      this.ctx.props,
+    );
+    return openNamedAggregateApi(release, address);
   }
 
   async getExternalServiceApi(contractName: string, alias: string) {

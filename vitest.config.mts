@@ -41,6 +41,13 @@ export default defineConfig(props => {
                 },
               }
             : {}),
+          resolve: {
+            alias: {
+              '@zerospin/owner-release-worker': fileURLToPath(
+                new URL('./packages/owner-release-worker/src', import.meta.url),
+              ),
+            },
+          },
           test: {
             name: 'node',
             environment: 'node',
