@@ -140,13 +140,13 @@ translation migrations or automatic resets; resetting storage needs explicit
 authorization. No async resolver belongs inside synchronous execution/admission
 transactions.
 
-A hosted Service release can receive `ZEROSPIN_HOSTED_RELEASE_RPC` from
-the platform. On cold startup, including an alarm wake, its ServiceVersionRepo,
-ServiceVersionChain and ServiceVersionArchive call
-`getReleaseRpc().registerRepo({ repoType, repoName, tableNames })`. The issuer
-binds the accepted spec hash, Instance and Service release, and verifies each
-physical name, including the archive's first Service index. An independent
-projection receives only its own registration and finalized replay authority.
+For Cloud deployments, register each owner or Agent Repo through
+`ZEROSPIN_HOSTED_REGISTRATION.registerRepo({ repoType, repoName, tableNames }, versionId)`
+at startup, including alarm wakes. Read `versionId` from the Worker's version
+metadata. The binding fixes the Instance, release, build digest and installation ID.
+`SystemRepo.registerHostedRepo` verifies the physical Repo name and the accepted
+pin before the child opens its schema. Retained owner releases keep their
+original pins when another SystemSpec takes over.
 
 ServiceChain sends its complete pending admitted command to the addressed
 ServiceVersionRepo. A retry compares those same immutable input fields against

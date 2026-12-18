@@ -37,7 +37,7 @@ const readInitializationSpec = Effect.fn('SystemRepo.readInitializationSpec')(
   },
 );
 
-/** Both deployment paths must observe every replacement activation and every explicit removal. */
+/** Confirm the selected Agents on their Chains before reporting the catalog ready. */
 const activateSelectedAgents = Effect.fn('SystemRepo.activateSelectedAgents')(
   function* (props: Parameters<typeof initializeAgentNodes>[0]) {
     const { db, system, recoveryRegistry } = props;

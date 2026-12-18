@@ -4,11 +4,13 @@ description: Build matching workspace packages, configure local and production w
 order: 11
 ---
 
-This guide covers **self-hosted on Cloudflare** deployment. You run `zerospin deploy` from your project, and the System runs in your Cloudflare account. With a System **hosted on ZeroSpinner**, ZeroSpinner deploys and runs it in ZeroSpinner’s Cloudflare account.
+Use [`zerospin cloud deploy`](#deploy-to-a-cloud-instance) for a hosted Instance.
+Run [`zerospin deploy`](#deploy-the-backend-then-connect-the-frontend) to host
+the System in your own Cloudflare account.
 
 ## Prerequisites
 
-Use Node 24 or newer and the repository's pnpm version. Your backend project needs current workspace CLI/SDK dependencies, Wrangler, and a `zerospin.config.ts`. Production also needs a Cloudflare account with Worker/Durable Object access and Wrangler authentication authorized for the deployment account.
+Use Node 24 or newer and the repository's pnpm version. Your backend project needs current workspace CLI/SDK dependencies, Wrangler, and a `zerospin.config.ts`. Self-hosting also requires a Cloudflare account with Worker and Durable Object access and Wrangler authentication for that account.
 
 The CLI works from the project directory so it can load that project's config and environment. Prefer the configured Nx commands from the workspace root; they also build dependency libraries. Do not launch a backend from an unrelated working directory and expect it to find your config.
 
@@ -16,7 +18,7 @@ For direct CLI calls, run the project-installed executable from the backend proj
 
 ## Choose a Cloudflare account and System name
 
-Authenticate Wrangler on the laptop you will deploy from. Set
+For self-hosting, authenticate Wrangler on the laptop you will deploy from. Set
 `CLOUDFLARE_ACCOUNT_ID` when the credentials can access multiple accounts.
 Set `ZEROSPIN_INSTANCE_ID` in each deployment environment. Keep that ID stable
 for redeploys and assign a different ID to each Instance. Shopping staging uses
@@ -42,7 +44,7 @@ The System registers owner releases. Each Instance has a persistent SystemRepo n
 
 Use `makeConfig({ ..., wrangler: { r2_buckets: [{ binding: 'BUCKET',
 bucket_name: 'attachments' }] } })` to add native Wrangler configuration to
-the authored release Workers and `AgentWorker` in development and deployment.
+the authored release Workers and `AgentWorker` in development and self-hosted deployments.
 Supported fields are
 `r2_buckets`, `send_email`, `kv_namespaces`, `d1_databases`, `services`,
 `vars`. Zerospin reports unsupported fields and conflicts with generated or
@@ -51,17 +53,47 @@ settings through Cloudflare.
 Keep secrets in your local environment or Cloudflare secrets. Restart
 `zerospin dev` after editing application Wrangler fields.
 
-## Send a compiled System to the local Cloud prototype
+## Deploy to a Cloud Instance
 
-In the Cloud API app’s server environment, set `CLOUD_SYSTEM_SECRET_KEY` to the administrative credential for Cloud’s own System (`sk_dev` in local development). Set `ZEROSPIN_SYSTEM_URL` to that System’s gateway. Start Cloud with `pnpm dev` in the Cloud repository.
+Register your authored System name in the Cloud dashboard and create an Instance.
+Set `ZEROSPIN_SECRET_KEY` to the secret issued for that Instance. From the
+directory containing `zerospin.config.ts`, run `pnpm exec zerospin cloud deploy`.
 
-Register Shopping’s authored System name and create a personal Instance in the dashboard. Set `ZEROSPIN_SECRET_KEY` in Shopping’s local environment to the secret issued for that Instance. From Shopping, submit the System through the Portless route using the local certificate authority printed at startup.
+The CLI uses `https://api.zerospin.dev` by default. To run Cloud locally, set
+`CLOUD_SYSTEM_SECRET_KEY` and `ZEROSPIN_SYSTEM_URL` in the Cloud API app's
+server environment to Cloud's own administrative key and System gateway.
+Start Cloud with `pnpm dev` in the Cloud repository. In Shopping, use the
+local Instance secret, point `ZEROSPIN_API_URL` at the local Cloud API and
+trust the certificate authority printed by Portless.
 
 ```sh
 NODE_EXTRA_CA_CERTS="$HOME/.portless/ca.pem" ZEROSPIN_API_URL=https://api.zerospin.localhost pnpm exec zerospin cloud deploy
 ```
 
-The CLI sends the SystemSpec, one compiled module per Aggregate and Service release, and one per selected named Agent. Cloud verifies the bearer secret and the registered System name. The CLI confirms Instance Worker installation once the returned SHA-256 digest matches the submitted bytes.
+The CLI compiles every declared Aggregate and Service release and each selected
+Agent with its exact owner release. Cloud accepts bundle format 3. Before storing
+the bundle, Cloud checks the full submission against the installed Workers
+and accepted releases. Cloud creates only missing Workers.
+
+- Keep previously accepted builds reproducible, including after dependency or
+  compiler changes. Give a changed executable a new owner release version.
+- You can add an Agent. Keep each installed Agent's selection, owner binding and
+  executable unchanged. Cloud rejects replacement and removal.
+- If the CLI reports a version mismatch, upgrade the component named in the
+  error. Cloud leaves an incompatible Instance runtime in place.
+
+Each invocation creates one attempt ID. The CLI retries a lost submission reply
+once with the same ID and bytes. After acceptance, it reads progress at
+`GET /deploy/<attemptId>` with the Instance secret. Cloud continues accepted
+work independently. The CLI waits without a default timeout. Interrupting the
+wait prints the attempt ID and exits nonzero.
+
+**Exit 0 means the requested deployment is serving.** Cloud waits for owner
+initialization and for the affected Chains to acknowledge Agent activation
+after snapshot installation. The CLI checks the submitted SHA-256 digest and
+compares the activated or reused deployment ID with the current serving ID.
+It prints that ID on success. The command exits nonzero if the attempt failed,
+was superseded or is no longer serving when the CLI checks the result.
 
 ## Use the existing workspace checks
 
@@ -221,12 +253,6 @@ addressing the catalog. [QRK investigation](https://github.com/morgs32/zerospin/
 A successful build, healthcheck, or spec acceptance establishes its own
 result. Verify replay and durable publication separately before canonical
 handoff. [Owner Chain reuse and handoff](/handbook/versioning-and-deployment#reuse-the-owner-chain-across-releases)
-
-## Send a Cloud build to a receipt endpoint
-
-The Cloud API base defaults to `https://api.zerospin.dev`. Override it with `ZEROSPIN_API_URL` for a local API. Set `ZEROSPIN_SECRET_KEY` to your issued Instance secret, then run `zerospin cloud deploy` from the directory containing `zerospin.config.ts`. The CLI sends the encoded SystemSpec and the compiled JavaScript for every declared owner release and selected Agent. The self-hosted and Cloud commands use the same Vite+ compiler. Each Agent module contains its selected version and the owner release it declares.
-
-The command confirms installation after the endpoint verifies the Instance Worker and returns the matching digest. A digest mismatch reports the SHA-256 digest computed by the CLI.
 
 ## Clean disposable local storage
 

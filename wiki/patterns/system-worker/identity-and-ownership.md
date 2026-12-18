@@ -2,9 +2,18 @@
 
 Do not hide tuple semantics behind loose labels such as "authenticated aggregate target." When discussing a target, identity, key, tuple, or scope, enumerate its exact fields at first use and state which boundary supplies each field (for example: identity result, admission check, caller-owned namespace, capability binding, or persistence). Do not call an admitted or caller-selected field authenticated merely because it travels beside authenticated fields. If the same tuple needs a stable discussion name and no canonical type exists, propose a named type with its exact shape and use sites, resolve the material naming decision through the shared `spec` workflow; do not re-approve a name or shape already requested or settled.
 
-Use **SystemRepo**, not "controller," for the singleton `{ systemId }` Repo inspection, immutable authored-definition acceptance, session-ticket, and WebSocket-routing role. `DevWorker` and `ProductionWorker` are entrypoints that route to `SystemRepo(systemId)`. Authored browser configurations are session definitions; `IAggregateSession` and `IServiceSession` describe live instances. SystemRepo atomically accepts the complete SystemSpec and requires acceptance of the executing hash before child Repo activation; the CLI owns production staging and preflight. The self-hosted CLI owns deployment coordination, generation selection, drains, promotion, and rollback. Each Repo owns its physical schema.
+Use **SystemRepo**, not "controller," for the singleton `{ systemId }` Repo inspection, immutable authored-definition acceptance, session-ticket, and WebSocket-routing role. `DevWorker` and `ProductionWorker` are entrypoints that route to `SystemRepo(systemId)`. Authored browser configurations are session definitions; `IAggregateSession` and `IServiceSession` describe live instances. SystemRepo atomically accepts the complete SystemSpec and requires acceptance of the executing hash before child Repo activation. The self-hosted CLI coordinates preflight, staging, generation selection, drains, promotion and rollback. Each Repo owns its physical schema.
 
-For the hosted Service patch flow, the Instance SystemRepo serializes two decisions. After Cloud verifies a candidate, `acceptServiceBuild` compares the prior accepted build and publishes the new one for the declared Service release. At execution start, `startServiceExecution` assigns the accepted build to the Service Chain index. Recovery and reply mapping use that persisted assignment. The ServiceVersionRepo runs the handler against its own SQLite database.
+For `zerospin cloud deploy`, use `InstanceWorker.hostedDeployment`. Inspect the
+complete declaration and builds before accepting an attempt. Recheck the serving
+order at `begin`. At `commit`, SystemRepo registers the SystemSpec and immutable
+Worker pins together. Wait for owner initialization and the affected Chains to
+acknowledge Agent activation before recording a successful serving decision.
+Use `receipt` to compare the original outcome with the current serving deployment.
+
+Keep the separate [Service patch fixture](../../../packages/cli/tests/same-release-builds.spec.ts)
+isolated. It uses `acceptServiceBuild` and `startServiceExecution` to assign a
+build to a Service command. Cloud requires a new release for changed executable bytes.
 
 ## Agent definitions, views and execution owners
 
@@ -41,8 +50,9 @@ checkpoint and wakes before calling `chain.activateAgentVersion(...)`. Resolve
 fresh pushes against the exact accepted owner and Agent release selected by
 the active producer, even if the serving declaration omits it. Recheck the
 producer in the append transaction. Preserve its checkpoint on repeat activation.
-For removal, SystemRepo calls `chain.retireAgentVersion(...)`. Neither operation
-changes previously admitted commands. Wait for all affected Chains before
+For self-hosted removal, SystemRepo calls `chain.retireAgentVersion(...)`.
+Cloud rejects replacement and removal during inspection. Producer changes
+preserve previously admitted commands. Wait for all affected Chains before
 reporting deployment success.
 [Agent release lifecycle](../../adrs/029-independent-agent-command-callbacks.md)
 

@@ -145,7 +145,7 @@ export const validateReleaseAdmission = Effect.fn('validateReleaseAdmission')(
     const hosted = yield* acquireHostedOwner(release);
     const worker = hosted ?? env[getOwnerReleaseBindingName(release)];
     const serviceWorker = env.ZEROSPIN_HOSTED_SERVICE_DISPATCH ?? worker;
-    // A staged executor can already answer RPC while its release is still unpublished.
+    // Check the grant against the accepted SystemSpec before calling the owner Worker.
     if (
       command.kind === 'agent' ||
       hosted ||
