@@ -1,5 +1,5 @@
 import { makeZerospinError } from '@zerospin/error';
-import { eq, isNotNull, sql } from 'drizzle-orm';
+import { eq, isNotNull } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import { isEqual } from 'es-toolkit';
 
@@ -7,7 +7,11 @@ import type { IAggregateNodeSnapshot } from '../AggregateNode/AggregateNode.ts';
 import { hasAggregateNodeCheckpoint } from '../AggregateNode/hasAggregateNodeCheckpoint.ts';
 import { makeTx } from '../drizzle/make/makeTx.ts';
 import type { ITx } from '../drizzle/types.ts';
-import { makeEncodedRowFromResource } from '../Node/resourceEnvelope.ts';
+import { applySelectedResourcesTx } from '../Node/applySelectedResourcesTx.ts';
+import {
+  captureNodeViewTx,
+  replaceNodeViewRowChangesTx,
+} from '../Node/nodeViewRowChanges.ts';
 import type { IAggregateSessionReplayRequirements } from '../sessionExecution/requirements.ts';
 
 import { aggregateSessionRepoDbConfig } from './aggregateSessionRepoDbConfig.ts';
@@ -189,27 +193,20 @@ export function installAggregateNodeView(
           );
         }
       }
-      const resources = snapshot.resources.map(resource => {
-        const model = definition.models[resource.modelName];
-        if (model === undefined) {
-          throw makeZerospinError('node-resource-model-invalid');
-        }
-        return { model, row: makeEncodedRowFromResource(resource, model) };
+      const previousView = captureNodeViewTx(tx, definition.models);
+      yield* applySelectedResourcesTx({
+        tx,
+        models: definition.models,
+        delta: { upserted: snapshot.resources, deleted: [] },
+        replace: true,
       });
-      tx.run(sql.raw('PRAGMA defer_foreign_keys = ON'));
       if (discardPending) {
         tx.delete(commands).run();
         tx.delete(metadataTable).run();
       } else if (replaceCheckpoint) {
         tx.delete(commands).where(isNotNull(commands.aggregateIndex)).run();
       }
-      for (const model of Object.values(definition.models)) {
-        tx.delete(model.drizzleSchema).run();
-      }
       tx.update(commands).set({ inverseOperations: null }).run();
-      for (const resource of resources) {
-        tx.insert(resource.model.drizzleSchema).values(resource.row).run();
-      }
       for (const coverage of commandCoverage) {
         const resolution = coverage.resolution;
         tx.update(commands)
@@ -246,6 +243,7 @@ export function installAggregateNodeView(
         aggregateId: snapshot.identity.aggregateId,
         claims: snapshot.identity.claims,
       });
+      yield* replaceNodeViewRowChangesTx(tx, previousView);
       return tx.select().from(metadataTable).get()!;
     })(db);
   })(props);

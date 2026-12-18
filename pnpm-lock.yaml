@@ -53,6 +53,9 @@ importers:
       '@zerospin/error':
         specifier: workspace:*
         version: link:packages/error
+      '@zerospin/live-query':
+        specifier: workspace:*
+        version: link:packages/live-query
       '@zerospin/react':
         specifier: workspace:*
         version: link:packages/react

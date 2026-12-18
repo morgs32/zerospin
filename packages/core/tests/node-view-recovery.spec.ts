@@ -31,6 +31,7 @@ import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregat
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
 import { encodeCommand } from '@zerospin/core/contracts/encodeCommand';
 import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
+import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
 import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
 import { compileSqliteTableDefinition } from '@zerospin/core/drizzle/definition/compileSqliteTableDefinition';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
@@ -39,6 +40,7 @@ import { makeSqliteDrizzle } from '@zerospin/core/drizzle/make/makeSqliteDrizzle
 import { provisionDb } from '@zerospin/core/drizzle/provisionDb/provisionDb';
 import type {
   ISqliteClient,
+  ISqliteDrizzleDb,
   ISqliteStatementParameter,
 } from '@zerospin/core/drizzle/types';
 import { defineModel } from '@zerospin/core/models/defineModel';
@@ -62,6 +64,7 @@ import { stageServiceSessionCommandTx } from '@zerospin/core/serviceSession/stag
 import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
 import type { ISystem } from '@zerospin/core/system/types';
 import { makeZerospinError } from '@zerospin/error';
+import { makeLiveQuery } from '@zerospin/live-query/makeLiveQuery';
 import { CuidFactory, primitives, type IAnyTables } from '@zerospin/shapes';
 import { eq, sql } from 'drizzle-orm';
 import { durableSQLiteCodecs } from 'drizzle-orm/durable-sqlite/codecs';
@@ -83,6 +86,13 @@ const assignedB: `cmd_${string}` =
   'cmd_account_019e0010-1234-7800-8000-000000000002';
 const assignedA: `cmd_${string}` =
   'cmd_account_019e0010-1234-7800-8000-000000000001';
+const rejectedIncrement = {
+  _tag: 'ZerospinError',
+  code: 'increment-rejected',
+  message: 'Increment rejected',
+  status: null,
+  extra: null,
+} as const;
 const counterV1 = makeModelVersion(
   defineModel({ name: 'counter', abbreviation: 'cnt' }),
   {
@@ -198,6 +208,31 @@ function openReplica<TABLES extends IAnyTables>(tables: TABLES) {
     const db = makeSqliteDrizzle(opened.db.$client, config);
     yield* provisionDb({ db, definition: config.definition });
     return db;
+  });
+}
+
+function trackCounterReads(db: ISqliteDrizzleDb) {
+  return Effect.gen(function* () {
+    const executions: Record<number, (string | undefined)[]> = {};
+    for (const amount of [0, 1, 2]) {
+      const results: (string | undefined)[] = [];
+      const live = makeLiveQuery({
+        client: db.$client,
+        read: dependencies => {
+          const reader = makeContractReadDb({ db, models, dependencies });
+          const row = Effect.runSync(
+            reader.findFirst(counterV1, { where: { amount: { eq: amount } } }),
+          );
+          results.push(row?.id);
+          return row;
+        },
+      });
+      const stop = live.subscribe();
+      yield* Effect.addFinalizer(() => Effect.sync(stop));
+      results.length = 0;
+      executions[amount] = results;
+    }
+    return executions;
   });
 }
 
@@ -737,6 +772,7 @@ describe('Node view recovery after a lost retention reply', () => {
             resourcesBeforeRollback,
           );
         }
+        const reads = yield* trackCounterReads(origin);
         const lateWriteFailure = new Error(
           'aggregate replay failed after writing',
         );
@@ -788,6 +824,7 @@ describe('Node view recovery after a lost retention reply', () => {
         }
         expect(Cause.squash(rolledBack.cause)).toBe(lateWriteFailure);
         expect(replayWrites).toBe(1);
+        expect(reads).toEqual({ 0: [], 1: [], 2: [] });
         expect(
           origin
             .select()
@@ -812,6 +849,8 @@ describe('Node view recovery after a lost retention reply', () => {
         expect(
           origin.select().from(counterV1.drizzleSchema).get(),
         ).toMatchObject({ amount: 2 });
+        // A is now covered and B replayed. Neither changed the visible counter.
+        expect(reads).toEqual({ 0: [], 1: [], 2: [] });
         const installed = origin
           .select()
           .from(aggregateSessionRepoDbConfig.schema.commands)
@@ -903,7 +942,7 @@ describe('Node view recovery after a lost retention reply', () => {
         expect(origin.select().from(counterV1.drizzleSchema).all()).toEqual(
           resourcesBeforeRefusal,
         );
-        // Inject selected final delivery only: empty delta removes A's optimistic increment.
+        // Reject A. The counter returns to zero only until B replays.
         yield* Effect.promise(() =>
           node.receiveCommand({
             pushIndex: 1,
@@ -911,7 +950,7 @@ describe('Node view recovery after a lost retention reply', () => {
             commandName: 'increment',
             aggregateIndex: 1,
             dispositionChainHash: finalHash,
-            failure: null,
+            failure: rejectedIncrement,
             delta: { upserted: [], deleted: [] },
           }),
         );
@@ -936,7 +975,7 @@ describe('Node view recovery after a lost retention reply', () => {
           id: assignedA,
           commandName: 'increment',
           aggregateIndex: 1,
-          failure: null,
+          failure: rejectedIncrement,
         });
         expect(final.resources).toMatchObject([
           { id: 'cnt_shared', amount: 0 },
@@ -947,6 +986,7 @@ describe('Node view recovery after a lost retention reply', () => {
           snapshot: final,
           sessionId,
         });
+        expect(reads).toEqual({ 0: [], 1: ['cnt_shared'], 2: [undefined] });
         const settled = origin
           .select()
           .from(aggregateSessionRepoDbConfig.schema.commands)
@@ -960,6 +1000,7 @@ describe('Node view recovery after a lost retention reply', () => {
           nodeIndex: 1,
           pushIndex: 1,
           inverseOperations: null,
+          failure: JSON.stringify(rejectedIncrement),
           aggregateIndex: 1,
         });
         expect(settled.find(row => row.sessionIndex === 2)).toMatchObject({
@@ -1969,6 +2010,7 @@ describe('Node view recovery after a lost retention reply', () => {
             resourcesBeforeRollback,
           );
         }
+        const reads = yield* trackCounterReads(origin);
         const lateWriteFailure = new Error(
           'service replay failed after writing',
         );
@@ -2022,6 +2064,7 @@ describe('Node view recovery after a lost retention reply', () => {
         }
         expect(Cause.squash(rolledBack.cause)).toBe(lateWriteFailure);
         expect(replayWrites).toBe(1);
+        expect(reads).toEqual({ 0: [], 1: [], 2: [] });
         expect(
           origin
             .select()
@@ -2046,6 +2089,8 @@ describe('Node view recovery after a lost retention reply', () => {
         expect(
           origin.select().from(counterV1.drizzleSchema).get(),
         ).toMatchObject({ amount: 2 });
+        // A is now covered and B replayed. Neither changed the visible counter.
+        expect(reads).toEqual({ 0: [], 1: [], 2: [] });
         const installed = origin
           .select()
           .from(serviceSessionRepoDbConfig.schema.commands)
@@ -2110,7 +2155,7 @@ describe('Node view recovery after a lost retention reply', () => {
         expect(origin.select().from(counterV1.drizzleSchema).all()).toEqual(
           resourcesBeforeRefusal,
         );
-        // Inject selected final delivery only: empty delta removes A's optimistic increment.
+        // Reject A. The counter returns to zero only until B replays.
         yield* Effect.promise(() =>
           node.receiveCommand({
             pushIndex: 1,
@@ -2118,7 +2163,7 @@ describe('Node view recovery after a lost retention reply', () => {
             commandName: 'increment',
             serviceIndex: 1,
             dispositionChainHash: finalHash,
-            failure: null,
+            failure: rejectedIncrement,
             delta: { upserted: [], deleted: [] },
           }),
         );
@@ -2143,7 +2188,7 @@ describe('Node view recovery after a lost retention reply', () => {
           id: assignedA,
           commandName: 'increment',
           serviceIndex: 1,
-          failure: null,
+          failure: rejectedIncrement,
         });
         expect(final.resources).toMatchObject([
           { id: 'cnt_shared', amount: 0 },
@@ -2154,6 +2199,7 @@ describe('Node view recovery after a lost retention reply', () => {
           definition,
           snapshot: final,
         });
+        expect(reads).toEqual({ 0: [], 1: ['cnt_shared'], 2: [undefined] });
         const settled = origin
           .select()
           .from(serviceSessionRepoDbConfig.schema.commands)
@@ -2167,6 +2213,7 @@ describe('Node view recovery after a lost retention reply', () => {
           nodeIndex: 1,
           pushIndex: 1,
           inverseOperations: null,
+          failure: JSON.stringify(rejectedIncrement),
           serviceIndex: 1,
         });
         expect(settled.find(row => row.sessionIndex === 2)).toMatchObject({

@@ -35,6 +35,7 @@
     "@zerospin/cli": "workspace:*",
     "@zerospin/core": "workspace:*",
     "@zerospin/error": "workspace:*",
+    "@zerospin/live-query": "workspace:*",
     "@zerospin/react": "workspace:*",
     "@zerospin/sdk": "workspace:*",
     "@zerospin/shapes": "workspace:*",
