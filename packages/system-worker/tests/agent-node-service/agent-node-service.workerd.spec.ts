@@ -16,7 +16,7 @@ import { sql } from 'drizzle-orm';
 import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, vi } from 'vitest';
 
 import { makeRecoveryRegistry } from '../../src/makeRecoveryRegistry/makeRecoveryRegistry.ts';
 import { getServiceVersionChain } from '../../src/ownerOperations/releaseRepoNamespaces.ts';
@@ -45,6 +45,7 @@ import { serviceExpiryV2 } from './serviceExpiryV2.ts';
 import { system } from './system.ts';
 
 const it = testIn('agent-node-service');
+const testWithSeparateAgentWorker = testIn('agent-node-service-split');
 
 type IAdmission = Parameters<ServiceChain['admitFromServiceAgentNode']>[0];
 type IRegistration = Parameters<SystemRepo['registerRepo']>[0];
@@ -591,38 +592,41 @@ it('restores the 10:00 wake after a 9:59 recovery hold and admits the Service Ag
   expect((await state()).producer).toBe(1);
 }, 20000);
 
-// Exercise wake delivery in both the Agent and System Worker fixtures.
-test('completes Agent wake delivery through ServiceChain and the addressed owner release', async () => {
-  // The split Worker has its own clock and cannot see the runner's mock.
-  vi.restoreAllMocks();
-  await change('arv_1', Date.now() - 1);
-  expect(
-    (await env.SYSTEM_REPO.getByName('system').initialize()).result,
-  ).toMatchObject({ _tag: 'Success', success: [] });
-  await expect
-    .poll(
-      async () =>
-        (await source().getServiceCommand({ serviceIndex: 2 })).result,
-      { timeout: 10000 },
-    )
-    .toMatchObject({
+testWithSeparateAgentWorker(
+  'completes Agent wake delivery through ServiceChain and the addressed owner release',
+  async () => {
+    // The split Worker has its own clock and cannot see the runner's mock.
+    vi.restoreAllMocks();
+    await change('arv_1', Date.now() - 1);
+    expect(
+      (await env.SYSTEM_REPO.getByName('system').initialize()).result,
+    ).toMatchObject({ _tag: 'Success', success: [] });
+    await expect
+      .poll(
+        async () =>
+          (await source().getServiceCommand({ serviceIndex: 2 })).result,
+        { timeout: 10000 },
+      )
+      .toMatchObject({
+        _tag: 'Success',
+        success: {
+          kind: 'agent',
+          agentName: 'service-expiry',
+          agentVersion: 1,
+          serviceVersion: 1,
+          commandName: 'expireServiceReservation',
+        },
+      });
+    expect((await awaitOwnerCommandResult(2)).result._tag).toBe('Success');
+    expect(
+      (await source().getServiceCommand({ serviceIndex: 3 })).result,
+    ).toEqual({
       _tag: 'Success',
-      success: {
-        kind: 'agent',
-        agentName: 'service-expiry',
-        agentVersion: 1,
-        serviceVersion: 1,
-        commandName: 'expireServiceReservation',
-      },
+      success: null,
     });
-  expect((await awaitOwnerCommandResult(2)).result._tag).toBe('Success');
-  expect(
-    (await source().getServiceCommand({ serviceIndex: 3 })).result,
-  ).toEqual({
-    _tag: 'Success',
-    success: null,
-  });
-}, 20000);
+  },
+  20000,
+);
 
 it('keeps frozen delivery for invalid acknowledgements and acknowledges compacted positions without appending', async () => {
   const secondOwner = await Effect.runPromise(
