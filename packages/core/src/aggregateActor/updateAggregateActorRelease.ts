@@ -65,9 +65,10 @@ export function updateAggregateActorRelease<
   AUTHORIZE_REQUIREMENTS = never,
   const CREDENTIALS extends Schema.Codec<unknown, unknown> = never,
   const DEPENDENCIES extends IAggregateApiDependencies = {},
+  const CHANGES extends object = {},
 >(
   previous: PREVIOUS,
-  changes: {
+  changes: CHANGES & {
     version: VERSION;
     authentication?: IAggregateAuthentication<CREDENTIALS, EXTRA>;
     db?: DB;
@@ -117,7 +118,9 @@ export function updateAggregateActorRelease<
   [CREDENTIALS] extends [never]
     ? PREVIOUS['authentication']['credentialsSchema']
     : CREDENTIALS,
-  DEPENDENCIES,
+  'sessionAccess' extends keyof CHANGES
+    ? DEPENDENCIES
+    : NonNullable<NonNullable<PREVIOUS['sessionAccess']>['aggregateApis']>,
   AUTHORIZE
 >;
 export function updateAggregateActorRelease(

@@ -1,6 +1,7 @@
 import { expect, it } from '@effect/vitest';
 import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
 import { makeAggregateActorRelease } from '@zerospin/core/aggregateActor/make/makeAggregateActorRelease/makeAggregateActorRelease';
+import { updateAggregateActorRelease } from '@zerospin/core/aggregateActor/updateAggregateActorRelease';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
@@ -69,6 +70,30 @@ const webV1 = makeAggregateActorRelease(
     },
   },
 );
+it('inherits callback bindings only when the Actor keeps its check', () => {
+  const inherited = updateAggregateActorRelease(webV1, { version: 2 });
+  expect(inherited.sessionAccess?.aggregateApis?.directory).toBe(
+    organizationV1,
+  );
+  const local = updateAggregateActorRelease(inherited, {
+    version: 3,
+    sessionAccess: {
+      check: ({ aggregateApis }) => {
+        assert<Equals<keyof typeof aggregateApis, never>>();
+        return Effect.succeed(null);
+      },
+    },
+  });
+  expect(local.sessionAccess?.aggregateApis).toBeUndefined();
+  assert<
+    Equals<
+      keyof NonNullable<
+        NonNullable<typeof local.sessionAccess>['aggregateApis']
+      >,
+      never
+    >
+  >();
+});
 const mailboxV1 = makeAggregateRelease(
   { name: 'mailbox' },
   {

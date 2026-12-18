@@ -1,4 +1,5 @@
 import { makeZerospinError } from '@zerospin/error';
+import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 
 import {
@@ -33,7 +34,7 @@ export const checkAggregateSessionAccess = Effect.fn(
           readAggregateApi,
         ),
       }),
-    ),
+    ).pipe(Effect.updateContext<never, never>(() => Context.empty())),
     code: 'session-access-unavailable',
   });
   if (

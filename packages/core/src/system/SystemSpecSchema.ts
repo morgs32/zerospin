@@ -225,8 +225,9 @@ function validateOwner(
         mapValues(
           actor.sessionAccess.aggregateApis,
           ({ aggregateName, aggregateVersion }, alias) => {
-            const provider =
-              spec.aggregates[aggregateName]?.releases[aggregateVersion];
+            const provider = Object.hasOwn(spec.aggregates, aggregateName)
+              ? spec.aggregates[aggregateName]?.releases[aggregateVersion]
+              : undefined;
             if (!provider?.apiMethods?.length) {
               reject(
                 `${ownerName}.${actorName}.sessionAccess.${alias} requires the API of ${aggregateName}@${aggregateVersion}`,

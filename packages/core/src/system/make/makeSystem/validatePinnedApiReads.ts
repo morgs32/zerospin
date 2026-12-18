@@ -57,6 +57,7 @@ export function validatePinnedApiReads(system: ISystem) {
           actor.sessionAccess.aggregateApis ?? {},
           (provider, alias) => {
             if (
+              !Object.hasOwn(system.aggregates, provider.name) ||
               system.aggregates[provider.name]?.releases[provider.version] !==
                 provider ||
               Object.keys(provider.api).length === 0
