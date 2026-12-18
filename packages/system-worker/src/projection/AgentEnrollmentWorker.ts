@@ -5,6 +5,7 @@ import type { IRpcEnvelope } from '@zerospin/logger';
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
+import type * as Scope from 'effect/Scope';
 
 import { aggregateAgentNodeRepoMigratableDORepoConfig } from '../AggregateAgentNodeRepo/aggregateAgentNodeRepoMigratableDORepoConfig.js';
 import { aggregateAgentVersionChainNameUtils } from '../AggregateAgentVersionChain/aggregateAgentVersionChainName.js';
@@ -59,10 +60,30 @@ type IAggregateKey = typeof AggregateAgentProjectionKeySchema.Type;
 type IServiceKey = typeof ServiceAgentProjectionKeySchema.Type;
 
 export interface IHostedAgentOwnerRpc extends Disposable {
-  getAggregateVersionRepo(key: IAggregateKey): Promise<IPageSource>;
-  getAggregateVersionChain(key: IAggregateKey): Promise<IEnrollmentChain>;
-  getServiceVersionRepo(key: IServiceKey): Promise<IPageSource>;
-  getServiceVersionChain(key: IServiceKey): Promise<IEnrollmentChain>;
+  getAggregateVersionRepo(
+    key: IAggregateKey,
+  ): Promise<IPageSource & Disposable>;
+  getAggregateVersionChain(
+    key: IAggregateKey,
+  ): Promise<IEnrollmentChain & Disposable>;
+  getServiceVersionRepo(key: IServiceKey): Promise<IPageSource & Disposable>;
+  getServiceVersionChain(
+    key: IServiceKey,
+  ): Promise<IEnrollmentChain & Disposable>;
+}
+
+/** Each hosted Repo or Chain is a separate RPC handle owned by this enrollment. */
+function acquireEnrollmentHandle<T extends Disposable>(
+  issuer: NonNullable<Cloudflare.Env['ZEROSPIN_AGENT_OWNER']>,
+  open: (owner: IHostedAgentOwnerRpc) => Promise<T>,
+) {
+  return Effect.acquireRelease(
+    Effect.promise(async () => {
+      using owner = await issuer.openOwner();
+      return await open(owner);
+    }),
+    handle => Effect.sync(() => handle[Symbol.dispose]()),
+  );
 }
 
 const hostedAgentNamespaces = {
@@ -84,11 +105,11 @@ const advanceEnrollment = Effect.fn('AgentWorker.advanceEnrollment')(
     projection: ReturnType<
       typeof getAggregateAgentVersionRepo | typeof getServiceAgentVersionRepo
     >;
-    owner: Effect.Effect<IPageSource, IAnyError>;
+    owner: Effect.Effect<IPageSource, IAnyError, Scope.Scope>;
     history: ReturnType<
       typeof getAggregateAgentVersionChain | typeof getServiceAgentVersionChain
     >;
-    source: Effect.Effect<IEnrollmentChain, IAnyError>;
+    source: Effect.Effect<IEnrollmentChain, IAnyError, Scope.Scope>;
   }) {
     const projection = yield* props.projection;
     const progress = yield* Effect.promise(() =>
@@ -120,6 +141,7 @@ const advanceEnrollment = Effect.fn('AgentWorker.advanceEnrollment')(
     ).pipe(Effect.flatMap(readRpcEnvelope));
     return true;
   },
+  Effect.scoped,
 );
 
 export class AgentEnrollmentWorker extends WorkerEntrypoint<Cloudflare.Env> {
@@ -206,17 +228,15 @@ export class AgentEnrollmentWorker extends WorkerEntrypoint<Cloudflare.Env> {
           agent: key,
           projection: getAggregateAgentVersionRepo({ key }),
           owner: issuer
-            ? Effect.promise(async () => {
-                using owner = await issuer.openOwner();
-                return await owner.getAggregateVersionRepo(key);
-              })
+            ? acquireEnrollmentHandle(issuer, owner =>
+                owner.getAggregateVersionRepo(key),
+              )
             : getAggregateVersionRepo({ key }),
           history: getAggregateAgentVersionChain({ key }),
           source: issuer
-            ? Effect.promise(async () => {
-                using owner = await issuer.openOwner();
-                return await owner.getAggregateVersionChain(key);
-              })
+            ? acquireEnrollmentHandle(issuer, owner =>
+                owner.getAggregateVersionChain(key),
+              )
             : getAggregateVersionChain({ key }),
         }),
       ),
@@ -234,17 +254,15 @@ export class AgentEnrollmentWorker extends WorkerEntrypoint<Cloudflare.Env> {
           agent: key,
           projection: getServiceAgentVersionRepo({ key }),
           owner: issuer
-            ? Effect.promise(async () => {
-                using owner = await issuer.openOwner();
-                return await owner.getServiceVersionRepo(key);
-              })
+            ? acquireEnrollmentHandle(issuer, owner =>
+                owner.getServiceVersionRepo(key),
+              )
             : getServiceVersionRepo({ key }),
           history: getServiceAgentVersionChain({ key }),
           source: issuer
-            ? Effect.promise(async () => {
-                using owner = await issuer.openOwner();
-                return await owner.getServiceVersionChain(key);
-              })
+            ? acquireEnrollmentHandle(issuer, owner =>
+                owner.getServiceVersionChain(key),
+              )
             : getServiceVersionChain({ key }),
         }),
       ),

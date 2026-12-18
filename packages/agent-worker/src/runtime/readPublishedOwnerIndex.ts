@@ -28,16 +28,21 @@ export const readPublishedOwnerIndex = Effect.fn(
   >,
 ) {
   const issuer = env.ZEROSPIN_AGENT_OWNER;
-  const owner = issuer
+  const position = { afterIndex: 0, maxIndex: 0 } as const;
+  const envelope = issuer
     ? yield* Effect.promise(async () => {
         using host = await issuer.openOwner();
-        return 'aggregateName' in key
-          ? await host.getAggregateVersionChain(key)
-          : await host.getServiceVersionChain(key);
+        using chain =
+          'aggregateName' in key
+            ? await host.getAggregateVersionChain(key)
+            : await host.getServiceVersionChain(key);
+        return await chain.getEvaluatedCommandPage(position);
       })
-    : yield* acquireOwner;
-  const page = yield* Effect.promise(() =>
-    owner.getEvaluatedCommandPage({ afterIndex: 0, maxIndex: 0 }),
-  ).pipe(Effect.flatMap(readRpcEnvelope));
+    : yield* acquireOwner.pipe(
+        Effect.flatMap(owner =>
+          Effect.promise(() => owner.getEvaluatedCommandPage(position)),
+        ),
+      );
+  const page = yield* readRpcEnvelope(envelope);
   return page.lastIndex;
 });
