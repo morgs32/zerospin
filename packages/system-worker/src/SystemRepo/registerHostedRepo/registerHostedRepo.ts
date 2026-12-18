@@ -23,13 +23,11 @@ import { serviceAgentVersionRepoNameUtils } from '../../ServiceAgentVersionRepo/
 import { serviceVersionArchiveNameUtils } from '../../ServiceVersionArchive/serviceVersionArchiveName.js';
 import { serviceVersionChainNameUtils } from '../../ServiceVersionChain/serviceVersionChainName.js';
 import { serviceVersionRepoNameUtils } from '../../ServiceVersionRepo/serviceVersionRepoName.js';
-import { isAgentWakePaused } from '../hostedAgentWakeGate.js';
 import {
-  hasHostedPin,
   findHostedOwnerSpec,
+  hasHostedPin,
   HostedReleaseRequestSchema,
   readHostedPins,
-  isRemovedHostedAgent,
 } from '../hostedCatalog.js';
 import { registerRepo } from '../registerRepo/registerRepo.js';
 import { readCurrentSystemSpecHash } from '../requireAcceptedSystemSpec.js';
@@ -112,23 +110,17 @@ export const registerHostedRepo = Effect.fn('SystemRepo.registerHostedRepo')(
     }
     const hash = readCurrentSystemSpecHash(db);
     if (!hash) return yield* makeZerospinError('system-spec-not-accepted');
-    if (isAgent && isAgentWakePaused(kv, release)) {
-      return yield* makeZerospinError('agent-node-deployment-pending');
-    }
     const pins = readHostedPins(kv, hash);
     if (!hasHostedPin(scope, versionId, pins)) {
       const retained = yield* findHostedOwnerSpec(db, kv, scope, versionId);
-      if (retained)
+      if (retained) {
         return yield* registerRepo({
           db,
           systemSpecHash: retained.hash,
           registration,
         });
-      if (node && isAgent && isRemovedHostedAgent(kv, scope, versionId, pins))
-        return release.agentVersion;
-      return yield* makeZerospinError(
-        isAgent ? 'agent-node-deployment-pending' : 'system-spec-not-accepted',
-      );
+      }
+      return yield* makeZerospinError('system-spec-not-accepted');
     }
     return yield* registerRepo({ db, systemSpecHash: hash, registration });
   },

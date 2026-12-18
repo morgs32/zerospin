@@ -16,6 +16,7 @@ import { isEqual } from 'es-toolkit';
 import { getHostedReleases } from '../hostedBundleManifest.js';
 
 import { getAcceptedSystemSpec } from './getAcceptedSystemSpec/getAcceptedSystemSpec.js';
+import { hostedPlacement } from './hostedPlacement.js';
 import { readAcceptedSystemSpecs } from './registerSystemSpec/readAcceptedSystemSpecs.js';
 import {
   prepareSystemSpecRegistration,
@@ -50,7 +51,7 @@ export const HostedReleaseRequestSchema = Schema.Struct({
   scope: HostedReleaseScopeSchema,
   versionId: Schema.NonEmptyString,
 });
-const pin = Schema.Struct({
+export const HostedReleasePinSchema = Schema.Struct({
   ...HostedReleaseScopeSchema.fields,
   versionId: Schema.NonEmptyString,
   namespaceIds: Schema.Record(
@@ -58,7 +59,7 @@ const pin = Schema.Struct({
     Schema.NonEmptyString,
   ).check(Schema.isMinProperties(1)),
 });
-export type IHostedReleasePin = typeof pin.Type;
+export type IHostedReleasePin = typeof HostedReleasePinSchema.Type;
 export type IHostedReleaseScope = typeof HostedReleaseScopeSchema.Type;
 
 function releaseKey(release: IHostedReleaseScope['release']) {
@@ -68,40 +69,25 @@ function releaseKey(release: IHostedReleaseScope['release']) {
     : owner;
 }
 
-function latestAgentKey(
-  release: IHostedReleaseScope['release'] & { agentName: string },
-) {
-  const owner =
-    'serviceName' in release
-      ? ['service', release.serviceName]
-      : ['aggregate', release.aggregateName];
-  return 'hosted-last-agent:' + JSON.stringify([...owner, release.agentName]);
-}
-
-export function readLastAgentPin(
-  kv: DurableObjectStorage['kv'],
-  release: IHostedReleaseScope['release'] & { agentName: string },
-) {
-  return kv.get<IHostedReleasePin>(latestAgentKey(release));
-}
-
 export function readHostedPins(kv: DurableObjectStorage['kv'], hash: string) {
   return kv.get<IHostedReleasePin[]>('hosted-pins:' + hash) ?? [];
 }
 
-/** Immutable owner executables remain installed when omitted from the serving selection. */
-export function readRetainedHostedOwners(kv: DurableObjectStorage['kv']) {
-  const owners = new Map<string, IHostedReleasePin>();
+function readRetainedHostedPins(kv: DurableObjectStorage['kv']) {
+  const retained = new Map<string, IHostedReleasePin>();
   for (const [, pins] of kv.list<IHostedReleasePin[]>({
     prefix: 'hosted-pins:',
   })) {
-    for (const pin of pins) {
-      if (!('agentName' in pin.release)) {
-        owners.set(releaseKey(pin.release), pin);
-      }
-    }
+    for (const pin of pins) retained.set(hostedPlacement(pin.release), pin);
   }
-  return [...owners.values()];
+  return retained;
+}
+
+/** Immutable owner executables remain installed when omitted from the serving selection. */
+export function readRetainedHostedOwners(kv: DurableObjectStorage['kv']) {
+  return [...readRetainedHostedPins(kv).values()].filter(
+    pin => !('agentName' in pin.release),
+  );
 }
 
 export const findHostedOwnerSpec = Effect.fn('SystemRepo.findHostedOwnerSpec')(
@@ -134,27 +120,6 @@ export function hasHostedPin(
   );
 }
 
-/** Recognize the last installed named Agent only when the serving catalog has no replacement. */
-export function isRemovedHostedAgent(
-  kv: DurableObjectStorage['kv'],
-  scope: IHostedReleaseScope,
-  versionId: string,
-  pins: readonly IHostedReleasePin[],
-) {
-  const { release } = scope;
-  if (!('agentName' in release)) return false;
-  const last = readLastAgentPin(kv, release);
-  return (
-    last !== undefined &&
-    hasHostedPin(scope, versionId, [last]) &&
-    !pins.some(
-      pin =>
-        'agentName' in pin.release &&
-        latestAgentKey(pin.release) === latestAgentKey(release),
-    )
-  );
-}
-
 /** Check the complete provider manifest before any serving state changes. */
 export const prepareHostedCatalog = Effect.fn(
   'SystemRepo.prepareHostedCatalog',
@@ -172,7 +137,9 @@ export const prepareHostedCatalog = Effect.fn(
   const spec = yield* Schema.decodeUnknownEffect(SystemSpecSchema)(candidate, {
     onExcessProperty: 'error',
   }).pipe(invalid);
-  const pins = yield* Schema.decodeUnknownEffect(Schema.Array(pin))(input, {
+  const pins = yield* Schema.decodeUnknownEffect(
+    Schema.Array(HostedReleasePinSchema),
+  )(input, {
     onExcessProperty: 'error',
   }).pipe(invalid);
   if (hashSystemSpec(spec) !== spec.hash) {
@@ -180,21 +147,13 @@ export const prepareHostedCatalog = Effect.fn(
   }
   const required = new Set(getHostedReleases(spec).map(releaseKey));
   const { acceptedPins } = yield* readAcceptedSystemSpecs(db);
-  const retainedOwners = new Map(
-    readRetainedHostedOwners(kv).map(entry => [
-      releaseKey(entry.release),
-      entry,
-    ]),
-  );
+  const retainedPins = readRetainedHostedPins(kv);
   const ownerReleases: IOwnerReleaseIdentity[] = [];
   for (const entry of pins) {
     if (!required.delete(releaseKey(entry.release))) {
       return yield* makeZerospinError('zerospin-owner-release-pins-invalid');
     }
-    const retained =
-      'agentName' in entry.release
-        ? readLastAgentPin(kv, entry.release)
-        : retainedOwners.get(releaseKey(entry.release));
+    const retained = retainedPins.get(hostedPlacement(entry.release));
     if (retained && !isEqual(retained, entry)) {
       return yield* makeZerospinError('zerospin-owner-release-pin-conflict');
     }
@@ -219,7 +178,7 @@ export const prepareHostedCatalog = Effect.fn(
   return { spec, pins, registration };
 });
 
-/** Publish the selected catalog and exact pins in the transaction that opens the wake gate. */
+/** Register the selected catalog and exact pins together before owner initialization. */
 export function commitHostedCatalog(
   tx: ITx<typeof systemRepoDbConfig>,
   kv: DurableObjectStorage['kv'],
@@ -228,18 +187,5 @@ export function commitHostedCatalog(
   if (catalog.registration) {
     Effect.runSync(writeSystemSpecRegistration(tx, kv, catalog.registration));
   }
-  writeHostedPins(kv, catalog.spec.hash, catalog.pins);
-}
-
-export function writeHostedPins(
-  kv: DurableObjectStorage['kv'],
-  hash: string,
-  pins: readonly IHostedReleasePin[],
-) {
-  kv.put('hosted-pins:' + hash, pins);
-  for (const entry of pins) {
-    if ('agentName' in entry.release) {
-      kv.put(latestAgentKey(entry.release), entry);
-    }
-  }
+  kv.put('hosted-pins:' + catalog.spec.hash, catalog.pins);
 }

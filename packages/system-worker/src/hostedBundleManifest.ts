@@ -4,8 +4,8 @@ import type { ISystemSpec } from '@zerospin/core/system/types';
 import * as Schema from 'effect/Schema';
 import { isEqual, mapValues } from 'es-toolkit';
 
-import { hostedPlacement } from './SystemRepo/hostedAgentWakeGate.js';
 import type { IHostedReleaseScope } from './SystemRepo/hostedCatalog.js';
+import { hostedPlacement } from './SystemRepo/hostedPlacement.js';
 
 export function getHostedReleases(spec: ISystemSpec) {
   const releases: IHostedReleaseScope['release'][] = [];

@@ -1,6 +1,6 @@
 import type { IOwnerRelease } from '@zerospin/core/system/ownerReleaseDeployment';
 
-export const pendingHostedCutoverKey = 'hosted-cutover';
+export const pendingHostedAttemptPrefix = 'hosted-attempt:';
 
 export function hostedPlacement(
   release: IOwnerRelease & { agentName?: string },
@@ -19,15 +19,4 @@ export function hostedPlacement(
         ]
       : ['agent', release.agentName];
   return JSON.stringify([...owner, ...role]);
-}
-
-export function isAgentWakePaused(
-  kv: DurableObjectStorage['kv'],
-  release: IOwnerRelease & { agentName: string },
-) {
-  return (
-    kv
-      .get<{ paused: readonly string[] }>(pendingHostedCutoverKey)
-      ?.paused.includes(hostedPlacement(release)) === true
-  );
 }

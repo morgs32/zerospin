@@ -30,7 +30,6 @@ import {
 import { DurableObject, env } from 'cloudflare:workers';
 import { eq, sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
-import * as Exit from 'effect/Exit';
 import type * as ManagedRuntime from 'effect/ManagedRuntime';
 import * as Schema from 'effect/Schema';
 import { isEqual, mapValues } from 'es-toolkit';
@@ -90,7 +89,6 @@ import {
   SYSTEM_REPO_PREFLIGHT_PREFIX,
 } from './preflightAcceptedSystemSpec.js';
 import { registerAggregate } from './registerAggregate/registerAggregate.js';
-import { checkServiceAgentHistoryAlarm } from './registerHostedRepo/checkServiceAgentHistoryAlarm.js';
 import { registerHostedRepo } from './registerHostedRepo/registerHostedRepo.js';
 import { registerRepo } from './registerRepo/registerRepo.js';
 import { findAuthoredNameConflict } from './registerSystemSpec/authoredNameReservations.js';
@@ -412,42 +410,6 @@ export class SystemRepo extends SystemRepoBase {
         }
       }),
     );
-    this.recoveryRegistry.register(
-      'recoverHostedDeployment',
-      Effect.gen({ self: this }, function* () {
-        const markers = this.ctx.storage.kv.list<{
-          attemptId: string;
-          acceptanceOrder: number;
-          hash: string;
-          retryAt?: number;
-        }>({ prefix: 'hosted-recovery:' });
-        const due = Array.from(markers);
-        if (due.length) {
-          yield* this.recoveryRegistry.hold('recoverHostedDeployment');
-        }
-        const outcomes = yield* Effect.forEach(due, ([key, marker]) =>
-          Effect.exit(
-            Effect.gen({ self: this }, function* () {
-              if ((marker.retryAt ?? 0) > Date.now()) return;
-              yield* Effect.promise(() =>
-                this.env.ZEROSPIN_HOSTED_INSTANCE_ROUTING!.recoverHostedDeployment(
-                  marker,
-                ),
-              );
-              this.ctx.storage.kv.delete(key);
-            }),
-          ),
-        );
-        yield* Exit.asVoidAll(outcomes);
-        if (
-          !Array.from(
-            this.ctx.storage.kv.list({ prefix: 'hosted-recovery:', limit: 1 }),
-          ).length
-        ) {
-          yield* this.recoveryRegistry.release('recoverHostedDeployment');
-        }
-      }),
-    );
     const scheduleAcceptedOwners = initializeOwners({
       recoveryRegistry: this.recoveryRegistry,
       systemId: this.key.systemId,
@@ -591,24 +553,11 @@ export class SystemRepo extends SystemRepoBase {
       );
     }
     if (command.action === 'begin') await this.awaitStartup();
-    if (command.action === 'rejectLive' || command.action === 'rejectWrite') {
-      await runWorkerPromise(
-        this.recoveryRegistry.hold('recoverHostedDeployment'),
-      );
-    }
     return hostedDeployment({
       command,
       db: this.db,
       kv: this.ctx.storage.kv,
       systemId: this.key.systemId,
-      // Keep the validated cutover current while its recovery alarm is armed.
-      beginWithRecovery: persist =>
-        this.ctx.blockConcurrencyWhile(async () => {
-          await runWorkerPromise(
-            this.recoveryRegistry.hold('recoverHostedDeployment'),
-          );
-          persist();
-        }),
       scheduleRecovery: () =>
         runWorkerPromise(this.recoveryRegistry.hold('initializeOwners')),
       awaitReadiness: (system, retryFailed) =>
@@ -1105,23 +1054,6 @@ export class SystemRepo extends SystemRepoBase {
           registration,
           versionId,
         }),
-      ),
-    );
-  }
-
-  checkServiceAgentHistoryAlarm(credential: string, request: unknown) {
-    if (
-      !this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY ||
-      credential !== this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY
-    ) {
-      throw new Error('Unrecognized hosted registration issuer');
-    }
-    return runWorkerPromise(
-      checkServiceAgentHistoryAlarm(
-        this.db,
-        this.ctx.storage.kv,
-        this.key.systemId,
-        request,
       ),
     );
   }

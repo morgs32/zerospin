@@ -98,9 +98,6 @@ export class AggregateAgentNodeRepo extends makeMigratableDORepo(
     ownerRelease: this.#release,
     checkInstallation: installation =>
       checkAgentInstallation({
-        repoType: 'AggregateAgentNodeRepo',
-        repoName: this.name,
-        schema: this.schema,
         agentName: this.key.agentName,
         installation,
         readSelections: () =>

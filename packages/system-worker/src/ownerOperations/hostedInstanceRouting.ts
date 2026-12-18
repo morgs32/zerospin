@@ -47,11 +47,6 @@ declare global {
     interface Env {
       ZEROSPIN_HOSTED_INSTANCE_ROUTING?: {
         proveHostedBinding(challenge: string): Promise<string>;
-        recoverHostedDeployment(attempt: {
-          attemptId: string;
-          acceptanceOrder: number;
-          hash: string;
-        }): Promise<void>;
         openOwner(release: IOwnerRelease): Promise<IHostedOwner>;
         openAgent(agent: IAgentOwner & { agentName: string }): Promise<
           Disposable & {

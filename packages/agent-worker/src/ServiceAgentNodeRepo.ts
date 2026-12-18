@@ -98,9 +98,6 @@ export class ServiceAgentNodeRepo extends makeMigratableDORepo(
     ownerRelease: this.#release,
     checkInstallation: installation =>
       checkAgentInstallation({
-        repoType: 'ServiceAgentNodeRepo',
-        repoName: this.name,
-        schema: this.schema,
         agentName: this.key.agentName,
         installation,
         readSelections: () =>

@@ -47,7 +47,6 @@ import { ServiceActorVersionChain } from '../../src/ServiceActorVersionChain/Ser
 import { serviceActorVersionChainNameUtils } from '../../src/ServiceActorVersionChain/serviceActorVersionChainName.ts';
 import { ServiceChain } from '../../src/ServiceChain/ServiceChain.ts';
 import { SystemApi } from '../../src/SystemApi/SystemApi.ts';
-import { isAgentWakePaused } from '../../src/SystemRepo/hostedAgentWakeGate.ts';
 import {
   commitHostedCatalog,
   prepareHostedCatalog,
@@ -84,7 +83,7 @@ import { agentReservationsV1 } from '../declarations/services/agentReservationsV
 import './retireRelease.ts';
 import config, { system } from './system.ts';
 
-it('admits the hosted release at its exact Repo address and fences a removed Agent', async () => {
+it('admits only the exact hosted release at its Repo address and retains omitted owners', async () => {
   const serviceName = 'agent-reservations';
   const agentName = 'service-expiry';
   const owner = {
@@ -132,8 +131,10 @@ it('admits the hosted release at its exact Repo address and fences a removed Age
         config.managedRuntime.runPromise(
           prepareHostedCatalog(db, storage.kv, systemId, candidate, pins),
         );
-      const active = await prepare(spec, [owner, agent]);
-      db.transaction(tx => commitHostedCatalog(tx, storage.kv, active));
+      const ownerOnly = { ...spec, serviceAgents: {} };
+      ownerOnly.hash = hashSystemSpec(ownerOnly);
+      const initial = await prepare(ownerOnly, [owner]);
+      db.transaction(tx => commitHostedCatalog(tx, storage.kv, initial));
       const { versionId, namespaceIds: _namespaceIds, ...ownerScope } = owner;
       const hosted = { credential, versionId, scope: ownerScope };
       const read = {
@@ -160,6 +161,61 @@ it('admits the hosted release at its exact Repo address and fences a removed Age
       expect(
         (await hostedRepo.releaseReleaseUse(read, hosted)).result._tag,
       ).toBe('Success');
+      const empty = makeSystemSpec({
+        system: makeSystem({ name: 'shopping', aggregates: {}, services: {} }),
+      });
+      const noOwners = await prepare(empty, []);
+      db.transaction(tx => commitHostedCatalog(tx, storage.kv, noOwners));
+      expect(
+        (
+          await hostedRepo.getHostedSystemSpec(
+            credential,
+            ownerScope,
+            versionId,
+          )
+        ).result,
+      ).toMatchObject({
+        _tag: 'Success',
+        success: { hash: ownerOnly.hash },
+      });
+      expect(
+        (
+          await hostedRepo.registerHostedRepo(
+            credential,
+            ownerScope,
+            {
+              repoType: read.repoType,
+              repoName: read.repoName,
+              tableNames: [],
+            },
+            versionId,
+          )
+        ).result._tag,
+      ).toBe('Success');
+      const restored = await hostedRepo.hostedDeployment(credential, {
+        action: 'inspect',
+        spec: ownerOnly,
+        modules: [{ release: owner.release, buildSha256: owner.buildSha256 }],
+      });
+      expect(restored).toMatchObject({
+        status: 'inspected',
+        snapshot: { retainedOwners: [owner] },
+      });
+      await expect(
+        prepare(ownerOnly, [{ ...owner, namespaceIds: { Repo: 'wrong' } }]),
+      ).rejects.toThrow();
+      const changed = await hostedRepo.hostedDeployment(credential, {
+        action: 'inspect',
+        spec: ownerOnly,
+        modules: [{ release: owner.release, buildSha256: 'f'.repeat(64) }],
+      });
+      expect(changed).toMatchObject({
+        status: 'incompatible',
+        reason:
+          'Cannot change accepted release Service agent-reservations@1. Bump its version.',
+      });
+      const active = await prepare(spec, [owner, agent]);
+      db.transaction(tx => commitHostedCatalog(tx, storage.kv, active));
       const scope = {
         release: agent.release,
         buildSha256: agent.buildSha256,
@@ -209,86 +265,19 @@ it('admits the hosted release at its exact Repo address and fences a removed Age
         await admit(registration.repoName, 'agent-v1', crypto.randomUUID()),
       ).toMatchObject({
         _tag: 'Failure',
-        failure: { code: 'agent-node-deployment-pending' },
+        failure: { code: 'system-spec-not-accepted' },
       });
       expect(
         await admit(registration.repoName, 'unknown-version'),
       ).toMatchObject({
         _tag: 'Failure',
-        failure: { code: 'agent-node-deployment-pending' },
+        failure: { code: 'system-spec-not-accepted' },
       });
       expect(
         await admit(registration.repoName + '-other', 'agent-v1'),
       ).toMatchObject({
         _tag: 'Failure',
         failure: { code: 'system-spec-not-accepted' },
-      });
-      const empty = makeSystemSpec({
-        system: makeSystem({ name: 'shopping', aggregates: {}, services: {} }),
-      });
-      const removed = { ...spec, serviceAgents: {} };
-      removed.hash = hashSystemSpec(removed);
-      const next = await prepare(removed, [owner]);
-      db.transaction(tx => commitHostedCatalog(tx, storage.kv, next));
-      expect(await admit(registration.repoName, 'agent-v1')).toMatchObject({
-        _tag: 'Success',
-        success: 1,
-      });
-      expect(
-        await admit(registration.repoName, 'unknown-version'),
-      ).toMatchObject({
-        _tag: 'Failure',
-        failure: { code: 'agent-node-deployment-pending' },
-      });
-      const noOwners = await prepare(empty, []);
-      db.transaction(tx => commitHostedCatalog(tx, storage.kv, noOwners));
-      expect(
-        (
-          await hostedRepo.getHostedSystemSpec(
-            credential,
-            ownerScope,
-            versionId,
-          )
-        ).result,
-      ).toMatchObject({
-        _tag: 'Success',
-        success: { hash: removed.hash },
-      });
-      expect(
-        (
-          await hostedRepo.registerHostedRepo(
-            credential,
-            ownerScope,
-            {
-              repoType: read.repoType,
-              repoName: read.repoName,
-              tableNames: [],
-            },
-            versionId,
-          )
-        ).result._tag,
-      ).toBe('Success');
-      const restored = await hostedRepo.hostedDeployment(credential, {
-        action: 'inspect',
-        spec: removed,
-        modules: [{ release: owner.release, buildSha256: owner.buildSha256 }],
-      });
-      expect(restored).toMatchObject({
-        status: 'inspected',
-        snapshot: { retainedOwners: [owner] },
-      });
-      await expect(
-        prepare(removed, [{ ...owner, namespaceIds: { Repo: 'wrong' } }]),
-      ).rejects.toThrow();
-      const changed = await hostedRepo.hostedDeployment(credential, {
-        action: 'inspect',
-        spec: removed,
-        modules: [{ release: owner.release, buildSha256: 'f'.repeat(64) }],
-      });
-      expect(changed).toMatchObject({
-        status: 'incompatible',
-        reason:
-          'Cannot change accepted release Service agent-reservations@1. Bump its version.',
       });
     },
   );
@@ -349,21 +338,19 @@ it('returns typed RPC failures for malformed hosted registrations and SystemSpec
   );
 });
 
-it('waits for every overlapping provider write to settle before reopening a rejected cutover', async () => {
+it('orders overlapping preparations by successful activation or reuse and replays failures', async () => {
   const repo = exports.SystemRepo.getByName('system');
   const spec = makeSystemSpec({
-    system: makeSystem({
-      name: 'shopping',
-      aggregates: {},
-      services: {
-        'agent-reservations': { releases: { 1: agentReservationsV1 } },
-      },
-    }),
+    system: makeSystem({ name: 'shopping', aggregates: {}, services: {} }),
   });
-  const release = { serviceName: 'agent-reservations', serviceVersion: 1 };
-  const modules = [{ release, buildSha256: 'a'.repeat(64) }];
-  const rejected = { attemptId: crypto.randomUUID(), acceptanceOrder: 1 };
-  const corrected = { attemptId: crypto.randomUUID(), acceptanceOrder: 2 };
+  const first = { attemptId: crypto.randomUUID(), acceptanceOrder: 1 };
+  const delayed = { attemptId: crypto.randomUUID(), acceptanceOrder: 2 };
+  const rejected = { attemptId: crypto.randomUUID(), acceptanceOrder: 3 };
+  const reuse = { attemptId: crypto.randomUUID(), acceptanceOrder: 4 };
+  const release = Promise.withResolvers<void>();
+  const scheduleRecovery = vi
+    .fn(async () => {})
+    .mockImplementationOnce(() => release.promise);
   await runInDurableObject(repo, async (instance, state) => {
     const call = (command: unknown) =>
       hostedDeployment({
@@ -371,47 +358,61 @@ it('waits for every overlapping provider write to settle before reopening a reje
         systemId: getInstanceSystemId(),
         kv: state.storage.kv,
         db: instance.db,
-        beginWithRecovery: async persist => persist(),
-        scheduleRecovery: async () => {},
+        scheduleRecovery,
         awaitReadiness: async () => [],
       });
-    await call({ action: 'begin', ...rejected, spec, modules });
-    const first = crypto.randomUUID(),
-      second = crypto.randomUUID();
-    const claim = (writeId: string) =>
-      call({
-        action: 'claimWrite',
-        ...rejected,
-        writeId,
-        release,
-        revision: null,
-      });
-    await claim(first);
-    await claim(second);
-    await call({ action: 'rejectWrite', ...rejected, writeId: first });
-    expect(await claim(crypto.randomUUID())).toEqual({ status: 'rejected' });
-    await expect(
-      call({ action: 'abort', ...rejected, pins: [] }),
-    ).rejects.toThrow('hosted-deployment-busy');
-    await expect(
-      call({ action: 'begin', ...corrected, spec, modules }),
-    ).rejects.toThrow('hosted-deployment-busy');
-    // The outstanding request was a conditional create at an address that still does not exist.
-    await call({
-      action: 'settleWrites',
+    const candidate = {
+      action: 'begin',
+      spec,
+      modules: [],
+      expectedServingOrder: 0,
+    };
+    expect(await call({ ...candidate, ...first })).toEqual({ status: 'ready' });
+    expect(await call({ ...candidate, ...delayed })).toEqual({
+      status: 'ready',
+    });
+    const interrupted = call({ action: 'commit', ...delayed, pins: [] });
+    expect(scheduleRecovery).toHaveBeenCalledOnce();
+    const failure = await call({
+      action: 'fail',
       ...rejected,
-      release,
-      revision: null,
+      reason: 'Provider rejected the upload.',
+    });
+    expect(failure).toMatchObject({ outcome: 'failed', servingOrder: 0 });
+    const activation = await call({ action: 'commit', ...first, pins: [] });
+    expect(activation).toMatchObject({ outcome: 'activated', servingOrder: 1 });
+    expect(await call({ action: 'commit', ...delayed, pins: [] })).toEqual({
+      status: 'retryPreparation',
     });
     expect(
-      await call({ action: 'abort', ...rejected, pins: [] }),
-    ).toMatchObject({ outcome: 'failed' });
-    expect(
-      await call({ action: 'begin', ...corrected, spec, modules }),
+      await call({ ...candidate, ...delayed, expectedServingOrder: 1 }),
     ).toEqual({ status: 'ready' });
-    expect(await claim(crypto.randomUUID())).toMatchObject({
-      status: 'complete',
+    expect(
+      await call({ ...candidate, ...reuse, expectedServingOrder: 1 }),
+    ).toEqual({ status: 'ready' });
+    expect(await call({ action: 'commit', ...reuse, pins: [] })).toMatchObject({
+      outcome: 'reused',
+      servingOrder: 4,
+      servingAttemptId: first.attemptId,
+    });
+    release.resolve();
+    expect(await interrupted).toMatchObject({
+      outcome: 'superseded',
+      servingOrder: 4,
+    });
+    for (const action of [
+      { action: 'receipt' },
+      { action: 'fail', reason: 'late rejection' },
+    ]) {
+      expect(await call({ ...action, ...delayed })).toMatchObject({
+        outcome: 'superseded',
+        servingOrder: 4,
+      });
+    }
+    expect(await call({ action: 'receipt', ...rejected })).toMatchObject({
       outcome: 'failed',
+      servingOrder: 4,
+      reason: 'Provider rejected the upload.',
     });
   });
 });
@@ -460,6 +461,7 @@ it('waits for owner materialization before confirming a hosted release without A
       await execute({
         action: 'begin',
         ...first,
+        expectedServingOrder: 0,
         spec: initial,
         modules: modules.slice(1),
       });
@@ -502,7 +504,13 @@ it('waits for owner materialization before confirming a hosted release without A
           },
         }),
       });
-      await execute({ action: 'begin', ...attempt, spec, modules });
+      await execute({
+        action: 'begin',
+        ...attempt,
+        expectedServingOrder: 1,
+        spec,
+        modules,
+      });
       await expect(
         execute({ action: 'commit', ...attempt, pins }),
       ).rejects.toThrow('interrupted owner startup');
@@ -515,9 +523,26 @@ it('waits for owner materialization before confirming a hosted release without A
         expect(enroll).toHaveBeenCalled();
         expect(enrollAggregate).toHaveBeenCalled();
         expect(startService).toHaveBeenCalledTimes(2);
-        await expect(
-          execute({ action: 'receipt', ...attempt }),
-        ).rejects.toThrow('hosted-deployment-incomplete');
+        expect(await execute({ action: 'receipt', ...attempt })).toEqual({
+          status: 'pending',
+        });
+        expect(
+          await execute({
+            action: 'fail',
+            ...attempt,
+            reason: 'late rejection',
+          }),
+        ).toEqual({ status: 'pending' });
+        expect(
+          await execute({
+            action: 'begin',
+            attemptId: crypto.randomUUID(),
+            acceptanceOrder: 3,
+            expectedServingOrder: 1,
+            spec,
+            modules,
+          }),
+        ).toEqual({ status: 'pending' });
         expect(await execute({ action: 'read' })).toMatchObject({
           servingOrder: 1,
           servingAttemptId: first.attemptId,
@@ -541,7 +566,7 @@ it('waits for owner materialization before confirming a hosted release without A
   );
 });
 
-it('keeps the successful reuse order and resumes a cutover interrupted after catalog persistence', async () => {
+it('keeps the successful reuse order and resumes activation interrupted after catalog persistence', async () => {
   const repo = exports.SystemRepo.getByName('system');
   const spec = makeSystemSpec({
     system: makeSystem({
@@ -599,14 +624,7 @@ it('keeps the successful reuse order and resumes a cutover interrupted after cat
     Reflect.set(routing, 'SERVICE_CHAIN', ownerNamespace);
     Reflect.set(routing, 'SERVICE_VERSION_REPO', ownerNamespace);
     const openHostedAgentRepo = vi.fn(async () => ({ initialize }));
-    const recoverHostedDeployment = vi.fn(async () => {
-      expect(await execute({ action: 'resume', ...first })).toMatchObject({
-        status: 'pending',
-      });
-      await execute({ action: 'commit', ...first, pins });
-    });
     Reflect.set(routing, 'ZEROSPIN_HOSTED_INSTANCE_ROUTING', {
-      recoverHostedDeployment,
       openAgent: async () => ({
         openHostedAgentRepo,
         [Symbol.dispose]: vi.fn(),
@@ -614,17 +632,15 @@ it('keeps the successful reuse order and resumes a cutover interrupted after cat
     });
     const execute = (command: unknown) =>
       withEnv(routing, () => hosted.hostedDeployment(credential, command));
-    await execute({ action: 'saveProgram', buildSha256, javascript: 'abc' });
     expect(
       await execute({
         action: 'begin',
         ...first,
         spec,
         modules,
-        recover: true,
+        expectedServingOrder: 0,
       }),
     ).toEqual({ status: 'ready' });
-    expect(isAgentWakePaused(state.storage.kv, agent)).toBe(true);
     await expect(execute({ action: 'commit', ...first, pins })).rejects.toThrow(
       'lost activation reply',
     );
@@ -638,42 +654,31 @@ it('keeps the successful reuse order and resumes a cutover interrupted after cat
     });
     // The new Agent can register and install its snapshot before the deployment result is visible.
     expect(await instance.hasAcceptedSystemSpec(spec.hash)).toBe(true);
-    expect(isAgentWakePaused(state.storage.kv, agent)).toBe(false);
-    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 31_000);
-    // A cold activation must keep the original deployment and its recovery alarm usable.
+    // The Organization retries the same attempt after a cold activation.
     withEnv(routing, () => {
       hosted = new SystemRepo(state, routing);
     });
-    const retry = withEnv(routing, () => hosted.alarm());
+    const retry = execute({ action: 'commit', ...first, pins });
     await installing.promise;
     expect(initialize).toHaveBeenLastCalledWith(false, {
       serviceVersion: 1,
       agentVersion: 1,
     });
-    await expect(execute({ action: 'receipt', ...first })).rejects.toThrow(
-      'hosted-deployment-incomplete',
-    );
+    expect(await execute({ action: 'receipt', ...first })).toEqual({
+      status: 'pending',
+    });
     expect(await execute({ action: 'read' })).toMatchObject({
       servingOrder: 0,
-      pendingAttemptId: first.attemptId,
     });
     snapshot.resolve();
     await retry;
-    clock.mockRestore();
-    expect(recoverHostedDeployment).toHaveBeenCalledWith(
-      expect.objectContaining(first),
-    );
     expect(await execute({ action: 'receipt', ...first })).toMatchObject({
       outcome: 'activated',
       servingOrder: 1,
     });
-    expect(isAgentWakePaused(state.storage.kv, agent)).toBe(false);
     const beginLater = { action: 'begin', ...later, spec, modules };
     expect(await execute({ ...beginLater, expectedServingOrder: 0 })).toEqual({
       status: 'retryPreparation',
-    });
-    expect(await execute({ action: 'read' })).toMatchObject({
-      pendingAttemptId: '',
     });
     await execute({ ...beginLater, expectedServingOrder: 1 });
     const reuse = await execute({ action: 'commit', ...later, pins });
@@ -686,6 +691,7 @@ it('keeps the successful reuse order and resumes a cutover interrupted after cat
     const superseded = await execute({
       action: 'begin',
       ...stale,
+      expectedServingOrder: 3,
       spec,
       modules,
     });
@@ -904,6 +910,7 @@ it('keeps the successful reuse order and resumes a cutover interrupted after cat
     await execute({
       action: 'begin',
       ...change,
+      expectedServingOrder: 3,
       spec: { ...addition, hash: hashSystemSpec(addition) },
       modules: nextModules,
     });
@@ -916,6 +923,26 @@ it('keeps the successful reuse order and resumes a cutover interrupted after cat
     });
     expect(await execute({ action: 'receipt', ...change })).toEqual(failure);
     expect(await execute(commit)).toEqual(failure);
+    const repaired = { attemptId: crypto.randomUUID(), acceptanceOrder: 6 };
+    await execute({
+      action: 'begin',
+      ...repaired,
+      expectedServingOrder: 3,
+      spec: { ...addition, hash: hashSystemSpec(addition) },
+      modules: nextModules,
+    });
+    expect(
+      await execute({ action: 'commit', ...repaired, pins: nextPins }),
+    ).toMatchObject({
+      outcome: 'activated',
+      servingOrder: 6,
+    });
+    expect(await execute({ action: 'receipt', ...change })).toMatchObject({
+      outcome: 'failed',
+      reason: expect.stringMatching(/reminder.*invalid wake deadline/),
+      servingOrder: 6,
+      servingAttemptId: repaired.attemptId,
+    });
   });
 });
 

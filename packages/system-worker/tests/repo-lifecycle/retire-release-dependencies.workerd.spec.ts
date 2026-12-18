@@ -216,7 +216,7 @@ it('rejects an extension whose destination retires between deployment preflight 
   });
 });
 
-it('keeps a pending hosted cutover’s dependencies executable and rejects a retired dependency before cutover', async () => {
+it('keeps pending hosted dependencies executable and rejects a retired dependency before acceptance', async () => {
   const catalog = exports.SystemRepo.getByName('system');
   expect(
     (await catalog.registerSystemSpec({ spec: original })).result._tag,
@@ -232,28 +232,27 @@ it('keeps a pending hosted cutover’s dependencies executable and rejects a ret
         db: instance.db,
         kv: state.storage.kv,
         systemId: getInstanceSystemId(),
-        beginWithRecovery: async persist => persist(),
         scheduleRecovery: async () => {},
         awaitReadiness: async () => [],
       });
     const attempt = { attemptId: crypto.randomUUID(), acceptanceOrder: 1 };
     const candidate = { spec: withBookings, modules };
     expect(
-      await execute({ ...attempt, action: 'begin', ...candidate }),
+      await execute({
+        ...attempt,
+        action: 'begin',
+        expectedServingOrder: 0,
+        ...candidate,
+      }),
     ).toEqual({ status: 'ready' });
     expect((await instance.retireRelease(reservations)).result).toEqual(
       blockedByBooking,
     );
-    const writeId = crypto.randomUUID();
     await execute({
       ...attempt,
-      action: 'claimWrite',
-      writeId,
-      revision: null,
-      release: bookings,
+      action: 'fail',
+      reason: 'Provider rejected the upload.',
     });
-    await execute({ ...attempt, action: 'rejectWrite', writeId });
-    await execute({ ...attempt, action: 'abort', pins: [] });
     expect((await instance.retireRelease(reservations)).result).toMatchObject({
       success: { status: 'retired' },
     });
@@ -267,9 +266,9 @@ it('keeps a pending hosted cutover’s dependencies executable and rejects a ret
       status: 'incompatible',
       reason: expect.stringMatching(/requires retired Service reservations@1/),
     });
-    await expect(execute({ ...retry, action: 'receipt' })).rejects.toThrow(
-      'hosted-deployment-incomplete',
-    );
+    expect(await execute({ ...retry, action: 'receipt' })).toEqual({
+      status: 'pending',
+    });
     expect(await execute({ action: 'read' })).toEqual(before);
   });
 });
@@ -407,9 +406,6 @@ it.each([
           kv,
           db: repo.db,
           systemId: getInstanceSystemId(),
-          beginWithRecovery: async () => {
-            throw new Error('Unexpected recovery alarm');
-          },
           scheduleRecovery: async () => {},
           awaitReadiness: async () => [],
         });
@@ -430,26 +426,31 @@ it.each([
         status: 'incompatible',
         reason: expect.stringContaining('dispatcher'),
       });
-      await expect(execute({ action: 'receipt', ...attempt })).rejects.toThrow(
-        'hosted-deployment-incomplete',
-      );
+      expect(await execute({ action: 'receipt', ...attempt })).toEqual({
+        status: 'pending',
+      });
       expect(await execute({ action: 'read' })).toEqual(before);
 
       const pending = { attemptId: crypto.randomUUID(), acceptanceOrder: 2 };
       expect(
         await execute({
           action: 'begin',
+          expectedServingOrder: 0,
           ...pending,
           spec: empty,
           modules: [],
         }),
       ).toEqual({ status: 'ready' });
       await expect(
-        execute({ action: 'begin', recover: true, ...pending, ...candidate }),
+        execute({
+          action: 'begin',
+          expectedServingOrder: 0,
+          ...pending,
+          ...candidate,
+        }),
       ).rejects.toThrow('hosted-deployment-conflict');
-      expect(await execute({ action: 'resume', ...pending })).toMatchObject({
+      expect(await execute({ action: 'receipt', ...pending })).toMatchObject({
         status: 'pending',
-        intent: { spec: empty },
       });
       const error = await Effect.runPromise(
         Effect.flip(registerSystemSpecTx(repo.db, state.storage.kv, prepared)),

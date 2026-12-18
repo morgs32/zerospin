@@ -1,5 +1,4 @@
 import { ServiceAgentNodeRepo } from '@zerospin/agent-worker/AgentNodeRepos';
-import { makeServiceAgentWorker } from '@zerospin/agent-worker/makeServiceAgentWorker';
 import { makeAgentCommandRef } from '@zerospin/core/agent/makeAgentCommandRef';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import type { IRepoTableData } from '@zerospin/core/system/types';
@@ -11,7 +10,7 @@ import {
   reset,
   runInDurableObject,
 } from 'cloudflare:test';
-import { env, withEnv } from 'cloudflare:workers';
+import { env } from 'cloudflare:workers';
 import { sql } from 'drizzle-orm';
 import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
@@ -97,48 +96,6 @@ afterEach(async () => {
   );
   await reset();
 });
-it('keeps an old Service Agent history wake pending until the replacement is confirmed', async () => {
-  const name = Effect.runSync(
-    serviceAgentVersionChainNameUtils.makeName({
-      ...ownerKey,
-      agentName: agent.agentName,
-      agentVersion: 1,
-    }),
-  );
-  const history = env.SERVICE_AGENT_VERSION_CHAIN.getByName(name);
-  const checkServiceAgentHistoryAlarm = vi
-    .fn()
-    .mockResolvedValueOnce('pending')
-    .mockResolvedValueOnce('retired');
-  const replaced = { ...env, ZEROSPIN_SYSTEM_ID: ownerKey.systemId };
-  Reflect.set(replaced, 'ZEROSPIN_HOSTED_REGISTRATION', {
-    checkServiceAgentHistoryAlarm,
-  });
-  Reflect.set(replaced, 'ZEROSPIN_VERSION_METADATA', { id: 'replacement' });
-  await runInDurableObject(history, async (_, state) => {
-    await withEnv(
-      { ...replaced, ZEROSPIN_SYSTEM_NAME: system.name },
-      async () => {
-        const { ServiceAgentVersionChain: HostedHistory } =
-          makeServiceAgentWorker({
-            agentRelease: serviceExpiryV2,
-            serviceRelease: system.services['agent-reservations'].releases[1],
-          });
-        const alarmOnly = new HostedHistory(state, replaced);
-        expect('getCheckpoint' in alarmOnly).toBe(false);
-        const rearm = vi.spyOn(state.storage, 'setAlarm');
-        await alarmOnly.alarm();
-        await alarmOnly.alarm();
-        expect(checkServiceAgentHistoryAlarm.mock.calls).toEqual([
-          [name, 'replacement'],
-          [name, 'replacement'],
-        ]);
-        expect(rearm).toHaveBeenCalledTimes(1);
-      },
-    );
-  });
-});
-
 it('opens only the bound hosted Agent namespace and projection', async () => {
   const agent = { agentName: 'service-expiry', agentVersion: 1 };
   class ReservationsWorker extends AgentEnrollmentWorker {
@@ -299,80 +256,6 @@ async function alarm() {
     ),
   );
 }
-
-it('rearms a paused hosted wake on a warm Node, then checks the reservation and admits it only once', async () => {
-  await change('arv_1', now + 1000);
-  await initialize();
-  vi.mocked(Date.now).mockReturnValue(now + 1000);
-  await runInDurableObject(node(), async (instance, ctx) => {
-    const before = await ctx.storage.getAlarm();
-    const services = env as unknown as Record<string, unknown>;
-    const previous = services.ZEROSPIN_HOSTED_REGISTRATION;
-    const metadata = services.ZEROSPIN_VERSION_METADATA;
-    try {
-      services.ZEROSPIN_VERSION_METADATA = { id: 'v1' };
-      services.ZEROSPIN_HOSTED_REGISTRATION = {
-        registerRepo: async () => {
-          throw new Error('agent-node-deployment-pending');
-        },
-      };
-      await expect(instance.onAlarm()).rejects.toThrow();
-      expect(await ctx.storage.getAlarm()).toBeGreaterThan(Number(before));
-      expect(
-        instance.db.select().from(instance.schema.pendingAgentWakes).all(),
-      ).toHaveLength(1);
-    } finally {
-      if (previous === undefined) delete services.ZEROSPIN_HOSTED_REGISTRATION;
-      else services.ZEROSPIN_HOSTED_REGISTRATION = previous;
-      if (metadata === undefined) delete services.ZEROSPIN_VERSION_METADATA;
-      else services.ZEROSPIN_VERSION_METADATA = metadata;
-    }
-  });
-  expect((await rootInputRecords('admission')).objects).toHaveLength(0);
-  expect(await alarm()).toBe(true);
-  expect((await state()).wakes).toEqual([]);
-  expect((await rootInputRecords('admission')).objects).toHaveLength(1);
-});
-
-it('wakes the last selected hosted Node after eviction solely to stop', async () => {
-  await change('arv_1', now + 1000);
-  await initialize();
-  const repo = node();
-  await evictDurableObject(repo);
-  vi.mocked(Date.now).mockReturnValue(now + 1000);
-  const services = env as unknown as Record<string, unknown>;
-  const previous = services.ZEROSPIN_HOSTED_REGISTRATION;
-  const metadata = services.ZEROSPIN_VERSION_METADATA;
-  const systemId = ownerKey.systemId;
-  const priorSystemId = services.ZEROSPIN_SYSTEM_ID;
-  try {
-    services.ZEROSPIN_SYSTEM_ID = systemId;
-    services.ZEROSPIN_VERSION_METADATA = { id: 'last' };
-    services.ZEROSPIN_HOSTED_REGISTRATION = {
-      getInstanceSystemId: async () => systemId,
-      registerRepo: async () => ({
-        result: { _tag: 'Success', success: 1 },
-        telemetry: { spans: [], logs: [], links: [] },
-      }),
-    };
-    await repo.onAlarm();
-    const stopped = await state();
-    expect(stopped.initialization).toMatchObject({
-      agentVersion: 1,
-      status: 'stopped',
-    });
-    expect(stopped.wakes).toEqual([]);
-    expect(stopped.pending).toEqual([]);
-    expect((await rootInputRecords('admission')).objects).toHaveLength(0);
-  } finally {
-    if (priorSystemId === undefined) delete services.ZEROSPIN_SYSTEM_ID;
-    else services.ZEROSPIN_SYSTEM_ID = priorSystemId;
-    if (previous === undefined) delete services.ZEROSPIN_HOSTED_REGISTRATION;
-    else services.ZEROSPIN_HOSTED_REGISTRATION = previous;
-    if (metadata === undefined) delete services.ZEROSPIN_VERSION_METADATA;
-    else services.ZEROSPIN_VERSION_METADATA = metadata;
-  }
-});
 
 it('applies structured selection changes to the Agent view and wake schedule', async () => {
   const publication = vi.spyOn(
