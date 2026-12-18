@@ -159,7 +159,10 @@ export type IDORepoProps<
   | {
       managedRuntime: ManagedRuntime.ManagedRuntime<SERVICES, IAnyError>;
       repoType: 'SystemRepo';
-      deferActivation?: (workerEnv: Cloudflare.Env) => boolean;
+      deferActivation?: (
+        workerEnv: Cloudflare.Env,
+        storage: DurableObjectStorage,
+      ) => boolean;
       preflight: (props: {
         key: KEY;
         db: IDb<CONFIG>;
@@ -302,7 +305,7 @@ export function makeDORepo<
       // Resolve the identity and owner database synchronously.
       const deferActivation =
         props.repoType === 'SystemRepo' &&
-        props.deferActivation?.(env) === true;
+        props.deferActivation?.(env, ctx.storage) === true;
       const exit = runSynchronousExit(
         initialize({ ctx, deferActivation, boundConfig }),
         this.#runtime.runSyncExit,

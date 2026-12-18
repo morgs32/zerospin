@@ -53,6 +53,10 @@ export const HostedReleaseRequestSchema = Schema.Struct({
 const pin = Schema.Struct({
   ...HostedReleaseScopeSchema.fields,
   versionId: Schema.NonEmptyString,
+  namespaceIds: Schema.Record(
+    Schema.NonEmptyString,
+    Schema.NonEmptyString,
+  ).check(Schema.isMinProperties(1)),
 });
 export type IHostedReleasePin = typeof pin.Type;
 export type IHostedReleaseScope = typeof HostedReleaseScopeSchema.Type;
@@ -176,10 +180,23 @@ export const prepareHostedCatalog = Effect.fn(
   }
   const required = new Set(getHostedReleases(spec).map(releaseKey));
   const { acceptedPins } = yield* readAcceptedSystemSpecs(db);
+  const retainedOwners = new Map(
+    readRetainedHostedOwners(kv).map(entry => [
+      releaseKey(entry.release),
+      entry,
+    ]),
+  );
   const ownerReleases: IOwnerReleaseIdentity[] = [];
   for (const entry of pins) {
     if (!required.delete(releaseKey(entry.release))) {
       return yield* makeZerospinError('zerospin-owner-release-pins-invalid');
+    }
+    const retained =
+      'agentName' in entry.release
+        ? readLastAgentPin(kv, entry.release)
+        : retainedOwners.get(releaseKey(entry.release));
+    if (retained && !isEqual(retained, entry)) {
+      return yield* makeZerospinError('zerospin-owner-release-pin-conflict');
     }
     if ('agentName' in entry.release) continue;
     const existing = acceptedPins.get(
@@ -194,26 +211,6 @@ export const prepareHostedCatalog = Effect.fn(
   }
   if (required.size) {
     return yield* makeZerospinError('zerospin-owner-release-pins-invalid');
-  }
-  const prior = kv.get<IHostedReleasePin[]>('hosted-pins:' + spec.hash);
-  if (
-    prior &&
-    (pins.length !== prior.length ||
-      pins.some(
-        entry =>
-          !prior.some(existing => {
-            if (isEqual(existing, entry)) return true;
-            // A failed cutover can restore the same Agent build under a new native version.
-            return (
-              'agentName' in entry.release &&
-              isEqual(existing.release, entry.release) &&
-              existing.buildSha256 === entry.buildSha256 &&
-              isEqual(readLastAgentPin(kv, entry.release), entry)
-            );
-          }),
-      ))
-  ) {
-    return yield* makeZerospinError('zerospin-owner-release-pin-conflict');
   }
   const registration = yield* prepareSystemSpecRegistration(db, kv, {
     spec,
@@ -239,12 +236,6 @@ export function writeHostedPins(
   hash: string,
   pins: readonly IHostedReleasePin[],
 ) {
-  pins = pins.map(({ release, buildSha256, installationId, versionId }) => ({
-    release,
-    buildSha256,
-    installationId,
-    versionId,
-  }));
   kv.put('hosted-pins:' + hash, pins);
   for (const entry of pins) {
     if ('agentName' in entry.release) {

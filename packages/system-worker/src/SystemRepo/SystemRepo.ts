@@ -37,6 +37,7 @@ import { isEqual, mapValues } from 'es-toolkit';
 
 import type { IExpectedAgentInstallation } from '../agentNodeRepo/agentNodeRuntimeTypes.js';
 import { aggregateAgentNodeRepoMigratableDORepoConfig } from '../AggregateAgentNodeRepo/aggregateAgentNodeRepoMigratableDORepoConfig.js';
+import { preflightRepoStorage } from '../makeMigratableDORepo/initializeMigratableSchema.js';
 import { makeMigratableDORepo } from '../makeMigratableDORepo/makeMigratableDORepo.js';
 import { makeMigratableDORepoConfig } from '../makeMigratableDORepo/makeMigratableDORepoConfig.js';
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
@@ -83,7 +84,9 @@ import {
   retireAgentSubscriptions,
 } from './initialize/retireAgents.js';
 import {
+  AGGREGATE_BRANCH_STORAGE_KEY,
   preflightAcceptedSystemSpec,
+  SERVICE_BRANCH_STORAGE_KEY,
   SYSTEM_REPO_PREFLIGHT_PREFIX,
 } from './preflightAcceptedSystemSpec.js';
 import { registerAggregate } from './registerAggregate/registerAggregate.js';
@@ -127,10 +130,7 @@ export type {
 export const ARCHIVE_BACKED_AGGREGATE_HISTORY_KEY =
   'archive-backed-aggregate-history';
 export const SYSTEM_WORKER_STORAGE_LAYOUT_KEY = 'system-worker-storage-layout';
-export const AGGREGATE_BRANCH_STORAGE_KEY =
-  'aggregate-branch-final-page-checkpoint';
 export const USER_BOUND_ACTOR_STORAGE_KEY = 'user-bound-actor-projections';
-export const SERVICE_BRANCH_STORAGE_KEY = 'service-branch-resource-paging';
 export const ORDINARY_CONTINUATION_STORAGE_KEY =
   'ordinary-continuation-command-history';
 
@@ -292,6 +292,25 @@ const preflightAggregateHistoryStorage = Effect.fn(
   }
 });
 
+// Reopening this fixed schema runs the normal startup checks without provisioning
+// tables or writing layout markers. Missing evidence must never trigger a repair on inspect.
+function hasHostedCatalog(storage: DurableObjectStorage) {
+  const { kv } = storage;
+  return (
+    kv.get(SYSTEM_WORKER_STORAGE_LAYOUT_KEY) === SYSTEM_WORKER_STORAGE_LAYOUT &&
+    kv.get(AGGREGATE_BRANCH_STORAGE_KEY) === true &&
+    kv.get(SERVICE_BRANCH_STORAGE_KEY) === true &&
+    kv.get(ARCHIVE_BACKED_AGGREGATE_HISTORY_KEY) === true &&
+    kv.get(ORDINARY_CONTINUATION_STORAGE_KEY) === true &&
+    kv.get(USER_BOUND_ACTOR_STORAGE_KEY) === true &&
+    storage.sql
+      .exec(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'applied_migrations'",
+      )
+      .toArray().length === 1
+  );
+}
+
 const SystemRepoBase: ReturnType<
   typeof makeMigratableDORepo<
     typeof DurableObject<Cloudflare.Env>,
@@ -306,8 +325,10 @@ const SystemRepoBase: ReturnType<
   runInvocation: runWorkerInvocation,
   encodeRpcOutcome: makeWorkerRpcEnvelope,
   namespaceBinding: 'SYSTEM_REPO',
-  deferActivation: workerEnv =>
-    workerEnv.ZEROSPIN_DEPLOYMENT_BOOTSTRAP === true,
+  deferActivation: (workerEnv, storage) =>
+    workerEnv.ZEROSPIN_DEPLOYMENT_BOOTSTRAP === true ||
+    (Boolean(workerEnv.ZEROSPIN_HOSTED_DEPLOYMENT_KEY) &&
+      !hasHostedCatalog(storage)),
   preflight: ({ db, storage }) =>
     preflightRecordedCommandStorage({ db, storage }).pipe(
       Effect.andThen(preflightAggregateHistoryStorage({ db, storage })),
@@ -548,6 +569,28 @@ export class SystemRepo extends SystemRepoBase {
       throw new Error('hosted-deployment-unauthorized');
     }
     const command = decodeHostedDeployment(input);
+    // A cold inspection must not provision the catalog or stamp the migration ledger.
+    if (
+      (command.action === 'inspect' || command.action === 'begin') &&
+      !hasHostedCatalog(this.ctx.storage)
+    ) {
+      if (hasRetainedCatalogRows(this.db)) {
+        return {
+          status: 'incompatible',
+          reason: 'Installed Instance Worker requires a runtime upgrade.',
+        } as const;
+      }
+      await runWorkerPromise(
+        preflightRepoStorage({
+          ctx: this.ctx,
+          db: this.db,
+          dbConfig: this.dbConfig,
+          migrations: SystemRepo.migratableDORepoConfig.migrations,
+          isBootstrapped: false,
+        }),
+      );
+    }
+    if (command.action === 'begin') await this.awaitStartup();
     if (command.action === 'rejectLive' || command.action === 'rejectWrite') {
       await runWorkerPromise(
         this.recoveryRegistry.hold('recoverHostedDeployment'),

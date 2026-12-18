@@ -127,6 +127,14 @@ export async function sendCloudBundle(
   if (!response.ok) {
     const detail = await response.text().catch(() => '');
     if (response.status === 409) {
+      if (
+        /^(?:Cannot change accepted release (?:Aggregate|Service) [a-z0-9-]+@[1-9]\d*\. Bump its version\.|Cannot (?:replace|remove) Agent [a-z0-9-]+ on (?:Aggregate|Service) [a-z0-9-]+@[1-9]\d*\.)$/.test(
+          detail,
+        ) &&
+        !detail.includes(secretKey)
+      ) {
+        throw new Error(detail);
+      }
       const failures = failedAgentInstallations(
         detail,
         bundle.systemSpec,

@@ -123,11 +123,11 @@ With no successor, SystemRepo calls `retireAgentVersion` for the last selected v
 
 ## Hosted deployment
 
-SystemRepo commits the verified executable pins and selected catalog together and releases the wake pause so the replacement can register and install. It keeps the deployment attempt pending while the affected Chains switch. An interrupted attempt resumes with its verified pins. A retained installation error yields a failed deployment result. Only after all required acknowledgements can SystemRepo advance the serving order and record a successful result. A newer attempt can replace or remove a stalled selection. Before overwriting the same Agent address, it must prepare restoration for the exact installed executable.
+Hosted deployment can add an Agent. SystemRepo rejects removal or a change to an installed Agent’s selected version, owner release or executable. The read-only inspection compares the proposed modules with the installed pins before Cloud accepts an attempt. SystemRepo repeats the comparison when the attempt begins.
 
-- [`hostedDeployment.ts:481-554`](../../../packages/system-worker/src/SystemRepo/hostedDeployment/hostedDeployment.ts#L481-L554) — checks the current installation before transferring a pending attempt.
-- [`hostedDeployment.ts:755-811`](../../../packages/system-worker/src/SystemRepo/hostedDeployment/hostedDeployment.ts#L755-L811) — reuses verified pins on recovery and starts Agent installation after publishing the selection.
-- [`hostedDeployment.ts:812-854`](../../../packages/system-worker/src/SystemRepo/hostedDeployment/hostedDeployment.ts#L812-L854) — rechecks the attempt and catalog before recording failure or completing deployment.
+SystemRepo commits the verified executable pins and selected catalog together. It keeps the deployment attempt pending while each affected Chain acknowledges the new Agent after snapshot installation. An interrupted attempt resumes with its verified pins. A retained installation error yields a failed deployment result. Only after all required acknowledgements can SystemRepo advance the serving order and record a successful result.
+
+- [Hosted deployment](../../../packages/system-worker/src/SystemRepo/hostedDeployment/hostedDeployment.ts) checks the installed builds before accepting an addition and checks the pending attempt and verified pins again after initialization.
 
 ## Authored behavior
 

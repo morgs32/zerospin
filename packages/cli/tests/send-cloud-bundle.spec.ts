@@ -124,6 +124,32 @@ it('requires Cloud to upgrade its incompatible packaged Instance Worker', async 
   ).rejects.toThrow('Upgrade Cloud and redeploy.');
 });
 
+it.each([
+  'Cannot change accepted release Aggregate account@2. Bump its version.',
+  'Cannot replace Agent reminders on Service catalog@1.',
+  'Cannot remove Agent expiry on Aggregate shopping-cart@1.',
+  'Installed Instance Worker requires a runtime upgrade.',
+])(
+  'reports the preflight remedy without provider details: %s',
+  async reason => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(new Response(reason, { status: 409 }))
+      .mockResolvedValueOnce(
+        new Response(reason + ' provider details', { status: 409 }),
+      );
+    vi.stubGlobal('fetch', fetch);
+    await expect(
+      sendCloudBundle(getCloudDeployUrl(), bundle, 'sk_test', randomUUID()),
+    ).rejects.toThrow(new Error(reason));
+    await expect(
+      sendCloudBundle(getCloudDeployUrl(), bundle, 'sk_test', randomUUID()),
+    ).rejects.toThrow(
+      new Error('Cloud bundle submission failed with HTTP 409.'),
+    );
+  },
+);
+
 it('identifies failed Agent installations from the submitted selections without printing provider errors', async () => {
   const secret = 'sk_' + randomBytes(32).toString('hex');
   const service = {

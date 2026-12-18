@@ -260,16 +260,16 @@ it('keeps a pending hosted cutover’s dependencies executable and rejects a ret
     const retry = { attemptId: crypto.randomUUID(), acceptanceOrder: 2 };
     const before = await execute({ action: 'read' });
     const failure = await execute({
-      ...retry,
       action: 'inspect',
       ...candidate,
     });
     expect(failure).toMatchObject({
-      status: 'complete',
-      outcome: 'failed',
+      status: 'incompatible',
       reason: expect.stringMatching(/requires retired Service reservations@1/),
     });
-    expect(await execute({ ...retry, action: 'receipt' })).toEqual(failure);
+    await expect(execute({ ...retry, action: 'receipt' })).rejects.toThrow(
+      'hosted-deployment-incomplete',
+    );
     expect(await execute({ action: 'read' })).toEqual(before);
   });
 });
@@ -424,18 +424,14 @@ it.each([
       const before = await execute({ action: 'read' });
       const inspection = await execute({
         action: 'inspect',
-        ...attempt,
         ...candidate,
       });
       expect(inspection).toMatchObject({
-        outcome: 'failed',
+        status: 'incompatible',
         reason: expect.stringContaining('dispatcher'),
       });
-      expect(await execute({ action: 'receipt', ...attempt })).toEqual(
-        inspection,
-      );
-      expect(await execute({ action: 'acknowledge', ...attempt })).toEqual(
-        inspection,
+      await expect(execute({ action: 'receipt', ...attempt })).rejects.toThrow(
+        'hosted-deployment-incomplete',
       );
       expect(await execute({ action: 'read' })).toEqual(before);
 

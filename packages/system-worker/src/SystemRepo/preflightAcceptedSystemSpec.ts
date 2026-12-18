@@ -15,6 +15,10 @@ import {
   type systemRepoDbConfig,
 } from './systemRepoDbConfig.js';
 
+export const AGGREGATE_BRANCH_STORAGE_KEY =
+  'aggregate-branch-final-page-checkpoint';
+export const SERVICE_BRANCH_STORAGE_KEY = 'service-branch-resource-paging';
+
 export const SYSTEM_REPO_PREFLIGHT_PREFIX = 'SystemRepo catalog preflight: ';
 
 /** Reject invalid or incompatible retained specs before changing storage. */

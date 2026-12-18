@@ -21,13 +21,13 @@ import {
   writeHostedPins,
   type IHostedReleaseScope,
 } from '../hostedCatalog.js';
-import { findAuthoredNameConflict } from '../registerSystemSpec/authoredNameReservations.js';
-import { checkAgentSelections } from '../registerSystemSpec/checkAgentSelections.js';
-import { checkSystemSpecCompatibility } from '../registerSystemSpec/checkSystemSpecCompatibility.js';
-import { readAcceptedSystemSpecs } from '../registerSystemSpec/readAcceptedSystemSpecs.js';
+import {
+  AGGREGATE_BRANCH_STORAGE_KEY,
+  preflightAcceptedSystemSpec,
+  SERVICE_BRANCH_STORAGE_KEY,
+} from '../preflightAcceptedSystemSpec.js';
 import { retryFailedAggregateInstallations } from '../registerSystemSpec/recordAgentInstallations.js';
 import { readCurrentSystemSpecHash } from '../requireAcceptedSystemSpec.js';
-import { checkExecutableReleaseDependencies } from '../retireRelease/readExecutableReleaseDependencies.js';
 import type { systemRepoDbConfig } from '../systemRepoDbConfig.js';
 
 import {
@@ -61,7 +61,10 @@ const pin = Schema.Struct({
   ...build,
   installationId: Schema.String.check(Schema.isUUID()),
   versionId: Schema.NonEmptyString,
-  namespaceIds: Schema.Record(Schema.NonEmptyString, Schema.NonEmptyString),
+  namespaceIds: Schema.Record(
+    Schema.NonEmptyString,
+    Schema.NonEmptyString,
+  ).check(Schema.isMinProperties(1)),
 });
 const attempt = {
   attemptId: Schema.String.check(
@@ -70,6 +73,12 @@ const attempt = {
   acceptanceOrder: VersionSchema,
 };
 const candidate = {
+  spec: SystemSpecSchema,
+  modules: Schema.Array(moduleIntent),
+};
+const begin = Schema.Struct({
+  action: Schema.Literal('begin'),
+  ...candidate,
   ...attempt,
   configurations: Schema.optionalKey(
     Schema.Record(Schema.String, Schema.Unknown),
@@ -78,10 +87,7 @@ const candidate = {
   expectedServingOrder: Schema.optionalKey(
     Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   ),
-  spec: SystemSpecSchema,
-  modules: Schema.Array(moduleIntent),
-};
-const begin = Schema.Struct({ action: Schema.Literal('begin'), ...candidate });
+});
 const inspect = Schema.Struct({
   action: Schema.Literal('inspect'),
   ...candidate,
@@ -236,6 +242,61 @@ function matchesPinnedBuilds(
   );
 }
 
+function ownerLabel(release: IModule['release']) {
+  return 'serviceName' in release
+    ? `Service ${release.serviceName}@${release.serviceVersion}`
+    : `Aggregate ${release.aggregateName}@${release.aggregateVersion}`;
+}
+
+/** Inspect all accepted builds and selections before any ordering or receipt writes. */
+function checkHostedCandidate(
+  db: IDb<typeof systemRepoDbConfig>,
+  kv: IKv,
+  command: typeof inspect.Type | IBegin,
+) {
+  const { spec, modules } = command;
+  validateHostedBundleManifest(
+    spec,
+    modules.map(m => m.release),
+  );
+  const builds = new Map(modules.map(m => [hostedPlacement(m.release), m]));
+  for (const { release, buildSha256 } of readRetainedHostedOwners(kv)) {
+    const submitted = builds.get(hostedPlacement(release));
+    if (submitted && submitted.buildSha256 !== buildSha256) {
+      return `Cannot change accepted release ${ownerLabel(release)}. Bump its version.`;
+    }
+  }
+  for (const { release, buildSha256 } of readHostedServing(kv).pins) {
+    if (!('agentName' in release)) continue;
+    const submitted = builds.get(hostedPlacement(release));
+    if (
+      !submitted ||
+      !isEqual(submitted.release, release) ||
+      submitted.buildSha256 !== buildSha256
+    ) {
+      const change = submitted ? 'replace' : 'remove';
+      return `Cannot ${change} Agent ${release.agentName} on ${ownerLabel(release)}.`;
+    }
+  }
+  const pinned = readHostedPins(kv, spec.hash);
+  if (pinned.length && !matchesPinnedBuilds(modules, pinned)) {
+    return 'The submitted executables differ from the accepted pins for this SystemSpec.';
+  }
+  const compatibility = Effect.runSync(
+    preflightAcceptedSystemSpec({
+      db,
+      kv,
+      candidate: () => spec,
+      hasAggregateBranchStorage: kv.get(AGGREGATE_BRANCH_STORAGE_KEY) === true,
+      hasServiceBranchStorage: kv.get(SERVICE_BRANCH_STORAGE_KEY) === true,
+    }).pipe(Effect.result),
+  );
+  if (Result.isFailure(compatibility)) {
+    return compatibility.failure.message;
+  }
+  return undefined;
+}
+
 export const decodeHostedDeployment = (input: unknown): ICommand =>
   Schema.decodeUnknownSync(deploymentCommand)(input, {
     onExcessProperty: 'error',
@@ -310,6 +371,18 @@ export async function hostedDeployment(props: {
       ) ?? [],
   });
   if (command.action === 'read') return snapshot();
+  if (command.action === 'inspect') {
+    const reason = checkHostedCandidate(db, kv, command);
+    if (reason) return { status: 'incompatible', reason } as const;
+    return {
+      status: 'inspected',
+      snapshot: {
+        servingOrder: serving.servingOrder,
+        pins: serving.pins,
+        retainedOwners: readRetainedHostedOwners(kv),
+      },
+    } as const;
+  }
   const { attemptId, acceptanceOrder } = command;
   const key = receiptKey(attemptId);
   const stored = kv.get<{ order: number; result: IReceipt }>(key);
@@ -328,7 +401,7 @@ export async function hostedDeployment(props: {
     return result(stored.result);
   }
   if (
-    (command.action === 'inspect' || command.action === 'begin') &&
+    command.action === 'begin' &&
     pending?.intent.attemptId === attemptId &&
     (!isEqual(pending.intent.modules, command.modules) ||
       !isEqual(pending.intent.spec, command.spec) ||
@@ -382,54 +455,14 @@ export async function hostedDeployment(props: {
     kv.put(key, { order: acceptanceOrder, result: receipt });
     return result(receipt);
   }
-  if (command.action === 'inspect' || command.action === 'begin') {
-    validateHostedBundleManifest(
-      command.spec,
-      command.modules.map(m => m.release),
-    );
-    const pinned = readHostedPins(kv, command.spec.hash);
-    const changedOwner = readRetainedHostedOwners(kv).find(old => {
-      return command.modules.some(
-        m =>
-          isEqual(m.release, old.release) && m.buildSha256 !== old.buildSha256,
-      );
-    });
-    const changedSnapshot =
-      pinned.length > 0 && !matchesPinnedBuilds(command.modules, pinned);
-    const { retained } = Effect.runSync(readAcceptedSystemSpecs(db));
-    const nameConflict = findAuthoredNameConflict(kv, command.spec);
-    const compatibility = Effect.runSync(
-      checkExecutableReleaseDependencies(command.spec, kv).pipe(
-        Effect.andThen(() =>
-          checkSystemSpecCompatibility(command.spec, retained),
-        ),
-        Effect.andThen(() =>
-          checkAgentSelections(
-            command.spec,
-            retained,
-            readCurrentSystemSpecHash(db),
-          ),
-        ),
-        Effect.result,
-      ),
-    );
-    let reason: string | undefined;
-    if (nameConflict) {
-      reason = nameConflict.message;
-    } else if (changedOwner) {
-      reason = 'Cannot change the executable of an accepted owner release.';
-    } else if (changedSnapshot) {
-      reason =
-        'The submitted executables differ from the accepted pins for this SystemSpec.';
-    } else if (Result.isFailure(compatibility)) {
-      if (
-        compatibility.failure.code !== 'system-spec-version-mismatch' &&
-        compatibility.failure.code !== 'owner-release-retired'
-      ) {
-        throw compatibility.failure;
-      }
-      reason = compatibility.failure.message;
+  if (command.action === 'begin') {
+    if (
+      command.expectedServingOrder !== undefined &&
+      serving.servingOrder !== command.expectedServingOrder
+    ) {
+      return { status: 'retryPreparation' } as const;
     }
+    const reason = checkHostedCandidate(db, kv, command);
     if (reason) {
       const receipt: IReceipt = {
         status: 'complete',
@@ -439,9 +472,6 @@ export async function hostedDeployment(props: {
       };
       kv.put(key, { order: acceptanceOrder, result: receipt });
       return result(receipt);
-    }
-    if (command.action === 'inspect') {
-      return { status: 'inspected' as const, snapshot: snapshot() };
     }
   }
   const transferring =
@@ -467,8 +497,12 @@ export async function hostedDeployment(props: {
     if (!canTransfer) throw new Error('hosted-deployment-busy');
   }
   if (command.action === 'begin') {
-    const { expectedServingOrder, recover, configurations, ...intent } =
-      command;
+    const {
+      expectedServingOrder: _expectedServingOrder,
+      recover,
+      configurations,
+      ...intent
+    } = command;
     if (pending && !transferring) {
       if (!isEqual(pending.intent, intent)) {
         throw new Error('hosted-deployment-conflict');
@@ -476,13 +510,6 @@ export async function hostedDeployment(props: {
       return pending.rejected
         ? ({ status: 'rejected' } as const)
         : ({ status: 'ready' } as const);
-    }
-    // The Agent at the stable address may have changed during preparation.
-    if (
-      expectedServingOrder !== undefined &&
-      serving.servingOrder !== expectedServingOrder
-    ) {
-      return { status: 'retryPreparation' } as const;
     }
     const next = new Map(
       command.modules.map(m => [hostedPlacement(m.release), m]),
@@ -763,18 +790,7 @@ export async function hostedDeployment(props: {
     reused || pending.verifiedPins
       ? undefined
       : await Effect.runPromise(
-          prepareHostedCatalog(
-            db,
-            kv,
-            systemId,
-            pending.intent.spec,
-            pins.map(({ release, versionId, buildSha256, installationId }) => ({
-              release,
-              versionId,
-              buildSha256,
-              installationId,
-            })),
-          ),
+          prepareHostedCatalog(db, kv, systemId, pending.intent.spec, pins),
         );
   if (!pending.verifiedPins) {
     if (prepared?.registration) await props.scheduleRecovery();

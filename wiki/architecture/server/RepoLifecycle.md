@@ -177,6 +177,8 @@ The **whole SystemSpec is accepted or rejected**. `registerSystemSpec` validates
 - [`registerSystemSpec.ts:32-83`](../../../packages/system-worker/src/SystemRepo/registerSystemSpec/registerSystemSpec.ts#L32-L83) — checks the candidate hash and handles failed installations even when the catalog is unchanged.
 - [`registerSystemSpecTx.ts:82-138`](../../../packages/system-worker/src/SystemRepo/registerSystemSpec/registerSystemSpecTx.ts#L82-L138) — checks retained declarations and records pending Agent work in the catalog transaction.
 
+A hosted `inspect` reads the schema, migration ledger, accepted declarations, installed Agent selections and executable pins. It returns the observed serving order without creating a catalog or recording an attempt. On a cold Instance, SystemRepo defers schema provisioning until `begin`. That operation checks the observed order and repeats compatibility checks before accepting the deployment intent.
+
 A hosted `commit` waits for owner materialization and the selected Agents’ post-snapshot Chain acknowledgements. Existing clients continue to use their pins. A warm AggregateChain refreshes its replay and compaction inventory together with the branch floors and rebuild watermarks. An interrupted commit uses the same pending selection on retry.
 
 - [`initialize.ts:110-157`](../../../packages/system-worker/src/SystemRepo/initialize/initialize.ts#L110-L157) — enrolls Service releases, awaits VersionRepo startup, initializes registered Aggregates and then waits for Agent activation.

@@ -56,6 +56,10 @@ import {
   decodeHostedDeployment,
   hostedDeployment,
 } from '../../src/SystemRepo/hostedDeployment/hostedDeployment.ts';
+import {
+  AGGREGATE_BRANCH_STORAGE_KEY,
+  SERVICE_BRANCH_STORAGE_KEY,
+} from '../../src/SystemRepo/preflightAcceptedSystemSpec.ts';
 import { consumeSessionWebSocketTicket } from '../../src/SystemRepo/sessionWebSocketTickets/consumeSessionWebSocketTicket.ts';
 import {
   sessionAdmissionFamily,
@@ -63,10 +67,8 @@ import {
   type ISessionAdmission,
 } from '../../src/SystemRepo/sessionWebSocketTickets/SessionAdmissionSchema.ts';
 import {
-  AGGREGATE_BRANCH_STORAGE_KEY,
   ARCHIVE_BACKED_AGGREGATE_HISTORY_KEY,
   ORDINARY_CONTINUATION_STORAGE_KEY,
-  SERVICE_BRANCH_STORAGE_KEY,
   SYSTEM_WORKER_STORAGE_LAYOUT_KEY,
   SystemRepo,
   USER_BOUND_ACTOR_STORAGE_KEY,
@@ -89,12 +91,14 @@ it('admits the hosted release at its exact Repo address and fences a removed Age
     release: { serviceName, serviceVersion: 1 },
     buildSha256: '1'.repeat(64),
     versionId: 'owner-v1',
+    namespaceIds: { Repo: 'original-owner' },
     installationId: crypto.randomUUID(),
   };
   const agent = {
     release: { ...owner.release, agentName, agentVersion: 1 },
     buildSha256: '2'.repeat(64),
     versionId: 'agent-v1',
+    namespaceIds: { Repo: 'original-agent' },
     installationId: crypto.randomUUID(),
   };
   const spec = makeSystemSpec({
@@ -130,7 +134,7 @@ it('admits the hosted release at its exact Repo address and fences a removed Age
         );
       const active = await prepare(spec, [owner, agent]);
       db.transaction(tx => commitHostedCatalog(tx, storage.kv, active));
-      const { versionId, ...ownerScope } = owner;
+      const { versionId, namespaceIds: _namespaceIds, ...ownerScope } = owner;
       const hosted = { credential, versionId, scope: ownerScope };
       const read = {
         repoType: 'ServiceVersionRepo' as const,
@@ -264,16 +268,27 @@ it('admits the hosted release at its exact Repo address and fences a removed Age
           )
         ).result._tag,
       ).toBe('Success');
+      const restored = await hostedRepo.hostedDeployment(credential, {
+        action: 'inspect',
+        spec: removed,
+        modules: [{ release: owner.release, buildSha256: owner.buildSha256 }],
+      });
+      expect(restored).toMatchObject({
+        status: 'inspected',
+        snapshot: { retainedOwners: [owner] },
+      });
+      await expect(
+        prepare(removed, [{ ...owner, namespaceIds: { Repo: 'wrong' } }]),
+      ).rejects.toThrow();
       const changed = await hostedRepo.hostedDeployment(credential, {
         action: 'inspect',
-        attemptId: crypto.randomUUID(),
-        acceptanceOrder: 1,
         spec: removed,
         modules: [{ release: owner.release, buildSha256: 'f'.repeat(64) }],
       });
       expect(changed).toMatchObject({
-        outcome: 'failed',
-        reason: 'Cannot change the executable of an accepted owner release.',
+        status: 'incompatible',
+        reason:
+          'Cannot change accepted release Service agent-reservations@1. Bump its version.',
       });
     },
   );
@@ -561,7 +576,7 @@ it('keeps the successful reuse order and resumes a cutover interrupted after cat
     ).rejects.toThrow('hosted-deployment-unauthorized');
     const credential = 'hosted-history-test';
     const routing = { ...env, ZEROSPIN_HOSTED_DEPLOYMENT_KEY: credential };
-    const hosted = new SystemRepo(state, routing);
+    let hosted = new SystemRepo(state, routing);
     const snapshot = Promise.withResolvers<void>();
     const installing = Promise.withResolvers<void>();
     const reply = (error: string | null) => ({
@@ -621,10 +636,14 @@ it('keeps the successful reuse order and resumes a cutover interrupted after cat
       serviceVersion: 1,
       agentVersion: 1,
     });
-    // The replacement can register and install its snapshot before the deployment result is visible.
+    // The new Agent can register and install its snapshot before the deployment result is visible.
     expect(await instance.hasAcceptedSystemSpec(spec.hash)).toBe(true);
     expect(isAgentWakePaused(state.storage.kv, agent)).toBe(false);
     const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 31_000);
+    // A cold activation must keep the original deployment and its recovery alarm usable.
+    withEnv(routing, () => {
+      hosted = new SystemRepo(state, routing);
+    });
     const retry = withEnv(routing, () => hosted.alarm());
     await installing.promise;
     expect(initialize).toHaveBeenLastCalledWith(false, {
@@ -665,7 +684,7 @@ it('keeps the successful reuse order and resumes a cutover interrupted after cat
     });
     const stale = { attemptId: crypto.randomUUID(), acceptanceOrder: 2 };
     const superseded = await execute({
-      action: 'inspect',
+      action: 'begin',
       ...stale,
       spec,
       modules,
@@ -704,170 +723,199 @@ it('keeps the successful reuse order and resumes a cutover interrupted after cat
 
     const ownerSpec = spec.services[owner.serviceName]!;
     const versions = ownerSpec.agentVersions[agent.agentName]!;
-    const replacementBody = {
+    const oldAgent = versions[1]!;
+    const additionalOwner = { ...owner, serviceVersion: 2 };
+    const anotherOwner = {
+      release: additionalOwner,
+      buildSha256: 'b'.repeat(64),
+    };
+    const bothOwners = {
+      ...ownerSpec,
+      releases: {
+        ...ownerSpec.releases,
+        2: { ...ownerSpec.releases[1]!, version: 2, branchFrom: 1 },
+      },
+    };
+    const newBuilds = [...modules, anotherOwner];
+    const candidate = {
+      ...spec,
+      services: { [owner.serviceName]: bothOwners },
+    };
+    const inspect = (input: typeof spec, builds: typeof modules) =>
+      execute({
+        action: 'inspect',
+        spec: { ...input, hash: hashSystemSpec(input) },
+        modules: builds,
+      });
+    const storageBefore = await state.storage.list();
+    const alarmBefore = await state.storage.getAlarm();
+    const schemaBefore = state.storage.sql
+      .exec('SELECT * FROM sqlite_master')
+      .toArray();
+    withEnv(routing, () => {
+      hosted = new SystemRepo(state, routing);
+    });
+    const catalogBefore = state.storage.sql
+      .exec('SELECT * FROM acceptedSystemSpecs')
+      .toArray();
+    const inspected = {
+      status: 'inspected',
+      snapshot: { servingOrder: 3, pins },
+    };
+    expect(await inspect(spec, modules)).toMatchObject(inspected);
+    expect(await inspect(candidate, newBuilds)).toMatchObject(inspected);
+    expect(
+      await inspect(candidate, [
+        { release: owner, buildSha256: 'b'.repeat(64) },
+        modules[1]!,
+        anotherOwner,
+      ]),
+    ).toEqual({
+      status: 'incompatible',
+      reason:
+        'Cannot change accepted release Service agent-reservations@1. Bump its version.',
+    });
+    const replace = {
+      status: 'incompatible',
+      reason:
+        'Cannot replace Agent service-expiry on Service agent-reservations@1.',
+    };
+    expect(
+      await inspect(candidate, [
+        modules[0]!,
+        { release: agent, buildSha256: 'b'.repeat(64) },
+        anotherOwner,
+      ]),
+    ).toEqual(replace);
+    expect(
+      await inspect({ ...candidate, serviceAgents: {} }, [
+        modules[0]!,
+        anotherOwner,
+      ]),
+    ).toEqual({
+      status: 'incompatible',
+      reason:
+        'Cannot remove Agent service-expiry on Service agent-reservations@1.',
+    });
+    for (const [agentVersion, serviceVersion] of [
+      [2, 1],
+      [1, 2],
+    ] as const) {
+      const selection = { serviceVersion, agentVersion };
+      const replacement = {
+        ...candidate,
+        services: {
+          [owner.serviceName]: {
+            ...bothOwners,
+            agentVersions: {
+              [agent.agentName]: {
+                ...versions,
+                [agentVersion]: {
+                  ...oldAgent,
+                  agentVersion,
+                  ownerReleaseVersion: serviceVersion,
+                },
+              },
+            },
+          },
+        },
+        serviceAgents: {
+          [owner.serviceName]: { [agent.agentName]: selection },
+        },
+      };
+      expect(
+        await inspect(replacement, [
+          modules[0]!,
+          { release: { ...agent, ...selection }, buildSha256 },
+          anotherOwner,
+        ]),
+      ).toEqual(replace);
+    }
+
+    const reminder = { ...agent, agentName: 'reminder' };
+    const addition = {
       ...spec,
       services: {
         [owner.serviceName]: {
           ...ownerSpec,
           agentVersions: {
-            [agent.agentName]: {
-              ...versions,
-              2: { ...versions[1]!, agentVersion: 2 },
-            },
+            ...ownerSpec.agentVersions,
+            reminder: { 1: { ...oldAgent, name: reminder.agentName } },
           },
         },
       },
       serviceAgents: {
         [owner.serviceName]: {
-          [agent.agentName]: { serviceVersion: 1, agentVersion: 2 },
+          ...spec.serviceAgents[owner.serviceName],
+          reminder: { serviceVersion: 1, agentVersion: 1 },
         },
       },
     };
-    const replacement = {
-      ...replacementBody,
-      hash: hashSystemSpec(replacementBody),
-    };
-    const failed = { attemptId: crypto.randomUUID(), acceptanceOrder: 4 };
-    const release = { ...agent, agentVersion: 2 };
-    const claim = { writeId: crypto.randomUUID(), revision: 'v1' };
-    await execute({
-      action: 'begin',
-      ...failed,
-      spec: replacement,
-      modules: [modules[0], { release, buildSha256: 'b'.repeat(64) }],
+    const nextModules = [...modules, { release: reminder, buildSha256 }];
+    expect(await inspect(addition, nextModules)).toMatchObject(inspected);
+    expect(await state.storage.list()).toEqual(storageBefore);
+    expect(await state.storage.getAlarm()).toEqual(alarmBefore);
+    expect(
+      state.storage.sql.exec('SELECT * FROM sqlite_master').toArray(),
+    ).toEqual(schemaBefore);
+    expect(
+      state.storage.sql.exec('SELECT * FROM acceptedSystemSpecs').toArray(),
+    ).toEqual(catalogBefore);
+    state.storage.kv.delete(USER_BOUND_ACTOR_STORAGE_KEY);
+    withEnv(routing, () => {
+      hosted = new SystemRepo(state, routing);
     });
-    const interruptedReuse = {
-      attemptId: crypto.randomUUID(),
-      acceptanceOrder: 5,
-    };
-    await execute({ action: 'begin', ...interruptedReuse, spec, modules });
-    const writeId = crypto.randomUUID();
-    await execute({
-      action: 'claimWrite',
-      ...interruptedReuse,
-      writeId,
-      release: agent,
-      revision: 'v1',
+    expect(await inspect(spec, modules)).toEqual({
+      status: 'incompatible',
+      reason: 'Installed Instance Worker requires a runtime upgrade.',
     });
-    await execute({ action: 'rejectWrite', ...interruptedReuse, writeId });
-    await execute({ action: 'abort', ...interruptedReuse, pins });
-    expect(await execute({ action: 'resume', ...failed })).toMatchObject({
-      status: 'pending',
-      intent: { attemptId: failed.attemptId, spec: { hash: replacement.hash } },
+    expect(state.storage.kv.get(USER_BOUND_ACTOR_STORAGE_KEY)).toBeUndefined();
+    state.storage.kv.put(USER_BOUND_ACTOR_STORAGE_KEY, true);
+    withEnv(routing, () => {
+      hosted = new SystemRepo(state, routing);
     });
-    await execute({ action: 'claimWrite', ...failed, release, ...claim });
-    const scope = {
-      release,
-      buildSha256: 'b'.repeat(64),
-      installationId: claim.writeId,
-    };
-    const alarm = (
-      repoName = historyName,
-      installationId = scope.installationId,
-    ) =>
-      hosted.checkServiceAgentHistoryAlarm(credential, {
-        repoName,
-        scope: { ...scope, installationId },
-        versionId: 'v2',
-      });
-    await expect(alarm()).resolves.toBe('pending');
-    await expect(alarm(historyName, crypto.randomUUID())).rejects.toThrow();
-    await expect(
-      alarm(historyName.replace('reservations/1/', 'reservations/2/')),
-    ).rejects.toThrow();
-
-    await execute({
-      action: 'rejectLive',
-      ...failed,
-      writeId: claim.writeId,
-      revision: 'v2',
-    });
-    await expect(alarm()).resolves.toBe('pending');
-    const restored = {
-      ...pins[1],
-      installationId: crypto.randomUUID(),
-      versionId: 'restored',
-    };
-    await expect(
-      execute({
-        action: 'abort',
-        ...failed,
-        pins: [pins[0], { ...restored, namespaceIds: { Repo: 'wrong' } }],
+    const changed = { attemptId: crypto.randomUUID(), acceptanceOrder: 4 };
+    expect(
+      await execute({
+        action: 'begin',
+        ...changed,
+        spec,
+        expectedServingOrder: 3,
+        modules: [modules[0], { release: agent, buildSha256: 'c'.repeat(64) }],
       }),
-    ).rejects.toThrow('hosted-deployment-conflict');
-    expect(isAgentWakePaused(state.storage.kv, agent)).toBe(true);
-    await execute({ action: 'abort', ...failed, pins: [pins[0], restored] });
-    await expect(alarm()).rejects.toThrow();
-    expect(isAgentWakePaused(state.storage.kv, agent)).toBe(false);
-    expect(await execute({ action: 'receipt', ...failed })).toMatchObject({
+    ).toMatchObject({
       outcome: 'failed',
-      servingAttemptId: first.attemptId,
+      reason: replace.reason,
       servingOrder: 3,
     });
 
-    const change = { attemptId: crypto.randomUUID(), acceptanceOrder: 6 };
-    const replacementModules = [
-      modules[0],
-      { release, buildSha256: scope.buildSha256 },
-    ];
-    const replacementPins = [
-      pins[0],
-      { ...scope, versionId: 'v2', namespaceIds: pins[1]!.namespaceIds },
+    const change = { attemptId: crypto.randomUUID(), acceptanceOrder: 5 };
+    const nextPins = [
+      ...pins,
+      {
+        release: reminder,
+        buildSha256,
+        installationId: crypto.randomUUID(),
+        versionId: 'reminder-version',
+        namespaceIds: { Repo: 'reminder-namespace' },
+      },
     ];
     initialize.mockResolvedValueOnce(reply('invalid wake deadline'));
     await execute({
       action: 'begin',
       ...change,
-      spec: replacement,
-      modules: replacementModules,
+      spec: { ...addition, hash: hashSystemSpec(addition) },
+      modules: nextModules,
     });
-    const failure = await execute({
-      action: 'commit',
-      ...change,
-      pins: replacementPins,
-    });
+    const commit = { action: 'commit', ...change, pins: nextPins };
+    const failure = await execute(commit);
     expect(failure).toMatchObject({
       outcome: 'failed',
-      reason: expect.stringMatching(/service-expiry.*invalid wake deadline/),
+      reason: expect.stringMatching(/reminder.*invalid wake deadline/),
       servingOrder: 3,
     });
     expect(await execute({ action: 'receipt', ...change })).toEqual(failure);
-    expect(
-      await execute({ action: 'commit', ...change, pins: replacementPins }),
-    ).toEqual(failure);
-    const interrupted = { attemptId: crypto.randomUUID(), acceptanceOrder: 7 };
-    await execute({
-      action: 'begin',
-      ...interrupted,
-      spec: replacement,
-      modules: replacementModules,
-    });
-    initialize.mockRejectedValueOnce(new Error('snapshot interrupted'));
-    await expect(
-      execute({ action: 'commit', ...interrupted, pins: replacementPins }),
-    ).rejects.toThrow('snapshot interrupted');
-    const next = { attemptId: crypto.randomUUID(), acceptanceOrder: 8 };
-    await execute({
-      action: 'begin',
-      ...next,
-      spec: replacement,
-      modules: replacementModules,
-    });
-    expect(
-      await execute({ action: 'commit', ...next, pins: replacementPins }),
-    ).toMatchObject({
-      outcome: 'activated',
-      servingOrder: 8,
-      servingAttemptId: next.attemptId,
-    });
-    expect(await execute({ action: 'receipt', ...interrupted })).toMatchObject({
-      outcome: 'failed',
-      servingOrder: 8,
-    });
-    expect(initialize).toHaveBeenLastCalledWith(true, {
-      serviceVersion: 1,
-      agentVersion: 2,
-    });
+    expect(await execute(commit)).toEqual(failure);
   });
 });
 
@@ -1630,6 +1678,47 @@ it('rejects mutation when a deployment request reaches an unexpected Worker vers
   const repo = exports.SystemRepo.getByName('system');
   expect((await repo.initialize('different-version')).result).toMatchObject(
     mismatch,
+  );
+});
+
+it('inspects a cold hosted Instance without provisioning storage until begin', async () => {
+  const credential = 'empty-hosted-instance';
+  const routing = { ...env, ZEROSPIN_HOSTED_DEPLOYMENT_KEY: credential };
+  const spec = makeSystemSpec({
+    system: makeSystem({ name: 'shopping', aggregates: {}, services: {} }),
+  });
+  await runInDurableObject(
+    exports.SystemRepo.getByName('system'),
+    async (_, state) => {
+      const { storage } = state;
+      await storage.deleteAll();
+      const hosted = new SystemRepo(state, routing);
+      const execute = (command: unknown) =>
+        withEnv(routing, () => hosted.hostedDeployment(credential, command));
+      expect(await execute({ action: 'inspect', spec, modules: [] })).toEqual({
+        status: 'inspected',
+        snapshot: { servingOrder: 0, pins: [], retainedOwners: [] },
+      });
+      const tables = () =>
+        storage.sql
+          .exec(
+            "SELECT name FROM sqlite_master WHERE name IN ('acceptedSystemSpecs', 'applied_migrations', 'repos')",
+          )
+          .toArray();
+      expect(tables()).toEqual([]);
+      expect(await storage.list()).toEqual(new Map());
+      expect(
+        await execute({
+          action: 'begin',
+          spec,
+          modules: [],
+          attemptId: crypto.randomUUID(),
+          acceptanceOrder: 1,
+          expectedServingOrder: 0,
+        }),
+      ).toEqual({ status: 'ready' });
+      expect(tables()).toHaveLength(3);
+    },
   );
 });
 
