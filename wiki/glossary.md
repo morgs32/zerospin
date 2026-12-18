@@ -2244,6 +2244,12 @@ Compact applicable final evidence for a covered own command: canonical id, comma
 
 The bound Actor name/version and full authenticated claims used for one Aggregate session. Initialized sessions obtain Actor name/version from their session definition; actual encoded claims remain separate. Actor snapshots expose flat `actorName`, `actorVersion` and `claims`. Cross-Repo requests validate those flat Actor fields against the receiving projection key. Socket attachments retain actual claims after the forwarded selected lock is checked against that key. Private completion ownership also requires the same session and Node, and compares full claims rather than only the verified projection address. Agent-only snapshots retain their separate Agent identity shape.
 
+## Actor access grant (`grantId`)
+
+An Actor access grant is one uninterrupted period during which a user has access
+to an Aggregate instance through that Actor. Its `grantId` stays the same across
+reconnects and session replacements, and changes when access ends and is granted again.
+
 ## Actor and Agent declaration scope
 
 The model and contract facts belonging to one exact Actor or Agent version
