@@ -31,7 +31,10 @@ export function getCloudDeployUrl() {
   return new URL('deploy', base.endsWith('/') ? base : base + '/');
 }
 
-export const deployCloud = Effect.fn('deployCloud')(function* (cwd: string) {
+export const deployCloud = Effect.fn('deployCloud')(function* (
+  cwd: string,
+  progress?: (message: string) => void,
+) {
   const attemptId = randomUUID();
   loadEnv({
     path: [path.join(cwd, '.env.local'), path.join(cwd, '.env')],
@@ -48,7 +51,7 @@ export const deployCloud = Effect.fn('deployCloud')(function* (cwd: string) {
     cwd,
     resolveReleaseSources: true,
   }).pipe(Effect.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer)));
-  yield* Effect.tryPromise({
+  return yield* Effect.tryPromise({
     try: async () => {
       const deployUrl = getCloudDeployUrl();
       const systemSpec = Schema.decodeUnknownSync(SystemSpecSchema)(
@@ -106,12 +109,28 @@ export const deployCloud = Effect.fn('deployCloud')(function* (cwd: string) {
           });
           modules.push({ ...selection, javascript });
         }
-        await sendCloudBundle(
-          deployUrl,
-          { bundleVersion: 3, systemSpec, modules },
-          secretKey,
-          attemptId,
-        );
+        const stopped = new globalThis.AbortController();
+        const interrupt = () => stopped.abort();
+        process.on('SIGINT', interrupt);
+        process.on('SIGTERM', interrupt);
+        try {
+          return await sendCloudBundle(
+            deployUrl,
+            { bundleVersion: 3, systemSpec, modules },
+            secretKey,
+            attemptId,
+            progress,
+            stopped.signal,
+          );
+        } catch (error) {
+          if (stopped.signal.aborted) {
+            throw new Error(`Deployment attempt ${attemptId} interrupted.`);
+          }
+          throw error;
+        } finally {
+          process.off('SIGINT', interrupt);
+          process.off('SIGTERM', interrupt);
+        }
       } finally {
         await fs.rm(directory, { recursive: true, force: true });
       }

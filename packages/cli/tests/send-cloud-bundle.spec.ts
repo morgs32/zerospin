@@ -1,8 +1,9 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 
+import * as Effect from 'effect/Effect';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { getCloudDeployUrl } from '../dist/deploy/deployCloud.js';
+import { deployCloud, getCloudDeployUrl } from '../dist/deploy/deployCloud.js';
 import { sendCloudBundle } from '../dist/deploy/sendCloudBundle.js';
 
 const bundle = {
@@ -17,6 +18,10 @@ const bundle = {
   },
   modules: [],
 };
+
+const sha256 = createHash('sha256')
+  .update(JSON.stringify(bundle))
+  .digest('hex');
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -210,6 +215,11 @@ it('identifies failed Agent installations from the submitted selections without 
 it.each([
   {},
   { installation: 'verified' },
+  {
+    status: 'reused',
+    deploymentId: 'sk_private',
+    servingDeploymentId: 'sk_private',
+  },
   { status: 'activated', deploymentId: 'a', servingDeploymentId: 'b' },
   {
     status: 'activated',
@@ -220,9 +230,6 @@ it.each([
 ])(
   'rejects a matching digest without serving confirmation: %o',
   async receipt => {
-    const sha256 = createHash('sha256')
-      .update(JSON.stringify(bundle))
-      .digest('hex');
     const attemptId = randomUUID();
     vi.stubGlobal('fetch', async () =>
       Response.json({ attemptId, ...receipt, sha256 }),
@@ -337,4 +344,117 @@ it('does not retry a complete malformed receipt', async () => {
     ),
   ).rejects.toThrow('missing a valid SHA-256 digest');
   expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it('requires the Instance secret before compiling or submitting', async () => {
+  vi.stubEnv('ZEROSPIN_SECRET_KEY', ' ');
+  const fetch = vi.fn<typeof globalThis.fetch>();
+  vi.stubGlobal('fetch', fetch);
+  await expect(Effect.runPromise(deployCloud(process.cwd()))).rejects.toThrow(
+    'Set ZEROSPIN_SECRET_KEY',
+  );
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it('follows authenticated progress without resubmitting and confirms the serving ID', async () => {
+  const attemptId = randomUUID();
+  const url = new URL('https://example.test/cloud/deploy');
+  const requests: Request[] = [];
+  const progress: string[] = [];
+  const statuses = ['accepted', 'workerVerified', 'awaitingReadiness'];
+  const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+    requests.push(new Request(input, init));
+    if (requests.length === 2) throw new TypeError('Lost first progress reply');
+    const status = statuses.shift();
+    return status
+      ? Response.json({ attemptId, sha256, status }, { status: 202 })
+      : Response.json({
+          attemptId,
+          sha256,
+          status: 'reused',
+          deploymentId: 'same',
+          servingDeploymentId: 'same',
+        });
+  });
+  vi.stubGlobal('fetch', fetch);
+  await expect(
+    sendCloudBundle(url, bundle, 'sk_test', attemptId, message =>
+      progress.push(message),
+    ),
+  ).resolves.toBe('same');
+  expect(progress).toEqual([
+    `Deployment attempt ${attemptId} accepted.`,
+    `Deployment attempt ${attemptId} verified the Instance Worker.`,
+    `Deployment attempt ${attemptId} is waiting for readiness.`,
+  ]);
+  expect(requests.map(request => request.method)).toEqual([
+    'POST',
+    'GET',
+    'GET',
+    'GET',
+    'GET',
+  ]);
+  for (const request of requests.slice(1)) {
+    expect(request.url).toBe(url.href + '/' + attemptId);
+    expect(request.headers.get('Authorization')).toBe('Bearer sk_test');
+    expect(request.headers.has('Idempotency-Key')).toBe(false);
+    expect(request.redirect).toBe('manual');
+  }
+});
+
+it.each([
+  [
+    {
+      status: 'failed',
+      reason:
+        'The provider rejected Agent reminders@1 on Aggregate cart@1 (HTTP 403).',
+    },
+    'failed. The provider rejected Agent reminders@1 on Aggregate cart@1 (HTTP 403).',
+  ],
+  [
+    { status: 'superseded', reason: 'A newer deployment is serving.' },
+    'was superseded. A newer deployment is serving.',
+  ],
+  [
+    { status: 'activated', deploymentId: 'first', servingDeploymentId: 'new' },
+    'was replaced. A different deployment is serving.',
+  ],
+  [
+    { status: 'failed', reason: 'Bearer sk_test' },
+    'failed. Cloud could not activate this deployment.',
+  ],
+] as const)(
+  'never reports success on replay of %o',
+  async (outcome, reason) => {
+    const attemptId = randomUUID();
+    vi.stubGlobal('fetch', async () =>
+      Response.json({ attemptId, sha256, ...outcome }),
+    );
+    await expect(
+      sendCloudBundle(getCloudDeployUrl(), bundle, 'sk_test', attemptId),
+    ).rejects.toThrow(new Error(`Deployment attempt ${attemptId} ${reason}`));
+  },
+);
+
+it('rejects a mismatched digest on final confirmation', async () => {
+  const attemptId = randomUUID();
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(
+      Response.json({ attemptId, sha256, status: 'accepted' }, { status: 202 }),
+    )
+    .mockResolvedValueOnce(
+      Response.json({
+        attemptId,
+        sha256: '0'.repeat(64),
+        status: 'activated',
+        deploymentId: 'same',
+        servingDeploymentId: 'same',
+      }),
+    );
+  vi.stubGlobal('fetch', fetch);
+  await expect(
+    sendCloudBundle(getCloudDeployUrl(), bundle, 'sk_test', attemptId),
+  ).rejects.toThrow('digest mismatch');
+  expect(fetch).toHaveBeenCalledTimes(2);
 });
