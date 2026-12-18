@@ -3,7 +3,10 @@ import { hashNodeValue, sessionKey } from '@zerospin/core/Node/sessionKey';
 import { makeZerospinError } from '@zerospin/error';
 
 import { assertSelectedRevision, readUserSelection } from '../connectedUser.ts';
-import { discoveryTransaction } from '../Node/makeDiscoveryTransaction.ts';
+import {
+  discoveryTransaction,
+  readDiscoveryValue,
+} from '../Node/makeDiscoveryTransaction.ts';
 import { makeAggregateNodeNamespace } from '../Node/nodeStorageNamespaces.ts';
 import { recreateNodeStorage } from '../Node/recreateNodeStorage.ts';
 import {
@@ -78,11 +81,13 @@ export const aggregateSessionDiscovery = {
     props: IGrantSubject &
       (
         | { expectedVersion: number; grantId?: string }
-        | { revokedGrantId: string }
+        | { revokedGrantId: string; revokedSessionKey?: string }
       ),
   ) {
     const { request, aggregateId, userId, revision } = props;
     const grantId = 'grantId' in props ? props.grantId : undefined;
+    const revokedGrantId =
+      'revokedGrantId' in props ? props.revokedGrantId : undefined;
     const scope = await grantScope(request, aggregateId, userId);
     const affected = await discoveryTransaction(
       ['user', 'aggregates', 'references'],
@@ -94,15 +99,19 @@ export const aggregateSessionDiscovery = {
           throw makeZerospinError('node-authentication-identity-mismatch');
         }
         const current = await readGrantState(tx, scope);
-        const matches =
-          'revokedGrantId' in props
-            ? current.grantId === props.revokedGrantId
-            : current.version === props.expectedVersion;
-        if (!matches && grantId !== current.grantId) {
+        if (
+          'expectedVersion' in props &&
+          current.version !== props.expectedVersion &&
+          grantId !== current.grantId
+        ) {
           if (grantId === undefined) return [];
           throw makeZerospinError('session-grant-changed');
         }
-        if (grantId !== current.grantId || grantId === undefined) {
+        if (
+          revokedGrantId === undefined
+            ? grantId !== current.grantId || grantId === undefined
+            : current.grantId === revokedGrantId
+        ) {
           tx.objectStore('user').put(
             {
               version: current.version + 1,
@@ -113,6 +122,20 @@ export const aggregateSessionDiscovery = {
         }
         const store = tx.objectStore('aggregates');
         const references = tx.objectStore('references');
+        const tombstone = (id: string) => ({
+          retired: true,
+          cleanupPending: true,
+          grantScope: scope,
+          grantId: id,
+        });
+        // Replay can deny a freshly installed baseline before remember publishes its reference.
+        if (
+          'revokedSessionKey' in props &&
+          (await readDiscoveryValue(store, props.revokedSessionKey)) ===
+            undefined
+        ) {
+          store.put(tombstone(props.revokedGrantId), props.revokedSessionKey);
+        }
         const retire: string[] = [];
         await new Promise<void>((resolve, reject) => {
           const cursor = store.openCursor();
@@ -132,7 +155,9 @@ export const aggregateSessionDiscovery = {
             }
             if (
               entry.grantScope === scope &&
-              entry.grantId !== grantId &&
+              (revokedGrantId === undefined
+                ? entry.grantId !== grantId
+                : entry.grantId === revokedGrantId) &&
               typeof row.primaryKey === 'string'
             ) {
               const key = row.primaryKey;
@@ -147,12 +172,7 @@ export const aggregateSessionDiscovery = {
                 if (lookup.result === key) references.delete(entry.reference);
               };
               // A previously issued ticket racing removal cannot restore this cached identity.
-              row.update({
-                retired: true,
-                cleanupPending: true,
-                grantScope: scope,
-                grantId: entry.grantId,
-              });
+              row.update(tombstone(entry.grantId));
             }
             row.continue();
           };

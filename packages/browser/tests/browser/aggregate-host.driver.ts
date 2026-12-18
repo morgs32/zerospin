@@ -125,18 +125,38 @@ export async function replaceGrant(development: boolean) {
   }
 }
 
-export async function deniedCredentials() {
-  const prepared = await prepare(crypto.randomUUID(), undefined, 'monday');
-  const denied = makePublicAggregate(prepared, bundledWorker.default, () =>
-    Effect.fail(makeZerospinError('session-access-revoked')),
+export async function deniedAccess(phase: 'credentials' | 'socket' | 'replay') {
+  const runId = crypto.randomUUID();
+  const prepared = await prepare(
+    runId,
+    `https://plan283-production-grant-${phase}-${runId}.invalid`,
+    phase === 'replay' ? 'monday' : 'thursday',
+  );
+  const { request, aggregateId, revision, claims } = prepared;
+  const denied = makePublicAggregate(
+    prepared,
+    bundledWorker.default,
+    phase === 'credentials'
+      ? () => Effect.fail(makeZerospinError('session-access-revoked'))
+      : undefined,
   );
   try {
     await denied.initialize().catch(() => undefined);
+    const definition = await makeAggregateNodeDefinition(
+      request,
+      claims,
+      aggregateId,
+      'thursday',
+    );
+    const namespace = makeAggregateNodeNamespace(
+      await sessionKey(definition.identity),
+    );
     return {
       failure: denied.store.getState().failure?.code,
-      retained: (await indexedDB.databases()).some(
-        db => db.name === prepared.namespace,
-      ),
+      offline: await aggregateSessionDiscovery
+        .find(request, aggregateId, revision)
+        .catch(error => error.code),
+      retained: (await indexedDB.databases()).some(db => db.name === namespace),
     };
   } finally {
     await denied.dispose();
@@ -192,6 +212,11 @@ export async function lateGrantResponses() {
     );
     release.resolve();
     await opening;
+    await aggregateSessionDiscovery.observeGrant({
+      ...context,
+      revokedGrantId: 'monday',
+      revokedSessionKey: prepared.key,
+    });
     const stale = await aggregateSessionDiscovery
       .observeGrant({ ...context, expectedVersion, grantId: 'monday' })
       .catch(error => error.code);

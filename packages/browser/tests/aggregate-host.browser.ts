@@ -569,6 +569,11 @@ export function installHostRecoveryTransport(props: {
         if (this.readyState !== 0) return;
         this.readyState = 1;
         this.dispatchEvent(new Event('open'));
+        if (
+          new URL(url).hostname.startsWith('plan283-production-grant-socket-')
+        ) {
+          return this.close(4003, 'session-access-revoked');
+        }
         this.dispatchEvent(
           new MessageEvent('message', {
             data: JSON.stringify({ type: 'ready' }),
@@ -577,11 +582,13 @@ export function installHostRecoveryTransport(props: {
       });
     }
 
-    close() {
+    close(code = 0, reason = '') {
       activeSockets.delete(this);
       if (this.readyState === 3) return;
       this.readyState = 3;
-      queueMicrotask(() => this.dispatchEvent(new CloseEvent('close')));
+      queueMicrotask(() =>
+        this.dispatchEvent(new CloseEvent('close', { code, reason })),
+      );
     }
 
     accept(): void {
@@ -658,6 +665,9 @@ export function installHostRecoveryTransport(props: {
           type: 'resume',
           ...(message.nodeId === undefined ? {} : { nodeId: message.nodeId }),
         });
+        if (label.startsWith('plan283-production-grant-replay-')) {
+          return this.close(4003, 'session-access-revoked');
+        }
         const mode = label.split('-')[2];
         const reject =
           mode === 'bounded' ||

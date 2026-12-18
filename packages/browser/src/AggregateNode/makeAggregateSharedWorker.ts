@@ -1,6 +1,6 @@
 import type { IAggregateSessionDefinition } from '@zerospin/core/aggregateSession/types';
 import { sessionKey } from '@zerospin/core/Node/sessionKey';
-import { makeZerospinError } from '@zerospin/error';
+import { isZerospinError, makeZerospinError } from '@zerospin/error';
 
 import {
   assertSelectedRevision,
@@ -284,6 +284,23 @@ export function makeAggregateSharedWorker(props: {
         } finally {
           if (!retained) attached[Symbol.dispose]();
         }
+      } catch (error) {
+        const { grantId } = resolved.definition.identity;
+        if (
+          resolved.online &&
+          grantId !== undefined &&
+          isZerospinError(error) &&
+          error.code === 'session-access-revoked'
+        ) {
+          // Storage deletion takes the same lease as this attachment.
+          await retire(entry);
+          await aggregateSessionDiscovery.observeGrant({
+            ...input,
+            revokedGrantId: grantId,
+            revokedSessionKey: key,
+          });
+        }
+        throw error;
       } finally {
         clearTimeout(timer);
         if (!retained) {
