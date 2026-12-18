@@ -206,7 +206,7 @@ Its request reads a typed Marketplace product selection and derives a quote outs
 
 Payment uncertainty is different: a provider may have charged before its response was lost. Record `needs_reconciliation` and retain the cart lock. A paid result clears the matching cart items and updates the same purchase atomically; decline leaves the cart editable. The UI observes that retained purchase through its cart query.
 
-Read the [ordinary Shopping checkout](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/aggregates/user/contracts/checkoutV1.ts) and [quotation continuation](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/aggregates/user/contracts/getExternalPurchaseQuoteV1.ts). Neither the local staging result nor the quotation command's completion represents a completed payment.
+Read the [ordinary Shopping checkout](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/aggregates/user/contracts/checkoutV1.ts) and [quotation continuation](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/aggregates/user/contracts/applyPurchaseQuoteV1.ts). Neither the local staging result nor the quotation command's completion represents a completed payment.
 
 ## Register declarations explicitly
 

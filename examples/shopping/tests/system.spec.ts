@@ -1,18 +1,23 @@
 import { describe, expect, it } from '@effect/vitest';
+import { executeExternalRequest } from '@zerospin/core/contracts/externalExecution/executeExternalRequest';
 import * as sdk from '@zerospin/sdk';
 import {
   executeAggregateSessionCommand,
   makeSystemHarness,
 } from '@zerospin/sdk/testing';
 import * as Cause from 'effect/Cause';
+import * as Clock from 'effect/Clock';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
+import * as Fiber from 'effect/Fiber';
 import * as Layer from 'effect/Layer';
 import * as Option from 'effect/Option';
 import * as Schema from 'effect/Schema';
 import * as TestClock from 'effect/testing/TestClock';
 
+import { openTestDb } from '../../../tests/support/openTestDb.ts';
 import { addReleaseCartItemV2 } from '../src/zerospin/aggregates/user/contracts/addReleaseCartItemV2.ts';
+import { getExternalPurchaseQuoteV1 } from '../src/zerospin/aggregates/user/contracts/getExternalPurchaseQuoteV1.ts';
 import { updateCartItemQuantityV1 } from '../src/zerospin/aggregates/user/contracts/updateCartItemQuantityV1.ts';
 import { cartV1 } from '../src/zerospin/aggregates/user/models/cart/CartV1.ts';
 import { cartItemV1 } from '../src/zerospin/aggregates/user/models/cartItem/CartItemV1.ts';
@@ -28,7 +33,6 @@ import { promotionServiceReleaseV1 } from '../src/zerospin/services/promotion/pr
 import { shopperSessionDefinition } from '../src/zerospin/shopperSessionDefinition.ts';
 import { ShoppingProviders } from '../src/zerospin/ShoppingProviders.ts';
 import { ShoppingProvidersLive } from '../src/zerospin/ShoppingProvidersLive.ts';
-import { ShoppingSystemApi } from '../src/zerospin/ShoppingSystemApi.ts';
 import { system } from '../src/zerospin/system.ts';
 
 describe('Shopping cart', () => {
@@ -373,20 +377,94 @@ describe('Shopping cart', () => {
   );
 });
 
+function recordPaymentAttemptTotals(totals: number[]) {
+  return Layer.effect(
+    ShoppingProviders,
+    Effect.map(ShoppingProviders, providers => ({
+      ...providers,
+      pay: (payload: Parameters<typeof providers.pay>[0]) => {
+        totals.push(payload.total);
+        return providers.pay(payload);
+      },
+    })),
+  ).pipe(Layer.provide(ShoppingProvidersLive));
+}
+
 describe('Shopping checkout', () => {
+  // 1. Exhaust the Marketplace read retries under TestClock.
+  // 2. Map the failed observation using the original frozen lines.
+  // 3. Reject the continuation when the checkout no longer exists.
+  it.effect(
+    'retries a failed Marketplace read and rejects a stale continuation',
+    () =>
+      Effect.gen(function* () {
+        const snapshot = {
+          cartId: 'crt_one',
+          purchaseId: 'pur_one',
+          items: [
+            { id: 'pit_one', productId: 'prd_one', quantity: 1 },
+            { id: 'pit_two', productId: 'prd_one', quantity: 2 },
+          ],
+        } as const;
+        const { external } = getExternalPurchaseQuoteV1;
+        // 1. Each attempt reads the distinct Product IDs.
+        const attempts: number[] = [];
+        const request = yield* executeExternalRequest({
+          external,
+          payload: { snapshot },
+          readServiceApi: (_alias, _release, _method, input) =>
+            Effect.gen(function* () {
+              expect(input).toEqual({ productIds: ['prd_one'] });
+              attempts.push(yield* Clock.currentTimeMillis);
+              return yield* sdk.makeZerospinError('service-api-read-failed');
+            }),
+        }).pipe(Effect.forkChild);
+        yield* TestClock.adjust('500 millis');
+        const observation = yield* Fiber.join(request);
+        expect(attempts).toEqual([0, 250, 500]);
+        if (observation._tag !== 'Failure') {
+          expect.fail('Expected a failed read');
+        }
+
+        // 2. A failed request keeps both lines and supplies no quote.
+        const { contract, payload } = external.onFailure;
+        const continuation = payload({
+          payload: { snapshot },
+          failure: observation.failure,
+        });
+        expect(continuation).toEqual({ snapshot, quote: null });
+
+        // 3. Even a null quote must match a preparing purchase.
+        const { readDb } = yield* openTestDb(userAggregateReleaseV1.models);
+        const exit = yield* Effect.exit(
+          contract.evaluate({
+            command: {
+              kind: 'system',
+              id: 'cmd_stale_quote',
+              aggregateName: userAggregateReleaseV1.name,
+              aggregateVersion: userAggregateReleaseV1.version,
+              aggregateId: 'user_one',
+              commandName: contract.commandName,
+              contractVersion: contract.version,
+              payload: continuation,
+            },
+            db: readDb,
+            claims: null,
+          }),
+        );
+        if (!Exit.isFailure(exit)) expect.fail('Expected a stale quote');
+        expect(Cause.squash(exit.cause)).toMatchObject({
+          code: 'stale-purchase-quote',
+        });
+      }),
+  );
+
   for (const price of [2000, 0]) {
     it.effect(
       `pays a ${price} Purchase and redeems its Promotion reservation`,
       () =>
         Effect.gen(function* () {
-          const harness = yield* makeSystemHarness({
-            system,
-            layer: api =>
-              Layer.mergeAll(
-                ShoppingProvidersLive,
-                Layer.succeed(ShoppingSystemApi, Effect.succeed(api)),
-              ),
-          });
+          const harness = yield* makeSystemHarness({ system });
           const userDb = sdk.makeQueryDbVersion({
             models: userAggregateReleaseV1.models,
           });
@@ -561,7 +639,7 @@ describe('Shopping checkout', () => {
             purchaseId: 'pur_one',
           });
           expect(purchaseItems).toMatchObject([
-            { productId: 'prd_one', quantity: 1 },
+            { productId: 'prd_one', name: 'T-shirt', price, quantity: 1 },
           ]);
           expect(cartItems).toEqual([]);
         }).pipe(Effect.provide(sdk.NanoIdFactory)),
@@ -570,23 +648,10 @@ describe('Shopping checkout', () => {
 
   it.effect('refuses checkout without charging an expired reservation', () =>
     Effect.gen(function* () {
-      let paymentCalls = 0;
+      const paymentAttemptTotals: number[] = [];
       const harness = yield* makeSystemHarness({
         system,
-        layer: api =>
-          Layer.mergeAll(
-            Layer.effect(
-              ShoppingProviders,
-              Effect.map(ShoppingProviders, providers => ({
-                ...providers,
-                pay: (payload: Parameters<typeof providers.pay>[0]) => {
-                  paymentCalls++;
-                  return providers.pay(payload);
-                },
-              })),
-            ).pipe(Layer.provide(ShoppingProvidersLive)),
-            Layer.succeed(ShoppingSystemApi, Effect.succeed(api)),
-          ),
+        layer: () => recordPaymentAttemptTotals(paymentAttemptTotals),
       });
       const userDb = sdk.makeQueryDbVersion({
         models: userAggregateReleaseV1.models,
@@ -736,19 +801,16 @@ describe('Shopping checkout', () => {
         subtotal: 2000,
       });
       expect(reservation?.status).toBe('released');
-      expect(paymentCalls).toBe(0);
+      expect(paymentAttemptTotals).toEqual([]);
     }).pipe(Effect.provide(sdk.NanoIdFactory)),
   );
 
   it.effect('keeps a promotion reusable after refusing an unsafe quote', () =>
     Effect.gen(function* () {
+      const paymentAttemptTotals: number[] = [];
       const harness = yield* makeSystemHarness({
         system,
-        layer: api =>
-          Layer.mergeAll(
-            ShoppingProvidersLive,
-            Layer.succeed(ShoppingSystemApi, Effect.succeed(api)),
-          ),
+        layer: () => recordPaymentAttemptTotals(paymentAttemptTotals),
       });
       const userDb = sdk.makeQueryDbVersion({
         models: userAggregateReleaseV1.models,
@@ -903,6 +965,7 @@ describe('Shopping checkout', () => {
         subtotal: null,
       });
       expect(reserved).toMatchObject({ status: 'reserved', purchaseId: null });
+      expect(paymentAttemptTotals).toEqual([]);
 
       yield* harness.push({
         id: 'cmd_shopping_system_spec_23',
@@ -965,6 +1028,7 @@ describe('Shopping checkout', () => {
         discount: 1,
         total: 1,
       });
+      expect(paymentAttemptTotals).toEqual([1]);
       expect(redeemed).toMatchObject({
         status: 'redeemed',
         purchaseId: 'pur_one',
@@ -976,13 +1040,10 @@ describe('Shopping checkout', () => {
     'refuses checkout when its Product is unavailable in Marketplace',
     () =>
       Effect.gen(function* () {
+        const paymentAttemptTotals: number[] = [];
         const harness = yield* makeSystemHarness({
           system,
-          layer: api =>
-            Layer.mergeAll(
-              ShoppingProvidersLive,
-              Layer.succeed(ShoppingSystemApi, Effect.succeed(api)),
-            ),
+          layer: () => recordPaymentAttemptTotals(paymentAttemptTotals),
         });
         const db = sdk.makeQueryDbVersion({
           models: userAggregateReleaseV1.models,
@@ -1042,6 +1103,7 @@ describe('Shopping checkout', () => {
 
         expect(purchase?.paymentState).toBe('refused');
         expect(purchase?.paymentReference).toBeNull();
+        expect(paymentAttemptTotals).toEqual([]);
       }).pipe(Effect.provide(sdk.NanoIdFactory)),
   );
 });

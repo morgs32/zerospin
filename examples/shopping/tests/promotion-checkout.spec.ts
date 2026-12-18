@@ -16,7 +16,6 @@ import { promotionReservationV1 } from '../src/zerospin/services/promotion/model
 import { promotionServiceReleaseV1 } from '../src/zerospin/services/promotion/promotionServiceReleaseV1.ts';
 import { ShoppingProviders } from '../src/zerospin/ShoppingProviders.ts';
 import { ShoppingProvidersLive } from '../src/zerospin/ShoppingProvidersLive.ts';
-import { ShoppingSystemApi } from '../src/zerospin/ShoppingSystemApi.ts';
 import { system } from '../src/zerospin/system.ts';
 
 describe('Promotion checkout', () => {
@@ -27,33 +26,27 @@ describe('Promotion checkout', () => {
         const paymentKeys: string[] = [];
         const harness = yield* makeSystemHarness({
           system,
-          layer: api =>
-            Layer.mergeAll(
-              Layer.effect(
-                ShoppingProviders,
-                Effect.map(ShoppingProviders, providers => ({
-                  ...providers,
-                  pay: ({
+          layer: () =>
+            Layer.effect(
+              ShoppingProviders,
+              Effect.map(ShoppingProviders, providers => ({
+                ...providers,
+                pay: ({ key, total }: Parameters<typeof providers.pay>[0]) => {
+                  paymentKeys.push(key);
+                  expect(total).toBe(1001);
+                  return Effect.succeed({
                     key,
                     total,
-                  }: Parameters<typeof providers.pay>[0]) => {
-                    paymentKeys.push(key);
-                    expect(total).toBe(1001);
-                    return Effect.succeed({
-                      key,
-                      total,
-                      state:
-                        key === 'shopping:user_one:pur_one:payment'
-                          ? ('declined' as const)
-                          : ('paid' as const),
-                      reference: `payment:${key}`,
-                      evidence: 'Example payment decision',
-                    });
-                  },
-                })),
-              ).pipe(Layer.provide(ShoppingProvidersLive)),
-              Layer.succeed(ShoppingSystemApi, Effect.succeed(api)),
-            ),
+                    state:
+                      key === 'shopping:user_one:pur_one:payment'
+                        ? ('declined' as const)
+                        : ('paid' as const),
+                    reference: `payment:${key}`,
+                    evidence: 'Example payment decision',
+                  });
+                },
+              })),
+            ).pipe(Layer.provide(ShoppingProvidersLive)),
         });
         const userDb = sdk.makeQueryDbVersion({
           models: userAggregateReleaseV1.models,
@@ -283,23 +276,20 @@ describe('Promotion checkout', () => {
       Effect.gen(function* () {
         const harness = yield* makeSystemHarness({
           system,
-          layer: api =>
-            Layer.mergeAll(
-              Layer.effect(
-                ShoppingProviders,
-                Effect.map(ShoppingProviders, providers => ({
-                  ...providers,
-                  pay: () =>
-                    Effect.fail(
-                      sdk.makeZerospinError({
-                        code: 'payment-provider-unavailable',
-                        message: 'Payment outcome unavailable.',
-                      }),
-                    ),
-                })),
-              ).pipe(Layer.provide(ShoppingProvidersLive)),
-              Layer.succeed(ShoppingSystemApi, Effect.succeed(api)),
-            ),
+          layer: () =>
+            Layer.effect(
+              ShoppingProviders,
+              Effect.map(ShoppingProviders, providers => ({
+                ...providers,
+                pay: () =>
+                  Effect.fail(
+                    sdk.makeZerospinError({
+                      code: 'payment-provider-unavailable',
+                      message: 'Payment outcome unavailable.',
+                    }),
+                  ),
+              })),
+            ).pipe(Layer.provide(ShoppingProvidersLive)),
         });
         const userDb = sdk.makeQueryDbVersion({
           models: userAggregateReleaseV1.models,

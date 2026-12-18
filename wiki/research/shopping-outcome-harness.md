@@ -118,12 +118,12 @@ The Layer is built once in the test Scope and runs in the caller's Effect
 context. There is no separate `ManagedRuntime`. The local `api` implements the
 existing `executeServiceCommand` and `executeServiceQuery` interfaces used by
 Shopping. Marketplace quotation executes its actual authored query; Promotion
-commitment executes its actual command. `ShoppingSystemApi` now requests only
-those capabilities. The production implementation remains assignable to that
-interface.
-[Shopping interface](../../examples/shopping/src/zerospin/ShoppingSystemApi.ts),
-[production Layer](../../examples/shopping/src/zerospin/ShoppingSystemApiLive.ts),
-[deterministic provider](../../examples/shopping/src/zerospin/ShoppingProvidersLive.ts).
+commitment executes its actual command. At the time of this research,
+`ShoppingSystemApi` requested both capabilities. Before removal, the
+[Shopping interface](https://github.com/morgs32/zerospin/blob/81761ff88278bd29f4d559682f905f00d8726e24/examples/shopping/src/zerospin/ShoppingSystemApi.ts)
+required only `executeServiceQuery`. See the corresponding
+[production Layer](https://github.com/morgs32/zerospin/blob/81761ff88278bd29f4d559682f905f00d8726e24/examples/shopping/src/zerospin/ShoppingSystemApiLive.ts)
+and [deterministic provider](../../examples/shopping/src/zerospin/ShoppingProvidersLive.ts).
 
 The command executor resolves the registered execution entry, including mapped
 programs such as `checkoutServerV1`. Invocation validation, evaluation, outgoing

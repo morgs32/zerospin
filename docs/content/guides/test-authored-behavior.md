@@ -171,26 +171,23 @@ the complete program, advance it explicitly, then flush again. One flush is
 limited to 1,000 executions; nonsettling application work reports
 `system-harness-work-limit` with pending-work information.
 
-Supply deterministic provider services through the optional Layer factory.
-Shopping connects its existing API service to the harness's local execution
-methods:
+Shopping's User releases supply `ShoppingProvidersLive` for deterministic
+payment and shipping. The harness runs the declared Marketplace read directly.
 
 ```ts
-const harness =
-  yield *
-  makeSystemHarness({
-    system,
-    layer: api =>
-      Layer.mergeAll(
-        ShoppingProvidersLive,
-        Layer.succeed(ShoppingSystemApi, Effect.succeed(api)),
-      ),
-  });
+const harness = yield* makeSystemHarness({ system });
 ```
 
-Import `Layer` from `effect` and the application services from their defining
-modules. Read [Shopping's existing harness scenarios](https://github.com/morgs32/zerospin/blob/main/examples/shopping/tests/system.spec.ts)
-for the complete setup. The Layer factory receives `executeServiceQuery` and
+In [Shopping's checkout tests](https://github.com/morgs32/zerospin/blob/main/examples/shopping/tests/system.spec.ts),
+`harness.flush()` runs `serviceApis.marketplace.findQuoteProducts` against
+committed Products and executes the ordinary continuation. Query the committed
+Purchase and PurchaseItem rows through `harness.systemApi` to check the subtotal,
+names and prices independently of the cart preview. No quote client or backend
+credentials are needed.
+
+Use the optional `layer` factory to replace a provider, as in the
+[payment decline and uncertainty tests](https://github.com/morgs32/zerospin/blob/main/examples/shopping/tests/promotion-checkout.spec.ts).
+The factory receives `executeServiceQuery` and
 `executeServiceCommand(release, { contractName, payload })`. The command method accepts only the exact registered
 release's `system` grants and returns
 `outcome: { result: Success | Failure, finalizedAt }` directly; business Failure

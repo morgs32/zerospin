@@ -1261,7 +1261,7 @@ A synchronous validation callback. Each implementation's contract guard runs onc
 
 ## marketplace
 
-Shopping's service that owns the shared product catalog. The catalog actor selects products. `getExternalPurchaseQuoteV1` reads product rows through typed `SystemApi.executeServiceQuery` and calls the local `quotePurchase` calculation to price frozen purchase lines without changing catalog or personal cart state.
+Shopping's service that owns the shared product catalog. The catalog actor selects products. `getExternalPurchaseQuoteV1` calls `serviceApis.marketplace.findQuoteProducts` in the same Instance and uses `quotePurchase` to price frozen purchase lines without changing catalog or personal cart state.
 
 - [`marketplaceServiceReleaseV1.ts`](../examples/shopping/src/zerospin/services/marketplace/marketplaceServiceReleaseV1.ts) — owns the product catalog.
 - [`getExternalPurchaseQuoteV1.ts`](../examples/shopping/src/zerospin/aggregates/user/contracts/getExternalPurchaseQuoteV1.ts) — reads catalog products and calculates the recorded external quotation.

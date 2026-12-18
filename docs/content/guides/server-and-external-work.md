@@ -179,9 +179,25 @@ Use this same separation for payment and shipping. Network I/O must happen outsi
 
 Shopping stages an ordinary authenticated user-aggregate `checkout({ cartId, purchaseId, reservationId })`. The shared program creates a preparing purchase, freezes product IDs and quantities in purchase items, and links the cart to that purchase. That same program records `getExternalPurchaseQuoteDefinitionV1.externalOperation` alongside those model writes. It does not charge prices supplied by the browser.
 
-The external request uses the backend `ShoppingSystemApi` capability to call a typed read-only Marketplace product selection and derives the quote. Configure backend `ZEROSPIN_SYSTEM_URL` and `ZEROSPIN_SECRET_KEY`; neither belongs in browser configuration or external-operation payloads. Clerk verification and owner authorization remain in the ordinary session boundary. A dedicated checkout HTTP endpoint is unnecessary.
+The backend [`getExternalPurchaseQuoteV1`](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/aggregates/user/contracts/getExternalPurchaseQuoteV1.ts)
+binds `serviceApis: { marketplace: { release: marketplaceServiceReleaseV1, methods: ['findQuoteProducts'] } }`.
+Its request calls `serviceApis.marketplace.findQuoteProducts({ productIds })`
+in the same Instance without acquiring a System client or credentials. The request
+retries only `service-api-read-failed`, at most twice, 250 ms apart.
+`quotePurchase` prices the frozen lines from the returned products.
 
-The quotation continuation validates line identities, product IDs, quantities, nonnegative prices and the safe total before recording authoritative prices. A purchase with a selected reservation takes the commitment path above. A purchase without one queues `processExternalPayment` immediately. An unusable quote records `refused` and leaves the cart editable before payment begins.
+The first recorded observation determines the ordinary `applyPurchaseQuote`
+payload. A quoted response supplies the quote. A typed refusal also selects
+`onSuccess`, with `quote: null`. A request failure selects `onFailure` with
+`quote: null`. Both branches preserve the original snapshot. Neither the
+continuation nor replay reads Marketplace again.
+
+`applyPurchaseQuoteV1` rejects stale observations. For the matching preparing
+purchase it checks line identities, product IDs, quantities, nonnegative prices
+and the safe subtotal before recording prices. A selected reservation takes
+the commitment path above. Otherwise the command queues `processExternalPayment`
+immediately. An unusable quote records `refused` and leaves the cart editable
+without starting payment.
 
 The existing payment request runs outside the transaction with the retained key `shopping:<aggregateId>:<purchaseId>:payment`. The request release maps a usable payment response into `applyPaymentObservation` and a request failure into `markPaymentForReconciliation`. Both commands check the current cart pointer and pending purchase against their own admitted payloads. A paid outcome and clearing that cart's items commit together. Decline preserves the cart; uncertain payment records `needs_reconciliation` and keeps it locked. A new checkout cannot bypass that uncertainty.
 

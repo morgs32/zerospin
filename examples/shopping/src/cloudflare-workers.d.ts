@@ -6,8 +6,6 @@ declare global {
     interface Env {
       CLERK_JWT_KEY?: string;
       CLERK_AUTHORIZED_PARTIES?: string;
-      ZEROSPIN_SYSTEM_URL?: string;
-      ZEROSPIN_SECRET_KEY?: string;
       ZEROSPIN_ENVIRONMENT: 'dev' | 'production';
     }
   }
