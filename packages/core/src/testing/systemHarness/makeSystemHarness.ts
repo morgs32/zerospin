@@ -12,7 +12,6 @@ import * as Schema from 'effect/Schema';
 import type * as Scope from 'effect/Scope';
 import * as Semaphore from 'effect/Semaphore';
 
-import { getSelectedServiceAgentReleases } from '../../agent/getSelectedServiceAgentReleases.ts';
 import { buildCommandContinuation } from '../../contracts/buildCommandContinuation.ts';
 import {
   UnknownAggregateCommandSchema,
@@ -227,11 +226,10 @@ export function makeSystemHarness(
         .withPermits(1)(
           Effect.gen(function* () {
             flushExecutions = 0;
-            for (const { release } of getSelectedServiceAgentReleases(system)) {
-              yield* stores.forService({
-                serviceName: release.name,
-                serviceVersion: release.version,
-              });
+            for (const service of Object.values(system.services)) {
+              for (const agent of Object.values(service.agents ?? {})) {
+                yield* stores.forService(agent);
+              }
             }
             while (true) {
               while (queue.length > 0) {

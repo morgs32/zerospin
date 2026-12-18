@@ -11,23 +11,19 @@ import { reservationsV1 } from './reservationsV1.ts';
 
 export const system = makeSystem({
   name: 'service-publication',
-  aggregateAgents: {
-    'agent-account': {
-      'aggregate-expiry': { releases: { 1: aggregateExpiryV1 }, active: 1 },
-    },
-  },
-  serviceAgents: {
-    'agent-reservations': {
-      'service-expiry': { releases: { 1: serviceExpiryV1 }, active: 1 },
-    },
-  },
   aggregates: {
     account: { releases: { 1: accountV1 } },
-    'agent-account': { releases: { 1: agentAccountV1 } },
+    'agent-account': {
+      releases: { 1: agentAccountV1 },
+      agents: { 'aggregate-expiry': aggregateExpiryV1 },
+    },
   },
   services: {
     reservations: { releases: { 1: reservationsV1 } },
-    'agent-reservations': { releases: { 1: agentReservationsV1 } },
+    'agent-reservations': {
+      releases: { 1: agentReservationsV1 },
+      agents: { 'service-expiry': serviceExpiryV1 },
+    },
   },
 });
 

@@ -26,6 +26,8 @@ import {
   aggregateExpirySelectorState,
   resetAggregateExpirySelectorState,
 } from './aggregateExpiryControls.ts';
+import { aggregateExpiryV1 } from './aggregateExpiryV1.ts';
+import { aggregateExpiryV2 } from './aggregateExpiryV2.ts';
 import { system } from './system.ts';
 
 declare global {
@@ -55,6 +57,7 @@ const ownerKey = {
   aggregateId: 'acc_agent',
   aggregateVersion: 1,
 };
+const agents = system.aggregates['agent-account'].agents;
 const now = Date.UTC(2030, 0, 1);
 const node = () =>
   env.AGGREGATE_AGENT_NODE_REPO.getByName(
@@ -68,11 +71,6 @@ let position = 0;
 beforeEach(async () => {
   await reset();
   resetAggregateExpirySelectorState();
-  Reflect.set(
-    system.aggregateAgents['agent-account']['aggregate-expiry'],
-    'active',
-    1,
-  );
   position = 0;
   vi.spyOn(Date, 'now').mockReturnValue(now);
   expect(
@@ -86,11 +84,6 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.restoreAllMocks();
   resetAggregateExpirySelectorState();
-  Reflect.set(
-    system.aggregateAgents['agent-account']['aggregate-expiry'],
-    'active',
-    1,
-  );
   await reset();
 });
 function chainInputRecords(kind: 'admission' | 'retirement') {
@@ -110,10 +103,8 @@ async function readChainInputs<Input>(kind: 'admission' | 'retirement') {
 
 function projection(
   agentName = 'aggregate-expiry',
-  agentVersion = system.aggregateAgents['agent-account']['aggregate-expiry']
-    .active,
+  agentVersion = agents['aggregate-expiry'].agentVersion,
 ) {
-  if (agentVersion === undefined) throw new Error('No selected Agent');
   return env.AGGREGATE_AGENT_VERSION_REPO.getByName(
     Effect.runSync(
       aggregateAgentVersionRepoNameUtils.makeName({
@@ -658,9 +649,7 @@ it('keeps frozen delivery for invalid acknowledgements and acknowledges compacte
 it('preserves the replacement prediction when its predecessor’s evaluated command is delivered twice', async () => {
   await change('arv_1', now + 1000);
   await initialize();
-  const declaration =
-    system.aggregateAgents['agent-account']['aggregate-expiry'];
-  Reflect.set(declaration, 'active', 2);
+  Reflect.set(agents, 'aggregate-expiry', aggregateExpiryV2);
   try {
     const systemRepo = env.AGENT_TEST_SYSTEM_REPO.getByName('system');
     expect(
@@ -754,7 +743,7 @@ it('preserves the replacement prediction when its predecessor’s evaluated comm
     expect(applied.predictions).toEqual(frozen.predictions);
     expect(applied.pending).toEqual(frozen.pending);
   } finally {
-    Reflect.set(declaration, 'active', 1);
+    Reflect.set(agents, 'aggregate-expiry', aggregateExpiryV1);
   }
 }, 20000);
 
@@ -1001,12 +990,10 @@ it('retries a failed installation on a later Aggregate only on explicit initiali
 it('retries Aggregate retirement after the Chain commits and the reply is lost', async () => {
   await change('arv_1', now + 1000);
   expect((await initialize()).result._tag).toBe('Success');
-  const registry = system.aggregateAgents['agent-account'];
-  const declaration = registry['aggregate-expiry'];
   const deployedCatalog = env.AGENT_TEST_SYSTEM_REPO.getByName('system');
   await env.BUCKET.put(chainControl + 'lose-retirement-reply', '');
   try {
-    Reflect.deleteProperty(registry, 'aggregate-expiry');
+    Reflect.deleteProperty(agents, 'aggregate-expiry');
     expect(
       (
         await deployedCatalog.acceptFixtureSystemSpec(
@@ -1038,7 +1025,7 @@ it('retries Aggregate retirement after the Chain commits and the reply is lost',
       await runInDurableObject(node(), (_, ctx) => ctx.storage.getAlarm()),
     ).toBeNull();
   } finally {
-    Reflect.set(registry, 'aggregate-expiry', declaration);
+    Reflect.set(agents, 'aggregate-expiry', aggregateExpiryV1);
   }
 }, 20000);
 
@@ -1070,14 +1057,8 @@ it('waits for each covered Aggregate activation and recovers a committed snapsho
       },
     ],
   });
-  const agents = system.aggregateAgents['agent-account'];
   const newName = 'additional-expiry';
-  Reflect.set(agents, newName, {
-    active: 1,
-    releases: {
-      1: { ...agents['aggregate-expiry'].releases[1], agentName: newName },
-    },
-  });
+  Reflect.set(agents, newName, { ...aggregateExpiryV1, agentName: newName });
   try {
     expect(
       (
@@ -1118,7 +1099,7 @@ it('waits for each covered Aggregate activation and recovers a committed snapsho
     expect((await catalog.registerAggregate(second)).result._tag).toBe(
       'Success',
     );
-    Reflect.set(agents['aggregate-expiry'], 'active', 2);
+    Reflect.set(agents, 'aggregate-expiry', aggregateExpiryV2);
     const candidate = makeSystemSpec({ system });
     expect(
       (await deployedCatalog.acceptFixtureSystemSpec(candidate)).result._tag,
@@ -1330,6 +1311,6 @@ it('waits for each covered Aggregate activation and recovers a committed snapsho
     });
   } finally {
     Reflect.deleteProperty(agents, newName);
-    Reflect.set(agents['aggregate-expiry'], 'active', 1);
+    Reflect.set(agents, 'aggregate-expiry', aggregateExpiryV1);
   }
 }, 20000);

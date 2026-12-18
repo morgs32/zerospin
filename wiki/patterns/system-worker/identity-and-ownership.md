@@ -8,9 +8,9 @@ For the hosted Service patch flow, the Instance SystemRepo serializes two decisi
 
 ## Agent definitions, views and execution owners
 
-Register independent Agent releases in `system.aggregateAgents[aggregateName][agentName]`
-or `system.serviceAgents[serviceName][agentName]`. Each registry declares its
-releases and selects one `active` version. Every Agent release binds one exact
+Register each Agent release directly in `system.aggregates[aggregateName].agents[agentName]`
+or `system.services[serviceName].agents[agentName]`. The `agents` map sits beside
+`releases` on each owner. Every Agent release binds one exact
 owner release. Commands carry `kind: 'agent'`, `agentName`, and `agentVersion`
 within that owner context. Changing callbacks requires a new Agent version.
 The selected AgentWorker runs the exact Agent and owner release pair. Each owner selects its canonical release for command-history adoption.

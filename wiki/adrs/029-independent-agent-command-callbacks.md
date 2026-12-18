@@ -18,9 +18,12 @@ its callbacks. Its commands use the Agent's own identity. Owner releases registe
 supported contracts separately from invocation grants. Registering a contract
 confers no System permission.
 
-System registers Agents in owner-scoped `aggregateAgents` or `serviceAgents`
-maps containing `{ releases, active }`. Replacing the active Agent does not
-change owner composition or canonical history adoption. Portable Agent versions
+**Registration amendment (2026-12-18).** In `makeSystem`, each Aggregate or
+Service registers a single release per Agent name in `agents`, alongside
+`releases`. Each SystemSpec selects one Agent version for that owner and name.
+The release already supplies both versions, so a separate selector would
+duplicate the choice. Keep future releases in source until deployment. Replacing an Agent
+leaves owner composition and history adoption independent. Portable Agent versions
 remain immutable within the owner name and Agent name/version; each retains its
 exact owner-release binding and projected model specs. System assembly validates
 those views, wake rules and grants against the owner.
@@ -57,8 +60,7 @@ authored wakes. Each selected Agent version owns one continuous producer sequenc
 one transaction. Keeping the same owner-scoped Agent version selected preserves
 its sequence, including when initialization fails and is retried. Removing or
 replacing it permanently retires that version. A later selection for the same
-Agent must exceed every previously selected version. Declaring an inactive
-version leaves it available for future selection.
+Agent must exceed every previously selected version.
 
 **Activation amendment (2026-12-03).** [MOR-578](https://linear.app/morganatwork/issue/MOR-578)
 separates catalog selection from command admission. Each installing Agent Node
@@ -90,9 +92,8 @@ Agent-only replacement no longer forces a new owner materialization. Projection 
 replaces attempted-row markers and leaves business late-work and idempotency
 policies with the application author.
 
-The author's active Agent release and its bound owner release identify the
-installation. Declaring a new inactive release leaves the current installation
-in place. Select the new release to replace it. Callback and helper changes
+Replacing an entry in the owner's `agents` map changes the installation.
+Removing the entry retires it. Callback and helper changes
 require a new authored Agent version, as in ADR 022. The CLI uses the ordinary
 System Worker build.
 

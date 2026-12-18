@@ -231,9 +231,8 @@ ordinary alarms do not retry it. Fix the wake rule, then reload dev
 or deploy again. Retry captures a fresh selected view and rebuilds pending wakes
 without replaying historical callbacks.
 
-To change an Agent’s behavior, declare a new Agent release and set its registry’s
-`active` version to that release when you are ready to replace the installation.
-Registering an inactive release leaves the current installation in place.
+To change an Agent’s behavior, replace its entry in the Aggregate or Service's
+`agents` map with a higher Agent version. Remove the entry to retire the Agent.
 Redeploying the same selected release and owner binding preserves pending
 deliveries and consumed wakes. Replacing or removing the installation
 permanently abandons its outstanding command deliveries. Commands already

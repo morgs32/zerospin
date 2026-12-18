@@ -39,29 +39,17 @@ export type IRepoTableData = Readonly<{
 }>;
 export type ISystemId = IInferIdFromAbbreviation<'sys'>;
 export type ISystemSpec = typeof SystemSpecSchema.Type;
-export type IAgentRegistry<RELEASE> = Readonly<{
-  releases: Readonly<Record<number, RELEASE>>;
-  active?: number;
-}>;
-export type IAggregateAgents = Readonly<
-  Record<
-    string,
-    Readonly<Record<string, IAgentRegistry<IAggregateAgentRelease>>>
-  >
->;
-export type IServiceAgents = Readonly<
-  Record<string, Readonly<Record<string, IAgentRegistry<IServiceAgentRelease>>>>
->;
-
 export type IAggregateRegistryEntry<
   RELEASES extends IAggregateRegistry = IAggregateRegistry,
 > = Readonly<{
   releases: RELEASES;
+  agents?: Readonly<Record<string, IAggregateAgentRelease>>;
 }>;
 export type IServiceRegistryEntry<
   RELEASES extends IServiceRegistry = IServiceRegistry,
 > = Readonly<{
   releases: RELEASES;
+  agents?: Readonly<Record<string, IServiceAgentRelease>>;
 }>;
 
 export type ISystem<
@@ -71,12 +59,8 @@ export type ISystem<
     Record<string, IServiceRegistryEntry>
   >,
   SYSTEM_NAME extends string = string,
-  AGGREGATE_AGENT_NODES extends IAggregateAgents = IAggregateAgents,
-  SERVICE_AGENT_NODES extends IServiceAgents = IServiceAgents,
 > = {
   readonly name: SYSTEM_NAME;
   readonly aggregates: AGGREGATES;
   readonly services: SERVICES;
-  readonly aggregateAgents: AGGREGATE_AGENT_NODES;
-  readonly serviceAgents: SERVICE_AGENT_NODES;
 };

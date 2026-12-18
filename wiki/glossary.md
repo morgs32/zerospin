@@ -112,9 +112,7 @@ Its row-based wake rule returns the
 recorded absolute `expiresAt`; the wake callback stages this contract. Studio only observes the selected reservations.
 The command itself permits early administrative execution. Selection exit cannot
 delete ServiceAgentNodeRepo's frozen command delivery. The customer-facing
-Promotion shopper Actor remains read-only. Current Shopping declarations use
-only integer revision `1` for User and Promotion; both Agents select their explicit Agent release 1. Plan 252
-owns the clean-state reset; superseded Shopping declarations are removed.
+Promotion shopper Actor remains read-only. Shopping registers `reservations@1` on `promotion@1` and `purchases@2` on `user@1`.
 
 - [`ReleaseUncommittedReservationV1.ts`](../examples/shopping/src/zerospin/services/promotion/ReleaseUncommittedReservationV1.ts) — checks eligibility before recording the status-only update.
 - [`reservationsAgentV1.ts`](../examples/shopping/src/zerospin/agents/reservationsAgentV1.ts) — declares the all-shopper query, canonical release contract and absolute wake deadline.
@@ -366,7 +364,7 @@ An ordinary immutable request accepted by the payment service from a source paym
 
 ## declaration version and composition version
 
-Every authored model, contract, actor and aggregate/service release uses a positive safe integer version, scoped to that named declaration. New revisions normally advance `1`, `2`, `3`; explicit lineage governs payload adaptation and does not infer compatibility from the number. Unchanged declarations retain their version when a containing release changes. A complete service composition has its own exact version in `makeServiceRelease`. Factory names such as `makeFulfillmentServiceModuleV1` identify a construction recipe and do not imply the composition's version. Agent declarations have their own `agentVersion`, bind one exact owner release and serve as their own session definitions. Owner-scoped `aggregateAgents` and `serviceAgents` registries select an active Agent release independently of owner composition and observation availability. npm package versions and deployment artifact identities remain separate.
+Every authored model, contract, actor and aggregate/service release uses a positive safe integer version, scoped to that named declaration. New revisions normally advance `1`, `2`, `3`; explicit lineage governs payload adaptation and does not infer compatibility from the number. Unchanged declarations retain their version when a containing release changes. A complete service composition has its own exact version in `makeServiceRelease`. Factory names such as `makeFulfillmentServiceModuleV1` identify a construction recipe and do not imply the composition's version. Agent declarations have their own `agentVersion`, bind one exact owner release and serve as their own session definitions. Each Aggregate or Service entry in `makeSystem` registers one release per Agent name in its optional `agents` map, independently of owner composition. npm package versions and deployment artifact identities remain separate.
 
 - [`makeServiceRelease.ts`](../packages/core/src/service/make/makeServiceRelease.ts) — produces literal-keyed service releases.
 
@@ -1884,8 +1882,10 @@ in owner-scoped `agentVersions`; executable functions remain native declarations
 
 ## Agent Node selection
 
-`system.aggregateAgents[aggregateName][agentName]` or
-`system.serviceAgents[serviceName][agentName]` contains `releases` and an optional `active` version. Omitting `active` stops automation. The selected version supplies the AgentWorker’s exact Agent and owner releases.
+`system.aggregates[aggregateName].agents[agentName]` or
+`system.services[serviceName].agents[agentName]` names the single Agent release
+to install. That release supplies its own `agentVersion` and the exact owner
+version. Removing the entry stops automation.
 Registration retires a removed or replaced version permanently. Selecting the same
 Agent again requires a higher version, whose first push has `pushIndex` 1.
 Retrying initialization while the same version is selected preserves its checkpoint.

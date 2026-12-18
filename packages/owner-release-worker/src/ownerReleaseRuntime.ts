@@ -33,8 +33,6 @@ export function configureOwnerReleaseRuntime(
   }
   const system: ISystem = {
     name: config.systemName,
-    aggregateAgents: {},
-    serviceAgents: {},
     ...('guards' in release
       ? {
           aggregates: {

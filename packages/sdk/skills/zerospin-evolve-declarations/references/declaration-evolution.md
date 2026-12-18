@@ -266,10 +266,11 @@ Source basis: current framework source; `packages/core/src/models/make/makeModel
 ## Independent Agent declarations
 
 An Agent release binds one exact owner name/version and serves as its own session
-definition. Register it in `aggregateAgents[aggregateName][agentName]` or
-`serviceAgents[serviceName][agentName]` with a `releases` registry and an optional `active` version. Omit `active` to stop automation while keeping declared releases observable. Replacing an
-Agent does not require a new owner composition. The owner declares every granted
-contract; a permission-neutral `contracts` registry adds no System grant.
+definition. Assign the release directly to `aggregates[aggregateName].agents[agentName]`
+or `services[serviceName].agents[agentName]`. Replace the entry with a higher
+Agent version or remove it to retire the Agent. The owner can keep its existing
+release if it supports every granted contract. Registering a contract alone grants
+no System permission.
 
 Portable `agentVersions` remains scoped to the owner name. Each Agent spec
 retains its exact `ownerReleaseVersion`, projected model specs, contract grants

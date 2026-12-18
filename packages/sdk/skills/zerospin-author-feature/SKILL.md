@@ -157,24 +157,25 @@ Selections use structured query conditions only. `RAW`, SQL callbacks and hidden
 fields are rejected. Relation predicates operate on the related model's selected
 rows, so declare that model's selection too. Dependency cycles are rejected.
 
-Register independently of the owner's immutable composition:
+Register each release directly under its Agent name in the Aggregate or
+Service's `agents` map, alongside the owner's `releases`.
 
 ```ts
 const system = sdk.makeSystem({
   name: 'shopping',
   aggregates: {},
-  services: { promotion: { releases: { 1: promotionV1 } } },
-  serviceAgents: {
+  services: {
     promotion: {
-      reservations: { releases: { 1: reservationsAgentV1 }, active: 1 },
+      releases: { 1: promotionV1 },
+      agents: { reservations: reservationsAgentV1 },
     },
   },
 });
 ```
 
-The active Agent may change without a new owner release. Its exact owner binding
-is independent of `canonical` history adoption. Delete the Agent entry to stop
-its callbacks and abandon its outstanding deliveries.
+Replace the entry with a higher Agent version to change its behavior without a
+new owner release. Delete the entry to retire the Agent and abandon its
+outstanding deliveries.
 
 Declare each Agent selection with `db.findMany(model, options?)` using the model registered on the query database. Each optional named entry in the sibling `wakeRules` map refers to one selection by name. Return an absolute millisecond deadline or null from `wakeAt({ row, db })`. Synchronous queries such as `db.query.purchaseItem.findMany({ where: { purchaseId: { eq: row.id } } }).sync()` read the confirmed selected view. A delta that changes a related row can change the anchor’s deadline. Equal deadlines preserve a consumed wake.
 

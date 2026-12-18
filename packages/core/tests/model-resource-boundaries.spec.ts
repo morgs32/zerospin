@@ -654,9 +654,8 @@ describe('Model rows, resource envelopes and query boundaries', () => {
         const system = makeSystem({
           name: 'dated-agent',
           aggregates: {},
-          services: { files: { releases: { 1: owner } } },
-          serviceAgents: {
-            files: { clock: { releases: { 1: agent }, active: 1 } },
+          services: {
+            files: { releases: { 1: owner }, agents: { clock: agent } },
           },
         });
         const harness = yield* makeSystemHarness({ system });
@@ -723,7 +722,7 @@ describe('Model rows, resource envelopes and query boundaries', () => {
         const firstConfirmed: string[] = [];
         const secondConfirmed: string[] = [];
         let failSecond = true;
-        const watch = (name: string, observed: string[]) =>
+        const watch = <NAME extends string>(name: NAME, observed: string[]) =>
           makeServiceAgentRelease({
             serviceName: 'files',
             serviceVersion: 1,
@@ -757,16 +756,12 @@ describe('Model rows, resource envelopes and query boundaries', () => {
         const system = makeSystem({
           name: 'confirm-in-order',
           aggregates: {},
-          services: { files: { releases: { 1: owner } } },
-          serviceAgents: {
+          services: {
             files: {
-              'first-observer': {
-                releases: { 1: watch('first-observer', firstConfirmed) },
-                active: 1,
-              },
-              'second-observer': {
-                releases: { 1: watch('second-observer', secondConfirmed) },
-                active: 1,
+              releases: { 1: owner },
+              agents: {
+                'first-observer': watch('first-observer', firstConfirmed),
+                'second-observer': watch('second-observer', secondConfirmed),
               },
             },
           },
@@ -1164,9 +1159,8 @@ describe('Model rows, resource envelopes and query boundaries', () => {
       return makeSystem({
         name: 'grant-models',
         aggregates: {},
-        services: { files: { releases: { 1: owner } } },
-        serviceAgents: {
-          files: { observer: { releases: { 1: agent }, active: 1 } },
+        services: {
+          files: { releases: { 1: owner }, agents: { observer: agent } },
         },
       });
     };

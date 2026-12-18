@@ -65,9 +65,6 @@ export function validateReleaseRegistries(system: ISystem): void {
     });
   });
   mapValues(system.aggregates, (aggregateRegistry, aggregateName) => {
-    if (Object.keys(aggregateRegistry.releases).length === 0) {
-      throw new Error(`Aggregate ${aggregateName} must register a release`);
-    }
     const firstVersion = Math.min(
       ...Object.values(aggregateRegistry.releases).map(
         release => release.version,

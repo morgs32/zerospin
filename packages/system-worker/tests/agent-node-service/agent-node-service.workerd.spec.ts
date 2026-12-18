@@ -53,6 +53,7 @@ const ownerKey = {
   serviceName: 'agent-reservations',
   serviceVersion: 1,
 };
+const agents = system.services['agent-reservations'].agents;
 const now = Date.UTC(2030, 0, 1);
 const node = () =>
   env.SERVICE_AGENT_NODE_REPO.getByName(
@@ -70,11 +71,6 @@ let position = 0;
 beforeEach(async () => {
   await reset();
   resetServiceExpirySelectorState();
-  Reflect.set(
-    system.serviceAgents['agent-reservations']['service-expiry'],
-    'active',
-    1,
-  );
   position = 0;
   vi.spyOn(Date, 'now').mockReturnValue(now);
   const spec = makeSystemSpec({ system });
@@ -90,11 +86,6 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.restoreAllMocks();
   resetServiceExpirySelectorState();
-  Reflect.set(
-    system.serviceAgents['agent-reservations']['service-expiry'],
-    'active',
-    1,
-  );
   await reset();
 });
 it('keeps an old Service Agent history wake pending until the replacement is confirmed', async () => {
@@ -198,9 +189,7 @@ async function firstAdmission() {
 }
 
 function projection() {
-  const agentVersion =
-    system.serviceAgents['agent-reservations']['service-expiry'].active;
-  if (agentVersion === undefined) throw new Error('No selected Agent');
+  const agentVersion = agents['service-expiry'].agentVersion;
   return env.SERVICE_AGENT_VERSION_REPO.getByName(
     Effect.runSync(
       serviceAgentVersionRepoNameUtils.makeName({
@@ -734,9 +723,7 @@ it('keeps frozen delivery for invalid acknowledgements and acknowledges compacte
 it('preserves the replacement prediction when its predecessor’s evaluated command is delivered twice', async () => {
   await change('arv_1', now + 1000);
   await initialize();
-  const declaration =
-    system.serviceAgents['agent-reservations']['service-expiry'];
-  Reflect.set(declaration, 'active', 2);
+  Reflect.set(agents, 'service-expiry', serviceExpiryV2);
   try {
     const systemRepo = env.AGENT_TEST_SYSTEM_REPO.getByName('system');
     expect(
@@ -825,7 +812,7 @@ it('preserves the replacement prediction when its predecessor’s evaluated comm
     expect(applied.predictions).toEqual(frozen.predictions);
     expect(applied.pending).toEqual(frozen.pending);
   } finally {
-    Reflect.set(declaration, 'active', 1);
+    Reflect.set(agents, 'service-expiry', agent);
   }
 }, 20000);
 
@@ -1269,8 +1256,6 @@ it('preserves a pending wake on reopening the same declared release', async () =
 it.each(['replace', 'remove'] as const)(
   '%s abandons the old installation and fences delayed admissions',
   async transition => {
-    const registry = system.serviceAgents['agent-reservations'];
-    const declaration = registry['service-expiry'];
     const systemRepo = env.SYSTEM_REPO.getByName('system');
     const deployedCatalog = env.AGENT_TEST_SYSTEM_REPO.getByName('system');
     const register = async () => {
@@ -1291,7 +1276,7 @@ it.each(['replace', 'remove'] as const)(
           ? [expect.stringContaining('service-expiry')]
           : [],
       });
-      if (registry['service-expiry'] && !selector.fail) {
+      if (agents['service-expiry'] && !selector.fail) {
         expect((await state()).initialization?.status).toBe('ready');
         await node().onAlarm();
       }
@@ -1311,10 +1296,9 @@ it.each(['replace', 'remove'] as const)(
     await clearRootInputs('admission');
     try {
       if (transition === 'remove') {
-        Reflect.deleteProperty(registry, 'service-expiry');
+        Reflect.deleteProperty(agents, 'service-expiry');
       } else {
-        Reflect.set(declaration, 'active', 2);
-        Reflect.deleteProperty(declaration.releases, 1);
+        Reflect.set(agents, 'service-expiry', serviceExpiryV2);
       }
       const binding =
         transition === 'remove'
@@ -1363,8 +1347,7 @@ it.each(['replace', 'remove'] as const)(
         await evictDurableObject(node());
         expect(await alarm()).toBe(true);
         expect(await readRootInputs<IAdmission>('admission')).toEqual([]);
-        Reflect.set(declaration, 'active', 2);
-        Reflect.set(registry, 'service-expiry', declaration);
+        Reflect.set(agents, 'service-expiry', serviceExpiryV2);
         await register();
         await reconcile();
       } else {
@@ -1429,9 +1412,7 @@ it.each(['replace', 'remove'] as const)(
       });
       expect((await state()).pending).toEqual([]);
     } finally {
-      Reflect.set(registry, 'service-expiry', declaration);
-      Reflect.set(declaration.releases, 1, agent);
-      Reflect.set(declaration, 'active', 1);
+      Reflect.set(agents, 'service-expiry', agent);
     }
   },
   20000,
@@ -1440,8 +1421,6 @@ it.each(['replace', 'remove'] as const)(
 it.each(['activate', 'remove'] as const)(
   'preserves the exact accepted grant until the Chain can %s the replacement',
   async action => {
-    const registry = system.serviceAgents['agent-reservations'];
-    const declaration = registry['service-expiry'];
     const catalog = env.SYSTEM_REPO.getByName('system');
     const fixture = env.AGENT_TEST_SYSTEM_REPO.getByName('system');
     const accept = async () =>
@@ -1468,8 +1447,7 @@ it.each(['activate', 'remove'] as const)(
       },
     };
     await initialize();
-    Reflect.set(declaration, 'active', 2);
-    Reflect.deleteProperty(declaration.releases, 1);
+    Reflect.set(agents, 'service-expiry', serviceExpiryV2);
     try {
       await accept();
       await evictDurableObject(node());
@@ -1534,7 +1512,7 @@ it.each(['activate', 'remove'] as const)(
       }
       const originalId = original.success.id;
       if (action === 'remove') {
-        Reflect.deleteProperty(registry, 'service-expiry');
+        Reflect.deleteProperty(agents, 'service-expiry');
         await accept();
         expect((await catalog.initialize()).result).toMatchObject({
           _tag: 'Success',
@@ -1614,9 +1592,7 @@ it.each(['activate', 'remove'] as const)(
         (await source().getServiceCommand({ serviceIndex: 4 })).result,
       ).toMatchObject({ _tag: 'Success', success: null });
     } finally {
-      Reflect.set(registry, 'service-expiry', declaration);
-      Reflect.set(declaration.releases, 1, agent);
-      Reflect.set(declaration, 'active', 1);
+      Reflect.set(agents, 'service-expiry', agent);
     }
   },
   20000,

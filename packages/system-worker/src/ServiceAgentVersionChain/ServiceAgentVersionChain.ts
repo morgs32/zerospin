@@ -1,4 +1,3 @@
-import { getSelectedAgentRelease } from '@zerospin/core/agent/getAgentRelease';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { DurableObject, RpcTarget } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
@@ -54,11 +53,10 @@ export class ServiceAgentVersionChain extends makeMigratableDORepo(
     key: this.key,
     recoveryRegistry: this.recoveryRegistry,
     enabled: () => {
-      const registry =
-        this.#config.system.serviceAgents[this.key.serviceName]?.[
+      const agent =
+        this.#config.system.services[this.key.serviceName]?.agents?.[
           this.key.agentName
         ];
-      const agent = getSelectedAgentRelease(registry);
       return (
         agent?.serviceVersion === this.key.serviceVersion &&
         agent.agentVersion === this.key.agentVersion

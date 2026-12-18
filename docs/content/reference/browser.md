@@ -90,8 +90,8 @@ A definition factory validates and captures executable declarations; it does not
 | -------------------------------- | -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
 | `makeAggregateSessionDefinition` | Pure System/session name, aggregate name/version, actor name/version, models/contracts and claims schema | Shared executable session definition for tab, Node and worker         |
 | `makeServiceSessionDefinition`   | Pure System/session name, service name/version, actor name/version, models/contracts and claims schema   | Shared executable service session definition for tab, Node and worker |
-| `makeAggregateAgentRelease`      | `{ agentName, agentVersion, db, selections, contracts, ...ownerBinding }`                                | Register in `aggregateAgents` with its exact Aggregate name/version   |
-| `makeServiceAgentRelease`        | `{ agentName, agentVersion, db, selections, contracts, ...ownerBinding }`                                | Register in `serviceAgents` with its exact Service name/version       |
+| `makeAggregateAgentRelease`      | `{ agentName, agentVersion, db, selections, contracts, ...ownerBinding }`                                | Register in `aggregates[name].agents` under the Agent name            |
+| `makeServiceAgentRelease`        | `{ agentName, agentVersion, db, selections, contracts, ...ownerBinding }`                                | Register in `services[name].agents` under the Agent name              |
 
 Aggregate, service, and standalone session definitions can compose explicit declaration modules where supported; duplicate names or invalid emitted model scope are rejected. Keep each authored definition in its own file and its application Layer in a separate module.
 
@@ -103,10 +103,9 @@ Backend API URL and publishable key come from the browser Layer; publishable key
 
 An Agent release binds one exact owner name
 and version and declares its view, ordinary contract grants and callbacks.
-Register it with `makeSystem({ aggregateAgents, serviceAgents })`, for example
-`serviceAgents: { promotion: { reservations: { releases: { 1: reservationsAgentV1 }, active: 1 } } }`.
-Omit `active` to stop the Agent Node's automation.
-The owner's `canonical` history selection remains independent. Agent grants use
+In [`makeSystem`](/handbook/releases-and-systems#register-agents), add
+`agents: { reservations: reservationsAgentV1 }` alongside `releases` on the
+`promotion` Service. The same structure applies to Aggregates. Agent grants use
 the Agent's own identity and require owner-declared claims-free ordinary contracts.
 
 Registering a SystemSpec records the selected Agent version as used. If initialization

@@ -126,62 +126,44 @@ export async function loadReleaseSources(props: {
       releaseSpec: makeReleaseSpec(release),
     });
   }
-  mapValues(system.aggregates, (owner, aggregateName) =>
+  const agentReleases: ILoadedAgentRelease[] = [];
+  mapValues(system.aggregates, (owner, aggregateName) => {
     mapValues(owner.releases, (release, version) =>
       addOwner(
         release,
         { aggregateName, aggregateVersion: Number(version) },
-        `aggregates.${aggregateName}[${version}]`,
+        `aggregates.${aggregateName}.releases[${version}]`,
       ),
-    ),
-  );
-  mapValues(system.services, (owner, serviceName) =>
+    );
+    mapValues(owner.agents ?? {}, (agent, agentName) => {
+      const { aggregateVersion, agentVersion } = agent;
+      agentReleases.push({
+        release: { aggregateName, aggregateVersion, agentName, agentVersion },
+        source: requireSource(
+          agent,
+          `aggregates.${aggregateName}.agents.${agentName}`,
+        ),
+      });
+    });
+  });
+  mapValues(system.services, (owner, serviceName) => {
     mapValues(owner.releases, (release, version) =>
       addOwner(
         release,
         { serviceName, serviceVersion: Number(version) },
-        `services.${serviceName}[${version}]`,
+        `services.${serviceName}.releases[${version}]`,
       ),
-    ),
-  );
-  const agentReleases: ILoadedAgentRelease[] = [];
-  mapValues(system.aggregateAgents, (agents, aggregateName) =>
-    mapValues(agents, (registry, agentName) =>
-      mapValues(registry.releases, (agent, version) => {
-        const { aggregateVersion } = agent;
-        agentReleases.push({
-          release: {
-            aggregateName,
-            aggregateVersion,
-            agentName,
-            agentVersion: Number(version),
-          },
-          source: requireSource(
-            agent,
-            `aggregates.${aggregateName}[${aggregateVersion}].${agentName}[${version}]`,
-          ),
-        });
-      }),
-    ),
-  );
-  mapValues(system.serviceAgents, (agents, serviceName) =>
-    mapValues(agents, (registry, agentName) =>
-      mapValues(registry.releases, (agent, version) => {
-        const { serviceVersion } = agent;
-        agentReleases.push({
-          release: {
-            serviceName,
-            serviceVersion,
-            agentName,
-            agentVersion: Number(version),
-          },
-          source: requireSource(
-            agent,
-            `services.${serviceName}[${serviceVersion}].${agentName}[${version}]`,
-          ),
-        });
-      }),
-    ),
-  );
+    );
+    mapValues(owner.agents ?? {}, (agent, agentName) => {
+      const { serviceVersion, agentVersion } = agent;
+      agentReleases.push({
+        release: { serviceName, serviceVersion, agentName, agentVersion },
+        source: requireSource(
+          agent,
+          `services.${serviceName}.agents.${agentName}`,
+        ),
+      });
+    });
+  });
   return { ownerReleases, agentReleases };
 }

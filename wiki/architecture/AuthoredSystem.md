@@ -2732,7 +2732,7 @@ without an application Actor.
 - [Shopping commitment operation](../../examples/shopping/src/zerospin/aggregates/user/contracts/applyPurchaseQuoteV1.ts#L65-L95) — sends `commitPromotion` to Promotion Service release 1 and maps its finalized execution outcome to `applyPromotionCommitment` on the originating User release.
 - [`shopperSessionDefinition.ts`](../../examples/shopping/src/zerospin/shopperSessionDefinition.ts) — selects User and actor `1` for the shopper Session.
 - [`promotionServiceReleaseV1.ts:13-27`](../../examples/shopping/src/zerospin/services/promotion/promotionServiceReleaseV1.ts#L13-L27) — registers the current reservation lifecycle and administrative release contract at revision `1`.
-- [`purchasesAgent.ts`](../../examples/shopping/src/zerospin/agents/purchasesAgent.ts) — declares purchases@1 and purchases@2 against user@1.
+- [`purchasesAgent.ts`](../../examples/shopping/src/zerospin/agents/purchasesAgent.ts) — declares purchases@2 against user@1.
 
 Aggregate versions expose their named definitions through `actors`. Each actor
 version declares `exposedModels` separately from its canonical query `db`, authored
@@ -3052,8 +3052,10 @@ as their own session definitions. They declare their selected view, ordinary
 contract grants and named row-based wake rules. System assembly validates the complete graph. Owner releases contain
 Actors and their own contract registry, without embedding Agents.
 
-System registers Agents in `aggregateAgents[aggregateName][agentName]` or
-`serviceAgents[serviceName][agentName]`, each containing `{ releases, active }`.
+Each `aggregates[aggregateName].agents[agentName]` or
+`services[serviceName].agents[agentName]` entry holds the release to install.
+`makeSystemSpec` derives the `aggregateAgents` and `serviceAgents` installation
+identities from each release's `agentVersion` and exact owner version.
 Replacing an Agent does not require a new owner release. Portable Agent facts
 remain in owner-scoped `agentVersions`, including exact `ownerReleaseVersion`.
 The selected AgentWorker serves its exact compiled Agent and owner release.

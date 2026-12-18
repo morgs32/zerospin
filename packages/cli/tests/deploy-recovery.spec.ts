@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
+import { makeAggregateAgentRelease } from '@zerospin/core/agent/makeAggregateAgentRelease';
 import { makeReleaseSpec } from '@zerospin/core/declaration/makeReleaseSpec';
 import { defineModel } from '@zerospin/core/models/defineModel';
 import { makeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
@@ -150,34 +151,29 @@ function runDeployment<A, E>(
 it('stages both selected Shopping Agents initially and compiles purchases only when its selection changes', async () => {
   const { system } =
     await import('../../../examples/shopping/src/zerospin/system.ts');
-  const second = makeSystemSpec({ system });
+  const { releases, agents } = system.aggregates.user;
+  const { db } = agents.purchases;
+  const purchases = makeAggregateAgentRelease({
+    aggregateName: 'user',
+    aggregateVersion: 1,
+    agentName: 'purchases',
+    agentVersion: 1,
+    db,
+    selections: {
+      purchase: db.findMany(db.models.purchase),
+      purchaseItem: db.findMany(db.models.purchaseItem),
+    },
+    contracts: {},
+  });
   const first = makeSystemSpec({
     system: makeSystem({
       ...system,
-      aggregateAgents: {
-        user: {
-          purchases: {
-            releases: { 1: system.aggregateAgents.user.purchases.releases[1] },
-            active: 1,
-          },
-        },
-      },
+      aggregates: { user: { releases, agents: { purchases } } },
     }),
   });
+  const second = makeSystemSpec({ system });
   const removed = makeSystemSpec({
-    system: makeSystem({ ...system, aggregateAgents: {} }),
-  });
-  const observerOnly = makeSystemSpec({
-    system: makeSystem({
-      ...system,
-      aggregateAgents: {
-        user: {
-          purchases: {
-            releases: system.aggregateAgents.user.purchases.releases,
-          },
-        },
-      },
-    }),
+    system: makeSystem({ ...system, aggregates: { user: { releases } } }),
   });
   const changed = (previous: typeof first | null, next: typeof first) =>
     planAgentWorkers('abc123', previous, next)
@@ -193,18 +189,14 @@ it('stages both selected Shopping Agents initially and compiles purchases only w
     first.aggregates.user?.releases,
   );
   expect(changed(removed, first)).toEqual([name]);
-  expect(observerOnly.aggregateAgents.user?.purchases).toBeUndefined();
-  expect(observerOnly.aggregates.user?.agentVersions.purchases).toEqual(
-    second.aggregates.user?.agentVersions.purchases,
-  );
-  expect(changed(second, observerOnly)).toEqual([]);
-  expect(planAgentWorkers('abc123', second, observerOnly)).toContainEqual({
+  expect(removed.aggregates.user?.agentVersions).toEqual({});
+  expect(changed(second, removed)).toEqual([]);
+  expect(planAgentWorkers('abc123', second, removed)).toContainEqual({
     agent: { aggregateName: 'user', agentName: 'purchases' },
     scriptName: name,
     added: false,
     changed: false,
   });
-  expect(changed(observerOnly, removed)).toEqual([]);
   expect(changed(second, second)).toEqual([]);
 });
 

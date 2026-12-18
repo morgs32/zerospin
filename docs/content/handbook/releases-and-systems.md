@@ -20,11 +20,11 @@ the nested declaration graph once. Treat composed declarations as readonly;
 JSON Schema documents for portable metadata. Native codecs continue to validate
 actual values; portable schemas do not encode arbitrary executable predicates.
 
-If the contract is not on an aggregate/service release it's not supported. The
-owner derives its readonly `contracts` inventory from registered Actor and Agent
-contract maps plus explicit `system` and `external` maps. Do not supply a separate
-owner `contracts` input. Repeated grants of the same canonical ordinary release
-coalesce; conflicting objects or versions under one name reject. Fresh invocation
+An Aggregate or Service release assembles its readonly `contracts` inventory from
+Actor grants and its `contracts`, `system` and `external` maps. Register a contract
+used only by an Agent in the owner's `contracts` map, then grant it to the Agent
+with `makeAgentCommandRef`. Repeated grants of the same ordinary contract release
+coalesce. Conflicting objects or versions under one name fail validation. Fresh invocation
 authority comes from the map selected by `command.kind`. New commands use the
 exact version granted on their addressed release; replay may decode and adapt
 historical versions. Session exposure and runtime lineage do not grant an
@@ -80,8 +80,8 @@ In the root `zerospin.config.ts`, import `system` and pass it to `makeConfig`
 alongside the deployment's `systemId` and Wrangler bindings. Import each
 registered Aggregate, Service, and Agent release by name in `system.ts`.
 The CLI matches the registered objects to those imports to find their module
-paths and export names. Discovery includes inactive Agent versions and retains
-the exact owner release each Agent binds to.
+paths and export names. Each Agent import identifies one release bound to a
+specific version of its owner.
 
 ## Build the system registry
 
@@ -136,6 +136,35 @@ own results. New functionality belongs in a new release; consumers adopt it by
 selecting that exact release. See
 [adding functionality](/handbook/versioning-and-deployment#add-functionality-through-a-new-release).
 
+### Register Agents
+
+Put each Agent release directly in its owner's optional `agents` map, alongside
+`releases`. For example, Shopping registers one Aggregate Agent and one Service Agent.
+
+```ts
+export const system = makeSystem({
+  name: 'shopping',
+  aggregates: {
+    user: {
+      releases: { 1: userAggregateReleaseV1 },
+      agents: { purchases: purchasesAgentV2 },
+    },
+  },
+  services: {
+    marketplace: { releases: { 1: marketplaceServiceReleaseV1 } },
+    promotion: {
+      releases: { 1: promotionServiceReleaseV1 },
+      agents: { reservations: reservationsAgentV1 },
+    },
+  },
+});
+```
+
+The key must match `agentName`. Here `purchasesAgentV2` declares `agentVersion: 2`
+and `aggregateVersion: 1`. To upgrade the Agent, replace that value with a higher
+Agent version. The owner can stay at version 1. Removing the entry retires the
+Agent. To restore its behavior later, declare a higher Agent version.
+
 ## Contract-support refusals
 
 Use `aggregate-contract-unsupported` and `service-contract-unsupported` as the
@@ -167,10 +196,10 @@ in a release does not grant its System or Actor entry point.
 `.hash`. Each Aggregate/Service owner retains complete canonical definitions once in
 `modelVersions`, `contractVersions`, `actorVersions` and `agentVersions`, keyed
 by declaration name and exact version. Both owner families retain every registered
-release in `releases`. Aggregate releases retain their declared predecessor and
-Service owners retain their explicit `canonical` selection. Release `models`, `contracts`,
-`actors` and `agents` are numeric version bindings into those owner-local
-registries; `system` and `external` remain exact command-version grant maps.
+release in `releases`. Release `models`, `contracts` and `actors` bind numeric
+versions from those registries. The `system` and `external` maps grant exact
+command versions. The compiler derives each Agent installation's owner and
+Agent versions from the single release in the owner's `agents` map.
 Contract and Agent read-model maps are numeric bindings too. Mutation operation
 metadata carries `{ modelName, version }`. Actor `exposedModels` stays inline in
 each Actor version: a limited projection may share a canonical model identity

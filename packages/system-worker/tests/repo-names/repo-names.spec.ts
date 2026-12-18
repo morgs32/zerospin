@@ -1231,7 +1231,7 @@ describe('Complete SystemSpec', () => {
     expect(Schema.is(SystemSpecSchema)(missingPredecessor)).toBe(false);
   });
 
-  it('validates contract references in unbound Actor and Agent definitions', () => {
+  it('validates contract references in unbound Actor and selected Agent definitions', () => {
     const spec = makeSystemSpec({
       system: makeSystem({
         name: 'unbound-definitions',
@@ -1273,6 +1273,9 @@ describe('Complete SystemSpec', () => {
     };
     const candidate = {
       ...spec,
+      serviceAgents: {
+        reservations: { reviewer: { serviceVersion: 1, agentVersion: 99 } },
+      },
       services: {
         reservations: {
           ...owner,
@@ -1362,11 +1365,9 @@ describe('Complete SystemSpec', () => {
         name: 'invalid-agent-grant',
         aggregates: {},
         services: {
-          'receipt-history': { releases: { 2: oldRelease } },
-        },
-        serviceAgents: {
           'receipt-history': {
-            invalid: { releases: { 1: invalidAgent }, active: 1 },
+            releases: { 2: oldRelease },
+            agents: { invalid: invalidAgent },
           },
         },
       }),
@@ -1571,8 +1572,6 @@ describe('Complete SystemSpec', () => {
       name: 'history',
       aggregates: {},
       services: { 'receipt-history': { releases: { 1: release } } },
-      aggregateAgents: {},
-      serviceAgents: {},
     };
     expect(() => makeSystemSpec({ system: unfinalized })).toThrow();
     expect(() =>

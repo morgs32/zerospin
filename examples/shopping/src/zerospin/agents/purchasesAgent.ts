@@ -1,6 +1,6 @@
 import {
-  makeAggregateAgentRelease,
   makeAgentCommandRef,
+  makeAggregateAgentRelease,
   makeQueryDbVersion,
 } from '@zerospin/sdk';
 
@@ -13,33 +13,28 @@ const db = makeQueryDbVersion({
   models: { purchase: purchaseV1, purchaseItem: purchaseItemV1 },
 });
 
-function purchasesRelease<const V extends number>(agentVersion: V) {
-  return makeAggregateAgentRelease({
-    aggregateName: 'user',
-    aggregateVersion: 1,
-    agentVersion,
-    agentName: 'purchases',
-    db,
-    selections: {
-      purchase: db.findMany(purchaseV1, {
-        where: { paymentState: { eq: 'paid' } },
-      }),
-      purchaseItem: db.findMany(purchaseItemV1, {
-        where: { purchase: true },
-      }),
-    },
-    contracts: {
-      createTrackingLabel: makeAgentCommandRef<typeof createTrackingLabelV1>(
-        'createTrackingLabel',
-        1,
-      ),
-      updateTrackingInfo: makeAgentCommandRef<typeof updateTrackingInfoV1>(
-        'updateTrackingInfo',
-        1,
-      ),
-    },
-  });
-}
-
-export const purchasesAgentV1 = purchasesRelease(1);
-export const purchasesAgentV2 = purchasesRelease(2);
+export const purchasesAgentV2 = makeAggregateAgentRelease({
+  aggregateName: 'user',
+  aggregateVersion: 1,
+  agentVersion: 2,
+  agentName: 'purchases',
+  db,
+  selections: {
+    purchase: db.findMany(purchaseV1, {
+      where: { paymentState: { eq: 'paid' } },
+    }),
+    purchaseItem: db.findMany(purchaseItemV1, {
+      where: { purchase: true },
+    }),
+  },
+  contracts: {
+    createTrackingLabel: makeAgentCommandRef<typeof createTrackingLabelV1>(
+      'createTrackingLabel',
+      1,
+    ),
+    updateTrackingInfo: makeAgentCommandRef<typeof updateTrackingInfoV1>(
+      'updateTrackingInfo',
+      1,
+    ),
+  },
+});

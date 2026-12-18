@@ -503,7 +503,7 @@ export function integerVersionExamples() {
     aggregates: {
       user: {
         releases: { 1: userAggregateReleaseV1 },
-        // @ts-expect-error Aggregate registries contain only releases.
+        // @ts-expect-error Aggregate registries contain only releases and agents.
         canonical: 1,
       },
     },
@@ -514,7 +514,7 @@ export function integerVersionExamples() {
     services: {
       receipts: {
         releases: { 1: receiptsServiceReleaseV1 },
-        // @ts-expect-error Service registries contain only releases.
+        // @ts-expect-error Service registries contain only releases and agents.
         canonical: 2,
       },
     },

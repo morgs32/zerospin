@@ -78,10 +78,8 @@ const resolveHarnessPrincipal = Effect.fn('systemHarness.resolvePrincipal')(
     if (command.kind === 'agent') {
       const agent =
         store.kind === 'aggregate'
-          ? system.aggregateAgents[store.release.name]?.[command.agentName]
-              ?.releases[command.agentVersion]
-          : system.serviceAgents[store.release.name]?.[command.agentName]
-              ?.releases[command.agentVersion];
+          ? system.aggregates[store.release.name]?.agents?.[command.agentName]
+          : system.services[store.release.name]?.agents?.[command.agentName];
       if (
         agent === undefined ||
         agent.agentVersion !== command.agentVersion ||

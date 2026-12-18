@@ -1,4 +1,3 @@
-import { getSelectedAgentRelease } from '@zerospin/core/agent/getAgentRelease';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError } from '@zerospin/error';
 import { getServiceAgentInstallation } from '@zerospin/system-worker/agentNodeRepo/agentInstallation';
@@ -65,15 +64,14 @@ export class ServiceAgentNodeRepo extends makeMigratableDORepo(
     return requireAgentWorkerConfig(this[agentWorkerConfig]);
   }
   readonly wakeRegistry = makeWakeRegistry(this.repoAlarms);
-  readonly #agentRelease = getSelectedAgentRelease(
-    this.#config.system.serviceAgents[this.key.serviceName]?.[
+  readonly #agentRelease =
+    this.#config.system.services[this.key.serviceName]?.agents?.[
       this.key.agentName
-    ],
-  );
+    ];
   readonly #release =
     this.#agentRelease === undefined
       ? undefined
-      : this.#config.system.services[this.#agentRelease.serviceName]?.releases[
+      : this.#config.system.services[this.key.serviceName]?.releases[
           this.#agentRelease.serviceVersion
         ];
 
@@ -92,9 +90,7 @@ export class ServiceAgentNodeRepo extends makeMigratableDORepo(
   readonly #runtime = makeServiceAgentNodeRuntime({
     db: this.db,
     agentRelease: this.#agentRelease,
-    installation: Effect.runSync(
-      getServiceAgentInstallation(this.key, this.#config.system),
-    ),
+    installation: getServiceAgentInstallation(this.key, this.#config.system),
     ownerRelease: this.#release,
     checkInstallation: installation =>
       checkAgentInstallation({

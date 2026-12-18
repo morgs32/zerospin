@@ -75,7 +75,8 @@ import {
   PENDING_OWNER_INITIALIZATION,
   systemRepoDbConfig,
 } from '../../src/SystemRepo/systemRepoDbConfig.ts';
-import { serviceExpiryV1 } from '../declarations/agents/serviceExpiryV1.ts';
+import { aggregateExpiryV2 } from '../agent-node-aggregate/aggregateExpiryV2.ts';
+import { serviceExpiryV2 } from '../agent-node-service/serviceExpiryV2.ts';
 import { reservationV1 } from '../declarations/models/reservationV1.ts';
 import { agentReservationsV1 } from '../declarations/services/agentReservationsV1.ts';
 
@@ -100,10 +101,8 @@ it('admits the hosted release at its exact Repo address and fences a removed Age
   const spec = makeSystemSpec({
     system: makeSystem({
       name: 'shopping',
-      services: { [serviceName]: system.services[serviceName]! },
+      services: { [serviceName]: system.services[serviceName] },
       aggregates: {},
-      aggregateAgents: {},
-      serviceAgents: { [serviceName]: system.serviceAgents[serviceName]! },
     }),
   });
   const systemId = getInstanceSystemId();
@@ -222,8 +221,13 @@ it('admits the hosted release at its exact Repo address and fences a removed Age
       const empty = makeSystemSpec({
         system: makeSystem({ name: 'shopping', aggregates: {}, services: {} }),
       });
-      const removed = { ...spec, serviceAgents: {} };
-      removed.hash = hashSystemSpec(removed);
+      const removed = makeSystemSpec({
+        system: makeSystem({
+          name: 'shopping',
+          aggregates: {},
+          services: { [serviceName]: { releases: { 1: agentReservationsV1 } } },
+        }),
+      });
       const next = await prepare(removed, [owner]);
       db.transaction(tx => commitHostedCatalog(tx, storage.kv, next));
       expect(await admit(registration.repoName, 'agent-v1')).toMatchObject({
@@ -407,14 +411,7 @@ it('keeps the successful reuse order and resumes a cutover interrupted after cat
     system: makeSystem({
       name: 'shopping',
       aggregates: {},
-      services: {
-        'agent-reservations': { releases: { 1: agentReservationsV1 } },
-      },
-      serviceAgents: {
-        'agent-reservations': {
-          'service-expiry': { active: 1, releases: { 1: serviceExpiryV1 } },
-        },
-      },
+      services: { 'agent-reservations': system.services['agent-reservations'] },
     }),
   });
   const owner = { serviceName: 'agent-reservations', serviceVersion: 1 };
@@ -574,31 +571,18 @@ it('keeps the successful reuse order and resumes a cutover interrupted after cat
       ).result._tag,
     ).toBe('Success');
 
-    const ownerSpec = spec.services[owner.serviceName]!;
-    const versions = ownerSpec.agentVersions[agent.agentName]!;
-    const replacementBody = {
-      ...spec,
-      services: {
-        [owner.serviceName]: {
-          ...ownerSpec,
-          agentVersions: {
-            [agent.agentName]: {
-              ...versions,
-              2: { ...versions[1]!, agentVersion: 2 },
-            },
+    const replacement = makeSystemSpec({
+      system: makeSystem({
+        name: 'shopping',
+        aggregates: {},
+        services: {
+          'agent-reservations': {
+            releases: { 1: agentReservationsV1 },
+            agents: { 'service-expiry': serviceExpiryV2 },
           },
         },
-      },
-      serviceAgents: {
-        [owner.serviceName]: {
-          [agent.agentName]: { serviceVersion: 1, agentVersion: 2 },
-        },
-      },
-    };
-    const replacement = {
-      ...replacementBody,
-      hash: hashSystemSpec(replacementBody),
-    };
+      }),
+    });
     const failed = { attemptId: crypto.randomUUID(), acceptanceOrder: 4 };
     const release = { ...agent, agentVersion: 2 };
     const claim = { writeId: crypto.randomUUID(), revision: 'v1' };
@@ -1964,65 +1948,36 @@ it('accepts and rereads normalized metadata whose repeated Actor bodies would ex
 });
 
 it('registers independent Agents and rejects an unavailable owner binding', () => {
-  const registry = system.aggregateAgents['agent-account']['aggregate-expiry'];
-  expect(registry.releases[1].aggregateVersion).toBe(1);
-  expect(system.aggregates['agent-account'].releases[1]).not.toHaveProperty(
-    'agents',
-  );
+  const owner = system.aggregates['agent-account'];
+  expect(owner.agents['aggregate-expiry'].aggregateVersion).toBe(1);
+  expect(owner.releases[1]).not.toHaveProperty('agents');
   expect(() =>
-    makeSystem({
-      ...system,
-      // @ts-expect-error An Agent cannot register beneath a different Aggregate.
-      aggregateAgents: { 'another-account': { 'aggregate-expiry': registry } },
-    }),
+    Reflect.apply(makeSystem, null, [
+      {
+        ...system,
+        aggregates: {
+          account: { ...system.aggregates.account, agents: owner.agents },
+        },
+      },
+    ]),
   ).toThrow('exact registered owner release');
 });
 
 it('locks Agent versions while allowing replacement independently of the owner', async () => {
   const systemRepo = exports.SystemRepo.getByName('system');
   const spec = makeSystemSpec({ system });
-  const bundle = spec.aggregates['agent-account'];
-  const owner = bundle?.releases[1];
-  const first = bundle?.agentVersions['aggregate-expiry']?.[1];
-  if (bundle === undefined || owner === undefined || first === undefined) {
-    throw new Error('Expected independent Agent declarations');
-  }
-  expect((await systemRepo.registerSystemSpec({ spec })).result._tag).toBe(
-    'Success',
-  );
-  const second = { ...first, agentVersion: 2 };
-  const upgradedBody = {
-    ...spec,
-    aggregates: {
-      ...spec.aggregates,
-      'agent-account': {
-        ...bundle,
-        releases: { 1: owner },
-        agentVersions: {
-          ...bundle.agentVersions,
-          'aggregate-expiry': {
-            ...bundle.agentVersions['aggregate-expiry'],
-            2: second,
-          },
+  const upgraded = makeSystemSpec({
+    system: makeSystem({
+      ...system,
+      aggregates: {
+        ...system.aggregates,
+        'agent-account': {
+          ...system.aggregates['agent-account'],
+          agents: { 'aggregate-expiry': aggregateExpiryV2 },
         },
       },
-    },
-    aggregateAgents: {
-      'agent-account': {
-        'aggregate-expiry': { aggregateVersion: 1, agentVersion: 2 },
-      },
-    },
-  };
-  const upgraded = { ...upgradedBody, hash: hashSystemSpec(upgradedBody) };
-  const repinnedBody = {
-    ...upgraded,
-    aggregateAgents: spec.aggregateAgents,
-  };
-  const repinned = { ...repinnedBody, hash: hashSystemSpec(repinnedBody) };
-  expect(
-    (await systemRepo.registerSystemSpec({ spec: repinned })).result._tag,
-  ).toBe('Success');
-  // Adding an inactive declaration leaves its version available for later selection.
+    }),
+  });
   expect((await systemRepo.registerSystemSpec({ spec })).result._tag).toBe(
     'Success',
   );
@@ -2034,9 +1989,7 @@ it('locks Agent versions while allowing replacement independently of the owner',
   expect(
     (await systemRepo.registerSystemSpec({ spec: upgraded })).result._tag,
   ).toBe('Success');
-  expect(
-    (await systemRepo.registerSystemSpec({ spec: repinned })).result,
-  ).toMatchObject({
+  expect((await systemRepo.registerSystemSpec({ spec })).result).toMatchObject({
     _tag: 'Failure',
     failure: { code: 'system-spec-version-mismatch' },
   });
@@ -2044,30 +1997,14 @@ it('locks Agent versions while allowing replacement independently of the owner',
     _tag: 'Success',
     success: upgraded,
   });
-  const conflictingBody = {
-    ...upgraded,
-    aggregates: {
-      ...upgraded.aggregates,
-      'agent-account': {
-        ...bundle,
-        agentVersions: {
-          ...upgraded.aggregates['agent-account'].agentVersions,
-          'aggregate-expiry': {
-            ...upgraded.aggregates['agent-account'].agentVersions[
-              'aggregate-expiry'
-            ],
-            2: { ...second, wakeRules: {} },
-          },
-        },
-        releases: { 1: owner },
-      },
-    },
-    aggregateAgents: {},
-  };
-  const conflict = {
-    ...conflictingBody,
-    hash: hashSystemSpec(conflictingBody),
-  };
+  const conflict = { ...structuredClone(upgraded) };
+  const agent =
+    conflict.aggregates['agent-account']?.agentVersions[
+      'aggregate-expiry'
+    ]?.[2];
+  if (!agent) expect.fail('Missing replacement Agent');
+  Reflect.set(agent, 'wakeRules', {});
+  conflict.hash = hashSystemSpec(conflict);
   expect(
     (await systemRepo.registerSystemSpec({ spec: conflict })).result,
   ).toMatchObject({
@@ -2092,7 +2029,7 @@ it('locks Agent versions while allowing replacement independently of the owner',
     failure: { code: 'system-spec-invalid' },
   });
   await runInDurableObject(systemRepo, ({ db, schema }) => {
-    expect(db.select().from(schema.acceptedSystemSpecs).all()).toHaveLength(3);
+    expect(db.select().from(schema.acceptedSystemSpecs).all()).toHaveLength(2);
   });
 });
 

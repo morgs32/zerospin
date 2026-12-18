@@ -258,6 +258,8 @@ export const filteringSystemSpec = {
     },
   },
   services: {},
-  aggregateAgents: {},
+  aggregateAgents: {
+    organization: { digestWorker: { aggregateVersion: 1, agentVersion: 1 } },
+  },
   serviceAgents: {},
 } satisfies ISystemSpec;

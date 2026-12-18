@@ -100,11 +100,12 @@ WakeRegistry supplies Agent deadlines and due work to the shared Repo alarm. Rec
 
 ## Initialization and replacement
 
-The Agent registry’s `active` entry selects an exact Agent release. On initialization,
+Each entry in the owning Aggregate or Service's `agents` map supplies one exact
+Agent release. On initialization,
 `AggregateAgentNodeRepo` compares the selected `agentVersion` and `aggregateVersion`
 with its retained binding. `ServiceAgentNodeRepo` compares `agentVersion` and
 `serviceVersion`. A match resumes the installed version with its pending wakes, staged commands, frozen deliveries and push checkpoint.
-To change behavior, declare and select a new release.
+To change behavior, replace the entry with a higher Agent version.
 
 Registration permanently retires the predecessor for future selection. The Agent Node discards its old view, pending wakes and outstanding deliveries. A push already sent can still reach a Chain where the predecessor is active. The Chain resolves its exact accepted grant even when the serving SystemSpec omits that Agent version. The addressed owner release must still support the contract and validate the payload. The append transaction rechecks the active producer. After the switch even a covered predecessor retry fails.
 

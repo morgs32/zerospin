@@ -1,4 +1,3 @@
-import { getSelectedAgentRelease } from '@zerospin/core/agent/getAgentRelease';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError } from '@zerospin/error';
 import { getAggregateAgentInstallation } from '@zerospin/system-worker/agentNodeRepo/agentInstallation';
@@ -65,16 +64,16 @@ export class AggregateAgentNodeRepo extends makeMigratableDORepo(
     return requireAgentWorkerConfig(this[agentWorkerConfig]);
   }
   readonly wakeRegistry = makeWakeRegistry(this.repoAlarms);
-  readonly #agentRelease = getSelectedAgentRelease(
-    this.#config.system.aggregateAgents[this.key.aggregateName]?.[
+  readonly #agentRelease =
+    this.#config.system.aggregates[this.key.aggregateName]?.agents?.[
       this.key.agentName
-    ],
-  );
+    ];
   readonly #release =
     this.#agentRelease === undefined
       ? undefined
-      : this.#config.system.aggregates[this.#agentRelease.aggregateName]
-          ?.releases[this.#agentRelease.aggregateVersion];
+      : this.#config.system.aggregates[this.key.aggregateName]?.releases[
+          this.#agentRelease.aggregateVersion
+        ];
 
   get #sourceKey() {
     const release = this.#release;
@@ -92,9 +91,7 @@ export class AggregateAgentNodeRepo extends makeMigratableDORepo(
     aggregateId: this.key.aggregateId,
     db: this.db,
     agentRelease: this.#agentRelease,
-    installation: Effect.runSync(
-      getAggregateAgentInstallation(this.key, this.#config.system),
-    ),
+    installation: getAggregateAgentInstallation(this.key, this.#config.system),
     ownerRelease: this.#release,
     checkInstallation: installation =>
       checkAgentInstallation({

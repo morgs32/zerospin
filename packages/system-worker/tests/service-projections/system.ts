@@ -8,13 +8,13 @@ import { projectionReader } from './projectionReader.ts';
 
 export const system = makeSystem({
   name: 'service-publication',
-  serviceAgents: {
+  aggregates: { account: { releases: { 1: accountV1 } } },
+  services: {
     reservations: {
-      'projection-reader': { releases: { 1: projectionReader }, active: 1 },
+      releases: { 1: reservationsV1 },
+      agents: { 'projection-reader': projectionReader },
     },
   },
-  aggregates: { account: { releases: { 1: accountV1 } } },
-  services: { reservations: { releases: { 1: reservationsV1 } } },
 });
 
 // oxlint-disable-next-line import/no-default-export -- The production config alias supplies this scenario's System.

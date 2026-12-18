@@ -164,8 +164,8 @@ emitted commands, external work, or due Agent wakes.
 
 ## Control time and external services
 
-`flush()` runs queued operations and due wakes selected by the System's
-`aggregateAgents` and `serviceAgents` until nothing is runnable at the
+`flush()` runs queued operations and due wakes for the Agents registered in
+each Aggregate and Service's `agents` map until nothing is runnable at the
 current time. A wake evaluates its granted contract against the Agent’s selected resources before admission. The contract must support this local evaluation without `command.id`. The harness assigns the command ID when it admits the queued Agent push. It never advances the clock. Provide the same test Clock around
 the complete program, advance it explicitly, then flush again. One flush is
 limited to 1,000 executions; nonsettling application work reports

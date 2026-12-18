@@ -40,6 +40,34 @@ it('requires lowercase kebab-case when declaring a System, Aggregate, Service or
   }
 });
 
+it('requires the Agent key to match its declaration on the registered Aggregate', () => {
+  const user = makeAggregateRelease(defineAggregate({ name: 'user' }), {
+    version: 1,
+    actors: {},
+  });
+  const purchases = makeAggregateAgentRelease({
+    aggregateName: 'user',
+    aggregateVersion: 1,
+    agentName: 'purchases',
+    agentVersion: 2,
+    db: makeQueryDbVersion({ models: {} }),
+    selections: {},
+    contracts: {},
+  });
+  expect(() =>
+    makeSystem({
+      name: 'shop',
+      aggregates: {
+        user: {
+          releases: { 1: user },
+          // @ts-expect-error The registered name must be purchases.
+          agents: { orders: purchases },
+        },
+      },
+    }),
+  ).toThrow('Aggregate Agent must bind its exact registered owner release');
+});
+
 it('rejects malformed registry names in portable metadata, including empty registries', () => {
   const spec = {
     systemName: 'shopping',

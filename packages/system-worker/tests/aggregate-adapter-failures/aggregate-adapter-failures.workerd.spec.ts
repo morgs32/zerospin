@@ -520,7 +520,7 @@ it('replays an ordinary payment continuation across independently pinned Aggrega
   expect(
     olderSystem.aggregates.checkout.releases[1].system.finishCheckout.next,
   ).toBeUndefined();
-  expect(olderSystem.aggregateAgents).toEqual({});
+  expect(olderSystem.aggregates.checkout).not.toHaveProperty('agents');
   const agentName = 'payment-reviewer';
   const agentVersion = 1;
   expect(

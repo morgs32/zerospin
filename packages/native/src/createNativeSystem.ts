@@ -138,12 +138,10 @@ export function createNativeSystem(system: ISystem) {
   const aggregateNames = Object.keys(system.aggregates);
   if (
     aggregateNames.length !== 1 ||
-    Object.keys(system.services).length !== 0 ||
-    Object.keys(system.aggregateAgents).length !== 0 ||
-    Object.keys(system.serviceAgents).length !== 0
+    Object.keys(system.services).length !== 0
   ) {
     throw new Error(
-      'Native System requires exactly one Aggregate and no Services or Agents',
+      'Native System requires exactly one Aggregate and no Services',
     );
   }
   const aggregateName = aggregateNames[0]!;
@@ -152,6 +150,7 @@ export function createNativeSystem(system: ISystem) {
   if (
     release === undefined ||
     extraRelease !== undefined ||
+    Object.keys(registry.agents ?? {}).length !== 0 ||
     Object.keys(release.actors).length !== 0 ||
     Object.keys(release.external).length !== 0
   ) {

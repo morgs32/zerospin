@@ -134,7 +134,7 @@ export type IDORepoProps<
       getAgentInstallation(
         key: KEY,
         system: ISystem,
-      ): Effect.Effect<IExpectedAgentInstallation, IAnyError>;
+      ): IExpectedAgentInstallation;
     }
   | {
       repoType:
@@ -242,7 +242,7 @@ export function makeDORepo<
     }
     const agentInstallation =
       'getAgentInstallation' in props
-        ? yield* props.getAgentInstallation(
+        ? props.getAgentInstallation(
             key,
             requireAgentWorkerConfig(input.boundConfig).system,
           )

@@ -14,9 +14,9 @@ import { shopperSessionDefinition } from '../src/zerospin/shopperSessionDefiniti
 import { system } from '../src/zerospin/system.ts';
 
 export function agentReleaseInferenceExamples() {
-  expectTypeOf(
-    system.serviceAgents.promotion.reservations.releases[1],
-  ).toEqualTypeOf<typeof reservationsAgentV1>();
+  expectTypeOf(system.services.promotion.agents.reservations).toEqualTypeOf<
+    typeof reservationsAgentV1
+  >();
 }
 
 export function agentCommandReferenceExamples({
@@ -42,7 +42,7 @@ export function agentCommandReferenceExamples({
     db: reservationsAgentV1.db,
     selections: {},
     // @ts-expect-error Purchases grants Aggregate commands to an Aggregate Agent.
-    contracts: system.aggregateAgents.user.purchases.releases[1].contracts,
+    contracts: system.aggregates.user.agents.purchases.contracts,
   });
 
   const otherContract = sdk.makeServiceContractRelease(
@@ -59,14 +59,13 @@ export function agentCommandReferenceExamples({
   };
   sdk.makeSystem({
     ...system,
-    serviceAgents: {
+    services: {
+      ...system.services,
       promotion: {
-        reservations: {
-          active: 1,
-          releases: {
-            // @ts-expect-error The same name and version on this owner require a different payload.
-            1: otherAgent,
-          },
+        ...system.services.promotion,
+        agents: {
+          // @ts-expect-error The same name and version on this owner require a different payload.
+          reservations: otherAgent,
         },
       },
     },

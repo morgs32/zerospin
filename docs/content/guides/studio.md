@@ -40,10 +40,9 @@ the application's server component or existing data-loading path.
 
 ## Inspect an Agent
 
-Register independent Agent releases in `aggregateAgents` or `serviceAgents`,
-scoped by owner and Agent name, with a `releases` registry and an optional `active` version. Omit `active` to stop automation. Each release binds
-one exact owner name/version. Open the owning Aggregate or Service on the
-Declaration Board to find the Agent and its selected release.
+Open the owning Aggregate or Service on the Declaration Board to inspect an
+Agent. Studio shows the release registered under that owner's `agents` map
+and the exact owner version it uses.
 See [Shopping's registration](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/system.ts).
 
 ## Project Studio commands
