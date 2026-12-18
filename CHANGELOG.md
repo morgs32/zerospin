@@ -1,3 +1,7 @@
+## 1.0.0-alpha.20
+
+In `makeSystem`, move each Agent release from `aggregateAgents` or `serviceAgents` into its Aggregate or Service’s `agents` map alongside `releases`. Use the Agent release directly and remove its `{ releases, active }` wrapper.
+
 ## 1.0.0-alpha.19
 
 ## 1.0.0-alpha.18
