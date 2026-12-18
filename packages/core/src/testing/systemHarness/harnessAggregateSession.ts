@@ -48,6 +48,12 @@ export interface IHarnessAggregateSession<
       claims: Readonly<Record<string, unknown>>;
     };
     readonly contracts: CONTRACTS;
+    readonly access:
+      | {
+          check: ReturnType<typeof checkAggregateSessionAccess>;
+          since: number;
+        }
+      | undefined;
     readonly executor: IHarnessExecutor;
     readonly context: Context.Context<unknown>;
     pushIndex: number;
@@ -187,17 +193,20 @@ export const openHarnessAggregateSession = Effect.fn(
     }),
   );
 
+  let access;
   if (actor.sessionAccess) {
-    const accessSince = yield* checkAggregateSessionAccess({
+    const check = checkAggregateSessionAccess({
       sessionAccess: actor.sessionAccess,
       userId: actorClaims.userId,
       aggregateId,
       db: makeContractReadDb({ db: store.db, models: release.models }),
       readAggregateApi: props.readAggregateApi,
     });
+    const accessSince = yield* check;
     if (accessSince === null) {
       return yield* makeZerospinError('session-access-revoked');
     }
+    access = { check, since: accessSince.getTime() };
   }
   const nextNodeId = yield* MonotonicFactory;
   const actorCommandFields = {
@@ -212,6 +221,7 @@ export const openHarnessAggregateSession = Effect.fn(
   return {
     [admitted]: {
       actorCommandFields,
+      access,
       contracts,
       context,
       executor,
@@ -241,6 +251,10 @@ export function executeAggregateSessionCommand<
       return yield* makeZerospinError('system-harness-command-forbidden');
     }
     const decoded = yield* validateCurrentPayload(contract, payload);
+    const { access } = binding;
+    if (access && (yield* access.check)?.getTime() !== access.since) {
+      return yield* makeZerospinError('session-access-revoked');
+    }
     const execution = yield* binding.executor.execute({
       ...binding.actorCommandFields,
       id: binding.executor.assignCommandId(binding.actorCommandFields),
