@@ -356,6 +356,15 @@ Before assigning traffic, the CLI reads the actual staged SystemWorker version's
 matching framework layout. Promotion recovery checks the same version binding
 even when the candidate and serving SystemSpec hashes match.
 A populated catalog also needs its durable current SystemSpec hash.
+
+The `per-user-actor-grants-v1` layout requires empty affected storage.
+`AggregateChain` keeps one current grant per Actor and user. Evaluated
+Aggregate commands no longer carry access changes. Reject the previous
+layout even when a retained Aggregate declaration has no registered Chain.
+On a matching layout, `SystemRepo.preflightDeployment` still checks the
+Actor's `sessionAccess` declaration against every retained Actor version
+with the same owner, name and version before accepting a candidate.
+
 Reject incompatible retained recorded command mappings and pending owner
 initialization records before writing any candidate state. Each destination
 Chain now retains one checkpoint per source Chain. Old unordered mappings

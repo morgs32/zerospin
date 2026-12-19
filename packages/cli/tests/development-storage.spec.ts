@@ -10,7 +10,7 @@ import { openDevelopmentStorage } from '../dist/dev/openDevelopmentStorage.js';
 
 it('replaces an incompatible development history only on explicit clean and preserves its ancestry and sibling Systems', async () => {
   await using fixture = await fs.mkdtempDisposable(
-    join(tmpdir(), 'zerospin-foreground-storage-'),
+    join(tmpdir(), 'zerospin-development-storage-'),
   );
   const root = join(fixture.path, 'sys_chatroom');
   const directory = join(root, '.zerospin-histories');
@@ -19,7 +19,7 @@ it('replaces an incompatible development history only on explicit clean and pres
     systemName: 'chatroom',
     id: randomUUID(),
     replaced: [],
-    workerLayout: 'foreground-external-attempts-v1',
+    workerLayout: 'ordered-recorded-commands-v1',
   };
   const current = { ...previous, id: randomUUID(), replaced: [previous.id] };
   const options = {

@@ -1412,6 +1412,19 @@ serviceTest(
   },
 );
 
+function readPreflightState(storage: DurableObjectStorage) {
+  const { sql, kv } = storage;
+  return {
+    schema: sql.exec('SELECT sql FROM sqlite_schema ORDER BY name').toArray(),
+    migrations: sql.exec('SELECT * FROM applied_migrations').toArray(),
+    specs: sql.exec('SELECT * FROM acceptedSystemSpecs').toArray(),
+    current: sql.exec('SELECT * FROM currentSystemSpec').toArray(),
+    registrations: sql.exec('SELECT * FROM repos').toArray(),
+    changes: sql.exec('SELECT total_changes()').one(),
+    markers: Array.from(kv.list()),
+  };
+}
+
 it.each([
   [
     ARCHIVE_BACKED_AGGREGATE_HISTORY_KEY,
@@ -1444,23 +1457,15 @@ it.each([
     await runInDurableObject(repo, async (incumbent, state) => {
       const { storage } = state;
       expect(storage.sql.exec('SELECT * FROM repos').toArray()).toEqual([]);
-      const catalog = storage.sql
-        .exec('SELECT * FROM acceptedSystemSpecs')
-        .toArray();
-      const ledger = storage.sql
-        .exec('SELECT * FROM applied_migrations')
-        .toArray();
-      const schema = storage.sql
-        .exec('SELECT sql FROM sqlite_schema ORDER BY name')
-        .toArray();
       storage.kv.delete(storageKey);
       if (storageKey === SYSTEM_WORKER_STORAGE_LAYOUT_KEY) {
-        storage.kv.put(storageKey, 'chain-assigned-command-ids-v1');
+        storage.kv.put(storageKey, 'ordered-recorded-commands-v1');
       }
       if (storageKey === AGGREGATE_BRANCH_STORAGE_KEY) {
         storage.kv.put('aggregate-branch-resource-paging', true);
       }
 
+      const before = readPreflightState(storage);
       const bootstrap = new SystemRepo(state, {
         ...env,
         ZEROSPIN_DEPLOYMENT_BOOTSTRAP: true,
@@ -1471,29 +1476,14 @@ it.each([
           code,
           ...(storageKey === SYSTEM_WORKER_STORAGE_LAYOUT_KEY && {
             message: expect.stringContaining(
-              'SystemRepo reported chain-assigned-command-ids-v1',
+              `SystemWorker storage requires ${SYSTEM_WORKER_STORAGE_LAYOUT}. SystemRepo reported ordered-recorded-commands-v1.`,
             ),
           }),
         },
       });
       expect(() => new SystemRepo(state, env)).toThrow(code);
       expect(await incumbent.hasAcceptedSystemSpec(spec.hash)).toBe(true);
-      expect(
-        storage.sql.exec('SELECT * FROM acceptedSystemSpecs').toArray(),
-      ).toEqual(catalog);
-      expect(
-        storage.sql.exec('SELECT * FROM applied_migrations').toArray(),
-      ).toEqual(ledger);
-      expect(
-        storage.sql
-          .exec('SELECT sql FROM sqlite_schema ORDER BY name')
-          .toArray(),
-      ).toEqual(schema);
-      expect(storage.kv.get(storageKey)).toBe(
-        storageKey === SYSTEM_WORKER_STORAGE_LAYOUT_KEY
-          ? 'chain-assigned-command-ids-v1'
-          : undefined,
-      );
+      expect(readPreflightState(storage)).toEqual(before);
       const aggregate = {
         aggregateName: 'account',
         aggregateId: 'still-serving',
@@ -1514,6 +1504,45 @@ it.each([
     });
   },
 );
+
+it('rejects a changed sessionAccess declaration before modifying the serving catalog', async () => {
+  const api = new SystemApi(getInstanceSystemId());
+  const repo = exports.SystemRepo.getByName('system');
+  const spec = makeSystemSpec({ system });
+  // Hold the initialization alarm outside the read-only measurement.
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000);
+  expect((await repo.registerSystemSpec({ spec })).result._tag).toBe('Success');
+  clock.mockRestore();
+  const candidate = { ...structuredClone(spec) };
+  const viewer = candidate.aggregates.account?.actorVersions.viewer?.[1];
+  if (!viewer) expect.fail('Missing account viewer');
+  Object.assign(viewer, { sessionAccess: { aggregateApis: {} } });
+  candidate.hash = hashSystemSpec(candidate);
+
+  const before = await runInDurableObject(repo, (_, { storage }) =>
+    readPreflightState(storage),
+  );
+  const { result } = await api.preflightDeployment({
+    args: [{ systemSpec: candidate }],
+    traceContext: null,
+  });
+  expect(result).toMatchObject({
+    _tag: 'Failure',
+    failure: {
+      code: 'system-spec-version-mismatch',
+      message: expect.stringContaining(
+        `["aggregate","account","actor","viewer","1"] differ from accepted SystemSpec ${spec.hash}`,
+      ),
+    },
+  });
+  await runInDurableObject(repo, (_, { storage }) => {
+    expect(readPreflightState(storage)).toEqual(before);
+  });
+  expect((await repo.getAcceptedSystemSpec()).result).toEqual({
+    _tag: 'Success',
+    success: spec,
+  });
+});
 
 it('attests an unmarked Service-only catalog without changing its Aggregate storage marker', async () => {
   const repo = exports.SystemRepo.getByName('system');

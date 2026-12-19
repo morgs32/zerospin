@@ -46,6 +46,7 @@ import { hashSystemSpec } from '@zerospin/core/system/hashSystemSpec';
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
+import { SYSTEM_WORKER_STORAGE_LAYOUT } from '@zerospin/core/system/ownerReleaseDeployment';
 import { RepoTypeSchema } from '@zerospin/core/system/RepoTypeSchema';
 import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
 import { ZerospinConfigSchema } from '@zerospin/core/system/ZerospinConfigSchema';
@@ -242,7 +243,7 @@ it('places Repo namespaces on the configured System, owner and Agent Workers', a
         ...(environment === 'production'
           ? {
               ZEROSPIN_SYSTEM_SPEC_HASH: '',
-              ZEROSPIN_STORAGE_LAYOUT: 'ordered-recorded-commands-v1',
+              ZEROSPIN_STORAGE_LAYOUT: SYSTEM_WORKER_STORAGE_LAYOUT,
             }
           : {}),
       });
