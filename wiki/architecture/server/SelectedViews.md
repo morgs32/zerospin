@@ -72,8 +72,8 @@ sources:
     sha: 30bb18dd1c38741503284b5224e57c4a8fc14c31
     lines: 19-88
   - path: packages/system-worker/src/aggregateSessionChain/onMessage/replayAggregateSocketCommands.ts
-    sha: 6df3bb0da8cebd377e3248869db2070212625734
-    lines: 208-290
+    sha: 5e8662a1ba652339865040014c3af9771e3d3238
+    lines: 68-279
   - path: packages/system-worker/src/aggregateSessionChain/disposeConnection.ts
     sha: c3c3acd316d0ac02bf885e567ba4009d879b0691
     lines: 16-37
@@ -107,6 +107,48 @@ sources:
   - path: packages/system-worker/src/ServiceActorVersionChain/serviceActorVersionChainMigratableDORepoConfig.ts
     sha: d1b16e44f3344d664d2f05b7dcdf824f1ba6a51a
     lines: 5-10
+  - path: packages/system-worker/src/AggregateAccessApi/openSession/openSession.ts
+    sha: 7b516f311e731a2cb27afa91348632f88c04148a
+    lines: 79-111
+  - path: packages/owner-release-worker/src/AggregateVersionRepo/checkSessionAccess/checkSessionAccess.ts
+    sha: 6939656c554d86a135dd2b7f8b62e706b8b37f17
+    lines: 1-33
+  - path: packages/owner-release-worker/src/AggregateVersionRepo/AggregateVersionRepo.ts
+    sha: 57ed0e3083a4c171ed71dba5aa56210329d78504
+    lines: 1-601
+  - path: packages/system-worker/src/AggregateChain/getSessionGrant/getSessionGrant.ts
+    sha: d8142f11946ff7e2f891721ba78616890e18b1c7
+    lines: 1-56
+  - path: packages/system-worker/src/AggregateChain/applySessionAccessTx.ts
+    sha: d2c32fedd6429f213d36c2ce79c157bb2aec19e6
+    lines: 1-133
+  - path: packages/owner-release-worker/src/AggregateVersionRepo/makeSessionAccessCheck.ts
+    sha: e2f27372ecebbbd8399d9d653f548b5e5bbbb4f7
+    lines: 40-86
+  - path: packages/core/src/contracts/aggregateApiDependencies.ts
+    sha: e0396a14ab0657f5eb0896533eeffe3eac6009fe
+    lines: 34-48
+  - path: packages/system-worker/src/AggregateVersionRepo/readAggregateApi.ts
+    sha: 8f32de9b9384d63a564533b0797b3bcab7fc80a3
+    lines: 31-86
+  - path: packages/owner-release-worker/src/makeReleaseApi.ts
+    sha: fe1972921379f9e990462406cd4d90b0447e3468
+    lines: 34-52
+  - path: packages/system-worker/src/AggregateSessionApi/getSnapshot/getSnapshot.ts
+    sha: b350bd44f288a9fb157a75397183e422000f2818
+    lines: 38-90
+  - path: packages/system-worker/src/AggregateChain/registerNode/registerNode.ts
+    sha: 909d80deb61ef98be5c1489f91babc4712117343
+    lines: 1-61
+  - path: packages/system-worker/src/SystemRepo/handleFetch/handleFetch.ts
+    sha: a0f93172345b072c48415af845ce6e31a8b44b12
+    lines: 77-98
+  - path: packages/system-worker/src/AggregateSessionApi/getBrowserCommands/getBrowserCommands.ts
+    sha: a22e3d325ce7723f34adeb1c81a53b00404fc1a7
+    lines: 1-97
+  - path: packages/system-worker/src/aggregateSessionChain/AggregateSessionChain.ts
+    sha: 11cb0d2c8772185bae083dd5cdd784890ca6b479
+    lines: 1-398
 ---
 
 # Selected resources, history and session delivery
@@ -213,6 +255,68 @@ Their fixed history schemas initialize independently of current authored declara
 - [`AggregateActorHistory.ts:382-480`](../../../packages/system-worker/src/AggregateActorVersionChain/AggregateActorHistory.ts#L382-L480) — captures local publications before querying immutable Archive ranges and applies row/byte bounds.
 - [`ServiceActorHistory.ts:440-517`](../../../packages/system-worker/src/ServiceActorVersionChain/ServiceActorHistory.ts#L440-L517) — captures local resolution progress before awaiting bounded Archive summaries.
 
+## Protected Aggregate access
+
+`AggregateAccessApi.openSession` calls `authorizeAggregateSession` with the
+verified claims and session lock. For a protected Actor, AggregateVersionRepo
+first catches up through a fixed finalized prefix. After `authorize`,
+`readSessionGrant` asks AggregateChain for a fresh open. Only this path can
+create a [grant](../../glossary.md#actor-access-grant-grantid).
+If replay cannot bring the membership view up to date, `prepareSessionAccess`
+returns `session-access-unavailable` before a cached decision can be reused.
+
+- [`openSession.ts:79-111`](../../../packages/system-worker/src/AggregateAccessApi/openSession/openSession.ts#L79-L111) — binds the grant returned after authorization to the new capability.
+- [`prepareSessionAccess`](../../../packages/owner-release-worker/src/AggregateVersionRepo/checkSessionAccess/checkSessionAccess.ts) — maps replay failure to unavailability before evaluating access.
+- [`AggregateVersionRepo.authorizeAggregateSession`](../../../packages/owner-release-worker/src/AggregateVersionRepo/AggregateVersionRepo.ts) — prepares current local state for a protected authorizer.
+
+AggregateChain captures the current `grantId` or its absence before calling
+`AggregateVersionRepo.checkSessionAccess` for the Actor and verified user.
+`applySessionAccessTx` compares that identity again in a synchronous
+transaction. A late answer cannot remove or replace a newer grant.
+An idle grant can remain until the next check.
+
+| Check result | AggregateChain action |
+| --- | --- |
+| Same `accessSince` in milliseconds | Keep `grantId` and `startedAt` across reconnects and releases. |
+| `null` | Delete the current grant and deny the operation. |
+| New timestamp | Invalidate the previous grant. Only an authorized fresh open can issue its replacement. |
+| Unavailable | Preserve the grant and withhold new sessions, data and command admission. |
+
+- [`getSessionGrant`](../../../packages/system-worker/src/AggregateChain/getSessionGrant/getSessionGrant.ts) — rejects stale capabilities and obtains the addressed release’s decision outside SQL.
+- [`applySessionAccessTx`](../../../packages/system-worker/src/AggregateChain/applySessionAccessTx.ts) — reuses an uninterrupted grant or records a fresh identifier and finalized position.
+
+Each AggregateVersionRepo activation can cache a local result, including
+`null`, by Actor and user. A matching [predicate dependency](../QueriesAndTransactions.md#predicate-dependencies)
+invalidates it. The next protected operation checks again. Eviction also
+requires a fresh evaluation. Executing any named Aggregate API method
+discards that evaluation from the cache. There is no polling or subscription
+to remote membership changes.
+
+- [`makeSessionAccessCheck.ts:40-86`](../../../packages/owner-release-worker/src/AggregateVersionRepo/makeSessionAccessCheck.ts#L40-L86) — observes committed local changes and discards in-flight decisions on remote reads or failures.
+
+### Named Aggregate reads
+
+In the same Instance, `organization(id)` binds the Aggregate address locally.
+Yielding `mailboxAccessSince({ mailboxId, userId })` runs the read.
+`InstanceRouter.getNamedAggregateApi` or the colocated `openNamedAggregateApi`
+checks the bound caller release, Actor, callback and alias against the
+accepted SystemSpec. Only the Aggregate ID varies. The provider's
+`getReleaseApi(methods, 'finalized')` pins each method call, catches up
+through the finalized position captured for that read, then executes
+`method.execute(reader, args)` inside `transactionSync`. Ordinary release
+API reads can lag. These checks leave pending originals to normal execution.
+
+- [`aggregateApiDependencies.ts:34-48`](../../../packages/core/src/contracts/aggregateApiDependencies.ts#L34-L48) — suspends the read until the method Effect runs.
+- [`readAggregateApi.ts:31-86`](../../../packages/system-worker/src/AggregateVersionRepo/readAggregateApi.ts#L31-L86) — rejects a substituted release and opens the named read on the declared provider.
+- [`AggregateVersionRepo.getReleaseApi`](../../../packages/owner-release-worker/src/AggregateVersionRepo/AggregateVersionRepo.ts) — selects catch-up for the finalized read mode.
+- [`makeReleaseApi.ts:34-52`](../../../packages/owner-release-worker/src/makeReleaseApi.ts#L34-L52) — runs catch-up before the provider’s synchronous read transaction.
+
+Each decision is a point-in-time check for one operation. That operation
+may finish after membership changes. No local write transaction spans a
+remote call and no cross-Aggregate lock protects the interval. The next
+check can observe the change even when the caller's `aggregateIndex` has
+stayed fixed.
+
 ## Captured snapshots and private progress
 
 AggregateAgentVersionRepo and ServiceAgentVersionRepo provide the backend Node with selected resources, its owner index and the matching verified dispositionChainHash through `getNodeSnapshot()`. The Actor snapshot includes the authenticated Actor identity and claims.
@@ -224,6 +328,18 @@ Snapshot procedures read current committed projection state; they do not force V
 - [`captureServiceSnapshot.ts:72-126`](../../../packages/system-worker/src/serviceProjection/captureServiceSnapshot.ts#L72-L126) — captures Service resources under the admitted model selection, verifies exact publication and requests the bounded private prefix.
 - [`captureServiceAgentSnapshot.ts:71-105`](../../../packages/system-worker/src/serviceAgentProjection/captureServiceAgentSnapshot.ts#L71-L105) — captures and verifies the Service Agent public snapshot with no private completion.
 
+For a protected Actor, `AggregateChain` copies `commandProgress.finalizedThroughIndex`
+to `startedAt` on grant creation. This server-only floor can be identical for
+two grants. After projection publication, `AggregateSessionApi.getSnapshot`
+checks current access and refuses a checkpoint below the floor with
+`session-grant-snapshot-required`. A non-null `nodeId` and matching
+`expectedGrantId` let that snapshot establish the protected producer.
+Omitting `expectedGrantId` with a Node ID requires an existing binding.
+A null Node ID captures no producer authority.
+
+- [`getSnapshot.ts:38-90`](../../../packages/system-worker/src/AggregateSessionApi/getSnapshot/getSnapshot.ts#L38-L90) — checks the expected grant and uses the published snapshot index for registration or disclosure.
+- [`AggregateChain.registerNode`](../../../packages/system-worker/src/AggregateChain/registerNode/registerNode.ts) — checks current access and the floor before writing or verifying the producer.
+
 Aggregate private progress first requires the requested Actor name/version to match the bound projection key, then compares every bounded Node resolution with the exact session and full actual claims and requires consecutive pushes from one. An Agent projection cannot request private Node recovery. Service's scalar reader checks the bound Actor name/version, nonnegative safe cursors and full structural claims/session equality across **all** bounded Node rows, including those before the requested offset. Positive validated pushes satisfy `COUNT(*) = COUNT(DISTINCT pushIndex) = MAX(pushIndex)`. Null Node permits only offset zero; an unknown Node resolves through zero at offset zero; an offset beyond the proved prefix fails. Public payload decoding and selected-model filtering belong to actual replay readers, not this scalar proof.
 
 - [`AggregateActorHistory.ts:481-546`](../../../packages/system-worker/src/AggregateActorVersionChain/AggregateActorHistory.ts#L481-L546) — validates the bound Actor and all local/archived resolution fragments through the captured Aggregate bound.
@@ -232,6 +348,21 @@ Aggregate private progress first requires the requested Actor name/version to ma
 ## Connections, replay and disposal
 
 AggregateActorVersionChain and ServiceActorVersionChain retain each connection's selected models and contracts. On every message they validate the Actor identity, user and claims before executing the requested socket operation. SystemRepo spends the ticket and forwards the verified headers to the addressed Actor Chain. [Socket forwarding](../../../packages/system-worker/src/SystemRepo/handleFetch/forwardSessionSocket.ts)
+
+Protected ticket issuance and redemption each check the grant. Socket
+resume and `getBrowserCommands` require the existing Node binding and a
+cursor at or above the grant floor. Resume uses `create: false`.
+`replayAggregateSocketCommands` checks again after reading each page and
+before going live. `AggregateSessionChain` checks each grant once per live
+batch. An outage closes the connection for retry. Revocation prevents
+delivery of **all** outstanding data for that grant, including older backlog.
+Retained selected history remains available to other entitled consumers.
+
+- [`handleFetch.ts:77-98`](../../../packages/system-worker/src/SystemRepo/handleFetch/handleFetch.ts#L77-L98) — refuses the spent ticket before forwarding on denial or unavailability.
+- [`AggregateSessionApi.getBrowserCommands`](../../../packages/system-worker/src/AggregateSessionApi/getBrowserCommands/getBrowserCommands.ts) — requires the protected producer and checks its requested index before returning a page.
+- [`replayAggregateSocketCommands.ts:68-95`](../../../packages/system-worker/src/aggregateSessionChain/onMessage/replayAggregateSocketCommands.ts#L68-L95) — verifies the resume binding without creating it.
+- [`replayAggregateSocketCommands.ts:205-235`](../../../packages/system-worker/src/aggregateSessionChain/onMessage/replayAggregateSocketCommands.ts#L205-L235) — rechecks access after page reads and before replay completion.
+- [`AggregateSessionChain`](../../../packages/system-worker/src/aggregateSessionChain/AggregateSessionChain.ts) — checks grants after retaining the batch and closes revoked and unavailable connections with distinct reasons.
 
 Actor ingress validates the ID-less input, claims, session, Node/push tuple and selected ordinary contract version before AggregateChain or ServiceChain assigns the canonical ID on first admission. Public and private replay use independent cursors on retained history. Replay fetches immutable bounded pages asynchronously and revalidates retained authority after awaits. The final logical-head check, checkpoint/private completion and transition to live share one synchronous turn. Live delivery exposes private failure only to the exact entitled Actor/Node/session/full claims; another recipient receives null. A canonical matching command ID settles optimism even when the selected delta is empty or failure is null. The receiving Node workflow is [SessionWebSocket](../browser/SessionWebSocket.md).
 

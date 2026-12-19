@@ -12,14 +12,14 @@ sources:
     sha: 47d59f6323aafcf72fd4c32dd75f539ddc4820a8
     lines: 1-133
   - path: packages/system-worker/src/AggregateVersionRepo/materializeCommandTx.ts
-    sha: ac7b7f4dc9e50a3cec3f87a01b9538054a20b1ad
-    lines: 1-94
+    sha: 64c0eeb9f7e69cb9072462db939f1bd6ebb62812
+    lines: 1-125
   - path: packages/system-worker/src/AggregateVersionRepo/utils/retainEvaluatedCommandTx.ts
     sha: 3733c9296b3cd11cf15d6138901b0c3977dcf0c4
     lines: 1-45
   - path: packages/owner-release-worker/src/AggregateVersionRepo/finalizeCommand/finalizeCommand.ts
-    sha: fd23e3608c5f86dd698dae9939fba093dfa10a5c
-    lines: 1-125
+    sha: ac7d5f247a4f30eedcd99c642b5128e2c18e1b82
+    lines: 1-149
   - path: packages/system-worker/src/AggregateVersionRepo/utils/resolveAggregateExecution.ts
     sha: 4641e91c98ac2da80fe2c5880dfcb8869e49f51c
     lines: 1-143
@@ -60,7 +60,7 @@ sources:
     sha: b0b0d11c07e37480058695769107ba769397ad08
     lines: 1-15
   - path: packages/system-worker/src/AggregateChain/recordOriginalCommandOutcomeTx.ts
-    sha: fbe2c24aa298b7064eab6896535685213547200d
+    sha: a5bd4310434d8ba386b3dac7eb0492a875ea6331
     lines: 1-144
   - path: packages/owner-release-worker/src/AggregateVersionRepo/finalizeCommand/finalizeCommandRows.ts
     sha: 420cfc5d012ff3c66e5e2b67fd32c66c7928348d
@@ -72,8 +72,8 @@ sources:
     sha: d9813277f3d30ed60df15856866f001b2a1da5be
     lines: 1-305
   - path: packages/system-worker/src/AggregateChain/AggregateChain.ts
-    sha: f4dd35cb0634e6a36bd8df00009983d1dfae25f0
-    lines: 1-1113
+    sha: ba48eaa0d4db2ed5300e44d92209cacc0d782b8c
+    lines: 1-1142
   - path: packages/owner-release-worker/src/AggregateVersionRepo/AggregateVersionRepo.ts
     sha: 6e022fca970cadd0e01aef5113b0c3ba159c6cdb
     lines: 1-570
@@ -122,6 +122,9 @@ sources:
   - path: packages/system-worker/src/externalOperations/invocationRunner.ts
     sha: 417409dc994c138e56ee6fe2bcc70a2e871995f3
     lines: 1-377
+  - path: packages/system-worker/src/AggregateChain/applyOriginalSessionAccess/applyOriginalSessionAccess.ts
+    sha: 0c4a76eab4b831e09bfd17fb3994c90419683d04
+    lines: 1-36
 ---
 
 AggregateVersionRepo evaluates synchronous command guards/programs and applies model
@@ -132,7 +135,7 @@ returns this same full admitted `IEvaluatedAggregateCommand` to AggregateChain, 
 ## Trigger
 
 1. AggregateChain selects the oldest admitted command with null commands.outcome.
-   - [`AggregateChain.ts:365-375`](../../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L365-L375) — selects the retained aggregateVersion and acquires its finalizeCommandSubscriber capability.
+   - [`AggregateChain`](../../../packages/system-worker/src/AggregateChain/AggregateChain.ts) — selects the retained `aggregateVersion` and acquires its `finalizeCommandSubscriber` capability.
 
 ```mermaid
 sequenceDiagram
@@ -147,6 +150,10 @@ sequenceDiagram
     AggregateVersionRepo->>AggregateVersionChain: history.getEvaluatedCommand(...)
     AggregateVersionChain-->>AggregateVersionRepo: complete retained evaluated command
   else Fresh command
+    opt Protected Aggregate Actor
+      AggregateVersionRepo->>AggregateVersionRepo: checkSessionAccess(...)
+      AggregateVersionRepo->>AggregateChain: chain.applyOriginalSessionAccess(...)
+    end
     AggregateVersionRepo->>AggregateVersionRepo: materializeCommandTx(...)
     AggregateVersionRepo->>AggregateVersionChain: chain.appendEvaluatedCommands(...)
   end
@@ -164,35 +171,39 @@ sequenceDiagram
 ## Annotated workflow steps
 
 1. Deliver one admitted original through the bound receiving capability.
-   - [`AggregateChain.ts:365-375`](../../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L365-L375) — routes the selected pending original by its immutable release.
+   - [`AggregateChain`](../../../packages/system-worker/src/AggregateChain/AggregateChain.ts) — routes the selected pending original by its immutable release.
 2. Check committed progress before declaration lookup; fresh execution catches up predecessors and rechecks under its permit.
    - [`finalizeCommand.ts:1-109`](../../../packages/owner-release-worker/src/AggregateVersionRepo/finalizeCommand/finalizeCommand.ts#L1-L109) — validates owner/input, reads the checkpoint and keeps recovery RPCs outside the execution permit.
 3. A duplicate whose local publication is deleted requests its exact VersionChain history evaluated command.
    - [`readEvaluatedCommand.ts:7-15`](../../../packages/owner-release-worker/src/AggregateVersionRepo/readEvaluatedCommand/readEvaluatedCommand.ts#L7-L15) — requires the complete result from findEvaluatedCommand and refuses missing committed output.
 4. Recover all model/external operations and timestamps without reevaluation.
    - [`evaluatedAggregateCommand.ts:13-43`](../../../packages/system-worker/src/AggregateVersionChain/evaluatedAggregateCommand.ts#L13-L43) — defines the full evaluated command used for publication, history and original replies.
-5. Fresh execution commits resources/refusal, checkpoint and complete publication in one synchronous transaction.
+5. After predecessor replay, check the verified user on a fresh protected Actor original under the execution permit.
+   - [`finalizeCommand.ts:88-127`](../../../packages/owner-release-worker/src/AggregateVersionRepo/finalizeCommand/finalizeCommand.ts#L88-L127) — rechecks the materialization head and obtains the access timestamp only for a fresh protected original.
+6. Ask AggregateChain to compare that decision with the grant bound to the admitted command's Node.
+   - [`AggregateChain.applyOriginalSessionAccess`](../../../packages/system-worker/src/AggregateChain/applyOriginalSessionAccess/applyOriginalSessionAccess.ts) — uses the immutable producer grant as the expected identity and forbids creating a replacement.
+7. Fresh execution commits resources or refusal, checkpoint and complete publication in one synchronous transaction.
    - [`retainEvaluatedCommandTx.ts:1-42`](../../../packages/system-worker/src/AggregateVersionRepo/utils/retainEvaluatedCommandTx.ts#L1-L42) — stores the full operation batch alongside checkpoint advancement in the resource transaction.
-6. Publish that evaluated command independently of original RPC return.
+8. Publish that evaluated command independently of original RPC return.
    - [`AggregateVersionRepo.ts:1-373`](../../../packages/owner-release-worker/src/AggregateVersionRepo/AggregateVersionRepo.ts#L1-L373) — registers pending publication for alarm recovery and preserves explicit replay waits.
-7. Return full committed output to the calling admission Chain.
+9. Return full committed output to the calling admission Chain.
    - [`finalizeCommandRows.ts:1-28`](../../../packages/owner-release-worker/src/AggregateVersionRepo/finalizeCommand/finalizeCommandRows.ts#L1-L28) — preserves the complete finalization result.
-8. Set `commands.outcome`, advance only `commandProgress.finalizedThroughIndex` and retain pending command deliveries and external assignments with the parent Aggregate position atomically before dispatch. Preserve `commandProgress.admittedThroughIndex`.
-   - [`recordOriginalCommandOutcomeTx.ts:74-144`](../../../packages/system-worker/src/AggregateChain/recordOriginalCommandOutcomeTx.ts#L74-L144) — validates the immediate predecessor, retains outcome and finalization progress, then freezes complete pending deliveries without changing admission progress; equal outcomes return before these writes.
-9. The AggregateChain alarm starts a separate delivery for each release with pending assignments.
-   - [`deliver`](../../../packages/system-worker/src/externalOperations/makeInvocationDispatch.ts#L76-L114) — sends `acknowledgedEnqueueIndex + 1` and reads the next assignment only after committing coverage.
-10. AggregateVersionRepo acknowledges the invocation and its enqueue cursor after both commit.
+10. Set `commands.outcome`, advance only `commandProgress.finalizedThroughIndex` and retain pending command deliveries and external assignments with the parent Aggregate position atomically before dispatch. Preserve `commandProgress.admittedThroughIndex`.
+    - [`recordOriginalCommandOutcomeTx.ts:74-144`](../../../packages/system-worker/src/AggregateChain/recordOriginalCommandOutcomeTx.ts#L74-L144) — validates the immediate predecessor, retains outcome and finalization progress, then freezes complete pending deliveries without changing admission progress. Equal outcomes return before these writes.
+11. The AggregateChain alarm starts a separate delivery for each release with pending assignments.
+    - [`deliver`](../../../packages/system-worker/src/externalOperations/makeInvocationDispatch.ts#L76-L114) — sends `acknowledgedEnqueueIndex + 1` and reads the next assignment only after committing coverage.
+12. AggregateVersionRepo acknowledges the invocation and its enqueue cursor after both commit.
     - [`enqueueInvocation`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L280-L294) — arms recovery before committing the assignment and returning coverage.
-11. The AggregateVersionRepo alarm claims each non-live invocation. A saved `externalOutcome` or submission skips the provider request.
+13. The AggregateVersionRepo alarm claims each non-live invocation. A saved `externalOutcome` or submission skips the provider request.
     - [`makeInvocationRunner`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L270-L278) — starts independent background work for each pending `enqueueIndex` without a live request.
     - [`requestInvocation`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L109-L130) — selects the exact external declaration and provides its release Layer and pinned read capability.
-12. Record the external outcome. Recovery uses this observation if execution stops before mapping.
+14. Record the external outcome. Recovery uses this observation if execution stops before mapping.
     - [`run`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L184-L199) — persists the response or request failure and marks the row observed.
-13. Select the registered branch and store the complete ordinary System command and any payload failure.
+15. Select the registered branch and store the complete ordinary System command and any payload failure.
     - [`run`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L200-L230) — maps the saved observation, binds the parent position and persists the exact submission.
-14. AggregateVersionRepo calls `admitExternalContinuation` with the stored submission.
+16. AggregateVersionRepo calls `admitExternalContinuation` with the stored submission.
     - [`run`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L233-L263) — sends the saved command and retains a verified content conflict for this ID.
-15. AggregateVersionRepo deletes the stored submission after validating the returned `aggregateIndex` exceeds `parentAggregateIndex`. An invalid acknowledgement leaves the submission available for redelivery.
+17. AggregateVersionRepo deletes the stored submission after validating the returned `aggregateIndex` exceeds `parentAggregateIndex`. An invalid acknowledgement leaves the submission available for redelivery.
     - [`AggregateChain.admitExternalContinuation`](../../../packages/system-worker/src/AggregateChain/admitExternalContinuation.ts#L138-L215) — returns the admitted index, recovers an exact duplicate from local or published history and rejects different content.
 
 A predecessor's final branch page must be usable by `AggregateVersionChain.initializeBranchHistory`. When AggregateChain requests a branch floor, `AggregateVersionRepo.readPage` waits for publication through the returned checkpoint after closing the resource read transaction. Projection enrollment can read resources without this wait.
@@ -204,6 +215,27 @@ evaluation. The head contains only singletonId, aggregateIndex and dispositionCh
 command identity is recovered from admitted commands and complete evaluated commands.
 
 - [`readAggregateMaterializationHead.ts:9-24`](../../../packages/system-worker/src/AggregateVersionRepo/readAggregateMaterializationHead.ts#L9-L24) — reads singleton slot 1 or returns the aggregate genesis position/hash, with no commandId field.
+
+## Protected originals
+
+At `aggregateIndex` N, `finalizeCommand` replays through N − 1 before
+checking [current access](./SelectedViews.md#protected-aggregate-access).
+The local execution permit covers the check. The synchronous
+`materializeCommandTx` starts after the access RPC returns.
+
+- If the check is unavailable, the admitted command keeps `outcome: null`.
+  AggregateChain retries it in order. Later originals on this Aggregate
+  wait until this position finalizes.
+- If access ended or the producer's grant changed, the original retains
+  its `id` and `aggregateIndex`. `outcome.result` records a
+  `session-access-revoked` Failure without running the command program.
+- Recovery of a committed original reads the evaluated command even if
+  access has since changed. Replay preserves an original access refusal
+  and never calls today's access policy for past work.
+
+- [`finalizeCommand.ts:77-96`](../../../packages/owner-release-worker/src/AggregateVersionRepo/finalizeCommand/finalizeCommand.ts#L77-L96) — recovers already materialized positions before evaluating current access.
+- [`finalizeCommand.ts:127-149`](../../../packages/owner-release-worker/src/AggregateVersionRepo/finalizeCommand/finalizeCommand.ts#L127-L149) — awaits both checks before entering synchronous materialization.
+- [`materializeCommandTx.ts:76-125`](../../../packages/system-worker/src/AggregateVersionRepo/materializeCommandTx.ts#L76-L125) — retains denial as a Failure and derives replay denial from the original outcome.
 
 ## Compacted admitted history
 

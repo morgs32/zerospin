@@ -1,6 +1,6 @@
 ---
 title: Session Claims and Admission
-updated: 2026-11-27
+updated: 2026-12-18
 sources:
   - path: packages/browser/src/fetchAggregateSessionSnapshot.ts
     sha: 77b3dcb50d19adec02d41ee08d614eea6c84cec3
@@ -57,8 +57,8 @@ sources:
     sha: 1e8457eacaa301f3b11666cc30110be3791a1adf
     lines: 1-46
   - path: packages/browser/src/AggregateNode/resolveAggregateNode.ts
-    sha: 9483a8920d5772200c2927df31340c496b0bc620
-    lines: 25-186
+    sha: f985b9044683513e4206047269029fc6af752589
+    lines: 25-152
   - path: packages/browser/src/ServiceNode/resolveServiceNode.ts
     sha: 05371ce2e6725fee590c349843f1ec2d7372f44b
     lines: 25-153
@@ -81,8 +81,8 @@ sources:
     sha: 7bc306fd0f7acd2d08b73900cf239e1d2c1edbd0
     lines: 30-56
   - path: packages/browser/src/AggregateNode/makeAggregateWorkerRuntime.ts
-    sha: 1be24dfd3a5319077c098a40e19e84898466c1dc
-    lines: 223-847
+    sha: 2d65935f0aae530dca6370a64ac08c1f07454ef1
+    lines: 1-1582
   - path: packages/browser/src/ServiceNode/makeServiceWorkerRuntime.ts
     sha: 5ee371557fcdfee5334437e43ad4b7b4eec64758
     lines: 168-885
@@ -147,8 +147,8 @@ sources:
     sha: 1928dbb3ee7a3787864ad2983ef295fcb006adb4
     lines: 7-27
   - path: packages/browser/src/Node/nodeStorageNamespaces.ts
-    sha: 38e140ad9eff7ca563b12fbedc50a0200a512cab
-    lines: 3-8
+    sha: a3cd33f1f1da46d27a39e92da5c488a3ee29d5ea
+    lines: 1-6
   - path: packages/browser/src/ServiceNode/ServiceBrowserSessionApi.ts
     sha: eae0570578537b0a0c80b58004797b29afd4c352
     lines: 141-153
@@ -161,6 +161,9 @@ sources:
   - path: packages/core/src/system/project/projectSessionFacts.ts
     sha: c35d30f1cc8703b630d3b1843a92426c9779727e
     lines: 7-22
+  - path: packages/browser/src/AggregateNode/aggregateSessionDiscovery.ts
+    sha: c0fbe97d9e0a7bf082b8269f2af23451d8bcae11
+    lines: 1-254
 ---
 
 # Session claims and admission
@@ -203,10 +206,12 @@ Aggregate Actor snapshots expose flat `actorName`, `actorVersion` and full encod
 The service sequence shows the release, actor and session gates. Aggregate access
 delegates authorization to its exact AggregateVersionRepo and requests the parallel
 AggregateActorVersionRepo snapshot, which verifies exact publication and bounded
-private history in its separate Chain. VersionRepos have already committed their
-fixed finalized prefix during activation. Ordinary authorization and snapshots read
-current committed materialization without forcing admitted commands to execute or
-requesting source-tip replay. Authored explicit commands retain their normal
+private history in its separate Chain. For an Actor with `sessionAccess`, AggregateVersionRepo
+catches up through a fixed finalized prefix before authorization and again
+before checking the verified user's access. [AggregateChain binds the
+grant](../server/SelectedViews.md#protected-aggregate-access) across releases.
+AggregateActorVersionRepo captures its own committed projection checkpoint.
+Authored explicit commands retain their normal
 command-result workflow.
 
 ```mermaid
@@ -296,7 +301,14 @@ sequenceDiagram
 
 - [`validateAggregateSessionLock.ts:79-88`](../../../packages/system-worker/src/AggregateVersionRepo/authorizeAggregateSession/validateAggregateSessionLock.ts#L79-L88) — retains canonical session fields and the validated Actor lock origin in the returned session spec.
 
-A live browser instance retains a detached copy of its first verified full claims across disposal and reinitialization. Later proof must match before capability publication. Changed full claims require a new instance, even when both sessions share the same user projection. The complete owner, actor, session, lock and claims participate in Node identity; credentials and incidental compiled Worker versions do not replace that identity.
+A live browser instance retains a detached copy of its first verified full claims across disposal and reinitialization. Later proof must match before capability publication. Changed full claims require a new instance, even when both sessions share the same user projection. Node identity includes the owner, Actor, session, lock and full claims.
+A protected AggregateNode also binds the ticket's `grantId`. An explicitly
+offline open uses the previously verified identity. On reconnect a changed
+grant requires [fresh entry](./SessionWebSocket.md#actor-readiness-and-reconnect)
+even if all claims match.
+
+- [`resolveAggregateNode.ts:40-54`](../../../packages/browser/src/AggregateNode/resolveAggregateNode.ts#L40-L54) — reconstructs the offline definition with the stored grant.
+- [`resolveAggregateNode.ts:100-131`](../../../packages/browser/src/AggregateNode/resolveAggregateNode.ts#L100-L131) — observes the ticket grant and includes it in the online Node definition.
 
 The Service tab replica derives service, Actor and session names from its bound
 release, and command claims from its frozen full admitted identity. Its command
@@ -325,11 +337,15 @@ state and a newly invoked credentials provider cannot supply command identity.
 
 ## Connected routing and authenticated storage
 
-A connected `routingKey` selects a SharedWorker host for one exact declaration/backend request; Aggregate routing also includes the requested aggregate ID. This unverified routing fact grants no access to an identity's Node. After verifying its own ticket claims, each attachment joins an owner keyed by the complete authenticated `sessionKey`. Distinct full claims retain separate SQLite databases, pending commands, synchronization, diagnostics and sign-out state inside that host. Connected database and exclusive-lease names still contain the compiled `sharedWorkerVersion`; this is not cross-build persistence.
+A connected `routingKey` selects a SharedWorker host for the declaration,
+backend request and requested Aggregate ID when applicable. Each attachment
+verifies its ticket independently. The authenticated `sessionKey` selects
+the Node's database and lease. Different full claims or a different
+`grantId` select separate storage even within the same host.
 
 - [`sharedWorkerNames.ts:7-27`](../../../packages/browser/src/sharedWorkerNames.ts#L7-L27) — constructs connected host names from routing keys while Standalone keeps its session-key name.
 - [`makeAggregateSharedWorker.ts:166-185`](../../../packages/browser/src/AggregateNode/makeAggregateSharedWorker.ts#L166-L185) — derives the authenticated key, checks revocation and reserves only that identity entry.
-- [`nodeStorageNamespaces.ts:3-8`](../../../packages/browser/src/Node/nodeStorageNamespaces.ts#L3-L8) — constructs version-specific database names from authenticated session keys, independently of host routing.
+- [`nodeStorageNamespaces.ts:1-6`](../../../packages/browser/src/Node/nodeStorageNamespaces.ts#L1-L6) — uses the session key within the Aggregate or Service namespace.
 
 Each online attachment authenticates with its own provider before joining a Node. `makeNodeAuthentication` still races proven providers for future reconnects; that shared provider mechanism cannot establish an incoming attachment's initial authority. Fresh storage installs the baseline once. Retained storage keeps its Node ID, original commands and checkpoint; recovery still requests a producer-specific snapshot when it needs the private completion prefix.
 
@@ -348,13 +364,16 @@ bound to its original revision.
 
 For an online attachment, the selected Actor authenticates fresh credentials.
 The browser matches the ticket's verified `claims.userId` to the selection.
-Publishing a verified discovery entry and its request-to-identity reference
-rechecks the captured revision in the same transaction. An Aggregate reference
-also covers the requested Aggregate address. The full verified claims still
-identify the Node and its command binding. On an explicit offline open the host
-looks up only that request in the saved user's references and rechecks the
-revision before exposing its session. A new partition requires online proof.
+For a protected Aggregate, `resolveAggregateNode` calls
+`aggregateSessionDiscovery.observeGrant` with the verified `grantId`,
+`sessionKey` and claims **before the first snapshot reaches disk**.
+This lets revocation find storage even if the attachment fails during
+replay. After successful synchronization, `remember` publishes the offline
+reference under the same login revision. An explicitly offline open
+requires this reference. A new partition requires online proof.
 
+- [`aggregateSessionDiscovery.observeGrant`](../../../packages/browser/src/AggregateNode/aggregateSessionDiscovery.ts) — indexes the grant and storage key before publishing any new offline reference.
+- [`makeAggregateWorkerRuntime`](../../../packages/browser/src/AggregateNode/makeAggregateWorkerRuntime.ts) — calls `remember` during publication after synchronization.
 - [Selected user and revision](../../../packages/browser/src/connectedUser.ts)
 - [Discovery transactions](../../../packages/browser/src/Node/sessionDiscovery.ts)
 - [Aggregate attachment](../../../packages/browser/src/AggregateNode/resolveAggregateNode.ts)

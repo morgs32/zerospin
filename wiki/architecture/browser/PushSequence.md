@@ -1,6 +1,6 @@
 ---
 title: Original handoff, admission and coherent publication
-updated: 2026-11-28
+updated: 2026-12-18
 sources:
   - path: packages/browser/src/outbox/makeSessionCommandHandoff.ts
     sha: 5520c95bd7026c82d784e8f3504d116a3ebb5269
@@ -172,6 +172,8 @@ Handoff and snapshot coverage use `(sessionId, sessionIndex)`. Each Session row 
 
 - [`acceptAggregateOriginalTx.ts`](../../../packages/core/src/AggregateNode/acceptAggregateOriginalTx.ts) — compares immutable submission input before allocation and returns the original assignment on retry.
 - [`installAggregateNodeView.ts`](../../../packages/core/src/aggregateSession/installAggregateNodeView.ts) — validates coverage, preserves Session allocation progress, and replays uncovered overlays atomically.
+
+A [protected Aggregate Actor](../server/admitAggregateCommands.md#annotated-workflow-steps) must pass the current grant check on every push, including retries of covered positions.
 
 AggregateNode and ServiceNode advance admission progress on a matching private push position. A fresh admission or retry at the latest admitted position returns `{ _tag: 'Admitted', id }`. An older covered position returns `{ _tag: 'AlreadyAdmitted' }` and can advance progress while the ID is unknown. The originating Node can also bind the ID from a selected final carrying its private push position. The final and admission acknowledgement can arrive in either order. When the final command arrives first, the Node retains it immediately and waits for the outstanding admission reply before sending its next push on that socket. A gap reply reports the expected position and leaves admission progress unchanged. Execution and its `outcome` arrive separately.
 

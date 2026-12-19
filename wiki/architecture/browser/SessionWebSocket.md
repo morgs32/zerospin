@@ -1,6 +1,6 @@
 ---
 title: Browser Session Startup and SharedWorker Synchronization
-updated: 2026-11-27
+updated: 2026-12-18
 sources:
   - path: packages/system-worker/src/aggregateSessionChain/readAggregateConnectionCapabilities.ts
     sha: 354dec68077dbf334b91b27fde33b3c94a3b4f36
@@ -12,19 +12,19 @@ sources:
     sha: 4c6954f81baf6c15687b4397ad4519bc31c8f564
     lines: 1-91
   - path: packages/browser/src/AggregateNode/makeAggregateWorkerRuntime.ts
-    sha: 8af192b50346a4b38a731a19ebed87a4645da926
+    sha: 2d65935f0aae530dca6370a64ac08c1f07454ef1
     lines: 223-1011
   - path: packages/browser/src/ServiceNode/makeServiceWorkerRuntime.ts
     sha: efd82381004c08484867491c7deb1eab10809924
     lines: 168-196
   - path: packages/browser/src/AggregateNode/AggregateNodeSynchronization.ts
-    sha: c5365a6e423c77c112ce1f6f73543efe4d526787
-    lines: 313-420
+    sha: 029f21c2404c7d07515cc02da74727a6898f7ac5
+    lines: 313-567
   - path: packages/browser/src/createAggregateSessionWebSocketTicket.ts
     sha: e2b62c64a0d0f536c4fc2176786c2f8a5b3b887e
     lines: 1-103
   - path: packages/system-worker/src/AggregateSessionApi/createWebSocketTicket/createWebSocketTicket.ts
-    sha: 9ae8cca1a855ffa914142606862f6eb531408087
+    sha: 476281c38b7637a6b9c97e743939113815ab6e4e
     lines: 1-80
   - path: packages/core/src/aggregateSession/AggregateSocketProtocolSchema.ts
     sha: 71f7188ebe98c0ebb10ff0920747c109ae24e4ec
@@ -99,8 +99,8 @@ sources:
     sha: 4fee50b7aa46276217d460cecd846fa23dfa7caa
     lines: 19-27
   - path: packages/system-worker/src/SystemRepo/sessionWebSocketTickets/SessionAdmissionSchema.ts
-    sha: 9b23957e36ffac920ad6a94ddaeb118cc6fd90a1
-    lines: 16-69
+    sha: e7dcc74f29f3ae65c41d92a68671cdc5f172296b
+    lines: 1-57
   - path: packages/system-worker/src/SystemRepo/sessionWebSocketTickets/validateSessionAdmission.ts
     sha: 4f9de69d6b9138dc9a96d1f2359883501d7626c7
     lines: 19-83
@@ -111,8 +111,8 @@ sources:
     sha: 8200df5e15d370246ac3edf5522dea32ce2f44b1
     lines: 30-59
   - path: packages/system-worker/src/SystemRepo/handleFetch/forwardSessionSocket.ts
-    sha: 3e5701b39c6d30025974118fd4c8d796f4080dd3
-    lines: 25-164
+    sha: 5f6b3e39680936fab581f962d9d84fc409ca80a3
+    lines: 25-113
   - path: packages/system-worker/src/ServiceActorVersionChain/onMessage/onMessage.ts
     sha: 447d561a8c0bb56cb92dd53c4e9b2cae3dd4862d
     lines: 25-56
@@ -120,11 +120,11 @@ sources:
     sha: 4bef3fbc0092c915143eec193e190afd7bb80c09
     lines: 100-200
   - path: packages/core/src/aggregateSession/installAggregateNodeView.ts
-    sha: 3d77f9bbe65c81379c1bbf7a5301391947cf02cf
-    lines: 61-224
+    sha: a372e022645811cbeb9a17c29555ea0b97a52dd8
+    lines: 61-247
   - path: packages/core/src/serviceSession/installServiceNodeView.ts
-    sha: 01ab72fca147c80af7706b47b9fd75947623b5ce
-    lines: 170-217
+    sha: f794eb6511567508aaba8ae3fba66139a76c16d6
+    lines: 170-240
   - path: packages/core/src/Node/NodeCommandCoverage.ts
     sha: 6973521e50b725a256bdb1081b382e68ad8d87d9
     lines: 6-29
@@ -144,8 +144,14 @@ sources:
     sha: 4448bb6c979d6976cbe77d993a1263ba8fc5abbc
     lines: 61-88
   - path: packages/browser/src/AggregateNode/makeAggregateSharedWorker.ts
-    sha: e0d68e90d6a078fc1c236a5078f2f1e9c55727fe
-    lines: 49-78
+    sha: 417ac4516f7fa186d6fac21d0b59a17424f2bd55
+    lines: 49-302
+  - path: packages/core/src/Node/nodeViewRowChanges.ts
+    sha: 330781b0d441927b7e721d406e8e55f2d7572329
+    lines: 1-62
+  - path: packages/browser/src/AggregateNode/aggregateSessionDiscovery.ts
+    sha: c0fbe97d9e0a7bf082b8269f2af23451d8bcae11
+    lines: 1-254
 ---
 
 # Browser session startup and synchronization
@@ -185,10 +191,30 @@ sequenceDiagram
    - [`makeNodeSubscriptions.ts:34-78`](../../../packages/core/src/Node/makeNodeSubscriptions.ts#L34-L78) — coalesces captures, fences retired/reset leases and awaits sink acknowledgement after capture returns.
 5. Install resources, resolve existing local rows and replay only uncovered own originals in one synchronous transaction.
    - [`installAggregateNodeView.ts:61-166`](../../../packages/core/src/aggregateSession/installAggregateNodeView.ts#L61-L166) — validates identity, captured prefix, local coverage and final resolution before resource replacement.
-   - [`installAggregateNodeView.ts:168-224`](../../../packages/core/src/aggregateSession/installAggregateNodeView.ts#L168-L224) — updates the same local sessionIndex row, including empty delta/null failure, then commits metadata and local-only replay.
-   - [`installServiceNodeView.ts:170-217`](../../../packages/core/src/serviceSession/installServiceNodeView.ts#L170-L217) — preserves the corresponding Service serviceIndex checkpoint and local-only replay.
+   - [`installAggregateNodeView.ts:196-247`](../../../packages/core/src/aggregateSession/installAggregateNodeView.ts#L196-L247) — captures the preceding view, installs resources and compares after Aggregate replay.
+   - [`installServiceNodeView.ts:191-240`](../../../packages/core/src/serviceSession/installServiceNodeView.ts#L191-L240) — performs the same comparison after updating serviceIndex and replaying Service commands.
 
-Admission advances admittedThroughPushIndex independently. Public aggregateIndex/serviceIndex plus dispositionChainHash identify authoritative resources; outcomeIndex proves contiguous private final exposure; nodeIndex labels the installed optimistic prefix. Node retention returns `sessionId`, `sessionIndex`, `nodeId`, `nodeIndex` and `pushIndex`. The Actor socket submits the ID-less input to AggregateChain or ServiceChain. First admission and retry at the latest admitted position return the Chain-assigned ID. An earlier covered position receives a progress acknowledgement. The originating Node can also learn the ID from its selected final and use that final to resolve optimism. Exact input recovery rejects conflicting input or missing known retention. Existing current-attempt, identity, private failure and replacement fences remain. [Plan 234](../../archive/plans/234-plan-node-owned-optimistic-views-and-session-replicas.md) records the current runtime verification independently of this workflow description.
+Each full install compares the visible resources before replacement with
+the final view after replay. `replaceNodeViewRowChangesTx` uses
+`makeSelectedResourceDelta` to replace intermediate deletes, inserts and
+replay writes with that final difference. It supplies previous values for
+updates and deletions and an empty change set for unchanged models.
+[Predicate dependencies](../QueriesAndTransactions.md#predicate-dependencies)
+therefore ignore an unchanged optimistic confirmation.
+
+- [`replaceNodeViewRowChangesTx`](../../../packages/core/src/Node/nodeViewRowChanges.ts) — reconstructs both sides of each visible change and suppresses table fallback for unchanged models.
+
+Admission advances `admittedThroughPushIndex` independently.
+`aggregateIndex` or `serviceIndex` and `dispositionChainHash` identify the
+authoritative resources. `outcomeIndex` proves contiguous private final
+exposure. `nodeIndex` labels the installed optimistic prefix. Node retention
+returns `sessionId`, `sessionIndex`, `nodeId`, `nodeIndex` and `pushIndex`.
+
+The Actor socket submits ID-less input to AggregateChain or ServiceChain.
+[Protected Actor pushes](../server/admitAggregateCommands.md#annotated-workflow-steps)
+require current access even on retry. First admission and authorized retry
+at the latest admitted position return the Chain-assigned ID. An earlier
+covered position receives a progress acknowledgement. The originating Node can also learn the ID from its selected final and use that final to resolve optimism. Exact input recovery rejects conflicting input or missing known retention. Existing current-attempt, identity, private failure and replacement fences remain. [Plan 234](../../archive/plans/234-plan-node-owned-optimistic-views-and-session-replicas.md) records the current runtime verification independently of this workflow description.
 
 - [`NodeCommandCoverage.ts:6-29`](../../../packages/core/src/Node/NodeCommandCoverage.ts#L6-L29) — defines local submission correlation and the all-null/all-known Node allocation.
 
@@ -197,6 +223,27 @@ Admission advances admittedThroughPushIndex independently. Public aggregateIndex
 Each online attachment obtains an authenticated ticket with its full claims. The SharedWorker selects the identity's Node and joins its live connection when available. A Node opening a connection presents its ticket, receives `initializing`, and waits for `ready`. The actor Chain registers the connection before it checks the actor Repo's durable readiness. [Aggregate resolution](../../../packages/browser/src/AggregateNode/resolveAggregateNode.ts) · [Service resolution](../../../packages/browser/src/ServiceNode/resolveServiceNode.ts) · [Actor socket](../../../packages/browser/src/Node/openActorSocket.ts)
 
 A fresh Node then fetches and installs its selected snapshot. The synchronization driver sends `resume` on that socket with the installed public and private checkpoints. A returning Node resumes its own durable checkpoints, producer ID, and pending commands. If a retained Node needs to recover missing resources or completion evidence, the runtime fetches a producer-specific snapshot. [Aggregate runtime](../../../packages/browser/src/AggregateNode/makeAggregateWorkerRuntime.ts) · [Service runtime](../../../packages/browser/src/ServiceNode/makeServiceWorkerRuntime.ts)
+
+For a [protected Aggregate Actor](../server/SelectedViews.md#protected-aggregate-access),
+`makeAggregateWorkerRuntime` reserves a fresh `nodeId` and requests
+`getSnapshot({ nodeId, expectedGrantId })`. That checked snapshot binds the
+producer. `AggregateNodeSynchronization.verifyRegistration` uses
+`create: false`. Socket resume also requires the existing binding. Neither
+step can turn an old Node into a producer for a replacement grant.
+
+An unavailable check on a live socket leaves the Node offline for retry.
+When the browser observes revocation or a different grant,
+`aggregateSessionDiscovery.observeGrant` retires the old grant's sessions
+and cached resources across definitions and releases. It invalidates resume
+references before removing Node storage and clearing journals. A fresh
+authorized open uses a new Node and snapshot. Unrelated sessions and
+application drafts keep their own storage.
+
+- [`makeAggregateWorkerRuntime.ts:254-276`](../../../packages/browser/src/AggregateNode/makeAggregateWorkerRuntime.ts#L254-L276) — reserves the producer ID before requesting and checking a protected snapshot.
+- [`AggregateNodeSynchronization.ts:351-363`](../../../packages/browser/src/AggregateNode/AggregateNodeSynchronization.ts#L351-L363) — requests verification of the existing Node under its grant.
+- [`AggregateNodeSynchronization.ts:535-567`](../../../packages/browser/src/AggregateNode/AggregateNodeSynchronization.ts#L535-L567) — retries unavailable access and reports definitive revocation.
+- [`makeAggregateSharedWorker.ts:287-302`](../../../packages/browser/src/AggregateNode/makeAggregateSharedWorker.ts#L287-L302) — retires a denied attachment even before offline discovery becomes available.
+- [`aggregateSessionDiscovery.observeGrant`](../../../packages/browser/src/AggregateNode/aggregateSessionDiscovery.ts) — retires affected entries transactionally and leaves interrupted storage cleanup eligible for retry.
 
 Sign-out advances the origin's login revision and clears all resume references. Each connected host retires attachments bound to an earlier revision. Published APIs attempt signed-out delivery before detachment with bounded subscriber acknowledgement. The page latches sign-out and does not start new discovery on focus/pageshow; its namespace watcher uses authenticated storage identity rather than the host routing name.
 
@@ -209,7 +256,7 @@ Sign-out advances the origin's login revision and clears all resume references. 
 
 The returned ticket is a random secret; SystemRepo retains four required columns:
 `ticketHash`, `sessionFamily`, typed `admission` and a thirty-second `expiresAt`.
-Aggregate Actor and Service Actor admissions retain exact release coordinates, a session lock, verified claims and the issued Node identity. Actor `nodeId` may be null at ticket issuance. Command submission requires the complete producer tuple. [Admission schemas](../../../packages/system-worker/src/SystemRepo/sessionWebSocketTickets/SessionAdmissionSchema.ts)
+Aggregate Actor and Service Actor admissions retain exact release coordinates, a session lock, verified claims and the issued Node identity. Actor `nodeId` may be null at ticket issuance. Protected Aggregate tickets bind `grantId` and the forwarded `x-zerospin-grant` carries that value to AggregateActorVersionChain. Command submission requires the complete producer tuple. [Admission schemas](../../../packages/system-worker/src/SystemRepo/sessionWebSocketTickets/SessionAdmissionSchema.ts)
 
 `createSessionWebSocketTicket` accepts an `ISessionAdmission` tuple, strictly
 decodes it and validates the full authored lock, claims and verified userId
@@ -217,6 +264,8 @@ before generating the secret or its hash. Expiry cleanup and insertion share
 one synchronous transaction. Ticket issuance validates already bound authority;
 credential authentication belongs to the upstream Actor admission capability.
 
+- [`createWebSocketTicket.ts:26-64`](../../../packages/system-worker/src/AggregateSessionApi/createWebSocketTicket/createWebSocketTicket.ts#L26-L64) — checks the current grant before binding the ticket.
+- [`forwardSessionSocket.ts:64-73`](../../../packages/system-worker/src/SystemRepo/handleFetch/forwardSessionSocket.ts#L64-L73) — forwards the protected grant from the spent admission.
 - [`validateSessionAdmission.ts:53-83`](../../../packages/system-worker/src/SystemRepo/sessionWebSocketTickets/validateSessionAdmission.ts#L53-L83) — checks the Actor release binding and asks the owning Aggregate or Service release to validate the Actor session.
 - [`createSessionWebSocketTicket.ts:20-74`](../../../packages/system-worker/src/SystemRepo/sessionWebSocketTickets/createSessionWebSocketTicket.ts#L20-L74) — accepts typed admission, strictly decodes it before random generation and retains only the secret hash after atomic expiry cleanup/insertion.
 

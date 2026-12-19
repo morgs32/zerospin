@@ -762,7 +762,7 @@ sources:
     sha: 40fab7078aa97e727f477415242f760f999f459e
     lines: 1-37
   - path: packages/core/src/declaration/makeActorSpec.ts
-    sha: 779a4341ae368e1748ef6f537b27ee1b7802f828
+    sha: 249ace8a8e5fd5683fc272a2ec3d182272bbf265
     lines: 1-42
   - path: packages/core/src/Node/rebuildOptimisticResourcesTx.ts
     sha: 26f355ec8b7b0f9bdba239c8ca844e9da0301fa2
@@ -963,7 +963,7 @@ sources:
     sha: 79a4fc84c099ef7d06b7e4205cdf3df39f00191c
     lines: 1-19
   - path: packages/core/src/system/SystemSpecSchema.ts
-    sha: 877bea014af6143612b1a5ca29ed1de87a8293f7
+    sha: feb4e081689037d4bc1234f07c3a2dbe36f0b82b
     lines: 1-614
   - path: packages/owner-release-worker/src/ServiceVersionRepo/utils/evaluateServiceCommand.ts
     sha: 05fff1987aa90209a21910d4cd8d344d5285456f
@@ -1130,6 +1130,9 @@ sources:
   - path: packages/system-worker/src/externalOperations/invocationRunner.ts
     sha: 417409dc994c138e56ee6fe2bcc70a2e871995f3
     lines: 1-377
+  - path: packages/core/src/system/make/makeSystem/validatePinnedApiReads.ts
+    sha: 24e3606b08f8b96fa8a032a335e7cf30b43c41b9
+    lines: 54-70
 ---
 
 # Authored System and Static Worker
@@ -1490,10 +1493,11 @@ The AggregateChain and ServiceChain recovery alarms resume dispatch of unacknowl
 - [Ordered assignment delivery](../../packages/system-worker/src/externalOperations/makeInvocationDispatch.ts)
 - [Per-ID invocation recovery](../../packages/system-worker/src/externalOperations/invocationRunner.ts)
 
-Ordinary snapshots, queries and session authorization read current committed
-materialization after activation and live subscription progress. They do not force
-pending admitted originals to execute or promise all commands admitted before the
-request. Snapshot capture still fixes resources/checkpoint N together, validates
+Ordinary snapshots and queries read current committed materialization after
+activation and can lag finalized commands. [Protected Aggregate access](./server/SelectedViews.md#protected-aggregate-access)
+catches up through a fixed finalized prefix before authorization, before
+consulting the local access cache and on each named Aggregate API read.
+Pending admitted commands remain outside that guarantee. Snapshot capture still fixes resources/checkpoint N together, validates
 Aggregate selected-history publication at N and bounds private completion by N.
 Explicit commands and original N's predecessor replay through N-1 retain their
 normal command-specific waits.
@@ -2709,6 +2713,19 @@ Aggregate actor authoring can omit `authorize`; construction installs a function
 it unless an explicit replacement is supplied. `AggregateVersionRepo.authorizeAggregateSession`
 always validates the selected actor, lock, and claims before invoking that function.
 Administrative sessions use their existing actor-free authority flow.
+
+A protected Aggregate Actor declares `sessionAccess.check` in every
+registered release. The Actor supplies a read-only decision for one
+verified user. Its optional `aggregateApis` maps each alias to the exact
+registered release with a declared API. `makeActorSpec` captures these
+provider coordinates under the Actor callback. `SystemSpecSchema` validates
+the provider and cross-release coverage. [Release retirement](./server/RepoLifecycle.md)
+considers these dependencies even while no read is in flight.
+
+- [`validatePinnedApiReads.ts:54-70`](../../packages/core/src/system/make/makeSystem/validatePinnedApiReads.ts#L54-L70) — requires the registered provider object with at least one method.
+- [`makeActorSpec.ts:27-39`](../../packages/core/src/declaration/makeActorSpec.ts#L27-L39) — records the provider name and version by alias under sessionAccess.
+- [`SystemSpecSchema.ts:218-237`](../../packages/core/src/system/SystemSpecSchema.ts#L218-L237) — requires an Aggregate Actor and a registered provider API.
+- [`SystemSpecSchema.ts:505-515`](../../packages/core/src/system/SystemSpecSchema.ts#L505-L515) — requires the protected Actor on each Aggregate release.
 
 Shopping registers only User `1` with `userActorV1`; the shopper Session chooses
 User and actor `1`. Marketplace and Promotion use release `1`. User release `1` declares Purchases Agent `1`; Promotion release `1` declares Reservations Agent `1`. Explicit owner-scoped Node maps select both enclosing releases.

@@ -92,6 +92,9 @@ sources:
   - path: packages/system-worker/src/SystemRepo/preflightAcceptedSystemSpec.ts
     sha: 5662fd8a3d2c12a18aa4046234832ddcf5e90426
     lines: 84-117
+  - path: packages/core/src/system/getReleaseDependencies.ts
+    sha: 6db2827a207b402431ac5ede6aa0b18cf3910d91
+    lines: 60-75
 ---
 
 # Repo construction, activation and storage lifecycle
@@ -223,7 +226,18 @@ Every incoming event, including `awaitStartup()` and alarm delivery, waits for c
 - [`makeDORepo.ts:264-323`](../../../packages/system-worker/src/makeDORepo/makeDORepo.ts#L264-L323) — preserves exact registration/schema/bootstrap/activation sequencing under the constructor gate.
 - [`awaitStartup.ts:3-5`](../../../packages/system-worker/src/makeDORepo/awaitStartup/awaitStartup.ts#L3-L5) — readiness itself has no repair work after that gate.
 
-VersionRepo activation catches up one captured finalized prefix and leaves original release enrollment with its admission Chain. A local checkpoint may exceed that prefix after an original reply was lost; it is preserved. Selected projection activation catches up then enrolls. Ordinary queries, snapshots and authorization read committed local materialization; none repairs rows or executes an admitted backlog. Explicit command-result/predecessor waits retain their own bounded workflow. Cloudflare's constructor concurrency limit is a platform bound, not a promise that arbitrarily large catch-up will complete in one activation.
+VersionRepo activation catches up through one captured finalized prefix.
+The admission Chain retains release enrollment. A lost original reply can
+leave the local checkpoint ahead of that prefix. Catch-up preserves it.
+A selected projection catches up and enrolls on activation.
+
+Ordinary queries and snapshots read committed local materialization.
+[Protected Aggregate access](./SelectedViews.md#protected-aggregate-access)
+also catches up through a fixed finalized prefix before authorization,
+each access check and each named Aggregate API read. These reads leave
+pending originals to normal execution. Explicit command-result and
+predecessor waits retain their own bounded workflow. Large startup
+catch-ups can exceed Cloudflare's constructor concurrency limit.
 
 - [`catchupMaterialization.ts:14-17`](../../../packages/owner-release-worker/src/AggregateVersionRepo/catchupMaterialization/catchupMaterialization.ts#L14-L17) — calls the existing source-bound catch-up without new enrollment.
 - [`catchupMaterialization.ts:13-16`](../../../packages/owner-release-worker/src/ServiceVersionRepo/catchupMaterialization/catchupMaterialization.ts#L13-L16) — retains the separate Service finalized-prefix path.
@@ -264,7 +278,8 @@ sequenceDiagram
 3. Each registered read owner reports overlapping reads by method. SystemRepo checks the physical Durable Object ID. An unreachable owner remains a blocker, including a projection with the same logical name in a different namespace.
    - [`reconcileReleaseUse.ts:80–82`](../../../packages/system-worker/src/SystemRepo/releaseUse/reconcileReleaseUse.ts#L80-L82) — inspects the registration generation on the addressed read owner.
    - [`reconcileReleaseUse.ts:105–106`](../../../packages/system-worker/src/SystemRepo/releaseUse/reconcileReleaseUse.ts#L105-L106) — preserves the registration when the physical owner cannot be verified.
-4. SystemRepo rechecks the current registrations and executable dependencies in one synchronous transaction. A still-executable extension can pin a command destination. An authored read can pin an exact method even when the active read count is zero.
+4. SystemRepo rechecks the current registrations and executable dependencies in one synchronous transaction. A still-executable extension can pin a command destination. An authored read can pin an exact method even when the active read count is zero. Each `sessionAccess.aggregateApis` alias pins the provider's entire declared API until the last dependent caller release retires.
+   - [`getReleaseDependencies.ts:60-75`](../../../packages/core/src/system/getReleaseDependencies.ts#L60-L75) — expands the Actor callback and alias into read dependencies on all provider methods.
    - [`retireRelease.ts:51–66`](../../../packages/system-worker/src/SystemRepo/retireRelease/retireRelease.ts#L51-L66) — combines observed blockers with currently registered generations before the marker write.
 5. A blocked release stays available. Once retirement commits, a Chain or read owner requesting a fresh grant receives `owner-release-retired`. A completed admission remains available through retained or published history.
    - [`SystemRepo.ts:659-668`](../../../packages/system-worker/src/SystemRepo/SystemRepo.ts#L659-L668) — checks the marker inside registration before accepting a new use.

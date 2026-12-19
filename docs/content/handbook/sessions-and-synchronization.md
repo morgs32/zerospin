@@ -53,7 +53,11 @@ best-effort browser recovery, so a successful staging return still does not prov
 Node retention or authoritative execution. The journal entry is removed after
 validated Node retention, independently of later execution.
 
-Connected recovery remains scoped to the complete authenticated identity.
+Connected recovery requires the complete authenticated identity. For a
+[protected Aggregate Actor](/handbook/actors-and-authorization#check-ongoing-aggregate-access)
+this includes `grantId`. A later grant for the same user starts with a
+fresh snapshot and cannot recover the earlier grant's Node or journal.
+
 Standalone recovery uses its existing storage identity: authored session scope,
 generated backup path and complete session lock. Changing a valid non-path claim
 does not create another storage partition or cancel a pending original. For

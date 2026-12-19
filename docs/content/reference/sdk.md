@@ -48,13 +48,19 @@ Call each Zerospin `make*` declaration constructor directly with its configurati
 | `makeAggregateRelease`                        | Aggregate definition; `{ version, models?, actors, agents?, system?, external?, guards?, layer? }`                     | Exact aggregate release; execution inventory derives from explicit invocation grants                                 |
 | `makeServiceRelease`                          | Service definition; `{ version, models, actors?, agents?, system?, external?, layer? }`                                | Exact service release owning its models and explicit invocation grants                                               |
 | `defineAggregateActor` / `defineServiceActor` | `{ name }`                                                                                                             | Stable actor definition                                                                                              |
-| `makeAggregateActorRelease`                   | Actor definition; version, `db`, `exposedModels`, authentication, contracts, selections, optional authorization        | Exact aggregate capability; authoritative ownership remains checked on the server                                    |
+| `makeAggregateActorRelease`                   | Actor, version, `db`, `exposedModels`, authentication, contracts, selections, optional `authorize` and `sessionAccess` | Exact Aggregate capability with optional ongoing access checks                                                       |
 | `makeServiceActorRelease`                     | Actor definition; version, `db`, `exposedModels`, authentication, contracts, selections, optional guards/authorization | Exact shared-service capability                                                                                      |
 | `updateAggregateActorRelease`                 | Previous actor; new version and changed fields                                                                         | New declaration; named contracts and selections merge with prior ones; changed query DB requires matching selections |
 | `updateServiceActorRelease`                   | Previous actor; new version and changed fields                                                                         | New declaration; selections merge, supplied capability fields replace their previous declarations                    |
 | `makeGuard`                                   | `{ models, payload: Schema, claims: Schema, failures?, program }`                                                      | Reusable Effect check taking `{ db, payload, claims }`; scopes its read capability to the declared models            |
 
 Authenticate credentials with `authentication.credentialsSchema` and `authenticate`. Both Actor families return verified `userId`. An Aggregate Actor also receives the requested `aggregateId` and returns that same value after checking access. Declare additional fields in `authentication.claimsSchema`. The resolved `actor.claimsSchema` includes all fields. Connected session definitions that use only the built-in fields omit `claimsSchema`. For extra fields, share their declaration with the Actor and extend `aggregateActorClaimsSchema` or `serviceActorClaimsSchema` from `@zerospin/sdk/browser` to decode the complete claims in the browser.
+
+An Aggregate Actor's optional [`sessionAccess`](/handbook/actors-and-authorization#check-ongoing-aggregate-access)
+requires `check({ db, aggregateId, userId, aggregateApis })`. Its Effect
+yields `Date | null`. Declare named Aggregate releases in `aggregateApis`
+on that same object to infer their read methods, inputs and results.
+`updateAggregateActorRelease` inherits an omitted `sessionAccess`.
 
 Each Actor release has one projection per user within the owning Aggregate instance or Service release. Use Drizzle's `sql.placeholder('userId')` in selections. Aggregate Actors can also bind `sql.placeholder('aggregateId')`. Define a separate Actor for a differently restricted view.
 
@@ -184,6 +190,13 @@ metadata shape does not change native declaration APIs or browser session locks.
 
 Use `createServerClient({ url, secretKey })` from `@zerospin/sdk/server` in the app server. An Aggregate or Service release declares typed read methods in its `api` map. Select an exact Aggregate release and ID with `await instance.getAggregateApi(release, aggregateId)`. Select an exact Service release with `await instance.getServiceApi(release)`. The returned object exposes the declared methods directly. Each call returns the authored success or declared failure. A transport failure rejects the call.
 
+Ordinary reads use the release's current materialization, which can lag
+finalized commands. An Aggregate Actor can
+[bind an Aggregate API by name](/handbook/actors-and-authorization#read-membership-from-another-aggregate)
+on `sessionAccess`. Each method Effect then reads through the provider's
+finalized position captured for that call. That declaration keeps the
+provider release in use while the caller remains executable.
+
 ## Administrative owner reads
 
 Use the exported core subpaths for a server-only typed SystemApi. The root SDK
@@ -279,7 +292,7 @@ These type-only exports support application boundaries without hand-writing shap
 | `ISeedProgram`                                                                           | Named CLI `seeds` function: `(api: ISystemApi) => Effect.Effect<void, unknown, never>` |
 | `ICommandOutcome`                                                                        | Retained canonical result and its `finalizedAt` time                                   |
 | `IBrowserCommand`                                                                        | Browser-selected command shape                                                         |
-| `IAnyAggregateActorRelease`, `IAggregateActorAuthorization`, `IAggregateQuerySelections` | Aggregate capability declaration/authorization/query types                             |
+| `IAnyAggregateActorRelease`, `IAggregateActorAuthorization`, `IAggregateActorSessionAccess`, `IAggregateQuerySelections` | Aggregate capability declaration/authorization/query types                             |
 | `IAnyServiceActorRelease`, `IServiceActorAuthorization`, `IServiceQuerySelections`       | Corresponding shared-service capability types                                          |
 | `IDb`, `IResourceDbConfig`                                                               | Typed database configuration for declarations that need it                             |
 | `IResult`, `IRecognizedFailure`                                                          | Direct result envelope and locally recognized failure                                  |

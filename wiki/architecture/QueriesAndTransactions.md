@@ -1,6 +1,6 @@
 ---
 title: Queries, transactions and fixed persistence
-updated: 2026-10-26
+updated: 2026-12-18
 sources:
   - path: packages/core/src/drizzle/make/makeDbConfig/makeDbConfig.ts
     sha: 42ac9e044a23e85ee828c2ab3fef5f6a8d9a69e1
@@ -9,11 +9,11 @@ sources:
     sha: 5f4e1d7bfaabfbc8b9b66042d641f1bf09ae0af3
     lines: 5-11
   - path: packages/core/src/drizzle/make/makeTx.ts
-    sha: e587cc6e1387c2aee746b7cdf84ed6a3ffa3f1c3
+    sha: 427fb7ea93af7c0c72b3968c1df51363854b64da
     lines: 16-125
   - path: packages/core/src/drizzle/SqliteSession.ts
-    sha: 88f5a0e76390ee2fcccea93ea561a8c8ebaad369
-    lines: 107-133
+    sha: a0ca794f50979d2980c207201a4fbb04d47541be
+    lines: 107-192
   - path: packages/shapes/src/runSynchronousExit.ts
     sha: 8ab8a309fd7e8999259ec739d335e0fdc48e185f
     lines: 1-75
@@ -39,11 +39,11 @@ sources:
     sha: 35a77d297a1f6c6a444fad82dafae12ac164fe2d
     lines: 38-69
   - path: packages/core/src/contracts/make/makeContractReadDb.ts
-    sha: e62ff0a0685c970f6051f0899a844f69abcf8564
-    lines: 280-304
+    sha: be448604a6810903b6324cf7e35705d323a8d52c
+    lines: 280-470
   - path: packages/react/src/useLiveQuery.ts
-    sha: 07db8c17381ee5bebd67352063c135c2adc82322
-    lines: 77-118
+    sha: 6291b5f224bd5d8ba8346580354aa2aa3e2e6333
+    lines: 77-111
   - path: packages/core/src/drizzle/withSavepoint.ts
     sha: 75ea18258cd6abcae349f1aadb9deb936d5de94a
     lines: 35-80
@@ -74,6 +74,15 @@ sources:
   - path: packages/core/src/models/make/makeQueryDbVersion.ts
     sha: 4e39ced36bbbe8e364c15f4a81f7680ba8483857
     lines: 207-326
+  - path: packages/core/src/contracts/applyOperationTx.ts
+    sha: 887e34150e3cf5b216dfde13251bf7e852a1bafb
+    lines: 232-245
+  - path: packages/core/src/models/reads/predicateDependencies.ts
+    sha: 986a4df98b905b3ec4daae03df9ac263057bc084
+    lines: 64-96
+  - path: packages/live-query/src/makeLiveQuery.ts
+    sha: c2f95dc83ee8f08d2929393ba0dae3db1c0f86dc
+    lines: 102-112
 ---
 
 # Queries, transactions and fixed persistence
@@ -103,7 +112,7 @@ sequenceDiagram
     TransactionProgram-->>runSynchronousExit: Exit
     runSynchronousExit-->>makeTx: completed Exit
     SqliteSession->>SqliteSession: session.run(...)
-    SqliteSession->>makeCommitObservation: observation.finishTransaction()
+    SqliteSession->>makeCommitObservation: observation.finishTransaction(...)
     makeTx-->>Invocation: committed value or complete failure Cause
 ```
 
@@ -125,8 +134,8 @@ sequenceDiagram
    - [`makeTx.ts:90-95`](../../packages/core/src/drizzle/make/makeTx.ts#L90-L95) — closes the handle in `finally` before any committed observer can start new work.
 8. Commit successful work or roll back the captured refusal/defect.
    - [`SqliteSession.ts:122-129`](../../packages/core/src/drizzle/SqliteSession.ts#L122-L129) — commits after callback completion and rolls back thrown failures.
-9. Publish committed table changes after statement and outer transaction completion.
-   - [`SqliteSession.ts:130-133`](../../packages/core/src/drizzle/SqliteSession.ts#L130-L133) — settles transaction observation after COMMIT or ROLLBACK.
+9. Publish committed table and row changes after statement and outer transaction completion.
+   - [`SqliteSession.ts:119-132`](../../packages/core/src/drizzle/SqliteSession.ts#L119-L132) — supplies row changes only after a successful commit.
    - [`makeCommitObservation.ts:8-29`](../../packages/core/src/drizzle/makeCommitObservation.ts#L8-L29) — waits for zero transaction/execution depth and isolates observer failure.
 10. Return a value after successful commitment or propagate every captured execution reason after rollback.
     - [`makeTx.ts:97-125`](../../packages/core/src/drizzle/make/makeTx.ts#L97-L125) — recognizes only its exact rollback sentinel, records SQL failure with captured execution Cause, or returns/fails from the complete Exit.
@@ -151,8 +160,35 @@ Persistence `config.schema`/`model.drizzleSchema` accepts encoded SQLite values.
 
 Inside `makeTx`, `tx.query` sees preceding writes in the same transaction. Contract/guard query capabilities expose reads; constructing a recorded operation does not mutate subsequent query results. Parallel model writes remain command execution/replay responsibility. `useLiveQuery` receives model-only reads; it cannot mutate or read internal command tables through that callback.
 
-- [`makeContractReadDb.ts:280-304`](../../packages/core/src/contracts/make/makeContractReadDb.ts#L280-L304) — binds declared model query capabilities to the invocation's database.
-- [`useLiveQuery.ts:77-118`](../../packages/react/src/useLiveQuery.ts#L77-L118) — binds the session's current initialized query database and selected model read surface.
+- [`makeContractReadDb.ts:458-470`](../../packages/core/src/contracts/make/makeContractReadDb.ts#L458-L470) — records the model, filter and relations when the read Effect runs.
+- [`useLiveQuery.ts:90-107`](../../packages/react/src/useLiveQuery.ts#L90-L107) — binds the selected model database and executes the query synchronously with a fresh dependency collector.
+
+## Predicate dependencies
+
+`makeLiveQuery` captures the scoped reads executed on each successful run.
+A `findFirst`, `findFirstOrThrow` or `findMany` Effect records its filter
+before the result is known, including a miss. Changing the query key or
+taking another branch replaces the dependency set. Actor selection
+declarations separately define the projection available to the query.
+
+`applyOperationTx` collects the prior and new row values available for
+each mutation. A savepoint contributes changes only on release. The outer
+commit publishes them together. A match on either side of an equality
+filter triggers a synchronous reread, including rows moving into or out
+of combined predicates. Unsupported terms such as ranges widen the whole
+read. A relation read watches every participating model.
+
+SQLite observers still receive table changes. `makeLiveQuery` uses those
+notifications for untracked SQL, skipping the table fallback when both
+the read and write have row detail. An unchanged [full Node install](./browser/SessionWebSocket.md#annotated-workflow-steps)
+therefore adds no reread. On Durable Object SQLite, `makeTx` publishes
+the committed changes directly to local [access checks](./server/SelectedViews.md#protected-aggregate-access).
+
+- [`applyOperationTx.ts:232-245`](../../packages/core/src/contracts/applyOperationTx.ts#L232-L245) — keeps both row values for an update.
+- [`SqliteSession.ts:181-192`](../../packages/core/src/drizzle/SqliteSession.ts#L181-L192) — merges the savepoint changes only after a successful release.
+- [`makeTx.ts:65-93`](../../packages/core/src/drizzle/make/makeTx.ts#L65-L93) — publishes the observed changes after the native transaction returns.
+- [`predicateDependencies.ts:64-96`](../../packages/core/src/models/reads/predicateDependencies.ts#L64-L96) — widens relation and unsupported reads and matches changes against either row.
+- [`makeLiveQuery.ts:102-112`](../../packages/live-query/src/makeLiveQuery.ts#L102-L112) — reruns once for a matching commit and skips redundant table notifications.
 
 ## Savepoints, cancellation and error ownership
 
