@@ -3,12 +3,12 @@ import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 
-import { getAggregateVersionRepo } from '../AggregateVersionRepo/getAggregateVersionRepo.js';
-
+import { getAggregateVersionRepo } from '../../AggregateVersionRepo/getAggregateVersionRepo.js';
+import type { aggregateChainName } from '../aggregateChainName.js';
 import {
   applySessionAccessTx,
-  readCurrentSessionGrant,
-} from './applySessionAccessTx.js';
+  readCurrentSessionGrantId,
+} from '../applySessionAccessTx.js';
 
 export type ISessionGrantRequest = {
   actorName: string;
@@ -21,20 +21,17 @@ export type ISessionGrantRequest = {
 
 /** Capture the grant before yielding to the addressed release. A stale answer cannot replace it. */
 export const getSessionGrant = Effect.fn('AggregateChain.getSessionGrant')(
-  function* (
-    db: IDb,
-    key: { systemId: string; aggregateId: string; aggregateName: string },
-    request: ISessionGrantRequest,
-  ) {
-    const { actorName, userId, aggregateVersion } = request;
+  function* (props: {
+    db: IDb;
+    key: typeof aggregateChainName.keyCodec.Type;
+    request: ISessionGrantRequest;
+  }) {
+    const { db, key, request } = props;
+    const { actorName, userId, aggregateVersion, grantId } = request;
     const expectedGrantId =
-      readCurrentSessionGrant(db, request)?.grantId ?? null;
-    const freshOpen =
-      request.freshOpen === true && request.grantId === undefined;
-    if (
-      !freshOpen &&
-      (!request.grantId || request.grantId !== expectedGrantId)
-    ) {
+      readCurrentSessionGrantId(db, { actorName, userId }) ?? null;
+    const freshOpen = request.freshOpen === true && grantId === undefined;
+    if (!freshOpen && (!grantId || grantId !== expectedGrantId)) {
       return yield* makeZerospinError('session-access-revoked');
     }
     const repo = yield* getAggregateVersionRepo({

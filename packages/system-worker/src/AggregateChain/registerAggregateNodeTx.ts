@@ -7,21 +7,24 @@ import { isEqual } from 'es-toolkit';
 import { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
 import { hasCurrentSessionGrant } from './applySessionAccessTx.js';
 
+export interface IAggregateNodeRegistration {
+  grantId?: string;
+  aggregateIndex?: number;
+  nodeId: string;
+  aggregateVersion: number;
+  sessionName: string;
+  actorName: string;
+  actorVersion: number;
+  claims: Readonly<Record<string, unknown>>;
+  create: boolean;
+}
+
 /** Register a fresh producer or verify an existing producer without advancing it. */
 export const registerAggregateNodeTx = makeTx(
   'AggregateChain.registerAggregateNodeTx',
 )(function* (
   tx: ITx<typeof aggregateChainDbConfig>,
-  props: {
-    nodeId: string;
-    aggregateVersion: number;
-    sessionName: string;
-    actorName: string;
-    actorVersion: number;
-    claims: Readonly<Record<string, unknown>>;
-    create: boolean;
-    grantId?: string;
-  },
+  props: IAggregateNodeRegistration,
 ) {
   const {
     nodeId,
@@ -31,10 +34,11 @@ export const registerAggregateNodeTx = makeTx(
     actorVersion,
     claims,
     create,
+    grantId,
   } = props;
   if (
-    props.grantId !== undefined &&
-    !hasCurrentSessionGrant(tx, props, props.grantId)
+    grantId !== undefined &&
+    !hasCurrentSessionGrant(tx, { actorName, claims }, grantId)
   ) {
     return yield* makeZerospinError('session-access-revoked');
   }
@@ -44,7 +48,7 @@ export const registerAggregateNodeTx = makeTx(
     const saved =
       yield* aggregateChainDbConfig.tables.nodeProducers.decodeRow(row);
     if (
-      saved.grantId !== (props.grantId ?? null) ||
+      saved.grantId !== (grantId ?? null) ||
       saved.aggregateVersion !== aggregateVersion ||
       saved.sessionName !== sessionName ||
       saved.actorName !== actorName ||
@@ -59,7 +63,7 @@ export const registerAggregateNodeTx = makeTx(
   const producer = yield* aggregateChainDbConfig.tables.nodeProducers.encodeRow(
     {
       nodeId,
-      grantId: props.grantId ?? null,
+      grantId: grantId ?? null,
       lastPushIndex: 0,
       lastCommandId: null,
       aggregateVersion,

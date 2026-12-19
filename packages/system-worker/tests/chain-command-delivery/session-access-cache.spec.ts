@@ -31,7 +31,6 @@ import { agentReservationV1 as agentReservation } from '../declarations/models/a
 
 vi.mock('cloudflare:workers', () => ({ env: {} }));
 
-const models = { agentReservation };
 const isReservationId = Schema.is(makeIdSchema(agentReservation));
 const checked = vi.fn((_userId: string): Effect.Effect<void> => Effect.void);
 const organization = makeAggregateRelease(
@@ -51,7 +50,7 @@ const holder = makeAggregateActorRelease(
   { name: 'holder' },
   {
     version: 1,
-    db: makeQueryDbVersion({ models }),
+    db: makeQueryDbVersion({ models: { agentReservation } }),
     authentication: viewerV1.authentication,
     exposedModels: {},
     selections: {},
@@ -75,19 +74,18 @@ const holder = makeAggregateActorRelease(
     },
   },
 );
-const account = {
-  actors: { holder },
-  models,
-  system: { changeAggregateReservation: changeAggregateReservationV1 },
-};
 const first = makeAggregateRelease(accountAggregate, {
   version: 1,
-  ...account,
+  actors: { holder },
+  models: { agentReservation },
+  system: { changeAggregateReservation: changeAggregateReservationV1 },
 });
 const second = makeAggregateRelease(accountAggregate, {
-  ...account,
   version: 2,
   rebuildFrom: first,
+  actors: { holder },
+  models: { agentReservation },
+  system: { changeAggregateReservation: changeAggregateReservationV1 },
 });
 const system = makeSystem({
   name: 'cached-access',
@@ -156,7 +154,7 @@ const expireBob = {
 const activate = Effect.gen(function* () {
   const db = yield* makeProvisionedInMemorySqljsDb({
     dbConfig: makeResourceDbConfig({
-      models,
+      models: { agentReservation },
       otherTables: aggregateVersionRepoDbConfig.tables,
     }),
   });

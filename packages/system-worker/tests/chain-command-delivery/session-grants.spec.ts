@@ -55,7 +55,7 @@ it.effect(
       expect(
         yield* applySessionAccessTx(db, { ...open, accessSince: null }),
       ).toBeNull();
-      expect(readCurrentSessionGrant(db, carol)).toBeUndefined();
+      expect(yield* readCurrentSessionGrant({ db, ...carol })).toBeUndefined();
       const seed = yield* applySessionAccessTx(db, open);
       expect(seed).toEqual({
         ...carol,
@@ -91,7 +91,7 @@ it.effect(
         _tag: 'Failure',
         failure: { code: 'session-grant-unavailable' },
       });
-      expect(readCurrentSessionGrant(db, carol)).toEqual(seed);
+      expect(yield* readCurrentSessionGrant({ db, ...carol })).toEqual(seed);
 
       const fresh = yield* applySessionAccessTx(db, {
         ...check,
@@ -108,7 +108,7 @@ it.effect(
       expect(
         yield* applySessionAccessTx(db, { ...check, accessSince: null }),
       ).toBeNull();
-      expect(readCurrentSessionGrant(db, carol)).toEqual(fresh);
+      expect(yield* readCurrentSessionGrant({ db, ...carol })).toEqual(fresh);
 
       expect(
         yield* applySessionAccessTx(db, {
@@ -148,7 +148,7 @@ it.effect(
       expect(
         yield* applySessionAccessTx(db, { ...changed, freshOpen: false }),
       ).toBeNull();
-      expect(readCurrentSessionGrant(db, carol)).toBeUndefined();
+      expect(yield* readCurrentSessionGrant({ db, ...carol })).toBeUndefined();
       const fresh = yield* applySessionAccessTx(db, {
         ...changed,
         expectedGrantId: null,

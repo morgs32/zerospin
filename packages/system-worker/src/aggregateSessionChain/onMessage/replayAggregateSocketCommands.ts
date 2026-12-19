@@ -74,14 +74,14 @@ export const replayAggregateSocketCommands = makeFn(
     env.ZEROSPIN_LOCAL_DEVELOPMENT === 'true' ||
     admission.grantId !== undefined
   ) {
-    const registered = yield* registerSessionNode(
-      { ...key, ...admission },
-      {
+    const registered = yield* registerSessionNode({
+      session: { ...key, ...admission },
+      node: {
         nodeId: resume.nodeId,
         aggregateIndex: resume.aggregateIndex,
         create: false,
       },
-    );
+    });
     if (connection.readyState !== 1 || !isEqual(connection.state, admission)) {
       return;
     }

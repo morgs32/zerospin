@@ -76,10 +76,13 @@ export const getBrowserCommands = rpcMethod({
         yield* requireSessionGrant(authResults);
         return yield* makeZerospinError('session-grant-snapshot-required');
       }
-      const registered = yield* registerSessionNode(authResults, {
-        nodeId,
-        aggregateIndex: afterAggregateIndex,
-        create: false,
+      const registered = yield* registerSessionNode({
+        session: authResults,
+        node: {
+          nodeId,
+          aggregateIndex: afterAggregateIndex,
+          create: false,
+        },
       });
       if (!registered) {
         return yield* makeZerospinError('node-producer-not-registered');

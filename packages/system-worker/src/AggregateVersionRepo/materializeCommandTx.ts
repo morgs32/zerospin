@@ -103,26 +103,27 @@ export function materializeCommandTx(
     commitWithRecovery: IRecoveryRegistry['commitWithRecovery'];
   },
 ) {
-  const { row, mode, aggregateRelease } = props;
+  const { commitWithRecovery, ...materialization } = props;
+  const { row, mode, aggregateRelease } = materialization;
   if (
     mode === 'original' &&
     row.kind === 'actor' &&
     aggregateRelease.actors[row.actorName]?.sessionAccess !== undefined &&
-    props.accessGranted === undefined
+    materialization.accessGranted === undefined
   ) {
     return Effect.fail(makeZerospinError('session-access-unavailable'));
   }
   const denied =
     mode === 'original'
-      ? props.accessGranted === false
+      ? materialization.accessGranted === false
       : wasSessionAccessRevoked(row);
-  const program = props.commitWithRecovery(materialize(db, props, denied));
+  const program = commitWithRecovery(materialize(db, materialization, denied));
   if (
     denied ||
     row.payload === null ||
-    (mode === 'replay' && props.retainedCommand !== null)
+    (mode === 'replay' && materialization.retainedCommand !== null)
   ) {
     return program;
   }
-  return provideReleaseLayer(props.aggregateRelease, program);
+  return provideReleaseLayer(aggregateRelease, program);
 }
