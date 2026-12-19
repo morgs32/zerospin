@@ -1,3 +1,11 @@
+## 1.0.0-alpha.23
+
+Replace each Aggregate Actor’s authorized-user list with `sessionAccess.check`. Return a stable `Date` for the verified user’s uninterrupted access period or `null` to deny access. Use a new timestamp on every regrant, including across releases. Declare exact same-Instance Aggregate releases under `sessionAccess.aggregateApis` when the check reads another Aggregate.
+
+Live queries now track equality filters on executed reads. Unrelated row changes and unchanged optimistic confirmations no longer rerun those queries.
+
+This release changes the fixed Aggregate storage layout. Run deployment preflight and use empty affected storage for the new layout. Existing layouts cannot be upgraded in place.
+
 ## 1.0.0-alpha.22
 
 Aggregate Actors can declare `sessionAccess` to revoke live access across releases. The browser exposes a stable `grantId` for each uninterrupted period of access. After removal and regrant it clears the retired session and loads a fresh snapshot. Bind any application outbox to the grant.
