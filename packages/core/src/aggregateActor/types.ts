@@ -20,9 +20,11 @@ import type {
 } from '../models/make/makeQueryDbVersion.ts';
 import type { IAnyModels } from '../models/types.ts';
 
+import type { SessionAccessDenied } from './SessionAccessDenied.ts';
+
 export type IAggregateQuerySelections = Readonly<Record<string, ISelection>>;
 
-/** Return the start of this user's uninterrupted access period, or null to deny. */
+/** Succeed to allow this operation, or fail with SessionAccessDenied to refuse it. */
 export type IAggregateActorSessionAccess<
   MODELS extends IAnyModels = IAnyModels,
   DEPENDENCIES extends IAggregateApiDependencies = IAggregateApiDependencies,
@@ -36,7 +38,7 @@ export type IAggregateActorSessionAccess<
       aggregateApis: string extends keyof DEPENDENCIES
         ? unknown
         : IBoundAggregateApis<DEPENDENCIES>;
-    }): Effect.Effect<Date | null, IAnyError>;
+    }): Effect.Effect<void, SessionAccessDenied | IAnyError>;
   }['bivarianceHack'];
 };
 

@@ -402,7 +402,7 @@ describe('Node network errors', () => {
           completedAt: '2026-11-16T00:00:00.000Z',
         },
       };
-      const identity = { claims: {}, grantId: 'original' };
+      const identity = { claims: {} };
       const snapshot = {
         identity,
         metadata: {
@@ -466,7 +466,7 @@ describe('Node network errors', () => {
         recover,
         undefined,
         undefined,
-        revoked,
+        async () => revoked,
       );
       try {
         const ticket = vi.fn(async () => 'ticket');
@@ -726,7 +726,7 @@ describe('Node network errors', () => {
       claims,
       claims.aggregateId,
     );
-    const key = `aggregate:${await sessionKey(binding.identity)}:node_original:sesn_writer:2`;
+    const key = `aggregate:${await sessionKey(binding.identity)}.0:node_original:sesn_writer:2`;
     const saved = JSON.stringify({
       sessionId: 'sesn_writer',
       sessionIndex: 2,
@@ -761,6 +761,7 @@ describe('Node network errors', () => {
       removeItem: (name: string) => entries.delete(name),
     });
     const journal = makeAggregateTabJournal({
+      storageGeneration: 0,
       request,
       aggregateId: claims.aggregateId,
       boundClaims: claims,
@@ -1036,6 +1037,8 @@ describe('Node network errors', () => {
       'node-backend-unreachable',
       'node-storage-owner-busy',
       'node-storage-runtime-unavailable',
+      'node-discovery-incomplete',
+      'node-discovery-blocked',
       'node-subscription-closed',
       'node-projection-initialization-failed',
       'node-subscription-timeout',
@@ -1050,7 +1053,9 @@ describe('Node network errors', () => {
       'node-storage-upgrade-predecessor-pending',
       'session-access-revoked',
       'session-access-unavailable',
-      'session-grant-snapshot-required',
+      'actor-initializing',
+      'rpc-invocation-failed',
+      'session-claims-mismatch',
     ]) {
       expect(
         shouldResetConnectedNode({

@@ -23,7 +23,6 @@ import * as Schema from 'effect/Schema';
 import type * as Scope from 'effect/Scope';
 import { isEqual } from 'es-toolkit';
 
-import { withConnectedUserRevision } from '../connectedUser.ts';
 import { acquireWorkerPort } from '../Node/acquireWorkerPort.ts';
 import { admissionValue } from '../Node/admissionValue.ts';
 import { assertWorkerArtifact } from '../Node/assertWorkerArtifact.ts';
@@ -31,7 +30,10 @@ import { AuthenticationRejectedHttpStatusSchema } from '../Node/AuthenticationRe
 import { awaitConnectionStep } from '../Node/awaitConnectionStep.ts';
 import { isBrowserOffline } from '../Node/isBrowserOffline.ts';
 import { makeWorkerConnectionDiagnostics } from '../Node/makeWorkerConnectionDiagnostics.ts';
-import { makeAggregateNodeNamespace } from '../Node/nodeStorageNamespaces.ts';
+import {
+  aggregateApplicationLock,
+  makeAggregateNodeNamespace,
+} from '../Node/nodeStorageNamespaces.ts';
 import { publicRpcError, restoreRpcError } from '../Node/publicRpcError.ts';
 import type {
   IAggregateReplica,
@@ -45,11 +47,15 @@ import {
   makeAggregateSharedWorkerRoutingKey,
   type IAggregateNodeRequest,
 } from './aggregateNodeRequest.ts';
-import { aggregateSessionDiscovery } from './aggregateSessionDiscovery.ts';
+import {
+  aggregateSessionDiscovery,
+  aggregateStorageLock,
+} from './aggregateSessionDiscovery.ts';
 import type { AggregateSharedWorkerApi } from './AggregateSharedWorkerApi.ts';
 import {
+  aggregateJournalKey,
   clearAggregateJournals,
-  subscribeToGrantRetirement,
+  subscribeToAggregateRetirement,
 } from './clearAggregateJournals.ts';
 import { makeAggregateNodeDefinition } from './makeAggregateNodeDefinition.ts';
 import {
@@ -89,6 +95,7 @@ export function makeConnectedAggregateConnection(props: {
   start(
     replica: IAggregateReplica,
   ): Effect.Effect<void, IAnyError, Scope.Scope>;
+  getLocalStorageWriter(): <T>(write: () => Promise<T>) => Promise<T>;
   getPushPaused: Effect.Effect<boolean, IAnyError>;
   setPushPaused(input: { pushPaused: boolean }): Effect.Effect<void, IAnyError>;
   pushNow: Effect.Effect<{ status: 'empty' | 'pushed' }, IAnyError>;
@@ -136,7 +143,8 @@ export function makeConnectedAggregateConnection(props: {
   let opening: Promise<void> | null = null;
   let lifetime: AbortController | null = null;
   let selectedKey: string | undefined;
-  let selectedGrantId: string | undefined;
+  let storageGeneration: number | undefined;
+  let storageReference: string | undefined;
   let unsubscribeRetirement: (() => void) | undefined;
   let verifiedClaims = boundClaims;
   let lastState: IAggregateNodeSnapshot['state'] | null = null;
@@ -389,7 +397,22 @@ export function makeConnectedAggregateConnection(props: {
           diagnostics.onTelemetry(batch);
         });
       }
+      storageReference = routingKey;
+      storageGeneration ??= await awaitConnectionStep(
+        aggregateSessionDiscovery.generation(routingKey, userId),
+        signal,
+      );
+      if (disposed || generation !== current || broken) return;
+      const openedGeneration = storageGeneration;
+      const publish = (deliver: () => void) =>
+        aggregateSessionDiscovery.publish(
+          aggregateStorageLock(routingKey, userId),
+          revision,
+          openedGeneration,
+          deliver,
+        );
       const attachment = {
+        storageGeneration,
         userId,
         revision,
         offline,
@@ -434,6 +457,7 @@ export function makeConnectedAggregateConnection(props: {
         replica.recoveryWarning({ error });
       });
       journalBootstrap = makeAggregateTabJournal({
+        storageGeneration,
         request,
         aggregateId,
         boundClaims,
@@ -475,7 +499,7 @@ export function makeConnectedAggregateConnection(props: {
       attachingSharedWorker = false;
 
       // 4 — A reset can race identity validation. Check the delivery epoch again
-      // before the replica installs this grant's resources.
+      // before the replica installs the Node's resources.
       const receive = new RpcStub({
         reset: async (options?: {
           preservePending?: boolean;
@@ -503,7 +527,6 @@ export function makeConnectedAggregateConnection(props: {
               request,
               snapshot.identity.claims,
               aggregateId,
-              snapshot.identity.grantId,
             );
             if (!isEqual(snapshot.identity, definition.identity)) {
               throw makeZerospinError('node-authentication-identity-mismatch');
@@ -513,7 +536,7 @@ export function makeConnectedAggregateConnection(props: {
               throw makeZerospinError('node-authentication-identity-mismatch');
             }
             const key = await sessionKey(definition.identity);
-            await withConnectedUserRevision(revision, () => {
+            await publish(() => {
               if (
                 disposed ||
                 signedOut ||
@@ -526,13 +549,10 @@ export function makeConnectedAggregateConnection(props: {
               }
               if (selectedKey !== undefined && selectedKey !== key) {
                 throw makeZerospinError(
-                  selectedGrantId !== definition.identity.grantId
-                    ? 'session-access-revoked'
-                    : 'node-authentication-identity-mismatch',
+                  'node-authentication-identity-mismatch',
                 );
               }
               selectedKey = key;
-              selectedGrantId = definition.identity.grantId;
               verifiedClaims = definition.identity.claims;
               if (lifetime === null) {
                 lifetime = new AbortController();
@@ -615,7 +635,7 @@ export function makeConnectedAggregateConnection(props: {
             replica.state(received);
             return;
           }
-          await withConnectedUserRevision(revision, () => {
+          await publish(() => {
             if (
               disposed ||
               signedOut ||
@@ -664,7 +684,7 @@ export function makeConnectedAggregateConnection(props: {
       await awaitConnectionStep(ready.promise, signal);
       if (disposed || signedOut || generation !== current || broken) return;
       clearTimeout(startupTimeout);
-      await withConnectedUserRevision(revision, () => {
+      await publish(() => {
         if (
           !awaitingReplacementReady &&
           !disposed &&
@@ -840,9 +860,7 @@ export function makeConnectedAggregateConnection(props: {
     const completion = Promise.withResolvers<void>();
     disposal = completion.promise;
     disposed = true;
-    unsubscribeRetirement?.();
     generation += 1;
-    openingController?.abort();
     window.removeEventListener('online', resume);
     window.removeEventListener('pageshow', resume);
     window.removeEventListener('focus', resume);
@@ -850,6 +868,15 @@ export function makeConnectedAggregateConnection(props: {
     signal.removeEventListener('abort', abort);
     void (async () => {
       let first: unknown;
+      // Keep the port and its credential callback alive until the individual check settles.
+      if (node !== null) {
+        await awaitConnectionStep(
+          node.dispose(),
+          AbortSignal.timeout(6000),
+        ).catch(() => undefined);
+      }
+      unsubscribeRetirement?.();
+      openingController?.abort();
       try {
         closeConnection();
       } catch (error) {
@@ -880,7 +907,57 @@ export function makeConnectedAggregateConnection(props: {
     return node;
   };
   const connection = {
-    journalIdentityKey: () => selectedKey,
+    journalIdentityKey: () =>
+      !disposed && selectedKey && storageGeneration !== undefined
+        ? aggregateJournalKey(selectedKey, storageGeneration)
+        : undefined,
+    getLocalStorageWriter() {
+      const reference = storageReference;
+      const capturedStorageGeneration = storageGeneration;
+      const key = selectedKey;
+      const attachedNodeId = nodeEpoch;
+      const attachedGeneration = generation;
+      const attachedNodeGeneration = nodeGeneration;
+      if (
+        !reference ||
+        capturedStorageGeneration === undefined ||
+        !key ||
+        !attachedNodeId
+      ) {
+        throw makeZerospinError('node-tab-detached');
+      }
+      // Bind completion to this attachment, even if the facade is initialized again.
+      return <T>(write: () => Promise<T>) =>
+        navigator.locks.request(
+          aggregateStorageLock(reference, userId),
+          { mode: 'shared' },
+          () =>
+            navigator.locks.request(
+              aggregateApplicationLock(key),
+              { mode: 'shared' },
+              async () => {
+                await aggregateSessionDiscovery.check(
+                  key,
+                  revision,
+                  offline,
+                  capturedStorageGeneration,
+                );
+                if (
+                  disposed ||
+                  signedOut ||
+                  signal.aborted ||
+                  !attachmentAvailable ||
+                  attachedGeneration !== generation ||
+                  attachedNodeId !== nodeEpoch ||
+                  attachedNodeGeneration !== nodeGeneration
+                ) {
+                  throw makeZerospinError('node-tab-detached');
+                }
+                return write();
+              },
+            ),
+        );
+    },
     stagedCommandAttachment: (
       expectedNodeId: string,
     ): ReturnType<IAggregateReplicaConnection['stagedCommandAttachment']> => {
@@ -923,35 +1000,17 @@ export function makeConnectedAggregateConnection(props: {
           return yield* makeZerospinError('node-tab-detached');
         }
         replica = receiving;
-        unsubscribeRetirement = subscribeToGrantRetirement(keys => {
-          if (disposed) return;
-          if (selectedKey && keys.includes(selectedKey)) {
+        unsubscribeRetirement = subscribeToAggregateRetirement(notice => {
+          clearAggregateJournals(notice);
+          if (disposed || notice.generation !== storageGeneration) return;
+          if (selectedKey && notice.keys.includes(selectedKey)) {
             attachmentAvailable = false;
             onProtocolFailure(makeZerospinError('session-access-revoked'));
           }
-          clearAggregateJournals(keys);
         });
         yield* Effect.addFinalizer(() => Effect.promise(dispose));
         admission = new RpcStub<() => Promise<IAggregateAuthenticationRequest>>(
-          async () => {
-            const revokedGrantId = selectedGrantId;
-            const result = await getAdmission();
-            // Some applications authorize the requested Actor before issuing credentials.
-            if (
-              revokedGrantId !== undefined &&
-              result._tag === 'Failure' &&
-              result.failure.code === 'session-access-revoked'
-            ) {
-              await aggregateSessionDiscovery.observeGrant({
-                request,
-                aggregateId,
-                userId,
-                revision,
-                revokedGrantId,
-              });
-            }
-            return admissionValue(result);
-          },
+          async () => admissionValue(await getAdmission()),
         );
         signal.addEventListener('abort', abort, { once: true });
         if (!offline) window.addEventListener('online', resume);

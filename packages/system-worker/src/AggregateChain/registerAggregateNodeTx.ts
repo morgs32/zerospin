@@ -5,11 +5,8 @@ import { eq } from 'drizzle-orm';
 import { isEqual } from 'es-toolkit';
 
 import { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
-import { hasCurrentSessionGrant } from './applySessionAccessTx.js';
 
 export interface IAggregateNodeRegistration {
-  grantId?: string;
-  aggregateIndex?: number;
   nodeId: string;
   aggregateVersion: number;
   sessionName: string;
@@ -34,14 +31,7 @@ export const registerAggregateNodeTx = makeTx(
     actorVersion,
     claims,
     create,
-    grantId,
   } = props;
-  if (
-    grantId !== undefined &&
-    !hasCurrentSessionGrant(tx, { actorName, claims }, grantId)
-  ) {
-    return yield* makeZerospinError('session-access-revoked');
-  }
   const row = tx
     .select()
     .from(aggregateChainDbConfig.schema.nodeProducers)
@@ -51,7 +41,6 @@ export const registerAggregateNodeTx = makeTx(
     const saved =
       yield* aggregateChainDbConfig.tables.nodeProducers.decodeRow(row);
     if (
-      saved.grantId !== (grantId ?? null) ||
       saved.aggregateVersion !== aggregateVersion ||
       saved.sessionName !== sessionName ||
       saved.actorName !== actorName ||
@@ -66,7 +55,6 @@ export const registerAggregateNodeTx = makeTx(
   const producer = yield* aggregateChainDbConfig.tables.nodeProducers.encodeRow(
     {
       nodeId,
-      grantId: grantId ?? null,
       lastPushIndex: 0,
       lastCommandId: null,
       aggregateVersion,

@@ -88,7 +88,7 @@ export const openAggregateNativeNodeOwner = Effect.fn(
         }
         const nodeId = local.metadata.nodeId;
         const snapshot = await awaitConnectionStep(
-          aggregateNodeNetwork(request, admission).snapshot(nodeId),
+          aggregateNodeNetwork(request, admission, claims).snapshot(nodeId),
           verifySignal,
         );
         if (signal.aborted || verifySignal.aborted) {
@@ -192,7 +192,11 @@ export const openAggregateNativeNodeOwner = Effect.fn(
     let baseline = verified.snapshot;
     if (registration === 'registered') {
       const fresh = yield* Effect.tryPromise({
-        try: () => awaitConnectionStep(network.snapshot(null), signal),
+        try: () =>
+          awaitConnectionStep(
+            network.snapshot(initial.metadata.nodeId),
+            signal,
+          ),
         catch: error => error,
       });
       if (

@@ -8,7 +8,6 @@ import type { IAdmittedAggregateCommand } from '@zerospin/system-worker/Aggregat
 import { materializeCommandTx } from '@zerospin/system-worker/AggregateVersionRepo/materializeCommandTx';
 import { readAggregateMaterializationHead } from '@zerospin/system-worker/AggregateVersionRepo/readAggregateMaterializationHead';
 import type { IRecoveryRegistry } from '@zerospin/system-worker/makeRecoveryRegistry/makeRecoveryRegistry';
-import { AggregateChains } from '@zerospin/system-worker/repoServices/AggregateChains';
 import type * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
@@ -113,7 +112,7 @@ export const finalizeCommand = Effect.fn(
   const context: Context.Context<unknown> = yield* Effect.context<unknown>();
 
   // 4 — Another delivery may have committed during catch-up. Only a fresh
-  // original needs a session decision against the current grant.
+  // original needs current authority. An interrupted attempt must check again.
   const committed = yield* execution.withPermits(1)(
     Effect.gen(function* () {
       const { aggregateIndex } = readAggregateMaterializationHead(db);
@@ -137,23 +136,14 @@ export const finalizeCommand = Effect.fn(
         command.kind === 'actor' &&
         aggregateRelease.actors[command.actorName]?.sessionAccess
       ) {
-        const { actorName, nodeId, claims } = command;
+        const { actorName, claims } = command;
         const userId = claims.userId;
         if (typeof userId !== 'string' || !userId) {
           return yield* makeZerospinError(
             'aggregate-original-delivery-invalid',
           );
         }
-        const accessSince = yield* checkSessionAccess({ actorName, userId });
-        const chain = yield* (yield* AggregateChains).getRepo({ key });
-        accessGranted = yield* Effect.promise(() =>
-          chain.applyOriginalSessionAccess({
-            actorName,
-            userId,
-            nodeId,
-            accessSince,
-          }),
-        ).pipe(Effect.flatMap(readRpcEnvelope));
+        accessGranted = yield* checkSessionAccess({ actorName, userId });
       }
       return yield* materializeCommandTx(db, {
         accessGranted,

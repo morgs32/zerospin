@@ -41,7 +41,7 @@ const accepted = {
         },
       },
     },
-    organization: { releases: { 1: { apiMethods: ['accessSince'] } } },
+    organization: { releases: { 1: { apiMethods: ['isMember'] } } },
   },
 };
 const getByName =
@@ -141,12 +141,10 @@ it.effect(
         }),
       );
       const refusal = makeZerospinError('membership-read-refused');
-      const accessSince = vi.fn((userId: string) =>
+      const isMember = vi.fn((userId: string) =>
         userId === 'refused'
           ? Effect.fail(refusal)
-          : Effect.succeed(
-              userId === 'bob' && cursor === 0 ? new Date(42) : null,
-            ),
+          : Effect.succeed(userId === 'bob' && cursor === 0),
       );
       const organization = makeAggregateRelease(
         { name: 'organization' },
@@ -154,9 +152,9 @@ it.effect(
           version: 1,
           actors: {},
           api: {
-            accessSince: {
+            isMember: {
               input: Schema.Struct({ userId: Schema.String }),
-              execute: (_db, { userId }) => accessSince(userId),
+              execute: (_db, { userId }) => isMember(userId),
             },
           },
         },
@@ -180,13 +178,13 @@ it.effect(
         { directory: organization },
         readAggregateApi(web),
       );
-      const read = api.directory!('team').accessSince!({ userId: 'bob' });
+      const read = api.directory!('team').isMember!({ userId: 'bob' });
       expect(router).not.toHaveBeenCalled();
-      expect(yield* read).toEqual(new Date(42));
+      expect(yield* read).toBe(true);
       expect(getByName).toHaveBeenCalledWith(
         'avr_sys_instance/team/organization/1',
       );
-      expect(getReleaseApi).toHaveBeenCalledWith(['accessSince'], 'finalized');
+      expect(getReleaseApi).toHaveBeenCalledWith(['isMember'], 'finalized');
 
       // 2. Leave the regrant admitted with no outcome.
       const [revoke, regrant] = db.transaction(tx =>
@@ -224,15 +222,15 @@ it.effect(
       // 3. Only the named read catches up the active materialization.
       const ordinary = makeReleaseApi(props);
       expect(
-        yield* Effect.promise(() => ordinary.accessSince!({ userId: 'bob' })),
+        yield* Effect.promise(() => ordinary.isMember!({ userId: 'bob' })),
       ).toEqual({
-        result: { _tag: 'Success', success: new Date(42) },
+        result: { _tag: 'Success', success: true },
       });
       // The colocated lookup must enforce the same declaration and freshness.
       const instanceRouter = env.INSTANCE_ROUTER;
       Object.assign(env, { INSTANCE_ROUTER: undefined });
       try {
-        expect(yield* read).toBeNull();
+        expect(yield* read).toBe(false);
       } finally {
         Object.assign(env, { INSTANCE_ROUTER: instanceRouter });
       }
@@ -244,7 +242,7 @@ it.effect(
       );
 
       // 4. A returned refusal and a rejected call can carry the same Error.
-      const refused = api.directory!('team').accessSince!({
+      const refused = api.directory!('team').isMember!({
         userId: 'refused',
       });
       expect(yield* Effect.exit(refused)).toMatchObject({
@@ -271,11 +269,8 @@ it.effect(
           ],
         },
       });
-      expect(accessSince).toHaveBeenCalledTimes(4);
-      expect(getReleaseApi).toHaveBeenLastCalledWith(
-        ['accessSince'],
-        'finalized',
-      );
+      expect(isMember).toHaveBeenCalledTimes(4);
+      expect(getReleaseApi).toHaveBeenLastCalledWith(['isMember'], 'finalized');
       expect(releaseReleaseUse).toHaveBeenCalledTimes(5);
     }),
 );

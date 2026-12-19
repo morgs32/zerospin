@@ -25,19 +25,13 @@ export function useConnectedAggregateSession<
     Omit<IConnectedAggregateSessionInputs<D, L>, 'connectedUser'>
   >,
   observers?: ISessionObservers,
-): IManagedSession<ReturnType<typeof makeConnectedAggregateSession<D, L>>> & {
-  readonly grantId: string | undefined;
-} {
+): IManagedSession<ReturnType<typeof makeConnectedAggregateSession<D, L>>> {
   const inputs = useConnectedSessionOptions(options, observers);
-  const managed = useManagedSession({
+  return useManagedSession({
     definition,
     options: inputs,
     observers,
     makeSession: current =>
       makeConnectedAggregateSession<D, L>({ ...current, definition }),
   });
-  return {
-    ...managed,
-    grantId: managed.session?.store.getState().initialized?.grantId,
-  };
 }

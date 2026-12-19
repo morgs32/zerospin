@@ -48,10 +48,8 @@ function ConnectedUserSelection({
   const [failure, setFailure] = useState<Error>();
   const credentials = useRef(auth?.getCredentials);
   useLayoutEffect(() => {
+    // Child disposal can still request the last credentials for this keyed user.
     credentials.current = auth?.getCredentials;
-    return () => {
-      credentials.current = undefined;
-    };
   }, [auth?.getCredentials]);
 
   useLayoutEffect(() => {

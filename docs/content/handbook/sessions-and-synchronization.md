@@ -80,7 +80,9 @@ can deliver a saved journal entry through normal Node retention using the
 original payload, claims, result, time and submission coordinates. A null
 allocation may mean the reply was lost. The journal retires the entry after
 validated retention, independently of execution. Recovery needs the same
-authenticated identity, including any `grantId`, and the same producer.
+authenticated identity and the same producer. Protected Aggregate commands
+require [current access](/handbook/actors-and-authorization#handle-revocation-and-outages)
+at admission and original execution.
 Standalone journals follow the [local storage binding](/handbook/session-hosts#execute-in-a-standalone-worker).
 
 ### Read each position in its own order

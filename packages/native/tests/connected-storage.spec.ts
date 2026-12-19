@@ -1,7 +1,6 @@
 import { readFileSync } from 'node:fs';
 
 import SQLiteESMFactory from '@livestore/wa-sqlite/dist/wa-sqlite.mjs';
-import * as network from '@zerospin/browser/AggregateNode/aggregateNodeNetwork';
 import { makeAggregateNodeDefinition } from '@zerospin/browser/AggregateNode/makeAggregateNodeDefinition';
 import { publishedAggregateNodeTables } from '@zerospin/core/AggregateNode/storage/publishedAggregateNodeTables';
 import { aggregateSessionRepoDbConfig } from '@zerospin/core/aggregateSession/aggregateSessionRepoDbConfig';
@@ -24,6 +23,17 @@ import { openAggregateNativeNodeOwner } from '../src/openAggregateNativeNodeOwne
 import * as native from '../src/openNativeSqlite.ts';
 import { openPersistentAggregateReplica } from '../src/openPersistentAggregateReplica.ts';
 import { connectedNativeReplicaVersion } from '../src/preflightConnectedNativeStorage.ts';
+
+const openSession = vi.hoisted(() => vi.fn());
+vi.mock(
+  '@zerospin/core/utils/getApi/newSyncRpcSession/newSyncRpcSession',
+  () => ({
+    newSyncRpcSession: () => ({
+      aggregate: () => ({ authenticate: () => ({ openSession }) }),
+      [Symbol.dispose]: () => undefined,
+    }),
+  }),
+);
 
 const wasmBinary = readFileSync(
   new URL(import.meta.resolve('@livestore/wa-sqlite/dist/wa-sqlite.wasm')),
@@ -55,12 +65,13 @@ const clients: ISqliteClient[] = [];
 const context = Context.makeUnsafe<unknown>(new Map());
 afterEach(() => {
   vi.restoreAllMocks();
+  openSession.mockReset();
   for (const client of clients.splice(0)) client.sqlite3.close(client.db);
 });
 
-async function nativeFiles() {
+async function nativeFiles(request = inputs.request) {
   const definition = await makeAggregateNodeDefinition(
-    inputs.request,
+    request,
     inputs.claims,
     configuration.aggregateId,
   );
@@ -96,7 +107,6 @@ async function nativeFiles() {
 
 it('refuses old Native Node and Session originals before a writable open or handoff', async () => {
   const { files, present, opened, key } = await nativeFiles();
-  const api = vi.spyOn(network, 'aggregateNodeNetwork');
   const node = files.get(`node_${key}`)!;
   const replica = files.get(`session_${key}`)!;
   const command = {
@@ -148,78 +158,114 @@ it('refuses old Native Node and Session originals before a writable open or hand
     expect(Cause.squash(result.cause)).toMatchObject({ code });
     expect(opened.mock.calls).toEqual([[name, { readOnly: true }]]);
   }
-  expect(api).not.toHaveBeenCalled();
+  expect(openSession).not.toHaveBeenCalled();
 });
 
-it('opens a fresh connected Native Node and persistent Session on the new history', async () => {
-  const { key, files } = await nativeFiles();
-  const base = network.aggregateNodeNetwork;
-  const snapshot = vi.fn(async () => ({
-    environment: 'production' as const,
-    ...inputs.request,
-    aggregateId: configuration.aggregateId,
-    actorName: gameSessionDefinition.actorName,
-    actorVersion: gameSessionDefinition.actorVersion,
-    claims: inputs.claims,
-    aggregateIndex: 0,
-    dispositionChainHash: '0'.repeat(64),
-    resolvedThrough: 0,
-    resources: [],
-  }));
-  vi.spyOn(network, 'aggregateNodeNetwork').mockImplementation((...args) => ({
-    ...base(...args),
-    snapshot,
-  }));
-  await Effect.runPromiseWith(context)(
-    Effect.gen(function* () {
-      const owner = yield* openAggregateNativeNodeOwner(props);
-      const replica = yield* openPersistentAggregateReplica({
-        ...props,
-        owner,
-        storageVersion: connectedNativeReplicaVersion,
-      });
-      expect(replica.sessionId).toMatch(/^sesn_/);
-      const current = yield* Effect.promise(() => owner.node.snapshot());
-      expect(current.metadata.aggregateIndex).toBe(0);
-      const nodeDb = makeNativeNodeDb(files.get(`node_${key}`)!);
-      expect(
-        yield* Effect.promise(() => nodeDb.values(sql`PRAGMA user_version`)),
-      ).toEqual([[25]]);
-      expect(replica.db.values(sql`PRAGMA user_version`)).toEqual([[12]]);
-      yield* Effect.promise(() =>
-        owner.node.accept(
-          {
-            id: null,
-            nodeId: null,
-            nodeIndex: null,
-            pushIndex: null,
-            sessionId: replica.sessionId,
-            sessionIndex: 1,
-            kind: 'actor',
-            aggregateId: configuration.aggregateId,
-            aggregateName: gameSessionDefinition.aggregateName,
-            aggregateVersion: gameSessionDefinition.aggregateVersion,
-            actorName: gameSessionDefinition.actorName,
-            actorVersion: gameSessionDefinition.actorVersion,
-            sessionName: gameSessionDefinition.sessionName,
-            claims: inputs.claims,
-            commandName: 'createGame',
-            contractVersion: 1,
-            payload: JSON.stringify({ id: 'game_one' }),
-            stagingOutcome: {
-              result: null,
-              completedAt: '2026-12-05T00:00:00.000Z',
+it.each(['registered', 'not-local'] as const)(
+  'opens a fresh Native Node with one producer identity (%s)',
+  async registration => {
+    const local = registration === 'registered';
+    const request = local
+      ? { ...inputs.request, apiUrl: 'https://tic-tac-toe.zerospin.localhost' }
+      : inputs.request;
+    const { key, files } = await nativeFiles(request);
+    const snapshot = {
+      environment: local ? 'dev' : 'production',
+      ...request,
+      aggregateId: configuration.aggregateId,
+      actorName: gameSessionDefinition.actorName,
+      actorVersion: gameSessionDefinition.actorVersion,
+      claims: inputs.claims,
+      aggregateIndex: 0,
+      dispositionChainHash: '0'.repeat(64),
+      resolvedThrough: 0,
+      resources: [],
+    };
+    const getSnapshot = vi.fn(async () => ({
+      link: null,
+      result: { _tag: 'Success', success: snapshot },
+    }));
+    const registerNode = vi.fn(async () => ({
+      link: null,
+      result: { _tag: 'Success', success: 'registered' },
+    }));
+    openSession.mockReturnValue({ getSnapshot, registerNode });
+    await Effect.runPromiseWith(context)(
+      Effect.gen(function* () {
+        const owner = yield* openAggregateNativeNodeOwner({
+          ...props,
+          request,
+        });
+        const replica = yield* openPersistentAggregateReplica({
+          ...props,
+          owner,
+          storageVersion: connectedNativeReplicaVersion,
+        });
+        expect(replica.sessionId).toMatch(/^sesn_/);
+        const current = yield* Effect.promise(() => owner.node.snapshot());
+        expect(current.metadata.aggregateIndex).toBe(0);
+        expect(openSession).toHaveBeenNthCalledWith(
+          1,
+          expect.objectContaining({ expectedClaims: inputs.claims }),
+        );
+        const { nodeId } = current.metadata;
+        expect(getSnapshot).toHaveBeenCalledTimes(local ? 2 : 1);
+        expect(getSnapshot).toHaveBeenNthCalledWith(
+          1,
+          expect.objectContaining({ args: [{ nodeId }] }),
+        );
+        if (local) {
+          expect(registerNode).toHaveBeenCalledWith(
+            expect.objectContaining({ args: [{ nodeId, create: true }] }),
+          );
+          expect(getSnapshot).toHaveBeenNthCalledWith(
+            2,
+            expect.objectContaining({ args: [{ nodeId }] }),
+          );
+        } else {
+          expect(registerNode).not.toHaveBeenCalled();
+        }
+        const nodeDb = makeNativeNodeDb(files.get(`node_${key}`)!);
+        expect(
+          yield* Effect.promise(() => nodeDb.values(sql`PRAGMA user_version`)),
+        ).toEqual([[25]]);
+        expect(replica.db.values(sql`PRAGMA user_version`)).toEqual([[12]]);
+        yield* Effect.promise(() =>
+          owner.node.accept(
+            {
+              id: null,
+              nodeId: null,
+              nodeIndex: null,
+              pushIndex: null,
+              sessionId: replica.sessionId,
+              sessionIndex: 1,
+              kind: 'actor',
+              aggregateId: configuration.aggregateId,
+              aggregateName: gameSessionDefinition.aggregateName,
+              aggregateVersion: gameSessionDefinition.aggregateVersion,
+              actorName: gameSessionDefinition.actorName,
+              actorVersion: gameSessionDefinition.actorVersion,
+              sessionName: gameSessionDefinition.sessionName,
+              claims: inputs.claims,
+              commandName: 'createGame',
+              contractVersion: 1,
+              payload: JSON.stringify({ id: 'game_one' }),
+              stagingOutcome: {
+                result: null,
+                completedAt: '2026-12-05T00:00:00.000Z',
+              },
             },
-          },
-          current.metadata.nodeId,
-        ),
-      );
-      expect(yield* Effect.promise(() => owner.node.nextPush())).toMatchObject({
-        id: null,
-        pushIndex: 1,
-        sessionId: replica.sessionId,
-      });
-    }).pipe(Effect.scoped, Effect.provide(NanoIdFactory)),
-  );
-  expect(snapshot).toHaveBeenCalledTimes(1);
-});
+            current.metadata.nodeId,
+          ),
+        );
+        expect(
+          yield* Effect.promise(() => owner.node.nextPush()),
+        ).toMatchObject({
+          id: null,
+          pushIndex: 1,
+          sessionId: replica.sessionId,
+        });
+      }).pipe(Effect.scoped, Effect.provide(NanoIdFactory)),
+    );
+  },
+);

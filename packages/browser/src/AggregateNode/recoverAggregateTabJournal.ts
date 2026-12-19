@@ -13,10 +13,10 @@ import { publicRpcError, restoreRpcError } from '../Node/publicRpcError.ts';
 import { makeStagedCommandJournal } from '../stagedCommandJournal/makeStagedCommandJournal.ts';
 
 import type { IAggregateNodeRequest } from './aggregateNodeRequest.ts';
+import { aggregateJournalKey } from './clearAggregateJournals.ts';
 import { makeAggregateNodeDefinition } from './makeAggregateNodeDefinition.ts';
 
 const ReadSchema = Schema.Struct({
-  grantId: Schema.optionalKey(Schema.NonEmptyString),
   claims: Schema.Record(Schema.String, Schema.Unknown),
   nodeId: Schema.NonEmptyString,
   offset: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
@@ -38,11 +38,13 @@ export type IAggregateTabJournal = {
 /** The initializing page strictly snapshots only its verified identity and producer. */
 export function makeAggregateTabJournal(props: {
   request: IAggregateNodeRequest;
+  storageGeneration: number;
   aggregateId: string;
   boundClaims: Readonly<Record<string, unknown>> | undefined;
   isCurrent(): boolean;
 }): RpcStub<IAggregateTabJournal> {
-  const { request, aggregateId, boundClaims, isCurrent } = props;
+  const { request, aggregateId, boundClaims, isCurrent, storageGeneration } =
+    props;
   const retiredProducers = new Set<string>();
   let selected:
     | {
@@ -69,10 +71,12 @@ export function makeAggregateTabJournal(props: {
           request,
           read.claims,
           aggregateId,
-          read.grantId,
         );
         assertSessionClaims(boundClaims, definition.identity.claims);
-        const identityKey = await sessionKey(definition.identity);
+        const identityKey = aggregateJournalKey(
+          await sessionKey(definition.identity),
+          storageGeneration,
+        );
         check();
         if (
           retiredProducers.has(read.nodeId) ||
@@ -174,9 +178,6 @@ export async function readAggregateTabJournal(
       journal
         .read({
           claims: identity.claims,
-          ...(identity.grantId === undefined
-            ? {}
-            : { grantId: identity.grantId }),
           nodeId,
           offset,
         })

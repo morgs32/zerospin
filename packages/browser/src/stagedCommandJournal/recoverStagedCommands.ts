@@ -91,8 +91,12 @@ export function recoverStagedCommands<
       scope = makeScope(key, nodeId);
     }
     // Capture the original Node incarnation rather than a later mutable binding.
-    const journal = scope.journal;
-    return (command: COMMAND) => journal.write(command);
+    const selected = scope;
+    return (command: COMMAND) => {
+      if (scope === selected && identityKey() === key) {
+        selected.journal.write(command);
+      }
+    };
   };
   const retainInScope = (
     selected: ReturnType<typeof makeScope>,

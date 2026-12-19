@@ -1,5 +1,6 @@
 import type { IDevelopmentHistory } from '@zerospin/core/Node/DevelopmentHistorySchema';
-import { makeZerospinError } from '@zerospin/error';
+import { makeZerospinError, mapParseError } from '@zerospin/error';
+import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { assertSelectedRevision, readUserSelection } from '../connectedUser.ts';
@@ -13,41 +14,29 @@ import {
   selectDevelopmentStorage,
 } from './selectDevelopmentStorage.ts';
 
-const entrySchema = Schema.Struct({
-  grantId: Schema.optionalKey(Schema.NonEmptyString),
-  grantScope: Schema.optionalKey(Schema.NonEmptyString),
+const SessionDiscoveryEntry = Schema.Struct({
   reference: Schema.String,
+  storageGeneration: Schema.optionalKey(Schema.Int),
   claims: Schema.Record(Schema.String, Schema.Unknown),
   developmentStorage: Schema.optional(RememberedDevelopmentStorage),
 });
 
-const grantState = Schema.Struct({
-  version: Schema.Number,
-  grantId: Schema.optionalKey(Schema.NonEmptyString),
-});
-
-// Shared by all releases, session definitions and claims for one Actor grant.
-export async function readGrantState(tx: IDBTransaction, scope: string) {
-  const value = await readDiscoveryValue(tx.objectStore('user'), scope);
-  return value === undefined
-    ? { version: 0, grantId: undefined }
-    : Schema.decodeUnknownSync(grantState)(value);
-}
-
 export function makeSessionDiscovery(entries: 'aggregates' | 'services') {
-  async function readEntry(tx: IDBTransaction, key: string) {
+  async function readEntry(tx: IDBTransaction, key: string, creating = false) {
     const raw = await readDiscoveryValue(tx.objectStore(entries), key);
-    if (
-      raw !== null &&
-      typeof raw === 'object' &&
-      'retired' in raw &&
-      raw.retired === true
-    ) {
-      throw makeZerospinError('session-access-revoked');
+    if (!creating && raw === undefined && entries === 'aggregates') {
+      throw makeZerospinError('node-authentication-cancelled');
     }
     return raw === undefined
       ? undefined
-      : Schema.decodeUnknownSync(entrySchema)(raw);
+      : Effect.runSync(
+          Schema.decodeUnknownEffect(SessionDiscoveryEntry)(raw).pipe(
+            mapParseError({
+              code: 'node-discovery-incomplete',
+              prefix: 'Invalid session discovery entry',
+            }),
+          ),
+        );
   }
 
   async function checkReference(tx: IDBTransaction, key: string) {
@@ -88,14 +77,28 @@ export function makeSessionDiscovery(entries: 'aggregates' | 'services') {
       );
     },
 
-    check(key: string, revision: number, offline: boolean) {
+    check(
+      key: string,
+      revision: number,
+      offline: boolean,
+      storageGeneration?: number,
+    ) {
       return discoveryTransaction(
         ['user', 'references', entries],
         'readonly',
         async tx => {
           assertSelectedRevision(await readUserSelection(tx), revision);
-          if (offline) await checkReference(tx, key);
-          else if (entries === 'aggregates') await readEntry(tx, key);
+          const entry = offline
+            ? await checkReference(tx, key)
+            : entries === 'aggregates'
+              ? await readEntry(tx, key)
+              : undefined;
+          if (
+            storageGeneration !== undefined &&
+            entry?.storageGeneration !== storageGeneration
+          ) {
+            throw makeZerospinError('node-authentication-cancelled');
+          }
         },
       );
     },
@@ -139,7 +142,7 @@ export function makeSessionDiscovery(entries: 'aggregates' | 'services') {
       claims: Readonly<Record<string, unknown>>,
       revision: number,
       proof?: IDevelopmentHistory,
-      grant?: { grantId: string; grantScope: string },
+      validateStorage?: (tx: IDBTransaction) => Promise<number>,
     ) {
       return discoveryTransaction(
         ['user', 'references', entries],
@@ -150,25 +153,20 @@ export function makeSessionDiscovery(entries: 'aggregates' | 'services') {
           if (selection.userId !== claims.userId) {
             throw makeZerospinError('node-authentication-identity-mismatch');
           }
-          if (grant) {
-            const current = await readGrantState(tx, grant.grantScope);
-            if (current.version === 0) {
-              tx.objectStore('user').put(
-                { version: 1, grantId: grant.grantId },
-                grant.grantScope,
-              );
-            } else if (current.grantId !== grant.grantId) {
-              throw makeZerospinError('session-access-revoked');
-            }
-          }
-          const prior = await readEntry(tx, key);
+          const storageGeneration = await validateStorage?.(tx);
+          const prior = await readEntry(tx, key, true);
           const developmentStorage = selectDevelopmentStorage(
             prior?.developmentStorage,
             proof,
             true,
           );
           tx.objectStore(entries).put(
-            { reference, claims, developmentStorage, ...grant },
+            {
+              reference,
+              claims,
+              developmentStorage,
+              ...(storageGeneration === undefined ? {} : { storageGeneration }),
+            },
             key,
           );
           tx.objectStore('references').put(key, reference);

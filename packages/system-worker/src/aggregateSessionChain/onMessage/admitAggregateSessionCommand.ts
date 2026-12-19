@@ -51,9 +51,6 @@ export const admitAggregateSessionCommand = makeFn(
   const acknowledgements = yield* Effect.promise(() =>
     chain.admitFromAggregateNode({
       commands: [command],
-      ...(admission.grantId === undefined
-        ? {}
-        : { grantId: admission.grantId }),
     }),
   ).pipe(Effect.flatMap(readRpcEnvelope));
   const acknowledgement = acknowledgements[0];

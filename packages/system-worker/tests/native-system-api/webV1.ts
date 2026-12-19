@@ -1,4 +1,5 @@
 import { makeAggregateActorRelease } from '@zerospin/core/aggregateActor/make/makeAggregateActorRelease/makeAggregateActorRelease';
+import { SessionAccessDenied } from '@zerospin/core/aggregateActor/SessionAccessDenied';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
@@ -30,11 +31,14 @@ export const webV1 = makeAggregateActorRelease(
           aggregateApis: { organization },
         } = props;
         const mailbox = yield* db.findFirst(mailboxModelV1);
-        if (!mailbox) return null;
-        return yield* organization(mailbox.organizationId).mailboxAccessSince({
+        if (!mailbox) return yield* new SessionAccessDenied();
+        const allowed = yield* organization(
+          mailbox.organizationId,
+        ).canAccessMailbox({
           mailboxId: aggregateId,
           userId,
         });
+        if (!allowed) return yield* new SessionAccessDenied();
       }),
     },
     selections: { mailbox: queries.findMany(mailboxModelV1) },

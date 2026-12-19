@@ -63,6 +63,7 @@ export class AggregateActorVersionChain extends makeMigratableDORepo(
     key: this.key,
     system: requireAuthoredWorkerConfig().system,
     getConnections: <T>() => this.getConnections<T>(),
+    getConnection: <T>(id: string) => this.getConnection<T>(id),
   });
 
   initializeCheckpoint(

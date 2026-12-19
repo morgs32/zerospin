@@ -33,12 +33,15 @@ execute System commands directly on the device.
    names the session, Actor release and selected model and contract versions.
    `resolveAggregateNode` or `resolveServiceNode` gets credentials from this tab
    and requests a ticket. The returned claims must match the selected user and
-   any previously bound claims. A protected Aggregate also binds its
-   [access grant](/handbook/actors-and-authorization#check-ongoing-aggregate-access).
+   any previously bound claims. A protected Aggregate Actor also checks
+   [current access](/handbook/actors-and-authorization#check-ongoing-aggregate-access).
 3. **Acquire storage.** The worker uses the verified identity to join a live
    Node or open its database under an exclusive lease. An online Node opening
    a socket waits for Actor readiness. A new producer has a `nodeId` before
-   it has a checkpoint. Its first authenticated snapshot commits the resources,
+   it has a checkpoint. A new AggregateNode sends that same ID to
+   `AggregateSessionApi.getSnapshot` and in its first socket `resume`.
+   Local development also checks `registerNode` against the verified development
+   history. The first authenticated snapshot commits the resources,
    position and `dispositionChainHash` together. Position zero with a hash is a
    valid baseline. A missing position and hash mean initialization is incomplete.
 4. **Reconcile pending work.** The worker asks the tab for journal entries
@@ -53,14 +56,14 @@ execute System commands directly on the device.
    a coherent view before enabling command handoff. See
    [staging and synchronization](/handbook/sessions-and-synchronization#know-what-success-means).
 
-### Why there are two keys and two locks
+### How the host shares a Node
 
 A connected `routingKey` identifies the worker host for a backend request and
 declaration, plus the Aggregate ID when applicable. Tabs with the same
 authenticated `sessionKey` share one Node. Distinct keys need separate databases
 and synchronization, even behind the same worker. The key includes the request
 configuration, Actor identity, lock hash, full claims and applicable Aggregate
-ID and `grantId`. A new worker build must reopen the same pending work when
+ID. A new worker build must reopen the same pending work when
 that binding is unchanged.
 
 The document lock lets the host recognize a disappearing tab even if it never
@@ -72,14 +75,55 @@ leaves, the owner stops new work, drains accepted operations and closes SQLite
 before releasing the lease. Failed cleanup keeps the lease and prevents a second
 writer. The host can accept new clients after successful cleanup.
 
+## Retire a denied Aggregate Node
+
+On each connected Aggregate disposal, `AggregateBrowserSessionApi.dispose`
+requests a fresh ticket through the departing tab's credential provider, even
+if another tab remains. `AggregateAccessApi.openSession` compares the verified
+user and any bound claims before checking the Actor. A disappearing tab can
+leave only its last proof available. Each offline disposal asks a live provider
+on the same Node for a fresh check. It cannot reuse an answer from a reconnect
+or an earlier disposal. Without credentials, it preserves work.
+An unavailable check, credential error, HTTP failure or removed list item
+preserves the Node. The next online open checks again.
+
+Only the affected Actor's definitive denial retires local work. In one IndexedDB
+transaction, `aggregateSessionDiscovery` checks the login revision, storage
+generation and producer generation under the Aggregate storage lock. Production
+repair advances the producer generation before replacing the database and
+after installing the new baseline. A denial from an earlier open or disposal
+cannot delete the replacement, even if cleanup was waiting for the lock.
+
+For a current denial, that transaction selects records by routing reference and
+`claims.userId`, validates their storage keys, removes them and records pending
+cleanup. Damaged development history metadata cannot hide a matching record.
+SharedWorkers close the affected Nodes. Windows clear those journals.
+A delayed notice has no effect on a replacement generation. If every Window
+has closed, the next connected Aggregate open checks the last retired
+generation for each remaining journal and removes only the retired entries.
+
+Cleanup waits for each Node's namespace lease before deleting its database
+and development histories. The Aggregate storage lock excludes application
+file writes during cleanup. Before production repair replaces a producer, it
+also waits for application writes already running for that Node. A writer
+captured before repair cannot start another write after replacement.
+
+An interrupted deletion or failed
+[application callback](/reference/browser#remove-application-files-after-actor-denial)
+must finish on the next open before that storage can be used again.
+Other users, Actors and sessions keep their data. A later authorized open
+starts a new producer. A device that missed the denial retains its own
+`nodeId`, pending originals and ordered `pushIndex` values.
+
 ## Resume offline and reconnect
 
 An explicit offline open needs a saved reference for the selected user and a
 usable local baseline. It supplies no credential provider. Switching or clearing
 the user advances the origin's login revision and clears all resume references
 in the same IndexedDB transaction. Late callbacks for a previous revision
-cannot publish a view. A changed grant retires the previous grant's references,
-Node storage and pending journal, even if the same user regains access.
+cannot publish a view. Only a definitive denial by the affected Actor's
+own access check retires that local Node and its pending journal. An
+unavailable check leaves work intact for the next online open.
 
 On reconnect, `makeNodeAuthentication` races credential providers from live
 online attachments. A frozen provider cannot hold up another valid response.

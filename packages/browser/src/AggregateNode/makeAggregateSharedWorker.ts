@@ -23,18 +23,22 @@ import { openWaSqliteNodeStorage } from '../Node/openWaSqliteNodeStorage.ts';
 import { sharedWorkerVersion } from '../sharedWorkerVersion.ts';
 
 import { makeAggregateSharedWorkerRoutingKey } from './aggregateNodeRequest.ts';
-import { aggregateSessionDiscovery } from './aggregateSessionDiscovery.ts';
+import {
+  aggregateSessionDiscovery,
+  type IAggregateAccessCleanup,
+} from './aggregateSessionDiscovery.ts';
 import {
   AggregateSharedWorkerApi,
   type IAggregateSharedWorkerHost,
 } from './AggregateSharedWorkerApi.ts';
-import { subscribeToGrantRetirement } from './clearAggregateJournals.ts';
+import { subscribeToAggregateRetirement } from './clearAggregateJournals.ts';
 import { makeAggregateWorkerRuntime } from './makeAggregateWorkerRuntime.ts';
 import { resolveAggregateNode } from './resolveAggregateNode.ts';
 
 type IAggregateIdentityOwner = {
   key: string;
   revision: number;
+  storageGeneration: number;
   runtime: ReturnType<typeof makeAggregateWorkerRuntime>;
   namespace: ReturnType<typeof makeNodeNamespaceLease>;
   lifetime: AbortController;
@@ -50,8 +54,10 @@ export function makeAggregateSharedWorker(props: {
   sqliteWasmUrl: string;
   name: string;
   routingKey: string;
+  onAggregateAccessDenied?: IAggregateAccessCleanup | undefined;
 }) {
-  const { execution, sqliteWasmUrl, routingKey } = props;
+  const { execution, sqliteWasmUrl, routingKey, onAggregateAccessDenied } =
+    props;
   const identities = new Map<string, IAggregateIdentityOwner>();
 
   const retire = (
@@ -106,11 +112,23 @@ export function makeAggregateSharedWorker(props: {
     }
   };
 
-  const acquire = (key: string, revision: number) => {
+  const acquire = (
+    key: string,
+    revision: number,
+    storageGeneration: number,
+    storageScope: string,
+    onAccessDenied: (
+      checkedProducerGeneration: number,
+      isCurrent?: () => boolean,
+    ) => Promise<void>,
+  ) => {
     const namespace = makeNodeNamespaceLease(makeAggregateNodeNamespace(key));
     try {
       const runtime = makeAggregateWorkerRuntime({
         sessionKey: key,
+        storageScope,
+        storageGeneration,
+        onAccessDenied,
         execution,
         ownership: namespace.ready,
         openStorage: ({
@@ -133,6 +151,7 @@ export function makeAggregateSharedWorker(props: {
       const entry: IAggregateIdentityOwner = {
         key,
         revision,
+        storageGeneration,
         namespace,
         runtime,
         lifetime: new AbortController(),
@@ -180,31 +199,75 @@ export function makeAggregateSharedWorker(props: {
       ) {
         throw makeZerospinError('node-attachment-identity-mismatch');
       }
-      const { revision } = input;
+      const { revision, storageGeneration } = input;
       const selection = await awaitConnectionStep(readConnectedUser(), signal);
       assertSelectedRevision(selection, revision);
       if (selection.userId !== input.userId) {
         throw makeZerospinError('node-authentication-identity-mismatch');
       }
+      const opening = await awaitConnectionStep(
+        aggregateSessionDiscovery.prepare(
+          input,
+          routingKey,
+          onAggregateAccessDenied,
+        ),
+        signal,
+      );
+      const deny = (producerGeneration: number, isCurrent?: () => boolean) =>
+        aggregateSessionDiscovery.deny(
+          input,
+          routingKey,
+          producerGeneration,
+          onAggregateAccessDenied,
+          isCurrent,
+        );
+      const refuse = async (error: unknown): Promise<never> => {
+        if (
+          !signal.aborted &&
+          !input.offline &&
+          opening.producerGeneration !== undefined &&
+          isZerospinError(error) &&
+          error.code === 'session-access-revoked'
+        ) {
+          await deny(opening.producerGeneration, () => !signal.aborted);
+        }
+        throw error;
+      };
       const resolved = await resolveAggregateNode({
         ...input,
         getAdmission,
         revision,
         signal,
-      });
+      }).catch(refuse);
       const key = await awaitConnectionStep(
         sessionKey(resolved.definition.identity),
         signal,
       );
 
+      if (resolved.online) {
+        await awaitConnectionStep(
+          aggregateSessionDiscovery.reserve(
+            input,
+            routingKey,
+            key,
+            resolved.definition.identity.claims,
+          ),
+          signal,
+        );
+      }
+
+      const checkAttachment = () =>
+        aggregateSessionDiscovery.check(
+          key,
+          revision,
+          !resolved.online,
+          storageGeneration,
+        );
       // 2 — A login change can retire an owner even if the same user returns.
       // Recheck discovery after every asynchronous close.
       let entry: IAggregateIdentityOwner;
       for (;;) {
-        await awaitConnectionStep(
-          aggregateSessionDiscovery.check(key, revision, !resolved.online),
-          signal,
-        );
+        await awaitConnectionStep(checkAttachment(), signal);
         const prior = identities.get(key);
         if (prior?.failed) throw prior.failure;
         if (prior && prior.revision !== revision) {
@@ -217,7 +280,12 @@ export function makeAggregateSharedWorker(props: {
           await awaitConnectionStep(prior.closing, signal);
           continue;
         }
-        entry = prior ?? acquire(key, revision);
+        if (prior && prior.storageGeneration !== storageGeneration) {
+          throw makeZerospinError('node-authentication-cancelled');
+        }
+        entry =
+          prior ??
+          acquire(key, revision, storageGeneration, opening.scope, deny);
         entry.references += 1;
         break;
       }
@@ -245,10 +313,7 @@ export function makeAggregateSharedWorker(props: {
           ]).finally(() => clearTimeout(timer)),
           joinedSignal,
         );
-        await awaitConnectionStep(
-          aggregateSessionDiscovery.check(key, revision, !resolved.online),
-          joinedSignal,
-        );
+        await awaitConnectionStep(checkAttachment(), joinedSignal);
         if (telemetry !== undefined) {
           stopTelemetry = entry.runtime.observeTelemetry(
             telemetry.send,
@@ -263,6 +328,7 @@ export function makeAggregateSharedWorker(props: {
             entry.runtime.attach(
               {
                 ...resolution,
+                opening,
                 retryConnection: input.retryConnection,
                 newSessionAttempt: input.newSessionAttempt,
                 diagnostics: input.diagnostics,
@@ -277,20 +343,20 @@ export function makeAggregateSharedWorker(props: {
           key,
           resolved,
           attach: attachResolved,
-          reauthenticate: () =>
-            resolveAggregateNode({
+          reauthenticate: async () => {
+            opening.producerGeneration =
+              await aggregateSessionDiscovery.producerGeneration(opening.scope);
+            return resolveAggregateNode({
               ...input,
               boundClaims: resolved.definition.identity.claims,
               getAdmission,
               revision,
               signal,
-            }),
+            });
+          },
         });
         try {
-          await awaitConnectionStep(
-            aggregateSessionDiscovery.check(key, revision, !resolved.online),
-            joinedSignal,
-          );
+          await awaitConnectionStep(checkAttachment(), joinedSignal);
           attached.ownAttachment(() => {
             try {
               stopTelemetry?.();
@@ -304,21 +370,7 @@ export function makeAggregateSharedWorker(props: {
           if (!retained) attached[Symbol.dispose]();
         }
       } catch (error) {
-        const { grantId } = resolved.definition.identity;
-        if (
-          resolved.online &&
-          grantId !== undefined &&
-          isZerospinError(error) &&
-          error.code === 'session-access-revoked'
-        ) {
-          // Storage deletion takes the same lease as this attachment.
-          await retire(entry);
-          await aggregateSessionDiscovery.observeGrant({
-            ...input,
-            revokedGrantId: grantId,
-          });
-        }
-        throw error;
+        return await refuse(error);
       } finally {
         clearTimeout(timer);
         if (!retained) {
@@ -363,12 +415,16 @@ export function makeAggregateSharedWorker(props: {
       },
     };
   });
-  const unsubscribeRetirement = subscribeToGrantRetirement(keys => {
-    for (const key of keys) {
-      const entry = identities.get(key);
-      if (entry) void retire(entry).catch(() => undefined);
-    }
-  });
+  const unsubscribeRetirement = subscribeToAggregateRetirement(
+    ({ keys, generation }) => {
+      for (const key of keys) {
+        const entry = identities.get(key);
+        if (entry?.storageGeneration === generation) {
+          void retire(entry).catch(() => undefined);
+        }
+      }
+    },
+  );
   const unsubscribe = subscribeConnectedUser(() => {
     void readConnectedUser()
       .then(selection =>

@@ -1128,6 +1128,7 @@ describe('Ordinary continuation payloads', () => {
         const agents = yield* makeHarnessAgents(system, provideReleaseLayer);
         const executor = makeHarnessExecutor({
           system,
+          readAggregateApi: () => Effect.die('Unexpected Aggregate read'),
           stores,
           agents,
           queue: [],

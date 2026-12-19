@@ -48,12 +48,7 @@ export interface IHarnessAggregateSession<
       claims: Readonly<Record<string, unknown>>;
     };
     readonly contracts: CONTRACTS;
-    readonly access:
-      | {
-          check: ReturnType<typeof checkAggregateSessionAccess>;
-          since: number;
-        }
-      | undefined;
+    readonly access: ReturnType<typeof checkAggregateSessionAccess> | undefined;
     readonly executor: IHarnessExecutor;
     readonly context: Context.Context<unknown>;
     pushIndex: number;
@@ -68,7 +63,7 @@ export type IOpenHarnessAggregateSessionProps<
   claims: NoInfer<D['claimsSchema']['Type']>;
 };
 
-function validateSessionGrants<D extends IAggregateSessionDefinition>(
+function validateSessionCapabilities<D extends IAggregateSessionDefinition>(
   definition: D,
   release: IAnyAggregateRelease,
   actor: IAnyAggregateRelease['actors'][string],
@@ -151,7 +146,11 @@ export const openHarnessAggregateSession = Effect.fn(
   ) {
     return yield* makeZerospinError('actor-capability-mismatch');
   }
-  const contracts = yield* validateSessionGrants(definition, release, actor);
+  const contracts = yield* validateSessionCapabilities(
+    definition,
+    release,
+    actor,
+  );
   const parseClaims = mapParseError({
     code: 'authorization-claims-invalid',
     prefix: 'Invalid Actor claims',
@@ -203,18 +202,16 @@ export const openHarnessAggregateSession = Effect.fn(
 
   let access;
   if (actor.sessionAccess) {
-    const check = checkAggregateSessionAccess({
+    access = checkAggregateSessionAccess({
       sessionAccess: actor.sessionAccess,
       userId: actorClaims.userId,
       aggregateId,
       db: makeContractReadDb({ db: store.db, models: release.models }),
       readAggregateApi,
     });
-    const accessSince = yield* check;
-    if (accessSince === null) {
+    if (!(yield* access)) {
       return yield* makeZerospinError('session-access-revoked');
     }
-    access = { check, since: accessSince.getTime() };
   }
   const nextNodeId = yield* MonotonicFactory;
   const actorCommandFields = {
@@ -260,7 +257,7 @@ export function executeAggregateSessionCommand<
     }
     const decoded = yield* validateCurrentPayload(contract, payload);
     const { access } = binding;
-    if (access && (yield* access.check)?.getTime() !== access.since) {
+    if (access && !(yield* access)) {
       return yield* makeZerospinError('session-access-revoked');
     }
     const execution = yield* binding.executor.execute({

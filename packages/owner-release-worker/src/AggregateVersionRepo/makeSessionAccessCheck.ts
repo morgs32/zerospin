@@ -13,7 +13,7 @@ import * as Effect from 'effect/Effect';
 
 interface IDecision {
   dependencies: IPredicateDependencies;
-  accessSince?: number | null;
+  allowed?: boolean;
 }
 
 /** One Repo activation binds one Aggregate instance and release. */
@@ -66,9 +66,9 @@ export function makeSessionAccessCheck(props: {
 
       // 1 — A cached denial is a real decision. An incomplete check has no result.
       const key = JSON.stringify([actorName, userId]);
-      const cached = decisions.get(key)?.accessSince;
+      const cached = decisions.get(key)?.allowed;
       if (cached !== undefined) {
-        return cached === null ? null : new Date(cached);
+        return cached;
       }
 
       // 2 — Register dependencies before reading so a concurrent commit can discard them.
@@ -78,7 +78,7 @@ export function makeSessionAccessCheck(props: {
         aggregateVersion: aggregateRelease.version,
         actorName,
       });
-      const accessSince = yield* checkAggregateSessionAccess({
+      const allowed = yield* checkAggregateSessionAccess({
         aggregateId,
         userId,
         sessionAccess,
@@ -96,8 +96,8 @@ export function makeSessionAccessCheck(props: {
       }).pipe(Effect.onError(() => Effect.sync(() => discard(key, decision))));
 
       // 3 — An evicted entry cannot overwrite the decision that replaced it.
-      decision.accessSince = accessSince?.getTime() ?? null;
-      return accessSince;
+      decision.allowed = allowed;
+      return allowed;
     },
   );
 }

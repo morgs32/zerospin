@@ -84,7 +84,20 @@ export const attach: (props: IAttachProps) => IAttachResult = Effect.fn(
       try: () =>
         runtime.attach(
           attachment,
-          () => Promise.resolve(provider()).catch(restoreRpcError),
+          async () => {
+            try {
+              return await Promise.resolve(provider()).catch(restoreRpcError);
+            } catch (error) {
+              // Only the authenticated Actor RPC can report a definitive denial.
+              if (
+                isZerospinError(error) &&
+                error.code === 'session-access-revoked'
+              ) {
+                throw makeZerospinError('node-credentials-unavailable');
+              }
+              throw error;
+            }
+          },
           signal,
           observer,
           notice === undefined

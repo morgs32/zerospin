@@ -95,7 +95,10 @@ function readReplica(session: IPublicAggregate) {
   };
 }
 
-function waitForReplica(session: IPublicAggregate, predicate: () => boolean) {
+export function waitForReplica(
+  session: IPublicAggregate,
+  predicate: () => boolean,
+) {
   return new Promise<void>((resolve, reject) => {
     let unsubscribe: () => void = () => undefined;
     const finish = (error?: unknown) => {
@@ -158,7 +161,7 @@ export async function prepareAggregateJournalReload(
     check(staged._tag === 'Success', 'Journal fixture staging failed');
     const journal = makeStagedCommandJournal({
       prefix: 'aggregate',
-      identityKey: prepared.key,
+      identityKey: prepared.key + '.0',
       nodeId: prepared.nodeId,
       decode: Schema.decodeUnknownSync(AggregateNodeCommandSchema),
     });
@@ -566,6 +569,7 @@ export async function verifyAggregatePublicDefinitionRefusal(
     prepared.claims,
     prepared.aggregateId,
     revision,
+    0,
   );
   const nodeDefinition = await makeAggregateNodeDefinition(
     request,
@@ -694,7 +698,7 @@ export async function verifyAggregatePublicRecovery(
           ? 'node-storage-upgrade-invalid'
           : 'node-storage-upgrade-newer';
       const state = first.store.getState();
-      const journal = `aggregate:${encodeURIComponent(prepared.key)}:${encodeURIComponent(prepared.nodeId)}:`;
+      const journal = `aggregate:${encodeURIComponent(prepared.key)}.0:${encodeURIComponent(prepared.nodeId)}:`;
       const databases = await indexedDB.databases();
       if (
         !failed ||
@@ -871,7 +875,7 @@ export async function verifyAggregatePublicRecovery(
           ),
           'Reset Aggregate submitted the old pending command',
         );
-        const oldJournal = `aggregate:${encodeURIComponent(prepared.key)}:${encodeURIComponent(prepared.nodeId)}:`;
+        const oldJournal = `aggregate:${encodeURIComponent(prepared.key)}.0:${encodeURIComponent(prepared.nodeId)}:`;
         check(
           Object.keys(localStorage).some(key => key.startsWith(oldJournal)),
           'Reset Aggregate lost the parked staged-command journal',
@@ -974,7 +978,8 @@ export async function verifyAggregatePublicDiscovery(
       () => undefined,
     );
     await retained.initialize();
-    await observed.waitFor(() => requests().tickets === 2);
+    // Both online opens and the intervening disposal independently authenticate.
+    await observed.waitFor(() => requests().tickets === 3);
     const reopened = readReplica(retained);
     check(
       reopened.state.nodeState?.nodeId === nodeId &&
@@ -985,8 +990,8 @@ export async function verifyAggregatePublicDiscovery(
     check(
       total.pageSnapshots === 0 &&
         total.workerSnapshots === 1 &&
-        total.tickets === 2 &&
-        total.credentialCalls === 2,
+        total.tickets === 3 &&
+        total.credentialCalls === 3,
       'Aggregate retained startup repeated normal discovery: ' +
         JSON.stringify(total),
     );

@@ -3,8 +3,8 @@ import * as Effect from 'effect/Effect';
 import * as Result from 'effect/Result';
 import * as Schema from 'effect/Schema';
 
-import { requireSessionGrant } from '../../AggregateChain/sessionAccess.js';
-import { AggregateProjectionReposLive } from '../../repoServices/AggregateProjectionReposLive.js';
+import { requireRegisteredSessionAccess } from '../../AggregateChain/sessionAccess.js';
+import { getEmittingSystemSpec } from '../../ownerOperations/getEmittingSystemSpec.js';
 import { consumeSessionWebSocketTicket } from '../sessionWebSocketTickets/consumeSessionWebSocketTicket.js';
 import type { systemRepoDbConfig } from '../systemRepoDbConfig.js';
 
@@ -91,14 +91,23 @@ export const handleFetch = Effect.fn('SystemRepo.handleFetch', { root: true })(
     }
 
     // 3 — The user can lose access between issuance and the upgrade. A failed
-    // grant lookup cannot authorize forwarding.
+    // check cannot authorize forwarding.
     const spent = admission.success;
-    if (spent.kind === 'aggregateActor' && spent.grantId !== undefined) {
-      const allowed = yield* requireSessionGrant({
-        ...spent,
-        systemId,
-        actorName: spent.aggregateSessionLock.origin.actorName,
-      }).pipe(Effect.provide(AggregateProjectionReposLive), Effect.result);
+    if (spent.kind === 'aggregateActor') {
+      const { actorName, actorVersion } = spent.aggregateSessionLock.origin;
+      const { aggregateName, aggregateVersion } = spent;
+      const allowed = yield* getEmittingSystemSpec({
+        aggregateName,
+        aggregateVersion,
+      }).pipe(
+        Effect.flatMap(spec =>
+          requireRegisteredSessionAccess({
+            session: { ...spent, systemId, actorName, actorVersion },
+            spec,
+          }),
+        ),
+        Effect.result,
+      );
       if (Result.isFailure(allowed)) {
         return Response.json(
           { message: 'Failed to admit WebSocket connection' },

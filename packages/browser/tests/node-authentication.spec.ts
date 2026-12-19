@@ -16,6 +16,55 @@ describe('Node authentication deadlines', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
+  /*
+   * 1. Fail one credential source while two Actor replies are still pending.
+   * 2. Deliver denial before success and drain the old verification.
+   * 3. Verify the remaining provider can serve a new round.
+   */
+  it.effect(
+    'ends the current attempt as soon as a bound Actor denies access',
+    () =>
+      Effect.promise(async () => {
+        // 1 — Only the verifier can report Actor denial.
+        const denied = makeZerospinError('session-access-revoked');
+        const refusal = Promise.withResolvers<void>();
+        const success = Promise.withResolvers<void>();
+        const authentication = makeNodeAuthentication({
+          identity: 'account',
+          verify: async (token: string) => {
+            if (token === 'deny') {
+              await refusal.promise;
+              return { status: 'denied' as const, error: denied };
+            }
+            await success.promise;
+            return {
+              status: 'verified' as const,
+              value: { identity: 'account' },
+            };
+          },
+        });
+        authentication.register({}, async () => {
+          throw makeZerospinError('node-credentials-unavailable');
+        });
+        const remove = authentication.register({}, async () => 'deny');
+        authentication.register({}, async () => 'allow');
+        const result = authentication.authenticate().catch(error => error);
+        await vi.advanceTimersByTimeAsync(0);
+        // 2 — The earlier error and later success cannot mask the denial.
+        refusal.resolve();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(await result).toBe(denied);
+        success.resolve();
+        await vi.advanceTimersByTimeAsync(0);
+
+        // 3 — The old response cannot satisfy a new attempt.
+        remove();
+        await expect(authentication.authenticate()).resolves.toMatchObject({
+          identity: 'account',
+        });
+      }),
+  );
+
   it.effect('retires frozen credentials without duplicating pending work', () =>
     Effect.promise(async () => {
       const credentials = Promise.withResolvers<string>();

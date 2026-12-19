@@ -42,6 +42,8 @@ export class AggregateBrowserSessionApi extends RpcTarget {
     'push' | 'resume' | 'pushProgram' | 'resumeProgram'
   >;
   #deliveryGeneration = 0;
+  #beforeDetach: ((lostPort: boolean) => Promise<void>) | undefined;
+  #disposal: Promise<void> | undefined;
   #signOutNotification:
     | ((state: IAggregateNodeState) => Promise<void>)
     | undefined;
@@ -56,11 +58,13 @@ export class AggregateBrowserSessionApi extends RpcTarget {
       'push' | 'resume' | 'pushProgram' | 'resumeProgram'
     >,
     attachment: ReturnType<typeof makeNodeAttachment>,
+    beforeDetach?: (lostPort: boolean) => Promise<void>,
   ) {
     super();
     this.#node = node;
     this.#synchronization = synchronization;
     this.#attachment = attachment;
+    this.#beforeDetach = beforeDetach;
     attachment.own(() => this.#subscription.dispose());
   }
 
@@ -198,7 +202,21 @@ export class AggregateBrowserSessionApi extends RpcTarget {
   }
 
   async dispose() {
-    return BrowserRpc.run(dispose({ dispose: () => this[Symbol.dispose]() }));
+    return this.#close(false);
+  }
+
+  #close(lostPort: boolean) {
+    return (this.#disposal ??= BrowserRpc.run(
+      dispose({
+        dispose: async () => {
+          try {
+            await this.#beforeDetach?.(lostPort);
+          } finally {
+            this.#attachment.dispose();
+          }
+        },
+      }),
+    ));
   }
 
   ownAttachment(release: () => void) {
@@ -234,7 +252,8 @@ export class AggregateBrowserSessionApi extends RpcTarget {
   }
 
   [Symbol.dispose]() {
-    this.#attachment.dispose();
+    if (!this.#beforeDetach) this.#attachment.dispose();
+    else void this.#close(true).catch(() => undefined);
   }
 }
 export type IAggregateBrowserSessionApi = Pick<

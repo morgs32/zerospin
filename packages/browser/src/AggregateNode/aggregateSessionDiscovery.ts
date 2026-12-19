@@ -1,217 +1,399 @@
 import type { IDevelopmentHistory } from '@zerospin/core/Node/DevelopmentHistorySchema';
-import { hashNodeValue, sessionKey } from '@zerospin/core/Node/sessionKey';
-import { makeZerospinError } from '@zerospin/error';
+import { sessionKey } from '@zerospin/core/Node/sessionKey';
+import { makeZerospinError, mapParseError } from '@zerospin/error';
+import * as Effect from 'effect/Effect';
+import * as Schema from 'effect/Schema';
 
 import { assertSelectedRevision, readUserSelection } from '../connectedUser.ts';
 import {
   discoveryTransaction,
   readDiscoveryValue,
 } from '../Node/makeDiscoveryTransaction.ts';
+import { makeNodeNamespaceLease } from '../Node/makeNodeNamespaceLease.ts';
 import { makeAggregateNodeNamespace } from '../Node/nodeStorageNamespaces.ts';
 import { recreateNodeStorage } from '../Node/recreateNodeStorage.ts';
-import {
-  makeSessionDiscovery,
-  readGrantState,
-} from '../Node/sessionDiscovery.ts';
+import { makeSessionDiscovery } from '../Node/sessionDiscovery.ts';
 
 import {
   makeAggregateSharedWorkerRoutingKey,
   type IAggregateNodeRequest,
 } from './aggregateNodeRequest.ts';
 import {
-  clearAggregateJournals,
-  grantRetirementChannel,
+  AggregateStorageKey,
+  clearRetiredAggregateJournals,
+  retiredJournalKey,
+  retirementChannel,
 } from './clearAggregateJournals.ts';
 import { makeAggregateNodeDefinition } from './makeAggregateNodeDefinition.ts';
 
 const discovery = makeSessionDiscovery('aggregates');
+// Cleanup needs ownership even if the stored development history cannot be read.
+const DiscoveryOwner = Schema.Struct({
+  reference: Schema.String,
+  claims: Schema.Struct({ userId: Schema.String }),
+});
+const Storage = Schema.Struct({
+  generation: Schema.Int,
+  producerGeneration: Schema.Int,
+  pending: Schema.optionalKey(
+    Schema.Struct({
+      keys: Schema.Array(AggregateStorageKey),
+      applicationFiles: Schema.Boolean,
+    }),
+  ),
+});
 
-// A grant can cover multiple definitions, claims and release versions.
-function grantScope(
-  request: IAggregateNodeRequest,
-  aggregateId: string,
-  userId: unknown,
+export interface IAggregateStorageScope {
+  apiUrl: string;
+  systemName: string;
+  aggregateName: string;
+  aggregateVersion: number;
+  aggregateId: string;
+  actorName: string;
+  actorVersion: number;
+  sessionName: string;
+  userId: string;
+  storageGeneration: number;
+}
+export type IAggregateAccessCleanup = (
+  scope: IAggregateStorageScope,
+) => Promise<void>;
+
+// Once the attachment joins shared recovery or synchronization, only that
+// operation may retire storage for its Actor decision.
+export interface IAggregateOpening {
+  scope: string;
+  producerGeneration: number | undefined;
+}
+
+interface ISubject {
+  request: IAggregateNodeRequest;
+  aggregateId: string;
+  revision: number;
+  userId: string;
+  storageGeneration: number;
+}
+
+// The routing key includes the endpoint, System, release, Actor, lock, session and Aggregate ID.
+// This local counter fences old browser work. It says nothing about current access.
+export function aggregateStorageLock(reference: string, userId: string) {
+  return `zerospin:aggregate-storage:${reference}:${userId}`;
+}
+
+async function readStorage(
+  tx: IDBTransaction,
+  scope: string,
+): Promise<typeof Storage.Type> {
+  const value = await readDiscoveryValue(tx.objectStore('user'), scope);
+  return value === undefined
+    ? { generation: 0, producerGeneration: 0 }
+    : Effect.runSync(
+        Schema.decodeUnknownEffect(Storage)(value).pipe(
+          mapParseError({
+            code: 'node-discovery-incomplete',
+            prefix: 'Invalid Aggregate storage state',
+          }),
+        ),
+      );
+}
+
+async function assertStorage(
+  tx: IDBTransaction,
+  scope: string,
+  generation: number,
 ) {
-  const { apiUrl, systemName, aggregateName, lock } = request;
-  if (lock.origin.kind !== 'actor') {
-    throw makeZerospinError('session-actor-mismatch');
+  const current = await readStorage(tx, scope);
+  if (current.generation !== generation || current.pending) {
+    throw makeZerospinError('node-authentication-cancelled');
   }
-  return hashNodeValue({
+  return current;
+}
+
+async function unlinkAggregateNodes(
+  tx: IDBTransaction,
+  reference: string,
+  userId: string,
+  generation: number,
+) {
+  const references = tx.objectStore('references');
+  const store = tx.objectStore('aggregates');
+  const keys: string[] = [];
+  await new Promise<void>((resolve, reject) => {
+    const cursor = store.openCursor();
+    cursor.onerror = () => reject(cursor.error);
+    cursor.onsuccess = () => {
+      const row = cursor.result;
+      if (!row) return resolve();
+      const decoded = Schema.decodeUnknownOption(DiscoveryOwner)(row.value);
+      if (
+        decoded._tag === 'Some' &&
+        decoded.value.reference === reference &&
+        decoded.value.claims.userId === userId
+      ) {
+        if (!Schema.is(AggregateStorageKey)(row.primaryKey)) {
+          reject(makeZerospinError('node-discovery-incomplete'));
+          return;
+        }
+        keys.push(row.primaryKey);
+        tx.objectStore('user').put(
+          generation,
+          retiredJournalKey(row.primaryKey),
+        );
+        row.delete();
+      }
+      row.continue();
+    };
+  });
+  const published = await readDiscoveryValue(references, reference);
+  if (typeof published === 'string' && keys.includes(published)) {
+    references.delete(reference);
+  }
+  return keys;
+}
+
+/*
+ * Mark denial before draining handles. A crash leaves the exact cleanup pending.
+ * 1. Unlink offline discovery and advance the local generation together.
+ * 2. Evict the old attachments, including other SharedWorker builds.
+ * 3. Delete the databases and application files before allowing a new open.
+ */
+async function cleanStorage(
+  subject: ISubject,
+  reference: string,
+  cleanup: IAggregateAccessCleanup | undefined,
+  checkedProducerGeneration?: number,
+  isCurrent?: () => boolean,
+) {
+  const { request, aggregateId, revision, userId, storageGeneration } = subject;
+  const {
     apiUrl,
     systemName,
     aggregateName,
-    aggregateId,
-    actorName: lock.origin.actorName,
-    userId,
-  });
-}
-
-/** Discard only the old Actor's Node databases, including its local development histories. */
-async function removeStorage(key: string) {
-  const namespace = makeAggregateNodeNamespace(key);
-  await navigator.locks.request(namespace + ':lifetime', async () => {
-    for (const { name } of await indexedDB.databases()) {
-      if (name === namespace || name?.startsWith(namespace + '/history/')) {
-        await recreateNodeStorage(name, () => {});
-      }
-    }
-  });
-}
-
-interface IGrantSubject {
-  request: IAggregateNodeRequest;
-  aggregateId: string;
-  userId: string;
-  revision: number;
-}
-
-export const aggregateSessionDiscovery = {
-  check: discovery.check,
-  resolveDatabase: discovery.resolveDatabase,
-  /** Fence ticket and credential responses against newer decisions from another tab. */
-  async grantVersion({ request, aggregateId, userId }: IGrantSubject) {
-    const scope = await grantScope(request, aggregateId, userId);
-    return discoveryTransaction(
-      ['user'],
-      'readonly',
-      async tx => (await readGrantState(tx, scope)).version,
-    );
-  },
-  async observeGrant(
-    props: IGrantSubject &
-      (
-        | {
-            expectedVersion: number;
-            grant?: {
-              grantId: string;
-              key: string;
-              claims: Readonly<Record<string, unknown>>;
-            };
-          }
-        | { revokedGrantId: string }
-      ),
-  ) {
-    const { request, aggregateId, userId, revision, ...decision } = props;
-    const grant = 'grant' in decision ? decision.grant : undefined;
-    const grantId = grant?.grantId;
-    const revokedGrantId =
-      'revokedGrantId' in decision ? decision.revokedGrantId : undefined;
-    const scope = await grantScope(request, aggregateId, userId);
-    const reference =
-      grant &&
-      (await makeAggregateSharedWorkerRoutingKey(request, aggregateId));
-    const affected = await discoveryTransaction(
+    aggregateVersion,
+    sessionName,
+    lock,
+  } = request;
+  const { origin } = lock;
+  if (origin.kind !== 'actor') {
+    throw makeZerospinError('session-actor-mismatch');
+  }
+  const scope = aggregateStorageLock(reference, userId);
+  await navigator.locks.request(scope, async () => {
+    // 1 — Only the checked user and storage generation can lose offline access.
+    const state = await discoveryTransaction(
       ['user', 'aggregates', 'references'],
       'readwrite',
       async tx => {
+        if (isCurrent && !isCurrent()) return;
         const selected = await readUserSelection(tx);
         assertSelectedRevision(selected, revision);
         if (selected.userId !== userId) {
           throw makeZerospinError('node-authentication-identity-mismatch');
         }
-        const current = await readGrantState(tx, scope);
-        if (
-          'expectedVersion' in decision &&
-          current.version !== decision.expectedVersion &&
-          grantId !== current.grantId
-        ) {
-          if (grantId === undefined) return [];
-          throw makeZerospinError('session-grant-changed');
+        const current = await readStorage(tx, scope);
+        if (current.generation !== storageGeneration) {
+          if (checkedProducerGeneration !== undefined) return;
+          throw makeZerospinError('node-authentication-cancelled');
         }
-        if (
-          revokedGrantId === undefined
-            ? grantId !== current.grantId || grantId === undefined
-            : current.grantId === revokedGrantId
-        ) {
-          tx.objectStore('user').put(
-            {
-              version: current.version + 1,
-              ...(grantId === undefined ? {} : { grantId }),
-            },
-            scope,
-          );
+        if (checkedProducerGeneration === undefined) return current;
+        // Producer replacement also writes 'user'. This transaction holds the
+        // checked generation through the cursor scan and the unlink commit.
+        if (current.producerGeneration !== checkedProducerGeneration) return;
+        if (current.pending) return current;
+        const keys = await unlinkAggregateNodes(
+          tx,
+          reference,
+          userId,
+          storageGeneration,
+        );
+        // Roll back the cursor writes if the requesting attachment was cancelled.
+        if (isCurrent && !isCurrent()) {
+          throw makeZerospinError('node-authentication-cancelled');
         }
-        const store = tx.objectStore('aggregates');
-        const references = tx.objectStore('references');
-        const tombstone = (id: string) => ({
-          retired: true,
-          cleanupPending: true,
-          grantScope: scope,
-          grantId: id,
-        });
-        // Index the Node before any snapshot can reach disk. Only remember publishes offline access.
-        if (
-          grant &&
-          (await readDiscoveryValue(store, grant.key)) === undefined
-        ) {
-          store.put(
-            { reference, claims: grant.claims, grantScope: scope, grantId },
-            grant.key,
-          );
-        }
-        const retire: string[] = [];
-        await new Promise<void>((resolve, reject) => {
-          const cursor = store.openCursor();
-          cursor.onerror = () => reject(cursor.error);
-          cursor.onsuccess = () => {
-            const row = cursor.result;
-            if (!row) return resolve();
-            const entry = row.value;
-            if (
-              entry.grantScope === scope &&
-              entry.retired &&
-              grantId !== undefined &&
-              entry.grantId === grantId
-            ) {
-              reject(makeZerospinError('session-access-revoked'));
-              return;
-            }
-            if (
-              entry.grantScope === scope &&
-              (revokedGrantId === undefined
-                ? entry.grantId !== grantId
-                : entry.grantId === revokedGrantId) &&
-              typeof row.primaryKey === 'string'
-            ) {
-              const key = row.primaryKey;
-              if (entry.retired) {
-                if (entry.cleanupPending) retire.push(key);
-                row.continue();
-                return;
-              }
-              retire.push(key);
-              const lookup = references.get(entry.reference);
-              lookup.onsuccess = () => {
-                if (lookup.result === key) references.delete(entry.reference);
-              };
-              // A previously issued ticket racing removal cannot restore this cached identity.
-              row.update(tombstone(entry.grantId));
-            }
-            row.continue();
-          };
-        });
-        return retire;
+        const next = {
+          generation: storageGeneration + 1,
+          producerGeneration: 0,
+          pending: { keys, applicationFiles: cleanup !== undefined },
+        };
+        tx.objectStore('user').put(next, scope);
+        return next;
       },
     );
-    if (affected.length === 0) return;
-    const channel = new BroadcastChannel(grantRetirementChannel);
-    channel.postMessage(affected);
+    if (!state?.pending) return;
+    const { keys, applicationFiles } = state.pending;
+    const generation = state.generation - 1;
+
+    // 2 — Each tab can clear only the retired generation of its Window journal.
+    const channel = new BroadcastChannel(retirementChannel);
+    channel.postMessage({ keys, generation });
     channel.close();
-    clearAggregateJournals(affected);
-    await Promise.all(affected.map(removeStorage));
-    // A crash or blocked deletion leaves the tombstone pending for the next observation.
-    await discoveryTransaction(['aggregates'], 'readwrite', async tx => {
-      const store = tx.objectStore('aggregates');
-      for (const key of affected) {
-        const lookup = store.get(key);
-        lookup.onsuccess = () => {
-          const entry = lookup.result;
-          if (entry?.retired && entry.cleanupPending) {
-            store.put({ ...entry, cleanupPending: false }, key);
-          }
-        };
+
+    // 3 — Wait for SQLite handles to close. The scope lock also excludes application writes.
+    const namespaces = keys.map(makeAggregateNodeNamespace);
+    const leases = namespaces.map(makeNodeNamespaceLease);
+    try {
+      await Promise.all(leases.map(lease => lease.ready));
+      for (const { name } of await indexedDB.databases()) {
+        if (
+          name &&
+          namespaces.some(
+            namespace =>
+              name === namespace || name.startsWith(namespace + '/history/'),
+          )
+        ) {
+          await recreateNodeStorage(name, () => {});
+        }
       }
+      if (applicationFiles && !cleanup) {
+        throw makeZerospinError({
+          code: 'node-discovery-incomplete',
+          message:
+            'Cannot finish Aggregate cleanup without onAggregateAccessDenied',
+        });
+      }
+      if (applicationFiles) {
+        await cleanup?.({
+          apiUrl,
+          systemName,
+          aggregateName,
+          aggregateVersion,
+          aggregateId,
+          sessionName,
+          actorName: origin.actorName,
+          actorVersion: origin.actorVersion,
+          userId,
+          storageGeneration: generation,
+        });
+      }
+    } finally {
+      await Promise.all(leases.map(lease => lease.close()));
+    }
+    await discoveryTransaction(['user'], 'readwrite', async tx => {
+      tx.objectStore('user').put(
+        {
+          generation: state.generation,
+          producerGeneration: state.producerGeneration,
+        },
+        scope,
+      );
     });
+  });
+}
+
+export const aggregateSessionDiscovery = {
+  check: discovery.check,
+  // Publish synchronously under the same transaction that checks retirement.
+  // A notice may have arrived before the first view finished hashing its identity.
+  publish(
+    scope: string,
+    revision: number,
+    generation: number,
+    deliver: () => void,
+  ) {
+    return discoveryTransaction(['user'], 'readonly', async tx => {
+      assertSelectedRevision(await readUserSelection(tx), revision);
+      await assertStorage(tx, scope, generation);
+      deliver();
+    });
+  },
+  resolveDatabase: discovery.resolveDatabase,
+  generation(reference: string, userId: string) {
+    return discoveryTransaction(['user'], 'readonly', async tx => {
+      const [state] = await Promise.all([
+        readStorage(tx, aggregateStorageLock(reference, userId)),
+        clearRetiredAggregateJournals(tx),
+      ]);
+      return state.generation;
+    });
+  },
+  producerGeneration(scope: string) {
+    return discoveryTransaction(
+      ['user'],
+      'readonly',
+      async tx => (await readStorage(tx, scope)).producerGeneration,
+    );
+  },
+  advanceProducer(props: {
+    scope: string;
+    revision: number;
+    storageGeneration: number;
+  }) {
+    const { scope, revision, storageGeneration } = props;
+    return discoveryTransaction(['user'], 'readwrite', async tx => {
+      assertSelectedRevision(await readUserSelection(tx), revision);
+      const current = await assertStorage(tx, scope, storageGeneration);
+      tx.objectStore('user').put(
+        {
+          generation: storageGeneration,
+          producerGeneration: current.producerGeneration + 1,
+        },
+        scope,
+      );
+    });
+  },
+  async prepare(
+    subject: ISubject,
+    reference: string,
+    cleanup?: IAggregateAccessCleanup,
+  ): Promise<IAggregateOpening> {
+    const scope = aggregateStorageLock(reference, subject.userId);
+    const state = await discoveryTransaction(['user'], 'readonly', tx =>
+      readStorage(tx, scope),
+    );
+    if (state.generation !== subject.storageGeneration) {
+      throw makeZerospinError('node-authentication-cancelled');
+    }
+    if (state.pending) await cleanStorage(subject, reference, cleanup);
+    return { scope, producerGeneration: state.producerGeneration };
+  },
+  deny(
+    subject: ISubject,
+    reference: string,
+    checkedProducerGeneration: number,
+    cleanup?: IAggregateAccessCleanup,
+    isCurrent?: () => boolean,
+  ) {
+    return cleanStorage(
+      subject,
+      reference,
+      cleanup,
+      checkedProducerGeneration,
+      isCurrent,
+    );
+  },
+  // A tab can disappear between installing the snapshot and publishing offline discovery.
+  reserve(
+    subject: ISubject,
+    reference: string,
+    key: string,
+    claims: Readonly<Record<string, unknown>>,
+  ) {
+    return discoveryTransaction(
+      ['user', 'aggregates'],
+      'readwrite',
+      async tx => {
+        const selected = await readUserSelection(tx);
+        assertSelectedRevision(selected, subject.revision);
+        if (
+          selected.userId !== subject.userId ||
+          claims.userId !== subject.userId
+        ) {
+          throw makeZerospinError('node-authentication-identity-mismatch');
+        }
+        await assertStorage(
+          tx,
+          aggregateStorageLock(reference, subject.userId),
+          subject.storageGeneration,
+        );
+        const store = tx.objectStore('aggregates');
+        if ((await readDiscoveryValue(store, key)) === undefined) {
+          store.put(
+            { reference, claims, storageGeneration: subject.storageGeneration },
+            key,
+          );
+        }
+      },
+    );
   },
   async find(
     request: IAggregateNodeRequest,
@@ -228,27 +410,30 @@ export const aggregateSessionDiscovery = {
     claims: Readonly<Record<string, unknown>>,
     aggregateId: string,
     revision: number,
+    storageGeneration: number,
     proof?: IDevelopmentHistory,
-    grantId?: string,
   ) {
     const definition = await makeAggregateNodeDefinition(
       request,
       claims,
       aggregateId,
-      grantId,
     );
+    const reference = await makeAggregateSharedWorkerRoutingKey(
+      request,
+      aggregateId,
+    );
+    if (typeof claims.userId !== 'string') {
+      throw makeZerospinError('node-authentication-identity-mismatch');
+    }
+    const scope = aggregateStorageLock(reference, claims.userId);
     await discovery.remember(
-      await makeAggregateSharedWorkerRoutingKey(request, aggregateId),
+      reference,
       await sessionKey(definition.identity),
       claims,
       revision,
       proof,
-      grantId === undefined
-        ? undefined
-        : {
-            grantId,
-            grantScope: await grantScope(request, aggregateId, claims.userId),
-          },
+      async tx =>
+        (await assertStorage(tx, scope, storageGeneration)).generation,
     );
   },
 };

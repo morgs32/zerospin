@@ -1,6 +1,7 @@
 import { expect, it } from '@effect/vitest';
 import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
 import { makeAggregateActorRelease } from '@zerospin/core/aggregateActor/make/makeAggregateActorRelease/makeAggregateActorRelease';
+import { SessionAccessDenied } from '@zerospin/core/aggregateActor/SessionAccessDenied';
 import { updateAggregateActorRelease } from '@zerospin/core/aggregateActor/updateAggregateActorRelease';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
@@ -19,7 +20,7 @@ const organizationV1 = makeAggregateRelease(
     version: 1,
     actors: {},
     api: {
-      mailboxAccessSince: {
+      canAccessMailbox: {
         input: Schema.Struct({
           mailboxId: Schema.String,
           userId: Schema.String,
@@ -27,7 +28,7 @@ const organizationV1 = makeAggregateRelease(
         execute: (_db, { mailboxId, userId }) => {
           reads.push(mailboxId, userId);
           if (userId === 'offline') return Effect.fail('unreachable');
-          return Effect.succeed(userId === 'bob' ? new Date(42) : null);
+          return Effect.succeed(userId === 'bob');
         },
       },
     },
@@ -55,18 +56,18 @@ const webV1 = makeAggregateActorRelease(
           aggregateApis: { directory },
         } = props;
         const api = directory('team');
-        assert<Equals<keyof typeof api, 'mailboxAccessSince'>>();
+        assert<Equals<keyof typeof api, 'canAccessMailbox'>>();
         assert<
           Equals<
-            Parameters<typeof api.mailboxAccessSince>[0],
+            Parameters<typeof api.canAccessMailbox>[0],
             { readonly mailboxId: string; readonly userId: string }
           >
         >();
-        const read = api.mailboxAccessSince({ mailboxId: aggregateId, userId });
-        if (userId === 'local') return new Date(1);
-        const since = yield* read;
-        assert<Equals<typeof since, Date | null>>();
-        return since;
+        const read = api.canAccessMailbox({ mailboxId: aggregateId, userId });
+        if (userId === 'local') return;
+        const allowed = yield* read;
+        assert<Equals<typeof allowed, boolean>>();
+        if (!allowed) return yield* new SessionAccessDenied();
       }),
     },
   },
@@ -81,7 +82,7 @@ it('inherits callback bindings only when the Actor keeps its check', () => {
     sessionAccess: {
       check: ({ aggregateApis }) => {
         assert<Equals<keyof typeof aggregateApis, never>>();
-        return Effect.succeed(null);
+        return Effect.void;
       },
     },
   });

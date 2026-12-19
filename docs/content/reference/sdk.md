@@ -57,8 +57,11 @@ Call each Zerospin `make*` declaration constructor directly with its configurati
 Authenticate credentials with `authentication.credentialsSchema` and `authenticate`. Both Actor families return verified `userId`. An Aggregate Actor also receives the requested `aggregateId` and returns that same value after checking access. Declare additional fields in `authentication.claimsSchema`. The resolved `actor.claimsSchema` includes all fields. Connected session definitions that use only the built-in fields omit `claimsSchema`. For extra fields, share their declaration with the Actor and extend `aggregateActorClaimsSchema` or `serviceActorClaimsSchema` from `@zerospin/sdk/browser` to decode the complete claims in the browser.
 
 An Aggregate Actor's optional [`sessionAccess`](/handbook/actors-and-authorization#check-ongoing-aggregate-access)
-requires `check({ db, aggregateId, userId, aggregateApis })`. Its Effect
-yields `Date | null`. Declare named Aggregate releases in `aggregateApis`
+requires `check({ db, aggregateId, userId, aggregateApis })` returning
+`Effect<void, SessionAccessDenied | IAnyError>`. Succeed to allow the operation.
+Yield `new SessionAccessDenied()` from `@zerospin/sdk` for a definitive denial.
+Other failures withhold the operation for retry.
+Declare named Aggregate releases in `aggregateApis`
 on that same object to infer their read methods, inputs and results.
 `updateAggregateActorRelease` inherits an omitted `sessionAccess`.
 

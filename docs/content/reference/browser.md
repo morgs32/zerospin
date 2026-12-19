@@ -66,10 +66,9 @@ Aggregate and service staging return synchronous `IResult` values. Declared refu
 Connected commands already retained by the Node, and original commands successfully
 written to the browser journal, survive an ordinary document reload into a
 supported runtime with the same exact authored binding and authenticated
-identity. [Protected Aggregate sessions](/handbook/actors-and-authorization#check-ongoing-aggregate-access)
-also require the same `grantId`. Recovery belongs to the
-session; it requires no HTTP service worker, Vite plugin, or application shutdown
-protocol. Browser journal writes remain best effort, so in-memory staging success
+identity until this browser observes [Actor denial](/handbook/actors-and-authorization#handle-revocation-and-outages).
+The connected session recovers work without an HTTP service worker, Vite plugin
+or application shutdown protocol. Browser journal writes remain best effort, so in-memory staging success
 alone does not prove a persistent browser write succeeded. Unsaved form fields
 and unfinished uploads remain the application's responsibility.
 
@@ -191,6 +190,45 @@ Supply a `layer` there when its checked replay needs application services. The
 tab's constructor receives its own application `layer` and the executable
 `?sharedworker&url` import; the domain definition contains neither. See
 [the Tic Tac Toe worker](https://github.com/morgs32/zerospin/blob/main/examples/tic-tac-toe/src/game.node.worker.ts).
+
+### Remove application files after Actor denial
+
+Register `onAggregateAccessDenied` in the connected Aggregate's SharedWorker.
+For example, a mailbox with separate mail and settings Actors can put the
+following callback in the mail entrypoint. Here `files.removeMailbox` deletes
+the matching IndexedDB records in one transaction and tolerates a retry.
+
+```ts
+makeSharedWorker({
+  sqliteWasmUrl,
+  sessionDefinition: mailSession,
+  async onAggregateAccessDenied({ userId, aggregateId }) {
+    await files.removeMailbox({ userId, mailboxId: aggregateId });
+  },
+});
+```
+
+The callback receives `apiUrl`, `systemName`, `aggregateName`, `aggregateVersion`,
+`aggregateId`, `actorName`, `actorVersion`, `sessionName`, `userId` and the retired
+local `storageGeneration`. Keep the callback scoped to that selection. A
+settings denial must leave ordinary mail and its files available.
+
+Capture a writer from the initialized connected Aggregate session **before**
+starting an upload. Keep network I/O outside the writer. A late callback cannot
+enter the write after disposal, a user switch, retirement or replacement of the
+Node's producer. Let the returned promise settle only after the local transaction
+commits.
+
+```ts
+const write = session.getLocalStorageWriter();
+const result = await upload(file);
+await write(() => files.recordUpload(result));
+```
+
+The writer shares a Web Lock with [local cleanup](/handbook/session-hosts#retire-a-denied-aggregate-node).
+Cleanup waits for writes that have already started. Production repair also
+waits for them before replacing the producer. Only writes made through this
+API have that ordering guarantee.
 
 ## Diagnose SharedWorker startup
 
@@ -401,6 +439,12 @@ Applications acquire no connected `reset()` API. See
 [recovery behavior](/handbook/failures-and-recovery#connected-session-recovery).
 
 ### Connected browser storage upgrades
+
+The current-access release changes Aggregate discovery records and tab journal
+keys, including for Actors without a session access check. Finish pending
+work with the previous runtime before switching. Start the new runtime in a
+fresh development profile. It does not convert those records or clear the
+old profile automatically.
 
 Connected Aggregate and Service Nodes keep the original commands, producer identity,
 admission position and retained outcomes in SQLite. A resource table is a local

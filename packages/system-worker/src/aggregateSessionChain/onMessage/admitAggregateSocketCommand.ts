@@ -4,7 +4,6 @@ import { isActorSocketAccessReason } from '@zerospin/core/Node/ActorSocketReadin
 import { makeZerospinError } from '@zerospin/error';
 import { emptyTelemetryBatch, encodeRpcExit, makeFn } from '@zerospin/logger';
 import * as Effect from 'effect/Effect';
-import { isEqual } from 'es-toolkit';
 import type { Connection } from 'partyserver';
 
 import type { IAggregateProjectionKey } from '../../aggregateProjection/resolveAggregateProjectionView.js';
@@ -28,6 +27,7 @@ export const admitAggregateSocketCommand = makeFn(
   connection: Connection<IAggregateSessionConnectionState>;
   admission: Extract<IAggregateSessionConnectionState, { phase: 'live' }>;
   capabilities: IAggregateConnectionCapabilities;
+  isCurrent: () => boolean;
   command: Extract<
     IAggregateSocketClientMessage,
     { type: 'pushAggregateCommand' }
@@ -35,7 +35,8 @@ export const admitAggregateSocketCommand = makeFn(
   db: IDb;
   key: Extract<IAggregateProjectionKey, { actorName: string }>;
 }) {
-  const { connection, admission, command, capabilities, db, key } = props;
+  const { connection, admission, command, capabilities, db, key, isCurrent } =
+    props;
   yield* Effect.uninterruptibleMask(restore =>
     Effect.gen(function* () {
       // 1 — Check and claim in one turn before any competing message can enter.
@@ -43,9 +44,8 @@ export const admitAggregateSocketCommand = makeFn(
         const current = connection.state;
         if (
           current?.phase !== 'live' ||
-          !isEqual(current, admission) ||
-          current.admissionPushIndex !== null ||
-          connection.readyState !== 1
+          !isCurrent() ||
+          current.admissionPushIndex !== null
         ) {
           return false;
         }
@@ -55,6 +55,7 @@ export const admitAggregateSocketCommand = makeFn(
         });
         return true;
       });
+      if (!isCurrent()) return;
       if (!claimed) {
         disposeConnection({
           db,
@@ -80,6 +81,13 @@ export const admitAggregateSocketCommand = makeFn(
 
         // 3 — The reply acknowledges admission. Execution may still be pending.
         const settled = yield* encodeRpcExit(exit, emptyTelemetryBatch());
+        if (
+          !isCurrent() ||
+          connection.state?.phase !== 'live' ||
+          connection.state.admissionPushIndex !== command.pushIndex
+        ) {
+          return;
+        }
         // Access outages must leave the original staged command retryable.
         if (
           settled.result._tag === 'Failure' &&
@@ -110,6 +118,7 @@ export const admitAggregateSocketCommand = makeFn(
           Effect.sync(() => {
             const current = connection.state;
             if (
+              isCurrent() &&
               current?.phase === 'live' &&
               current.admissionPushIndex === command.pushIndex
             ) {

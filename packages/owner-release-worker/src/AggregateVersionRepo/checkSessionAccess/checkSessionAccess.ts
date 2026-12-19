@@ -1,4 +1,6 @@
+import type { IDb } from '@zerospin/core/drizzle/types';
 import { makeZerospinError } from '@zerospin/error';
+import { readAggregateMaterializationHead } from '@zerospin/system-worker/AggregateVersionRepo/readAggregateMaterializationHead';
 import * as Effect from 'effect/Effect';
 
 import { catchupMaterialization } from '../catchupMaterialization/catchupMaterialization.js';
@@ -23,11 +25,13 @@ export const checkSessionAccess = Effect.fn(
   'AggregateVersionRepo.checkSessionAccess',
 )(function* (
   props: IMaterialization & {
+    db: IDb;
     subject: { actorName: string; userId: string };
     evaluate: ReturnType<typeof makeSessionAccessCheck>;
   },
 ) {
-  const { repo, key, subject, evaluate } = props;
+  const { repo, db, key, subject, evaluate } = props;
   yield* prepareSessionAccess({ repo, key });
-  return yield* evaluate(subject);
+  const { aggregateIndex } = readAggregateMaterializationHead(db);
+  return (yield* evaluate(subject)) ? aggregateIndex : null;
 });

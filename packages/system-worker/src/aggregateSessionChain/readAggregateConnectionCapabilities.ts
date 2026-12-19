@@ -63,11 +63,6 @@ export const readAggregateConnectionCapabilities = Effect.fn(
       onExcessProperty: 'error',
     });
     if (
-      (actor.sessionAccess !== undefined) !==
-        (admission.grantId !== undefined) ||
-      (admission.phase === 'live' &&
-        (admission.grantId !== undefined) !==
-          (admission.deliveredThrough !== undefined)) ||
       claims.userId !== key.userId ||
       claims.aggregateId !== key.aggregateId
     ) {

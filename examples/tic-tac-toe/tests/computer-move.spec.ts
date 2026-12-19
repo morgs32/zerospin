@@ -7,7 +7,10 @@ import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import { encodeRowAsResource } from '@zerospin/core/models/encodeRowAsResource';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { replayAggregateCommandTx } from '@zerospin/core/sessionExecution/replayAggregateCommandTx';
-import { executeHarnessCommand } from '@zerospin/core/testing/systemHarness/executeHarnessCommand';
+import {
+  executeHarnessCommand,
+  resolveHarnessPrincipal,
+} from '@zerospin/core/testing/systemHarness/executeHarnessCommand';
 import { makeSystemHarness } from '@zerospin/core/testing/systemHarness/makeSystemHarness';
 import { NanoIdFactory } from '@zerospin/core/utils/NanoIdFactory';
 import { CuidFactory } from '@zerospin/shapes';
@@ -509,16 +512,18 @@ describe('Tic-Tac-Toe board and computer move', () => {
           ['gam_one', 'X........', 0],
           ['gam_one', 'X........', 9],
         ] as const) {
+          const invalid = {
+            ...command,
+            payload: { id, board, square, requestFailure: null },
+          };
+          const principal = yield* resolveHarnessPrincipal({
+            system,
+            store,
+            framework: true,
+            command: invalid,
+          });
           const refused = yield* Effect.exit(
-            executeHarnessCommand({
-              system,
-              store,
-              framework: true,
-              command: {
-                ...command,
-                payload: { id, board, square, requestFailure: null },
-              },
-            }).pipe(
+            executeHarnessCommand({ store, principal, command: invalid }).pipe(
               Effect.updateContext<never, unknown>(() =>
                 Context.makeUnsafe<unknown>(new Map()),
               ),
@@ -539,19 +544,25 @@ describe('Tic-Tac-Toe board and computer move', () => {
           board: 'X........',
           computerMoveFailure: 'Earlier request failed',
         });
-        const applied = yield* executeHarnessCommand({
+        const valid = {
+          ...command,
+          payload: {
+            id: 'gam_one',
+            board: 'X........',
+            square: 4,
+            requestFailure: null,
+          },
+        };
+        const principal = yield* resolveHarnessPrincipal({
           system,
           store,
           framework: true,
-          command: {
-            ...command,
-            payload: {
-              id: 'gam_one',
-              board: 'X........',
-              square: 4,
-              requestFailure: null,
-            },
-          },
+          command: valid,
+        });
+        const applied = yield* executeHarnessCommand({
+          store,
+          principal,
+          command: valid,
         }).pipe(
           Effect.updateContext<never, unknown>(() =>
             Context.makeUnsafe<unknown>(new Map()),

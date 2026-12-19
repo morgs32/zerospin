@@ -28,7 +28,6 @@ export const aggregateNodeNetwork = (
       nodeId: string,
       create: boolean,
       developmentHistoryId?: string,
-      expectedGrantId?: string,
     ) => {
       if (!isLocalNodeEndpoint(request.apiUrl)) {
         return Promise.resolve('not-local' as const);
@@ -64,7 +63,6 @@ export const aggregateNodeNetwork = (
           return yield* sessionApi.registerNode({
             nodeId,
             create,
-            ...(expectedGrantId === undefined ? {} : { expectedGrantId }),
             ...(developmentHistoryId === undefined
               ? {}
               : { developmentHistoryId }),
@@ -84,19 +82,19 @@ export const aggregateNodeNetwork = (
         throw error;
       });
     },
-    snapshot: async (nodeId: string | null, expectedGrantId?: string) => {
+    snapshot: async (nodeId: string) => {
       const snapshot = await runNodeNetwork(
         fetchAggregateSessionSnapshot({
           ...common,
           aggregateSessionLock: request.lock,
           nodeId,
-          ...(expectedGrantId === undefined ? {} : { expectedGrantId }),
+          expectedClaims: boundClaims,
         }).pipe(
-          // A newly authorized release may still be applying the grant's checkpoint.
+          // Wait for the Actor projection to reach its initial checkpoint.
           Effect.retry({
             times: 12,
             schedule: Schedule.spaced(250),
-            while: error => error.code === 'session-grant-snapshot-required',
+            while: error => error.code === 'actor-initializing',
           }),
         ),
         { endpoint: request.apiUrl, operation: 'getSnapshot' },
@@ -115,13 +113,14 @@ export const aggregateNodeNetwork = (
       }
       return snapshot;
     },
-    ticketProgram: () =>
+    ticketProgram: (expectedUserId?: string) =>
       nodeNetworkProgram(
         createAggregateSessionWebSocketTicketForAuthentication({
           ...request,
           authentication,
           aggregateSessionLock: request.lock,
           boundClaims,
+          expectedUserId,
         }),
         { endpoint: request.apiUrl, operation: 'createWebSocketTicket' },
       ),

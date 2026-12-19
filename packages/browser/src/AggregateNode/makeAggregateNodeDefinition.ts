@@ -7,7 +7,6 @@ export async function makeAggregateNodeDefinition(
   request: IAggregateNodeRequest,
   claims: Readonly<Record<string, unknown>>,
   aggregateId: string,
-  grantId?: string,
 ): Promise<IAggregateNodeDefinition> {
   const { lock, ...configuration } = request;
   if (claims.aggregateId !== aggregateId) {
@@ -22,7 +21,6 @@ export async function makeAggregateNodeDefinition(
   return {
     identity: {
       ...configuration,
-      ...(grantId === undefined ? {} : { grantId }),
       aggregateId,
       actorName: lock.origin.actorName,
       actorVersion: lock.origin.actorVersion,
