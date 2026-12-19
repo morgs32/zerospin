@@ -1844,6 +1844,7 @@ it('preserves hibernating attachments, prunes absent admissions atomically, and 
   ).toEqual([]);
 });
 
+// 1. Admit a socket. 2. Interrupt installation or teardown. 3. Verify lock cleanup.
 it('compensates interrupted installation and attempts every teardown action on real connections', async () => {
   for (const mode of [
     'interrupted',
@@ -1851,6 +1852,7 @@ it('compensates interrupted installation and attempts every teardown action on r
     'teardown',
     'deletion',
   ] as const) {
+    // 1. Use an admitted socket for each failure path.
     const response = await chain.fetch(`https://actor/socket?_pk=${mode}`, {
       headers,
     });
@@ -1873,6 +1875,7 @@ it('compensates interrupted installation and attempts every teardown action on r
         expect.fail('Expected admitted connection state');
       }
       const admission = connection.state;
+      // 2. Interrupt the selected step and let the remaining cleanup run.
       if (mode === 'interrupted' || mode === 'attachment') {
         db.delete(schema.connectionLocks)
           .where(eq(schema.connectionLocks.connectionId, mode))
@@ -1973,8 +1976,19 @@ it('compensates interrupted installation and attempts every teardown action on r
         } finally {
           db.run(sql`DROP TRIGGER reject_disposal`);
         }
-        disposeConnection({ db, connection, code: 4003 });
+        // A second disposal must reclaim the lock without sending on the closing socket.
+        using send = vi.spyOn(connection, 'send');
+        using close = vi.spyOn(connection, 'close');
+        disposeConnection({
+          db,
+          connection,
+          code: 4003,
+          message: { type: 'state-required', reason: 'server-failure' },
+        });
+        expect(send).not.toHaveBeenCalled();
+        expect(close).not.toHaveBeenCalled();
       }
+      // 3. No failure path leaves the connection authorized.
       expect(db.select().from(schema.connectionLocks).all()).toEqual([]);
     });
   }
