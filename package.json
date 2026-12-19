@@ -140,6 +140,12 @@
       ]
     },
     "targets": {
+      "test-storybooks": {
+        "dependsOn": [
+          { "target": "build-storybook", "projects": ["*"] }
+        ],
+        "command": "PORTLESS_PORT=443 PORTLESS_HTTPS=1 PORTLESS_WILDCARD=1 portless devtools.zerospin bun test tests/storybooks.spec.mjs"
+      },
       "test": {
         "executor": "nx:run-commands",
         "cache": true,

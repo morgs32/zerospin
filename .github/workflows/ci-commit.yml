@@ -137,8 +137,12 @@ jobs:
       - name: Prepare browser tests
         run: |
           echo "BUN_CHROME_PATH=$(command -v google-chrome)" >> "$GITHUB_ENV"
-          echo '127.0.0.1 list-system.zerospin.localhost tic-tac-toe.zerospin.localhost' | sudo tee -a /etc/hosts
+          echo '127.0.0.1 devtools.zerospin.localhost list-system.zerospin.localhost tic-tac-toe.zerospin.localhost' | sudo tee -a /etc/hosts
           pnpm exec portless proxy start --port 443 --https --wildcard
+      - name: Build Storybooks and test their interactions
+        env:
+          STORYBOOK_DISABLE_TELEMETRY: '1'
+        run: pnpm exec nx run zerospin:test-storybooks --parallel=2 --outputStyle=stream
       - run: pnpm exec nx run zerospin:test --outputStyle=stream
 
   swift:
@@ -154,7 +158,22 @@ jobs:
         with:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec nx run zerospin-swift:build
+      - name: Build Swift and package List System for iOS
+        run: |
+          pnpm exec nx run-many -p zerospin-swift @zerospin/list-system-example -t build package:ios
+          unzip -t examples/list-system/dist/zerospin-system.zip
+
+      - name: Build Zerospin for iOS Simulator
+        run: |
+          xcodebuild -project ios/Zerospin.xcodeproj -scheme Zerospin \
+            -destination 'generic/platform=iOS Simulator' \
+            -configuration Debug CODE_SIGNING_ALLOWED=NO build
+
+      - name: Build Tic-Tac-Toe and its UI tests for iOS Simulator
+        run: |
+          xcodebuild -project examples/tic-tac-toe/ios/TicTacToe.xcodeproj -scheme TicTacToe \
+            -destination 'generic/platform=iOS Simulator' \
+            -configuration Debug CODE_SIGNING_ALLOWED=NO build-for-testing
 
   publish-alpha:
     needs: [checks, tests, swift]

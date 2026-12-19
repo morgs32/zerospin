@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "PORTLESS_PORT=443 PORTLESS_HTTPS=1 PORTLESS_WILDCARD=1 portless",
     "dev:app": "vite dev",
+    "build": "vite build",
     "zerospin:dev": "node ../../scripts/prepare-example-signing-key.mjs && zerospin dev --port ${ZEROSPIN_PORT:-12003}",
     "ts": "tsc -p tsconfig.json --noEmit",
     "lint": "oxlint src --format stylish",

@@ -13,6 +13,13 @@ The full command runs the Node and workerd Vitest projects, List System's
 tagged Storybook stories, the Aggregate host check and the two-tab standalone
 sync check. Bun.WebView drives headless Chromium. A failed check fails the full run.
 
+CI also runs `pnpm nx run zerospin:test-storybooks --parallel=2`. Nx builds every
+project with a `build-storybook` task. The [interaction suite](storybooks.spec.mjs)
+opens each Devtools and Studio story tagged `play-fn` in a fresh Chromium view,
+using the built files at the Devtools Portless address. Stop the Devtools
+development server before running this check locally so the address is free.
+List System runs its tagged stories separately in the full test command.
+
 | Owner                                                              | Runtime coverage                                                                                                                                                                                   |
 | ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [Shopping](../examples/shopping/tests/)                            | Fourteen harness scenarios: cart/Product behavior, checkout/redemption, expiry, cancellation before delivery, capacity, payment uncertainty/decline, exact decision binding and reservation reuse. |

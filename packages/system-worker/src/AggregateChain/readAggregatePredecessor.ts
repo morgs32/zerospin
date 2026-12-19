@@ -6,7 +6,7 @@ import * as Schema from 'effect/Schema';
 
 import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 
-import { readAggregateEnrollment } from './enrollAggregateRelease.js';
+import { readAggregateEnrollment } from './readAggregateEnrollment.js';
 
 /** Read the predecessor and inclusive replay watermark captured for a rebuild at enrollment. */
 export const readAggregatePredecessor = Effect.fn(

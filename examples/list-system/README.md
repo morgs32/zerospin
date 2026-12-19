@@ -43,14 +43,15 @@ play: ({ canvasElement }) =>
 
 ## iPhone package
 
-Build the iPhone package from this directory:
+From the workspace root, build the local CLI and package the System for iOS.
 
 ```sh
-zerospin package --platform ios
+pnpm nx run @zerospin/list-system-example:package:ios
 ```
 
-Publish `dist/zerospin-system.zip` as a GitHub Release asset. The package
-contains executable System code; install it only from a trusted repository.
+Publish `examples/list-system/dist/zerospin-system.zip` as a GitHub Release asset.
+The package contains executable System code. Install it only from a trusted
+repository.
 
 Build this example in the Zerospin workspace so the SDK and CLI come from the
 same release. When building outside the workspace, pin both packages to the
