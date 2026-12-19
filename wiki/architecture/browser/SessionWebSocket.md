@@ -33,8 +33,8 @@ sources:
     sha: a2929233cde60b057a4d4a83c3ed6f9bfe23dc5b
     lines: 1-132
   - path: packages/system-worker/src/aggregateSessionChain/onMessage/replayAggregateSocketCommands.ts
-    sha: a5fda5e789e056cd10406b7e6f1336622891a112
-    lines: 203-217
+    sha: 542b06cd9ccf59691892b5417e7e70085383a3f6
+    lines: 133-217
   - path: packages/system-worker/src/aggregateSessionChain/getBrowserCommands/getBrowserCommands.ts
     sha: a022408ef39be0b19a47f253792a660d2ede878a
     lines: 93-175
@@ -415,7 +415,8 @@ The Aggregate Actor protocol uses its bound Actor projection key and full admitt
 - [`onConnect.ts:43-77`](../../../packages/system-worker/src/aggregateSessionChain/onConnect/onConnect.ts#L43-L77) — checks the selected lock and claims against the bound Actor key and retains the forwarded grant.
 - [`admitAggregateSessionCommand.ts:28-58`](../../../packages/system-worker/src/aggregateSessionChain/onMessage/admitAggregateSessionCommand.ts#L28-L58) — binds the submitted command to the Actor key, full connection claims, session and Node before admission.
 - [`admitAggregateSocketCommand.ts:61-82`](../../../packages/system-worker/src/aggregateSessionChain/onMessage/admitAggregateSocketCommand.ts#L61-L82) — propagates access failures separately from command rejection so an outage leaves the original retryable.
-- [`replayAggregateSocketCommands.ts:203-217`](../../../packages/system-worker/src/aggregateSessionChain/onMessage/replayAggregateSocketCommands.ts#L203-L217) — rechecks the grant after reading each replay page and before sending its commands.
+- [`replayAggregateSocketCommands.ts:133-149`](../../../packages/system-worker/src/aggregateSessionChain/onMessage/replayAggregateSocketCommands.ts#L133-L149) — sends `state-required` if the connection lacks retained capabilities at resume.
+- [`replayAggregateSocketCommands.ts:203-217`](../../../packages/system-worker/src/aggregateSessionChain/onMessage/replayAggregateSocketCommands.ts#L203-L217) — rechecks the grant and connection after reading each replay page. If the connection lost its capabilities, replay stops without sending a frame.
 - [`AggregateSessionChain.ts:205-234`](../../../packages/system-worker/src/aggregateSessionChain/AggregateSessionChain.ts#L205-L234) — checks each distinct protected grant once per live batch after history commits.
 
 Actor connection state stores full admitted `claims` under its bound Actor projection key. Private Node replay validates caller Actor name/version against that key before comparing full claims, session name and Node ID.

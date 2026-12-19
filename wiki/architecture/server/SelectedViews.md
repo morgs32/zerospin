@@ -72,7 +72,7 @@ sources:
     sha: 30bb18dd1c38741503284b5224e57c4a8fc14c31
     lines: 19-88
   - path: packages/system-worker/src/aggregateSessionChain/onMessage/replayAggregateSocketCommands.ts
-    sha: a5fda5e789e056cd10406b7e6f1336622891a112
+    sha: 542b06cd9ccf59691892b5417e7e70085383a3f6
     lines: 67-256
   - path: packages/system-worker/src/aggregateSessionChain/disposeConnection.ts
     sha: c3c3acd316d0ac02bf885e567ba4009d879b0691
@@ -361,6 +361,7 @@ Retained selected history remains available to other entitled consumers.
 - [`handleFetch.ts:77-98`](../../../packages/system-worker/src/SystemRepo/handleFetch/handleFetch.ts#L77-L98) — refuses the spent ticket before forwarding on denial or unavailability.
 - [`AggregateSessionApi.getBrowserCommands`](../../../packages/system-worker/src/AggregateSessionApi/getBrowserCommands/getBrowserCommands.ts) — requires the protected producer and checks its requested index before returning a page.
 - [`replayAggregateSocketCommands.ts:67-94`](../../../packages/system-worker/src/aggregateSessionChain/onMessage/replayAggregateSocketCommands.ts#L67-L94) — verifies the resume binding without creating it.
+- [`replayAggregateSocketCommands.ts:111-149`](../../../packages/system-worker/src/aggregateSessionChain/onMessage/replayAggregateSocketCommands.ts#L111-L149) — checks the socket and attachment after the checkpoint lookup. Missing retained capabilities trigger `state-required` only during resume validation.
 - [`replayAggregateSocketCommands.ts:203-227`](../../../packages/system-worker/src/aggregateSessionChain/onMessage/replayAggregateSocketCommands.ts#L203-L227) — rechecks access after page reads and before replay completion.
 - [`AggregateSessionChain`](../../../packages/system-worker/src/aggregateSessionChain/AggregateSessionChain.ts) — checks grants after retaining the batch and closes revoked and unavailable connections with distinct reasons.
 

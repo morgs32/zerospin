@@ -108,6 +108,10 @@ export const replayAggregateSocketCommands = makeFn(
           : Effect.fail(error),
       ),
     );
+  // An Archive read may resume after this connection was disposed or replaced.
+  const isReplaying = () =>
+    connection.readyState === 1 && isEqual(connection.state, replaying);
+  if (!isReplaying()) return;
   const checkpoint = checkpointAtResume?.dispositionChainHash;
   const current = history.readHead();
   if (
@@ -126,27 +130,23 @@ export const replayAggregateSocketCommands = makeFn(
     });
     return;
   }
-  // Archive reads may resume after this connection was disposed or replaced.
-  const active = () => {
-    if (connection.readyState !== 1 || !isEqual(connection.state, replaying)) {
-      return false;
-    }
-    const currentCapabilities = Effect.runSync(
+  const retainsCapabilities = () =>
+    Effect.runSync(
       readAggregateConnectionCapabilities({
         db,
         key,
         connectionId: connection.id,
         admission: connection.state,
       }).pipe(Effect.provideService(System, system)),
-    );
-    if (currentCapabilities !== null) return true;
+    ) !== null;
+  if (!retainsCapabilities()) {
     stateRequired({
       type: 'state-required',
       reason: 'connection-state-invalid',
     });
-    return false;
-  };
-  if (!active()) return;
+    return;
+  }
+  const active = () => isReplaying() && retainsCapabilities();
   let outcomeIndex = resume.outcomeIndex;
   let aggregateIndex = resume.aggregateIndex;
   let dispositionChainHash = resume.dispositionChainHash;
