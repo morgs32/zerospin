@@ -965,9 +965,11 @@ it('bounds pending Agent publications and resumes the offered page after Chain r
   }
 }, 20000);
 
+// 1. Hold the Agent publication. 2. Defer the wake. 3. Apply the cancellation.
 it('processes the captured command backlog before firing an obsolete wake', async () => {
   await change('arv_1', now + 1000);
   expect((await initialize()).result).toMatchObject({ _tag: 'Success' });
+  // 1. Let the owner publish the cancellation ahead of the Agent.
   const append = AggregateAgentVersionChain.prototype.appendExposedCommands;
   const publication = vi
     .spyOn(AggregateAgentVersionChain.prototype, 'appendExposedCommands')
@@ -984,13 +986,19 @@ it('processes the captured command backlog before firing an obsolete wake', asyn
           .result,
     )
     .toMatchObject({ _tag: 'Success', success: { lastIndex: 3 } });
+
+  // 2. Keep the due wake pending and schedule one retry in a second.
   vi.mocked(Date.now).mockReturnValue(now + 1000);
-  expect(await alarm()).toBe(false);
+  expect(await alarm()).toBe(true);
+  expect(
+    await runInDurableObject(node(), (_, ctx) => ctx.storage.getAlarm()),
+  ).toBe(now + 2000);
   expect(await state()).toMatchObject({
     wakes: [{ resourceId: 'arv_1', at: now + 1000 }],
     producer: 0,
   });
 
+  // 3. Apply the cancellation without staging a command.
   publication.mockClear().mockImplementation(append);
   await finishScheduledInitialization();
   expect(await state()).toMatchObject({

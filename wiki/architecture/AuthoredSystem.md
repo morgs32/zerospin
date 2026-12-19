@@ -822,8 +822,8 @@ sources:
     sha: b16fa25696e036f0b75099b109e3c401240a4900
     lines: 1-151
   - path: packages/agent-worker/src/runtime/makeAgentNodeRuntime.ts
-    sha: 4ed228c5488a869d876bca0f0d023a053d9557f5
-    lines: 1-456
+    sha: 805e7c5947a9f810a1289cdc92ea0ce7e24cf264
+    lines: 1-472
   - path: packages/shapes/src/compileDescriptor.ts
     sha: 8ff4dbb4fb624c8f32d2fd6bcfee9d2ba965ab46
     lines: 1-213
@@ -912,8 +912,8 @@ sources:
     sha: 4aae7b2463b8ce9294f283a466e0470e48b20976
     lines: 1-60
   - path: packages/agent-worker/src/ServiceAgentNodeRepo.ts
-    sha: 6b4a2b8048790333bf94866e6569039d549b4082
-    lines: 1-273
+    sha: 7d0453187b06e189258980581ce60525e8c76033
+    lines: 1-242
   - path: packages/system-worker/src/agentNodeRepo/agentNodeRepoDbConfig.ts
     sha: b08c4f1992946c1820c62f967e7270bd351d3762
     lines: 1-33
@@ -942,8 +942,8 @@ sources:
     sha: ab92ed12fccc59bf14dd1c6ef8f9fdc7cd21f00b
     lines: 1-22
   - path: packages/agent-worker/src/AggregateAgentNodeRepo.ts
-    sha: 7f8ccf80388c24d0c3f774c3ce7cc03fcfcbe00b
-    lines: 1-286
+    sha: 1709363843c04fa541c9b6ffee5dfe217c7d8439
+    lines: 1-249
   - path: packages/core/src/systemApi/ServiceQuerySchema.ts
     sha: cc4b3bc5ba4b8e6e717b9c31c5f16987964265d1
     lines: 1-12
@@ -1011,11 +1011,11 @@ sources:
     sha: 8300af0fbd415d2c6880e5c8093d5a3a5dd31526
     lines: 1-7
   - path: packages/agent-worker/src/runtime/makeServiceAgentNodeRuntime.ts
-    sha: 4e112c60dd18330c0c6dc62e40acf023a2a96d79
-    lines: 1-170
+    sha: ba3042472d968d407feb29a3edc3d771d3b9f431
+    lines: 1-192
   - path: packages/agent-worker/src/runtime/makeAggregateAgentNodeRuntime.ts
-    sha: 0860534db04e5b0ccbbc1363ef589e01fee8ddb3
-    lines: 1-164
+    sha: 776ac18f38acafe73126893c0739b49101bb20d7
+    lines: 1-194
   - path: packages/core/src/contracts/CommandSchema.ts
     sha: 64bad38058d1057ca9b83e17d07f35cda64c1b44
     lines: 1-215

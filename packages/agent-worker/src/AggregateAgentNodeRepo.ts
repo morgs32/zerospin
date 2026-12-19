@@ -118,30 +118,14 @@ export class AggregateAgentNodeRepo extends makeMigratableDORepo(
           );
         }),
       ),
-    subscribe: () =>
+    readPublishedOwnerIndex: () =>
       agentNodeOperation(
-        Effect.gen({ self: this }, function* () {
-          const through = yield* readPublishedOwnerIndex(
-            this.#sourceKey,
-            getAggregateVersionChain({ key: this.#sourceKey }),
-          );
-          yield* Effect.promise(() =>
-            this.nodeFanoutSubscriber(this.#sourceKey).subscribe(through),
-          ).pipe(Effect.flatMap(readRpcEnvelope));
-        }),
+        readPublishedOwnerIndex(
+          this.#sourceKey,
+          getAggregateVersionChain({ key: this.#sourceKey }),
+        ),
       ),
-    catchup: () =>
-      agentNodeOperation(
-        Effect.gen({ self: this }, function* () {
-          const through = yield* readPublishedOwnerIndex(
-            this.#sourceKey,
-            getAggregateVersionChain({ key: this.#sourceKey }),
-          );
-          yield* Effect.promise(() =>
-            this.nodeFanoutSubscriber(this.#sourceKey).catchup(through),
-          ).pipe(Effect.flatMap(readRpcEnvelope));
-        }),
-      ),
+    nodeFanoutSubscriber: () => this.nodeFanoutSubscriber(this.#sourceKey),
     activateAgentVersion: agentVersion =>
       agentNodeOperation(
         Effect.gen({ self: this }, function* () {

@@ -1052,9 +1052,11 @@ it('bounds pending Agent publications and resumes the offered page after Chain r
   }
 }, 20000);
 
+// 1. Hold the Agent publication. 2. Defer the wake. 3. Apply the cancellation.
 it('waits for a published owner cancellation before firing a due wake', async () => {
   await change('arv_1', now + 1000);
   await initialize();
+  // 1. Let the owner publish the cancellation ahead of the Agent.
   const publish = vi
     .spyOn(ServiceAgentVersionChain.prototype, 'appendExposedCommands')
     .mockRejectedValue(new Error('Selected changes delayed'));
@@ -1066,10 +1068,16 @@ it('waits for a published owner cancellation before firing a due wake', async ()
     (await owner.getEvaluatedCommandPage({ afterIndex: 0, maxIndex: 0 }))
       .result,
   ).toMatchObject({ _tag: 'Success', success: { lastIndex: 2 } });
+
+  // 2. Keep the due wake pending and schedule one retry in a second.
   vi.mocked(Date.now).mockReturnValue(now + 1000);
-  expect(await alarm()).toBe(false);
+  expect(await alarm()).toBe(true);
+  expect(
+    await runInDurableObject(node(), (_, ctx) => ctx.storage.getAlarm()),
+  ).toBe(now + 2000);
   expect((await state()).producer).toBe(0);
   expect((await state()).wakes).toHaveLength(1);
+  // 3. Apply the cancellation without staging a command.
   publish.mockRestore();
   await finishScheduledInitialization();
   expect((await state()).wakes).toEqual([]);

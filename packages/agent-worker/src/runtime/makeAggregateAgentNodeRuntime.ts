@@ -6,6 +6,7 @@ import type { IDb } from '@zerospin/core/drizzle/types';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import type {
   IAgentNodeSnapshot,
+  IAgentNodeSubscriber,
   IExpectedAgentInstallation,
 } from '@zerospin/system-worker/agentNodeRepo/agentNodeRuntimeTypes';
 import { aggregateAgentNodeRepoDbConfig } from '@zerospin/system-worker/AggregateAgentNodeRepo/aggregateAgentNodeRepoDbConfig';
@@ -43,15 +44,16 @@ export function makeAggregateAgentNodeRuntime<E, R>(props: {
     E,
     R
   >;
-  subscribe(): Effect.Effect<void, E, R>;
-  catchup(): Effect.Effect<void, E, R>;
+  readPublishedOwnerIndex(): Effect.Effect<number, E, R>;
+  nodeFanoutSubscriber(): IAgentNodeSubscriber;
   activateAgentVersion(agentVersion: number): Effect.Effect<void, E, R>;
   admit(delivery: IDelivery): Effect.Effect<void, E, R>;
 }) {
   const admit = props.admit.bind(props);
   const captureSnapshot = props.captureSnapshot.bind(props);
-  const { db, agentRelease, ownerRelease, wakeRegistry, subscribe, catchup } =
-    props;
+  const readPublishedOwnerIndex = props.readPublishedOwnerIndex.bind(props);
+  const nodeFanoutSubscriber = props.nodeFanoutSubscriber.bind(props);
+  const { db, agentRelease, ownerRelease, wakeRegistry } = props;
   const source =
     agentRelease === undefined || ownerRelease === undefined
       ? undefined
@@ -170,8 +172,8 @@ export function makeAggregateAgentNodeRuntime<E, R>(props: {
     db,
     agentRelease,
     wakeRegistry,
-    subscribe,
-    catchup,
+    readPublishedOwnerIndex,
+    nodeFanoutSubscriber,
     checkInstallation: props.checkInstallation,
     activateAgentVersion: props.activateAgentVersion,
     source,

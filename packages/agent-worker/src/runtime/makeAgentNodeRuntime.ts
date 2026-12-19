@@ -10,13 +10,16 @@ import { withSavepoint } from '@zerospin/core/drizzle/withSavepoint';
 import type { IOwnerReleaseLayer } from '@zerospin/core/execution/ownerReleaseLayer';
 import { provideReleaseLayer } from '@zerospin/core/execution/provideReleaseLayer';
 import type { IEncodedResourceShape } from '@zerospin/core/models/types';
+import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError } from '@zerospin/error';
 import { dropAgentMaterializedTables } from '@zerospin/system-worker/agentNodeRepo/agentMaterializedTables';
 import { agentNodeRepoDbConfig } from '@zerospin/system-worker/agentNodeRepo/agentNodeRepoDbConfig';
-import type {
-  IAgentNodeDelivery,
-  IAgentNodeExposedCommand,
-  IExpectedAgentInstallation,
+import {
+  agentNodeOperation,
+  type IAgentNodeDelivery,
+  type IAgentNodeExposedCommand,
+  type IAgentNodeSubscriber,
+  type IExpectedAgentInstallation,
 } from '@zerospin/system-worker/agentNodeRepo/agentNodeRuntimeTypes';
 import type { IWakeRegistry } from '@zerospin/system-worker/makeWakeRegistry/makeWakeRegistry';
 import { asc, eq } from 'drizzle-orm';
@@ -83,8 +86,8 @@ export function makeAgentNodeRuntime<
     E,
     R
   >;
-  subscribe(): Effect.Effect<void, E, R>;
-  catchup(): Effect.Effect<void, E, R>;
+  readPublishedOwnerIndex(): Effect.Effect<number, E, R>;
+  nodeFanoutSubscriber(): IAgentNodeSubscriber;
 }) {
   const {
     db,
@@ -93,6 +96,8 @@ export function makeAgentNodeRuntime<
     source,
     storage,
     wakeRegistry,
+    readPublishedOwnerIndex,
+    nodeFanoutSubscriber,
   } = props;
   const materialization =
     agent === undefined || ownerRelease === undefined
@@ -100,6 +105,8 @@ export function makeAgentNodeRuntime<
       : makeAgentViewMaterialization(agent, ownerRelease.contracts);
   const advanceGate = Semaphore.makeUnsafe(1);
   let enrolled = false;
+  let waitingForPublication = false;
+  const currentIndex = () => storage.readHead()?.index ?? 0;
   const matches = (other: SOURCE) => isEqual(source, other);
   const binding = props.installation;
   const readState = (connection: Pick<IDb, 'select'> = db) =>
@@ -313,6 +320,19 @@ export function makeAgentNodeRuntime<
       })(db).pipe(wakeRegistry.commitWithRecovery);
     }
   });
+  const catchUpToOwner = Effect.fn('AgentNodeRepo.catchUpToOwner')(
+    function* () {
+      const through = yield* readPublishedOwnerIndex();
+      if (enrolled && currentIndex() >= through) return true;
+      // Only the Agent VersionChain can say which selected changes it has published.
+      const subscriber = nodeFanoutSubscriber();
+      yield* Effect.promise(() =>
+        enrolled ? subscriber.catchup() : subscriber.subscribe(),
+      ).pipe(Effect.flatMap(readRpcEnvelope), agentNodeOperation);
+      enrolled = true;
+      return currentIndex() >= through;
+    },
+  );
   const synchronize = Effect.fn('AgentNodeRepo.synchronizeAndRunWakes')(
     function* (agentVersion: number) {
       if (
@@ -321,12 +341,8 @@ export function makeAgentNodeRuntime<
         ownerRelease !== undefined &&
         source !== undefined
       ) {
-        if (!enrolled) {
-          yield* props.subscribe();
-          enrolled = true;
-        } else {
-          yield* props.catchup();
-        }
+        waitingForPublication = !(yield* catchUpToOwner());
+        if (waitingForPublication) return;
         for (const scheduled of materialization.dueWakes(db, Date.now())) {
           // Projection catch-up can span cutover. Recheck before consuming the durable wake.
           if (!(yield* checkSelectionOrStop())) return;
@@ -385,6 +401,8 @@ export function makeAgentNodeRuntime<
   wakeRegistry.register('agent', {
     readNextWakeAt: () => {
       const ready = getReadyAgentVersion() !== undefined;
+      // A due wake may already have been cancelled by the owner. Avoid retrying it in a loop.
+      if (ready && waitingForPublication) return Date.now() + 1000;
       const deadline = ready
         ? db
             .select({ at: schema.pendingAgentWakes.at })
@@ -449,8 +467,6 @@ export function makeAgentNodeRuntime<
     receive,
     getReadyAgentVersion,
     getCurrentIndex: () =>
-      getReadyAgentVersion() !== undefined
-        ? (storage.readHead()?.index ?? 0)
-        : 0,
+      getReadyAgentVersion() !== undefined ? currentIndex() : 0,
   };
 }

@@ -36,8 +36,8 @@ sources:
     sha: 4c10a999be0f487d8e2c4893689ada4778211eba
     lines: 1-107
   - path: packages/agent-worker/src/ServiceAgentNodeRepo.ts
-    sha: 6b4a2b8048790333bf94866e6569039d549b4082
-    lines: 1-273
+    sha: 7d0453187b06e189258980581ce60525e8c76033
+    lines: 1-242
   - path: packages/owner-release-worker/src/ServiceVersionRepo/utils/resolveServiceExecution.ts
     sha: 5972c918abbe033aaf89d17e7610bed65e0baaf6
     lines: 1-101
@@ -139,7 +139,7 @@ Recorded Chain-to-Chain retries resolve the source operation position and verify
 - [`validateReleaseAdmission.ts:80-110`](../../../packages/system-worker/src/ownerOperations/validateReleaseAdmission.ts#L80-L110) — resolves the exact Actor/Agent/System grant, enforces claims-free non-Actor input and validates Actor claims beside submitted-version payload checks.
 - [`admitServiceSocketCommand.ts:40-56`](../../../packages/system-worker/src/ServiceActorVersionChain/onMessage/admitServiceSocketCommand.ts#L40-L56) — binds Actor name/version, complete claims, owner, Node/session and selected contract version before forwarding to ServiceChain.
 - [Agent callback interpreter](../../../packages/core/src/agent/runAgentWake.ts) — stages granted commands against selected data and freezes their inputs for durable delivery.
-- [`ServiceAgentNodeRepo.ts:175-215`](../../../packages/agent-worker/src/ServiceAgentNodeRepo.ts#L175-L215) — stamps flat immutable Service/Agent identity without Actor/Node fields on frozen delivery before Chain admission.
+- [`ServiceAgentNodeRepo.ts:143-179`](../../../packages/agent-worker/src/ServiceAgentNodeRepo.ts#L143-L179) — stamps flat immutable Service/Agent identity without Actor/Node fields on frozen delivery before Chain admission.
 - [`serviceChainDbConfig.ts:41-46`](../../../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts#L41-L46) — makes the non-null Node/push pair unique in retained admission history.
 
 ServiceVersionRepo retains Actor-aware execution contract resolution, complete
