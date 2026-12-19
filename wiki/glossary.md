@@ -1,6 +1,6 @@
 ---
 title: Glossary
-updated: 2026-11-28
+updated: 2026-12-18
 ---
 
 # Glossary
@@ -374,7 +374,7 @@ The SystemRepo decision that closes an exact Aggregate or Service release to fre
 
 ## executable release dependency
 
-A command or extension binding that can send a command to an exact owner release, or an authored read grant that names a release and its methods. For example, a release that can execute `domains@1.lookupUsername` still needs `users@1.findUsername` even while no read is running. SystemRepo considers dependencies from older executable releases during retirement.
+A command or extension binding that can send a command to an exact owner release, or an authored read grant that names a release and its methods. For example, a release that can execute `domains@1.lookupUsername` still needs `users@1.findUsername` even while no read is running. A `sessionAccess.aggregateApis` alias pins every declared API method of its exact Aggregate release. SystemRepo considers dependencies from older executable releases during retirement.
 
 ## release use registration
 
@@ -646,15 +646,13 @@ aggregateName, aggregateVersion, claims, actorName, actorVersion, sessionName,
 aggregateSessionLock }`. Worker configuration supplies `systemId`; gateway
 selection supplies the aggregate name/version; admission supplies full claims,
 `aggregateId` and Actor name/version. The verified `claims.userId` selects the projection.
-The Access API retains that context and constructs the capability from the
-checked session spec returned after the actor authorizer succeeds. That
-backend authorizer can execute owner-catalog commands through system authority
-before granting access; its authoritative final commands remain backend-side.
-Authentication receives the explicitly requested aggregate ID and credentials, verifies them, and supplies complete claims. Admission rejects a returned aggregate ID that differs from the request before creating access capabilities. Tickets retain those fields
-for the ActorVAC socket, which admits commands only after history validation
-and returns AC admission acknowledgements on that same socket. `getSnapshot({ nodeId })` supplies a version-pinned
-`IAggregateSessionSnapshot` and node reconciliation watermark; `getBrowserCommands`
-supplies retained browser command rows without resubmitting bound owner fields. The capability has no remote service-query method; browser data comes from actor-selected materialization.
+`AggregateAccessApi.openSession` invokes the Actor's `authorize` policy and
+binds the [current grant](#actor-access-grant-grantid) for a protected Actor.
+`getSnapshot({ nodeId, expectedGrantId })` can establish a protected producer
+only with a non-null Node ID, the matching grant ID and a sufficiently recent
+selected snapshot. A snapshot with a null Node ID creates no producer.
+`getBrowserCommands` and socket resume require the existing protected
+binding before releasing selected history.
 
 - [`onMessage.ts`](../packages/system-worker/src/aggregateSessionChain/onMessage/onMessage.ts) — validates connection-bound input, directly admits ordinary commands and verifies the admitted command identity.
 - [`AggregateAccessApi.openSession`](../packages/system-worker/src/AggregateAccessApi/openSession/openSession.ts) — constructs the session capability from retained admission context and the checked session spec.
@@ -1099,7 +1097,9 @@ private prefix through N. Agent snapshots have no private completion.
 ServiceActorVersionRepo uses the same captured-N publication/checkpoint/private
 completion boundary through its separate ServiceActorVersionChain. Snapshots
 read the projection committed during activation and advanced by its subscription;
-there is no caller-supplied minimum or forced source execution/replay. The returned
+the projection captures its actual checkpoint without a caller-supplied minimum.
+For a protected Aggregate Actor, AggregateChain checks that checkpoint against
+the current grant's server-only `startedAt` before disclosure. The returned
 position is the actual local observation. Newer history cannot relabel captured
 resources. Snapshots contain no system ID or embedded
 command history.
@@ -1147,9 +1147,10 @@ ServiceChain enrollment, SystemRepo waits for the new ServiceVersionRepo to
 finish any branch import and reach its fixed startup boundary before activation.
 Later replay can continue after activation. Interrupted replay resumes from
 committed progress.
-Ordinary snapshots, queries and authorization then read current committed state,
-without promising every earlier admitted command. Command-specific predecessor
-replay and result waits remain.
+Ordinary snapshots and queries can lag the finalized prefix. Protected
+Aggregate authorization, access checks and their named Aggregate API reads
+each catch up through a freshly captured finalized prefix. Pending commands
+retain their own execution and result waits.
 
 - [`AggregateVersionRepo.ts`](../packages/owner-release-worker/src/AggregateVersionRepo/AggregateVersionRepo.ts) — awaits local finalized replay during activation.
 - [`ServiceVersionRepo.ts`](../packages/owner-release-worker/src/ServiceVersionRepo/ServiceVersionRepo.ts) — imports the branch before awaiting the fixed finalized prefix.
@@ -1234,6 +1235,18 @@ socket enumeration, preserving hibernating connections.
 ## Actor projection identity
 
 A connected Actor release materializes one projection for each verified `userId` within its owning Aggregate instance or Service release. Distinct access views for one user are distinct named Actors. The session retains the full verified claims for authorization and private results. Standalone Aggregate sessions take locally supplied claims.
+
+## Predicate dependency
+
+A local model and filter observed by executing a scoped `findFirst`,
+`findFirstOrThrow` or `findMany` Effect, even when no row matches.
+An equality filter matches changes to either the prior or the new row.
+Ranges and relations track changes across the participating models.
+`useLiveQuery` reruns on a matching commit. A local `sessionAccess`
+decision expires on that commit and is recomputed on demand. Actor
+selections separately declare which rows a session can receive.
+
+- [`predicateDependencies.ts`](../packages/core/src/models/reads/predicateDependencies.ts) — records and matches one evaluation's reads.
 
 ## actor selection
 
@@ -1414,7 +1427,7 @@ Server-accepted actor context exposed after a session publishes readiness. Every
 ## WebSocket ticket
 
 A short-lived, single-use opaque credential issued by SystemRepo for one exact
-Aggregate Actor or Service Actor admission. Its table stores the unique ticket hash, route family, typed admission and expiry. The admission binds the exact owner, verified claims, Actor session lock and nullable Node ID. SystemRepo validates the admission and requires its executing SystemSpec hash to be accepted before issuing the secret.
+Aggregate Actor or Service Actor admission. Its table stores the unique ticket hash, route family, typed admission and expiry. The admission binds the exact owner, verified claims, Actor session lock and nullable Node ID. For a protected Aggregate Actor, `AggregateSessionApi.createWebSocketTicket` binds the current `grantId`. `SystemRepo` rechecks it on redemption. SystemRepo validates the admission and requires its executing SystemSpec hash to be accepted before issuing the secret.
 
 The browser exchanges the secret at the matching WebSocket route. SystemRepo
 atomically spends a matching-family row before retained-admission decoding,
@@ -1492,7 +1505,13 @@ React error boundary. Foreign query errors propagate toward their owning
 
 ## sessionKey
 
-The canonical SHA-256 commitment to the bound session definition, backend/system scope, versioned owner identity, and complete authenticated claims. Aggregate identity includes aggregate name/version/ID; service identity includes service name/version. Connected SharedWorker routing uses a separate hash of the complete declaration/backend request, plus the requested aggregate ID for Aggregate sessions. It grants no access to an authenticated Node. The SharedWorker computes sessionKey only after independently verifying the attachment; connected database and lease namespaces combine the domain and sessionKey independently of compiled sharedWorkerVersion. Executable routing and artifact checks remain versioned. Standalone keeps its separate authored partition rules.
+The canonical SHA-256 commitment to the bound session definition, backend
+scope, versioned owner identity and complete authenticated claims.
+Aggregate identity includes the Aggregate ID and, when protected, `grantId`.
+The SharedWorker selects storage and its exclusive lease by family and
+`sessionKey` after verifying the attachment. The separate request hash
+routes attachments to a SharedWorker host without granting access to a Node.
+Standalone keeps its separate authored partition rules.
 
 - [`sessionKey.ts`](../packages/core/src/Node/sessionKey.ts) — canonical hashing.
 - [`sharedWorkerNames.ts`](../packages/browser/src/sharedWorkerNames.ts) — shared RoutePattern construction and parsing.
@@ -2198,7 +2217,13 @@ keeping both values private to their own calls.
 
 ## ordinary and recorded-continuation admission
 
-Ordinary aggregate and service ingress decodes a complete page once and processes commands in order in one synchronous transaction. Exact retained retries recover before fresh declaration/claims/payload checks. A fresh ordinary command requires a grant for the addressed owner release and the applicable Actor authorization. The pinned AggregateVersionRepo or ServiceVersionRepo submits its stored ordinary System command and any payload construction failure to the originating Chain. The Chain validates its pending assignment and admits the command at the next position. Retained or published history supplies the original position for exact redelivery and the evidence for a content conflict.
+AggregateChain and ServiceChain commit ordinary admissions in page order in
+one synchronous transaction. AggregateChain checks the current grant on
+every protected Actor push before considering a covered position. Covered
+positions can skip fresh contract and payload checks. Fresh positions
+require the addressed release's command grant and applicable Actor authority.
+
+The pinned AggregateVersionRepo or ServiceVersionRepo submits its stored ordinary System command and any payload construction failure to the originating Chain. The Chain validates its pending assignment and admits the command at the next position. Retained or published history supplies the original position for exact redelivery and the evidence for a content conflict.
 
 ## transport retry and durable redelivery
 
@@ -2247,18 +2272,26 @@ The bound Actor name/version and full authenticated claims used for one Aggregat
 
 ## Actor access grant (`grantId`)
 
-An Actor access grant is one uninterrupted period during which a user has access
-to an Aggregate instance through that Actor. Its `grantId` stays the same across
-reconnects and session replacements, and changes when access ends and is granted again.
+AggregateChain keeps at most one current grant per `actorName` and verified
+`userId` in an Aggregate instance, shared across releases. An authorized
+`AggregateAccessApi.openSession` creates it on demand, including for seed
+members. Three values describe the grant.
 
-The Actor declares `sessionAccess({db, aggregateId})` as a scoped read returning
-the authorized user IDs. The original AggregateVersionRepo records changes in
-that set alongside the successful command. AggregateChain applies the changes
-in command order for all releases. A grant starts at the grant command's
-`aggregateIndex`, or at zero for a seed member on first authorized admission.
-The removal position is exclusive. Replay cannot reopen a closed grant.
-A new grant requires a fresh snapshot of the Actor selection. Applications
-use the grant identity to isolate their own queued work and handle navigation.
+- `accessSince` is the `Date` returned by `sessionAccess.check` for this user.
+  Its millisecond value must stay stable across supported releases throughout
+  uninterrupted access and change on every regrant.
+- `grantId` is an opaque identifier generated by AggregateChain. Reconnects
+  during the same period reuse it. Protected tickets, sessions and Node
+  producers bind that identifier.
+- `startedAt` is the server-only minimum snapshot `aggregateIndex`, copied
+  from `commandProgress.finalizedThroughIndex` when the grant is created.
+  Two distinct grants can share that index.
+
+An explicit `null` or changed timestamp invalidates the old grant at the
+next check. Its outstanding data and queued writes cannot pass to a new
+grant. Reentry requires a fresh authorized session and snapshot. An
+unavailable check preserves the grant and withholds the protected operation.
+See [protected Aggregate access](architecture/server/SelectedViews.md#protected-aggregate-access).
 
 ## Actor and Agent declaration scope
 

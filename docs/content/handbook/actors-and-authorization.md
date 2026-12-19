@@ -30,11 +30,94 @@ const session = await authenticatedActor.openSession({
 });
 ```
 
-Opening the session checks the session definition against the running Aggregate release and invokes the authored Actor's `authorize` policy. The returned session handle can read the shopper's snapshot.
+Opening the session checks the session definition against the running Aggregate release and invokes the Actor's `authorize` policy. If the Actor declares `sessionAccess`, the session also needs a current grant for the verified user.
 
 Tic-Tac-Toe authenticates a guest token and restricts the requested game to its creator. A new game has a fresh address and the same guest user.
 
 Connected browser Actors require credential verification. Standalone sessions use local claims.
+
+## Check ongoing Aggregate access
+
+Use `sessionAccess` on an Aggregate Actor when a user can lose access while
+a session is open. Declare it for that Actor in every registered release of
+the Aggregate. The required `check` Effect receives the verified `userId`,
+the addressed `aggregateId` and a read-only `db`. Keep membership private by
+reading the owner's model directly and leaving it out of `exposedModels`.
+
+For a Mailbox that owns one membership row per user, add this field to
+`makeAggregateActorRelease`. Here `mailboxMemberV1` is the owner's model
+and `Effect` comes from `effect`.
+
+```ts
+sessionAccess: {
+  check: Effect.fn(function* ({ db, userId }) {
+    const member = yield* db.findFirst(mailboxMemberV1, {
+      where: { userId: { eq: userId } },
+    });
+    return member?.revokedAt === null ? member.grantedAt : null;
+  }),
+},
+```
+
+Return a `Date` for the start of uninterrupted access or `null` to deny it.
+Every supported release must return the same millisecond value throughout
+that period. Preserve `grantedAt` on repeated active grants. On regrant,
+choose a new value even if the command clock has not advanced. For example,
+take the later of the command time and the previous `grantedAt` plus one
+millisecond. This lets Zerospin detect a revoke and regrant between checks.
+
+### Read membership from another Aggregate
+
+If an Organization owns membership, declare its exact registered release
+under `sessionAccess.aggregateApis`. The example uses a Mailbox row with an
+`organizationId` and the Organization release's `mailboxAccessSince` API.
+
+```ts
+sessionAccess: {
+  aggregateApis: { organization: organizationV1 },
+  check: Effect.fn(function* ({
+    db,
+    aggregateId,
+    userId,
+    aggregateApis: { organization },
+  }) {
+    const mailbox = yield* db.findFirst(mailboxModelV1);
+    if (!mailbox) return null;
+    return yield* organization(mailbox.organizationId).mailboxAccessSince({
+      mailboxId: aggregateId,
+      userId,
+    });
+  }),
+},
+```
+
+The alias exposes the release's full typed read-only API in the same
+Instance. Calling `organization(id)` and constructing the method Effect
+are local. Only yielding the Effect contacts the Organization. Pass the
+verified `userId` explicitly. Each call reads through the Organization's
+latest finalized command captured for that read. Pending commands can
+still be awaiting execution.
+
+Zerospin can reuse a local decision until a matching row changes or the
+cache is evicted. A check that executes a remote read runs again at the next
+protected operation. Let an unavailable read fail. Returning `null` on an
+outage would revoke the grant.
+
+### Handle revocation and outages
+
+Zerospin checks access on entry and resume, before releasing snapshots,
+replay pages and live batches, before admitting commands and again before
+original execution. A check applies to one operation. That operation may
+finish if access changes afterward. An idle session gets no immediate
+notification from another Aggregate.
+
+Denial or a changed timestamp invalidates the old grant, including all
+undelivered data and queued writes. Reentry requires a fresh authorized
+session, Node and snapshot, even if the Mailbox itself has not changed.
+Scope application queues such as pending uploads to the
+[connected Aggregate grant](/reference/react#managed-sessions-and-stable-ui).
+During an outage Zerospin preserves the grant, withholds new sessions, data
+and admission, and retries admitted commands in order.
 
 ## Selections define the projection
 

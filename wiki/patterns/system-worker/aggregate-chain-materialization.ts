@@ -46,9 +46,10 @@
  * that prefix is valid after a lost original reply. Producers arm publication
  * recovery before each local transaction. AggregateChain owns external assignment
  * delivery and AggregateVersionRepo resumes unfinished provider work.
- * Ordinary queries, authorization and snapshots read current committed state
- * without forced source-tip replay or original execution. Explicit authorizer
- * commands and command-specific predecessor/result waits remain.
+ * Ordinary queries and snapshots read committed state. Protected Aggregate
+ * authorization, session access checks and their named Aggregate API reads
+ * catch up through a fixed finalized prefix without executing pending commands.
+ * Explicit authorizer commands and command-specific waits retain their own order.
  * Infrastructure failure blocks later originals; pending external work does not.
  * The retained command.aggregateVersion is the source release and direct-execution
  * pin. Only original evaluation freezes external operations in the complete evaluated command, committed

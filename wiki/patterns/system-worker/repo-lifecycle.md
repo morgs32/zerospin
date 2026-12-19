@@ -183,9 +183,35 @@ uses the receiving release fixed by the issuer. Each capability is used and
 disposed within one event. The Instance SystemRepo and ServiceChain namespaces
 stay on the platform.
 
-**Submission permission belongs at trusted ingress.** Actor authentication, authorization and session capabilities establish permitted contracts and exact claims/Origin/owner/Node binding. Agent Node Repos produce their compiled permitted contracts and stamp their own Agent identity; frozen retries retain that input. AggregateChain and ServiceChain resolve ordinary contracts through the enclosing release and preserve owner identity, exact release-selected contract-version payload decoding, ordinary/external restrictions, non-Actor null producer tuples and claims-free requirements, idempotency and ordering. Fresh admission checks the exact Actor/Agent/System grant; a claims-free contract alone grants nothing. Actor push recovery and recorded System/Agent producer checkpoints recover covered positions before fresh declaration or grant checks, preserving frozen delivery after a Node binding changes. Do not reconstruct lifetime arbitrary-ID lookup from a pruned local command table. External observation uses the originating release's exact external registration and pending-work authority. VersionRepos still resolve Actor-aware execution contracts, interpret complete claims and run guards. Declaration lookup inside admission and execution transactions stays synchronous.
+**Submission permission belongs at trusted ingress.** Actor authentication,
+authorization and session capabilities establish the permitted contracts and
+exact claims, owner and Node binding. Agent Node Repos submit their compiled
+contracts with the original Agent identity on every attempt. AggregateChain
+and ServiceChain resolve ordinary contracts through the enclosing release,
+decode the exact payload version and enforce command kind, producer fields,
+claims requirements and order. Fresh admission checks the exact Actor, Agent
+or System command grant. Recorded System and Agent producer checkpoints
+recover covered positions before fresh declaration checks.
 
-**Activation owns VersionRepo materialization.** Await the real local `catchupMaterialization` inside the existing constructor gate. An Aggregate branch reads its predecessor’s resource pages even when the floor is zero. It installs the final checkpoint before requesting history verification and acknowledgement. An Aggregate rebuild first initializes through the admitted position saved at enrollment. It can wake original delivery and wait for finalization through that position. For ordinary startup replay, capture one finalized source prefix through the first replay page and commit through that fixed position. Preserve a local execution checkpoint ahead of that source prefix. Every producer arms the Repo alarm before its commit, including publication and external operations. Aggregate replay acknowledgement proves VersionChain publication even during startup catch-up. Service replay acknowledgement reports local materialization. The stable ServiceChain reads the selected ServiceVersionChain’s published position before adopting history or pruning. Outside the Aggregate proof, startup does not wait for background publication, projection fanout or external requests, or call its own Repo through an RPC stub. VersionRepo replay commits each command independently, so interrupted later pages preserve earlier resource/checkpoint/output commits. The fixed prefix bounds history followed, not total duration; failure must leave initialization failed. Ordinary queries, session authorization and snapshots read current committed local state after activation without forcing backlog execution or source-tip replay. Preserve original N's predecessor replay through N-1 and explicit command-result waits; remove public progress and unused `flush` controls.
+For every protected Actor push, including a retry, `admitFromAggregateNode`
+checks the producer's `grantId` and calls `getSessionGrant` before
+`isNextNodePushIndex`. The admission transaction rechecks the binding and
+current grant before acknowledging a covered position or appending a command.
+`AggregateVersionRepo.finalizeCommand` checks access again for a fresh
+original after predecessor replay. Keep that check under the local execution
+permit and outside the write transaction. Recovery of a committed original
+returns its evaluated command without checking current access. Replay uses
+the recorded access refusal when present.
+
+Do not reconstruct lifetime arbitrary-ID lookup from a pruned local command table. External observation uses the originating release's exact external registration and pending-work authority. VersionRepos still resolve Actor-aware execution contracts, interpret complete claims and run guards. Declaration lookup inside admission and execution transactions stays synchronous.
+
+**Activation owns VersionRepo materialization.** Await the real local `catchupMaterialization` inside the existing constructor gate. An Aggregate branch reads its predecessor’s resource pages even when the floor is zero. It installs the final checkpoint before requesting history verification and acknowledgement. An Aggregate rebuild first initializes through the admitted position saved at enrollment. It can wake original delivery and wait for finalization through that position. For ordinary startup replay, capture one finalized source prefix through the first replay page and commit through that fixed position. Preserve a local execution checkpoint ahead of that source prefix. Every producer arms the Repo alarm before its commit, including publication and external operations. Aggregate replay acknowledgement proves VersionChain publication even during startup catch-up. Service replay acknowledgement reports local materialization. The stable ServiceChain reads the selected ServiceVersionChain’s published position before adopting history or pruning. Outside the Aggregate proof, startup does not wait for background publication, projection fanout or external requests, or call its own Repo through an RPC stub. VersionRepo replay commits each command independently, so interrupted later pages preserve earlier resource/checkpoint/output commits. The prefix bounds history followed. Initialization must fail if catch-up fails.
+
+Ordinary queries and snapshots read committed local state after activation.
+Protected Aggregate authorization, `checkSessionAccess` and each named
+Aggregate API read catch up through a freshly captured finalized prefix.
+These reads leave pending originals to normal execution. Preserve original
+N's predecessor replay through N-1 and explicit command-result waits.
 
 **Aggregate and Service ownership separate retention from pending delivery.** AggregateVersionRepo
 commits resources, its minimal materialization head (`materializationHead` in both AggregateVersionRepo and ServiceVersionRepo) and complete history publication

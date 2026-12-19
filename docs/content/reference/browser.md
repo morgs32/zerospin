@@ -65,7 +65,9 @@ Aggregate and service staging return synchronous `IResult` values. Declared refu
 
 Connected commands already retained by the Node, and original commands successfully
 written to the browser journal, survive an ordinary document reload into a
-supported runtime with the same exact authored binding. Recovery belongs to the
+supported runtime with the same exact authored binding and authenticated
+identity. [Protected Aggregate sessions](/handbook/actors-and-authorization#check-ongoing-aggregate-access)
+also require the same `grantId`. Recovery belongs to the
 session; it requires no HTTP service worker, Vite plugin, or application shutdown
 protocol. Browser journal writes remain best effort, so in-memory staging success
 alone does not prove a persistent browser write succeeded. Unsaved form fields
