@@ -55,7 +55,6 @@ export const registerAggregateNodeTx = makeTx(
   const producer = yield* aggregateChainDbConfig.tables.nodeProducers.encodeRow(
     {
       nodeId,
-      grantId: null,
       lastPushIndex: 0,
       lastCommandId: null,
       aggregateVersion,

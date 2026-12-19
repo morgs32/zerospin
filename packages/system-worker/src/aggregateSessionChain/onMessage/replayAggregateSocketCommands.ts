@@ -91,9 +91,10 @@ export const replayAggregateSocketCommands = makeFn(
   connection.setState(replaying);
   const isReplaying = () => isCurrent() && connection.state === replaying;
   const check = requireProjectionSessionAccess({ system, key });
-  yield* check;
-  if (!isReplaying()) return;
-  if (env.ZEROSPIN_LOCAL_DEVELOPMENT === 'true') {
+  const actor =
+    system.aggregates[key.aggregateName]?.releases[key.aggregateVersion]
+      ?.actors[key.actorName];
+  if (env.ZEROSPIN_LOCAL_DEVELOPMENT === 'true' || actor?.sessionAccess) {
     const registered = yield* registerSessionNode({
       session: { ...key, ...admission },
       node: { nodeId: resume.nodeId, create: false },

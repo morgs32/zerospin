@@ -269,6 +269,15 @@ systemTest(
     ).result;
     if (baseline._tag !== 'Success') expect.fail(JSON.stringify(baseline));
     expect(baseline.success).not.toHaveProperty('grantId');
+    // A different release cannot claim this Node before its first push.
+    await expect
+      .poll(
+        async () =>
+          (await other.getSnapshot({ args: [firstNode], traceContext: null }))
+            .result,
+        { timeout: 6000 },
+      )
+      .toMatchObject({ failure: { code: 'node-admission-identity-mismatch' } });
     const secondDevice = await open(1);
     const phone = { nodeId: 'node_phone' };
     expect(
@@ -335,28 +344,31 @@ systemTest(
     };
     // Pause after the immutable rows have been appended but before their access check.
     let down = false;
-    let fixed = false;
-    const release = Promise.withResolvers<void>();
+    const batchFixed = Promise.withResolvers<void>();
+    const releaseReplay = Promise.withResolvers<void>();
     await runInDurableObject(organization, chain => {
       const queue = chain.replayCommandsFanout;
       const getPage = queue.getPage.bind(queue);
       const prototype: typeof queue = Object.getPrototypeOf(queue);
-      vi.spyOn(prototype, 'getPage').mockImplementation(async request => {
-        if (down) {
-          throw new Error('Organization replay temporarily unavailable');
-        }
-        if (!fixed) {
-          fixed = true;
-          await release.promise;
-        }
-        return getPage(request);
-      });
+      vi.spyOn(prototype, 'getPage')
+        .mockImplementationOnce(async request => {
+          batchFixed.resolve();
+          await releaseReplay.promise;
+          return getPage(request);
+        })
+        .mockImplementation(async request => {
+          if (down) {
+            throw new Error('Organization replay temporarily unavailable');
+          }
+          return getPage(request);
+        });
     });
     const backlog = await mailbox.executeDirectSystemCommand({
       command: { ...append, payload: JSON.stringify({ value: 'earlier' }) },
     });
     expect(backlog.result).toMatchObject(allowed);
-    await expect.poll(() => fixed).toBe(true);
+    // Wait inside the owning Durable Object so workerd keeps each I/O context local.
+    await runInDurableObject(organization, () => batchFixed.promise);
     // 2. The protected replay must catch up through the revocation.
     const removal = {
       ...access,
@@ -371,7 +383,7 @@ systemTest(
       _tag: 'Success',
       success: true,
     });
-    release.resolve();
+    await runInDurableObject(organization, () => releaseReplay.resolve());
     await expect
       .poll(() => live.closed.at(0))
       .toEqual({ code: 4003, reason: 'session-access-revoked' });
@@ -1326,6 +1338,9 @@ describeSystem?.('Native typed SystemApi', () => {
     ));
 });
 
+// 1. Deny before enrollment, then authorize. 2. Replace the user during resume.
+// 3. Retry after an outage. 4. Resume during a live check. 5. Revoke during
+// snapshot and replay. 6. Restore access and read intervening history.
 aggregateTest(
   'withholds an Actor snapshot and replay on denial and allows current access after regrant',
   async () => {
@@ -1372,6 +1387,7 @@ aggregateTest(
       _tag: 'Failure',
       failure: { code: 'session-access-revoked' },
     };
+    // 1. A denied open must leave the Actor unenrolled.
     const enrollment = vi.spyOn(
       AggregateActorVersionRepo.prototype,
       'onRepoStartup',
@@ -1460,11 +1476,14 @@ aggregateTest(
       aggregateIndex: 1,
       dispositionChainHash: baseline.success.dispositionChainHash,
     };
-    // The old refusal must not close the replacement user's attachment.
+    // 2. The old refusal must not close the replacement user's attachment.
     const replaced = await connectActorSocket(systemRepo, live.success.ticket);
+    const owner = env.AGGREGATE_VERSION_REPO.getByName(
+      `avr_${getInstanceSystemId()}/${aggregateId}/account/1`,
+    );
     const releaseCheck = Promise.withResolvers<void>();
-    let checking = false;
-    let settled = false;
+    const resumeCheckStarted = Promise.withResolvers<void>();
+    const resumeSettled = Promise.withResolvers<void>();
     const dispatch = AggregateActorVersionChain.prototype.onMessage;
     vi.spyOn(
       AggregateActorVersionChain.prototype,
@@ -1472,14 +1491,14 @@ aggregateTest(
     ).mockImplementationOnce(
       async function (this: AggregateActorVersionChain, connection, message) {
         await dispatch.call(this, connection, message);
-        settled = true;
+        resumeSettled.resolve();
       },
     );
     vi.spyOn(
       AggregateVersionRepo.prototype,
       'checkSessionAccess',
     ).mockImplementationOnce(async () => {
-      checking = true;
+      resumeCheckStarted.resolve();
       await releaseCheck.promise;
       return {
         result: { _tag: 'Success', success: null },
@@ -1487,7 +1506,7 @@ aggregateTest(
       };
     });
     replaced.socket.send(JSON.stringify(cursor));
-    await expect.poll(() => checking).toBe(true);
+    await runInDurableObject(owner, () => resumeCheckStarted.promise);
     const history = env.AGGREGATE_ACTOR_VERSION_CHAIN.getByName(
       Effect.runSync(
         aggregateActorVersionChainNameUtils.makeName({
@@ -1510,8 +1529,8 @@ aggregateTest(
         claims: { ...state.claims, userId: 'arv_other' },
       });
     });
-    releaseCheck.resolve();
-    await expect.poll(() => settled).toBe(true);
+    await runInDurableObject(owner, () => releaseCheck.resolve());
+    await runInDurableObject(history, () => resumeSettled.promise);
     expect(replaced.closed).toEqual([]);
     expect(replaced.frames.at(-1)?.type).toBe('ready');
     replaced.socket.close();
@@ -1523,7 +1542,7 @@ aggregateTest(
       reconnect.success.ticket,
     );
     const resume = JSON.stringify(cursor);
-    // Failure arriving inside a replay envelope must leave access retryable.
+    // 3. A failed replay envelope must leave access retryable.
     const timeout = await Effect.runPromise(
       makeWorkerRpcEnvelope(
         Effect.fail(makeZerospinError('aggregate-replay-adapter-timeout')),
@@ -1567,30 +1586,39 @@ aggregateTest(
       systemRepo,
       waiting.success.ticket,
     );
-    // Pause one authenticated replay during its Archive lookup, before it fixes
-    // the page boundary. Original execution and live delivery must keep moving.
-    const gate = Promise.withResolvers<void>();
+    // 4. Pause one replay at its checkpoint while the live socket resumes.
+    const checkpointRequested = Promise.withResolvers<void>();
+    const releaseCheckpoint = Promise.withResolvers<void>();
     const releaseSnapshot = Promise.withResolvers<void>();
     const releaseLiveCheck = Promise.withResolvers<void>();
     const getCheckpoint = AggregateActorHistory.prototype.getCheckpoint;
     const pending = vi
       .spyOn(AggregateActorHistory.prototype, 'getCheckpoint')
       .mockImplementationOnce(function (this: AggregateActorHistory, index) {
-        return Effect.promise(() => gate.promise).pipe(
-          Effect.andThen(getCheckpoint.call(this, index)),
-        );
+        return Effect.promise(() => {
+          checkpointRequested.resolve();
+          return releaseCheckpoint.promise;
+        }).pipe(Effect.andThen(getCheckpoint.call(this, index)));
       });
     try {
       lagging.socket.send(resume);
-      await expect.poll(() => pending.mock.calls.length).toBeGreaterThan(0);
+      await runInDurableObject(history, () => checkpointRequested.promise);
       // Hold the previous live attachment's refusal across a fresh resume.
-      const broadcast = vi.spyOn(AggregateSessionChain.prototype, 'broadcast');
-      let checkingLive = false;
+      const liveCheckStarted = Promise.withResolvers<void>();
+      const broadcastSettled = Promise.withResolvers<void>();
+      const broadcast = AggregateSessionChain.prototype.broadcast;
+      vi.spyOn(
+        AggregateSessionChain.prototype,
+        'broadcast',
+      ).mockImplementationOnce(function (this: AggregateSessionChain, ...args) {
+        broadcast.call(this, ...args);
+        broadcastSettled.resolve();
+      });
       vi.spyOn(
         AggregateVersionRepo.prototype,
         'checkSessionAccess',
       ).mockImplementationOnce(async () => {
-        checkingLive = true;
+        liveCheckStarted.resolve();
         await releaseLiveCheck.promise;
         return {
           result: { _tag: 'Success', success: null },
@@ -1610,7 +1638,7 @@ aggregateTest(
       expect((await source.executeCommandsThrough(2)).result._tag).toBe(
         'Success',
       );
-      await expect.poll(() => checkingLive).toBe(true);
+      await runInDurableObject(owner, () => liveCheckStarted.promise);
       socket.send(resume);
       await expect
         .poll(() => frames.at(-1))
@@ -1618,8 +1646,8 @@ aggregateTest(
           type: 'replay-complete',
           aggregateIndex: 2,
         });
-      releaseLiveCheck.resolve();
-      await expect.poll(() => broadcast.mock.calls.length).toBeGreaterThan(0);
+      await runInDurableObject(owner, () => releaseLiveCheck.resolve());
+      await runInDurableObject(history, () => broadcastSettled.promise);
       await runInDurableObject(history, instance => {
         expect(
           Array.from(
@@ -1628,16 +1656,16 @@ aggregateTest(
         ).toBe(true);
       });
       expect(closed).toEqual([]);
-      // Pause the fixed snapshot before the access check.
+      // 5. Revoke after the snapshot is fixed but before its access check.
       const snapshot = AggregateActorVersionRepo.prototype.getSnapshot;
-      let captured = false;
+      const snapshotCaptured = Promise.withResolvers<void>();
       vi.spyOn(
         AggregateActorVersionRepo.prototype,
         'getSnapshot',
       ).mockImplementationOnce(
         async function (this: AggregateActorVersionRepo, props) {
           const result = await snapshot.call(this, props);
-          captured = true;
+          snapshotCaptured.resolve();
           await releaseSnapshot.promise;
           return result;
         },
@@ -1646,7 +1674,7 @@ aggregateTest(
         args: [{ nodeId: 'node_holder' }],
         traceContext: null,
       });
-      await expect.poll(() => captured).toBe(true);
+      await runInDurableObject(projection, () => snapshotCaptured.promise);
       await source.admitDirectSystemCommand({
         command: {
           ...change,
@@ -1664,9 +1692,9 @@ aggregateTest(
       expect(
         (await first.createWebSocketTicket(ticketRequest)).result,
       ).toMatchObject(denied);
-      releaseSnapshot.resolve();
+      await runInDurableObject(projection, () => releaseSnapshot.resolve());
       expect((await checkedSnapshot).result).toMatchObject(denied);
-      gate.resolve();
+      await runInDurableObject(history, () => releaseCheckpoint.resolve());
       await expect
         .poll(() => lagging.closed.at(0))
         .toEqual({ code: 4003, reason: 'session-access-revoked' });
@@ -1705,7 +1733,7 @@ aggregateTest(
       expect((await source.executeCommandsThrough(5)).result._tag).toBe(
         'Success',
       );
-      // Both a retained capability and a new open see the restored access.
+      // 6. Both a retained capability and a new open see restored access.
       const fresh = await identity.openSession(request);
       expect(
         (await first.createWebSocketTicket(ticketRequest)).result._tag,
@@ -1731,9 +1759,9 @@ aggregateTest(
           },
         });
     } finally {
-      releaseSnapshot.resolve();
-      releaseLiveCheck.resolve();
-      gate.resolve();
+      await runInDurableObject(projection, () => releaseSnapshot.resolve());
+      await runInDurableObject(owner, () => releaseLiveCheck.resolve());
+      await runInDurableObject(history, () => releaseCheckpoint.resolve());
       pending.mockRestore();
     }
     await expect

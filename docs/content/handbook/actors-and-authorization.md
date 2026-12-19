@@ -124,7 +124,10 @@ operation because local changes cannot reveal a change in the Organization.
    enrolling a user after removal. The addressed `AggregateVersionRepo`
    first catches up through a fixed finalized position. The snapshot must
    reach at least that materialized index. A lagging projection reports
-   `actor-initializing`.
+   `actor-initializing`. For a protected snapshot with a `nodeId`,
+   `AggregateChain.registerNode` checks current access and binds that Node
+   to the Aggregate release, Actor, session and verified claims. Resume
+   verifies the same binding before reading history.
 3. `AggregateActorHistory.initializeCheckpoint` records the first imported
    position and `dispositionChainHash`. This checkpoint is the earliest
    replay position on every device for this user, Actor and Aggregate

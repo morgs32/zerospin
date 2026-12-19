@@ -7,6 +7,7 @@ import {
 } from '@zerospin/core/Node/NodePushAdmissionSchema';
 import type { ISystemSpec } from '@zerospin/core/system/types';
 import { makeZerospinError } from '@zerospin/error';
+import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { isNextNodePushIndex } from '../../nextNodePushIndex.js';
@@ -38,7 +39,8 @@ export const admitFromAggregateNodeTx = makeTx(
 ) {
   const { entries, key } = props;
   const replies: INodePushAdmission[] = [];
-  for (const { command, registered, admittedCommand } of entries) {
+  for (const entry of entries) {
+    const { command, registered, admittedCommand } = entry;
     if (
       command.aggregateName !== key.aggregateName ||
       command.aggregateId !== key.aggregateId
@@ -56,7 +58,14 @@ export const admitFromAggregateNodeTx = makeTx(
       // A concurrent append and compaction needs another read outside SQLite.
       const retained = admittedCommand ?? readLocalNodePush(tx, command);
       if (!retained) {
-        return yield* makeZerospinError('node-admission-uncertain');
+        if (!producer) {
+          return yield* makeZerospinError('node-admission-checkpoint-invalid');
+        }
+        return yield* Effect.fail({
+          _tag: 'ReadPublishedNodePush' as const,
+          entry,
+          producer,
+        });
       }
       if (
         retained.kind !== 'actor' ||

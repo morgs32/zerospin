@@ -23,28 +23,10 @@ export const aggregateChainDbConfig = makeDbConfig({
       },
     }),
     ...agentNodeProducerDbConfig.tables,
-    sessionGrants: makeTable({
-      name: 'sessionGrants',
-      shape: {
-        grantId: primitives.text({ primaryKey: true }),
-        actorName: primitives.text(),
-        userId: primitives.text(),
-        accessSince: primitives.date(),
-        startedAt: primitives.integer(),
-      },
-      indexes: [
-        {
-          name: 'session_grant_subject',
-          columns: ['actorName', 'userId'],
-          unique: true,
-        },
-      ],
-    }),
     nodeProducers: makeTable({
       name: 'nodeProducers',
       shape: {
         nodeId: primitives.text({ primaryKey: true }),
-        grantId: primitives.text({ nullable: true }),
         lastPushIndex: primitives.integer(),
         lastCommandId: primitives.text({ nullable: true }),
         aggregateVersion: primitives.integer(),

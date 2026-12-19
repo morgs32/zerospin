@@ -4,7 +4,10 @@ import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import { requireSessionAccess } from '../../AggregateChain/sessionAccess.js';
+import {
+  registerSessionNode,
+  requireSessionAccess,
+} from '../../AggregateChain/sessionAccess.js';
 import { readDevelopmentHistory } from '../../developmentHistory.js';
 import { rpcMethod, rpcRequestSchema } from '../../makeRpcApi/makeRpcApi.js';
 import { AggregateActorVersionRepos } from '../../repoServices/AggregateActorVersionRepos.js';
@@ -67,9 +70,17 @@ export const getSnapshot = rpcMethod({
         nodeId,
       }),
     ).pipe(Effect.flatMap(readRpcEnvelope));
-    yield* requireSessionAccess(authResults);
     if (snapshot.aggregateIndex < minimumIndex) {
       return yield* makeZerospinError('actor-initializing');
+    }
+    if (authResults.sessionAccess && nodeId !== null) {
+      // Registration checks current access and binds the Node before its first push.
+      yield* registerSessionNode({
+        session: authResults,
+        node: { nodeId, create: true },
+      });
+    } else {
+      yield* requireSessionAccess(authResults);
     }
 
     // 3 — Sessions sharing an Actor projection can select different model subsets.

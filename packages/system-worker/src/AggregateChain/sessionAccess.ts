@@ -49,10 +49,13 @@ export const requireSessionAccess = Effect.fn('requireSessionAccess')(
       Effect.mapError(unavailable),
       Effect.catchDefect(cause => Effect.fail(unavailable(cause))),
     );
-    const checkpoint = yield* Effect.tryPromise({
+    const response = yield* Effect.tryPromise({
       try: () => repo.checkSessionAccess({ actorName, userId }),
       catch: unavailable,
-    }).pipe(Effect.flatMap(readRpcEnvelope), Effect.mapError(unavailable));
+    });
+    const checkpoint = yield* readRpcEnvelope(response).pipe(
+      Effect.mapError(unavailable),
+    );
     if (checkpoint === null) {
       return yield* makeZerospinError('session-access-revoked');
     }

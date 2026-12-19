@@ -96,6 +96,9 @@ it('registers an Aggregate Node before its first admitted command', async () => 
     claims: { aggregateId: 'acc_registered', userId: 'one' },
   };
   expect(
+    (await chain.registerNode({ ...binding, nodeId: '', create: true })).result,
+  ).toMatchObject({ failure: { code: 'aggregate-node-registration-invalid' } });
+  expect(
     (await chain.registerNode({ ...binding, create: false })).result,
   ).toEqual({
     _tag: 'Success',
@@ -701,7 +704,9 @@ it.each([
   20_000,
 );
 
-it('retains a declared Actor failure and leaves an execution defect pending', async () => {
+// 1. Pause two submissions after validation. 2. Admit and compact a competing push.
+// 3. Resolve the exact retry and roll back the conflicting page. 4. Leave a defect pending.
+it('resolves concurrent retries across compaction and leaves an execution defect pending', async () => {
   const systemRepo = env.SYSTEM_REPO.getByName('system');
   expect(
     (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
@@ -742,6 +747,33 @@ it('retains a declared Actor failure and leaves an execution defect pending', as
   expect(
     (await source.getAggregateCommand({ aggregateIndex: 1 })).result,
   ).toEqual({ _tag: 'Success', success: null });
+  // 1. Both callers see a fresh position before either enters its transaction.
+  const exactReady = Promise.withResolvers<void>();
+  const conflictReady = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  await runInDurableObject(source, ({ repoAlarms }) => {
+    const commit = repoAlarms.commitWithRecovery;
+    const delayed = vi.spyOn(repoAlarms, 'commitWithRecovery');
+    for (const ready of [exactReady, conflictReady]) {
+      delayed.mockImplementationOnce(transaction =>
+        Effect.promise(() => {
+          ready.resolve();
+          return resume.promise;
+        }).pipe(Effect.andThen(commit(transaction))),
+      );
+    }
+  });
+  const exact = source.admitFromAggregateNode({ commands: [actorCommand] });
+  await runInDurableObject(source, () => exactReady.promise);
+  const conflicting = source.admitFromAggregateNode({
+    commands: [
+      { ...actorCommand, nodeId: 'node_other' },
+      { ...actorCommand, payload: '{"note":"changed"}' },
+    ],
+  });
+  await runInDurableObject(source, () => conflictReady.promise);
+
+  // 2. The competing push completes while the delayed pages are still fresh to their callers.
   const original = (
     await source.admitFromAggregateNode({ commands: [actorCommand] })
   ).result;
@@ -774,9 +806,15 @@ it('retains a declared Actor failure and leaves an execution defect pending', as
       { timeout: 6000 },
     )
     .toBe(1);
+  // 3. Both retries need published history. The conflicting page must commit nothing.
+  await runInDurableObject(source, () => resume.resolve());
+  expect((await exact).result).toEqual(original);
+  expect((await conflicting).result).toMatchObject({
+    failure: { code: 'node-admission-conflict' },
+  });
   expect(
-    (await source.admitFromAggregateNode({ commands: [actorCommand] })).result,
-  ).toEqual(original);
+    (await source.getAggregateCommand({ aggregateIndex: 2 })).result,
+  ).toEqual({ _tag: 'Success', success: null });
   expect(
     (
       await source.admitFromAggregateNode({
@@ -784,6 +822,7 @@ it('retains a declared Actor failure and leaves an execution defect pending', as
       })
     ).result,
   ).toMatchObject({ failure: { code: 'node-admission-conflict' } });
+  // 4. The next position can still be admitted independently of execution.
   const defect = {
     ...actorCommand,
     payload: JSON.stringify({ note: 'throw' }),

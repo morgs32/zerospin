@@ -96,13 +96,24 @@ export const admitFromAggregateNode = makeFn(
     entries.push({ command, registered, admittedCommand });
   }
 
-  // 3 — The transaction rechecks producer progress so two callers cannot
-  // append the same push or acknowledge a gap.
-  return yield* admitFromAggregateNodeTx(db, {
-    entries,
-    key,
-  }).pipe(
-    commitWithRecovery,
-    Effect.catchCause(cause => classifyAggregateAdmissionFailure(cause)),
-  );
+  // 3 — A competing push can be compacted even while recovery is arming.
+  // Roll back the whole page before reading published history. Each retry
+  // supplies one more immutable input and rechecks every producer under makeTx.
+  for (;;) {
+    const result = yield* admitFromAggregateNodeTx(db, { entries, key }).pipe(
+      commitWithRecovery,
+      Effect.catchTag('ReadPublishedNodePush', request =>
+        Effect.succeed(request),
+      ),
+      Effect.catchCause(cause => classifyAggregateAdmissionFailure(cause)),
+    );
+    if (Array.isArray(result)) return result;
+    const { entry, producer } = result;
+    entry.admittedCommand = yield* readAdmittedNodeCommand({
+      db,
+      key,
+      command: entry.command,
+      producer,
+    });
+  }
 });

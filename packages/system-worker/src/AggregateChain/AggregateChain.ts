@@ -811,7 +811,12 @@ export class AggregateChain
             claims: Schema.Record(Schema.String, Schema.Unknown),
             create: Schema.Boolean,
           }),
-        )(props, { onExcessProperty: 'error' });
+        )(props, { onExcessProperty: 'error' }).pipe(
+          mapParseError({
+            code: 'aggregate-node-registration-invalid',
+            prefix: 'Invalid Aggregate Node registration',
+          }),
+        );
         return yield* registerNode({
           db: this.db,
           key: this.key,

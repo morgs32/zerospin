@@ -176,9 +176,9 @@ const activate = Effect.gen(function* () {
 });
 
 // 1. Catch up through a missing row's insertion. 2. Commit Carol's change
-// and roll back Bob's. 3. Evict and reopen above a later finalized prefix.
+// and roll back Bob's. 3. Check Bob again with a fresh predicate cache.
 it.effect(
-  'invalidates only matching committed decisions and checks again after eviction',
+  'invalidates only matching committed decisions and checks again on activation',
   () =>
     Effect.gen(function* () {
       const { db, replay, activation, check } = yield* activate;

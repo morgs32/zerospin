@@ -58,7 +58,6 @@ export const advanceAggregateNodePushIndex = Effect.fn(
   const producer = yield* aggregateChainDbConfig.tables.nodeProducers.encodeRow(
     {
       nodeId: command.nodeId,
-      grantId: null,
       lastPushIndex: command.pushIndex,
       lastCommandId: id,
       aggregateVersion: command.aggregateVersion,

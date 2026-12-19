@@ -100,8 +100,37 @@ export function makeSystemHarness(
         return Effect.void;
       });
 
+    const readAggregateApi: IAggregateApiRead = (
+      _alias,
+      release,
+      aggregateId,
+      name,
+      input,
+    ) =>
+      Effect.gen(function* () {
+        const store = yield* stores.forAggregate({
+          aggregateName: release.name,
+          aggregateVersion: release.version,
+          aggregateId,
+        });
+        if (store.release !== release) {
+          return yield* makeZerospinError('system-harness-owner-unregistered');
+        }
+        const method = release.api[name];
+        if (!method) {
+          return yield* makeZerospinError('aggregate-api-method-unavailable');
+        }
+        return yield* readHarnessReleaseApi({ store, method, input });
+      }).pipe(
+        Effect.mapError(error =>
+          ensureZerospinError({ code: 'aggregate-api-read-failed', error }),
+        ),
+        Effect.provide(context),
+      );
+
     const executor = makeHarnessExecutor({
       system,
+      readAggregateApi,
       stores,
       queue,
       countExecution,
@@ -186,40 +215,12 @@ export function makeSystemHarness(
             makeZerospinError('system-harness-command-invalid'),
           ),
         );
-        const execution = yield* executor.execute(command);
+        const execution = yield* executor.execute(command, 'push');
         if (Exit.isFailure(execution.exit)) {
           return yield* Effect.failCause(execution.exit.cause);
         }
         return execution.exit.value;
       }).pipe(Effect.provide(context));
-
-    const readAggregateApi: IAggregateApiRead = (
-      _alias,
-      release,
-      aggregateId,
-      name,
-      input,
-    ) =>
-      Effect.gen(function* () {
-        const store = yield* stores.forAggregate({
-          aggregateName: release.name,
-          aggregateVersion: release.version,
-          aggregateId,
-        });
-        if (store.release !== release) {
-          return yield* makeZerospinError('system-harness-owner-unregistered');
-        }
-        const method = release.api[name];
-        if (!method) {
-          return yield* makeZerospinError('aggregate-api-method-unavailable');
-        }
-        return yield* readHarnessReleaseApi({ store, method, input });
-      }).pipe(
-        Effect.mapError(error =>
-          ensureZerospinError({ code: 'aggregate-api-read-failed', error }),
-        ),
-        Effect.provide(context),
-      );
 
     const readServiceApi: IServiceApiRead = (_alias, release, name, input) =>
       Effect.gen(function* () {
