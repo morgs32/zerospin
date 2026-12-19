@@ -73,9 +73,9 @@ export function evaluateServiceSessionCommandTx(
   return Effect.fn('evaluateServiceSessionCommandTx')(function* (
     props: IProps,
   ) {
-    const { definition, contract, payload, claims } = props;
+    const { tx, definition, contract, payload, claims } = props;
     return yield* evaluateSynchronousSavepoint({
-      tx: props.tx,
+      tx,
       program: ({ tx }) =>
         Effect.gen(function* () {
           if (!isOrdinaryContract(contract)) {

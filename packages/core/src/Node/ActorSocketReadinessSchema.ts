@@ -8,3 +8,15 @@ export const ActorSocketReadinessSchema = Schema.Union([
     code: Schema.NonEmptyString,
   }),
 ]);
+
+/** A confirmed revocation retires the session. A failed check leaves it retryable. */
+export const actorSocketAccessCodes = {
+  'session-access-revoked': 4003,
+  'session-access-unavailable': 1011,
+} as const;
+
+export function isActorSocketAccessReason(
+  reason: string,
+): reason is keyof typeof actorSocketAccessCodes {
+  return Object.hasOwn(actorSocketAccessCodes, reason);
+}

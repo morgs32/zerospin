@@ -243,7 +243,7 @@ export function installAggregateNodeView(
         aggregateId: snapshot.identity.aggregateId,
         claims: snapshot.identity.claims,
       });
-      yield* replaceNodeViewRowChangesTx(tx, previousView);
+      yield* replaceNodeViewRowChangesTx({ tx, previous: previousView });
       return tx.select().from(metadataTable).get()!;
     })(db);
   })(props);

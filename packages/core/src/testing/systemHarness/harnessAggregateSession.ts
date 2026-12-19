@@ -122,8 +122,16 @@ export const openHarnessAggregateSession = Effect.fn(
   IAnyError,
   unknown
 > {
-  const { definition, aggregateId, claims } = props;
-  const { executor, system, stores, provideReleaseLayer } = props;
+  const {
+    definition,
+    aggregateId,
+    claims,
+    executor,
+    system,
+    stores,
+    provideReleaseLayer,
+    readAggregateApi,
+  } = props;
   const {
     aggregateName,
     aggregateVersion,
@@ -200,7 +208,7 @@ export const openHarnessAggregateSession = Effect.fn(
       userId: actorClaims.userId,
       aggregateId,
       db: makeContractReadDb({ db: store.db, models: release.models }),
-      readAggregateApi: props.readAggregateApi,
+      readAggregateApi,
     });
     const accessSince = yield* check;
     if (accessSince === null) {

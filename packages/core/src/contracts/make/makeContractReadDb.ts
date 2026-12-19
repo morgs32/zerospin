@@ -502,11 +502,11 @@ export function makeContractReadDb<M extends IAnyModels>(props: {
   models: M;
   dependencies?: IPredicateDependencies;
 }): IContractReadDb<M> {
-  const { db, models } = props;
+  const { db, models, dependencies } = props;
 
   return scopeContractReadDb(
     {
-      dependencies: props.dependencies,
+      dependencies,
       read: (model, options, first) =>
         Effect.sync(() => {
           const query = db.query[model.modelName];

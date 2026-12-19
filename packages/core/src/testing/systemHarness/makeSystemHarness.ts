@@ -213,7 +213,7 @@ export function makeSystemHarness(
         if (!method) {
           return yield* makeZerospinError('aggregate-api-method-unavailable');
         }
-        return yield* readHarnessReleaseApi(store, method, input);
+        return yield* readHarnessReleaseApi({ store, method, input });
       }).pipe(
         Effect.mapError(error =>
           ensureZerospinError({ code: 'aggregate-api-read-failed', error }),
@@ -236,7 +236,7 @@ export function makeSystemHarness(
         if (!method) {
           return yield* makeZerospinError('service-api-method-unavailable');
         }
-        return yield* readHarnessReleaseApi(store, method, input);
+        return yield* readHarnessReleaseApi({ store, method, input });
       }).pipe(
         Effect.mapError(error =>
           ensureZerospinError({ code: 'service-api-read-failed', error }),

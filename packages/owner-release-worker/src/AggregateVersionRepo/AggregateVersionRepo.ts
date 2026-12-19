@@ -77,6 +77,10 @@ import { makeReleaseApi } from '../makeReleaseApi.js';
 import { authorizeAggregateSession } from './authorizeAggregateSession/authorizeAggregateSession.js';
 import { awaitEvaluatedCommand } from './awaitEvaluatedCommand/awaitEvaluatedCommand.js';
 import { catchupMaterialization } from './catchupMaterialization/catchupMaterialization.js';
+import {
+  checkSessionAccess,
+  prepareSessionAccess,
+} from './checkSessionAccess/checkSessionAccess.js';
 import { executeAggregateQuery } from './executeAggregateQuery/executeAggregateQuery.js';
 import { finalizeCommandRows } from './finalizeCommand/finalizeCommandRows.js';
 import { initializeAggregatePredecessor } from './initializeAggregatePredecessor.js';
@@ -537,9 +541,13 @@ export class AggregateVersionRepo
   async checkSessionAccess(props: { actorName: string; userId: string }) {
     return this.#pinnedReads.run('checkSessionAccess', () =>
       authoredReleaseRepoRuntime.managedRuntime.runPromise(
-        catchupMaterialization({ repo: this, key: this.key }).pipe(
-          Effect.andThen(this.#checkSessionAccess(props)),
-          effect => makeWorkerRpcEnvelope(effect),
+        makeWorkerRpcEnvelope(
+          checkSessionAccess({
+            repo: this,
+            key: this.key,
+            subject: props,
+            evaluate: this.#checkSessionAccess,
+          }),
         ),
       ),
     );
@@ -561,7 +569,7 @@ export class AggregateVersionRepo
       this.#getRelease().actors[aggregateSessionLock.origin.actorName];
     // A protected authorizer can read local membership before issuing its own commands.
     const prepare = actor?.sessionAccess
-      ? catchupMaterialization({ repo: this, key: this.key })
+      ? prepareSessionAccess({ repo: this, key: this.key })
       : Effect.void;
     return this.#pinnedReads.run('authorizeAggregateSession', () =>
       authoredReleaseRepoRuntime.managedRuntime.runPromise(
