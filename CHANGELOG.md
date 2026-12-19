@@ -1,3 +1,11 @@
+## 1.0.0-alpha.25
+
+Change each Aggregate Actor’s `sessionAccess.check` to succeed with `void` when access is allowed. Yield `new SessionAccessDenied()` from `@zerospin/sdk` for an explicit denial and let other failures propagate.
+
+Remove dependencies on `grantId`. Register `onAggregateAccessDenied` in `makeSharedWorker` to clear application data on denial. Capture `session.getLocalStorageWriter()` before starting an upload so a late completion cannot restore cleared data. A device that stays offline through removal and regrant can resume its pending work under current access.
+
+Finish pending work on the previous runtime and run deployment preflight. The `current-aggregate-access-v1` SystemWorker layout requires empty affected backend storage. Use a fresh local `--state-dir` and browser profile to preserve the previous history.
+
 ## 1.0.0-alpha.24
 
 Aggregate and Service Agent Nodes subscribe at the installed snapshot checkpoint. Alarms use the committed local view while selected changes arrive independently. A wake can run before a cancellation reaches the Node. Check the occurrence and current eligibility in the command contract at execution.
