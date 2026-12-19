@@ -132,8 +132,13 @@ then commit them together.
 On a push to `main`, GitHub Actions tests each commit that introduces a
 group version and retains that commit's tarballs and SHA-512 integrities
 in the CI run. After required CI passes, it uploads the exact tarballs under
-the reusable `alpha-pending` tag. In an empty project it installs the exact SDK and CLI from
-public npm, imports `makeSystem` and runs the installed `zerospin --help`.
+the reusable `alpha-pending` tag. It downloads every package from the tarball
+URL advertised by npm and checks the bytes against the retained SHA-512
+integrity. If a version or tarball is still unavailable, CI waits 30 seconds
+between retries, up to 30 times. An integrity mismatch stops verification
+immediately. Once every download passes, CI installs the exact SDK and CLI
+from public npm in an empty project, imports `makeSystem` and runs the
+installed `zerospin --help`.
 Successful verification enables the serialized promotion job. npm updates
 one package at a time. The job reads all `alpha` tags before changing any
 and confirms them afterward. Each new release reuses `alpha-pending`.
