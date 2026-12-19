@@ -328,6 +328,7 @@ it('rejects invalid enrollment and receiver keys before changing membership or m
   ).toEqual(projection);
 });
 
+// 1. Fail delivery. 2. Remove definitions. 3. Restore both and verify recovery.
 it('retains the original subscriber and checkpoint while receiving code or definitions are unavailable, then retries after eviction', async () => {
   const history = env.SERVICE_VERSION_CHAIN.getByName(
     `svc_${getInstanceSystemId()}/reservations/1`,
@@ -340,6 +341,7 @@ it('retains the original subscriber and checkpoint while receiving code or defin
   await expect
     .poll(async () => (await actor.getInitializationStatus()).result)
     .toMatchObject({ success: { status: 'ready' } });
+  // 1. Fail delivery before the Actor commits.
   const receive =
     ServiceActorVersionRepo.prototype.actorVersionRepoFanoutSubscriber;
   const unavailable = vi
@@ -364,16 +366,24 @@ it('retains the original subscriber and checkpoint while receiving code or defin
       ),
     ),
   ).rejects.toThrow('Actor receiving code unavailable before commit');
-  const retained = await runInDurableObject(history, ({ db, schema }) => ({
-    commands: db.select().from(schema.commands).all(),
-    subscribers: db
-      .select()
-      .from(schema.actorVersionRepoFanoutSubscribers)
-      .all(),
-  }));
-  expect(retained.subscribers).toEqual([
+  const readSubscribers = () =>
+    runInDurableObject(history, ({ db, schema }) =>
+      db.select().from(schema.actorVersionRepoFanoutSubscribers).all(),
+    );
+  // The Archive can take ownership of the command independently of Actor delivery.
+  const expectRetainedCommand = async () => {
+    expect(
+      (await history.getEvaluatedCommandPage({ afterIndex: 0 })).result,
+    ).toEqual({
+      _tag: 'Success',
+      success: { rows: [command], lastIndex: 1 },
+    });
+  };
+  const unacknowledged = [
     { actorName: 'operator', userId: 'one', acknowledgedServiceIndex: 0 },
-  ]);
+  ];
+  expect(await readSubscribers()).toEqual(unacknowledged);
+  await expectRetainedCommand();
   expect(
     await runInDurableObject(actor, ({ db, schema }) => ({
       resources: db.select().from(resources).all(),
@@ -381,6 +391,7 @@ it('retains the original subscriber and checkpoint while receiving code or defin
     })),
   ).toMatchObject({ resources: [], head: [{ serviceIndex: 0 }] });
 
+  // 2. Keep the original subscription while either definition is missing.
   for (const absent of ['actor', 'release'] as const) {
     const config = requireAuthoredWorkerConfig();
     const originalSystem = config.system;
@@ -426,15 +437,8 @@ it('retains the original subscriber and checkpoint while receiving code or defin
           (await fanout.subscribe({ ...actorKey, currentIndex: 1 })).result,
         ).toMatchObject({ _tag: 'Failure', failure: { code } });
       }
-      expect(
-        await runInDurableObject(history, ({ db, schema }) => ({
-          commands: db.select().from(schema.commands).all(),
-          subscribers: db
-            .select()
-            .from(schema.actorVersionRepoFanoutSubscribers)
-            .all(),
-        })),
-      ).toEqual(retained);
+      expect(await readSubscribers()).toEqual(unacknowledged);
+      await expectRetainedCommand();
       expect(
         await runInDurableObject(history, (_, { storage }) =>
           storage.getAlarm(),
@@ -445,6 +449,7 @@ it('retains the original subscriber and checkpoint while receiving code or defin
     }
   }
 
+  // 3. Let the alarm start delivery and wait for the source to record the reply.
   await evictDurableObject(actor);
   await evictDurableObject(history);
   unavailable.mockRestore();
@@ -452,6 +457,12 @@ it('retains the original subscriber and checkpoint while receiving code or defin
     storage.setAlarm(Date.now() + 60_000),
   );
   await runDurableObjectAlarm(history);
+  await expect
+    .poll(readSubscribers)
+    .toEqual([
+      { actorName: 'operator', userId: 'one', acknowledgedServiceIndex: 1 },
+    ]);
+  await expectRetainedCommand();
   expect(
     await runInDurableObject(actor, ({ db, schema, key }) => ({
       key,
@@ -464,20 +475,6 @@ it('retains the original subscriber and checkpoint while receiving code or defin
     resources: expectedResources,
     head: [{ serviceIndex: 1 }],
     outbox: [{ serviceIndex: 1 }],
-  });
-  expect(
-    await runInDurableObject(history, ({ db, schema }) => ({
-      commands: db.select().from(schema.commands).all(),
-      subscribers: db
-        .select()
-        .from(schema.actorVersionRepoFanoutSubscribers)
-        .all(),
-    })),
-  ).toEqual({
-    commands: retained.commands,
-    subscribers: [
-      { actorName: 'operator', userId: 'one', acknowledgedServiceIndex: 1 },
-    ],
   });
 });
 
