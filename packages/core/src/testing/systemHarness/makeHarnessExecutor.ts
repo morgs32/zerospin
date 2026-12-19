@@ -1,6 +1,7 @@
 import {
   encodeError,
   makeZerospinError,
+  mapParseError,
   type IAnyError,
 } from '@zerospin/error';
 import * as Cause from 'effect/Cause';
@@ -157,9 +158,10 @@ export function makeHarnessExecutor(props: {
                 previous.outcome.result.success,
               ).pipe(
                 Effect.updateContext<never, never>(() => Context.empty()),
-                Effect.mapError(() =>
-                  makeZerospinError('contract-result-decode-failed'),
-                ),
+                mapParseError({
+                  code: 'contract-result-decode-failed',
+                  prefix: 'Invalid retained contract result',
+                }),
               );
         return { ...previous, exit: Exit.succeed(value) };
       }

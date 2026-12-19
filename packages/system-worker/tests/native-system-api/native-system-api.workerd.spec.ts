@@ -51,6 +51,7 @@ import { appendAggregateCommand } from '../../src/AggregateChain/appendAggregate
 import { genesisDispositionChainHash } from '../../src/aggregateDispositionChainHash/aggregateDispositionChainHash.ts';
 import { AggregateSessionChain } from '../../src/aggregateSessionChain/AggregateSessionChain.ts';
 import type { IAggregateSessionConnectionState } from '../../src/aggregateSessionChain/connectionState.ts';
+import { aggregateVersionRepoNameUtils } from '../../src/AggregateVersionRepo/aggregateVersionRepoName.ts';
 import { getAggregateVersionRepo } from '../../src/AggregateVersionRepo/getAggregateVersionRepo.ts';
 import { GatewayApi } from '../../src/GatewayApi/GatewayApi.ts';
 import { GatewayRequest } from '../../src/GatewayApi/GatewayRequest.ts';
@@ -1479,7 +1480,14 @@ aggregateTest(
     // 2. The old refusal must not close the replacement user's attachment.
     const replaced = await connectActorSocket(systemRepo, live.success.ticket);
     const owner = env.AGGREGATE_VERSION_REPO.getByName(
-      `avr_${getInstanceSystemId()}/${aggregateId}/account/1`,
+      Effect.runSync(
+        aggregateVersionRepoNameUtils.makeName({
+          systemId: getInstanceSystemId(),
+          aggregateId,
+          aggregateName: definition.aggregateName,
+          aggregateVersion: definition.aggregateVersion,
+        }),
+      ),
     );
     const releaseCheck = Promise.withResolvers<void>();
     const resumeCheckStarted = Promise.withResolvers<void>();
