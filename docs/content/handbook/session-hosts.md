@@ -81,22 +81,34 @@ On each connected Aggregate disposal, `AggregateBrowserSessionApi.dispose`
 requests a fresh ticket through the departing tab's credential provider, even
 if another tab remains. `AggregateAccessApi.openSession` compares the verified
 user and any bound claims before checking the Actor. A disappearing tab can
-leave only its last proof available. An offline attachment uses a live provider
-on the same Node if one is available. Without credentials, it preserves work.
+leave only its last proof available. Each offline disposal asks a live provider
+on the same Node for a fresh check. It cannot reuse an answer from a reconnect
+or an earlier disposal. Without credentials, it preserves work.
 An unavailable check, credential error, HTTP failure or removed list item
 preserves the Node. The next online open checks again.
 
 Only the affected Actor's definitive denial retires local work. In one IndexedDB
-transaction, `aggregateSessionDiscovery` checks the login revision and local
-storage generation, removes the matching resume reference and records pending
-cleanup. SharedWorkers close the affected Nodes. Windows clear those journals.
+transaction, `aggregateSessionDiscovery` checks the login revision, storage
+generation and producer generation under the Aggregate storage lock. Production
+repair advances the producer generation before replacing the database and
+after installing the new baseline. A denial from an earlier open or disposal
+cannot delete the replacement, even if cleanup was waiting for the lock.
+
+For a current denial, that transaction selects records by routing reference and
+`claims.userId`, validates their storage keys, removes them and records pending
+cleanup. Damaged development history metadata cannot hide a matching record.
+SharedWorkers close the affected Nodes. Windows clear those journals.
 A delayed notice has no effect on a replacement generation. If every Window
 has closed, the next connected Aggregate open checks the last retired
 generation for each remaining journal and removes only the retired entries.
 
 Cleanup waits for each Node's namespace lease before deleting its database
 and development histories. The Aggregate storage lock excludes application
-file writes during cleanup. An interrupted deletion or failed
+file writes during cleanup. Before production repair replaces a producer, it
+also waits for application writes already running for that Node. A writer
+captured before repair cannot start another write after replacement.
+
+An interrupted deletion or failed
 [application callback](/reference/browser#remove-application-files-after-actor-denial)
 must finish on the next open before that storage can be used again.
 Other users, Actors and sessions keep their data. A later authorized open

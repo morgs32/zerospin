@@ -571,7 +571,7 @@ describe('Node storage owner cleanup', () => {
           '@zerospin/browser/AggregateNode/aggregateSessionDiscovery',
           () => ({
             aggregateSessionDiscovery: {
-              prepare: async () => {},
+              prepare: async () => ({ scope: 'test', producerGeneration: 0 }),
               check: async () => {},
             },
           }),

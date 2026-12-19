@@ -466,7 +466,7 @@ describe('Node network errors', () => {
         recover,
         undefined,
         undefined,
-        revoked,
+        async () => revoked,
       );
       try {
         const ticket = vi.fn(async () => 'ticket');
@@ -1037,6 +1037,8 @@ describe('Node network errors', () => {
       'node-backend-unreachable',
       'node-storage-owner-busy',
       'node-storage-runtime-unavailable',
+      'node-discovery-incomplete',
+      'node-discovery-blocked',
       'node-subscription-closed',
       'node-projection-initialization-failed',
       'node-subscription-timeout',

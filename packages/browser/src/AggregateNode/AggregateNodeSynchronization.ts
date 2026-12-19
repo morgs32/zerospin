@@ -41,6 +41,8 @@ type ITicketError = Effect.Error<
   ReturnType<ReturnType<typeof aggregateNodeNetwork>['ticketProgram']>
 >;
 const connectionFailure = nodeRpcErrorFor([
+  'node-discovery-incomplete',
+  'node-discovery-blocked',
   'node-signed-out',
   'node-synchronization-blocked',
   'node-authentication-rejected',
@@ -140,7 +142,7 @@ export class AggregateNodeSynchronization {
     readonly checkHistory?: (
       verified: IVerifiedAggregateAdmission,
     ) => Promise<void>,
-    readonly onAccessRevoked?: () => void,
+    readonly prepareAccessRevocation?: () => Promise<() => void>,
   ) {}
 
   async enable() {
@@ -205,11 +207,21 @@ export class AggregateNodeSynchronization {
       );
       this.attempt = attempt;
       const telemetry = this.telemetry?.enabled() ? this.telemetry : undefined;
-      const program = Effect.promise(async () => {
-        await previous?.stop();
+      let onAccessRevoked: (() => void) | undefined;
+      const program = Effect.tryPromise({
+        try: async () => {
+          await previous?.stop();
+          onAccessRevoked = await this.prepareAccessRevocation?.();
+        },
+        catch: connectionFailure,
       }).pipe(
         Effect.flatMap(() =>
-          this.connect(attempt, verified, telemetry !== undefined),
+          this.connect(
+            attempt,
+            onAccessRevoked,
+            verified,
+            telemetry !== undefined,
+          ),
         ),
       );
       const connecting = Effect.runPromiseExitWith(context)(
@@ -281,7 +293,7 @@ export class AggregateNodeSynchronization {
                   error instanceof Error && 'code' in error
                     ? String(error.code)
                     : null;
-                if (code === 'session-access-revoked') this.onAccessRevoked?.();
+                if (code === 'session-access-revoked') onAccessRevoked?.();
                 if (
                   code === 'node-authentication-rejected' ||
                   isNodeAdmissionRejected(error)
@@ -365,6 +377,7 @@ export class AggregateNodeSynchronization {
 
   private connect(
     attempt: ReturnType<typeof makeSocketAttempt>,
+    onAccessRevoked: (() => void) | undefined,
     admitted?: IVerifiedAggregateAdmission,
     diagnostics = false,
   ): Effect.Effect<void, IConnectionError> {
@@ -427,6 +440,7 @@ export class AggregateNodeSynchronization {
         try: () =>
           this.openSocket(
             attempt,
+            onAccessRevoked,
             before,
             socketOrTicket,
             span === undefined
@@ -476,6 +490,7 @@ export class AggregateNodeSynchronization {
    */
   private async openSocket(
     attempt: ReturnType<typeof makeSocketAttempt>,
+    onAccessRevoked: (() => void) | undefined,
     before: Awaited<ReturnType<AggregateNode['snapshot']>>,
     socketOrTicket: WebSocket | string,
     recordStartup?: (
@@ -560,7 +575,7 @@ export class AggregateNodeSynchronization {
               isZerospinError(error) &&
               error.code === 'session-access-revoked'
             ) {
-              this.onAccessRevoked?.();
+              onAccessRevoked?.();
             }
             this.node.connectionState('blocked', error);
           })().catch(failure => this.node.connectionState('blocked', failure));

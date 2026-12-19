@@ -38,6 +38,7 @@ import {
   nodeRpcErrorFor,
   snapshotFailureCodes,
 } from '../Node/nodeRpcErrorFor.ts';
+import { aggregateApplicationLock } from '../Node/nodeStorageNamespaces.ts';
 import { openActorSocket } from '../Node/openActorSocket.ts';
 import type { openWaSqliteNodeStorage } from '../Node/openWaSqliteNodeStorage.ts';
 import {
@@ -50,7 +51,10 @@ import { waitForDevelopmentSystem } from '../Node/waitForDevelopmentSystem.ts';
 import { AggregateBrowserSessionApi } from './AggregateBrowserSessionApi.ts';
 import { aggregateNodeNetwork } from './aggregateNodeNetwork.ts';
 import { AggregateNodeSynchronization } from './AggregateNodeSynchronization.ts';
-import { aggregateSessionDiscovery } from './aggregateSessionDiscovery.ts';
+import {
+  aggregateSessionDiscovery,
+  type IAggregateOpening,
+} from './aggregateSessionDiscovery.ts';
 import type { AggregateAttachmentSchema } from './AggregateSharedWorkerApi.ts';
 import { makeAggregateNodeBaseline } from './makeAggregateNodeBaseline.ts';
 import { makeAggregateNodeDefinition } from './makeAggregateNodeDefinition.ts';
@@ -63,6 +67,14 @@ import {
   type IAggregateNodeResolution,
   type IVerifiedAggregateAdmission,
 } from './verifiedAggregateAdmission.ts';
+
+type IAggregateRuntimeAttachment = IAggregateNodeResolution &
+  Pick<
+    typeof AggregateAttachmentSchema.Type,
+    'retryConnection' | 'newSessionAttempt' | 'diagnostics'
+  > & {
+    opening: IAggregateOpening;
+  };
 
 const attachmentFailure = nodeRpcErrorFor([
   'node-session-definition-mismatch',
@@ -93,7 +105,11 @@ const attachmentFailure = nodeRpcErrorFor([
 export function makeAggregateWorkerRuntime(props: {
   sessionKey: string;
   storageGeneration: number;
-  onAccessDenied(isCurrent?: () => boolean): Promise<void>;
+  storageScope: string;
+  onAccessDenied(
+    checkedProducerGeneration: number,
+    isCurrent?: () => boolean,
+  ): Promise<void>;
   openMemory?: () => Promise<ISqliteClient>;
   execution: INodeExecution<IAggregateSessionDefinition>;
   ownership: Promise<void>;
@@ -107,6 +123,7 @@ export function makeAggregateWorkerRuntime(props: {
 }) {
   const {
     sessionKey: storageSessionKey,
+    storageScope,
     storageGeneration,
     onAccessDenied,
     ownership,
@@ -125,8 +142,6 @@ export function makeAggregateWorkerRuntime(props: {
     | undefined;
   let serial: Promise<unknown> = Promise.resolve();
   let generation = 0;
-  // Production repair can replace the producer without replacing the owner.
-  let producerGeneration = 0;
   let closing = false;
   let closed: Promise<void> | undefined;
   const lifetime = new AbortController();
@@ -200,11 +215,7 @@ export function makeAggregateWorkerRuntime(props: {
   const quietLogger = Logger.layer([], { mergeWithExisting: false });
   const native = {
     async prepare(
-      input: IAggregateNodeResolution &
-        Pick<
-          typeof AggregateAttachmentSchema.Type,
-          'retryConnection' | 'newSessionAttempt' | 'diagnostics'
-        >,
+      input: IAggregateRuntimeAttachment,
       getAdmission: () => Promise<IAggregateAuthenticationRequest>,
       signal: AbortSignal,
       recordStartup?: (
@@ -253,7 +264,10 @@ export function makeAggregateWorkerRuntime(props: {
       await check();
       if (recovery !== undefined) {
         initialProofInvalidated = true;
+        input.opening.producerGeneration = undefined;
         await awaitConnectionStep(recovery, signal);
+        input.opening.producerGeneration =
+          await aggregateSessionDiscovery.producerGeneration(storageScope);
       }
       assertCurrent();
       const readReplacement = async (
@@ -435,6 +449,38 @@ export function makeAggregateWorkerRuntime(props: {
             inputExecution.sessionDefinition,
           );
           openingNode = node;
+          const storageIdentity = {
+            scope: storageScope,
+            revision,
+            storageGeneration,
+          };
+          const installFreshProducer = async (
+            fresh: Awaited<ReturnType<typeof readReplacement>>,
+            assertInstalling: () => void,
+          ) => {
+            // Fence denials issued both before and during production repair,
+            // including requests in a different SharedWorker for this scope.
+            await aggregateSessionDiscovery.advanceProducer(storageIdentity);
+            // Existing application writes must finish before replacement. The
+            // retirement lock may already have an older denial queued on it.
+            await navigator.locks.request(
+              aggregateApplicationLock(storageSessionKey),
+              async () => {
+                assertInstalling();
+                await storage.recreate(assertInstalling);
+                await node.initializeConnectedStorage(true);
+                await node.resetConnectedBaseline(
+                  fresh.baseline,
+                  assertInstalling,
+                  fresh.registeredNodeId,
+                );
+                await aggregateSessionDiscovery.advanceProducer(
+                  storageIdentity,
+                );
+              },
+            );
+            lossWarningPending = true;
+          };
           const retainedStartedAt = performance.now();
           try {
             await awaitConnectionStep(
@@ -558,14 +604,7 @@ export function makeAggregateWorkerRuntime(props: {
                   : await readReplacement(admission, signal);
               await check();
               if (fresh.environment !== 'production') throw error;
-              await storage.recreate(assertCurrent);
-              await node.initializeConnectedStorage(true);
-              await node.resetConnectedBaseline(
-                fresh.baseline,
-                assertCurrent,
-                fresh.registeredNodeId,
-              );
-              lossWarningPending = true;
+              await installFreshProducer(fresh, assertCurrent);
               console.warn(
                 'Connected Node recovery: fresh producer installed; local work may be unconfirmed',
               );
@@ -646,11 +685,19 @@ export function makeAggregateWorkerRuntime(props: {
               }
             },
           });
-          const retireDeniedNode = () => {
-            // The retirement broadcast drains this owner before deletion can acquire its lease.
-            if (!closing && owner?.node === node) {
-              void onAccessDenied().catch(() => undefined);
-            }
+          const prepareAccessRevocation = async () => {
+            // Bind the decision before asking the Actor. Another identity with
+            // the same user and routing reference may repair while we wait.
+            const checkedProducerGeneration =
+              await aggregateSessionDiscovery.producerGeneration(storageScope);
+            return () => {
+              // Retirement must drain this owner's lease before deleting storage.
+              if (!closing && owner?.node === node) {
+                void onAccessDenied(checkedProducerGeneration).catch(
+                  () => undefined,
+                );
+              }
+            };
           };
           const recoverConnectedNode = async (
             failure: unknown,
@@ -674,6 +721,7 @@ export function makeAggregateWorkerRuntime(props: {
             }
             recoveryAttempted = true;
             const recoveryGeneration = generation;
+            let retireDeniedNode: (() => void) | undefined;
             const assertRecovering = () => {
               if (
                 closing ||
@@ -714,6 +762,7 @@ export function makeAggregateWorkerRuntime(props: {
                 lifetime.signal,
               );
               // stop() revokes the retired authentication round; rearm only this fixed identity for fresh proof.
+              retireDeniedNode = await prepareAccessRevocation();
               await authentication.resume(definition.identity);
               const authenticated = await waitForDevelopmentSystem(
                 request.apiUrl,
@@ -854,16 +903,7 @@ export function makeAggregateWorkerRuntime(props: {
                     false,
                   );
                   assertRecovering();
-                  producerGeneration += 1;
-                  await storage.recreate(assertRecovering);
-                  await node.initializeConnectedStorage(true);
-                  await node.resetConnectedBaseline(
-                    fresh.baseline,
-                    assertRecovering,
-                    fresh.registeredNodeId,
-                  );
-                  producerGeneration += 1;
-                  lossWarningPending = true;
+                  await installFreshProducer(fresh, assertRecovering);
                   await synchronizeReplacement(fresh.identity);
                 }
 
@@ -892,7 +932,7 @@ export function makeAggregateWorkerRuntime(props: {
                 isZerospinError(error) &&
                 error.code === 'session-access-revoked'
               ) {
-                retireDeniedNode();
+                retireDeniedNode?.();
               }
               console.error(
                 'Connected Node recovery exhausted',
@@ -929,7 +969,7 @@ export function makeAggregateWorkerRuntime(props: {
                 layer: telemetryLayer,
               },
               checkSynchronizationHistory,
-              retireDeniedNode,
+              prepareAccessRevocation,
             );
           let recoveryScheduled = false;
           node.setConnectedRecoveryHandler(failure => {
@@ -987,11 +1027,21 @@ export function makeAggregateWorkerRuntime(props: {
       }
       const current = owner;
       attachmentOwner = current;
+      const authenticate = async () => {
+        // A fresh Actor check after repair belongs to the replacement producer.
+        input.opening.producerGeneration =
+          await aggregateSessionDiscovery.producerGeneration(storageScope);
+        return current.authentication.authenticateFresh(signal);
+      };
+      const recover = (failure: unknown) => {
+        input.opening.producerGeneration = undefined;
+        return current.recover(failure);
+      };
       const readAttachedSnapshot = async () => {
         try {
           return await current.node.snapshot({ authoritative: true });
         } catch (failure) {
-          if (!(await current.recover(failure))) throw failure;
+          if (!(await recover(failure))) throw failure;
           assertCurrent();
           initialProofInvalidated = true;
           return current.node.snapshot({ authoritative: true });
@@ -1049,22 +1099,16 @@ export function makeAggregateWorkerRuntime(props: {
             signal,
           );
           verified = initialProofInvalidated
-            ? await awaitConnectionStep(
-                current.authentication.authenticate(),
-                signal,
-              )
+            ? await authenticate()
             : input.verified;
           initialProofInvalidated = false;
           await check();
           if ((selectedStorage?.storageId ?? null) !== openedStorageId) {
-            await current.recover(
+            await recover(
               makeZerospinError('node-development-history-replaced'),
             );
             assertCurrent();
-            verified = await awaitConnectionStep(
-              current.authentication.authenticate(),
-              signal,
-            );
+            verified = await authenticate();
           }
           const blocked = current.node.status();
           if (
@@ -1075,12 +1119,9 @@ export function makeAggregateWorkerRuntime(props: {
               attempted: recoveryAttempted,
             })
           ) {
-            if (await current.recover(makeZerospinError(blocked.failure))) {
+            if (await recover(makeZerospinError(blocked.failure))) {
               assertCurrent();
-              verified = await awaitConnectionStep(
-                current.authentication.authenticate(),
-                signal,
-              );
+              verified = await authenticate();
             }
           }
           if (retryConnection && current.node.status().blockedWork) {
@@ -1093,10 +1134,7 @@ export function makeAggregateWorkerRuntime(props: {
               signal,
             );
           }
-          verified ??= await awaitConnectionStep(
-            current.authentication.authenticate(),
-            signal,
-          );
+          verified ??= await authenticate();
           await awaitConnectionStep(
             current.node.authenticated(
               verified.identity,
@@ -1106,10 +1144,7 @@ export function makeAggregateWorkerRuntime(props: {
           );
           let attachedSnapshot = await readAttachedSnapshot();
           if (initialProofInvalidated) {
-            verified = await awaitConnectionStep(
-              current.authentication.authenticate(),
-              signal,
-            );
+            verified = await authenticate();
             initialProofInvalidated = false;
             await check();
           }
@@ -1132,17 +1167,14 @@ export function makeAggregateWorkerRuntime(props: {
             );
             if (registration === 'missing') {
               if (
-                !(await current.recover(
+                !(await recover(
                   makeZerospinError('node-producer-not-registered'),
                 ))
               ) {
                 throw makeZerospinError('node-producer-not-registered');
               }
               assertCurrent();
-              verified = await awaitConnectionStep(
-                current.authentication.authenticate(),
-                signal,
-              );
+              verified = await authenticate();
               attachedSnapshot = await readAttachedSnapshot();
             }
           }
@@ -1188,6 +1220,9 @@ export function makeAggregateWorkerRuntime(props: {
         } else if (onlineAttachments === 0) {
           await awaitConnectionStep(current.synchronization.stop(), signal);
         }
+        // A joining attachment can receive an earlier reconnect's failure.
+        // Only that socket attempt knows which producer the Actor checked.
+        input.opening.producerGeneration = undefined;
         await check();
         if (recovery !== undefined) {
           await awaitConnectionStep(recovery, signal);
@@ -1271,9 +1306,11 @@ export function makeAggregateWorkerRuntime(props: {
             current.synchronization,
             attachment,
             async lostPort => {
-              const checkedProducer = producerGeneration;
+              const checkedProducerGeneration =
+                await aggregateSessionDiscovery.producerGeneration(
+                  storageScope,
+                );
               const active = () =>
-                checkedProducer === producerGeneration &&
                 owner === current &&
                 started === generation &&
                 !closing &&
@@ -1284,10 +1321,7 @@ export function makeAggregateWorkerRuntime(props: {
                 // Offline attachments have no provider. A live peer on this exact
                 // Node can still prove access using the bound claims.
                 if (!input.online) {
-                  await awaitConnectionStep(
-                    current.authentication.authenticate(),
-                    timeout,
-                  );
+                  await current.authentication.authenticateFresh(timeout);
                   return;
                 }
                 // A lost port cannot refresh credentials. Its last authenticated proof may still work.
@@ -1319,7 +1353,7 @@ export function makeAggregateWorkerRuntime(props: {
                   isZerospinError(error) &&
                   error.code === 'session-access-revoked'
                 ) {
-                  await onAccessDenied(active);
+                  await onAccessDenied(checkedProducerGeneration, active);
                 }
               }
             },
@@ -1374,11 +1408,7 @@ export function makeAggregateWorkerRuntime(props: {
       };
     },
     attach: (
-      input: IAggregateNodeResolution &
-        Pick<
-          typeof AggregateAttachmentSchema.Type,
-          'retryConnection' | 'newSessionAttempt' | 'diagnostics'
-        >,
+      input: IAggregateRuntimeAttachment,
       getAdmission: () => Promise<IAggregateAuthenticationRequest>,
       recoveryNotice?: (error: IZerospinErrorJson) => Promise<void>,
       attachmentSignal?: AbortSignal,

@@ -9,7 +9,14 @@ import {
   readConnectedUser,
   selectConnectedUser,
 } from '@zerospin/browser/connectedUser';
-import { makeAggregateNodeNamespace } from '@zerospin/browser/Node/nodeStorageNamespaces';
+import {
+  discoveryTransaction,
+  readDiscoveryValue,
+} from '@zerospin/browser/Node/makeDiscoveryTransaction';
+import {
+  aggregateApplicationLock,
+  makeAggregateNodeNamespace,
+} from '@zerospin/browser/Node/nodeStorageNamespaces';
 import { sessionKey } from '@zerospin/core/Node/sessionKey';
 import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
@@ -354,14 +361,132 @@ export async function readTab() {
   };
 }
 
+/*
+ * 1. Hold the first disposal's allowed Actor answer.
+ * 2. Revoke access and dispose again through the same online peer.
+ * 3. Release the old answer and inspect the surviving tab.
+ */
 export async function offlinePeer() {
   const prepared = await openTab();
-  const peer = await connect(prepared, bundledWorker.default);
+  const first = await connect(prepared, bundledWorker.default);
+  const second = await connect(prepared, bundledWorker.default);
+  const { apiUrl } = prepared.request;
+  const observer = observeHostRecovery(apiUrl);
+  try {
+    // 1 — The first disposal has already passed authorization.
+    setHostTicketsHeld(apiUrl, true);
+    await observer.waitFor(() =>
+      observer.events.some(event => event.type === 'tickets-held'),
+    );
+    const firstClose = first.close();
+    await observer.waitFor(() =>
+      observer.events.some(event => event.type === 'answer-held'),
+    );
+    // 2 — The second disposal needs a new decision.
+    await setAccess(prepared, 'session-access-revoked');
+    await second.close();
+    const tickets = observer.events.filter(
+      event => event.type === 'ticket',
+    ).length;
+    // 3 — The old answer cannot undo retirement.
+    setHostTicketsHeld(apiUrl, false);
+    await firstClose;
+    const status = tab.store.getState().failure?.code;
+    return { tickets, status, retained: await retained(prepared) };
+  } finally {
+    setHostTicketsHeld(apiUrl, false);
+    observer.close();
+    await first.close();
+    await second.close();
+    await tab.dispose();
+  }
+}
+
+/*
+ * 1. Damage non-ownership metadata on two users' discovery rows.
+ * 2. Abort an unlink after finding a malformed matching key.
+ * 3. Observe denial and check the affected user's database and journal.
+ */
+export async function damagedDiscovery() {
+  const id = crypto.randomUUID();
+  const prepared = await prepare(
+    id,
+    `https://plan283-production-access-discovery-${id}.invalid`,
+  );
+  const { request, aggregateId, claims, revision, key } = prepared;
+  const reference = await makeAggregateSharedWorkerRoutingKey(
+    request,
+    aggregateId,
+  );
+  const scope = aggregateStorageLock(reference, claims.userId);
+  const otherClaims = { ...claims, userId: 'other-' + id };
+  const other = await sessionKey(
+    (await makeAggregateNodeDefinition(request, otherClaims, aggregateId))
+      .identity,
+  );
+  const journal = 'aggregate:' + key + '.0:' + prepared.nodeId + ':sesn_lost:1';
+  const otherJournal = journal.replace(key, other);
+  // 1 — These records still identify each user and the same Actor.
+  localStorage.setItem(journal, 'pending');
+  localStorage.setItem(otherJournal, 'other');
+  const damaged = {
+    reference,
+    claims,
+    storageGeneration: 0,
+    developmentStorage: null,
+  };
+  const invalid = 'invalid-' + id;
+  await discoveryTransaction(['aggregates', 'user'], 'readwrite', async tx => {
+    const entries = tx.objectStore('aggregates');
+    entries.put(damaged, key);
+    entries.put({ ...damaged, claims: otherClaims }, other);
+    entries.put({ reference, claims, storageGeneration: 0 }, invalid);
+    tx.objectStore('user').put({ generation: 'invalid' }, scope);
+  });
+  const storageError = await aggregateSessionDiscovery
+    .generation(reference, claims.userId)
+    .catch(error => error.code);
+  const entryError = await aggregateSessionDiscovery
+    .find(request, aggregateId, revision)
+    .catch(error => error.code);
+  await discoveryTransaction(['user'], 'readwrite', async tx => {
+    tx.objectStore('user').delete(scope);
+  });
+  // 2 — The invalid key sorts after the first matching row. Neither may be unlinked.
+  const aborted = await aggregateSessionDiscovery
+    .deny(prepared.attachment, reference, 0)
+    .catch(error => error.code);
+  const preserved = await discoveryTransaction(
+    ['aggregates'],
+    'readwrite',
+    async tx => {
+      const entries = tx.objectStore('aggregates');
+      const row = await readDiscoveryValue(entries, key);
+      entries.delete(invalid);
+      return !!row;
+    },
+  );
+  // 3 — A current Actor denial must remove even an unreadable development history.
   await setAccess(prepared, 'session-access-revoked');
-  await peer.close();
-  const status = tab.store.getState().failure?.code;
-  await tab.dispose();
-  return { status, retained: await retained(prepared) };
+  const denied = makePublicAggregate(prepared, bundledWorker.default);
+  try {
+    await denied.initialize().catch(() => undefined);
+  } finally {
+    await denied.dispose();
+  }
+  await aggregateSessionDiscovery.generation(reference, claims.userId);
+  const otherRow = await discoveryTransaction(['aggregates'], 'readonly', tx =>
+    readDiscoveryValue(tx.objectStore('aggregates'), other),
+  );
+  return {
+    storageError,
+    entryError,
+    aborted,
+    preserved,
+    retained: await retained(prepared),
+    journal: localStorage.getItem(journal),
+    other: !!otherRow && localStorage.getItem(otherJournal) === 'other',
+  };
 }
 
 // Pause the first view at its final asynchronous check, before the tab has a selected key.
@@ -409,8 +534,25 @@ export async function delayedView() {
   }
 }
 
-// The live owner can replace its producer without replacing the SharedWorker runtime.
-export async function delayedDisposal() {
+async function waitForExclusiveLock(name: string) {
+  const deadline = performance.now() + 4000;
+  while (
+    !(await navigator.locks.query()).pending?.some(
+      lock => lock.name === name && lock.mode === 'exclusive',
+    )
+  ) {
+    if (performance.now() > deadline) {
+      throw new Error('No exclusive lock request for ' + name);
+    }
+  }
+}
+
+/*
+ * 1. Hold a disposal or open denial, or queue cleanup behind the storage lock.
+ * 2. Force production repair and drain the old producer's running application write.
+ * 3. Release the stale denial or storage lock and try both generations of writers.
+ */
+export async function delayedDenial(phase: 'disposal' | 'open' | 'lock') {
   const id = crypto.randomUUID();
   const prepared = await openTab(
     await prepare(id, `https://plan283-production-live-access-${id}.invalid`),
@@ -418,51 +560,106 @@ export async function delayedDisposal() {
   const { apiUrl } = prepared.request;
   const peer = makePublicAggregate(prepared, bundledWorker.default);
   const observer = observeHostRecovery(apiUrl);
+  const opening = makePublicAggregate(prepared, bundledWorker.default);
+  const release = Promise.withResolvers<void>();
+  let saving: Promise<void> | undefined;
   try {
     await peer.initialize();
+    // 1 — Revoke access only for the delayed request.
+    const write = peer.getLocalStorageWriter();
     setHostTicketsHeld(apiUrl, true);
     await observer.waitFor(() =>
       observer.events.some(event => event.type === 'tickets-held'),
     );
     await setAccess(prepared, 'session-access-revoked');
-    let detached = false;
-    const disposing = tab.dispose().finally(() => {
-      detached = true;
+    let settled = false;
+    const checking = (
+      phase === 'disposal'
+        ? tab.dispose()
+        : opening.initialize().catch(() => undefined)
+    ).finally(() => {
+      settled = true;
     });
     await observer.waitFor(() =>
       observer.events.some(event => event.type === 'answer-held'),
     );
     await setAccess(prepared);
+    if (phase === 'lock' || phase === 'open') {
+      const entered = Promise.withResolvers<void>();
+      const hold = async () => {
+        entered.resolve();
+        await release.promise;
+      };
+      if (phase === 'lock') {
+        const scope = aggregateStorageLock(
+          await makeAggregateSharedWorkerRoutingKey(
+            prepared.request,
+            prepared.aggregateId,
+          ),
+          prepared.claims.userId,
+        );
+        saving = navigator.locks.request(scope, { mode: 'shared' }, hold);
+        await entered.promise;
+        setHostTicketsHeld(apiUrl, false);
+        await waitForExclusiveLock(scope);
+      } else {
+        saving = write(hold);
+        await entered.promise;
+      }
+    }
+    // 2 — A writer that has already started must finish before replacement.
     invalidateHostRecovery(apiUrl);
+    if (phase === 'open') {
+      await waitForExclusiveLock(aggregateApplicationLock(prepared.key));
+      release.resolve();
+      await saving;
+    }
     await observer.waitFor(() =>
       observer.events.some(
         event => event.type === 'resume' && event.nodeId !== prepared.nodeId,
       ),
     );
-    // A sent resume precedes local publication. Release the old denial only
-    // after the peer has installed the new producer and can stage again.
+    // 3 — Wait for local publication before releasing the old denial or the lock.
     await waitForReplica(peer, () => {
       const state = peer.store.getState();
       return (
         state.status === 'ready' && state.nodeState?.nodeId !== prepared.nodeId
       );
     });
-    if (detached) {
-      throw new Error(
-        'The disposal check expired before the replacement became ready',
-      );
+    if (settled) {
+      throw new Error('The check expired before the replacement became ready');
     }
     setHostTicketsHeld(apiUrl, false);
     await observer.waitFor(() =>
       observer.events.some(event => event.type === 'session-access-revoked'),
     );
-    await disposing;
-    return {
+    release.resolve();
+    await checking;
+    const staleWrite = await write(async () => true).catch(() => false);
+    const currentWrite =
+      peer.store.getState().status === 'ready' &&
+      (await peer
+        .getLocalStorageWriter()(async () => true)
+        .catch(() => false));
+    const result = {
       retained: await retained(prepared),
       status: peer.store.getState().status,
+      staleWrite,
+      currentWrite,
     };
+    if (phase === 'disposal') {
+      await setAccess(prepared, 'session-access-revoked');
+      await peer.dispose();
+      if (await retained(prepared)) {
+        throw new Error('Current denial ignored after repair');
+      }
+    }
+    return result;
   } finally {
+    release.resolve();
     setHostTicketsHeld(apiUrl, false);
+    await saving;
+    await opening.dispose();
     observer.close();
     await tab.dispose();
     await peer.dispose();

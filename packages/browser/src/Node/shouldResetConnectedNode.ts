@@ -33,6 +33,8 @@ export function shouldResetConnectedNode(props: {
     'session-access-unavailable',
     'actor-initializing',
     'session-claims-mismatch',
+    'node-discovery-incomplete',
+    'node-discovery-blocked',
     'node-read-tables-snapshot-required',
     'node-development-history-mismatch',
     'node-development-system-starting',

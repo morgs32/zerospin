@@ -1,5 +1,6 @@
 import type { IDevelopmentHistory } from '@zerospin/core/Node/DevelopmentHistorySchema';
-import { makeZerospinError } from '@zerospin/error';
+import { makeZerospinError, mapParseError } from '@zerospin/error';
+import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { assertSelectedRevision, readUserSelection } from '../connectedUser.ts';
@@ -13,7 +14,7 @@ import {
   selectDevelopmentStorage,
 } from './selectDevelopmentStorage.ts';
 
-export const SessionDiscoveryEntry = Schema.Struct({
+const SessionDiscoveryEntry = Schema.Struct({
   reference: Schema.String,
   storageGeneration: Schema.optionalKey(Schema.Int),
   claims: Schema.Record(Schema.String, Schema.Unknown),
@@ -28,7 +29,14 @@ export function makeSessionDiscovery(entries: 'aggregates' | 'services') {
     }
     return raw === undefined
       ? undefined
-      : Schema.decodeUnknownSync(SessionDiscoveryEntry)(raw);
+      : Effect.runSync(
+          Schema.decodeUnknownEffect(SessionDiscoveryEntry)(raw).pipe(
+            mapParseError({
+              code: 'node-discovery-incomplete',
+              prefix: 'Invalid session discovery entry',
+            }),
+          ),
+        );
   }
 
   async function checkReference(tx: IDBTransaction, key: string) {

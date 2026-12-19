@@ -44,7 +44,8 @@ test('retains a staged increment while the authoritative counter stays at zero',
  * 1. Distinguish credential and HTTP errors from an authenticated Actor denial.
  * 2. Regrant in isolated Chromium profiles and in local development storage.
  * 3. Dispose one tab with another still attached and inspect only the affected files.
- * 4. Hold old replies through replacement and a login change.
+ * 4. Overlap two offline disposals and check cleanup with damaged discovery.
+ * 5. Delay Actor answers or retirement through replacement and a login change.
  */
 test('checks current Actor access and fences retired Nodes in both tabs', async () => {
   const html = new URL('./dist/index.html', import.meta.url);
@@ -178,19 +179,34 @@ test('checks current Actor access and fences retired Nodes in both tabs', async 
     lateProofRejected: true,
     detachedStorageUnopened: true,
   });
+  // 4 — Check each disposal independently and unlink only the matching user.
   expect(await view.evaluate('driver.offlinePeer()')).toEqual({
+    tickets: 2,
     retained: false,
     status: 'session-access-revoked',
   });
-  // 4 — Release both kinds of stale Actor answer after the new identity is usable.
+  expect(await view.evaluate('driver.damagedDiscovery()')).toEqual({
+    storageError: 'node-discovery-incomplete',
+    entryError: 'node-discovery-incomplete',
+    aborted: 'node-discovery-incomplete',
+    preserved: true,
+    retained: false,
+    journal: null,
+    other: true,
+  });
+  // 5 — Delay either the reply or its cleanup until the new identity is usable.
   expect(await view.evaluate('driver.delayedView()')).toEqual({
     initialized: false,
     retained: false,
   });
-  expect(await view.evaluate('driver.delayedDisposal()')).toEqual({
-    retained: true,
-    status: 'ready',
-  });
+  for (const phase of ['disposal', 'open', 'lock']) {
+    expect(await view.evaluate(`driver.delayedDenial("${phase}")`)).toEqual({
+      retained: true,
+      status: 'ready',
+      staleWrite: false,
+      currentWrite: true,
+    });
+  }
   for (const answer of ['denied', 'allowed', 'changed-user']) {
     expect(await view.evaluate(`driver.lateResponse("${answer}")`)).toEqual({
       ready: false,

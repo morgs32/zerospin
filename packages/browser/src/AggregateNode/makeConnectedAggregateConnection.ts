@@ -30,7 +30,10 @@ import { AuthenticationRejectedHttpStatusSchema } from '../Node/AuthenticationRe
 import { awaitConnectionStep } from '../Node/awaitConnectionStep.ts';
 import { isBrowserOffline } from '../Node/isBrowserOffline.ts';
 import { makeWorkerConnectionDiagnostics } from '../Node/makeWorkerConnectionDiagnostics.ts';
-import { makeAggregateNodeNamespace } from '../Node/nodeStorageNamespaces.ts';
+import {
+  aggregateApplicationLock,
+  makeAggregateNodeNamespace,
+} from '../Node/nodeStorageNamespaces.ts';
 import { publicRpcError, restoreRpcError } from '../Node/publicRpcError.ts';
 import type {
   IAggregateReplica,
@@ -928,25 +931,31 @@ export function makeConnectedAggregateConnection(props: {
         navigator.locks.request(
           aggregateStorageLock(reference, userId),
           { mode: 'shared' },
-          async () => {
-            await aggregateSessionDiscovery.check(
-              key,
-              revision,
-              offline,
-              capturedStorageGeneration,
-            );
-            if (
-              disposed ||
-              signedOut ||
-              signal.aborted ||
-              attachedGeneration !== generation ||
-              attachedNodeId !== nodeEpoch ||
-              attachedNodeGeneration !== nodeGeneration
-            ) {
-              throw makeZerospinError('node-tab-detached');
-            }
-            return write();
-          },
+          () =>
+            navigator.locks.request(
+              aggregateApplicationLock(key),
+              { mode: 'shared' },
+              async () => {
+                await aggregateSessionDiscovery.check(
+                  key,
+                  revision,
+                  offline,
+                  capturedStorageGeneration,
+                );
+                if (
+                  disposed ||
+                  signedOut ||
+                  signal.aborted ||
+                  !attachmentAvailable ||
+                  attachedGeneration !== generation ||
+                  attachedNodeId !== nodeEpoch ||
+                  attachedNodeGeneration !== nodeGeneration
+                ) {
+                  throw makeZerospinError('node-tab-detached');
+                }
+                return write();
+              },
+            ),
         );
     },
     stagedCommandAttachment: (

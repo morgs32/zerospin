@@ -7,5 +7,8 @@
 export const makeAggregateNodeNamespace = (sessionKey: string) =>
   `/zerospin/aggregate/${sessionKey}`;
 
+export const aggregateApplicationLock = (sessionKey: string) =>
+  makeAggregateNodeNamespace(sessionKey) + ':application';
+
 export const makeServiceNodeNamespace = (sessionKey: string) =>
   `/zerospin/service/${sessionKey}`;

@@ -116,12 +116,17 @@ export function makeAggregateSharedWorker(props: {
     key: string,
     revision: number,
     storageGeneration: number,
-    onAccessDenied: (isCurrent?: () => boolean) => Promise<void>,
+    storageScope: string,
+    onAccessDenied: (
+      checkedProducerGeneration: number,
+      isCurrent?: () => boolean,
+    ) => Promise<void>,
   ) => {
     const namespace = makeNodeNamespaceLease(makeAggregateNodeNamespace(key));
     try {
       const runtime = makeAggregateWorkerRuntime({
         sessionKey: key,
+        storageScope,
         storageGeneration,
         onAccessDenied,
         execution,
@@ -200,7 +205,7 @@ export function makeAggregateSharedWorker(props: {
       if (selection.userId !== input.userId) {
         throw makeZerospinError('node-authentication-identity-mismatch');
       }
-      await awaitConnectionStep(
+      const opening = await awaitConnectionStep(
         aggregateSessionDiscovery.prepare(
           input,
           routingKey,
@@ -208,10 +213,11 @@ export function makeAggregateSharedWorker(props: {
         ),
         signal,
       );
-      const deny = (isCurrent?: () => boolean) =>
+      const deny = (producerGeneration: number, isCurrent?: () => boolean) =>
         aggregateSessionDiscovery.deny(
           input,
           routingKey,
+          producerGeneration,
           onAggregateAccessDenied,
           isCurrent,
         );
@@ -219,10 +225,11 @@ export function makeAggregateSharedWorker(props: {
         if (
           !signal.aborted &&
           !input.offline &&
+          opening.producerGeneration !== undefined &&
           isZerospinError(error) &&
           error.code === 'session-access-revoked'
         ) {
-          await deny(() => !signal.aborted);
+          await deny(opening.producerGeneration, () => !signal.aborted);
         }
         throw error;
       };
@@ -276,7 +283,9 @@ export function makeAggregateSharedWorker(props: {
         if (prior && prior.storageGeneration !== storageGeneration) {
           throw makeZerospinError('node-authentication-cancelled');
         }
-        entry = prior ?? acquire(key, revision, storageGeneration, deny);
+        entry =
+          prior ??
+          acquire(key, revision, storageGeneration, opening.scope, deny);
         entry.references += 1;
         break;
       }
@@ -319,6 +328,7 @@ export function makeAggregateSharedWorker(props: {
             entry.runtime.attach(
               {
                 ...resolution,
+                opening,
                 retryConnection: input.retryConnection,
                 newSessionAttempt: input.newSessionAttempt,
                 diagnostics: input.diagnostics,
@@ -333,14 +343,17 @@ export function makeAggregateSharedWorker(props: {
           key,
           resolved,
           attach: attachResolved,
-          reauthenticate: () =>
-            resolveAggregateNode({
+          reauthenticate: async () => {
+            opening.producerGeneration =
+              await aggregateSessionDiscovery.producerGeneration(opening.scope);
+            return resolveAggregateNode({
               ...input,
               boundClaims: resolved.definition.identity.claims,
               getAdmission,
               revision,
               signal,
-            }),
+            });
+          },
         });
         try {
           await awaitConnectionStep(checkAttachment(), joinedSignal);

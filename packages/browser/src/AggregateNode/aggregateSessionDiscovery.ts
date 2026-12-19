@@ -1,6 +1,7 @@
 import type { IDevelopmentHistory } from '@zerospin/core/Node/DevelopmentHistorySchema';
 import { sessionKey } from '@zerospin/core/Node/sessionKey';
-import { makeZerospinError } from '@zerospin/error';
+import { makeZerospinError, mapParseError } from '@zerospin/error';
+import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { assertSelectedRevision, readUserSelection } from '../connectedUser.ts';
@@ -11,10 +12,7 @@ import {
 import { makeNodeNamespaceLease } from '../Node/makeNodeNamespaceLease.ts';
 import { makeAggregateNodeNamespace } from '../Node/nodeStorageNamespaces.ts';
 import { recreateNodeStorage } from '../Node/recreateNodeStorage.ts';
-import {
-  makeSessionDiscovery,
-  SessionDiscoveryEntry,
-} from '../Node/sessionDiscovery.ts';
+import { makeSessionDiscovery } from '../Node/sessionDiscovery.ts';
 
 import {
   makeAggregateSharedWorkerRoutingKey,
@@ -29,8 +27,14 @@ import {
 import { makeAggregateNodeDefinition } from './makeAggregateNodeDefinition.ts';
 
 const discovery = makeSessionDiscovery('aggregates');
+// Cleanup needs ownership even if the stored development history cannot be read.
+const DiscoveryOwner = Schema.Struct({
+  reference: Schema.String,
+  claims: Schema.Struct({ userId: Schema.String }),
+});
 const Storage = Schema.Struct({
   generation: Schema.Int,
+  producerGeneration: Schema.Int,
   pending: Schema.optionalKey(
     Schema.Struct({
       keys: Schema.Array(AggregateStorageKey),
@@ -55,6 +59,13 @@ export type IAggregateAccessCleanup = (
   scope: IAggregateStorageScope,
 ) => Promise<void>;
 
+// Once the attachment joins shared recovery or synchronization, only that
+// operation may retire storage for its Actor decision.
+export interface IAggregateOpening {
+  scope: string;
+  producerGeneration: number | undefined;
+}
+
 interface ISubject {
   request: IAggregateNodeRequest;
   aggregateId: string;
@@ -69,11 +80,21 @@ export function aggregateStorageLock(reference: string, userId: string) {
   return `zerospin:aggregate-storage:${reference}:${userId}`;
 }
 
-async function readStorage(tx: IDBTransaction, scope: string) {
+async function readStorage(
+  tx: IDBTransaction,
+  scope: string,
+): Promise<typeof Storage.Type> {
   const value = await readDiscoveryValue(tx.objectStore('user'), scope);
   return value === undefined
-    ? { generation: 0, pending: undefined }
-    : Schema.decodeUnknownSync(Storage)(value);
+    ? { generation: 0, producerGeneration: 0 }
+    : Effect.runSync(
+        Schema.decodeUnknownEffect(Storage)(value).pipe(
+          mapParseError({
+            code: 'node-discovery-incomplete',
+            prefix: 'Invalid Aggregate storage state',
+          }),
+        ),
+      );
 }
 
 async function assertStorage(
@@ -85,7 +106,7 @@ async function assertStorage(
   if (current.generation !== generation || current.pending) {
     throw makeZerospinError('node-authentication-cancelled');
   }
-  return generation;
+  return current;
 }
 
 async function unlinkAggregateNodes(
@@ -103,9 +124,7 @@ async function unlinkAggregateNodes(
     cursor.onsuccess = () => {
       const row = cursor.result;
       if (!row) return resolve();
-      const decoded = Schema.decodeUnknownOption(SessionDiscoveryEntry)(
-        row.value,
-      );
+      const decoded = Schema.decodeUnknownOption(DiscoveryOwner)(row.value);
       if (
         decoded._tag === 'Some' &&
         decoded.value.reference === reference &&
@@ -142,7 +161,7 @@ async function cleanStorage(
   subject: ISubject,
   reference: string,
   cleanup: IAggregateAccessCleanup | undefined,
-  denied: boolean,
+  checkedProducerGeneration?: number,
   isCurrent?: () => boolean,
 ) {
   const { request, aggregateId, revision, userId, storageGeneration } = subject;
@@ -173,23 +192,27 @@ async function cleanStorage(
         }
         const current = await readStorage(tx, scope);
         if (current.generation !== storageGeneration) {
-          if (denied) return;
+          if (checkedProducerGeneration !== undefined) return;
           throw makeZerospinError('node-authentication-cancelled');
         }
-        if (!denied || current.pending) return current;
+        if (checkedProducerGeneration === undefined) return current;
+        // Producer replacement also writes 'user'. This transaction holds the
+        // checked generation through the cursor scan and the unlink commit.
+        if (current.producerGeneration !== checkedProducerGeneration) return;
+        if (current.pending) return current;
         const keys = await unlinkAggregateNodes(
           tx,
           reference,
           userId,
           storageGeneration,
         );
-        // A producer replacement while waiting for the lock or scanning rows
-        // cancels the transaction, including the preceding unlink writes.
+        // Roll back the cursor writes if the requesting attachment was cancelled.
         if (isCurrent && !isCurrent()) {
           throw makeZerospinError('node-authentication-cancelled');
         }
         const next = {
           generation: storageGeneration + 1,
+          producerGeneration: 0,
           pending: { keys, applicationFiles: cleanup !== undefined },
         };
         tx.objectStore('user').put(next, scope);
@@ -246,7 +269,13 @@ async function cleanStorage(
       await Promise.all(leases.map(lease => lease.close()));
     }
     await discoveryTransaction(['user'], 'readwrite', async tx => {
-      tx.objectStore('user').put({ generation: state.generation }, scope);
+      tx.objectStore('user').put(
+        {
+          generation: state.generation,
+          producerGeneration: state.producerGeneration,
+        },
+        scope,
+      );
     });
   });
 }
@@ -277,11 +306,36 @@ export const aggregateSessionDiscovery = {
       return state.generation;
     });
   },
+  producerGeneration(scope: string) {
+    return discoveryTransaction(
+      ['user'],
+      'readonly',
+      async tx => (await readStorage(tx, scope)).producerGeneration,
+    );
+  },
+  advanceProducer(props: {
+    scope: string;
+    revision: number;
+    storageGeneration: number;
+  }) {
+    const { scope, revision, storageGeneration } = props;
+    return discoveryTransaction(['user'], 'readwrite', async tx => {
+      assertSelectedRevision(await readUserSelection(tx), revision);
+      const current = await assertStorage(tx, scope, storageGeneration);
+      tx.objectStore('user').put(
+        {
+          generation: storageGeneration,
+          producerGeneration: current.producerGeneration + 1,
+        },
+        scope,
+      );
+    });
+  },
   async prepare(
     subject: ISubject,
     reference: string,
     cleanup?: IAggregateAccessCleanup,
-  ) {
+  ): Promise<IAggregateOpening> {
     const scope = aggregateStorageLock(reference, subject.userId);
     const state = await discoveryTransaction(['user'], 'readonly', tx =>
       readStorage(tx, scope),
@@ -289,15 +343,23 @@ export const aggregateSessionDiscovery = {
     if (state.generation !== subject.storageGeneration) {
       throw makeZerospinError('node-authentication-cancelled');
     }
-    if (state.pending) await cleanStorage(subject, reference, cleanup, false);
+    if (state.pending) await cleanStorage(subject, reference, cleanup);
+    return { scope, producerGeneration: state.producerGeneration };
   },
   deny(
     subject: ISubject,
     reference: string,
+    checkedProducerGeneration: number,
     cleanup?: IAggregateAccessCleanup,
     isCurrent?: () => boolean,
   ) {
-    return cleanStorage(subject, reference, cleanup, true, isCurrent);
+    return cleanStorage(
+      subject,
+      reference,
+      cleanup,
+      checkedProducerGeneration,
+      isCurrent,
+    );
   },
   // A tab can disappear between installing the snapshot and publishing offline discovery.
   reserve(
@@ -370,7 +432,8 @@ export const aggregateSessionDiscovery = {
       claims,
       revision,
       proof,
-      tx => assertStorage(tx, scope, storageGeneration),
+      async tx =>
+        (await assertStorage(tx, scope, storageGeneration)).generation,
     );
   },
 };

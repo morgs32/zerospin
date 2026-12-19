@@ -215,8 +215,9 @@ settings denial must leave ordinary mail and its files available.
 
 Capture a writer from the initialized connected Aggregate session **before**
 starting an upload. Keep network I/O outside the writer. A late callback cannot
-enter the write after disposal, a user switch or retirement. Let the returned
-promise settle only after the local transaction commits.
+enter the write after disposal, a user switch, retirement or replacement of the
+Node's producer. Let the returned promise settle only after the local transaction
+commits.
 
 ```ts
 const write = session.getLocalStorageWriter();
@@ -225,8 +226,9 @@ await write(() => files.recordUpload(result));
 ```
 
 The writer shares a Web Lock with [local cleanup](/handbook/session-hosts#retire-a-denied-aggregate-node).
-A file write already under the lock finishes before deletion. Direct application
-writes outside this API do not have that ordering guarantee.
+Cleanup waits for writes that have already started. Production repair also
+waits for them before replacing the producer. Only writes made through this
+API have that ordering guarantee.
 
 ## Diagnose SharedWorker startup
 
