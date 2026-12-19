@@ -326,7 +326,11 @@ it('keeps an idle sessionAccess provider pinned until the older caller retires',
     version: 2,
     sessionAccess: {
       aggregateApis: { membership: accountV1 },
-      check: Effect.fn(function* ({ userId, aggregateApis: { membership } }) {
+      check: Effect.fn(function* (props) {
+        const {
+          userId,
+          aggregateApis: { membership },
+        } = props;
         const { count } = yield* membership(userId).countReservations('all');
         return count ? new Date(1) : null;
       }),

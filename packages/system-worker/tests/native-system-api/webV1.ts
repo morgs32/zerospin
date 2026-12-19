@@ -22,12 +22,13 @@ export const webV1 = makeAggregateActorRelease(
     },
     sessionAccess: {
       aggregateApis: { organization: organizationV1 },
-      check: Effect.fn(function* ({
-        db,
-        aggregateId,
-        userId,
-        aggregateApis: { organization },
-      }) {
+      check: Effect.fn(function* (props) {
+        const {
+          db,
+          aggregateId,
+          userId,
+          aggregateApis: { organization },
+        } = props;
         const mailbox = yield* db.findFirst(mailboxModelV1);
         if (!mailbox) return null;
         return yield* organization(mailbox.organizationId).mailboxAccessSince({

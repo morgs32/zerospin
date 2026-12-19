@@ -57,11 +57,12 @@ const holder = makeAggregateActorRelease(
     contracts: {},
     sessionAccess: {
       aggregateApis: { directory: organization },
-      check: Effect.fn(function* ({
-        db,
-        userId,
-        aggregateApis: { directory },
-      }) {
+      check: Effect.fn(function* (props) {
+        const {
+          db,
+          userId,
+          aggregateApis: { directory },
+        } = props;
         const remote = directory('team').accessSince({ userId });
         if (!isReservationId(userId)) return null;
         const row = yield* db.findFirst(agentReservation, {

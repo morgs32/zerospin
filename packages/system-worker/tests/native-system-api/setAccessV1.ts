@@ -22,7 +22,8 @@ export const setAccessV1 = makeAggregateContractRelease(
       create: membershipV1.operations.create,
       update: membershipV1.operations.update,
     },
-    program: Effect.fn(function* ({ db, payload, operations }) {
+    program: Effect.fn(function* (props) {
+      const { db, payload, operations } = props;
       const { mailboxId, userId } = payload;
       const grantedAt =
         payload.grantedAt === null ? null : new Date(payload.grantedAt);

@@ -11,7 +11,8 @@ export const initializeV1 = makeAggregateContractRelease(
     version: 1,
     payload: { organizationId: primitives.text() },
     operations: { create: mailboxModelV1.operations.create },
-    program: Effect.fn(function* ({ payload, operations }) {
+    program: Effect.fn(function* (props) {
+      const { payload, operations } = props;
       yield* operations.create({
         resourceId: 'box_mailbox',
         attributes: { organizationId: payload.organizationId, messages: [] },

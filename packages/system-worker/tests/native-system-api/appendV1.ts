@@ -12,7 +12,8 @@ export const appendV1 = makeAggregateContractRelease(
     payload: { value: primitives.text() },
     models: { mailbox: { model: mailboxModelV1, fields: ['messages'] } },
     operations: { update: mailboxModelV1.operations.update },
-    program: Effect.fn(function* ({ db, payload, operations }) {
+    program: Effect.fn(function* (props) {
+      const { db, payload, operations } = props;
       const mailbox = yield* db
         .findFirstOrThrow(mailboxModelV1)
         .pipe(Effect.orDie);

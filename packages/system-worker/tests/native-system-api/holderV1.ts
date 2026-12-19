@@ -23,7 +23,8 @@ export const holderV1 = makeAggregateActorRelease(
         Effect.succeed({ aggregateId, ...credentials }),
     },
     sessionAccess: {
-      check: Effect.fn(function* ({ db, userId }) {
+      check: Effect.fn(function* (props) {
+        const { db, userId } = props;
         if (!isReservationId(userId)) return null;
         const reservation = yield* db.findFirst(agentReservationV1, {
           where: { id: { eq: userId } },

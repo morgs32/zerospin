@@ -50,7 +50,8 @@ and `Effect` comes from `effect`.
 
 ```ts
 sessionAccess: {
-  check: Effect.fn(function* ({ db, userId }) {
+  check: Effect.fn(function* (props) {
+    const { db, userId } = props;
     const member = yield* db.findFirst(mailboxMemberV1, {
       where: { userId: { eq: userId } },
     });
@@ -75,12 +76,13 @@ under `sessionAccess.aggregateApis`. The example uses a Mailbox row with an
 ```ts
 sessionAccess: {
   aggregateApis: { organization: organizationV1 },
-  check: Effect.fn(function* ({
-    db,
-    aggregateId,
-    userId,
-    aggregateApis: { organization },
-  }) {
+  check: Effect.fn(function* (props) {
+    const {
+      db,
+      aggregateId,
+      userId,
+      aggregateApis: { organization },
+    } = props;
     const mailbox = yield* db.findFirst(mailboxModelV1);
     if (!mailbox) return null;
     return yield* organization(mailbox.organizationId).mailboxAccessSince({

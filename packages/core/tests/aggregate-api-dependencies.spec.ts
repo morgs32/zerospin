@@ -48,11 +48,12 @@ const webV1 = makeAggregateActorRelease(
     contracts: {},
     sessionAccess: {
       aggregateApis: { directory: organizationV1 },
-      check: Effect.fn(function* ({
-        aggregateId,
-        userId,
-        aggregateApis: { directory },
-      }) {
+      check: Effect.fn(function* (props) {
+        const {
+          aggregateId,
+          userId,
+          aggregateApis: { directory },
+        } = props;
         const api = directory('team');
         assert<Equals<keyof typeof api, 'mailboxAccessSince'>>();
         assert<
