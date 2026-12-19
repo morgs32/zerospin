@@ -22,7 +22,7 @@ test('retains a staged increment while the authoritative counter stays at zero',
     },
     console,
   });
-  using _deadline = setTimeout(() => view.close(), 25_000);
+  using _deadline = setTimeout(() => view.close(), 75_000);
   await view.navigate(url.href);
   const { commands, resources } = await view.evaluate(
     'import("./aggregate-host.driver.js").then(driver => driver.retainIncrement())',
@@ -40,7 +40,13 @@ test('retains a staged increment while the authoritative counter stays at zero',
   ]);
 }, 90_000);
 
-test('fresh Actor access clears only the interrupted grant from the browser', async () => {
+/*
+ * 1. Distinguish credential and HTTP errors from an authenticated Actor denial.
+ * 2. Regrant in isolated Chromium profiles and in local development storage.
+ * 3. Dispose one tab with another still attached and inspect only the affected files.
+ * 4. Hold old replies through replacement and a login change.
+ */
+test('checks current Actor access and fences retired Nodes in both tabs', async () => {
   const html = new URL('./dist/index.html', import.meta.url);
   const url = new URL(`/@fs${html.pathname}`, ticTacToeOrigin);
   await using _server = await serveBrowserFixture(
@@ -55,51 +61,142 @@ test('fresh Actor access clears only the interrupted grant from the browser', as
     },
     console,
   });
-  using _deadline = setTimeout(() => view.close(), 25_000);
+  using _deadline = setTimeout(() => view.close(), 75_000);
   await view.navigate(url.href);
-  for (const development of [false, true]) {
-    expect(
-      await view.evaluate(
-        `import("./aggregate-host.driver.js").then(driver => driver.replaceGrant(${development}))`,
-      ),
-    ).toEqual({
-      continued: true,
-      interrupted: false,
-      otherMailbox: true,
-      resumed: 'thursday',
-      freshSnapshot: true,
-      freshNode: true,
-      oldPush: false,
-      oldJournal: null,
-      otherJournal: 'pending',
-      staleAccess: 'session-access-revoked',
-    });
+  await using other = new Bun.WebView({
+    backend: {
+      type: 'chrome',
+      url: false,
+      argv: ['--allow-insecure-localhost'],
+    },
+    console,
+  });
+  await other.navigate(url.href);
+  for (const page of [view, other]) {
+    await page.evaluate(
+      'import("./aggregate-host.driver.js").then(driver=>{globalThis.driver=driver})',
+    );
   }
-  for (const phase of [
-    'credentials',
-    'socket',
-    'replay',
-    'interrupted',
-    'recovery',
-  ]) {
+  // 1 — Only the Actor can retire this Node.
+  for (const phase of ['credentials', 'http']) {
     expect(
-      await view.evaluate(
-        `import("./aggregate-host.driver.js").then(driver => driver.deniedAccess("${phase}"))`,
-      ),
-    ).toEqual({
+      await view.evaluate(`driver.deniedAccess("${phase}")`),
+    ).toMatchObject({ retained: true, offline: true });
+  }
+  for (const phase of ['socket', 'replay', 'recovery', 'interrupted']) {
+    expect(await view.evaluate(`driver.deniedAccess("${phase}")`)).toEqual({
       failure: 'session-access-revoked',
       offline: 'node-offline-identity-missing',
       retained: false,
     });
   }
+  // 2 — Another Bun process owns an independent Chromium profile at the same origin.
+  const id = crypto.randomUUID();
+  const queued = Promise.withResolvers();
+  const device = Bun.spawn(
+    [
+      process.execPath,
+      new URL('./aggregate-host-device.mjs', import.meta.url).pathname,
+      url.href,
+      id,
+    ],
+    {
+      ipc: message => queued.resolve(message),
+      stderr: 'inherit',
+    },
+  );
+  try {
+    expect(await Promise.race([queued.promise, device.exited])).toBe('queued');
+    for (const development of [false, true]) {
+      const { userId, aggregateId, cleanup, ...result } = await view.evaluate(
+        `driver.regrant(${development},"${id}")`,
+      );
+      expect(result).toEqual({
+        removed: true,
+        settings: true,
+        fresh: true,
+        snapshot: true,
+        resumed: true,
+        registered: development,
+        pushed: false,
+        selection: true,
+      });
+      expect(cleanup).toMatchObject({
+        userId,
+        aggregateId,
+        actorName: 'member',
+        sessionName: 'counter',
+        systemName: 'hostVerification',
+        aggregateName: 'account',
+      });
+    }
+    device.send('regranted');
+    expect(await device.exited).toBe(0);
+  } finally {
+    if (device.exitCode === null) device.kill();
+  }
+  // 3 — The live peer keeps its credentials through an outage.
+  const prepared = await view.evaluate('driver.openTab()');
+  const input = JSON.stringify(prepared);
+  await other.evaluate(`driver.openTab(${input})`);
   expect(
     await view.evaluate(
-      'import("./aggregate-host.driver.js").then(driver => driver.lateGrantResponses())',
+      `driver.disposeTab(${input},'session-access-unavailable')`,
     ),
-  ).toEqual({
-    stale: 'session-grant-changed',
-    retained: 'thursday',
-    interrupted: true,
-    retainedOldStorage: false,
+  ).toMatchObject({
+    retained: true,
+    old: 'pending',
+    file: true,
+    otherFile: true,
+    selection: true,
   });
+  expect(await other.evaluate('driver.readTab()')).toMatchObject({
+    status: 'ready',
+    nodeId: prepared.nodeId,
+  });
+  await view.evaluate(`driver.openTab(${input})`);
+  expect(
+    await view.evaluate(`driver.disposeTab(${input},'session-access-revoked')`),
+  ).toEqual({
+    retained: false,
+    old: null,
+    fresh: 'fresh',
+    selection: true,
+    lateWrite: false,
+    file: false,
+    otherFile: true,
+  });
+  expect(await other.evaluate('driver.readTab()')).toMatchObject({
+    status: 'failed',
+    failure: 'session-access-revoked',
+  });
+  for (const mode of ['preserve', 'reset', 'live-reset']) {
+    expect(await view.evaluate(`driver.checkHistory("${mode}")`)).toBe(mode);
+  }
+  expect(await view.evaluate('driver.checkIdentity()')).toMatchObject({
+    independentProofs: true,
+    lateProofRejected: true,
+    detachedStorageUnopened: true,
+  });
+  expect(await view.evaluate('driver.offlinePeer()')).toEqual({
+    retained: false,
+    status: 'session-access-revoked',
+  });
+  // 4 — Release both kinds of stale Actor answer after the new identity is usable.
+  expect(await view.evaluate('driver.delayedView()')).toEqual({
+    initialized: false,
+    retained: false,
+  });
+  expect(await view.evaluate('driver.delayedDisposal()')).toEqual({
+    retained: true,
+    status: 'ready',
+  });
+  for (const answer of ['denied', 'allowed', 'changed-user']) {
+    expect(await view.evaluate(`driver.lateResponse("${answer}")`)).toEqual({
+      ready: false,
+      retained: true,
+      replaced: answer !== 'changed-user',
+      cleanup: answer !== 'changed-user',
+    });
+  }
 }, 90_000);

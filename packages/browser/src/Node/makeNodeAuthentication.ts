@@ -9,6 +9,7 @@ import {
 export type INodeAuthenticationResult<Verified> =
   | { status: 'verified'; value: Verified }
   | { status: 'rejected' }
+  | { status: 'denied'; error: unknown }
   | {
       status: 'unavailable';
       reason?: ReturnType<typeof NodeCredentialsTimeoutError.make>;
@@ -49,7 +50,6 @@ export function makeNodeAuthentication<
     round: AbortController,
     started: number,
   ): Promise<Verified> => {
-
     // 1 — A sign-out must cancel even a round still computing its key.
     const expected = await sessionKey(identity);
     if (round.signal.aborted) {
@@ -148,6 +148,12 @@ export function makeNodeAuthentication<
             if (settled || started !== generation) return;
             if (!providers.has(attachment)) {
               unavailable();
+              return;
+            }
+            // Only verify can report a bound Actor decision. A credential callback
+            // that throws the same error code is still just a failed provider.
+            if (result.status === 'denied') {
+              fail(result.error);
               return;
             }
             if (result.status === 'verified') {

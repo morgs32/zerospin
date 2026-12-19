@@ -166,8 +166,8 @@ function makeFakeSession(inputs: IFakeInputs) {
     dispose: vi.fn(async () => {
       store.setState({ status: 'disposed', initialized: null });
     }),
-    ready(grantId?: string) {
-      store.setState({ status: 'ready', initialized: { grantId } });
+    ready() {
+      store.setState({ status: 'ready', initialized: {} });
       startup.resolve();
     },
     failStartup: startup.reject,
@@ -276,7 +276,6 @@ function AccountSession({
   return (
     <SessionProvider session={account}>
       <AccountState />
-      {account.grantId && <output data-grant>{account.grantId}</output>}
       <SessionReady
         definition={accountDefinition}
         fallback={<p>Opening account</p>}
@@ -736,26 +735,34 @@ it('tracks the tables read for the current key and isolates a committed query fa
 });
 
 describe('managed React sessions', () => {
-  it('retires the removed grant and opens a new session while the account stays selected', async () => {
-    await act(async () => root.render(<AccountApp accountId="a" />));
-    const old = latestSession();
-    await act(async () => old.ready('monday'));
-    expect(container.querySelector('[data-grant]')?.textContent).toBe('monday');
+  it('settles denial until the account is reopened and ignores the old session', async () => {
+    const caught = vi.fn();
     await act(async () =>
-      old.reportFailure({
-        origin: 'session',
-        error: makeZerospinError('session-access-revoked'),
-      }),
+      root.render(
+        <UiBoundary onCatch={caught}>
+          <AccountApp accountId="a" />
+        </UiBoundary>,
+      ),
     );
+    const old = latestSession();
+    await act(async () => old.ready());
+    const denied = makeZerospinError('session-access-revoked');
+    await act(async () =>
+      old.reportFailure({ origin: 'session', error: denied }),
+    );
+    expect(caught).toHaveBeenCalledWith(denied);
+    expect(latestSession()).toBe(old);
+    expect(container.textContent).not.toContain('Account ready');
+    await act(async () => root.render(<AccountApp accountId={null} />));
     expect(old.dispose).toHaveBeenCalledOnce();
-    expect(container.querySelector('[data-grant]')).toBeNull();
-    expect(container.textContent).toContain('Opening account');
+    await act(async () => root.render(<AccountApp accountId="a" />));
     const fresh = latestSession();
     expect(fresh).not.toBe(old);
-    await act(async () => fresh.ready('thursday'));
-    expect(container.querySelector('[data-grant]')?.textContent).toBe(
-      'thursday',
+    await act(async () => fresh.ready());
+    await act(async () =>
+      old.reportFailure({ origin: 'session', error: denied }),
     );
+    expect(readSession).toBe(fresh);
   });
 
   it('gates a stale tab after a switch and exposes a cleared offline selection as null', async () => {
@@ -1019,6 +1026,12 @@ describe('managed React sessions', () => {
     const accountB = latestSession();
     expect(accountB).not.toBe(accountA);
     expect(accountA.dispose).toHaveBeenCalled();
+    if (!accountA.readCredentials) {
+      throw new Error('Missing departing credentials.');
+    }
+    expect(Effect.runSync(accountA.readCredentials())).toEqual({
+      token: 'first',
+    });
     for (const retired of sessions.slice(0, -1)) {
       expect(retired.dispose).toHaveBeenCalledTimes(1);
     }

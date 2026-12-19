@@ -357,7 +357,7 @@ export class AggregateNodeSynchronization {
       this.request,
       admission,
       identity.claims,
-    ).register(nodeId, false, developmentHistory?.id, identity.grantId);
+    ).register(nodeId, false, developmentHistory?.id);
     if (registration === 'missing') {
       throw makeZerospinError('node-producer-not-registered');
     }
@@ -412,9 +412,6 @@ export class AggregateNodeSynchronization {
         const issued = yield* diagnostics
           ? ticketProgram.pipe(Effect.withSpan('node.websocket.ticket'))
           : ticketProgram;
-        if (issued.grantId !== verified.identity.grantId) {
-          return yield* makeZerospinError('session-access-revoked');
-        }
         socketOrTicket = issued.ticket;
       }
       delete verified.ticket;
@@ -488,7 +485,6 @@ export class AggregateNodeSynchronization {
       errorCode?: string,
     ) => void,
   ) {
-
     // 1 — Reject an uninitialized baseline before opening the command stream.
     const checkpoint = before.metadata;
     if (!hasAggregateNodeCheckpoint(checkpoint)) {
@@ -760,7 +756,6 @@ export class AggregateNodeSynchronization {
                   pending.resolve();
                 }
               } else if (message.type === 'replay-complete') {
-
                 // 4 — Both cursors and the hash must agree before push() resumes.
                 const snapshot = await attempt.wait(
                   this.node.snapshot({ authoritative: true }),
@@ -824,14 +819,11 @@ export class AggregateNodeSynchronization {
               this.scheduleRetry();
               return;
             }
-            // A failed upgrade hides the HTTP status. Recheck the grant with
+            // A failed upgrade hides the HTTP status. Recheck current access with
             // a fresh ticket before resuming replay or pushing pending work.
-            const opaqueGrantCheck =
-              !opened &&
-              event.code === 1006 &&
-              before.identity.grantId !== undefined;
+            const opaqueUpgrade = !opened && event.code === 1006;
             const error = makeZerospinError({
-              code: opaqueGrantCheck
+              code: opaqueUpgrade
                 ? 'session-access-unavailable'
                 : 'node-subscription-closed',
               extra: {
@@ -880,7 +872,6 @@ export class AggregateNodeSynchronization {
     manual = false,
   ): Effect.Effect<{ status: 'empty' | 'pushed' }, IPushError> {
     return Effect.suspend(() => {
-
       // 1 — The socket has one pending admission slot shared by attached tabs.
       if (this.pushing !== null) {
         const pushing = this.pushing;

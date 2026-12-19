@@ -28,9 +28,11 @@ export function shouldResetConnectedNode(props: {
     return false;
   }
   return ![
+    'rpc-invocation-failed',
     'session-access-revoked',
     'session-access-unavailable',
-    'session-grant-snapshot-required',
+    'actor-initializing',
+    'session-claims-mismatch',
     'node-read-tables-snapshot-required',
     'node-development-history-mismatch',
     'node-development-system-starting',

@@ -21,6 +21,7 @@ import { Initialized } from '../Initialized.js';
 const RequestShape = Schema.Struct({
   sessionName: Schema.String,
   aggregateSessionLock: Schema.Unknown,
+  expectedUserId: Schema.optionalKey(Schema.NonEmptyString),
   expectedClaims: Schema.optionalKey(
     Schema.Record(Schema.String, Schema.Unknown),
   ),
@@ -56,10 +57,18 @@ export const openSession = rpcMethod({
 })(
   function* (validated) {
     // 1 — Expected claims detect a changed identity. They never supply the identity.
-    const { sessionName, aggregateSessionLock, expectedClaims } = validated;
+    const {
+      sessionName,
+      aggregateSessionLock,
+      expectedUserId,
+      expectedClaims,
+    } = validated;
     const access = yield* Initialized;
     const { claims, actorName, actorVersion } = access;
-    if (expectedClaims !== undefined && !isEqual(expectedClaims, claims)) {
+    if (
+      (expectedUserId !== undefined && expectedUserId !== claims.userId) ||
+      (expectedClaims !== undefined && !isEqual(expectedClaims, claims))
+    ) {
       return yield* makeZerospinError({
         code: 'session-claims-mismatch',
         message: 'Expected claims do not match authenticated session claims',

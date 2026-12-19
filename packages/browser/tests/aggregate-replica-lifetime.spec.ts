@@ -270,29 +270,6 @@ function openFixture() {
 }
 
 describe('Aggregate browser replica claims, notifications and lifetimes', () => {
-  it.effect(
-    'exposes the confirmed grant and rejects a different grant in the same replica',
-    () =>
-      Effect.gen(function* () {
-        const fixture = yield* openFixture();
-        const initial = initialView();
-        const view = {
-          ...initial,
-          identity: { ...initial.identity, grantId: 'monday' },
-        };
-        fixture.receiver.view(view);
-        expect(fixture.session.store.getState().initialized?.grantId).toBe(
-          'monday',
-        );
-        expect(() =>
-          fixture.receiver.view({
-            ...view,
-            identity: { ...view.identity, grantId: 'thursday' },
-          }),
-        ).toThrow();
-      }),
-  );
-
   it.effect('keeps the local view available on a pre-admission rejection', () =>
     Effect.gen(function* () {
       const fixture = yield* openFixture();

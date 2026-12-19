@@ -19,6 +19,7 @@ export const AggregateAttachmentSchema = Schema.Struct({
   request: AggregateNodeRequestSchema,
   userId: Schema.NonEmptyString,
   revision: Schema.Number,
+  storageGeneration: Schema.Int,
   offline: Schema.Boolean,
   boundClaims: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
   aggregateId: Schema.String,

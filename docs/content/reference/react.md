@@ -82,12 +82,15 @@ function Editor() {
 ```
 
 The example's application imports and presentation modules are supplied by the host. There is no separate UI declaration module.
-`useConnectedAggregateSession` also returns `grantId`. It identifies the
-current [period of access](/handbook/actors-and-authorization#check-ongoing-aggregate-access)
-when a protected session is initialized. Otherwise it is `undefined`.
-Keep application-owned queued work tied to that grant. Discard obsolete
-work on revocation or replacement. An unavailable check alone preserves
-the grant.
+Disabling `useConnectedAggregateSession` disposes its attachment, even if a
+second tab keeps the same Node open. A list change alone preserves local work.
+A definitive [Actor denial](/handbook/session-hosts#retire-a-denied-aggregate-node)
+ends that session. `SessionReady` reports the failure to the error boundary.
+After access returns, reopen the selection with a new session. Put application
+file cleanup in [the Aggregate SharedWorker](/reference/browser#remove-application-files-after-actor-denial).
+Before an upload, capture `getLocalStorageWriter()` from the ready
+`useConnectedAggregateSession` handle's `session`. Use that writer when the
+upload finishes so an old callback cannot write into a reopened mailbox.
 
 `SessionProvider` publishes the managed handle without acquiring another lifetime
 or gating its children. Public content stays mounted while initialization,

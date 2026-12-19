@@ -1393,6 +1393,15 @@ aggregateTest(
       AggregateActorVersionRepo.prototype,
       'onRepoStartup',
     );
+    const wrongUser = await identity.openSession({
+      ...request,
+      expectedUserId: 'arv_alice',
+    });
+    expect(
+      (await wrongUser.createWebSocketTicket(ticketRequest)).result,
+    ).toMatchObject({
+      failure: { code: 'session-claims-mismatch' },
+    });
     const initial = await identity.openSession(request);
     expect(
       (await initial.createWebSocketTicket(ticketRequest)).result,

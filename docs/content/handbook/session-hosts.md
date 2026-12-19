@@ -38,7 +38,10 @@ execute System commands directly on the device.
 3. **Acquire storage.** The worker uses the verified identity to join a live
    Node or open its database under an exclusive lease. An online Node opening
    a socket waits for Actor readiness. A new producer has a `nodeId` before
-   it has a checkpoint. Its first authenticated snapshot commits the resources,
+   it has a checkpoint. A new AggregateNode sends that same ID to
+   `AggregateSessionApi.getSnapshot` and in its first socket `resume`.
+   Local development also checks `registerNode` against the verified development
+   history. The first authenticated snapshot commits the resources,
    position and `dispositionChainHash` together. Position zero with a hash is a
    valid baseline. A missing position and hash mean initialization is incomplete.
 4. **Reconcile pending work.** The worker asks the tab for journal entries
@@ -53,7 +56,7 @@ execute System commands directly on the device.
    a coherent view before enabling command handoff. See
    [staging and synchronization](/handbook/sessions-and-synchronization#know-what-success-means).
 
-### Why there are two keys and two locks
+### How the host shares a Node
 
 A connected `routingKey` identifies the worker host for a backend request and
 declaration, plus the Aggregate ID when applicable. Tabs with the same
@@ -71,6 +74,34 @@ releases it. Disposing one session releases that facade. After the last client
 leaves, the owner stops new work, drains accepted operations and closes SQLite
 before releasing the lease. Failed cleanup keeps the lease and prevents a second
 writer. The host can accept new clients after successful cleanup.
+
+## Retire a denied Aggregate Node
+
+On each connected Aggregate disposal, `AggregateBrowserSessionApi.dispose`
+requests a fresh ticket through the departing tab's credential provider, even
+if another tab remains. `AggregateAccessApi.openSession` compares the verified
+user and any bound claims before checking the Actor. A disappearing tab can
+leave only its last proof available. An offline attachment uses a live provider
+on the same Node if one is available. Without credentials, it preserves work.
+An unavailable check, credential error, HTTP failure or removed list item
+preserves the Node. The next online open checks again.
+
+Only the affected Actor's definitive denial retires local work. In one IndexedDB
+transaction, `aggregateSessionDiscovery` checks the login revision and local
+storage generation, removes the matching resume reference and records pending
+cleanup. SharedWorkers close the affected Nodes. Windows clear those journals.
+A delayed notice has no effect on a replacement generation. If every Window
+has closed, the next connected Aggregate open checks the last retired
+generation for each remaining journal and removes only the retired entries.
+
+Cleanup waits for each Node's namespace lease before deleting its database
+and development histories. The Aggregate storage lock excludes application
+file writes during cleanup. An interrupted deletion or failed
+[application callback](/reference/browser#remove-application-files-after-actor-denial)
+must finish on the next open before that storage can be used again.
+Other users, Actors and sessions keep their data. A later authorized open
+starts a new producer. A device that missed the denial retains its own
+`nodeId`, pending originals and ordered `pushIndex` values.
 
 ## Resume offline and reconnect
 

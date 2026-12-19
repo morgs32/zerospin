@@ -111,7 +111,6 @@ export const standaloneDefinition = makeAggregateSessionDefinition<ISystem>()({
 export async function prepare(
   runId: string,
   apiUrl = 'https://plan234-host.invalid',
-  grantId?: string,
 ) {
   const aggregateId = `host-${runId}`;
   const claims = { aggregateId, userId: runId, memberId: runId };
@@ -129,7 +128,6 @@ export async function prepare(
     request,
     claims,
     aggregateId,
-    grantId,
   );
   const key = await sessionKey(nodeDefinition.identity);
   const namespace = makeAggregateNodeNamespace(key);
@@ -186,8 +184,7 @@ export async function prepare(
       claims,
       aggregateId,
       revision,
-      undefined,
-      grantId,
+      0,
     );
   } finally {
     await closeNodeStorageOwner({
@@ -213,6 +210,7 @@ export async function prepare(
       userId: claims.userId,
       revision,
       offline: true,
+      storageGeneration: 0,
     },
   };
 }
@@ -388,7 +386,8 @@ export type IHostRecoveryEvent = {
 };
 
 export type IHostBackendObservation = {
-  grantId?: string;
+  initializeActor?: boolean;
+  accessFailure?(): Promise<string | undefined>;
   accessUnavailable?(): boolean;
   record(event: Omit<IHostRecoveryEvent, 'worker'>): void;
   historyReplaced(): boolean;
@@ -414,6 +413,7 @@ export function installHostRecoveryTransport(props: {
   const cleans = new Set<string>();
   const stoppedBackends = new Set<string>();
   const startupReplies = new Map<string, number>();
+  const heldAccessTickets = new Set<string>();
   const ticketHolds = new Map<
     string,
     ReturnType<typeof Promise.withResolvers<void>>
@@ -470,6 +470,7 @@ export function installHostRecoveryTransport(props: {
         } else if (control.value.type === 'release-tickets') {
           ticketHolds.get(label)?.resolve();
           ticketHolds.delete(label);
+          heldAccessTickets.delete(label);
         } else if (
           control.value.type === 'replace-history' &&
           label.startsWith('plan283-dev-reset-live-')
@@ -482,7 +483,7 @@ export function installHostRecoveryTransport(props: {
           }
         } else if (
           control.value.type === 'drop-socket' &&
-          label.startsWith('plan283-production-grant-recovery-')
+          label.startsWith('plan283-production-access-recovery-')
         ) {
           for (const socket of activeSockets) {
             if (new URL(socket.url).hostname === label) {
@@ -507,6 +508,9 @@ export function installHostRecoveryTransport(props: {
       url.hostname === 'zerospin.qrk.localhost'
         ? (url.pathname.split('/')[2] ?? '')
         : url.hostname;
+    if (label.startsWith('plan283-production-access-http-')) {
+      return new Response('session-access-revoked', { status: 403 });
+    }
     if (stoppedBackends.delete(label)) {
       // The CLI has stopped its old server and has not bound the replacement listener yet.
       record(url, { type: 'backend-unreachable' });
@@ -522,20 +526,25 @@ export function installHostRecoveryTransport(props: {
       ? newHttpBatchRpcResponse(
           request,
           gateway(url, {
-            ...(label.startsWith('plan283-production-grant-') ||
-            label.startsWith('plan283-dev-reset-grant-')
-              ? {
-                  grantId:
-                    label.startsWith('plan283-production-grant-recovery-') &&
-                    resumes.get(label) === 2
-                      ? 'friday'
-                      : 'thursday',
-                }
-              : {}),
+            initializeActor: label.includes('-access-open-'),
+            accessFailure: async () => {
+              if (
+                label.startsWith('plan283-production-access-recovery-') &&
+                resumes.get(label) === 2 &&
+                startupReplies.has(label)
+              ) {
+                return 'session-access-revoked';
+              }
+              if (!label.includes('-access-')) return;
+              const state = await (
+                await caches.open('zerospin-actor-check')
+              ).match(url.href);
+              return state?.text();
+            },
             record: event => record(url, event),
             accessUnavailable: () => {
               if (
-                !label.startsWith('plan283-production-grant-recovery-') ||
+                !label.startsWith('plan283-production-access-recovery-') ||
                 resumes.get(label) !== 2 ||
                 startupReplies.has(label)
               ) {
@@ -562,8 +571,17 @@ export function installHostRecoveryTransport(props: {
             raceRegistration: () => label.startsWith('plan283-dev-reset-live-'),
             historyReplaced: () =>
               !label.startsWith('plan283-dev-reset-live-') || cleans.has(label),
-            waitForTicket: () =>
-              ticketHolds.get(label)?.promise ?? Promise.resolve(),
+            waitForTicket: async () => {
+              const hold = ticketHolds.get(label);
+              if (!hold) return;
+              if (label.includes('-access-')) {
+                // Hold the obsolete response only. A second check can retire and reopen.
+                if (heldAccessTickets.has(label)) return;
+                heldAccessTickets.add(label);
+                record(url, { type: 'answer-held' });
+              }
+              await hold.promise;
+            },
           }),
         )
       : originalFetch(input, init);
@@ -598,7 +616,7 @@ export function installHostRecoveryTransport(props: {
         this.readyState = 1;
         this.dispatchEvent(new Event('open'));
         if (
-          new URL(url).hostname.startsWith('plan283-production-grant-socket-')
+          new URL(url).hostname.startsWith('plan283-production-access-socket-')
         ) {
           return this.close(4003, 'session-access-revoked');
         }
@@ -693,13 +711,15 @@ export function installHostRecoveryTransport(props: {
           type: 'resume',
           ...(message.nodeId === undefined ? {} : { nodeId: message.nodeId }),
         });
-        if (label.startsWith('plan283-production-grant-replay-')) {
+        if (label.startsWith('plan283-production-access-replay-')) {
           return this.close(4003, 'session-access-revoked');
         }
-        if (label.startsWith('plan283-production-grant-interrupted-')) return;
+        if (label.startsWith('plan283-production-access-interrupted-')) return;
         const mode = label.split('-')[2];
         const reject =
-          (label.startsWith('plan283-production-grant-recovery-') &&
+          (label.startsWith('plan283-production-access-recovery-') &&
+            count === 2) ||
+          (label.startsWith('plan283-production-live-access-') &&
             count === 2) ||
           mode === 'bounded' ||
           (mode === 'retry' && count <= 3) ||
@@ -886,6 +906,7 @@ export function installAggregateRecoveryBackend(
   finalize: boolean | 'retry-final' = false,
 ) {
   const registered = new Set<string>();
+  let firstSnapshot = true;
   let registrationRaced = false;
   const nextCleanHistory = {
     ...cleanDevHistory,
@@ -908,14 +929,10 @@ export function installAggregateRecoveryBackend(
           nodeId: string;
           create: boolean;
           developmentHistoryId?: string;
-          expectedGrantId?: string;
         },
       ];
     }) {
       const { nodeId, create } = input.args[0];
-      if (input.args[0].expectedGrantId !== this.observation.grantId) {
-        throw new Error('Expected the current grant on registration');
-      }
       if (
         create &&
         !registrationRaced &&
@@ -974,27 +991,36 @@ export function installAggregateRecoveryBackend(
       };
     }
 
-    async getSnapshot(input: {
-      args: readonly [{ nodeId: string | null; expectedGrantId?: string }];
-    }) {
-      if (input.args[0].expectedGrantId !== this.observation.grantId) {
-        throw new Error('Expected the current grant on the snapshot request');
-      }
-      if (this.observation.grantId && input.args[0].nodeId) {
-        registered.add(input.args[0].nodeId);
+    async getSnapshot(input: { args: readonly [{ nodeId: string }] }) {
+      if (!input.args[0].nodeId) {
+        throw new Error('Snapshot must bind the producer before resume');
       }
       this.observation.record({
         type: 'snapshot',
         nodeId: input.args[0].nodeId,
       });
+      if (this.observation.initializeActor && firstSnapshot) {
+        firstSnapshot = false;
+        return {
+          link: null,
+          result: {
+            _tag: 'Failure',
+            failure: {
+              _tag: 'ZerospinError',
+              code: 'actor-initializing',
+              message: 'Actor is initializing',
+              status: 503,
+              cause: null,
+              extra: null,
+            },
+          },
+        };
+      }
       return {
         link: null,
         result: {
           _tag: 'Success',
           success: {
-            ...(this.observation.grantId
-              ? { grantId: this.observation.grantId }
-              : {}),
             environment: this.environment,
             ...(this.localReset
               ? {
@@ -1031,8 +1057,26 @@ export function installAggregateRecoveryBackend(
     }
 
     async createWebSocketTicket() {
+      const refusal = await this.observation.accessFailure?.();
       this.observation.record({ type: 'ticket' });
       await this.observation.waitForTicket();
+      if (refusal) {
+        this.observation.record({ type: refusal });
+        return {
+          link: null,
+          result: {
+            _tag: 'Failure',
+            failure: {
+              _tag: 'ZerospinError',
+              code: refusal,
+              message: refusal,
+              status: null,
+              cause: null,
+              extra: null,
+            },
+          },
+        };
+      }
       const unavailable = this.observation.accessUnavailable?.();
       if (
         unavailable ||
@@ -1063,9 +1107,6 @@ export function installAggregateRecoveryBackend(
           _tag: 'Success',
           success: {
             ticket: 'fixture',
-            ...(this.observation.grantId
-              ? { grantId: this.observation.grantId }
-              : {}),
             claims: this.claims,
             environment: this.environment,
             ...(this.localReset
@@ -1306,7 +1347,7 @@ export async function prepareAggregateRecovery(
     if (mode === 'reset' || mode === 'unreadable' || mode === 'fallback') {
       makeStagedCommandJournal({
         prefix: 'aggregate',
-        identityKey: prepared.key,
+        identityKey: prepared.key + '.0',
         nodeId: prepared.nodeId,
         decode: Schema.decodeUnknownSync(AggregateNodeCommandSchema),
       }).write(input(prepared, 2));
@@ -1320,6 +1361,7 @@ export async function prepareAggregateRecovery(
         prepared.claims,
         prepared.aggregateId,
         prepared.revision,
+        0,
         previousDevHistory,
       );
     }

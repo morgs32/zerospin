@@ -66,7 +66,6 @@ export function makeManagedSession<
    * 4. Initialize the observed session and ignore failures after replacement.
    */
   const replace = () => {
-
     // 1 — Invalidate callbacks before disposal can publish another store update.
     const attempt = ++nextAttempt;
     generation = attempt;
@@ -102,7 +101,6 @@ export function makeManagedSession<
           unsubscribe: () => {},
         };
         active = owner;
-        let opened = false;
         let previousFailure = session.store.getState().failure;
 
         // 3 — Startup notices can precede the first ready render. Only the live
@@ -113,13 +111,6 @@ export function makeManagedSession<
           const isReady =
             state.status === 'ready' && state.initialized !== null;
           const error = state.status === 'failed' ? state.failure : null;
-          // An old capability may have been revoked and replaced while the tab was offline.
-          // Only a previously ready session gets a fresh admission. A denial must settle.
-          if (opened && error?.code === 'session-access-revoked') {
-            replace();
-            return;
-          }
-          opened ||= isReady;
           if (
             snapshot.isReady !== isReady ||
             snapshot.error !== error ||

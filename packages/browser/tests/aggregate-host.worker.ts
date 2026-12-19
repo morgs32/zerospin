@@ -43,5 +43,17 @@ if (
   makeSharedWorker({ sessionDefinition: standaloneDefinition, sqliteWasmUrl });
 } else {
   installAggregateRecoveryBackend(scenario.has('finalize'));
-  makeSharedWorker({ sessionDefinition: definition, sqliteWasmUrl });
+  makeSharedWorker({
+    sessionDefinition: definition,
+    sqliteWasmUrl,
+    async onAggregateAccessDenied(scope) {
+      if (!scope.apiUrl.includes('-access-')) return;
+      const files = await caches.open('zerospin-actor-files');
+      await files.delete(
+        scope.apiUrl + '/' + scope.userId + '/' + scope.aggregateId,
+      );
+      const cache = await caches.open('zerospin-actor-cleanup');
+      await cache.put(scope.apiUrl, new Response(JSON.stringify(scope)));
+    },
+  });
 }

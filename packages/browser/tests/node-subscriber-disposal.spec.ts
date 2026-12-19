@@ -571,7 +571,7 @@ describe('Node storage owner cleanup', () => {
           '@zerospin/browser/AggregateNode/aggregateSessionDiscovery',
           () => ({
             aggregateSessionDiscovery: {
-              revision: async () => 0,
+              prepare: async () => {},
               check: async () => {},
             },
           }),
@@ -700,6 +700,7 @@ describe('Node storage owner cleanup', () => {
             aggregateId: 'account',
             userId: 'member',
             revision: 1,
+            storageGeneration: 0,
             offline: true,
             boundClaims: { aggregateId: 'account', memberId: 'first' },
           };

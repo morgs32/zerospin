@@ -92,6 +92,8 @@ const attachmentFailure = nodeRpcErrorFor([
 /** The portable owner keeps the native storage gate, identity fencing, and real admission/synchronization pipeline. */
 export function makeAggregateWorkerRuntime(props: {
   sessionKey: string;
+  storageGeneration: number;
+  onAccessDenied(isCurrent?: () => boolean): Promise<void>;
   openMemory?: () => Promise<ISqliteClient>;
   execution: INodeExecution<IAggregateSessionDefinition>;
   ownership: Promise<void>;
@@ -105,6 +107,8 @@ export function makeAggregateWorkerRuntime(props: {
 }) {
   const {
     sessionKey: storageSessionKey,
+    storageGeneration,
+    onAccessDenied,
     ownership,
     openStorage,
     execution: inputExecution,
@@ -121,6 +125,8 @@ export function makeAggregateWorkerRuntime(props: {
     | undefined;
   let serial: Promise<unknown> = Promise.resolve();
   let generation = 0;
+  // Production repair can replace the producer without replacing the owner.
+  let producerGeneration = 0;
   let closing = false;
   let closed: Promise<void> | undefined;
   const lifetime = new AbortController();
@@ -233,7 +239,12 @@ export function makeAggregateWorkerRuntime(props: {
       };
       const check = async () => {
         await awaitConnectionStep(
-          aggregateSessionDiscovery.check(storageSessionKey, revision, !online),
+          aggregateSessionDiscovery.check(
+            storageSessionKey,
+            revision,
+            !online,
+            storageGeneration,
+          ),
           signal,
         );
         assertCurrent();
@@ -253,26 +264,18 @@ export function makeAggregateWorkerRuntime(props: {
       ) => {
         // Recovery validates the snapshot before replacing storage. Reserve
         // the same fresh producer for registration and installation.
-        const { grantId } = definition.identity;
         const registeredNodeId =
-          grantId !== undefined && nodeId === null
-            ? (newNodeId ?? (await AggregateNode.makeNodeId()))
-            : undefined;
+          nodeId ?? newNodeId ?? (await AggregateNode.makeNodeId());
         const snapshot = await awaitConnectionStep(
-          aggregateNodeNetwork(request, admission).snapshot(
-            registeredNodeId ?? nodeId,
-            grantId,
+          aggregateNodeNetwork(request, admission, claims).snapshot(
+            registeredNodeId,
           ),
           recoverySignal,
         );
-        if (snapshot.grantId !== definition.identity.grantId) {
-          throw makeZerospinError('session-access-revoked');
-        }
         const verified = await makeAggregateNodeDefinition(
           request,
           snapshot.claims,
           snapshot.aggregateId,
-          snapshot.grantId,
         );
         if (
           recoverySignal.aborted ||
@@ -344,9 +347,6 @@ export function makeAggregateWorkerRuntime(props: {
               historyProof?.id
             ) {
               throw makeZerospinError('node-development-history-replaced');
-            }
-            if (refreshed.grantId !== definition.identity.grantId) {
-              throw makeZerospinError('session-access-revoked');
             }
             return refreshed.ticket;
           },
@@ -579,12 +579,16 @@ export function makeAggregateWorkerRuntime(props: {
             identity: definition.identity,
             verify: async (admission, signal) => {
               try {
+                if (admission.aggregateId !== aggregateId) {
+                  return { status: 'rejected' };
+                }
                 let timer: ReturnType<typeof setTimeout> | undefined;
                 await Promise.race([
                   aggregateSessionDiscovery.check(
                     storageSessionKey,
                     revision,
                     false,
+                    storageGeneration,
                   ),
                   new Promise<never>((_, reject) => {
                     timer = setTimeout(
@@ -613,14 +617,10 @@ export function makeAggregateWorkerRuntime(props: {
                     code: 'node-authentication-cancelled',
                   });
                 }
-                if (ticket.grantId !== definition.identity.grantId) {
-                  throw makeZerospinError('session-access-revoked');
-                }
                 const verified = await makeAggregateNodeDefinition(
                   request,
                   ticket.claims,
                   ticket.aggregateId,
-                  ticket.grantId,
                 );
                 return {
                   status: 'verified',
@@ -636,25 +636,21 @@ export function makeAggregateWorkerRuntime(props: {
                   },
                 };
               } catch (error) {
+                if (
+                  isZerospinError(error) &&
+                  error.code === 'session-access-revoked'
+                ) {
+                  return { status: 'denied', error };
+                }
                 return { status: 'failed', error };
               }
             },
           });
-          const retireGrant = () => {
-            const { grantId } = definition.identity;
-            if (grantId === undefined || typeof claims.userId !== 'string') {
-              return;
+          const retireDeniedNode = () => {
+            // The retirement broadcast drains this owner before deletion can acquire its lease.
+            if (!closing && owner?.node === node) {
+              void onAccessDenied().catch(() => undefined);
             }
-            // Cleanup waits for this owner to release its lease, after synchronization exits.
-            void aggregateSessionDiscovery
-              .observeGrant({
-                request,
-                aggregateId,
-                userId: claims.userId,
-                revision,
-                revokedGrantId: grantId,
-              })
-              .catch(() => undefined);
           };
           const recoverConnectedNode = async (
             failure: unknown,
@@ -699,7 +695,6 @@ export function makeAggregateWorkerRuntime(props: {
              * 5. Release publication after synchronization or unwind the reset.
              */
             const recover = async () => {
-
               // 1 — Invalidate old socket callbacks before accepting another snapshot.
               assertRecovering();
               console.info(
@@ -714,6 +709,7 @@ export function makeAggregateWorkerRuntime(props: {
                   storageSessionKey,
                   revision,
                   false,
+                  storageGeneration,
                 ),
                 lifetime.signal,
               );
@@ -824,7 +820,6 @@ export function makeAggregateWorkerRuntime(props: {
                   }
                 };
                 try {
-
                   // 4 — Reuse the producer and push order whenever possible. Only eligible
                   // production failures allow a fresh producer after another reset fence.
                   if (retainedNodeId === undefined) {
@@ -859,6 +854,7 @@ export function makeAggregateWorkerRuntime(props: {
                     false,
                   );
                   assertRecovering();
+                  producerGeneration += 1;
                   await storage.recreate(assertRecovering);
                   await node.initializeConnectedStorage(true);
                   await node.resetConnectedBaseline(
@@ -866,6 +862,7 @@ export function makeAggregateWorkerRuntime(props: {
                     assertRecovering,
                     fresh.registeredNodeId,
                   );
+                  producerGeneration += 1;
                   lossWarningPending = true;
                   await synchronizeReplacement(fresh.identity);
                 }
@@ -895,7 +892,7 @@ export function makeAggregateWorkerRuntime(props: {
                 isZerospinError(error) &&
                 error.code === 'session-access-revoked'
               ) {
-                retireGrant();
+                retireDeniedNode();
               }
               console.error(
                 'Connected Node recovery exhausted',
@@ -932,7 +929,7 @@ export function makeAggregateWorkerRuntime(props: {
                 layer: telemetryLayer,
               },
               checkSynchronizationHistory,
-              retireGrant,
+              retireDeniedNode,
             );
           let recoveryScheduled = false;
           node.setConnectedRecoveryHandler(failure => {
@@ -1018,9 +1015,11 @@ export function makeAggregateWorkerRuntime(props: {
         },
       });
       const detach = attachment.dispose;
+      let published: AggregateBrowserSessionApi | undefined;
       const abortAttachment = () => {
         try {
-          detach();
+          if (published && !closing) published[Symbol.dispose]();
+          else detach();
         } catch (error) {
           cleanupFailures.push(error);
         }
@@ -1116,9 +1115,7 @@ export function makeAggregateWorkerRuntime(props: {
           }
           if (
             verified.environment === 'dev' &&
-            isLocalNodeEndpoint(request.apiUrl) &&
-            (definition.identity.grantId === undefined ||
-              hasAggregateNodeCheckpoint(attachedSnapshot.metadata))
+            isLocalNodeEndpoint(request.apiUrl)
           ) {
             const canCreateRegistration =
               !hasAggregateNodeCheckpoint(attachedSnapshot.metadata) &&
@@ -1130,7 +1127,6 @@ export function makeAggregateWorkerRuntime(props: {
                 attachedSnapshot.metadata.nodeId,
                 canCreateRegistration,
                 verified.developmentHistory?.id,
-                verified.identity.grantId,
               ),
               signal,
             );
@@ -1261,8 +1257,8 @@ export function makeAggregateWorkerRuntime(props: {
               claims,
               aggregateId,
               revision,
+              storageGeneration,
               verified?.developmentHistory ?? historyProof,
-              definition.identity.grantId,
             );
           }
           await check();
@@ -1274,7 +1270,61 @@ export function makeAggregateWorkerRuntime(props: {
             current.node,
             current.synchronization,
             attachment,
+            async lostPort => {
+              const checkedProducer = producerGeneration;
+              const active = () =>
+                checkedProducer === producerGeneration &&
+                owner === current &&
+                started === generation &&
+                !closing &&
+                !attachment.isDetached();
+              if (!active()) return;
+              const timeout = AbortSignal.timeout(5000);
+              try {
+                // Offline attachments have no provider. A live peer on this exact
+                // Node can still prove access using the bound claims.
+                if (!input.online) {
+                  await awaitConnectionStep(
+                    current.authentication.authenticate(),
+                    timeout,
+                  );
+                  return;
+                }
+                // A lost port cannot refresh credentials. Its last authenticated proof may still work.
+                const admission = lostPort
+                  ? input.verified.admission
+                  : await awaitConnectionStep(getAdmission(), timeout).catch(
+                      () => undefined,
+                    );
+                if (
+                  !active() ||
+                  !admission ||
+                  admission.aggregateId !== aggregateId
+                ) {
+                  return;
+                }
+                await awaitConnectionStep(
+                  BrowserRpc.run(
+                    aggregateNodeNetwork(
+                      request,
+                      admission,
+                      claims,
+                    ).ticketProgram(),
+                  ),
+                  timeout,
+                );
+              } catch (error) {
+                if (
+                  active() &&
+                  isZerospinError(error) &&
+                  error.code === 'session-access-revoked'
+                ) {
+                  await onAccessDenied(active);
+                }
+              }
+            },
           );
+          published = api;
           publishedAttachments.add(api);
           api.ownAttachment(() => publishedAttachments.delete(api));
           notifyRecovery();

@@ -91,8 +91,12 @@ export function recoverStagedCommands<
       scope = makeScope(key, nodeId);
     }
     // Capture the original Node incarnation rather than a later mutable binding.
-    const journal = scope.journal;
-    return (command: COMMAND) => journal.write(command);
+    const selected = scope;
+    return (command: COMMAND) => {
+      if (scope === selected && identityKey() === key) {
+        selected.journal.write(command);
+      }
+    };
   };
   const retainInScope = (
     selected: ReturnType<typeof makeScope>,
@@ -163,7 +167,6 @@ export function recoverStagedCommands<
    * 4. Isolate refused sessions and release the journal on every exit.
    */
   const drain = Effect.gen(function* () {
-
     // 1 — The Node still deduplicates competing recoveries in other tabs.
     const selected = scope;
     if (selected === undefined || !isActive()) return;
@@ -181,7 +184,6 @@ export function recoverStagedCommands<
       }),
       () =>
         Effect.gen(function* () {
-
           // 2 — The live session already owns its SQL outbox. Only import other sessions.
           if (!selected.scanned) {
             selected.scanned = true;
