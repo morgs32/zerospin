@@ -4,7 +4,9 @@ import { defineModel } from '@zerospin/core/models/defineModel';
 import { makeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
 import { modelRef } from '@zerospin/core/models/modelRef';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
+import type { IRepoTableData } from '@zerospin/core/system/types';
 import { makeZerospinError } from '@zerospin/error';
+import type { IRpcEnvelope } from '@zerospin/logger';
 import { readPage } from '@zerospin/owner-release-worker/ServiceVersionRepo/readPage';
 import { ServiceVersionRepo } from '@zerospin/owner-release-worker/VersionRepos';
 import { makeDrizzleSchemaFromTable, primitives } from '@zerospin/shapes';
@@ -244,6 +246,11 @@ it('commits resources, checkpoint and complete output together, then recovers th
   ).toEqual({ _tag: 'Success', success: evaluated });
 });
 
+/*
+ * 1. Execute both commands and check their outcomes and resources.
+ * 2. Wait for publication and acknowledgement of the final push.
+ * 3. Rebuild from history and check command identity on pull and push.
+ */
 it('retains noop and failure outcomes without model changes', async () => {
   const source = serviceChain();
   const repo = env.MATERIALIZATION_TEST_REPO.getByName(
@@ -252,6 +259,8 @@ it('retains noop and failure outcomes without model changes', async () => {
   const history = env.SERVICE_VERSION_CHAIN.getByName(
     `svc_${getInstanceSystemId()}/reservations/1`,
   );
+
+  // 1 — Neither outcome should write a reservation.
   const noop = await admitWork('rsv_noop', 'noop');
   const failure = await admitWork('rsv_failure', 'rejectExtension');
   expect(
@@ -287,6 +296,7 @@ it('retains noop and failure outcomes without model changes', async () => {
     ),
   ).toEqual([]);
 
+  // 2 — Publication alone does not prove that live replay has finished.
   await runDurableObjectAlarm(repo);
   await expect
     .poll(() =>
@@ -302,7 +312,24 @@ it('retains noop and failure outcomes without model changes', async () => {
     success: { rows: evaluated, lastIndex: 2 },
   });
 
-  // Rebuild this release's checkpoint from both published results in one page.
+  // A late push could restore the checkpoint before the pull checks identity.
+  await source.onAlarm();
+  await expect
+    .poll(async () => {
+      const { result }: IRpcEnvelope<IRepoTableData> =
+        await source.getRepoTableRows({ tableName: 'replaySubscribers' });
+      return result;
+    })
+    .toMatchObject({
+      _tag: 'Success',
+      success: {
+        rows: [
+          { serviceVersion: 1, acknowledgedServiceIndex: failure.serviceIndex },
+        ],
+      },
+    });
+
+  // 3 — Rebuild this release's checkpoint from both published results in one page.
   await runInDurableObject(repo, ({ db, schema }) => {
     db.delete(schema.materializationHead).run();
   });
