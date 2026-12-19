@@ -114,6 +114,10 @@ const nativeReservations = serviceRelease(
 const nativeReleases = [
   nativeAccount,
   aggregateRelease('account', 2, 'accountV2.ts', 'accountV2'),
+  aggregateRelease('mailbox', 1, 'mailboxV1.ts', 'mailboxV1'),
+  aggregateRelease('mailbox', 2, 'mailboxV2.ts', 'mailboxV2'),
+  aggregateRelease('organization', 1, 'organizationV1.ts', 'organizationV1'),
+  aggregateRelease('organization', 2, 'organizationV2.ts', 'organizationV2'),
   nativeReservations,
   aggregateRelease(
     'agent-account',
