@@ -191,9 +191,10 @@ it('commits resources, checkpoint and complete output together, then recovers th
   ]);
   expect(pending.head).toMatchObject([{ serviceIndex: 1 }]);
   expect(pending.outbox).toHaveLength(1);
-  expect(
-    await runInDurableObject(repo, (_, { storage }) => storage.getAlarm()),
-  ).not.toBeNull();
+  // Observe automatic publication before the branch read can trigger its own drain.
+  await expect
+    .poll(() => publication, { timeout: 5_000 })
+    .toHaveBeenCalledWith({ commands: [evaluated] });
   // Projection enrollment can read the resources. A branch also needs published history.
   expect((await repo.readPage(null)).result).toMatchObject({
     success: { checkpoint: { caughtUpThrough: 1 } },

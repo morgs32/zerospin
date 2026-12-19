@@ -16,24 +16,22 @@ import {
   agentWorkerConfig,
   requireAgentWorkerConfig,
 } from '@zerospin/system-worker/makeDORepo/makeDORepo';
-import { makeFanoutSubscriber } from '@zerospin/system-worker/makeFanoutSubscriber/makeFanoutSubscriber';
 import { makeMigratableDORepo } from '@zerospin/system-worker/makeMigratableDORepo/makeMigratableDORepo';
 import { makeWakeRegistry } from '@zerospin/system-worker/makeWakeRegistry/makeWakeRegistry';
-import { getAggregateVersionChain } from '@zerospin/system-worker/ownerOperations/releaseRepoNamespaces';
 import type { AggregateAgentVersionRepos } from '@zerospin/system-worker/repoServices/AggregateAgentVersionRepos';
 import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
 } from '@zerospin/system-worker/runWorkerInvocation/runWorkerInvocation';
 import type {} from '@zerospin/system-worker/SystemRepo/registerRepo/systemRepoNamespaces';
-import { DurableObject, RpcTarget } from 'cloudflare:workers';
+import { DurableObject } from 'cloudflare:workers';
 import type * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Struct from 'effect/Struct';
 
 import { checkAgentInstallation } from './runtime/checkAgentInstallation.js';
+import { makeAgentNodeSubscriber } from './runtime/makeAgentNodeSubscriber.js';
 import { makeAggregateAgentNodeRuntime } from './runtime/makeAggregateAgentNodeRuntime.js';
-import { readPublishedOwnerIndex } from './runtime/readPublishedOwnerIndex.js';
 
 const getSnapshotRepo: Context.Service.Shape<
   typeof AggregateAgentVersionRepos
@@ -118,14 +116,17 @@ export class AggregateAgentNodeRepo extends makeMigratableDORepo(
           );
         }),
       ),
-    readPublishedOwnerIndex: () =>
+    subscribe: currentIndex =>
       agentNodeOperation(
-        readPublishedOwnerIndex(
-          this.#sourceKey,
-          getAggregateVersionChain({ key: this.#sourceKey }),
-        ),
+        Effect.gen({ self: this }, function* () {
+          const key = this.#sourceKey;
+          const chain = yield* getHistoryChain({ key });
+          yield* Effect.promise(async () => {
+            using fanout = await chain.nodeFanout;
+            return await fanout.subscribe({ ...key, currentIndex });
+          }).pipe(Effect.flatMap(readRpcEnvelope));
+        }),
       ),
-    nodeFanoutSubscriber: () => this.nodeFanoutSubscriber(this.#sourceKey),
     activateAgentVersion: agentVersion =>
       agentNodeOperation(
         Effect.gen({ self: this }, function* () {
@@ -217,33 +218,13 @@ export class AggregateAgentNodeRepo extends makeMigratableDORepo(
       typeof aggregateAgentVersionChainNameUtils.makeName
     >[0],
   ): IAgentNodeSubscriber {
-    if (
-      Object.keys(this.#sourceKey).some(
-        field =>
-          Reflect.get(sourceKey, field) !== Reflect.get(this.#sourceKey, field),
-      )
-    ) {
-      throw makeZerospinError('fanout-source-key-mismatch');
-    }
-    const { agentVersion, aggregateVersion } = sourceKey;
-    const readyVersion = this.#runtime.getReadyAgentVersion();
-    return makeFanoutSubscriber({
-      RpcTarget,
-      managedRuntime: this.#config.managedRuntime,
-      encodeRpcOutcome: makeWorkerRpcEnvelope,
-      name: 'nodeFanout',
-      sourceKey,
-      key: this.#sourceKey,
-      getRepo: getHistoryChain,
-      getCurrentIndex: this.#runtime.getCurrentIndex,
-      receive: delivery =>
+    const agentVersion = this.#runtime.getReadyAgentVersion();
+    return makeAgentNodeSubscriber(sourceKey, this.#sourceKey, delivery =>
+      this.#config.managedRuntime.runPromise(
         agentNodeOperation(
-          this.#runtime.receive(
-            { agentVersion, aggregateVersion },
-            readyVersion,
-            delivery,
-          ),
-        ),
-    });
+          this.#runtime.receive({ agentVersion, delivery }),
+        ).pipe(makeWorkerRpcEnvelope),
+      ),
+    );
   }
 }

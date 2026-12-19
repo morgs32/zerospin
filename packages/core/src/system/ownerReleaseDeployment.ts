@@ -5,8 +5,8 @@ import { ReleaseSpecSchema } from '../declaration/ReleaseSpecSchemas.ts';
 import { VersionSchema } from '../declaration/VersionSchema.ts';
 import { sha256 } from '../utils/sha256.ts';
 
-/** Fixed storage for per-user Actor grants and evaluated Aggregate commands. */
-export const SYSTEM_WORKER_STORAGE_LAYOUT = 'per-user-actor-grants-v1';
+/** A ready Agent Node has a durable subscription at its installed checkpoint. */
+export const SYSTEM_WORKER_STORAGE_LAYOUT = 'subscribed-agent-nodes-v1';
 export function systemWorkerStorageLayoutMismatch(
   source: string,
   observed: unknown,

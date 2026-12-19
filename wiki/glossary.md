@@ -218,7 +218,7 @@ The independently deployed Cloudflare Worker for one named Agent of an Aggregate
 
 ## Checkpointed Agent initialization
 
-The startup behavior for a backend Agent. The final resource page’s inclusive checkpoint determines which evaluated commands the Agent projection inherits and where live delivery begins. Each Agent Node first commits its selected snapshot, checkpoint and wake schedule. It becomes ready when its owner Chain acknowledges activation of that Agent version.
+The startup behavior for a backend Agent. The final resource page’s inclusive checkpoint determines which evaluated commands the Agent projection inherits and where live delivery begins. Each Agent Node commits its selected snapshot, verified checkpoint and wake schedule together. It subscribes to the Agent VersionChain from that checkpoint, rechecks selection and becomes ready after AggregateChain or ServiceChain acknowledges activation of that Agent version.
 
 [Handbook](../docs/content/handbook/checkpointed-agent-initialization.md)
 
@@ -878,7 +878,7 @@ alarm. An arm failure prevents the write. Rollback can leave an empty pass.
 ## wake registry
 
 AggregateAgentNodeRepo and ServiceAgentNodeRepo register durable business
-deadlines and Agent callbacks with the same Repo alarm. The earliest deadline
+deadlines, unfinished installation and pending command deliveries with the same Repo alarm. The earliest deadline
 can precede the next delivery retry. The Agent Node commits wake consumption
 with any resulting commands.
 
@@ -1927,11 +1927,11 @@ Agent VersionRepos evaluate selections while applying owner history and publish 
 
 ## Agent pending wake
 
-A durable deadline for one rule and selected resource. A changed deadline updates its pending wake. An unchanged deadline preserves its current pending or consumed state. The Agent catches up before processing due wakes. Consumption and command recording commit atomically.
+A durable occurrence identified by `(ruleName, resourceId, at)`. A ready Agent Node runs due wakes from its committed schedule even during a delivery gap. A successful callback consumes the occurrence and commits any staged inputs and deliveries atomically. An unchanged deadline preserves pending or consumed state. Removal or a `null` deadline cancels a wake. A changed deadline or a return from `null` schedules a new occurrence. The command contract decides eligibility at execution.
 
 ## Agent initialization error
 
-A persisted installation error on the stable Agent Repo. Explicit dev/deploy retry captures a fresh selected view and derives its wakes again.
+A wake-rule error persisted as `initializationFailed` on the Agent Node Repo. Explicit dev/deploy retry captures a fresh selected view and derives its wakes again. Interrupted subscription or activation leaves the installation `initializing` for automatic retry from its committed checkpoint.
 
 ## Agent Node Repo
 
@@ -1945,8 +1945,9 @@ It retains no command execution or projected history.
 Selected changes, wake changes and the checkpoint commit together. Replacement rebuilds the selected view and schedule, abandoning outstanding deliveries. Commands already admitted remain with the owner Chain.
 
 Each Agent Node attaches its WakeRegistry to the shared Repo alarm. Agent VersionChains
-retain selected history and advance Node subscriber acknowledgement without
-deleting that history.
+retain selected history and push changes after the installed checkpoint.
+`nodeDeliveryAcknowledgement.acknowledgedIndex` advances after durable application.
+The subscription survives Node eviction.
 
 - [`makeAgentNodeRuntime.ts`](../packages/agent-worker/src/runtime/makeAgentNodeRuntime.ts)
 - [Agent execution](architecture/server/AgentExecution.md)

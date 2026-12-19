@@ -46,11 +46,24 @@ from the retired version.
 Selected changes, checkpoint and affected wakes commit synchronously together. Agent Chains retain selected history
 independently of projection and Node delivery acknowledgements.
 
-Before due wakes, the Agent catches up through a captured owner-history position.
+**Wake amendment (2026-12-19).** [MOR-663](https://linear.app/morganatwork/issue/MOR-663)
+makes a wake an opportunity to attempt a command. A ready Agent Node runs due
+wakes from its committed schedule independently of selected delivery. Owner
+publication can precede Agent publication, and waiting through any captured
+position still allows a later command to race the wake. A cancellation applied
+first prevents the callback. If the alarm wins, the contract must decide
+eligibility at authoritative execution. A delivery gap can hide a new deadline
+indefinitely while existing deadlines continue to fire.
+
 The Node conditionally deletes the pending occurrence and runs its callback in the same transaction. Staging evaluates the granted ordinary contract on the optimistic selected view. Wake consumption, optimistic inputs and frozen deliveries commit atomically. An authored failure discards partial stages before `onFailure` runs. Admission acknowledgment retires only delivery. A matching confirmed command retires optimism, including on an empty selected delta.
 If recovery succeeds, its effects commit and processing advances. If recovery
 also fails, partial emissions are discarded and the wake remains pending.
 Infrastructure failures and interruption roll back for retry.
+
+Success consumes the occurrence even when the callback stages nothing. An
+equal deadline preserves pending or consumed state. A changed timestamp or
+a return from `null` schedules a fresh occurrence. Removal or a `null` deadline
+cancels a pending wake.
 
 Initialization only rebuilds pending wakes from a fresh selected snapshot. It
 cannot emit commands or replay historical command callbacks. Removal or replacement permanently abandons outstanding command deliveries and
@@ -62,10 +75,12 @@ its sequence, including when initialization fails and is retried. Removing or
 replacing it permanently retires that version. A later selection for the same
 Agent must exceed every previously selected version.
 
-**Activation amendment (2026-12-03).** [MOR-578](https://linear.app/morganatwork/issue/MOR-578)
+**Activation amendment (2026-12-03, revised 2026-12-19).** [MOR-578](https://linear.app/morganatwork/issue/MOR-578)
 separates catalog selection from command admission. Each installing Agent Node
-commits its selected resources, checkpoint and derived wake schedule before
-calling `activateAgentVersion` on its AggregateChain or ServiceChain. Until that
+commits its selected resources, verified checkpoint and derived wake schedule.
+It subscribes directly to the Agent VersionChain from that checkpoint, rechecks
+selection and calls `activateAgentVersion` on its AggregateChain or ServiceChain.
+The Node records `ready` only after the activation reply. Until that
 Chain commits activation, a valid in-flight push can still use the predecessor’s
 exact accepted grant, even if its declaration was omitted. The owner release
 must still support the contract. After activation even a covered retry from
@@ -80,9 +95,16 @@ from reopening admission. Previously admitted commands retain their execution
 and replay paths. Cleanup of the exact former subscription can finish after
 promotion.
 
-Failed installation persists an error and pauses callbacks. Explicit
-`zerospin dev` or `zerospin deploy` retries against a fresh view. Ordinary alarms
-and parent recovery do not retry a failed attempt. Every selected Agent is
+Interrupted subscription or activation leaves deployment pending. Retry from
+the committed checkpoint, preserving delivery acknowledgement and producer
+progress. Fanout retries early delivery after readiness. A ready Node keeps
+its durable subscription across eviction. This cutover requires fresh affected
+storage because an earlier `ready` row could precede subscription.
+
+A wake-rule error during installation persists `initializationFailed` and
+pauses callbacks. Explicit `zerospin dev` or `zerospin deploy` retries against
+a fresh view. Ordinary alarms and parent recovery leave that failure paused.
+Every selected Agent is
 initialized, including observation-only Agents and later-created Aggregate instances.
 Studio displays Agent declarations and inspects Repo tables.
 

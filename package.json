@@ -98,7 +98,7 @@
   "nx": {
     "namedInputs": {
       "tests": [
-        "{workspaceRoot}/scripts/run-tests.mjs",
+        "{workspaceRoot}/scripts/*.mjs",
         "{workspaceRoot}/tests/**/*.ts",
         "{workspaceRoot}/packages/core/tests/**/*.ts",
         "{workspaceRoot}/packages/error/tests/**/*.ts",

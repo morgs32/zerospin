@@ -6,7 +6,6 @@ import { ServiceExposedCommandSchema } from '@zerospin/core/serviceSession/Servi
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import type {
   IAgentNodeSnapshot,
-  IAgentNodeSubscriber,
   IExpectedAgentInstallation,
 } from '@zerospin/system-worker/agentNodeRepo/agentNodeRuntimeTypes';
 import type { IWakeRegistry } from '@zerospin/system-worker/makeWakeRegistry/makeWakeRegistry';
@@ -43,16 +42,22 @@ export function makeServiceAgentNodeRuntime<E, R>(props: {
     E,
     R
   >;
-  readPublishedOwnerIndex(): Effect.Effect<number, E, R>;
-  nodeFanoutSubscriber(): IAgentNodeSubscriber;
+  subscribe(currentIndex: number): Effect.Effect<void, E, R>;
   activateAgentVersion(agentVersion: number): Effect.Effect<void, E, R>;
   admit(delivery: IDelivery): Effect.Effect<void, E, R>;
 }) {
   const admit = props.admit.bind(props);
   const captureSnapshot = props.captureSnapshot.bind(props);
-  const readPublishedOwnerIndex = props.readPublishedOwnerIndex.bind(props);
-  const nodeFanoutSubscriber = props.nodeFanoutSubscriber.bind(props);
-  const { db, agentRelease, ownerRelease, wakeRegistry } = props;
+  const {
+    db,
+    agentRelease,
+    ownerRelease,
+    wakeRegistry,
+    subscribe,
+    installation,
+    checkInstallation,
+    activateAgentVersion,
+  } = props;
   const source =
     agentRelease === undefined || ownerRelease === undefined
       ? undefined
@@ -165,15 +170,14 @@ export function makeServiceAgentNodeRuntime<E, R>(props: {
       ),
   };
   return makeAgentNodeRuntime({
-    installation: props.installation,
+    installation,
     ownerRelease,
     db,
     agentRelease,
     wakeRegistry,
-    readPublishedOwnerIndex,
-    nodeFanoutSubscriber,
-    checkInstallation: props.checkInstallation,
-    activateAgentVersion: props.activateAgentVersion,
+    subscribe,
+    checkInstallation,
+    activateAgentVersion,
     source,
     storage,
     captureSnapshot: () =>

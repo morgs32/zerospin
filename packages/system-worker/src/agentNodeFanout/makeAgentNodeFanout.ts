@@ -22,13 +22,6 @@ const acknowledgement =
   agentNodeFanoutDbConfig.schema.nodeDeliveryAcknowledgement;
 
 export type IAgentNodeFanout<KEY> = WorkerRpcTarget & {
-  readonly name: 'nodeFanout';
-  getPage(props: {
-    afterIndex: number;
-    maxIndex?: number;
-  }): Promise<
-    IRpcEnvelope<IFanoutDelivery<IAgentNodeExposedCommand>, IZerospinErrorJson>
-  >;
   subscribe(
     props: KEY & { currentIndex: number },
   ): Promise<IRpcEnvelope<void, IZerospinErrorJson>>;
@@ -109,33 +102,6 @@ export function makeAgentNodeFanout<
     pending,
   );
   class AgentNodeFanout extends RpcTarget {
-    readonly name = 'nodeFanout' as const;
-
-    getPage(page: { afterIndex: number; maxIndex?: number }) {
-      return managedRuntime.runPromise(
-        Effect.gen(function* () {
-          if (
-            !Number.isSafeInteger(page.afterIndex) ||
-            page.afterIndex < 0 ||
-            (page.maxIndex !== undefined &&
-              (!Number.isSafeInteger(page.maxIndex) || page.maxIndex < 0))
-          ) {
-            return yield* makeZerospinError('fanout-page-invalid');
-          }
-          const result = yield* readPage(page);
-          return {
-            rows: result.rows.map(entry => entry.row),
-            lastIndex: result.lastIndex,
-          };
-        }).pipe(
-          Effect.mapError(error =>
-            ensureZerospinError({ code: 'agent-node-fanout-failed', error }),
-          ),
-          encodeRpcOutcome,
-        ),
-      );
-    }
-
     subscribe(input: KEY & { currentIndex: number }) {
       return managedRuntime.runPromise(
         Effect.gen(function* () {

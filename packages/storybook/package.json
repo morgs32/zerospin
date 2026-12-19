@@ -1,6 +1,6 @@
 {
   "name": "@zerospin/storybook",
-  "version": "1.0.0-alpha.23",
+  "version": "1.0.0-alpha.24",
   "private": false,
   "description": "Explore authored Zerospin models in React and Vite Storybook",
   "type": "module",

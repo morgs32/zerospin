@@ -13,7 +13,11 @@
     "build-storybook": {
       "dependsOn": ["^lib"],
       "cache": true,
-      "inputs": ["default", "^default"],
+      "inputs": [
+        "default",
+        "^default",
+        "{workspaceRoot}/packages/storybook/previewBuild.ts"
+      ],
       "outputs": ["{projectRoot}/storybook-static"],
       "executor": "nx:run-commands",
       "options": {

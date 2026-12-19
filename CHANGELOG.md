@@ -1,3 +1,9 @@
+## 1.0.0-alpha.24
+
+Aggregate and Service Agent Nodes subscribe at the installed snapshot checkpoint. Alarms use the committed local view while selected changes arrive independently. A wake can run before a cancellation reaches the Node. Check the occurrence and current eligibility in the command contract at execution.
+
+This release requires the `subscribed-agent-nodes-v1` SystemWorker storage layout. Finish pending work on the previous runtime and use empty backend storage. For local development, choose a fresh `--state-dir` and browser profile to preserve the previous history. Existing backend layouts cannot be upgraded in place.
+
 ## 1.0.0-alpha.23
 
 Replace each Aggregate Actor’s authorized-user list with `sessionAccess.check`. Return a stable `Date` for the verified user’s uninterrupted access period or `null` to deny access. Use a new timestamp on every regrant, including across releases. Declare exact same-Instance Aggregate releases under `sessionAccess.aggregateApis` when the check reads another Aggregate.

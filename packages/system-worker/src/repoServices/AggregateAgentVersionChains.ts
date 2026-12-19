@@ -13,15 +13,7 @@ export class AggregateAgentVersionChains extends Context.Service<
       Pick<
         AggregateAgentVersionChain,
         'getRepoTableRows' | 'appendExposedCommands' | 'getCheckpoint'
-      > & {
-        readonly nodeFanout: PromiseLike<
-          Disposable &
-            Pick<
-              AggregateAgentVersionChain['nodeFanout'],
-              'getPage' | 'subscribe'
-            >
-        >;
-      },
+      >,
       Effect.Error<ReturnType<typeof AggregateAgentVersionChain.getRepo>>
     >;
   }
