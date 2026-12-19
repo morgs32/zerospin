@@ -28,7 +28,14 @@ export function wasSessionAccessRevoked(command: IAdmittedAggregateCommand) {
   );
 }
 
-/** Execute one ordered admitted command and commit its output, outcome and progress atomically. */
+/**
+ * AggregateVersionRepo commits resource writes, the materialization head and
+ * the complete pending AggregateVersionChain publication in one transaction.
+ *
+ * 1. Verify the next position and recover retained output.
+ * 2. Determine the release-local result.
+ * 3. Retain publication with progress.
+ */
 const materialize = makeTx('AggregateVersionRepo.materializeCommandTx')(
   function* (
     tx: ITx<
@@ -66,6 +73,9 @@ const materialize = makeTx('AggregateVersionRepo.materializeCommandTx')(
       retainedCommand,
       preparedReplayPayload,
     } = props;
+
+    // 1 — Reconstruction applies only saved model operations at the recorded
+    // time. Re-evaluating could produce a different result or repeat work.
     const commandContext = yield* readAggregateCommandTx(tx, row, key, mode);
     if (commandContext === undefined) return;
     if (mode === 'replay' && retainedCommand !== null) {
@@ -75,6 +85,9 @@ const materialize = makeTx('AggregateVersionRepo.materializeCommandTx')(
         retainedCommand,
       });
     }
+
+    // 2 — An access refusal still occupies this position. Bypass the program
+    // and retain a failure with no operations.
     const execution = denied
       ? {
           kind: 'failure' as const,
@@ -89,6 +102,9 @@ const materialize = makeTx('AggregateVersionRepo.materializeCommandTx')(
           mode,
           preparedReplayPayload,
         );
+
+    // 3 — An advanced cursor without the complete evaluated command would
+    // leave no way to publish after a restart.
     const command = yield* makeEvaluatedAggregateCommand(
       commandContext,
       execution,

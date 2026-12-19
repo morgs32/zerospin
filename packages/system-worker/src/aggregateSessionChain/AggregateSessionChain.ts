@@ -71,7 +71,15 @@ export class AggregateSessionChain {
     this.getConnections = getConnections;
   }
 
-  /** Publish only committed output. A failed send affects its connection, never the retained acknowledgement. */
+  /*
+   * Deliver committed Aggregate publications to authorized live sockets.
+   * Failure on one connection cannot undo history or interrupt another.
+   *
+   * 1. Check the saved capabilities and batch grant decision.
+   * 2. Enforce order for protected connections.
+   * 3. Filter each output and record its delivery.
+   * 4. Dispose a failed connection independently.
+   */
   broadcast(
     rows: readonly IAggregateProjectionBroadcast[],
     connections: readonly Connection<IAggregateSessionConnectionState>[],
@@ -81,6 +89,8 @@ export class AggregateSessionChain {
       try {
         const state = connection.state;
         if (state === null) continue;
+
+        // 1 — The socket can change phase while the grant check waits.
         const capabilities = Effect.runSync(
           readAggregateConnectionCapabilities({
             db: this.db,
@@ -128,6 +138,8 @@ export class AggregateSessionChain {
           });
           continue;
         }
+
+        // 2 — Skip positions replay already covered. A gap requires a fresh resume.
         if (state.phase === 'live') {
           let deliveredThrough = state.deliveredThrough;
           for (const { output, commandResolution } of rows) {
@@ -144,6 +156,8 @@ export class AggregateSessionChain {
                 break;
               }
             }
+
+            // 3 — Sessions sharing a projection need separate private results.
             const ownsCompletion =
               commandResolution !== null &&
               isEqual(commandResolution.claims, state.claims) &&
@@ -176,6 +190,8 @@ export class AggregateSessionChain {
             connection.setState({ ...state, deliveredThrough });
           }
         }
+
+      // 4 — A failed send leaves the retained page available for recovery.
       } catch {
         try {
           disposeConnection({
@@ -192,6 +208,14 @@ export class AggregateSessionChain {
     }
   }
 
+  /*
+   * AggregateActorVersionChain retains selected history before checking
+   * which connections may see the new batch.
+   *
+   * 1. Commit fresh publications.
+   * 2. Resolve each active grant once.
+   * 3. Pass the decisions to live delivery.
+   */
   appendExposedCommands(props: {
     sourceKey: IAggregateProjectionKey;
     commands: readonly (
@@ -203,12 +227,15 @@ export class AggregateSessionChain {
     Effect.Error<ReturnType<AggregateActorHistory['appendExposedCommands']>>
   > {
     return Effect.gen({ self: this }, function* () {
+
+      // 1 — A covered retry has nothing left to broadcast.
       const rows = yield* this.actorHistory.appendExposedCommands(props);
       if (rows.length === 0) return;
       const connections = Array.from(
         this.getConnections<IAggregateSessionConnectionState>(),
       );
-      // Check each grant once per batch. Access failure must not undo publication.
+
+      // 2 — An outage closes affected sockets for retry without undoing publication.
       const checks = new Map<string, 'allowed' | 'revoked' | 'unavailable'>();
       for (const connection of connections) {
         const state = connection.state;
@@ -231,6 +258,8 @@ export class AggregateSessionChain {
               : 'unavailable',
         );
       }
+
+      // 3 — Recheck the connection state after the asynchronous grant reads.
       this.broadcast(rows, connections, checks);
     });
   }
@@ -253,11 +282,8 @@ export class AggregateSessionChain {
   }
 
   /*
-   * Session reconnects and snapshot publication checks read the retained ActorVAC
-   * log. This reader returns a bounded ordered union of missing executions and
-   * owned results, with independent cursors, plus the current publication tip.
-   *
-   * 1. Run the bound domain operation.
+   * Reconnects may need private results that precede the public cursor.
+   * Read both streams from the history bound to this Actor and user.
    */
   getBrowserCommands(
     props: Omit<IAggregateExecutionReplayProps, 'db' | 'key' | 'history'>,
@@ -276,7 +302,6 @@ export class AggregateSessionChain {
       'db' | 'key' | 'history'
     >,
   ) {
-    // 1 — read the bounded log with the instance-bound database
     return getBrowserCommands({
       ...props,
       db: this.db,
@@ -285,18 +310,11 @@ export class AggregateSessionChain {
     });
   }
 
-  /*
-   * The aggregate definition log accepts SystemRepo-forwarded upgrade context.
-   * It checks the lock's actor against its bound key and initializes a
-   * connection awaiting the client resume cursor.
-   *
-   * 1. Run the bound domain operation.
-   */
+  /* Bind the forwarded Actor lock before accepting the Node's resume cursors. */
   onConnect(
     connection: Connection<IAggregateSessionConnectionState>,
     context: ConnectionContext,
   ) {
-    // 1 — run onConnect with the instance-bound dependencies
     return onConnect({
       connection,
       request: context.request,
@@ -326,20 +344,14 @@ export class AggregateSessionChain {
   }
 
   /*
-   * The aggregate definition log admits unchanged commands only on its validated live
-   * socket and returns admission receipts alongside selected delivery.
-   * It handles the initial resume message by replaying missing executions and
-   * owned results in one ordered stream before marking the connection live.
-   * Invalid state or an unavailable cursor requests a fresh snapshot and closes
-   * the socket.
-   *
-   * 1. Run the bound domain operation.
+   * Dispatch resume or push according to the socket phase. Access failures
+   * keep their own close reason so the Node can distinguish a retryable
+   * outage from revocation or an invalid replay cursor.
    */
   onMessage(
     connection: Connection<IAggregateSessionConnectionState>,
     message: WSMessage,
   ): Effect.Effect<void, never, never> {
-    // 1 — run onMessage with the instance-bound dependencies
     return onMessage({
       connection,
       message,

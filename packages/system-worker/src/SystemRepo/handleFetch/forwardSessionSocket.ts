@@ -14,7 +14,14 @@ function encodeClaimsHeader(claims: Readonly<Record<string, unknown>>) {
   );
 }
 
-/** Derive the sole destination from spent admission, synthesize trusted headers, then forward outside SQL. */
+/*
+ * SystemRepo has spent the ticket. The Actor VersionChain must receive
+ * only the identity and selection authorized at issuance.
+ *
+ * 1. Strip the original query and untrusted Zerospin headers.
+ * 2. Resolve the exact Actor Chain from the stored admission.
+ * 3. Forward the upgrade outside the ticket transaction.
+ */
 export const forwardSessionSocket = Effect.fn(
   'SystemRepo.forwardSessionSocket',
 )(function* (props: {
@@ -23,6 +30,8 @@ export const forwardSessionSocket = Effect.fn(
   admission: ISessionAdmission;
 }) {
   const { admission, systemId, request: inputRequest } = props;
+
+  // 1 — Neither the spent ticket nor caller-supplied identity should reach the Chain.
   const url = new URL(inputRequest.url);
   url.search = '';
   const request = new Request(url, inputRequest);
@@ -31,6 +40,8 @@ export const forwardSessionSocket = Effect.fn(
       request.headers.delete(name);
     }
   }
+
+  // 2 — The verified user selects the projection. Full claims bind private results.
   const headers = request.headers;
   const owner =
     admission.kind === 'serviceActor'
@@ -94,6 +105,8 @@ export const forwardSessionSocket = Effect.fn(
           );
           return repo;
         });
+
+  // 3 — Even an upgrade failure requires a fresh ticket for the next attempt.
   return yield* Effect.promise(async () => {
     const response = await owner.fetch(request);
     if (!(response instanceof Response)) {

@@ -204,6 +204,13 @@ export const makeAggregateReplicaReceiver = Effect.fn(
             }),
       }));
     },
+
+    /*
+     * Accept a AggregateNode delivery only for this replica's active lifetime.
+     * 1. Validate the checkpoint, identity and bound claims.
+     * 2. Separate recovered journal interests from current replica rows.
+     * 3. Publish usable state and report final resolutions after commit.
+     */
     view: snapshot => {
       if (!current()) return;
       snapshot = {
@@ -217,6 +224,8 @@ export const makeAggregateReplicaReceiver = Effect.fn(
           if (!current()) {
             return;
           }
+
+          // 1 — A delayed delivery must never bind another session's identity.
           const metadata = snapshot.metadata;
           if (!hasAggregateNodeCheckpoint(metadata)) {
             return yield* makeZerospinError(
@@ -259,6 +268,8 @@ export const makeAggregateReplicaReceiver = Effect.fn(
             return;
           }
           const onCommandStaged = recovery?.bind(snapshot.metadata.nodeId);
+
+          // 2 — Keep recovery metadata unchanged if view installation rolls back.
           const partition = recovery?.partition(snapshot.commandCoverage, {
             nodeIndex: snapshot.nodeIndex,
             checkpointIndex: metadata.aggregateIndex,
@@ -275,6 +286,9 @@ export const makeAggregateReplicaReceiver = Effect.fn(
             replaceCheckpoint,
           });
           if (!current()) return;
+
+          // 3 — A replacement can have a complete local view while replay is pending.
+          // Hold back the capability until recovery allows reads again.
           partition?.commit();
           boundIdentity ??= structuredClone(identity);
           discardPending = false;

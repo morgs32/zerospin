@@ -689,7 +689,18 @@ export function makeAggregateWorkerRuntime(props: {
                 throw makeZerospinError('node-authentication-cancelled');
               }
             };
+
+            /*
+             * Repair a live AggregateNode while its owner still holds the namespace lease.
+             * 1. Stop delivery and obtain fresh proof for the same identity.
+             * 2. Distinguish a verified history replacement from a missing producer.
+             * 3. Fence attachments and request a baseline for the retained producer.
+             * 4. Reconcile originals first and bound any lossy fallback.
+             * 5. Release publication after synchronization or unwind the reset.
+             */
             const recover = async () => {
+
+              // 1 — Invalidate old socket callbacks before accepting another snapshot.
               assertRecovering();
               console.info(
                 'Connected Node recovery: synchronization repair started',
@@ -724,6 +735,9 @@ export function makeAggregateWorkerRuntime(props: {
                 true,
                 authenticated.developmentHistory,
               );
+
+              // 2 — A verified local clean opens a separate file. Missing registration
+              // alone cannot authorize abandoning the queued originals.
               const nextStorageId = selected?.storageId ?? null;
               if (nextStorageId !== openedStorageId) {
                 // Discovery has committed the successor. No read from the old SQLite file is needed.
@@ -752,6 +766,8 @@ export function makeAggregateWorkerRuntime(props: {
                 return true;
               }
               if (missingProducer) throw failure;
+
+              // 3 — Revoke in-flight views and await the attached replicas before repair.
               let releaseReset = await node.prepareReset(lifetime.signal, true);
               try {
                 let retainedNodeId: string | undefined;
@@ -808,6 +824,9 @@ export function makeAggregateWorkerRuntime(props: {
                   }
                 };
                 try {
+
+                  // 4 — Reuse the producer and push order whenever possible. Only eligible
+                  // production failures allow a fresh producer after another reset fence.
                   if (retainedNodeId === undefined) {
                     throw makeZerospinError('node-metadata-missing');
                   }
@@ -850,6 +869,9 @@ export function makeAggregateWorkerRuntime(props: {
                   lossWarningPending = true;
                   await synchronizeReplacement(fresh.identity);
                 }
+
+                // 5 — A successful restart lets subscribers install the replacement view.
+                // The finally path also releases a failed attempt's pause.
                 await releaseReset(true);
                 console.info('Connected Node recovery: ready');
                 notifyRecovery();

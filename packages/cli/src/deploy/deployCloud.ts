@@ -31,7 +31,18 @@ export function getCloudDeployUrl() {
   return new URL('deploy', base.endsWith('/') ? base : base + '/');
 }
 
+/*
+ * The hosted CLI submits one SystemSpec and the executable modules it describes.
+ * Cloud owns installation and reports the result for this attempt.
+ *
+ * 1. Resolve the project and attempt identity.
+ * 2. Compile each owner release.
+ * 3. Compile selected Agents.
+ * 4. Submit and dispose of the build directory.
+ */
 export const deployCloud = Effect.fn('deployCloud')(function* (cwd: string) {
+
+  // 1 — Keep the same attempt ID across transport retries of the assembled bundle.
   const attemptId = randomUUID();
   loadEnv({
     path: [path.join(cwd, '.env.local'), path.join(cwd, '.env')],
@@ -59,6 +70,9 @@ export const deployCloud = Effect.fn('deployCloud')(function* (cwd: string) {
       await fs.mkdir(root, { recursive: true });
       const directory = await fs.mkdtemp(path.join(root, 'cloud-'));
       try {
+
+        // 2 — An owner module binds exactly one release. Keep the binding name
+        // tied to the release used in the portable registry.
         const modules: ICloudBundle['modules'][number][] = [];
         for (const owner of ownerReleases) {
           const family =
@@ -85,6 +99,9 @@ export const deployCloud = Effect.fn('deployCloud')(function* (cwd: string) {
             }),
           });
         }
+
+        // 3 — Use the active Agent selection and its exact owner even if the
+        // System also contains older owner releases.
         for (const agent of agents) {
           const aggregate = 'aggregateName' in agent;
           const workerName = [
@@ -106,6 +123,9 @@ export const deployCloud = Effect.fn('deployCloud')(function* (cwd: string) {
           });
           modules.push({ ...selection, javascript });
         }
+
+        // 4 — sendCloudBundle checks the returned digest and installation status.
+        // Temporary entrypoints can be removed even on rejection.
         await sendCloudBundle(
           deployUrl,
           { bundleVersion: 2, systemSpec, modules },

@@ -154,7 +154,17 @@ export function recoverStagedCommands<
       },
     };
   };
+
+  /*
+   * Deliver older sessions' originals to this Node alongside normal live handoff.
+   * 1. Serialize recovery for sibling replicas sharing this journal.
+   * 2. Scan older submissions in per-session order.
+   * 3. Record interests and validate each reply against its submission.
+   * 4. Isolate refused sessions and release the journal on every exit.
+   */
   const drain = Effect.gen(function* () {
+
+    // 1 — The Node still deduplicates competing recoveries in other tabs.
     const selected = scope;
     if (selected === undefined || !isActive()) return;
     for (;;) {
@@ -171,6 +181,8 @@ export function recoverStagedCommands<
       }),
       () =>
         Effect.gen(function* () {
+
+          // 2 — The live session already owns its SQL outbox. Only import other sessions.
           if (!selected.scanned) {
             selected.scanned = true;
             const commands = selected.journal
@@ -187,6 +199,9 @@ export function recoverStagedCommands<
           }
           const deferredSessions = new Set<string>();
           const active = () => scope === selected && isActive();
+
+          // 3 — A covering view can arrive before the reply. Track the original before
+          // sending and retire the journal entry only on matching retention.
           const delivery = makeOutboxDelivery({
             name: 'stagedCommandOutbox',
             retryTransport: isBrowserOffline,
@@ -268,6 +283,8 @@ export function recoverStagedCommands<
                 }
               }),
           });
+
+          // 4 — Continue with independent sessions even if one cannot be delivered.
           let receiptCurrent = () => false;
           while (
             active() &&

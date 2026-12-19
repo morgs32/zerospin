@@ -28,7 +28,16 @@ type IReplaySubscriber = Effect.Success<
   >
 >;
 
-/** Recover committed originals before catch-up; resolve fresh execution under the permit. */
+/**
+ * AggregateVersionRepo returns the evaluated original to AggregateChain through
+ * finalizeCommandSubscriber. A lost reply can leave this release ahead of the Chain.
+ *
+ * 1. Validate the addressed original.
+ * 2. Recover an already committed result.
+ * 3. Replay through the predecessor.
+ * 4. Recheck progress and protected access before materializing.
+ * 5. Return the committed command or recover the racing result.
+ */
 export const finalizeCommand = Effect.fn(
   'AggregateVersionRepo.finalizeCommand',
 )(function* (props: {
@@ -54,6 +63,8 @@ export const finalizeCommand = Effect.fn(
     replayThrough,
     checkSessionAccess,
   } = props;
+
+  // 1 — Only this Aggregate instance and release may execute the pending input.
   if (
     command.aggregateName !== key.aggregateName ||
     command.aggregateId !== key.aggregateId
@@ -79,6 +90,9 @@ export const finalizeCommand = Effect.fn(
   ) {
     return yield* makeZerospinError('aggregate-original-delivery-invalid');
   }
+
+  // 2 — Look up the exact output before resolving any current declarations.
+  // A missing result cannot justify running the program again.
   if (
     command.aggregateIndex <=
     readAggregateMaterializationHead(db).aggregateIndex
@@ -90,10 +104,16 @@ export const finalizeCommand = Effect.fn(
       aggregateIndex: command.aggregateIndex,
     });
   }
+
+  // 3 — Catch-up takes the same execution permit. Await it before entering
+  // the critical section and leave this pending position to the original.
   yield* Effect.promise(() => replayThrough(command.aggregateIndex - 1)).pipe(
     Effect.flatMap(readRpcEnvelope),
   );
   const context: Context.Context<unknown> = yield* Effect.context<unknown>();
+
+  // 4 — Another delivery may have committed during catch-up. Only a fresh
+  // original needs a session decision against the current grant.
   const committed = yield* execution.withPermits(1)(
     Effect.gen(function* () {
       const { aggregateIndex } = readAggregateMaterializationHead(db);
@@ -145,7 +165,9 @@ export const finalizeCommand = Effect.fn(
       }).pipe(Effect.provideContext(context));
     }),
   );
-  // Publication can already have deleted the local outbox. Recovery RPC stays outside the permit.
+
+  // 5 — Publication may have removed the outbox row. Read AggregateVersionChain
+  // outside the permit if the local result has already moved.
   if (committed === undefined) {
     return yield* readEvaluatedCommand({
       db,

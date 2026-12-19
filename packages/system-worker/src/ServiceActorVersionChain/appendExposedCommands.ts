@@ -16,7 +16,14 @@ import {
 import { serviceActorVersionChainDbConfig } from './serviceActorVersionChainDbConfig.js';
 import type { IServiceProjectionKey } from './serviceActorVersionChainName.js';
 
-/** Public insertion seals its private resolution or its absence before acknowledging the complete publication. */
+/*
+ * ServiceActorHistory commits the public row and its private resolution
+ * together. The first insertion also fixes the absence of a resolution.
+ *
+ * 1. Check the bound source and local capacity.
+ * 2. Validate each offered publication and skip covered positions.
+ * 3. Append the fresh pair with its head and prepare live delivery.
+ */
 export const appendExposedCommands = makeTx(
   'ServiceActorVersionChain.appendExposedCommands',
 )(function* (
@@ -29,6 +36,7 @@ export const appendExposedCommands = makeTx(
 ) {
   const { key, sourceKey, commands } = props;
 
+  // 1 — Only fresh positions increase the unarchived backlog.
   if (!isEqual(key, sourceKey)) {
     return yield* makeZerospinError('projection-history-source-mismatch');
   }
@@ -56,6 +64,9 @@ export const appendExposedCommands = makeTx(
     return yield* makeZerospinError('service-actor-archive-backlog-full');
   }
   const broadcasts = [];
+
+  // 2 — The bound projection freezes each publication, so the logical head
+  // covers retries even after local rows move to an Archive.
   for (const input of commands) {
     const publication = yield* Schema.decodeUnknownEffect(
       Schema.toType(publications.codec),
@@ -81,6 +92,8 @@ export const appendExposedCommands = makeTx(
     if (command.serviceIndex !== cursor + 1) {
       return yield* makeZerospinError('exposed-command-index-gap');
     }
+
+    // 3 — A retry must never add a private result or broadcast the same position again.
     tx.insert(exposedCommands)
       .values(yield* serviceExposedCommandsTable.encodeRow(command))
       .run();

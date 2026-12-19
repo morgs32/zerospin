@@ -52,9 +52,26 @@ Those applications currently contain integrations authored against older Zerospi
 
 ## Follow a command through the system
 
-A browser creates a command from a contract name and payload. For an aggregate, staging evaluates the contract and commits its optimistic operations in the tab's transaction. This makes a game move visible immediately. A durable worker then retains and pushes the command. The server authenticates and admits it, evaluates the authoritative command, records its outcome, and updates actor projections. The browser reconciles its projection with those outcomes.
+A game shows a player's move as soon as the tab commits its local transaction.
+That move can still fail when the game checks whose turn it is. To understand
+what the player sees, follow the same move across these boundaries.
 
-Aggregate and service staging share that synchronous local-commit boundary. Neither helper's success means the worker persisted or the server finalized the command. Read [sessions and synchronization](/handbook/sessions-and-synchronization) before displaying a server-confirmed receipt or triggering another irreversible action.
+1. [Sessions and synchronization](/handbook/sessions-and-synchronization)
+   explains staging, the journal and Node retention. [Session hosts](/handbook/session-hosts)
+   covers a reload, competing tabs and offline recovery.
+2. [Command lifecycle](/handbook/command-lifecycle) follows the move from
+   admission through original execution, retention of the outcome and
+   delivery to other owners. [External work](/handbook/external-work)
+   explains how a computer opponent can respond even after the tab closes.
+3. [Version history](/handbook/version-history) shows how each release publishes
+   its evaluation. [Selected views](/handbook/selected-views) follows the
+   result back to the player and into backend Agent projections.
+4. [Reads and transactions](/handbook/reads-and-transactions) explains
+   why the player's board and an administrative query can disagree briefly,
+   and which changes trigger a new read.
+
+For the lifecycle of the underlying deployment, start with
+[how a System starts and recovers](/handbook/system-runtime).
 
 ## Learn only the Effect you need
 

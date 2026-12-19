@@ -11,10 +11,12 @@ import { requireSupportedSessionLock } from '../../../../sessionLockValidation/r
 import { selectServiceLockMembers } from './selectServiceLockMembers.js';
 
 /*
- * 1. Bind the exact release/actor and retain lock-key diagnostics.
- * 2. Select exact public contracts and models from the actor's declared view.
- * 3. Compare the expected session, Actor, model and contract identities once.
- * Admission authentication and resource authorization retain their own boundaries.
+ * A Service session can narrow its Actor's declarations. Authentication
+ * and the Actor's resource authorization run separately.
+ *
+ * 1. Resolve the exact Service and Actor releases.
+ * 2. Select the requested public models and contracts.
+ * 3. Compare the rebuilt lock with the submission.
  */
 export const validateServiceSessionLock = Effect.fn(
   'ServiceAccessApi.validateServiceSessionLock',
@@ -27,6 +29,8 @@ export const validateServiceSessionLock = Effect.fn(
   const system = yield* System;
   const { serviceName, serviceVersion, sessionName, serviceSessionLock } =
     props;
+
+  // 1 — Keep the submitted key for diagnostics even if the owner disappeared.
   const serviceSessionLockKey =
     yield* makeServiceSessionLockKey(serviceSessionLock);
   const versions = Object.hasOwn(system.services, serviceName)
@@ -53,6 +57,8 @@ export const validateServiceSessionLock = Effect.fn(
     { [serviceRelease.version]: serviceRelease },
     serviceSessionLock,
   );
+
+  // 2 — Every selected contract needs its exact read and mutation models.
   const selection = yield* selectServiceLockMembers({
     actor,
     lock: serviceSessionLock,
@@ -70,6 +76,8 @@ export const validateServiceSessionLock = Effect.fn(
     ...selection,
     modelNames: Object.keys(selection.models).toSorted(),
   });
+
+  // 3 — A matching key and version alone cannot prove the definition is unchanged.
   yield* requireSupportedSessionLock({
     expected: sessionSpec.serviceSessionLock,
     submitted: serviceSessionLock,

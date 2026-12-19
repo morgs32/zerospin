@@ -137,10 +137,6 @@ provider success. Observe the application's authoritative domain state/evidence 
 that later completion; a terminal producer failure does not rewrite the original
 command's result.
 
-Source basis: SDK browser exports;
-aggregate/service staging and validation functions, common session failure
-reporting and command schemas under `packages/core/src`; [pre-consolidation browser session notes](https://github.com/morgs32/zerospin/blob/79c1824b1a0353f770211851c0bfe1cc54d0ba46/packages/browser/src/browserSession/README.md),
-`Node/makeSessionFailureObserver.ts`, and React session and query ownership. These
-are provenance labels; this reference is self-contained.
+See the Handbook on [admission, execution and outcome retention](https://github.com/morgs32/zerospin/blob/main/docs/content/handbook/command-lifecycle.md).
 
 Session staging returns Session submission coordinates and the local result synchronously, without a canonical ID. Node handoff assigns producer coordinates once per immutable submission. Recording them ends handoff retries while the overlay remains until covered by an installed Node view. Producer admission progress proves neither payload equality, execution commit nor a retained outcome.

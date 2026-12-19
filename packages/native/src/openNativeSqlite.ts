@@ -28,6 +28,11 @@ export function openNativeSqlite(
     id: number,
     props: Record<string, unknown> = {},
   ) => __zerospinSQLite({ method, id, ...props });
+
+  /*
+   * Swift returns null while a transaction is open. Keep pending observations
+   * until SQLite settles it. An empty record means no committed table changes.
+   */
   const committedWrites = Schema.decodeUnknownSync(
     Schema.NullOr(Schema.Record(Schema.String, Schema.Number)),
   );

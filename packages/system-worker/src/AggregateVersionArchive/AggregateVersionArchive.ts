@@ -59,11 +59,22 @@ export class AggregateVersionArchive extends makeMigratableDORepo(
     }),
   },
 ) {
+  /*
+   * AggregateVersionArchive stores one physical range. AggregateVersionChain
+   * uses its last committed position to route a successor after capacity refusal.
+   *
+   * 1. Decode the publication page.
+   * 2. Append the page in one transaction.
+   * 3. Report a full Archive only after rollback.
+   */
   async appendEvaluatedCommands(props: {
     commands: readonly IEvaluatedAggregateCommand[];
   }): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {
+
+        // 1 — Even a retry must carry complete evaluated commands so the Archive
+        // can compare retained operations as well as results.
         const { commands } = yield* Schema.decodeUnknownEffect(
           Schema.Struct({
             commands: Schema.Array(
@@ -89,11 +100,17 @@ export class AggregateVersionArchive extends makeMigratableDORepo(
         }
         yield* Effect.try({
           try: () =>
+
+            // 2 — Exact repeats leave retained rows untouched. A conflicting repeat
+            // or a gap rolls back the fresh part of this page.
             appendEvaluatedCommandsTx(this.db, {
               commands,
               firstAggregateIndex: this.key.firstAggregateIndex,
             }),
           catch: error =>
+
+            // 3 — Read the durable end again. An index from the failed write could
+            // leave a hole between this range and its successor.
             isStorageFull(error)
               ? makeZerospinError({
                   code: 'aggregate-version-archive-full',

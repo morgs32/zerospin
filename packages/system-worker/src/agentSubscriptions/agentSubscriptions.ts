@@ -48,6 +48,11 @@ function matches(
   );
 }
 
+/*
+ * SystemRepo can retire a subscription while an enrollment RPC is in flight.
+ * Record the retired version and delete its cursor in the same transaction
+ * so a late import cannot start delivery to a replaced Agent.
+ */
 export const retireAgentSubscription = Effect.fn('retireAgentSubscription')(
   function* (
     db: IDb,

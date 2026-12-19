@@ -6,18 +6,26 @@ order: 7
 
 ## One definition, independent live instances
 
-A pure session definition holds executable declarations; constructors receive application layers and browser host wiring separately. A live session instance retains that definition for one owner and identity, acquires its runtime, opens its projection, and maintains synchronization. Two sibling React owners can use the same definition while retaining independent instances.
+A session definition captures the executable declarations for one view. Keep
+it in its own module so the tab and worker can import it without importing
+backend authorization code. Each live instance acquires its own runtime and
+replica. Two sibling React owners can use the same definition independently.
 
 In React, call a concrete managed hook such as
 `useConnectedAggregateSession(gameSessionDefinition, options)`. Publish its
 non-suspending handle through `SessionProvider`, then gate dependent readers and
-commands with `SessionReady definition={gameSessionDefinition}`. `useSession(gameSessionDefinition)` reads the ready
-session; `useSessionState(gameSessionDefinition)` observes availability outside
-the gate. Hooks start after commit and own disable, replacement and disposal.
+commands with `SessionReady definition={gameSessionDefinition}`.
+`useSession(gameSessionDefinition)` reads the ready session.
+`useSessionState(gameSessionDefinition)` observes availability outside the gate. Hooks start after commit and own disable, replacement and disposal.
 Identity changes update hook options without remounting the provider's public
 children. Mock hooks use the same definition and consumers with local claims/seeds.
 
-Outside React, create a session with the corresponding concrete browser constructor with `{ definition, layer, ...inputs }`, await `initialize()`, use it, then await `dispose()`. Construction is cold. The live facade selects a disposable lifetime with one private lazy runtime and exposes `runSync` and `runPromise`. Each initialization acquires its replica before starting its concrete connection. Standalone uses its own local connection without backend admission or authentication controls.
+Outside React, pass `{ definition, layer, ...inputs }` to the concrete browser
+constructor. Await `initialize()` before using the session and `dispose()`
+when its lifetime ends. The constructor starts no connection. The session exposes
+`runSync` and `runPromise` for its private runtime. See
+[session hosts and storage](/handbook/session-hosts) for startup, offline
+identity, Standalone execution and Native lifetimes.
 
 ## Know what success means
 
@@ -26,109 +34,106 @@ Outside React, create a session with the corresponding concrete browser construc
 | Local staging                | The Aggregate or Service session committed its own command, `stagingOutcome: { result, completedAt }` and optimistic model changes synchronously | Node retention, canonical admission and execution                    |
 | Node retention               | AggregateNode or ServiceNode retained the original input and returned `sessionId`, `sessionIndex`, `nodeId`, `nodeIndex` and `pushIndex`         | AggregateChain or ServiceChain admission and canonical execution     |
 | Canonical admission          | AggregateChain or ServiceChain retained the admitted command at its assigned `aggregateIndex` or `serviceIndex`                                  | AggregateVersionRepo or ServiceVersionRepo execution                 |
-| Execution commit             | The VersionRepo committed model changes and complete pending publication; its VersionChain retains the evaluated command and `outcome`           | Chain acknowledgement, selected publication and any outgoing work    |
+| Execution commit | AggregateVersionRepo or ServiceVersionRepo committed model changes and complete pending publication | Publication to the VersionChain and return of the original `outcome` to the admitting Chain |
 | Original `outcome` retention | AggregateChain or ServiceChain retained the original `outcome: { result: Success \| Failure, finalizedAt }`                                      | Each continuation or destination command has its own later `outcome` |
 | Selected view installation   | The session installed a coherent Node view with applicable same-ID final resolutions                                                             | The UI still interprets explicit domain progress                     |
 
-Both staging helpers return synchronously after their local SQL transaction commits
-and any enabled browser journal write attempt completes. The journal callback runs
-outside the transaction; committed-table observers may already have run. Journal
-storage is independent of SQL commit, and a callback failure cannot turn committed
-optimism into rejected staging. Readiness is checked at entry; a later observer
-withdrawing readiness does not reverse a committed command.
-Read `success.stagingOutcome.result` for the typed local program result and
-`success.sessionId` and `success.sessionIndex` for submission identity. Connected Nodes retain these coordinates through handoff. A rejected staging attempt retains no command
-or optimistic changes. A page close immediately after successful staging does
-not guarantee Node retention. Unexpected handoff failures follow the terminal
-session-error path.
+## Follow a connected command across tabs
 
-Connected Aggregate and Service sessions, and Standalone Aggregate sessions,
-attempt a synchronous localStorage journal write for each successfully staged
-command before staging returns. The journal offers best-effort recovery from document closure before Node
-retention. It is not atomic with SQL and has no journal-before-table-observers
-ordering guarantee. A later session recovers the original command and submission
-coordinates through the ordinary Node retention path; it does not stage a new
-command. Any storage failure preserves ordinary staging and handoff. This is
-best-effort browser recovery, so a successful staging return still does not prove
-Node retention or authoritative execution. The journal entry is removed after
-validated Node retention, independently of later execution.
+1. **Stage in the originating session.** `stageAggregateSessionCommand` or
+   `stageServiceSessionCommand` checks readiness, evaluates the program and
+   commits the result, local position, model changes and inverse operations
+   together. Read `success.stagingOutcome.result` for the typed local result.
+   A refusal leaves no command or optimistic writes. Committed-table observers
+   can run before the page's best-effort `localStorage` journal write. The helper
+   returns after that attempt. Failed journaling or a later loss of readiness
+   cannot undo the commit.
+2. **Hand the original to the Node.** `makeSessionCommandHandoff` selects local
+   submissions without Node coordinates. The attachment's subscriber calls
+   `AggregateNode.accept` or `ServiceNode.accept`. The Node compares complete
+   input on a retry of the same `sessionId` and `sessionIndex`. A fresh original
+   gets a `nodeIndex` and `pushIndex`. Learning these positions stops handoff.
+   The tab keeps its optimistic changes until a covering view arrives.
+3. **Submit in producer order.** `AggregateNodeSynchronization` or
+   `ServiceNodeSynchronization` waits for replay and sends one original at a
+   time. A timeout leaves admission uncertain. The Node retries the same
+   `nodeId` and `pushIndex`. The receiving Chain assigns the canonical `id`
+   on first admission. `Admitted` returns that ID for a fresh push or a retry
+   of the latest position. `AlreadyAdmitted` covers an earlier position without
+   an ID. See [command admission and execution](/handbook/command-lifecycle).
+4. **Receive the selected final.** The [Actor VersionChain](/handbook/selected-views)
+   can deliver the selected command before the admission reply. Only the
+   originating Node gets its private `pushIndex`. The Node associates the ID
+   with the original and retains the final, changes to confirmed resources and
+   progress in one transaction. A historical final can resolve a missing push
+   without reapplying old changes. An empty delta can still resolve a command.
+   A null `failure` by itself proves neither resolution nor canonical success.
+5. **Refresh attached sessions.** The Node rebuilds one optimistic graph from
+   confirmed resources and uncovered originals in Node order. Each subscriber
+   gets a complete view with evidence for its own requests. A slow tab can skip
+   intermediate views without losing unresolved interests. Other tabs see the
+   shared prediction through resources without importing another session's
+   command rows.
 
-Connected recovery requires the complete authenticated identity. For a
-[protected Aggregate Actor](/handbook/actors-and-authorization#check-ongoing-aggregate-access)
-this includes `grantId`. A later grant for the same user starts with a
-fresh snapshot and cannot recover the earlier grant's Node or journal.
+Closing the page immediately after staging can still lose work. A later session
+can deliver a saved journal entry through normal Node retention using the
+original payload, claims, result, time and submission coordinates. A null
+allocation may mean the reply was lost. The journal retires the entry after
+validated retention, independently of execution. Recovery needs the same
+authenticated identity, including any `grantId`, and the same producer.
+Standalone journals follow the [local storage binding](/handbook/session-hosts#execute-in-a-standalone-worker).
 
-Standalone recovery uses its existing storage identity: authored session scope,
-generated backup path and complete session lock. Changing a valid non-path claim
-does not create another storage partition or cancel a pending original. For
-example, a command staged with one set of valid claims can be recovered by a later
-attachment to the same owner with different incidental claims; authoritative
-local execution still uses the command's original claims. The original's Aggregate
-ID must agree with both its claims and the storage owner. Reset changes `nodeId`,
-so earlier journal entries cannot enter the replacement Node incarnation.
+### Read each position in its own order
 
-The originating session keeps one row for each of its own commands. Node retention
-coordinates stop repeated handoff without removing its local overlay. The connected Node retries its original `nodeId` and `pushIndex`. AggregateChain or
-ServiceChain assigns the command’s canonical ID on first admission. The Node learns
-it from the fresh acknowledgement or the selected command for that private push
-position. Standalone AggregateNode derives its local execution ID from its own
-`nodeId` and `pushIndex`. Handoff and recovery
-carry the same Node command with flat allocation fields. Null allocation means the
-session has not learned retention, including after a lost reply; it does not prove
-the Node lacks the command. Canonical
-`outcome` stays in Chain history. AggregateNode and ServiceNode consume selected
-command deltas and publish complete coherent views to attached sessions; a session
-does not copy another tab's command history or reapply an old final delta.
-A compact same-ID resolution settles its local command even when no selected
-rows changed and its private `failure` is null. A null failure alone proves
-neither resolution nor canonical success. Connected private failure disclosure remains scoped to the originating identity,
-full claims, Node and session. Standalone retains each original's claims within
-its shared storage owner, including when another valid attachment recovers it.
+| Position | What it measures |
+| --- | --- |
+| `sessionIndex` | A submission within one `sessionId`. Allocation and staging share a transaction. |
+| `nodeIndex` | Append order of originals and finals in a Node generation. `afterNodeIndex` is the inclusive prefix installed in a replica. |
+| `pushIndex` | Dense order of this producer's originals. `admittedThroughPushIndex` records known admission progress. |
+| `outcomeIndex` | Contiguous prefix of pushes with matching retained finals. A later final cannot bridge a gap. |
+| `aggregateIndex` or `serviceIndex` | Authoritative resource position paired with `dispositionChainHash`. This can advance while a private resolution is missing. |
 
 For irreversible server work, observe authoritative domain resources and their
-explicit progress; see [the server and external-work guide](/guides/server-and-external-work).
-
-Session telemetry collection is synchronous, but its store snapshot publication is
-coalesced into a microtask. `flushOwn()` drains produced records synchronously;
-`flush()` returns and clears the complete buffer synchronously. A pending
-publication uses the latest buffer, so a flush cannot resurrect records. Other
-session state and lifecycle notifications retain their existing timing.
+explicit progress. See [the server and external-work guide](/guides/server-and-external-work).
 
 Validation rehearses the bound guard, program and operation application in a
-disposable SQL transaction, then rolls back all writes. Direct `rehearse(db, tx =>
-effect)` succeeds with `void`; it has no options bag. Session validation substitutes
-disposable IDs and does not stage a command or invoke the journal callback.
+disposable SQL transaction, then rolls back all writes. Direct
+`rehearse(db, tx => effect)` succeeds with `void` and takes no options bag.
+Session validation substitutes disposable IDs and does not stage a command
+or invoke the journal callback.
 
 ## Install a Node view without duplicating optimism
-
-AggregateNode and ServiceNode maintain a shared view of authoritative resources
-plus their retained pending commands. An attached session installs that captured
-graph, then replays only its own unresolved commands outside the captured Node
-prefix. Ordinary installation preserves the original payload and
-`stagingOutcome`, including its original result and completion time.
 
 For example, AggregateNode captures a view that already includes command A.
 Before that view reaches the tab, the session stages command B. Installation
 replaces the session's graph with the captured graph containing A, then replays
 B because the captured Node prefix does not cover it. A appears once and B
 survives. Service sessions follow the same rule with `serviceIndex` as the
-authoritative checkpoint position; Aggregate sessions use `aggregateIndex`.
+authoritative checkpoint position. Aggregate sessions use `aggregateIndex`.
 
 The resource replacement, command resolutions, checkpoint and replay commit in
 one synchronous transaction. A replay refusal can leave an unresolved command
-without active optimistic changes; an unexpected defect rolls back installation.
+without active optimistic changes. An unexpected defect rolls back installation.
 Neither installation nor replay creates an admitted command or a canonical
-`outcome`. See the implementation workflows for
-[Aggregate installation](https://github.com/morgs32/zerospin/blob/main/packages/core/src/aggregateSession/installAggregateNodeView.ts)
-and [Service installation](https://github.com/morgs32/zerospin/blob/main/packages/core/src/serviceSession/installServiceNodeView.ts).
+`outcome`. The session keeps its original payload and `stagingOutcome`. Only
+the current inverse operations describe how to undo an uncovered prediction.
+A null inverse means no active prediction. An empty list means the program
+successfully made no changes.
 
 ## Read the projection reactively
 
-The initialized session publishes a SQLite database through its store. `useLiveQuery` subscribes to that projection and returns `data` and `updatedAt`. A query failure reaches the nearest React error boundary. A missing optional row is an ordinary result. A command's optimistic writes and later authoritative updates invalidate relevant queries, so the UI reads state without a polling timer.
+`useLiveQuery` reads the initialized replica synchronously. Put changing inputs
+such as the selected resource ID in `key`. `makeLiveQuery` captures the read
+dependencies and subscribes before its catch-up read so a write between render
+and subscription cannot go missing. A matching committed change triggers another
+read. When row details are unavailable it falls back to the tables SQLite read.
 
-Keep captured query inputs in the hook's `key`, particularly when switching a selected resource. The key controls subscription identity. Querying another row in the same initialized capability is different from switching the capability's account, aggregate ID, or seed inputs.
-
-The SharedWorker hosts AggregateNode or ServiceNode shared by the complete session identity across tabs. The tab hosts synchronous local staging and its session replica. AggregateChain/ServiceChain own admitted commands, VersionRepos own canonical model execution, and selected-view Repos publish actor resources through their Chains. These roles explain why local mutation, local persistence, and server completion are separate events.
+Installing a Node view compares visible rows before replacement and after local
+replay. Confirming an identical prediction can leave the query untouched.
+`updatedAt` measures a query refresh. It cannot establish command execution.
+A missing optional row remains an ordinary result. An authored query failure
+reaches the nearest React error boundary while siblings keep their session.
+[Query data](/guides/query-data)
 
 ## Retain identity for the whole lifetime
 
@@ -136,38 +141,33 @@ Pass the stable user ID and credential callback to the connected-user provider. 
 
 `dispose()` releases the facade. To clear the saved user and revoke every offline resume reference for the origin, call `clearConnectedUser()`.
 
-A standalone session has local claims, backup identity, and optional seeded resources. Its `reset()` clears its standalone state and fences the earlier Node incarnation, including pending journal recovery. It has no server admission or server-confirmed execution. Aggregate and Service Agents execute on backend Nodes. Local Studio displays their authored declarations. [Studio guide](/guides/studio#inspect-an-agent)
+A standalone session has local claims, a backup path and optional seed
+resources. It executes in its own AggregateNode. Aggregate and Service Agents
+run on backend Nodes. [Inspect an Agent in Studio](/guides/studio#inspect-an-agent)
 
-Connected Aggregate and Service sessions recover retained-state and unexpected
-startup/synchronization failures in production and development. One bounded cycle
-first preserves readable original commands and their producer identity, then may
-replace an unrecoverable namespace with a fresh producer. Destructive work needs
-a fresh authenticated snapshot and live reset acknowledgements. Recovery withdraws
-readiness until the baseline and replay are usable; possible local-work loss is a
-nonterminal failure-store notice. Reloading the page starts a new attempt; ordinary
-reconnects do not. See
-[connected session recovery](/handbook/failures-and-recovery#connected-session-recovery).
+During [connected recovery](/handbook/failures-and-recovery#connected-session-recovery),
+the session withdraws readiness until it can install a usable view. A potential
+loss of local work produces a nonterminal failure notice.
 
 ## Observe later failures
 
-The existing `session.store` owns `failure: IZerospinError | null` and lifecycle
-`status`: `idle`, `initializing`, `ready`, `disposed` or `failed`. The latest
-reported error has a fresh reference for each occurrence. Recognized staging,
-admission and execution refusals and possible-loss recovery notices preserve
-readiness. Mount notification observers through loading and recovery. Query
-failures, escaping defects and unrecovered infrastructure failures atomically
-publish `failed`, the
-error and `initialized: null` after fencing execution. Cleanup cannot replace
-that first terminal error. Only a fresh instance starts with null failure.
-Ordinary disposal/reinitialization preserves nonterminal failure and waits for
-successful cleanup; failed cleanup prohibits reinitialization. Lazy runtime acquisition alone stays idle.
+The session store exposes `failure` and `status` (`idle`, `initializing`,
+`ready`, `disposed` or `failed`). A new failure reference marks a fresh
+occurrence, even for the same message. Recognized command refusals and recovery
+notices can leave the session usable. An unrecovered session failure stops
+execution and publishes `failed`, the first terminal error and
+`initialized: null` together. Cleanup cannot replace that error. A terminally
+failed instance needs a new owner. Ordinary disposal allows reinitialization
+after successful cleanup and preserves nonterminal failures.
 
-For React ownership, pass `{ onFailure }` as the managed hook's third argument.
-The observer receives changed nonterminal failures before initialization and through
-recovery. Non-React owners subscribe with `session.store.subscribe` and release
-that subscription with their lifetime. Terminal React presentation belongs to the nearest app error boundary. Authored query failures reach the nearest React error boundary and preserve the Session. Session-owned failures outside session execution need explicit
-`session.reportFailure({ origin: 'session', error })`. Explicit browser offline
-state retains transport recovery; unexpected online transport failures terminate
-the session.
+Pass `{ onFailure }` to the managed hook to observe changed nonterminal errors
+from startup through recovery. Outside React, subscribe with
+`session.store.subscribe` before initialization and unsubscribe on disposal.
+`SessionReady` throws the terminal error to the app error boundary. Failures
+owned by the session but caught outside its execution need an explicit
+`session.reportFailure({ origin: 'session', error })`.
 
-Handle the direct `IResult` for the user's command and the notifications for failures after that call. The [failure handbook](/handbook/failures-and-recovery) explains the recovery choice at each boundary; the [browser reference](/reference/browser) lists the public methods.
+Handle the direct `IResult` for the user's command and the notifications for
+failures after that call. The [failure handbook](/handbook/failures-and-recovery)
+explains the recovery choice at each boundary. The [browser reference](/reference/browser)
+lists the public methods.

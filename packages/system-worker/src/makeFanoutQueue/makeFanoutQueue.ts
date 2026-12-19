@@ -207,11 +207,22 @@ function makeFanoutDelivery<
       const result = readPage(page);
       return Effect.isEffect(result) ? result : Effect.succeed(result);
     });
+  /*
+   * A source owns the acknowledgement cursor. Each delivery offers one
+   * subscriber a page from retained history and waits for a durable reply.
+   *
+   * 1. Read through the boundary of this pass.
+   * 2. Wait for the receiver to commit.
+   * 3. Advance the source cursor.
+   */
   const deliverFanoutSubscriber = Effect.fn(function* (
     subscriber: IFanoutSubscriber<IFanoutIdentity<COLUMNS>>,
     boundary: number,
     acknowledged: () => void,
   ): Effect.fn.Return<void, unknown, R> {
+
+    // 1 — The page may end before the source tip. Only its last delivered
+    // row can become this subscriber’s acknowledgement.
     const page = yield* getSuffix({
       afterIndex: subscriber.currentIndex,
       maxIndex: boundary,
@@ -226,6 +237,9 @@ function makeFanoutDelivery<
         }),
       );
     }
+
+    // 2 — A cold receiver may need to catch up from this queue before it
+    // can answer. Keep the network round trip outside the source write.
     const delivery = {
       rows: rows.map(entry => entry.row),
       lastIndex: page.lastIndex,
@@ -238,6 +252,9 @@ function makeFanoutDelivery<
         ),
       receiver => Effect.sync(() => receiver[Symbol.dispose]()),
     );
+
+    // 3 — A lost reply leaves the cursor behind. A repeated delivery must
+    // therefore be safe even after the receiver has applied this page.
     yield* storage.acknowledge(subscriber.identity, deliveredThrough);
     acknowledged();
   });

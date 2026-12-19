@@ -109,10 +109,15 @@ final class SQLiteHost {
     return code
   }
 
-  /// Capture all durable files while the executor holds the directory lease.
-  /// Open SQLite databases are copied with SQLite's backup API, including
-  /// committed WAL content, while the executor queue excludes runtime writes.
+  /*
+   * The executor queue excludes writes while SystemRuntime captures leased storage.
+   * 1. Check for active statements, transactions and unexpected databases.
+   * 2. Match open handles to durable files in this directory.
+   * 3. Capture complete databases and preserve the other stable files.
+   */
   func captureStorage() throws -> [SystemStorageFile] {
+
+    // 1 — Capture only between operations, when every connection has settled.
     guard statements.values.allSatisfy({ sqlite3_stmt_busy($0.handle) == 0 }) else {
       throw HostError.message("Cannot capture System storage while a SQLite cursor is active")
     }
@@ -136,6 +141,7 @@ final class SQLiteHost {
       openDatabases[url.lastPathComponent] = handle
     }
 
+    // 2 — Every open on-disk database must be represented in the snapshot.
     let files = FileManager.default
     let entries = try files.contentsOfDirectory(
       at: directory, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey])
@@ -148,6 +154,8 @@ final class SQLiteHost {
     try files.createDirectory(at: scratch, withIntermediateDirectories: true)
     defer { try? files.removeItem(at: scratch) }
 
+    // 3 — SQLite backup includes committed WAL content. Copying an open database's
+    // sidecars too would pair that snapshot with the serving runtime's journal.
     var result: [SystemStorageFile] = []
     for entry in entries.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
       let values = try entry.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])

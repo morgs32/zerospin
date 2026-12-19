@@ -1,0 +1,52 @@
+---
+title: Command lifecycle
+description: Follow a connected command from its producer checkpoint through original execution, outcome retention and delivery.
+order: 13
+---
+
+## What an admission reply proves
+
+Suppose a player submits a move from a [connected session](/handbook/sessions-and-synchronization). Two players can read the same board and both stage a move. The game’s `AggregateChain` assigns each admitted command a position. The addressed release checks the board in that order. Both players can receive `Admitted` even if the second move fails a guard.
+
+One `AggregateChain` orders commands across releases of **one instance**. One `ServiceChain` orders commands across releases of **one Service**. Each release owns its own resources and evaluations.
+
+| Boundary | Aggregate | Service | Durable evidence |
+| --- | --- | --- | --- |
+| Node admission | `AggregateChain.admitFromAggregateNode` | `ServiceChain.admitFromServiceNode` | Admitted input, canonical `id`, owner position and producer checkpoint |
+| Original delivery | `finalizeCommandOutbox` | `executeCommandOutbox` | The oldest admitted command with a null `outcome` remains pending |
+| Execution commit | `AggregateVersionRepo.finalizeCommandSubscriber` | `ServiceVersionRepo.executeCommandSubscriber` | Release resources, materialization head and complete pending publication |
+| Original acknowledgement | `AggregateChain` calls `recordOriginalCommandOutcomeTx` | `ServiceChain` calls `recordOriginalCommandOutcomeTx` | Original `outcome`, finalized position and pending outgoing operations |
+| Publication | `AggregateVersionChain` | `ServiceVersionChain` | Immutable evaluated history for this release |
+
+Publication and original acknowledgement can happen in either order after the execution commit. An Actor projection and the originating Node can each be further behind. To see what reached the player, follow [selected views](/handbook/selected-views).
+
+## Admit a page once
+
+1. The Chain checks the Node’s owner release, session, Actor version and claims against its producer binding. A protected Aggregate also checks the session grant. The Node must keep the same input bound to each `pushIndex` across retries.
+2. Fresh positions require a valid release and contract grant. A synchronous transaction rechecks progress after remote validation. A gap or a later invalid entry prevents the page from partially advancing producers.
+3. For the next consecutive push, `appendAggregateCommand` or `appendServiceCommand` assigns an `aggregateIndex` or `serviceIndex` and a canonical `cmd_<authoredName>_<uuidv7>` ID. The append, last UUID, producer position and latest ID commit together. The UUID increases within that Chain even if the clock moves backwards. Different Chains generate IDs independently. It exposes approximate time but omits the instance ID and Chain position.
+
+A fresh push and a retry of the latest push return `{ _tag: 'Admitted', id }`. An older covered push returns `{ _tag: 'AlreadyAdmitted' }`. Only the latest ID survives in that Node’s checkpoint. Compaction preserves the checkpoint. A full backlog delays fresh admission while covered pushes remain recoverable. A rejected attempt creates no admitted command or durable admission audit record.
+
+The `kind` field identifies the invocation. Actor commands carry the submitting identity and claims. Agent pushes use the active installation’s version and separate producer checkpoint. Their reply carries `agentVersion` and `acknowledgedPushIndex`. A direct System invocation, recorded command or external continuation uses a claims-free System command. A continuation’s authority comes from its recorded operation and declared branch. For external continuations, `externalOrigin` preserves the parent ID and operation index.
+
+## Execute the oldest pending original
+
+1. The original outbox reads one pending row and opens the subscriber for its recorded `aggregateVersion` or `serviceVersion`. For the game, `finalizeCommandSubscriber` calls `finalizeCommandRows`, then `finalizeCommand`. For a Service, `executeCommandSubscriber` calls `executeCommandRows`, then `executeCommand`.
+2. For position **N**, the VersionRepo first looks for an already committed result. Otherwise it replays finalized commands through **N − 1**, then rechecks local progress under the execution permit. A protected Aggregate checks current session access before fresh execution. Revocation produces a failure without running the program.
+3. `materializeCommandTx` checks contiguous progress and samples `finalizedAt` for the original. Guards, the program and model writes share this transaction and logical time. A contract extension reads after the base writes. Both sets of writes roll back together on refusal. The original freezes outgoing work in authored operation order without calling a provider in the transaction.
+4. The VersionRepo commits resource changes, its change index and `materializationHead` with the complete evaluated command in its publication outbox. An evaluated command preserves the admitted input and adds ordered `operations`, `outcome` and a release-local `dispositionChainHash`. A declared failure has no operations. A defect that aborts materialization leaves the original pending and blocks later originals on this Chain.
+5. The subscriber returns that evaluated command. The Chain’s `recordOriginalCommandOutcomeTx` compares the admitted input, verifies the preceding position is finalized, then saves `outcome` and the pending command and external deliveries with the new finalized position. A repeated identical outcome creates no new deliveries. Both success and failure let the next original proceed.
+
+A lost execution reply can leave the resources ahead of the finalized position. Redelivery recovers the exact result from the publication outbox or [version history](/handbook/version-history). Missing committed output stops recovery. Running the program again could duplicate its effects.
+
+## Follow a result or a recorded command
+
+`outcome` contains `result` and `finalizedAt`. The caller selects the success or failure branch using `outcome.result._tag`. To wait for a specific position, `awaitEvaluatedCommand` asks the Chain to `executeCommandsThrough` that position, catches up the requested release and reads its evaluation. Ordinary replay page reads never drive pending originals. [Foreground System execution](/handbook/external-work#foreground-execution-and-alarm-recovery) can also wait for external continuations.
+
+A [recorded command](/handbook/external-work#call-another-owner-through-its-command-boundary) starts another admission. For example, a purchase can request a promotion commitment from a Service.
+
+1. The source Chain’s `commandOperationOutbox` sends the oldest unresolved operation to each destination Chain. It identifies the operation by source Chain, `sourceIndex` and `operationIndex`. Gaps are legal because other operations can address other owners.
+2. The destination saves its assigned index with the latest source position. An equal position recovers the same ID and index after comparing the frozen input with local or published history. A lower position is stale. A terminal admission refusal is logged and consumes the pending operation without a continuation. Capacity or an uncertain reply leaves it pending.
+3. The source checks the echoed position, calls the addressed VersionRepo’s `awaitEvaluatedCommand` and verifies the ID. It saves `destinationOutcome` **before** sending the next operation to that Chain. Otherwise the next admission could overwrite the only assignment needed to recover a lost reply.
+4. Other destinations progress independently. The pinned sending release maps the saved result to a continuation when declared. Child admission and removal of the pending row commit together. A retry can resume from the saved result and any recorded mapper failure without repeating destination execution.

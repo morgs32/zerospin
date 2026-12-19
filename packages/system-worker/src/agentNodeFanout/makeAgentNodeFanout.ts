@@ -71,11 +71,23 @@ export function makeAgentNodeFanout<
     const cursor = readCursor();
     return cursor !== undefined && cursor < readTip();
   };
+  /*
+   * Recovery pushes a fixed prefix of selected history to AgentNodeRepo.receive.
+   * The acknowledgement may lag an already committed Node view.
+   *
+   * 1. Bound this pass at the selected head.
+   * 2. Deliver one page after the current acknowledgement.
+   * 3. Record the last applied position.
+   */
   const drainPrefix = Effect.gen(function* () {
+
+    // 1 — New publications belong to a later pass through pending().
     const maxIndex = readTip();
     while (enabled()) {
       const cursor = readCursor();
       if (cursor === undefined || cursor >= maxIndex) return;
+
+      // 2 — A missing position below the captured head prevents progress.
       const page = yield* readPage({ afterIndex: cursor, maxIndex });
       const through = page.rows.at(-1)?.index;
       if (through === undefined) {
@@ -85,7 +97,8 @@ export function makeAgentNodeFanout<
         rows: page.rows.map(entry => entry.row),
         lastIndex: page.lastIndex,
       });
-      // A concurrent subscription can acknowledge a newer snapshot.
+
+      // 3 — The page can end below lastIndex. Keep a newer snapshot acknowledgement.
       db.update(acknowledgement)
         .set({
           acknowledgedIndex: sql`max(${acknowledgement.acknowledgedIndex}, ${through})`,

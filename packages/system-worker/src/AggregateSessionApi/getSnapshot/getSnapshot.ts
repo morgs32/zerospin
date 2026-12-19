@@ -13,7 +13,14 @@ import { rpcMethod, rpcRequestSchema } from '../../makeRpcApi/makeRpcApi.js';
 import { AggregateActorVersionRepos } from '../../repoServices/AggregateActorVersionRepos.js';
 import { Initialized } from '../Initialized.js';
 
-/** Decode the request before executing the authorized session operation. */
+/*
+ * A protected Node can begin replay only after AggregateChain binds its
+ * snapshot to the current grant.
+ *
+ * 1. Match the expected grant and address the Actor projection.
+ * 2. Capture the snapshot and recheck access at its checkpoint.
+ * 3. Expose only models in the admitted session lock.
+ */
 export const getSnapshot = rpcMethod({
   name: 'AggregateSessionApi.getSnapshot',
   schema: rpcRequestSchema(
@@ -35,6 +42,8 @@ export const getSnapshot = rpcMethod({
   linked: true,
 })(
   function* (args) {
+
+    // 1 — Do not silently attach an old Node to a replacement grant.
     const [{ nodeId, expectedGrantId }] = args;
     const authResults = yield* Initialized;
     const { aggregateVersion, grantId } = authResults;
@@ -53,6 +62,8 @@ export const getSnapshot = rpcMethod({
         userId: authResults.claims.userId,
       },
     });
+
+    // 2 — Publication may await another Repo. Check the grant again afterward.
     const snapshot = yield* Effect.promise(() =>
       projectionRepo.getSnapshot({
         aggregateId: authResults.aggregateId,
@@ -64,8 +75,7 @@ export const getSnapshot = rpcMethod({
         nodeId,
       }),
     ).pipe(Effect.flatMap(readRpcEnvelope));
-    // Check after publication. A fresh Node cannot resume from a cursor
-    // until AggregateChain has recorded this grant's snapshot binding.
+    // Only an explicit matching grant may establish a new producer binding.
     if (nodeId !== null && grantId !== undefined) {
       const registered = yield* registerSessionNode({
         session: authResults,
@@ -84,6 +94,8 @@ export const getSnapshot = rpcMethod({
         afterAggregateIndex: snapshot.aggregateIndex,
       });
     }
+
+    // 3 — Sessions sharing an Actor projection can select different model subsets.
     const developmentHistory = readDevelopmentHistory(authResults.systemId);
     return {
       ...snapshot,

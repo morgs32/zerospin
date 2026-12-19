@@ -102,13 +102,21 @@ export function makeAgentViewMaterialization<CONTRACTS extends IAnyContracts>(
     }
   }
 
+  /*
+   * A deadline identifies an occurrence within one rule and resource.
+   * A consumed occurrence still has a calculated deadline but no pending row.
+   *
+   * 1. Cancel deadlines that disappeared.
+   * 2. Schedule new or changed occurrences.
+   */
   function reconcileDeadlines(
     tx: ITx,
     previous: ReturnType<typeof confirmedDeadlines>,
   ) {
-    // Compare calculated deadlines, including consumed occurrences which no longer have a pending row.
     for (const [ruleName, byResource] of confirmedDeadlines(tx)) {
       const before = previous.get(ruleName);
+
+      // 1 — A removed row and a deadline that became null both cancel the wake.
       if (before !== undefined) {
         for (const resourceId of before.keys()) {
           if (!byResource.has(resourceId)) {
@@ -123,6 +131,8 @@ export function makeAgentViewMaterialization<CONTRACTS extends IAnyContracts>(
           }
         }
       }
+
+      // 2 — Comparing against pending rows would rearm a consumed occurrence.
       for (const [resourceId, at] of byResource) {
         if (before?.get(resourceId) !== at) {
           tx.insert(wakes)
@@ -146,6 +156,14 @@ export function makeAgentViewMaterialization<CONTRACTS extends IAnyContracts>(
     reconcileDeadlines(tx, new Map());
   }
 
+  /*
+   * A wake rule can read other selected rows. Reconcile deadlines against
+   * both complete confirmed views in the transaction that advances the Node.
+   *
+   * 1. Capture deadlines before the command.
+   * 2. Replace all affected rows.
+   * 3. Recompute deadlines after the whole delta.
+   */
   function applyDelta(
     tx: ITx,
     delta: {
@@ -153,9 +171,12 @@ export function makeAgentViewMaterialization<CONTRACTS extends IAnyContracts>(
       deleted: readonly IRef[];
     },
   ) {
+
+    // 1 — An empty delta can advance the head without affecting the schedule.
     if (delta.upserted.length === 0 && delta.deleted.length === 0) return;
     const previous = confirmedDeadlines(tx);
-    // Release every old unique value before installing the final rows; a command can swap two values.
+
+    // 2 — Release old unique values first so a command can swap two values.
     for (const ref of [...delta.deleted, ...delta.upserted]) {
       const table = config.schema[ref.modelName];
       if (table === undefined) {
@@ -164,6 +185,8 @@ export function makeAgentViewMaterialization<CONTRACTS extends IAnyContracts>(
       tx.delete(table).where(eq(table.id!, ref.id)).run();
     }
     for (const next of delta.upserted) insertResource(tx, next);
+
+    // 3 — Even an untouched parent can acquire a new deadline through a child.
     reconcileDeadlines(tx, previous);
   }
 
@@ -227,6 +250,8 @@ export function makeAgentViewMaterialization<CONTRACTS extends IAnyContracts>(
       ): Effect.Effect<void, unknown>;
     },
   ) {
+    // A delivered change may have canceled or replaced this wake since dueWakes.
+    // Claim only the exact occurrence. A failed callback rolls back this deletion.
     const exact = and(
       eq(wakes.ruleName, scheduled.ruleName),
       eq(wakes.resourceId, scheduled.resourceId),

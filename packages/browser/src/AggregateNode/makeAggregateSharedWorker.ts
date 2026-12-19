@@ -151,6 +151,15 @@ export function makeAggregateSharedWorker(props: {
   const connections = makeWorkerConnections(() => {
     const group = new AbortController();
     const working = new Set<Promise<unknown>>();
+
+    /*
+     * A port reaches this Aggregate host by routing key. Joining a Node
+     * requires independent proof for this attachment.
+     * 1. Verify the request and resolve the selected user's identity.
+     * 2. Join the current owner or wait for the previous one to close.
+     * 3. Wait for storage exclusion and recheck the selection.
+     * 4. Transfer the owner's reference to the published attachment.
+     */
     const attach: IAggregateSharedWorkerHost['attach'] = async (
       input,
       getAdmission,
@@ -160,6 +169,8 @@ export function makeAggregateSharedWorker(props: {
       journalBootstrap,
     ) => {
       const signal = AbortSignal.any([group.signal, portSignal]);
+
+      // 1 — Check the lock and Aggregate ID before asking this tab for credentials.
       assertAggregateNodeRequest(execution.sessionDefinition, input.request);
       if (
         (await awaitConnectionStep(
@@ -185,6 +196,9 @@ export function makeAggregateSharedWorker(props: {
         sessionKey(resolved.definition.identity),
         signal,
       );
+
+      // 2 — A login change can retire an owner even if the same user returns.
+      // Recheck discovery after every asynchronous close.
       let entry: IAggregateIdentityOwner;
       for (;;) {
         await awaitConnectionStep(
@@ -210,6 +224,8 @@ export function makeAggregateSharedWorker(props: {
       const joinedSignal = AbortSignal.any([signal, entry.lifetime.signal]);
       let retained = false;
       let stopTelemetry: (() => void) | undefined;
+
+      // 3 — A different worker build may still hold this identity's database.
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         await awaitConnectionStep(
@@ -239,6 +255,9 @@ export function makeAggregateSharedWorker(props: {
             telemetry.release,
           );
         }
+
+        // 4 — makeAggregateWorkerRuntime owns preparation and synchronization.
+        // A failed attachment must release the reference here instead.
         const attachResolved = (resolution: typeof resolved) =>
           BrowserRpc.run(
             entry.runtime.attach(

@@ -61,7 +61,7 @@ Register Shopping’s authored System name and create a personal Instance in the
 NODE_EXTRA_CA_CERTS="$HOME/.portless/ca.pem" ZEROSPIN_API_URL=https://api.zerospin.localhost pnpm exec zerospin cloud deploy
 ```
 
-The CLI sends the SystemSpec, one compiled module per Aggregate and Service release, and one per selected named Agent. Cloud verifies the bearer secret and the registered System name. The CLI confirms Instance Worker installation once the returned SHA-256 digest matches the submitted bytes.
+The CLI sends the SystemSpec, one compiled module per Aggregate and Service release, and one per selected named Agent. Cloud verifies the bearer secret and the registered System name. The CLI requires a matching SHA-256 digest and a verified installation result.
 
 ## Use the existing workspace checks
 
@@ -127,7 +127,7 @@ Wait for accepted System and successful initialization before using it. A Worker
 | `ZEROSPIN_SECRET_KEY`                                       | Backend deployment/tooling/trusted app server only              |
 | `CLERK_JWT_KEY`, `CLERK_AUTHORIZED_PARTIES`                 | Shopping backend/app worker verification only                   |
 
-For local development, `zerospin dev` uses the publishable key `pk_dev` and the secret key `sk_dev`. Use `pk_dev` in the browser and `sk_dev` for trusted local calls. Use the deployment’s own keys for hosted environments. See [Run a named seed program](../reference/cli.md#run-a-named-seed-program) for local seed configuration.
+For local development, `zerospin dev` uses the publishable key `pk_dev` and the secret key `sk_dev`. Use `pk_dev` in the browser and `sk_dev` for trusted local calls. Use the deployment’s own keys for hosted environments. See [Run a named seed program](/reference/cli#run-a-named-seed-program) for local seed configuration.
 
 Next applications must supply their own browser-public environment wiring; `import.meta.env` is the Vite example's mechanism. Do not expose secret-key or provider values using a browser-public prefix.
 
@@ -136,7 +136,7 @@ Next applications must supply their own browser-public environment wiring; `impo
 If a framework upgrade changes fixed storage or compatibility is unknown,
 [inspect the affected storage](#inspect-storage-before-a-framework-rollout)
 before staging the backend. For an authored release on compatible storage,
-follow the [replay and promotion checks](/handbook/versioning-and-deployment#add-and-validate-consider-promotion-or-retirement).
+follow the [replay and retirement checks](/handbook/versioning-and-deployment#adopt-and-retire-a-release).
 
 Run one `zerospin deploy` at a time from the backend project's working
 directory on your laptop:
@@ -211,16 +211,12 @@ changes fixed storage or its compatibility is unknown.
    authorization. Check browser Node compatibility separately.
    [Browser storage upgrades](/reference/browser#connected-browser-storage-upgrades)
 
-In the documented QRK 39.0.0 → 43.1.1 preflight, the 20 namespaces other than
-SystemRepo listed zero objects. The one SystemRepo object held an accepted
-spec that 43.1.1 rejected. There were no listed AggregateChain objects to
-convert for the SQL change, and the retained spec still blocked deployment.
-That evidence supported keeping the Worker and all 21 namespace IDs while
-addressing the catalog. [QRK investigation](https://github.com/morgs32/zerospin/blob/main/wiki/research/qrk-production-owner-chain-reuse.md)
+Even when every AggregateChain namespace is empty, SystemRepo can still
+hold an incompatible accepted declaration. Inspect the catalog separately
+before deciding whether any owner storage needs to change.
 
 A successful build, healthcheck, or spec acceptance establishes its own
-result. Verify replay and durable publication separately before canonical
-handoff. [Owner Chain reuse and handoff](/handbook/versioning-and-deployment#reuse-the-owner-chain-across-releases)
+result. Verify replay and durable publication before moving clients to a new release. [Owner Chain reuse and handoff](/handbook/versioning-and-deployment#reuse-the-owner-chain-across-releases)
 
 ## Send a Cloud build to a receipt endpoint
 

@@ -11,11 +11,12 @@ import { requireSupportedSessionLock } from '../../sessionLockValidation/require
 import { selectAggregateLockMembers } from './selectAggregateLockMembers.js';
 
 /*
- * 1. Bind the exact actor and retain lock-key diagnostics.
- * 2. Select exact public models and contracts with operation-model closure.
- * 3. Compare the expected session, Actor, model and contract identities once.
- * A submitted lock only selects keys/versions; actor authority and claims
- * come from the running release. Resource visibility remains selection-owned.
+ * An Aggregate session lock selects declarations from the running Actor.
+ * The Actor supplies its claims schema and governs which rows are visible.
+ *
+ * 1. Resolve the Actor named by the lock.
+ * 2. Build the session from the selected declarations.
+ * 3. Check the complete lock against the running definition.
  */
 export const validateAggregateSessionLock = Effect.fn(
   'AggregateVersionRepo.validateAggregateSessionLock',
@@ -25,6 +26,8 @@ export const validateAggregateSessionLock = Effect.fn(
   aggregateSessionLock: IAggregateSessionLock;
 }) {
   const { aggregateRelease, sessionName, aggregateSessionLock } = props;
+
+  // 1 — Keep the lock key for diagnostics while checking the exact Actor version.
   const aggregateSessionLockKey =
     yield* makeAggregateSessionLockKey(aggregateSessionLock);
   if (aggregateSessionLock.origin.kind !== 'actor') {
@@ -38,6 +41,8 @@ export const validateAggregateSessionLock = Effect.fn(
   if (actor.version !== aggregateSessionLock.origin.actorVersion) {
     return yield* makeZerospinError('actor-version-unsupported');
   }
+
+  // 2 — A subset must still cover the operations of every selected contract.
   const selection = yield* selectAggregateLockMembers({
     aggregateRelease,
     actor,
@@ -54,6 +59,8 @@ export const validateAggregateSessionLock = Effect.fn(
     ...selection,
     modelNames: Object.keys(selection.models).toSorted(),
   });
+
+  // 3 — Use the rebuilt definition to identify a mismatched session or declaration.
   yield* requireSupportedSessionLock({
     expected: sessionSpec.aggregateSessionLock,
     submitted: aggregateSessionLock,

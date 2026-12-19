@@ -20,7 +20,15 @@ import {
   registerSystemSpecTx,
 } from './registerSystemSpecTx.js';
 
-/** Verify the supplied candidate, then accept its complete snapshot atomically. */
+/**
+ * SystemRepo checks the complete deployment snapshot before changing which
+ * declarations new work will use.
+ *
+ * 1. Verify portable content.
+ * 2. Check the executable bindings.
+ * 3. Compare with retained snapshots.
+ * 4. Commit the selection and arrange recovery.
+ */
 export const registerSystemSpec = makeFn('SystemRepo.registerSystemSpec')(
   function* (props: {
     db: IDb<typeof systemRepoDbConfig>;
@@ -38,6 +46,9 @@ export const registerSystemSpec = makeFn('SystemRepo.registerSystemSpec')(
       ownerReleases: incomingReleases,
       commitWithRecovery,
     } = props;
+
+    // 1 — Recompute the hash from decoded facts. A supplied hash alone cannot
+    // establish that this is the accepted declaration graph.
     const spec = yield* Schema.decodeUnknownEffect(SystemSpecSchema)(
       incomingSpec,
       {
@@ -63,6 +74,9 @@ export const registerSystemSpec = makeFn('SystemRepo.registerSystemSpec')(
         message: 'The supplied SystemSpec hash does not match its content',
       });
     }
+
+    // 2 — A pin identifies deployed code in one System. The portable content hash
+    // does not identify the Worker executable.
     const ownerReleases = yield* Schema.decodeUnknownEffect(
       Schema.Array(OwnerReleaseIdentitySchema),
     )(incomingReleases, { onExcessProperty: 'error' }).pipe(
@@ -77,6 +91,9 @@ export const registerSystemSpec = makeFn('SystemRepo.registerSystemSpec')(
         message: 'An owner Worker pin belongs to a different System.',
       });
     }
+
+    // 3 — Even a repeated deployment must agree with retained pins. The current
+    // hash can retry failed installations without another catalog entry.
     const registration = yield* prepareSystemSpecRegistration(db, kv, {
       spec,
       ownerReleases,
@@ -87,6 +104,9 @@ export const registerSystemSpec = makeFn('SystemRepo.registerSystemSpec')(
       ).pipe(commitWithRecovery);
       return;
     }
+
+    // 4 — Persist the current hash, Agent changes and pending owner initialization
+    // together so a restart can finish activating the selected releases.
     yield* registerSystemSpecTx(db, kv, registration).pipe(commitWithRecovery);
   },
 );

@@ -293,6 +293,8 @@ export class ServiceVersionRepo
           source,
         ) =>
           Effect.gen({ self: this }, function* () {
+            // Enrollment can skip a rebuild prefix in ordinary fanout. Pull
+            // the missing positions before applying a pushed suffix.
             const first = rows[0];
             if (
               source === 'push' &&
@@ -322,6 +324,8 @@ export class ServiceVersionRepo
               }),
             );
             const throughIndex = rows.at(-1)?.serviceIndex;
+            // Only a push acknowledges publication to ServiceChain. A pull
+            // can finish at the local materialization head.
             if (source === 'push' && throughIndex !== undefined) {
               yield* this.#serviceVersionChainOutbox.drain(throughIndex);
             }

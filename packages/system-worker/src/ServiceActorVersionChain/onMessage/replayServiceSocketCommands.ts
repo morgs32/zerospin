@@ -18,7 +18,15 @@ import { readServiceConnectionCapabilities } from '../readServiceConnectionCapab
 import type { ServiceActorHistory } from '../ServiceActorHistory.js';
 import type { IServiceProjectionKey } from '../serviceActorVersionChainName.js';
 
-/** Fetch immutable replay pages before the synchronous authority/head check and live handoff. */
+/*
+ * Resume a Service Node from Actor history. A socket may have missed
+ * private results for commands already represented in its public view.
+ *
+ * 1. Verify the retained capabilities and Node identity.
+ * 2. Check the public checkpoint and private offset.
+ * 3. Replay older private results, then the public suffix.
+ * 4. Join live broadcasts only at the verified head.
+ */
 export const replayServiceSocketCommands = Effect.fn(
   'ServiceSession.replaySocketCommands',
 )(function* (props: {
@@ -32,6 +40,8 @@ export const replayServiceSocketCommands = Effect.fn(
 }) {
   const { db, key, history, connection, admission, models, resume } = props;
   const system = yield* System;
+
+  // 1 — An Archive read can outlive a connection or its retained selection.
   const originalCapabilities = readServiceConnectionCapabilities({
     db,
     key,
@@ -97,6 +107,8 @@ export const replayServiceSocketCommands = Effect.fn(
       return;
     }
   }
+
+  // 2 — Reject either invalid cursor before sending even the first payload.
   const checkpoint = yield* history
     .getCheckpoint(resume.serviceIndex)
     .pipe(
@@ -137,6 +149,8 @@ export const replayServiceSocketCommands = Effect.fn(
   const replaying = { ...owner, phase: 'replaying' as const };
   connection.setState(replaying);
   const active = () => retainsCapabilities(replaying);
+
+  // 3 — Fix one boundary for both cursors. Old results move only outcomeIndex.
   for (;;) {
     if (!active()) return;
     const boundary = history.readHead();
@@ -199,6 +213,9 @@ export const replayServiceSocketCommands = Effect.fn(
     ) {
       return yield* makeZerospinError('service-replay-checkpoint-invalid');
     }
+
+    // 4 — An intervening publication forces another pass. Keep the final check,
+    // completion frame and live marker in one synchronous turn.
     const live = yield* Effect.sync(() => {
       if (!active()) return true;
       const head = history.readHead();

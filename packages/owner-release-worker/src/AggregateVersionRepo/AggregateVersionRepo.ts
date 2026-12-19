@@ -100,24 +100,20 @@ const aggregateVersionRepoMigratableDORepoConfig = makeMigratableDORepoConfig({
   migrations: [],
   ...aggregateVersionRepoName,
   /*
-   * 1. Resolve the authored aggregate by DO name key.
-   * 2. Select the listed aggregateVersion definition.
-   * 3. Build the resolved DB config from that version's models.
+   * Resolve the physical Repo’s own release before opening its resources.
+   * Combining model sets across versions could change this database’s schema.
    */
   dbConfig: Effect.fn('AggregateVersionRepo.dbConfig')(function* ({ key }) {
-    // 1 — system.aggregates[key.aggregateName] or throw
     const aggregateRegistry = yield* getByKeyOrThrow({
       record: requireAuthoredWorkerConfig().system.aggregates,
       key: key.aggregateName,
       recordKind: 'aggregates',
     });
-    // 2 — select the listed version; fail if it is unsupported
     const aggregateRelease = yield* getByKeyOrThrow({
       record: aggregateRegistry.releases,
       key: key.aggregateVersion,
       recordKind: 'listed versions',
     });
-    // 3 — combine the selected models with the Repo-owned metadata tables
     return makeResourceDbConfig({
       otherTables: aggregateVersionRepoDbConfig.tables,
       models: aggregateRelease.models,
@@ -306,6 +302,8 @@ export class AggregateVersionRepo
           const materialized = readAggregateMaterializationHead(
             this.db,
           ).aggregateIndex;
+          // Catch-up must retry an unpublished prefix even after resources commit.
+          // AggregateChain can compact as soon as it receives this acknowledgement.
           const pending = this.db
             .select({
               aggregateIndex:

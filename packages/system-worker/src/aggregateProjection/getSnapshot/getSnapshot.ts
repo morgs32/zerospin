@@ -33,7 +33,15 @@ type ISnapshotProps = {
   ) => Effect.Effect<void, unknown>;
 };
 
-/** Actor snapshots include the producer's private completion prefix. */
+/*
+ * An Aggregate Actor snapshot joins selected rows and private Node progress
+ * at a single committed projection position.
+ *
+ * 1. Check the requested Actor and user.
+ * 2. Capture the selected resources and checkpoint together.
+ * 3. Publish through the capture and verify its retained hash.
+ * 4. Bound private results by the same position.
+ */
 export const getSnapshot = Effect.fn('AggregateProjection.getSnapshot')(
   function* (
     props: ISnapshotProps & {
@@ -41,6 +49,8 @@ export const getSnapshot = Effect.fn('AggregateProjection.getSnapshot')(
       requested: IAggregateActorProjectionSnapshotRequest;
     },
   ) {
+
+    // 1 — The Repo key fixes the projection. Full claims also bind private results.
     const { db, key, requested, publishExposedCommandsThrough } = props;
     if (
       requested.aggregateId !== key.aggregateId ||
@@ -77,6 +87,7 @@ export const getSnapshot = Effect.fn('AggregateProjection.getSnapshot')(
       return yield* makeZerospinError('projection-state-identity-mismatch');
     }
 
+    // 2 — Read both synchronously so no later command can relabel these resources.
     const { materializationHead } = aggregateProjectionDbConfig.schema;
     const { checkpoint, resources } = yield* readSelectedResourcesAndCheckpoint(
       Effect.sync(() => {
@@ -102,6 +113,7 @@ export const getSnapshot = Effect.fn('AggregateProjection.getSnapshot')(
         }),
     );
 
+    // 3 — History can advance while draining. Verify the captured position exactly.
     yield* publishExposedCommandsThrough(checkpoint.aggregateIndex).pipe(
       Effect.mapError(error =>
         makeZerospinError({
@@ -123,6 +135,7 @@ export const getSnapshot = Effect.fn('AggregateProjection.getSnapshot')(
       return yield* makeZerospinError('projection-history-checkpoint-conflict');
     }
 
+    // 4 — Without a Node there is no producer prefix to recover.
     const nodeId = requested.nodeId;
     const resolvedThrough =
       nodeId === null
@@ -160,7 +173,13 @@ export const getSnapshot = Effect.fn('AggregateProjection.getSnapshot')(
   },
 );
 
-/** Agent snapshots include the selected resources and their public checkpoint. */
+/*
+ * The Agent Node installs only selected resources and the verified head.
+ * Its producer starts separately on activation.
+ *
+ * 1. Capture the bound Agent selection and checkpoint.
+ * 2. Verify the published position before returning the snapshot.
+ */
 export const getAgentSnapshot = Effect.fn(
   'AggregateProjection.getAgentSnapshot',
 )(function* (
@@ -170,6 +189,8 @@ export const getAgentSnapshot = Effect.fn(
 ) {
   const { db, key, publishExposedCommandsThrough } = props;
   const system = yield* System;
+
+  // 1 — The Agent release defines both readable models and row membership.
   const agent = getAggregateAgentRelease(system, key);
 
   const { materializationHead } = aggregateAgentProjectionDbConfig.schema;
@@ -192,6 +213,7 @@ export const getAgentSnapshot = Effect.fn(
       }),
   );
 
+  // 2 — The Node will subscribe after this exact position.
   yield* publishExposedCommandsThrough(checkpoint.aggregateIndex).pipe(
     Effect.mapError(error =>
       makeZerospinError({

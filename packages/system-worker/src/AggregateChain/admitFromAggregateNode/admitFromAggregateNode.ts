@@ -13,7 +13,14 @@ import { readAggregateNodeProducer } from './aggregateNodePushIndex.js';
 import { classifyAggregateAdmissionFailure } from './classifyAggregateAdmissionFailure.js';
 import { validateAggregateSubmission } from './validateAggregateSubmission.js';
 
-/** Decode once, then decide each command in one synchronous retention transaction. */
+/**
+ * AggregateChain binds a Node push to producer progress. A successful reply
+ * lets the Node advance while finalizeCommandOutbox owns execution.
+ *
+ * 1. Validate the submitted page.
+ * 2. Check the session grant and prepare fresh positions.
+ * 3. Commit the page with recovery armed.
+ */
 export const admitFromAggregateNode = makeFn(
   'AggregateChain.admitFromAggregateNode',
 )(function* <E, R>(props: {
@@ -32,10 +39,15 @@ export const admitFromAggregateNode = makeFn(
     grantId,
     commitWithRecovery,
   } = props;
+
+  // 1 — Reject an oversized page before reading or advancing any producer.
   if (submittedCommands.length > 64) {
     return yield* makeZerospinError('aggregate-admission-batch-too-large');
   }
   const commands = yield* validateAggregateSubmission(submittedCommands, key);
+
+  // 2 — An earlier push in this batch can fill the next slot. A concurrent
+  // retry can also commit while release validation is in flight.
   const batchPositions = new Map<string, number>();
   const entries = [];
   for (const command of commands) {
@@ -82,6 +94,9 @@ export const admitFromAggregateNode = makeFn(
     batchPositions.set(command.nodeId, command.pushIndex);
     entries.push({ command, registered });
   }
+
+  // 3 — The transaction rechecks producer progress so two callers cannot
+  // append the same push or acknowledge a gap.
   return yield* admitFromAggregateNodeTx(db, {
     entries,
     key,

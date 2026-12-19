@@ -19,7 +19,12 @@ import {
 } from './serviceNodeTables.ts';
 import type { IServiceNodeCommand, IServiceNodeDefinition } from './types.ts';
 
-/** Compare exact retries before current admission, then atomically append immutable input. */
+/*
+ * Retain a session submission in ServiceNode before any execution reply.
+ * 1. Recover an exact retry on the same producer.
+ * 2. Check new input against the bound session and contract.
+ * 3. Allocate append and producer positions with the original.
+ */
 export async function acceptServiceOriginalTx(props: {
   db: SqliteRemoteDatabase;
   nodeTables?: IServiceNodeTables;
@@ -31,6 +36,9 @@ export async function acceptServiceOriginalTx(props: {
   const nodeTables = props.nodeTables ?? serviceNodeTables;
   const serviceNodeCommands = nodeTables.commands;
   const { db, definition, blockedWork, expectedNodeId, command } = props;
+
+  // 1 — A tab can lose its reply after commit. Recover the same allocation
+  // even when the Node has since stopped accepting new work.
   const metadata = await readServiceNodeMetadata(db, nodeTables);
   if (expectedNodeId !== undefined && metadata.nodeId !== expectedNodeId) {
     throw makeZerospinError('outbox-source-replaced');
@@ -62,6 +70,9 @@ export async function acceptServiceOriginalTx(props: {
       nodeIndex: original.nodeIndex,
     };
   }
+
+  // 2 — The Service binding supplies the claims and contract version on retry.
+  // Retaining another identity's command would change its meaning on read.
   if (command.nodeId !== null) {
     throw makeZerospinError('session-snapshot-acknowledged-command-missing');
   }
@@ -88,6 +99,8 @@ export async function acceptServiceOriginalTx(props: {
   ) {
     throw makeZerospinError('node-command-contract-mismatch');
   }
+
+  // 3 — Finals also consume nodeIndex. Only originals advance pushIndex.
   const indexes = await readServiceNodeIndexes(db, nodeTables);
   const nodeIndex = indexes.nodeIndex + 1;
   const pushIndex = indexes.pushIndex + 1;

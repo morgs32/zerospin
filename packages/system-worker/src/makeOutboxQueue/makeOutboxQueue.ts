@@ -49,7 +49,14 @@ export type IWorkerOutboxQueue<
   R = never,
 > = RpcTarget & IOutboxQueue<NAME, ROW, RECEIPT, E, R>;
 
-/** Deliver pending rows once per attempt and settle prefix waits on committed coverage. */
+/**
+ * A Repo outbox sends pending rows through makeOutboxDelivery. Its storage
+ * policy determines what durable acknowledgement means for this queue.
+ *
+ * 1. Bind the pending row selection.
+ * 2. Choose the acknowledgement transaction.
+ * 3. Share recovery and explicit progress.
+ */
 export const makeOutboxQueue = <
   NAME extends string,
   INDEX extends string,
@@ -181,6 +188,9 @@ export const makeOutboxQueue = <
           }),
       });
     });
+
+  // 1 — An explicit wait may cover only part of the backlog. The pending
+  // check and page reader must agree on the inclusive upper bound.
   const pending = (throughIndex?: number) =>
     suppliedStorage === undefined
       ? db
@@ -198,6 +208,9 @@ export const makeOutboxQueue = <
           .limit(1)
           .get() !== undefined
       : suppliedStorage.hasPending(throughIndex);
+
+  // 2 — Dedicated delivery rows can be deleted after receipt. A Chain
+  // uses supplied storage to retain the original outcome instead.
   const makeDelivery = (acknowledged: () => void) => {
     if (suppliedStorage === undefined) {
       return makeOutboxDelivery({
@@ -280,6 +293,9 @@ export const makeOutboxQueue = <
         ),
     });
   };
+
+  // 3 — Only a committed acknowledgement can release a prefix waiter.
+  // The Repo retains ownership if the caller stops waiting.
   const drain = makeDeliveryDrain({
     name,
     recoveryRegistry,

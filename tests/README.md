@@ -113,9 +113,9 @@ The [Aggregate](../packages/browser/tests/aggregate-host.browser.ts) and
 support manual checks in a disposable browser context through the existing
 `shopping:dev:app` Vite task. Their sibling worker entries run production
 SharedWorker hosts against real IndexedDB. They compile with the test program;
-the Node test command does not execute them. [Plan 234](../wiki/archive/plans/234-plan-node-owned-optimistic-views-and-session-replicas.md#actual-browser-storage-and-sharedworker-replacement--2026-10-27)
-records the executed retention, lease, refusal and worker/document replacement
-journeys, setup commands and proof limits. Use fresh fixture identities and
+the Node test command does not execute them. Exercise lease contention, definition refusal,
+worker replacement and document reload separately. Verify that the pending
+original survives each interruption under the same identity. Use fresh fixture identities and
 storage, without resetting existing application databases.
 
 For a command-table migration, build two worker artifacts for each family. Add
@@ -145,8 +145,8 @@ then Service's `runServicePublicBrowserTests` and
 `runServicePublicDefinitionRefusal`, passing each preparation and its sibling
 host-worker URL. The public assertions dispose their sessions. These exports
 compile with the test program. To exercise them on demand, open the fixture
-with Bun.WebView and call the exported checks inside the page. [Plan 234](../wiki/archive/plans/234-plan-node-owned-optimistic-views-and-session-replicas.md#public-browser-bootstrap-staging-and-replacement--2026-10-27)
-records the actual run and its limits.
+with Bun.WebView and call the exported checks inside the page. Check both the returned
+staging result and what the replacement session can read after reconnect.
 
 For the journal-only interruption window, use the existing Aggregate worker URL
 with `hold-staged&finalize` query flags. Call `prepareAggregateJournalReload` after

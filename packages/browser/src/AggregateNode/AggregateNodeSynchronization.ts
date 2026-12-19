@@ -469,6 +469,14 @@ export class AggregateNodeSynchronization {
     }
   }
 
+  /*
+   * Restore the AggregateNode's selected history before allowing more pushes.
+   * 1. Tie the socket and its listeners to the current attempt.
+   * 2. Send the public checkpoint and private completion prefix together.
+   * 3. Process selected commands and admission replies in arrival order.
+   * 4. Verify replay completion against committed Node state.
+   * 5. Handle closure after all earlier frames.
+   */
   private async openSocket(
     attempt: ReturnType<typeof makeSocketAttempt>,
     before: Awaited<ReturnType<AggregateNode['snapshot']>>,
@@ -480,6 +488,8 @@ export class AggregateNodeSynchronization {
       errorCode?: string,
     ) => void,
   ) {
+
+    // 1 — Reject an uninitialized baseline before opening the command stream.
     const checkpoint = before.metadata;
     if (!hasAggregateNodeCheckpoint(checkpoint)) {
       throw makeZerospinError('node-execution-checkpoint-invalid');
@@ -576,6 +586,8 @@ export class AggregateNodeSynchronization {
         }
         reject(makeZerospinError('node-authentication-cancelled'));
       });
+
+      // 2 — A current aggregateIndex can coexist with a missing private final.
       const sendResume = () => {
         if (resumed || !attempt.active()) return;
         resumed = true;
@@ -601,6 +613,9 @@ export class AggregateNodeSynchronization {
         opened = true;
         sendResume();
       }
+
+      // 3 — A selected command can identify a push first. Only the matching
+      // admission reply releases the outstanding socket request.
       listen('message', event => {
         void attempt
           .enqueue(async () => {
@@ -745,6 +760,8 @@ export class AggregateNodeSynchronization {
                   pending.resolve();
                 }
               } else if (message.type === 'replay-complete') {
+
+                // 4 — Both cursors and the hash must agree before push() resumes.
                 const snapshot = await attempt.wait(
                   this.node.snapshot({ authoritative: true }),
                 );
@@ -779,6 +796,8 @@ export class AggregateNodeSynchronization {
           })
           .catch(fail);
       });
+
+      // 5 — Preserve any access refusal ahead of a generic close event.
       listen('error', () => socket.close());
       listen('close', event => {
         // Earlier frames determine the protocol failure before transport closure.
@@ -850,10 +869,19 @@ export class AggregateNodeSynchronization {
     return BrowserRpc.run(this.pushProgram(manual));
   }
 
+  /*
+   * Serialize AggregateNode submissions over the live Actor socket.
+   * 1. Join an active push or resume synchronization.
+   * 2. Read one eligible original at a time.
+   * 3. Wait for its admission reply before advancing.
+   * 4. Share this run's result and release only its own cancellation handle.
+   */
   pushProgram(
     manual = false,
   ): Effect.Effect<{ status: 'empty' | 'pushed' }, IPushError> {
     return Effect.suspend(() => {
+
+      // 1 — The socket has one pending admission slot shared by attached tabs.
       if (this.pushing !== null) {
         const pushing = this.pushing;
         return Effect.promise(() => pushing).pipe(
@@ -871,6 +899,9 @@ export class AggregateNodeSynchronization {
               for (;;) {
                 if (this.stopped) throw makeZerospinError('node-signed-out');
                 if (isBrowserOffline()) throw makeZerospinError('node-offline');
+
+                // 2 — Read from the durable producer after replay. A final might have
+                // arrived while the last connection was unavailable.
                 const command = await awaitConnectionStep(
                   this.node.nextPush(manual),
                   signal,
@@ -896,6 +927,8 @@ export class AggregateNodeSynchronization {
                   claims,
                   sessionName,
                 } = command;
+
+                // 3 — Timeout leaves the assignment uncertain. Retry the same pushIndex.
                 await new Promise<void>((resolve, reject) => {
                   const timeout = setTimeout(() => {
                     socket.close();
@@ -957,6 +990,8 @@ export class AggregateNodeSynchronization {
           }),
         ),
       );
+
+      // 4 — stop() owns cancellation even if the initiating tab goes away.
       const controller = new AbortController();
       this.pushController = controller;
       const pushing = Effect.runPromiseExit(program, {

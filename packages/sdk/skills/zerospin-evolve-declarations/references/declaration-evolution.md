@@ -254,19 +254,13 @@ work. Do not manufacture fallback decoders or row translations to bypass a
 cutover. Existing application checks should establish the intended fresh-state
 and retained-history behavior separately; typechecking alone proves neither.
 
-Source basis: current framework source; `packages/core/src/models/make/makeModelVersion.ts`,
-`packages/core/src/contracts/make/constructContractRelease.ts`,
-`packages/core/src/contracts/decodeAndAdaptPayload/adaptPayload/adaptPayload.ts`,
-`packages/core/src/aggregateActor/updateAggregateActorRelease.ts`,
-`packages/core/src/serviceActor/updateServiceActorRelease.ts`,
-`packages/core/src/declaration/validateModelVisibility.ts`,
-`packages/core/src/aggregateSession/make/makeAggregateSessionLock.ts`, and
-`packages/core/src/serviceSession/make/makeServiceSessionLock.ts`.
+See the Handbook on [versioning and deployment](https://github.com/morgs32/zerospin/blob/main/docs/content/handbook/versioning-and-deployment.md).
 
 ## Independent Agent declarations
 
-An Agent release binds one exact owner name/version and serves as its own session
-definition. Assign the release directly to `aggregates[aggregateName].agents[agentName]`
+An Agent release binds one exact owner name and version. Its backend Node
+uses that release's selections, contract grants and wake rules.
+Assign the release directly to `aggregates[aggregateName].agents[agentName]`
 or `services[serviceName].agents[agentName]`. Replace the entry with a higher
 Agent version or remove it to retire the Agent. The owner can keep its existing
 release if it supports every granted contract. Registering a contract alone grants
@@ -277,7 +271,10 @@ retains its exact `ownerReleaseVersion`, projected model specs, contract grants
 and named wake-rule bindings. SystemSpec acceptance checks immutable retained
 version facts independently of the active Agent selection.
 
-A replacement captures a fresh selected snapshot, rebuilds pending wakes and
-installs its processing position atomically. Removal and replacement abandon pending deliveries. The next
-installation emits under a fresh producer sequence. Previously admitted
-commands remain in the owner Chain. Schema cutover is explicit; it authorizes no reset.
+A replacement installs a fresh selected snapshot, processing position and
+wakes together. The new installation uses a fresh producer sequence. Removal
+and replacement discard local pending work. An in-flight push can reach the
+Chain before activation changes. Previously admitted commands still execute.
+Keep obligations that must survive replacement in the owner's models.
+See [Agent initialization and retirement](https://github.com/morgs32/zerospin/blob/main/docs/content/handbook/checkpointed-agent-initialization.md).
+Any storage reset requires separate approval.

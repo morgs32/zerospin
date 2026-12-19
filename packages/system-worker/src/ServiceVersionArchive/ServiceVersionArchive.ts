@@ -70,11 +70,22 @@ export class ServiceVersionArchive extends makeMigratableDORepo(
     );
   }
 
+  /*
+   * ServiceVersionArchive stores one physical range. ServiceVersionChain
+   * uses its last committed position to route a successor after capacity refusal.
+   *
+   * 1. Decode the publication page.
+   * 2. Append the page in one transaction.
+   * 3. Report a full Archive only after rollback.
+   */
   async appendEvaluatedCommands(props: {
     commands: readonly IEvaluatedServiceCommand[];
   }): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {
+
+        // 1 — Even a retry must carry complete evaluated commands so the Archive
+        // can compare retained operations as well as results.
         const { commands } = yield* Schema.decodeUnknownEffect(
           Schema.Struct({
             commands: Schema.Array(
@@ -89,6 +100,9 @@ export class ServiceVersionArchive extends makeMigratableDORepo(
         );
         yield* Effect.try({
           try: () =>
+
+            // 2 — Exact repeats leave retained rows untouched. A conflicting repeat
+            // or a gap rolls back the fresh part of this page.
             this.db.transaction(tx => {
               let tip = this.#readTip();
               let prior = 0;
@@ -139,6 +153,9 @@ export class ServiceVersionArchive extends makeMigratableDORepo(
               }
             }),
           catch: error =>
+
+            // 3 — Read the durable end again. An index from the failed write could
+            // leave a hole between this range and its successor.
             isStorageFull(error)
               ? makeZerospinError({
                   code: 'service-version-archive-full',

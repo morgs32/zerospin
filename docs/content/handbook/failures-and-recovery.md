@@ -204,3 +204,24 @@ After a lost reply, let the Session repeat handoff at its original Session coord
 A contract Effect exposes only its successful returned `{ operations, result }` batch. Failed attempts contribute no operations; retry or recovery returns a new complete batch. A later server failure prevents checked child operations from being applied. Result encoding also finishes before operation application. Keep irreversible provider calls in [external contracts](/handbook/external-work), where responses and continuation progress have explicit durable boundaries.
 
 For local storage/schema incompatibility during pre-release development, use the documented empty-storage/reset path rather than writing a fallback decoder. See [development and deployment](/guides/develop-and-deploy).
+
+## Trace a failed RPC
+
+`getApi` opens a batch when the method Effect runs. Selection can fail before
+invocation. A network failure after invocation leaves the remote outcome
+unknown. An invalid response envelope also gives no trustworthy outcome.
+Inspect the [command's durable progress](/handbook/command-lifecycle)
+before deciding whether another submission is appropriate. The HTTP
+capability does not automatically retry the call.
+
+`reportRpcTelemetry` links the local method span to valid caller context and
+exports only records produced by this invocation. Imported spans remain
+available for inspection without being exported twice. An exporter failure
+leaves the original result intact. An existing backend trace stays attached
+to the failure so a forwarding call cannot hide its source. A successful
+export response alone cannot prove the provider indexed the trace.
+
+For a storage investigation, `SystemApi.getRepoRegistrations` identifies
+registered Repos of a given type. `getRepoTableRows` checks the requested
+name against that registration before asking the owner for its table.
+These administrative reads are separate from an Actor's selected data.

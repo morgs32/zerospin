@@ -22,7 +22,12 @@ import type {
   IAggregateNodeDefinition,
 } from './types.ts';
 
-/** Compare exact retries before current admission, then atomically append immutable input. */
+/*
+ * Retain a session submission in AggregateNode before any execution reply.
+ * 1. Recover an exact retry on the same producer.
+ * 2. Check new input against the bound session and contract.
+ * 3. Allocate append and producer positions with the original.
+ */
 export async function acceptAggregateOriginalTx(props: {
   db: SqliteRemoteDatabase;
   nodeTables?: IAggregateNodeTables;
@@ -36,6 +41,9 @@ export async function acceptAggregateOriginalTx(props: {
   const aggregateNodeCommands = nodeTables.commands;
   const { db, definition, blockedWork, expectedNodeId, standalone, command } =
     props;
+
+  // 1 — A tab can lose its reply after commit. Recover the same allocation
+  // even when the Node has since stopped accepting new work.
   const metadata = await readAggregateNodeMetadata(db, nodeTables);
   if (expectedNodeId !== undefined && metadata.nodeId !== expectedNodeId) {
     throw makeZerospinError(
@@ -72,6 +80,9 @@ export async function acceptAggregateOriginalTx(props: {
       nodeIndex: original.nodeIndex,
     };
   }
+
+  // 2 — Standalone validates each original's claims against its Aggregate.
+  // A connected original must also match the complete authenticated identity.
   if (command.nodeId !== null) {
     throw makeZerospinError('session-snapshot-acknowledged-command-missing');
   }
@@ -84,6 +95,8 @@ export async function acceptAggregateOriginalTx(props: {
     definition,
     standalone !== undefined,
   );
+
+  // 3 — Finals also consume nodeIndex. Only originals advance pushIndex.
   const indexes = await readAggregateNodeIndexes(db, nodeTables);
   const nodeIndex = indexes.nodeIndex + 1;
   const pushIndex = indexes.pushIndex + 1;

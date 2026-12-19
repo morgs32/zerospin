@@ -22,7 +22,6 @@ import type {
   ISessionId,
 } from './types.ts';
 
-/** Install one captured Node view and rebuild only uncovered local overlays. */
 type IProps<
   D extends IAggregateSessionDefinition = IAggregateSessionDefinition,
 > = {
@@ -41,6 +40,14 @@ export function installAggregateNodeView<D extends IAggregateSessionDefinition>(
   unknown,
   IAggregateSessionReplayRequirements<D>
 >;
+
+/*
+ * Install a complete AggregateNode graph into this session in one transaction.
+ * 1. Check identity and checkpoint continuity.
+ * 2. Validate coverage of this session's retained inputs.
+ * 3. Replace resources and merge resolutions into the original rows.
+ * 4. Replay only local work outside the captured Node prefix.
+ */
 export function installAggregateNodeView(
   props: IProps,
 ): Effect.Effect<
@@ -66,6 +73,8 @@ export function installAggregateNodeView(
     return yield* makeTx('installAggregateNodeView')(function* (tx: ITx) {
       const { commands, sessionMetadata: metadataTable } =
         aggregateSessionRepoDbConfig.schema;
+
+      // 1 — A reset can replace progress. Ordinary views cannot rewind it.
       const checkpoint = snapshot.metadata;
       if (
         !hasAggregateNodeCheckpoint(checkpoint) ||
@@ -99,6 +108,9 @@ export function installAggregateNodeView(
       ) {
         return yield* makeZerospinError('session-snapshot-checkpoint-conflict');
       }
+
+      // 2 — A known allocation inside this snapshot needs explicit coverage.
+      // A later submission can still be absent from the captured graph.
       const retained = discardPending ? [] : tx.select().from(commands).all();
       const completed = new Map(
         (replaceCheckpoint
@@ -193,6 +205,9 @@ export function installAggregateNodeView(
           );
         }
       }
+
+      // 3 — Old inverses describe the previous graph. Keep the original staging
+      // observations while transferring covered optimism to the Node.
       const previousView = captureNodeViewTx(tx, definition.models);
       yield* applySelectedResourcesTx({
         tx,
@@ -237,6 +252,9 @@ export function installAggregateNodeView(
           dispositionChainHash: checkpoint.dispositionChainHash,
         })
         .run();
+
+      // 4 — Compare the fully replayed graph to the previous view so live queries
+      // observe the net change across replacement.
       yield* replayLocalAggregateCommandsTx({
         tx,
         definition,

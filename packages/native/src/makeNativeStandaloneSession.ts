@@ -123,8 +123,17 @@ export async function makeNativeStandaloneSession(props: {
           owner,
           signal,
         });
+
+        /*
+         * Bring the Native replica to an authoritative local snapshot before returning to Swift.
+         * 1. Redeliver retained submissions without staging them again.
+         * 2. Execute the local queue and require a final for each submission.
+         * 3. Install the exact snapshot that the caller will present.
+         */
         const settlePending = Effect.fn('nativeStandalone.settlePending')(
           function* () {
+
+            // 1 — A lost reply can leave an already retained original in this list.
             const pending: IAggregateNodeCommand[] = [];
             for (const row of replica.readPending()) {
               const command = yield* decodeRetainedAggregateSessionCommand(
@@ -138,6 +147,8 @@ export async function makeNativeStandaloneSession(props: {
               yield* Effect.promise(() => node.accept(command, nodeId));
               pending.push(command);
             }
+
+            // 2 — Capture committed rows only. A prediction cannot settle submit().
             yield* drainStandaloneCommands({
               node,
               sessionDefinition,
@@ -159,6 +170,8 @@ export async function makeNativeStandaloneSession(props: {
             ) {
               return yield* makeZerospinError('node-command-final-missing');
             }
+
+            // 3 — Consume coverage in the persistent replica before returning to the host.
             const installed = yield* installAggregateNodeView({
               db: replica.db,
               definition: sessionDefinition,

@@ -15,7 +15,14 @@ import { readServiceOccurrenceTx } from './utils/readServiceOccurrenceTx.js';
 import { restoreEvaluatedCommandTx } from './utils/restoreEvaluatedCommandTx.js';
 import { retainEvaluatedCommandTx } from './utils/retainEvaluatedCommandTx.js';
 
-/** Execute one ordered occurrence and commit its output, outcome and progress atomically. */
+/**
+ * ServiceVersionRepo commits resource writes, the materialization head and
+ * the complete pending ServiceVersionChain publication in one transaction.
+ *
+ * 1. Verify the next position and recover retained output.
+ * 2. Determine the release-local result.
+ * 3. Retain publication with progress.
+ */
 const materialize = makeTx('ServiceVersionRepo.materializeCommandTx')(
   function* (
     tx: ITx<
@@ -39,6 +46,9 @@ const materialize = makeTx('ServiceVersionRepo.materializeCommandTx')(
     ),
   ) {
     const { row, serviceRelease, key, mode, retainedCommand } = props;
+
+    // 1 — Reconstruction applies only saved model operations at the recorded
+    // time. Re-evaluating could produce a different result or repeat work.
     const occurrence = yield* readServiceOccurrenceTx(tx, row, key, mode);
     if (occurrence === undefined) return;
     if (mode === 'replay' && retainedCommand !== null) {
@@ -48,6 +58,9 @@ const materialize = makeTx('ServiceVersionRepo.materializeCommandTx')(
         retainedCommand,
       });
     }
+
+    // 2 — The evaluation savepoint can roll back a refusal while the outer
+    // transaction retains the failure and advances through this position.
     const execution = yield* executeServiceOccurrence(
       tx,
       occurrence,
@@ -55,6 +68,9 @@ const materialize = makeTx('ServiceVersionRepo.materializeCommandTx')(
       mode,
       props.preparedReplayInput,
     );
+
+    // 3 — An advanced cursor without the complete evaluated command would
+    // leave no way to publish after a restart.
     const command = yield* makeEvaluatedServiceCommand(occurrence, execution);
     return yield* retainEvaluatedCommandTx(tx, command);
   },

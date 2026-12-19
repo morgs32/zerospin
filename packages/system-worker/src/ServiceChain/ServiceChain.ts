@@ -394,6 +394,8 @@ export class ServiceChain
     return this.#replayCommandsFanout;
   }
 
+  // The oldest pending command fixes the executing release. Its evaluated
+  // reply must reach recordOriginalCommandOutcomeTx before the next original.
   readonly #executeCommandOutbox: IWorkerOutboxQueue<
     'executeCommandOutbox',
     IServiceCommandOccurrence,

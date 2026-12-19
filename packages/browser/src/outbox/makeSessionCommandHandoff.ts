@@ -42,6 +42,11 @@ export type IStagedCommandAttachment<ROW> = {
   isCurrent(): boolean;
 };
 
+/*
+ * A session's stagedCommandOutbox delivers one original at a time to the
+ * current Node attachment. The local SQL row stays available for overlay
+ * replay even after its allocation stops further delivery.
+ */
 export const makeSessionCommandHandoff = <
   STORED extends {
     commandName: string;
@@ -196,8 +201,18 @@ export const makeSessionCommandHandoff = <
       }
       waiters.clear();
     };
+
+    /*
+     * Keep journal recovery and live handoff in the same scoped delivery loop.
+     * 1. Wait for work on a usable attachment.
+     * 2. Recover earlier originals before draining the live replica.
+     * 3. Reject retired replies and propagate unexpected failures.
+     * 4. Recheck for new work after the drain.
+     */
     const pump = Effect.gen(function* () {
       while (!disposed) {
+
+        // 1 — Replace the consumed signal before any later work can wake this loop.
         const ready = waking;
         yield* Deferred.await(ready);
         if (waking === ready) waking = Deferred.makeUnsafe<void>();
@@ -208,6 +223,8 @@ export const makeSessionCommandHandoff = <
         // A first view can stage commands before attachment subscription finishes.
         // Reconnection wakes this pump after the attachment becomes available.
         if (getAttachment() === null) continue;
+
+        // 2 — Each receiver confirms retention. Execution can finish independently.
         const started = revision;
         const exit = yield* Effect.exit(
           Effect.gen(function* () {
@@ -215,7 +232,8 @@ export const makeSessionCommandHandoff = <
             yield* delivery.drain();
           }),
         );
-        // Reset retires the entire delivery, including transport and envelope failures.
+
+        // 3 — A failed old delivery cannot fail the replacement session.
         if (!disposed && selectedEpoch !== epoch) continue;
         if (Exit.isFailure(exit)) {
           const failure = Cause.squash(exit.cause);
@@ -246,6 +264,8 @@ export const makeSessionCommandHandoff = <
             return yield* Effect.failCause(exit.cause);
           }
         }
+
+        // 4 — A commit during an await may have missed this pass's page selection.
         if (revision !== started && active()) {
           Deferred.doneUnsafe(waking, Effect.void);
         }

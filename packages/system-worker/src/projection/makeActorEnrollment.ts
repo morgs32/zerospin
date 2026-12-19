@@ -128,14 +128,26 @@ export function makeActorEnrollment<R>(props: {
   const name = 'initializeActorProjection';
   const progress = () => db.select().from(actorEnrollment).get();
 
+  /*
+   * Actor enrollment stages owner resources until a final page can establish
+   * the projection's first consistent view.
+   *
+   * 1. Read one page from the owner VersionRepo.
+   * 2. Recheck the cursor and apply the page atomically.
+   * 3. Confirm the local commit before using its checkpoint.
+   */
   const importPage = Effect.fn('ActorEnrollment.importPage')(function* (
     cursor: IResourceBranchCursor | null,
   ) {
+
+    // 1 — Fetch outside SQL. A partial import must remain invisible to snapshots.
     const models = yield* props.models;
     const owner = yield* props.ownerRepo;
     const page = yield* Effect.promise(() => owner.readPage(cursor)).pipe(
       Effect.flatMap(readRpcEnvelope),
     );
+
+    // 2 — Another attempt can advance or finish the import while this read waits.
     const checkpoint = yield* Effect.try({
       try: () =>
         db.transaction(tx => {
@@ -175,11 +187,23 @@ export function makeActorEnrollment<R>(props: {
         }),
       catch: classifyActorInstallError,
     });
+
+    // 3 — A lost remote reply can then resume from these durable resources.
     yield* Effect.promise(() => props.storage.sync());
     return checkpoint;
   });
 
+  /*
+   * Each recovery pass imports at most one page. The final checkpoint
+   * connects the Actor history and the owner subscription without a gap.
+   *
+   * 1. Resume from the page cursor or completed import.
+   * 2. Initialize Actor history and enroll for the owner suffix.
+   * 3. Persist readiness before notifying sockets.
+   */
   const initialize = Effect.fn('ActorEnrollment.initialize')(function* () {
+
+    // 1 — A committed final page lets a retry skip the entire import.
     const row = progress();
     if (row === undefined || row.ready || row.failureCode !== null) return;
     const cursor =
@@ -200,6 +224,8 @@ export function makeActorEnrollment<R>(props: {
           }
         : yield* importPage(cursor);
     if (checkpoint === null) return;
+
+    // 2 — Use the same inclusive position even if more commands have since arrived.
     const history = yield* props.actorChain;
     yield* Effect.promise(() => history.initializeCheckpoint(checkpoint)).pipe(
       Effect.flatMap(readRpcEnvelope),
@@ -214,6 +240,8 @@ export function makeActorEnrollment<R>(props: {
         checkpoint,
       }),
     ).pipe(Effect.flatMap(readRpcEnvelope));
+
+    // 3 — The separate notified flag keeps a lost notification retryable.
     db.update(actorEnrollment).set({ ready: true }).run();
     yield* Effect.promise(() => props.storage.sync());
   });

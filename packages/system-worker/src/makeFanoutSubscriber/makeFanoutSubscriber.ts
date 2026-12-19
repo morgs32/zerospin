@@ -63,19 +63,11 @@ export type IFanoutSubscriberCapability<
 };
 
 /**
- * One source-bound fanout capability. RPC methods live on the prototype;
- * `name` is an instance field (local only).
- */
-/*
- * Repo subscriber accessors bind one source and its durable local cursor.
- * Pulled and pushed pages use the same owner receive Effect. Catch-up fixes
- * its destination from the first page; subscription then enrolls that cursor.
+ * One subscriber binds its source and durable cursor for push and pull.
+ * The RPC prototype exposes receive, catchup and subscribe to that source.
  *
- * 1. Bind the source, receiver, and durable cursor reader.
- * 2. Catch up through one fixed destination without retaining an owner lock.
- * 3. Apply full pages before advancing the local cursor.
- * 4. Expose receive, catchup, and subscribe on the RPC prototype.
- * 5. Enroll only after catch-up succeeds.
+ * 1. Bind the receiver to its local runtime.
+ * 2. Expose the three entry points.
  */
 export const makeFanoutSubscriber = <
   NAME extends string,
@@ -111,10 +103,11 @@ export const makeFanoutSubscriber = <
   PAGE_ERROR,
   SUBSCRIBE_ERROR
 > => {
-  // 1 — one instance always addresses the same source queue and local cursor
+
+  // 1 — Capture the source and receiver once so a caller cannot redirect a page.
   const { name, receive, RpcTarget, managedRuntime, encodeRpcOutcome } = props;
 
-  // 4 — public methods are thin RPC boundaries over the bound owner operations
+  // 2 — Only prototype methods are remote. The name field stays local.
   class FanoutSubscriber extends RpcTarget {
     name: NAME;
 

@@ -19,7 +19,14 @@ export type ISessionGrantRequest = {
   | { grantId: string; freshOpen?: never }
 );
 
-/** Capture the grant before yielding to the addressed release. A stale answer cannot replace it. */
+/*
+ * AggregateChain owns the grant shared across releases. The addressed
+ * AggregateVersionRepo evaluates access against its own membership view.
+ *
+ * 1. Capture the current grant or its absence.
+ * 2. Ask the addressed release for the access timestamp.
+ * 3. Apply the decision only to the observed grant.
+ */
 export const getSessionGrant = Effect.fn('AggregateChain.getSessionGrant')(
   function* (props: {
     db: IDb;
@@ -28,17 +35,19 @@ export const getSessionGrant = Effect.fn('AggregateChain.getSessionGrant')(
   }) {
     const { db, key, request } = props;
     const { actorName, userId, aggregateVersion, grantId } = request;
+
+    // 1 — Only a fresh open can proceed without presenting the current ID.
     const expectedGrantId =
       readCurrentSessionGrantId(db, { actorName, userId }) ?? null;
     const freshOpen = request.freshOpen === true && grantId === undefined;
     if (!freshOpen && (!grantId || grantId !== expectedGrantId)) {
       return yield* makeZerospinError('session-access-revoked');
     }
+
+    // 2 — An unavailable check leaves the existing grant untouched for retry.
     const repo = yield* getAggregateVersionRepo({
       key: { ...key, aggregateVersion },
     });
-    // A rejected call supplies no access decision. Preserve its cause for diagnostics
-    // and leave the grant untouched so the same operation can retry.
     const envelope = yield* Effect.tryPromise({
       try: () => repo.checkSessionAccess({ actorName, userId }),
       catch: cause =>
@@ -48,6 +57,8 @@ export const getSessionGrant = Effect.fn('AggregateChain.getSessionGrant')(
         }),
     });
     const accessSince = yield* readRpcEnvelope(envelope);
+
+    // 3 — Commit any revocation before reporting it to the calling operation.
     const grant = yield* applySessionAccessTx(db, {
       actorName,
       userId,

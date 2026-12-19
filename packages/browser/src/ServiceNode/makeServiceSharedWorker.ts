@@ -169,6 +169,14 @@ export function makeServiceSharedWorker(props: {
       },
     };
 
+    /*
+     * A port reaches this Service host by routing key. Joining a Node
+     * requires independent proof for this attachment.
+     * 1. Verify the request and resolve the selected user's identity.
+     * 2. Join the current owner or wait for the previous one to close.
+     * 3. Wait for storage exclusion and recheck the selection.
+     * 4. Transfer the owner's reference to the published attachment.
+     */
     async function attach(
       input: typeof ServiceAttachmentSchema.Type,
       getAdmission: () => Promise<ICredentialsAdmission>,
@@ -176,6 +184,8 @@ export function makeServiceSharedWorker(props: {
       recoveryNotice?: (error: IZerospinErrorJson) => Promise<void>,
       journalBootstrap?: IServiceNodeUpgradeJournal,
     ) {
+
+      // 1 — Check the Service lock before asking this tab for credentials.
       assertServiceNodeRequest(execution.sessionDefinition, input.request);
       if (
         (await awaitConnectionStep(
@@ -201,6 +211,9 @@ export function makeServiceSharedWorker(props: {
         sessionKey(resolved.definition.identity),
         signal,
       );
+
+      // 2 — A login change can retire an owner even if the same user returns.
+      // Recheck discovery after every asynchronous close.
       let entry: IServiceIdentityOwner;
       while (true) {
         await awaitConnectionStep(
@@ -229,6 +242,8 @@ export function makeServiceSharedWorker(props: {
         signal,
         current.lifetime.signal,
       ]);
+
+      // 3 — A different worker build may still hold this identity's database.
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         await awaitConnectionStep(
@@ -252,6 +267,9 @@ export function makeServiceSharedWorker(props: {
           serviceSessionDiscovery.check(key, revision, !resolved.online),
           attachmentSignal,
         );
+
+        // 4 — makeServiceWorkerRuntime owns preparation and synchronization.
+        // A failed attachment must release the reference here instead.
         const attachResolved = (resolution: typeof resolved) =>
           BrowserRpc.run(
             current.runtime.attach(

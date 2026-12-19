@@ -14,7 +14,14 @@ import { admitFromServiceNodeTx } from './admitFromServiceNodeTx.js';
 import { classifyServiceAdmissionFailure } from './classifyServiceAdmissionFailure.js';
 import { readServiceNodeProducer } from './serviceNodePushIndex.js';
 
-/** Decode the complete ordinary envelope once, then recover or admit each occurrence atomically. */
+/**
+ * ServiceChain binds a Node push to producer progress. A successful reply
+ * lets the Node advance while executeCommandOutbox owns execution.
+ *
+ * 1. Validate the submitted page.
+ * 2. Resolve release admission for fresh positions.
+ * 3. Commit the page with recovery armed.
+ */
 export const admitFromServiceNode = makeFn('ServiceChain.admitFromServiceNode')(
   function* (props: {
     commands: readonly unknown[];
@@ -23,6 +30,8 @@ export const admitFromServiceNode = makeFn('ServiceChain.admitFromServiceNode')(
     key: { systemId: string; serviceName: string };
     admission: ReturnType<typeof makeChainReleaseWork>['admission'];
   }) {
+
+    // 1 — Validate every command against this Service before checking release grants.
     const { key, commands: inputCommands, db } = props;
 
     const commands = yield* Schema.decodeUnknownEffect(
@@ -46,6 +55,9 @@ export const admitFromServiceNode = makeFn('ServiceChain.admitFromServiceNode')(
     if (commands.length > 64) {
       return yield* makeZerospinError('service-admission-batch-too-large');
     }
+
+    // 2 — An earlier push in this batch can fill the next slot. A concurrent
+    // retry can also commit while release validation is in flight.
     const batchPositions = new Map<string, number>();
     const validated = [];
     for (const command of commands) {
@@ -77,6 +89,9 @@ export const admitFromServiceNode = makeFn('ServiceChain.admitFromServiceNode')(
       batchPositions.set(command.nodeId, command.pushIndex);
       validated.push({ command, registered });
     }
+
+    // 3 — The transaction rechecks producer progress so two callers cannot
+    // append the same push or acknowledge a gap.
     return yield* admitFromServiceNodeTx(db, validated).pipe(
       props.commitWithRecovery,
       Effect.catchCause(cause => classifyServiceAdmissionFailure(cause)),

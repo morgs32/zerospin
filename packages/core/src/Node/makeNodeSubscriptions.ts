@@ -35,7 +35,17 @@ export function makeNodeSubscriptions<VIEW, STATE>(source: {
     lease.ready.reject(reason);
     leases.delete(lease);
   }
+
+  /*
+   * Publish complete views to one subscriber independently of slower listeners.
+   * 1. Coalesce changes behind its current delivery.
+   * 2. Deliver state and capture a view for the same reset epoch.
+   * 3. Confirm readiness only for a delivery that survived retirement.
+   * 4. Retire a failed subscriber or schedule another capture.
+   */
   function schedule(lease: ILease<VIEW, STATE>) {
+
+    // 1 — Keep a wake set if the sender has already started a capture.
     if (closed || lease.closed || resetPause !== undefined) return;
     lease.wake = true;
     if (lease.sending) return;
@@ -44,6 +54,8 @@ export function makeNodeSubscriptions<VIEW, STATE>(source: {
       try {
         while (lease.wake && !lease.closed && resetPause === undefined) {
           lease.wake = false;
+
+          // 2 — Reset can run during either await. Discard a view captured across it.
           const epoch = lease.epoch;
           const state = await source.readState();
           if (
@@ -72,6 +84,8 @@ export function makeNodeSubscriptions<VIEW, STATE>(source: {
           ) {
             continue;
           }
+
+          // 3 — Retirement frees the sender even when the remote callback never returns.
           const delivered = await Promise.race([
             Promise.resolve().then(async () => {
               if (
@@ -91,6 +105,9 @@ export function makeNodeSubscriptions<VIEW, STATE>(source: {
           }
         }
       } catch (cause) {
+
+        // 4 — A reset owns the next publication while paused. Otherwise isolate
+        // this failure from the other subscribers.
         if (resetPause === undefined) retire(lease, cause);
       } finally {
         lease.sending = false;

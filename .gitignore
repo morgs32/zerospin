@@ -80,8 +80,7 @@ packages/devtools/src/**/*.d.ts.map
 # Sentry Config File
 .env.sentry-build-plugin
 
-# wiki local state and per-machine Obsidian configuration
-.llmwiki/state/
+# Per-machine Obsidian configuration
 .obsidian/
 
 # Scoped CLI entrypoints and configuration test workspaces

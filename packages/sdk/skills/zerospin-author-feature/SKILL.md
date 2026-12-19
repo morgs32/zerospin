@@ -139,10 +139,9 @@ the owner.
 
 ## Independent Agent releases
 
-An Agent release is its own session definition. Use `makeAggregateAgentRelease`
-or `makeServiceAgentRelease` from `@zerospin/sdk/browser`. Bind the exact owner
-with `aggregateName`/`aggregateVersion` or `serviceName`/`serviceVersion`; do not
-import the server-side owner declaration into a browser definition.
+An Agent runs on a backend Node. Use `makeAggregateAgentRelease` or
+`makeServiceAgentRelease` from `@zerospin/sdk`. Bind the exact owner with
+`aggregateName`/`aggregateVersion` or `serviceName`/`serviceVersion`.
 
 Declare `agentName`, `agentVersion`, `db`, `selections`
 and `contracts`. For each grant, import the canonical owner contract as a type,
@@ -174,13 +173,25 @@ const system = sdk.makeSystem({
 ```
 
 Replace the entry with a higher Agent version to change its behavior without a
-new owner release. Delete the entry to retire the Agent and abandon its
-outstanding deliveries.
+new owner release. The Node installs selected rows, checkpoint and wakes
+together, subscribes to later changes, then asks the owning Chain to activate
+that producer. Delete the entry to retire the Agent. Replacement and removal
+discard pending local work. A push already in flight can still reach the
+Chain before the switch. Persist obligations that must survive in owner models.
 
 Declare each Agent selection with `db.findMany(model, options?)` using the model registered on the query database. Each optional named entry in the sibling `wakeRules` map refers to one selection by name. Return an absolute millisecond deadline or null from `wakeAt({ row, db })`. Synchronous queries such as `db.query.purchaseItem.findMany({ where: { purchaseId: { eq: row.id } } }).sync()` read the confirmed selected view. A delta that changes a related row can change the anchor’s deadline. Equal deadlines preserve a consumed wake.
 
-The wake program receives `resourceId` and `at`. Use `yield* stageCommand(ref, payload)` to obtain the typed local result. Subsequent synchronous reads in the callback include that stage’s model changes. The Node commits wake consumption and frozen command deliveries together. Owner history confirms the command by ID, including when it produces an empty selected delta. Persist obligations in owner models when they must survive release replacement.
+The wake program receives `resourceId` and `at`. A cancellation can still be
+in transit when the alarm runs. Pass the occurrence identity and expected
+deadline to the command and check eligibility again at owner execution.
+Use `yield* stageCommand(ref, payload)` to obtain the typed local result.
+Later reads in the callback see that stage's model changes. A successful
+callback consumes the wake even if it stages nothing.
 
-See Shopping's `reservationsAgentV1.ts` for a complete authored example and
-[Agent execution](https://github.com/morgs32/zerospin/blob/main/wiki/architecture/server/AgentExecution.md) for
-runtime ownership, catch-up and recovery.
+The Node commits consumption, optimistic inputs and frozen deliveries
+together. Admission acknowledgement clears the delivery. A selected command
+carrying this installation's `pushIndex` clears the prediction, even on
+refusal or an empty delta. These signals can arrive in either order.
+
+See Shopping's [reservation Agent](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/agents/reservationsAgentV1.ts)
+and the [Agent initialization and delivery walkthrough](https://github.com/morgs32/zerospin/blob/main/docs/content/handbook/checkpointed-agent-initialization.md).

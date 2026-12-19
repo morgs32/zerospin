@@ -26,7 +26,14 @@ const RequestShape = Schema.Struct({
   ),
 });
 
-/** Open the named session after checking the authenticated Actor and session lock. */
+/*
+ * Only a fresh authorization can establish an Aggregate access grant.
+ * The returned capability keeps the verified identity and checked lock.
+ *
+ * 1. Match the request to the authenticated Actor.
+ * 2. Authorize the session on the addressed Aggregate release.
+ * 3. Obtain any required grant before issuing AggregateSessionApi.
+ */
 export const openSession = rpcMethod({
   name: 'AggregateAccessApi.openSession',
   schema: Schema.Struct({
@@ -48,6 +55,8 @@ export const openSession = rpcMethod({
   },
 })(
   function* (validated) {
+
+    // 1 — Expected claims detect a changed identity. They never supply the identity.
     const { sessionName, aggregateSessionLock, expectedClaims } = validated;
     const access = yield* Initialized;
     const { claims, actorName, actorVersion } = access;
@@ -70,6 +79,8 @@ export const openSession = rpcMethod({
         }),
       );
     }
+
+    // 2 — Keep the instance and release fixed while the Actor runs its policy.
     const { aggregateId } = claims;
     yield* requireDevelopmentSystemReady();
     const aggregateRepo = yield* (yield* AggregateVersionRepos).getRepo({
@@ -89,6 +100,8 @@ export const openSession = rpcMethod({
         claims,
       }),
     ).pipe(Effect.flatMap(envelope => readRpcEnvelope(envelope)));
+
+    // 3 — Resume can verify this ID but cannot recreate a revoked grant.
     const grantId = yield* readSessionGrant({
       systemId: getInstanceSystemId(),
       aggregateId,

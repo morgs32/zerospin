@@ -15,7 +15,13 @@ import {
 } from './resolveServiceAgentView.js';
 import { serviceAgentProjectionDbConfig } from './serviceAgentProjectionDbConfig.js';
 
-/** Capture one resource/checkpoint pair, then verify only its exact durably published private prefix. */
+/*
+ * ServiceAgentVersionRepo provides the starting view for a backend Node.
+ * The snapshot carries the selected checkpoint without Actor results.
+ *
+ * 1. Read the Agent selection at one committed Service position.
+ * 2. Publish and verify the captured checkpoint.
+ */
 export const captureServiceAgentSnapshot = Effect.fn(
   'ServiceAgentProjection.captureSnapshot',
 )(function* (props: {
@@ -25,6 +31,8 @@ export const captureServiceAgentSnapshot = Effect.fn(
 }) {
   const { key, db, publishThrough } = props;
   const { agent } = yield* resolveServiceAgentView(key);
+
+  // 1 — A concurrent delivery must not separate the resource read from the head.
   const captured = yield* makeTx('ServiceAgentProjection.captureSnapshotTx')(
     function* (tx: ITx) {
       const table = serviceAgentProjectionDbConfig.schema.materializationHead;
@@ -45,6 +53,8 @@ export const captureServiceAgentSnapshot = Effect.fn(
       };
     },
   )(db);
+
+  // 2 — Publication can move past this position before the Node subscribes.
   yield* publishThrough(captured.serviceIndex).pipe(
     Effect.mapError(error =>
       makeZerospinError({

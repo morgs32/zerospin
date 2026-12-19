@@ -136,12 +136,19 @@ export const preflightRepoStorage = Effect.fn(
   }
 });
 
-/** Recheck the source under the activation gate before writing the schema or ledger. */
+/**
+ * The activation gate rechecks the migration source after preflight. A constructor
+ * failure can discard unconfirmed storage writes even after a local transaction
+ * succeeds.
+ *
+ * 1. Read the installed prefix.
+ * 2. Provision an empty database.
+ * 3. Advance existing storage one step at a time.
+ */
 export const initializeMigratableSchema = Effect.fn(
   'MigratableDORepo.initializeSchema',
 )(function* <CONFIG extends IDbConfig>(props: IMigrationActivation<CONFIG>) {
   const { ctx, db } = props;
-  // Constructor failure discards unconfirmed writes, even after transactionSync.
   const confirmWrites = Effect.tryPromise({
     try: () => ctx.storage.sync(),
     catch: error =>
@@ -151,12 +158,21 @@ export const initializeMigratableSchema = Effect.fn(
         error,
       }),
   });
+
+  // 1 — An unstamped database with existing application objects must fail
+  // inspection rather than receive a fresh history.
   const { definition, history, installed } = yield* readMigrationSource(props);
+
+  // 2 — Install the current graph and its complete ledger together. Replaying old
+  // migrations here would apply changes twice.
   if (installed === null) {
     yield* provisionMigratableSchemaTx(db, { definition, history });
     yield* confirmWrites;
     return;
   }
+
+  // 3 — Confirm each SQL change and its stamp before starting the next step. After
+  // interruption the ledger identifies the durable prefix.
   const { applied, pending, installedDefinition } = installed;
   for (let index = 0; index < pending.length; index++) {
     const migration = pending[index]!;

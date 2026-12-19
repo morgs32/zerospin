@@ -5,7 +5,14 @@ import * as Queue from 'effect/Queue';
 
 import type { IFanoutSubscriber } from './makeFanoutQueueStorage.js';
 
-/** Complete one fixed source prefix, settling each recipient independently before reporting Causes. */
+/**
+ * Each source pass offers a fixed prefix to independent subscribers.
+ * Failures isolate one recipient for this pass and leave its cursor retryable.
+ *
+ * 1. Capture one delivery boundary.
+ * 2. Fill available slots with eligible subscribers.
+ * 3. Collect completions without cancelling siblings.
+ */
 export const runFanoutDeliveries = <IDENTITY, R>(props: {
   concurrency: number;
   readTip(): number;
@@ -30,10 +37,15 @@ export const runFanoutDeliveries = <IDENTITY, R>(props: {
       identity: IDENTITY;
       exit: Exit.Exit<void, unknown>;
     }>();
+
+    // 1 — New work arriving during the pass belongs to a later drain iteration.
     const boundary = readTip();
     let failure: Cause.Cause<unknown> | undefined;
     return yield* Effect.gen(function* () {
       for (;;) {
+
+        // 2 — Exclude failed and in-flight identities before limiting the query.
+        // Otherwise one blocked recipient can starve later subscribers.
         const excluded = new Set([...pending, ...failed]);
         const availableSlots = concurrency - pending.size;
         const subscribers =
@@ -49,6 +61,9 @@ export const runFanoutDeliveries = <IDENTITY, R>(props: {
             Effect.forkScoped,
           );
         }
+
+        // 3 — Keep each failure for the caller and let healthy recipients finish.
+        // The next pass will reconsider every pending identity.
         if (pending.size === 0) return failure;
         for (const completion of yield* Queue.takeAll(completions)) {
           pending.delete(completion.identity);

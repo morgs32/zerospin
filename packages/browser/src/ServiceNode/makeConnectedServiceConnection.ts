@@ -161,7 +161,18 @@ export function makeConnectedServiceConnection(props: {
     releaseWorker();
     return undefined;
   };
+
+  /*
+   * Bind this tab's Service replica to one live SharedWorker attachment.
+   * 1. Reserve a connection generation and retire stale callbacks.
+   * 2. Verify the executable before sharing credentials.
+   * 3. Attach with the tab's identity and journal reader.
+   * 4. Subscribe and install a current Node view before enabling handoff.
+   * 5. Classify startup errors only for the generation that still owns the tab.
+   */
   const open = (replacingHistory = false): Promise<void> => {
+
+    // 1 — Concurrent starts share the same open. A retired connection cannot publish.
     if (signedOut) return Promise.reject(makeZerospinError('node-signed-out'));
     if (namespaceLost) {
       return Promise.reject(makeZerospinError('node-connection-unavailable'));
@@ -264,6 +275,9 @@ export function makeConnectedServiceConnection(props: {
         retired = true;
         clearTimeout(startupTimeout);
       };
+
+      // 2 — The document lock tracks this port's lifetime. RPC readiness also
+      // has to identify the exact worker artifact and version.
       const acquired = await acquireWorkerPort({
         sharedWorkerUrl,
         name,
@@ -298,6 +312,8 @@ export function makeConnectedServiceConnection(props: {
       startup.complete('worker.validate');
       // The ready worker owns authentication and socket deadlines during attachment.
       clearTimeout(startupTimeout);
+
+      // 3 — Keep old journal entries with their original producer across a clean.
       recoveryCallback = new RpcStub(async (error: IZerospinErrorJson) => {
         if (disposed || signedOut || generation !== current || broken) {
           return;
@@ -360,6 +376,9 @@ export function makeConnectedServiceConnection(props: {
       }
       node = attached;
       attachingSharedWorker = false;
+
+      // 4 — Capture the delivery epoch across identity validation. Only a view
+      // for this login and the current generation can make the replica usable.
       const receive = new RpcStub({
         reset: async (options?: {
           preservePending?: boolean;
@@ -568,6 +587,8 @@ export function makeConnectedServiceConnection(props: {
         throw error;
       },
     );
+
+    // 5 — A late failure must never close a successor's port or withdraw its view.
     opening = work;
     void work
       .catch(error => {

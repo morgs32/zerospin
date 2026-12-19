@@ -95,11 +95,22 @@ export function makeLiveQuery<RESULT>(props: {
     }
   };
 
+  /*
+   * Share one SQLite subscription across readers of this live query.
+   * 1. Start observing commits before the first catch-up read.
+   * 2. Rerun once when a row predicate or physical table matches.
+   * 3. Release the listener when the last reader leaves.
+   */
   const subscribe = () => {
+
+    // 1 — A write can commit between the initial snapshot and React's effect.
     subscriptions += 1;
     if (subscriptions === 1 && !failed) {
       // Install before catch-up so reentrant committed writes are queued.
       detach = client.subscribeToTableChanges((tables, changes) => {
+
+        // 2 — A tracked table with an empty change set may have been rewritten
+        // without changing the visible rows during Node view installation.
         const { dependencies } = snapshot;
         if (changes && dependencies.matches(changes)) return runQuery();
         // Raw SQL readers or writes lack row detail. Keep SQLite's table fallback.
@@ -111,6 +122,8 @@ export function makeLiveQuery<RESULT>(props: {
       });
       runQuery();
     }
+
+    // 3 — A repeated cleanup must never detach another reader's subscription.
     let isSubscribed = true;
     return () => {
       if (!isSubscribed) return;

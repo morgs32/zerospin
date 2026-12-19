@@ -399,10 +399,21 @@ export class AggregateVersionChain extends makeMigratableDORepo(
     });
   }
 
+  /*
+   * AggregateVersionChain routes one publication across Archive ranges.
+   * The caller still owns the logical head after these writes.
+   *
+   * 1. Select the range for the next position.
+   * 2. Handle a definite capacity refusal.
+   * 3. Advance only after a successful write.
+   */
   #appendToArchives(fresh: readonly IEvaluatedAggregateCommand[]) {
     return Effect.gen({ self: this }, function* () {
       let remaining = fresh;
       while (remaining.length > 0) {
+
+        // 1 — A previous attempt may already have committed a successor route.
+        // Split at that boundary before sending the next batch.
         const first = remaining[0]!;
         const range = this.#archiveRange(first.aggregateIndex);
         const commands = remaining.filter(
@@ -423,6 +434,9 @@ export class AggregateVersionChain extends makeMigratableDORepo(
             onFailure: error => ({ _tag: 'Failure' as const, error }),
           }),
         );
+
+        // 2 — Only a valid full-Archive reply identifies a safe split. Persist
+        // the new route and retry the same offset in case the page spans it.
         if (
           result._tag === 'Failure' &&
           result.error.code === 'aggregate-version-archive-full'
@@ -458,6 +472,9 @@ export class AggregateVersionChain extends makeMigratableDORepo(
           });
           continue;
         }
+
+        // 3 — An uncertain reply leaves this batch eligible for exact redelivery.
+        // A new route here could give one position two physical owners.
         if (result._tag === 'Failure') return yield* Effect.fail(result.error);
         remaining = remaining.slice(commands.length);
       }
@@ -502,11 +519,22 @@ export class AggregateVersionChain extends makeMigratableDORepo(
     );
   }
 
+  /*
+   * AggregateVersionChain publishes a page to Actor and Agent subscribers
+   * only after AggregateVersionArchive holds the entire fresh suffix.
+   *
+   * 1. Validate the publication request.
+   * 2. Compare retries with immutable history.
+   * 3. Validate and persist the fresh suffix.
+   * 4. Expose the new head to subscribers.
+   */
   async appendEvaluatedCommands(props: {
     commands: readonly IEvaluatedAggregateCommand[];
   }): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {
+
+        // 1 — A new branch needs an inherited head before the first local append.
         const { commands } = yield* Schema.decodeUnknownEffect(
           Schema.Struct({
             commands: Schema.Array(
@@ -541,6 +569,9 @@ export class AggregateVersionChain extends makeMigratableDORepo(
             extra: { retryable: true },
           });
         }
+
+        // 2 — Serializing comparison with append keeps two overlapping retries
+        // from claiming different content for the next index.
         const head = this.#readHead()?.aggregateIndex ?? 0;
         let previousIndex = 0;
         for (const command of commands) {
@@ -559,6 +590,9 @@ export class AggregateVersionChain extends makeMigratableDORepo(
             }
           }
         }
+
+        // 3 — Validate the whole suffix before any Archive can commit part of it.
+        // A retry can encounter durable rows above the published head.
         const fresh = commands.filter(command => command.aggregateIndex > head);
         const last = fresh.at(-1);
         if (last === undefined) return;
@@ -568,6 +602,9 @@ export class AggregateVersionChain extends makeMigratableDORepo(
           aggregateRelease,
         });
         yield* this.#appendToArchives(fresh);
+
+        // 4 — Arm recovery before committing the head. Only this acknowledgement
+        // lets AggregateVersionRepo remove the pending page.
         const published = yield* Effect.sync(() =>
           this.db.transaction(tx =>
             tx

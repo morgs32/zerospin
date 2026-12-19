@@ -3,7 +3,7 @@
   "ignorePatterns": [
     "vendor/**",
     "vendor/effect/**",
-    "wiki/.obsidian/**",
+    "**/.obsidian/**",
     "**/package.json",
     "**/worker-configuration.d.ts",
     "examples/*/src/routeTree.gen.ts",

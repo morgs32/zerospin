@@ -127,7 +127,7 @@ Sessions address their exact registered release. If an older release lacks a
 new contract, replay advances with a local refusal and applies none of that
 command's operations. Before omitting a release, check predecessor references,
 historical contract lineage, exact consumer bindings and pending work.
-[Upgrade and retirement sequence](/handbook/versioning-and-deployment#add-and-validate-consider-promotion-or-retirement)
+[Upgrade and retirement sequence](/handbook/versioning-and-deployment#adopt-and-retire-a-release)
 
 Keep one version per declaration file. Import model and contract versions directly at their use sites. Avoid a convenience file that spreads every model and contract into every release: it hides ownership and broadens capabilities accidentally.
 
@@ -213,23 +213,12 @@ owner-local version identity. Receiving boundaries validate registry identities,
 model references, release bindings and grants. Historical metadata provides
 coverage; fresh commands still require the addressed release's exact grant.
 
-SystemRepo accepts or rejects the whole snapshot in one transaction. It verifies
-the supplied hash, compares immutable model, Contract, Actor, Agent and release facts with every retained snapshot,
-then retains the whole accepted `{ hash, spec }`. It compares facts present in
-the candidate with matching identities in earlier snapshots; it deliberately
-allows omissions. A different Service `canonical` selection changes the hash and may be
-accepted without changing immutable release facts. Earlier snapshots remain
-after release omission. This preserves immutable metadata comparisons; it does
-not restore omitted executable declarations or certify that the candidate can
-consume retained admitted commands. The hash identifies canonical portable content, excluding its
-own field; it does not fingerprint callback or executable adapter bodies.
-
-Child startup requires acceptance of its actual configured SystemSpec hash before
-local SQL. Session-ticket issuance checks SystemRepo's own executing hash after
-ordinary session validation. Neither path repeats structural comparisons, and
-replay adds no acceptance RPC. Payload decoding, adapter-output validation,
-recorded authority and exact-model operation checks remain. Acceptance does not
-prove that a system deployment was promoted or initialized successfully.
+SystemRepo retains the complete accepted snapshot and owner pins. It compares
+each supplied identity with prior snapshots, including releases omitted from
+an intervening deployment. The hash excludes its own field and executable
+callback bodies. An accepted snapshot proves declaration compatibility.
+Activation, initialization and successful replay each need their own checks.
+See [how the catalog commits](/handbook/system-runtime#what-the-catalog-commits).
 
 ## Supply backend dependencies
 

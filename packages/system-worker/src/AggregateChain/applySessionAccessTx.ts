@@ -71,8 +71,14 @@ export function hasCurrentSessionGrant(
   );
 }
 
-/** Compare the identity observed before the check, including absence. A denial
- * returns null so that removing the old grant commits before the caller refuses access. */
+/*
+ * Reconcile an asynchronous access check with the grant now in storage.
+ * A late answer must never revoke a newer uninterrupted period.
+ *
+ * 1. Reuse continuous access or reject a stale decision.
+ * 2. Invalidate a grant that ended.
+ * 3. Issue a new grant only for an authorized open.
+ */
 export const applySessionAccessTx = makeTx(
   'AggregateChain.applySessionAccessTx',
 )(function* (
@@ -84,9 +90,9 @@ export const applySessionAccessTx = makeTx(
   },
 ) {
   const { actorName, userId, expectedGrantId, freshOpen, accessSince } = props;
+
+  // 1 — Two concurrent fresh opens may share a grant for the same access period.
   const current = yield* readCurrentSessionGrant({ db: tx, actorName, userId });
-  // Concurrent fresh opens may reuse the same uninterrupted period without
-  // changing it. A capability or producer must also own this exact grant.
   const expected = (current?.grantId ?? null) === expectedGrantId;
   if (
     current &&
@@ -102,6 +108,8 @@ export const applySessionAccessTx = makeTx(
   ) {
     return yield* makeZerospinError('session-grant-unavailable');
   }
+
+  // 2 — Returning null commits the deletion. Failing this transaction would restore it.
   if (current) {
     tx.delete(aggregateChainDbConfig.schema.sessionGrants)
       .where(
@@ -114,6 +122,8 @@ export const applySessionAccessTx = makeTx(
   }
   if (!freshOpen || accessSince === null) return null;
 
+  // 3 — The finalized index sets a snapshot floor. A remote membership change
+  // can leave this index unchanged, so every new grant still needs a fresh ID.
   const progress = tx
     .select({
       finalizedThroughIndex:

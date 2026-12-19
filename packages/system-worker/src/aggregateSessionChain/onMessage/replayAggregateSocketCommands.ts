@@ -24,7 +24,15 @@ import { readNodeBrowserCommandPage } from '../getBrowserCommands/getBrowserComm
 import { validateNodeReplayPrefix } from '../getBrowserCommands/validateNodeReplay.js';
 import { readAggregateConnectionCapabilities } from '../readAggregateConnectionCapabilities.js';
 
-/** Replay immutable fixed segments asynchronously, then join live delivery in one synchronous turn. */
+/*
+ * Resume the Node's public and private Aggregate cursors. Replay owns the
+ * socket until it can join live broadcast without missing a publication.
+ *
+ * 1. Check the Node binding and retained checkpoint.
+ * 2. Prove private progress for this session.
+ * 3. Replay through one captured head at a time.
+ * 4. Recheck the grant and switch to live delivery.
+ */
 export const replayAggregateSocketCommands = makeFn(
   'AggregateSessionChain.replayAggregateSocketCommands',
 )(function* (props: {
@@ -57,6 +65,8 @@ export const replayAggregateSocketCommands = makeFn(
       });
     }
   };
+
+  // 1 — Resume cannot register a new protected producer or repair a stale snapshot.
   if (
     admission.issuedNodeId !== null &&
     admission.issuedNodeId !== resume.nodeId
@@ -172,6 +182,8 @@ export const replayAggregateSocketCommands = makeFn(
       afterPushIndex: outcomeIndex,
     });
   };
+
+  // 2 — Public progress may already include a command whose private result is missing.
   yield* validateNodeReplayPrefix({
     db,
     key,
@@ -182,6 +194,8 @@ export const replayAggregateSocketCommands = makeFn(
     throughAggregateIndex: history.readHead().aggregateIndex,
     definition,
   });
+
+  // 3 — Use a fixed bound for both cursors, then repeat if a new tail appeared.
   for (;;) {
     if (!active()) return;
     const boundary = history.readHead();
@@ -224,6 +238,8 @@ export const replayAggregateSocketCommands = makeFn(
       }
       yield* Effect.yieldNow;
     }
+
+    // 4 — Even an empty replay must check access before joining live delivery.
     yield* requireSessionGrant(grant);
     // No Archive RPC can interleave the final head check, completion frame and live marker.
     const live = yield* Effect.sync(() => {

@@ -21,7 +21,12 @@ import { readAggregateNodeIndexes } from './readAggregateNodeIndexes.ts';
 import { readAggregateNodeMetadata } from './readAggregateNodeMetadata.ts';
 import { readAggregateFinalCommand } from './readAggregateNodeRecord.ts';
 
-/** Retain one exact final command and advance selected resources and private producer progress atomically. */
+/*
+ * AggregateNode commits selected history and producer progress together.
+ * 1. Match private completion to the originating push.
+ * 2. Distinguish exact redelivery from conflicting history.
+ * 3. Append the final and advance only the covered checkpoints.
+ */
 export async function retainAggregateFinalTx(props: {
   db: SqliteRemoteDatabase;
   nodeTables?: IAggregateNodeTables;
@@ -56,6 +61,9 @@ export async function retainAggregateFinalTx(props: {
       code: 'node-execution-checkpoint-invalid',
     });
   }
+
+  // 1 — A connected final may be the first evidence of the Chain-assigned ID.
+  // Bind it in this transaction so replay can retire the right prediction.
   if (pushIndex !== undefined) {
     const [original] = await db
       .select()
@@ -75,6 +83,8 @@ export async function retainAggregateFinalTx(props: {
         .where(eq(aggregateNodeCommands.nodeIndex, original.nodeIndex));
     }
   }
+
+  // 2 — A duplicate must agree on the complete exposed command, including failure.
   const [retainedFinal] = await db
     .select()
     .from(aggregateNodeCommands)
@@ -102,6 +112,9 @@ export async function retainAggregateFinalTx(props: {
       extra: { expectedAggregateIndex: metadata.aggregateIndex + 1 },
     });
   }
+
+  // 3 — A historical final can close a private gap even when its resource
+  // changes are already present in a newer snapshot. Never reapply that delta.
   const indexes = await readAggregateNodeIndexes(db, nodeTables);
   const nodeIndex = indexes.nodeIndex + 1;
   if (

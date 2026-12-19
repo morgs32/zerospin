@@ -74,12 +74,24 @@ const initializeHostedAggregates = Effect.fn(
   );
 });
 
+/*
+ * SystemRepo establishes Service membership before asking any selected release to
+ * finish startup. Hosted Chains may already be running when their release list
+ * changes.
+ *
+ * 1. Select the affected Services.
+ * 2. Confirm Chain enrollment.
+ * 3. Wait for each required materialization.
+ */
 const initializeServices = Effect.fn('SystemRepo.initializeServices')(
   function* (
     systemId: string,
     system: ISystemSpec,
     hosted: IOwnerInitialization['hosted'],
   ) {
+
+    // 1 — Use the deployment's recorded work when present. An omitted Service can
+    // still require an empty membership update.
     const services =
       hosted?.services ??
       Object.values(
@@ -90,6 +102,9 @@ const initializeServices = Effect.fn('SystemRepo.initializeServices')(
           ),
         })),
       );
+
+    // 2 — A self-hosted Chain reads its static declaration at startup. Hosted
+    // replies must match both the attempt and its acceptance order.
     for (const { serviceName } of services) {
       const chain = yield* getServiceChain({ key: { systemId, serviceName } });
       if (!hosted) {
@@ -120,7 +135,9 @@ const initializeServices = Effect.fn('SystemRepo.initializeServices')(
         return yield* makeZerospinError('service-replay-enrollment-failed');
       }
     }
-    // Each startup captures its own finalized prefix. Later replay cannot extend this wait.
+
+    // 3 — Each startup captures its own finalized prefix. Later replay cannot
+    // extend this wait.
     for (const { serviceName, startupVersions } of services) {
       for (const serviceVersion of startupVersions) {
         const repo = yield* getServiceVersionRepo({
@@ -134,6 +151,15 @@ const initializeServices = Effect.fn('SystemRepo.initializeServices')(
   },
 );
 
+/*
+ * SystemRepo resumes initialization for an accepted deployment. A later deployment
+ * can replace the pending work while an owner RPC is in flight.
+ *
+ * 1. Read the current selection.
+ * 2. Initialize pending owners.
+ * 3. Reconcile Agent installations.
+ * 4. Clear only the covered request.
+ */
 export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
   function* (props: {
     systemId: string;
@@ -153,6 +179,9 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
       system: supplied,
       retryFailed = false,
     } = props;
+
+    // 1 — Require the same hash and, for a hosted attempt, the matching acceptance
+    // order before starting its work.
     const system = supplied ?? (yield* readInitializationSpec(db));
     yield* requireCurrentSystemSpec(db, system.hash);
     const pending = kv.get<IOwnerInitialization>(PENDING_OWNER_INITIALIZATION);
@@ -166,6 +195,9 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
       ) {
         return yield* makeZerospinError('system-spec-not-accepted');
       }
+
+      // 2 — Service startup can yield to a competing deployment. Recheck the
+      // pending record before visiting hosted Aggregate instances.
       if (hosted || !env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY) {
         yield* initializeServices(systemId, system, hosted);
       }
@@ -179,12 +211,18 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
       yield* requireCurrentSystemSpec(db, system.hash);
     }
     // Verified reuse can still retry an Agent that failed on a later Aggregate.
+
+    // 3 — Retire outgoing producers first. An unchanged deployment can still have
+    // a failed installation on a later Aggregate.
     const catalog = { db, system, systemId, kv, recoveryRegistry };
     yield* retireAgentProducers(catalog);
     const { failures, covered } = yield* initializeAgentNodes({
       ...catalog,
       retryFailed,
     });
+
+    // 4 — After the remote calls, a newer initialization request must keep its own
+    // recovery marker.
     yield* requireCurrentSystemSpec(db, system.hash);
     if (
       covered &&

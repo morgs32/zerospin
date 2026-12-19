@@ -39,10 +39,18 @@ export function makeNodeAuthentication<
   let controller: AbortController | undefined;
   let attempt: Promise<Verified> | undefined;
 
+  /*
+   * Reconnect an already bound Node using the providers of its live attachments.
+   * 1. Fix the expected identity and cancellation boundary for this round.
+   * 2. Race available providers with separate credential deadlines.
+   * 3. Accept the first current proof of the complete identity.
+   */
   const runAttempt = async (
     round: AbortController,
     started: number,
   ): Promise<Verified> => {
+
+    // 1 — A sign-out must cancel even a round still computing its key.
     const expected = await sessionKey(identity);
     if (round.signal.aborted) {
       throw makeZerospinError('node-authentication-cancelled');
@@ -87,6 +95,9 @@ export function makeNodeAuthentication<
           );
         }
       };
+
+      // 2 — Keep timed-out calls pending until they settle. Otherwise a frozen tab
+      // could accumulate a credential request on every retry.
       for (const [attachment, getAdmission] of providers) {
         const retained = pending.get(attachment);
         let response =
@@ -129,6 +140,9 @@ export function makeNodeAuthentication<
             if (pending.get(attachment) === entry) pending.delete(attachment);
           });
         }
+
+        // 3 — An attachment may leave while the verified identity is being hashed.
+        // Recheck both provider membership and generation after that wait.
         void response
           .then(async result => {
             if (settled || started !== generation) return;

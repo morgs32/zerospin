@@ -63,13 +63,4 @@ later refuses. Service authorization has owner query reads but no corresponding
 `executeCommand` capability; do not transfer the aggregate provisioning pattern
 to it.
 
-Source basis:
-`packages/core/src/identity/types.ts`,
-`packages/core/src/identity/actorClaimsSchema.ts`,
-`packages/core/src/declaration/validateModelVisibility.ts`,
-`packages/core/src/models/make/makeQueryDbVersion.ts`,
-`packages/core/src/contracts/validateAggregateCommand.ts`,
-`packages/core/src/contracts/validateServiceCommand.ts`,
-`packages/system-worker/src/AggregateVersionRepo/authorizeAggregateSession/authorizeAggregateSession.ts`,
-`packages/system-worker/src/ServiceVersionRepo/authorizeServiceSession/authorizeServiceSession.ts`,
-and `examples/shopping/src/zerospin/aggregates/user/actors/userActorV1.ts`.
+See the Handbook on [Actors and authorization](https://github.com/morgs32/zerospin/blob/main/docs/content/handbook/actors-and-authorization.md).

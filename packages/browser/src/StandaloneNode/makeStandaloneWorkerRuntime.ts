@@ -172,6 +172,14 @@ export function makeStandaloneWorkerRuntime(props: {
         ),
       );
     });
+
+  /*
+   * Serialize new attachments and resets for the Standalone storage partition.
+   * 1. Recompute the path and lock before joining the storage owner.
+   * 2. Open one execution runtime and validate retained history on first use.
+   * 3. Recheck an unreadable live document after fencing its clients.
+   * 4. Apply an explicit reset and bind the resulting producer.
+   */
   const attach = (
     request: typeof StandaloneAttachmentSchema.Type,
   ): Promise<IStandaloneSessionAttachment> => {
@@ -184,6 +192,8 @@ export function makeStandaloneWorkerRuntime(props: {
         if (cleanupFailures.length > 0) throw cleanupFailures[0];
       };
       assertCurrent();
+
+      // 1 — Two valid attachments can share a path without sharing all claims.
       const { sessionDefinition } = execution;
       if (sessionDefinition.sessionName !== request.sessionName) {
         throw makeZerospinError('standalone-session-definition-missing');
@@ -246,6 +256,9 @@ export function makeStandaloneWorkerRuntime(props: {
           resolvedThrough: 0,
         };
       };
+
+      // 2 — The same worker layer supplies authoritative execution and prediction.
+      // The tab's runtime cannot outlive its document.
       const replacedStorage = owner === undefined && request.reset === true;
       if (owner === undefined) {
         const appLayer =
@@ -410,6 +423,8 @@ export function makeStandaloneWorkerRuntime(props: {
           throw error;
         }
       }
+
+      // 3 — The opt-in discard path must preserve a document another client repaired.
       const currentOwner = owner;
       const readCurrent = async () => {
         await currentOwner.node.assertStandaloneRecoveryIdentity();
@@ -461,6 +476,8 @@ export function makeStandaloneWorkerRuntime(props: {
       ) {
         throw makeZerospinError('standalone-storage-identity-mismatch');
       }
+
+      // 4 — An existing owner needs peer acknowledgements before rotating nodeId.
       if (request.reset && !replacedStorage) {
         const release = await owner.node.prepareReset(lifetime.signal);
         try {

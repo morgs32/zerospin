@@ -57,8 +57,8 @@ const systemSpec = sdk.makeSystemSpec({ system });
 ```
 
 `makeSystemSpec` synchronously returns `ISystemSpec`, a type also exported from
-`@zerospin/sdk`. Projection reads the authored `releases` maps, Aggregate
-predecessors and each Service's `canonical` release key directly from the
+`@zerospin/sdk`. Projection reads the authored `releases` maps, and the
+Aggregate and Service predecessor declarations directly from the
 declarations.
 
 The portable shape stores full definitions in each owner's `modelVersions`,

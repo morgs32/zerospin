@@ -33,7 +33,15 @@ type IPrepareReplayPayload = (
   signal: AbortSignal,
 ) => Promise<IPreparedAggregateReplayPayload>;
 
-/** Restore retained release output; only a fresh parallel release evaluates history anew. */
+/**
+ * AggregateVersionRepo consumes finalized input for one release. A retained result
+ * must reproduce this release’s state even if the authored program has changed.
+ *
+ * 1. Check finalization and local progress.
+ * 2. Look for this release’s previous output.
+ * 3. Prepare fresh input outside the execution permit.
+ * 4. Restore or evaluate, then verify the committed identity.
+ */
 export const replayCommand = Effect.fn('AggregateVersionRepo.replayCommand')(
   function* (props: {
     db: IDb;
@@ -58,6 +66,9 @@ export const replayCommand = Effect.fn('AggregateVersionRepo.replayCommand')(
       source,
       prepareReplayPayload,
     } = props;
+
+    // 1 — A redelivery below the head must agree with a saved command. The
+    // head alone cannot prove that the input at this position matches.
     if (command.outcome === null) {
       return yield* makeZerospinError('aggregate-replay-command-pending');
     }
@@ -76,6 +87,9 @@ export const replayCommand = Effect.fn('AggregateVersionRepo.replayCommand')(
       });
       return;
     }
+
+    // 2 — The original release already committed before the Chain finalized
+    // the input. A missing original is a history gap.
     const retainedCommand = yield* findEvaluatedCommand({
       db,
       key,
@@ -99,6 +113,9 @@ export const replayCommand = Effect.fn('AggregateVersionRepo.replayCommand')(
       key: key.aggregateVersion,
       recordKind: 'listed versions',
     });
+
+    // 3 — Resolve missing source information or a down adapter before SQL.
+    // A revoked session or failed payload needs no authored program.
     let preparedReplayPayload: IPreparedAggregateReplayPayload | undefined;
     if (
       prepareReplayPayload !== undefined &&
@@ -161,6 +178,9 @@ export const replayCommand = Effect.fn('AggregateVersionRepo.replayCommand')(
       }
     }
     const context: Context.Context<unknown> = yield* Effect.context<unknown>();
+
+    // 4 — materializeCommandTx rechecks the head under the permit. If a
+    // concurrent delivery won, compare its retained output after release.
     const committed = yield* execution.withPermits(1)(
       materializeCommandTx(db, {
         row: command,

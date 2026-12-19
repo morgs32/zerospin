@@ -114,13 +114,24 @@ export function makeSessionLifecycle<APP_SERVICES, INFRASTRUCTURE>(props: {
       const lifetime = currentLifetime;
       return lifetime.runPromise(program, options);
     },
+
+    /*
+     * Select one runtime lifetime for this facade's initialization.
+     * 1. Reject duplicate requests or an already failed facade.
+     * 2. Reuse the current lifetime if it has not been disposed.
+     * 3. Otherwise wait for successful cleanup before starting a replacement.
+     */
     initialize(bootstrap: ISessionBootstrap<IServices>): Promise<void> {
+
+      // 1 — An earlier terminal error remains authoritative even during disposal.
       const state = store.getState();
       const failure = state.status === 'failed' ? state.failure : null;
       if (failure !== null) return Promise.reject(failure);
       if (pendingInitialization !== undefined) {
         throw makeZerospinError('session-already-mounted');
       }
+
+      // 2 — Lazy application execution may have acquired this lifetime already.
       if (!currentLifetime.signal.aborted) {
         const lifetime = currentLifetime;
         const admitted = lifetime.initialize(bootstrap);
@@ -135,6 +146,7 @@ export function makeSessionLifecycle<APP_SERVICES, INFRASTRUCTURE>(props: {
         return admitted;
       }
 
+      // 3 — Disposal can cancel the queued start while preceding.closed is pending.
       const initialization = Promise.withResolvers<void>();
       void initialization.promise.catch(() => undefined);
       pendingInitialization = initialization;

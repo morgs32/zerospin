@@ -271,12 +271,9 @@ export class AggregateChain
   }
 
   /**
-   * Fanout: AggregateChain → AggregateVersionRepo.
-   *
-   * WHO: replaySubscribers whose aggregate release is currently authored.
-   * LOG: the contiguous finalized command prefix in aggregateIndex order.
-   * DELIVER: VAR subscriber.receive(delivery); acknowledgement follows its durable commit.
-   * ENROLL: Activation pins each branch's compaction floor and fixes each rebuild's replay watermark.
+   * Deliver finalized input to listed AggregateVersionRepos after each
+   * release’s initialization prefix. Branches finish importing before
+   * live delivery. Acknowledgement requires durable publication.
    */
   readonly #replayCommandsFanout: IFanoutQueue<
     'replayCommandsFanout',
@@ -349,6 +346,8 @@ export class AggregateChain
     return this.#replayCommandsFanout;
   }
 
+  // Keep the admitted row until recordOriginalCommandOutcomeTx stores its
+  // outcome. Advancing on dispatch would expose unfinished inputs to replay.
   readonly #finalizeCommandOutbox: IWorkerOutboxQueue<
     'finalizeCommandOutbox',
     IAdmittedAggregateCommand,
@@ -638,12 +637,22 @@ export class AggregateChain
     );
   }
 
-  /** Complete the named predecessor's publication through the enrolled watermark. */
+  /*
+   * AggregateChain prepares the named predecessor’s history for a rebuild.
+   * The child must consume exactly the prefix reserved at enrollment.
+   *
+   * 1. Finalize admitted originals through the recorded position.
+   * 2. Check the predecessor’s published head.
+   * 3. Ask the predecessor to publish any missing prefix.
+   */
   async catchupAggregatePredecessor(props: {
     aggregateVersion: number;
   }): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
+
+        // 1 — The watermark can include commands still awaiting execution. A
+        // later admission cannot extend this bounded wait.
         const point = yield* readAggregatePredecessor(
           this.db,
           this.key.aggregateName,
@@ -667,6 +676,9 @@ export class AggregateChain
               ),
           }),
         );
+
+        // 2 — A head-only read can satisfy a retry without activating the
+        // predecessor or requesting another page of resources.
         const key = { ...this.key, aggregateVersion: point.aggregateVersion };
         const history = yield* getAggregateVersionChain({ key });
         const publishedThrough = () =>
@@ -677,6 +689,9 @@ export class AggregateChain
             Effect.map(page => page.lastIndex),
           );
         if ((yield* publishedThrough()) >= point.aggregateIndex) return;
+
+        // 3 — A cold activation may fail after publishing enough for this child.
+        // Check coverage again before propagating its later failure.
         const catchup = yield* getAggregateVersionRepo({ key }).pipe(
           Effect.flatMap(repo =>
             Effect.promise(async () => {
@@ -689,7 +704,6 @@ export class AggregateChain
           Effect.flatMap(readRpcEnvelope),
           Effect.exit,
         );
-        // A cold predecessor can publish the prefix before a later replay fails.
         if (
           Exit.isFailure(catchup) &&
           (yield* publishedThrough()) < point.aggregateIndex

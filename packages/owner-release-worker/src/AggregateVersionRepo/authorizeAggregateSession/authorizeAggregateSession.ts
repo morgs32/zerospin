@@ -102,7 +102,8 @@ export const authorizeAggregateSession = Effect.fn(
     }
   }
 
-  // 3 — custom and default authorizers share the same invocation
+  // 3 — Provisioning must reenter AggregateChain outside an execution transaction.
+  // A later refusal here cannot undo an already committed creation command.
   const context = yield* Effect.context<unknown>();
   const admissionBackpressure = new Set<unknown>();
   yield* Effect.suspend(() =>

@@ -60,7 +60,7 @@ replacement, and clean up that temporary output. This detects observed concurren
 changes; it does not lock editors or guarantee exclusion against concurrent writes.
 
 No application configuration, credentials, runtime, storage, or network service
-is loaded. The command does not change canonical selections or release
+is loaded. The command does not change predecessor declarations or release
 registrations, install hooks, or configure Intent, Nx, or Graft. Keep Intent's
 skill discovery/loading guidance alongside this literal rule block.
 
@@ -216,7 +216,7 @@ environment intentionally.
 | Wrangler/Cloudflare authentication                            | Uploads and traffic changes from the laptop                                |
 | Browser publishable key and API URL                           | Separate frontend connection configuration, not a secret-key replacement   |
 
-For self-hosted Cloudflare deployments, the CLI loads the authored config and deploys a private Worker for each newly registered Aggregate or Service release. It stages a version of the stable Worker with the new service bindings and carries forward earlier release bindings from the serving version. Before promotion it checks that the stable candidate retains the Aggregate and Service Chain namespace IDs and can call each new release Worker through its own binding. The probe verifies the System, owner release, and deployed Worker version.
+For self-hosted Cloudflare deployments, the CLI loads the authored config and deploys a private Worker for each newly registered Aggregate or Service release. It stages a version of the stable Worker with the new service bindings and carries forward earlier release bindings from the serving version. It verifies the promoted candidate’s namespace identities and calls each new release Worker through its own binding before accepting the SystemSpec. The probe verifies the System, owner release, and deployed Worker version.
 
 On a fresh installation the CLI first creates the stable Worker and Chain
 namespaces with ingress closed. After promotion it checks the executing

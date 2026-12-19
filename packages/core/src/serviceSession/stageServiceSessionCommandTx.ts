@@ -17,7 +17,12 @@ import type {
   IServiceSessionDrizzleDb,
 } from './types.ts';
 
-/** Append local staging and its optimism atomically without replaying prior pending commands. */
+/*
+ * Stage one Service command against the replica's current optimistic graph.
+ * 1. Allocate a local position and run the program in one transaction.
+ * 2. Retain the result and inverse operations with the model changes.
+ * 3. Offer the committed original to the page journal.
+ */
 export const stageServiceSessionCommandTx = Effect.fn(
   'stageServiceSessionCommandTx',
 )(function* <CONTRACT extends IServiceContractRelease>(props: {
@@ -38,6 +43,8 @@ export const stageServiceSessionCommandTx = Effect.fn(
     sessionId,
     onCommandStaged,
   } = props;
+
+  // 1 — A refused evaluation rolls back the session counter too.
   const staged = yield* makeTx('retainServiceSessionCommand')(function* (
     tx: ITx,
   ) {
@@ -61,6 +68,8 @@ export const stageServiceSessionCommandTx = Effect.fn(
       nodeIndex: null,
       pushIndex: null,
     };
+
+    // 2 — The bound Service identity supplies the claims on handoff and replay.
     tx.insert(commands)
       .values(
         yield* serviceSessionRepoDbConfig.tables.commands
@@ -93,6 +102,8 @@ export const stageServiceSessionCommandTx = Effect.fn(
       .run();
     return { command, result };
   })(db);
+
+  // 3 — The SQL outbox can still deliver if the journal write fails.
   try {
     onCommandStaged?.(staged.command);
   } catch (cause) {

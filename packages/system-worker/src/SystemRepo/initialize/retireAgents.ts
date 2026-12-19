@@ -99,6 +99,14 @@ export function hasPendingAgentSubscriptionCleanup(
   );
 }
 
+/*
+ * An Agent removal must block late pushes even if its Node never wakes.
+ * SystemRepo obtains that guarantee from each root Chain.
+ *
+ * 1. Find the highest version to retire at each address.
+ * 2. Close admission through that version.
+ * 3. Allow cleanup of the old subscriptions.
+ */
 export const retireAgentProducers = Effect.fn(
   'SystemRepo.retireAgentProducers',
 )(function* (props: {
@@ -109,8 +117,8 @@ export const retireAgentProducers = Effect.fn(
   recoveryRegistry: Pick<IRecoveryRegistry, 'commitWithRecovery'>;
 }) {
   const { db, systemId, kv, system, recoveryRegistry } = props;
-  // Removing a stalled replacement fences it and its predecessor in one Chain transaction.
-  // Keep an unacknowledged removal even if a later catalog re-adds the Agent.
+
+  // 1 — A later catalog can re-add the Agent before the removal is acknowledged.
   const removals = new Map<string, IAgentInstallation>();
   const pending = [
     ...db
@@ -135,6 +143,8 @@ export const retireAgentProducers = Effect.fn(
       removals.set(key, row);
     }
   }
+
+  // 2 — Retiring a stalled replacement also blocks its predecessor.
   for (const row of removals.values()) {
     const { agentName, agentVersion } = row;
     const chain =
@@ -152,6 +162,8 @@ export const retireAgentProducers = Effect.fn(
     yield* Effect.promise(() =>
       chain.retireAgentVersion({ agentName, agentVersion }),
     ).pipe(Effect.flatMap(readRpcEnvelope));
+
+    // 3 — A lost reply retries retirement. Preserve any newer removal.
     yield* Effect.sync(() =>
       db.transaction(tx =>
         acknowledgeAgentRetirements(tx, row, agentVersion, kv),
@@ -160,6 +172,10 @@ export const retireAgentProducers = Effect.fn(
   }
 });
 
+/*
+ * Once admission closes, release each exact owner VersionChain cursor.
+ * A failure leaves that row for recovery without delaying other removals.
+ */
 export const retireAgentSubscriptions = Effect.fn(
   'SystemRepo.retireAgentSubscriptions',
 )(function* (db: IDb<typeof systemRepoDbConfig>, systemId: string) {

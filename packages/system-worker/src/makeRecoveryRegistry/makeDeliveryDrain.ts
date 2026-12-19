@@ -7,7 +7,14 @@ import type { IWorkerInvocationRunner } from '../runWorkerInvocation/runWorkerIn
 
 import type { IRecoveryRegistry } from './makeRecoveryRegistry.js';
 
-/** A caller owns only its prefix wait. The Repo owns the single delivery attempt. */
+/**
+ * Explicit waits and the Repo alarm share one active drain. Cancelling a
+ * caller releases its wait without interrupting durable delivery.
+ *
+ * 1. Track callers by their requested prefix.
+ * 2. Prioritize the earliest requested boundary.
+ * 3. Register recovery and join callers to the drain.
+ */
 export function makeDeliveryDrain<E, R>(props: {
   name: string;
   recoveryRegistry: IRecoveryRegistry;
@@ -30,6 +37,9 @@ export function makeDeliveryDrain<E, R>(props: {
     pending,
     deliver,
   } = props;
+
+  // 1 — A later row may still be pending when a smaller wait is satisfied.
+  // Recheck durable coverage after each acknowledgement.
   const waiters = new Map<
     (result: Effect.Effect<void, E>) => void,
     number | undefined
@@ -52,6 +62,9 @@ export function makeDeliveryDrain<E, R>(props: {
     for (const resume of waiters.keys()) resume(Effect.failCause(cause));
     waiters.clear();
   };
+
+  // 2 — Recompute after every pass so a short wait need not follow the tip.
+  // Only the running drain owns the delivery attempt.
   const run = Effect.gen(function* () {
     while (pending()) {
       let first: number | undefined;
@@ -85,6 +98,8 @@ export function makeDeliveryDrain<E, R>(props: {
     background?.(settled);
   }
 
+  // 3 — A live attempt still needs an alarm if this instance disappears.
+  // Check coverage before returning a cached failure during cooldown.
   recoveryRegistry.registerDrain(name, () => live || pending(), start);
 
   return (throughIndex?: number) =>

@@ -82,17 +82,35 @@ export function makeSystem<
     } & Record<Exclude<keyof SERVICES[N], keyof IServiceRegistryEntry>, never>;
   };
 }): ISystem<AGGREGATES, SERVICES, SYSTEM_NAME>;
+/*
+ * makeSystem validates the executable graph before makeSystemSpec projects portable
+ * facts. A failed composition must leave the author's contract lineage open for
+ * correction.
+ *
+ * 1. Resolve declarations and release identities.
+ * 2. Check operations, grants and dependencies.
+ * 3. Finalize both families' contract lineages.
+ */
 export function makeSystem(props: unknown): ISystem {
+
+  // 1 — Validate owner registries first so version checks use the declarations
+  // reachable from this System.
   const system = decodeSystemProps(props);
   validateDeclarationMetadata(system);
   validateReleaseRegistries(system);
   validateAggregateContractVersions(system);
   validateServiceContractVersions(system);
+
+  // 2 — A valid version in isolation can still refer to an unregistered command,
+  // read method or model in this composition.
   validateCommandOperations(system);
   validatePinnedApiReads(system);
   validateActorVersions(system);
   validateServiceModelOwnership(system);
   validateAgentReleases(system);
+
+  // 3 — Complete all checks before sealing any lineage. A later upgrade would
+  // change the codecs reachable from an already composed System.
   mapValues(system.aggregates, releases =>
     mapValues(releases.releases, release =>
       mapValues(release.contracts, finalizeContractLineage),

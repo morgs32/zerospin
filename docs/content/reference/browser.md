@@ -99,7 +99,9 @@ Aggregate, service, and standalone session definitions can compose explicit decl
 
 Concrete aggregate, service and standalone constructors receive a pure session definition, an application layer and a bundler SharedWorker URL as separate props. The application worker registers that same pure session definition with its independent execution layer and SQLite WASM asset. Each connected or standalone constructor requires `sharedWorkerUrl`: the `?sharedworker&url` import.
 
-Connected initialization opens the SharedWorker before authenticated identity discovery. The SharedWorker validates the request against its registered declaration, authenticates each attachment independently, and selects its Node database using the full claims returned with the WebSocket ticket. A new Node connection waits for actor readiness on that socket. A fresh Node installs its selected snapshot and resumes on the same socket. A retained Node resumes from its existing checkpoint with its producer and pending commands intact. Connected routing names the module SharedWorker from the complete declaration/backend request, plus the requested aggregate ID for Aggregate sessions. Its authenticated database identity remains separate from that routing name: connected storage and discovery use the complete `sessionKey`, independently of the compiled SharedWorker version. Executable artifact/version checks remain exact. Standalone keeps its existing authored storage partition.
+A connected worker verifies every attachment separately before selecting the Node.
+[Session hosts and storage](/handbook/session-hosts#open-a-connected-browser-session)
+explains identity, database ownership and resuming a saved checkpoint.
 
 Backend API URL and publishable key come from the browser Layer; publishable keys use `Redacted.make(value)`. Secret keys belong on the server.
 
@@ -410,18 +412,17 @@ A pending offline move stays visible once. If the Node lacks a suitable source,
 it keeps the commands and asks for an authenticated snapshot on reconnect.
 
 The command-storage format changes when its durable representation changes.
-The Node verifies the actual command schema and the immutable migration ledger.
-It recognizes both Aggregate formats shipped as SQLite version 24. An outstanding
-predecessor or upload requirement that the current runtime cannot execute blocks
-adoption and leaves the original intact. Unknown formats and changed authored
-bindings also preserve the previous queue. Each meaning-preserving SQL change commits locally
-with its ledger entry, including when pending work is offline or explicitly
-paused. The same original is eligible for delivery on reconnect when pushing
-is enabled. Framework authors edit the current Drizzle tables and append
+The Node verifies the command schema and immutable migration ledger.
+An unsupported earlier format, a newer format or an inconsistent migration
+record blocks opening the database. A changed authored binding selects its
+own storage. Each supported SQL step must preserve the original command and
+any outstanding prerequisites. It commits with its ledger entry even when
+pending work is offline or paused. Delivery resumes from saved progress when
+pushing is enabled. Framework authors edit the current Drizzle tables and append
 `{ id, name, sql }` to the family’s `aggregateNodeDatabase` or
 `serviceNodeDatabase` declaration. Existing applications use the same worker entry.
 
-Discovery uses `zerospin:aggregate:discovery` or `zerospin:service:discovery`.
+Discovery uses the `zerospin:connected-user` IndexedDB database.
 The original SQLite file is scoped by the exact authenticated session key.
 On local development endpoints, the authenticated ticket identifies the
 accepted System history. An ordinary restart reuses the same file and producer.
@@ -429,8 +430,9 @@ When `zerospin dev --clean` explicitly replaced a previously verified history,
 discovery selects a separate SQLite namespace before opening the old file. While
 the CLI is starting, the browser retries ticket issuance until the local
 System accepts its spec. The new producer starts from the fresh authenticated
-baseline. Old files and tab journals remain associated with their original history. Missing proof or a missing
-producer preserves that work and reports the failure.
+baseline. Old files and tab journals remain associated with their original
+history. If proof or a producer is missing, discovery preserves that work and
+reports the failure.
 
 Distinct runtimes contend for one lease per binding. An attachment that times
 out reports `node-storage-owner-busy`. After the other owner releases the lease,
@@ -439,6 +441,11 @@ remain a separate, explicit cutover. Standalone and Native sessions have their
 own storage lifecycles.
 
 ## Lifecycle and failure reporting
+
+Session telemetry collection is synchronous. The store coalesces snapshot
+publication into a microtask. `flushOwn()` drains produced records synchronously
+and `flush()` returns and clears the complete buffer. A pending publication reads
+the latest buffer, so a flush cannot resurrect records.
 
 The same store publishes `status` and `failure: IZerospinError | null`:
 

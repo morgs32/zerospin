@@ -18,7 +18,16 @@ const TicketParamsSchema = Schema.Struct({
   ticket: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{43}$/u)),
 });
 
-/** Validate one socket route, spend its matching-family admission, then forward the retained owner. */
+/**
+ * SystemRepo exchanges a one-use ticket for a socket to the authorized Actor
+ * VersionChain. The route selects the session family. The saved admission supplies
+ * the identity.
+ *
+ * 1. Validate the upgrade before touching storage.
+ * 2. Consume one matching admission.
+ * 3. Recheck protected Aggregate access.
+ * 4. Route the upgrade through forwardSessionSocket.
+ */
 export const handleFetch = Effect.fn('SystemRepo.handleFetch', { root: true })(
   function* (props: {
     request: Request;
@@ -27,6 +36,9 @@ export const handleFetch = Effect.fn('SystemRepo.handleFetch', { root: true })(
     env: Cloudflare.Env;
   }) {
     const { request, db, systemId } = props;
+
+    // 1 — Reject a malformed route or repeated ticket parameter before it can
+    // spend a valid admission.
     const url = new URL(request.url);
     if (
       request.method !== 'GET' ||
@@ -53,6 +65,9 @@ export const handleFetch = Effect.fn('SystemRepo.handleFetch', { root: true })(
         { status: 400 },
       );
     }
+
+    // 2 — A later failure requires a fresh ticket, even if the Actor VersionChain
+    // never received this request.
     const admission = yield* consumeSessionWebSocketTicket({
       db,
       ticket: params.success.ticket,
@@ -74,6 +89,9 @@ export const handleFetch = Effect.fn('SystemRepo.handleFetch', { root: true })(
         { status: invalid ? 401 : (admission.failure.status ?? 500) },
       );
     }
+
+    // 3 — The user can lose access between issuance and the upgrade. A failed
+    // grant lookup cannot authorize forwarding.
     const spent = admission.success;
     if (spent.kind === 'aggregateActor' && spent.grantId !== undefined) {
       const allowed = yield* requireSessionGrant({
@@ -91,6 +109,9 @@ export const handleFetch = Effect.fn('SystemRepo.handleFetch', { root: true })(
         );
       }
     }
+
+    // 4 — The forwarding step rebuilds the private headers from the stored
+    // admission.
     return yield* forwardSessionSocket({
       request,
       systemId,

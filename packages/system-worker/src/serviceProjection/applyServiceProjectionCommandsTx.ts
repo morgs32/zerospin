@@ -24,7 +24,15 @@ export type IServiceSelectedPublication = {
   delta: ReturnType<typeof makeSelectedResourceDelta>;
 };
 
-/** Apply complete Service execution in order; each view supplies only selection and private-publication ownership. */
+/*
+ * Service Actor and Agent projections share the evaluated operation order.
+ * Each supplies the selection and the private progress to store with its delta.
+ *
+ * 1. Check capacity before modifying resources.
+ * 2. Verify the next Service position and apply recorded operations.
+ * 3. Compare the selected graphs and freeze the publication.
+ * 4. Advance the checkpoint and comparison baseline.
+ */
 export function applyServiceProjectionCommandsTx<E, R>(
   tx: ITx,
   props: {
@@ -50,6 +58,8 @@ export function applyServiceProjectionCommandsTx<E, R>(
       .where(eq(materializationHead.singletonId, 1))
       .get();
     let cursor = head?.serviceIndex ?? 0;
+
+    // 1 — A repeat needs no publication slot. Each new position needs one.
     const freshCount = new Set(
       rows
         .filter(row => row.serviceIndex > cursor)
@@ -74,6 +84,8 @@ export function applyServiceProjectionCommandsTx<E, R>(
       head?.dispositionChainHash ?? genesisDispositionChainHash();
     let graph = yield* readResources();
     tx.run(sql.raw('PRAGMA defer_foreign_keys = ON;'));
+
+    // 2 — Preparation preserves model order while leaving outgoing work to the owner.
     for (const input of rows) {
       const { command, operations } = yield* prepareServiceProjectionOccurrence(
         {
@@ -105,6 +117,8 @@ export function applyServiceProjectionCommandsTx<E, R>(
           appliedAt,
         });
       }
+
+      // 3 — A changed relation can expose untouched rows. Compare the full selection.
       const nextGraph = yield* readResources();
       const identities = new Set(
         nextGraph.map(resource => `${resource.modelName}\0${resource.id}`),
@@ -125,6 +139,8 @@ export function applyServiceProjectionCommandsTx<E, R>(
         },
         command,
       );
+
+      // 4 — The checkpoint must never skip an unsaved publication after recovery.
       tx.insert(materializationHead)
         .values({
           singletonId: 1,

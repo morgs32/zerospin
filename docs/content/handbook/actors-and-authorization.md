@@ -32,6 +32,13 @@ const session = await authenticatedActor.openSession({
 
 Opening the session checks the session definition against the running Aggregate release and invokes the Actor's `authorize` policy. If the Actor declares `sessionAccess`, the session also needs a current grant for the verified user.
 
+For a Service, `ServiceAccessApi.authorize` passes the session lock, session
+name and verified claims to `ServiceVersionRepo.authorizeServiceSession`.
+Both families check the Actor name and version against the authenticated
+selection. The resulting session capability carries only the admitted
+model and contract selections. A supplied `expectedClaims` checks that the
+identity still matches. It cannot replace the verified claims.
+
 Tic-Tac-Toe authenticates a guest token and restricts the requested game to its creator. A new game has a fresh address and the same guest user.
 
 Connected browser Actors require credential verification. Standalone sessions use local claims.
@@ -100,10 +107,46 @@ verified `userId` explicitly. Each call reads through the Organization's
 latest finalized command captured for that read. Pending commands can
 still be awaiting execution.
 
-Zerospin can reuse a local decision until a matching row changes or the
-cache is evicted. A check that executes a remote read runs again at the next
-protected operation. Let an unavailable read fail. Returning `null` on an
-outage would revoke the grant.
+Before reusing a local decision, `AggregateVersionRepo` catches up through
+the finalized position it captured. It tracks which local rows could
+affect the check, including rows that could start matching a query. A
+matching change or eviction discards the cached answer, including a denial.
+A check that executes a remote read runs again at the next protected
+operation because local changes cannot reveal a change in the Organization.
+Let an unavailable read fail. Returning `null` on an outage would revoke
+the grant.
+
+### How the grant survives reconnects
+
+`AggregateChain` keeps at most one grant per Actor name and verified
+`userId` in this Aggregate instance. Three values answer different questions.
+
+| Value | What it establishes |
+| --- | --- |
+| `accessSince` | The application's start time for this uninterrupted period of membership. |
+| `grantId` | The identity of the grant the session and Node must present. |
+| `startedAt` | The server-side minimum `aggregateIndex` for a snapshot or replay cursor. |
+
+1. After `AggregateVersionRepo.authorizeAggregateSession` succeeds,
+   `AggregateAccessApi.openSession` calls `readSessionGrant` for a protected
+   Actor. Only a fresh open can create a grant.
+2. `AggregateChain.getSessionGrant` remembers the current ID or its absence
+   before it asks the addressed release to check access.
+   `applySessionAccessTx` checks that ID again. A late denial cannot delete a
+   newer grant. An unchanged timestamp keeps the same grant across releases.
+3. On creation the Chain copies `commandProgress.finalizedThroughIndex` into
+   `startedAt`. Two grants can share that floor if only the Organization
+   changed. The new ID still invalidates the previous Node.
+4. `AggregateSessionApi.getSnapshot` checks the published snapshot against
+   the grant before returning it. A matching `expectedGrantId` and a Node ID
+   allow a new producer binding. Omitting the expected grant requires an
+   existing binding for that Node. A snapshot without a Node establishes
+   no producer authority. Resume can only reuse a binding.
+
+A cursor below the floor yields `session-grant-snapshot-required`. The client
+gets the grant ID and the snapshot's actual index. See
+[selected views and session delivery](/handbook/selected-views) for how
+the projection proves that position and the Node's private progress.
 
 ### Handle revocation and outages
 

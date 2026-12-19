@@ -44,7 +44,13 @@ function isNonBusinessCause<E>(cause: Cause.Cause<E>): boolean {
   );
 }
 
-/** Execute under the Node's existing transaction; retain only codec-declared business failures as data. */
+/*
+ * Evaluate the original inside AggregateNode.executeNext's transaction.
+ * 1. Resolve the command against the bound Standalone definition.
+ * 2. Apply the program under a savepoint and read back affected rows.
+ * 3. Undo writes on refusal and classify the error.
+ * 4. Return the selected final for the Node to retain.
+ */
 export const executeStandaloneCommand = makeFn(
   'StandaloneNode.executeStandaloneCommand',
 )(function* (props: {
@@ -69,6 +75,9 @@ export const executeStandaloneCommand = makeFn(
     command,
     checkpoint,
   } = props;
+
+  // 1 — The recovering attachment can have different incidental claims.
+  // Only the original claims describe the invocation.
   if (command.aggregateId !== aggregateId) {
     return yield* makeZerospinError('aggregate-command-scope-mismatch');
   }
@@ -87,6 +96,8 @@ export const executeStandaloneCommand = makeFn(
     sessionDefinition.claimsSchema,
   )(command.claims);
   const startedAt = new Date();
+
+  // 2 — Multiple operations on one resource produce one final row or deletion.
   yield* Effect.promise(() => db.run(sql`SAVEPOINT standalone_command`));
   const execution = Effect.gen(function* () {
     const { operations, result } = yield* withContractReads(readDb =>
@@ -164,6 +175,9 @@ export const executeStandaloneCommand = makeFn(
       }),
     };
   }).pipe(Effect.scoped);
+
+  // 3 — Only an encodable business refusal can close this position.
+  // Infrastructure failures must escape so the Node transaction rolls back.
   const exit = yield* Effect.exit(execution);
   let failure: Effect.Success<ReturnType<typeof encodeBusinessFailure>> | null =
     null;
@@ -183,6 +197,8 @@ export const executeStandaloneCommand = makeFn(
     failure = yield* encodeBusinessFailure(contract, reason.error);
   }
   yield* Effect.promise(() => db.run(sql`RELEASE standalone_command`));
+
+  // 4 — A refusal advances the checkpoint with an empty delta.
   const finalizedAt = new Date();
   const outcome = {
     result: Exit.isSuccess(exit)

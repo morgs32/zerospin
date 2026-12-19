@@ -2,7 +2,6 @@ export const documentationSections = [
   { slug: 'handbook', title: 'Handbook' },
   { slug: 'guides', title: 'Guides' },
   { slug: 'reference', title: 'Reference' },
-  { slug: 'skills', title: 'Skills' },
 ] as const;
 
 export type IDocumentationSection =

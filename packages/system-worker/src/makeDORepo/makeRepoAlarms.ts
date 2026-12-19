@@ -87,8 +87,19 @@ export function makeRepoAlarms<SERVICES>(
       sources.push(source);
     },
     reconcile,
+    /*
+     * One alarm dispatches recovery drains and due Agent wakes. Scheduling shares a
+     * permit with producers so an idle pass cannot clear a newly armed alarm.
+     *
+     * 1. Protect and sample attached sources.
+     * 2. Launch independent work.
+     * 3. Schedule the next pass.
+     */
     run: Effect.fn('RepoAlarms.run')(
       function* () {
+
+        // 1 — Recompute the deadline before releasing the permit. A producer
+        // arriving later can now arm its own pass safely.
         const { ready, operations } = yield* Effect.gen(function* () {
           const prior = yield* protect(false);
           const ready = sources.flatMap(source => [
@@ -103,6 +114,9 @@ export function makeRepoAlarms<SERVICES>(
           yield* schedule(false, prior);
           return { ready, operations };
         }).pipe(scheduling.withPermits(1));
+
+        // 2 — Background drains own their promises. Collect every wake's Exit so
+        // one failing Agent does not prevent another from running.
         for (const launch of ready) launch();
         if (!operations.length) return;
         const exits = yield* Effect.forEach(operations, Effect.exit, {
@@ -117,6 +131,9 @@ export function makeRepoAlarms<SERVICES>(
                 : Cause.combine(failure, exit.cause);
           }
         }
+
+        // 3 — Revisit deadlines after the wakes have committed. Arrange another
+        // attempt before propagating a combined failure.
         running = false;
         retryAt = failure === undefined ? 0 : Date.now() + 1_000;
         yield* schedule(false, null).pipe(scheduling.withPermits(1));

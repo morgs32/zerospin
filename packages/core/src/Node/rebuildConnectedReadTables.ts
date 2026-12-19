@@ -120,7 +120,15 @@ export async function retainConnectedReadBaselineTx(
     .onConflictDoUpdate({ target: readBaseline.slot, set: value });
 }
 
-/** Open the derived cache only after proving the exact producer, binding and command format. */
+/*
+ * The owning Node verified its durable command store. Reconstruct only the
+ * confirmed rows here so pending originals can be replayed once afterward.
+ * 1. Check the saved baseline against the producer and checkpoint.
+ * 2. Decide which tables need rebuilding and whether coverage is known.
+ * 3. Choose a fresh snapshot or a complete local starting point.
+ * 4. Restore affected rows and any tables exposed to cascading changes.
+ * 5. Bring a saved snapshot forward through every confirmed position.
+ */
 export async function rebuildConnectedReadTablesTx(props: {
   db: SqliteRemoteDatabase;
   models: IAnyModels;
@@ -151,6 +159,8 @@ export async function rebuildConnectedReadTablesTx(props: {
     readOriginalProgress,
     readResources,
   } = props;
+
+  // 1 — A cached view belonging to another producer cannot establish coverage.
   const declarations = connectedReadDeclarations(definitions, models);
   const [exists] = await db.values(
     sql`SELECT 1 FROM sqlite_master WHERE type='table' AND name=${baselineDefinition.name}`,
@@ -208,6 +218,8 @@ export async function rebuildConnectedReadTablesTx(props: {
   if (stored !== undefined && !validBaseline && fresh === undefined) {
     throw requireReadSnapshot(nodeId);
   }
+
+  // 2 — A matching schema alone cannot prove which pushes a snapshot included.
   const installed =
     stored === undefined
       ? undefined
@@ -280,6 +292,7 @@ export async function rebuildConnectedReadTablesTx(props: {
     return unchanged;
   }
 
+  // 3 — Refuse to rewind an observed position or lose a known private final.
   let source: IConnectedReadBaseline | undefined;
   if (fresh !== undefined) {
     const { pushIndex, outcomeIndex } = await readOriginalProgress();
@@ -322,6 +335,7 @@ export async function rebuildConnectedReadTablesTx(props: {
     throw requireReadSnapshot(nodeId);
   }
 
+  // 4 — Rebuild within the caller's transaction so a failed import restores all tables.
   // Dropping a parent can cascade into otherwise reusable tables. Rebuild those rows too.
   for (const parent of dirty) {
     for (const table of definitions) {
@@ -374,6 +388,8 @@ export async function rebuildConnectedReadTablesTx(props: {
     return fresh;
   }
 
+  // 5 — A gap or wrong terminal hash invalidates the local rebuild. The worker
+  // can retry with an authenticated snapshot while keeping command history.
   // Every newer confirmed position must be represented by a retained final following this snapshot.
   const column = sql.raw(quoteSqliteIdentifier(positionColumn));
   const finals = await db.all<{

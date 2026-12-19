@@ -76,6 +76,14 @@ const captureAdmission = Effect.fn('captureRecordedAdmission')(function* (
   );
 });
 
+/*
+ * The source Chain must associate the destination’s evaluated outcome with
+ * the exact recorded operation before makeCommandDeliveryQueue can save it.
+ *
+ * 1. Check the echoed source position.
+ * 2. Await execution on the addressed release.
+ * 3. Match the command identity and return its outcome.
+ */
 const observeDestinationOutcome = Effect.fn('observeRecordedCommandOutcome')(
   function* (props: {
     systemId: string;
@@ -83,6 +91,9 @@ const observeDestinationOutcome = Effect.fn('observeRecordedCommandOutcome')(
     progress: IProducerAcknowledgement;
   }) {
     const { systemId, delivery, progress } = props;
+
+    // 1 — Several operations from one command may address the same Chain.
+    // The source index alone cannot distinguish them.
     const destinationIndex = progress.destinationIndex;
     if (
       !Number.isSafeInteger(destinationIndex) ||
@@ -93,6 +104,9 @@ const observeDestinationOutcome = Effect.fn('observeRecordedCommandOutcome')(
       return yield* makeZerospinError('command-delivery-position-invalid');
     }
     const recorded = delivery.command;
+
+    // 2 — Another release can replay the same position with a different result.
+    // Read the original from the release frozen by the source operation.
     const evaluated =
       recorded.type === 'aggregate'
         ? yield* Effect.gen(function* () {
@@ -120,6 +134,8 @@ const observeDestinationOutcome = Effect.fn('observeRecordedCommandOutcome')(
               repo.awaitEvaluatedCommand({ serviceIndex: destinationIndex }),
             ).pipe(Effect.flatMap(readRpcEnvelope));
           });
+
+    // 3 — An inconsistent response cannot release the destination queue.
     if (evaluated.id !== progress.id) {
       return yield* makeZerospinError('command-delivery-result-conflict');
     }

@@ -145,13 +145,13 @@ export class ServiceActorVersionChain extends makeMigratableDORepo(
     );
   }
 
+  /* Return the captured Service head even when the bounded page ends earlier. */
   async getBrowserCommands(props: {
     afterServiceIndex: number;
     models: Readonly<Record<string, unknown>>;
   }) {
     const { afterServiceIndex, models } = props;
 
-    // 1 — run getBrowserCommands with the instance-bound dependencies and encode its RPC outcome
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {
         const checkpoint = this.#history.readHead();
@@ -194,7 +194,6 @@ export class ServiceActorVersionChain extends makeMigratableDORepo(
     connection: Connection<IServiceConnectionState>,
     context: ConnectionContext,
   ): Promise<void> {
-    // 1 — run onConnect with the instance-bound dependencies
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       runWorkerInvocation(
         onConnect({
@@ -234,7 +233,6 @@ export class ServiceActorVersionChain extends makeMigratableDORepo(
     connection: Connection<IServiceConnectionState>,
     message: WSMessage,
   ): Promise<void> {
-    // 1 — run onMessage with the instance-bound dependencies
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       runWorkerInvocation(
         onMessage({

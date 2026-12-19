@@ -11,7 +11,14 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import type * as Semaphore from 'effect/Semaphore';
 
-/** Validate the exact session lock, then authorize against the release's committed view. */
+/*
+ * ServiceVersionRepo holds the execution permit while an optional
+ * Actor policy reads the committed Service view.
+ *
+ * 1. Validate the lock even when no policy is declared.
+ * 2. Prepare owner reads and decode verified claims.
+ * 3. Invoke the policy before releasing the checked lock.
+ */
 export const authorizeServiceSession = makeFn(
   'ServiceVersionRepo.authorizeServiceSession',
 )(function* (props: {
@@ -34,6 +41,8 @@ export const authorizeServiceSession = makeFn(
   } = props;
   return yield* execution.withPermits(1)(
     Effect.gen(function* () {
+
+      // 1 — Authorization can restrict a session but cannot extend its declarations.
       const selected = yield* validateServiceSessionLock({
         serviceName,
         serviceVersion,
@@ -46,6 +55,7 @@ export const authorizeServiceSession = makeFn(
         return selected.serviceSessionLock;
       }
 
+      // 2 — The policy can read owner models outside the exposed selection.
       for (const modelName of Object.keys(serviceRelease.models)) {
         if (db.query[modelName] === undefined) {
           return yield* makeZerospinError({
@@ -67,6 +77,7 @@ export const authorizeServiceSession = makeFn(
         }),
       );
 
+      // 3 — The callback has read access and cannot mutate the Service directly.
       yield* Effect.suspend(() =>
         authorize.call(actor, {
           sessionName,

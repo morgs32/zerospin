@@ -50,7 +50,19 @@ export function getApi<ROOT extends RpcTarget>(
 ): <TARGET extends object>(
   select: (root: ReturnType<typeof newSyncRpcSession<ROOT>>) => TARGET,
 ) => Effect.Effect<IApi<TARGET>>;
+/*
+ * The proxy returns a lazy Effect for each method. Executing that Effect owns one
+ * batch, including disposal on failure or interruption.
+ *
+ * 1. Prepare the endpoint and method proxy.
+ * 2. Acquire the batch and select the capability.
+ * 3. Invoke the selected method once.
+ * 4. Decode the linked result.
+ */
 export function getApi(apiUrl: string | Request) {
+
+  // 1 — Keep credentials and query parameters out of diagnostic metadata.
+  // Constructing the proxy opens no transport.
   let endpoint = '[invalid endpoint]';
   try {
     const url = new URL(typeof apiUrl === 'string' ? apiUrl : apiUrl.url);
@@ -73,6 +85,10 @@ export function getApi(apiUrl: string | Request) {
               }
               return (...args: unknown[]) =>
                 Effect.gen(function* () {
+
+                  // 2 — Read the span at execution time. Register disposal before
+                  // selection so even a throwing selector releases the
+                  // session.
                   const traceContext = yield* Effect.currentSpan.pipe(
                     Effect.map(readSpanTraceContext),
                     Effect.orElseSucceed(() => null),
@@ -97,6 +113,9 @@ export function getApi(apiUrl: string | Request) {
                     try: () => select(session),
                     catch: selectionFailure,
                   });
+
+                  // 3 — A lost response leaves the remote outcome unknown.
+                  // Retrying here could submit a second command.
                   const settled = yield* Effect.tryPromise({
                     try: () =>
                       Promise.resolve(
@@ -127,6 +146,10 @@ export function getApi(apiUrl: string | Request) {
                       });
                     },
                   });
+
+                  // 4 — Record the causal link even when the method failed. A
+                  // malformed envelope is a transport failure, separate from a
+                  // domain rejection.
                   const envelope = Schema.decodeUnknownResult(
                     LinkedRpcEnvelopeSchema,
                   )(settled);

@@ -24,7 +24,16 @@ import {
 
 import { prepareEvaluatedCommandForReplay } from './prepareEvaluatedCommandForReplay.js';
 
-/** Replay the owner's complete local order and queue selected outputs in one transaction. */
+/*
+ * An Aggregate Actor or Agent projection applies the owner’s recorded model
+ * operations. Each page commits selected publications, resources and the
+ * checkpoint together.
+ *
+ * 1. Check capacity for fresh positions.
+ * 2. Capture the selected view before the page.
+ * 3. Validate each command and apply its ordered model changes.
+ * 4. Freeze the delta and private progress before advancing the head.
+ */
 export const applyEvaluatedCommandsTx = makeTx(
   'AggregateProjection.applyEvaluatedCommandsTx',
 )(function* (
@@ -49,6 +58,7 @@ export const applyEvaluatedCommandsTx = makeTx(
   let dispositionChainHash =
     head?.dispositionChainHash ?? genesisDispositionChainHash();
 
+  // 1 — Retried positions consume no space. A fresh refusal still needs a row.
   const freshCount = new Set(
     rows
       .filter(row => row.aggregateIndex > cursor)
@@ -66,6 +76,7 @@ export const applyEvaluatedCommandsTx = makeTx(
     return yield* makeZerospinError('projection-publication-backlog-full');
   }
 
+  // 2 — A relation can change visibility even for a row the command never touched.
   const selection = {
     db: tx,
     models:
@@ -77,6 +88,8 @@ export const applyEvaluatedCommandsTx = makeTx(
   };
   let previousSelectedResources = yield* readSelectedResources(selection);
 
+  // 3 — Validate before skipping duplicates. Repeating outgoing operations here
+  // would dispatch work already owned by the original execution.
   for (const input of rows) {
     const { evaluatedCommand, modelOperations } =
       yield* prepareEvaluatedCommandForReplay({ input, aggregateRelease, key });
@@ -102,6 +115,7 @@ export const applyEvaluatedCommandsTx = makeTx(
       yield* applyDeferredOperationTx({ tx, operation, appliedAt });
     }
 
+    // 4 — Even an empty delta can resolve an Actor push or an Agent prediction.
     const nextSelectedResources = yield* readSelectedResources(selection);
     const delta = makeSelectedResourceDelta({
       before: previousSelectedResources,
@@ -152,6 +166,8 @@ export const applyEvaluatedCommandsTx = makeTx(
         .values(row)
         .run();
     }
+
+    // Advancing without the frozen publication would skip this delta on retry.
     tx.insert(schema.materializationHead)
       .values({ singletonId: 1, ...checkpoint })
       .onConflictDoUpdate({

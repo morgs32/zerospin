@@ -178,11 +178,23 @@ export function makeInvocationRunner<
         ne(invocationDbConfig.schema.externalInvocations.status, 'conflict'),
       );
 
+  /*
+   * The pinned VersionRepo resumes one invocation from the last durable step. A
+   * lost reply can repeat the provider call only until its outcome is stored.
+   *
+   * 1. Claim the assignment.
+   * 2. Recover the provider observation.
+   * 3. Freeze the continuation.
+   * 4. Reconcile the originating Chain's reply.
+   */
   async function run(enqueueIndex: number): Promise<void> {
     const position = eq(
       invocationDbConfig.schema.externalInvocations.enqueueIndex,
       enqueueIndex,
     );
+
+    // 1 — An earlier attempt may have finished or recorded a conflict after the
+    // drain listed this index.
     const row = await Effect.runPromise(claimInvocationTx(db, enqueueIndex));
     if (!row || row.status === 'conflict') return;
     const work = Schema.decodeUnknownSync(assignment)(row.assignment);
@@ -190,6 +202,9 @@ export function makeInvocationRunner<
     if (row.submission === null) {
       const release = getRelease();
       let externalOutcome: IExternalOutcome;
+
+      // 2 — The provider can finish before the write. Repetition must be safe with
+      // the frozen payload, including after eviction.
       if (row.externalOutcome === null) {
         externalOutcome = await runWorkerPromise(
           requestInvocation(release, work),
@@ -206,6 +221,9 @@ export function makeInvocationRunner<
       } else {
         externalOutcome = row.externalOutcome;
       }
+
+      // 3 — If mapping is interrupted, rebuild from the recorded outcome. Once
+      // stored, every admission attempt must send exactly this submission.
       const mapped = await runWorkerPromise(
         provideReleaseLayer(
           release,
@@ -239,6 +257,8 @@ export function makeInvocationRunner<
       submission = Schema.decodeUnknownSync(submissionSchema)(row.submission);
     }
 
+    // 4 — Only a matching acknowledgement releases the row. Keep content conflicts
+    // for inspection and let the recovery drain retry other failures.
     const decodeAcknowledgement = Schema.decodeUnknownEffect(
       acknowledgementSchema(submission),
       { onExcessProperty: 'error' },

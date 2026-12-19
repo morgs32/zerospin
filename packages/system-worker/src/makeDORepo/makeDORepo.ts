@@ -323,12 +323,25 @@ export function makeDORepo<
       this.dbConfig = dbConfig;
       this.schema = schema;
 
+      /*
+       * The Repo activation gate keeps requests out until the owner can safely
+       * resume durable work. A deferred SystemRepo enters this gate on explicit
+       * activation.
+       *
+       * 1. Validate identity and storage.
+       * 2. Register the child with SystemRepo.
+       * 3. Initialize tables and bootstrap once.
+       * 4. Resume the owner and surface activation failures.
+       */
       const start = async () => {
         // A base constructor runs before derived field initializers. Defer all
         // asynchronous startup so overrides may safely access those fields.
         await Promise.resolve();
 
         const startup = Effect.gen({ self: this }, function* () {
+
+          // 1 — A hosted binding can resolve the System asynchronously. Check its
+          // identity and any retained schema before registering a child.
           if (
             repoType !== undefined &&
             (env.ZEROSPIN_HOSTED_RELEASE_RPC ||
@@ -348,7 +361,9 @@ export function makeDORepo<
           if (preflightSchema !== undefined) {
             yield* preflightSchema(activation);
           }
-          // Require this executable SystemSpec before any child local SQL.
+
+          // 2 — Registration checks the executable deployment or Agent
+          // installation before initialization can change the child's storage.
           let removedAgentVersion: number | void = undefined;
           if (repoType !== undefined && repoType !== 'SystemRepo') {
             removedAgentVersion = yield* registerRepoWithSystem({
@@ -370,6 +385,8 @@ export function makeDORepo<
             });
           }
 
+          // 3 — Confirm the bootstrap marker and its writes before calling owner
+          // code that might fail and restart activation.
           ctx.storage.sql.exec('PRAGMA foreign_keys = ON;');
 
           yield* initializeSchema(activation);
@@ -388,7 +405,10 @@ export function makeDORepo<
             });
           }
 
-          // Schema and bootstrap are durable before fallible owner activation.
+
+          // 4 — Pass through any removed Agent version so startup can reconcile
+          // its installation. A hosted Node awaiting deployment needs another
+          // alarm.
           yield* this.onRepoStartup(removedAgentVersion ?? undefined);
         });
         const exit = await this.#runtime.runPromiseExit(runInvocation(startup));

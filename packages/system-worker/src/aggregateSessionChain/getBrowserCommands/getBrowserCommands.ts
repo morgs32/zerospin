@@ -17,17 +17,6 @@ import {
 
 const methodName = 'AggregateSessionChain.getBrowserCommands';
 
-/*
- * Read one ordered union of missing execution and owned results from the retained
- * ActorVAC log. Both cursors advance independently; historical results do not
- * move execution progress. Execution-only callers receive browser commands.
- *
- * 1. Validate the cursors and require admitted context for node replay.
- * 2. Scan candidates until 64 selected outputs or the end of the log.
- * 3. Decode ownership structurally and check execution contiguity.
- * 4. Select readable models and redact other nodes' private completion fields.
- * 5. Return the whole-log publication tip independently of the page.
- */
 export type IAggregateBrowserReplayProps = {
   history: AggregateActorHistory;
   db: IDb;
@@ -68,7 +57,7 @@ const validateReplayCursors = makeFn(
     key,
   } = props;
 
-  // 1 — node replay needs both cursor fields and the admitted definition
+  // Private replay requires the Node, push cursor and admitted session together.
   if (
     !Number.isSafeInteger(afterAggregateIndex) ||
     afterAggregateIndex < 0 ||
@@ -100,7 +89,15 @@ const validateReplayCursors = makeFn(
   }
 });
 
-/** Shared storage traversal preserves validation order for both replay modes. */
+/*
+ * Merge newer public commands with any older private results still owed
+ * to this Node. The two cursors advance independently.
+ *
+ * 1. Read bounded candidates from Aggregate Actor history.
+ * 2. Check ownership and public continuity.
+ * 3. Filter selected rows and private progress.
+ * 4. Report the bounded tip separately from the page.
+ */
 function readBrowserCommandPage<E>(
   props: IAggregateBrowserReplayProps & {
     onOwnedCompletion: (props: {
@@ -120,7 +117,8 @@ function readBrowserCommandPage<E>(
     throughAggregateIndex,
   } = replay;
   return makeFn('AggregateSessionChain.readBrowserCommandPage')(function* () {
-    // 2 — keep scanning after rejected ownership candidates, without short pages
+
+    // 1 — Keep scanning past unowned results until the size limit or end of history.
     const outputs: IAggregateExposedCommand[] = [];
     let scannedThrough = 0;
     let aggregateThrough = afterAggregateIndex;
@@ -162,6 +160,8 @@ function readBrowserCommandPage<E>(
           );
         }
         scannedThrough = row.aggregateIndex;
+
+        // 2 — Older rows are relevant only for this exact Node, session and claims.
         const resolution = row.commandResolution;
         const ownsCompletion =
           nodeId !== undefined &&
@@ -201,7 +201,8 @@ function readBrowserCommandPage<E>(
             prefix: 'Invalid retained output',
           }),
         );
-        // 4 — project public resources and expose only the owning completion
+
+        // 3 — A shared projection does not imply identical model or result visibility.
         const modelNames = definition?.modelNames;
         const delta = {
           upserted: command.delta.upserted.filter(
@@ -244,7 +245,7 @@ function readBrowserCommandPage<E>(
       }
     }
 
-    // 5 — read the whole-log maximum independently of the returned page
+    // 4 — A full page can end before the position captured for replay.
     return {
       commands: outputs,
       pushThrough,

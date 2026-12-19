@@ -77,7 +77,14 @@ const hostedAgentNamespaces = {
 
 type IEnrollmentReply = Promise<IRpcEnvelope<boolean, IZerospinErrorJson>>;
 
-/** Drive one page and finalize its inclusive checkpoint from outside each participating Durable Object. */
+/*
+ * AgentWorker resumes one projection import without holding either Repo's
+ * transaction open across the call to the other Repo.
+ *
+ * 1. Resume the import at its durable cursor.
+ * 2. Initialize selected history at the inclusive checkpoint.
+ * 3. Subscribe the projection to later owner commands.
+ */
 const advanceEnrollment = Effect.fn('AgentWorker.advanceEnrollment')(
   function* (props: {
     agent: { agentName: string; agentVersion: number };
@@ -90,6 +97,8 @@ const advanceEnrollment = Effect.fn('AgentWorker.advanceEnrollment')(
     >;
     source: Effect.Effect<IEnrollmentChain, IAnyError>;
   }) {
+
+    // 1 — A completed import can still be waiting for either Chain to reply.
     const projection = yield* props.projection;
     const progress = yield* Effect.promise(() =>
       projection.readImportProgress(),
@@ -106,10 +115,14 @@ const advanceEnrollment = Effect.fn('AgentWorker.advanceEnrollment')(
       ).pipe(Effect.flatMap(readRpcEnvelope));
       if (checkpoint === null) return false;
     }
+
+    // 2 — The final page already represents every command through this position.
     const history = yield* props.history;
     yield* Effect.promise(() => history.initializeCheckpoint(checkpoint)).pipe(
       Effect.flatMap(readRpcEnvelope),
     );
+
+    // 3 — Only this acknowledgement lets makeAgentEnrollment finish recovery.
     const source = yield* props.source;
     yield* Effect.promise(() =>
       source.enrollAgentFromImportedCheckpoint({

@@ -279,8 +279,4 @@ stable logical identity on every call and the provider must honor it, including
 during overlapping attempts. The admitted continuation runs its ordinary guard
 and program against current domain state.
 
-Source basis: SDK root/browser exports;
-[pre-consolidation contract notes](https://github.com/morgs32/zerospin/blob/79c1824b1a0353f770211851c0bfe1cc54d0ba46/packages/core/src/contracts/README.md), ordinary/external constructors and external operation definitions under
-`packages/core/src`; `packages/system-worker/src/externalOperations`; Shopping
-`checkoutV1`, `getExternalPurchaseQuoteV1` and `processExternalPaymentV1`; ADRs 010/011.
-These are provenance labels; no repository access is needed to use this reference.
+See the Handbook on [external operations and recovery](https://github.com/morgs32/zerospin/blob/main/docs/content/handbook/external-work.md).

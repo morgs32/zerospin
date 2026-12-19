@@ -36,7 +36,16 @@ type IReplaySubscriber = Effect.Success<
   >
 >;
 
-/** Recover committed originals before catch-up; resolve fresh execution under the permit. */
+/**
+ * ServiceVersionRepo returns the evaluated original to ServiceChain through
+ * executeCommandSubscriber. A lost reply can leave this release ahead of the Chain.
+ *
+ * 1. Validate the addressed original.
+ * 2. Recover an already committed result.
+ * 3. Replay through the predecessor.
+ * 4. Recheck progress and select the executing release.
+ * 5. Return the committed command or recover the racing result.
+ */
 export const executeCommand = Effect.fn('ServiceVersionRepo.executeCommand')(
   function* (props: {
     db: IDb;
@@ -60,6 +69,8 @@ export const executeCommand = Effect.fn('ServiceVersionRepo.executeCommand')(
       builds,
       replayThrough,
     } = props;
+
+    // 1 — A finalized command belongs to replay, even on its original release.
     if (command.serviceName !== key.serviceName) {
       return yield* makeZerospinError('service-command-owner-mismatch');
     }
@@ -75,6 +86,9 @@ export const executeCommand = Effect.fn('ServiceVersionRepo.executeCommand')(
     ) {
       return yield* makeZerospinError('service-execution-gap');
     }
+
+    // 2 — Look up the exact output before resolving any current declarations.
+    // A missing result cannot justify running the program again.
     if (
       command.serviceIndex <= readServiceMaterializationHead(db).serviceIndex
     ) {
@@ -85,10 +99,16 @@ export const executeCommand = Effect.fn('ServiceVersionRepo.executeCommand')(
         command,
       });
     }
+
+    // 3 — Catch-up takes the same execution permit. Await it before entering
+    // the critical section and leave this pending position to the original.
     yield* Effect.promise(() => replayThrough(command.serviceIndex - 1)).pipe(
       Effect.flatMap(readRpcEnvelope),
     );
     const context: Context.Context<unknown> = yield* Effect.context<unknown>();
+
+    // 4 — Only a fresh original needs build selection. A missing execution
+    // authority cannot fall back to a different build.
     const committed = yield* execution.withPermits(1)(
       Effect.gen(function* () {
         if (
@@ -142,7 +162,9 @@ export const executeCommand = Effect.fn('ServiceVersionRepo.executeCommand')(
         }).pipe(Effect.provideContext(context));
       }),
     );
-    // Publication can already have deleted the local outbox. Recovery RPC stays outside the permit.
+
+    // 5 — Publication may have removed the outbox row. Read ServiceVersionChain
+    // outside the permit if the local result has already moved.
     if (committed === undefined) {
       return yield* readEvaluatedCommand({
         db,

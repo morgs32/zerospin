@@ -32,7 +32,14 @@ import { openAggregateNativeNodeOwner } from './openAggregateNativeNodeOwner.ts'
 import { openPersistentAggregateReplica } from './openPersistentAggregateReplica.ts';
 import { connectedNativeReplicaVersion } from './preflightConnectedNativeStorage.ts';
 
-/** One session lifetime owns both files, transport and handoff; Swift owns the directory lease. */
+/*
+ * Run a connected Aggregate session under Swift's directory lease.
+ * 1. Bind the configuration and cancellation lifetime.
+ * 2. Acquire Node and replica files for one identity.
+ * 3. Reconstruct handoff and failure observation from retained submissions.
+ * 4. Install a current view and subscribe before exposing controls.
+ * 5. Start synchronization or unwind a failed initialization.
+ */
 export async function makeNativeSession(props: {
   sessionDefinition: IAnyAggregateSessionDefinition;
   configuration: IAggregateNativeConfiguration;
@@ -40,6 +47,8 @@ export async function makeNativeSession(props: {
   getCredentials?(): Promise<Readonly<Record<string, unknown>>>;
   signal?: AbortSignal;
 }) {
+
+  // 1 — Invalid configuration must fail before opening either file.
   const { configuration, claims, request } =
     decodeAggregateNativeSessionInputs(props);
   const changed = props.changed.bind(props);
@@ -99,6 +108,9 @@ export async function makeNativeSession(props: {
             sessionAbortSignal?.removeEventListener('abort', abort),
           ),
         );
+
+        // 2 — Preflight both files before writable access. The replica also checks
+        // the Node's identity and checkpoint before provisioning.
         const owner = yield* openAggregateNativeNodeOwner({
           request,
           sessionDefinition,
@@ -119,6 +131,9 @@ export async function makeNativeSession(props: {
         const checkActive = () => {
           if (!active()) throw makeZerospinError('node-tab-detached');
         };
+
+        // 3 — Ask the Node for coverage of every unresolved original. Only missing
+        // retention coordinates require another outbox delivery.
         const originatingCommands = new Map<string, string>();
         const observer = makeSessionFailureObserver({
           isCurrent: active,
@@ -251,6 +266,9 @@ export async function makeNativeSession(props: {
             }
           }),
         );
+
+        // 4 — A previous process may have exited between Node commit and reply.
+        // Reconcile that submission before handoff resumes.
         const initializeProjection = async () => {
           await receiver.view(
             await node.snapshot({
@@ -409,6 +427,9 @@ export async function makeNativeSession(props: {
             await node.clearAuthentication();
           },
         };
+
+        // 5 — Local readiness can survive an unavailable connection. The Node
+        // reports synchronization state through its subscription.
         handoff.observe();
         yield* Effect.promise(() =>
           synchronization.resume().catch(() => undefined),

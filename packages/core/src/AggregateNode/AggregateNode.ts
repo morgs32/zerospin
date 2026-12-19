@@ -961,7 +961,12 @@ export class AggregateNode {
     }
   }
 
-  /** Drain accepted work under the same gate as snapshots, acceptance, and reset. */
+  /*
+   * Run one authoritative Standalone command under the Node's SQL gate.
+   * 1. Validate the producer and select its oldest unresolved push.
+   * 2. Execute against confirmed resources and retain the final atomically.
+   * 3. Refresh the in-memory baseline and wake view subscribers.
+   */
   async executeNext(
     execute: (
       command: Extract<IAggregateNodeCommand, { nodeId: string }> & {
@@ -974,6 +979,8 @@ export class AggregateNode {
     ) => Promise<IAggregateExposedCommand>,
     input: { manual?: boolean; expectedNodeId?: string } = {},
   ): Promise<boolean> {
+
+    // 1 — A stale manual control must never bypass pause on the replacement Node.
     if (this.connected) throw makeZerospinError('standalone-capability-stale');
     return this.gate.run(async () => {
       const final = await this.gate.transaction(
@@ -1029,6 +1036,9 @@ export class AggregateNode {
               metadata.dispositionChainHash,
             );
           }
+
+          // 2 — Standalone assigns its own ID. The executor already wrote the delta,
+          // so retainAggregateFinalTx records history without applying it twice.
           const command = await execute(
             {
               ...original,
@@ -1051,6 +1061,8 @@ export class AggregateNode {
           ? nodeWriteRefusal
           : undefined,
       );
+
+      // 3 — A failed memory update after commit must not rerun the command.
       if (final === null) return false;
       const view = this.optimisticView;
       try {

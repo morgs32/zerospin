@@ -65,7 +65,15 @@ const initializeNode = Effect.fn('SystemRepo.initializeNode')(function* <
   );
 });
 
-/** Finish the installations frozen by catalog selection and release each predecessor subscription for cleanup. */
+/*
+ * SystemRepo waits for the Agent Nodes selected at registration. A lost
+ * activation reply leaves work here for the next initialization.
+ *
+ * 1. Capture the installations for this SystemSpec.
+ * 2. Initialize each Node at its stable address.
+ * 3. Release predecessor subscriptions after activation.
+ * 4. Report failures and any work added during the calls.
+ */
 export const initializeAgentNodes = Effect.fn(
   'SystemRepo.initializeAgentNodes',
 )(function* (props: {
@@ -84,11 +92,15 @@ export const initializeAgentNodes = Effect.fn(
     retryFailed = false,
     recoveryRegistry,
   } = props;
+
+  // 1 — An old deployment must leave the new selection intact.
   const checkCurrentSelection = requireCurrentSystemSpec(db, system.hash);
   yield* checkCurrentSelection;
   const pending = new Map(
     kv.list<IPendingAgentInstallation>({ prefix: installationPrefix }),
   );
+
+  // 2 — Versions bind the installation. Changing one reuses the same Node.
   const errors = yield* Effect.forEach(
     pending,
     ([key, { retryFailed: requested, ...installation }]) =>
@@ -121,6 +133,8 @@ export const initializeAgentNodes = Effect.fn(
           checkCurrentSelection,
         });
         if (error !== null) return `${JSON.stringify(installation)}: ${error}`;
+
+        // 3 — Recheck after the RPC. Clearing the work and allowing cleanup must agree.
         yield* checkCurrentSelection.pipe(
           Effect.map(() =>
             db.transaction(tx => {
@@ -139,6 +153,8 @@ export const initializeAgentNodes = Effect.fn(
       }).pipe(Effect.exit),
     { concurrency: 8 },
   );
+
+  // 4 — A recorded wake error needs an explicit retry. RPC failures propagate.
   const failures: string[] = [];
   for (const result of errors) {
     if (Exit.isFailure(result)) return yield* Effect.failCause(result.cause);

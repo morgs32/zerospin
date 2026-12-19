@@ -206,7 +206,18 @@ export function makeConnectedAggregateConnection(props: {
     releaseWorker();
     return undefined;
   };
+
+  /*
+   * Bind this tab's Aggregate replica to one live SharedWorker attachment.
+   * 1. Reserve a connection generation and retire stale callbacks.
+   * 2. Verify the executable before sharing credentials.
+   * 3. Attach with the tab's identity and journal reader.
+   * 4. Subscribe and install a current Node view before enabling handoff.
+   * 5. Classify startup errors only for the generation that still owns the tab.
+   */
   const open = (replacingHistory = false): Promise<void> => {
+
+    // 1 — Concurrent starts share the same open. A retired connection cannot publish.
     if (signedOut) return Promise.reject(makeZerospinError('node-signed-out'));
     if (namespaceLost) {
       return Promise.reject(makeZerospinError('node-connection-unavailable'));
@@ -325,6 +336,9 @@ export function makeConnectedAggregateConnection(props: {
         // Cancel acquisition immediately until a telemetry callback needs its background drain.
         releasePort = () => portLifetime.abort();
       }
+
+      // 2 — The document lock tracks this port's lifetime. RPC readiness also
+      // has to identify the exact worker artifact and version.
       const acquiring = acquireWorkerPort({
         sharedWorkerUrl,
         name,
@@ -396,6 +410,8 @@ export function makeConnectedAggregateConnection(props: {
               },
             }),
       };
+
+      // 3 — An explicit development history change retires the old replica.
       recoveryCallback = new RpcStub(async (error: IZerospinErrorJson) => {
         if (disposed || signedOut || generation !== current || broken) {
           return;
@@ -458,6 +474,9 @@ export function makeConnectedAggregateConnection(props: {
       }
       node = attached;
       attachingSharedWorker = false;
+
+      // 4 — A reset can race identity validation. Check the delivery epoch again
+      // before the replica installs this grant's resources.
       const receive = new RpcStub({
         reset: async (options?: {
           preservePending?: boolean;
@@ -678,6 +697,8 @@ export function makeConnectedAggregateConnection(props: {
         throw error;
       },
     );
+
+    // 5 — A late failure must never close a successor's port or withdraw its view.
     opening = work;
     void work
       .catch(error => {

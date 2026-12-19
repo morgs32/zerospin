@@ -48,6 +48,14 @@ export function makeSessionAccessCheck(props: {
     return decision;
   }
 
+  /*
+   * An AggregateVersionRepo can reuse a local decision for one Actor and
+   * user until a matching committed change or eviction invalidates it.
+   *
+   * 1. Reuse the local result if present.
+   * 2. Track predicate dependencies during the check.
+   * 3. Store the result on the original entry.
+   */
   return Effect.fn('AggregateVersionRepo.evaluateSessionAccess')(
     function* (subject: { actorName: string; userId: string }) {
       const { actorName, userId } = subject;
@@ -55,12 +63,15 @@ export function makeSessionAccessCheck(props: {
       if (!sessionAccess) {
         return yield* makeZerospinError('session-access-unavailable');
       }
+
+      // 1 — A cached denial is a real decision. An incomplete check has no result.
       const key = JSON.stringify([actorName, userId]);
       const cached = decisions.get(key)?.accessSince;
       if (cached !== undefined) {
         return cached === null ? null : new Date(cached);
       }
 
+      // 2 — Register dependencies before reading so a concurrent commit can discard them.
       const decision = trackReads(key);
       const read = readAggregateApi({
         aggregateName: aggregateRelease.name,
@@ -76,12 +87,15 @@ export function makeSessionAccessCheck(props: {
           models: aggregateRelease.models,
           dependencies: decision.dependencies,
         }),
-        // bindAggregateApiReads calls this only when the method Effect runs.
+        // A remote change leaves no local row event. Executing the method
+        // invalidates reuse, while merely constructing its Effect does not.
         readAggregateApi: (...args) => {
           discard(key, decision);
           return read(...args);
         },
       }).pipe(Effect.onError(() => Effect.sync(() => discard(key, decision))));
+
+      // 3 — An evicted entry cannot overwrite the decision that replaced it.
       decision.accessSince = accessSince?.getTime() ?? null;
       return accessSince;
     },

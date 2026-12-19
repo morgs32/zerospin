@@ -14,7 +14,14 @@ import { disposeConnection } from '../disposeConnection.js';
 
 import { admitAggregateSessionCommand } from './admitAggregateSessionCommand.js';
 
-/** Claim synchronously, acknowledge committed admission, and always release the claim. */
+/*
+ * An Aggregate socket has one in-flight push. Its admission reply can
+ * arrive independently of selected history for the same command.
+ *
+ * 1. Claim the live socket for this push.
+ * 2. Ask AggregateChain for admission.
+ * 3. Report the result and release the claim.
+ */
 export const admitAggregateSocketCommand = makeFn(
   'AggregateSessionChain.admitAggregateSocketCommand',
 )(function* (props: {
@@ -31,6 +38,8 @@ export const admitAggregateSocketCommand = makeFn(
   const { connection, admission, command, capabilities, db, key } = props;
   yield* Effect.uninterruptibleMask(restore =>
     Effect.gen(function* () {
+
+      // 1 — Check and claim in one turn before any competing message can enter.
       const claimed = yield* Effect.sync(() => {
         const current = connection.state;
         if (
@@ -58,6 +67,8 @@ export const admitAggregateSocketCommand = makeFn(
         return;
       }
       yield* Effect.gen(function* () {
+
+        // 2 — Restore interruption only around the call. Cleanup must still run.
         const exit = yield* Effect.exit(
           restore(
             admitAggregateSessionCommand({
@@ -68,6 +79,8 @@ export const admitAggregateSocketCommand = makeFn(
             }),
           ),
         );
+
+        // 3 — The reply acknowledges admission. Execution may still be pending.
         const settled = yield* encodeRpcExit(exit, emptyTelemetryBatch());
         // Access outages must leave the original staged command retryable.
         if (
@@ -107,7 +120,6 @@ export const admitAggregateSocketCommand = makeFn(
           }),
         ),
       );
-      // The owning onMessage invocation exports after its receipt and claim release.
     }),
   );
 });

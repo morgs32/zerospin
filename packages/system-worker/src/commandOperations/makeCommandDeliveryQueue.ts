@@ -35,7 +35,15 @@ function destinationChain(recorded: IRecordedCommand) {
       ]);
 }
 
-/** Releases share a destination Chain. A saved outcome frees its next admission. */
+/**
+ * The source Chain orders recorded commands by destination until it has
+ * saved each result. Continuations can then progress independently.
+ *
+ * 1. Separate destination and continuation attempts.
+ * 2. Persist a destination result or consume a terminal refusal.
+ * 3. Release the destination after recording the result.
+ * 4. Resume pending work on each recovery pass.
+ */
 export function makeCommandDeliveryQueue<INDEX extends string, R>(props: {
   background(effect: Effect.Effect<void, unknown, R>): void;
   db: IDb;
@@ -69,6 +77,9 @@ export function makeCommandDeliveryQueue<INDEX extends string, R>(props: {
     acknowledge,
     background,
   } = props;
+
+  // 1 — Releases of one destination share a producer checkpoint. A child
+  // admission failure must pause only its own source operation.
   const admitDestination = makeDeliveryAttempts<string>();
   const continueOperation = makeDeliveryAttempts<string>();
   const destinationOutcome = outboxTable.destinationOutcome;
@@ -78,7 +89,8 @@ export function makeCommandDeliveryQueue<INDEX extends string, R>(props: {
       eq(outboxTable.operationIndex, delivery.operationIndex),
     );
 
-  /** Persist the first observed execution result before giving it to authored mapping. */
+  // 2 — Uncertain transport leaves the row pending. A definite admission
+  // refusal has no evaluated result for a continuation to consume.
   const settle = Effect.fn('commandOperationOutbox.settle')(function* (
     delivery: ICommandDelivery,
   ) {
@@ -130,6 +142,8 @@ export function makeCommandDeliveryQueue<INDEX extends string, R>(props: {
     if (attempt) background(attempt);
   };
 
+  // 3 — The next admission can overwrite the only recoverable assignment.
+  // Reload the saved outcome before resuming its continuation.
   const deliver = Effect.fn('commandOperationOutbox.deliver')(function* (
     destination: string,
     first: ICommandDelivery,
@@ -153,6 +167,8 @@ export function makeCommandDeliveryQueue<INDEX extends string, R>(props: {
     }
   });
 
+  // 4 — A saved outcome bypasses destination admission, even if the source
+  // restarted while mapping or appending its child.
   return {
     pending: () =>
       db

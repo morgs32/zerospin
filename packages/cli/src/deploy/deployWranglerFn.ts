@@ -39,8 +39,23 @@ function progress(milestone: string, message: string) {
   process.stdout.write(milestone + ' · ' + message + '\n');
 }
 
+/*
+ * The self-hosted CLI coordinates Cloudflare traffic and SystemRepo readiness. Each
+ * can advance before the CLI sees a reply, so retries reconcile the recorded
+ * deployment with the serving version.
+ *
+ * 1. Identify the project and recovery files.
+ * 2. Reconcile interrupted traffic changes.
+ * 3. Verify the incumbent or bootstrap.
+ * 4. Prepare or recover the promoted candidate.
+ * 5. Accept the verified version and initialize owners.
+ * 6. Confirm serving state and close recovery.
+ */
 export const deployWranglerFn = makeFn('deployWranglerFn')(
   function* () {
+
+    // 1 — Generating missing keys ends this invocation before any upload.
+    // Bootstrap and traffic records belong to this project and account.
     const loaded = yield* loadDeploymentProject();
     if (loaded.kind === 'keysRequired') return loaded.result;
     const project = loaded.project;
@@ -85,6 +100,9 @@ export const deployWranglerFn = makeFn('deployWranglerFn')(
     let promotedVersion: string | undefined;
     return yield* Effect.scoped(
       Effect.gen(function* () {
+
+        // 2 — Resume only a matching promotion. An unexplained serving deployment
+        // must be inspected before another traffic write.
         const priorTraffic = yield* traffic.read;
         const observed = yield* readWorkerDeployment(workspace);
         let deployment = observed.deployment;
@@ -131,6 +149,10 @@ export const deployWranglerFn = makeFn('deployWranglerFn')(
               ' but is now absent. Check Cloudflare before restarting the first deploy.',
           });
         }
+
+        // 3 — A first deploy may need to recover a lost upload reply. Check the
+        // actual serving System and retained catalog before preparing
+        // releases.
         const firstDeploy =
           savedBootstrap !== undefined || observed.workerAbsent;
         const uploadOrRecover = observed.workerAbsent || bootstrapPending;
@@ -180,6 +202,9 @@ export const deployWranglerFn = makeFn('deployWranglerFn')(
         );
         progress('Preflight passed', 'Retained SystemSpec is compatible.');
 
+        // 4 — A resumed promotion must recover its original bindings. A new
+        // promotion records the prepared pins before they are needed for
+        // recovery.
         const { candidate, promotion, agents, namespaces, ownerPins } =
           yield* Effect.gen(function* () {
             if (priorTraffic?.phase === 'promote') {
@@ -267,6 +292,9 @@ export const deployWranglerFn = makeFn('deployWranglerFn')(
             candidate.versionId +
             '.',
         );
+
+        // 5 — Traffic alone cannot prove readiness. Wait for SystemRepo to execute
+        // the accepted version before activating Agent Workers.
         const systemApi = yield* verifySystemWorkerCandidate(
           workspace,
           candidate,
@@ -300,6 +328,10 @@ export const deployWranglerFn = makeFn('deployWranglerFn')(
               }),
             ),
           );
+
+        // 6 — Verify deployment identity again after initialization and first
+        // ingress. On uncertainty leave the run records available for
+        // inspection.
         const finalDeployment = (yield* readWorkerDeployment(workspace))
           .deployment;
         if (finalDeployment?.id !== promotion.id) {

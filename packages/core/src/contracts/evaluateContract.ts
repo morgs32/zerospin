@@ -15,7 +15,14 @@ import type {
   IContractRelease,
 } from './types.ts';
 
-/** Run the shared program and validate its complete output without applying operations. */
+/**
+ * The guard and program share the contract's read permissions. The caller owns the
+ * transaction that can apply the validated output.
+ *
+ * 1. Check the release against each declared read projection.
+ * 2. Run the guard with the restricted database.
+ * 3. Delegate recording to runContractProgram.
+ */
 export const evaluateContract = Effect.fn('evaluateContract')(
   function* (props: {
     contract: Pick<
@@ -42,6 +49,9 @@ export const evaluateContract = Effect.fn('evaluateContract')(
     input: Omit<IContractInput, 'failures'>;
   }) {
     const { contract, callbacks, input } = props;
+
+    // 1 — Validate references against the full set of projected models before
+    // exposing a query handle to either callback.
     const projectedModels = new Set(Object.keys(contract.models));
     mapValues(contract.models, (projection, name) =>
       assertReadProjection({
@@ -51,6 +61,9 @@ export const evaluateContract = Effect.fn('evaluateContract')(
         context: `Contract ${contract.commandName}`,
       }),
     );
+
+    // 2 — The guard can refuse using the same rows the program would see. It has
+    // no operation recorders.
     const db = scopeContractReadDb(
       input.db,
       makeProjectedReadModels(contract.models),
@@ -61,6 +74,9 @@ export const evaluateContract = Effect.fn('evaluateContract')(
       guard: callbacks.guard,
       input: callbackInput,
     });
+
+    // 3 — Only a successful guard reaches the program. No recorded operation has
+    // changed a resource yet.
     return yield* runContractProgram({
       contract,
       program: callbacks.program,

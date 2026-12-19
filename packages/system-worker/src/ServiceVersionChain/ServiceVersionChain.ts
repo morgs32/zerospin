@@ -417,12 +417,23 @@ export class ServiceVersionChain extends makeMigratableDORepo(
     };
   }
 
+  /*
+   * ServiceVersionChain writes an Archive page on behalf of archiveFanout.
+   * Only the queue acknowledgement can prune the local copies.
+   *
+   * 1. Select the range for the next position.
+   * 2. Handle a definite capacity refusal.
+   * 3. Advance only after a successful write.
+   */
   #deliverArchivePage(
     rows: readonly IEvaluatedServiceCommand[],
   ): Effect.Effect<void, IServiceHistoryError> {
     return Effect.gen({ self: this }, function* () {
       let offset = 0;
       while (offset < rows.length) {
+
+        // 1 — A previous attempt may already have committed a successor route.
+        // Split at that boundary before sending the next batch.
         const first = rows[offset]!;
         const range = this.#archiveRange(first.serviceIndex);
         const chunk = rows
@@ -440,6 +451,9 @@ export class ServiceVersionChain extends makeMigratableDORepo(
             onFailure: error => ({ _tag: 'Failure' as const, error }),
           }),
         );
+
+        // 2 — Only a valid full-Archive reply identifies a safe split. Persist
+        // the new route and retry the same offset in case the page spans it.
         if (
           result._tag === 'Failure' &&
           result.error.code === 'service-version-archive-full'
@@ -472,6 +486,9 @@ export class ServiceVersionChain extends makeMigratableDORepo(
           });
           continue;
         }
+
+        // 3 — An uncertain reply leaves this batch eligible for exact redelivery.
+        // A new route here could give one position two physical owners.
         if (result._tag === 'Failure') return yield* Effect.fail(result.error);
         offset += chunk.length;
       }
@@ -663,11 +680,21 @@ export class ServiceVersionChain extends makeMigratableDORepo(
     });
   }
 
+  /*
+   * ServiceVersionChain publishes a bounded local suffix. Actor, Agent and
+   * Archive delivery each advance independently from this history.
+   *
+   * 1. Validate the publication request.
+   * 2. Compare retries with immutable history.
+   * 3. Commit fresh rows with the logical head.
+   */
   async appendEvaluatedCommands(props: {
     commands: readonly IEvaluatedServiceCommand[];
   }): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {
+
+        // 1 — Check owner and order before contending for the append permit.
         const { commands } = yield* Schema.decodeUnknownEffect(
           Schema.Struct({
             commands: Schema.Array(
@@ -709,6 +736,9 @@ export class ServiceVersionChain extends makeMigratableDORepo(
               extra: { retryable: true },
             });
           }
+
+          // 2 — The Archive may already own an acknowledged row. Read through
+          // the directory before deciding which positions are new.
           const tip = readTip(this.db);
           for (const command of commands) {
             if (command.serviceIndex > tip) break;
@@ -721,6 +751,9 @@ export class ServiceVersionChain extends makeMigratableDORepo(
               );
             }
           }
+
+          // 3 — The transaction checks Archive capacity and keeps the full output
+          // readable until archiveFanout acknowledges its own copy.
           yield* appendEvaluatedCommandsTx(this.db, {
             commands: commands.filter(command => command.serviceIndex > tip),
             serviceRelease,
