@@ -1,4 +1,4 @@
-## 1.0.0-alpha.25
+## 1.0.0-alpha.26
 
 Change each Aggregate Actor’s `sessionAccess.check` to succeed with `void` when access is allowed. Yield `new SessionAccessDenied()` from `@zerospin/sdk` for an explicit denial and let other failures propagate.
 
