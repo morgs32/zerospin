@@ -216,7 +216,6 @@ export function rpcMethod<
 export function rpcMethod(
   options: IMethodOptions<Schema.Top, string, boolean>,
 ): unknown {
-
   // 1 — An invalid definition fails during construction, before any client can
   // invoke a partially configured method.
   if (

@@ -629,7 +629,6 @@ export function createNativeSystem(system: ISystem) {
       commandName: string;
       payload: unknown;
     }) {
-
       // 1 — An unresolved predecessor must block admission of another command.
       const contract = release!.system[props.commandName];
       if (contract === undefined) {

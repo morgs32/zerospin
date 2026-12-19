@@ -82,7 +82,6 @@ export function runAgentWake(props: IAgentWake) {
       tx: wakeTx,
       program: ({ tx }) =>
         Effect.gen(function* () {
-
           // 1 — A new confirmation may invalidate a prediction. Its frozen delivery survives.
           for (const previous of pending) {
             yield* evaluateSynchronousSavepoint({

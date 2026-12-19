@@ -139,7 +139,6 @@ export function makeActorEnrollment<R>(props: {
   const importPage = Effect.fn('ActorEnrollment.importPage')(function* (
     cursor: IResourceBranchCursor | null,
   ) {
-
     // 1 — Fetch outside SQL. A partial import must remain invisible to snapshots.
     const models = yield* props.models;
     const owner = yield* props.ownerRepo;
@@ -202,7 +201,6 @@ export function makeActorEnrollment<R>(props: {
    * 3. Persist readiness before notifying sockets.
    */
   const initialize = Effect.fn('ActorEnrollment.initialize')(function* () {
-
     // 1 — A committed final page lets a retry skip the entire import.
     const row = progress();
     if (row === undefined || row.ready || row.failureCode !== null) return;

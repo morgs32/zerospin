@@ -9,11 +9,11 @@ order: 16
 A player sees the move they just made. An administrator reads the game and
 sees an empty square. Both reads can be correct.
 
-| Question | Read from | What the answer includes |
-| --- | --- | --- |
-| What should this player see now? | The Actor session's local database | Selected rows after applying outstanding optimistic commands |
-| What has this release committed? | `SystemApi.executeAggregateQuery` or `executeServiceQuery` | The addressed VersionRepo's materialized rows, which can lag finalized commands |
-| Can this Actor still use the session? | The Actor's `sessionAccess` check | The access decision, with any named Aggregate API reads evaluated through the provider position captured for each call |
+| Question                              | Read from                                                  | What the answer includes                                                                                               |
+| ------------------------------------- | ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| What should this player see now?      | The Actor session's local database                         | Selected rows after applying outstanding optimistic commands                                                           |
+| What has this release committed?      | `SystemApi.executeAggregateQuery` or `executeServiceQuery` | The addressed VersionRepo's materialized rows, which can lag finalized commands                                        |
+| Can this Actor still use the session? | The Actor's `sessionAccess` check                          | The access decision, with any named Aggregate API reads evaluated through the provider position captured for each call |
 
 A missing row in the player's view can mean the Actor did not select it.
 An administrative read bypasses that projection and requires the System's

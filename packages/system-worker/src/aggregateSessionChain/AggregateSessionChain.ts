@@ -191,7 +191,7 @@ export class AggregateSessionChain {
           }
         }
 
-      // 4 — A failed send leaves the retained page available for recovery.
+        // 4 — A failed send leaves the retained page available for recovery.
       } catch {
         try {
           disposeConnection({
@@ -227,7 +227,6 @@ export class AggregateSessionChain {
     Effect.Error<ReturnType<AggregateActorHistory['appendExposedCommands']>>
   > {
     return Effect.gen({ self: this }, function* () {
-
       // 1 — A covered retry has nothing left to broadcast.
       const rows = yield* this.actorHistory.appendExposedCommands(props);
       if (rows.length === 0) return;

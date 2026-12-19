@@ -184,7 +184,6 @@ export function makeServiceSharedWorker(props: {
       recoveryNotice?: (error: IZerospinErrorJson) => Promise<void>,
       journalBootstrap?: IServiceNodeUpgradeJournal,
     ) {
-
       // 1 — Check the Service lock before asking this tab for credentials.
       assertServiceNodeRequest(execution.sessionDefinition, input.request);
       if (

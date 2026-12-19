@@ -92,7 +92,6 @@ export function makeSystem<
  * 3. Finalize both families' contract lineages.
  */
 export function makeSystem(props: unknown): ISystem {
-
   // 1 — Validate owner registries first so version checks use the declarations
   // reachable from this System.
   const system = decodeSystemProps(props);

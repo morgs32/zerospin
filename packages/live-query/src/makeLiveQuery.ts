@@ -102,13 +102,11 @@ export function makeLiveQuery<RESULT>(props: {
    * 3. Release the listener when the last reader leaves.
    */
   const subscribe = () => {
-
     // 1 — A write can commit between the initial snapshot and React's effect.
     subscriptions += 1;
     if (subscriptions === 1 && !failed) {
       // Install before catch-up so reentrant committed writes are queued.
       detach = client.subscribeToTableChanges((tables, changes) => {
-
         // 2 — A tracked table with an empty change set may have been rewritten
         // without changing the visible rows during Node view installation.
         const { dependencies } = snapshot;

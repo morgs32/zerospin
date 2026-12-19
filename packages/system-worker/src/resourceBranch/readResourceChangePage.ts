@@ -53,7 +53,6 @@ export function readResourceChangePage(
   validateHead: (index: number, branchThrough: number | null) => void,
 ): IResourceBranchPage {
   return db.transaction(tx => {
-
     // 1 — A resource can change again during import. Its newer index moves it
     // past the previous cursor so the receiver can replace the staged copy.
     const { head, changes } = readChangeIndex(tx, cursor, materialization);

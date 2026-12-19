@@ -55,7 +55,6 @@ export const openSession = rpcMethod({
   },
 })(
   function* (validated) {
-
     // 1 — Expected claims detect a changed identity. They never supply the identity.
     const { sessionName, aggregateSessionLock, expectedClaims } = validated;
     const access = yield* Initialized;

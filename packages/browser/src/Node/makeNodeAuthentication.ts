@@ -49,7 +49,6 @@ export function makeNodeAuthentication<
     round: AbortController,
     started: number,
   ): Promise<Verified> => {
-
     // 1 — A sign-out must cancel even a round still computing its key.
     const expected = await sessionKey(identity);
     if (round.signal.aborted) {

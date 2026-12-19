@@ -314,7 +314,6 @@ export class AggregateActorHistory {
       }
       let remaining = delivery.rows;
       while (remaining.length > 0) {
-
         // 1 — A retry may already have recorded a split for this page.
         const first = remaining[0]!;
         const range = this.#range(first.aggregateIndex);
@@ -549,7 +548,6 @@ export class AggregateActorHistory {
     },
   ): Effect.Effect<number, IAggregateActorHistoryError> {
     return Effect.gen({ self: this }, function* () {
-
       // 1 — The import establishes the earliest resumable position.
       const first = this.#firstCheckpoint();
       if (
@@ -629,7 +627,6 @@ export class AggregateActorHistory {
     commands: readonly unknown[];
   }) {
     return Effect.gen({ self: this }, function* () {
-
       // 1 — A projection cannot publish before its first resumable checkpoint.
       if (
         this.db

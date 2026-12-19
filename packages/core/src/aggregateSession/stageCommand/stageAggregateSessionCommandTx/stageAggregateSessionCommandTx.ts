@@ -54,7 +54,6 @@ export function stageAggregateSessionCommandTx<
 export function stageAggregateSessionCommandTx(db: IDb, props: IProps) {
   const { onCommandStaged, ...evaluation } = props;
   const execute = makeTx('stageAggregateSessionCommandTx')(function* (tx: ITx) {
-
     // 1 — A refusal rolls back any speculative operations before allocating an index.
     const {
       contract,

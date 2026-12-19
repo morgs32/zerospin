@@ -53,7 +53,6 @@ function progress(milestone: string, message: string) {
  */
 export const deployWranglerFn = makeFn('deployWranglerFn')(
   function* () {
-
     // 1 — Generating missing keys ends this invocation before any upload.
     // Bootstrap and traffic records belong to this project and account.
     const loaded = yield* loadDeploymentProject();
@@ -100,7 +99,6 @@ export const deployWranglerFn = makeFn('deployWranglerFn')(
     let promotedVersion: string | undefined;
     return yield* Effect.scoped(
       Effect.gen(function* () {
-
         // 2 — Resume only a matching promotion. An unexplained serving deployment
         // must be inspected before another traffic write.
         const priorTraffic = yield* traffic.read;

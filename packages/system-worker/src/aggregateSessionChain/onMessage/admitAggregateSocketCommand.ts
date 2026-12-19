@@ -38,7 +38,6 @@ export const admitAggregateSocketCommand = makeFn(
   const { connection, admission, command, capabilities, db, key } = props;
   yield* Effect.uninterruptibleMask(restore =>
     Effect.gen(function* () {
-
       // 1 — Check and claim in one turn before any competing message can enter.
       const claimed = yield* Effect.sync(() => {
         const current = connection.state;
@@ -67,7 +66,6 @@ export const admitAggregateSocketCommand = makeFn(
         return;
       }
       yield* Effect.gen(function* () {
-
         // 2 — Restore interruption only around the call. Cleanup must still run.
         const exit = yield* Effect.exit(
           restore(

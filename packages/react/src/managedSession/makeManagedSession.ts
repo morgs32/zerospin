@@ -66,7 +66,6 @@ export function makeManagedSession<
    * 4. Initialize the observed session and ignore failures after replacement.
    */
   const replace = () => {
-
     // 1 — Invalidate callbacks before disposal can publish another store update.
     const attempt = ++nextAttempt;
     generation = attempt;

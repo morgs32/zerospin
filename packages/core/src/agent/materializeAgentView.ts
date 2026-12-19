@@ -171,7 +171,6 @@ export function makeAgentViewMaterialization<CONTRACTS extends IAnyContracts>(
       deleted: readonly IRef[];
     },
   ) {
-
     // 1 — An empty delta can advance the head without affecting the schedule.
     if (delta.upserted.length === 0 && delta.deleted.length === 0) return;
     const previous = confirmedDeadlines(tx);

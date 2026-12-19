@@ -62,11 +62,11 @@ For each rule and resource, `wakeAt` reads confirmed selected rows. Changing
 one purchase item can move the deadline for its parent purchase. The Node
 compares calculated deadlines before and after the whole delta.
 
-| Change | Effect |
-| --- | --- |
-| A different timestamp or a new deadline | Schedule that occurrence. |
-| Removal or `null` | Cancel the pending occurrence. |
-| Same timestamp | Preserve its pending or consumed state. |
+| Change                                  | Effect                                  |
+| --------------------------------------- | --------------------------------------- |
+| A different timestamp or a new deadline | Schedule that occurrence.               |
+| Removal or `null`                       | Cancel the pending occurrence.          |
+| Same timestamp                          | Preserve its pending or consumed state. |
 
 A return from `null` to a previously consumed timestamp schedules a new
 occurrence. Calculating from retained pending wakes alone would also

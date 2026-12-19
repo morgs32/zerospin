@@ -17,10 +17,10 @@ for that user can share the same projection while retaining different
 contract selections and private command results. An Agent projection
 uses the bound Agent name and version in place of the Actor and user.
 
-| Responsibility | Aggregate | Service |
-| --- | --- | --- |
-| Publish evaluated commands | `AggregateVersionChain` | `ServiceVersionChain` |
-| Materialize the Actor view | `AggregateActorVersionRepo` | `ServiceActorVersionRepo` |
+| Responsibility                            | Aggregate                    | Service                    |
+| ----------------------------------------- | ---------------------------- | -------------------------- |
+| Publish evaluated commands                | `AggregateVersionChain`      | `ServiceVersionChain`      |
+| Materialize the Actor view                | `AggregateActorVersionRepo`  | `ServiceActorVersionRepo`  |
 | Retain selected history and serve sockets | `AggregateActorVersionChain` | `ServiceActorVersionChain` |
 
 The owner release Worker hosts the Actor projection so it can run authored

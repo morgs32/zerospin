@@ -28,7 +28,6 @@ export function recordOriginalCommandOutcomeTx(
   evaluatedCommands: readonly IEvaluatedAggregateCommand[],
   key: { aggregateId: string; aggregateName: string },
 ) {
-
   // 1 — Compare the entire input, including provenance. A matching position
   // alone cannot authorize work from another command.
   const decodedEvaluatedCommands = Schema.decodeUnknownSync(

@@ -979,7 +979,6 @@ export class AggregateNode {
     ) => Promise<IAggregateExposedCommand>,
     input: { manual?: boolean; expectedNodeId?: string } = {},
   ): Promise<boolean> {
-
     // 1 — A stale manual control must never bypass pause on the replacement Node.
     if (this.connected) throw makeZerospinError('standalone-capability-stale');
     return this.gate.run(async () => {

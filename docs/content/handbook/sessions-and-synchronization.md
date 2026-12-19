@@ -29,14 +29,14 @@ identity, Standalone execution and Native lifetimes.
 
 ## Know what success means
 
-| Boundary                     | Durable or local fact                                                                                                                            | What remains                                                         |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------- |
-| Local staging                | The Aggregate or Service session committed its own command, `stagingOutcome: { result, completedAt }` and optimistic model changes synchronously | Node retention, canonical admission and execution                    |
-| Node retention               | AggregateNode or ServiceNode retained the original input and returned `sessionId`, `sessionIndex`, `nodeId`, `nodeIndex` and `pushIndex`         | AggregateChain or ServiceChain admission and canonical execution     |
-| Canonical admission          | AggregateChain or ServiceChain retained the admitted command at its assigned `aggregateIndex` or `serviceIndex`                                  | AggregateVersionRepo or ServiceVersionRepo execution                 |
-| Execution commit | AggregateVersionRepo or ServiceVersionRepo committed model changes and complete pending publication | Publication to the VersionChain and return of the original `outcome` to the admitting Chain |
-| Original `outcome` retention | AggregateChain or ServiceChain retained the original `outcome: { result: Success \| Failure, finalizedAt }`                                      | Each continuation or destination command has its own later `outcome` |
-| Selected view installation   | The session installed a coherent Node view with applicable same-ID final resolutions                                                             | The UI still interprets explicit domain progress                     |
+| Boundary                     | Durable or local fact                                                                                                                            | What remains                                                                                |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
+| Local staging                | The Aggregate or Service session committed its own command, `stagingOutcome: { result, completedAt }` and optimistic model changes synchronously | Node retention, canonical admission and execution                                           |
+| Node retention               | AggregateNode or ServiceNode retained the original input and returned `sessionId`, `sessionIndex`, `nodeId`, `nodeIndex` and `pushIndex`         | AggregateChain or ServiceChain admission and canonical execution                            |
+| Canonical admission          | AggregateChain or ServiceChain retained the admitted command at its assigned `aggregateIndex` or `serviceIndex`                                  | AggregateVersionRepo or ServiceVersionRepo execution                                        |
+| Execution commit             | AggregateVersionRepo or ServiceVersionRepo committed model changes and complete pending publication                                              | Publication to the VersionChain and return of the original `outcome` to the admitting Chain |
+| Original `outcome` retention | AggregateChain or ServiceChain retained the original `outcome: { result: Success \| Failure, finalizedAt }`                                      | Each continuation or destination command has its own later `outcome`                        |
+| Selected view installation   | The session installed a coherent Node view with applicable same-ID final resolutions                                                             | The UI still interprets explicit domain progress                                            |
 
 ## Follow a connected command across tabs
 
@@ -85,12 +85,12 @@ Standalone journals follow the [local storage binding](/handbook/session-hosts#e
 
 ### Read each position in its own order
 
-| Position | What it measures |
-| --- | --- |
-| `sessionIndex` | A submission within one `sessionId`. Allocation and staging share a transaction. |
-| `nodeIndex` | Append order of originals and finals in a Node generation. `afterNodeIndex` is the inclusive prefix installed in a replica. |
-| `pushIndex` | Dense order of this producer's originals. `admittedThroughPushIndex` records known admission progress. |
-| `outcomeIndex` | Contiguous prefix of pushes with matching retained finals. A later final cannot bridge a gap. |
+| Position                           | What it measures                                                                                                            |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `sessionIndex`                     | A submission within one `sessionId`. Allocation and staging share a transaction.                                            |
+| `nodeIndex`                        | Append order of originals and finals in a Node generation. `afterNodeIndex` is the inclusive prefix installed in a replica. |
+| `pushIndex`                        | Dense order of this producer's originals. `admittedThroughPushIndex` records known admission progress.                      |
+| `outcomeIndex`                     | Contiguous prefix of pushes with matching retained finals. A later final cannot bridge a gap.                               |
 | `aggregateIndex` or `serviceIndex` | Authoritative resource position paired with `dispositionChainHash`. This can advance while a private resolution is missing. |
 
 For irreversible server work, observe authoritative domain resources and their

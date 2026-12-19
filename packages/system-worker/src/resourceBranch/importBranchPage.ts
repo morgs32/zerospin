@@ -60,7 +60,6 @@ export function importBranchPage(
   indexColumn: AnySQLiteColumn<{ data: number }>,
 ) {
   db.transaction(tx => {
-
     // 1 — A delayed page must never overwrite a later page or a completed import.
     const progress = readBranchImport(tx);
     if (

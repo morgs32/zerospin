@@ -488,7 +488,6 @@ export class AggregateNodeSynchronization {
       errorCode?: string,
     ) => void,
   ) {
-
     // 1 — Reject an uninitialized baseline before opening the command stream.
     const checkpoint = before.metadata;
     if (!hasAggregateNodeCheckpoint(checkpoint)) {
@@ -760,7 +759,6 @@ export class AggregateNodeSynchronization {
                   pending.resolve();
                 }
               } else if (message.type === 'replay-complete') {
-
                 // 4 — Both cursors and the hash must agree before push() resumes.
                 const snapshot = await attempt.wait(
                   this.node.snapshot({ authoritative: true }),
@@ -880,7 +878,6 @@ export class AggregateNodeSynchronization {
     manual = false,
   ): Effect.Effect<{ status: 'empty' | 'pushed' }, IPushError> {
     return Effect.suspend(() => {
-
       // 1 — The socket has one pending admission slot shared by attached tabs.
       if (this.pushing !== null) {
         const pushing = this.pushing;
