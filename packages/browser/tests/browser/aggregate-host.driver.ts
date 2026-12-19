@@ -78,7 +78,7 @@ export async function replaceGrant(development: boolean) {
     aggregateId,
     userId: claims.userId,
     revision,
-    grantId: 'monday',
+    grant: { grantId: 'monday', key: oldKey, claims },
   });
   const continued = await exists(oldKey);
   const observer = observeHostRecovery(request.apiUrl);
@@ -125,38 +125,64 @@ export async function replaceGrant(development: boolean) {
   }
 }
 
-export async function deniedAccess(phase: 'credentials' | 'socket' | 'replay') {
+export async function deniedAccess(
+  phase: 'credentials' | 'socket' | 'replay' | 'interrupted',
+) {
   const runId = crypto.randomUUID();
   const prepared = await prepare(
     runId,
     `https://plan283-production-grant-${phase}-${runId}.invalid`,
-    phase === 'replay' ? 'monday' : 'thursday',
+    phase === 'replay' || phase === 'interrupted' ? 'monday' : 'thursday',
   );
   const { request, aggregateId, revision, claims } = prepared;
+  const definition = await makeAggregateNodeDefinition(
+    request,
+    claims,
+    aggregateId,
+    'thursday',
+  );
+  const namespace = makeAggregateNodeNamespace(
+    await sessionKey(definition.identity),
+  );
+  const retained = async () =>
+    (await indexedDB.databases()).some(db => db.name === namespace);
+  const offline = () =>
+    aggregateSessionDiscovery
+      .find(request, aggregateId, revision)
+      .catch(error => error.code);
+  if (phase === 'interrupted') {
+    const observer = observeHostRecovery(request.apiUrl);
+    const first = makePublicAggregate(prepared, bundledWorker.default);
+    const opening = first.initialize().catch(() => undefined);
+    try {
+      await observer.waitFor(() =>
+        observer.events.some(event => event.type === 'resume'),
+      );
+    } finally {
+      observer.close();
+      await first.dispose();
+      await opening;
+    }
+    if (
+      !(await retained()) ||
+      (await offline()) !== 'node-offline-identity-missing'
+    ) {
+      throw new Error('Expected an installed snapshot without offline access');
+    }
+  }
   const denied = makePublicAggregate(
     prepared,
     bundledWorker.default,
-    phase === 'credentials'
+    phase === 'credentials' || phase === 'interrupted'
       ? () => Effect.fail(makeZerospinError('session-access-revoked'))
       : undefined,
   );
   try {
     await denied.initialize().catch(() => undefined);
-    const definition = await makeAggregateNodeDefinition(
-      request,
-      claims,
-      aggregateId,
-      'thursday',
-    );
-    const namespace = makeAggregateNodeNamespace(
-      await sessionKey(definition.identity),
-    );
     return {
       failure: denied.store.getState().failure?.code,
-      offline: await aggregateSessionDiscovery
-        .find(request, aggregateId, revision)
-        .catch(error => error.code),
-      retained: (await indexedDB.databases()).some(db => db.name === namespace),
+      offline: await offline(),
+      retained: await retained(),
     };
   } finally {
     await denied.dispose();
@@ -181,7 +207,17 @@ export async function lateGrantResponses() {
     await entered.promise;
     const expectedVersion =
       await aggregateSessionDiscovery.grantVersion(context);
-    const replacement = { ...context, expectedVersion, grantId: 'thursday' };
+    const { identity } = await makeAggregateNodeDefinition(
+      request,
+      claims,
+      aggregateId,
+      'thursday',
+    );
+    const replacement = {
+      ...context,
+      expectedVersion,
+      grant: { grantId: 'thursday', key: await sessionKey(identity), claims },
+    };
     // Fail after retirement commits, before any old database can be deleted.
     const databases = indexedDB.databases;
     let interrupted = false;
@@ -215,10 +251,13 @@ export async function lateGrantResponses() {
     await aggregateSessionDiscovery.observeGrant({
       ...context,
       revokedGrantId: 'monday',
-      revokedSessionKey: prepared.key,
     });
     const stale = await aggregateSessionDiscovery
-      .observeGrant({ ...context, expectedVersion, grantId: 'monday' })
+      .observeGrant({
+        ...context,
+        expectedVersion,
+        grant: { grantId: 'monday', key: prepared.key, claims },
+      })
       .catch(error => error.code);
     return {
       stale,

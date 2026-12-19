@@ -668,6 +668,7 @@ export function installHostRecoveryTransport(props: {
         if (label.startsWith('plan283-production-grant-replay-')) {
           return this.close(4003, 'session-access-revoked');
         }
+        if (label.startsWith('plan283-production-grant-interrupted-')) return;
         const mode = label.split('-')[2];
         const reject =
           mode === 'bounded' ||

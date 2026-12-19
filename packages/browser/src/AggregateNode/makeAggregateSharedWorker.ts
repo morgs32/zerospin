@@ -297,7 +297,6 @@ export function makeAggregateSharedWorker(props: {
           await aggregateSessionDiscovery.observeGrant({
             ...input,
             revokedGrantId: grantId,
-            revokedSessionKey: key,
           });
         }
         throw error;

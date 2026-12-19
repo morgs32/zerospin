@@ -80,15 +80,26 @@ export const aggregateSessionDiscovery = {
   async observeGrant(
     props: IGrantSubject &
       (
-        | { expectedVersion: number; grantId?: string }
-        | { revokedGrantId: string; revokedSessionKey?: string }
+        | {
+            expectedVersion: number;
+            grant?: {
+              grantId: string;
+              key: string;
+              claims: Readonly<Record<string, unknown>>;
+            };
+          }
+        | { revokedGrantId: string }
       ),
   ) {
-    const { request, aggregateId, userId, revision } = props;
-    const grantId = 'grantId' in props ? props.grantId : undefined;
+    const { request, aggregateId, userId, revision, ...decision } = props;
+    const grant = 'grant' in decision ? decision.grant : undefined;
+    const grantId = grant?.grantId;
     const revokedGrantId =
-      'revokedGrantId' in props ? props.revokedGrantId : undefined;
+      'revokedGrantId' in decision ? decision.revokedGrantId : undefined;
     const scope = await grantScope(request, aggregateId, userId);
+    const reference =
+      grant &&
+      (await makeAggregateSharedWorkerRoutingKey(request, aggregateId));
     const affected = await discoveryTransaction(
       ['user', 'aggregates', 'references'],
       'readwrite',
@@ -100,8 +111,8 @@ export const aggregateSessionDiscovery = {
         }
         const current = await readGrantState(tx, scope);
         if (
-          'expectedVersion' in props &&
-          current.version !== props.expectedVersion &&
+          'expectedVersion' in decision &&
+          current.version !== decision.expectedVersion &&
           grantId !== current.grantId
         ) {
           if (grantId === undefined) return [];
@@ -128,13 +139,15 @@ export const aggregateSessionDiscovery = {
           grantScope: scope,
           grantId: id,
         });
-        // Replay can deny a freshly installed baseline before remember publishes its reference.
+        // Index the Node before any snapshot can reach disk. Only remember publishes offline access.
         if (
-          'revokedSessionKey' in props &&
-          (await readDiscoveryValue(store, props.revokedSessionKey)) ===
-            undefined
+          grant &&
+          (await readDiscoveryValue(store, grant.key)) === undefined
         ) {
-          store.put(tombstone(props.revokedGrantId), props.revokedSessionKey);
+          store.put(
+            { reference, claims: grant.claims, grantScope: scope, grantId },
+            grant.key,
+          );
         }
         const retire: string[] = [];
         await new Promise<void>((resolve, reject) => {
