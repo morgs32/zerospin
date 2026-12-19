@@ -19,7 +19,7 @@ it('replaces an incompatible development history only on explicit clean and pres
     systemName: 'chatroom',
     id: randomUUID(),
     replaced: [],
-    workerLayout: 'ordered-recorded-commands-v1',
+    workerLayout: 'per-user-actor-grants-v1',
   };
   const current = { ...previous, id: randomUUID(), replaced: [previous.id] };
   const options = {

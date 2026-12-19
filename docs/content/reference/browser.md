@@ -103,6 +103,8 @@ Connected initialization opens the SharedWorker before authenticated identity di
 
 Backend API URL and publishable key come from the browser Layer; publishable keys use `Redacted.make(value)`. Secret keys belong on the server.
 
+### Agent wake rules
+
 An Agent release binds one exact owner name
 and version and declares its view, ordinary contract grants and callbacks.
 In [`makeSystem`](/handbook/releases-and-systems#register-agents), add
@@ -159,6 +161,10 @@ const agent = makeServiceAgentRelease({
   },
 });
 ```
+
+The Node runs due wakes from its committed schedule. A cancellation that the Node has already applied prevents the callback. A cancellation still in transit can race the alarm. In the example, the `releaseUncommittedReservation` contract must check that the reservation is still uncommitted and that `expectedExpiresAt` matches the current deadline before releasing it.
+
+When an attempt is required, call `stageCommand` even if a local settings row suggests skipping it. A successful `onWake` consumes the occurrence even when it stages nothing. Editing a related row without changing the deadline preserves that consumed state. Removal or a `null` deadline cancels a pending wake. A different timestamp, or a return from `null`, schedules a new occurrence.
 
 ### Wire the executable SharedWorker
 

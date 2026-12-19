@@ -1,6 +1,6 @@
 ---
 title: Agent selected rows and pending wakes
-updated: 2026-12-18
+updated: 2026-12-19
 ---
 
 # Agent selected rows and pending wakes
@@ -22,16 +22,23 @@ sequenceDiagram
   participant SystemRepo
   participant ServiceAgentNodeRepo
   participant ServiceAgentVersionRepo
+  participant ServiceAgentVersionChain
   participant ServiceChain
   SystemRepo->>ServiceAgentNodeRepo: node.initialize(...)
   opt No committed checkpoint for this installation
     ServiceAgentNodeRepo->>ServiceAgentVersionRepo: repo.finishEnrollment()
     ServiceAgentNodeRepo->>ServiceAgentVersionRepo: repo.getNodeSnapshot()
-    ServiceAgentNodeRepo->>ServiceAgentNodeRepo: Commit selected rows, wakes and checkpoint
+    ServiceAgentNodeRepo->>ServiceAgentNodeRepo: Commit selected rows, wakes and checkpoint N
   end
+  ServiceAgentNodeRepo->>ServiceAgentVersionChain: nodeFanout.subscribe({ ...key, currentIndex: N })
+  ServiceAgentVersionChain-->>ServiceAgentNodeRepo: Subscription committed
+  ServiceAgentNodeRepo->>SystemRepo: Recheck selection
   ServiceAgentNodeRepo->>ServiceChain: chain.activateAgentVersion(...)
   ServiceChain-->>ServiceAgentNodeRepo: Activation committed
+  ServiceAgentNodeRepo->>ServiceAgentNodeRepo: Record ready
   ServiceAgentNodeRepo-->>SystemRepo: Installation complete
+  ServiceAgentVersionChain->>ServiceAgentNodeRepo: receive(changes after N)
+  ServiceAgentNodeRepo-->>ServiceAgentVersionChain: Applied through last delivered command
 ```
 
 ## Annotated workflow steps
@@ -41,17 +48,13 @@ sequenceDiagram
 2. The Node waits for the projection to finish enrollment. The projection alarm can also advance it.
    - [`AgentEnrollmentWorker.ts:93-121`](../../../packages/system-worker/src/projection/AgentEnrollmentWorker.ts#L93-L121) — imports owner pages, initializes the Agent VersionChain at the inclusive checkpoint and enrolls delivery on the owner VersionChain.
    - [`makeAgentEnrollment.ts:33-52`](../../../packages/system-worker/src/projection/makeAgentEnrollment.ts#L33-L52) — records acknowledgement and serializes enrollment with alarm recovery.
-3. The Node reads selected resources and their checkpoint.
-   - [`ServiceAgentNodeRepo.ts:112-122`](../../../packages/agent-worker/src/ServiceAgentNodeRepo.ts#L112-L122) — calls the exact projection’s `getNodeSnapshot()` after enrollment.
-4. The Node verifies the source and commits the snapshot while its status is still `initializing`.
-   - [`makeAgentNodeRuntime.ts:197-244`](../../../packages/agent-worker/src/runtime/makeAgentNodeRuntime.ts#L197-L244) — installs the view and derived wakes, writes the checkpoint, or records a wake-rule failure.
-5. The Node checks that its installation is still selected and asks ServiceChain to switch admission.
-   - [`makeAgentNodeRuntime.ts:171-185`](../../../packages/agent-worker/src/runtime/makeAgentNodeRuntime.ts#L171-L185) — checks the current installation before activation.
-   - [`ServiceAgentNodeRepo.ts:148-161`](../../../packages/agent-worker/src/ServiceAgentNodeRepo.ts#L148-L161) — calls `activateAgentVersion` on the bound ServiceChain.
-6. ServiceChain commits the new producer or acknowledges an earlier activation of the same version.
+3. [`ServiceAgentNodeRepo`](../../../packages/agent-worker/src/ServiceAgentNodeRepo.ts) calls `getNodeSnapshot()`. The projection [publishes through the captured index and verifies its hash](./SelectedViews.md#captured-snapshots-and-private-progress). That snapshot’s own `serviceIndex` (or `aggregateIndex` for an Aggregate) is N.
+4. While `initializing`, the Node verifies the binding and commits selected rows, `materializationHead` and derived wakes in one synchronous transaction. A matching head proves that even an empty snapshot committed.
+5. The Node subscribes directly at the committed N. [`nodeFanout.subscribe`](../../../packages/system-worker/src/agentNodeFanout/makeAgentNodeFanout.ts) arms recovery and persists `nodeDeliveryAcknowledgement.acknowledgedIndex` at the greater of N and the existing acknowledgement. A failed call keeps the installation pending and prevents activation.
+6. The Node rechecks selection and calls `ServiceChain.activateAgentVersion` or `AggregateChain.activateAgentVersion`. Each Chain commits the producer or acknowledges its earlier activation.
    - [`transitionAgentNodeProducerTx.ts:17-52`](../../../packages/system-worker/src/agentNodeProducer/transitionAgentNodeProducerTx.ts#L17-L52) — preserves a live checkpoint on retry and rejects a retired version.
-7. The Node records `ready` after the reply. SystemRepo clears that installation and releases the predecessor subscription for cleanup.
-   - [`makeAgentNodeRuntime.ts:246-259`](../../../packages/agent-worker/src/runtime/makeAgentNodeRuntime.ts#L246-L259) — reuses a matching checkpoint on recovery, even when the snapshot is empty.
+7. The Node records `ready` after the activation reply. SystemRepo clears that installation and releases the predecessor subscription for cleanup.
+   - [`AgentNodeRepo.finishInstallation`](../../../packages/agent-worker/src/runtime/makeAgentNodeRuntime.ts) — retries lost subscription and activation replies from the committed head. All RPCs run outside local transactions.
    - [`initializeAgentNodes.ts:117-137`](../../../packages/system-worker/src/SystemRepo/initialize/initializeAgentNodes.ts#L117-L137) — retains failed installations and rechecks the selection before clearing successful ones.
 
 ## Worker placement
@@ -78,7 +81,9 @@ The Agent declaration uses structured conditions over declared models and fields
 Relation predicates evaluate against the related model’s selected rows.
 Compilation checks the dependency graph and rejects cycles and `where.RAW`.
 
-AggregateAgentNodeRepo and ServiceAgentNodeRepo each own a stable, migratable Durable Object. After [checkpointed initialization](../../../docs/content/handbook/checkpointed-agent-initialization.md), subscription catches up from the installed checkpoint before the Node processes due wakes. Historical changes used to build the projection do not invoke authored wake programs.
+AggregateAgentNodeRepo and ServiceAgentNodeRepo each own a stable, migratable Durable Object. During [checkpointed initialization](../../../docs/content/handbook/checkpointed-agent-initialization.md) the Agent VersionChain retains changes after N, including changes published before subscription. Historical changes used to build the projection never invoke authored wake programs. A ready Node resumes its schedule after eviction without subscribing again.
+
+AggregateAgentVersionChain and ServiceAgentVersionChain push retained pages through a [source-bound `receive` method](../../../packages/agent-worker/src/runtime/makeAgentNodeSubscriber.ts). Delivery before readiness fails and leaves the acknowledgement in place for retry. The Node skips duplicates and rejects a conflicting head hash or a gap. It commits each selected delta, deadline changes, matching prediction removal and updated index and `dispositionChainHash` together, even for an empty delta. Only after a successful reply does fanout advance its acknowledgement through the last delivered row. A missing position blocks that delivery and can hide new deadlines indefinitely. The Agent VersionChain retains history for retry.
 
 ## Updating deadlines
 
@@ -86,19 +91,19 @@ Each entry in `wakeRules` names a selection. For each confirmed row in that sele
 
 On a nonempty selected delta, the Node computes deadlines against the complete confirmed view before and after applying all changes. It compares them by rule and resource. A changed timestamp schedules the occurrence. A transition to null or removal cancels it. Equal deadlines preserve the pending or consumed state. A later transition from null to the same timestamp schedules a new occurrence. Before applying each selected delta, `AgentNodeRepo.applySelectedDelta` arms the shared Repo alarm. The delta, checkpoint and deadline changes commit together. An interrupted installation resumes from its durable selection and checkpoint.
 
-- [Selected delta](../../../packages/agent-worker/src/runtime/makeAgentNodeRuntime.ts#L270-L314) — guards the local transaction that applies each command and advances the selected head.
+- [Selected delta](../../../packages/agent-worker/src/runtime/makeAgentNodeRuntime.ts) — guards the local transaction that applies each command and advances the selected head.
 
 ## Firing a wake
 
-After catching up, the Node scans due wakes. Inside each wake transaction it deletes the exact pending `(ruleName, resourceId, at)` entry. A successful deletion invokes `onWake.program({ resourceId, at, db, stageCommand })`. The author can read the optimistic selected view even when a preceding staged command has hidden the resource.
+The ready Node calls `materialization.dueWakes(db, Date.now())` on its committed schedule. It rechecks selection before each transaction and readiness inside it. [`materialization.consumeWake`](../../../packages/core/src/agent/materializeAgentView.ts) invokes `onWake.program({ resourceId, at, db, stageCommand })` only if deleting the exact pending `(ruleName, resourceId, at)` succeeds. The author can read the optimistic selected view even when a preceding staged command has hidden the resource.
 
 `yield* stageCommand(ref, payload)` evaluates the granted contract locally and returns its typed result. Local model changes become visible to the next query or stage. The addressed owner executes the command authoritatively and dispatches its external effects. A refused stage leaves earlier successful stages intact if the author catches the failure. When a failure escapes the program, its stages roll back before `onFailure` starts. An unhandled failure restores the pending wake and rolls back the transaction.
 
 The Agent Node arms recovery before running the synchronous wake transaction. A successful callback commits wake consumption, the original command inputs for optimistic replay and the frozen outbox entries together. `AggregateChain.admitFromAggregateAgentNode` and `ServiceChain.admitFromServiceAgentNode` assign the canonical command ID when appending a fresh private push position. The Agent Node checks the returned version and acknowledged push position before deleting its outbox entry. Selected history carries the originating installation’s private push position and removes the matching optimistic input, even on an empty delta or owner refusal. Pending inputs replay in producer order against the current confirmed view. These acknowledgments can arrive in either order.
 
-Before checking due wakes, the Node reads the published index of its exact owner VersionChain with `getEvaluatedCommandPage({ afterIndex: 0, maxIndex: 0 })`. It catches up through that index from the Agent VersionChain. If the owner has published a cancellation at 41 and the Agent VersionChain is still at 40, the due wake waits for the selected change at 41. Commands published after the captured index can still race with the wake.
+Suppose a deadline is overdue at position 40. Applying the cancellation at 41 first prevents the callback, including on the first alarm after installation. If the alarm runs first at 40, the Node can stage a command even when both VersionChains have published 41. At authoritative execution the contract must check occurrence identity and current eligibility. A successful callback that stages nothing still consumes the occurrence. Skipping a required attempt based on stale local settings can lose it permanently.
 
-WakeRegistry supplies Agent deadlines and due work to the shared Repo alarm. Recording a command, durable admission by the owner Chain and execution by the addressed owner release are separate steps. Commands should validate occurrence identity and eligibility at execution time when stale or repeated invocations matter.
+WakeRegistry schedules unfinished installation, deadlines and pending deliveries. The ready Node alarm neither reads the owner’s published position nor pulls selected history. Even if wake processing fails, it rechecks the active installation and calls `storage.drain(agentVersion)` for previously committed deliveries. A matching `agentVersion` and `acknowledgedPushIndex` covering the submitted `pushIndex` prove admission. The matching selected command retires the prediction independently, as specified in [ADR 033](../../adrs/033-node-to-chain-admission.md#ordered-agent-push-replies).
 
 ## Initialization and replacement
 
@@ -117,7 +122,7 @@ Registration permanently retires the predecessor for future selection. The Agent
 
 Each Chain switches independently. Deployment waits for all affected Chains to acknowledge activation. An interrupted Node retries from its committed checkpoint without waiting for a business deadline. A retained `initializationFailed` error blocks success and pauses automatic retries. Explicit dev or deploy retry takes a fresh snapshot.
 
-- [`makeAgentNodeRuntime.ts:384-445`](../../../packages/agent-worker/src/runtime/makeAgentNodeRuntime.ts#L384-L445) — schedules incomplete installations, repeats activation after a lost reply and checks `retryFailed` for a persisted failure.
+- [Agent Node recovery](../../../packages/agent-worker/src/runtime/makeAgentNodeRuntime.ts) — schedules incomplete installations and checks `retryFailed` for a persisted failure.
 
 With no successor, SystemRepo calls `retireAgentVersion` for the last selected version. Retiring version 2 during installation closes version 1 and prevents a delayed version 2 activation. A stale retirement leaves a newer live producer intact. Removal can complete before the old Node wakes to stop. After local retirement or replacement, SystemRepo retries `retireAgentSubscription` on the exact former owner VersionChain until it acknowledges cleanup. This work can outlive deployment.
 
@@ -141,5 +146,5 @@ ordinary command. It verifies projected reads and exact mutation models against 
 A fresh installation derives wakes solely from selected state. Business obligations that must survive replacement belong in the owner models. For example, a reminder request records its due time and pending occurrence as part of the requesting command. Cancellation or fulfillment updates that occurrence.
 
 - [Node execution and installation](../../../packages/agent-worker/src/runtime/makeAgentNodeRuntime.ts)
-- [Fanout subscription and catchup](../../../packages/system-worker/src/makeFanoutSubscriber/subscribe.ts)
+- [Agent VersionChain subscription and delivery](../../../packages/system-worker/src/agentNodeFanout/makeAgentNodeFanout.ts)
 - [Physical alarm scheduling](../../../packages/system-worker/src/makeDORepo/makeRepoAlarms.ts)

@@ -12,10 +12,8 @@ import {
   agentWorkerConfig,
   requireAgentWorkerConfig,
 } from '@zerospin/system-worker/makeDORepo/makeDORepo';
-import { makeFanoutSubscriber } from '@zerospin/system-worker/makeFanoutSubscriber/makeFanoutSubscriber';
 import { makeMigratableDORepo } from '@zerospin/system-worker/makeMigratableDORepo/makeMigratableDORepo';
 import { makeWakeRegistry } from '@zerospin/system-worker/makeWakeRegistry/makeWakeRegistry';
-import { getServiceVersionChain } from '@zerospin/system-worker/ownerOperations/releaseRepoNamespaces';
 import type { ServiceAgentVersionRepos } from '@zerospin/system-worker/repoServices/ServiceAgentVersionRepos';
 import {
   makeWorkerRpcEnvelope,
@@ -26,14 +24,14 @@ import { serviceAgentVersionChainNameUtils } from '@zerospin/system-worker/Servi
 import { serviceAgentVersionRepoNameUtils } from '@zerospin/system-worker/ServiceAgentVersionRepo/serviceAgentVersionRepoName';
 import { serviceChainNameUtils } from '@zerospin/system-worker/ServiceChain/serviceChainName';
 import type {} from '@zerospin/system-worker/SystemRepo/registerRepo/systemRepoNamespaces';
-import { DurableObject, RpcTarget } from 'cloudflare:workers';
+import { DurableObject } from 'cloudflare:workers';
 import type * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Struct from 'effect/Struct';
 
 import { checkAgentInstallation } from './runtime/checkAgentInstallation.js';
+import { makeAgentNodeSubscriber } from './runtime/makeAgentNodeSubscriber.js';
 import { makeServiceAgentNodeRuntime } from './runtime/makeServiceAgentNodeRuntime.js';
-import { readPublishedOwnerIndex } from './runtime/readPublishedOwnerIndex.js';
 
 const getSnapshotRepo: Context.Service.Shape<
   typeof ServiceAgentVersionRepos
@@ -117,28 +115,15 @@ export class ServiceAgentNodeRepo extends makeMigratableDORepo(
           );
         }),
       ),
-    subscribe: () =>
+    subscribe: currentIndex =>
       agentNodeOperation(
         Effect.gen({ self: this }, function* () {
-          const through = yield* readPublishedOwnerIndex(
-            this.#sourceKey,
-            getServiceVersionChain({ key: this.#sourceKey }),
-          );
-          yield* Effect.promise(() =>
-            this.nodeFanoutSubscriber(this.#sourceKey).subscribe(through),
-          ).pipe(Effect.flatMap(readRpcEnvelope));
-        }),
-      ),
-    catchup: () =>
-      agentNodeOperation(
-        Effect.gen({ self: this }, function* () {
-          const through = yield* readPublishedOwnerIndex(
-            this.#sourceKey,
-            getServiceVersionChain({ key: this.#sourceKey }),
-          );
-          yield* Effect.promise(() =>
-            this.nodeFanoutSubscriber(this.#sourceKey).catchup(through),
-          ).pipe(Effect.flatMap(readRpcEnvelope));
+          const key = this.#sourceKey;
+          const chain = yield* getHistoryChain({ key });
+          yield* Effect.promise(async () => {
+            using fanout = await chain.nodeFanout;
+            return await fanout.subscribe({ ...key, currentIndex });
+          }).pipe(Effect.flatMap(readRpcEnvelope));
         }),
       ),
     activateAgentVersion: agentVersion =>
@@ -226,33 +211,13 @@ export class ServiceAgentNodeRepo extends makeMigratableDORepo(
   nodeFanoutSubscriber(
     sourceKey: Parameters<typeof serviceAgentVersionChainNameUtils.makeName>[0],
   ): IAgentNodeSubscriber {
-    if (
-      Object.keys(this.#sourceKey).some(
-        field =>
-          Reflect.get(sourceKey, field) !== Reflect.get(this.#sourceKey, field),
-      )
-    ) {
-      throw makeZerospinError('fanout-source-key-mismatch');
-    }
-    const { agentVersion, serviceVersion } = sourceKey;
-    const readyVersion = this.#runtime.getReadyAgentVersion();
-    return makeFanoutSubscriber({
-      RpcTarget,
-      managedRuntime: this.#config.managedRuntime,
-      encodeRpcOutcome: makeWorkerRpcEnvelope,
-      name: 'nodeFanout',
-      sourceKey,
-      key: this.#sourceKey,
-      getRepo: getHistoryChain,
-      getCurrentIndex: this.#runtime.getCurrentIndex,
-      receive: delivery =>
+    const agentVersion = this.#runtime.getReadyAgentVersion();
+    return makeAgentNodeSubscriber(sourceKey, this.#sourceKey, delivery =>
+      this.#config.managedRuntime.runPromise(
         agentNodeOperation(
-          this.#runtime.receive(
-            { agentVersion, serviceVersion },
-            readyVersion,
-            delivery,
-          ),
-        ),
-    });
+          this.#runtime.receive({ agentVersion, delivery }),
+        ).pipe(makeWorkerRpcEnvelope),
+      ),
+    );
   }
 }

@@ -83,11 +83,16 @@ export function makeAgentNodeRuntime<
     E,
     R
   >;
-  subscribe(): Effect.Effect<void, E, R>;
-  catchup(): Effect.Effect<void, E, R>;
+  subscribe(currentIndex: number): Effect.Effect<void, E, R>;
 }) {
+  const captureSnapshot = props.captureSnapshot.bind(props);
+  const checkInstallation = props.checkInstallation.bind(props);
+  const subscribe = props.subscribe.bind(props);
+  const activateAgentVersion = props.activateAgentVersion.bind(props);
   const {
     db,
+    aggregateId,
+    installation: binding,
     agentRelease: agent,
     ownerRelease,
     source,
@@ -99,9 +104,7 @@ export function makeAgentNodeRuntime<
       ? undefined
       : makeAgentViewMaterialization(agent, ownerRelease.contracts);
   const advanceGate = Semaphore.makeUnsafe(1);
-  let enrolled = false;
   const matches = (other: SOURCE) => isEqual(source, other);
-  const binding = props.installation;
   const readState = (connection: Pick<IDb, 'select'> = db) =>
     connection.select().from(schema.initializationState).get();
   const isCurrent = (state: ReturnType<typeof readState>) =>
@@ -170,7 +173,7 @@ export function makeAgentNodeRuntime<
   );
   const checkSelectionOrStop = Effect.fn('AgentNodeRepo.checkSelectionOrStop')(
     function* () {
-      const removed = yield* props.checkInstallation(binding);
+      const removed = yield* checkInstallation(binding);
       if (typeof removed !== 'number') return true;
       yield* beginInstallation(db, removed);
       return false;
@@ -181,7 +184,7 @@ export function makeAgentNodeRuntime<
       if (!(yield* checkSelectionOrStop())) {
         return yield* makeZerospinError('agent-node-producer-version-conflict');
       }
-      yield* props.activateAgentVersion(agentVersion);
+      yield* activateAgentVersion(agentVersion);
     },
   );
   const pendingInstallation = () => {
@@ -194,7 +197,7 @@ export function makeAgentNodeRuntime<
     if (!materialization) {
       return yield* makeZerospinError('agent-owner-unavailable');
     }
-    const snapshot = yield* props.captureSnapshot();
+    const snapshot = yield* captureSnapshot();
     if (!matches(snapshot.source)) {
       return yield* makeZerospinError('agent-node-source-version-mismatch');
     }
@@ -248,28 +251,33 @@ export function makeAgentNodeRuntime<
       if (!pendingInstallation()) return;
       if (!source) return yield* makeZerospinError('agent-owner-unavailable');
       // A matching checkpoint proves that rows and wakes already committed, even for an empty snapshot.
-      const head = storage.readHead();
-      if (!head || !matches(head.source)) {
+      let head = storage.readHead();
+      if (!head) {
         yield* installSnapshot(source.agentVersion);
         if (!pendingInstallation()) return;
+        head = storage.readHead();
       }
+      if (!head || !matches(head.source)) {
+        return yield* makeZerospinError('agent-node-checkpoint-conflict');
+      }
+      yield* subscribe(head.index);
       yield* activateProducer(source.agentVersion);
       db.update(schema.initializationState).set({ status: 'ready' }).run();
-      enrolled = false;
     },
   );
-  const receive = Effect.fn('AgentNodeRepo.receive')(function* (
-    inputSource: SOURCE,
-    agentVersion: number | undefined,
-    delivery: unknown,
-  ) {
-    if (!matches(inputSource)) {
-      return yield* makeZerospinError('agent-node-source-version-mismatch');
-    }
+  const receive = Effect.fn('AgentNodeRepo.receive')(function* (input: {
+    agentVersion: number | undefined;
+    delivery: unknown;
+  }) {
+    const { agentVersion, delivery } = input;
     if (agentVersion === undefined || getReadyAgentVersion() !== agentVersion) {
       return yield* makeZerospinError('agent-node-initialization-required');
     }
     const page = yield* storage.decodePage(delivery);
+    // Fanout acknowledges the last row it sent. An empty push cannot prove application.
+    if (page.rows.length === 0) {
+      return yield* makeZerospinError('session-replay-gap');
+    }
     // Each selected delta commits its view, derived wakes and new checkpoint together.
     for (const command of page.rows) {
       yield* makeTx('AgentNodeRepo.applySelectedDelta')(function* (tx) {
@@ -313,69 +321,56 @@ export function makeAgentNodeRuntime<
       })(db).pipe(wakeRegistry.commitWithRecovery);
     }
   });
-  const synchronize = Effect.fn('AgentNodeRepo.synchronizeAndRunWakes')(
-    function* (agentVersion: number) {
-      if (
-        agent !== undefined &&
-        materialization !== undefined &&
-        ownerRelease !== undefined &&
-        source !== undefined
-      ) {
-        if (!enrolled) {
-          yield* props.subscribe();
-          enrolled = true;
-        } else {
-          yield* props.catchup();
-        }
-        for (const scheduled of materialization.dueWakes(db, Date.now())) {
-          // Projection catch-up can span cutover. Recheck before consuming the durable wake.
-          if (!(yield* checkSelectionOrStop())) return;
-          yield* makeTx('AgentNodeRepo.consumeWake')(function* (tx) {
-            if (getReadyAgentVersion(tx) !== agentVersion) return;
-            const pending = tx
-              .select()
-              .from(schema.pendingAgentCommands)
-              .orderBy(asc(schema.pendingAgentCommands.pushIndex))
-              .all();
-            yield* materialization.consumeWake(tx, scheduled, {
-              aggregateId: props.aggregateId,
-              pending: yield* Effect.forEach(
-                pending,
-                tables.pendingAgentCommands.decodeRow,
-              ),
-              enqueue: Effect.fn(function* (tx, stage) {
-                const pushIndex = yield* storage.enqueue(tx, source, {
-                  commandName: stage.commandName,
-                  contractVersion: stage.contractVersion,
-                  payload: stage.payload,
-                  agentVersion: agent.agentVersion,
-                });
-                const row = yield* tables.pendingAgentCommands.encodeRow({
-                  ...stage,
-                  pushIndex,
-                });
-                tx.insert(schema.pendingAgentCommands).values(row).run();
-              }),
+  const runDueWakes = Effect.fn('AgentNodeRepo.runDueWakes')(function* (
+    agentVersion: number,
+  ) {
+    if (!agent || !materialization || !ownerRelease || !source) return;
+    for (const scheduled of materialization.dueWakes(db, Date.now())) {
+      if (!(yield* checkSelectionOrStop())) return;
+      yield* makeTx('AgentNodeRepo.consumeWake')(function* (tx) {
+        if (getReadyAgentVersion(tx) !== agentVersion) return;
+        const pending = tx
+          .select()
+          .from(schema.pendingAgentCommands)
+          .orderBy(asc(schema.pendingAgentCommands.pushIndex))
+          .all();
+        yield* materialization.consumeWake(tx, scheduled, {
+          aggregateId,
+          pending: yield* Effect.forEach(
+            pending,
+            tables.pendingAgentCommands.decodeRow,
+          ),
+          enqueue: Effect.fn(function* (tx, stage) {
+            const pushIndex = yield* storage.enqueue(tx, source, {
+              commandName: stage.commandName,
+              contractVersion: stage.contractVersion,
+              payload: stage.payload,
+              agentVersion: agent.agentVersion,
             });
-          })(db).pipe(wakeRegistry.commitWithRecovery, program =>
-            provideReleaseLayer(ownerRelease, program),
-          );
-        }
-      }
-    },
-  );
+            const row = yield* tables.pendingAgentCommands.encodeRow({
+              ...stage,
+              pushIndex,
+            });
+            tx.insert(schema.pendingAgentCommands).values(row).run();
+          }),
+        });
+      })(db).pipe(wakeRegistry.commitWithRecovery, program =>
+        provideReleaseLayer(ownerRelease, program),
+      );
+    }
+  });
   const advance = Effect.fn('AgentNodeRepo.advance')(function* () {
     const agentVersion = getReadyAgentVersion();
     if (agentVersion === undefined) return;
-    const synchronization = yield* Effect.exit(synchronize(agentVersion));
+    const wakes = yield* Effect.exit(runDueWakes(agentVersion));
     if (getReadyAgentVersion() !== agentVersion) return;
     if (!(yield* checkSelectionOrStop())) return;
     const delivery = yield* Effect.exit(storage.drain(agentVersion));
-    if (Exit.isFailure(synchronization)) {
+    if (Exit.isFailure(wakes)) {
       return yield* Effect.failCause(
         Exit.isFailure(delivery)
-          ? Cause.combine(synchronization.cause, delivery.cause)
-          : synchronization.cause,
+          ? Cause.combine(wakes.cause, delivery.cause)
+          : wakes.cause,
       );
     }
     if (Exit.isFailure(delivery)) {
@@ -393,7 +388,7 @@ export function makeAgentNodeRuntime<
             .get()?.at
         : undefined;
       const retry =
-        pendingInstallation() || (ready && (storage.hasPending() || !enrolled))
+        pendingInstallation() || (ready && storage.hasPending())
           ? Date.now() + 1000
           : undefined;
       return deadline === undefined
@@ -448,9 +443,5 @@ export function makeAgentNodeRuntime<
       ),
     receive,
     getReadyAgentVersion,
-    getCurrentIndex: () =>
-      getReadyAgentVersion() !== undefined
-        ? (storage.readHead()?.index ?? 0)
-        : 0,
   };
 }

@@ -33,24 +33,19 @@ skip busy drains, and leave an earlier business deadline intact. A successful
 drain checks again for newer work. A failed queue waits one second before
 another attempt. Eviction can discard the in-memory cooldown.
 
-WakeRegistry owns named Agent passes and synchronous durable next-wake readers.
-Establish a one-second retry alarm before invoking readers or executing passes;
-reader failure must leave durable protection intact. Capture the applied owner
-version, selected resources and attempt markers in one local transaction, deriving
-deadlines only under the matching definition pin. Preserve pending-delivery retries
-independently. Successful reconciliation arms the earliest required alarm or removes
-temporary protection when no work remains. Failed/interrupted passes remain
-recoverable; overdue failures retry after one second without an immediate loop.
-Agent passes catch up and recheck current eligibility/time before freezing commands.
-Do not extend RecoveryRegistry with business deadlines.
+WakeRegistry schedules unfinished Agent installation, pending command deliveries
+and durable deadlines. Protect the next pass before invoking readers or running
+callbacks. Failed passes retry after one second. A persisted wake-rule failure
+requires explicit installation retry. Keep business deadlines out of RecoveryRegistry.
 
-SANR/AANR persist only attemptedAgentWakes(behaviorKey, resourceId), required and
-unique together. Derive nullable deadlines from selected rows and exact applied
-behaviors; store no deadline copy, false marker or unattempted row. Validate every
-scheduled selected row before baseline commit or page acknowledgement,
-even when its marker exists. Insert a due marker and freeze complete command input
-in the same synchronous transaction. Preserve matching markers across null deadlines
-and owner-pin replacement; prune exited pairs without deleting pending delivery.
+AggregateAgentNodeRepo and ServiceAgentNodeRepo commit selected rows, their
+checkpoint and derived `pendingAgentWakes` together. Subscribe directly to the
+Agent VersionChain at that checkpoint before activating the producer. A ready
+Node uses its local schedule even while delivery retries. Recheck selection and
+readiness, then delete the exact `(ruleName, resourceId, at)` occurrence and
+commit successful staging and frozen deliveries in the same synchronous
+transaction. Equal deadlines preserve pending or consumed state. Removal or
+`null` cancels a wake. Drain committed deliveries even if a callback fails.
 
 **Configure execution once.** For a co-located Worker, `makeConfig({ system,
 systemId })` prepares the authored System and framework services in
@@ -383,10 +378,11 @@ matching framework layout. Promotion recovery checks the same version binding
 even when the candidate and serving SystemSpec hashes match.
 A populated catalog also needs its durable current SystemSpec hash.
 
-The `per-user-actor-grants-v1` layout requires empty affected storage.
-`AggregateChain` keeps one current grant per Actor and user. Evaluated
-Aggregate commands no longer carry access changes. Reject the previous
-layout even when a retained Aggregate declaration has no registered Chain.
+The `subscribed-agent-nodes-v1` layout requires empty affected storage.
+An earlier `ready` row cannot prove that the Agent VersionChain has a durable
+subscription. Reject the previous layout before writes, even when a retained
+owner has no registered Chain. Preserve one current grant per Actor and user
+on `AggregateChain` and keep access changes out of evaluated Aggregate commands.
 On a matching layout, `SystemRepo.preflightDeployment` still checks the
 Actor's `sessionAccess` declaration against every retained Actor version
 with the same owner, name and version before accepting a candidate.

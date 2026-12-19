@@ -46,8 +46,6 @@ export type IAgentNodeSubscriber = RpcTarget & {
   receive(
     delivery: IFanoutDelivery<IAgentNodeExposedCommand>,
   ): Promise<IRpcEnvelope<void, IZerospinErrorJson>>;
-  catchup(index?: number): Promise<IRpcEnvelope<void, IZerospinErrorJson>>;
-  subscribe(index?: number): Promise<IRpcEnvelope<void, IZerospinErrorJson>>;
 };
 
 export const agentNodeOperation = <A, E, R>(effect: Effect.Effect<A, E, R>) =>

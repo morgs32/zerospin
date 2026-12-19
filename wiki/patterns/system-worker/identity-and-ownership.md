@@ -37,7 +37,8 @@ Check the locally active `agentVersion` even on a covered retry. Delete the
 delivery only after a matching acknowledgement.
 
 Keep catalog selection and local admission distinct. Commit selected rows,
-checkpoint and wakes before calling `chain.activateAgentVersion(...)`. Resolve
+checkpoint and wakes, subscribe to the Agent VersionChain from that committed
+checkpoint and recheck selection before calling `chain.activateAgentVersion(...)`. Resolve
 fresh pushes against the exact accepted owner and Agent release selected by
 the active producer, even if the serving declaration omits it. Recheck the
 producer in the append transaction. Preserve its checkpoint on repeat activation.
@@ -68,9 +69,10 @@ bound Service release.
 
 Each Agent Chain has one fixed Node Repo recipient. Its
 `nodeDeliveryAcknowledgement` singleton retains only acknowledgement progress;
-derive the recipient from the Chain identity. Enrollment and catch-up retain
-public history across their gap. Acknowledgement advances delivery state without
-deleting public history.
+derive the recipient from the Chain identity. Push retained changes after the
+installed checkpoint, including changes published during installation. Retry
+early deliveries after readiness. Acknowledgement advances delivery state
+without deleting public history.
 
 The shared queue binds named identity columns and Effect callbacks from complete
 Repo keys to identity records and back. Use the same record for enrollment,

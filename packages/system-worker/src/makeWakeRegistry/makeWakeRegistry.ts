@@ -23,7 +23,6 @@ export const makeWakeRegistry = <SERVICES>(
       }
       return next;
     },
-    // A pass also checks the current installation and catches up the selected view.
     agentWakes: () =>
       Array.from(registrations.values(), registration => registration.run),
   });
