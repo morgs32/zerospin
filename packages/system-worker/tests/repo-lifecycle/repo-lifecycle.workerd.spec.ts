@@ -1451,7 +1451,10 @@ it.each([
       args: [],
       traceContext: null,
     };
+    // Keep owner initialization from racing the expected cold-start refusal.
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000);
     expect((await api.acceptSystemSpec(request)).result._tag).toBe('Success');
+    clock.mockRestore();
 
     const spec = makeSystemSpec({ system });
     await runInDurableObject(repo, async (incumbent, state) => {
