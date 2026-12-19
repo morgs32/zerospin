@@ -5,8 +5,8 @@ import { ReleaseSpecSchema } from '../declaration/ReleaseSpecSchemas.ts';
 import { VersionSchema } from '../declaration/VersionSchema.ts';
 import { sha256 } from '../utils/sha256.ts';
 
-/** Fixed storage for ordered recorded command checkpoints and hosted enrollment. */
-export const SYSTEM_WORKER_STORAGE_LAYOUT = 'ordered-recorded-commands-v1';
+/** Fixed storage for per-user Actor grants and evaluated Aggregate commands. */
+export const SYSTEM_WORKER_STORAGE_LAYOUT = 'per-user-actor-grants-v1';
 export function systemWorkerStorageLayoutMismatch(
   source: string,
   observed: unknown,

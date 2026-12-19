@@ -556,7 +556,7 @@ it.each(['ambiguous', 'incompatible incumbent', 'incompatible staged version'])(
               {
                 type: 'plain_text',
                 name: 'ZEROSPIN_STORAGE_LAYOUT',
-                text: 'foreground-external-attempts-v1',
+                text: 'ordered-recorded-commands-v1',
               },
             ],
           },
@@ -571,9 +571,10 @@ it.each(['ambiguous', 'incompatible incumbent', 'incompatible staged version'])(
         versionId: staged.versions[0]!.version_id,
         incumbentSystemSpec: null,
         acceptedOwnerReleases: [],
-        ...(state === 'incompatible incumbent'
-          ? { supportsForegroundAttemptStorage: true }
-          : { storageLayout: SYSTEM_WORKER_STORAGE_LAYOUT }),
+        storageLayout:
+          state === 'incompatible incumbent'
+            ? 'ordered-recorded-commands-v1'
+            : SYSTEM_WORKER_STORAGE_LAYOUT,
         supportsUserBoundActorStorage: true,
         supportsServiceBranchPaging: true,
         supportsAggregateBranchCheckpoints: true,
@@ -591,7 +592,7 @@ it.each(['ambiguous', 'incompatible incumbent', 'incompatible staged version'])(
               ? 'system-worker-storage-layout-incompatible'
               : 'zerospin-deployment-preflight-rejected',
         ...(state === 'incompatible staged version' && {
-          message: `SystemWorker storage requires ${SYSTEM_WORKER_STORAGE_LAYOUT}. Staged SystemWorker version ${candidate} reported foreground-external-attempts-v1.`,
+          message: `SystemWorker storage requires ${SYSTEM_WORKER_STORAGE_LAYOUT}. Staged SystemWorker version ${candidate} reported ordered-recorded-commands-v1.`,
         }),
       },
     });
@@ -1059,9 +1060,10 @@ it.each(['ready', 'stale version', 'wrong owner', 'older serving layout'])(
           bootstrap: false,
           supportsAggregateBranchCheckpoints: true,
           supportsUserBoundActorStorage: true,
-          ...(state === 'older serving layout' && !calls.includes('promote')
-            ? { supportsForegroundAttemptStorage: true }
-            : { storageLayout: SYSTEM_WORKER_STORAGE_LAYOUT }),
+          storageLayout:
+            state === 'older serving layout' && !calls.includes('promote')
+              ? 'ordered-recorded-commands-v1'
+              : SYSTEM_WORKER_STORAGE_LAYOUT,
           supportsServiceBranchPaging: true,
           incumbentSystemSpec: null,
           acceptedOwnerReleases: [],
