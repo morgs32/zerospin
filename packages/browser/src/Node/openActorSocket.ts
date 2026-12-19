@@ -1,4 +1,8 @@
-import { ActorSocketReadinessSchema } from '@zerospin/core/Node/ActorSocketReadinessSchema';
+import {
+  actorSocketAccessCodes,
+  ActorSocketReadinessSchema,
+  isActorSocketAccessReason,
+} from '@zerospin/core/Node/ActorSocketReadinessSchema';
 import { makeZerospinError } from '@zerospin/error';
 import * as Schema from 'effect/Schema';
 
@@ -10,8 +14,8 @@ export type IReadyActorSocket = Disposable & {
 
 export function actorSocketAccessFailure(event: CloseEvent) {
   if (
-    (event.code === 4003 && event.reason === 'session-access-revoked') ||
-    (event.code === 1011 && event.reason === 'session-access-unavailable')
+    isActorSocketAccessReason(event.reason) &&
+    event.code === actorSocketAccessCodes[event.reason]
   ) {
     return makeZerospinError(event.reason);
   }

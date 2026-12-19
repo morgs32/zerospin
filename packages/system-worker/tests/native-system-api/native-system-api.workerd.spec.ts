@@ -1691,15 +1691,25 @@ aggregateTest(
       reconnect.success.ticket,
     );
     const resume = JSON.stringify(cursor);
+    // Failure arriving inside a replay envelope must leave access retryable.
+    const timeout = await Effect.runPromise(
+      makeWorkerRpcEnvelope(
+        Effect.fail(makeZerospinError('aggregate-replay-adapter-timeout')),
+      ),
+    );
+    const replay =
+      AggregateVersionRepo.prototype.replayCommandsFanoutSubscriber;
     const outage = vi
-      .spyOn(AggregateVersionRepo.prototype, 'checkSessionAccess')
-      .mockResolvedValueOnce(
-        await Effect.runPromise(
-          makeWorkerRpcEnvelope(
-            Effect.fail(makeZerospinError('session-access-unavailable')),
-          ),
-        ),
-      );
+      .spyOn(AggregateVersionRepo.prototype, 'replayCommandsFanoutSubscriber')
+      .mockImplementation(function (this: AggregateVersionRepo, key) {
+        const subscriber = replay.call(this, key);
+        vi.spyOn(subscriber, 'catchup').mockResolvedValue(timeout);
+        return subscriber;
+      });
+    const unavailable = await identity.openSession(request);
+    expect(
+      (await unavailable.createWebSocketTicket(ticketRequest)).result,
+    ).toMatchObject({ failure: { code: 'session-access-unavailable' } });
     interrupted.socket.send(resume);
     await expect
       .poll(() => interrupted.closed.at(0))

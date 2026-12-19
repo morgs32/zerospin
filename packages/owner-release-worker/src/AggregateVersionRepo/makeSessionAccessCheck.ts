@@ -48,7 +48,7 @@ export function makeSessionAccessCheck(props: {
     return decision;
   }
 
-  return Effect.fn('AggregateVersionRepo.checkSessionAccess')(
+  return Effect.fn('AggregateVersionRepo.evaluateSessionAccess')(
     function* (subject: { actorName: string; userId: string }) {
       const { actorName, userId } = subject;
       const sessionAccess = aggregateRelease.actors[actorName]?.sessionAccess;

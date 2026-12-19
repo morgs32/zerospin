@@ -1,5 +1,6 @@
 import type { IAggregateSocketClientMessage } from '@zerospin/core/aggregateSession/AggregateSocketProtocolSchema';
 import type { IDb } from '@zerospin/core/drizzle/types';
+import { isActorSocketAccessReason } from '@zerospin/core/Node/ActorSocketReadinessSchema';
 import { makeZerospinError } from '@zerospin/error';
 import { emptyTelemetryBatch, encodeRpcExit, makeFn } from '@zerospin/logger';
 import * as Effect from 'effect/Effect';
@@ -71,8 +72,7 @@ export const admitAggregateSocketCommand = makeFn(
         // Access outages must leave the original staged command retryable.
         if (
           settled.result._tag === 'Failure' &&
-          (settled.result.failure.code === 'session-access-revoked' ||
-            settled.result.failure.code === 'session-access-unavailable')
+          isActorSocketAccessReason(settled.result.failure.code)
         ) {
           return yield* makeZerospinError(settled.result.failure.code);
         }

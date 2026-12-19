@@ -27,7 +27,11 @@ export function captureNodeViewTx(tx: ITx, models: IAnyModels) {
 /** Replace replay writes with the difference between the two visible views. */
 export const replaceNodeViewRowChangesTx = Effect.fn(
   'replaceNodeViewRowChangesTx',
-)(function* (tx: ITx, previous: ReturnType<typeof captureNodeViewTx>) {
+)(function* (props: {
+  tx: ITx;
+  previous: ReturnType<typeof captureNodeViewTx>;
+}) {
+  const { tx, previous } = props;
   const changes = new RowChanges();
   for (const { model, before } of previous) {
     const { upserted, deleted } = makeSelectedResourceDelta({

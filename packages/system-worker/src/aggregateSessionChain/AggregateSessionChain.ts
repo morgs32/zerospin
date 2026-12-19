@@ -1,4 +1,8 @@
 import type { IDb } from '@zerospin/core/drizzle/types';
+import {
+  actorSocketAccessCodes,
+  isActorSocketAccessReason,
+} from '@zerospin/core/Node/ActorSocketReadinessSchema';
 import { System } from '@zerospin/core/system/System';
 import type { ISystem } from '@zerospin/core/system/types';
 import type { IErrorJson } from '@zerospin/error';
@@ -111,15 +115,16 @@ export class AggregateSessionChain {
           state.grantId !== undefined &&
           checks.get(state.grantId) !== 'allowed'
         ) {
-          const revoked = checks.get(state.grantId) === 'revoked';
+          const reason =
+            checks.get(state.grantId) === 'revoked'
+              ? 'session-access-revoked'
+              : 'session-access-unavailable';
           disposeConnection({
             db: this.db,
             key: this.key,
             connection,
-            code: revoked ? 4003 : 1011,
-            reason: revoked
-              ? 'session-access-revoked'
-              : 'session-access-unavailable',
+            code: actorSocketAccessCodes[reason],
+            reason,
           });
           continue;
         }
@@ -344,20 +349,19 @@ export class AggregateSessionChain {
     }).pipe(
       Effect.provideService(System, this.system),
       Effect.provide(AggregateProjectionReposLive),
-      Effect.catch(error =>
-        error.code === 'session-access-revoked' ||
-        error.code === 'session-access-unavailable'
-          ? Effect.sync(() =>
-              disposeConnection({
-                db: this.db,
-                key: this.key,
-                connection,
-                code: error.code === 'session-access-revoked' ? 4003 : 1011,
-                reason: error.code,
-              }),
-            )
-          : Effect.fail(error),
-      ),
+      Effect.catch(error => {
+        const reason = error.code;
+        if (!isActorSocketAccessReason(reason)) return Effect.fail(error);
+        return Effect.sync(() =>
+          disposeConnection({
+            db: this.db,
+            key: this.key,
+            connection,
+            code: actorSocketAccessCodes[reason],
+            reason,
+          }),
+        );
+      }),
       Effect.catchCause(cause =>
         Effect.logError('Aggregate socket synchronization failed', cause).pipe(
           Effect.andThen(

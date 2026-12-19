@@ -8,11 +8,12 @@ import type { IReleaseApiMethod } from '../../declaration/releaseApi.ts';
 import type { IHarnessOwnerStore } from './executionTypes.ts';
 
 export const readHarnessReleaseApi = Effect.fn('systemHarness.readReleaseApi')(
-  function* (
-    store: IHarnessOwnerStore,
-    method: IReleaseApiMethod,
-    input: unknown,
-  ) {
+  function* (props: {
+    store: IHarnessOwnerStore;
+    method: IReleaseApiMethod;
+    input: unknown;
+  }) {
+    const { store, method, input } = props;
     const args = Schema.decodeUnknownSync(method.input)(input);
     const exit = store.db.transaction(tx => {
       const reader = makeContractReadDb({
