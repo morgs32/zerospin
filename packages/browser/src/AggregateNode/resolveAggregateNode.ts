@@ -1,5 +1,6 @@
 import { assertSessionClaims } from '@zerospin/core/identity/assertSessionClaims';
 import type { IAggregateAuthenticationRequest } from '@zerospin/core/identity/types';
+import { sessionKey } from '@zerospin/core/Node/sessionKey';
 import { isZerospinError, makeZerospinError } from '@zerospin/error';
 
 import { awaitConnectionStep } from '../Node/awaitConnectionStep.ts';
@@ -34,9 +35,10 @@ export async function resolveAggregateNode(
     boundClaims,
     userId,
     revision,
+    offline,
     signal,
   } = props;
-  if (props.offline) {
+  if (offline) {
     const entry = await awaitConnectionStep(
       aggregateSessionDiscovery.find(request, aggregateId, revision),
       signal,
@@ -101,12 +103,23 @@ export async function resolveAggregateNode(
     throw makeZerospinError('node-authentication-identity-mismatch');
   }
   assertSessionClaims(boundClaims, ticket.claims);
+  // A verified replacement must retire the old grant even if this tab detaches.
+  const definition = await makeAggregateNodeDefinition(
+    request,
+    ticket.claims,
+    ticket.aggregateId,
+    ticket.grantId,
+  );
   if (ticket.grantId !== undefined) {
     try {
       await aggregateSessionDiscovery.observeGrant({
         ...subject,
         expectedVersion,
-        grantId: ticket.grantId,
+        grant: {
+          grantId: ticket.grantId,
+          key: await sessionKey(definition.identity),
+          claims: ticket.claims,
+        },
       });
     } catch (error) {
       // Two concurrent first admissions cannot be ordered by opaque grant IDs.
@@ -115,20 +128,14 @@ export async function resolveAggregateNode(
         isZerospinError(error) &&
         error.code === 'session-grant-changed'
       ) {
-        return resolveAggregateNode(props, false);
+        return resolveAggregateNode(
+          { ...subject, getAdmission, boundClaims, offline, signal },
+          false,
+        );
       }
       throw error;
     }
   }
-  const definition = await awaitConnectionStep(
-    makeAggregateNodeDefinition(
-      request,
-      ticket.claims,
-      ticket.aggregateId,
-      ticket.grantId,
-    ),
-    signal,
-  );
   return {
     request,
     definition,
