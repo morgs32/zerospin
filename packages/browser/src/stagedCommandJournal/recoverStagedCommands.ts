@@ -163,7 +163,6 @@ export function recoverStagedCommands<
    * 4. Isolate refused sessions and release the journal on every exit.
    */
   const drain = Effect.gen(function* () {
-
     // 1 — The Node still deduplicates competing recoveries in other tabs.
     const selected = scope;
     if (selected === undefined || !isActive()) return;
@@ -181,7 +180,6 @@ export function recoverStagedCommands<
       }),
       () =>
         Effect.gen(function* () {
-
           // 2 — The live session already owns its SQL outbox. Only import other sessions.
           if (!selected.scanned) {
             selected.scanned = true;

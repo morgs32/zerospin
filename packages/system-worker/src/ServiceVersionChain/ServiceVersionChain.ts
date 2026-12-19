@@ -431,7 +431,6 @@ export class ServiceVersionChain extends makeMigratableDORepo(
     return Effect.gen({ self: this }, function* () {
       let offset = 0;
       while (offset < rows.length) {
-
         // 1 — A previous attempt may already have committed a successor route.
         // Split at that boundary before sending the next batch.
         const first = rows[offset]!;
@@ -693,7 +692,6 @@ export class ServiceVersionChain extends makeMigratableDORepo(
   }): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {
-
         // 1 — Check owner and order before contending for the append permit.
         const { commands } = yield* Schema.decodeUnknownEffect(
           Schema.Struct({

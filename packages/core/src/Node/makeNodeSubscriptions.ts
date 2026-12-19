@@ -44,7 +44,6 @@ export function makeNodeSubscriptions<VIEW, STATE>(source: {
    * 4. Retire a failed subscriber or schedule another capture.
    */
   function schedule(lease: ILease<VIEW, STATE>) {
-
     // 1 — Keep a wake set if the sender has already started a capture.
     if (closed || lease.closed || resetPause !== undefined) return;
     lease.wake = true;
@@ -105,7 +104,6 @@ export function makeNodeSubscriptions<VIEW, STATE>(source: {
           }
         }
       } catch (cause) {
-
         // 4 — A reset owns the next publication while paused. Otherwise isolate
         // this failure from the other subscribers.
         if (resetPause === undefined) retire(lease, cause);

@@ -650,7 +650,6 @@ export class AggregateChain
   }): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
-
         // 1 — The watermark can include commands still awaiting execution. A
         // later admission cannot extend this bounded wait.
         const point = yield* readAggregatePredecessor(

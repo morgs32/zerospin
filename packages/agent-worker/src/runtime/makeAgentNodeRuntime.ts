@@ -129,7 +129,6 @@ export function makeAgentNodeRuntime<
    */
   const beginInstallation = makeTx('AgentNodeRepo.beginInstallation')(
     function* (tx: ITx, removedAgentVersion?: number) {
-
       // 1 — A removal needs its version even when no executable remains.
       const state = readState(tx);
       const agentVersion = removedAgentVersion ?? source?.agentVersion;
@@ -283,7 +282,6 @@ export function makeAgentNodeRuntime<
    */
   const finishInstallation = Effect.fn('AgentNodeRepo.finishInstallation')(
     function* () {
-
       // 1 — A matching head proves even an empty snapshot committed its schedule.
       if (!pendingInstallation()) return;
       if (!source) return yield* makeZerospinError('agent-owner-unavailable');
@@ -317,7 +315,6 @@ export function makeAgentNodeRuntime<
     agentVersion: number | undefined;
     delivery: unknown;
   }) {
-
     // 1 — Delivery can race the activation reply. Keep it pending until ready.
     const { agentVersion, delivery } = input;
     if (agentVersion === undefined || getReadyAgentVersion() !== agentVersion) {
@@ -436,7 +433,6 @@ export function makeAgentNodeRuntime<
    * 3. Propagate any failure to alarm recovery.
    */
   const advance = Effect.fn('AgentNodeRepo.advance')(function* () {
-
     // 1 — Capture the failure so an earlier successful wake can still make progress.
     const agentVersion = getReadyAgentVersion();
     if (agentVersion === undefined) return;

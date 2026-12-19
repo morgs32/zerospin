@@ -40,7 +40,6 @@ export function evaluateForegroundCommand<C, E, R, SE, SR>(
     command: C,
   ): Effect.Effect<ICommandOutcome, E | SE, R | SR> =>
     Effect.gen(function* () {
-
       // 1 — Resolve siblings concurrently by parent ID and operation index. A
       // conflict interrupts sibling waits while the successful result remains
       // the parent's outcome.

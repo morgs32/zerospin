@@ -62,7 +62,6 @@ export const runFanoutCatchup = <
       source,
       queue =>
         Effect.gen(function* () {
-
           // 2 — Use the first observed tip only when the caller omitted a bound.
           // Later arrivals must never prolong startup.
           let destination = index;

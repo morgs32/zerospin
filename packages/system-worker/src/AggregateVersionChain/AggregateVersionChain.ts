@@ -411,7 +411,6 @@ export class AggregateVersionChain extends makeMigratableDORepo(
     return Effect.gen({ self: this }, function* () {
       let remaining = fresh;
       while (remaining.length > 0) {
-
         // 1 — A previous attempt may already have committed a successor route.
         // Split at that boundary before sending the next batch.
         const first = remaining[0]!;
@@ -533,7 +532,6 @@ export class AggregateVersionChain extends makeMigratableDORepo(
   }): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {
-
         // 1 — A new branch needs an inherited head before the first local append.
         const { commands } = yield* Schema.decodeUnknownEffect(
           Schema.Struct({

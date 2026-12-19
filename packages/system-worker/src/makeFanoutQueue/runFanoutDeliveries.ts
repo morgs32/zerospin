@@ -43,7 +43,6 @@ export const runFanoutDeliveries = <IDENTITY, R>(props: {
     let failure: Cause.Cause<unknown> | undefined;
     return yield* Effect.gen(function* () {
       for (;;) {
-
         // 2 — Exclude failed and in-flight identities before limiting the query.
         // Otherwise one blocked recipient can starve later subscribers.
         const excluded = new Set([...pending, ...failed]);

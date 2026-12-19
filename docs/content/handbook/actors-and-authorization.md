@@ -121,11 +121,11 @@ the grant.
 `AggregateChain` keeps at most one grant per Actor name and verified
 `userId` in this Aggregate instance. Three values answer different questions.
 
-| Value | What it establishes |
-| --- | --- |
+| Value         | What it establishes                                                       |
+| ------------- | ------------------------------------------------------------------------- |
 | `accessSince` | The application's start time for this uninterrupted period of membership. |
-| `grantId` | The identity of the grant the session and Node must present. |
-| `startedAt` | The server-side minimum `aggregateIndex` for a snapshot or replay cursor. |
+| `grantId`     | The identity of the grant the session and Node must present.              |
+| `startedAt`   | The server-side minimum `aggregateIndex` for a snapshot or replay cursor. |
 
 1. After `AggregateVersionRepo.authorizeAggregateSession` succeeds,
    `AggregateAccessApi.openSession` calls `readSessionGrant` for a protected

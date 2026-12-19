@@ -89,7 +89,6 @@ const initializeServices = Effect.fn('SystemRepo.initializeServices')(
     system: ISystemSpec,
     hosted: IOwnerInitialization['hosted'],
   ) {
-
     // 1 — Use the deployment's recorded work when present. An omitted Service can
     // still require an empty membership update.
     const services =

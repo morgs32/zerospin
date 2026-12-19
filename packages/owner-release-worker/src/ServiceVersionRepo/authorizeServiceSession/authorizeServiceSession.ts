@@ -41,7 +41,6 @@ export const authorizeServiceSession = makeFn(
   } = props;
   return yield* execution.withPermits(1)(
     Effect.gen(function* () {
-
       // 1 — Authorization can restrict a session but cannot extend its declarations.
       const selected = yield* validateServiceSessionLock({
         serviceName,

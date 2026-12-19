@@ -103,7 +103,6 @@ export const makeFanoutSubscriber = <
   PAGE_ERROR,
   SUBSCRIBE_ERROR
 > => {
-
   // 1 — Capture the source and receiver once so a caller cannot redirect a page.
   const { name, receive, RpcTarget, managedRuntime, encodeRpcOutcome } = props;
 

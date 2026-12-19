@@ -97,7 +97,6 @@ const advanceEnrollment = Effect.fn('AgentWorker.advanceEnrollment')(
     >;
     source: Effect.Effect<IEnrollmentChain, IAnyError>;
   }) {
-
     // 1 — A completed import can still be waiting for either Chain to reply.
     const projection = yield* props.projection;
     const progress = yield* Effect.promise(() =>

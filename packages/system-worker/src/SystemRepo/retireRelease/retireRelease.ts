@@ -80,7 +80,6 @@ export const retireRelease = Effect.fn('SystemRepo.retireRelease')(function* (
   storage: Pick<DurableObjectStorage, 'kv' | 'transactionSync'>,
   input: IOwnerRelease,
 ) {
-
   // 1 — Retrying a committed retirement must still succeed when the current
   // deployment omits the release.
   const release = yield* Schema.decodeUnknownEffect(OwnerReleaseSchema)(input, {

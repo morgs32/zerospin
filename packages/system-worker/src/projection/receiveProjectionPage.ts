@@ -19,7 +19,6 @@ export function receiveProjectionPage<E, R, D, S>(props: {
 }) {
   const { apply, outbox } = props;
   return Effect.gen(function* () {
-
     // 1 — Oversized pages and invalid commands cannot be fixed by draining.
     const applied = yield* Effect.result(apply);
     if (applied._tag === 'Success') return;

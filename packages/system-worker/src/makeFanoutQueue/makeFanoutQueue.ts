@@ -220,7 +220,6 @@ function makeFanoutDelivery<
     boundary: number,
     acknowledged: () => void,
   ): Effect.fn.Return<void, unknown, R> {
-
     // 1 — The page may end before the source tip. Only its last delivered
     // row can become this subscriber’s acknowledgement.
     const page = yield* getSuffix({

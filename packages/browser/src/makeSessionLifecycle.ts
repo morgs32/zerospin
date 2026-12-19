@@ -122,7 +122,6 @@ export function makeSessionLifecycle<APP_SERVICES, INFRASTRUCTURE>(props: {
      * 3. Otherwise wait for successful cleanup before starting a replacement.
      */
     initialize(bootstrap: ISessionBootstrap<IServices>): Promise<void> {
-
       // 1 — An earlier terminal error remains authoritative even during disposal.
       const state = store.getState();
       const failure = state.status === 'failed' ? state.failure : null;

@@ -80,7 +80,6 @@ export function makeAgentNodeFanout<
    * 3. Record the last applied position.
    */
   const drainPrefix = Effect.gen(function* () {
-
     // 1 — New publications belong to a later pass through pending().
     const maxIndex = readTip();
     while (enabled()) {

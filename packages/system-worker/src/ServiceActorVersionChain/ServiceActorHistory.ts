@@ -275,7 +275,6 @@ export class ServiceActorHistory {
     return Effect.gen({ self: this }, function* () {
       let offset = 0;
       while (offset < rows.length) {
-
         // 1 — Resolve the range again because a prior attempt may have split it.
         const first = rows[offset]!;
         const range = this.#range(first.serviceIndex);
@@ -299,7 +298,6 @@ export class ServiceActorHistory {
           result._tag === 'Failure' &&
           result.error.code === 'service-actor-version-archive-full'
         ) {
-
           // 2 — Retry at the same offset so the split cannot skip a publication.
           const { lastServiceIndex } = yield* Schema.decodeUnknownEffect(
             Schema.Struct({
@@ -519,7 +517,6 @@ export class ServiceActorHistory {
     throughServiceIndex: number;
   }): Effect.Effect<number, IServiceActorHistoryError> {
     return Effect.gen({ self: this }, function* () {
-
       // 1 — A snapshot without a Node can only start at zero private progress.
       const { afterOutcomeIndex, throughServiceIndex } = props;
       const owner: IServiceOutcomeOwner = {

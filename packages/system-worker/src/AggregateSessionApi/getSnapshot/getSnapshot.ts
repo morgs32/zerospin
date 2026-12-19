@@ -42,7 +42,6 @@ export const getSnapshot = rpcMethod({
   linked: true,
 })(
   function* (args) {
-
     // 1 — Do not silently attach an old Node to a replacement grant.
     const [{ nodeId, expectedGrantId }] = args;
     const authResults = yield* Initialized;

@@ -39,7 +39,6 @@ export const captureServiceSnapshot = Effect.fn(
   request: IServiceSnapshotRequest;
   publishThrough: (serviceIndex: number) => Effect.Effect<void, unknown>;
 }) {
-
   // 1 — The projection user alone cannot authorize a session lock.
   const { key, db, request, publishThrough } = props;
   if (

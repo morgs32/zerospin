@@ -132,7 +132,6 @@ export async function makeNativeStandaloneSession(props: {
          */
         const settlePending = Effect.fn('nativeStandalone.settlePending')(
           function* () {
-
             // 1 — A lost reply can leave an already retained original in this list.
             const pending: IAggregateNodeCommand[] = [];
             for (const row of replica.readPending()) {

@@ -117,7 +117,6 @@ function readBrowserCommandPage<E>(
     throughAggregateIndex,
   } = replay;
   return makeFn('AggregateSessionChain.readBrowserCommandPage')(function* () {
-
     // 1 — Keep scanning past unowned results until the size limit or end of history.
     const outputs: IAggregateExposedCommand[] = [];
     let scannedThrough = 0;

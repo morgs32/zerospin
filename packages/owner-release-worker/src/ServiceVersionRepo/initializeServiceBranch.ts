@@ -57,7 +57,6 @@ export const initializeServiceBranch = Effect.fn(
   storage: Pick<DurableObjectStorage, 'sync'>,
   key: { systemId: string; serviceName: string; serviceVersion: number },
 ) {
-
   // 1 — Reserve the branch floor before requesting the first page. A retry
   // can resume either the resource stream or its final checkpoint.
   const release = (yield* System).services[key.serviceName]?.releases[

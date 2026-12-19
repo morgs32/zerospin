@@ -60,7 +60,6 @@ export function getApi<ROOT extends RpcTarget>(
  * 4. Decode the linked result.
  */
 export function getApi(apiUrl: string | Request) {
-
   // 1 — Keep credentials and query parameters out of diagnostic metadata.
   // Constructing the proxy opens no transport.
   let endpoint = '[invalid endpoint]';
@@ -85,7 +84,6 @@ export function getApi(apiUrl: string | Request) {
               }
               return (...args: unknown[]) =>
                 Effect.gen(function* () {
-
                   // 2 — Read the span at execution time. Register disposal before
                   // selection so even a throwing selector releases the
                   // session.

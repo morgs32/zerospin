@@ -10,13 +10,13 @@ Suppose a player submits a move from a [connected session](/handbook/sessions-an
 
 One `AggregateChain` orders commands across releases of **one instance**. One `ServiceChain` orders commands across releases of **one Service**. Each release owns its own resources and evaluations.
 
-| Boundary | Aggregate | Service | Durable evidence |
-| --- | --- | --- | --- |
-| Node admission | `AggregateChain.admitFromAggregateNode` | `ServiceChain.admitFromServiceNode` | Admitted input, canonical `id`, owner position and producer checkpoint |
-| Original delivery | `finalizeCommandOutbox` | `executeCommandOutbox` | The oldest admitted command with a null `outcome` remains pending |
-| Execution commit | `AggregateVersionRepo.finalizeCommandSubscriber` | `ServiceVersionRepo.executeCommandSubscriber` | Release resources, materialization head and complete pending publication |
-| Original acknowledgement | `AggregateChain` calls `recordOriginalCommandOutcomeTx` | `ServiceChain` calls `recordOriginalCommandOutcomeTx` | Original `outcome`, finalized position and pending outgoing operations |
-| Publication | `AggregateVersionChain` | `ServiceVersionChain` | Immutable evaluated history for this release |
+| Boundary                 | Aggregate                                               | Service                                               | Durable evidence                                                         |
+| ------------------------ | ------------------------------------------------------- | ----------------------------------------------------- | ------------------------------------------------------------------------ |
+| Node admission           | `AggregateChain.admitFromAggregateNode`                 | `ServiceChain.admitFromServiceNode`                   | Admitted input, canonical `id`, owner position and producer checkpoint   |
+| Original delivery        | `finalizeCommandOutbox`                                 | `executeCommandOutbox`                                | The oldest admitted command with a null `outcome` remains pending        |
+| Execution commit         | `AggregateVersionRepo.finalizeCommandSubscriber`        | `ServiceVersionRepo.executeCommandSubscriber`         | Release resources, materialization head and complete pending publication |
+| Original acknowledgement | `AggregateChain` calls `recordOriginalCommandOutcomeTx` | `ServiceChain` calls `recordOriginalCommandOutcomeTx` | Original `outcome`, finalized position and pending outgoing operations   |
+| Publication              | `AggregateVersionChain`                                 | `ServiceVersionChain`                                 | Immutable evaluated history for this release                             |
 
 Publication and original acknowledgement can happen in either order after the execution commit. An Actor projection and the originating Node can each be further behind. To see what reached the player, follow [selected views](/handbook/selected-views).
 

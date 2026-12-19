@@ -216,7 +216,6 @@ export function makeConnectedAggregateConnection(props: {
    * 5. Classify startup errors only for the generation that still owns the tab.
    */
   const open = (replacingHistory = false): Promise<void> => {
-
     // 1 — Concurrent starts share the same open. A retired connection cannot publish.
     if (signedOut) return Promise.reject(makeZerospinError('node-signed-out'));
     if (namespaceLost) {

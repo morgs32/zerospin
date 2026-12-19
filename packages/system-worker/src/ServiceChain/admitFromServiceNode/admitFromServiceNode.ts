@@ -30,7 +30,6 @@ export const admitFromServiceNode = makeFn('ServiceChain.admitFromServiceNode')(
     key: { systemId: string; serviceName: string };
     admission: ReturnType<typeof makeChainReleaseWork>['admission'];
   }) {
-
     // 1 — Validate every command against this Service before checking release grants.
     const { key, commands: inputCommands, db } = props;
 

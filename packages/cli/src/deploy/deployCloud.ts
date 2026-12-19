@@ -41,7 +41,6 @@ export function getCloudDeployUrl() {
  * 4. Submit and dispose of the build directory.
  */
 export const deployCloud = Effect.fn('deployCloud')(function* (cwd: string) {
-
   // 1 — Keep the same attempt ID across transport retries of the assembled bundle.
   const attemptId = randomUUID();
   loadEnv({
@@ -70,7 +69,6 @@ export const deployCloud = Effect.fn('deployCloud')(function* (cwd: string) {
       await fs.mkdir(root, { recursive: true });
       const directory = await fs.mkdtemp(path.join(root, 'cloud-'));
       try {
-
         // 2 — An owner module binds exactly one release. Keep the binding name
         // tied to the release used in the portable registry.
         const modules: ICloudBundle['modules'][number][] = [];

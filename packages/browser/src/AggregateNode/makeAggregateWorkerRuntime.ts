@@ -699,7 +699,6 @@ export function makeAggregateWorkerRuntime(props: {
              * 5. Release publication after synchronization or unwind the reset.
              */
             const recover = async () => {
-
               // 1 — Invalidate old socket callbacks before accepting another snapshot.
               assertRecovering();
               console.info(
@@ -824,7 +823,6 @@ export function makeAggregateWorkerRuntime(props: {
                   }
                 };
                 try {
-
                   // 4 — Reuse the producer and push order whenever possible. Only eligible
                   // production failures allow a fresh producer after another reset fence.
                   if (retainedNodeId === undefined) {

@@ -8,12 +8,12 @@ order: 14
 
 An [admitted command](/handbook/command-lifecycle) keeps its original release and identity. Each receiving release can evaluate it differently. For example, a new release can accept a move that an older release lacks the contract to interpret. A replay refusal in the older release cannot change the original result.
 
-| Owner | What it keeps | What moves forward |
-| --- | --- | --- |
-| `AggregateChain` or `ServiceChain` | Producer checkpoints, pending work and the recent admitted commands | Admission, original finalization and compaction |
-| `AggregateVersionRepo` or `ServiceVersionRepo` | One release’s resources, change index, materialization head and pending deliveries | Model changes and pending output commit together locally |
-| `AggregateVersionChain` or `ServiceVersionChain` | Published head, Archive directory, inherited boundary and subscriber positions | Each subscriber acknowledges its own progress |
-| `AggregateVersionArchive` or `ServiceVersionArchive` | Complete evaluated commands for a physical range | An exact retry can verify a previously written position |
+| Owner                                                | What it keeps                                                                      | What moves forward                                       |
+| ---------------------------------------------------- | ---------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| `AggregateChain` or `ServiceChain`                   | Producer checkpoints, pending work and the recent admitted commands                | Admission, original finalization and compaction          |
+| `AggregateVersionRepo` or `ServiceVersionRepo`       | One release’s resources, change index, materialization head and pending deliveries | Model changes and pending output commit together locally |
+| `AggregateVersionChain` or `ServiceVersionChain`     | Published head, Archive directory, inherited boundary and subscriber positions     | Each subscriber acknowledges its own progress            |
+| `AggregateVersionArchive` or `ServiceVersionArchive` | Complete evaluated commands for a physical range                                   | An exact retry can verify a previously written position  |
 
 The materialization head pairs the last applied position with `dispositionChainHash`. Each new hash incorporates the previous hash, position, command ID and outcome. It identifies a release’s sequence of results. Comparing complete evaluated commands on publication also catches disagreements in operations.
 

@@ -97,7 +97,6 @@ export function makeRepoAlarms<SERVICES>(
      */
     run: Effect.fn('RepoAlarms.run')(
       function* () {
-
         // 1 — Recompute the deadline before releasing the permit. A producer
         // arriving later can now arm its own pass safely.
         const { ready, operations } = yield* Effect.gen(function* () {

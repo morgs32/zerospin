@@ -47,7 +47,6 @@ export async function makeNativeSession(props: {
   getCredentials?(): Promise<Readonly<Record<string, unknown>>>;
   signal?: AbortSignal;
 }) {
-
   // 1 — Invalid configuration must fail before opening either file.
   const { configuration, claims, request } =
     decodeAggregateNativeSessionInputs(props);

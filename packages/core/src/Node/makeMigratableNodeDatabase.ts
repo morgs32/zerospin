@@ -59,7 +59,6 @@ export function makeMigratableNodeDatabase(props: {
         initializeProducer(): Promise<void>;
       },
     ) {
-
       // 1 — A later cache rebuild can drop and recreate every read table.
       if (
         options.readTables?.some(read =>

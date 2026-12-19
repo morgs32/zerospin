@@ -211,7 +211,6 @@ export const makeSessionCommandHandoff = <
      */
     const pump = Effect.gen(function* () {
       while (!disposed) {
-
         // 1 — Replace the consumed signal before any later work can wake this loop.
         const ready = waking;
         yield* Deferred.await(ready);

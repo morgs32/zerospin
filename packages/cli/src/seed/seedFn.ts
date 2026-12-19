@@ -28,7 +28,6 @@ export const seedFn = Effect.fn('seedFn')(function* (props: {
   filePath: string;
   cwd?: string;
 }): Effect.fn.Return<void, IAnyError, FileSystem.FileSystem | Path.Path> {
-
   // 1 — Resolve imports from the caller's project and reject a missing named seeds
   // export before contacting the System.
   const { cwd = process.cwd(), filePath } = props;

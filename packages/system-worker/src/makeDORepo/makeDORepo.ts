@@ -339,7 +339,6 @@ export function makeDORepo<
         await Promise.resolve();
 
         const startup = Effect.gen({ self: this }, function* () {
-
           // 1 — A hosted binding can resolve the System asynchronously. Check its
           // identity and any retained schema before registering a child.
           if (
@@ -404,7 +403,6 @@ export function makeDORepo<
                 }),
             });
           }
-
 
           // 4 — Pass through any removed Agent version so startup can reconcile
           // its installation. A hosted Node awaiting deployment needs another

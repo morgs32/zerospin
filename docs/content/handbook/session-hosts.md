@@ -13,13 +13,13 @@ the addressed Aggregate or Service. A Standalone session gives the shared
 AggregateNode authority to execute. An installed iPhone System can instead
 execute System commands directly on the device.
 
-| Host | Where the caller reads | Where execution commits |
-| --- | --- | --- |
-| Connected browser | A transient tab replica | AggregateVersionRepo or ServiceVersionRepo |
-| Standalone browser | A transient tab replica | AggregateNode in the SharedWorker |
-| Connected Native | A persistent Aggregate replica | AggregateVersionRepo |
-| Standalone Native | A committed snapshot after local execution | AggregateNode in the app |
-| Installed iPhone System | The local Aggregate's committed resources | The installed System's local Aggregate resource database |
+| Host                    | Where the caller reads                     | Where execution commits                                  |
+| ----------------------- | ------------------------------------------ | -------------------------------------------------------- |
+| Connected browser       | A transient tab replica                    | AggregateVersionRepo or ServiceVersionRepo               |
+| Standalone browser      | A transient tab replica                    | AggregateNode in the SharedWorker                        |
+| Connected Native        | A persistent Aggregate replica             | AggregateVersionRepo                                     |
+| Standalone Native       | A committed snapshot after local execution | AggregateNode in the app                                 |
+| Installed iPhone System | The local Aggregate's committed resources  | The installed System's local Aggregate resource database |
 
 ## Open a connected browser session
 

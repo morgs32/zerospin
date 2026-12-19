@@ -49,7 +49,6 @@ export const getSnapshot = Effect.fn('AggregateProjection.getSnapshot')(
       requested: IAggregateActorProjectionSnapshotRequest;
     },
   ) {
-
     // 1 — The Repo key fixes the projection. Full claims also bind private results.
     const { db, key, requested, publishExposedCommandsThrough } = props;
     if (
