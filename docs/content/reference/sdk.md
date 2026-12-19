@@ -281,21 +281,21 @@ Direct `IResult` envelopes use `_tag: 'Success'` with `success` or `_tag: 'Failu
 
 These type-only exports support application boundaries without hand-writing shapes:
 
-| Types                                                                                    | Use                                                                                    |
-| ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| `IAggregateId`, `ISystemId`, `ISystemConfig`                                             | Owner/deployment identities and authored config                                        |
-| `ISystemSpec`                                                                            | Serializable declaration metadata returned by `makeSystemSpec`                         |
-| `IInferResource`, `IInferCommandPayload`, `IInferPayloadInput`                           | Resource type, decoded payload, and accepted payload input from declarations           |
-| `IInferContractOperations`, `IInferContractResult`, `IInferFailure`                      | Operation-codec element types, result-codec types and declared failures                |
-| `ICommand`, `IAggregateCommand`, `IServiceCommand`                                       | Commands carrying contract and owner provenance; command identity is `id`              |
-| `ISystemApi`                                                                             | Typed administrative command and owner-query capability                                |
-| `ISeedProgram`                                                                           | Named CLI `seeds` function: `(api: ISystemApi) => Effect.Effect<void, unknown, never>` |
-| `ICommandOutcome`                                                                        | Retained canonical result and its `finalizedAt` time                                   |
-| `IBrowserCommand`                                                                        | Browser-selected command shape                                                         |
+| Types                                                                                                                    | Use                                                                                    |
+| ------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
+| `IAggregateId`, `ISystemId`, `ISystemConfig`                                                                             | Owner/deployment identities and authored config                                        |
+| `ISystemSpec`                                                                                                            | Serializable declaration metadata returned by `makeSystemSpec`                         |
+| `IInferResource`, `IInferCommandPayload`, `IInferPayloadInput`                                                           | Resource type, decoded payload, and accepted payload input from declarations           |
+| `IInferContractOperations`, `IInferContractResult`, `IInferFailure`                                                      | Operation-codec element types, result-codec types and declared failures                |
+| `ICommand`, `IAggregateCommand`, `IServiceCommand`                                                                       | Commands carrying contract and owner provenance; command identity is `id`              |
+| `ISystemApi`                                                                                                             | Typed administrative command and owner-query capability                                |
+| `ISeedProgram`                                                                                                           | Named CLI `seeds` function: `(api: ISystemApi) => Effect.Effect<void, unknown, never>` |
+| `ICommandOutcome`                                                                                                        | Retained canonical result and its `finalizedAt` time                                   |
+| `IBrowserCommand`                                                                                                        | Browser-selected command shape                                                         |
 | `IAnyAggregateActorRelease`, `IAggregateActorAuthorization`, `IAggregateActorSessionAccess`, `IAggregateQuerySelections` | Aggregate capability declaration/authorization/query types                             |
-| `IAnyServiceActorRelease`, `IServiceActorAuthorization`, `IServiceQuerySelections`       | Corresponding shared-service capability types                                          |
-| `IDb`, `IResourceDbConfig`                                                               | Typed database configuration for declarations that need it                             |
-| `IResult`, `IRecognizedFailure`                                                          | Direct result envelope and locally recognized failure                                  |
-| `IErrorJson`, `IAnyError`, `IZerospinError`, `IZerospinErrorJson`                        | Error classes and transport representations                                            |
+| `IAnyServiceActorRelease`, `IServiceActorAuthorization`, `IServiceQuerySelections`                                       | Corresponding shared-service capability types                                          |
+| `IDb`, `IResourceDbConfig`                                                                                               | Typed database configuration for declarations that need it                             |
+| `IResult`, `IRecognizedFailure`                                                                                          | Direct result envelope and locally recognized failure                                  |
+| `IErrorJson`, `IAnyError`, `IZerospinError`, `IZerospinErrorJson`                                                        | Error classes and transport representations                                            |
 
 Prefer the concrete inferred declaration type in application code. Broad `IAny...` types are useful at generic tooling boundaries; they intentionally lose the exact names and versions that keep normal feature code checked.

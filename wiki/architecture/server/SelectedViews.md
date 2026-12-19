@@ -275,12 +275,12 @@ AggregateChain captures the current `grantId` or its absence before calling
 transaction. A late answer cannot remove or replace a newer grant.
 An idle grant can remain until the next check.
 
-| Check result | AggregateChain action |
-| --- | --- |
-| Same `accessSince` in milliseconds | Keep `grantId` and `startedAt` across reconnects and releases. |
-| `null` | Delete the current grant and deny the operation. |
-| New timestamp | Invalidate the previous grant. Only an authorized fresh open can issue its replacement. |
-| Unavailable | Preserve the grant and withhold new sessions, data and command admission. |
+| Check result                       | AggregateChain action                                                                   |
+| ---------------------------------- | --------------------------------------------------------------------------------------- |
+| Same `accessSince` in milliseconds | Keep `grantId` and `startedAt` across reconnects and releases.                          |
+| `null`                             | Delete the current grant and deny the operation.                                        |
+| New timestamp                      | Invalidate the previous grant. Only an authorized fresh open can issue its replacement. |
+| Unavailable                        | Preserve the grant and withhold new sessions, data and command admission.               |
 
 - [`getSessionGrant`](../../../packages/system-worker/src/AggregateChain/getSessionGrant/getSessionGrant.ts) — rejects stale capabilities and obtains the addressed release’s decision outside SQL.
 - [`applySessionAccessTx`](../../../packages/system-worker/src/AggregateChain/applySessionAccessTx.ts) — reuses an uninterrupted grant or records a fresh identifier and finalized position.
