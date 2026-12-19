@@ -1,6 +1,8 @@
 import type { StorybookConfig } from '@storybook/react-vite';
 import { mergeConfig } from 'vite';
 
+import { previewBuild } from '../../../packages/storybook/previewBuild.ts';
+
 import { avatarApiPlugin } from './avatarApiPlugin.ts';
 
 const config: StorybookConfig = {
@@ -10,7 +12,8 @@ const config: StorybookConfig = {
     const hmr = config.server?.hmr;
     const storybookServer = typeof hmr === 'object' ? hmr.server : undefined;
     return mergeConfig(config, {
-      plugins: [avatarApiPlugin()],
+      ...previewBuild,
+      plugins: [...previewBuild.plugins, avatarApiPlugin()],
       server: {
         // Storybook owns the HTTP server. Attach the Aggregate subscription upgrade to it.
         ...(storybookServer && { middlewareMode: { server: storybookServer } }),

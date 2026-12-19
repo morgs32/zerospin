@@ -1,6 +1,8 @@
 import type { StorybookConfig } from '@storybook/react-vite';
 import { mergeConfig } from 'vite';
 
+import { previewBuild } from '../../../packages/storybook/previewBuild.ts';
+
 import { storybookUrl } from './storyTestOrigin.ts';
 
 const config: StorybookConfig = {
@@ -15,6 +17,7 @@ const config: StorybookConfig = {
   ],
   viteFinal(config) {
     return mergeConfig(config, {
+      ...previewBuild,
       optimizeDeps: {
         // Vite discovers the SharedWorker's imports only after the story opens its session.
         include: [
