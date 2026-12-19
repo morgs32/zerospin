@@ -6,7 +6,7 @@ import * as Effect from 'effect/Effect';
 import type { IRecoveryRegistry } from '../../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { isNextNodePushIndex } from '../../nextNodePushIndex.js';
 import { validateReleaseAdmission } from '../../ownerOperations/validateReleaseAdmission.js';
-import { getSessionGrant } from '../getSessionGrant.js';
+import { getSessionGrant } from '../getSessionGrant/getSessionGrant.js';
 
 import { admitFromAggregateNodeTx } from './admitFromAggregateNodeTx.js';
 import { readAggregateNodeProducer } from './aggregateNodePushIndex.js';
@@ -24,7 +24,14 @@ export const admitFromAggregateNode = makeFn(
   key: { systemId: string; aggregateId: string; aggregateName: string };
   admission: (version: number) => Effect.Effect<unknown, E, R>;
 }) {
-  const { commands: submittedCommands, db, key, admission } = props;
+  const {
+    commands: submittedCommands,
+    db,
+    key,
+    admission,
+    grantId,
+    commitWithRecovery,
+  } = props;
   if (submittedCommands.length > 64) {
     return yield* makeZerospinError('aggregate-admission-batch-too-large');
   }
@@ -33,19 +40,23 @@ export const admitFromAggregateNode = makeFn(
   const entries = [];
   for (const command of commands) {
     const durablePosition = yield* readAggregateNodeProducer(db, command);
-    if ((durablePosition?.grantId ?? undefined) !== props.grantId) {
+    if ((durablePosition?.grantId ?? undefined) !== grantId) {
       return yield* makeZerospinError('session-access-revoked');
     }
-    if (props.grantId !== undefined) {
+    if (grantId !== undefined) {
       const { actorName, aggregateVersion, claims } = command;
       if (typeof claims.userId !== 'string' || !claims.userId) {
         return yield* makeZerospinError('session-access-revoked');
       }
-      yield* getSessionGrant(db, key, {
-        actorName,
-        aggregateVersion,
-        userId: claims.userId,
-        grantId: props.grantId,
+      yield* getSessionGrant({
+        db,
+        key,
+        request: {
+          actorName,
+          aggregateVersion,
+          userId: claims.userId,
+          grantId,
+        },
       });
     }
     const lastPushIndex = Math.max(
@@ -74,9 +85,9 @@ export const admitFromAggregateNode = makeFn(
   return yield* admitFromAggregateNodeTx(db, {
     entries,
     key,
-    grantId: props.grantId,
+    grantId,
   }).pipe(
-    props.commitWithRecovery,
+    commitWithRecovery,
     Effect.catchCause(cause => classifyAggregateAdmissionFailure(cause)),
   );
 });

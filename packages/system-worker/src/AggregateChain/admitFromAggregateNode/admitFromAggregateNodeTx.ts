@@ -38,7 +38,7 @@ export const admitFromAggregateNodeTx = makeTx(
     key: { systemId: string; aggregateId: string; aggregateName: string };
   },
 ) {
-  const { entries, key } = props;
+  const { entries, key, grantId } = props;
   const replies: INodePushAdmission[] = [];
   for (const { command, registered } of entries) {
     if (
@@ -54,11 +54,10 @@ export const admitFromAggregateNodeTx = makeTx(
           registered,
           key.aggregateName,
           command,
-          props.grantId,
+          grantId,
         )) ||
-      (producer?.grantId ?? undefined) !== props.grantId ||
-      (props.grantId !== undefined &&
-        !hasCurrentSessionGrant(tx, command, props.grantId))
+      (producer?.grantId ?? undefined) !== grantId ||
+      (grantId !== undefined && !hasCurrentSessionGrant(tx, command, grantId))
     ) {
       return yield* makeZerospinError('session-access-revoked');
     }

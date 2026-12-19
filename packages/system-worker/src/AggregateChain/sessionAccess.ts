@@ -13,10 +13,11 @@ interface ISession {
   claims: Readonly<Record<string, unknown>>;
 }
 
-const readGrant = Effect.fn('AggregateChain.readGrant')(function* (
-  props: ISession,
-  access: { freshOpen: true } | { grantId: string },
-) {
+const readGrant = Effect.fn('AggregateChain.readGrant')(function* (props: {
+  session: ISession;
+  access: { freshOpen: true } | { grantId: string };
+}) {
+  const { session, access } = props;
   const {
     systemId,
     aggregateName,
@@ -24,7 +25,7 @@ const readGrant = Effect.fn('AggregateChain.readGrant')(function* (
     aggregateId,
     actorName,
     claims,
-  } = props;
+  } = session;
   const userId = claims.userId;
   if (typeof userId !== 'string' || !userId) {
     return yield* makeZerospinError('session-access-revoked');
@@ -47,8 +48,9 @@ const readGrant = Effect.fn('AggregateChain.readGrant')(function* (
 export const readSessionGrant = Effect.fn('readSessionGrant')(function* (
   props: ISession & { sessionAccess: boolean },
 ) {
-  if (!props.sessionAccess) return undefined;
-  const grant = yield* readGrant(props, { freshOpen: true });
+  const { sessionAccess, ...session } = props;
+  if (!sessionAccess) return undefined;
+  const grant = yield* readGrant({ session, access: { freshOpen: true } });
   return grant.grantId;
 });
 
@@ -58,48 +60,52 @@ export const requireSessionGrant = Effect.fn('requireSessionGrant')(function* (
     afterAggregateIndex?: number | undefined;
   },
 ) {
-  if (props.grantId === undefined) return;
-  const grant = yield* readGrant(props, { grantId: props.grantId });
+  const { grantId, afterAggregateIndex, ...session } = props;
+  if (grantId === undefined) return;
+  const grant = yield* readGrant({ session, access: { grantId } });
   if (
-    props.afterAggregateIndex !== undefined &&
-    props.afterAggregateIndex < grant.startedAt
+    afterAggregateIndex !== undefined &&
+    afterAggregateIndex < grant.startedAt
   ) {
     return yield* makeZerospinError('session-grant-snapshot-required');
   }
 });
 
 /** Bind the producer to the exact authenticated session or verify that binding. */
-export const registerSessionNode = Effect.fn('registerSessionNode')(function* (
-  session: ISession & {
-    actorVersion: number;
-    sessionName: string;
-    grantId?: string;
-  },
-  node: { nodeId: string; create: boolean; aggregateIndex?: number },
-) {
-  const {
-    systemId,
-    aggregateName,
-    aggregateId,
-    grantId,
-    actorName,
-    actorVersion,
-    aggregateVersion,
-    claims,
-    sessionName,
-  } = session;
-  const chain = yield* (yield* AggregateChains).getRepo({
-    key: { systemId, aggregateName, aggregateId },
-  });
-  return yield* Effect.promise(() =>
-    chain.registerNode({
-      ...node,
-      ...(grantId === undefined ? {} : { grantId }),
-      aggregateVersion,
+export const registerSessionNode = Effect.fn('registerSessionNode')(
+  function* (props: {
+    session: ISession & {
+      actorVersion: number;
+      sessionName: string;
+      grantId?: string;
+    };
+    node: { nodeId: string; create: boolean; aggregateIndex?: number };
+  }) {
+    const { session, node } = props;
+    const {
+      systemId,
+      aggregateName,
+      aggregateId,
+      grantId,
       actorName,
       actorVersion,
+      aggregateVersion,
       claims,
       sessionName,
-    }),
-  ).pipe(Effect.flatMap(readRpcEnvelope));
-});
+    } = session;
+    const chain = yield* (yield* AggregateChains).getRepo({
+      key: { systemId, aggregateName, aggregateId },
+    });
+    return yield* Effect.promise(() =>
+      chain.registerNode({
+        ...node,
+        ...(grantId === undefined ? {} : { grantId }),
+        aggregateVersion,
+        actorName,
+        actorVersion,
+        claims,
+        sessionName,
+      }),
+    ).pipe(Effect.flatMap(readRpcEnvelope));
+  },
+);

@@ -3,6 +3,7 @@ import type { IDb, ITx } from '@zerospin/core/drizzle/types';
 import type { ISystemSpec } from '@zerospin/core/system/types';
 import { makeZerospinError } from '@zerospin/error';
 import { and, eq } from 'drizzle-orm';
+import * as Effect from 'effect/Effect';
 
 import { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
 
@@ -13,21 +14,37 @@ interface ISubject {
 
 const { sessionGrants, commandProgress } = aggregateChainDbConfig.schema;
 
-export function readCurrentSessionGrant(
+function grantSubject({ actorName, userId }: ISubject) {
+  return and(
+    eq(sessionGrants.actorName, actorName),
+    eq(sessionGrants.userId, userId),
+  );
+}
+
+export function readCurrentSessionGrantId(
   db: Pick<IDb, 'select'>,
-  { actorName, userId }: ISubject,
+  subject: ISubject,
 ) {
   return db
+    .select({ grantId: sessionGrants.grantId })
+    .from(sessionGrants)
+    .where(grantSubject(subject))
+    .get()?.grantId;
+}
+
+export const readCurrentSessionGrant = Effect.fn(
+  'AggregateChain.readCurrentSessionGrant',
+)(function* (props: ISubject & { db: Pick<IDb, 'select'> }) {
+  const { db, actorName, userId } = props;
+  const row = db
     .select()
     .from(sessionGrants)
-    .where(
-      and(
-        eq(sessionGrants.actorName, actorName),
-        eq(sessionGrants.userId, userId),
-      ),
-    )
+    .where(grantSubject({ actorName, userId }))
     .get();
-}
+  return row === undefined
+    ? undefined
+    : yield* aggregateChainDbConfig.tables.sessionGrants.decodeRow(row);
+});
 
 /** Check the registered Actor declaration even when a Node omits its grant. */
 export function matchesActorSessionAccess(
@@ -52,7 +69,7 @@ export function hasCurrentSessionGrant(
   const userId = claims.userId;
   return (
     typeof userId === 'string' &&
-    readCurrentSessionGrant(db, { actorName, userId })?.grantId === grantId
+    readCurrentSessionGrantId(db, { actorName, userId }) === grantId
   );
 }
 
@@ -69,7 +86,7 @@ export const applySessionAccessTx = makeTx(
   },
 ) {
   const { actorName, userId, expectedGrantId, freshOpen, accessSince } = props;
-  const current = readCurrentSessionGrant(tx, props);
+  const current = yield* readCurrentSessionGrant({ db: tx, actorName, userId });
   // Concurrent fresh opens may reuse the same uninterrupted period without
   // changing it. A capability or producer must also own this exact grant.
   const expected = (current?.grantId ?? null) === expectedGrantId;
@@ -95,22 +112,22 @@ export const applySessionAccessTx = makeTx(
   if (!freshOpen || accessSince === null) return null;
 
   const progress = tx
-    .select()
+    .select({ finalizedThroughIndex: commandProgress.finalizedThroughIndex })
     .from(commandProgress)
     .where(eq(commandProgress.singleton, 1))
     .get();
   if (!progress) {
     return yield* makeZerospinError('aggregate-command-progress-missing');
   }
-  return tx
-    .insert(sessionGrants)
-    .values({
-      actorName,
-      userId,
-      grantId: crypto.randomUUID(),
-      accessSince,
-      startedAt: progress.finalizedThroughIndex,
-    })
-    .returning()
-    .get()!;
+  const grant = {
+    actorName,
+    userId,
+    grantId: crypto.randomUUID(),
+    accessSince,
+    startedAt: progress.finalizedThroughIndex,
+  };
+  const encoded =
+    yield* aggregateChainDbConfig.tables.sessionGrants.encodeRow(grant);
+  tx.insert(sessionGrants).values(encoded).run();
+  return grant;
 });

@@ -67,10 +67,13 @@ export const getSnapshot = rpcMethod({
     // Check after publication. A fresh Node cannot resume from a cursor
     // until AggregateChain has recorded this grant's snapshot binding.
     if (nodeId !== null && grantId !== undefined) {
-      const registered = yield* registerSessionNode(authResults, {
-        nodeId,
-        aggregateIndex: snapshot.aggregateIndex,
-        create: expectedGrantId !== undefined,
+      const registered = yield* registerSessionNode({
+        session: authResults,
+        node: {
+          nodeId,
+          aggregateIndex: snapshot.aggregateIndex,
+          create: expectedGrantId !== undefined,
+        },
       });
       if (!registered) {
         return yield* makeZerospinError('node-producer-not-registered');

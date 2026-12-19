@@ -1761,8 +1761,8 @@ aggregateTest(
       const register = sessionAccess.registerSessionNode;
       let checked = false;
       vi.spyOn(sessionAccess, 'registerSessionNode').mockImplementationOnce(
-        (session, node) =>
-          register(session, node).pipe(
+        props =>
+          register(props).pipe(
             Effect.tap(() =>
               Effect.promise(() => {
                 checked = true;

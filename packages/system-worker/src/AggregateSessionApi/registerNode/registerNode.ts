@@ -54,7 +54,10 @@ export const registerNode = rpcMethod({
         }),
       );
     }
-    const registered = yield* registerSessionNode(session, { nodeId, create });
+    const registered = yield* registerSessionNode({
+      session,
+      node: { nodeId, create },
+    });
     return registered ? ('registered' as const) : ('missing' as const);
   },
   {

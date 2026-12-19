@@ -20,7 +20,7 @@ import {
 import { type IRpcEnvelope } from '@zerospin/logger';
 import { deserialize, serialize } from 'capnweb';
 import { DurableObject, RpcTarget } from 'cloudflare:workers';
-import { asc, eq, isNull } from 'drizzle-orm';
+import { asc, isNull } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
@@ -64,7 +64,6 @@ import {
   type IWorkerOutboxQueue,
 } from '../makeOutboxQueue/makeOutboxQueue.js';
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
-import { getEmittingSystemSpec } from '../ownerOperations/getEmittingSystemSpec.js';
 import {
   isOwnerReleaseFetcher,
   openHostedOwner,
@@ -113,9 +112,9 @@ import { admitRecordedAggregateCommand } from './admitRecordedAggregateCommand.j
 import { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
 import { aggregateChainMigratableDORepoConfig } from './aggregateChainMigratableDORepoConfig.js';
 import {
-  applySessionAccessTx,
-  matchesActorSessionAccess,
-} from './applySessionAccessTx.js';
+  applyOriginalSessionAccess,
+  type IOriginalSessionAccess,
+} from './applyOriginalSessionAccess/applyOriginalSessionAccess.js';
 import { compactAggregateHistory } from './compactAggregateHistory.js';
 import { pendingAggregateBranches } from './enrollAggregateRelease.js';
 import { enrollAggregateReleases } from './enrollAggregateReleases/enrollAggregateReleases.js';
@@ -124,7 +123,7 @@ import { executeDirectSystemCommand } from './executeDirectSystemCommand/execute
 import {
   getSessionGrant,
   type ISessionGrantRequest,
-} from './getSessionGrant.js';
+} from './getSessionGrant/getSessionGrant.js';
 import { initializeAgentNodes } from './initializeAgentNodes.js';
 import { inspectAggregateReleaseWork } from './inspectAggregateReleaseWork.js';
 import { readAdmittedAggregateCommand } from './readAdmittedAggregateCommand.js';
@@ -134,7 +133,8 @@ import { readAggregatePredecessor } from './readAggregatePredecessor.js';
 import { readDeliverableAggregateCommand } from './readDeliverableAggregateCommand.js';
 import { readReplayPage } from './readReplayPage.js';
 import { recordOriginalCommandOutcomeTx } from './recordOriginalCommandOutcomeTx.js';
-import { registerAggregateNodeTx } from './registerAggregateNodeTx.js';
+import type { IAggregateNodeRegistration } from './registerAggregateNodeTx.js';
+import { registerNode } from './registerNode/registerNode.js';
 import type { IAdmittedAggregateCommand } from './types.js';
 
 export class AggregateChain
@@ -722,37 +722,19 @@ export class AggregateChain
 
   async getSessionGrant(props: ISessionGrantRequest) {
     return runWorkerPromise(
-      getSessionGrant(this.db, this.key, props).pipe(effect =>
-        makeWorkerRpcEnvelope(effect),
+      getSessionGrant({ db: this.db, key: this.key, request: props }).pipe(
+        makeWorkerRpcEnvelope,
       ),
     );
   }
 
-  /** The producer is immutable. A later grant for this user cannot authorize its pending commands. */
-  async applyOriginalSessionAccess(props: {
-    actorName: string;
-    userId: string;
-    nodeId: string;
-    accessSince: Date | null;
-  }): Promise<IRpcEnvelope<boolean, IZerospinErrorJson>> {
+  async applyOriginalSessionAccess(
+    props: IOriginalSessionAccess,
+  ): Promise<IRpcEnvelope<boolean, IZerospinErrorJson>> {
     return runWorkerPromise(
-      Effect.gen({ self: this }, function* () {
-        const { nodeProducers } = this.schema;
-        const producer = this.db
-          .select({ grantId: nodeProducers.grantId })
-          .from(nodeProducers)
-          .where(eq(nodeProducers.nodeId, props.nodeId))
-          .get();
-        if (!producer?.grantId) return false;
-        const grant = yield* applySessionAccessTx(this.db, {
-          actorName: props.actorName,
-          userId: props.userId,
-          accessSince: props.accessSince,
-          expectedGrantId: producer.grantId,
-          freshOpen: false,
-        });
-        return grant !== null;
-      }).pipe(effect => makeWorkerRpcEnvelope(effect)),
+      applyOriginalSessionAccess({ db: this.db, request: props }).pipe(
+        makeWorkerRpcEnvelope,
+      ),
     );
   }
 
@@ -825,17 +807,7 @@ export class AggregateChain
   }
 
   /** Establish or verify the authenticated Node's producer binding. */
-  async registerNode(props: {
-    grantId?: string;
-    aggregateIndex?: number;
-    nodeId: string;
-    aggregateVersion: number;
-    sessionName: string;
-    actorName: string;
-    actorVersion: number;
-    claims: Readonly<Record<string, unknown>>;
-    create: boolean;
-  }) {
+  async registerNode(props: IAggregateNodeRegistration) {
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         const registration = yield* Schema.decodeUnknownEffect(
@@ -853,48 +825,11 @@ export class AggregateChain
             create: Schema.Boolean,
           }),
         )(props, { onExcessProperty: 'error' });
-        const { aggregateName } = this.key;
-        const { aggregateVersion, actorName, actorVersion, grantId } =
-          registration;
-        const spec = yield* getEmittingSystemSpec({
-          aggregateName,
-          aggregateVersion,
+        return yield* registerNode({
+          db: this.db,
+          key: this.key,
+          registration,
         });
-        if (
-          spec.aggregates[aggregateName]?.releases[aggregateVersion]?.actors[
-            actorName
-          ] !== actorVersion
-        ) {
-          return yield* makeZerospinError('node-admission-identity-mismatch');
-        }
-        if (
-          !matchesActorSessionAccess(spec, aggregateName, registration, grantId)
-        ) {
-          return yield* makeZerospinError('session-access-revoked');
-        }
-        if (grantId !== undefined) {
-          const { userId } = registration.claims;
-          if (typeof userId !== 'string' || !userId) {
-            return yield* makeZerospinError('session-access-revoked');
-          }
-          const grant = yield* getSessionGrant(this.db, this.key, {
-            actorName,
-            userId,
-            aggregateVersion,
-            grantId,
-          });
-          // Only a snapshot can establish a protected producer. Resume can
-          // verify its cursor but cannot create a binding for an old Node.
-          const { aggregateIndex, create } = registration;
-          if (
-            aggregateIndex === undefined
-              ? create
-              : aggregateIndex < grant.startedAt
-          ) {
-            return yield* makeZerospinError('session-grant-snapshot-required');
-          }
-        }
-        return yield* registerAggregateNodeTx(this.db, registration);
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
     );
   }
