@@ -1,6 +1,7 @@
 import { expect, it } from '@effect/vitest';
 import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
 import { makeAggregateActorRelease } from '@zerospin/core/aggregateActor/make/makeAggregateActorRelease/makeAggregateActorRelease';
+import { SessionAccessDenied } from '@zerospin/core/aggregateActor/SessionAccessDenied';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { makeProvisionedInMemorySqljsDb } from '@zerospin/core/drizzle/make/makeProvisionedInMemorySqljsDb/makeProvisionedInMemorySqljsDb';
 import { makeIdSchema } from '@zerospin/core/models/make/makeIdSchema';
@@ -20,8 +21,6 @@ import * as Schema from 'effect/Schema';
 import * as Semaphore from 'effect/Semaphore';
 import { afterAll, vi } from 'vitest';
 
-import { aggregateChainDbConfig } from '../../src/AggregateChain/aggregateChainDbConfig.ts';
-import { applySessionAccessTx } from '../../src/AggregateChain/applySessionAccessTx.ts';
 import { aggregateVersionRepoDbConfig } from '../../src/AggregateVersionRepo/aggregateVersionRepoDbConfig.ts';
 import { AggregateProjectionReposLive } from '../../src/repoServices/AggregateProjectionReposLive.ts';
 import { viewerV1 } from '../declarations/aggregateActors/viewerV1.ts';
@@ -39,9 +38,9 @@ const organization = makeAggregateRelease(
     version: 1,
     actors: {},
     api: {
-      accessSince: {
+      isMember: {
         input: Schema.Struct({ userId: Schema.String }),
-        execute: () => Effect.succeed(new Date(200)),
+        execute: () => Effect.succeed(true),
       },
     },
   },
@@ -63,14 +62,15 @@ const holder = makeAggregateActorRelease(
           userId,
           aggregateApis: { directory },
         } = props;
-        const remote = directory('team').accessSince({ userId });
-        if (!isReservationId(userId)) return null;
+        const remote = directory('team').isMember({ userId });
+        if (!isReservationId(userId)) return yield* new SessionAccessDenied();
         const row = yield* db.findFirst(agentReservation, {
           where: { id: { eq: userId } },
         });
         yield* checked(userId);
-        if (row?.expiresAt === 0) return yield* remote;
-        return row?.createdAt ?? null;
+        if (!row || (row.expiresAt === 0 && !(yield* remote))) {
+          return yield* new SessionAccessDenied();
+        }
       }),
     },
   },
@@ -178,43 +178,18 @@ const activate = Effect.gen(function* () {
 // 1. Catch up through a missing row's insertion. 2. Commit Carol's change
 // and roll back Bob's. 3. Evict and reopen above a later finalized prefix.
 it.effect(
-  'invalidates only matching committed decisions and preserves the grant across eviction',
+  'invalidates only matching committed decisions and checks again after eviction',
   () =>
     Effect.gen(function* () {
       const { db, replay, activation, check } = yield* activate;
       // 1. A committed V1 command discards V2's cached miss without running the callback.
-      expect(yield* check(bob)).toBeNull();
-      expect(yield* check(bob)).toBeNull();
+      expect(yield* check(bob)).toBe(false);
+      expect(yield* check(bob)).toBe(false);
       yield* replayCommand({ ...replay, command: grantBob });
       expect(checked).toHaveBeenCalledTimes(1);
-      const since = yield* check(bob);
-      expect(since).toEqual(new Date(100));
-      expect(yield* check(bob)).toEqual(since);
+      expect(yield* check(bob)).toBe(true);
+      expect(yield* check(bob)).toBe(true);
       expect(checked).toHaveBeenCalledTimes(2);
-
-      const chain = yield* makeProvisionedInMemorySqljsDb({
-        dbConfig: aggregateChainDbConfig,
-      });
-      chain
-        .insert(aggregateChainDbConfig.schema.commandProgress)
-        .values({
-          singleton: 1,
-          aggregateName: key.aggregateName,
-          admittedThroughIndex: 2,
-          finalizedThroughIndex: 1,
-          compactedThroughIndex: 0,
-        })
-        .run();
-      const opened = yield* applySessionAccessTx(chain, {
-        ...bob,
-        accessSince: since,
-        expectedGrantId: null,
-        freshOpen: true,
-      });
-      expect(opened).toMatchObject({
-        grantId: expect.any(String),
-        startedAt: 1,
-      });
 
       // 2. Carol's commit and Bob's rolled-back update leave Bob's grant intact.
       yield* replayCommand({
@@ -230,7 +205,7 @@ it.effect(
           }),
         },
       });
-      expect(yield* check(bob)).toEqual(since);
+      expect(yield* check(bob)).toBe(true);
       db.run(sql`CREATE TRIGGER abort_replay BEFORE INSERT ON aggregateVersionChainOutbox
       BEGIN SELECT RAISE(ABORT, 'abort replay'); END`);
       const updateBob = replayCommand({
@@ -239,25 +214,12 @@ it.effect(
       });
       expect((yield* Effect.exit(updateBob))._tag).toBe('Failure');
       db.run(sql`DROP TRIGGER abort_replay`);
-      expect(yield* check(bob)).toEqual(since);
+      expect(yield* check(bob)).toBe(true);
       expect(checked).toHaveBeenCalledTimes(2);
 
-      // 3. A new activation checks again while AggregateChain retains its grant.
-      chain
-        .update(aggregateChainDbConfig.schema.commandProgress)
-        .set({ finalizedThroughIndex: 2 })
-        .run();
-      const reopened = yield* makeSessionAccessCheck(activation)(bob);
+      // 3. An activation does not inherit another activation's predicate cache.
+      expect(yield* makeSessionAccessCheck(activation)(bob)).toBe(true);
       expect(checked).toHaveBeenCalledTimes(3);
-      expect(reopened).not.toBe(since);
-      expect(
-        yield* applySessionAccessTx(chain, {
-          ...bob,
-          accessSince: reopened,
-          expectedGrantId: opened!.grantId,
-          freshOpen: true,
-        }),
-      ).toEqual(opened);
     }).pipe(Effect.provide(services)),
 );
 
@@ -267,18 +229,18 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const { replay, check } = yield* activate;
-      const accessSince = vi.fn(async () => ({
-        result: { _tag: 'Success', success: new Date(200) },
+      const isMember = vi.fn(async () => ({
+        result: { _tag: 'Success', success: true },
       }));
       const getNamedAggregateApi = vi.fn(async () => ({
-        accessSince,
+        isMember,
         [Symbol.dispose]: vi.fn(),
       }));
       Object.assign(env, { INSTANCE_ROUTER: { getNamedAggregateApi } });
       // 1. Constructing the provider read still allows local reuse.
       yield* replayCommand({ ...replay, command: grantBob });
-      expect(yield* check(bob)).toEqual(new Date(100));
-      expect(yield* check(bob)).toEqual(new Date(100));
+      expect(yield* check(bob)).toBe(true);
+      expect(yield* check(bob)).toBe(true);
       expect(checked).toHaveBeenCalledTimes(1);
       expect(getNamedAggregateApi).not.toHaveBeenCalled();
 
@@ -297,9 +259,9 @@ it.effect(
           ],
         },
       });
-      expect(yield* check(bob)).toEqual(new Date(200));
-      expect(yield* check(bob)).toEqual(new Date(200));
-      expect(accessSince).toHaveBeenCalledTimes(2);
+      expect(yield* check(bob)).toBe(true);
+      expect(yield* check(bob)).toBe(true);
+      expect(isMember).toHaveBeenCalledTimes(2);
       expect(checked).toHaveBeenCalledTimes(4);
     }).pipe(Effect.provide(services)),
 );
@@ -322,11 +284,11 @@ it.effect(
       yield* Deferred.await(read);
       // 2. Cache the grant before the first check finishes.
       yield* replayCommand({ ...replay, command: grantBob });
-      expect(yield* check(bob)).toEqual(new Date(100));
+      expect(yield* check(bob)).toBe(true);
       // 3. The old result must leave the new decision intact.
       yield* Deferred.succeed(resume, undefined);
-      expect(yield* Fiber.join(pending)).toBeNull();
-      expect(yield* check(bob)).toEqual(new Date(100));
+      expect(yield* Fiber.join(pending)).toBe(false);
+      expect(yield* check(bob)).toBe(true);
       expect(checked).toHaveBeenCalledTimes(2);
     }).pipe(Effect.provide(services)),
 );

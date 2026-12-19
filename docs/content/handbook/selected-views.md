@@ -109,8 +109,10 @@ For a Node, `getResolvedThrough` checks every private resolution through
 that boundary against the Actor, session and full claims. The pushes must
 form a consecutive prefix from one, with no duplicates. That prefix gives
 `resolvedThrough`. A snapshot without a Node has zero private progress.
-Protected Aggregate snapshots also have to satisfy the
-[current access grant](/handbook/actors-and-authorization#how-the-grant-survives-reconnects).
+Before enrollment and again after capturing this exact snapshot,
+`AggregateSessionApi` checks [current Actor access](/handbook/actors-and-authorization#open-and-resume-a-protected-session).
+The first imported checkpoint is shared across devices. An earlier public
+cursor fails even when the second device has a new producer ID.
 
 ## Join live delivery without losing an update
 
@@ -127,10 +129,11 @@ Protected Aggregate snapshots also have to satisfy the
    result is missing. Replay advances both cursors and filters each page
    to the session's selected models.
 3. The Chain rechecks connection authority after asynchronous reads.
-   A protected Aggregate also checks the grant after each replay page,
-   before going live and once per grant for each live batch. Revocation
-   withholds even the older backlog. An unavailable check closes the
-   connection for retry.
+   For protected Aggregates, `AggregateSessionChain` checks access after
+   fixing each replay page and each live batch. One batch check covers the
+   same Actor and verified user. A replaced socket or changed attachment
+   cannot use that answer. Denial withholds even the older backlog.
+   An unavailable check closes the connection for retry.
 4. In one synchronous turn the Chain checks that the head still matches,
    sends `replay-complete` and marks the socket live. If 43 arrived during
    replay at 42, replay covers 43 before the switch. If it arrives after

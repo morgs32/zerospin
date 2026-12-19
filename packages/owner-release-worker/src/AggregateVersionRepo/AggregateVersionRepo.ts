@@ -567,6 +567,7 @@ export class AggregateVersionRepo
           checkSessionAccess({
             repo: this,
             key: this.key,
+            db: this.db,
             subject: subject.success,
             evaluate: this.#checkSessionAccess,
           }),
@@ -575,7 +576,7 @@ export class AggregateVersionRepo
     );
   }
 
-  /** Authorize the session before an access check can create its grant. */
+  /** Run the Actor authorizer with verified claims before checking current access. */
   async authorizeAggregateSession(props: {
     sessionName: string;
     claims: Readonly<Record<string, unknown>>;

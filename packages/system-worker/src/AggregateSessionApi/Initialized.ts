@@ -12,7 +12,7 @@ export class Initialized extends Context.Service<
     readonly aggregateId: IAggregateId;
     readonly aggregateName: string;
     aggregateVersion: number;
-    readonly grantId?: string;
+    readonly sessionAccess: boolean;
     readonly claims: IAggregateActorSessionAdmission['claims'];
     actorName: string;
     actorVersion: number;

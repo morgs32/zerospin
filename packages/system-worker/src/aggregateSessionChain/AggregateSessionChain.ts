@@ -18,7 +18,7 @@ import {
 } from 'partyserver';
 
 import type { AggregateActorHistory } from '../AggregateActorVersionChain/AggregateActorHistory.js';
-import { requireSessionGrant } from '../AggregateChain/sessionAccess.js';
+import { requireProjectionSessionAccess } from '../AggregateChain/sessionAccess.js';
 import type { IAggregateProjectionKey } from '../aggregateProjection/resolveAggregateProjectionView.js';
 import type { IAggregateProjectionBroadcast } from '../aggregateProjection/types.js';
 import { filterAggregateBrowserCommand } from '../filterAggregateBrowserCommand/filterAggregateBrowserCommand.js';
@@ -28,7 +28,10 @@ import type {
   IAggregateAgentExposedPublication,
   IAggregateExposedPublication,
 } from './aggregateExposedPublication.js';
-import type { IAggregateSessionConnectionState } from './connectionState.js';
+import {
+  sameActorAttachment,
+  type IAggregateSessionConnectionState,
+} from './connectionState.js';
 import { disposeConnection } from './disposeConnection.js';
 import {
   getBrowserCommands,
@@ -53,6 +56,7 @@ export class AggregateSessionChain {
   readonly actorHistory: AggregateActorHistory;
   readonly key: Extract<IAggregateProjectionKey, { actorName: string }>;
   readonly system: ISystem;
+  readonly getConnection: Server['getConnection'];
   readonly getConnections: Server['getConnections'];
 
   constructor(props: {
@@ -60,37 +64,57 @@ export class AggregateSessionChain {
     db: IDb;
     key: Extract<IAggregateProjectionKey, { actorName: string }>;
     system: ISystem;
+    getConnection: Server['getConnection'];
     getConnections: Server['getConnections'];
   }) {
-    const { db, key, system, getConnections } = props;
+    const { db, key, system, actorHistory, getConnections, getConnection } =
+      props;
 
     this.db = db;
-    this.actorHistory = props.actorHistory;
+    this.actorHistory = actorHistory;
     this.key = key;
     this.system = system;
     this.getConnections = getConnections;
+    this.getConnection = getConnection;
+  }
+
+  private isCurrent(
+    connection: Connection<IAggregateSessionConnectionState>,
+    admission: IAggregateSessionConnectionState | null,
+  ) {
+    return (
+      connection.readyState === 1 &&
+      this.getConnection(connection.id) === connection &&
+      (admission === null
+        ? connection.state === null
+        : sameActorAttachment(admission, connection.state))
+    );
   }
 
   /*
    * Deliver committed Aggregate publications to authorized live sockets.
    * Failure on one connection cannot undo history or interrupt another.
    *
-   * 1. Check the saved capabilities and batch grant decision.
-   * 2. Enforce order for protected connections.
+   * 1. Revalidate the socket, its attachment and retained capabilities.
+   * 2. Enforce order across concurrent publication and replay.
    * 3. Filter each output and record its delivery.
    * 4. Dispose a failed connection independently.
    */
   broadcast(
     rows: readonly IAggregateProjectionBroadcast[],
-    connections: readonly Connection<IAggregateSessionConnectionState>[],
-    checks: ReadonlyMap<string, 'allowed' | 'revoked' | 'unavailable'>,
+    connections: readonly {
+      connection: Connection<IAggregateSessionConnectionState>;
+      admission: IAggregateSessionConnectionState;
+    }[],
+    refusal: keyof typeof actorSocketAccessCodes | undefined,
   ): void {
-    for (const connection of connections) {
+    for (const { connection, admission } of connections) {
       try {
+        // 1 — Never apply an earlier check to a replacement or a new resume.
         const state = connection.state;
-        if (state === null) continue;
-
-        // 1 — The socket can change phase while the grant check waits.
+        if (state?.phase !== 'live' || !this.isCurrent(connection, admission)) {
+          continue;
+        }
         const capabilities = Effect.runSync(
           readAggregateConnectionCapabilities({
             db: this.db,
@@ -118,80 +142,61 @@ export class AggregateSessionChain {
           }
           continue;
         }
-        // Replay checks its own fixed pages. A resumed socket can already have
-        // crossed this broadcast while the grant read was in flight.
-        if (state.phase === 'replaying') continue;
-        if (
-          state.grantId !== undefined &&
-          checks.get(state.grantId) !== 'allowed'
-        ) {
-          const reason =
-            checks.get(state.grantId) === 'revoked'
-              ? 'session-access-revoked'
-              : 'session-access-unavailable';
+        if (refusal) {
           disposeConnection({
             db: this.db,
             key: this.key,
             connection,
-            code: actorSocketAccessCodes[reason],
-            reason,
+            code: actorSocketAccessCodes[refusal],
+            reason: refusal,
           });
           continue;
         }
 
-        // 2 — Skip positions replay already covered. A gap requires a fresh resume.
-        if (state.phase === 'live') {
-          let deliveredThrough = state.deliveredThrough;
-          for (const { output, commandResolution } of rows) {
-            if (deliveredThrough !== undefined) {
-              if (output.aggregateIndex <= deliveredThrough) continue;
-              if (output.aggregateIndex !== deliveredThrough + 1) {
-                disposeConnection({
-                  db: this.db,
-                  key: this.key,
-                  connection,
-                  code: 1011,
-                  reason: 'aggregate-session-replay-required',
-                });
-                break;
-              }
-            }
-
-            // 3 — Sessions sharing a projection need separate private results.
-            const ownsCompletion =
-              commandResolution !== null &&
-              isEqual(commandResolution.claims, state.claims) &&
-              commandResolution.sessionName === state.sessionName &&
-              commandResolution.nodeId === state.nodeId;
-            const delivered = Effect.runSync(
-              filterAggregateBrowserCommand({
-                modelNames: capabilities.modelNames,
-                output: {
-                  ...output,
-                  failure: ownsCompletion ? output.failure : null,
-                },
-                ...(ownsCompletion && {
-                  pushIndex: commandResolution.pushIndex,
-                }),
+        // 2 — Skip publications already delivered by replay. A gap needs a new resume.
+        let deliveredThrough = state.deliveredThrough;
+        for (const { output, commandResolution } of rows) {
+          if (output.aggregateIndex <= deliveredThrough) continue;
+          if (output.aggregateIndex !== deliveredThrough + 1) {
+            disposeConnection({
+              db: this.db,
+              key: this.key,
+              connection,
+              code: 1011,
+              reason: 'aggregate-session-replay-required',
+            });
+            break;
+          }
+          // 3 — Sessions sharing a projection need separate private results.
+          const ownsCompletion =
+            commandResolution !== null &&
+            isEqual(commandResolution.claims, state.claims) &&
+            commandResolution.sessionName === state.sessionName &&
+            commandResolution.nodeId === state.nodeId;
+          const delivered = Effect.runSync(
+            filterAggregateBrowserCommand({
+              modelNames: capabilities.modelNames,
+              output: {
+                ...output,
+                failure: ownsCompletion ? output.failure : null,
+              },
+              ...(ownsCompletion && {
+                pushIndex: commandResolution.pushIndex,
               }),
-            );
-            connection.send(
-              JSON.stringify({ type: 'commands', commands: [delivered] }),
-            );
-            if (deliveredThrough !== undefined) {
-              deliveredThrough = output.aggregateIndex;
-            }
-          }
-          if (
-            connection.readyState === 1 &&
-            deliveredThrough !== undefined &&
-            deliveredThrough !== state.deliveredThrough
-          ) {
-            connection.setState({ ...state, deliveredThrough });
-          }
+            }),
+          );
+          connection.send(
+            JSON.stringify({ type: 'commands', commands: [delivered] }),
+          );
+          deliveredThrough = output.aggregateIndex;
         }
-
-      // 4 — A failed send leaves the retained page available for recovery.
+        if (
+          connection.readyState === 1 &&
+          deliveredThrough !== state.deliveredThrough
+        ) {
+          connection.setState({ ...state, deliveredThrough });
+        }
+        // 4 — A failed send leaves the retained page available for recovery.
       } catch {
         try {
           disposeConnection({
@@ -213,8 +218,8 @@ export class AggregateSessionChain {
    * which connections may see the new batch.
    *
    * 1. Commit fresh publications.
-   * 2. Resolve each active grant once.
-   * 3. Pass the decisions to live delivery.
+   * 2. Check the fixed batch once for this Actor and verified user.
+   * 3. Release it only to the same live attachments.
    */
   appendExposedCommands(props: {
     sourceKey: IAggregateProjectionKey;
@@ -227,40 +232,40 @@ export class AggregateSessionChain {
     Effect.Error<ReturnType<AggregateActorHistory['appendExposedCommands']>>
   > {
     return Effect.gen({ self: this }, function* () {
-
       // 1 — A covered retry has nothing left to broadcast.
       const rows = yield* this.actorHistory.appendExposedCommands(props);
       if (rows.length === 0) return;
-      const connections = Array.from(
-        this.getConnections<IAggregateSessionConnectionState>(),
-      );
-
-      // 2 — An outage closes affected sockets for retry without undoing publication.
-      const checks = new Map<string, 'allowed' | 'revoked' | 'unavailable'>();
-      for (const connection of connections) {
-        const state = connection.state;
-        if (state?.grantId === undefined || checks.has(state.grantId)) continue;
-        const check = yield* requireSessionGrant({
-          ...this.key,
-          claims: state.claims,
-          grantId: state.grantId,
-        }).pipe(Effect.provide(AggregateProjectionReposLive), Effect.exit);
-        checks.set(
-          state.grantId,
-          check._tag === 'Success'
-            ? 'allowed'
-            : check.cause.reasons.some(
-                  reason =>
-                    Cause.isFailReason(reason) &&
-                    reason.error.code === 'session-access-revoked',
-                )
-              ? 'revoked'
-              : 'unavailable',
-        );
+      const connections = [];
+      for (const connection of this.getConnections<IAggregateSessionConnectionState>()) {
+        const admission = connection.state;
+        if (admission?.phase === 'live') {
+          connections.push({ connection, admission });
+        }
       }
+      if (!connections.length) return;
 
-      // 3 — Recheck the connection state after the asynchronous grant reads.
-      this.broadcast(rows, connections, checks);
+      // 2 — All sockets here share one release, Actor and verified user.
+      const check = yield* requireProjectionSessionAccess({
+        system: this.system,
+        key: this.key,
+      }).pipe(Effect.exit);
+
+      // 3 — An outage closes the affected connections for retry without undoing publication.
+      const reason =
+        check._tag === 'Failure' && check.cause.reasons.length === 1
+          ? check.cause.reasons[0]
+          : undefined;
+      this.broadcast(
+        rows,
+        connections,
+        check._tag === 'Success'
+          ? undefined
+          : reason &&
+              Cause.isFailReason(reason) &&
+              reason.error.code === 'session-access-revoked'
+            ? 'session-access-revoked'
+            : 'session-access-unavailable',
+      );
     });
   }
 
@@ -324,21 +329,25 @@ export class AggregateSessionChain {
   }
 
   onClose(connection: Connection): void {
+    const current = this.getConnection(connection.id);
+    if (current && current !== connection) return;
     disposeConnection({ db: this.db, key: this.key, connection });
   }
 
   onError(connection: Connection, error: unknown) {
     return Effect.logError('Aggregate socket failed', error).pipe(
       Effect.ensuring(
-        Effect.sync(() =>
+        Effect.sync(() => {
+          const current = this.getConnection(connection.id);
+          if (current && current !== connection) return;
           disposeConnection({
             db: this.db,
             key: this.key,
             connection,
             code: 1011,
             reason: 'aggregate-session-socket-error',
-          }),
-        ),
+          });
+        }),
       ),
     );
   }
@@ -352,8 +361,11 @@ export class AggregateSessionChain {
     connection: Connection<IAggregateSessionConnectionState>,
     message: WSMessage,
   ): Effect.Effect<void, never, never> {
+    const admission = connection.state;
+    const isCurrent = () => this.isCurrent(connection, admission);
     return onMessage({
       connection,
+      isCurrent,
       message,
       db: this.db,
       key: this.key,
@@ -362,6 +374,7 @@ export class AggregateSessionChain {
       Effect.provideService(System, this.system),
       Effect.provide(AggregateProjectionReposLive),
       Effect.catch(error => {
+        if (!isCurrent()) return Effect.void;
         const reason = error.code;
         if (!isActorSocketAccessReason(reason)) return Effect.fail(error);
         return Effect.sync(() =>
@@ -378,6 +391,7 @@ export class AggregateSessionChain {
         Effect.logError('Aggregate socket synchronization failed', cause).pipe(
           Effect.andThen(
             Effect.sync(() => {
+              if (!isCurrent()) return;
               try {
                 connection.send(
                   JSON.stringify({
@@ -400,7 +414,10 @@ export class AggregateSessionChain {
       ),
       Effect.ensuring(
         Effect.sync(() => {
-          if (connection.readyState !== 1) {
+          if (
+            connection.readyState !== 1 &&
+            this.getConnection(connection.id) === connection
+          ) {
             this.onClose(connection);
           }
         }),

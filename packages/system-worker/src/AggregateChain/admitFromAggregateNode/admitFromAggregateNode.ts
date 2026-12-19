@@ -5,11 +5,15 @@ import * as Effect from 'effect/Effect';
 
 import type { IRecoveryRegistry } from '../../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { isNextNodePushIndex } from '../../nextNodePushIndex.js';
+import { getEmittingSystemSpec } from '../../ownerOperations/getEmittingSystemSpec.js';
 import { validateReleaseAdmission } from '../../ownerOperations/validateReleaseAdmission.js';
-import { getSessionGrant } from '../getSessionGrant/getSessionGrant.js';
+import { requireRegisteredSessionAccess } from '../sessionAccess.js';
 
 import { admitFromAggregateNodeTx } from './admitFromAggregateNodeTx.js';
-import { readAggregateNodeProducer } from './aggregateNodePushIndex.js';
+import {
+  readAdmittedNodeCommand,
+  readAggregateNodeProducer,
+} from './aggregateNodePushIndex.js';
 import { classifyAggregateAdmissionFailure } from './classifyAggregateAdmissionFailure.js';
 import { validateAggregateSubmission } from './validateAggregateSubmission.js';
 
@@ -18,14 +22,13 @@ import { validateAggregateSubmission } from './validateAggregateSubmission.js';
  * lets the Node advance while finalizeCommandOutbox owns execution.
  *
  * 1. Validate the submitted page.
- * 2. Check the session grant and prepare fresh positions.
+ * 2. Validate fresh positions and check current Actor access.
  * 3. Commit the page with recovery armed.
  */
 export const admitFromAggregateNode = makeFn(
   'AggregateChain.admitFromAggregateNode',
 )(function* <E, R>(props: {
   commands: readonly unknown[];
-  grantId?: string | undefined;
   commitWithRecovery: IRecoveryRegistry['commitWithRecovery'];
   db: IDb;
   key: { systemId: string; aggregateId: string; aggregateName: string };
@@ -36,7 +39,6 @@ export const admitFromAggregateNode = makeFn(
     db,
     key,
     admission,
-    grantId,
     commitWithRecovery,
   } = props;
 
@@ -51,48 +53,47 @@ export const admitFromAggregateNode = makeFn(
   const batchPositions = new Map<string, number>();
   const entries = [];
   for (const command of commands) {
-    const durablePosition = yield* readAggregateNodeProducer(db, command);
-    if ((durablePosition?.grantId ?? undefined) !== grantId) {
-      return yield* makeZerospinError('session-access-revoked');
-    }
-    if (grantId !== undefined) {
-      const { actorName, aggregateVersion, claims } = command;
-      if (typeof claims.userId !== 'string' || !claims.userId) {
-        return yield* makeZerospinError('session-access-revoked');
-      }
-      yield* getSessionGrant({
-        db,
-        key,
-        request: {
-          actorName,
-          aggregateVersion,
-          userId: claims.userId,
-          grantId,
-        },
-      });
-    }
+    const durablePosition = yield* readAggregateNodeProducer({ db, command });
     const lastPushIndex = Math.max(
       batchPositions.get(command.nodeId) ?? 0,
       durablePosition?.lastPushIndex ?? 0,
     );
-    if (!(yield* isNextNodePushIndex(lastPushIndex, command.pushIndex))) {
-      entries.push({ command, registered: undefined });
-      continue;
-    }
-    const registered = yield* admission(command.aggregateVersion).pipe(
-      Effect.andThen(() => validateReleaseAdmission(command)),
-      Effect.catch(error =>
-        readAggregateNodeProducer(db, command).pipe(
-          Effect.flatMap(position =>
-            (position?.lastPushIndex ?? 0) >= command.pushIndex
-              ? Effect.succeed(undefined)
-              : Effect.fail(error),
+    const fresh = yield* isNextNodePushIndex(lastPushIndex, command.pushIndex);
+    const registered = fresh
+      ? yield* admission(command.aggregateVersion).pipe(
+          Effect.andThen(() => validateReleaseAdmission(command)),
+          Effect.catch(error =>
+            readAggregateNodeProducer({ db, command }).pipe(
+              Effect.flatMap(position =>
+                (position?.lastPushIndex ?? 0) >= command.pushIndex
+                  ? Effect.succeed(undefined)
+                  : Effect.fail(error),
+              ),
+            ),
           ),
-        ),
-      ),
-    );
-    batchPositions.set(command.nodeId, command.pushIndex);
-    entries.push({ command, registered });
+        )
+      : undefined;
+    const spec =
+      registered ??
+      (yield* getEmittingSystemSpec({
+        aggregateName: key.aggregateName,
+        aggregateVersion: command.aggregateVersion,
+      }));
+    yield* requireRegisteredSessionAccess({
+      session: { ...key, ...command },
+      spec,
+    });
+    if (fresh) batchPositions.set(command.nodeId, command.pushIndex);
+    const admittedCommand =
+      durablePosition && durablePosition.lastPushIndex >= command.pushIndex
+        ? yield* readAdmittedNodeCommand({
+            db,
+            key,
+            command,
+            producer: durablePosition,
+          })
+        : undefined;
+    entries.push({ command, registered, admittedCommand });
   }
 
   // 3 — The transaction rechecks producer progress so two callers cannot
@@ -100,7 +101,6 @@ export const admitFromAggregateNode = makeFn(
   return yield* admitFromAggregateNodeTx(db, {
     entries,
     key,
-    grantId,
   }).pipe(
     commitWithRecovery,
     Effect.catchCause(cause => classifyAggregateAdmissionFailure(cause)),

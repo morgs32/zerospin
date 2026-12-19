@@ -30,7 +30,7 @@ const session = await authenticatedActor.openSession({
 });
 ```
 
-Opening the session checks the session definition against the running Aggregate release and invokes the Actor's `authorize` policy. If the Actor declares `sessionAccess`, the session also needs a current grant for the verified user.
+Opening the session checks the session definition against the running Aggregate release and invokes the Actor's `authorize` policy. If the Actor declares `sessionAccess`, the Actor also checks current access for the verified user.
 
 For a Service, `ServiceAccessApi.authorize` passes the session lock, session
 name and verified claims to `ServiceVersionRepo.authorizeServiceSession`.
@@ -53,7 +53,8 @@ reading the owner's model directly and leaving it out of `exposedModels`.
 
 For a Mailbox that owns one membership row per user, add this field to
 `makeAggregateActorRelease`. Here `mailboxMemberV1` is the owner's model
-and `Effect` comes from `effect`.
+and `Effect` comes from `effect`. Import `SessionAccessDenied` from
+`@zerospin/sdk`.
 
 ```ts
 sessionAccess: {
@@ -62,23 +63,21 @@ sessionAccess: {
     const member = yield* db.findFirst(mailboxMemberV1, {
       where: { userId: { eq: userId } },
     });
-    return member?.revokedAt === null ? member.grantedAt : null;
+    if (!member) return yield* new SessionAccessDenied();
   }),
 },
 ```
 
-Return a `Date` for the start of uninterrupted access or `null` to deny it.
-Every supported release must return the same millisecond value throughout
-that period. Preserve `grantedAt` on repeated active grants. On regrant,
-choose a new value even if the command clock has not advanced. For example,
-take the later of the command time and the previous `grantedAt` plus one
-millisecond. This lets Zerospin detect a revoke and regrant between checks.
+Succeed with `void` to allow this operation. Fail with
+`new SessionAccessDenied()` only when the verified user has no access.
+Let other failures propagate so an outage withholds the operation and
+leaves pending work available for retry.
 
 ### Read membership from another Aggregate
 
 If an Organization owns membership, declare its exact registered release
 under `sessionAccess.aggregateApis`. The example uses a Mailbox row with an
-`organizationId` and the Organization release's `mailboxAccessSince` API.
+`organizationId` and the Organization release's `canAccessMailbox` API.
 
 ```ts
 sessionAccess: {
@@ -91,11 +90,12 @@ sessionAccess: {
       aggregateApis: { organization },
     } = props;
     const mailbox = yield* db.findFirst(mailboxModelV1);
-    if (!mailbox) return null;
-    return yield* organization(mailbox.organizationId).mailboxAccessSince({
+    if (!mailbox) return yield* new SessionAccessDenied();
+    const allowed = yield* organization(mailbox.organizationId).canAccessMailbox({
       mailboxId: aggregateId,
       userId,
     });
+    if (!allowed) return yield* new SessionAccessDenied();
   }),
 },
 ```
@@ -113,56 +113,43 @@ affect the check, including rows that could start matching a query. A
 matching change or eviction discards the cached answer, including a denial.
 A check that executes a remote read runs again at the next protected
 operation because local changes cannot reveal a change in the Organization.
-Let an unavailable read fail. Returning `null` on an outage would revoke
-the grant.
 
-### How the grant survives reconnects
+### Open and resume a protected session
 
-`AggregateChain` keeps at most one grant per Actor name and verified
-`userId` in this Aggregate instance. Three values answer different questions.
-
-| Value | What it establishes |
-| --- | --- |
-| `accessSince` | The application's start time for this uninterrupted period of membership. |
-| `grantId` | The identity of the grant the session and Node must present. |
-| `startedAt` | The server-side minimum `aggregateIndex` for a snapshot or replay cursor. |
-
-1. After `AggregateVersionRepo.authorizeAggregateSession` succeeds,
-   `AggregateAccessApi.openSession` calls `readSessionGrant` for a protected
-   Actor. Only a fresh open can create a grant.
-2. `AggregateChain.getSessionGrant` remembers the current ID or its absence
-   before it asks the addressed release to check access.
-   `applySessionAccessTx` checks that ID again. A late denial cannot delete a
-   newer grant. An unchanged timestamp keeps the same grant across releases.
-3. On creation the Chain copies `commandProgress.finalizedThroughIndex` into
-   `startedAt`. Two grants can share that floor if only the Organization
-   changed. The new ID still invalidates the previous Node.
-4. `AggregateSessionApi.getSnapshot` checks the published snapshot against
-   the grant before returning it. A matching `expectedGrantId` and a Node ID
-   allow a new producer binding. Omitting the expected grant requires an
-   existing binding for that Node. A snapshot without a Node establishes
-   no producer authority. Resume can only reuse a binding.
-
-A cursor below the floor yields `session-grant-snapshot-required`. The client
-gets the grant ID and the snapshot's actual index. See
-[selected views and session delivery](/handbook/selected-views) for how
-the projection proves that position and the Node's private progress.
+1. `AggregateAccessApi.openSession` checks the authenticated selection and
+   claims, calls `AggregateVersionRepo.authorizeAggregateSession`, then
+   requires current access before issuing `AggregateSessionApi`.
+2. `AggregateSessionApi.getSnapshot` checks again before opening
+   `AggregateActorVersionRepo`. This prevents a retained capability from
+   enrolling a user after removal. The addressed `AggregateVersionRepo`
+   first catches up through a fixed finalized position. The snapshot must
+   reach at least that materialized index. A lagging projection reports
+   `actor-initializing`.
+3. `AggregateActorHistory.initializeCheckpoint` records the first imported
+   position and `dispositionChainHash`. This checkpoint is the earliest
+   replay position on every device for this user, Actor and Aggregate
+   release. A later snapshot on another device cannot move it.
+4. `SystemRepo` checks the user again when spending the WebSocket ticket.
+   `AggregateSessionChain` checks on resume and before switching to live
+   delivery. Each [snapshot, catch-up page or live batch](/handbook/selected-views)
+   is fixed before its release check. A delayed result applies only to
+   the same socket and attachment.
 
 ### Handle revocation and outages
 
-Zerospin checks access on entry and resume, before releasing snapshots,
-replay pages and live batches, before admitting commands and again before
-original execution. A check applies to one operation. That operation may
-finish if access changes afterward. An idle session gets no immediate
-notification from another Aggregate.
+An idle socket receives no immediate notification when another Aggregate
+changes membership. If a phone observes denial, a laptop that stayed
+offline through removal and restoration can still resume from its own
+checkpoint, including selected history from the interval. Each queued
+command must pass current access checks.
 
-Denial or a changed timestamp invalidates the old grant, including all
-undelivered data and queued writes. Reentry requires a fresh authorized
-session, Node and snapshot, even if the Mailbox itself has not changed.
-Scope application queues such as pending uploads to the
-[connected Aggregate grant](/reference/react#managed-sessions-and-stable-ui).
-During an outage Zerospin preserves the grant, withholds new sessions, data
-and admission, and retries admitted commands in order.
+`AggregateChain` checks admission. Before running an uncommitted original,
+`AggregateVersionRepo.finalizeCommand` checks again. An authorized attempt
+can finish. An interruption before commit requires another check on recovery.
+A denial at execution commits a failure with code `session-access-revoked`
+and no operations. An unavailable check leaves the admitted command pending
+and preserves order. After commit, recovery returns the saved `outcome`.
+Replay never repeats the original external dispatch.
 
 ## Selections define the projection
 

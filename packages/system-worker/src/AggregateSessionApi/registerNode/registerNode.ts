@@ -5,7 +5,7 @@ import * as Schema from 'effect/Schema';
 
 import {
   registerSessionNode,
-  requireSessionGrant,
+  requireSessionAccess,
 } from '../../AggregateChain/sessionAccess.js';
 import { readDevelopmentHistory } from '../../developmentHistory.js';
 import { rpcMethod, rpcRequestSchema } from '../../makeRpcApi/makeRpcApi.js';
@@ -21,7 +21,6 @@ export const registerNode = rpcMethod({
           Schema.Struct({
             nodeId: Schema.NonEmptyString,
             create: Schema.Boolean,
-            expectedGrantId: Schema.optionalKey(Schema.NonEmptyString),
             developmentHistoryId: Schema.optionalKey(Schema.String),
           }),
         ]),
@@ -35,13 +34,10 @@ export const registerNode = rpcMethod({
   linked: true,
 })(
   function* (args) {
-    const [{ nodeId, create, developmentHistoryId, expectedGrantId }] = args;
+    const [{ nodeId, create, developmentHistoryId }] = args;
     const session = yield* Initialized;
-    if (expectedGrantId !== session.grantId) {
-      return yield* makeZerospinError('session-access-revoked');
-    }
     if (env.ZEROSPIN_LOCAL_DEVELOPMENT !== 'true') {
-      yield* requireSessionGrant(session);
+      yield* requireSessionAccess(session);
       return 'not-local' as const;
     }
     const history = readDevelopmentHistory(session.systemId);

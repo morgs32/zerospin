@@ -85,7 +85,7 @@ export interface IAggregateVersionRepo {
   checkSessionAccess(props: {
     actorName: string;
     userId: string;
-  }): Promise<IRpcEnvelope<Date | null, IZerospinErrorJson>>;
+  }): Promise<IRpcEnvelope<number | null, IZerospinErrorJson>>;
   authorizeAggregateSession(props: {
     sessionName: string;
     claims: Readonly<Record<string, unknown>>;

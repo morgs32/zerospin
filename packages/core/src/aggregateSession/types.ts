@@ -113,7 +113,6 @@ export type IAggregateExposedCommand = IBrowserCommand &
   }>;
 
 export type IAggregateSessionSnapshot = Readonly<{
-  grantId?: string;
   developmentHistory?: IDevelopmentHistory;
   environment: ISystemEnvironmentId;
   aggregateId: IAggregateId;

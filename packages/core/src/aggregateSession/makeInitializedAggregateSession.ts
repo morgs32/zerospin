@@ -24,7 +24,6 @@ export type IInitializedAggregateSession<
   db: DB;
   sessionId: ISessionId;
   aggregateId: IAggregateId;
-  grantId?: string;
   onCommandStaged?: ((command: IAggregateNodeCommand) => void) | undefined;
   claims: CLAIMS;
   encodedClaims: CLAIMS extends undefined
@@ -42,7 +41,6 @@ export function makeInitializedAggregateSession<
   admitted: Readonly<{
     sessionId: ISessionId;
     aggregateId: IAggregateId;
-    grantId?: string | undefined;
     actorName: string;
     actorVersion: number;
     claims: Readonly<Record<string, unknown>>;
@@ -93,9 +91,6 @@ export function makeInitializedAggregateSession<
           db,
           sessionId: admitted.sessionId,
           aggregateId: admitted.aggregateId,
-          ...(admitted.grantId === undefined
-            ? {}
-            : { grantId: admitted.grantId }),
           onCommandStaged,
         },
         Object.getOwnPropertyDescriptors(identity),

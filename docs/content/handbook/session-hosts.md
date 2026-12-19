@@ -33,8 +33,8 @@ execute System commands directly on the device.
    names the session, Actor release and selected model and contract versions.
    `resolveAggregateNode` or `resolveServiceNode` gets credentials from this tab
    and requests a ticket. The returned claims must match the selected user and
-   any previously bound claims. A protected Aggregate also binds its
-   [access grant](/handbook/actors-and-authorization#check-ongoing-aggregate-access).
+   any previously bound claims. A protected Aggregate Actor also checks
+   [current access](/handbook/actors-and-authorization#check-ongoing-aggregate-access).
 3. **Acquire storage.** The worker uses the verified identity to join a live
    Node or open its database under an exclusive lease. An online Node opening
    a socket waits for Actor readiness. A new producer has a `nodeId` before
@@ -60,7 +60,7 @@ declaration, plus the Aggregate ID when applicable. Tabs with the same
 authenticated `sessionKey` share one Node. Distinct keys need separate databases
 and synchronization, even behind the same worker. The key includes the request
 configuration, Actor identity, lock hash, full claims and applicable Aggregate
-ID and `grantId`. A new worker build must reopen the same pending work when
+ID. A new worker build must reopen the same pending work when
 that binding is unchanged.
 
 The document lock lets the host recognize a disappearing tab even if it never
@@ -78,8 +78,9 @@ An explicit offline open needs a saved reference for the selected user and a
 usable local baseline. It supplies no credential provider. Switching or clearing
 the user advances the origin's login revision and clears all resume references
 in the same IndexedDB transaction. Late callbacks for a previous revision
-cannot publish a view. A changed grant retires the previous grant's references,
-Node storage and pending journal, even if the same user regains access.
+cannot publish a view. Only a definitive denial by the affected Actor's
+own access check retires that local Node and its pending journal. An
+unavailable check leaves work intact for the next online open.
 
 On reconnect, `makeNodeAuthentication` races credential providers from live
 online attachments. A frozen provider cannot hold up another valid response.

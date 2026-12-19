@@ -13,7 +13,7 @@ export const organizationV1 = makeAggregateRelease(
     actors: {},
     system: { setAccess: setAccessV1 },
     api: {
-      mailboxAccessSince: {
+      canAccessMailbox: {
         input: Schema.Struct({
           mailboxId: Schema.String,
           userId: Schema.String,
@@ -23,7 +23,7 @@ export const organizationV1 = makeAggregateRelease(
             .findFirst(membershipV1, {
               where: { mailboxId: { eq: mailboxId }, userId: { eq: userId } },
             })
-            .pipe(Effect.map(member => member?.grantedAt ?? null)),
+            .pipe(Effect.map(member => member?.allowed === true)),
       },
     },
   },

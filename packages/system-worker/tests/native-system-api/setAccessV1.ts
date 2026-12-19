@@ -13,7 +13,7 @@ export const setAccessV1 = makeAggregateContractRelease(
     payload: {
       mailboxId: primitives.text(),
       userId: primitives.text(),
-      grantedAt: primitives.integer({ nullable: true }),
+      allowed: primitives.boolean(),
     },
     models: {
       membership: { model: membershipV1, fields: ['mailboxId', 'userId'] },
@@ -24,19 +24,17 @@ export const setAccessV1 = makeAggregateContractRelease(
     },
     program: Effect.fn(function* (props) {
       const { db, payload, operations } = props;
-      const { mailboxId, userId } = payload;
-      const grantedAt =
-        payload.grantedAt === null ? null : new Date(payload.grantedAt);
+      const { mailboxId, userId, allowed } = payload;
       const resourceId = prefixId(membershipV1, `${mailboxId}_${userId}`);
       const member = yield* db.findFirst(membershipV1, {
         where: { id: { eq: resourceId } },
       });
       if (member) {
-        yield* operations.update({ resourceId, attributes: { grantedAt } });
+        yield* operations.update({ resourceId, attributes: { allowed } });
       } else {
         yield* operations.create({
           resourceId,
-          attributes: { mailboxId, userId, grantedAt },
+          attributes: { mailboxId, userId, allowed },
         });
       }
     }),

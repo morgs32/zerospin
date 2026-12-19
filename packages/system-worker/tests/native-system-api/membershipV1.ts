@@ -9,7 +9,7 @@ export const membershipV1 = makeModelVersion(
     attributes: {
       mailboxId: primitives.text(),
       userId: primitives.text(),
-      grantedAt: primitives.date({ nullable: true }),
+      allowed: primitives.boolean(),
     },
     indexes: [],
   },

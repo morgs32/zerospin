@@ -1462,7 +1462,7 @@ it.each([
       expect(storage.sql.exec('SELECT * FROM repos').toArray()).toEqual([]);
       storage.kv.delete(storageKey);
       if (storageKey === SYSTEM_WORKER_STORAGE_LAYOUT_KEY) {
-        storage.kv.put(storageKey, 'per-user-actor-grants-v1');
+        storage.kv.put(storageKey, 'subscribed-agent-nodes-v1');
       }
       if (storageKey === AGGREGATE_BRANCH_STORAGE_KEY) {
         storage.kv.put('aggregate-branch-resource-paging', true);
@@ -1479,7 +1479,7 @@ it.each([
           code,
           ...(storageKey === SYSTEM_WORKER_STORAGE_LAYOUT_KEY && {
             message: expect.stringContaining(
-              `SystemWorker storage requires ${SYSTEM_WORKER_STORAGE_LAYOUT}. SystemRepo reported per-user-actor-grants-v1.`,
+              `SystemWorker storage requires ${SYSTEM_WORKER_STORAGE_LAYOUT}. SystemRepo reported subscribed-agent-nodes-v1.`,
             ),
           }),
         },

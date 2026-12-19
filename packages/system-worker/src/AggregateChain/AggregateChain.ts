@@ -111,19 +111,11 @@ import { admitFromAggregateNode } from './admitFromAggregateNode/admitFromAggreg
 import { admitRecordedAggregateCommand } from './admitRecordedAggregateCommand.js';
 import { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
 import { aggregateChainMigratableDORepoConfig } from './aggregateChainMigratableDORepoConfig.js';
-import {
-  applyOriginalSessionAccess,
-  type IOriginalSessionAccess,
-} from './applyOriginalSessionAccess/applyOriginalSessionAccess.js';
 import { compactAggregateHistory } from './compactAggregateHistory.js';
 import { pendingAggregateBranches } from './enrollAggregateRelease.js';
 import { enrollAggregateReleases } from './enrollAggregateReleases/enrollAggregateReleases.js';
 import { executeCommandsThrough } from './executeCommandsThrough/executeCommandsThrough.js';
 import { executeDirectSystemCommand } from './executeDirectSystemCommand/executeDirectSystemCommand.js';
-import {
-  getSessionGrant,
-  type ISessionGrantRequest,
-} from './getSessionGrant/getSessionGrant.js';
 import { initializeAgentNodes } from './initializeAgentNodes.js';
 import { inspectAggregateReleaseWork } from './inspectAggregateReleaseWork.js';
 import { readAdmittedAggregateCommand } from './readAdmittedAggregateCommand.js';
@@ -650,7 +642,6 @@ export class AggregateChain
   }): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
-
         // 1 — The watermark can include commands still awaiting execution. A
         // later admission cannot extend this bounded wait.
         const point = yield* readAggregatePredecessor(
@@ -734,57 +725,6 @@ export class AggregateChain
     );
   }
 
-  /** Only an authorized fresh open may create a grant. Other calls must identify it. */
-  async getSessionGrant(props: ISessionGrantRequest) {
-    const subject = {
-      actorName: Schema.NonEmptyString,
-      userId: Schema.NonEmptyString,
-      aggregateVersion: VersionSchema,
-    };
-    return runWorkerPromise(
-      Schema.decodeUnknownEffect(
-        Schema.Union([
-          Schema.Struct({ ...subject, freshOpen: Schema.Literal(true) }),
-          Schema.Struct({ ...subject, grantId: Schema.NonEmptyString }),
-        ]),
-      )(props, { onExcessProperty: 'error' }).pipe(
-        mapParseError({
-          code: 'session-grant-request-invalid',
-          prefix: 'Invalid Aggregate session grant request',
-        }),
-        Effect.flatMap(request =>
-          getSessionGrant({ db: this.db, key: this.key, request }),
-        ),
-        makeWorkerRpcEnvelope,
-      ),
-    );
-  }
-
-  /** Compare a fresh original's access decision with its producer's grant. */
-  async applyOriginalSessionAccess(
-    props: IOriginalSessionAccess,
-  ): Promise<IRpcEnvelope<boolean, IZerospinErrorJson>> {
-    return runWorkerPromise(
-      Schema.decodeUnknownEffect(
-        Schema.Struct({
-          actorName: Schema.NonEmptyString,
-          userId: Schema.NonEmptyString,
-          nodeId: Schema.NonEmptyString,
-          accessSince: Schema.NullOr(Schema.Date),
-        }),
-      )(props, { onExcessProperty: 'error' }).pipe(
-        mapParseError({
-          code: 'session-original-access-invalid',
-          prefix: 'Invalid Aggregate original access decision',
-        }),
-        Effect.flatMap(request =>
-          applyOriginalSessionAccess({ db: this.db, request }),
-        ),
-        makeWorkerRpcEnvelope,
-      ),
-    );
-  }
-
   /** Capture admission once and request original progress through that bounded position. */
   async executeCommandsThrough(
     aggregateIndex?: number,
@@ -827,7 +767,6 @@ export class AggregateChain
   /** Acknowledge each Node position after the complete batch has committed. */
   async admitFromAggregateNode(props: {
     commands: readonly (typeof AggregateNodePushSchema.Type)[];
-    grantId?: string;
   }) {
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
@@ -835,7 +774,7 @@ export class AggregateChain
           Schema.Struct({
             commands: Schema.Array(Schema.Unknown),
           }),
-        )(props).pipe(
+        )(props, { onExcessProperty: 'error' }).pipe(
           mapParseError({
             code: 'aggregate-chain-command-invalid',
             prefix: 'Invalid aggregate input',
@@ -843,13 +782,18 @@ export class AggregateChain
         );
         return yield* admitFromAggregateNode({
           commands,
-          grantId: props.grantId,
           db: this.db,
           key: this.key,
           admission: this.#releaseWork.admission,
           commitWithRecovery: this.repoAlarms.commitWithRecovery,
         });
-      }).pipe(Effect.scoped, effect => makeWorkerRpcEnvelope(effect)),
+      }).pipe(
+        Effect.provideService(AggregateVersionChains, {
+          getRepo: getAggregateVersionChain,
+        }),
+        Effect.scoped,
+        effect => makeWorkerRpcEnvelope(effect),
+      ),
     );
   }
 
@@ -865,10 +809,6 @@ export class AggregateChain
             actorName: Schema.NonEmptyString,
             actorVersion: VersionSchema,
             claims: Schema.Record(Schema.String, Schema.Unknown),
-            grantId: Schema.optionalKey(Schema.NonEmptyString),
-            aggregateIndex: Schema.optionalKey(
-              Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-            ),
             create: Schema.Boolean,
           }),
         )(props, { onExcessProperty: 'error' });

@@ -7,7 +7,7 @@ import * as Schema from 'effect/Schema';
 import * as SchemaIssue from 'effect/SchemaIssue';
 import { isEqual } from 'es-toolkit';
 
-import { readSessionGrant } from '../../AggregateChain/sessionAccess.js';
+import { requireSessionAccess } from '../../AggregateChain/sessionAccess.js';
 import { AggregateSessionApi } from '../../AggregateSessionApi/AggregateSessionApi.js';
 import { AggregateSessionApiFailure } from '../../AggregateSessionApi/AggregateSessionApiFailure/AggregateSessionApiFailure.js';
 import type { IAggregateVersionRepo } from '../../AggregateVersionRepo/types.js';
@@ -27,12 +27,12 @@ const RequestShape = Schema.Struct({
 });
 
 /*
- * Only a fresh authorization can establish an Aggregate access grant.
+ * Check current access before issuing an Actor capability.
  * The returned capability keeps the verified identity and checked lock.
  *
  * 1. Match the request to the authenticated Actor.
  * 2. Authorize the session on the addressed Aggregate release.
- * 3. Obtain any required grant before issuing AggregateSessionApi.
+ * 3. Check current access before issuing AggregateSessionApi.
  */
 export const openSession = rpcMethod({
   name: 'AggregateAccessApi.openSession',
@@ -55,7 +55,6 @@ export const openSession = rpcMethod({
   },
 })(
   function* (validated) {
-
     // 1 — Expected claims detect a changed identity. They never supply the identity.
     const { sessionName, aggregateSessionLock, expectedClaims } = validated;
     const access = yield* Initialized;
@@ -101,8 +100,8 @@ export const openSession = rpcMethod({
       }),
     ).pipe(Effect.flatMap(envelope => readRpcEnvelope(envelope)));
 
-    // 3 — Resume can verify this ID but cannot recreate a revoked grant.
-    const grantId = yield* readSessionGrant({
+    // 3 — The capability retains the policy declaration, never a decision.
+    const session = {
       systemId: getInstanceSystemId(),
       aggregateId,
       aggregateName: access.aggregateName,
@@ -110,19 +109,12 @@ export const openSession = rpcMethod({
       actorName,
       claims,
       sessionAccess: sessionSpec.sessionAccess,
-    });
-    return {
-      ...(grantId === undefined ? {} : { grantId }),
-      aggregateVersion: access.aggregateVersion,
-      aggregateId,
-      aggregateName: access.aggregateName,
-      claims,
-      actorName,
       actorVersion,
       aggregateSessionLock: sessionSpec.aggregateSessionLock,
       sessionName,
-      systemId: getInstanceSystemId(),
     };
+    yield* requireSessionAccess(session);
+    return session;
   },
   {
     onSuccess: state => new AggregateSessionApi(state),

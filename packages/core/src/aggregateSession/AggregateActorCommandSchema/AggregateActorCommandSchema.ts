@@ -45,7 +45,6 @@ export const AggregateSessionSnapshotSchema = Schema.Struct({
   actorName: Schema.NonEmptyString,
   actorVersion: VersionSchema,
   claims: Schema.Record(Schema.String, Schema.Unknown),
-  grantId: Schema.optionalKey(Schema.NonEmptyString),
   aggregateName: Schema.String,
   aggregateVersion: VersionSchema,
   sessionName: Schema.String,

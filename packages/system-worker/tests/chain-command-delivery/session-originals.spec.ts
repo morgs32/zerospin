@@ -1,6 +1,7 @@
 import { expect, it } from '@effect/vitest';
 import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
 import { makeAggregateActorRelease } from '@zerospin/core/aggregateActor/make/makeAggregateActorRelease/makeAggregateActorRelease';
+import { SessionAccessDenied } from '@zerospin/core/aggregateActor/SessionAccessDenied';
 import type { IAggregateActorSessionAccess } from '@zerospin/core/aggregateActor/types';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
@@ -18,7 +19,6 @@ import * as Layer from 'effect/Layer';
 import * as Semaphore from 'effect/Semaphore';
 import { afterAll, vi } from 'vitest';
 
-import type { AggregateChain } from '../../src/AggregateChain/AggregateChain.ts';
 import { aggregateChainDbConfig } from '../../src/AggregateChain/aggregateChainDbConfig.ts';
 import { appendAggregateCommand } from '../../src/AggregateChain/appendAggregateCommand.ts';
 import { readAdmittedAggregateCommand } from '../../src/AggregateChain/readAdmittedAggregateCommand.ts';
@@ -33,10 +33,7 @@ import { accountAggregate } from '../declarations/aggregates/accountAggregate.ts
 
 vi.mock('cloudflare:workers', () => ({ env: {} }));
 
-const accessSince = new Date(100);
-const check = vi.fn<IAggregateActorSessionAccess['check']>(() =>
-  Effect.succeed(accessSince),
-);
+const check = vi.fn<IAggregateActorSessionAccess['check']>(() => Effect.void);
 const program = vi.fn(() => Effect.void);
 const update = makeAggregateContractRelease(defineAggregateContract('update'), {
   version: 1,
@@ -136,12 +133,7 @@ it.effect(
       const replayThrough = vi.fn(async (_index: number) =>
         rpcSuccess(undefined),
       );
-      const applyOriginalSessionAccess = vi
-        .fn<AggregateChain['applyOriginalSessionAccess']>()
-        .mockResolvedValueOnce(rpcSuccess(true))
-        .mockResolvedValue(rpcSuccess(false));
       Object.assign(env, {
-        AGGREGATE_CHAIN: { getByName: () => ({ applyOriginalSessionAccess }) },
         AGGREGATE_VERSION_CHAIN: {
           getByName: () => ({
             getEvaluatedCommand: async () => rpcSuccess(null),
@@ -167,7 +159,7 @@ it.effect(
         );
       // 1. A failed check leaves the first original pending.
       check.mockReturnValueOnce(
-        Effect.fail(makeZerospinError('session-grant-unavailable')),
+        Effect.fail(makeZerospinError('session-access-revoked')),
       );
       const command = pending();
       expect(command).toEqual({ ...earlier, outcome: null });
@@ -187,7 +179,6 @@ it.effect(
           userId: binding.userId,
         }),
       );
-      expect(applyOriginalSessionAccess).not.toHaveBeenCalled();
       expect(program).not.toHaveBeenCalled();
       expect(readAggregateMaterializationHead(db).aggregateIndex).toBe(0);
       expect(pending()).toEqual(command);
@@ -197,13 +188,17 @@ it.effect(
       // 2. Lose the committed reply before AggregateChain stores the outcome.
       const committed = yield* attempt;
       expect(committed.outcome.result._tag).toBe('Success');
-      expect(applyOriginalSessionAccess).toHaveBeenCalledWith({
-        ...binding,
-        accessSince,
-      });
-      expect(applyOriginalSessionAccess).toHaveBeenCalledBefore(program);
-      const recovered = yield* finalizeCommand({
+      check.mockReturnValue(Effect.fail(new SessionAccessDenied()));
+      const restart = {
         ...props,
+        checkSessionAccess: makeSessionAccessCheck({
+          db,
+          aggregateRelease: first,
+          aggregateId: key.aggregateId,
+        }),
+      };
+      const recovered = yield* finalizeCommand({
+        ...restart,
         command: pending(),
       });
       expect(recovered).toEqual(committed);
@@ -211,8 +206,17 @@ it.effect(
       expect(program).toHaveBeenCalledTimes(1);
       recordOriginalCommandOutcomeTx(chain, [1], [recovered], key);
 
-      // 3. AggregateChain rechecks the Node's grant despite the local cache.
-      const denied = yield* finalizeCommand({ ...props, command: pending() });
+      // 3. Interrupt after authorization but before the next transaction commits.
+      const interrupted = yield* Effect.exit(
+        finalizeCommand({
+          ...props,
+          command: pending(),
+          commitWithRecovery: () => Effect.interrupt,
+        }),
+      );
+      expect(interrupted._tag).toBe('Failure');
+      expect(readAggregateMaterializationHead(db).aggregateIndex).toBe(1);
+      const denied = yield* finalizeCommand({ ...restart, command: pending() });
       expect(denied).toMatchObject({
         operations: [],
         outcome: {
@@ -225,8 +229,8 @@ it.effect(
       expect(program).toHaveBeenCalledTimes(1);
       recordOriginalCommandOutcomeTx(chain, [2], [denied], key);
       expect(readDeliverableAggregateCommand(chain)).toBeUndefined();
-      expect(check).toHaveBeenCalledTimes(2);
-      expect(replayThrough.mock.calls).toEqual([[0], [0], [1]]);
+      expect(check).toHaveBeenCalledTimes(3);
+      expect(replayThrough.mock.calls).toEqual([[0], [0], [1], [1]]);
 
       // 4. Replay respects the recorded denial without a fresh check.
       const { rows } = yield* history;
@@ -246,8 +250,7 @@ it.effect(
         expect(program).toHaveBeenCalledTimes(2);
       }
       expect(readAggregateMaterializationHead(parallel).aggregateIndex).toBe(2);
-      expect(check).toHaveBeenCalledTimes(2);
-      expect(applyOriginalSessionAccess).toHaveBeenCalledTimes(2);
+      expect(check).toHaveBeenCalledTimes(3);
     }).pipe(
       Effect.provide([
         Layer.effectContext(managedRuntime.contextEffect),

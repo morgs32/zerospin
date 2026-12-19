@@ -1,4 +1,5 @@
 import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
+import { SessionAccessDenied } from '@zerospin/core/aggregateActor/SessionAccessDenied';
 import { updateAggregateActorRelease } from '@zerospin/core/aggregateActor/updateAggregateActorRelease';
 import { hashSystemSpec } from '@zerospin/core/system/hashSystemSpec';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
@@ -332,7 +333,7 @@ it('keeps an idle sessionAccess provider pinned until the older caller retires',
           aggregateApis: { membership },
         } = props;
         const { count } = yield* membership(userId).countReservations('all');
-        return count ? new Date(1) : null;
+        if (!count) return yield* new SessionAccessDenied();
       }),
     },
   });
@@ -345,7 +346,7 @@ it('keeps an idle sessionAccess provider pinned until the older caller retires',
   );
   const local = updateAggregateActorRelease(reader, {
     version: 3,
-    sessionAccess: { check: () => Effect.succeed(null) },
+    sessionAccess: { check: () => Effect.void },
   });
   const inboxV2 = makeAggregateRelease(
     { name: 'inbox' },

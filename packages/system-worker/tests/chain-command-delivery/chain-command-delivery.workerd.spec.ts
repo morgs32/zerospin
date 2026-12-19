@@ -132,7 +132,6 @@ it('registers an Aggregate Node before its first admitted command', async () => 
   ).toEqual([
     {
       ...binding,
-      grantId: null,
       claims: JSON.stringify(binding.claims),
       lastPushIndex: 0,
       lastCommandId: null,
@@ -743,10 +742,10 @@ it('retains a declared Actor failure and leaves an execution defect pending', as
   expect(
     (await source.getAggregateCommand({ aggregateIndex: 1 })).result,
   ).toEqual({ _tag: 'Success', success: null });
-  expect(
-    (await source.admitFromAggregateNode({ commands: [actorCommand] })).result
-      ._tag,
-  ).toBe('Success');
+  const original = (
+    await source.admitFromAggregateNode({ commands: [actorCommand] })
+  ).result;
+  expect(original._tag).toBe('Success');
   expect((await source.executeCommandsThrough(1)).result._tag).toBe('Success');
   expect(
     (await source.getAggregateCommand({ aggregateIndex: 1 })).result,
@@ -762,16 +761,38 @@ it('retains a declared Actor failure and leaves an execution defect pending', as
     (await source.getAggregateCommand({ aggregateIndex: 2 })).result,
   ).toEqual({ _tag: 'Success', success: null });
 
+  // Compaction leaves the original input in published AggregateVersionChain history.
+  await expect
+    .poll(
+      () =>
+        runInDurableObject(
+          source,
+          ({ db, schema }) =>
+            db.select().from(schema.commandProgress).get()
+              ?.compactedThroughIndex,
+        ),
+      { timeout: 6000 },
+    )
+    .toBe(1);
+  expect(
+    (await source.admitFromAggregateNode({ commands: [actorCommand] })).result,
+  ).toEqual(original);
+  expect(
+    (
+      await source.admitFromAggregateNode({
+        commands: [{ ...actorCommand, payload: 'invalid JSON' }],
+      })
+    ).result,
+  ).toMatchObject({ failure: { code: 'node-admission-conflict' } });
   const defect = {
     ...actorCommand,
-
     payload: JSON.stringify({ note: 'throw' }),
     pushIndex: 2,
   };
   expect(
     (
       await source.admitFromAggregateNode({
-        commands: [{ ...actorCommand, payload: 'invalid JSON' }, defect],
+        commands: [actorCommand, defect],
       })
     ).result,
   ).toEqual({
@@ -781,6 +802,20 @@ it('retains a declared Actor failure and leaves an execution defect pending', as
       { _tag: 'Admitted', id: expect.stringMatching(/^cmd_account_/) },
     ],
   });
+  expect(
+    (
+      await source.admitFromAggregateNode({
+        commands: [actorCommand],
+      })
+    ).result,
+  ).toEqual({ _tag: 'Success', success: [{ _tag: 'AlreadyAdmitted' }] });
+  expect(
+    (
+      await source.admitFromAggregateNode({
+        commands: [{ ...actorCommand, payload: 'changed older input' }],
+      })
+    ).result,
+  ).toMatchObject({ failure: { code: 'node-admission-conflict' } });
   expect((await source.executeCommandsThrough(2)).result).toMatchObject({
     _tag: 'Failure',
     failure: { code: 'aggregate-original-execution-defect' },
@@ -1798,6 +1833,7 @@ it('retains Aggregate producer checkpoints independently and rolls back ordered 
       pushIndex: 2,
     };
     for (const [changed, code] of [
+      [{ ...command, payload: '{"value":2}' }, 'node-admission-conflict'],
       [{ ...command, actorVersion: 2 }, 'node-admission-identity-mismatch'],
       [
         { ...next, claims: { ...command.claims, extra: true } },
@@ -1814,6 +1850,7 @@ it('retains Aggregate producer checkpoints independently and rolls back ordered 
       expect(failed).toMatchObject({ code });
     }
     for (const later of [
+      { ...command, payload: 'changed older input' },
       {
         ...command,
 
@@ -1835,6 +1872,11 @@ it('retains Aggregate producer checkpoints independently and rolls back ordered 
     });
     expect(otherAck).not.toEqual(firstAck);
     expect(otherAck).not.toEqual(secondAck);
+    expect(await submit([command, next, other])).toEqual([
+      { _tag: 'AlreadyAdmitted' },
+      secondAck,
+      otherAck,
+    ]);
     db.transaction(tx => {
       tx.update(schema.commandProgress).set({ finalizedThroughIndex: 3 }).run();
       tx.insert(schema.replaySubscribers)
@@ -1860,18 +1902,13 @@ it('retains Aggregate producer checkpoints independently and rolls back ordered 
     const savedProgress = db.select().from(schema.commandProgress).all();
     expect(savedProgress).toMatchObject([{ compactedThroughIndex: 3 }]);
     const savedProducers = db.select().from(schema.nodeProducers).all();
-    expect(await submit([command, next, other])).toEqual([
-      { _tag: 'AlreadyAdmitted' },
-      secondAck,
-      otherAck,
-    ]);
+    expect(savedProducers).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ nodeId: command.nodeId, lastPushIndex: 2 }),
+        expect.objectContaining({ nodeId: other.nodeId, lastPushIndex: 1 }),
+      ]),
+    );
     expect(db.select().from(schema.commands).all()).toEqual([]);
-    expect(db.select().from(schema.nodeProducers).all()).toEqual(
-      savedProducers,
-    );
-    expect(db.select().from(schema.commandProgress).all()).toEqual(
-      savedProgress,
-    );
     await storage.deleteAlarm();
   });
 });

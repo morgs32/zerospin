@@ -31,7 +31,6 @@ import {
 } from '../../src/aggregateDispositionChainHash/aggregateDispositionChainHash.ts';
 import { aggregateProjectionDbConfig } from '../../src/aggregateProjection/aggregateProjectionDbConfig.ts';
 import { AggregateExposedPublicationSchema } from '../../src/aggregateSessionChain/aggregateExposedPublication.ts';
-import { AggregateSessionChain } from '../../src/aggregateSessionChain/AggregateSessionChain.ts';
 import { AggregateVersionArchive } from '../../src/AggregateVersionArchive/AggregateVersionArchive.ts';
 import { AggregateVersionChain } from '../../src/AggregateVersionChain/AggregateVersionChain.ts';
 import { EvaluatedAggregateCommandSchema } from '../../src/AggregateVersionChain/evaluatedAggregateCommand.ts';
@@ -1452,7 +1451,6 @@ it('archives Aggregate Actor public/private pairs and recovers both cursors afte
   const readArchive = vi
     .spyOn(AggregateActorVersionArchive.prototype, 'getExposedCommand')
     .mockRejectedValue(new Error('Old Archive unavailable'));
-  const broadcasts = vi.spyOn(AggregateSessionChain.prototype, 'broadcast');
   try {
     expect(
       (await history.appendExposedCommands({ sourceKey, commands })).result
@@ -1473,9 +1471,10 @@ it('archives Aggregate Actor public/private pairs and recovers both cursors afte
       ).result._tag,
     ).toBe('Success');
     expect(readArchive).not.toHaveBeenCalled();
-    expect(broadcasts.mock.calls.every(([rows]) => rows.length === 0)).toBe(
-      true,
-    );
+    expect(
+      (await browserHistory.getBrowserCommands({ afterAggregateIndex: 3 }))
+        .result,
+    ).toMatchObject({ success: { tip: 3, commands: [] } });
     expect(
       (
         await history.appendExposedCommands({
@@ -1527,13 +1526,16 @@ it('archives Aggregate Actor public/private pairs and recovers both cursors afte
     ).toBe('Success');
     expect(readArchive).not.toHaveBeenCalled();
     expect(
-      broadcasts.mock.calls
-        .filter(([rows]) => rows.length > 0)
-        .map(([rows]) => rows.map(row => row.output.aggregateIndex)),
-    ).toEqual([[4]]);
+      (await browserHistory.getBrowserCommands({ afterAggregateIndex: 3 }))
+        .result,
+    ).toMatchObject({
+      success: {
+        tip: 4,
+        commands: [{ id: 'cmd_actorArchive_4', aggregateIndex: 4 }],
+      },
+    });
   } finally {
     readArchive.mockRestore();
-    broadcasts.mockRestore();
   }
   const archivePoint: Pick<AggregateActorVersionArchive, 'getExposedCommand'> =
     archive;
