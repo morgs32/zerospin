@@ -57,7 +57,6 @@ export const replayAggregateSocketCommands = makeFn(
       });
     }
   };
-  const currentCheckpoint = () => history.readHead();
   if (
     admission.issuedNodeId !== null &&
     admission.issuedNodeId !== resume.nodeId
@@ -110,7 +109,7 @@ export const replayAggregateSocketCommands = makeFn(
       ),
     );
   const checkpoint = checkpointAtResume?.dispositionChainHash;
-  const current = currentCheckpoint();
+  const current = history.readHead();
   if (
     checkpoint !== resume.dispositionChainHash ||
     current.aggregateIndex < resume.aggregateIndex
@@ -127,8 +126,12 @@ export const replayAggregateSocketCommands = makeFn(
     });
     return;
   }
-  const readCurrentCapabilities = () =>
-    Effect.runSync(
+  // Archive reads may resume after this connection was disposed or replaced.
+  const active = () => {
+    if (connection.readyState !== 1 || !isEqual(connection.state, replaying)) {
+      return false;
+    }
+    const currentCapabilities = Effect.runSync(
       readAggregateConnectionCapabilities({
         db,
         key,
@@ -136,21 +139,14 @@ export const replayAggregateSocketCommands = makeFn(
         admission: connection.state,
       }).pipe(Effect.provideService(System, system)),
     );
-  // The checkpoint lookup may have awaited an Archive after this connection was disposed.
-  if (
-    !isEqual(connection.state, replaying) ||
-    readCurrentCapabilities() === null
-  ) {
+    if (currentCapabilities !== null) return true;
     stateRequired({
       type: 'state-required',
       reason: 'connection-state-invalid',
     });
-    return;
-  }
-  const active = () =>
-    connection.readyState === 1 &&
-    isEqual(connection.state, replaying) &&
-    readCurrentCapabilities() !== null;
+    return false;
+  };
+  if (!active()) return;
   let outcomeIndex = resume.outcomeIndex;
   let aggregateIndex = resume.aggregateIndex;
   let dispositionChainHash = resume.dispositionChainHash;
@@ -183,12 +179,12 @@ export const replayAggregateSocketCommands = makeFn(
     nodeId: resume.nodeId,
     afterAggregateIndex: aggregateIndex,
     afterPushIndex: outcomeIndex,
-    throughAggregateIndex: currentCheckpoint().aggregateIndex,
+    throughAggregateIndex: history.readHead().aggregateIndex,
     definition,
   });
   for (;;) {
     if (!active()) return;
-    const boundary = currentCheckpoint();
+    const boundary = history.readHead();
     const resolvedThrough = yield* history.getResolvedThrough({
       nodeId: resume.nodeId,
       sessionName: admission.sessionName,
@@ -232,22 +228,7 @@ export const replayAggregateSocketCommands = makeFn(
     // No Archive RPC can interleave the final head check, completion frame and live marker.
     const live = yield* Effect.sync(() => {
       if (!active()) return true;
-      const capabilitiesNow = Effect.runSync(
-        readAggregateConnectionCapabilities({
-          db,
-          key,
-          connectionId: connection.id,
-          admission: connection.state,
-        }).pipe(Effect.provideService(System, system)),
-      );
-      if (capabilitiesNow === null) {
-        stateRequired({
-          type: 'state-required',
-          reason: 'connection-state-invalid',
-        });
-        return true;
-      }
-      if (!isEqual(currentCheckpoint(), boundary)) return false;
+      if (!isEqual(history.readHead(), boundary)) return false;
       if (
         aggregateIndex !== boundary.aggregateIndex ||
         dispositionChainHash !== boundary.dispositionChainHash

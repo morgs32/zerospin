@@ -70,6 +70,7 @@ import { asc } from 'drizzle-orm';
 import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
+import * as Schema from 'effect/Schema';
 import * as Semaphore from 'effect/Semaphore';
 
 import { makeReleaseApi } from '../makeReleaseApi.js';
@@ -505,8 +506,14 @@ export class AggregateVersionRepo
     return release;
   }
 
-  /** Issue this materialization’s declared read capability. */
-  getReleaseApi(methods?: readonly string[], freshness?: 'finalized') {
+  /** Named access reads catch up through a finalized prefix before each invocation. */
+  getReleaseApi(...args: Parameters<IAggregateVersionRepo['getReleaseApi']>) {
+    const [methods, freshness] = Schema.decodeUnknownSync(
+      Schema.Tuple([
+        Schema.optional(Schema.Array(Schema.NonEmptyString)),
+        Schema.optional(Schema.Literal('finalized')),
+      ]),
+    )(args, { onExcessProperty: 'error' });
     const release = this.#getRelease();
     return makeReleaseApi({
       pinnedReads: this.#pinnedReads,
@@ -539,13 +546,30 @@ export class AggregateVersionRepo
 
   /** Pull one fixed finalized prefix before evaluating access, without forcing pending originals. */
   async checkSessionAccess(props: { actorName: string; userId: string }) {
+    const subject = Schema.decodeUnknownResult(
+      Schema.Struct({
+        actorName: Schema.NonEmptyString,
+        userId: Schema.NonEmptyString,
+      }),
+    )(props, { onExcessProperty: 'error' });
+    if (subject._tag === 'Failure') {
+      return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+        Effect.fail(subject.failure).pipe(
+          mapParseError({
+            code: 'session-access-subject-invalid',
+            prefix: 'Invalid Aggregate Actor access subject',
+          }),
+          makeWorkerRpcEnvelope,
+        ),
+      );
+    }
     return this.#pinnedReads.run('checkSessionAccess', () =>
       authoredReleaseRepoRuntime.managedRuntime.runPromise(
         makeWorkerRpcEnvelope(
           checkSessionAccess({
             repo: this,
             key: this.key,
-            subject: props,
+            subject: subject.success,
             evaluate: this.#checkSessionAccess,
           }),
         ),

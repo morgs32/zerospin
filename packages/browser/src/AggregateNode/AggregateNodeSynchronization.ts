@@ -544,18 +544,11 @@ export class AggregateNodeSynchronization {
               this.scheduleRetry();
               return;
             }
-            try {
-              if (
-                shouldResetConnectedNode({
-                  failure: error,
-                  attempted: false,
-                }) &&
-                (await this.recover?.(error, before.metadata.nodeId))
-              ) {
-                return;
-              }
-            } catch (recoveryFailure) {
-              error = recoveryFailure;
+            if (
+              shouldResetConnectedNode({ failure: error, attempted: false }) &&
+              (await this.recover?.(error, before.metadata.nodeId))
+            ) {
+              return;
             }
             if (
               isZerospinError(error) &&

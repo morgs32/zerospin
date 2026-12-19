@@ -1,6 +1,6 @@
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
-import { makeZerospinError } from '@zerospin/error';
+import { makeZerospinError, prettyUnknownFailure } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 
 import { getAggregateVersionRepo } from '../../AggregateVersionRepo/getAggregateVersionRepo.js';
@@ -37,10 +37,17 @@ export const getSessionGrant = Effect.fn('AggregateChain.getSessionGrant')(
     const repo = yield* getAggregateVersionRepo({
       key: { ...key, aggregateVersion },
     });
-    const accessSince = yield* Effect.tryPromise({
+    // A rejected call supplies no access decision. Preserve its cause for diagnostics
+    // and leave the grant untouched so the same operation can retry.
+    const envelope = yield* Effect.tryPromise({
       try: () => repo.checkSessionAccess({ actorName, userId }),
-      catch: () => makeZerospinError('session-access-unavailable'),
-    }).pipe(Effect.flatMap(readRpcEnvelope));
+      catch: cause =>
+        makeZerospinError({
+          code: 'session-access-unavailable',
+          cause: prettyUnknownFailure(cause),
+        }),
+    });
+    const accessSince = yield* readRpcEnvelope(envelope);
     const grant = yield* applySessionAccessTx(db, {
       actorName,
       userId,

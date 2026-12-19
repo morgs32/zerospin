@@ -75,7 +75,13 @@ test('fresh Actor access clears only the interrupted grant from the browser', as
       staleAccess: 'session-access-revoked',
     });
   }
-  for (const phase of ['credentials', 'socket', 'replay', 'interrupted']) {
+  for (const phase of [
+    'credentials',
+    'socket',
+    'replay',
+    'interrupted',
+    'recovery',
+  ]) {
     expect(
       await view.evaluate(
         `import("./aggregate-host.driver.js").then(driver => driver.deniedAccess("${phase}"))`,

@@ -202,10 +202,7 @@ function applyOperationWithWrite<CONFIG extends IDbConfig, WRITE_ERROR>(
           resourceId,
           physicalTableName,
         });
-        const attributes = omitBy(
-          operation.body.attributes,
-          value => value === undefined,
-        );
+        const { attributes } = operation.body;
         const rawAttributes = mapValues(
           attributes,
           (_value, key) => resourceRow[String(key)],

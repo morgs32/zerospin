@@ -48,8 +48,8 @@ sources:
     sha: f8e990c84d82b3cf8f2976d2ba5ab6b53eb105f5
     lines: 1-49
   - path: packages/system-worker/src/AggregateVersionChain/evaluatedAggregateCommand.ts
-    sha: 89662fbdfe4f2b4fc84d9a15cdf4baf5881cc43c
-    lines: 1-190
+    sha: f4824885c59f91f98fdd31b0fc531cdae7694cd2
+    lines: 1-217
   - path: packages/system-worker/src/AggregateVersionChain/validateEvaluatedCommandPublication.ts
     sha: 8470d58d91dbe75e39d47925bbcb5c9fa83c7dbc
     lines: 21-93
@@ -61,7 +61,7 @@ sources:
     lines: 1-15
   - path: packages/system-worker/src/AggregateChain/recordOriginalCommandOutcomeTx.ts
     sha: a5bd4310434d8ba386b3dac7eb0492a875ea6331
-    lines: 1-144
+    lines: 1-183
   - path: packages/owner-release-worker/src/AggregateVersionRepo/finalizeCommand/finalizeCommandRows.ts
     sha: 420cfc5d012ff3c66e5e2b67fd32c66c7928348d
     lines: 1-51
@@ -72,11 +72,11 @@ sources:
     sha: d9813277f3d30ed60df15856866f001b2a1da5be
     lines: 1-305
   - path: packages/system-worker/src/AggregateChain/AggregateChain.ts
-    sha: ba48eaa0d4db2ed5300e44d92209cacc0d782b8c
-    lines: 1-1142
+    sha: 39f8bd21a7b5c767c37bd7a6aab0cdac176976cb
+    lines: 1-1175
   - path: packages/owner-release-worker/src/AggregateVersionRepo/AggregateVersionRepo.ts
-    sha: 6e022fca970cadd0e01aef5113b0c3ba159c6cdb
-    lines: 1-570
+    sha: 6909c60fa0d8d2b4e5bb049377c6bafb02905a15
+    lines: 1-625
   - path: packages/owner-release-worker/src/AggregateVersionRepo/awaitEvaluatedCommand/awaitEvaluatedCommand.ts
     sha: 4fb1a513f60426684576b52d2a89080f9cba8c4b
     lines: 1-43
@@ -123,8 +123,8 @@ sources:
     sha: 417409dc994c138e56ee6fe2bcc70a2e871995f3
     lines: 1-377
   - path: packages/system-worker/src/AggregateChain/applyOriginalSessionAccess/applyOriginalSessionAccess.ts
-    sha: 0c4a76eab4b831e09bfd17fb3994c90419683d04
-    lines: 1-36
+    sha: f17481249831d568d450839ee425c0e421e0b81e
+    lines: 1-35
 ---
 
 AggregateVersionRepo evaluates synchronous command guards/programs and applies model
@@ -177,7 +177,7 @@ sequenceDiagram
 3. A duplicate whose local publication is deleted requests its exact VersionChain history evaluated command.
    - [`readEvaluatedCommand.ts:7-15`](../../../packages/owner-release-worker/src/AggregateVersionRepo/readEvaluatedCommand/readEvaluatedCommand.ts#L7-L15) — requires the complete result from findEvaluatedCommand and refuses missing committed output.
 4. Recover all model/external operations and timestamps without reevaluation.
-   - [`evaluatedAggregateCommand.ts:13-43`](../../../packages/system-worker/src/AggregateVersionChain/evaluatedAggregateCommand.ts#L13-L43) — defines the full evaluated command used for publication, history and original replies.
+   - [`evaluatedAggregateCommand.ts:18-58`](../../../packages/system-worker/src/AggregateVersionChain/evaluatedAggregateCommand.ts#L18-L58) — defines the full evaluated command used for publication, history and original replies.
 5. After predecessor replay, check the verified user on a fresh protected Actor original under the execution permit.
    - [`finalizeCommand.ts:88-127`](../../../packages/owner-release-worker/src/AggregateVersionRepo/finalizeCommand/finalizeCommand.ts#L88-L127) — rechecks the materialization head and obtains the access timestamp only for a fresh protected original.
 6. Ask AggregateChain to compare that decision with the grant bound to the admitted command's Node.
@@ -189,7 +189,7 @@ sequenceDiagram
 9. Return full committed output to the calling admission Chain.
    - [`finalizeCommandRows.ts:1-28`](../../../packages/owner-release-worker/src/AggregateVersionRepo/finalizeCommand/finalizeCommandRows.ts#L1-L28) — preserves the complete finalization result.
 10. Set `commands.outcome`, advance only `commandProgress.finalizedThroughIndex` and retain pending command deliveries and external assignments with the parent Aggregate position atomically before dispatch. Preserve `commandProgress.admittedThroughIndex`.
-    - [`recordOriginalCommandOutcomeTx.ts:74-144`](../../../packages/system-worker/src/AggregateChain/recordOriginalCommandOutcomeTx.ts#L74-L144) — validates the immediate predecessor, retains outcome and finalization progress, then freezes complete pending deliveries without changing admission progress. Equal outcomes return before these writes.
+    - [`recordOriginalCommandOutcomeTx.ts:68-182`](../../../packages/system-worker/src/AggregateChain/recordOriginalCommandOutcomeTx.ts#L68-L182) — validates the immediate predecessor, retains outcome and finalization progress, then freezes complete pending deliveries without changing admission progress. Equal outcomes return before these writes.
 11. The AggregateChain alarm starts a separate delivery for each release with pending assignments.
     - [`deliver`](../../../packages/system-worker/src/externalOperations/makeInvocationDispatch.ts#L76-L114) — sends `acknowledgedEnqueueIndex + 1` and reads the next assignment only after committing coverage.
 12. AggregateVersionRepo acknowledges the invocation and its enqueue cursor after both commit.
@@ -208,7 +208,7 @@ sequenceDiagram
 
 A predecessor's final branch page must be usable by `AggregateVersionChain.initializeBranchHistory`. When AggregateChain requests a branch floor, `AggregateVersionRepo.readPage` waits for publication through the returned checkpoint after closing the resource read transaction. Projection enrollment can read resources without this wait.
 
-- [`AggregateVersionRepo.readPage`](../../../packages/owner-release-worker/src/AggregateVersionRepo/AggregateVersionRepo.ts#L449-L477) — drains the publication outbox through `checkpoint.caughtUpThrough` for the final branch page.
+- [`AggregateVersionRepo.readPage`](../../../packages/owner-release-worker/src/AggregateVersionRepo/AggregateVersionRepo.ts#L462-L493) — drains the publication outbox through `checkpoint.caughtUpThrough` for the final branch page.
 
 AggregateVersionRepo reads its current materializationHead before catch-up and fresh
 evaluation. The head contains only singletonId, aggregateIndex and dispositionChainHash;
@@ -291,7 +291,7 @@ selected history retains no redundant clock column because selected deltas alrea
 carry resulting resource timestamps. Neither result branch retains a
 timestamp, and no separate Aggregate execution-start sample remains.
 
-- [`evaluatedAggregateCommand.ts:13-43`](../../../packages/system-worker/src/AggregateVersionChain/evaluatedAggregateCommand.ts#L13-L43) — defines the complete admitted value and operations without repeated parent context.
+- [`evaluatedAggregateCommand.ts:18-58`](../../../packages/system-worker/src/AggregateVersionChain/evaluatedAggregateCommand.ts#L18-L58) — defines the complete admitted value and operations without repeated parent context.
 - [`readAggregateCommandTx.ts:40-73`](../../../packages/system-worker/src/AggregateVersionRepo/utils/readAggregateCommandTx.ts#L40-L73) — checks contiguous progress and samples one finalization time inside materialization.
 - [`makeEvaluatedAggregateCommand.ts:24-43`](../../../packages/system-worker/src/AggregateVersionRepo/utils/makeEvaluatedAggregateCommand.ts#L24-L43) — assembles the result and timestamp into the one complete evaluated command.
 - [`prepareEvaluatedCommandForReplay.ts:45-73`](../../../packages/system-worker/src/aggregateProjection/applyEvaluatedCommands/prepareEvaluatedCommandForReplay.ts#L45-L73) — binds model mutations using the parent's outcome.finalizedAt.

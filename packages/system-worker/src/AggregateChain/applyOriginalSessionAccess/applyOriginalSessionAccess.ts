@@ -18,11 +18,10 @@ export const applyOriginalSessionAccess = Effect.fn(
 )(function* (props: { db: IDb; request: IOriginalSessionAccess }) {
   const { db, request } = props;
   const { nodeId, actorName, userId, accessSince } = request;
-  const { nodeProducers } = aggregateChainDbConfig.schema;
   const producer = db
-    .select({ grantId: nodeProducers.grantId })
-    .from(nodeProducers)
-    .where(eq(nodeProducers.nodeId, nodeId))
+    .select({ grantId: aggregateChainDbConfig.schema.nodeProducers.grantId })
+    .from(aggregateChainDbConfig.schema.nodeProducers)
+    .where(eq(aggregateChainDbConfig.schema.nodeProducers.nodeId, nodeId))
     .get();
   if (!producer?.grantId) return false;
   const grant = yield* applySessionAccessTx(db, {

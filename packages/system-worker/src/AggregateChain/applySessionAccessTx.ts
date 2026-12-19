@@ -12,12 +12,10 @@ interface ISubject {
   userId: string;
 }
 
-const { sessionGrants, commandProgress } = aggregateChainDbConfig.schema;
-
 function grantSubject({ actorName, userId }: ISubject) {
   return and(
-    eq(sessionGrants.actorName, actorName),
-    eq(sessionGrants.userId, userId),
+    eq(aggregateChainDbConfig.schema.sessionGrants.actorName, actorName),
+    eq(aggregateChainDbConfig.schema.sessionGrants.userId, userId),
   );
 }
 
@@ -26,8 +24,8 @@ export function readCurrentSessionGrantId(
   subject: ISubject,
 ) {
   return db
-    .select({ grantId: sessionGrants.grantId })
-    .from(sessionGrants)
+    .select({ grantId: aggregateChainDbConfig.schema.sessionGrants.grantId })
+    .from(aggregateChainDbConfig.schema.sessionGrants)
     .where(grantSubject(subject))
     .get()?.grantId;
 }
@@ -38,7 +36,7 @@ export const readCurrentSessionGrant = Effect.fn(
   const { db, actorName, userId } = props;
   const row = db
     .select()
-    .from(sessionGrants)
+    .from(aggregateChainDbConfig.schema.sessionGrants)
     .where(grantSubject({ actorName, userId }))
     .get();
   return row === undefined
@@ -105,16 +103,24 @@ export const applySessionAccessTx = makeTx(
     return yield* makeZerospinError('session-grant-unavailable');
   }
   if (current) {
-    tx.delete(sessionGrants)
-      .where(eq(sessionGrants.grantId, current.grantId))
+    tx.delete(aggregateChainDbConfig.schema.sessionGrants)
+      .where(
+        eq(
+          aggregateChainDbConfig.schema.sessionGrants.grantId,
+          current.grantId,
+        ),
+      )
       .run();
   }
   if (!freshOpen || accessSince === null) return null;
 
   const progress = tx
-    .select({ finalizedThroughIndex: commandProgress.finalizedThroughIndex })
-    .from(commandProgress)
-    .where(eq(commandProgress.singleton, 1))
+    .select({
+      finalizedThroughIndex:
+        aggregateChainDbConfig.schema.commandProgress.finalizedThroughIndex,
+    })
+    .from(aggregateChainDbConfig.schema.commandProgress)
+    .where(eq(aggregateChainDbConfig.schema.commandProgress.singleton, 1))
     .get();
   if (!progress) {
     return yield* makeZerospinError('aggregate-command-progress-missing');
@@ -128,6 +134,6 @@ export const applySessionAccessTx = makeTx(
   };
   const encoded =
     yield* aggregateChainDbConfig.tables.sessionGrants.encodeRow(grant);
-  tx.insert(sessionGrants).values(encoded).run();
+  tx.insert(aggregateChainDbConfig.schema.sessionGrants).values(encoded).run();
   return grant;
 });

@@ -137,23 +137,37 @@ it.effect(
         aggregateId,
         claims: { aggregateId, userId: 'bob' },
       });
-      const denial = yield* Effect.flip(
+      const denial = yield* Effect.exit(
         harness.openAggregateSession({
           definition,
           aggregateId,
           claims: { aggregateId, userId: 'carol' },
         }),
       );
-      expect(denial.code).toBe('session-access-revoked');
+      expect(denial).toMatchObject({
+        _tag: 'Failure',
+        cause: {
+          reasons: [
+            { _tag: 'Fail', error: { code: 'session-access-revoked' } },
+          ],
+        },
+      });
       expect(reads).toEqual(['box', 'bob', 'box', 'carol']);
-      const outage = yield* Effect.flip(
+      const outage = yield* Effect.exit(
         harness.openAggregateSession({
           definition,
           aggregateId,
           claims: { aggregateId, userId: 'offline' },
         }),
       );
-      expect(outage.code).toBe('session-access-unavailable');
+      expect(outage).toMatchObject({
+        _tag: 'Failure',
+        cause: {
+          reasons: [
+            { _tag: 'Fail', error: { code: 'session-access-unavailable' } },
+          ],
+        },
+      });
     }),
 );
 

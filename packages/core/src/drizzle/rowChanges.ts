@@ -35,14 +35,6 @@ export function rowChanges(tx: object) {
   return rows instanceof RowChanges ? rows : undefined;
 }
 
-/** A full Node install supplies the final visible difference, including unchanged models. */
-export function replaceRowChanges(tx: object, changes: IRowChanges) {
-  const rows = rowChanges(tx);
-  if (!rows) return;
-  rows.replacedTables = new Set(changes.keys());
-  for (const [name, delta] of changes) rows.set(name, [...delta]);
-}
-
 type IRowObserver = (changes: IRowChanges) => void;
 const observers = new WeakMap<object, Set<IRowObserver>>();
 

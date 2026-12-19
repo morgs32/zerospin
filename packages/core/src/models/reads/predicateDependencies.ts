@@ -1,23 +1,37 @@
 import type { IRowChanges } from '../../drizzle/rowChanges.ts';
 
 type IRow = Readonly<Record<string, unknown>>;
-type IPredicate = (row: IRow) => boolean;
+// SQLite preserves unknown (NULL) through NOT. Only true matches a WHERE.
+type IPredicate = (row: IRow) => boolean | null;
 
 function equality(field: string, value: unknown): IPredicate | undefined {
+  if (value === null) return () => null;
   if (value instanceof Date) {
     const timestamp = value.getTime();
     return row => {
       const actual = row[field];
+      if (actual === null) return null;
       return actual instanceof Date && actual.getTime() === timestamp;
     };
   }
-  if (
-    value !== null &&
-    !['string', 'boolean', 'number', 'bigint'].includes(typeof value)
-  ) {
+  if (!['string', 'boolean', 'number', 'bigint'].includes(typeof value)) {
     return;
   }
-  return row => row[field] === value;
+  return row => (row[field] === null ? null : row[field] === value);
+}
+
+function combine(operator: 'AND' | 'OR', terms: IPredicate[]): IPredicate {
+  // True decides OR and false decides AND, even alongside an unknown term.
+  const decisive = operator === 'OR';
+  return row => {
+    let result: boolean | null = !decisive;
+    for (const test of terms) {
+      const value = test(row);
+      if (value === decisive) return decisive;
+      if (value === null) result = null;
+    }
+    return result;
+  };
 }
 
 /** A single unsupported term widens the entire read, including nested OR/NOT. */
@@ -36,15 +50,14 @@ function predicate(filter: unknown, field?: string): IPredicate | undefined {
         if (!test) return;
         branches.push(test);
       }
-      terms.push(
-        name === 'OR'
-          ? row => branches.some(test => test(row))
-          : row => branches.every(test => test(row)),
-      );
+      terms.push(combine(name, branches));
     } else if (name === 'NOT') {
       const test = predicate(value, field);
       if (!test) return;
-      terms.push(row => !test(row));
+      terms.push(row => {
+        const result = test(row);
+        return result === null ? null : !result;
+      });
     } else {
       const test =
         field === undefined
@@ -57,7 +70,7 @@ function predicate(filter: unknown, field?: string): IPredicate | undefined {
     }
   }
   if (!terms.length) return;
-  return row => terms.every(test => test(row));
+  return combine('AND', terms);
 }
 
 /** One evaluation, including reads that found no rows. */

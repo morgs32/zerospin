@@ -640,6 +640,22 @@ export function makeAggregateWorkerRuntime(props: {
               }
             },
           });
+          const retireGrant = () => {
+            const { grantId } = definition.identity;
+            if (grantId === undefined || typeof claims.userId !== 'string') {
+              return;
+            }
+            // Cleanup waits for this owner to release its lease, after synchronization exits.
+            void aggregateSessionDiscovery
+              .observeGrant({
+                request,
+                aggregateId,
+                userId: claims.userId,
+                revision,
+                revokedGrantId: grantId,
+              })
+              .catch(() => undefined);
+          };
           const recoverConnectedNode = async (
             failure: unknown,
           ): Promise<boolean> => {
@@ -846,11 +862,19 @@ export function makeAggregateWorkerRuntime(props: {
               request.apiUrl,
               lifetime.signal,
               recover,
+              // Repair stopped the socket retry loop. Keep an attached Node waiting for proof.
+              { retrySessionAccess: publishedAttachments.size > 0 },
             );
             recovery = work;
             try {
               return await work;
             } catch (error) {
+              if (
+                isZerospinError(error) &&
+                error.code === 'session-access-revoked'
+              ) {
+                retireGrant();
+              }
               console.error(
                 'Connected Node recovery exhausted',
                 failure,
@@ -886,25 +910,7 @@ export function makeAggregateWorkerRuntime(props: {
                 layer: telemetryLayer,
               },
               checkSynchronizationHistory,
-              () => {
-                const { grantId } = definition.identity;
-                if (
-                  grantId === undefined ||
-                  typeof claims.userId !== 'string'
-                ) {
-                  return;
-                }
-                // Cleanup waits for this owner to release its lease, after synchronization exits.
-                void aggregateSessionDiscovery
-                  .observeGrant({
-                    request,
-                    aggregateId,
-                    userId: claims.userId,
-                    revision,
-                    revokedGrantId: grantId,
-                  })
-                  .catch(() => undefined);
-              },
+              retireGrant,
             );
           let recoveryScheduled = false;
           node.setConnectedRecoveryHandler(failure => {

@@ -432,7 +432,10 @@ it.effect(
         defineModel({ name: 'member', abbreviation: 'mem' }),
         {
           version: 1,
-          attributes: { userId: primitives.text(), role: primitives.text() },
+          attributes: {
+            userId: primitives.text(),
+            role: primitives.text({ nullable: true }),
+          },
           indexes: [],
         },
       );
@@ -456,12 +459,11 @@ it.effect(
             Effect.gen(function* () {
               read(key);
               db.findMany(member); // Constructing a read alone tracks nothing.
-              const row = yield* db.findFirst(member, {
-                where: {
-                  userId: { eq: key },
-                  role: { OR: ['admin', 'writer'] },
-                },
-              });
+              const where = {
+                userId: { eq: key },
+                NOT: { role: { OR: ['reader', 'guest'] } },
+              };
+              const row = yield* db.findFirst(member, { where });
               return row?.role ?? 'missing';
             }),
         });
@@ -490,7 +492,7 @@ it.effect(
             Effect.runSync(write(db, operation));
           }),
         );
-      const updateBob = (role: string) =>
+      const updateBob = (role: string | null) =>
         commit({
           ...row,
           operationName: 'update',
@@ -512,6 +514,7 @@ it.effect(
         }),
       );
       yield* commit(carol);
+      yield* updateBob(null); // SQL NOT preserves the unknown comparison.
       yield* updateBob('reader');
       expect(read).not.toHaveBeenCalled();
       yield* updateBob('admin');

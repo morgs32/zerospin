@@ -720,19 +720,52 @@ export class AggregateChain
     );
   }
 
+  /** Only an authorized fresh open may create a grant. Other calls must identify it. */
   async getSessionGrant(props: ISessionGrantRequest) {
+    const subject = {
+      actorName: Schema.NonEmptyString,
+      userId: Schema.NonEmptyString,
+      aggregateVersion: VersionSchema,
+    };
     return runWorkerPromise(
-      getSessionGrant({ db: this.db, key: this.key, request: props }).pipe(
+      Schema.decodeUnknownEffect(
+        Schema.Union([
+          Schema.Struct({ ...subject, freshOpen: Schema.Literal(true) }),
+          Schema.Struct({ ...subject, grantId: Schema.NonEmptyString }),
+        ]),
+      )(props, { onExcessProperty: 'error' }).pipe(
+        mapParseError({
+          code: 'session-grant-request-invalid',
+          prefix: 'Invalid Aggregate session grant request',
+        }),
+        Effect.flatMap(request =>
+          getSessionGrant({ db: this.db, key: this.key, request }),
+        ),
         makeWorkerRpcEnvelope,
       ),
     );
   }
 
+  /** Compare a fresh original's access decision with its producer's grant. */
   async applyOriginalSessionAccess(
     props: IOriginalSessionAccess,
   ): Promise<IRpcEnvelope<boolean, IZerospinErrorJson>> {
     return runWorkerPromise(
-      applyOriginalSessionAccess({ db: this.db, request: props }).pipe(
+      Schema.decodeUnknownEffect(
+        Schema.Struct({
+          actorName: Schema.NonEmptyString,
+          userId: Schema.NonEmptyString,
+          nodeId: Schema.NonEmptyString,
+          accessSince: Schema.NullOr(Schema.Date),
+        }),
+      )(props, { onExcessProperty: 'error' }).pipe(
+        mapParseError({
+          code: 'session-original-access-invalid',
+          prefix: 'Invalid Aggregate original access decision',
+        }),
+        Effect.flatMap(request =>
+          applyOriginalSessionAccess({ db: this.db, request }),
+        ),
         makeWorkerRpcEnvelope,
       ),
     );

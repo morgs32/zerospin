@@ -66,8 +66,8 @@ sources:
     sha: 437269c0ff7e865a93aa285a0226cb4bee30ae1e
     lines: 1-72
   - path: packages/system-worker/src/aggregateSessionChain/AggregateSessionChain.ts
-    sha: f5b7afe988761d426dcec6640f1db7c2e200a914
-    lines: 1-276
+    sha: 11cb0d2c8772185bae083dd5cdd784890ca6b479
+    lines: 147-163
   - path: packages/system-worker/src/aggregateSessionChain/disposeConnection.ts
     sha: c3c3acd316d0ac02bf885e567ba4009d879b0691
     lines: 1-37
@@ -162,14 +162,14 @@ sources:
     sha: 32f95d29797db10d9600353ac0822b4af2795935
     lines: 1-29
   - path: packages/core/src/aggregate/make/makeAggregateRelease.ts
-    sha: 02e79b8ea08e05f0c1ab83b4560c97efb9e8a674
-    lines: 1-242
+    sha: cef0e6be3e1bde8cac971409882305466526883c
+    lines: 51-257
   - path: packages/core/src/aggregateActor/getAggregateActorVersion.ts
     sha: 5032ff3f8228a3b9d3e8ce0f75702a7488134232
     lines: 1-33
   - path: packages/core/src/aggregateActor/make/makeAggregateActorRelease/makeAggregateActorRelease.ts
-    sha: 052f8c608f255d3195a1a7b0d2ad6cb18bd6748b
-    lines: 1-259
+    sha: 62800a4a278a383034ee7ddcc5f133964c6c8757
+    lines: 59-293
   - path: packages/core/src/aggregateSession/make/makeAggregateSession.ts
     sha: 89254f19e1e0a7b87a927431b3cc2efd4cba75df
     lines: 1-183
@@ -282,8 +282,8 @@ sources:
     sha: ffc14501800fb5938377b16a51a957b8e14581c0
     lines: 1-112
   - path: packages/sdk/src/index.ts
-    sha: ac6a20ff2d5872079dd0ef3f7fd9141cefcf2de3
-    lines: 1-144
+    sha: a4e369c7eeda0f8a26ed3621c154f3b0080c5b27
+    lines: 13-137
   - path: packages/shapes/src/makeTable.ts
     sha: bdcdc3d957c273060a99c7ad683ca48928d8cb34
     lines: 1-90
@@ -309,20 +309,20 @@ sources:
     sha: 4ae24cda98069ff0aef40c9ef166af1a1fb5e947
     lines: 1-62
   - path: packages/owner-release-worker/src/AggregateVersionRepo/AggregateVersionRepo.ts
-    sha: 6e022fca970cadd0e01aef5113b0c3ba159c6cdb
-    lines: 1-570
+    sha: 6909c60fa0d8d2b4e5bb049377c6bafb02905a15
+    lines: 1-625
   - path: packages/system-worker/src/AggregateVersionRepo/aggregateVersionRepoDbConfig.ts
     sha: ee887c5cf59c5058d436eecb0bb651742c9c94f3
     lines: 1-21
   - path: packages/owner-release-worker/src/AggregateVersionRepo/authorizeAggregateSession/authorizeAggregateSession.ts
-    sha: 6a6a5dc9de276704159138c15006c24f7f2d8917
-    lines: 1-215
+    sha: f929c87f20e29decc733e6a1923a6272bc7b1b42
+    lines: 64-171
   - path: packages/owner-release-worker/src/AggregateVersionRepo/awaitEvaluatedCommand/awaitEvaluatedCommand.ts
     sha: 7d26bd32b31a274f497231de3d48cc4564e4130b
     lines: 1-43
   - path: packages/owner-release-worker/src/AggregateVersionRepo/finalizeCommand/finalizeCommand.ts
-    sha: fd23e3608c5f86dd698dae9939fba093dfa10a5c
-    lines: 1-125
+    sha: ac7d5f247a4f30eedcd99c642b5128e2c18e1b82
+    lines: 57-145
   - path: packages/owner-release-worker/src/ServiceVersionRepo/executeCommand/executeCommand.ts
     sha: 5a0e646e610f381c0550c3c9668d59eb66edbe62
     lines: 1-157
@@ -420,8 +420,8 @@ sources:
     sha: 27703a2ea7d64ab9b9613efb0c3ebc12318aa701
     lines: 1-61
   - path: packages/core/src/contracts/make/makeContractReadDb.ts
-    sha: 0242f2bf019addc4ef33881c57379f8ed3d29b19
-    lines: 1-332
+    sha: be448604a6810903b6324cf7e35705d323a8d52c
+    lines: 214-231
   - path: packages/core/src/outbox/makeOutboxDelivery.ts
     sha: 498f48b8ce01bc0b45e7f334275a5d01e514e061
     lines: 1-344
@@ -462,8 +462,8 @@ sources:
     sha: 78d968eab409640a1259adc35aef32f5d2443ce3
     lines: 1-211
   - path: packages/core/src/AggregateNode/AggregateNode.ts
-    sha: 69b66dfcbdbb62079ff1eba6100dcc083b185a7a
-    lines: 173-726
+    sha: e53cad69283df682987ea9c0d462383fe93f2930
+    lines: 213-935
   - path: packages/core/src/contracts/modelOperationDefinitions.ts
     sha: a00d196f7f434cfe887a66c83794bda22b381bdf
     lines: 1-141
@@ -507,8 +507,8 @@ sources:
     sha: d594e6e99118dd97e3923e400664cd52bb428655
     lines: 1-77
   - path: packages/core/src/system/make/makeSystem/decodeSystemProps/decodeSystemProps.ts
-    sha: 37b734acdca8897276c2ddb22ce84e9a25fc2359
-    lines: 1-75
+    sha: ae4a4abd0ba83c373b3f319cbd9c7ce13858d30f
+    lines: 13-48
   - path: packages/core/src/system/make/makeSystem/validateReleaseRegistries.ts
     sha: 8acaead5ebf953ebb7bf01576920f0e4bcc8209d
     lines: 1-76
@@ -645,11 +645,11 @@ sources:
     sha: be0c47c558985a7460bf4fb2e479c6cddccaef9e
     lines: 1-197
   - path: packages/system-worker/src/aggregateSessionChain/onMessage/admitAggregateSocketCommand.ts
-    sha: 172f7d57e57db5b94e9e036f45fcc3e31ce045b8
-    lines: 1-104
+    sha: ce7498f407bd07a7011289bd73b1a5b16a1d01ae
+    lines: 60-110
   - path: packages/system-worker/src/AggregateChain/AggregateChain.ts
-    sha: f4dd35cb0634e6a36bd8df00009983d1dfae25f0
-    lines: 1-1113
+    sha: 39f8bd21a7b5c767c37bd7a6aab0cdac176976cb
+    lines: 1-1175
   - path: packages/system-worker/src/ServiceChain/ServiceChain.ts
     sha: 8294fe3195807b032a756b1342d9d206e73ca14f
     lines: 2-504
@@ -690,8 +690,8 @@ sources:
     sha: 6a62f687307ad0f036aba04bb592d22d420dcaf0
     lines: 1-66
   - path: packages/system-worker/src/AggregateChain/aggregateChainDbConfig.ts
-    sha: 7cbad918dc1321d616d91dda96bc250dcdd39505
-    lines: 1-170
+    sha: 2b8a0557556a017691b0c461ca95aed0aab4e080
+    lines: 26-53
   - path: packages/owner-release-worker/src/ServiceVersionRepo/serviceVersionRepoDbConfig.ts
     sha: 036352f89b159efe43028f2bd1d7824095839450
     lines: 1-20
@@ -705,8 +705,8 @@ sources:
     sha: bdef83f2e0b96560d8e516a41354fa197520eb8e
     lines: 1-251
   - path: packages/system-worker/src/AggregateChain/recordOriginalCommandOutcomeTx.ts
-    sha: fbe2c24aa298b7064eab6896535685213547200d
-    lines: 1-175
+    sha: a5bd4310434d8ba386b3dac7eb0492a875ea6331
+    lines: 45-180
   - path: packages/owner-release-worker/src/AggregateVersionRepo/finalizeCommand/finalizeCommandRows.ts
     sha: 420cfc5d012ff3c66e5e2b67fd32c66c7928348d
     lines: 1-51
@@ -741,8 +741,8 @@ sources:
     sha: e6c7d66d7a6e54748326887c7c515a9aa70edd7c
     lines: 1-18
   - path: packages/system-worker/src/AggregateVersionChain/evaluatedAggregateCommand.ts
-    sha: 89662fbdfe4f2b4fc84d9a15cdf4baf5881cc43c
-    lines: 1-190
+    sha: f4824885c59f91f98fdd31b0fc531cdae7694cd2
+    lines: 18-56
   - path: packages/system-worker/src/AggregateVersionRepo/utils/readAggregateCommandTx.ts
     sha: c8b5abf229386244597bad820a86bdad74f45566
     lines: 1-81
@@ -768,14 +768,14 @@ sources:
     sha: 26f355ec8b7b0f9bdba239c8ca844e9da0301fa2
     lines: 1-35
   - path: packages/core/src/drizzle/makeCommitObservation.ts
-    sha: 0ce43f5d8737045b284d3c17e1c5dc242540c890
-    lines: 1-35
+    sha: d1e0c6e620e3bed0ef3b60e7362fc54d5a61e59c
+    lines: 4-34
   - path: packages/core/src/drizzle/executeStatementRows.ts
     sha: 000a6b1666d59da144cea16636b9ed2cd87f17e9
     lines: 1-78
   - path: packages/core/src/drizzle/SqliteSession.ts
-    sha: 88f5a0e76390ee2fcccea93ea561a8c8ebaad369
-    lines: 1-192
+    sha: a0ca794f50979d2980c207201a4fbb04d47541be
+    lines: 115-192
   - path: packages/system-worker/src/makeFanoutSubscriber/makeFanoutSubscriber.ts
     sha: d19ec2ab37ace6a5cbe0a7490e77cb604098f3a3
     lines: 1-195
@@ -870,11 +870,11 @@ sources:
     sha: 10cbb5670051be7d865696d3f7499fd42f22360a
     lines: 28-114
   - path: packages/core/src/aggregateSession/installAggregateNodeView.ts
-    sha: 4871ba5cff47c5e00b7fe8cd24042a82bb496b43
-    lines: 61-224
+    sha: a372e022645811cbeb9a17c29555ea0b97a52dd8
+    lines: 66-247
   - path: packages/core/src/serviceSession/installServiceNodeView.ts
-    sha: 1485deb7a33dd1bb405fdbc40b92656e8dcc7431
-    lines: 59-217
+    sha: f794eb6511567508aaba8ae3fba66139a76c16d6
+    lines: 191-240
   - path: packages/core/src/Node/NodeCommandCoverage.ts
     sha: 6973521e50b725a256bdb1081b382e68ad8d87d9
     lines: 6-29
@@ -999,8 +999,8 @@ sources:
     sha: ab97638ca6b8d8f671735d62e781915dfdc9c8ad
     lines: 1-103
   - path: packages/core/src/declaration/ReleaseSpecSchemas.ts
-    sha: 8efe1e3fc49c9beb346d94a6fdf9b7a24ecae94a
-    lines: 1-88
+    sha: 63edcc6bff2fed6a81f874b1da1b1139c0d81cfc
+    lines: 17-44
   - path: packages/core/src/aggregate/AggregateSpecSchema.ts
     sha: b1933e484c2e720e15ca170ae1c8dd70664d9aa4
     lines: 1-16
@@ -1074,8 +1074,8 @@ sources:
     sha: def8cdddf566dc3586c605a015a69df8210e7b76
     lines: 41-73
   - path: packages/owner-release-worker/src/AggregateVersionRepo/replayCommands/replayCommand.ts
-    sha: 913af58b767c7830faa0c82ac6566c659e020de9
-    lines: 48-169
+    sha: 07b56c849f2c9a1bbec6f761508debc05c9a530d
+    lines: 61-184
   - path: packages/system-worker/src/AggregateVersionRepo/utils/retainEvaluatedCommandTx.ts
     sha: 3733c9296b3cd11cf15d6138901b0c3977dcf0c4
     lines: 19-44
@@ -1289,12 +1289,12 @@ sequenceDiagram
 5. Invoke the owning activation hook only after schema and bootstrap are durable.
    - [`makeDORepo.ts:285-304`](../../packages/system-worker/src/makeDORepo/makeDORepo.ts#L285-L304) — initializes schema, confirms bootstrap durability and awaits `onRepoStartup`.
 6. Register Aggregate catalogue membership before later activation work.
-   - [`AggregateChain.ts:740-748`](../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L740-L748) — addresses its SystemRepo and awaits `registerAggregate` with its exact Aggregate name and ID.
+   - [`AggregateChain.ts:800-808`](../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L800-L808) — addresses its SystemRepo and awaits `registerAggregate` with its exact Aggregate name and ID.
 7. Commit membership independently of physical Repo registration.
    - [`SystemRepo.ts:1184-1204`](../../packages/system-worker/src/SystemRepo/SystemRepo.ts#L1184-L1204) — validates the identity once and delegates to the typed membership procedure.
    - [`registerAggregate.ts:8-19`](../../packages/system-worker/src/SystemRepo/registerAggregate/registerAggregate.ts#L8-L19) — inserts the name/ID pair idempotently in its own synchronous transaction.
 8. Complete activation after Agent initialization recovery and release enrollment are protected.
-   - [`AggregateChain.ts:727-750`](../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L727-L750) — enrolls releases under alarm protection after membership succeeds.
+   - [`AggregateChain.ts:787-811`](../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L787-L811) — enrolls releases under alarm protection after membership succeeds.
 
 Hash refusal prevents local initialization. Membership refusal propagates from
 activation while physical registration remains committed; the next addressed
@@ -1305,7 +1305,7 @@ AggregateChain's existing Agent initialization recovery handles identities misse
 by SystemRepo's concurrent catalogue scan.
 
 - [`makeDORepo.ts:270-304`](../../packages/system-worker/src/makeDORepo/makeDORepo.ts#L270-L304) — sequences hash-gated registration, local initialization and awaited activation without a cross-Repo transaction.
-- [`AggregateChain.ts:189-193`](../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L189-L193) — retains scheduled-Agent initialization recovery before opening the constructor gate.
+- [`AggregateChain.ts:198-202`](../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L198-L202) — retains scheduled-Agent initialization recovery before opening the constructor gate.
 
 Version-owned Repos still require their exact executable release and Actor/Agent view. Removing scoped selectors does not restore retired declarations from portable JSON. Aggregate and Service Agent Version Chains validate the enclosing Agent declaration while resolving their database configuration. Agent Node removal retains its existing delivery/drain behavior.
 
@@ -1373,7 +1373,7 @@ and ServiceVersionChain can open retained history without that declaration.
 
 AggregateVersionRepo owns release resources, finalization, a minimal `materializationHead` and complete pending evaluated-command publication. `finalizeCommand` returns the full admitted `IEvaluatedAggregateCommand` with canonical `id`, release-local `outcome: { result, finalizedAt }`, ordered operations and `dispositionChainHash`. AggregateVersionArchive owns that permanent evaluated history. AggregateVersionChain owns the Archive directory and advances the published head after the full page is durable. Actor and Agent fanout reads through that head and advances independent subscriber cursors. [Version Chain Archives](./server/VersionChainArchives.md) owns that workflow. AggregateChain synchronously validates every immutable admitted field and the finalized predecessor, then retains the original outcome and complete pending external requests atomically. Exact duplicate outcomes preserve `finalizedAt` and do not recreate requests. On redelivery, AggregateVersionRepo compares the pending command supplied by AggregateChain with its complete evaluated command in the publication outbox or AggregateVersionChain and returns the saved result. Fresh administrative and authorization invocations allocate a new ID and return the addressed VersionRepo's own awaited outcome. They do not read a potentially different canonical historical outcome as their result. [ADR 016](../adrs/016-aggregate-original-operations-and-external-work.md) governs the complete model and external-request ownership.
 
-- [`finalizeCommand.ts:43-78`](../../packages/owner-release-worker/src/AggregateVersionRepo/finalizeCommand/finalizeCommand.ts#L43-L78) — checks the owner, release, index and pending command, then passes that delivered command into recovery when the materialization head already covers it.
+- [`finalizeCommand.ts:57-92`](../../packages/owner-release-worker/src/AggregateVersionRepo/finalizeCommand/finalizeCommand.ts#L57-L92) — checks the owner, release, index and pending command, then passes that delivered command into recovery when the materialization head already covers it.
 - [`findEvaluatedCommand.ts:41-73`](../../packages/owner-release-worker/src/AggregateVersionRepo/readEvaluatedCommand/findEvaluatedCommand.ts#L41-L73) — loads the evaluated command from AggregateVersionChain or the outbox and checks its index and identity before returning it.
 - [`validateCommandIdentity.ts:28-44`](../../packages/owner-release-worker/src/AggregateVersionRepo/validateCommandIdentity.ts#L28-L44) — uses the supplied admitted command directly and obtains finalized AggregateChain input when only the index is available.
 
@@ -1397,7 +1397,7 @@ AggregateActorVersionRepo and AggregateAgentVersionRepo own projection resources
 
 - [`aggregateVersionRepoDbConfig.ts:8-19`](../../packages/system-worker/src/AggregateVersionRepo/aggregateVersionRepoDbConfig.ts#L8-L19) — declares materializationHead with singletonId/index/hash and the complete evaluated-command publication table.
 - [`finalizeCommandRows.ts:19-39`](../../packages/owner-release-worker/src/AggregateVersionRepo/finalizeCommand/finalizeCommandRows.ts#L19-L39) — returns each complete committed evaluated command with canonical id and full admitted input.
-- [`recordOriginalCommandOutcomeTx.ts:30-77`](../../packages/system-worker/src/AggregateChain/recordOriginalCommandOutcomeTx.ts#L30-L77) — validates the bound reply, retains the first exact outcome and requires a finalized predecessor.
+- [`recordOriginalCommandOutcomeTx.ts:45-112`](../../packages/system-worker/src/AggregateChain/recordOriginalCommandOutcomeTx.ts#L45-L112) — validates the bound reply, retains the first exact outcome and requires a finalized predecessor.
 - [`aggregateVersionChainDbConfig.ts`](../../packages/system-worker/src/AggregateVersionChain/aggregateVersionChainDbConfig.ts) — retains immutable `commands` and independent actor/agent subscriber progress, without duplicate fanout payload tables.
 - [`aggregateProjectionDbConfig.ts:8-15`](../../packages/system-worker/src/aggregateProjection/aggregateProjectionDbConfig.ts#L8-L15) — names the Aggregate actor/agent materialization head and its three fields.
 - [`getSnapshot.ts:92-127`](../../packages/system-worker/src/aggregateProjection/getSnapshot/getSnapshot.ts#L92-L127) — captures the committed selected graph and verifies publication/private recovery at exactly that position.
@@ -1459,7 +1459,7 @@ sequenceDiagram
 1. Invoke and await the concrete owner activation after durable schema and optional bootstrap.
    - [`makeDORepo.ts:289-304`](../../packages/system-worker/src/makeDORepo/makeDORepo.ts#L289-L304) — confirms bootstrap writes before awaiting `this.onRepoStartup()` inside constructor startup.
 2. Enter the owner's named local materialization procedure.
-   - [`AggregateVersionRepo.ts:362-390`](../../packages/owner-release-worker/src/AggregateVersionRepo/AggregateVersionRepo.ts#L362-L390) — initializes a declared predecessor and calls `catchupMaterialization`.
+   - [`AggregateVersionRepo.ts:374-403`](../../packages/owner-release-worker/src/AggregateVersionRepo/AggregateVersionRepo.ts#L374-L403) — initializes a declared predecessor and calls `catchupMaterialization`.
    - [`ServiceVersionRepo.ts:185-189`](../../packages/owner-release-worker/src/ServiceVersionRepo/ServiceVersionRepo.ts#L185-L189) — awaits Service branch initialization before catch-up.
 3. Call the existing source-bound replay subscriber's `catchup()` without new enrollment or a public progress RPC.
    - [`catchupMaterialization.ts:13-16`](../../packages/owner-release-worker/src/AggregateVersionRepo/catchupMaterialization/catchupMaterialization.ts#L13-L16) — obtains the Aggregate subscriber and awaits its catch-up envelope.
@@ -1469,12 +1469,12 @@ sequenceDiagram
 5. Pass every pulled page to the same owner receive Effect used by pushed replay.
    - [`runFanoutCatchup.ts:88-92`](../../packages/system-worker/src/makeFanoutSubscriber/runFanoutCatchup.ts#L88-L92) — applies the bound Chain page with `receive(delivery, 'pull')` and rereads the committed cursor.
    - [`makeFanoutSubscriber.ts:126-145`](../../packages/system-worker/src/makeFanoutSubscriber/makeFanoutSubscriber.ts#L126-L145) — validates the RPC delivery envelope and marks its rows as pushed.
-   - [`replayCommand.ts:48-53`](../../packages/owner-release-worker/src/AggregateVersionRepo/replayCommands/replayCommand.ts#L48-L53) — rejects pending Aggregate commands and invokes identity validation against AggregateChain for pushed rows and predecessor rebuilds.
+   - [`replayCommand.ts:61-66`](../../packages/owner-release-worker/src/AggregateVersionRepo/replayCommands/replayCommand.ts#L61-L66) — rejects pending Aggregate commands and invokes identity validation against AggregateChain for pushed rows and predecessor rebuilds.
    - [`replayCommand.ts:42-47`](../../packages/owner-release-worker/src/ServiceVersionRepo/replayCommands/replayCommand.ts#L42-L47) — rejects pending Service commands and invokes identity validation against ServiceChain for pushed rows.
    - [`validateCommandIdentity.ts:27-53`](../../packages/owner-release-worker/src/ServiceVersionRepo/validateCommandIdentity.ts#L27-L53) — uses the admitted row from a pulled page directly. For a push it obtains the row at the delivered index through the hosted replay RPC or the bound replay queue.
 6. Commit replay resources, checkpoint and evaluated output. AggregateVersionRepo then publishes through the page’s last index.
-   - [`AggregateVersionRepo.ts:322-341`](../../packages/owner-release-worker/src/AggregateVersionRepo/AggregateVersionRepo.ts#L322-L341) — arms recovery before replay commits and drains pending publication through the page’s last Aggregate index before returning.
-   - [`replayCommand.ts:149-169`](../../packages/owner-release-worker/src/AggregateVersionRepo/replayCommands/replayCommand.ts#L149-L169) — runs the synchronous materialization transaction under the execution permit, then validates committed identity or recovers a concurrent commit.
+   - [`AggregateVersionRepo.ts:329-356`](../../packages/owner-release-worker/src/AggregateVersionRepo/AggregateVersionRepo.ts#L329-L356) — arms recovery before replay commits and drains pending publication through the page’s last Aggregate index before returning.
+   - [`replayCommand.ts:163-184`](../../packages/owner-release-worker/src/AggregateVersionRepo/replayCommands/replayCommand.ts#L163-L184) — materializes replay under the execution permit, then validates the committed identity or recovers a concurrent commit.
    - [`retainEvaluatedCommandTx.ts:19-44`](../../packages/system-worker/src/AggregateVersionRepo/utils/retainEvaluatedCommandTx.ts#L19-L44) — inserts complete pending output and advances the materialization head within that resource transaction.
    - [`ServiceVersionRepo.ts:309-326`](../../packages/owner-release-worker/src/ServiceVersionRepo/ServiceVersionRepo.ts#L309-L326) — arms the Repo alarm before committing Service replay with pending publication.
    - [`replayCommand.ts:138-157`](../../packages/owner-release-worker/src/ServiceVersionRepo/replayCommands/replayCommand.ts#L138-L157) — commits Service replay under the execution permit and compares the saved result with the delivered command, including a result recovered after a concurrent commit.
@@ -1524,7 +1524,7 @@ Concrete Repos attach RecoveryRegistry and WakeRegistry to `makeDORepo` before c
 AggregateChain retains `replaySubscribers(aggregateVersion, acknowledgedAggregateIndex)`; ServiceChain retains `replaySubscribers(serviceVersion, acknowledgedServiceIndex)`. The release alone identifies its receiving VersionRepo within the bound Chain; zero is the nonnullable initial acknowledgement. The Chain reconstructs the complete receiver key from its own identity and the receiving release. Authored aggregate or service release membership supplies executable code availability for both enrollment and delivery. Enrollment arms the Repo alarm before inserting new subscriber rows at zero. The hosted catalog sends an ordered, complete membership request to each affected ServiceChain. Removed releases retain dormant rows and cursors; returning code resumes that history. The retained command's source release still owns original execution, independently of each receiving release. Other releases replay the finalized admitted prefix without producing external work. Recovery respects the same release membership.
 
 - [`enrollAggregateReleases.ts:20-61`](../../packages/system-worker/src/AggregateChain/enrollAggregateReleases/enrollAggregateReleases.ts#L20-L61) — arms recovery before enrolling authored releases against the stored command progress.
-- [`AggregateChain.ts:282-322`](../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L282-L322) — binds the release/cursor columns, reconstructs receiving keys from Chain context and supplies the authored availability list.
+- [`AggregateChain.ts:285-336`](../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L285-L336) — binds the release/cursor columns, reconstructs receiving keys from Chain context and supplies the authored availability list.
 - [`serviceChainDbConfig.ts:163-174`](../../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts#L163-L174) — stores release membership, the initialization boundary, branch floor and acknowledgement.
 - [`enrollServiceReleases.ts`](../../packages/system-worker/src/ServiceChain/enrollServiceReleases/enrollServiceReleases.ts) — atomically updates listed releases without changing retained cursors.
 - [`ServiceChain.ts:319-344`](../../packages/system-worker/src/ServiceChain/ServiceChain.ts#L319-L344) — selects listed releases after the pending branch floor clears.
@@ -1621,7 +1621,7 @@ release the admission claim before that invocation offers diagnostics for export
 - [`makeDORepo.ts:306-323`](../../packages/system-worker/src/makeDORepo/makeDORepo.ts#L306-L323) — captures owner startup through the injected invocation procedure and throws a native `Error` containing the formatted failed Cause at the activation gate. This prevents Workerd from replacing a plain encoded failure with `#<Object>`.
 - [`makeDORepo.ts:430-447`](../../packages/system-worker/src/makeDORepo/makeDORepo.ts#L430-L447) — delegates the inherited/concrete alarm hook and uses the injected encoder for readiness.
 - [`AggregateActorVersionChain.ts:117-123`](../../packages/system-worker/src/AggregateActorVersionChain/AggregateActorVersionChain.ts#L117-L123) — gives each incoming actor socket message one owning invocation.
-- [`admitAggregateSocketCommand.ts:47-86`](../../packages/system-worker/src/aggregateSessionChain/onMessage/admitAggregateSocketCommand.ts#L47-L86) — sends the admission outcome and releases its synchronous claim before returning to the outer exporter.
+- [`admitAggregateSocketCommand.ts:60-110`](../../packages/system-worker/src/aggregateSessionChain/onMessage/admitAggregateSocketCommand.ts#L60-L110) — propagates access failures separately from command receipts and releases the pending claim before the outer invocation exports.
 
 Readable native failure diagnostics use the System Worker-local `reportWorkerFailure` in every server environment, independently of OTLP configuration or sampling. The reporter labels the escaping Cause, reuses bounded `prettyUnknownFailure` formatting, skips interruption-only cancellation, and absorbs formatting/console defects. The invocation and internal RPC observers run inside their existing uninterruptible masks, so cleanup defects are reported before pending interruption resumes. Capture itself stays quiet; resolved public business `Failure` results keep their existing encoding. A propagated exception may be observed at more than one native seam. The diagnostic adds no request or payload logging and promises no process-wide exactly-once record.
 
@@ -1634,7 +1634,7 @@ The Repo retains the complete delivery and telemetry export Promise through
 `ctx.waitUntil`. This keeps the drain independent of the alarm invocation
 and any caller that stops waiting after its prefix commits.
 
-- [`AggregateChain.ts:348-355`](../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L348-L355) — supplies the configured runtime and background hook to the original command outbox.
+- [`AggregateChain.ts:352-365`](../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L352-L365) — supplies the configured runtime and background hook to the original command outbox.
 - [`makeDeliveryDrain.ts:80-106`](../../packages/system-worker/src/makeRecoveryRegistry/makeDeliveryDrain.ts#L80-L106) — retains the running invocation and detaches a cancelled caller.
 
 Effect owns named function spans and failure stacks. Production and ordinary
@@ -1678,12 +1678,12 @@ The authored graph is validated at its owning constructors. Factories decode inp
 
 `Model`, `AggregateContractRelease` and `ServiceContractRelease` acceptance requires private completed-constructor provenance, as well as the correct package instance. A copied prototype, bare instance or fabricated spec cannot become a trusted declaration. The public constructors do not expose a trusted publication bypass. Actor construction checks exact model references and ordinary-contract claims requirements before release composition. External operations bind exact owner implementations; their external commands carry no Actor claims. Authored versions must be positive safe integers; actor identity patterns and SQL placeholders are validated against their declared claims fields.
 
-`makeSystem` retains detached outer/version maps and owner-scoped Node selections. Constructors establish local declaration invariants, including canonical Agent dependencies. System composition checks registration identities, historical Actor/Agent conflicts, cross-Service model ownership and canonical Node selections. Omitted Service and Node maps become empty; declaring an Agent does not enable automation.
+`makeSystem` decodes owner registries with their release maps and optional Agent declarations. Constructors establish local declaration invariants, including canonical Agent dependencies. System composition checks registration identities, historical Actor and Agent conflicts, and cross-Service model ownership. An omitted Service registry defaults to an empty map.
 
 ### Trigger
 
 1. Construct native models, Contracts, Actors and independent owner Releases. Actor construction captures selections; portable definitions are projected later by `makeSystemSpec`.
-   - [`makeAggregateActorRelease.ts:303-319`](../../packages/core/src/aggregateActor/make/makeAggregateActorRelease/makeAggregateActorRelease.ts#L303-L319) — retains canonical Contract/model bindings and captures selections on the Aggregate Actor.
+   - [`makeAggregateActorRelease.ts:275-293`](../../packages/core/src/aggregateActor/make/makeAggregateActorRelease/makeAggregateActorRelease.ts#L275-L293) — retains canonical Contract/model bindings and captures selections on the Aggregate Actor.
    - [`makeServiceActorRelease.ts:188-210`](../../packages/core/src/serviceActor/make/makeServiceActorRelease.ts#L188-L210) — retains Service authentication, grants and captured selections on the native Actor.
 2. Register exact release versions through `makeSystem`.
 3. Compile complete deterministic SystemSpec metadata and its hash through `makeSystemSpec`; session builders retain their selected-version lock fields.
@@ -1701,7 +1701,7 @@ sequenceDiagram
   participant makeSystemSpec
   Author->>makeSystem: makeSystem(...)
   makeSystem->>decodeSystemProps: decodeSystemProps(...)
-  decodeSystemProps-->>makeSystem: detached registry containers
+  decodeSystemProps-->>makeSystem: decoded registries
   makeSystem->>validateReleaseRegistries: validateReleaseRegistries(...)
   makeSystem->>validateActorVersions: validateActorVersions(...)
   makeSystem->>validateServiceModelOwnership: validateServiceModelOwnership(...)
@@ -1717,10 +1717,10 @@ sequenceDiagram
    - [`makeSystem.ts:79-82`](../../packages/core/src/system/make/makeSystem/makeSystem.ts#L79-L82) — decodes the supplied System registries before composition checks.
 
 2. Strictly decode the System boundary.
-   - [`decodeSystemProps.ts:36-57`](../../packages/core/src/system/make/makeSystem/decodeSystemProps/decodeSystemProps.ts#L36-L57) — decodes Aggregate and Service release maps, and rejects excess fields.
+   - [`decodeSystemProps.ts:13-46`](../../packages/core/src/system/make/makeSystem/decodeSystemProps/decodeSystemProps.ts#L13-L46) — decodes Aggregate and Service release maps, and rejects excess fields.
 
-3. Detach registry containers.
-   - [`decodeSystemProps.ts:58-74`](../../packages/core/src/system/make/makeSystem/decodeSystemProps/decodeSystemProps.ts#L58-L74) — copies owner and release containers and owner-scoped Node maps while retaining declaration objects.
+3. Return the decoded registries.
+   - [`decodeSystemProps.ts:40-48`](../../packages/core/src/system/make/makeSystem/decodeSystemProps/decodeSystemProps.ts#L40-L48) — returns the decoded name and Aggregate registry and supplies an empty Service map when omitted.
 
 4. Validate exact release identities, Aggregate predecessor references and the Service history selector.
    - [`validateReleaseRegistries.ts:6-25`](../../packages/core/src/system/make/makeSystem/validateReleaseRegistries.ts#L6-L25) — requires Service registry keys and declared predecessors to match registered releases.
@@ -1770,7 +1770,7 @@ exact fields. Reading a binding never reconstructs executable capability.
 - [`SystemSpecSchema.ts:113-375`](../../packages/core/src/system/SystemSpecSchema.ts#L113-L375) — validates immutable registry identities, model references, projections and explicit release grants.
 - [`AggregateSpecSchema.ts:6-15`](../../packages/core/src/aggregate/AggregateSpecSchema.ts#L6-L15) — requires Aggregate release name/version and numeric model, Contract, Actor, Agent and System/external bindings.
 - [`ServiceSpecSchema.ts:6-15`](../../packages/core/src/service/ServiceSpecSchema.ts#L6-L15) — requires the corresponding exact Service release bindings.
-- [`ReleaseSpecSchemas.ts:17-47`](../../packages/core/src/declaration/ReleaseSpecSchemas.ts#L17-L47) — defines Actor grants, inline exposed-model projections and the distinct Aggregate/Service authentication shapes.
+- [`ReleaseSpecSchemas.ts:17-44`](../../packages/core/src/declaration/ReleaseSpecSchemas.ts#L17-L44) — defines the Actor’s authentication schemas, exposed models, contract versions, selections and optional `sessionAccess.aggregateApis` bindings.
 
 `makeTable` captures complete scalar descriptors and index containers, constructs its codecs immediately, and seals its metadata. A descriptor's `kind` describes its value; `primaryKey`, `unique`, `nullable` and optional plain `references` describe source-column constraints. Relationships, including self relationships, name logical tables and columns without retaining another Table or rewriting the source shape. Live JSON codecs retain identity. Shape codecs use the same scalar semantics, with separate decoded, row, portable-complete and portable-patch projections. Date defaults return detached values; patch codecs never apply row defaults.
 
@@ -1792,13 +1792,13 @@ lineage still governs contract payload adaptation.
 
 The authoring factories produce canonical instances of
 `Model`, `AggregateContractRelease`, `ServiceContractRelease`, `ServiceRelease`, and `AggregateRelease`.
-`makeAggregateSessionDefinition` and `makeServiceSessionDefinition` construct pure authored session definitions. Their metadata builders validate models and contracts and construct lock inputs. The five concrete browser constructors receive pure `definition`, application `layer` and actual host/instance inputs separately, then create independent cold live facades. The `ServiceRelease` and `AggregateRelease` constructors stay private to their factory modules.
+`makeAggregateSessionDefinition` and `makeServiceSessionDefinition` construct pure authored session definitions. Their metadata builders validate models and contracts and construct lock inputs. The five concrete browser constructors receive pure `definition`, application `layer` and actual host/instance inputs separately, then create independent cold live facades. The public SDK exposes factories for `ServiceRelease` and `AggregateRelease`.
 
 - [`makeModelVersion.ts`](../../packages/core/src/models/make/makeModelVersion.ts) — constructs the canonical owned `Model`.
 - [`makeAggregateSessionDefinition.ts`](../../packages/core/src/sessionDefinition/makeAggregateSessionDefinition.ts) — constructs and validates pure aggregate session metadata without allocating execution resources.
 - [`makeServiceSessionDefinition.ts`](../../packages/core/src/serviceSession/make/makeServiceSessionDefinition.ts) — constructs and validates pure service session metadata.
 - [`makeServiceRelease.ts:54-58`](../../packages/core/src/service/make/makeServiceRelease.ts#L54-L58) — keeps `ServiceRelease` private while exposing its internal canonical-instance schema.
-- [`makeAggregateRelease.ts:65-70`](../../packages/core/src/aggregate/make/makeAggregateRelease.ts#L65-L70) — keeps `AggregateRelease` private while exposing its internal canonical-instance schema.
+- [`makeAggregateRelease.ts:51-54`](../../packages/core/src/aggregate/make/makeAggregateRelease.ts#L51-L54) — imports the Aggregate release class and its schema from the shared declaration module.
 
 Session definition constructors accept the aggregate or service identity, `sessionName`, selected models, flat contracts, and claims/credential schemas. The pure definition retains these selections and the bound system identity; per-instance admission inputs belong to the concrete browser constructors. Session specs serialize `sessionName`
 and the selected `aggregateVersion` or `serviceVersion`. Specs and locks do not copy
@@ -1823,8 +1823,8 @@ the query, selection, and capability containers it owns.
 Neither factory takes `systemName` as an owner-level prop.
 
 - [`makeServiceRelease.ts:60-221`](../../packages/core/src/service/make/makeServiceRelease.ts#L60-L221) — constructs one complete authored service release.
-- [`makeAggregateRelease.ts:72-267`](../../packages/core/src/aggregate/make/makeAggregateRelease.ts#L72-L267) — constructs one complete authored aggregate release.
-- [`authorizeAggregateSession.ts`](../../packages/owner-release-worker/src/AggregateVersionRepo/authorizeAggregateSession/authorizeAggregateSession.ts) — validates the session lock and claims against the Repo-owned aggregate instance and release, invokes the actor authorizer with owner-local model queries, and returns the checked session spec.
+- [`makeAggregateRelease.ts:183-257`](../../packages/core/src/aggregate/make/makeAggregateRelease.ts#L183-L257) — constructs one complete authored aggregate release.
+- [`authorizeAggregateSession.ts:64-171`](../../packages/owner-release-worker/src/AggregateVersionRepo/authorizeAggregateSession/authorizeAggregateSession.ts#L64-L171) — validates the lock and claims, invokes the Actor authorizer with owner-local reads and returns the checked session spec with a flag indicating whether the Actor declares `sessionAccess`.
 
 Aggregate and Service releases derive one readonly `contracts` execution inventory from `actors[*].contracts`, explicit permission-neutral `contracts`, `system` and `external`. Agents independently grant only owner-declared contracts; registering a contract gives no System invocation permission. The same canonical ordinary release can be explicitly granted to multiple principals and coalesces once; another object or version competing for the same command name is rejected. Omitted authored System/external maps mean no grants; completed and portable releases retain explicit empty maps. Ordinary contracts describe business behavior and lineage without an immutable invocation kind or principal.
 
@@ -1926,10 +1926,10 @@ and enqueueIndex in the durable assignment. ServiceChain records the correspondi
 parent Service index. VersionChains retain the parent’s complete evaluated
 command, original release and ordered operations for history and replay.
 
-- [`evaluatedAggregateCommand.ts:13-43`](../../packages/system-worker/src/AggregateVersionChain/evaluatedAggregateCommand.ts#L13-L43) — defines full admitted input, the outer outcome and the ordered Aggregate operation union.
+- [`evaluatedAggregateCommand.ts:18-56`](../../packages/system-worker/src/AggregateVersionChain/evaluatedAggregateCommand.ts#L18-L56) — defines full admitted input, the outer outcome and the ordered Aggregate operation union.
 - [`applyAggregateOperationsTx.ts:21-43`](../../packages/system-worker/src/AggregateVersionRepo/utils/applyAggregateOperationsTx.ts#L21-L43) — appends both encoded variants in prepared authored order while applying only model mutations.
 - [`prepareEvaluatedCommandForReplay.ts:45-73`](../../packages/system-worker/src/aggregateProjection/applyEvaluatedCommands/prepareEvaluatedCommandForReplay.ts#L45-L73) — validates increasing mixed positions and maps only model variants for projection application.
-- [`recordOriginalCommandOutcomeTx`](../../packages/system-worker/src/AggregateChain/recordOriginalCommandOutcomeTx.ts#L153-L175) — records the pending assignment’s parent Aggregate index, emitting release and enqueue index.
+- [`recordOriginalCommandOutcomeTx.ts:159-180`](../../packages/system-worker/src/AggregateChain/recordOriginalCommandOutcomeTx.ts#L159-L180) — records the pending assignment’s parent Aggregate index, emitting release and enqueue index.
 
 Each Chain commits its original `outcome` and frozen assignments together. If an
 admitted continuation creates more work, its own index becomes the new parent
@@ -1957,7 +1957,7 @@ scopes the database to those models and preserves the program's service
 requirements. Owning contract and owner-guard declarations enforce failure scopes;
 application layers supply any required capabilities.
 
-- [`makeAggregateActorRelease.ts`](../../packages/core/src/aggregateActor/make/makeAggregateActorRelease/makeAggregateActorRelease.ts) — validates actor contract, selection, and identity composition.
+- [`makeAggregateActorRelease.ts:59-83`](../../packages/core/src/aggregateActor/make/makeAggregateActorRelease/makeAggregateActorRelease.ts#L59-L83) — validates contracts, exposed models, selections and optional `sessionAccess` dependencies.
 - [`makeQueryDbVersion.ts`](../../packages/core/src/models/make/makeQueryDbVersion.ts) — constructs native relational queries and captures transaction-local execution.
 - [`makeGuard.ts`](../../packages/core/src/guards/make/makeGuard.ts) — scopes reusable checks to declared models and retains decoded inputs, failures, and service requirements.
 - [`makeAggregateExternalContractRelease.ts:43-62`](../../packages/core/src/contracts/make/makeAggregateExternalContractRelease.ts#L43-L62) — binds the request and both ordinary continuation branches to the pure Aggregate definition.
@@ -1969,11 +1969,11 @@ returns `{ name }`. Construct each aggregate version independently with
 `makeAggregateRelease(user, completeDeclarations)`; the version props do not repeat the name.
 
 - [`defineAggregate.ts:16-28`](../../packages/core/src/aggregate/defineAggregate.ts#L16-L28) — validates only name, retains a frozen runtime object and records its exact canonical identity without extra runtime fields.
-- [`index.ts`](../../packages/sdk/src/index.ts) — explicitly exports server authoring functions.
+- [`index.ts:13-26`](../../packages/sdk/src/index.ts#L13-L26) — exports Aggregate and Actor authoring functions and `IAggregateActorSessionAccess`.
 
 Each Aggregate or Service release owns one exact positive integer version and its declared models. Actor/Agent contract maps plus explicit `system` and `external` maps derive its single execution inventory. Identical canonical releases may appear in several grants; competing objects under one command name are errors. Earlier owner releases remain unchanged. Register older releases explicitly in `makeSystem`; owner definitions and specs contain no `historicalDefinitions`.
 
-- [`makeAggregateRelease.ts:140-266`](../../packages/core/src/aggregate/make/makeAggregateRelease.ts#L140-L266) — composes and validates independent aggregate releases.
+- [`makeAggregateRelease.ts:209-257`](../../packages/core/src/aggregate/make/makeAggregateRelease.ts#L209-L257) — composes and validates independent aggregate releases.
 - [`makeSystemSpec.ts:177-198`](../../packages/core/src/system/make/makeSystemSpec.ts#L177-L198) — projects every registered Service release into exact bindings beside complete owner-local definitions.
 - [`makeSystemSpec.ts:154-175`](../../packages/core/src/system/make/makeSystemSpec.ts#L154-L175) — projects every registered Aggregate release into exact bindings beside complete owner-local definitions.
 
@@ -2049,7 +2049,7 @@ errors. `useLiveQuery` throws an initial authored query failure during render. O
 lifecycle](./browser/AggregateCommandLifecycle.md) traces the command boundaries.
 
 - [makeSessionFailureObserver](../../packages/browser/src/Node/makeSessionFailureObserver.ts) — recognizes a failure by Session submission coordinates and command name, removes the marker and reports the failure to the originating Session.
-- [AggregateNode.admitted](../../packages/core/src/AggregateNode/AggregateNode.ts) — binds an acknowledged canonical ID to the original at its private push position, checks any previously learned ID and advances admission progress.
+- [`AggregateNode.ts:889-935`](../../packages/core/src/AggregateNode/AggregateNode.ts#L889-L935) — binds an acknowledged canonical ID to the original at its private push position, checks any previously learned ID and advances admission progress.
 
 Aggregate and service sessions own a synchronous `release()` transition. Browser factories delegate disposal to it before closing resources: aggregate release clears `state.initialized`, execution progress, and Node state; service release revokes its bound command execution and clears readiness, service identity, progress, and Node state. `onInitialized` subscriptions cancel queued delivery and fence released or replaced initialization. Standalone `stageServiceSessionCommand` uses the selected contract's payload and decoded result types; its browser lifetime binds execution on the session and revokes it on cleanup. Expected preview failures remain returned failures. Escaping JavaScript defects report session origin at the execution boundary and preserve the original throw or rejection; recognized staging refusals report command origin. Acceptance and result decoding remain outside staging reporting.
 
@@ -2184,10 +2184,10 @@ Node view capture validates full owned input, known coordinates and compact fina
 - [`aggregateNodeTables.ts:26-59`](../../packages/core/src/AggregateNode/aggregateNodeTables.ts#L26-L59) — declares thirteen command fields and the original/final identity indexes.
 - [`readAggregateNodeRecord.ts:16-70`](../../packages/core/src/AggregateNode/readAggregateNodeRecord.ts#L16-L70) — validates an original's phase fields and reconstructs the flat Actor command from the stable lock, row claims and Node allocation.
 - [`NodeCommandCoverage.ts:6-29`](../../packages/core/src/Node/NodeCommandCoverage.ts#L6-L29) — defines the five-field retention result and distinguishes proposed submissions from Node-retained originals.
-- [`installAggregateNodeView.ts:61-166`](../../packages/core/src/aggregateSession/installAggregateNodeView.ts#L61-L166) — validates bound identity, captured prefix, local coverage and compact final evidence before replacing resources.
-- [`installAggregateNodeView.ts:168-224`](../../packages/core/src/aggregateSession/installAggregateNodeView.ts#L168-L224) — commits resources, existing local-row resolution, metadata and uncovered-local replay together.
-- [`installServiceNodeView.ts:170-217`](../../packages/core/src/serviceSession/installServiceNodeView.ts#L170-L217) — owns the corresponding Service resource/checkpoint/resolution/replay transaction.
-- [`AggregateNode.ts:173-205`](../../packages/core/src/AggregateNode/AggregateNode.ts#L173-L205) — refuses unsupported nonempty Aggregate Node storage before reuse.
+- [`installAggregateNodeView.ts:66-195`](../../packages/core/src/aggregateSession/installAggregateNodeView.ts#L66-L195) — validates bound identity, captured prefix, local coverage and compact final evidence before replacing resources.
+- [`installAggregateNodeView.ts:196-247`](../../packages/core/src/aggregateSession/installAggregateNodeView.ts#L196-L247) — commits resources, existing local-row resolution, metadata and uncovered-local replay together.
+- [`installServiceNodeView.ts:191-240`](../../packages/core/src/serviceSession/installServiceNodeView.ts#L191-L240) — owns the corresponding Service resource/checkpoint/resolution/replay transaction.
+- [`AggregateNode.ts:213-264`](../../packages/core/src/AggregateNode/AggregateNode.ts#L213-L264) — checks the session key and Aggregate ID before updating connected storage and requires a checkpoint when reopening it.
 - [`ServiceNode.ts:159-206`](../../packages/core/src/ServiceNode/ServiceNode.ts#L159-L206) — requires schema 22 for nonempty Service Node storage and stamps fresh storage at that version.
 - [`openPersistentAggregateReplica.ts:66-102`](../../packages/native/src/openPersistentAggregateReplica.ts#L66-L102) — refuses unsupported nonempty Native replica storage before provisioning and stamps fresh storage at schema 11.
 
@@ -2726,6 +2726,7 @@ considers these dependencies even while no read is in flight.
 - [`makeActorSpec.ts:27-39`](../../packages/core/src/declaration/makeActorSpec.ts#L27-L39) — records the provider name and version by alias under sessionAccess.
 - [`SystemSpecSchema.ts:218-237`](../../packages/core/src/system/SystemSpecSchema.ts#L218-L237) — requires an Aggregate Actor and a registered provider API.
 - [`SystemSpecSchema.ts:505-515`](../../packages/core/src/system/SystemSpecSchema.ts#L505-L515) — requires the protected Actor on each Aggregate release.
+- [`aggregateChainDbConfig.ts:26-53`](../../packages/system-worker/src/AggregateChain/aggregateChainDbConfig.ts#L26-L53) — stores one grant per Actor and user and records the grant ID on protected Node producers.
 
 Shopping registers only User `1` with `userActorV1`; the shopper Session chooses
 User and actor `1`. Marketplace and Promotion use release `1`. User release `1` declares Purchases Agent `1`; Promotion release `1` declares Reservations Agent `1`. Explicit owner-scoped Node maps select both enclosing releases.
@@ -2858,8 +2859,8 @@ portable facts. Actor definitions reside once in `actorVersions`; owner releases
 bind their exact versions. The normalized portable format requires the explicit
 SystemSpec storage cutover described above.
 
-- [`makeAggregateActorRelease.ts`](../../packages/core/src/aggregateActor/make/makeAggregateActorRelease/makeAggregateActorRelease.ts) — validates the view and retains its capability dependencies.
-- [`makeAggregateRelease.ts:182-220`](../../packages/core/src/aggregate/make/makeAggregateRelease.ts#L182-L220) — validates named registrations and exact models.
+- [`makeAggregateActorRelease.ts:247-293`](../../packages/core/src/aggregateActor/make/makeAggregateActorRelease/makeAggregateActorRelease.ts#L247-L293) — decodes the declaration and retains the captured selections, contracts and optional access check.
+- [`makeAggregateRelease.ts:189-208`](../../packages/core/src/aggregate/make/makeAggregateRelease.ts#L189-L208) — checks Model instances and strictly decodes release properties and the Aggregate name.
 - [`makeActorSpec.ts:23-42`](../../packages/core/src/declaration/makeActorSpec.ts#L23-L42) — projects numeric Contract grants, inline exposed Models, credentials and resolved claims schemas and authored selection definitions for the owner-local Actor registry.
 - [`registerSystemSpecTx.ts:17-46`](../../packages/system-worker/src/SystemRepo/registerSystemSpec/registerSystemSpecTx.ts#L17-L46) — collects owner-local model, Contract, Actor and Agent facts independently of release binding inventories.
 
@@ -2871,6 +2872,8 @@ and guards complete synchronously. Declared business failures retain their norma
 refusal path; missing service wiring remains a defect.
 Session-admission `authorize` retains its aggregate query surface.
 
+- [`makeContractReadDb.ts:214-231`](../../packages/core/src/contracts/make/makeContractReadDb.ts#L214-L231) — declares scoped row reads for contracts and Actor authorization.
+
 Authenticated Actor commands retain flat actor name/version, encoded claims and
 a complete Node submission tuple. Trusted ingress binds that exact identity;
 authoritative execution resolves it across supported owner releases. Conflicting
@@ -2881,13 +2884,13 @@ fields. That command need not appear in the Actor's public contract map. Service
 authorization retains its query-only capability.
 
 - [`getAggregateActorVersion.ts`](../../packages/core/src/aggregateActor/getAggregateActorVersion.ts) — exact supported-version lookup and conflict rejection.
-- [`authorizeAggregateSession.ts:116-190`](../../packages/owner-release-worker/src/AggregateVersionRepo/authorizeAggregateSession/authorizeAggregateSession.ts#L116-L190) — accepts only command name/version/payload and supplies the Aggregate-bound System envelope for fresh direct execution.
+- [`authorizeAggregateSession.ts:114-136`](../../packages/owner-release-worker/src/AggregateVersionRepo/authorizeAggregateSession/authorizeAggregateSession.ts#L114-L136) — accepts only command name/version/payload and supplies the Aggregate-bound System envelope for fresh direct execution.
 - [`types.ts:16-25`](../../packages/core/src/serviceActor/types.ts#L16-L25) — limits Service authorization to claims, session name and query access.
 - [`makeConfig.ts`](../../packages/core/src/system/make/makeConfig.ts) — shared server capability runtime.
 - [`authenticateAggregate.ts`](../../packages/system-worker/src/AggregateApi/authenticate/authenticateAggregate/authenticateAggregate.ts) — exact Aggregate/Actor resolution, authentication and validation of the requested Aggregate ID.
 - [`admitService.ts`](../../packages/system-worker/src/ServiceApi/admit/admitService/admitService.ts) — exact Service/Actor resolution with the existing Service authentication policy.
 - [`authenticateAggregateClaims.ts`](../../packages/system-worker/src/AggregateApi/authenticate/authenticateAggregate/utils/authenticateAggregateClaims.ts) — strict authentication and complete claims bound to the requested aggregate ID.
-- [`finalizeCommand.ts:92-108`](../../packages/owner-release-worker/src/AggregateVersionRepo/finalizeCommand/finalizeCommand.ts#L92-L108) — resolves the Aggregate release and materializes the admitted command in original execution mode.
+- [`finalizeCommand.ts:104-145`](../../packages/owner-release-worker/src/AggregateVersionRepo/finalizeCommand/finalizeCommand.ts#L104-L145) — checks the current access decision and Node grant for a protected Actor before passing `accessGranted` into original execution.
 
 Aggregate sessions bind `actorName` and `actorVersion`, and declare the
 matching claims schema. Browser sessions select flat model and ordinary-contract declarations; external entries are rejected. Online authorization validates these selections against the exact Actor grant. Service sessions select authoritative models and ordinary contracts; external commands do not enter their locks. Browser session layers supply application services;
@@ -2914,7 +2917,7 @@ export their public functions and types. Component utility namespaces are absent
 version lookup, payload codecs, guard acquisition, sessions, provisioning, locks,
 and canonical implementation classes remain internal.
 
-- [`index.ts`](../../packages/sdk/src/index.ts) — defines the complete root allowlist, including generic contract factories, typed administrative acquisition, `ISeedProgram` and `makeConfig`.
+- [`index.ts:87-137`](../../packages/sdk/src/index.ts#L87-L137) — exports `makeConfig`, Aggregate and Service contract factories, `ISystemApi` and `ISeedProgram`.
 - [`index.ts`](../../packages/sdk/src/browser/index.ts) — defines the shared allowlist without server factories.
 
 Administrative callers use `api.executeServiceCommand(serviceRelease, input)` or
@@ -3048,10 +3051,10 @@ Failure escaping evaluation exposes no operations. A later preparation or result
 
 SQLite table observation settles after statement execution and the outer transaction. `makeCommitObservation` keeps only execution and transaction depth counters; it flushes committed table changes when both reach zero and isolates observer failures from the settled SQL result. Statement execution collects rows and `changes` before leaving its barrier. The outer transaction enters its barrier only after successful BEGIN and leaves it after COMMIT or ROLLBACK; nested transactions retain native SAVEPOINT/RELEASE and rollback ordering. The adapters continue to own changed-table sets, savepoint snapshots and reentrant notification flushing.
 
-- [`makeCommitObservation.ts:4-31`](../../packages/core/src/drizzle/makeCommitObservation.ts#L4-L31) — owns only the two settlement counters and isolated table-change flushing.
+- [`makeCommitObservation.ts:4-34`](../../packages/core/src/drizzle/makeCommitObservation.ts#L4-L34) — owns only the two settlement counters and isolated table-change flushing.
 - [`executeStatementRows.ts:48-76`](../../packages/core/src/drizzle/executeStatementRows.ts#L48-L76) — finalizes each statement and captures its changes count before execution settlement can notify observers.
-- [`SqliteSession.ts:119-132`](../../packages/core/src/drizzle/SqliteSession.ts#L119-L132) — brackets the outer transaction body and commit/rollback with the table-observation barrier.
-- [`SqliteSession.ts:180-190`](../../packages/core/src/drizzle/SqliteSession.ts#L180-L190) — preserves nested native savepoint release and rollback without another observation stack.
+- [`SqliteSession.ts:115-132`](../../packages/core/src/drizzle/SqliteSession.ts#L115-L132) — waits for the outer transaction to settle and passes row changes to observers only after commit.
+- [`SqliteSession.ts:181-192`](../../packages/core/src/drizzle/SqliteSession.ts#L181-L192) — merges row changes into the parent only after successful savepoint release. A rollback discards the nested changes.
 
 ## Independent Agents, selected-row wakes and hosts
 
@@ -3154,7 +3157,7 @@ Projection execution produces one nullable `ICommandResolution` containing Node,
 
 - [`applyEvaluatedCommandsTx.ts:107-141`](../../packages/system-worker/src/aggregateProjection/applyEvaluatedCommands/applyEvaluatedCommandsTx.ts#L107-L141) — constructs and passes the complete nullable private resolution into projection commitment.
 - [`AggregateActorHistory.ts`](../../packages/system-worker/src/AggregateActorVersionChain/AggregateActorHistory.ts) — passes the same retained resolution into live broadcast after public/private insertion.
-- [`AggregateSessionChain.ts:98-112`](../../packages/system-worker/src/aggregateSessionChain/AggregateSessionChain.ts#L98-L112) — checks full actual claims, session and Node within the bound Actor key before revealing private failure.
+- [`AggregateSessionChain.ts:147-163`](../../packages/system-worker/src/aggregateSessionChain/AggregateSessionChain.ts#L147-L163) — checks full actual claims, session and Node within the bound Actor key before revealing private failure.
 
 ## Documentation workflows
 

@@ -3,7 +3,11 @@ import { getDeclaredOwnerRelease } from '@zerospin/core/system/getReleaseDepende
 import type { IOwnerRelease } from '@zerospin/core/system/ownerReleaseDeployment';
 import { NamedAggregateApiAddress } from '@zerospin/core/systemApi/IReleaseApiGatewayRpc';
 import type { IReleaseApiMethods } from '@zerospin/core/systemApi/IReleaseApiRpc';
-import { ensureZerospinError } from '@zerospin/error';
+import {
+  ensureZerospinError,
+  makeZerospinError,
+  prettyUnknownFailure,
+} from '@zerospin/error';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
@@ -86,11 +90,23 @@ export function readAggregateApi(props: {
         using api: Disposable & IReleaseApiMethods = env.INSTANCE_ROUTER
           ? await env.INSTANCE_ROUTER.getNamedAggregateApi(address)
           : await openNamedAggregateApi(caller, address);
-        const { result } = await api[method]!(input);
-        if (result._tag === 'Failure') throw result.failure;
-        return result.success;
+        return await api[method]!(input);
       },
-      catch: error =>
-        ensureZerospinError({ code: 'aggregate-api-read-failed', error }),
-    });
+      catch: cause =>
+        makeZerospinError({
+          code: 'aggregate-api-read-failed',
+          cause: prettyUnknownFailure(cause),
+        }),
+    }).pipe(
+      Effect.flatMap(({ result }) =>
+        result._tag === 'Failure'
+          ? Effect.fail(
+              ensureZerospinError({
+                code: 'aggregate-api-read-failed',
+                error: result.failure,
+              }),
+            )
+          : Effect.succeed(result.success),
+      ),
+    );
 }

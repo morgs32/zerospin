@@ -389,6 +389,7 @@ export type IHostRecoveryEvent = {
 
 export type IHostBackendObservation = {
   grantId?: string;
+  accessUnavailable?(): boolean;
   record(event: Omit<IHostRecoveryEvent, 'worker'>): void;
   historyReplaced(): boolean;
   raceRegistration(): boolean;
@@ -479,6 +480,15 @@ export function installHostRecoveryTransport(props: {
           for (const socket of activeSockets) {
             if (new URL(socket.url).pathname.includes(label)) socket.close();
           }
+        } else if (
+          control.value.type === 'drop-socket' &&
+          label.startsWith('plan283-production-grant-recovery-')
+        ) {
+          for (const socket of activeSockets) {
+            if (new URL(socket.url).hostname === label) {
+              socket.close(1011, 'session-access-unavailable');
+            }
+          }
         } else if (label.split('-')[2] === 'live') {
           for (const socket of activeSockets) {
             if (new URL(socket.url).hostname === url.hostname) {
@@ -514,9 +524,27 @@ export function installHostRecoveryTransport(props: {
           gateway(url, {
             ...(label.startsWith('plan283-production-grant-') ||
             label.startsWith('plan283-dev-reset-grant-')
-              ? { grantId: 'thursday' }
+              ? {
+                  grantId:
+                    label.startsWith('plan283-production-grant-recovery-') &&
+                    resumes.get(label) === 2
+                      ? 'friday'
+                      : 'thursday',
+                }
               : {}),
             record: event => record(url, event),
+            accessUnavailable: () => {
+              if (
+                !label.startsWith('plan283-production-grant-recovery-') ||
+                resumes.get(label) !== 2 ||
+                startupReplies.has(label)
+              ) {
+                return false;
+              }
+              startupReplies.set(label, 1);
+              record(url, { type: 'access-unavailable' });
+              return true;
+            },
             systemStarting: () => {
               if (
                 !label.startsWith('plan283-dev-reset-') ||
@@ -671,6 +699,8 @@ export function installHostRecoveryTransport(props: {
         if (label.startsWith('plan283-production-grant-interrupted-')) return;
         const mode = label.split('-')[2];
         const reject =
+          (label.startsWith('plan283-production-grant-recovery-') &&
+            count === 2) ||
           mode === 'bounded' ||
           (mode === 'retry' && count <= 3) ||
           (mode === 'preserve' && count === 1);
@@ -1003,15 +1033,23 @@ export function installAggregateRecoveryBackend(
     async createWebSocketTicket() {
       this.observation.record({ type: 'ticket' });
       await this.observation.waitForTicket();
-      if (this.localReset && this.observation.systemStarting()) {
+      const unavailable = this.observation.accessUnavailable?.();
+      if (
+        unavailable ||
+        (this.localReset && this.observation.systemStarting())
+      ) {
         return {
           link: null,
           result: {
             _tag: 'Failure' as const,
             failure: {
               _tag: 'ZerospinError',
-              code: 'node-development-system-starting',
-              message: 'The local development System is starting.',
+              code: unavailable
+                ? 'session-access-unavailable'
+                : 'node-development-system-starting',
+              message: unavailable
+                ? 'Access check unavailable.'
+                : 'The local development System is starting.',
               status: 503,
               cause: null,
               extra: null,

@@ -195,9 +195,8 @@ it.effect(
       const chain = yield* makeProvisionedInMemorySqljsDb({
         dbConfig: aggregateChainDbConfig,
       });
-      const { commandProgress } = aggregateChainDbConfig.schema;
       chain
-        .insert(commandProgress)
+        .insert(aggregateChainDbConfig.schema.commandProgress)
         .values({
           singleton: 1,
           aggregateName: key.aggregateName,
@@ -244,7 +243,10 @@ it.effect(
       expect(checked).toHaveBeenCalledTimes(2);
 
       // 3. A new activation checks again while AggregateChain retains its grant.
-      chain.update(commandProgress).set({ finalizedThroughIndex: 2 }).run();
+      chain
+        .update(aggregateChainDbConfig.schema.commandProgress)
+        .set({ finalizedThroughIndex: 2 })
+        .run();
       const reopened = yield* makeSessionAccessCheck(activation)(bob);
       expect(checked).toHaveBeenCalledTimes(3);
       expect(reopened).not.toBe(since);
@@ -259,6 +261,7 @@ it.effect(
     }).pipe(Effect.provide(services)),
 );
 
+// 1. Reuse a local decision. 2. Switch to the provider and retry after an outage.
 it.effect(
   'only an executed provider read prevents reuse, including after an outage',
   () =>
@@ -272,21 +275,28 @@ it.effect(
         [Symbol.dispose]: vi.fn(),
       }));
       Object.assign(env, { INSTANCE_ROUTER: { getNamedAggregateApi } });
+      // 1. Constructing the provider read still allows local reuse.
       yield* replayCommand({ ...replay, command: grantBob });
       expect(yield* check(bob)).toEqual(new Date(100));
       expect(yield* check(bob)).toEqual(new Date(100));
       expect(checked).toHaveBeenCalledTimes(1);
       expect(getNamedAggregateApi).not.toHaveBeenCalled();
 
+      // 2. Neither an outage nor a successful provider read is cached.
       yield* replayCommand({
         ...replay,
         command: { ...expireBob, aggregateIndex: 2 },
       });
       expect(checked).toHaveBeenCalledTimes(1);
       getNamedAggregateApi.mockRejectedValueOnce(new Error('offline'));
-      expect((yield* Effect.flip(check(bob))).code).toBe(
-        'session-access-unavailable',
-      );
+      expect(yield* Effect.exit(check(bob))).toMatchObject({
+        _tag: 'Failure',
+        cause: {
+          reasons: [
+            { _tag: 'Fail', error: { code: 'session-access-unavailable' } },
+          ],
+        },
+      });
       expect(yield* check(bob)).toEqual(new Date(200));
       expect(yield* check(bob)).toEqual(new Date(200));
       expect(accessSince).toHaveBeenCalledTimes(2);
@@ -294,6 +304,7 @@ it.effect(
     }).pipe(Effect.provide(services)),
 );
 
+// 1. Pause a miss. 2. Commit the grant. 3. Resume the stale check.
 it.effect(
   'a decision suspended after a local read cannot repopulate the cache after a matching commit',
   () =>
@@ -306,10 +317,13 @@ it.effect(
           Effect.andThen(Deferred.await(resume)),
         ),
       );
+      // 1. Wait until the check has read the missing row.
       const pending = yield* Effect.forkChild(check(bob));
       yield* Deferred.await(read);
+      // 2. Cache the grant before the first check finishes.
       yield* replayCommand({ ...replay, command: grantBob });
       expect(yield* check(bob)).toEqual(new Date(100));
+      // 3. The old result must leave the new decision intact.
       yield* Deferred.succeed(resume, undefined);
       expect(yield* Fiber.join(pending)).toBeNull();
       expect(yield* check(bob)).toEqual(new Date(100));

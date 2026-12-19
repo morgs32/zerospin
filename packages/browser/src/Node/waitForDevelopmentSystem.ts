@@ -27,7 +27,11 @@ export async function waitForDevelopmentSystem<A>(
   endpoint: string,
   signal: AbortSignal,
   operation: () => Promise<A>,
-  options: { timeoutMs?: number; verifiedHistoryId?: string | undefined } = {},
+  options: {
+    timeoutMs?: number;
+    verifiedHistoryId?: string | undefined;
+    retrySessionAccess?: boolean;
+  } = {},
 ): Promise<A> {
   // A single slow first request retains the network layer's usual timeout and offline behavior.
   // Once the server acknowledges startup, keep its readiness failure if the cold attachment expires.
@@ -53,11 +57,13 @@ export async function waitForDevelopmentSystem<A>(
       // Only an already-verified local Node waits through a CLI restart with no listener.
       // The next authenticated snapshot must still prove the history before any file is selected.
       const unavailable =
-        verifiedHistoryId !== undefined &&
-        isLocalNodeEndpoint(endpoint) &&
         isZerospinError(error) &&
-        (error.code === 'node-backend-unreachable' ||
-          error.code === 'node-backend-timeout');
+        ((options.retrySessionAccess === true &&
+          error.code === 'session-access-unavailable') ||
+          (verifiedHistoryId !== undefined &&
+            isLocalNodeEndpoint(endpoint) &&
+            (error.code === 'node-backend-unreachable' ||
+              error.code === 'node-backend-timeout')));
       if (!unavailable && !isDevelopmentSystemStarting(endpoint, error)) {
         throw error;
       }

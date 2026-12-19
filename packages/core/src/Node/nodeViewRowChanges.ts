@@ -1,6 +1,6 @@
 import * as Effect from 'effect/Effect';
 
-import { replaceRowChanges, RowChanges } from '../drizzle/rowChanges.ts';
+import { rowChanges } from '../drizzle/rowChanges.ts';
 import type { ITx } from '../drizzle/types.ts';
 import { makeSelectedResourceDelta } from '../models/reads/makeSelectedResourceDelta.ts';
 import type { IAnyModels, IModel } from '../models/types.ts';
@@ -32,7 +32,11 @@ export const replaceNodeViewRowChangesTx = Effect.fn(
   previous: ReturnType<typeof captureNodeViewTx>;
 }) {
   const { tx, previous } = props;
-  const changes = new RowChanges();
+  const changes = rowChanges(tx);
+  if (!changes) return;
+  changes.replacedTables = new Set(
+    previous.map(({ model }) => model.modelName),
+  );
   for (const { model, before } of previous) {
     const { upserted, deleted } = makeSelectedResourceDelta({
       before,
@@ -58,5 +62,4 @@ export const replaceNodeViewRowChangesTx = Effect.fn(
       });
     }
   }
-  replaceRowChanges(tx, changes);
 });

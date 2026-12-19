@@ -42,8 +42,11 @@ export const registerAggregateNodeTx = makeTx(
   ) {
     return yield* makeZerospinError('session-access-revoked');
   }
-  const table = aggregateChainDbConfig.schema.nodeProducers;
-  const row = tx.select().from(table).where(eq(table.nodeId, nodeId)).get();
+  const row = tx
+    .select()
+    .from(aggregateChainDbConfig.schema.nodeProducers)
+    .where(eq(aggregateChainDbConfig.schema.nodeProducers.nodeId, nodeId))
+    .get();
   if (row !== undefined) {
     const saved =
       yield* aggregateChainDbConfig.tables.nodeProducers.decodeRow(row);
@@ -73,6 +76,6 @@ export const registerAggregateNodeTx = makeTx(
       claims,
     },
   );
-  tx.insert(table).values(producer).run();
+  tx.insert(aggregateChainDbConfig.schema.nodeProducers).values(producer).run();
   return true;
 });

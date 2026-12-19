@@ -18,8 +18,8 @@ sources:
     sha: 8ab8a309fd7e8999259ec739d335e0fdc48e185f
     lines: 1-75
   - path: packages/core/src/drizzle/makeCommitObservation.ts
-    sha: 0ce43f5d8737045b284d3c17e1c5dc242540c890
-    lines: 8-29
+    sha: d1e0c6e620e3bed0ef3b60e7362fc54d5a61e59c
+    lines: 9-32
   - path: packages/core/src/Node/resourceEnvelope.ts
     sha: f30906bee6b16d5dffd4f030092e7943082454a6
     lines: 13-63
@@ -48,8 +48,8 @@ sources:
     sha: 75ea18258cd6abcae349f1aadb9deb936d5de94a
     lines: 35-80
   - path: packages/core/src/drizzle/fenceTransaction.ts
-    sha: 43678946db9da2397aae48f18e962820238b3d01
-    lines: 24-70
+    sha: fd1f5ddba5b112a8d06e5031eb7c76cd72e92fff
+    lines: 25-91
   - path: packages/core/src/sessionExecution/replayOptimisticCommandTx.ts
     sha: 28318d528a1a6e8fd645c7cc13d148927f9c251f
     lines: 59-77
@@ -57,8 +57,8 @@ sources:
     sha: 000a6b1666d59da144cea16636b9ed2cd87f17e9
     lines: 14-79
   - path: packages/core/src/drizzle/make/makeInMemorySQLite3/makeInMemorySQLite3.ts
-    sha: 879d97c7a03672b6d6bf04e4be3f40230ae0e655
-    lines: 55-245
+    sha: dffce8b9f27ed1e299b6bede06a1557fccf6f968
+    lines: 52-200
   - path: packages/core/src/drizzle/definition/bindDatabaseDefinition.ts
     sha: 1823f20ab3aebe740e242d3e62d79acfa58927fa
     lines: 1-90
@@ -75,11 +75,11 @@ sources:
     sha: 4e39ced36bbbe8e364c15f4a81f7680ba8483857
     lines: 207-326
   - path: packages/core/src/contracts/applyOperationTx.ts
-    sha: 887e34150e3cf5b216dfde13251bf7e852a1bafb
-    lines: 232-245
+    sha: 5f20483e89342fbbc8f597d38cd5ae056cf5f375
+    lines: 228-242
   - path: packages/core/src/models/reads/predicateDependencies.ts
-    sha: 986a4df98b905b3ec4daae03df9ac263057bc084
-    lines: 64-96
+    sha: c21b65ae86789a31be89395ddc550c9b65b3929e
+    lines: 77-109
   - path: packages/live-query/src/makeLiveQuery.ts
     sha: c2f95dc83ee8f08d2929393ba0dae3db1c0f86dc
     lines: 102-112
@@ -136,7 +136,7 @@ sequenceDiagram
    - [`SqliteSession.ts:122-129`](../../packages/core/src/drizzle/SqliteSession.ts#L122-L129) — commits after callback completion and rolls back thrown failures.
 9. Publish committed table and row changes after statement and outer transaction completion.
    - [`SqliteSession.ts:119-132`](../../packages/core/src/drizzle/SqliteSession.ts#L119-L132) — supplies row changes only after a successful commit.
-   - [`makeCommitObservation.ts:8-29`](../../packages/core/src/drizzle/makeCommitObservation.ts#L8-L29) — waits for zero transaction/execution depth and isolates observer failure.
+   - [`makeCommitObservation.ts:9-32`](../../packages/core/src/drizzle/makeCommitObservation.ts#L9-L32) — waits for zero transaction/execution depth and isolates observer failure.
 10. Return a value after successful commitment or propagate every captured execution reason after rollback.
     - [`makeTx.ts:97-125`](../../packages/core/src/drizzle/make/makeTx.ts#L97-L125) — recognizes only its exact rollback sentinel, records SQL failure with captured execution Cause, or returns/fails from the complete Exit.
 
@@ -184,10 +184,10 @@ the read and write have row detail. An unchanged [full Node install](./browser/S
 therefore adds no reread. On Durable Object SQLite, `makeTx` publishes
 the committed changes directly to local [access checks](./server/SelectedViews.md#protected-aggregate-access).
 
-- [`applyOperationTx.ts:232-245`](../../packages/core/src/contracts/applyOperationTx.ts#L232-L245) — keeps both row values for an update.
+- [`applyOperationTx.ts:228-242`](../../packages/core/src/contracts/applyOperationTx.ts#L228-L242) — keeps both row values for an update.
 - [`SqliteSession.ts:181-192`](../../packages/core/src/drizzle/SqliteSession.ts#L181-L192) — merges the savepoint changes only after a successful release.
 - [`makeTx.ts:65-93`](../../packages/core/src/drizzle/make/makeTx.ts#L65-L93) — publishes the observed changes after the native transaction returns.
-- [`predicateDependencies.ts:64-96`](../../packages/core/src/models/reads/predicateDependencies.ts#L64-L96) — widens relation and unsupported reads and matches changes against either row.
+- [`predicateDependencies.ts:77-109`](../../packages/core/src/models/reads/predicateDependencies.ts#L77-L109) — widens relation and unsupported reads and matches changes against either row.
 - [`makeLiveQuery.ts:102-112`](../../packages/live-query/src/makeLiveQuery.ts#L102-L112) — reruns once for a matching commit and skips redundant table notifications.
 
 ## Savepoints, cancellation and error ownership
@@ -195,7 +195,7 @@ the committed changes directly to local [access checks](./server/SelectedViews.m
 `withSavepoint` uses the same synchronous Exit/fence discipline inside an existing transaction. Domain policies recognize a single expected refusal only after rollback; composite Causes, cleanup defects and independent interruptions remain intact. The runner filters only interruption it induced itself. SQL begin/savepoint/commit/release/rollback failure belongs to the owning transaction error. A rollback failure remains primary and records the original execution Cause in diagnostics.
 
 - [`withSavepoint.ts:35-80`](../../packages/core/src/drizzle/withSavepoint.ts#L35-L80) — fences suspended execution, retains the full Exit across successful rollback and reports SQL failure separately.
-- [`fenceTransaction.ts:24-70`](../../packages/core/src/drizzle/fenceTransaction.ts#L24-L70) — wraps transaction methods and prebuilt query builders, rejecting use after close.
+- [`fenceTransaction.ts:25-91`](../../packages/core/src/drizzle/fenceTransaction.ts#L25-L91) — wraps transaction methods and prebuilt query builders, rejecting use after close.
 - [`replayOptimisticCommandTx.ts:59-79`](../../packages/core/src/sessionExecution/replayOptimisticCommandTx.ts#L59-L77) — returns null only for a sole recognized refusal after savepoint completion; other reasons propagate.
 
 An already uninterruptible asynchronous release can finish later, but the fenced handle cannot issue SQL after commit or rollback. Returned data and the parent database retain their normal lifetimes.
@@ -208,8 +208,8 @@ One statement engine normalizes supported parameters, copies byte buffers, prepa
 
 SQLite authorizer `SQLITE_READ` callbacks record physical dependencies during preparation and automatic repreparation, including joins, subqueries, views and empty results. A query with no table reads watches no tables. Update/commit hooks record names and commit state; they do not run queries or publish SQL statements. Savepoint rollback restores earlier pending change sets and drops later ones. Isolated observers run after stepping/finalization and settled outer SQL; reentrant observer writes form later batches. Restore callers publish restored table names only after the live connection is ready.
 
-- [`makeInMemorySQLite3.ts:55-86`](../../packages/core/src/drizzle/make/makeInMemorySQLite3/makeInMemorySQLite3.ts#L55-L86) — tracks read tables, savepoints and committed write sets in the browser-compatible adapter.
-- [`makeInMemorySQLite3.ts:184-245`](../../packages/core/src/drizzle/make/makeInMemorySQLite3/makeInMemorySQLite3.ts#L184-L245) — records update/commit hooks and flushes isolated observer batches after autocommit resumes.
+- [`makeInMemorySQLite3.ts:52-115`](../../packages/core/src/drizzle/make/makeInMemorySQLite3/makeInMemorySQLite3.ts#L52-L115) — tracks read tables, savepoints and committed write sets in the browser-compatible adapter.
+- [`makeInMemorySQLite3.ts:174-200`](../../packages/core/src/drizzle/make/makeInMemorySQLite3/makeInMemorySQLite3.ts#L174-L200) — records update/commit hooks and flushes isolated observer batches after autocommit resumes.
 
 ## Fixed schema and declarative selections
 

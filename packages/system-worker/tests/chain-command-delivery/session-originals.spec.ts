@@ -78,6 +78,8 @@ function rpcSuccess<A>(success: A) {
   };
 }
 
+// 1. Block on an outage. 2. Recover a lost reply. 3. Deny the next original.
+// 4. Replay both outcomes on another release.
 it.effect(
   'retries originals in order and skips access checks during committed recovery and replay',
   () =>
@@ -85,7 +87,6 @@ it.effect(
       const chain = yield* makeProvisionedInMemorySqljsDb({
         dbConfig: aggregateChainDbConfig,
       });
-      const { commandProgress } = aggregateChainDbConfig.schema;
       const key = {
         systemId: 'sys_test',
         aggregateName: 'account',
@@ -93,7 +94,7 @@ it.effect(
         aggregateId: 'acc_test',
       };
       chain
-        .insert(commandProgress)
+        .insert(aggregateChainDbConfig.schema.commandProgress)
         .values({
           singleton: 1,
           aggregateName: key.aggregateName,
@@ -164,15 +165,20 @@ it.effect(
           readDeliverableAggregateCommand(chain)!,
           key,
         );
+      // 1. A failed check leaves the first original pending.
       check.mockReturnValueOnce(
         Effect.fail(makeZerospinError('session-grant-unavailable')),
       );
       const command = pending();
       expect(command).toEqual({ ...earlier, outcome: null });
       const attempt = finalizeCommand({ ...props, command });
-      expect(yield* Effect.result(attempt)).toMatchObject({
+      expect(yield* Effect.exit(attempt)).toMatchObject({
         _tag: 'Failure',
-        failure: { code: 'session-access-unavailable' },
+        cause: {
+          reasons: [
+            { _tag: 'Fail', error: { code: 'session-access-unavailable' } },
+          ],
+        },
       });
       expect(replayThrough).toHaveBeenCalledBefore(check);
       expect(check).toHaveBeenCalledExactlyOnceWith(
@@ -188,7 +194,7 @@ it.effect(
       const history = readReplayPage(chain, { afterIndex: 0 }, key);
       expect(yield* history).toEqual({ rows: [], lastIndex: 0 });
 
-      // Retry, then lose the committed reply before AggregateChain stores the outcome.
+      // 2. Lose the committed reply before AggregateChain stores the outcome.
       const committed = yield* attempt;
       expect(committed.outcome.result._tag).toBe('Success');
       expect(applyOriginalSessionAccess).toHaveBeenCalledWith({
@@ -205,7 +211,7 @@ it.effect(
       expect(program).toHaveBeenCalledTimes(1);
       recordOriginalCommandOutcomeTx(chain, [1], [recovered], key);
 
-      // AggregateChain rechecks the Node's grant even when the local decision is cached.
+      // 3. AggregateChain rechecks the Node's grant despite the local cache.
       const denied = yield* finalizeCommand({ ...props, command: pending() });
       expect(denied).toMatchObject({
         operations: [],
@@ -222,6 +228,7 @@ it.effect(
       expect(check).toHaveBeenCalledTimes(2);
       expect(replayThrough.mock.calls).toEqual([[0], [0], [1]]);
 
+      // 4. Replay respects the recorded denial without a fresh check.
       const { rows } = yield* history;
       expect(rows.map(({ row }) => row)).toEqual([
         { ...earlier, outcome: committed.outcome },

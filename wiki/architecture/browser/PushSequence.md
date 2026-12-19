@@ -12,8 +12,8 @@ sources:
     sha: cb6bf3282c20573a88c93726de0c1436bda81f5f
     lines: 53-105
   - path: packages/core/src/AggregateNode/AggregateNode.ts
-    sha: f941051d8aad26e90e56bc2bb9ac0182bfbdb9fc
-    lines: 147-939
+    sha: e53cad69283df682987ea9c0d462383fe93f2930
+    lines: 195-1486
   - path: packages/core/src/ServiceNode/ServiceNode.ts
     sha: 39f194ab259ddab8e3af6ec4e77676916f833aeb
     lines: 143-787
@@ -42,11 +42,11 @@ sources:
     sha: 28318d528a1a6e8fd645c7cc13d148927f9c251f
     lines: 31-77
   - path: packages/core/src/aggregateSession/installAggregateNodeView.ts
-    sha: 784733a9ee963f5bf2e655b02bb772efff06f681
-    lines: 60-215
+    sha: a372e022645811cbeb9a17c29555ea0b97a52dd8
+    lines: 66-247
   - path: packages/core/src/serviceSession/installServiceNodeView.ts
-    sha: 55ec547330cf4425c61bdd4b4409d30c8e664c6c
-    lines: 51-201
+    sha: f794eb6511567508aaba8ae3fba66139a76c16d6
+    lines: 64-240
   - path: packages/core/src/aggregateSession/replayLocalAggregateCommandsTx.ts
     sha: 77ea5aeb804b63a8b012754c60cc1188d2058774
     lines: 39-84
@@ -90,16 +90,16 @@ sequenceDiagram
    - [`acceptAggregateOriginalTx.ts:56-117`](../../../packages/core/src/AggregateNode/acceptAggregateOriginalTx.ts#L56-L117) — compares reconstructed immutable input before checking availability, identity, release membership and new positions.
    - [`acceptServiceOriginalTx.ts:53-105`](../../../packages/core/src/ServiceNode/acceptServiceOriginalTx.ts#L53-L105) — performs the Service retry and exact-bound-contract checks.
 2. Return Session-correlated Node allocation coordinates and wake publication even on an exact retry.
-   - [`AggregateNode.ts:533-555`](../../../packages/core/src/AggregateNode/AggregateNode.ts#L533-L555) — publishes after the gated retention transaction and returns its minimal coordinates.
+   - [`AggregateNode.ts:772-801`](../../../packages/core/src/AggregateNode/AggregateNode.ts#L772-L801) — publishes after the gated retention transaction and returns its minimal coordinates.
    - [`ServiceNode.ts:476-495`](../../../packages/core/src/ServiceNode/ServiceNode.ts#L476-L495) — retains and publishes through the corresponding Service gate.
 3. Enrich the existing local row without removing its overlay.
    - [`makeAggregateReplicaReceiver.ts:87-110`](../../../packages/browser/src/sessionReplica/makeAggregateReplicaReceiver.ts#L87-L110) — records nullable original coordinates without replacing resources or inverses.
    - [`makeServiceReplicaReceiver.ts:105-140`](../../../packages/browser/src/sessionReplica/makeServiceReplicaReceiver.ts#L105-L140) — records Service original retention against the current attachment.
 4. Sample the attachment's current interests inside the Node SQL gate.
-   - [`AggregateNode.ts:517-530`](../../../packages/core/src/AggregateNode/AggregateNode.ts#L517-L530) — registers a capture closure that reads current requests inside the Node transaction.
+   - [`AggregateNode.ts:757-770`](../../../packages/core/src/AggregateNode/AggregateNode.ts#L757-L770) — registers a capture closure that reads current requests inside the Node transaction.
    - [`ServiceNode.ts:460-473`](../../../packages/core/src/ServiceNode/ServiceNode.ts#L460-L473) — binds Service capture to the same gated boundary.
 5. Return one coherent optimistic graph and its exact coverage.
-   - [`AggregateNode.ts:321-353`](../../../packages/core/src/AggregateNode/AggregateNode.ts#L321-L353) — captures metadata, Node maxima, private progress, resources and command coverage together.
+   - [`AggregateNode.ts:497-543`](../../../packages/core/src/AggregateNode/AggregateNode.ts#L497-L543) — captures metadata, Node maxima, private progress, resources and command coverage together.
    - [`ServiceNode.ts:273-305`](../../../packages/core/src/ServiceNode/ServiceNode.ts#L273-L305) — captures the Service graph with `serviceIndex` and its Node prefix.
 6. Deliver outside SQLite, then acknowledge the installed view.
    - [`makeNodeSubscriptions.ts:39-65`](../../../packages/core/src/Node/makeNodeSubscriptions.ts#L39-L65) — completes capture before invoking `sink.view`, with retirement and publication-epoch fences.
@@ -119,7 +119,7 @@ AggregateNode and ServiceNode retain authoritative model rows, immutable origina
 
 The memory-only optimistic graph combines the authoritative baseline with unresolved Node originals in `nodeIndex` order. Its cache key includes Node generation, captured prefix and authoritative checkpoint. Replay uses original staging time and preserves operation order; an expected refusal contributes no speculative changes while its original remains pending. A defect withholds the derived view without undoing a previously committed authoritative final. Restart reconstructs from durable input.
 
-- [`AggregateNode.ts:465-513`](../../../packages/core/src/AggregateNode/AggregateNode.ts#L465-L513) — reads unresolved originals, caches projected resources and records projection failure separately.
+- [`AggregateNode.ts:676-754`](../../../packages/core/src/AggregateNode/AggregateNode.ts#L676-L754) — reads unresolved originals, caches projected resources and records projection failure separately.
 - [`ServiceNode.ts:412-456`](../../../packages/core/src/ServiceNode/ServiceNode.ts#L412-L456) — constructs the Service projection from retained originals and `serviceIndex`/hash.
 - [`replayOptimisticCommandTx.ts:31-79`](../../../packages/core/src/sessionExecution/replayOptimisticCommandTx.ts#L31-L77) — validates result/operations inside a savepoint and recognizes only specific expected refusals after rollback.
 
@@ -132,10 +132,10 @@ Both installers own one synchronous transaction. Aggregate installation addition
 3. Enrich existing own command rows with Node coordinates and compact final resolutions, preserving original payload and `stagingOutcome: { result, completedAt }`; replace the captured metadata.
 4. Replay unresolved own originals with no Node position or a position beyond `afterNodeIndex`, in `sessionIndex` order, rebuilding only their current inverses. Covered input is already in the captured graph and is not replayed locally.
 
-- [`installAggregateNodeView.ts:60-161`](../../../packages/core/src/aggregateSession/installAggregateNodeView.ts#L60-L161) — validates Aggregate identity, singleton session ID, monotonic checkpoints, exact coverage and compact resolutions before replacement.
-- [`installAggregateNodeView.ts:162-215`](../../../packages/core/src/aggregateSession/installAggregateNodeView.ts#L162-L215) — validates resources, replaces graph/inverses, enriches existing rows, writes metadata and replays uncovered input atomically.
-- [`installServiceNodeView.ts:51-149`](../../../packages/core/src/serviceSession/installServiceNodeView.ts#L51-L149) — validates the Service definition, `serviceIndex`/hash, Node coverage and compact resolutions.
-- [`installServiceNodeView.ts:150-201`](../../../packages/core/src/serviceSession/installServiceNodeView.ts#L150-L201) — replaces the Service graph, updates existing own rows and metadata, then runs local replay.
+- [`installAggregateNodeView.ts:66-195`](../../../packages/core/src/aggregateSession/installAggregateNodeView.ts#L66-L195) — validates Aggregate identity, singleton session ID, monotonic checkpoints, exact coverage and compact resolutions before replacement.
+- [`installAggregateNodeView.ts:196-247`](../../../packages/core/src/aggregateSession/installAggregateNodeView.ts#L196-L247) — validates resources, replaces graph/inverses, enriches existing rows, writes metadata and replays uncovered input atomically.
+- [`installServiceNodeView.ts:64-190`](../../../packages/core/src/serviceSession/installServiceNodeView.ts#L64-L190) — validates the Service definition, `serviceIndex`/hash, Node coverage and compact resolutions.
+- [`installServiceNodeView.ts:191-240`](../../../packages/core/src/serviceSession/installServiceNodeView.ts#L191-L240) — replaces the Service graph, updates existing own rows and metadata, then runs local replay.
 - [`replayLocalAggregateCommandsTx.ts:39-84`](../../../packages/core/src/aggregateSession/replayLocalAggregateCommandsTx.ts#L39-L84) — selects uncovered unresolved Aggregate originals in local order and preserves `completedAt`.
 - [`replayLocalServiceCommandsTx.ts:36-81`](../../../packages/core/src/serviceSession/replayLocalServiceCommandsTx.ts#L36-L81) — applies the same coverage predicate with Service claims and contracts.
 
@@ -150,18 +150,18 @@ A compact same-ID final position resolves the local command even with an empty s
 
 A lost retention reply recovers by comparing the full original plus any known Node coordinates. A conflicting original or missing known original fails before replacement; coalescing retains unresolved attachment interests. No shared pending commands or final deltas are imported into a replica's own command table.
 
-- [`AggregateNode.ts:378-455`](../../../packages/core/src/AggregateNode/AggregateNode.ts#L378-L455) — checks complete recovery input and known coordinates before returning owned coverage and optional same-ID resolution.
+- [`AggregateNode.ts:565-660`](../../../packages/core/src/AggregateNode/AggregateNode.ts#L565-L660) — checks complete recovery input and known coordinates before returning owned coverage and optional same-ID resolution.
 - [`ServiceNode.ts:330-402`](../../../packages/core/src/ServiceNode/ServiceNode.ts#L330-L402) — validates Service ownership, original equality and matching final evidence.
 
 Explicit connection retry only clears eligible closed/timed-out transport state after the old attempt stops and drains. It preserves Node identity, retained history, resources and checkpoint. Persistence, projection, authentication, sign-out, admission and checkpoint failures remain blocked.
 
-- [`AggregateNode.ts:909-939`](../../../packages/core/src/AggregateNode/AggregateNode.ts#L909-L939) — permits only classified transport failures with usable local state.
+- [`AggregateNode.ts:1456-1486`](../../../packages/core/src/AggregateNode/AggregateNode.ts#L1456-L1486) — permits only classified transport failures with usable local state.
 - [`ServiceNode.ts:757-787`](../../../packages/core/src/ServiceNode/ServiceNode.ts#L757-L787) — rechecks the corresponding Service transport retry conditions.
 
 Existing authorized replacement pauses publication and obtains each live attachment's acknowledgement outside SQL before replacing durable state and rotating Node identity. Unsupported or unresponsive attachments prevent deletion. Close prevents new SQL, retires remote waits, drains local publication and admitted SQL, and closes derived resources before the storage owner releases its namespace.
 
 - [`makeNodeSubscriptions.ts:100-163`](../../../packages/core/src/Node/makeNodeSubscriptions.ts#L100-L163) — fences publication during reset and requires each active attachment's bounded reset acknowledgement.
-- [`AggregateNode.ts:147-164`](../../../packages/core/src/AggregateNode/AggregateNode.ts#L147-L164) — fences and drains Aggregate work before closing optimism.
+- [`AggregateNode.ts:195-211`](../../../packages/core/src/AggregateNode/AggregateNode.ts#L195-L211) — fences and drains Aggregate work before closing optimism.
 - [`ServiceNode.ts:143-160`](../../../packages/core/src/ServiceNode/ServiceNode.ts#L143-L160) — preserves the Service close ordering.
 
 [SessionWebSocket](./SessionWebSocket.md) owns authoritative incoming replay for Actor connections. [SelectedViews](../server/SelectedViews.md) owns selected publication; [AgentExecution](../server/AgentExecution.md) owns automatic Agent commands. This documentation migration does not establish the runtime acceptance recorded separately by Plans 234 and 236.

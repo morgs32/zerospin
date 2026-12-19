@@ -2,6 +2,7 @@ import { expect, it } from '@effect/vitest';
 import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
 import { bindAggregateApiReads } from '@zerospin/core/contracts/aggregateApiDependencies';
 import { makeProvisionedInMemorySqljsDb } from '@zerospin/core/drizzle/make/makeProvisionedInMemorySqljsDb/makeProvisionedInMemorySqljsDb';
+import { makeZerospinError } from '@zerospin/error';
 import { emptyTelemetryBatch } from '@zerospin/logger';
 import { makeReleaseApi } from '@zerospin/owner-release-worker/makeReleaseApi';
 import { env } from 'cloudflare:workers';
@@ -97,7 +98,7 @@ it('rejects a different caller, Actor, alias or release before opening a provide
 });
 
 // 1. Bind locally and read the initial grant. 2. Finalize only revocation.
-// 3. Contrast ordinary and finalized reads. 4. Withhold the result on outage.
+// 3. Contrast ordinary and finalized reads. 4. Distinguish refusal from outage.
 it.effect(
   'pins each named read through finalized replay and never runs pending work',
   () =>
@@ -110,8 +111,7 @@ it.effect(
         ...provider,
         aggregateId: 'team',
       };
-      const { commandProgress, commands } = aggregateChainDbConfig.schema;
-      db.insert(commandProgress)
+      db.insert(aggregateChainDbConfig.schema.commandProgress)
         .values({
           singleton: 1,
           aggregateName: key.aggregateName,
@@ -140,8 +140,13 @@ it.effect(
           getRepo: () => Effect.die('unexpected compaction'),
         }),
       );
+      const refusal = makeZerospinError('membership-read-refused');
       const accessSince = vi.fn((userId: string) =>
-        Effect.succeed(userId === 'bob' && cursor === 0 ? new Date(42) : null),
+        userId === 'refused'
+          ? Effect.fail(refusal)
+          : Effect.succeed(
+              userId === 'bob' && cursor === 0 ? new Date(42) : null,
+            ),
       );
       const organization = makeAggregateRelease(
         { name: 'organization' },
@@ -232,18 +237,45 @@ it.effect(
         Object.assign(env, { INSTANCE_ROUTER: instanceRouter });
       }
       expect(cursor).toBe(1);
-      expect(db.select().from(commands).all()).toContainEqual(
+      expect(
+        db.select().from(aggregateChainDbConfig.schema.commands).all(),
+      ).toContainEqual(
         expect.objectContaining({ id: regrant!.id, outcome: null }),
       );
 
-      // 4. A failed catch-up must release the pin without evaluating the method.
+      // 4. A returned refusal and a rejected call can carry the same Error.
+      const refused = api.directory!('team').accessSince!({
+        userId: 'refused',
+      });
+      expect(yield* Effect.exit(refused)).toMatchObject({
+        _tag: 'Failure',
+        cause: { reasons: [{ _tag: 'Fail', error: { code: refusal.code } }] },
+      });
+      router.mockRejectedValueOnce(refusal);
+      expect(yield* Effect.exit(read)).toMatchObject({
+        _tag: 'Failure',
+        cause: {
+          reasons: [
+            { _tag: 'Fail', error: { code: 'aggregate-api-read-failed' } },
+          ],
+        },
+      });
+
+      // A failed catch-up must release the pin without evaluating the method.
       available = false;
-      expect((yield* Effect.flip(read)).code).toBe('aggregate-api-read-failed');
-      expect(accessSince).toHaveBeenCalledTimes(3);
+      expect(yield* Effect.exit(read)).toMatchObject({
+        _tag: 'Failure',
+        cause: {
+          reasons: [
+            { _tag: 'Fail', error: { code: 'aggregate-api-read-failed' } },
+          ],
+        },
+      });
+      expect(accessSince).toHaveBeenCalledTimes(4);
       expect(getReleaseApi).toHaveBeenLastCalledWith(
         ['accessSince'],
         'finalized',
       );
-      expect(releaseReleaseUse).toHaveBeenCalledTimes(4);
+      expect(releaseReleaseUse).toHaveBeenCalledTimes(5);
     }),
 );

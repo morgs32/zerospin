@@ -126,7 +126,7 @@ export async function replaceGrant(development: boolean) {
 }
 
 export async function deniedAccess(
-  phase: 'credentials' | 'socket' | 'replay' | 'interrupted',
+  phase: 'credentials' | 'socket' | 'replay' | 'interrupted' | 'recovery',
 ) {
   const runId = crypto.randomUUID();
   const prepared = await prepare(
@@ -177,14 +177,38 @@ export async function deniedAccess(
       ? () => Effect.fail(makeZerospinError('session-access-revoked'))
       : undefined,
   );
+  const observer = observeHostRecovery(request.apiUrl);
   try {
     await denied.initialize().catch(() => undefined);
+    if (phase === 'recovery') {
+      // A retry encounters a checkpoint conflict. The grant changes during repair.
+      if (denied.store.getState().status !== 'ready') {
+        throw new Error('Expected a live grant');
+      }
+      const channel = new BroadcastChannel(
+        'zerospin-plan283:' + new URL(request.apiUrl).hostname,
+      );
+      channel.postMessage({ type: 'drop-socket', worker: false });
+      channel.close();
+      await observer.waitFor(() =>
+        observer.events.some(event => event.type === 'access-unavailable'),
+      );
+      if (!(await retained()) || (await offline()).grantId !== 'thursday') {
+        throw new Error('A temporary outage retired the existing grant');
+      }
+      await observer.waitFor(() => observer.events.at(-1)?.type === 'ticket');
+      const deadline = performance.now() + 3000;
+      while ((await retained()) && performance.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+    }
     return {
       failure: denied.store.getState().failure?.code,
       offline: await offline(),
       retained: await retained(),
     };
   } finally {
+    observer.close();
     await denied.dispose();
   }
 }

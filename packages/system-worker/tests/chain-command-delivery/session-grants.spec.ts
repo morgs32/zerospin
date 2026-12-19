@@ -13,8 +13,6 @@ import { registerAggregateNodeTx } from '../../src/AggregateChain/registerAggreg
 
 vi.mock('cloudflare:workers', () => ({ env: {} }));
 
-const { commandProgress, sessionGrants, nodeProducers } =
-  aggregateChainDbConfig.schema;
 const key = {
   systemId: 'system',
   aggregateName: 'organization',
@@ -32,7 +30,7 @@ const provisionChain = Effect.gen(function* () {
   const db = yield* makeProvisionedInMemorySqljsDb({
     dbConfig: aggregateChainDbConfig,
   });
-  db.insert(commandProgress)
+  db.insert(aggregateChainDbConfig.schema.commandProgress)
     .values({
       singleton: 1,
       aggregateName: key.aggregateName,
@@ -44,11 +42,13 @@ const provisionChain = Effect.gen(function* () {
   return db;
 });
 
+// 1. Establish a grant. 2. Resolve overlapping opens. 3. Replace and revoke.
 it.effect(
   'only an authorized open establishes the shared grant at the finalized prefix',
   () =>
     Effect.gen(function* () {
       const db = yield* provisionChain;
+      // 1. Only a fresh, allowed open can create the grant.
       expect(
         yield* applySessionAccessTx(db, { ...open, freshOpen: false }),
       ).toBeNull();
@@ -69,8 +69,10 @@ it.effect(
         expectedGrantId: seed!.grantId,
         freshOpen: false,
       };
-      db.update(commandProgress).set({ finalizedThroughIndex: 5 }).run();
-      // Two first opens observed no grant before either access check returned.
+      db.update(aggregateChainDbConfig.schema.commandProgress)
+        .set({ finalizedThroughIndex: 5 })
+        .run();
+      // 2. Both opens observed no grant before either check returned.
       expect(
         yield* applySessionAccessTx(db, {
           ...open,
@@ -84,15 +86,20 @@ it.effect(
         }),
       ).toEqual(seed);
       expect(
-        yield* Effect.result(
+        yield* Effect.exit(
           applySessionAccessTx(db, { ...check, accessSince: undefined }),
         ),
       ).toMatchObject({
         _tag: 'Failure',
-        failure: { code: 'session-grant-unavailable' },
+        cause: {
+          reasons: [
+            { _tag: 'Fail', error: { code: 'session-grant-unavailable' } },
+          ],
+        },
       });
       expect(yield* readCurrentSessionGrant({ db, ...carol })).toEqual(seed);
 
+      // 3. Only the current grant can be revoked.
       const fresh = yield* applySessionAccessTx(db, {
         ...check,
         freshOpen: true,
@@ -117,15 +124,19 @@ it.effect(
           accessSince: null,
         }),
       ).toBeNull();
-      expect(db.select().from(sessionGrants).all()).toEqual([bob]);
+      expect(
+        db.select().from(aggregateChainDbConfig.schema.sessionGrants).all(),
+      ).toEqual([bob]);
     }),
 );
 
+// 1. Bind both releases. 2. Replace the grant. 3. Refuse stale Nodes.
 it.effect(
   'a replaced grant cannot register or admit from an old Node on either release',
   () =>
     Effect.gen(function* () {
       const db = yield* provisionChain;
+      // 1. Register two Nodes under one grant.
       const seed = yield* applySessionAccessTx(db, open);
       const grantId = seed!.grantId;
       const binding = {
@@ -140,6 +151,7 @@ it.effect(
       const second = { ...binding, nodeId: 'node_second', aggregateVersion: 2 };
       yield* registerAggregateNodeTx(db, { ...second, grantId, create: true });
 
+      // 2. Change the access period without moving the finalized position.
       const changed = {
         ...open,
         expectedGrantId: grantId,
@@ -155,14 +167,20 @@ it.effect(
       });
       expect(fresh?.grantId).not.toBe(grantId);
       expect(fresh?.startedAt).toBe(seed!.startedAt);
+      // 3. Neither grant can authorize an old Node after replacement.
+      const revoked = {
+        _tag: 'Failure',
+        cause: {
+          reasons: [
+            { _tag: 'Fail', error: { code: 'session-access-revoked' } },
+          ],
+        },
+      };
       expect(
-        yield* Effect.result(
+        yield* Effect.exit(
           registerAggregateNodeTx(db, { ...second, grantId, create: false }),
         ),
-      ).toMatchObject({
-        _tag: 'Failure',
-        failure: { code: 'session-access-revoked' },
-      });
+      ).toMatchObject(revoked);
 
       const command = {
         ...binding,
@@ -176,22 +194,22 @@ it.effect(
       };
       for (const presented of [grantId, fresh!.grantId]) {
         expect(
-          yield* Effect.result(
+          yield* Effect.exit(
             admitFromAggregateNodeTx(db, {
               key,
               grantId: presented,
               entries: [{ command, registered: undefined }],
             }),
           ),
-        ).toMatchObject({
-          _tag: 'Failure',
-          failure: { code: 'session-access-revoked' },
-        });
+        ).toMatchObject(revoked);
       }
       expect(
-        db.select().from(commandProgress).get()?.admittedThroughIndex,
+        db.select().from(aggregateChainDbConfig.schema.commandProgress).get()
+          ?.admittedThroughIndex,
       ).toBe(7);
-      expect(db.select().from(nodeProducers).all()).toMatchObject([
+      expect(
+        db.select().from(aggregateChainDbConfig.schema.nodeProducers).all(),
+      ).toMatchObject([
         { grantId, lastPushIndex: 0, lastCommandId: null },
         { grantId, lastPushIndex: 0, lastCommandId: null },
       ]);

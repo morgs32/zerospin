@@ -130,6 +130,8 @@ async function connectActorSocket(
   return { socket, frames, closed };
 }
 
+// 1. Open both Mailbox releases. 2. Revoke in the Organization. 3. Replace a grant
+// during a check. 4. Refuse the old Node. 5. Reject malformed RPCs. 6. Retry in order.
 systemTest(
   'checks a separate Organization before releasing Mailbox data and executing admitted commands',
   async () => {
@@ -188,8 +190,7 @@ systemTest(
     });
     expect(initialized.result).toMatchObject(allowed);
 
-    // Leave original delivery under test control and let the provider's pinned
-    // release fall behind the second release until a protected read catches up.
+    // 1. Hold background delivery so both releases open before provider catch-up.
     for (const chain of [organization, mailbox]) {
       await runInDurableObject(chain, instance => {
         vi.spyOn(instance, 'onAlarm').mockResolvedValue(undefined);
@@ -296,6 +297,7 @@ systemTest(
     await expect
       .poll(() => live.frames.at(-1), { timeout: 5000 })
       .toMatchObject({ type: 'commands', commands: [{ aggregateIndex: 2 }] });
+    // 2. The protected replay must catch up through the revocation.
     const removal = {
       ...access,
       aggregateVersion: 2,
@@ -333,8 +335,7 @@ systemTest(
     });
     expect(await grant()).toBeUndefined();
     expect(await progress()).toMatchObject({ finalizedThroughIndex: 2 });
-    // The first regrant begins at the new Mailbox floor. A second regrant
-    // changes only the Organization, while an old answer is in flight.
+    // 3. Regrant twice at one Mailbox floor while the old answer is in flight.
     const restored = {
       ...access,
       aggregateVersion: 2,
@@ -430,6 +431,7 @@ systemTest(
       admittedThroughIndex: 3,
       finalizedThroughIndex: 2,
     });
+    // 4. The old ticket, Node and admitted original cannot use the new grant.
     const spent = await systemRepo.fetch(
       new Request(
         `https://tickets.example/ws-aggregate-session-commands?ticket=${prior.success.ticket}`,
@@ -491,11 +493,40 @@ systemTest(
     const consumer = await Effect.runPromise(
       getAggregateVersionRepo({ key: { systemId, ...mailboxKey } }),
     );
+    // 5. Invalid RPC inputs must leave the current grant intact.
+    const actorSubject = { actorName: actor.name, userId: member.userId };
+    expect(
+      (
+        await mailbox.getSessionGrant({
+          ...actorSubject,
+          aggregateVersion: 0,
+          freshOpen: true,
+        })
+      ).result,
+    ).toMatchObject({ failure: { code: 'session-grant-request-invalid' } });
+    expect(
+      (
+        await mailbox.applyOriginalSessionAccess({
+          ...actorSubject,
+          nodeId: node.nodeId,
+          // @ts-expect-error A timestamp on the wire must be a Date.
+          accessSince: 3000,
+        })
+      ).result,
+    ).toMatchObject({ failure: { code: 'session-original-access-invalid' } });
+    expect(
+      (await consumer.checkSessionAccess({ ...actorSubject, userId: '' }))
+        .result,
+    ).toMatchObject({ failure: { code: 'session-access-subject-invalid' } });
+    await expect(async () => {
+      // @ts-expect-error An unknown read mode must never select ordinary reads.
+      await consumer.getReleaseApi(['values'], 'latest');
+    }).rejects.toThrow('SchemaError');
+    expect(await grant()).toMatchObject({ grantId, startedAt: 2 });
     using visible: Disposable & IReleaseApiMethods =
       await consumer.getReleaseApi(['values']);
     const messages = ['earlier'];
-    // Fail only the transport that supplies the pinned Organization replay prefix.
-    // Each recovery uses the real callback and the same admitted command.
+    // 6. Interrupt Organization replay and retry the same admitted command.
     let down = false;
     await runInDurableObject(organization, chain => {
       const queue = chain.replayCommandsFanout;
@@ -619,6 +650,7 @@ systemTest(
   45000,
 );
 
+// 1. Share one grant. 2. Admit a protected command. 3. Replace access before execution.
 systemTest(
   'an admitted Actor command cannot execute under a regrant in another release',
   async () => {
@@ -655,6 +687,7 @@ systemTest(
         db.select().from(schema.sessionGrants).all(),
       ),
     ).toEqual([]);
+    // 1. Both releases must open the same access period.
     const grants = [];
     for (const aggregateVersion of [1, 2] as const) {
       const actor =
@@ -690,6 +723,7 @@ systemTest(
     }
     const grantId = grants[0]!;
     expect(grants[1]).toBe(grantId);
+    // 2. Require a registered Node before admitting the command.
     const producer = {
       nodeId: 'node_carol',
       aggregateVersion: 2,
@@ -737,8 +771,7 @@ systemTest(
       (await chain.getAggregateCommand({ aggregateIndex: 2 })).result,
     ).toMatchObject({ success: { outcome: { result: { _tag: 'Success' } } } });
 
-    // Admit all three positions before delivery. The original command must be
-    // refused even though its addressed release can already see Carol again.
+    // 3. Execute removal and regrant before the old Node's next original.
     const admitted = await runInDurableObject(chain, ({ db }) =>
       db.transaction(tx => {
         Effect.runSync(

@@ -66,14 +66,14 @@ sources:
     sha: 70f6d52dd6b53613f78c8a916f29382c39b54b00
     lines: 26-120
   - path: packages/system-worker/src/aggregateSessionChain/onMessage/admitAggregateSessionCommand.ts
-    sha: 3388e74ac71fb817aa2c3f36589ebc0370d520fc
-    lines: 22-79
+    sha: 8c51ce7faaffe35e3ee199e84c1eedc9e2faeaa8
+    lines: 23-63
   - path: packages/system-worker/src/ServiceActorVersionChain/onMessage/admitServiceSocketCommand.ts
     sha: 30bb18dd1c38741503284b5224e57c4a8fc14c31
     lines: 19-88
   - path: packages/system-worker/src/aggregateSessionChain/onMessage/replayAggregateSocketCommands.ts
-    sha: 5e8662a1ba652339865040014c3af9771e3d3238
-    lines: 68-279
+    sha: a5fda5e789e056cd10406b7e6f1336622891a112
+    lines: 67-256
   - path: packages/system-worker/src/aggregateSessionChain/disposeConnection.ts
     sha: c3c3acd316d0ac02bf885e567ba4009d879b0691
     lines: 16-37
@@ -114,14 +114,14 @@ sources:
     sha: 6939656c554d86a135dd2b7f8b62e706b8b37f17
     lines: 1-33
   - path: packages/owner-release-worker/src/AggregateVersionRepo/AggregateVersionRepo.ts
-    sha: 57ed0e3083a4c171ed71dba5aa56210329d78504
-    lines: 1-601
+    sha: 6909c60fa0d8d2b4e5bb049377c6bafb02905a15
+    lines: 1-625
   - path: packages/system-worker/src/AggregateChain/getSessionGrant/getSessionGrant.ts
-    sha: d8142f11946ff7e2f891721ba78616890e18b1c7
-    lines: 1-56
+    sha: 1b9f5a7e6d3f11d50fe560a8c54487426f7a7e1e
+    lines: 1-63
   - path: packages/system-worker/src/AggregateChain/applySessionAccessTx.ts
-    sha: d2c32fedd6429f213d36c2ce79c157bb2aec19e6
-    lines: 1-133
+    sha: 91b03a359916bb8ea351393ea81914f5b8cee0d2
+    lines: 1-139
   - path: packages/owner-release-worker/src/AggregateVersionRepo/makeSessionAccessCheck.ts
     sha: e2f27372ecebbbd8399d9d653f548b5e5bbbb4f7
     lines: 40-86
@@ -129,8 +129,8 @@ sources:
     sha: e0396a14ab0657f5eb0896533eeffe3eac6009fe
     lines: 34-48
   - path: packages/system-worker/src/AggregateVersionRepo/readAggregateApi.ts
-    sha: 8f32de9b9384d63a564533b0797b3bcab7fc80a3
-    lines: 31-86
+    sha: 20a1b7ee83683a3123031c4eeb15549ef79dfc4b
+    lines: 33-112
   - path: packages/owner-release-worker/src/makeReleaseApi.ts
     sha: fe1972921379f9e990462406cd4d90b0447e3468
     lines: 34-52
@@ -307,7 +307,7 @@ through the finalized position captured for that read, then executes
 API reads can lag. These checks leave pending originals to normal execution.
 
 - [`aggregateApiDependencies.ts:34-48`](../../../packages/core/src/contracts/aggregateApiDependencies.ts#L34-L48) — suspends the read until the method Effect runs.
-- [`readAggregateApi.ts:31-86`](../../../packages/system-worker/src/AggregateVersionRepo/readAggregateApi.ts#L31-L86) — rejects a substituted release and opens the named read on the declared provider.
+- [`readAggregateApi.ts:33-112`](../../../packages/system-worker/src/AggregateVersionRepo/readAggregateApi.ts#L33-L112) — rejects a substituted release and opens the named read on the declared provider.
 - [`AggregateVersionRepo.getReleaseApi`](../../../packages/owner-release-worker/src/AggregateVersionRepo/AggregateVersionRepo.ts) — selects catch-up for the finalized read mode.
 - [`makeReleaseApi.ts:34-52`](../../../packages/owner-release-worker/src/makeReleaseApi.ts#L34-L52) — runs catch-up before the provider’s synchronous read transaction.
 
@@ -360,15 +360,15 @@ Retained selected history remains available to other entitled consumers.
 
 - [`handleFetch.ts:77-98`](../../../packages/system-worker/src/SystemRepo/handleFetch/handleFetch.ts#L77-L98) — refuses the spent ticket before forwarding on denial or unavailability.
 - [`AggregateSessionApi.getBrowserCommands`](../../../packages/system-worker/src/AggregateSessionApi/getBrowserCommands/getBrowserCommands.ts) — requires the protected producer and checks its requested index before returning a page.
-- [`replayAggregateSocketCommands.ts:68-95`](../../../packages/system-worker/src/aggregateSessionChain/onMessage/replayAggregateSocketCommands.ts#L68-L95) — verifies the resume binding without creating it.
-- [`replayAggregateSocketCommands.ts:205-235`](../../../packages/system-worker/src/aggregateSessionChain/onMessage/replayAggregateSocketCommands.ts#L205-L235) — rechecks access after page reads and before replay completion.
+- [`replayAggregateSocketCommands.ts:67-94`](../../../packages/system-worker/src/aggregateSessionChain/onMessage/replayAggregateSocketCommands.ts#L67-L94) — verifies the resume binding without creating it.
+- [`replayAggregateSocketCommands.ts:203-227`](../../../packages/system-worker/src/aggregateSessionChain/onMessage/replayAggregateSocketCommands.ts#L203-L227) — rechecks access after page reads and before replay completion.
 - [`AggregateSessionChain`](../../../packages/system-worker/src/aggregateSessionChain/AggregateSessionChain.ts) — checks grants after retaining the batch and closes revoked and unavailable connections with distinct reasons.
 
 Actor ingress validates the ID-less input, claims, session, Node/push tuple and selected ordinary contract version before AggregateChain or ServiceChain assigns the canonical ID on first admission. Public and private replay use independent cursors on retained history. Replay fetches immutable bounded pages asynchronously and revalidates retained authority after awaits. The final logical-head check, checkpoint/private completion and transition to live share one synchronous turn. Live delivery exposes private failure only to the exact entitled Actor/Node/session/full claims; another recipient receives null. A canonical matching command ID settles optimism even when the selected delta is empty or failure is null. The receiving Node workflow is [SessionWebSocket](../browser/SessionWebSocket.md).
 
-- [`admitAggregateSessionCommand.ts:23-79`](../../../packages/system-worker/src/aggregateSessionChain/onMessage/admitAggregateSessionCommand.ts#L23-L79) — checks the complete Actor command against the authenticated capability and validates returned admission before releasing its pending claim.
+- [`admitAggregateSessionCommand.ts:23-63`](../../../packages/system-worker/src/aggregateSessionChain/onMessage/admitAggregateSessionCommand.ts#L23-L63) — checks Actor identity and contract version, forwards the session grant when present and requires exactly one acknowledgement.
 - [`admitServiceSocketCommand.ts:19-88`](../../../packages/system-worker/src/ServiceActorVersionChain/onMessage/admitServiceSocketCommand.ts#L19-L88) — validates Service owner, selected contract, full claims and producer before unchanged admission.
-- [`replayAggregateSocketCommands.ts:248-290`](../../../packages/system-worker/src/aggregateSessionChain/onMessage/replayAggregateSocketCommands.ts#L248-L290) — checks retained authority and current logical head before replay-complete and live installation, without an intervening Archive await.
+- [`replayAggregateSocketCommands.ts:227-256`](../../../packages/system-worker/src/aggregateSessionChain/onMessage/replayAggregateSocketCommands.ts#L227-L256) — checks retained authority and current logical head before replay-complete and live installation, without an intervening Archive await.
 
 Socket failure follows retained-history commitment and cannot undo it. Disposal reclaims Actor capability rows even if close fails; Service disposal independently attempts fencing, notice, close and deletion. Activation completes socket enumeration before deleting only absent Actor rows in a transaction; enumeration failure deletes nothing, and surviving hibernated/replaying sockets keep capabilities. Cleanup never removes history.
 
