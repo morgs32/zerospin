@@ -137,16 +137,19 @@ jobs:
       - name: Prepare browser tests
         run: |
           echo "BUN_CHROME_PATH=$(command -v google-chrome)" >> "$GITHUB_ENV"
-          echo '127.0.0.1 devtools.zerospin.localhost list-system.zerospin.localhost tic-tac-toe.zerospin.localhost' | sudo tee -a /etc/hosts
+          echo '127.0.0.1 list-system.zerospin.localhost tic-tac-toe.zerospin.localhost' | sudo tee -a /etc/hosts
           pnpm exec portless proxy start --port 443 --https --wildcard
       - name: Build Storybooks and test their interactions
         env:
+          # Serve built files directly on the runner's loopback interface.
+          # Chromium rejects the temporary proxy certificate for Studio's service worker.
+          PORTLESS: '0'
           STORYBOOK_DISABLE_TELEMETRY: '1'
         run: pnpm exec nx run zerospin:test-storybooks --parallel=2 --outputStyle=stream
       - run: pnpm exec nx run zerospin:test --outputStyle=stream
 
   swift:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 30
     env:
       NX_NO_CLOUD: 'true'
@@ -166,12 +169,14 @@ jobs:
       - name: Build Zerospin for iOS Simulator
         run: |
           xcodebuild -project ios/Zerospin.xcodeproj -scheme Zerospin \
+            -derivedDataPath "$RUNNER_TEMP/Zerospin" \
             -destination 'generic/platform=iOS Simulator' \
             -configuration Debug CODE_SIGNING_ALLOWED=NO build
 
       - name: Build Tic-Tac-Toe and its UI tests for iOS Simulator
         run: |
           xcodebuild -project examples/tic-tac-toe/ios/TicTacToe.xcodeproj -scheme TicTacToe \
+            -derivedDataPath "$RUNNER_TEMP/TicTacToe" \
             -destination 'generic/platform=iOS Simulator' \
             -configuration Debug CODE_SIGNING_ALLOWED=NO build-for-testing
 

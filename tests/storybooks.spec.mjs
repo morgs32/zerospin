@@ -20,7 +20,7 @@ for (const directory of [
 async function runInteraction(directory, id) {
   await using server = Bun.serve({
     hostname: '127.0.0.1',
-    port: Number(process.env.PORT),
+    port: Number(process.env.PORT ?? 0),
     async fetch(request) {
       const file = Bun.file(directory + new URL(request.url).pathname);
       return (await file.exists())
@@ -36,7 +36,7 @@ async function runInteraction(directory, id) {
     },
   });
   using deadline = setTimeout(() => view.close(), 45_000);
-  const url = new URL('/iframe.html', process.env.PORTLESS_URL);
+  const url = new URL('/iframe.html', process.env.PORTLESS_URL ?? server.url);
   url.searchParams.set('id', id);
   url.searchParams.set('viewMode', 'story');
   url.searchParams.set('autoplay', 'true');
