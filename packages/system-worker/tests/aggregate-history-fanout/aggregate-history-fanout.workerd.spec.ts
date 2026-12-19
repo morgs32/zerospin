@@ -598,16 +598,16 @@ it('compacts Aggregate commands only after acknowledged VersionChain publication
     });
   });
   const append = AggregateVersionChain.prototype.appendEvaluatedCommands;
+  let publicationFailureCode: string | undefined;
   const dropAvcReply = vi
     .spyOn(AggregateVersionChain.prototype, 'appendEvaluatedCommands')
     .mockImplementation(async function (this: AggregateVersionChain, props) {
       const reply = await append.call(this, props);
-      if (
-        this.key.aggregateId === 'acc_handoff' &&
-        reply.result._tag === 'Success'
-      ) {
+      if (this.key.aggregateId !== 'acc_handoff') return reply;
+      if (reply.result._tag === 'Success') {
         throw new Error('Lost AVC reply after the published head committed');
       }
+      publicationFailureCode ??= reply.result.failure.code;
       return reply;
     });
   const source = env.AGGREGATE_CHAIN.getByName(
@@ -620,6 +620,14 @@ it('compacts Aggregate commands only after acknowledged VersionChain publication
     if (result._tag !== 'Success') expect.fail(JSON.stringify(result));
     return result.success.rows;
   };
+  const pendingPublicationIndices = () =>
+    runInDurableObject(avr, ({ db, schema }) =>
+      db
+        .select()
+        .from(schema.aggregateVersionChainOutbox)
+        .all()
+        .map(row => row.aggregateIndex),
+    );
   const delivery = {
     source: { systemId: getInstanceSystemId(), serviceName: 'dispatcher' },
     position: { sourceIndex: 9, operationIndex: 4 },
@@ -646,18 +654,14 @@ it('compacts Aggregate commands only after acknowledged VersionChain publication
     },
   });
   expect((await source.executeCommandsThrough(1)).result._tag).toBe('Success');
+  // Finalization can finish before the first attempt reaches the Archive.
+  await expect
+    .poll(() => publicationFailureCode, { timeout: 4_000 })
+    .toBe('aggregate-version-archive-append-failed');
   expect(
     (await history.getEvaluatedCommandPage({ afterIndex: 0 })).result,
   ).toEqual({ _tag: 'Success', success: { rows: [], lastIndex: 0 } });
-  expect(
-    await runInDurableObject(avr, ({ db, schema }) =>
-      db
-        .select()
-        .from(schema.aggregateVersionChainOutbox)
-        .all()
-        .map(row => row.aggregateIndex),
-    ),
-  ).toEqual([1]);
+  expect(await pendingPublicationIndices()).toEqual([1]);
   expect((await rows('commandProgress'))[0]).toMatchObject({
     finalizedThroughIndex: 1,
     compactedThroughIndex: 0,
@@ -665,22 +669,18 @@ it('compacts Aggregate commands only after acknowledged VersionChain publication
   await runInDurableObject(archive, instance => {
     vi.mocked(instance.db.transaction).mockRestore();
   });
-  await runDurableObjectAlarm(avr).catch(() => undefined);
+  // The first scheduled alarm can fire during the failed delivery's cooldown.
   await expect
     .poll(
       async () =>
         (await history.getEvaluatedCommandPage({ afterIndex: 0 })).result,
+      { timeout: 4_000 },
     )
     .toMatchObject({ _tag: 'Success', success: { lastIndex: 1 } });
-  expect(
-    await runInDurableObject(avr, ({ db, schema }) =>
-      db
-        .select()
-        .from(schema.aggregateVersionChainOutbox)
-        .all()
-        .map(row => row.aggregateIndex),
-    ),
-  ).toEqual([1]);
+  expect(await pendingPublicationIndices()).toEqual([1]);
+  expect((await rows('commandProgress'))[0]).toMatchObject({
+    compactedThroughIndex: 0,
+  });
   expect((await rows('replaySubscribers'))[0]).toMatchObject({
     aggregateVersion: 1,
     acknowledgedAggregateIndex: 0,
@@ -697,7 +697,7 @@ it('compacts Aggregate commands only after acknowledged VersionChain publication
         progress: await rows('commandProgress'),
         local: await rows('commands'),
       }),
-      { timeout: 4000 },
+      { timeout: 4_000 },
     )
     .toEqual({
       replay: {
@@ -720,11 +720,7 @@ it('compacts Aggregate commands only after acknowledged VersionChain publication
       ],
       local: [],
     });
-  expect(
-    await runInDurableObject(avr, ({ db, schema }) =>
-      db.select().from(schema.aggregateVersionChainOutbox).all(),
-    ),
-  ).toEqual([]);
+  expect(await pendingPublicationIndices()).toEqual([]);
   expect(
     (await archive.getEvaluatedCommand({ aggregateIndex: 1 })).result,
   ).toMatchObject({
@@ -823,7 +819,7 @@ it('compacts Aggregate commands only after acknowledged VersionChain publication
     _tag: 'Success',
     success: { lastIndex: 2, rows: [{ aggregateIndex: 2, id: second }] },
   });
-});
+}, 15_000);
 
 it('rolls Aggregate Archives over without losing retries, checkpoints, or archived pages after eviction', async () => {
   expect(
