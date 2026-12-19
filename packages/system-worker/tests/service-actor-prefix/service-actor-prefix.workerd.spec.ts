@@ -1062,6 +1062,7 @@ it('archives complete private publications through lost replies and rollover whi
   });
 });
 
+// 1. Reject an oversized page. 2. Fill the outbox. 3. Recover before applying the suffix.
 it('bounds pending Actor publications before resource changes and drains them before cold catch-up', async () => {
   const repo = env.SERVICE_ACTOR_VERSION_REPO.getByName(
     Effect.runSync(serviceActorVersionRepoNameUtils.makeName(key)),
@@ -1118,6 +1119,7 @@ it('bounds pending Actor publications before resource changes and drains them be
     serviceName: key.serviceName,
     serviceVersion: 1,
   });
+  // 1. An oversized page cannot change the projection.
   expect(
     await subscriber.receive({ rows: commands, lastIndex: 66 }),
   ).toMatchObject({
@@ -1134,6 +1136,9 @@ it('bounds pending Actor publications before resource changes and drains them be
       resources: db.select().from(resources).all(),
     })),
   ).toEqual({ head: 0, pending: 0, resources: [] });
+
+  // 2. Block publication while the first 64 changes commit.
+  const append = ServiceActorVersionChain.prototype.appendExposedCommands;
   const publication = vi
     .spyOn(ServiceActorVersionChain.prototype, 'appendExposedCommands')
     .mockRejectedValue(new Error('Actor publication unavailable'));
@@ -1186,8 +1191,15 @@ it('bounds pending Actor publications before resource changes and drains them be
       .result._tag,
   ).toBe('Success');
   subscriber[Symbol.dispose]();
+
+  // 3. The Actor Chain has a 64-row limit. Archive each page before accepting the next.
   await evictDurableObject(repo);
-  publication.mockRestore();
+  publication.mockImplementation(
+    async function (this: ServiceActorVersionChain, props) {
+      await Effect.runPromise(this.archiveFanout.drain());
+      return append.call(this, props);
+    },
+  );
   expect((await repo.awaitStartup()).result._tag).toBe('Success');
   await expect
     .poll(() =>
