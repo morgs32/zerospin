@@ -8,7 +8,10 @@ import { serviceActorVersionChainDbConfig } from './serviceActorVersionChainDbCo
 /** Fence authority and attempt every teardown action even when a preceding action throws. */
 export function disposeConnection(props: {
   db: IDb;
-  connection: Pick<Connection, 'id' | 'setState' | 'send' | 'close'>;
+  connection: Pick<
+    Connection,
+    'id' | 'setState' | 'readyState' | 'send' | 'close'
+  >;
   code?: number;
   reason?: string;
   message?: IServiceSocketServerMessage;
@@ -18,12 +21,12 @@ export function disposeConnection(props: {
     connection.setState(null);
   } finally {
     try {
-      if (message !== undefined) {
+      if (message !== undefined && connection.readyState === 1) {
         connection.send(JSON.stringify(message));
       }
     } finally {
       try {
-        if (code !== undefined) {
+        if (code !== undefined && connection.readyState === 1) {
           connection.close(code, reason);
         }
       } finally {

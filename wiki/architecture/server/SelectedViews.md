@@ -78,8 +78,8 @@ sources:
     sha: c3c3acd316d0ac02bf885e567ba4009d879b0691
     lines: 16-37
   - path: packages/system-worker/src/ServiceActorVersionChain/disposeConnection.ts
-    sha: 566e4886a2b5b0cc5c12a98ef7ee4695c8270c63
-    lines: 17-35
+    sha: 740a254a396403d354e5118aadbacceae5c2a79a
+    lines: 20-38
   - path: packages/system-worker/src/aggregateSessionChain/reconcileConnectionLocks.ts
     sha: a990338af20491e9658e10c129984bb8532c33fd
     lines: 17-27
@@ -371,10 +371,10 @@ Actor ingress validates the ID-less input, claims, session, Node/push tuple and 
 - [`admitServiceSocketCommand.ts:19-88`](../../../packages/system-worker/src/ServiceActorVersionChain/onMessage/admitServiceSocketCommand.ts#L19-L88) — validates Service owner, selected contract, full claims and producer before unchanged admission.
 - [`replayAggregateSocketCommands.ts:227-256`](../../../packages/system-worker/src/aggregateSessionChain/onMessage/replayAggregateSocketCommands.ts#L227-L256) — checks retained authority and current logical head before replay-complete and live installation, without an intervening Archive await.
 
-Socket failure follows retained-history commitment and cannot undo it. Disposal reclaims Actor capability rows even if close fails; Service disposal independently attempts fencing, notice, close and deletion. Activation completes socket enumeration before deleting only absent Actor rows in a transaction; enumeration failure deletes nothing, and surviving hibernated/replaying sockets keep capabilities. Cleanup never removes history.
+Socket failure follows retained-history commitment and cannot undo it. Service disposal sends a notice and requests closure only while the socket is open. If broadcast and message handling both dispose the same connection, each still attempts to clear the attachment and delete its capability row. Activation completes socket enumeration before deleting only absent Actor rows in a transaction. Enumeration failure deletes nothing, and surviving hibernated or replaying sockets keep capabilities. Cleanup never removes history.
 
 - [`disposeConnection.ts:16-37`](../../../packages/system-worker/src/aggregateSessionChain/disposeConnection.ts#L16-L37) — fences Actor attachments and attempts Actor SQL capability deletion even if close fails.
-- [`disposeConnection.ts:17-35`](../../../packages/system-worker/src/ServiceActorVersionChain/disposeConnection.ts#L17-L35) — independently attempts every teardown action through nested `finally` blocks.
+- [`disposeConnection.ts:20-38`](../../../packages/system-worker/src/ServiceActorVersionChain/disposeConnection.ts#L20-L38) — rechecks socket state before each transport operation and attempts SQL cleanup even if it throws.
 - [`reconcileConnectionLocks.ts:17-27`](../../../packages/system-worker/src/aggregateSessionChain/reconcileConnectionLocks.ts#L17-L27) — collects surviving socket IDs before pruning absent rows.
 
 ## Historical evidence
