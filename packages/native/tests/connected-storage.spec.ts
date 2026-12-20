@@ -1,109 +1,36 @@
-import { readFileSync } from 'node:fs';
-
-import SQLiteESMFactory from '@livestore/wa-sqlite/dist/wa-sqlite.mjs';
-import { makeAggregateNodeDefinition } from '@zerospin/browser/AggregateNode/makeAggregateNodeDefinition';
+import { it } from '@effect/vitest';
 import { publishedAggregateNodeTables } from '@zerospin/core/AggregateNode/storage/publishedAggregateNodeTables';
 import { aggregateSessionRepoDbConfig } from '@zerospin/core/aggregateSession/aggregateSessionRepoDbConfig';
 import { compileSqliteTableDefinition } from '@zerospin/core/drizzle/definition/compileSqliteTableDefinition';
-import { makeInMemorySQLite3 } from '@zerospin/core/drizzle/make/makeInMemorySQLite3/makeInMemorySQLite3';
-import type { ISqliteClient } from '@zerospin/core/drizzle/types';
-import { sessionKey } from '@zerospin/core/Node/sessionKey';
 import { NanoIdFactory } from '@zerospin/core/utils/NanoIdFactory';
 import { sql } from 'drizzle-orm';
 import * as Cause from 'effect/Cause';
 import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
-import { afterEach, expect, it, vi } from 'vitest';
+import { expect, vi } from 'vitest';
 
 import { gameSessionDefinition } from '../../../examples/tic-tac-toe/src/gameSessionDefinition.ts';
-import { decodeAggregateNativeSessionInputs } from '../src/decodeAggregateNativeSessionInputs.ts';
 import { makeNativeNodeDb } from '../src/makeNativeNodeDb.ts';
 import { openAggregateNativeNodeOwner } from '../src/openAggregateNativeNodeOwner.ts';
-import * as native from '../src/openNativeSqlite.ts';
 import { openPersistentAggregateReplica } from '../src/openPersistentAggregateReplica.ts';
 import { connectedNativeReplicaVersion } from '../src/preflightConnectedNativeStorage.ts';
 
-const openSession = vi.hoisted(() => vi.fn());
-vi.mock(
-  '@zerospin/core/utils/getApi/newSyncRpcSession/newSyncRpcSession',
-  () => ({
-    newSyncRpcSession: () => ({
-      aggregate: () => ({ authenticate: () => ({ openSession }) }),
-      [Symbol.dispose]: () => undefined,
-    }),
-  }),
-);
-
-const wasmBinary = readFileSync(
-  new URL(import.meta.resolve('@livestore/wa-sqlite/dist/wa-sqlite.wasm')),
-);
-const openMemory = () =>
-  makeInMemorySQLite3(() => SQLiteESMFactory({ wasmBinary }));
-const configuration = {
-  apiUrl: 'https://game.test',
-  publishableKey: 'pub_game',
-  aggregateId: 'gam_one',
-  claims: {
-    aggregateId: 'gam_one',
-    userId: 'user_one',
-    instanceId: 'gam_one',
-  },
-  credentials: {},
-};
-const inputs = decodeAggregateNativeSessionInputs({
+import {
   configuration,
-  sessionDefinition: gameSessionDefinition,
-});
+  inputs,
+  nativeFiles,
+  openSession,
+} from './connectedNative.ts';
+
 const props = {
   ...inputs,
+  getCredentials: null,
+  onSynchronizationBlocked: vi.fn(),
   sessionDefinition: gameSessionDefinition,
   signal: new AbortController().signal,
 };
-
-const clients: ISqliteClient[] = [];
 const context = Context.makeUnsafe<unknown>(new Map());
-afterEach(() => {
-  vi.restoreAllMocks();
-  openSession.mockReset();
-  for (const client of clients.splice(0)) client.sqlite3.close(client.db);
-});
-
-async function nativeFiles(request = inputs.request) {
-  const definition = await makeAggregateNodeDefinition(
-    request,
-    inputs.claims,
-    configuration.aggregateId,
-  );
-  const key = await sessionKey(definition.identity);
-  const files = new Map<string, ISqliteClient>();
-  for (const name of [`node_${key}`, `session_${key}`, ':memory:']) {
-    const client = await openMemory();
-    clients.push(client);
-    files.set(name, {
-      ...client,
-      sqlite3: {
-        ...client.sqlite3,
-        statements: (db, query) =>
-          client.sqlite3.statements(db, query, { unscoped: true }),
-        close: () => {},
-      },
-    });
-  }
-  const present = new Set<string>();
-  vi.spyOn(native, 'nativeSqliteExists').mockImplementation(name =>
-    present.has(name),
-  );
-  const opened = vi
-    .spyOn(native, 'openNativeSqlite')
-    .mockImplementation((name, options) => {
-      const client = files.get(name);
-      if (!client) throw new Error(`Unexpected Native file ${name}`);
-      if (!options?.readOnly) present.add(name);
-      return client;
-    });
-  return { files, present, opened, key };
-}
 
 it('refuses old Native Node and Session originals before a writable open or handoff', async () => {
   const { files, present, opened, key } = await nativeFiles();
@@ -168,23 +95,7 @@ it.each(['registered', 'not-local'] as const)(
     const request = local
       ? { ...inputs.request, apiUrl: 'https://tic-tac-toe.zerospin.localhost' }
       : inputs.request;
-    const { key, files } = await nativeFiles(request);
-    const snapshot = {
-      environment: local ? 'dev' : 'production',
-      ...request,
-      aggregateId: configuration.aggregateId,
-      actorName: gameSessionDefinition.actorName,
-      actorVersion: gameSessionDefinition.actorVersion,
-      claims: inputs.claims,
-      aggregateIndex: 0,
-      dispositionChainHash: '0'.repeat(64),
-      resolvedThrough: 0,
-      resources: [],
-    };
-    const getSnapshot = vi.fn(async () => ({
-      link: null,
-      result: { _tag: 'Success', success: snapshot },
-    }));
+    const { key, files, getSnapshot } = await nativeFiles(request);
     const registerNode = vi.fn(async () => ({
       link: null,
       result: { _tag: 'Success', success: 'registered' },
