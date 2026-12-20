@@ -501,6 +501,25 @@ it.effect(
         },
       }).pipe(Effect.exit);
       expect(Exit.isFailure(refusedRow)).toBe(true);
+      const reversed = yield* installAggregateNodeView({
+        ...replica,
+        installed: unchanged,
+        delivery: {
+          ...first,
+          nodeIndex: 4,
+          pushIndex: 2,
+          metadata: {
+            ...first.metadata,
+            aggregateIndex: 2,
+            dispositionChainHash: finalHash,
+          },
+          commandCoverage: [
+            { ...allocation, nodeIndex: 2, pushIndex: 2 },
+            { ...allocation, sessionIndex: 2, nodeIndex: 3, pushIndex: 1 },
+          ],
+        },
+      }).pipe(Effect.exit);
+      expect(Exit.isFailure(reversed)).toBe(true);
       expect(
         db.select().from(commands).orderBy(commands.sessionIndex).all(),
       ).toEqual([a, b]);

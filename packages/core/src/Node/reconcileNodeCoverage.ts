@@ -56,7 +56,7 @@ export const reconcileNodeCoverage = Effect.fn('reconcileNodeCoverage')(
     }
     const allocations = [];
     const uncovered: ROW[] = [];
-    const pushes = new Set<number>();
+    const coordinates: { nodeIndex: number; pushIndex: number }[] = [];
     const finals = new Set<string>();
     for (const row of rows) {
       const entry = evidence.get(row.sessionIndex);
@@ -138,15 +138,16 @@ export const reconcileNodeCoverage = Effect.fn('reconcileNodeCoverage')(
           );
         }
       }
+      const nodeIndex = entry?.nodeIndex ?? row.nodeIndex;
       const pushIndex = entry?.pushIndex ?? row.pushIndex;
       if (
+        nodeIndex === null ||
         pushIndex === null ||
-        pushes.has(pushIndex) ||
         pushIndex > delivery.pushIndex
       ) {
         return yield* makeZerospinError('session-staged-coordinate-conflict');
       }
-      pushes.add(pushIndex);
+      coordinates.push({ nodeIndex, pushIndex });
       if (
         pushIndex <= delivery.outcomeIndex &&
         resolvedAt === null &&
@@ -159,6 +160,17 @@ export const reconcileNodeCoverage = Effect.fn('reconcileNodeCoverage')(
       return yield* makeZerospinError(
         'session-snapshot-pending-partition-invalid',
       );
+    }
+    // Other Sessions can interleave originals. Each later original consumes at
+    // least one push and cannot consume more pushes than intervening Node rows.
+    coordinates.sort((a, b) => a.nodeIndex - b.nodeIndex);
+    let previous = { nodeIndex: 0, pushIndex: 0 };
+    for (const current of coordinates) {
+      const advance = current.pushIndex - previous.pushIndex;
+      if (advance <= 0 || advance > current.nodeIndex - previous.nodeIndex) {
+        return yield* makeZerospinError('session-staged-coordinate-conflict');
+      }
+      previous = current;
     }
     return { allocations, uncovered };
   },

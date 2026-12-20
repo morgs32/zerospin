@@ -101,7 +101,7 @@ const folder = defineModel({ name: 'folder', abbreviation: 'fld' });
 const folderV1 = makeModelVersion(folder, {
   version: 1,
   attributes: { label: primitives.text() },
-  indexes: [],
+  indexes: [{ name: 'unique_folder_label', columns: ['label'], unique: true }],
 });
 const entryV1 = makeModelVersion(
   defineModel({ name: 'entry', abbreviation: 'ent' }),
@@ -1111,6 +1111,7 @@ describe('Staging rollback, retained delete/move inverses and allocation exhaust
             },
             delta: {
               upserted: [
+                initial.resources[0],
                 {
                   ...restored.delta.upserted[0]!,
                   updatedAt: new Date(updatedAt.getTime() + 1000),

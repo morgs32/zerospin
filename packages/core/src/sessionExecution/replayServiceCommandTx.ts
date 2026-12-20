@@ -49,7 +49,14 @@ export function replayServiceCommandTx(
   return Effect.fn('replayServiceCommandTx')(function* (
     props: IProps,
   ): Effect.fn.Return<IInverseOperation[] | null, unknown, unknown> {
-    const { tx, definition, command, stagedAt, claims: inputClaims } = props;
+    const {
+      tx,
+      definition,
+      command,
+      stagedAt,
+      claims: inputClaims,
+      checkDeferredReferences,
+    } = props;
     const contract = definition.contracts[command.commandName];
     if (
       contract === undefined ||
@@ -65,7 +72,7 @@ export function replayServiceCommandTx(
     const payload = yield* decodeAndAdaptPayload(contract, { command });
     return yield* replayOptimisticCommandTx({
       tx,
-      checkReferencesIn: props.checkDeferredReferences
+      checkReferencesIn: checkDeferredReferences
         ? definition.models
         : undefined,
       contract,
