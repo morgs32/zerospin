@@ -657,11 +657,11 @@ export class AggregateNodeSynchronization {
                 });
               }
               if (message.type === 'commands') {
-                for (const command of message.commands) {
-                  if (!attempt.active()) return;
-                  // The separate admission reply releases the in-flight push on this socket.
-                  await attempt.wait(this.node.receiveCommand(command));
-                }
+                if (!attempt.active() || message.commands.length === 0) return;
+                // Reconcile the whole message once. Only the admission reply releases the push.
+                await attempt.wait(
+                  this.node.receiveCommand(...message.commands),
+                );
                 return;
               }
               if (message.type === 'state-required') {
