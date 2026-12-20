@@ -20,19 +20,8 @@ test('only installed Aggregate and Service deltas assign positions and clear jou
     url,
     'Aggregate host fixture',
   );
-  await using view = new Bun.WebView({
-    backend: {
-      type: 'chrome',
-      url: false,
-      argv: ['--allow-insecure-localhost'],
-    },
-    console,
-  });
+  await using view = await openHostPage(url);
   using _deadline = setTimeout(() => view.close(), 75_000);
-  await view.navigate(url.href);
-  await view.evaluate(
-    'import("./aggregate-host.driver.js").then(driver=>{globalThis.driver=driver})',
-  );
   for (const open of ['openAggregateEdits', 'openServiceEdits']) {
     for (const order of [
       ['return', 'first', 'second'],
@@ -44,10 +33,13 @@ test('only installed Aggregate and Service deltas assign positions and clear jou
       );
       try {
         // 1 — Neither delivery is allowed to install while B is submitted.
-        for (const expected of [1, 2]) {
+        for (const [contractName, expected] of [
+          ['createCounter', 1],
+          ['increment', 2],
+        ]) {
           expect(
             await view.evaluate(
-              'edits.stage({session: edits.session, contractName:"increment", payload:{}}).success.stagingOutcome.result',
+              `edits.stage({session: edits.session, contractName:"${contractName}", payload:{}}).success.stagingOutcome.result`,
             ),
           ).toBe(expected);
           await view.evaluate(
@@ -95,6 +87,88 @@ test('only installed Aggregate and Service deltas assign positions and clear jou
   }
 }, 90_000);
 
+async function openHostPage(url) {
+  const view = new Bun.WebView({
+    backend: {
+      type: 'chrome',
+      url: false,
+      argv: ['--allow-insecure-localhost'],
+    },
+    console,
+  });
+  await view.navigate(url.href);
+  await view.evaluate(
+    'import("./aggregate-host.driver.js").then(driver=>{globalThis.driver=driver})',
+  );
+  return view;
+}
+
+/*
+ * 1. Hold one tab's first delivery while its peer advances beyond the queue limit.
+ * 2. Release that delivery and wait for a new snapshot on the slow tab.
+ * 3. Inject a separate gap, then verify both tabs install the next ordinary edit.
+ */
+test('only the frozen tab recaptures on overflow and a later gap', async () => {
+  const html = new URL('./dist/index.html', import.meta.url);
+  const url = new URL(`/@fs${html.pathname}`, ticTacToeOrigin);
+  await using _server = await serveBrowserFixture(
+    url,
+    'Aggregate host fixture',
+  );
+  await using slow = await openHostPage(url);
+  await using fast = await openHostPage(url);
+  const prepared = await slow.evaluate(
+    'driver.openIsolationTab().then(tab=>{globalThis.tab=tab;return tab.prepared})',
+  );
+  await fast.evaluate(
+    `driver.openIsolationTab(${JSON.stringify(prepared)}).then(tab=>{globalThis.tab=tab})`,
+  );
+
+  // 1 — Each subsequent delivery fits individually,
+  // but the queued edit and two disjoint pages touch 1 + 128 + 128 rows.
+  for (const [index, contractName, payload] of [
+    [1, 'createCounter', {}],
+    [2, 'increment', {}],
+    [3, 'createCounters', { offset: 128 }],
+    [4, 'createCounters', { offset: 256 }],
+  ]) {
+    expect(
+      await fast.evaluate(
+        `tab.stage({session:tab.session,contractName:"${contractName}",payload:${JSON.stringify(payload)}})._tag`,
+      ),
+    ).toBe('Success');
+    await fast.evaluate(`tab.wait(${index})`);
+  }
+  expect(await fast.evaluate('tab.read()')).toEqual([257, 2]);
+  expect(await slow.evaluate('tab.read()')).toEqual([0, null]);
+  expect(await slow.evaluate('tab.report()')).toEqual(['held']);
+
+  // 2 — Only the slow tab needs to capture a new view.
+  await slow.evaluate('(tab.channel.postMessage("release"),tab.wait(4))');
+  expect(await slow.evaluate('tab.read()')).toEqual([257, 2]);
+
+  // 3 — An incorrect base on a single-row delta must independently recapture,
+  // then resume ordinary delivery on both tabs.
+  for (const index of [5, 6]) {
+    expect(
+      await fast.evaluate(
+        'tab.stage({session:tab.session,contractName:"increment",payload:{}})._tag',
+      ),
+    ).toBe('Success');
+    for (const view of [fast, slow]) {
+      await view.evaluate(`tab.wait(${index})`);
+      expect(await view.evaluate('tab.read()')).toEqual([257, index - 2]);
+    }
+  }
+  expect(await slow.evaluate('tab.report()')).toEqual([
+    'held',
+    'slow snapshot 4',
+    'gap',
+    'slow snapshot 5',
+  ]);
+  for (const view of [fast, slow]) await view.evaluate('tab.session.dispose()');
+}, 90_000);
+
 /*
  * 1. Close the only client before retention or while its first Delta is held.
  * 2. Wait for the namespace lease and inspect durable originals between workers.
@@ -107,29 +181,14 @@ test('a new SharedWorker reconciles journal-only and retained originals at start
     url,
     'Aggregate host fixture',
   );
-  const page = async () => {
-    const view = new Bun.WebView({
-      backend: {
-        type: 'chrome',
-        url: false,
-        argv: ['--allow-insecure-localhost'],
-      },
-      console,
-    });
-    await view.navigate(url.href);
-    await view.evaluate(
-      'import("./aggregate-host.driver.js").then(driver=>{globalThis.driver=driver})',
-    );
-    return view;
-  };
   for (const open of ['openAggregateEdits', 'openServiceEdits']) {
     for (const restart of ['held', 'journal', 'replace', 'resident']) {
       const barrier = restart === 'held' ? 'held' : 'journal';
       // 1 — Keep the Chromium profile alive, with only one SharedWorker client.
-      await using next = await page();
+      await using next = await openHostPage(url);
       let prepared, workerId;
       {
-        await using first = await page();
+        await using first = await openHostPage(url);
         await first.evaluate(
           `driver.${open}("${barrier}").then(edits=>{globalThis.edits=edits})`,
         );
@@ -156,7 +215,7 @@ test('a new SharedWorker reconciles journal-only and retained originals at start
       if (barrier === 'held') {
         // Reject the checkpoint after partitioning the allocation. A later
         // attachment must still be able to recover exactly the same original.
-        await using rejected = await page();
+        await using rejected = await openHostPage(url);
         await rejected.evaluate(
           `driver.${open}("invalid",${input}).then(edits=>{globalThis.edits=edits;return edits.snapshot})`,
         );

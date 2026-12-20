@@ -13,6 +13,51 @@ import {
 
 const workerName: unknown = Reflect.get(globalThis, 'name');
 const scenario = new URL(import.meta.url).searchParams;
+const isolation = scenario.get('isolation');
+if (isolation) {
+  const channel = new BroadcastChannel(isolation);
+  const release = Promise.withResolvers<void>();
+  const events: string[] = [];
+  channel.onmessage = ({ data }) => {
+    if (data === 'release') release.resolve();
+    if (data === 'report') channel.postMessage(events);
+  };
+  const { subscribe } = AggregateNode.prototype;
+  let first = true;
+  AggregateNode.prototype.subscribe = function (subscriber, signal) {
+    const slow = first;
+    first = false;
+    return subscribe.call(
+      this,
+      {
+        ...subscriber,
+        async view(delivery) {
+          if (delivery._tag === 'Snapshot') {
+            if (delivery.nodeIndex) {
+              events.push(
+                `${slow ? 'slow' : 'fast'} snapshot ${delivery.nodeIndex}`,
+              );
+            }
+          } else if (slow && delivery.delta.upserted.length) {
+            if (delivery.nodeIndex === 1) {
+              events.push('held');
+              await release.promise;
+            } else if (delivery.nodeIndex === 5) {
+              const result = await subscriber.view({
+                ...delivery,
+                afterNodeIndex: 3,
+              });
+              if (result === 'gap') events.push('gap');
+              return result;
+            }
+          }
+          return subscriber.view(delivery);
+        },
+      },
+      signal,
+    );
+  };
+}
 if (scenario.has('hold-staged')) {
   const getSubscriber =
     AggregateBrowserSessionApi.prototype.getStagedCommandSubscriber;

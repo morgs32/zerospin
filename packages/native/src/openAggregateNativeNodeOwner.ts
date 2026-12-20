@@ -12,8 +12,11 @@ import { localDevelopmentHistory } from '@zerospin/browser/Node/selectDevelopmen
 import { AggregateNode } from '@zerospin/core/AggregateNode/AggregateNode';
 import { hasAggregateNodeCheckpoint } from '@zerospin/core/AggregateNode/hasAggregateNodeCheckpoint';
 import { makeAggregateNodeOptimisticView } from '@zerospin/core/AggregateNode/makeAggregateNodeOptimisticView';
+import { aggregateSessionRepoDbConfig } from '@zerospin/core/aggregateSession/aggregateSessionRepoDbConfig';
 import type { IAnyAggregateSessionDefinition } from '@zerospin/core/aggregateSession/types';
+import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import type { IAggregateAuthenticationRequest } from '@zerospin/core/identity/types';
+import { nodeProjectionDefinition } from '@zerospin/core/Node/nodeProjectionDefinition';
 import { sessionKey } from '@zerospin/core/Node/sessionKey';
 import type { INodeStatus } from '@zerospin/core/Node/types';
 import { makeZerospinError } from '@zerospin/error';
@@ -50,7 +53,17 @@ export const openAggregateNativeNodeOwner = Effect.fn(
   );
   const key = yield* Effect.promise(() => sessionKey(definition.identity));
   if (signal.aborted) return yield* Effect.interrupt;
-  yield* Effect.promise(() => preflightConnectedNativeStorage(key));
+  const config = makeResourceDbConfig({
+    models: sessionDefinition.models,
+    otherTables: aggregateSessionRepoDbConfig.tables,
+  });
+  const replicaDbConfig = {
+    ...config,
+    definition: nodeProjectionDefinition(config.definition),
+  };
+  yield* Effect.promise(() =>
+    preflightConnectedNativeStorage(key, replicaDbConfig.definition),
+  );
   const client = yield* Effect.acquireRelease(
     Effect.sync(() => openNativeSqlite(`node_${key}`)),
     owned => Effect.sync(() => owned.sqlite3.close(owned.db)),
@@ -236,7 +249,15 @@ export const openAggregateNativeNodeOwner = Effect.fn(
     yield* Effect.promise(() => node.initializeBaseline(baseline));
     yield* Effect.promise(() => node.authenticated(verified.identity));
   }
-  return { key, node, definition, authentication, synchronization, close };
+  return {
+    key,
+    node,
+    definition,
+    replicaDbConfig,
+    authentication,
+    synchronization,
+    close,
+  };
 });
 export type IAggregateNativeNodeOwner = Effect.Success<
   ReturnType<typeof openAggregateNativeNodeOwner>

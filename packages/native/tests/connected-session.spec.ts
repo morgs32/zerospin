@@ -21,7 +21,7 @@ const installed = {
   node: { uncertainHandoffs: 0, nodeIndex: 1, pushIndex: 1 },
 };
 
-async function connectedSession() {
+async function connectedSession(holdRejection?: () => Promise<void>) {
   const { freshView, snapshot, getSnapshot } = await nativeFiles();
   // Keep the socket offline. A forced push will settle with node-offline only
   // after the real subscription is allowed to install its allocation.
@@ -39,6 +39,7 @@ async function connectedSession() {
           ...subscriber,
           async view(delivery) {
             if (delivery._tag === 'Snapshot') snapshots.push(delivery);
+            if (delivery.state.admissionRejection) await holdRejection?.();
             if (delivery._tag !== 'Delta' || !delivery.commandCoverage.length) {
               return subscriber.view(delivery);
             }
@@ -338,11 +339,17 @@ it.each([
 
 /*
  * 1. Hold the allocation as synchronization reports a command admission rejection.
- * 2. Publish the command failure only after the allocation installs.
+ * 2. Stage another command after the allocation installs but before the rejection.
+ * 3. Publish the failure and settle the blocked push without losing the new edit.
  */
-it('keeps a command admission rejection ordered behind its allocation', async () => {
-  const { session, allocationHeld, deliver, push, changed } =
-    await connectedSession();
+it('installs the allocation before its admission rejection and cancels later retention waits', async () => {
+  const rejectionHeld = Promise.withResolvers<void>();
+  const releaseRejection = Promise.withResolvers<void>();
+  const { session, allocationHeld, deliver, push, changed, accept } =
+    await connectedSession(() => {
+      rejectionHeld.resolve();
+      return releaseRejection.promise;
+    });
   try {
     // 1 — The synchronization driver reports both the rejection and the blocked connection.
     session.stage('createGame', { id: 'gam_one' });
@@ -375,22 +382,44 @@ it('keeps a command admission rejection ordered behind its allocation', async ()
       failure: null,
     });
 
-    // 2 — Retention still installs despite the separate admission refusal.
-    const reported = Promise.withResolvers<unknown>();
-    changed.mockImplementation(() => {
-      const view = session.snapshot();
-      if (
-        view &&
-        typeof view === 'object' &&
-        'failure' in view &&
-        view.failure === 'Move rejected'
-      ) {
-        reported.resolve(view);
-      }
-    });
+    // 2 — AggregateNode is blocked while the Session can still stage an edit.
     await deliver();
-    expect(await reported.promise).toMatchObject(installed);
+    await rejectionHeld.promise;
+    expect(session.snapshot()).toMatchObject(installed);
+    const blocked = Promise.withResolvers<void>();
+    const node = accept.mock.contexts[0];
+    if (!(node instanceof AggregateNode)) {
+      throw new Error('Expected the AggregateNode retaining the create');
+    }
+    const status = node.status.bind(node);
+    vi.spyOn(node, 'status').mockImplementation(() => {
+      const state = status();
+      if (state.blockedWork) blocked.resolve();
+      return state;
+    });
+    expect(
+      session.stage('playX', { id: 'gam_one', board: '.........', square: 0 }),
+    ).toMatchObject({ _tag: 'Success' });
+    const waiting = expect(session.pushNow()).rejects.toMatchObject({
+      code: 'outbox-source-inactive',
+    });
+    await blocked.promise;
+    expect(accept).toHaveBeenCalledOnce();
+
+    // 3 — Only the create has an allocation. The move remains in the replica.
+    const published: unknown[] = [];
+    changed.mockImplementation(() => published.push(session.snapshot()));
+    releaseRejection.resolve();
+    await waiting;
+    expect(published.at(-1)).toMatchObject({
+      initialized: true,
+      resources: { game: [{ board: 'X........' }] },
+      node: { ...installed.node, uncertainHandoffs: 1 },
+      failure: 'Move rejected',
+    });
+    expect(push).not.toHaveBeenCalledWith(true);
   } finally {
+    releaseRejection.resolve();
     await session.dispose();
   }
 });

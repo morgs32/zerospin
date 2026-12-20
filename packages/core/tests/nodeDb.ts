@@ -6,6 +6,7 @@ import type {
   ISqliteStatementParameter,
 } from '@zerospin/core/drizzle/types';
 import type { IAnyModels } from '@zerospin/core/models/types';
+import { nodeProjectionDefinition } from '@zerospin/core/Node/nodeProjectionDefinition';
 import type { IAnyTables } from '@zerospin/shapes';
 import { durableSQLiteCodecs } from 'drizzle-orm/durable-sqlite/codecs';
 import { drizzle } from 'drizzle-orm/sqlite-proxy';
@@ -108,7 +109,10 @@ export function openReplica<
     const opened = yield* openTestDb(models);
     const config = makeResourceDbConfig({ models, otherTables: tables });
     const db = makeSqliteDrizzle(opened.db.$client, { ...config, logger });
-    yield* provisionDb({ db, definition: config.definition });
+    yield* provisionDb({
+      db,
+      definition: nodeProjectionDefinition(config.definition),
+    });
     return db;
   });
 }

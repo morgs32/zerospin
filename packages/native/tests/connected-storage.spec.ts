@@ -2,6 +2,9 @@ import { it } from '@effect/vitest';
 import { publishedAggregateNodeTables } from '@zerospin/core/AggregateNode/storage/publishedAggregateNodeTables';
 import { aggregateSessionRepoDbConfig } from '@zerospin/core/aggregateSession/aggregateSessionRepoDbConfig';
 import { compileSqliteTableDefinition } from '@zerospin/core/drizzle/definition/compileSqliteTableDefinition';
+import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
+import { makeSqliteDrizzle } from '@zerospin/core/drizzle/make/makeSqliteDrizzle';
+import { provisionDb } from '@zerospin/core/drizzle/provisionDb/provisionDb';
 import { NanoIdFactory } from '@zerospin/core/utils/NanoIdFactory';
 import { sql } from 'drizzle-orm';
 import * as Cause from 'effect/Cause';
@@ -87,6 +90,37 @@ it('refuses old Native Node and Session originals before a writable open or hand
   }
   expect(openSession).not.toHaveBeenCalled();
 });
+
+it.effect(
+  'refuses a current Native replica missing the savedPosition.gameId lookup before either writable open',
+  () =>
+    Effect.gen(function* () {
+      const { files, present, opened, key } = yield* Effect.promise(() =>
+        nativeFiles(),
+      );
+      const name = `session_${key}`;
+      const config = makeResourceDbConfig({
+        models: gameSessionDefinition.models,
+        otherTables: aggregateSessionRepoDbConfig.tables,
+      });
+      const db = makeSqliteDrizzle(files.get(name)!, config);
+      yield* provisionDb({ db, definition: config.definition });
+      db.run(sql.raw(`PRAGMA user_version = ${connectedNativeReplicaVersion}`));
+      present.add(name);
+      const result = yield* Effect.exit(
+        openAggregateNativeNodeOwner(props).pipe(Effect.provide(context)),
+      );
+      if (!Exit.isFailure(result)) {
+        throw new Error('Expected Native storage refusal');
+      }
+      expect(Cause.squash(result.cause)).toMatchObject({
+        code: 'native-session-storage-reset-required',
+        message: expect.stringContaining('savedPosition'),
+      });
+      expect(opened.mock.calls).toEqual([[name, { readOnly: true }]]);
+      expect(openSession).not.toHaveBeenCalled();
+    }),
+);
 
 it.each(['registered', 'not-local'] as const)(
   'opens a fresh Native Node with one producer identity (%s)',

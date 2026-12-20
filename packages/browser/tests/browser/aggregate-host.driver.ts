@@ -26,6 +26,7 @@ import { openWaSqliteNodeStorage } from '@zerospin/browser/Node/openWaSqliteNode
 import { makeStagedCommandJournal } from '@zerospin/browser/stagedCommandJournal/makeStagedCommandJournal';
 import { AggregateNodeCommandSchema } from '@zerospin/core/AggregateNode/AggregateNodeCommandSchema';
 import { stageAggregateSessionCommand } from '@zerospin/core/aggregateSession/stageCommand/stageAggregateSessionCommand';
+import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
 import { sessionKey } from '@zerospin/core/Node/sessionKey';
 import { ServiceNodeCommandSchema } from '@zerospin/core/ServiceNode/ServiceNodeCommandSchema';
 import { stageServiceSessionCommand } from '@zerospin/core/serviceSession/stageServiceSessionCommand';
@@ -38,6 +39,7 @@ import {
   connect,
   inspect,
   invalidateHostRecovery,
+  models,
   observeHostRecovery,
   prepare,
   prepareAggregateRecovery,
@@ -61,13 +63,58 @@ import {
 import * as serviceWorker from '../service-host.worker?sharedworker&url';
 import { makePublicService } from '../service-public.browser';
 
+export async function openIsolationTab(previous?: IAggregateHostPrepared) {
+  const id = previous?.runId ?? crypto.randomUUID();
+  const prepared =
+    previous ??
+    (await prepare(id, `https://plan283-production-${id}.invalid`, false));
+  const session = makePublicAggregate(
+    prepared,
+    `${bundledWorker.default}?isolation=${id}`,
+  );
+  const channel = new BroadcastChannel(id);
+  await session.initialize();
+  return {
+    prepared,
+    session,
+    channel,
+    stage: stageAggregateSessionCommand,
+    wait: (index: number) =>
+      waitForReplica(
+        session,
+        () => session.store.getState().nodeState?.nodeIndex === index,
+      ),
+    read() {
+      const { initialized } = session.store.getState();
+      if (!initialized) throw new Error('Expected a ready counter Session');
+      const db = makeContractReadDb({ db: initialized.db, models });
+      const counters = session.runSync(db.findMany(models.counter));
+      return [
+        counters.length,
+        counters.find(row => row.id === 'cnt_host')?.amount ?? null,
+      ];
+    },
+    report() {
+      return new Promise(resolve => {
+        channel.onmessage = event => resolve(event.data);
+        channel.postMessage('report');
+      });
+    },
+  };
+}
+
 export async function openAggregateEdits(
   restart?: string,
   previous?: IAggregateHostPrepared,
 ) {
   const id = previous?.claims.userId ?? crypto.randomUUID();
   const prepared =
-    previous ?? (await prepare(id, `https://plan283-production-${id}.invalid`));
+    previous ??
+    (await prepare(
+      id,
+      `https://plan283-production-${id}.invalid`,
+      restart !== undefined,
+    ));
   const url = `${bundledWorker.default}?handoff=${id}${restart ? `&restart=${restart}` : ''}`;
   const peer =
     restart === 'resident'
@@ -103,7 +150,11 @@ export async function openServiceEdits(
   const id = previous?.claims.userId ?? crypto.randomUUID();
   const prepared =
     previous ??
-    (await prepareServiceHost(id, `https://plan283-production-${id}.invalid`));
+    (await prepareServiceHost(
+      id,
+      `https://plan283-production-${id}.invalid`,
+      restart !== undefined,
+    ));
   const url = `${serviceWorker.default}?handoff=${id}${restart ? `&restart=${restart}` : ''}`;
   const peer =
     restart === 'resident'

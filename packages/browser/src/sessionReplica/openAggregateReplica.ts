@@ -9,6 +9,7 @@ import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/m
 import { makeInMemorySQLite3 } from '@zerospin/core/drizzle/make/makeInMemorySQLite3/makeInMemorySQLite3';
 import { makeSqliteDrizzle } from '@zerospin/core/drizzle/make/makeSqliteDrizzle';
 import { provisionDb } from '@zerospin/core/drizzle/provisionDb/provisionDb';
+import { nodeProjectionDefinition } from '@zerospin/core/Node/nodeProjectionDefinition';
 import * as Effect from 'effect/Effect';
 
 import { makeAggregatePendingReader } from './makeAggregatePendingReader.ts';
@@ -34,7 +35,10 @@ export const openAggregateReplica = Effect.fn('openAggregateReplica')(
     );
     if (signal.aborted) return yield* Effect.interrupt;
     const db = yield* Effect.sync(() => makeSqliteDrizzle(client, dbConfig));
-    yield* provisionDb({ db, definition: dbConfig.definition });
+    yield* provisionDb({
+      db,
+      definition: nodeProjectionDefinition(dbConfig.definition),
+    });
     const readPending = makeAggregatePendingReader({ db });
     return { definition, models, lock, dbConfig, db, readPending };
   },

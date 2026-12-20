@@ -72,6 +72,23 @@ const increment = makeServiceContractRelease(
   },
 );
 
+const createCounter = makeServiceContractRelease(
+  defineServiceContract('createCounter'),
+  {
+    version: 1,
+    payload: {},
+    result: Schema.Number,
+    operations: { create: counter.operations.create },
+    program: Effect.fn('serviceHost.createCounter')(function* (props) {
+      const { operations } = props;
+      yield* operations.create({
+        resourceId: 'cnt_shared',
+        attributes: { amount: 1 },
+      });
+      return 1;
+    }),
+  },
+);
 export const serviceHostDefinition = makeServiceSessionDefinition({
   systemName: 'plan234Host',
   serviceName: 'counter',
@@ -85,7 +102,7 @@ export const serviceHostDefinition = makeServiceSessionDefinition({
     authorization: Schema.Struct({ role: Schema.String }),
   }),
   models,
-  contracts: { increment },
+  contracts: { createCounter, increment },
 });
 export const serviceHostWasmUrl = new URL(
   '../dist/sqlite.wasm',
@@ -106,6 +123,7 @@ export interface IServiceHostPrepared {
 export async function prepareServiceHost(
   uniqueRunId: string,
   apiUrl = 'https://plan234-host.invalid',
+  seedCounter = true,
 ): Promise<IServiceHostPrepared> {
   const claims = {
     userId: uniqueRunId,
@@ -161,16 +179,18 @@ export async function prepareServiceHost(
       serviceIndex: 0,
       dispositionChainHash: '0'.repeat(64),
       resolvedThrough: 0,
-      resources: [
-        {
-          modelName: 'counter',
-          version: 1,
-          id: 'cnt_shared',
-          createdAt: new Date('2026-10-27T00:00:00.000Z'),
-          updatedAt: new Date('2026-10-27T00:00:00.000Z'),
-          amount: 0,
-        },
-      ],
+      resources: seedCounter
+        ? [
+            {
+              modelName: 'counter',
+              version: 1,
+              id: 'cnt_shared',
+              createdAt: new Date('2026-10-27T00:00:00.000Z'),
+              updatedAt: new Date('2026-10-27T00:00:00.000Z'),
+              amount: 0,
+            },
+          ]
+        : [],
     });
     nodeId = (await node.snapshot()).metadata.nodeId;
   } finally {

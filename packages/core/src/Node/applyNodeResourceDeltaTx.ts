@@ -53,9 +53,11 @@ export async function applyNodeResourceDeltaTx(props: {
     await db.delete(row.table).where(eq(row.id, row.resourceId));
   }
   for (const row of upserted) {
+    // The conflict already proves the key matches. Leave its index entry in place.
+    const { id: _id, ...attributes } = row.resource;
     await db
       .insert(row.table)
       .values(row.resource)
-      .onConflictDoUpdate({ target: row.id, set: row.resource });
+      .onConflictDoUpdate({ target: row.id, set: attributes });
   }
 }

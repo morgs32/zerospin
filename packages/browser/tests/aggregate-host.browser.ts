@@ -79,6 +79,44 @@ export const increment = makeAggregateContractRelease(
     }),
   },
 );
+const createCounter = makeAggregateContractRelease(
+  defineAggregateContract('createCounter'),
+  {
+    version: 1,
+    payload: {},
+    result: Schema.Number,
+    operations: { create: counter.operations.create },
+    program: Effect.fn('aggregateHost.createCounter')(function* (props) {
+      const { operations } = props;
+      yield* operations.create({
+        resourceId: 'cnt_host',
+        attributes: { amount: 1 },
+      });
+      return 1;
+    }),
+  },
+);
+const createCounters = makeAggregateContractRelease(
+  defineAggregateContract('createCounters'),
+  {
+    version: 1,
+    payload: { offset: primitives.integer() },
+    result: Schema.Number,
+    operations: { create: counter.operations.create },
+    program: Effect.fn('aggregateHostCreateCounters.program')(
+      function* (props) {
+        const { payload, operations } = props;
+        for (let i = payload.offset; i < payload.offset + 128; i++) {
+          yield* operations.create({
+            resourceId: `cnt_extra${i}`,
+            attributes: { amount: 1 },
+          });
+        }
+        return 128;
+      },
+    ),
+  },
+);
 export const definition = makeAggregateSessionDefinition<ISystem>()({
   systemName: 'hostVerification',
   aggregateName: 'account',
@@ -92,7 +130,7 @@ export const definition = makeAggregateSessionDefinition<ISystem>()({
     memberId: Schema.String,
   }),
   models,
-  contracts: { increment },
+  contracts: { createCounter, increment, createCounters },
 });
 export const sqliteWasmUrl = new URL('../dist/sqlite.wasm', import.meta.url)
   .href;
@@ -195,6 +233,7 @@ export const standaloneDefinition = makeAggregateSessionDefinition<ISystem>()({
 export async function prepare(
   runId: string,
   apiUrl = 'https://plan234-host.invalid',
+  seedCounter = true,
 ) {
   const aggregateId = `host-${runId}`;
   const claims = { aggregateId, userId: runId, memberId: runId };
@@ -250,16 +289,18 @@ export async function prepare(
       aggregateIndex: 0,
       dispositionChainHash: '0'.repeat(64),
       resolvedThrough: 0,
-      resources: [
-        {
-          modelName: 'counter',
-          version: 1,
-          id: 'cnt_host',
-          amount: 0,
-          createdAt: new Date('2026-10-27T00:00:00.000Z'),
-          updatedAt: new Date('2026-10-27T00:00:00.000Z'),
-        },
-      ],
+      resources: seedCounter
+        ? [
+            {
+              modelName: 'counter',
+              version: 1,
+              id: 'cnt_host',
+              amount: 0,
+              createdAt: new Date('2026-10-27T00:00:00.000Z'),
+              updatedAt: new Date('2026-10-27T00:00:00.000Z'),
+            },
+          ]
+        : [],
     });
     await node.setPushPaused(true);
     nodeId = (await node.snapshot()).metadata.nodeId;

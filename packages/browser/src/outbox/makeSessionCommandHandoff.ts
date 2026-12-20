@@ -267,6 +267,7 @@ export const makeSessionCommandHandoff = <
     return {
       observe,
       installed,
+      rejectPending,
       wake,
       pendingCount: () => (disposed ? 0 : readPending().length),
       waitForRetention: (id: number) => {

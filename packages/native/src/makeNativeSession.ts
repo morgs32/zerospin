@@ -301,7 +301,19 @@ export async function makeNativeSession(props: {
               sessionId: replica.sessionId,
               requests: () => (attaching.aborted ? [] : recoveryRequests()),
               view: async delivery => {
-                if (!attaching.aborted) return receiver.view(delivery);
+                if (attaching.aborted) return;
+                const result = receiver.view(delivery);
+                if (result === 'gap' || attaching.aborted) return result;
+                // Installation releases covered waits first. Admission rejection
+                // blocks handoff of later edits that are still in the replica.
+                if (
+                  delivery.state.blockedWork &&
+                  delivery.state.admissionRejection !== null
+                ) {
+                  handoff.rejectPending(
+                    makeZerospinError('outbox-source-inactive'),
+                  );
+                }
               },
               reset: async options => {
                 if (!attaching.aborted) await receiver.reset(options);

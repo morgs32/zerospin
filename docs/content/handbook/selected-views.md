@@ -149,3 +149,25 @@ even if a socket operation throws.
 
 After hibernation, the Chain enumerates surviving sockets before pruning
 absent connections. Failed enumeration leaves the saved capabilities intact.
+
+## From selected history to a Session
+
+The Actor VersionChain sends selected commands to AggregateNode or
+ServiceNode. Each call to `receiveCommand` retains the batch, applies only
+fresh selected changes and advances the checkpoint in one transaction.
+An older final can fill a private gap without applying its rows again or
+rewinding the checkpoint. The Node then reconciles outstanding predictions
+once for the whole batch.
+
+The Node's local subscription has its own order. Its initial snapshot
+includes visible predictions. Subsequent `IActorDelta` values contain
+complete `upserted` rows and `deleted` references for the net change.
+One delivery can span several originals and finals. An empty delta can
+still advance progress, allocate a command or deliver its resolution.
+Other Sessions see the shared rows. Private command evidence goes only
+to the originating Session or an attachment recovering an exact original.
+
+If a subscriber falls behind, the Node can capture another local snapshot
+from its current projection and retained command evidence. It needs no
+additional local delta history or new Actor enrollment. See
+[ordered installation and recovery](/handbook/sessions-and-synchronization#install-a-node-view-without-duplicating-optimism).

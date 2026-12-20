@@ -44,45 +44,70 @@ Its type-only exports include `IAggregateId`, `IInferResource`, `IInferCommandPa
 
 These six functions are exported by both `@zerospin/sdk/browser` and `@zerospin/react`:
 
-| Export                            | Inputs                               | Return and boundary                                                                                                             |
-| --------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
-| `stageAggregateSessionCommand`    | `{ session, contractName, payload }` | Synchronous `IResult` containing the ID-less Session submission and typed `stagingOutcome.result`; success commits tab optimism |
-| `validateAggregateSessionCommand` | Same inputs                          | Synchronous `IResult<void, ...>`; evaluates guard/program without retention, writes, or consuming real command/resource IDs     |
-| `makeAggregateSessionModelId`     | `{ session, model }`                 | Typed prefixed resource ID, synchronously generated through the initialized session                                             |
-| `stageServiceSessionCommand`      | `{ session, contractName, payload }` | `IResult<...>`; synchronously commits the local journal and optimism before background handoff                                  |
-| `validateServiceSessionCommand`   | Same inputs                          | Synchronous `IResult<void, ...>`; rehearses the bound program without retaining its operations                                  |
-| `makeServiceSessionModelId`       | `{ session, model }`                 | Typed prefixed resource ID from the initialized service session                                                                 |
+| Export                            | Inputs                               | Return and boundary                                                                               |
+| --------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------- |
+| `stageAggregateSessionCommand`    | `{ session, contractName, payload }` | Synchronous `IResult` with the Session submission and typed `stagingOutcome.result` on success    |
+| `validateAggregateSessionCommand` | Same inputs                          | Synchronous `IResult<void, ...>` from a rehearsal that consumes no real IDs and retains no writes |
+| `makeAggregateSessionModelId`     | `{ session, model }`                 | Typed prefixed resource ID, synchronously generated through the initialized session               |
+| `stageServiceSessionCommand`      | `{ session, contractName, payload }` | Synchronous `IResult` with the Session submission and typed `stagingOutcome.result` on success    |
+| `validateServiceSessionCommand`   | Same inputs                          | Synchronous `IResult<void, ...>` from a rehearsal that retains no operations                      |
+| `makeServiceSessionModelId`       | `{ session, model }`                 | Typed prefixed resource ID from the initialized service session                                   |
 
 Standalone sessions use the Aggregate helpers. Agent projections and Nodes run on the backend. Automatic Agent commands are recorded by authored callbacks and delivered by AggregateAgentNodeRepo or ServiceAgentNodeRepo to canonical command execution.
 
-Successful staging returns `sessionId`, `sessionIndex`, immutable input and `stagingOutcome`. It has no canonical `id`. The Session records `nodeId`, `nodeIndex` and `pushIndex` when it installs matching subscription evidence. For a connected Session, AggregateChain or ServiceChain assigns the canonical ID on first admission, and the Session keeps its optimistic overlay until a covering Node view installs. Treat canonical command IDs as opaque strings.
+Successful staging commits the original command, local changes and inverses
+in the Session replica. Read `success.sessionId`, `success.sessionIndex` and
+`success.stagingOutcome` for the local submission and its result and completion
+time. The submission preserves the input and has no canonical `id`.
+AggregateChain or ServiceChain assigns that ID on first connected admission.
+Treat command IDs as opaque strings.
 
-Validation success is a rehearsal against the present projection. It neither reserves a resource nor proves the server will admit/execute the later command. Expected validation failures remain silent; staging refusals return recognized failures and update `store.failure` without stopping the session. Unexpected defects report terminal session failures and can escape by throwing even from a synchronous validation or aggregate staging call. The browser owner retains the error and blocks execution; `SessionReady` throws the recorded error to the nearest app error boundary. This is separate from a declared `Failure` result.
+Validation rehearses the command against the current projection. It reserves
+no resources and cannot guarantee admission or execution. Expected validation
+failures remain silent. Declared staging refusals return `Failure` and update
+`store.failure` without stopping the Session. Unexpected defects can throw
+even on a synchronous call. The Session retains the terminal error, blocks
+execution and lets `SessionReady` throw the error to the nearest error boundary.
 
-Generate IDs with the actual `model` declaration, not a string `modelName`. ID helpers throw/fail through session execution when readiness is unavailable. Keep a generated ID stable across retry of an intended resource creation.
+Generate resource IDs with the actual `model` declaration. The ID helpers
+require a ready Session. Keep a generated ID stable across retries of the
+same creation.
 
-Aggregate and service staging return synchronous `IResult` values. Declared refusals return `Failure`; unexpected defects terminate the session and may throw. Local success does not guarantee worker persistence, authoritative server finalization or external completion. Read [the synchronization boundaries](/handbook/sessions-and-synchronization#know-what-success-means).
+### What survives a reload
 
-Connected commands already retained by the Node, and original commands successfully
-written to the browser journal, survive an ordinary document reload into a
-supported runtime with the same exact authored binding and authenticated
-identity until this browser observes [Actor denial](/handbook/actors-and-authorization#handle-revocation-and-outages).
-The connected session recovers work without an HTTP service worker, Vite plugin
-or application shutdown protocol. Browser journal writes remain best effort, so in-memory staging success
-alone does not prove a persistent browser write succeeded. Unsaved form fields
-and unfinished uploads remain the application's responsibility.
+A browser journal write is best effort and follows the replica commit. Closing
+the document before either journal persistence or Node retention can lose an
+edit. A supported runtime can recover connected originals from either store
+under the same authenticated binding and producer. Recovery requires no
+HTTP service worker, Vite plugin or shutdown hook. An unavailable connection
+preserves work for retry. [Definitive Actor denial](/handbook/actors-and-authorization#handle-revocation-and-outages)
+retires the affected binding. Unsaved form fields and unfinished uploads remain
+the application's responsibility.
 
-AggregateNode and ServiceNode consume selected command history with
-`failure: PublicFailure | null`, selected deltas and `aggregateIndex` or
-`serviceIndex` with `dispositionChainHash`. Attached Sessions install a snapshot, then
-ordered deltas with net row changes, progress and applicable command evidence.
-A gap requires a fresh snapshot. An originating command's
-nonnull final position settles local optimism even when no selected rows changed
-and private `failure` is null. A null failure alone proves neither resolution
-nor canonical success. Private refusal disclosure requires the exact originating
-identity, full Actor claims, Node and session. Canonical
-`outcome: { result: Success | Failure, finalizedAt }` remains in Chain history;
-`stagingOutcome.result` remains the original local program result.
+Only an installed subscription snapshot or delta records the matching
+`nodeId`, `nodeIndex` and `pushIndex` in the Session and permits journal
+cleanup. Submission can return before or after installation. A gap or
+subscriber overflow causes a fresh snapshot with outstanding command coverage.
+An earlier snapshot that lacks an allocation cannot clear the original.
+See [staging through execution](/handbook/sessions-and-synchronization#know-what-success-means).
+
+### Read connected progress
+
+| Field                                                         | Meaning                                                                    |
+| ------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `nodeState.uncertainHandoffs`                                 | Number of pending local originals still missing installed Node coordinates |
+| `nodeState.admittedThroughPushIndex`                          | Producer prefix known to have reached Chain admission                      |
+| `nodeState.outcomeIndex`                                      | Contiguous producer prefix with matching retained finals                   |
+| `aggregateIndex` or `serviceIndex` and `dispositionChainHash` | Installed selected-resource checkpoint                                     |
+
+A matching final position can resolve an original even when no selected rows
+changed. A null `failure` alone proves neither resolution nor execution success.
+The selected command carries `failure: PublicFailure | null`. Private refusal
+disclosure requires the originating identity, full Actor claims, Node and
+Session binding. AggregateVersionChain or ServiceVersionChain retains each
+release's evaluated command and its `outcome: { result: Success | Failure, finalizedAt }`.
+AggregateChain or ServiceChain independently records the original execution's
+`outcome`. The Session preserves the original `stagingOutcome.result`. See [selected history](/handbook/selected-views#from-selected-history-to-a-session).
 
 ## Session definitions
 
@@ -400,7 +425,7 @@ After an automatic replacement succeeds and its new snapshot validates, affected
 live connections receive the nonterminal `standalone-state-reset` notice through
 the session store with `origin: 'recovery'`. React's existing `onFailure` observer
 receives the same notice, including when cold initialization resets storage before
-the page has a snapshot subscription. This covers opt-in retained-state recovery and existing
+the page has a Node subscription. This covers opt-in retained-state recovery and existing
 incompatible-storage replacement. Its message is: “Your saved local document could
 not be restored and was reset to its initial state.”
 
@@ -448,7 +473,7 @@ fresh development profile. It does not convert those records or clear the
 old profile automatically.
 
 Connected Aggregate and Service Nodes keep the original commands, producer identity,
-admission position and retained outcomes in SQLite. A resource table is a local
+admission position and selected finals in SQLite. A resource table is a local
 copy of what the authenticated Actor can read. Changing its columns, indexes or
 materialization logic rebuilds the affected copy under the Node's storage lease.
 The Node replays from a retained snapshot and contiguous history, commits the

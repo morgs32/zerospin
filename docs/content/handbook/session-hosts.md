@@ -44,23 +44,26 @@ execute System commands directly on the device.
    history. The first authenticated snapshot commits the resources,
    position and `dispositionChainHash` together. Position zero with a hash is a
    valid baseline. A missing position and hash mean initialization is incomplete.
-4. **Reconcile pending work.** Online synchronization resumes the
+4. **Retry pending work.** Online synchronization resumes the
    [selected command stream](/handbook/selected-views) from the Node's public
    checkpoint and private completion prefix. It can replace the producer.
    After synchronization, online attachment records an offline resume reference
-   under the same login revision. The SharedWorker asks the tab for a fixed list
-   of originals matching the verified claims, binding and current producer.
+   under the same login revision. `recoverAggregateTabJournal` or
+   `recoverServiceTabJournal` pages a fixed list of originals from the tab.
+   The verified claims, binding and current producer must match.
    `AggregateNode.accept` or `ServiceNode.accept` retains each new original and
    reuses the positions of an exact retry. `receiveCommandRows` calls
    `synchronization.push()` under the same pause rules as live handoff.
-5. **Publish the first view.** The replica subscribes
-   with its own pending commands and the captured originals from earlier Sessions.
-   Even if a retry appended nothing, the first snapshot covers those originals.
-   The replica checks recovered allocations separately from its own command rows.
-   Only after installation commits does the tab remove matching journal entries.
-   If installation fails or the last SharedWorker exits first, the next attachment
-   can retry without another edit. See
-   [staging and synchronization](/handbook/sessions-and-synchronization#know-what-success-means).
+5. **Install the first view.** The tab starts the subscription with its own
+   pending commands and the captured originals from earlier Sessions before
+   waiting for any allocations. Even if a retry appended nothing, the first
+   snapshot covers those originals. The replica checks recovered allocations
+   separately from its own command rows. Only after installation commits does
+   the tab remove matching journal entries. Unmatched entries stay intact.
+   If installation fails or the last SharedWorker exits first, the next
+   attachment can retry without another edit. A new SharedWorker rebuilds
+   predictions from durable originals even if no tab has a journal entry.
+   See [how a Session installs a delivery](/handbook/sessions-and-synchronization#install-a-node-view-without-duplicating-optimism).
 
 ### How the host shares a Node
 
@@ -74,6 +77,10 @@ that binding is unchanged.
 
 The document lock lets the host recognize a disappearing tab even if it never
 sends a close message. A frozen tab that still holds its lock remains a client.
+Its outstanding delivery cannot stall publication to another tab. Detach
+retires the subscription. Reset invalidates the delivery generation before
+replacement, so a late callback cannot install a stale view or remove entries
+from the new producer's journal.
 The **namespace lease** keeps different executables from writing the same
 database. A second build may report `node-storage-owner-busy` until the first
 releases it. Disposing one session releases that facade. After the last client
@@ -164,8 +171,10 @@ the same Aggregate ID. Changing the lock opens a separate partition. Changing
 an incidental claim outside the path leaves the partition intact. Each retained
 original keeps its own invocation claims.
 
-1. The tab stages locally. The worker retains the original under its bound
-   `nodeId`. A paused Node can still publish a prediction to every tab.
+1. The tab stages locally. AggregateNode retains the original under its bound
+   `nodeId`. A paused Node still publishes predictions through the ordered
+   subscription. Installing an allocation lets the tab clear the matching
+   journal entry while execution stays paused.
 2. `drainStandaloneCommands` asks `AggregateNode.executeNext` for the oldest
    unresolved push. The Node checks the producer and pause state under its
    SQL gate. Manual execution can advance one command while remaining paused.
@@ -196,17 +205,32 @@ See [Standalone recovery options](/reference/browser#worker-entry-and-storage).
 Swift holds one directory lease over distinct Node and replica SQLite files.
 `makeNativeSession` validates the configuration and claims. Before a writable
 open, `preflightConnectedNativeStorage` checks both existing files. The
-connected Node opens a first authenticated snapshot or resumes its retained
+fixed Connected replica must match its declared tables and indexes, including
+the lookups for selected model references. A file missing a required index
+fails with `native-session-storage-reset-required` even if its version matches.
+Opening the Session leaves that file intact. A changed layout requires empty
+affected storage. Any reset requires separate authorization.
+
+The connected Node opens a first authenticated snapshot or resumes its retained
 checkpoint. The persistent replica supplies unresolved commands to a direct
 Node subscription inside JavaScriptCore. If the app closes between Node retention
 and installation, the next subscription compares each complete original
-with the Node's history. `pushNow()` waits for installed allocations before
-asking `AggregateNodeSynchronization.push(true)` to send pending originals.
+with the Node's history. `pushNow()` waits for the replica to install allocations
+for the pending originals before calling `AggregateNodeSynchronization.push(true)`.
+If an admission rejection blocks handoff of a later edit, the Session installs
+the available evidence first, then rejects the outstanding wait. The later
+edit remains in the replica.
 
-Suspension stops handoff and synchronization. Resume checks the same identity,
-reconciles the replica, then restarts delivery. Disposal drains pending callbacks
-and SQL before Swift releases storage. The Native host checks fixed formats
-separately from browser upgrade support.
+Suspension and authentication loss detach the subscription, cancel retention
+waits and stop synchronization. Late deliveries from that attachment cannot
+publish. Resume verifies the same identity, reconciles the replica through a
+new subscription and resumes synchronization. Disposal drains pending callbacks
+and SQL before Swift releases storage.
+
+The Connected Native `changed()` callback signals a change without sending
+resources. An application that calls `snapshot()` on each notification
+explicitly reads the entire replica each time. That cost is separate from
+installing incremental Node deliveries.
 
 For a Standalone Native session, `makeNativeStandaloneSession` settles the
 persistent journal before the first snapshot. `submit` stages, delivers and

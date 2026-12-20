@@ -32,11 +32,16 @@ identity, Standalone execution and Native lifetimes.
 | Boundary                     | Durable or local fact                                                                                                                            | What remains                                                                                |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
 | Local staging                | The Aggregate or Service session committed its own command, `stagingOutcome: { result, completedAt }` and optimistic model changes synchronously | Node retention, canonical admission and execution                                           |
-| Node retention               | The Session installed a matching `nodeId`, `nodeIndex` and `pushIndex` for the original `sessionId` and `sessionIndex`         | AggregateChain or ServiceChain admission and canonical execution                            |
+| Node retention               | The Session installed a matching `nodeId`, `nodeIndex` and `pushIndex` for the original `sessionId` and `sessionIndex`                           | AggregateChain or ServiceChain admission and canonical execution                            |
 | Canonical admission          | AggregateChain or ServiceChain retained the admitted command at its assigned `aggregateIndex` or `serviceIndex`                                  | AggregateVersionRepo or ServiceVersionRepo execution                                        |
 | Execution commit             | AggregateVersionRepo or ServiceVersionRepo committed model changes and complete pending publication                                              | Publication to the VersionChain and return of the original `outcome` to the admitting Chain |
-| Original `outcome` retention | AggregateChain or ServiceChain retained the original `outcome: { result: Success \| Failure, finalizedAt }`                                      | Each continuation or destination command has its own later `outcome`                        |
+| Evaluated history            | AggregateVersionChain or ServiceVersionChain retained the evaluated command with its `outcome: { result: Success \| Failure, finalizedAt }`      | Each release can record a different replay result                                           |
+| Original `outcome` retention | AggregateChain or ServiceChain retained the original execution's `outcome`                                                                       | Each continuation or destination command has its own later `outcome`                        |
 | Selected view installation   | The session installed a coherent Node view with applicable same-ID final resolutions                                                             | The UI still interprets explicit domain progress                                            |
+
+After execution commits, publication to the VersionChain and acknowledgement
+to the admitting Chain can happen in either order. Only the original execution's
+`outcome` settles the admitted command there.
 
 ## Follow a connected command across tabs
 
@@ -50,7 +55,8 @@ identity, Standalone execution and Native lifetimes.
    cannot undo the commit.
 2. **Hand the original to the Node.** `makeSessionCommandHandoff` selects local
    originals that still lack Node coordinates and have yet to be submitted
-   on this attachment. The subscriber calls `AggregateNode.accept` or
+   on this attachment. The outbox calls `subscriber.receive()`. On the
+   SharedWorker side, `receiveCommandRows` calls `AggregateNode.accept` or
    `ServiceNode.accept`. A fresh original gets a `nodeIndex` and `pushIndex`.
    A retry of the same `sessionId` and `sessionIndex` must match the complete
    input. The transport can report an error. A successful return lets the
@@ -82,15 +88,10 @@ identity, Standalone execution and Native lifetimes.
    itself fails, the Node rebuilds from committed resources and originals.
    Retained finals and progress stay intact.
 
-   Each subscriber starts with a snapshot. Later deliveries carry net changes to
-   touched rows, progress and evidence for that subscriber's requests. An exact
-   retry can supply allocation evidence without advancing `nodeIndex`. When
-   `AggregateNode` or `ServiceNode` matches an admitted command ID to a final
-   it already retained, it removes the prediction at that same `nodeIndex`.
-   Other Sessions receive the shared row changes without the private resolution.
-   An earlier unresolved push can keep `outcomeIndex` unchanged.
-   A slow tab can receive combined changes or a fresh snapshot while other tabs
-   keep moving.
+   The Node publishes the net delta across the transaction. When it matches
+   an admitted command ID to a final it already retained, the Node can retire
+   the prediction at the same `nodeIndex`. An earlier unresolved push can
+   keep `outcomeIndex` unchanged.
 
 Closing the page immediately after staging can still lose work. A later session
 can deliver a saved journal entry through normal Node retention using the
@@ -124,21 +125,51 @@ or invoke the journal callback.
 
 ## Install a Node view without duplicating optimism
 
-For example, AggregateNode captures a view that already includes command A.
-Before that view reaches the tab, the session stages command B. Installation
-replaces the session's graph with the captured graph containing A, then replays
-B because the captured Node prefix does not cover it. A appears once and B
-survives. Service sessions follow the same rule with `serviceIndex` as the
-authoritative checkpoint position. Aggregate sessions use `aggregateIndex`.
+Suppose A creates a draft and B edits its subject. The Session stages B
+while the delivery covering A is in flight. B can reach AggregateNode before
+the tab installs A. The return from submitting B leaves its prediction and
+journal intact. Installing A replays B over the shared draft. When B's own
+allocation arrives, the shared prediction takes over. The subject stays
+visible once throughout. ServiceNode follows the same rule.
 
-The resource replacement, command resolutions, checkpoint and replay commit in
-one synchronous transaction. A replay refusal can leave an unresolved command
-without active optimistic changes. An unexpected defect rolls back installation.
-Neither installation nor replay creates an admitted command or a canonical
-`outcome`. The session keeps its original payload and `stagingOutcome`. Only
-the current inverse operations describe how to undo an uncovered prediction.
-A null inverse means no active prediction. An empty list means the program
-successfully made no changes.
+`AggregateNode.subscribe` and `ServiceNode.subscribe` capture a snapshot and
+register its live tail under the same SQL gate. The snapshot includes the
+visible projection, binding, delivery generation, progress and explicit
+coverage for every requested original. A missing allocation means only that
+the Node had no matching original at that prefix. An exact retry can supply
+the original allocation in a delta without advancing `nodeIndex`.
+
+Each delta starts at the subscriber's installed `afterNodeIndex` and runs
+through its inclusive `nodeIndex`. The Node sends one delivery at a time per
+subscriber outside the gate. While one tab is busy, `coalesceNodeDeltas`
+keeps the latest complete row or deletion per resource and combines matching
+allocations and resolutions. The pending limit is 256 entries across rows
+and command evidence. On overflow the Node drops only that tab's pending
+delivery and captures a fresh snapshot when the tab can receive it. Other
+tabs keep receiving deltas. Durable originals remain available for recovery.
+
+`installAggregateNodeView` and `installServiceNodeView` perform one synchronous
+transaction per delivery.
+
+1. Check the binding, generation, checkpoint and command evidence. A gap in
+   `afterNodeIndex` leaves the replica untouched and requests a fresh snapshot
+   with outstanding coverage. Conflicting input, coordinates or hashes fail
+   installation.
+2. For a delta, undo local predictions in reverse order and apply the
+   complete upserts and deletions. Node predictions and subscribed Session
+   replicas index model references so undoing a draft creation can check
+   its attachments without scanning unrelated rows. A snapshot replaces
+   the projection.
+3. Merge allocations and final resolutions, advance the checkpoint and replay
+   only this Session's uncovered originals once in `sessionIndex` order.
+   Refresh their inverses while preserving the input and `stagingOutcome`.
+   A replay refusal leaves the command pending with `null` inverses until
+   replay can succeed. A successful replay with no writes has `[]`.
+
+An unexpected failure rolls back the entire installation. Only a committed
+installation releases retention waits and permits matching journal cleanup.
+The subscriber's return lets the Node send the next delivery. Neither
+installation nor replay creates an admitted command or a canonical `outcome`.
 
 ## Read the projection reactively
 
@@ -148,8 +179,10 @@ dependencies and subscribes before its catch-up read so a write between render
 and subscription cannot go missing. A matching committed change triggers another
 read. When row details are unavailable it falls back to the tables SQLite read.
 
-Installing a Node view compares visible rows before replacement and after local
-replay. Confirming an identical prediction can leave the query untouched.
+For an ordinary delta the installer compares only rows touched by undo, the
+delta or local replay. A predicate-aware query observes the committed net
+change. Undo and replay stay invisible, and installing an identical prediction
+does not refresh the query. Full comparisons occur on snapshot installation.
 `updatedAt` measures a query refresh. It cannot establish command execution.
 A missing optional row remains an ordinary result. An authored query failure
 reaches the nearest React error boundary while siblings keep their session.
