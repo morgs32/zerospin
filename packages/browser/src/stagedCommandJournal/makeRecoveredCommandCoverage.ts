@@ -1,6 +1,7 @@
-import type {
-  INodeCommandCoverage,
-  INodeRetention,
+import {
+  matchesOutcomePrefix,
+  type INodeCommandCoverage,
+  type INodeRetention,
 } from '@zerospin/core/Node/NodeCommandCoverage';
 import { sessionSubmissionKey } from '@zerospin/core/Node/sessionSubmissionKey';
 import { makeZerospinError } from '@zerospin/error';
@@ -131,8 +132,11 @@ export function makeRecoveredCommandCoverage<
           }
           const resolution = entry.resolution;
           if (
-            resolution === null &&
-            retention.pushIndex <= checkpoint.outcomeIndex
+            !matchesOutcomePrefix({
+              pushIndex: retention.pushIndex,
+              outcomeIndex: checkpoint.outcomeIndex,
+              resolved: record.resolution !== null || resolution !== null,
+            })
           ) {
             return yield* makeZerospinError('session-snapshot-receipt-invalid');
           }

@@ -68,6 +68,21 @@ export type INodeCommandCoverage<RESOLUTION> = ReturnType<
   typeof makeNodeCommandCoverageSchema<Schema.Schema<RESOLUTION>>
 >['Type'];
 
+/**
+ * outcomeIndex covers the contiguous resolved pushes. The very next push
+ * is the first gap, while later pushes may already have individual finals.
+ */
+export function matchesOutcomePrefix(props: {
+  pushIndex: number;
+  outcomeIndex: number;
+  resolved: boolean;
+}) {
+  const { pushIndex, outcomeIndex, resolved } = props;
+  if (pushIndex <= outcomeIndex) return resolved;
+  if (pushIndex === outcomeIndex + 1) return !resolved;
+  return true;
+}
+
 /** The Node compares complete retained originals during capture. Require even absent inputs to be accounted for. */
 export function assertRequestedCoverage(
   requests: readonly INodeStream['command'][],

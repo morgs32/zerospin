@@ -363,6 +363,25 @@ describe('Aggregate browser replica claims, notifications and lifetimes', () => 
         const initial = initialView();
         const beforeClaims = readStorage();
         const beforeStore = session.store.getState();
+        // Simulate a mistagged RPC delivery before the first installation.
+        const { resources, ...header } = initial;
+        const mistagged: IAggregateNodeDelivery = {
+          ...header,
+          _tag: 'Delta',
+          afterNodeIndex: 0,
+          delta: { upserted: resources, deleted: [] },
+        };
+        Object.assign(mistagged, { _tag: 'Unknown' });
+        expect(() => receiver.view(mistagged)).toThrow(
+          expect.objectContaining({ code: 'session-node-record-invalid' }),
+        );
+        const missingState = { ...initial };
+        Object.assign(missingState, {
+          state: { localAvailability: 'available' },
+        });
+        expect(() => receiver.view(missingState)).toThrow(
+          expect.objectContaining({ code: 'session-node-record-invalid' }),
+        );
         const mismatch = yield* Effect.try({
           try: () =>
             receiver.view({

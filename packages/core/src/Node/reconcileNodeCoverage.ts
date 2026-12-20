@@ -4,7 +4,10 @@ import { isEqual } from 'es-toolkit';
 
 import type { ISessionId } from '../aggregateSession/types.ts';
 
-import type { INodeCommandCoverage } from './NodeCommandCoverage.ts';
+import {
+  matchesOutcomePrefix,
+  type INodeCommandCoverage,
+} from './NodeCommandCoverage.ts';
 
 type IOriginal = {
   sessionIndex: number;
@@ -148,12 +151,12 @@ export const reconcileNodeCoverage = Effect.fn('reconcileNodeCoverage')(
         return yield* makeZerospinError('session-staged-coordinate-conflict');
       }
       coordinates.push({ nodeIndex, pushIndex });
-      // A later resolution may sit beyond a gap. The first push after the
-      // contiguous prefix is the gap itself and must still be unresolved.
-      const resolved = resolvedAt !== null || Boolean(entry?.resolution);
       if (
-        (pushIndex <= delivery.outcomeIndex && !resolved) ||
-        (pushIndex === delivery.outcomeIndex + 1 && resolved)
+        !matchesOutcomePrefix({
+          pushIndex,
+          outcomeIndex: delivery.outcomeIndex,
+          resolved: resolvedAt !== null || Boolean(entry?.resolution),
+        })
       ) {
         return yield* makeZerospinError('session-snapshot-receipt-invalid');
       }

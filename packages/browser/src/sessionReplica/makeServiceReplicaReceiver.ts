@@ -30,6 +30,7 @@ import type { IStagedCommandRecovery } from '../stagedCommandJournal/recoverStag
 
 import type { openServiceReplica } from './openServiceReplica.ts';
 import type { IServiceReplica } from './replicaConnection.ts';
+import { validateServiceNodeDeliveryEnvelope } from './validateNodeDeliveryEnvelope.ts';
 
 /** Commit through core transactions, then publish this replica's capability and progress. */
 export const makeServiceReplicaReceiver = Effect.fn(
@@ -169,15 +170,16 @@ export const makeServiceReplicaReceiver = Effect.fn(
 
     /*
      * Accept a ServiceNode delivery only for this replica's active lifetime.
-     * 1. Validate the checkpoint, identity and bound claims.
-     * 2. Separate recovered journal interests from current replica rows.
+     * 1. Decode the envelope, command coverage and authenticated claims.
+     * 2. Check recovery evidence and bound claims before installation.
      * 3. Publish usable state and report final resolutions after commit.
      */
     view: input => {
       if (!current()) return;
       return execution.runSync(
         Effect.gen(function* () {
-          // 1 — A delayed delivery must never bind another session's identity.
+          // 1 — Reject malformed deliveries before notifying the claims observer.
+          yield* validateServiceNodeDeliveryEnvelope(input);
           const commandCoverage = yield* Schema.decodeUnknownEffect(
             Schema.Array(ServiceNodeCommandCoverageSchema),
           )(input.commandCoverage, { onExcessProperty: 'error' }).pipe(
@@ -218,23 +220,8 @@ export const makeServiceReplicaReceiver = Effect.fn(
               }),
             ),
           );
-          yield* Effect.try({
-            try: () => {
-              assertSessionClaims(boundClaims, decodedClaims);
-              onAuthenticatedClaims?.(structuredClone(decodedClaims));
-            },
-            catch: cause => {
-              if (isZerospinError(cause)) return cause;
-              throw cause;
-            },
-          }).pipe(
-            Effect.catch(cause =>
-              isZerospinError(cause) ? Effect.fail(cause) : Effect.die(cause),
-            ),
-          );
-          if (!current()) return;
 
-          // 2 — Keep recovery metadata unchanged if view installation rolls back.
+          // 2 — Validate the partition before claims publication. Commit it only after installation.
           const partition = recovery
             ? yield* recovery.partition({
                 coverage: delivery.commandCoverage,
@@ -251,11 +238,23 @@ export const makeServiceReplicaReceiver = Effect.fn(
                 },
               })
             : undefined;
+          yield* Effect.try({
+            try: () => {
+              assertSessionClaims(boundClaims, decodedClaims);
+              onAuthenticatedClaims?.(structuredClone(decodedClaims));
+            },
+            catch: cause => {
+              if (isZerospinError(cause)) return cause;
+              throw cause;
+            },
+          });
+          if (!current()) return;
+
           const result = yield* installServiceNodeView({
             sessionId,
             db,
             definition,
-            ...(installed && { installed }),
+            installed,
             delivery:
               partition === undefined
                 ? delivery
