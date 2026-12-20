@@ -229,7 +229,8 @@ export function installHandoffBarriers<STREAM extends INodeStream>(node: {
                 ...delivery,
                 metadata: {
                   ...delivery.metadata,
-                  dispositionChainHash: 'invalid',
+                  // Reach the installer's progress check after journal partitioning.
+                  admittedThroughPushIndex: delivery.pushIndex + 1,
                 },
               });
             }
