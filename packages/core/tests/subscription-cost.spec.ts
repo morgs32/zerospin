@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 import { expect, it } from '@effect/vitest';
 import { SQLITE_DONE, SQLITE_ROW } from '@livestore/wa-sqlite';
 import SQLiteESMFactory from '@livestore/wa-sqlite/dist/wa-sqlite.mjs';
+import { makeStandaloneWorkerRuntime } from '@zerospin/browser/StandaloneNode/makeStandaloneWorkerRuntime';
+import { standaloneStorageKey } from '@zerospin/browser/StandaloneNode/standaloneIdentity';
 import { AggregateNode } from '@zerospin/core/AggregateNode/AggregateNode';
 import { makeAggregateNodeOptimisticView } from '@zerospin/core/AggregateNode/makeAggregateNodeOptimisticView';
 import type { IAggregateNodeCommand } from '@zerospin/core/AggregateNode/types';
@@ -309,6 +311,113 @@ function observeWork(
     });
   });
 }
+
+/*
+ * 1. Subscribe to a Standalone producer with no pending work.
+ * 2. Measure one automatic execution and the empty lookup as history grows.
+ */
+it.effect('Standalone drain skips the completed push prefix', () =>
+  Effect.gen(function* () {
+    // 1 — An empty contract isolates the cost of finding and retaining each final.
+    const record = makeAggregateContractRelease(
+      defineAggregateContract('record'),
+      {
+        version: 1,
+        payload: {},
+        program: () => Effect.void,
+      },
+    );
+    const definition = makeAggregateSessionDefinition<ISystem>()({
+      systemName: 'standalone',
+      aggregateName: 'mailbox',
+      aggregateVersion: 1,
+      actorName: 'editor',
+      actorVersion: 1,
+      sessionName: 'compose',
+      models: {},
+      contracts: { record },
+      claimsSchema: Schema.Struct({ aggregateId: Schema.String }),
+    });
+    const { durable, projection } = yield* openProjection;
+    const path = '/one';
+    const claims = { aggregateId: 'one' };
+    const runtime = makeStandaloneWorkerRuntime({
+      sessionKey: yield* Effect.promise(() =>
+        standaloneStorageKey(definition, path),
+      ),
+      execution: { sessionDefinition: definition },
+      ownership: Promise.resolve(),
+      openMemory: projection.openMemory,
+      openStorage: async () => ({ db: nodeDb(durable), close: async () => {} }),
+    });
+    yield* Effect.addFinalizer(() =>
+      Effect.promise(async () => {
+        await runtime.stop();
+        await runtime.closeStorage();
+      }),
+    );
+    const { node } = yield* Effect.promise(() =>
+      runtime.attach({
+        sessionName: definition.sessionName,
+        pattern: path,
+        path,
+        claims,
+      }),
+    );
+    const lastPushIndex = 33;
+    const completed = Promise.withResolvers<void>();
+    yield* Effect.promise(() =>
+      node.subscribe({
+        sessionId,
+        requests: () => [],
+        view: async delivery => {
+          if (delivery.outcomeIndex === lastPushIndex) completed.resolve();
+        },
+      }),
+    );
+    yield* runtime.drainProgram();
+
+    // 2 — Compare a single outstanding original after one and 32 completed pushes.
+    const measure = observeSql(durable);
+    const costs = [];
+    for (let sessionIndex = 1; sessionIndex <= lastPushIndex; sessionIndex++) {
+      yield* Effect.promise(() =>
+        node.accept({
+          aggregateName: definition.aggregateName,
+          aggregateVersion: definition.aggregateVersion,
+          aggregateId: claims.aggregateId,
+          actorName: definition.actorName,
+          actorVersion: definition.actorVersion,
+          sessionName: definition.sessionName,
+          id: null,
+          nodeId: null,
+          nodeIndex: null,
+          pushIndex: null,
+          sessionId,
+          sessionIndex,
+          kind: 'actor',
+          commandName: 'record',
+          contractVersion: 1,
+          claims,
+          payload: '{}',
+          stagingOutcome: {
+            result: null,
+            completedAt: new Date(0).toISOString(),
+          },
+        }),
+      );
+      measure();
+      yield* runtime.drainProgram();
+      if (sessionIndex === 2 || sessionIndex === lastPushIndex) {
+        const drain = measure();
+        yield* runtime.drainProgram();
+        costs.push({ drain, empty: measure() });
+      }
+    }
+    yield* Effect.promise(() => completed.promise);
+    expect(costs[1]).toEqual(costs[0]);
+  }),
+);
 
 // Both commands replay over the peer change. B then replays locally over
 // A's allocation and once on the Node when A resolves.

@@ -1015,12 +1015,22 @@ export class AggregateNode {
             throw makeZerospinError('node-storage-incomplete');
           }
           if (!input.manual && metadata.pushPaused) return null;
+          // Only this producer's projection proves a contiguous prefix of finals.
+          // Cold recovery and Standalone Native still look up every candidate.
+          const progress = this.publisher.progress;
+          const hasCurrentProjection =
+            progress?.metadata.nodeId === metadata.nodeId;
           const [row] = await this.db
             .select()
             .from(this.nodeTables.commands)
             .where(
               and(
-                isNotNull(this.nodeTables.commands.pushIndex),
+                hasCurrentProjection
+                  ? gt(
+                      this.nodeTables.commands.pushIndex,
+                      progress.outcomeIndex,
+                    )
+                  : isNotNull(this.nodeTables.commands.pushIndex),
                 not(
                   hasNodeCommandFinal({
                     ...(this.standalone && {
@@ -1045,7 +1055,7 @@ export class AggregateNode {
             this.standalone !== undefined,
           );
           // A failed projection must recover before a contract can read its committed rows.
-          if (readsProjection && !this.publisher.progress) {
+          if (readsProjection && !hasCurrentProjection) {
             await this.readSnapshot();
           }
 
