@@ -235,6 +235,11 @@ const counterSnapshot = {
   commandCoverage: [],
 } as const;
 
+/*
+ * 1. Install a historical final without moving the Aggregate checkpoint.
+ * 2. Request a snapshot for a gap and reject conflicts at the installed position.
+ * 3. Reject a second use of a final already matched to a push.
+ */
 it.effect(
   'requests recapture for a gap and rejects a conflicting checkpoint without publication',
   () =>
@@ -257,10 +262,23 @@ it.effect(
           dispositionChainHash: finalHash,
         },
       };
+      // 1 — The snapshot already covers the final appended at position 5.
+      const recovered = yield* installAggregateNodeView({
+        ...replica,
+        delivery: { ...current, nodeIndex: 4 },
+      });
       const installed = yield* installAggregateNodeView({
         ...replica,
-        delivery: current,
+        installed: recovered,
+        delivery: {
+          ...current,
+          _tag: 'Delta',
+          afterNodeIndex: 4,
+          delta: { upserted: [], deleted: [] },
+        },
       });
+      if (installed === 'gap') throw new Error('Expected a historical final');
+      // 2 — Neither a gap nor a conflicting delivery may change the Session.
       const delivery = {
         ...current,
         _tag: 'Delta',
@@ -322,7 +340,7 @@ it.effect(
       expect(db.select().from(counterV1.drizzleSchema).get()).toMatchObject({
         amount: 0,
       });
-      // All three retained finals now resolve the prefix, despite two later admissions.
+      // 3 — All three retained finals now resolve the prefix, despite two later admissions.
       const bound = {
         ...current,
         nodeIndex: 8,
