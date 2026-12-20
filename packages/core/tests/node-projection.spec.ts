@@ -1179,3 +1179,200 @@ describe('Node replay with deferred references', () => {
     }),
   );
 });
+
+describe('Node unique label transfers', () => {
+  const folder = defineModel({ name: 'folder', abbreviation: 'fld' });
+  const folderV1 = makeModelVersion(folder, {
+    version: 1,
+    attributes: { label: primitives.text() },
+    indexes: [{ name: 'unique_label', columns: ['label'], unique: true }],
+  });
+  const binding = {
+    systemName: 'labels',
+    actorName: 'member',
+    actorVersion: 1,
+    sessionName: 'folders',
+  } as const;
+  const identity = {
+    ...binding,
+    apiUrl: 'https://labels.example',
+    publishableKey: 'pub_labels',
+    definitionHash: 'labels',
+  };
+  const a = {
+    modelName: 'folder',
+    version: 1,
+    id: 'fld_a',
+    label: 'A',
+    createdAt: new Date(0),
+    updatedAt: new Date(0),
+  };
+  const b = { ...a, id: 'fld_b', label: 'B' };
+  const stable = { ...a, id: 'fld_unchanged', label: 'Unchanged' };
+  const baseline = {
+    resolvedThrough: 0,
+    dispositionChainHash: '0'.repeat(64),
+    resources: [a, b, stable],
+  };
+  const transfer = {
+    id: 'cmd_transfer',
+    commandName: 'transfer',
+    dispositionChainHash: '1'.repeat(64),
+    failure: null,
+    delta: {
+      upserted: [
+        { ...a, label: 'B' },
+        { ...b, label: 'C' },
+        { ...stable, updatedAt: new Date(1) },
+      ],
+      deleted: [],
+    },
+  } as const;
+
+  async function prepareTransfer(node: AggregateNode | ServiceNode) {
+    await node.initializeConnectedStorage();
+    await node.db
+      .run(sql`CREATE TEMP TRIGGER preserve_folder BEFORE DELETE ON folder
+      WHEN OLD.id = 'fld_unchanged' BEGIN SELECT RAISE(ABORT, 'Unchanged unique key'); END`);
+    await node.db
+      .run(sql`CREATE TEMP TRIGGER preserve_folder_id BEFORE UPDATE OF id ON folder
+      BEGIN SELECT RAISE(ABORT, 'Unnecessary key rewrite'); END`);
+  }
+
+  async function expectTransferredLabels(node: AggregateNode | ServiceNode) {
+    const durable = await node.snapshot({ authoritative: true });
+    expect(durable.nodeIndex).toBe(1);
+    expect(new Set(durable.resources)).toEqual(
+      new Set(transfer.delta.upserted),
+    );
+    expect(new Set((await node.snapshot()).resources)).toEqual(
+      new Set(durable.resources),
+    );
+  }
+
+  /*
+   * 1. Claim B's label in A before B releases it.
+   * 2. Verify a genuine collision rolls back the final and every row.
+   */
+  it.effect(
+    'Aggregate transfers a unique label to A before the update to B',
+    () =>
+      Effect.gen(function* () {
+        const definition = makeAggregateSessionDefinition<ISystem>()({
+          ...binding,
+          aggregateName: 'labels',
+          aggregateVersion: 1,
+          claimsSchema: Schema.Struct({ aggregateId: Schema.String }),
+          models: { folder: folderV1 },
+          contracts: {},
+        });
+        const storage = yield* openTestDb({});
+        const context = yield* Effect.context<never>();
+        const view = yield* Effect.promise(() =>
+          makeAggregateNodeOptimisticView({
+            sessionDefinition: definition,
+            openMemory,
+            runSync: Effect.runSyncWith(context),
+          }),
+        );
+        const node = new AggregateNode(
+          nodeDb(storage.db.$client),
+          {
+            identity: {
+              ...identity,
+              aggregateName: 'labels',
+              aggregateVersion: 1,
+              aggregateId: 'one',
+              claims: { aggregateId: 'one' },
+            },
+            lock: makeAggregateSessionLock(definition),
+          },
+          view,
+          definition,
+        );
+        yield* Effect.addFinalizer(() => Effect.promise(() => node.close()));
+        yield* Effect.promise(async () => {
+          await prepareTransfer(node);
+          await node.initializeBaseline({ ...baseline, aggregateIndex: 0 });
+          // 1 — Capture first so the same transfer reaches both SQLite databases.
+          await node.snapshot();
+          await node.receiveCommand({ ...transfer, aggregateIndex: 1 });
+          await expectTransferredLabels(node);
+
+          // 2 — Both rows try to keep the same new label in this final.
+          await expect(
+            node.receiveCommand({
+              ...transfer,
+              id: 'cmd_collision',
+              aggregateIndex: 2,
+              dispositionChainHash: '2'.repeat(64),
+              delta: {
+                upserted: [
+                  { ...a, label: 'Duplicate' },
+                  { ...b, label: 'Duplicate' },
+                ],
+                deleted: [],
+              },
+            }),
+          ).rejects.toMatchObject({
+            cause: {
+              message: expect.stringContaining('UNIQUE constraint failed'),
+            },
+          });
+          await expectTransferredLabels(node);
+          expect((await node.synchronizationProgress()).metadata).toMatchObject(
+            {
+              aggregateIndex: 1,
+              dispositionChainHash: transfer.dispositionChainHash,
+            },
+          );
+        });
+      }),
+  );
+
+  it.effect(
+    'Service transfers a unique label to A before the update to B',
+    () =>
+      Effect.gen(function* () {
+        const definition = makeServiceSessionDefinition({
+          ...binding,
+          serviceName: 'labels',
+          serviceVersion: 1,
+          claimsSchema: Schema.Struct({}),
+          models: { folder: folderV1 },
+          contracts: {},
+        });
+        const storage = yield* openTestDb({});
+        const context = yield* Effect.context<never>();
+        const view = yield* Effect.promise(() =>
+          makeServiceNodeOptimisticView({
+            sessionDefinition: definition,
+            openMemory,
+            runSync: Effect.runSyncWith(context),
+          }),
+        );
+        const node = new ServiceNode(
+          nodeDb(storage.db.$client),
+          {
+            identity: {
+              ...identity,
+              serviceName: 'labels',
+              serviceVersion: 1,
+              claims: {},
+            },
+            lock: makeServiceSessionLock(definition),
+          },
+          view,
+          definition,
+        );
+        yield* Effect.addFinalizer(() => Effect.promise(() => node.close()));
+        yield* Effect.promise(async () => {
+          await prepareTransfer(node);
+          await node.initializeBaseline({ ...baseline, serviceIndex: 0 });
+          await node.snapshot();
+          await node.receiveCommand({ ...transfer, serviceIndex: 1 });
+          await expectTransferredLabels(node);
+        });
+      }),
+  );
+});

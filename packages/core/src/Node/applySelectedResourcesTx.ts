@@ -2,13 +2,14 @@ import { makeZerospinError } from '@zerospin/error';
 import { eq, getTableColumns, sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
-import { isEqual, mapValues } from 'es-toolkit';
+import { mapValues } from 'es-toolkit';
 
 import type { ITx } from '../drizzle/types.ts';
 import type { ActorDeltaSchema } from '../models/ActorDeltaSchema.ts';
 import type { IAnyModels } from '../models/types.ts';
 
 import { makeEncodedRowFromResource } from './resourceEnvelope.ts';
+import { uniqueKeyUpdates } from './uniqueKeyUpdates.ts';
 
 /** Materialize selected resources with their caller's checkpoint transaction. */
 export const applySelectedResourcesTx = Effect.fn('applySelectedResourcesTx')(
@@ -53,34 +54,15 @@ export const applySelectedResourcesTx = Effect.fn('applySelectedResourcesTx')(
       for (const { model, id, resourceId } of deleted) {
         tx.delete(model.drizzleSchema).where(eq(id, resourceId)).run();
       }
-    }
-    // Two rows can exchange a unique value, including membership in a partial
-    // index. Only release keys whose value or membership actually changes.
-    if (!replace && upserted.length > 1) {
-      for (const [model, rows] of Map.groupBy(upserted, row => row.model)) {
-        if (rows.length < 2) continue;
-        const keys = new Set<string>();
-        mapValues(model.table.shape, (field, column) => {
-          if (field.unique) keys.add(String(column));
-        });
-        for (const index of model.indexes) {
-          if (!index.unique) continue;
-          for (const column of index.columns) keys.add(column);
-          if (index.where) keys.add(index.where.column);
-        }
-        if (!keys.size) continue;
-        for (const { id, resourceId, values } of rows) {
-          const current: Record<string, unknown> | undefined = tx
-            .select()
-            .from(model.drizzleSchema)
-            .where(eq(id, resourceId))
-            .get();
-          if (
-            current &&
-            [...keys].some(key => !isEqual(current[key], values[key]))
-          ) {
-            tx.delete(model.drizzleSchema).where(eq(id, resourceId)).run();
-          }
+      for (const { row, releasesKey } of uniqueKeyUpdates(upserted)) {
+        const { model, id, resourceId } = row;
+        const current = tx
+          .select()
+          .from(model.drizzleSchema)
+          .where(eq(id, resourceId))
+          .get();
+        if (current && releasesKey(current)) {
+          tx.delete(model.drizzleSchema).where(eq(id, resourceId)).run();
         }
       }
     }
