@@ -2,6 +2,8 @@ import { act, Component, StrictMode, useState, type ReactNode } from 'react';
 // @vitest-environment jsdom
 
 import { it } from '@effect/vitest';
+import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
+import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
 import { aggregateSessionRepoDbConfig } from '@zerospin/core/aggregateSession/aggregateSessionRepoDbConfig';
 import { installAggregateNodeView } from '@zerospin/core/aggregateSession/installAggregateNodeView';
 import { makeAggregateSession } from '@zerospin/core/aggregateSession/make/makeAggregateSession';
@@ -583,10 +585,16 @@ it.effect(
     }),
 );
 
+/*
+ * 1. Watch a room with a pending close command.
+ * 2. Deliver another room and replay close without rerunning the query.
+ * 3. Resolve close with a failure and observe the room reopen once.
+ */
 it.effect(
   'renders only a matching net change after Session undo, Node delivery and replay',
   () =>
     Effect.gen(function* () {
+      // 1 — The optimistic edit is already visible when the query mounts.
       const room = makeModelVersion(
         defineModel({ name: 'room', abbreviation: 'rm' }),
         {
@@ -602,7 +610,8 @@ it.effect(
           version: 1,
           payload: {},
           operations: { update: room.operations.update },
-          program: Effect.fn('close.program')(function* ({ operations }) {
+          program: Effect.fn('close.program')(function* (props) {
+            const { operations } = props;
             yield* operations.update({
               resourceId: 'rm_one',
               attributes: { state: 'closed' },
@@ -610,10 +619,19 @@ it.effect(
           }),
         },
       );
+      const release = makeAggregateRelease(
+        defineAggregate({ name: 'account' }),
+        {
+          version: 1,
+          models,
+          system: { close },
+          actors: {},
+        },
+      );
       const definition = makeAggregateSessionDefinition<ISystem>()({
         ...accountDefinition,
-        models,
-        contracts: { close },
+        models: release.models,
+        contracts: release.contracts,
       });
       const opened = yield* openTestDb(models);
       const config = makeResourceDbConfig({
@@ -709,6 +727,7 @@ it.effect(
       yield* Effect.promise(() => act(async () => root.render(<Room />)));
       expect(container.textContent).toBe('closed');
       read.mockClear();
+      // 2 — Only rm_two changes after replay.
       const delivery = {
         ...initial,
         _tag: 'Delta',
@@ -728,6 +747,7 @@ it.effect(
           );
           if (next === 'gap') throw new Error('Expected a contiguous delta');
           expect(read).not.toHaveBeenCalled();
+          // 3 — The rejection removes the prediction on rm_one.
           Effect.runSync(
             installAggregateNodeView({
               ...replica,

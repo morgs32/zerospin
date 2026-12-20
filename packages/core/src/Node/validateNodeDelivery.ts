@@ -26,7 +26,14 @@ export const validateNodeDelivery = Effect.fn('validateNodeDelivery')(
     delivery: DELIVERY;
     installed: IInstalledNodeView<DELIVERY> | undefined;
     sessionId: ISessionId;
-    afterNodeIndex: number | undefined;
+    checkpoint: number;
+    before:
+      | {
+          afterNodeIndex: number;
+          position: number;
+          dispositionChainHash: string;
+        }
+      | undefined;
     discardPending: boolean;
     replaceCheckpoint: boolean;
   }) {
@@ -34,7 +41,8 @@ export const validateNodeDelivery = Effect.fn('validateNodeDelivery')(
       delivery,
       installed,
       sessionId,
-      afterNodeIndex,
+      checkpoint,
+      before,
       discardPending,
       replaceCheckpoint,
     } = props;
@@ -85,9 +93,27 @@ export const validateNodeDelivery = Effect.fn('validateNodeDelivery')(
       delivery._tag === 'Delta' &&
       (!installed ||
         installed.afterNodeIndex !== delivery.afterNodeIndex ||
-        afterNodeIndex !== delivery.afterNodeIndex)
+        before?.afterNodeIndex !== delivery.afterNodeIndex)
     ) {
       return 'gap' as const;
+    }
+    if (
+      !Number.isSafeInteger(checkpoint) ||
+      checkpoint < 0 ||
+      metadata.dispositionChainHash === null ||
+      !/^[a-f0-9]{64}$/u.test(metadata.dispositionChainHash) ||
+      (!discardPending &&
+        !replaceCheckpoint &&
+        before !== undefined &&
+        (nodeIndex < before.afterNodeIndex ||
+          checkpoint < before.position ||
+          (delivery._tag === 'Delta' &&
+            nodeIndex === delivery.afterNodeIndex &&
+            checkpoint !== before.position) ||
+          (checkpoint === before.position &&
+            metadata.dispositionChainHash !== before.dispositionChainHash)))
+    ) {
+      return yield* makeZerospinError('session-snapshot-checkpoint-conflict');
     }
     if (
       installed &&
@@ -100,6 +126,21 @@ export const validateNodeDelivery = Effect.fn('validateNodeDelivery')(
         pushIndex - installed.pushIndex > nodeIndex - installed.afterNodeIndex)
     ) {
       return yield* makeZerospinError('session-snapshot-checkpoint-conflict');
+    }
+    if (delivery._tag === 'Delta' && installed) {
+      // A retry can repeat an earlier allocation. A new append must advance both positions.
+      for (const entry of delivery.commandCoverage) {
+        if (entry.nodeId === null) continue;
+        const nodeAdvance = entry.nodeIndex - installed.afterNodeIndex;
+        const pushAdvance = entry.pushIndex - installed.pushIndex;
+        if (
+          (nodeAdvance > 0 &&
+            (pushAdvance <= 0 || pushAdvance > nodeAdvance)) ||
+          (nodeAdvance <= 0 && (pushAdvance > 0 || pushAdvance < nodeAdvance))
+        ) {
+          return yield* makeZerospinError('session-staged-coordinate-conflict');
+        }
+      }
     }
     const progress: IInstalledNodeView<DELIVERY> = {
       generation,

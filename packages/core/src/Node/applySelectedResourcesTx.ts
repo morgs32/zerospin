@@ -46,16 +46,46 @@ export const applySelectedResourcesTx = Effect.fn('applySelectedResourcesTx')(
         values: makeEncodedRowFromResource(resource, resolved.model),
       };
     });
-    tx.run(sql.raw('PRAGMA defer_foreign_keys = ON'));
-    if (replace === true) {
+    tx.run(sql`PRAGMA defer_foreign_keys = ON`);
+    if (replace) {
       mapValues(models, model => tx.delete(model.drizzleSchema).run());
     } else {
-      // Clear old values together so selected rows can exchange any unique column or index.
-      for (const { model, id, resourceId } of [...deleted, ...upserted]) {
+      for (const { model, id, resourceId } of deleted) {
         tx.delete(model.drizzleSchema).where(eq(id, resourceId)).run();
       }
     }
-    for (const { model, values } of upserted) {
+    // A batch may swap unique values. Clear those keys before inserting either row.
+    const exchanging = new Set<string>();
+    if (!replace && upserted.length > 1) {
+      const seen = new Set<string>();
+      for (const { model } of upserted) {
+        if (
+          seen.has(model.modelName) &&
+          (model.indexes.some(index => index.unique) ||
+            Object.values(model.table.shape).some(field => field.unique))
+        ) {
+          exchanging.add(model.modelName);
+        }
+        seen.add(model.modelName);
+      }
+      for (const { model, id, resourceId } of upserted) {
+        if (exchanging.has(model.modelName)) {
+          tx.delete(model.drizzleSchema).where(eq(id, resourceId)).run();
+        }
+      }
+    }
+    for (const { model, id, resourceId, values } of upserted) {
+      if (!replace && !exchanging.has(model.modelName)) {
+        // Keep parent keys in place. Removing one forces SQLite to search its children.
+        const { id: _id, ...attributes } = values;
+        const updated = tx
+          .update(model.drizzleSchema)
+          .set(attributes)
+          .where(eq(id, resourceId))
+          .returning({ id })
+          .get();
+        if (updated) continue;
+      }
       tx.insert(model.drizzleSchema).values(values).run();
     }
   },

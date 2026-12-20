@@ -173,10 +173,16 @@ function openReplica<TABLES extends IAnyTables>(tables: TABLES) {
 }
 
 describe('Expected replay refusal preserves pending originals', () => {
+  /*
+   * 1. Stage two commands and retain A in the Node.
+   * 2. Cover A and refuse B after its first write.
+   * 3. Restore the missing resource and replay the original inputs.
+   */
   it.effect(
     'Aggregate keeps refused originals pending and reactivates them after a later baseline',
     () =>
       Effect.gen(function* () {
+        // 1 — Each edit needs both counters.
         const contract = makeAggregateContractRelease(
           defineAggregateContract('incrementPair'),
           {
@@ -374,7 +380,7 @@ describe('Expected replay refusal preserves pending originals', () => {
         expect(
           scratch.select().from(counterV1.drizzleSchema).all(),
         ).toMatchObject([{ id: 'cnt_first', amount: 0 }]);
-        // A is covered. B writes the first row before its second operation refuses.
+        // 2 — A is covered. B writes the first row before its second operation refuses.
         const pending = yield* installAggregateNodeView({
           db: origin,
           definition,
@@ -447,7 +453,7 @@ describe('Expected replay refusal preserves pending originals', () => {
             ]),
           ),
         ).toEqual(nodeBeforeRefusal);
-        // Restoring the second resource lets both unchanged originals become active against a different baseline.
+        // 3 — Restoring the second counter lets the same inputs run against a new baseline.
         yield* Effect.promise(() =>
           node.receiveCommand({
             id: 'cmd_restore_second',
@@ -540,10 +546,16 @@ describe('Expected replay refusal preserves pending originals', () => {
       }),
   );
 
+  /*
+   * 1. Stage two commands and retain A in the Node.
+   * 2. Cover A and refuse B after its first write.
+   * 3. Restore the missing resource and replay the original inputs.
+   */
   it.effect(
     'Service keeps refused originals pending and reactivates them after a later baseline',
     () =>
       Effect.gen(function* () {
+        // 1 — Each edit needs both counters.
         const contract = makeServiceContractRelease(
           defineServiceContract('incrementPair'),
           {
@@ -714,7 +726,7 @@ describe('Expected replay refusal preserves pending originals', () => {
         expect(
           scratch.select().from(counterV1.drizzleSchema).all(),
         ).toMatchObject([{ id: 'cnt_first', amount: 0 }]);
-        // A is covered. B writes the first row before its second operation refuses.
+        // 2 — A is covered. B writes the first row before its second operation refuses.
         const pending = yield* installServiceNodeView({
           db: origin,
           definition,
@@ -787,7 +799,7 @@ describe('Expected replay refusal preserves pending originals', () => {
             ]),
           ),
         ).toEqual(nodeBeforeRefusal);
-        // Restoring the second resource lets both unchanged originals become active against a different baseline.
+        // 3 — Restoring the second counter lets the same inputs run against a new baseline.
         yield* Effect.promise(() =>
           node.receiveCommand({
             id: 'cmd_restore_second',

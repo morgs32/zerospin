@@ -1,6 +1,7 @@
-import { makeZerospinError } from '@zerospin/error';
+import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { eq, inArray, isNotNull, isNull, or } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
+import * as Schema from 'effect/Schema';
 
 import type { ISessionId } from '../aggregateSession/types.ts';
 import { makeTx } from '../drizzle/make/makeTx.ts';
@@ -103,34 +104,18 @@ export function installServiceNodeView(
         delivery,
         sessionId,
         installed,
-        afterNodeIndex: before?.afterNodeIndex,
+        checkpoint: checkpoint.serviceIndex,
+        before: before && { ...before, position: before.serviceIndex },
         discardPending,
         replaceCheckpoint,
       });
       if (progress === 'gap') return progress;
-      if (
-        !Number.isSafeInteger(checkpoint.serviceIndex) ||
-        checkpoint.serviceIndex < 0 ||
-        !/^[a-f0-9]{64}$/u.test(checkpoint.dispositionChainHash) ||
-        (!discardPending &&
-          !replaceCheckpoint &&
-          before !== undefined &&
-          (delivery.nodeIndex < before.afterNodeIndex ||
-            checkpoint.serviceIndex < before.serviceIndex ||
-            (delivery._tag === 'Delta' &&
-              delivery.nodeIndex === delivery.afterNodeIndex &&
-              checkpoint.serviceIndex !== before.serviceIndex) ||
-            (checkpoint.serviceIndex === before.serviceIndex &&
-              checkpoint.dispositionChainHash !== before.dispositionChainHash)))
-      ) {
-        return yield* makeZerospinError('session-snapshot-checkpoint-conflict');
-      }
 
       // 2 — A delta carries only new evidence. Keep completed history off the ordinary read path.
       const requested = delivery.commandCoverage.map(
         entry => entry.sessionIndex,
       );
-      const rows = discardPending
+      const encoded = discardPending
         ? []
         : tx
             .select()
@@ -147,6 +132,15 @@ export function installServiceNodeView(
             )
             .orderBy(commands.sessionIndex)
             .all();
+      const table = serviceSessionRepoDbConfig.tables.commands;
+      const rows = yield* Effect.forEach(encoded, row =>
+        table.decodeRow(row),
+      ).pipe(
+        mapParseError({
+          code: 'node-command-preparation-failed',
+          prefix: 'Invalid retained Service command',
+        }),
+      );
       const { allocations, uncovered } = yield* reconcileNodeCoverage({
         rows,
         delivery,
@@ -180,10 +174,14 @@ export function installServiceNodeView(
               ? {}
               : {
                   serviceIndex: resolution.serviceIndex,
-                  failure:
-                    resolution.failure === null
-                      ? null
-                      : JSON.stringify(resolution.failure),
+                  failure: yield* Schema.encodeEffect(
+                    table.codec.fields.failure,
+                  )(resolution.failure).pipe(
+                    mapParseError({
+                      code: 'session-snapshot-receipt-invalid',
+                      prefix: 'Invalid Service command failure',
+                    }),
+                  ),
                 }),
           })
           .where(eq(commands.sessionIndex, coverage.sessionIndex))

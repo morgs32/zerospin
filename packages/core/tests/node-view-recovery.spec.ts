@@ -107,6 +107,16 @@ const wasmBinary = readFileSync(
 );
 const openMemory = () =>
   makeInMemorySQLite3(() => SQLiteESMFactory({ wasmBinary }));
+function failProjectedIncrement(client: ISqliteClient) {
+  client.sqlite3.exec(
+    client.db,
+    `
+    CREATE TEMP TRIGGER fail_projected_increment AFTER UPDATE OF amount ON counter
+    WHEN NEW.amount = 2 BEGIN SELECT RAISE(ABORT, 'Projection failed replaying B'); END;
+  `,
+  );
+}
+
 const genesisHash = '0'.repeat(64);
 const finalHash = '1'.repeat(64);
 const baselineResource = {
@@ -253,10 +263,8 @@ function aggregateCounter() {
         },
       },
       operations: { update: counterV1.operations.update },
-      program: Effect.fn('aggregateIncrement.program')(function* ({
-        db,
-        operations,
-      }) {
+      program: Effect.fn('aggregateIncrement.program')(function* (props) {
+        const { db, operations } = props;
         const row = yield* db.findFirst(counterV1, {
           where: { id: { eq: 'cnt_shared' } },
         });
@@ -394,10 +402,16 @@ it.effect(
     }),
 );
 
+/*
+ * 1. Stage B while the Node delivery covering A is in flight.
+ * 2. Reject a bad resource, then install A and replay B once.
+ * 3. Transfer B and settle both commands with no net resource change.
+ */
 it.effect(
   'transfers each Aggregate prediction once and installs a coalesced final without visible changes',
   () =>
     Effect.gen(function* () {
+      // 1 — Both edits are visible before either delivery arrives.
       const { definition, increment } = aggregateCounter();
       const queries: string[] = [];
       const db = yield* openReplica(aggregateSessionRepoDbConfig.tables, {
@@ -474,6 +488,7 @@ it.effect(
       expect(db.select().from(counterV1.drizzleSchema).get()).toMatchObject({
         amount: 2,
       });
+      // 2 — A failed row installation must also roll back undo.
       const refusedRow = yield* installAggregateNodeView({
         ...replica,
         installed: unchanged,
@@ -517,6 +532,7 @@ it.effect(
       expect(db.select().from(counterV1.drizzleSchema).get()).toMatchObject({
         amount: 2,
       });
+      // 3 — The Node now covers both edits and can resolve them together.
       const second = {
         ...first,
         afterNodeIndex: 1,
@@ -536,6 +552,19 @@ it.effect(
           { ...allocation, sessionIndex: 2, nodeIndex: 2, pushIndex: 2 },
         ],
       };
+      const impossible = yield* installAggregateNodeView({
+        ...replica,
+        installed: coveredA,
+        delivery: {
+          ...second,
+          nodeIndex: 3,
+          pushIndex: 3,
+          commandCoverage: [
+            { ...allocation, sessionIndex: 2, nodeIndex: 3, pushIndex: 2 },
+          ],
+        },
+      }).pipe(Effect.exit);
+      expect(Exit.isFailure(impossible)).toBe(true);
       const coveredB = yield* installAggregateNodeView({
         ...replica,
         installed: coveredA,
@@ -709,10 +738,11 @@ describe('Node view recovery after a lost retention reply', () => {
         const { definition, increment } = aggregateCounter();
         const storage = yield* openTestDb({});
         const context = yield* Effect.context<never>();
+        const projection = yield* Effect.promise(openMemory);
         const view = yield* Effect.promise(() =>
           makeAggregateNodeOptimisticView({
             sessionDefinition: definition,
-            openMemory,
+            openMemory: () => Promise.resolve(projection),
             runSync: Effect.runSyncWith(context),
           }),
         );
@@ -1361,18 +1391,7 @@ describe('Node view recovery after a lost retention reply', () => {
           amount: 1,
           updatedAt: new Date(baselineResource.updatedAt.getTime() + 1000),
         };
-        let replayedOperation: unknown;
-        const projectionFault = vi
-          .spyOn(operationApplication, 'applyOperationTx')
-          .mockImplementationOnce(input =>
-            Effect.gen(function* () {
-              yield* applyOperation(input);
-              replayedOperation = input.operation;
-              return yield* Effect.die(
-                new Error('Projection failed replaying B'),
-              );
-            }),
-          );
+        failProjectedIncrement(projection);
         const failedProjection = yield* Effect.tryPromise({
           try: async () => {
             await node.receiveCommand({
@@ -1386,17 +1405,10 @@ describe('Node view recovery after a lost retention reply', () => {
             return node.snapshot({ pendingCommands: [commandB] });
           },
           catch: error => error,
-        }).pipe(
-          Effect.exit,
-          Effect.ensuring(Effect.sync(() => projectionFault.mockRestore())),
-        );
+        }).pipe(Effect.exit);
         if (Exit.isSuccess(failedProjection)) {
           throw new Error('Expected derived projection failure');
         }
-        expect(replayedOperation).toMatchObject({
-          resourceId: 'cnt_shared',
-          body: { attributes: { amount: 2 } },
-        });
         expect(Cause.squash(failedProjection.cause)).toMatchObject({
           code: 'node-optimistic-view-failed',
         });
@@ -1990,10 +2002,11 @@ describe('Node view recovery after a lost retention reply', () => {
         });
         const storage = yield* openTestDb({});
         const context = yield* Effect.context<never>();
+        const projection = yield* Effect.promise(openMemory);
         const view = yield* Effect.promise(() =>
           makeServiceNodeOptimisticView({
             sessionDefinition: definition,
-            openMemory,
+            openMemory: () => Promise.resolve(projection),
             runSync: Effect.runSyncWith(context),
           }),
         );
@@ -2554,18 +2567,7 @@ describe('Node view recovery after a lost retention reply', () => {
           amount: 1,
           updatedAt: new Date(baselineResource.updatedAt.getTime() + 1000),
         };
-        let replayedOperation: unknown;
-        const projectionFault = vi
-          .spyOn(operationApplication, 'applyOperationTx')
-          .mockImplementationOnce(input =>
-            Effect.gen(function* () {
-              yield* applyOperation(input);
-              replayedOperation = input.operation;
-              return yield* Effect.die(
-                new Error('Projection failed replaying B'),
-              );
-            }),
-          );
+        failProjectedIncrement(projection);
         const failedProjection = yield* Effect.tryPromise({
           try: async () => {
             await node.receiveCommand({
@@ -2579,17 +2581,10 @@ describe('Node view recovery after a lost retention reply', () => {
             return node.snapshot({ pendingCommands: [commandB] });
           },
           catch: error => error,
-        }).pipe(
-          Effect.exit,
-          Effect.ensuring(Effect.sync(() => projectionFault.mockRestore())),
-        );
+        }).pipe(Effect.exit);
         if (Exit.isSuccess(failedProjection)) {
           throw new Error('Expected derived projection failure');
         }
-        expect(replayedOperation).toMatchObject({
-          resourceId: 'cnt_shared',
-          body: { attributes: { amount: 2 } },
-        });
         expect(Cause.squash(failedProjection.cause)).toMatchObject({
           code: 'node-optimistic-view-failed',
         });

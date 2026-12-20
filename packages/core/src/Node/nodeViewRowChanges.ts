@@ -1,17 +1,13 @@
 import { makeZerospinError, mapParseError } from '@zerospin/error';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
-import * as Schema from 'effect/Schema';
 import { isEqual, omit } from 'es-toolkit';
 
 import type { IActorDelta } from '../aggregateSession/types.ts';
 import { rowChanges, type IRowChange } from '../drizzle/rowChanges.ts';
 import type { ITx } from '../drizzle/types.ts';
 import { applyInverseOperationTx } from '../models/applyInverseOperationTx.ts';
-import {
-  InverseOperationSchema,
-  type IInverseOperation,
-} from '../models/InverseOperationSchema.ts';
+import type { IInverseOperation } from '../models/InverseOperationSchema.ts';
 import type {
   IAnyModels,
   IEncodedResourceShape,
@@ -22,12 +18,17 @@ import { applySelectedResourcesTx } from './applySelectedResourcesTx.ts';
 
 type IBefore = Map<IModel, Map<string, IRowChange['before']>>;
 
+const invalidResource = mapParseError({
+  code: 'node-resource-invalid',
+  prefix: 'Invalid Session resource',
+});
+
 function readRow(tx: ITx, model: IModel, id: string) {
   const table = model.drizzleSchema;
   const row = tx.select().from(table).where(eq(table.id, id)).get();
   return row === undefined
     ? Effect.succeed(undefined)
-    : model.table.decodeRow(row);
+    : model.table.decodeRow(row).pipe(invalidResource);
 }
 
 /** Capture the visible rows before undo. A snapshot replaces the entire overlay directly. */
@@ -38,7 +39,7 @@ export const applyNodeViewResourcesTx = Effect.fn('applyNodeViewResourcesTx')(
     delivery:
       | { _tag: 'Snapshot'; resources: readonly IEncodedResourceShape[] }
       | { _tag: 'Delta'; delta: IActorDelta };
-    rows: readonly { inverseOperations: string | null }[];
+    rows: readonly { inverseOperations: readonly IInverseOperation[] | null }[];
   }) {
     const { tx, models, delivery, rows } = props;
     const before: IBefore = new Map();
@@ -51,22 +52,18 @@ export const applyNodeViewResourcesTx = Effect.fn('applyNodeViewResourcesTx')(
       for (const model of Object.values(models)) {
         const prior = new Map<string, IRowChange['before']>();
         for (const row of tx.select().from(model.drizzleSchema).all()) {
-          prior.set(row.id, yield* model.table.decodeRow(row));
+          prior.set(
+            row.id,
+            yield* model.table.decodeRow(row).pipe(invalidResource),
+          );
         }
         before.set(model, prior);
       }
     } else {
       for (const row of rows) {
-        if (row.inverseOperations === null) continue;
-        const operations = yield* Schema.decodeUnknownEffect(
-          Schema.fromJsonString(Schema.Array(InverseOperationSchema)),
-        )(row.inverseOperations).pipe(
-          mapParseError({
-            code: 'invalid-inverse-operation',
-            prefix: 'Invalid Session inverses',
-          }),
-        );
-        for (const operation of operations) inverses.push(operation);
+        for (const operation of row.inverseOperations ?? []) {
+          inverses.push(operation);
+        }
       }
     }
     for (const ref of [
@@ -95,6 +92,7 @@ export const applyNodeViewResourcesTx = Effect.fn('applyNodeViewResourcesTx')(
       before.set(model, prior);
     }
     // Both Session order and operation order reverse when restoring the Node base.
+    if (inverses.length) tx.run(sql`PRAGMA defer_foreign_keys = ON`);
     for (const operation of inverses.reverse()) {
       yield* applyInverseOperationTx({
         tx,

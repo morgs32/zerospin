@@ -15,7 +15,7 @@ type IProps<
   D extends IAggregateSessionDefinition = IAggregateSessionDefinition,
 > = {
   tx: ITx;
-  rows: readonly (typeof aggregateSessionRepoDbConfig.schema.commands.$inferSelect)[];
+  rows: readonly (typeof aggregateSessionRepoDbConfig.tables.commands.codec.Type)[];
   sessionId: ISessionId;
   definition: D;
   aggregateId: string;
@@ -35,15 +35,7 @@ export function replayLocalAggregateCommandsTx(
   ): Effect.fn.Return<void, unknown, unknown> {
     const { tx, definition, aggregateId, claims, rows, sessionId } = props;
     const { commands } = aggregateSessionRepoDbConfig.schema;
-    for (const row of rows) {
-      const command = yield* aggregateSessionRepoDbConfig.tables.commands
-        .decodeRow(row)
-        .pipe(
-          mapParseError({
-            code: 'node-command-preparation-failed',
-            prefix: 'Invalid retained Aggregate command',
-          }),
-        );
+    for (const command of rows) {
       const contract = definition.contracts[command.commandName];
       if (
         contract === undefined ||
@@ -71,6 +63,7 @@ export function replayLocalAggregateCommandsTx(
           sessionName: definition.sessionName,
         },
         stagedAt: command.stagingOutcome.completedAt,
+        checkDeferredReferences: true,
       });
       tx.update(commands)
         .set({

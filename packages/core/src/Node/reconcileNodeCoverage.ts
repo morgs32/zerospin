@@ -12,7 +12,7 @@ type IOriginal = {
   nodeId: string | null;
   nodeIndex: number | null;
   pushIndex: number | null;
-  failure: string | null;
+  failure: unknown;
 };
 
 const positive = (index: number | null): index is number =>
@@ -89,6 +89,8 @@ export const reconcileNodeCoverage = Effect.fn('reconcileNodeCoverage')(
           !positive(entry.pushIndex) ||
           entry.pushIndex > delivery.pushIndex ||
           entry.pushIndex > entry.nodeIndex ||
+          delivery.pushIndex - entry.pushIndex >
+            delivery.nodeIndex - entry.nodeIndex ||
           (row.nodeId !== null &&
             (entry.nodeIndex !== row.nodeIndex ||
               entry.pushIndex !== row.pushIndex))
@@ -107,10 +109,7 @@ export const reconcileNodeCoverage = Effect.fn('reconcileNodeCoverage')(
             index > checkpoint ||
             (resolvedAt !== null &&
               (resolvedAt !== index ||
-                !isEqual(
-                  row.failure === null ? null : JSON.parse(row.failure),
-                  resolution.failure,
-                )))
+                !isEqual(row.failure, resolution.failure)))
           ) {
             return yield* makeZerospinError('session-snapshot-receipt-invalid');
           }

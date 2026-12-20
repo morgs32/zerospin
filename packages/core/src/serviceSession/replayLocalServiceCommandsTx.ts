@@ -13,7 +13,7 @@ import type { IServiceSessionDefinition } from './types.ts';
 /** Replay only this replica's originals not covered by its installed Node view. */
 type IProps<D extends IServiceSessionDefinition = IServiceSessionDefinition> = {
   tx: ITx;
-  rows: readonly (typeof serviceSessionRepoDbConfig.schema.commands.$inferSelect)[];
+  rows: readonly (typeof serviceSessionRepoDbConfig.tables.commands.codec.Type)[];
   definition: D;
   encodedClaims: Readonly<Record<string, unknown>>;
 };
@@ -31,15 +31,7 @@ export function replayLocalServiceCommandsTx(
   ): Effect.fn.Return<void, unknown, unknown> {
     const { tx, definition, encodedClaims, rows } = props;
     const { commands } = serviceSessionRepoDbConfig.schema;
-    for (const row of rows) {
-      const command = yield* serviceSessionRepoDbConfig.tables.commands
-        .decodeRow(row)
-        .pipe(
-          mapParseError({
-            code: 'node-command-preparation-failed',
-            prefix: 'Invalid retained Service command',
-          }),
-        );
+    for (const command of rows) {
       const contract = definition.contracts[command.commandName];
       if (
         contract === undefined ||
@@ -63,6 +55,7 @@ export function replayLocalServiceCommandsTx(
           sessionName: definition.sessionName,
         },
         stagedAt: command.stagingOutcome.completedAt,
+        checkDeferredReferences: true,
       });
       tx.update(commands)
         .set({
