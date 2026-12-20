@@ -18,6 +18,11 @@ import type {
 import type { IAggregateNodeCommand } from '@zerospin/core/AggregateNode/types';
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
 import type { IAggregateAuthenticationRequest } from '@zerospin/core/identity/types';
+import { makeNodeSubscriptions } from '@zerospin/core/Node/makeNodeSubscriptions';
+import type {
+  IServiceNodeDelivery,
+  IServiceNodeStream,
+} from '@zerospin/core/Node/types';
 import type {
   IServiceNodeSnapshot,
   IServiceNodeState,
@@ -125,6 +130,109 @@ const serviceSnapshot: IServiceNodeSnapshot = {
   resources: [],
   commandCoverage: [],
 };
+
+describe('Node delivery through the browser subscription', () => {
+  // 1. Reset behind a held view. 2. Replace the subscription before a second held view completes.
+  it.effect(
+    'fences late gap reports across reset and replacement of a browser subscription',
+    () =>
+      Effect.promise(async () => {
+        let snapshot = serviceSnapshot;
+        const subscriptions = makeNodeSubscriptions<IServiceNodeStream>({
+          gate: { run: work => work(), drain: async () => {} },
+          capture: async () => snapshot,
+        });
+        const subscription = makeBrowserSessionSubscription();
+        const old = makeSink<IServiceNodeDelivery, IServiceNodeState>();
+        const replacement = makeSink<IServiceNodeDelivery, IServiceNodeState>();
+        const deliveries: IServiceNodeDelivery[] = [];
+        const resetGapReported = Promise.withResolvers<void>();
+        const detachedGapReported = Promise.withResolvers<void>();
+        const attach = (recipient: typeof old) =>
+          subscription.subscribe(
+            'sesn_owned' as const,
+            () => recipient.sink.dup(),
+            async (sessionId, retained) => {
+              const { detach } = await subscriptions.subscribe({
+                sessionId,
+                requests: () => [],
+                reset: async () => retained.reset(),
+                view: async delivery => {
+                  deliveries.push(delivery);
+                  await retained.view(delivery);
+                  if (recipient === old && delivery._tag === 'Delta') {
+                    if (delivery.generation === 0) resetGapReported.resolve();
+                    else detachedGapReported.resolve();
+                    return 'gap';
+                  }
+                  return;
+                },
+              });
+              return detach;
+            },
+          );
+        const advance = () => {
+          const afterNodeIndex = snapshot.nodeIndex;
+          snapshot = { ...snapshot, nodeIndex: afterNodeIndex + 1 };
+          subscriptions.publish({
+            identity: snapshot.identity,
+            metadata: snapshot.metadata,
+            state: snapshot.state,
+            afterNodeIndex,
+            nodeIndex: snapshot.nodeIndex,
+            pushIndex: snapshot.pushIndex,
+            outcomeIndex: snapshot.outcomeIndex,
+            delta: { upserted: [], deleted: [] },
+            evidence: [],
+          });
+        };
+        try {
+          // 1 — Reset must discard the queued delta before the next generation starts.
+          await attach(old);
+          const beforeReset = old.holdNext();
+          advance();
+          await beforeReset.entered.promise;
+          advance();
+          const resume = await subscriptions.prepareReset();
+          resume();
+          await subscriptions.drainLocalTasks();
+          expect(old.resetCount()).toBe(1);
+          expect(deliveries).toMatchObject([
+            { _tag: 'Snapshot', generation: 0, nodeIndex: 2 },
+            { _tag: 'Delta', generation: 0, afterNodeIndex: 2, nodeIndex: 3 },
+            { _tag: 'Snapshot', generation: 1, nodeIndex: 4 },
+          ]);
+
+          beforeReset.release.resolve();
+          await resetGapReported.promise;
+
+          // 2 — The old gap must leave the next delta based on generation 1's snapshot.
+          const beforeDetach = old.holdNext();
+          advance();
+          await beforeDetach.entered.promise;
+          expect(deliveries.slice(3)).toMatchObject([
+            { _tag: 'Delta', generation: 1, afterNodeIndex: 4, nodeIndex: 5 },
+          ]);
+          await attach(replacement);
+          beforeDetach.release.resolve();
+          await detachedGapReported.promise;
+          advance();
+          await subscriptions.drainLocalTasks();
+          expect(deliveries.slice(4)).toMatchObject([
+            { _tag: 'Snapshot', generation: 0, nodeIndex: 5 },
+            { _tag: 'Delta', generation: 0, afterNodeIndex: 5, nodeIndex: 6 },
+          ]);
+          expect(replacement.delivered).toEqual(deliveries.slice(4));
+        } finally {
+          subscription.dispose();
+          old.close();
+          replacement.close();
+          subscriptions.cancel();
+          await subscriptions.drainLocalTasks();
+        }
+      }),
+  );
+});
 
 // These are wrapper-boundary tests: the real subscription and interest owners
 // receive controlled Node deliveries; SQL, browser transport and host behavior are outside this proof.

@@ -1,7 +1,17 @@
+import { makeZerospinError } from '@zerospin/error';
 import { makeAbbreviationIdSchema } from '@zerospin/shapes';
 import * as Schema from 'effect/Schema';
 
 import { ActorCommandSchema } from '../contracts/CommandSchema.ts';
+
+import { assertSameNodeCommand } from './assertSameNodeCommand.ts';
+import { sessionSubmissionKey } from './sessionSubmissionKey.ts';
+import type {
+  INodeEvidence,
+  INodePublication,
+  INodeStream,
+  INodeSubscriber,
+} from './types.ts';
 
 export const NodeRetentionSchema = Schema.Struct({
   sessionId: makeAbbreviationIdSchema('sesn'),
@@ -57,3 +67,61 @@ export const makeNodeCommandCoverageSchema = <RESOLUTION extends Schema.Top>(
 export type INodeCommandCoverage<RESOLUTION> = ReturnType<
   typeof makeNodeCommandCoverageSchema<Schema.Schema<RESOLUTION>>
 >['Type'];
+
+/** The Node compares complete retained originals during capture. Require even absent inputs to be accounted for. */
+export function assertRequestedCoverage(
+  requests: readonly INodeStream['command'][],
+  coverage: readonly INodeCommandCoverage<unknown>[],
+) {
+  const missing = new Map(
+    requests.map(command => [sessionSubmissionKey(command), command]),
+  );
+  if (missing.size !== requests.length) {
+    throw makeZerospinError('node-snapshot-pending-ids-invalid');
+  }
+  for (const entry of coverage) {
+    const key = sessionSubmissionKey(entry);
+    if (missing.get(key)?.commandName !== entry.commandName) {
+      throw makeZerospinError('session-snapshot-pending-partition-invalid');
+    }
+    missing.delete(key);
+  }
+  if (missing.size) {
+    throw makeZerospinError('session-snapshot-pending-partition-invalid');
+  }
+}
+
+/** A journal can outlive its Session. A matching key alone cannot authorize another Session's evidence. */
+export function* selectNodeCommandCoverage<STREAM extends INodeStream>(
+  subscriber: INodeSubscriber<STREAM>,
+  evidence: INodePublication<STREAM>['evidence'],
+): Generator<INodeEvidence<STREAM>> {
+  if (!evidence.length) return;
+  const requests = new Map(
+    subscriber
+      .requests()
+      .map(command => [sessionSubmissionKey(command), command]),
+  );
+  for (const { original, resolution } of evidence) {
+    const requested = requests.get(sessionSubmissionKey(original));
+    if (requested) assertSameNodeCommand(original, requested);
+    else if (original.sessionId !== subscriber.sessionId) continue;
+    const {
+      sessionId,
+      sessionIndex,
+      commandName,
+      nodeId,
+      nodeIndex,
+      pushIndex,
+    } = original;
+    yield {
+      sessionId,
+      sessionIndex,
+      commandName,
+      nodeId,
+      nodeIndex,
+      pushIndex,
+      resolution,
+    };
+  }
+}
