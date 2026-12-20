@@ -28,6 +28,11 @@ export function makeNodeCommandInterests<
       }
       for (const [key, command] of additions) commands.set(key, command);
     },
+    rejected(command: COMMAND) {
+      const key = sessionSubmissionKey(command);
+      // An older request or an installed allocation still owns its interest.
+      if (commands.get(key) === command) commands.delete(key);
+    },
     installed(coverage: readonly INodeCommandCoverage<unknown>[]) {
       for (const entry of coverage) {
         const key = sessionSubmissionKey(entry);

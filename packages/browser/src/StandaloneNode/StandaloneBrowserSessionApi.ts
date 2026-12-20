@@ -68,15 +68,14 @@ export class StandaloneBrowserSessionApi extends RpcTarget {
   readonly #stagedCommandSubscriber = makeOutboxSubscriber({
     schema: AggregateNodeCommandSchema,
     check: () => this.check(),
-    receive: async rows => {
-      this.#interests.add(rows);
-      await receiveCommandRows({
+    receive: rows =>
+      receiveCommandRows({
         rows,
+        interests: this.#interests,
         attachment: this.attachment,
         check: () => this.check(),
         drain: () => BrowserRpc.run(this.drain()),
-      });
-    },
+      }),
   });
 
   getStagedCommandSubscriber(input: unknown) {
@@ -108,28 +107,27 @@ export class StandaloneBrowserSessionApi extends RpcTarget {
             attachment: this.attachment,
             subscription: this.subscription,
             check: () => this.check(),
-            assertCurrent: () => this.assertCurrent(),
-            isClosed: () => this.closed,
+            assertCurrent: () => this.readCurrentMetadata(),
           }),
         ),
       ),
     );
   }
 
-  private async assertCurrent() {
+  private async readCurrentMetadata() {
     this.check();
-    const snapshot = await this.attachment.node.snapshot();
+    const { metadata } = await this.attachment.node.synchronizationProgress();
     this.check();
-    if (snapshot.metadata.nodeId !== this.attachment.boundNodeId) {
+    if (metadata.nodeId !== this.attachment.boundNodeId) {
       throw makeZerospinError('standalone-capability-stale');
     }
-    return snapshot;
+    return metadata;
   }
 
   async getPushPaused() {
     return BrowserRpc.run(
       Effect.tryPromise({
-        try: async () => (await this.assertCurrent()).metadata.pushPaused,
+        try: async () => (await this.readCurrentMetadata()).pushPaused,
         catch: controlFailure,
       }),
     );
@@ -152,7 +150,6 @@ export class StandaloneBrowserSessionApi extends RpcTarget {
         Effect.flatMap(({ pushPaused }) =>
           Effect.tryPromise({
             try: async () => {
-              await this.assertCurrent();
               await this.attachment.node.setPushPaused(
                 pushPaused,
                 this.attachment.boundNodeId,
@@ -170,8 +167,8 @@ export class StandaloneBrowserSessionApi extends RpcTarget {
 
   async pushNow() {
     return BrowserRpc.run(
-      Effect.tryPromise({
-        try: () => this.assertCurrent(),
+      Effect.try({
+        try: () => this.check(),
         catch: controlFailure,
       }).pipe(Effect.flatMap(() => this.push(this.attachment.boundNodeId))),
     );

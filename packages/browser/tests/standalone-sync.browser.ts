@@ -1,5 +1,8 @@
 import { RoutePattern } from '@remix-run/route-pattern';
 import { makeStandaloneAggregateSession } from '@zerospin/browser/makeStandaloneAggregateSession';
+import { makeStagedCommandJournal } from '@zerospin/browser/stagedCommandJournal/makeStagedCommandJournal';
+import { standaloneStorageKey } from '@zerospin/browser/StandaloneNode/standaloneIdentity';
+import { AggregateNodeCommandSchema } from '@zerospin/core/AggregateNode/AggregateNodeCommandSchema';
 import { stageAggregateSessionCommand } from '@zerospin/core/aggregateSession/stageCommand/stageAggregateSessionCommand';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
@@ -7,6 +10,7 @@ import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition
 import type { ISystem } from '@zerospin/core/system/types';
 import { zerospinDevtoolsStore } from '@zerospin/devtools/zerospinDevtoolsStore';
 import { makeDrizzleSchemaFromTable } from '@zerospin/shapes';
+import { eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
@@ -70,38 +74,53 @@ export async function openCounter(runId: string, workerUrl: string) {
     claims: { aggregateId: runId },
     backupPath: RoutePattern.parse(`/${runId}`),
     resources: {
-      counter: [
-        {
-          modelName: 'counter',
-          version: 1,
-          id: 'cnt_host',
-          amount: 7,
-          createdAt: new Date(0),
-          updatedAt: new Date(0),
-        },
-      ],
+      counter: Array.from({ length: 65 }, (_, index) => ({
+        modelName: 'counter' as const,
+        version: 1 as const,
+        id:
+          index === 0 ? ('cnt_host' as const) : (`cnt_other${index}` as const),
+        amount: index === 0 ? 7 : 0,
+        createdAt: new Date(0),
+        updatedAt: new Date(0),
+      })),
     },
   });
   await session.initialize();
-  const entry =
-    session.sessionId &&
-    zerospinDevtoolsStore
-      .getState()
-      .aggregateSessionsById.get(session.sessionId);
-  if (!entry?.pushNow || !entry.setPushPaused) {
-    throw new Error('Standalone session controls unavailable');
-  }
-  const { pushNow, setPushPaused } = entry;
+  const controls = () => {
+    const entry =
+      session.sessionId &&
+      zerospinDevtoolsStore
+        .getState()
+        .aggregateSessionsById.get(session.sessionId);
+    if (!entry?.pushNow || !entry.setPushPaused) {
+      throw new Error('Standalone session controls unavailable');
+    }
+    return entry;
+  };
+  const { pushNow, setPushPaused } = controls();
+  const nodeId = session.store.getState().nodeState?.nodeId;
+  if (!nodeId) throw new Error('Missing Standalone producer');
   return {
     session,
+    initialJournal: makeStagedCommandJournal({
+      prefix: 'aggregate',
+      identityKey: await standaloneStorageKey(definition, `/${runId}`),
+      nodeId,
+      decode: Schema.decodeUnknownSync(AggregateNodeCommandSchema),
+    }),
+    controls,
     pushNow,
     setPushPaused,
     read() {
       const state = session.store.getState();
       const db = state.initialized?.db;
-      if (!db) throw new Error('Standalone session is uninitialized');
+      if (!db) return { status: state.status };
       return {
-        amount: db.select().from(counterTable).get()?.amount,
+        amount: db
+          .select()
+          .from(counterTable)
+          .where(eq(counterTable.id, 'cnt_host'))
+          .get()?.amount,
         index: state.aggregateIndex,
         node: state.nodeState,
         status: state.status,

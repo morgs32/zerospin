@@ -63,7 +63,6 @@ export function replayLocalAggregateCommandsTx(
           sessionName: definition.sessionName,
         },
         stagedAt: command.stagingOutcome.completedAt,
-        checkDeferredReferences: true,
       });
       tx.update(commands)
         .set({

@@ -13,7 +13,7 @@ import {
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { makeInMemorySQLite3 } from '@zerospin/core/drizzle/make/makeInMemorySQLite3/makeInMemorySQLite3';
 import { makeSqliteDrizzle } from '@zerospin/core/drizzle/make/makeSqliteDrizzle';
-import { sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 
 import {
   contractReads,
@@ -41,6 +41,7 @@ makeWorkerConnections(() => {
   const generation = crypto.randomUUID();
   const channel = new BroadcastChannel(`standalone-sync-probe:${runId}`);
   let modelOpens = 0;
+  let graphScans = 0;
   let failRefresh = false;
   let refreshFaults = 0;
   let readModel: (() => number | undefined) | undefined;
@@ -56,10 +57,25 @@ makeWorkerConnections(() => {
         client,
         makeResourceDbConfig({ models: definition.models }),
       );
-      readModel = () => modelDb.select().from(counterTable).get()?.amount;
+      readModel = () =>
+        modelDb
+          .select()
+          .from(counterTable)
+          .where(eq(counterTable.id, 'cnt_host'))
+          .get()?.amount;
+      const statements = client.sqlite3.statements;
+      client.sqlite3.statements = (db, query, options) => {
+        if (
+          (/\bfrom ["`]?counter\b/i.test(query) && !/\bwhere\b/i.test(query)) ||
+          /foreign_key_check/i.test(query)
+        ) {
+          graphScans++;
+        }
+        return statements(db, query, options);
+      };
       const step = client.sqlite3.step.bind(client.sqlite3);
       client.sqlite3.step = statement => {
-        // Prediction and evaluation always roll back. Only applying a committed delta commits model memory.
+        // Fail the projection commit after the durable final has advanced.
         if (
           failRefresh &&
           /^(commit|end)\b/i.test(client.sqlite3.sql(statement).trimStart())
@@ -93,11 +109,17 @@ makeWorkerConnections(() => {
         await db.run(sql`DROP TRIGGER fail_standalone_checkpoint`);
       } else if (data.action === 'fail-refresh') {
         failRefresh = true;
+      } else if (data.action === 'fail-reset') {
+        await db.run(sql`CREATE TEMP TRIGGER fail_standalone_reset BEFORE INSERT ON nodeMetadata
+          BEGIN SELECT RAISE(ABORT, 'injected reset failure'); END`);
       } else if (data.action !== 'inspect') {
         return;
       }
       const [metadata] = await db.select().from(aggregateNodeMetadata);
-      const [resource] = await db.select().from(counterTable);
+      const [resource] = await db
+        .select()
+        .from(counterTable)
+        .where(eq(counterTable.id, 'cnt_host'));
       const commands = await db
         .select()
         .from(aggregateNodeCommands)
@@ -106,6 +128,7 @@ makeWorkerConnections(() => {
         id: data.id,
         generation,
         modelOpens,
+        graphScans,
         modelAmount: readModel?.(),
         refreshFaults,
         reads: contractReads,

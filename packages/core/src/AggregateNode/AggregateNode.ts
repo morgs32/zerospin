@@ -52,7 +52,6 @@ import type {
   INodeStatus,
   INodeSubscriber,
 } from '../Node/types.ts';
-import type { IStandaloneModelView } from '../StandaloneNode/makeStandaloneModelView.ts';
 import { coreAbbreviations } from '../utils/coreAbbreviations.ts';
 import { NanoIdFactory } from '../utils/NanoIdFactory.ts';
 
@@ -118,9 +117,6 @@ export class AggregateNode {
   private connectedRecoveryHandler: ((failure: unknown) => boolean) | undefined;
   private resetInProgress = false;
   private mutationGeneration = 0;
-  private modelCheckpoint:
-    | { nodeId: string; dispositionChainHash: string }
-    | undefined;
   private checkpointConflict: unknown = null;
   private authenticationRejected = false;
   private authenticationState = 'remembered';
@@ -141,9 +137,9 @@ export class AggregateNode {
   constructor(
     readonly db: SqliteRemoteDatabase,
     readonly definition: IAggregateNodeDefinition,
-    private readonly optimisticView:
-      | INodeOptimisticView<Extract<IAggregateNodeCommand, { nodeId: string }>>
-      | IStandaloneModelView,
+    private readonly optimisticView: INodeOptimisticView<
+      Extract<IAggregateNodeCommand, { nodeId: string }>
+    >,
     private readonly sessionDefinition: IAggregateSessionDefinition,
     private readonly standalone?: {
       storageKey: string;
@@ -275,6 +271,7 @@ export class AggregateNode {
             sql`PRAGMA user_version`,
           );
           const resources = this.readTableDefinitions;
+          let pushPaused = false;
           if (storedTables.length > 0) {
             if (version?.[0] !== 22) {
               throw makeZerospinError('node-storage-reset-required');
@@ -283,7 +280,10 @@ export class AggregateNode {
               this.db,
               this.nodeTables,
             );
-            if (metadata.aggregateId !== this.definition.identity.aggregateId) {
+            if (
+              metadata.aggregateId !== this.definition.identity.aggregateId ||
+              metadata.sessionKey !== retainedSessionKey
+            ) {
               throw makeZerospinError(
                 this.standalone === undefined
                   ? 'node-storage-identity-mismatch'
@@ -291,18 +291,12 @@ export class AggregateNode {
               );
             }
             if (!replaceStorage) {
-              if (metadata.sessionKey !== retainedSessionKey) {
-                throw makeZerospinError(
-                  this.standalone === undefined
-                    ? 'node-storage-identity-mismatch'
-                    : 'standalone-storage-identity-mismatch',
-                );
-              }
               if (!create && !hasAggregateNodeCheckpoint(metadata)) {
                 throw makeZerospinError('node-storage-incomplete');
               }
               return false;
             }
+            pushPaused = metadata.pushPaused;
           }
           if (!create) {
             throw makeZerospinError('node-storage-missing');
@@ -326,7 +320,7 @@ export class AggregateNode {
               await this.db.run(sql.raw(statement));
             }
           }
-          await this.insertProducer(retainedSessionKey);
+          await this.insertProducer(retainedSessionKey, pushPaused);
           await this.db.run(sql`PRAGMA user_version = 22`);
           if (replacement !== undefined) {
             await this.initializeBaselineTx(replacement);
@@ -347,7 +341,7 @@ export class AggregateNode {
     );
   }
 
-  private async insertProducer(retainedSessionKey: string) {
+  private async insertProducer(retainedSessionKey: string, pushPaused = false) {
     await this.db.insert(this.nodeTables.metadata).values({
       nodeId: await AggregateNode.makeNodeId(),
       aggregateId: this.definition.identity.aggregateId,
@@ -355,7 +349,7 @@ export class AggregateNode {
       admittedThroughPushIndex: 0,
       aggregateIndex: null,
       dispositionChainHash: null,
-      pushPaused: false,
+      pushPaused,
     });
   }
 
@@ -636,21 +630,6 @@ export class AggregateNode {
     return { id, commandName, aggregateIndex, failure };
   }
 
-  /** Called under the SQL gate, including on reopen, reset and recovery after a committed write. */
-  private async restoreStandaloneModels(
-    view: IStandaloneModelView,
-    nodeId: string,
-    dispositionChainHash: string,
-  ) {
-    if (
-      this.modelCheckpoint?.nodeId !== nodeId ||
-      this.modelCheckpoint.dispositionChainHash !== dispositionChainHash
-    ) {
-      view.replaceBaseline(await this.readAuthoritativeResources());
-      this.modelCheckpoint = { nodeId, dispositionChainHash };
-    }
-  }
-
   private async readOptimisticResources(
     progress: Pick<
       IAggregateNodeSnapshot,
@@ -663,7 +642,7 @@ export class AggregateNode {
   ) {
     const { metadata } = progress;
     const view = this.optimisticView;
-    if (!('predict' in view) && this.publisher.covers(progress)) {
+    if (this.publisher.covers(progress)) {
       return this.publisher.capture(progress, () => view.snapshot());
     }
     const unresolved = await this.db
@@ -701,14 +680,6 @@ export class AggregateNode {
         this.standalone !== undefined,
       ),
     );
-    if ('predict' in view) {
-      await this.restoreStandaloneModels(
-        view,
-        metadata.nodeId,
-        metadata.dispositionChainHash,
-      );
-      return this.publisher.capture(progress, () => view.predict(commands));
-    }
     const resources = await this.readAuthoritativeResources();
     return this.publisher.capture(progress, () => {
       view.rebuild(resources, commands);
@@ -760,8 +731,7 @@ export class AggregateNode {
       });
       const { sessionId, sessionIndex, nodeId, nodeIndex, pushIndex } =
         original;
-      const view = this.optimisticView;
-      if (this.publisher.progress && !('predict' in view)) {
+      if (this.publisher.progress) {
         const resolution = appended
           ? null
           : await this.readResolution(
@@ -769,7 +739,11 @@ export class AggregateNode {
               this.publisher.progress.metadata,
               this.publisher.progress.nodeIndex,
             );
-        await this.publisher.retained(view, { original, resolution }, appended);
+        await this.publisher.retained(
+          this.optimisticView,
+          { original, resolution },
+          appended,
+        );
       }
       return { sessionId, sessionIndex, nodeId, nodeIndex, pushIndex };
     });
@@ -946,9 +920,8 @@ export class AggregateNode {
           : this.publisher.progress?.outcomeIndex;
         return { metadata, matched, outcomeIndex };
       });
-      const view = this.optimisticView;
-      if (admission && !('predict' in view)) {
-        await this.publisher.admitted(view, admission);
+      if (admission) {
+        await this.publisher.admitted(this.optimisticView, admission);
       }
     });
   }
@@ -979,25 +952,7 @@ export class AggregateNode {
             if (retained.evidence) evidence.push(retained.evidence);
           }
           if (!changed || !this.publisher.progress) return;
-          const metadata = await readAggregateNodeMetadata(
-            this.db,
-            this.nodeTables,
-          );
-          const indexes = await readAggregateNodeIndexes(
-            this.db,
-            this.nodeTables,
-          );
-          const outcomeIndex = await readAggregateNodeOutcomeIndex(
-            this.db,
-            this.nodeTables,
-            this.standalone && metadata.nodeId,
-            this.publisher.progress.outcomeIndex,
-          );
-          return {
-            deltas,
-            evidence,
-            progress: { metadata, ...indexes, outcomeIndex },
-          };
+          return { deltas, evidence, progress: await this.readFinalProgress() };
         })
         .catch(error => {
           if (!this.gate.closed) {
@@ -1006,17 +961,27 @@ export class AggregateNode {
           }
           throw error;
         });
-      const view = this.optimisticView;
-      if (!batch || 'predict' in view) return;
-      await this.publisher.reconcile(view, batch);
+      if (batch) await this.publisher.reconcile(this.optimisticView, batch);
     });
+  }
+
+  private async readFinalProgress() {
+    const metadata = await readAggregateNodeMetadata(this.db, this.nodeTables);
+    const indexes = await readAggregateNodeIndexes(this.db, this.nodeTables);
+    const outcomeIndex = await readAggregateNodeOutcomeIndex(
+      this.db,
+      this.nodeTables,
+      this.standalone && metadata.nodeId,
+      this.publisher.progress?.outcomeIndex,
+    );
+    return { metadata, ...indexes, outcomeIndex };
   }
 
   /*
    * Run one authoritative Standalone command under the Node's SQL gate.
    * 1. Validate the producer and select its oldest unresolved push.
    * 2. Execute against confirmed resources and retain the final atomically.
-   * 3. Refresh the in-memory baseline and wake view subscribers.
+   * 3. Reconcile the visible predictions and publish the committed changes.
    */
   async executeNext(
     execute: (
@@ -1032,6 +997,7 @@ export class AggregateNode {
   ): Promise<boolean> {
     // 1 — A stale manual control must never bypass pause on the replacement Node.
     if (this.connected) throw makeZerospinError('standalone-capability-stale');
+    const readsProjection = 'withContractReads' in this.optimisticView;
     return this.gate.run(async () => {
       const final = await this.gate.transaction(
         async () => {
@@ -1078,13 +1044,9 @@ export class AggregateNode {
             this.definition,
             this.standalone !== undefined,
           );
-          const view = this.optimisticView;
-          if ('predict' in view) {
-            await this.restoreStandaloneModels(
-              view,
-              metadata.nodeId,
-              metadata.dispositionChainHash,
-            );
+          // A failed projection must recover before a contract can read its committed rows.
+          if (readsProjection && !this.publisher.progress) {
+            await this.readSnapshot();
           }
 
           // 2 — Standalone assigns its own ID. The executor already wrote the delta,
@@ -1106,41 +1068,29 @@ export class AggregateNode {
             applyDelta: false,
             standalone: this.standalone !== undefined,
           });
-          return retained ? { command, nodeId: metadata.nodeId } : null;
+          if (!retained?.evidence) {
+            throw makeZerospinError('node-command-final-missing');
+          }
+          // Standalone Native reads the durable snapshot directly and has no live projection.
+          const publication = this.publisher.progress && {
+            deltas: [command.delta],
+            evidence: [retained.evidence],
+            progress: await this.readFinalProgress(),
+          };
+          return { publication };
         },
-        input.manual && 'predict' in this.optimisticView
-          ? nodeWriteRefusal
-          : undefined,
+        // A rolled-back manual browser write leaves the same prediction ready for retry.
+        input.manual && readsProjection ? nodeWriteRefusal : undefined,
       );
 
-      // 3 — A failed memory update after commit must not rerun the command.
+      // 3 — Only the durable commit retires this push. Projection recovery must
+      // read the new checkpoint rather than executing the original again.
       if (final === null) return false;
-      const view = this.optimisticView;
-      try {
-        if ('predict' in view) {
-          const { command, nodeId } = final;
-          try {
-            view.applyCommitted(command.delta);
-            this.modelCheckpoint = {
-              nodeId,
-              dispositionChainHash: command.dispositionChainHash,
-            };
-          } catch {
-            // The final is durable. Rehydrate before exposing or executing against the new checkpoint.
-            this.modelCheckpoint = undefined;
-            await this.restoreStandaloneModels(
-              view,
-              nodeId,
-              command.dispositionChainHash,
-            );
-          }
-        }
-        this.persistenceFailure = null;
-        return true;
-      } finally {
-        // Snapshot readers queue behind this gate and also verify the memory checkpoint.
-        this.publisher.publish();
+      this.persistenceFailure = null;
+      if (final.publication) {
+        await this.publisher.reconcile(this.optimisticView, final.publication);
       }
+      return true;
     });
   }
 
@@ -1444,51 +1394,54 @@ export class AggregateNode {
         };
       });
       const nodeId = registeredNodeId ?? (await AggregateNode.makeNodeId());
-      await this.gate.transaction(async () => {
-        if (connected) this.gate.assertOpen();
-        await this.db.run(sql`PRAGMA defer_foreign_keys = ON`);
-        assertCurrent();
-        const standaloneRows = connected
-          ? undefined
-          : await this.db.select().from(this.nodeTables.metadata);
-        if (connected) {
-          await readAggregateNodeMetadata(this.db, this.nodeTables);
-        } else {
-          this.assertStandaloneIdentity(standaloneRows ?? []);
-        }
-        await this.db.delete(this.nodeTables.commands);
-        for (const table of Object.values(this.tables)) {
-          await this.db.delete(table);
-        }
-        for (const { table, value } of resources) {
-          await this.db.insert(table).values(value);
-        }
-        const checkpoint = {
-          nodeId,
-          admittedThroughPushIndex: 0,
-          aggregateIndex: baseline.aggregateIndex,
-          dispositionChainHash: baseline.dispositionChainHash,
-        };
-        if (connected) {
-          await this.retainReadBaseline(nodeId, baseline);
-          await this.db.update(this.nodeTables.metadata).set({
-            ...checkpoint,
-            pushPaused: false,
-          });
-        } else {
-          if (this.standalone === undefined) {
-            throw makeZerospinError('standalone-capability-stale');
+      await this.gate.transaction(
+        async () => {
+          if (connected) this.gate.assertOpen();
+          await this.db.run(sql`PRAGMA defer_foreign_keys = ON`);
+          assertCurrent();
+          const standaloneRows = connected
+            ? undefined
+            : await this.db.select().from(this.nodeTables.metadata);
+          if (connected) {
+            await readAggregateNodeMetadata(this.db, this.nodeTables);
+          } else {
+            this.assertStandaloneIdentity(standaloneRows ?? []);
           }
-          await this.db.delete(this.nodeTables.metadata);
-          await this.db.insert(this.nodeTables.metadata).values({
-            ...checkpoint,
-            aggregateId: this.definition.identity.aggregateId,
-            sessionKey: this.standalone.storageKey,
-            pushPaused: standaloneRows?.[0]?.pushPaused === true,
-          });
-        }
-        assertCurrent();
-      });
+          await this.db.delete(this.nodeTables.commands);
+          for (const table of Object.values(this.tables)) {
+            await this.db.delete(table);
+          }
+          for (const { table, value } of resources) {
+            await this.db.insert(table).values(value);
+          }
+          const checkpoint = {
+            nodeId,
+            admittedThroughPushIndex: 0,
+            aggregateIndex: baseline.aggregateIndex,
+            dispositionChainHash: baseline.dispositionChainHash,
+          };
+          if (connected) {
+            await this.retainReadBaseline(nodeId, baseline);
+            await this.db.update(this.nodeTables.metadata).set({
+              ...checkpoint,
+              pushPaused: false,
+            });
+          } else {
+            if (this.standalone === undefined) {
+              throw makeZerospinError('standalone-capability-stale');
+            }
+            await this.db.delete(this.nodeTables.metadata);
+            await this.db.insert(this.nodeTables.metadata).values({
+              ...checkpoint,
+              aggregateId: this.definition.identity.aggregateId,
+              sessionKey: this.standalone.storageKey,
+              pushPaused: standaloneRows?.[0]?.pushPaused === true,
+            });
+          }
+          assertCurrent();
+        },
+        connected ? undefined : nodeWriteRefusal,
+      );
       this.persistenceFailure = null;
       this.publisher.reset();
       this.checkpointConflict = null;
@@ -1496,9 +1449,6 @@ export class AggregateNode {
         this.synchronization = 'offline';
         this.connectionFailure = null;
         this.admissionRejection = null;
-      }
-      if (!connected) {
-        this.publisher.publish();
       }
     });
   }

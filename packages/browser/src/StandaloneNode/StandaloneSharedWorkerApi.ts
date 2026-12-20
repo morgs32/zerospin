@@ -5,11 +5,10 @@ import * as Schema from 'effect/Schema';
 
 import { BrowserRpc } from '../Node/BrowserRpc.ts';
 
-import { attach } from './attach/attach.ts';
+import { attach, type IStandaloneAttachResult } from './attach/attach.ts';
 import type { makeStandaloneWorkerRuntime } from './makeStandaloneWorkerRuntime.ts';
 import { ready } from './ready/ready.ts';
 import type {
-  IStandaloneBrowserSessionApi,
   IStandaloneSessionAttachment,
   StandaloneBrowserSessionApi,
 } from './StandaloneBrowserSessionApi.ts';
@@ -65,7 +64,7 @@ export class StandaloneSharedWorkerApi extends RpcTarget {
   async attach(
     input: unknown,
     recoveryNotice: RpcStub<(error: IZerospinErrorJson) => Promise<void>>,
-  ): Promise<RpcStub<IStandaloneBrowserSessionApi>> {
+  ): Promise<IStandaloneAttachResult> {
     this.attaching += 1;
     if (!this.closed && this.recoveryNotice === undefined) {
       try {
@@ -82,7 +81,7 @@ export class StandaloneSharedWorkerApi extends RpcTarget {
       }
     }
     try {
-      const session = await BrowserRpc.run(
+      const attachment = await BrowserRpc.run(
         Schema.decodeUnknownEffect(StandaloneAttachmentSchema)(input, {
           onExcessProperty: 'error',
         }).pipe(
@@ -100,7 +99,7 @@ export class StandaloneSharedWorkerApi extends RpcTarget {
         ),
       );
       this.attached = true;
-      return session;
+      return attachment;
     } finally {
       this.attaching -= 1;
       if (!this.attached && this.attaching === 0) this.closeRecoveryNotice();
@@ -132,10 +131,7 @@ export class StandaloneSharedWorkerApi extends RpcTarget {
   }
 }
 
-export type IStandaloneSharedWorkerApi = {
-  ready(): Promise<{ version: string; artifactUrl: string }>;
-  attach(
-    input: unknown,
-    recoveryNotice: RpcStub<(error: IZerospinErrorJson) => Promise<void>>,
-  ): Promise<RpcStub<IStandaloneBrowserSessionApi>>;
-};
+export type IStandaloneSharedWorkerApi = Pick<
+  StandaloneSharedWorkerApi,
+  'ready' | 'attach'
+>;

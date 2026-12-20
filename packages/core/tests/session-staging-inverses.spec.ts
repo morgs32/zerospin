@@ -278,10 +278,13 @@ describe('StandaloneNode committed models and pending replay', () => {
   it.effect('rejects suspension during authoritative evaluation', () =>
     Effect.gen(function* () {
       const view = yield* openView();
-      const failure = yield* Effect.flip(
-        view.evaluate(() => Effect.promise(() => Promise.resolve(1))),
+      const exit = yield* Effect.exit(
+        view.withContractReads(() => Effect.promise(() => Promise.resolve(1))),
       );
-      expect(failure.code).toBe('program-must-be-synchronous');
+      if (Exit.isSuccess(exit)) throw new Error('Suspended contract completed');
+      expect(Cause.squash(exit.cause)).toMatchObject({
+        code: 'program-must-be-synchronous',
+      });
     }),
   );
 
@@ -290,32 +293,30 @@ describe('StandaloneNode committed models and pending replay', () => {
     () =>
       Effect.gen(function* () {
         const view = yield* openView();
-        view.replaceBaseline([oldFolder, newFolder]);
+        view.rebuild([oldFolder, newFolder], []);
         const first = () =>
-          view.evaluate(tx =>
-            makeContractReadDb({ db: tx, models }).findFirst(folderV1),
-          );
+          view.withContractReads(db => db.findFirst(folderV1));
         const renamed = { ...oldFolder, label: 'Renamed' };
-        view.applyCommitted({ upserted: [renamed], deleted: [] });
+        view.reconcile([{ upserted: [renamed], deleted: [] }], new Set());
         const warm = yield* first();
-        view.replaceBaseline([renamed, newFolder]);
+        view.rebuild([renamed, newFolder], []);
         expect(warm?.id).toBe((yield* first())?.id);
       }),
   );
 
   it.effect(
-    'checks deferred references on the complete prediction and rolls back both paths',
+    'refuses only the original with a missing reference and predicts the following move',
     () =>
       Effect.gen(function* () {
         const view = yield* openView();
         const entry = yield* encodeRowAsResource(entryV1, originalEntry);
         const baseline = [oldFolder, newFolder, entry];
-        view.replaceBaseline(baseline);
+        view.rebuild(baseline, []);
         const command = Schema.decodeUnknownSync(AggregateNodeCommandSchema)({
           id: null,
-          nodeId: null,
-          nodeIndex: null,
-          pushIndex: null,
+          nodeId: 'node_entries',
+          nodeIndex: 1,
+          pushIndex: 1,
           sessionId: 'sesn_entries',
           sessionIndex: 1,
           kind: 'actor',
@@ -334,7 +335,19 @@ describe('StandaloneNode committed models and pending replay', () => {
             completedAt: updatedAt.toISOString(),
           },
         });
-        const prediction = view.predict([command]);
+        if (command.nodeId === null) {
+          throw new Error('Expected a retained original');
+        }
+        const refused = { ...command, payload: '{"destination":"missing"}' };
+        expect(view.append(refused)).toEqual({ upserted: [], deleted: [] });
+        expect(view.snapshot()).toEqual(baseline);
+        view.append({
+          ...command,
+          sessionIndex: 2,
+          pushIndex: 2,
+          nodeIndex: 2,
+        });
+        const prediction = view.snapshot();
         expect(prediction.map(resource => resource.id)).toEqual([
           newFolder.id,
           entry.id,
@@ -342,11 +355,16 @@ describe('StandaloneNode committed models and pending replay', () => {
         expect(
           prediction.find(resource => resource.id === entry.id)?.folderId,
         ).toBe(newFolder.id);
-        expect(view.predict([])).toEqual(baseline);
-        expect(() =>
-          view.predict([{ ...command, payload: '{"destination":"missing"}' }]),
-        ).toThrow();
-        expect(view.predict([])).toEqual(baseline);
+        const committed = yield* view.withContractReads(db =>
+          db.findFirst(entryV1),
+        );
+        expect(committed?.folderId).toBe(oldFolder.id);
+        expect(view.snapshot()).toEqual(prediction);
+        expect(view.reconcile([], new Set([1]))).toEqual({
+          upserted: [],
+          deleted: [],
+        });
+        expect(view.snapshot()).toEqual(prediction);
       }),
   );
 });

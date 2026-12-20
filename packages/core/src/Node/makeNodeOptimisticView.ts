@@ -1,3 +1,4 @@
+import type { IAnyError } from '@zerospin/error';
 import { eq, sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import { mapValues } from 'es-toolkit';
@@ -6,7 +7,7 @@ import type { IActorDelta } from '../aggregateSession/types.ts';
 import { makeResourceDbConfig } from '../drizzle/make/makeDbConfig/makeDbConfig.ts';
 import { makeInMemorySQLite3 } from '../drizzle/make/makeInMemorySQLite3/makeInMemorySQLite3.ts';
 import { makeSqliteDrizzle } from '../drizzle/make/makeSqliteDrizzle.ts';
-import { makeTx } from '../drizzle/make/makeTx.ts';
+import { makeTx, rehearseResult } from '../drizzle/make/makeTx.ts';
 import { provisionDbTables } from '../drizzle/provisionDb/provisionDbTables.ts';
 import { rowChanges } from '../drizzle/rowChanges.ts';
 import type {
@@ -95,7 +96,13 @@ export async function makeNodeOptimisticView<
     tx: ITx,
     command: COMMAND,
   ): Effect.Effect<readonly IInverseOperation[] | null, unknown, unknown>;
-}): Promise<INodeOptimisticView<COMMAND>> {
+}): Promise<
+  INodeOptimisticView<COMMAND> & {
+    rehearseCommitted<A, E, R>(
+      program: (tx: ITx) => Effect.Effect<A, E, R>,
+    ): Effect.Effect<A, E | IAnyError, R>;
+  }
+> {
   const { models, runSync, replay, openMemory } = props;
   const client = await (openMemory ?? makeInMemorySQLite3)();
   try {
@@ -136,6 +143,27 @@ export async function makeNodeOptimisticView<
       const delta = yield* netChanges({ tx, models });
       return { prediction: { command, inverses }, delta };
     });
+    const undoPredictions = Effect.fn('undoNodePredictions')(function* (props: {
+      tx: ITx;
+      capture?: (ref: IRef) => void;
+    }) {
+      const { tx, capture } = props;
+      tx.run(sql`PRAGMA defer_foreign_keys = ON`);
+      for (const { inverses } of predictions.toReversed()) {
+        if (!inverses) continue;
+        for (const operation of inverses.toReversed()) {
+          capture?.({
+            modelName: operation.modelName,
+            id: operation.resourceId,
+          });
+          yield* applyInverseOperationTx({
+            tx,
+            model: models[operation.modelName]!,
+            operation,
+          });
+        }
+      }
+    });
     // Capture visible rows before undo. Replay can also touch rows that none of the old predictions reached.
     const reconcile = makeTx('reconcileNodePredictions')(function* (
       tx: ITx,
@@ -153,18 +181,7 @@ export async function makeNodeOptimisticView<
         for (const ref of delta.deleted) capture(ref);
         for (const row of delta.upserted) capture(row);
       }
-      tx.run(sql`PRAGMA defer_foreign_keys = ON`);
-      for (const { inverses } of predictions.toReversed()) {
-        if (!inverses) continue;
-        for (const operation of inverses.toReversed()) {
-          capture({ modelName: operation.modelName, id: operation.resourceId });
-          yield* applyInverseOperationTx({
-            tx,
-            model: models[operation.modelName]!,
-            operation,
-          });
-        }
-      }
+      yield* undoPredictions({ tx, capture });
       for (const delta of deltas) {
         yield* applySelectedResourcesTx({ tx, models, delta });
       }
@@ -177,6 +194,16 @@ export async function makeNodeOptimisticView<
     });
     let closed = false;
     return {
+      // Standalone execution reads committed rows. Rollback restores the predictions
+      // without rerunning contracts or exposing the temporary undo to subscribers.
+      rehearseCommitted(program) {
+        return rehearseResult(db, tx =>
+          Effect.gen(function* () {
+            yield* undoPredictions({ tx });
+            return yield* program(tx);
+          }),
+        );
+      },
       rebuild(resources, commands) {
         predictions = runSync(rebuild(db, resources, commands));
       },

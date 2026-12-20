@@ -19,7 +19,7 @@ import { evaluateSynchronousSavepoint } from './evaluateSynchronousSavepoint.ts'
 export const replayOptimisticCommandTx = Effect.fn('replayOptimisticCommandTx')(
   function* <R>(props: {
     tx: ITx;
-    checkReferencesIn: IAnyModels | undefined;
+    models: IAnyModels;
     contract: IContractRelease;
     appliedAt: Date;
     evaluate(tx: ITx): Effect.Effect<
@@ -31,7 +31,7 @@ export const replayOptimisticCommandTx = Effect.fn('replayOptimisticCommandTx')(
       R
     >;
   }) {
-    const { tx, checkReferencesIn, contract, appliedAt, evaluate } = props;
+    const { tx, models, contract, appliedAt, evaluate } = props;
     const replayed = yield* evaluateSynchronousSavepoint({
       tx,
       program: ({ tx }) =>
@@ -56,10 +56,7 @@ export const replayOptimisticCommandTx = Effect.fn('replayOptimisticCommandTx')(
             operationsSchema: contract.operationsSchema,
             appliedAt,
           });
-          if (
-            checkReferencesIn &&
-            hasMissingReplayReference(tx, checkReferencesIn)
-          ) {
+          if (hasMissingReplayReference(tx, models)) {
             return yield* makeZerospinError(
               'operation-referential-integrity-failed',
             );

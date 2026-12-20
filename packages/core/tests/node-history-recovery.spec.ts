@@ -36,6 +36,7 @@ import { makeMigratableNodeDatabase } from '@zerospin/core/Node/makeMigratableNo
 import { makeNodeSqlGate } from '@zerospin/core/Node/makeNodeSqlGate';
 import { nodeMigrationLedger } from '@zerospin/core/Node/nodeMigrationLedger';
 import { hashNodeValue } from '@zerospin/core/Node/sessionKey';
+import type { IAggregateNodeDelivery } from '@zerospin/core/Node/types';
 import { defineService } from '@zerospin/core/service/defineService';
 import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
 import { makeServiceNodeOptimisticView } from '@zerospin/core/ServiceNode/makeServiceNodeOptimisticView';
@@ -1717,6 +1718,62 @@ describe('Immutable Node history and gap recovery', () => {
 });
 
 describe('Standalone authoritative execution controls', () => {
+  /*
+   * 1. Close the paused owner.
+   * 2. Reset before the new owner has attached a Session.
+   */
+  it.effect('keeps pause on a cold reset of the same storage binding', () =>
+    Effect.gen(function* () {
+      const storage = yield* openTestDb({});
+      const db = nodeDb(storage.db.$client);
+      const request = {
+        sessionName: gameSessionDefinition.sessionName,
+        pattern: '/games/:aggregateId',
+        path: '/games/standalone',
+        claims: {
+          userId: 'player',
+          aggregateId: 'standalone',
+          instanceId: 'gam_local',
+        },
+      };
+      const sessionKey = yield* Effect.promise(() =>
+        standaloneStorageKey(gameSessionDefinition, request.path),
+      );
+      const open = () =>
+        makeStandaloneWorkerRuntime({
+          sessionKey,
+          execution: { sessionDefinition: gameSessionDefinition },
+          ownership: Promise.resolve(),
+          openMemory,
+          openStorage: async () => ({ db, close: async () => {} }),
+        });
+
+      // 1 — Only durable metadata survives closing this owner.
+      const original = open();
+      const first = yield* Effect.promise(() => original.attach(request));
+      yield* Effect.promise(() => first.node.setPushPaused(true));
+      yield* Effect.promise(() => original.stop());
+      yield* Effect.promise(() => original.closeStorage());
+
+      // 2 — The first attachment replaces storage and rotates the producer.
+      const replacement = open();
+      yield* Effect.addFinalizer(() =>
+        Effect.promise(async () => {
+          await replacement.stop();
+          await replacement.closeStorage();
+        }),
+      );
+      const second = yield* Effect.promise(() =>
+        replacement.attach({ ...request, reset: true }),
+      );
+      expect(second.boundNodeId).not.toBe(first.boundNodeId);
+      const { metadata } = yield* Effect.promise(() =>
+        second.node.synchronizationProgress(),
+      );
+      expect(metadata.pushPaused).toBe(true);
+    }),
+  );
+
   it.effect(
     'retains paused originals and executes one manual command without unpausing',
     () =>
@@ -2578,7 +2635,7 @@ describe('Standalone authoritative execution controls', () => {
           const retired = yield* Effect.promise(() =>
             client.api.attach(request, client.callback),
           );
-          retired[Symbol.dispose]();
+          retired.session[Symbol.dispose]();
           yield* Effect.promise(() =>
             client.api.attach(request, client.callback),
           );
@@ -2677,8 +2734,13 @@ describe('Standalone authoritative execution controls', () => {
       }),
   );
 
+  /*
+   * 1. Recover an original with claims different from the current attachment.
+   * 2. Execute it, then hold delivery of a second command's refusal.
+   * 3. Reset before releasing delivery and retrying obsolete controls.
+   */
   it.effect(
-    'executes recovered original claims and leaves empty stale subscriber pages inert',
+    'executes recovered claims and fences an outstanding refusal delivery across reset',
     () =>
       Effect.gen(function* () {
         const storage = yield* openTestDb({});
@@ -2738,6 +2800,7 @@ describe('Standalone authoritative execution controls', () => {
         expect(accept).not.toHaveBeenCalled();
         expect(drain).not.toHaveBeenCalled();
 
+        // 1 — The original reaches AggregateNode before the recovery subscription.
         yield* Effect.promise(() => attachment.node.setPushPaused(true));
         const original = Schema.decodeUnknownSync(AggregateNodeCommandSchema)({
           id: null,
@@ -2771,7 +2834,14 @@ describe('Standalone authoritative execution controls', () => {
             Effect.flatMap(readRpcEnvelope),
           ),
         ).toBeUndefined();
-        const view = vi.fn(async () => {});
+        const refusal = Promise.withResolvers<IAggregateNodeDelivery>();
+        const releaseRefusal = Promise.withResolvers<void>();
+        const view = vi.fn(async (delivery: IAggregateNodeDelivery) => {
+          if (delivery.metadata.aggregateIndex === 2) {
+            refusal.resolve(delivery);
+            await releaseRefusal.promise;
+          }
+        });
         const sink = new RpcStub({
           view,
           failed: async () => {},
@@ -2835,8 +2905,7 @@ describe('Standalone authoritative execution controls', () => {
           yield* Effect.promise(() => db.select().from(game.drizzleSchema)),
         ).toEqual([]);
 
-        // This uses the actual Standalone runtime, Node transaction and released
-        // createGame executor. Replacing B's claims with A's would fail its guard.
+        // 2 — Using the attachment's instanceId here would fail the createGame guard.
         expect(yield* runtime.pushProgram(attachment.boundNodeId)).toEqual({
           status: 'pushed',
         });
@@ -2849,10 +2918,50 @@ describe('Standalone authoritative execution controls', () => {
         expect(executed.metadata.aggregateIndex).toBe(1);
         expect(attachment.claims).toEqual(request.claims);
 
+        // A second createGame is refused because the first game already exists.
+        yield* Effect.promise(() =>
+          subscriber.receive([{ ...original, sessionIndex: 2 }]),
+        ).pipe(Effect.flatMap(readRpcEnvelope));
+        expect(yield* runtime.pushProgram(attachment.boundNodeId)).toEqual({
+          status: 'pushed',
+        });
+        expect(yield* Effect.promise(() => refusal.promise)).toMatchObject({
+          _tag: 'Delta',
+          delta: { upserted: [], deleted: [] },
+          outcomeIndex: 2,
+          commandCoverage: [
+            expect.objectContaining({
+              sessionIndex: 2,
+              resolution: expect.objectContaining({
+                failure: expect.objectContaining({ code: 'invalid-move' }),
+              }),
+            }),
+          ],
+        });
+        const refused = yield* Effect.promise(() =>
+          attachment.node.snapshot({ authoritative: true }),
+        );
+        expect(refused.resources).toEqual(executed.resources);
+
+        // 3 — The old delivery can complete only after the replacement owns the partition.
         const replacement = yield* Effect.promise(() =>
           runtime.attach({ ...request, reset: true }),
         );
+        releaseRefusal.resolve();
         expect(replacement.boundNodeId).not.toBe(attachment.boundNodeId);
+        yield* Effect.promise(async () => {
+          await expect(
+            api.setPushPaused({ pushPaused: false }),
+          ).rejects.toMatchObject({ code: 'standalone-capability-stale' });
+          await expect(api.pushNow()).rejects.toMatchObject({
+            code: 'standalone-capability-stale',
+          });
+        });
+        expect(
+          (yield* Effect.promise(() =>
+            replacement.node.synchronizationProgress(),
+          )).metadata.pushPaused,
+        ).toBe(true);
         accept.mockClear();
         drain.mockClear();
         expect(

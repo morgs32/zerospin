@@ -26,7 +26,6 @@ export function makeServiceNodeOptimisticView(props: {
         definition: sessionDefinition,
         command,
         claims: command.claims,
-        checkDeferredReferences: true,
         stagedAt: new Date(command.stagingOutcome.completedAt),
       }),
   });

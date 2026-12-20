@@ -30,7 +30,6 @@ export const subscribe = makeFn('StandaloneBrowserSessionApi.subscribe')(
     subscription: ReturnType<typeof makeBrowserSessionSubscription>;
     check(): void;
     assertCurrent(): Promise<unknown>;
-    isClosed(): boolean;
   }) {
     const {
       request,
@@ -40,7 +39,6 @@ export const subscribe = makeFn('StandaloneBrowserSessionApi.subscribe')(
       subscription,
       check,
       assertCurrent,
-      isClosed,
     } = props;
     yield* Effect.tryPromise({
       try: async () => {
@@ -56,7 +54,7 @@ export const subscribe = makeFn('StandaloneBrowserSessionApi.subscribe')(
               makeBrowserNodeSubscriber<IAggregateNodeStream>({
                 sessionId,
                 interests,
-                isCurrent: () => isActive() && !isClosed(),
+                isCurrent: isActive,
                 reset: options => retained.reset(options),
                 view: delivery => {
                   if (delivery.metadata.nodeId !== attachment.boundNodeId) {

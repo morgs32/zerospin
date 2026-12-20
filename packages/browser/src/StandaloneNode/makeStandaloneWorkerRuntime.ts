@@ -11,7 +11,6 @@ import {
   GENESIS_EXECUTED_PREIMAGE,
   hashDispositionChain,
 } from '@zerospin/core/contracts/dispositionChainHash';
-import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
 import type { ISqliteClient } from '@zerospin/core/drizzle/types';
 import type { IEncodedResourceShape } from '@zerospin/core/models/types';
 import { hashNodeValue } from '@zerospin/core/Node/sessionKey';
@@ -332,7 +331,9 @@ export function makeStandaloneWorkerRuntime(props: {
             await node.assertStandaloneRetainedCommands();
             if (
               (fresh && !request.reset) ||
-              !hasAggregateNodeCheckpoint((await node.snapshot()).metadata)
+              !hasAggregateNodeCheckpoint(
+                (await node.synchronizationProgress()).metadata,
+              )
             ) {
               await node.initializeBaseline(await baseline());
             }
@@ -393,15 +394,7 @@ export function makeStandaloneWorkerRuntime(props: {
                 drainStandaloneCommands({
                   sessionDefinition: ownedSessionDefinition,
                   db: storage.db,
-                  withContractReads: program =>
-                    view.evaluate(tx =>
-                      program(
-                        makeContractReadDb({
-                          db: tx,
-                          models: ownedSessionDefinition.models,
-                        }),
-                      ).pipe(Effect.scoped),
-                    ),
+                  withContractReads: view.withContractReads,
                   aggregateId,
                   node,
                   manual,
@@ -478,16 +471,18 @@ export function makeStandaloneWorkerRuntime(props: {
       }
 
       // 4 — An existing owner needs peer acknowledgements before rotating nodeId.
+      let boundNodeId = snapshot.metadata.nodeId;
       if (request.reset && !replacedStorage) {
         const release = await owner.node.prepareReset(lifetime.signal);
         try {
           await owner.node.reset(await baseline());
           await release(true);
+          boundNodeId = (await owner.node.synchronizationProgress()).metadata
+            .nodeId;
         } finally {
           await release();
         }
       }
-      const boundNodeId = (await owner.node.snapshot()).metadata.nodeId;
       assertCurrent();
       if (recovered && request.reset !== true) notifyRecovery();
       void drain().catch(() => undefined);

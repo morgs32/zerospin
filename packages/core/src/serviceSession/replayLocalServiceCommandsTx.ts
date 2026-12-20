@@ -55,7 +55,6 @@ export function replayLocalServiceCommandsTx(
           sessionName: definition.sessionName,
         },
         stagedAt: command.stagingOutcome.completedAt,
-        checkDeferredReferences: true,
       });
       tx.update(commands)
         .set({

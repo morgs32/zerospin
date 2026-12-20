@@ -163,20 +163,27 @@ original keeps its own invocation claims.
 2. `drainStandaloneCommands` asks `AggregateNode.executeNext` for the oldest
    unresolved push. The Node checks the producer and pause state under its
    SQL gate. Manual execution can advance one command while remaining paused.
-3. `executeStandaloneCommand` evaluates the captured claims against confirmed
-   resources. A declared business refusal rolls back the command's writes to
-   a savepoint and produces an empty delta. A failed transaction leaves the
-   original pending. Success or refusal commits the final and checkpoint with
-   the resource changes.
-4. The Node updates its in-memory model view. If that refresh fails, it reloads
-   the committed baseline before continuing. Subscribers install the new view
-   and replay their own uncovered work.
+3. For `executeStandaloneCommand`, the in-memory projection temporarily undoes
+   pending predictions so the contract reads committed rows with the original
+   claims. Rolling back that read transaction restores the predictions. A
+   declared refusal rolls back business writes to a savepoint and produces an
+   empty delta. Success or refusal commits the final and checkpoint with the
+   resource changes. A failed transaction leaves the original pending.
+4. After commit, `AggregateNode` applies the final delta to the committed rows
+   and replays the remaining originals once in order. Subscribers install the
+   net changes and their own command evidence, even when no rows changed.
+   If projection refresh fails, `AggregateNode` rebuilds from the durable
+   checkpoint and outstanding originals before resuming delivery.
 
 An explicit `reset()` first withdraws readiness from live replicas. They
-acknowledge before reacquiring their attachments, since the resetting worker
-still owns attachment serialization. The Node reseeds the partition, preserves
-pause and rotates `nodeId`. Old journal entries and controls cannot affect the
-replacement. See [Standalone recovery options](/reference/browser#worker-entry-and-storage).
+acknowledge before reacquiring their attachments because `makeStandaloneWorkerRuntime`
+serializes calls to `attach` during reset. `AggregateNode.replaceBaseline` reseeds
+the partition, preserves pause and rotates `nodeId`. Each replica compares the
+new attachment's `nodeId` with its installed producer before requesting coverage.
+If reset rolled back, the same producer still owns the pending commands.
+If reset committed, the replica discards those commands. Journal entries are
+scoped to the producer and DevTools controls to the verified attachment.
+See [Standalone recovery options](/reference/browser#worker-entry-and-storage).
 
 ## Run an Aggregate session in a Native app
 

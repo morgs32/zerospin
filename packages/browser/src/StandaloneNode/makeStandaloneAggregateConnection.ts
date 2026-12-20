@@ -1,4 +1,3 @@
-import type { IAggregateNodeCommand } from '@zerospin/core/AggregateNode/types';
 import { encodeNodeFailure } from '@zerospin/core/Node/encodeNodeFailure';
 import {
   ensureZerospinError,
@@ -37,13 +36,17 @@ export function makeStandaloneAggregateConnection(props: {
   signal: AbortSignal;
   sharedWorkerUrl: string;
   onProtocolFailure(error: unknown): void;
+  onControls?(controls: {
+    getPushPaused: Effect.Effect<boolean, IAnyError>;
+    setPushPaused(input: {
+      pushPaused: boolean;
+    }): Effect.Effect<void, IAnyError>;
+    pushNow: Effect.Effect<{ status: 'empty' | 'pushed' }, IAnyError>;
+  }): void;
 }): IAggregateReplicaConnection & {
   start(
     replica: IAggregateReplica,
   ): Effect.Effect<void, IAnyError, Scope.Scope>;
-  getPushPaused: Effect.Effect<boolean, IAnyError>;
-  setPushPaused(input: { pushPaused: boolean }): Effect.Effect<void, IAnyError>;
-  pushNow: Effect.Effect<{ status: 'empty' | 'pushed' }, IAnyError>;
 } {
   const {
     key,
@@ -52,6 +55,7 @@ export function makeStandaloneAggregateConnection(props: {
     signal,
     sharedWorkerUrl,
     onProtocolFailure,
+    onControls,
   } = props;
   let replica: IAggregateReplica;
   let disposed = false;
@@ -65,7 +69,7 @@ export function makeStandaloneAggregateConnection(props: {
   let recoveryCallback: RpcStub<
     (error: IZerospinErrorJson) => Promise<void>
   > | null = null;
-  let nodeId: string | undefined;
+  let installedNodeId: string | undefined;
   let startupTimeout: ReturnType<typeof setTimeout> | null = null;
   let lifetime: AbortController | null = null;
   let releasePort = () => {};
@@ -139,12 +143,11 @@ export function makeStandaloneAggregateConnection(props: {
   const attachReplica = async (
     currentApi: RpcStub<IStandaloneSharedWorkerApi>,
     request: unknown,
-    pendingCommands: () => readonly IAggregateNodeCommand[],
     recoveryNotice: RpcStub<(error: IZerospinErrorJson) => Promise<void>>,
   ): Promise<void> => {
     if (disposed || broken || api !== currentApi) return;
     startup.step('node.attachment');
-    const attached = await awaitConnectionStep(
+    const { boundNodeId, session: attached } = await awaitConnectionStep(
       currentApi.attach(request, recoveryNotice).catch(restoreRpcError),
       openingController.signal,
     );
@@ -158,27 +161,19 @@ export function makeStandaloneAggregateConnection(props: {
     const previousCallback = callback;
     const retired = Promise.withResolvers<void>();
     let active = true;
+    const replaced =
+      installedNodeId !== undefined && installedNodeId !== boundNodeId;
     const isCurrent = () =>
       !disposed && !broken && active && node === attached && api === currentApi;
-    const resetAttachment = async (options?: { preservePending?: boolean }) => {
-      if (!isCurrent()) {
-        if (
-          !disposed &&
-          !broken &&
-          !active &&
-          node === attached &&
-          api === currentApi &&
-          options?.preservePending !== true
-        ) {
-          await replica.reset(options);
-        }
-        return;
-      }
+    const resetAttachment = async () => {
+      if (!isCurrent()) return;
       active = false;
       retired.resolve();
       verified = false;
       try {
-        await replica.reset(options);
+        // Withdraw readiness now. Only the next attachment can prove whether
+        // the reset committed or the same producer still owns these commands.
+        await replica.reset({ preservePending: true });
       } catch (error) {
         if (disposed || broken || node !== attached || api !== currentApi) {
           return;
@@ -200,7 +195,6 @@ export function makeStandaloneAggregateConnection(props: {
         void attachReplica(
           currentApi,
           Object.assign({}, attachment, { reset: false }),
-          () => replica.pendingCommands(),
           recoveryNotice,
         ).catch(error => {
           if (disposed || broken) return;
@@ -214,16 +208,17 @@ export function makeStandaloneAggregateConnection(props: {
       reset: resetAttachment,
       view: async delivery => {
         if (!isCurrent()) return;
-        if (nodeId !== undefined && nodeId !== delivery.metadata.nodeId) {
+        if (boundNodeId !== delivery.metadata.nodeId) {
           const error = makeZerospinError('node-epoch-changed');
           startup.fail({ reason: 'exception', error });
           onProtocolFailure(error);
           ready.reject(error);
           throw error;
         }
-        nodeId = delivery.metadata.nodeId;
         try {
-          return replica.view(delivery);
+          const result = replica.view(delivery);
+          if (result !== 'gap') installedNodeId = boundNodeId;
+          return result;
         } catch (error) {
           if (isCurrent()) {
             startup.fail({ reason: 'exception', error });
@@ -243,20 +238,21 @@ export function makeStandaloneAggregateConnection(props: {
     replica.beginAttachment();
     node = attached;
     callback = receive;
-    nodeId = undefined;
     try {
       previousCallback?.[Symbol.dispose]();
     } finally {
       previous?.[Symbol.dispose]();
     }
     try {
+      if (replaced) await replica.reset();
+      if (!isCurrent()) return;
       await awaitConnectionStep(
         Promise.race([
           attached
             .subscribe(
               {
                 sessionId,
-                pendingCommands: pendingCommands(),
+                pendingCommands: replaced ? [] : replica.pendingCommands(),
               },
               receive,
             )
@@ -273,6 +269,26 @@ export function makeStandaloneAggregateConnection(props: {
       startupTimeout = null;
       startup.complete('replica.delivery');
       startup.step('connection.active');
+      // DevTools can retain callbacks after a peer resets this Session. Bind
+      // each set to the verified attachment whose snapshot is now installed.
+      const control = <A>(call: () => Promise<A>) =>
+        Effect.tryPromise({
+          try: () => {
+            if (!isCurrent()) {
+              throw makeZerospinError('standalone-capability-stale');
+            }
+            return call().catch(restoreRpcError);
+          },
+          catch: cause => {
+            if (isZerospinError(cause)) return cause;
+            throw cause;
+          },
+        });
+      onControls?.({
+        getPushPaused: control(() => attached.getPushPaused()),
+        setPushPaused: input => control(() => attached.setPushPaused(input)),
+        pushNow: control(() => attached.pushNow()),
+      });
       ready.resolve();
     } catch (error) {
       if (!isCurrent()) return;
@@ -296,7 +312,7 @@ export function makeStandaloneAggregateConnection(props: {
         !verified ||
         broken ||
         node === null ||
-        expectedNodeId !== nodeId
+        expectedNodeId !== installedNodeId
       ) {
         return null;
       }
@@ -308,7 +324,7 @@ export function makeStandaloneAggregateConnection(props: {
           verified &&
           !broken &&
           attached === node &&
-          expectedNodeId === nodeId,
+          expectedNodeId === installedNodeId,
       };
     },
     start: (receiving: IAggregateReplica) =>
@@ -381,12 +397,7 @@ export function makeStandaloneAggregateConnection(props: {
               replica.recoveryWarning({ error: makeZerospinError(error) });
             }
           });
-          await attachReplica(
-            currentApi,
-            attachment,
-            () => replica.pendingCommands(),
-            recoveryCallback,
-          );
+          await attachReplica(currentApi, attachment, recoveryCallback);
           await awaitConnectionStep(ready.promise, openingController.signal);
           if (disposed || broken) throw makeZerospinError('node-tab-detached');
         })();
@@ -414,36 +425,7 @@ export function makeStandaloneAggregateConnection(props: {
           },
         });
       }),
-    getPushPaused: Effect.tryPromise({
-      try: async () => requireNode().getPushPaused().catch(restoreRpcError),
-      catch: cause => {
-        if (isZerospinError(cause)) return cause;
-        throw cause;
-      },
-    }),
-    setPushPaused: (input: { pushPaused: boolean }) =>
-      Effect.tryPromise({
-        try: async () =>
-          requireNode().setPushPaused(input).catch(restoreRpcError),
-        catch: cause => {
-          if (isZerospinError(cause)) return cause;
-          throw cause;
-        },
-      }),
-    pushNow: Effect.tryPromise({
-      try: async () => requireNode().pushNow().catch(restoreRpcError),
-      catch: cause => {
-        if (isZerospinError(cause)) return cause;
-        throw cause;
-      },
-    }),
   };
-  function requireNode() {
-    if (disposed || broken || !verified || node === null) {
-      throw makeZerospinError('node-tab-detached');
-    }
-    return node;
-  }
   const dispose = () => {
     if (disposal !== null) return disposal;
     const completion = Promise.withResolvers<void>();
