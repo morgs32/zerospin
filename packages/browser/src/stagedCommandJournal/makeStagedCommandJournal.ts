@@ -1,3 +1,5 @@
+import { isEqual } from 'es-toolkit';
+
 type IJournalCommand = {
   sessionId: string;
   sessionIndex: number;
@@ -11,7 +13,7 @@ export type IStagedCommandJournal<COMMAND> = {
   readonly key: string;
   write(command: COMMAND): void;
   read(): readonly COMMAND[];
-  remove(command: { sessionId: string; sessionIndex: number }): void;
+  remove(command: COMMAND): void;
 };
 
 /** A failed browser write leaves ordinary in-memory staging and handoff unchanged. */
@@ -80,7 +82,13 @@ export function makeStagedCommandJournal<
     },
     remove(command) {
       try {
-        globalThis.localStorage.removeItem(commandKey(command));
+        // Another page may have replaced the entry while this delivery was in flight.
+        const entryKey = commandKey(command);
+        const storage = globalThis.localStorage;
+        const saved = storage.getItem(entryKey);
+        if (saved !== null && isEqual(decode(JSON.parse(saved)), command)) {
+          storage.removeItem(entryKey);
+        }
       } catch {
         // Exact Node deduplication permits retry after a failed deletion.
       }

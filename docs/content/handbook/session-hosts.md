@@ -185,8 +185,10 @@ Swift holds one directory lease over distinct Node and replica SQLite files.
 open, `preflightConnectedNativeStorage` checks both existing files. The
 connected Node opens a first authenticated snapshot or resumes its retained
 checkpoint. The persistent replica supplies unresolved commands to a direct
-Node subscription inside JavaScriptCore. A crash between retention and reply
-is recoverable by comparing each complete original with the Node's history.
+Node subscription inside JavaScriptCore. If the app closes between Node retention
+and installation, the next subscription compares each complete original
+with the Node's history. `pushNow()` waits for installed allocations before
+asking `AggregateNodeSynchronization.push(true)` to send pending originals.
 
 Suspension stops handoff and synchronization. Resume checks the same identity,
 reconciles the replica, then restarts delivery. Disposal drains pending callbacks

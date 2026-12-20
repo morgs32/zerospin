@@ -1,12 +1,19 @@
-import {
-  NodeRetentionSchema,
-  type INodeCommandCoverage,
-  type INodeRetention,
+import type {
+  INodeCommandCoverage,
+  INodeRetention,
 } from '@zerospin/core/Node/NodeCommandCoverage';
 import { sessionSubmissionKey } from '@zerospin/core/Node/sessionSubmissionKey';
 import { makeZerospinError } from '@zerospin/error';
-import * as Schema from 'effect/Schema';
+import * as Effect from 'effect/Effect';
 import { isEqual } from 'es-toolkit';
+
+export type IRecoveryCheckpoint = {
+  nodeIndex: number;
+  pushIndex: number;
+  outcomeIndex: number;
+  checkpointIndex: number;
+  installed: { afterNodeIndex: number; pushIndex: number } | undefined;
+};
 
 type IRecoveryCommand = {
   sessionId: string;
@@ -27,57 +34,29 @@ export function makeRecoveredCommandCoverage<
 >(props: { nodeId: string; resolutionIndex(resolution: RESOLUTION): number }) {
   const { nodeId, resolutionIndex } = props;
   const records = new Map<string, IRecoveryRecord<COMMAND, RESOLUTION>>();
-  const checkRetention = (
-    record: IRecoveryRecord<COMMAND, RESOLUTION>,
-    retention: INodeRetention,
-  ) => {
-    if (
-      retention.nodeId !== nodeId ||
-      (record.retention !== null && !isEqual(record.retention, retention))
-    ) {
-      throw makeZerospinError('session-staged-coordinate-conflict');
-    }
-  };
+  const outstanding = new Map<string, INodeRetention>();
   return {
     resetResolutions() {
       for (const record of records.values()) record.resolution = null;
     },
-    register(command: COMMAND) {
+    register(command: COMMAND): boolean {
       const key = sessionSubmissionKey(command);
       const previous = records.get(key);
-      if (previous !== undefined) {
-        if (!isEqual(previous.command, command)) {
-          throw makeZerospinError('node-command-input-conflict');
-        }
-        return;
-      }
+      if (previous !== undefined) return isEqual(previous.command, command);
       records.set(key, {
         command: structuredClone(command),
         retention: null,
         resolution: null,
       });
+      return true;
     },
-    retain(input: INodeRetention) {
-      const retention = Schema.decodeUnknownSync(NodeRetentionSchema)(input, {
-        onExcessProperty: 'error',
-      });
-      const record = records.get(sessionSubmissionKey(retention));
-      if (record === undefined) {
-        throw makeZerospinError('session-snapshot-pending-partition-invalid');
-      }
-      checkRetention(record, retention);
-      record.retention = retention;
-    },
-    validate(
-      coverage: readonly INodeCommandCoverage<RESOLUTION>[],
-      checkpoint: {
-        sessionId: string;
-        nodeIndex: number;
-        checkpointIndex: number;
-      },
-    ) {
+    validate: Effect.fn('validateRecoveredCommandCoverage')(function* (props: {
+      coverage: readonly INodeCommandCoverage<RESOLUTION>[];
+      checkpoint: IRecoveryCheckpoint & { sessionId: string };
+    }) {
+      const { coverage, checkpoint } = props;
       const current: INodeCommandCoverage<RESOLUTION>[] = [];
-      const recovered: INodeCommandCoverage<RESOLUTION>[] = [];
+      const allocations = new Map(outstanding);
       const seen = new Set<string>();
       const updates: {
         record: IRecoveryRecord<COMMAND, RESOLUTION>;
@@ -87,9 +66,19 @@ export function makeRecoveredCommandCoverage<
       for (const entry of coverage) {
         const key = sessionSubmissionKey(entry);
         if (seen.has(key)) {
-          throw makeZerospinError('session-snapshot-pending-partition-invalid');
+          return yield* makeZerospinError(
+            'session-snapshot-pending-partition-invalid',
+          );
         }
         seen.add(key);
+        if (entry.nodeId !== null) {
+          if (entry.nodeId !== nodeId) {
+            return yield* makeZerospinError(
+              'session-staged-coordinate-conflict',
+            );
+          }
+          allocations.set(key, entry);
+        }
         if (entry.sessionId === checkpoint.sessionId) {
           current.push(entry);
           continue;
@@ -99,21 +88,54 @@ export function makeRecoveredCommandCoverage<
           record === undefined ||
           record.command.commandName !== entry.commandName
         ) {
-          throw makeZerospinError('session-snapshot-pending-partition-invalid');
+          return yield* makeZerospinError(
+            'session-snapshot-pending-partition-invalid',
+          );
         }
         if (entry.nodeId !== null) {
-          const retention = Schema.decodeUnknownSync(NodeRetentionSchema)({
+          const retention: INodeRetention = {
             sessionId: entry.sessionId,
             sessionIndex: entry.sessionIndex,
             nodeId: entry.nodeId,
             nodeIndex: entry.nodeIndex,
             pushIndex: entry.pushIndex,
-          });
-          checkRetention(record, retention);
-          if (retention.nodeIndex > checkpoint.nodeIndex) {
-            throw makeZerospinError('session-staged-coordinate-conflict');
+          };
+          if (
+            (record.retention !== null &&
+              !isEqual(record.retention, retention)) ||
+            retention.nodeIndex > checkpoint.nodeIndex ||
+            retention.pushIndex > checkpoint.pushIndex ||
+            retention.pushIndex > retention.nodeIndex ||
+            checkpoint.pushIndex - retention.pushIndex >
+              checkpoint.nodeIndex - retention.nodeIndex
+          ) {
+            return yield* makeZerospinError(
+              'session-staged-coordinate-conflict',
+            );
+          }
+          // Core validates only the live Session's part of a delta. A recovered
+          // allocation must also fit the producer's already installed prefix.
+          const { installed } = checkpoint;
+          if (installed) {
+            const rows = retention.nodeIndex - installed.afterNodeIndex;
+            const pushes = retention.pushIndex - installed.pushIndex;
+            if (
+              rows > 0
+                ? pushes <= 0 || pushes > rows
+                : pushes > 0 || pushes < rows
+            ) {
+              return yield* makeZerospinError(
+                'session-staged-coordinate-conflict',
+              );
+            }
           }
           const resolution = entry.resolution;
+          if (
+            resolution === null &&
+            retention.pushIndex <= checkpoint.outcomeIndex
+          ) {
+            return yield* makeZerospinError('session-snapshot-receipt-invalid');
+          }
           if (resolution !== null) {
             const index = resolutionIndex(resolution);
             if (
@@ -124,7 +146,9 @@ export function makeRecoveredCommandCoverage<
               (record.resolution !== null &&
                 !isEqual(record.resolution, resolution))
             ) {
-              throw makeZerospinError('session-snapshot-receipt-invalid');
+              return yield* makeZerospinError(
+                'session-snapshot-receipt-invalid',
+              );
             }
           }
           updates.push({
@@ -133,25 +157,31 @@ export function makeRecoveredCommandCoverage<
             resolution:
               resolution === null ? null : structuredClone(resolution),
           });
-        } else if (entry.resolution !== null) {
-          throw makeZerospinError('session-staged-coordinate-conflict');
+        } else if (entry.resolution !== null || record.retention !== null) {
+          return yield* makeZerospinError('session-staged-coordinate-conflict');
         }
-        recovered.push(entry);
+      }
+
+      // The Session installer sees only its own rows. Check interleaved
+      // allocations before splitting them across SQL and recovery metadata.
+      const ordered = [...allocations.values()].sort(
+        (a, b) => a.nodeIndex - b.nodeIndex,
+      );
+      for (let index = 1; index < ordered.length; index++) {
+        const previous = ordered[index - 1]!;
+        const next = ordered[index]!;
+        const advance = next.pushIndex - previous.pushIndex;
+        if (advance <= 0 || advance > next.nodeIndex - previous.nodeIndex) {
+          return yield* makeZerospinError('session-staged-coordinate-conflict');
+        }
       }
       return {
         current,
-        recovered,
         commit() {
-          // Installation may notify observers; recheck before changing recovery facts.
-          for (const { record, retention, resolution } of updates) {
-            checkRetention(record, retention);
-            if (
-              record.resolution !== null &&
-              resolution !== null &&
-              !isEqual(record.resolution, resolution)
-            ) {
-              throw makeZerospinError('session-snapshot-receipt-invalid');
-            }
+          for (const entry of coverage) {
+            const key = sessionSubmissionKey(entry);
+            if (entry.resolution !== null) outstanding.delete(key);
+            else if (entry.nodeId !== null) outstanding.set(key, entry);
           }
           for (const { record, retention, resolution } of updates) {
             record.retention = retention;
@@ -159,6 +189,6 @@ export function makeRecoveredCommandCoverage<
           }
         },
       };
-    },
+    }),
   };
 }

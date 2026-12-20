@@ -3,7 +3,10 @@ import {
   aggregateSessionDiscovery,
   aggregateStorageLock,
 } from '@zerospin/browser/AggregateNode/aggregateSessionDiscovery';
-import { subscribeToAggregateRetirement } from '@zerospin/browser/AggregateNode/clearAggregateJournals';
+import {
+  aggregateJournalKey,
+  subscribeToAggregateRetirement,
+} from '@zerospin/browser/AggregateNode/clearAggregateJournals';
 import { makeAggregateNodeDefinition } from '@zerospin/browser/AggregateNode/makeAggregateNodeDefinition';
 import {
   readConnectedUser,
@@ -17,9 +20,16 @@ import {
   aggregateApplicationLock,
   makeAggregateNodeNamespace,
 } from '@zerospin/browser/Node/nodeStorageNamespaces';
+import { makeStagedCommandJournal } from '@zerospin/browser/stagedCommandJournal/makeStagedCommandJournal';
+import { AggregateNodeCommandSchema } from '@zerospin/core/AggregateNode/AggregateNodeCommandSchema';
+import { stageAggregateSessionCommand } from '@zerospin/core/aggregateSession/stageCommand/stageAggregateSessionCommand';
 import { sessionKey } from '@zerospin/core/Node/sessionKey';
+import { ServiceNodeCommandSchema } from '@zerospin/core/ServiceNode/ServiceNodeCommandSchema';
+import { stageServiceSessionCommand } from '@zerospin/core/serviceSession/stageServiceSessionCommand';
 import { makeZerospinError } from '@zerospin/error';
+import { sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
+import * as Schema from 'effect/Schema';
 
 import {
   connect,
@@ -39,6 +49,122 @@ import {
   verifyAggregatePublicRecovery,
   waitForReplica,
 } from '../aggregate-public.browser';
+import { prepareServiceHost } from '../service-host.browser';
+import * as serviceWorker from '../service-host.worker?sharedworker&url';
+import { makePublicService } from '../service-public.browser';
+
+export async function openAggregateEdits() {
+  const id = crypto.randomUUID();
+  const prepared = await prepare(
+    id,
+    `https://plan283-production-${id}.invalid`,
+  );
+  const session = makePublicAggregate(
+    prepared,
+    `${bundledWorker.default}?handoff=${id}`,
+  );
+  const journal = makeStagedCommandJournal({
+    prefix: 'aggregate',
+    identityKey: aggregateJournalKey(prepared.key, 0),
+    nodeId: prepared.nodeId,
+    decode: Schema.decodeUnknownSync(AggregateNodeCommandSchema),
+  });
+  return {
+    session,
+    stage: stageAggregateSessionCommand,
+    ...(await observeEdits(id, session, journal)),
+  };
+}
+
+export async function openServiceEdits() {
+  const id = crypto.randomUUID();
+  const prepared = await prepareServiceHost(
+    id,
+    `https://plan283-production-${id}.invalid`,
+  );
+  const session = makePublicService(
+    prepared,
+    `${serviceWorker.default}?handoff=${id}`,
+  );
+  const journal = makeStagedCommandJournal({
+    prefix: 'service',
+    identityKey: prepared.sessionKey,
+    nodeId: prepared.nodeId,
+    decode: Schema.decodeUnknownSync(ServiceNodeCommandSchema),
+  });
+  return {
+    session,
+    stage: stageServiceSessionCommand,
+    ...(await observeEdits(id, session, journal)),
+  };
+}
+
+async function observeEdits(
+  id: string,
+  session: ReturnType<typeof makePublicAggregate | typeof makePublicService>,
+  journal: { read(): readonly { sessionIndex: number }[] },
+) {
+  await session.initialize();
+  const channel = new BroadcastChannel(id);
+  const handoffs: number[] = [];
+  const events = new Map(
+    ['held', 'retained', 'first', 'second', 'return', 'third'].map(
+      key => [key, Promise.withResolvers<void>()] as const,
+    ),
+  );
+  channel.onmessage = ({ data }) => {
+    if (typeof data === 'number') {
+      handoffs.push(data);
+      if (data === 3) events.get('return')?.resolve();
+    } else {
+      events.get(data)?.resolve();
+    }
+  };
+  const wait = async (step: string) => {
+    const event = events.get(step);
+    if (!event) throw new Error('Unknown handoff step');
+    const timeout = setTimeout(
+      () =>
+        event.reject(
+          new Error(`Missing ${step} with handoffs ${handoffs.join(',')}`),
+        ),
+      5000,
+    );
+    try {
+      await event.promise;
+    } finally {
+      clearTimeout(timeout);
+    }
+  };
+  return {
+    wait,
+    release(step: string) {
+      channel.postMessage(step);
+      return wait(step);
+    },
+    read() {
+      const { status, initialized, nodeState } = session.store.getState();
+      if (!initialized) {
+        throw new Error('Session failed while installing coverage');
+      }
+      return {
+        status,
+        uncertainHandoffs: nodeState?.uncertainHandoffs,
+        amount: initialized.db.values(sql`SELECT amount FROM counter`)[0]?.[0],
+        positions: initialized.db.values(
+          sql`SELECT nodeIndex, pushIndex FROM commands ORDER BY sessionIndex`,
+        ),
+        journal: journal.read().map(command => command.sessionIndex),
+        handoffs,
+      };
+    },
+    close() {
+      for (const key of events.keys()) channel.postMessage(key);
+      channel.close();
+      return session.dispose();
+    },
+  };
+}
 
 export async function retainIncrement() {
   const prepared = await prepare(crypto.randomUUID());

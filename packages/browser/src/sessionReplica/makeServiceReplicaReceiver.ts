@@ -1,7 +1,8 @@
 import type { ISessionId } from '@zerospin/core/aggregateSession/types';
-import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import { assertSessionClaims } from '@zerospin/core/identity/assertSessionClaims';
-import type { INodeRetention } from '@zerospin/core/Node/NodeCommandCoverage';
+import { sessionNodeState } from '@zerospin/core/Node/sessionNodeState';
+import type { IServiceNodeDelivery } from '@zerospin/core/Node/types';
+import type { IInstalledNodeView } from '@zerospin/core/Node/validateNodeDelivery';
 import { hasServiceNodeCheckpoint } from '@zerospin/core/ServiceNode/hasServiceNodeCheckpoint';
 import { ServiceNodeCommandCoverageSchema } from '@zerospin/core/ServiceNode/ServiceNodeCommandSchema';
 import type {
@@ -15,14 +16,16 @@ import type {
   IServiceSessionDefinition,
 } from '@zerospin/core/serviceSession/types';
 import type { ISessionExecution } from '@zerospin/core/sessionExecution/types';
-import { isZerospinError, makeZerospinError } from '@zerospin/error';
-import { eq } from 'drizzle-orm';
+import {
+  isZerospinError,
+  makeZerospinError,
+  mapParseError,
+} from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
 import { type makeSessionFailureObserver } from '../Node/makeSessionFailureObserver.ts';
-import { sessionNodeState } from '../Node/sessionNodeState.ts';
 import type { IStagedCommandRecovery } from '../stagedCommandJournal/recoverStagedCommands.ts';
 
 import type { openServiceReplica } from './openServiceReplica.ts';
@@ -38,7 +41,7 @@ export const makeServiceReplicaReceiver = Effect.fn(
   execution: ISessionExecution<unknown>;
   stagedCommandOutbox: {
     pendingCount(): number;
-    refresh(): void;
+    installed(sessionIndex: number): void;
     wake(): void;
     reset(): void;
   };
@@ -112,7 +115,7 @@ export const makeServiceReplicaReceiver = Effect.fn(
     }
     return structuredClone(boundIdentity.claims);
   };
-  let admittedNodeId: string | undefined;
+  let installed: IInstalledNodeView<IServiceNodeDelivery> | undefined;
   let discardPending = false;
   let replaceCheckpoint = false;
   let awaitingReplay = false;
@@ -122,58 +125,24 @@ export const makeServiceReplicaReceiver = Effect.fn(
       publish(previous => ({ ...previous, initialized: null }));
     }),
   );
-  const retainCoordinates = (retentions: readonly INodeRetention[]) =>
-    Effect.gen(function* () {
-      if (
-        !current() ||
-        admittedNodeId === undefined ||
-        retentions.some(receipt => receipt.nodeId !== admittedNodeId)
-      ) {
-        return;
-      }
-      yield* makeTx('retainLocalCommandCoordinates')(function* (tx) {
-        for (const receipt of retentions) {
-          const table = dbConfig.schema.commands;
-          const row = tx
-            .select()
-            .from(table)
-            .where(eq(table.sessionIndex, receipt.sessionIndex))
-            .get();
-          if (
-            row === undefined ||
-            receipt.sessionId !== sessionId ||
-            (row.nodeId !== null &&
-              (row.nodeId !== receipt.nodeId ||
-                row.nodeIndex !== receipt.nodeIndex ||
-                row.pushIndex !== receipt.pushIndex))
-          ) {
-            return yield* makeZerospinError(
-              'session-staged-coordinate-conflict',
-            );
-          }
-          tx.update(table)
-            .set({
-              nodeId: receipt.nodeId,
-              nodeIndex: receipt.nodeIndex,
-              pushIndex: receipt.pushIndex,
-            })
-            .where(eq(table.sessionIndex, receipt.sessionIndex))
-            .run();
-        }
-      })(db);
-      if (!current()) return;
-      recovery?.acknowledge(retentions);
-      stagedCommandOutbox.refresh();
-    });
   const receiver: Pick<
     IServiceReplica,
-    'view' | 'reset' | 'state' | 'attachmentReady' | 'recoveryWarning'
+    | 'beginAttachment'
+    | 'view'
+    | 'reset'
+    | 'state'
+    | 'attachmentReady'
+    | 'recoveryWarning'
   > = {
     recoveryWarning: observer.recoveryWarning,
+    beginAttachment: () => {
+      if (installed) stagedCommandOutbox.reset();
+      installed = undefined;
+    },
     reset: async options => {
       if (!current()) return;
       prepared = null;
-      admittedNodeId = undefined;
+      installed = undefined;
       discardPending = options?.preservePending !== true;
       replaceCheckpoint = !discardPending;
       awaitingReplay = true;
@@ -204,28 +173,27 @@ export const makeServiceReplicaReceiver = Effect.fn(
      * 2. Separate recovered journal interests from current replica rows.
      * 3. Publish usable state and report final resolutions after commit.
      */
-    view: snapshot => {
+    view: input => {
       if (!current()) return;
-      snapshot = {
-        ...snapshot,
-        commandCoverage: Schema.decodeUnknownSync(
-          Schema.Array(ServiceNodeCommandCoverageSchema),
-        )(snapshot.commandCoverage),
-      };
       return execution.runSync(
         Effect.gen(function* () {
-          if (!current()) {
-            return;
-          }
-
           // 1 — A delayed delivery must never bind another session's identity.
-          const metadata = snapshot.metadata;
+          const commandCoverage = yield* Schema.decodeUnknownEffect(
+            Schema.Array(ServiceNodeCommandCoverageSchema),
+          )(input.commandCoverage, { onExcessProperty: 'error' }).pipe(
+            mapParseError({
+              code: 'session-snapshot-pending-partition-invalid',
+              prefix: 'Invalid ServiceNode command coverage',
+            }),
+          );
+          const delivery = { ...input, commandCoverage };
+          const metadata = delivery.metadata;
           if (!hasServiceNodeCheckpoint(metadata)) {
             return yield* makeZerospinError(
               'node-execution-checkpoint-invalid',
             );
           }
-          const identity = snapshot.identity;
+          const identity = delivery.identity;
           if (
             identity.systemName !== definition.systemName ||
             identity.serviceName !== definition.serviceName ||
@@ -241,8 +209,13 @@ export const makeServiceReplicaReceiver = Effect.fn(
           }
           const encodedClaims = structuredClone(identity.claims);
           const decodedClaims = Object.freeze(
-            Schema.decodeUnknownSync(definition.claimsSchema)(
+            yield* Schema.decodeUnknownEffect(definition.claimsSchema)(
               structuredClone(encodedClaims),
+            ).pipe(
+              mapParseError({
+                code: 'session-claims-mismatch',
+                prefix: 'Invalid ServiceNode claims',
+              }),
             ),
           );
           yield* Effect.try({
@@ -260,25 +233,38 @@ export const makeServiceReplicaReceiver = Effect.fn(
             ),
           );
           if (!current()) return;
-          recovery?.bind(snapshot.metadata.nodeId);
 
           // 2 — Keep recovery metadata unchanged if view installation rolls back.
-          const partition = recovery?.partition(snapshot.commandCoverage, {
-            nodeIndex: snapshot.nodeIndex,
-            checkpointIndex: metadata.serviceIndex,
-          });
-          yield* installServiceNodeView({
+          const partition = recovery
+            ? yield* recovery.partition({
+                coverage: delivery.commandCoverage,
+                checkpoint: {
+                  nodeIndex: delivery.nodeIndex,
+                  pushIndex: delivery.pushIndex,
+                  outcomeIndex: delivery.outcomeIndex,
+                  installed:
+                    delivery._tag === 'Delta' &&
+                    delivery.afterNodeIndex === installed?.afterNodeIndex
+                      ? installed
+                      : undefined,
+                  checkpointIndex: metadata.serviceIndex,
+                },
+              })
+            : undefined;
+          const result = yield* installServiceNodeView({
             sessionId,
             db,
             definition,
-            snapshot:
+            ...(installed && { installed }),
+            delivery:
               partition === undefined
-                ? snapshot
-                : { ...snapshot, commandCoverage: partition.current },
+                ? delivery
+                : { ...delivery, commandCoverage: partition.current },
             discardPending,
             replaceCheckpoint,
           });
           if (!current()) return;
+          if (result === 'gap') return result;
 
           // 3 — A replacement can have a complete local view while replay is pending.
           // Hold back the capability until recovery allows reads again.
@@ -286,8 +272,9 @@ export const makeServiceReplicaReceiver = Effect.fn(
           boundIdentity ??= structuredClone(identity);
           discardPending = false;
           replaceCheckpoint = false;
-          admittedNodeId = snapshot.metadata.nodeId;
-          if (awaitingReplay && snapshot.state.synchronization === 'online') {
+          installed = result;
+          recovery?.bind(result.nodeId);
+          if (awaitingReplay && delivery.state.synchronization === 'online') {
             awaitingReplay = false;
           }
           if (!current()) return;
@@ -309,30 +296,39 @@ export const makeServiceReplicaReceiver = Effect.fn(
             ...previous,
             initialized:
               !awaitingReplay &&
-              !snapshot.state.blockedWork &&
-              snapshot.state.localAvailability === 'available'
+              !delivery.state.blockedWork &&
+              delivery.state.localAvailability === 'available'
                 ? prepared
                 : null,
             nodeState: {
-              ...sessionNodeState(snapshot.state, sessionId),
-              nodeId: snapshot.metadata.nodeId,
-              nodeIndex: snapshot.nodeIndex,
-              pushIndex: snapshot.pushIndex,
+              ...sessionNodeState(delivery.state, sessionId),
+              nodeId: delivery.metadata.nodeId,
+              nodeIndex: delivery.nodeIndex,
+              pushIndex: delivery.pushIndex,
               admittedThroughPushIndex:
-                snapshot.metadata.admittedThroughPushIndex,
-              outcomeIndex: snapshot.outcomeIndex,
+                delivery.metadata.admittedThroughPushIndex,
+              outcomeIndex: delivery.outcomeIndex,
               uncertainHandoffs: stagedCommandOutbox.pendingCount(),
-              pushPaused: snapshot.metadata.pushPaused,
+              pushPaused: delivery.metadata.pushPaused,
             },
           }));
-          stagedCommandOutbox.refresh();
-          for (const coverage of snapshot.commandCoverage) {
+          for (const coverage of delivery.commandCoverage) {
             if (!current()) return;
-            if (coverage.resolution !== null && current()) {
+            if (coverage.sessionId === sessionId && coverage.nodeId !== null) {
+              stagedCommandOutbox.installed(coverage.sessionIndex);
+            }
+            if (coverage.resolution !== null) {
               observeCommand(coverage, coverage.resolution);
             }
           }
-          observeNodeState(snapshot.state);
+          observeNodeState(delivery.state);
+          if (
+            !delivery.state.blockedWork &&
+            delivery.state.authentication !== 'signed-out'
+          ) {
+            stagedCommandOutbox.wake();
+          }
+          return;
         }),
       );
     },
@@ -376,7 +372,6 @@ export const makeServiceReplicaReceiver = Effect.fn(
       execution.runSync(
         Effect.sync(() => {
           if (!current()) return;
-          stagedCommandOutbox.refresh();
           stagedCommandOutbox.wake();
         }),
       );
@@ -384,10 +379,9 @@ export const makeServiceReplicaReceiver = Effect.fn(
   };
   return {
     ...receiver,
-    retainCoordinates,
     getEncodedClaims,
     getOnCommandStaged: () =>
-      admittedNodeId === undefined ? undefined : recovery?.bind(admittedNodeId),
+      installed === undefined ? undefined : recovery?.bind(installed.nodeId),
   };
 });
 export type IServiceReplicaReceiver<D extends IServiceSessionDefinition> =

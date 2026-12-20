@@ -55,7 +55,7 @@ These six functions are exported by both `@zerospin/sdk/browser` and `@zerospin/
 
 Standalone sessions use the Aggregate helpers. Agent projections and Nodes run on the backend. Automatic Agent commands are recorded by authored callbacks and delivered by AggregateAgentNodeRepo or ServiceAgentNodeRepo to canonical command execution.
 
-Successful staging returns `sessionId`, `sessionIndex`, immutable input and `stagingOutcome`. It has no canonical `id`. Background handoff records the Node coordinates. For a connected Session, AggregateChain or ServiceChain assigns the canonical ID on first admission, and the Session keeps its optimistic overlay until a covering Node view installs. Treat canonical command IDs as opaque strings.
+Successful staging returns `sessionId`, `sessionIndex`, immutable input and `stagingOutcome`. It has no canonical `id`. The Session records `nodeId`, `nodeIndex` and `pushIndex` when it installs matching subscription evidence. For a connected Session, AggregateChain or ServiceChain assigns the canonical ID on first admission, and the Session keeps its optimistic overlay until a covering Node view installs. Treat canonical command IDs as opaque strings.
 
 Validation success is a rehearsal against the present projection. It neither reserves a resource nor proves the server will admit/execute the later command. Expected validation failures remain silent; staging refusals return recognized failures and update `store.failure` without stopping the session. Unexpected defects report terminal session failures and can escape by throwing even from a synchronous validation or aggregate staging call. The browser owner retains the error and blocks execution; `SessionReady` throws the recorded error to the nearest app error boundary. This is separate from a declared `Failure` result.
 
@@ -74,8 +74,9 @@ and unfinished uploads remain the application's responsibility.
 
 AggregateNode and ServiceNode consume selected command history with
 `failure: PublicFailure | null`, selected deltas and `aggregateIndex` or
-`serviceIndex` with `dispositionChainHash`. Attached sessions receive complete
-Node views and compact applicable same-ID resolutions. An originating command's
+`serviceIndex` with `dispositionChainHash`. Attached Sessions install a snapshot, then
+ordered deltas with net row changes, progress and applicable command evidence.
+A gap requires a fresh snapshot. An originating command's
 nonnull final position settles local optimism even when no selected rows changed
 and private `failure` is null. A null failure alone proves neither resolution
 nor canonical success. Private refusal disclosure requires the exact originating

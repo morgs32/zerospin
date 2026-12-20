@@ -2278,7 +2278,7 @@ describe('Standalone authoritative execution controls', () => {
             );
             const sink = new RpcStub({
               view: async () => {},
-              state: async () => {},
+              failed: async () => {},
               reset: async (options?: { preservePending?: boolean }) => {
                 if (options?.preservePending !== true) pendingCommands = [];
               },
@@ -2290,7 +2290,10 @@ describe('Standalone authoritative execution controls', () => {
               }),
             );
             yield* Effect.promise(() =>
-              api.subscribe({ pendingCommands }, sink),
+              api.subscribe(
+                { sessionId: command.sessionId, pendingCommands },
+                sink,
+              ),
             );
           } else {
             // A new cold facade has no in-memory pending rows from the retired page.
@@ -2353,7 +2356,7 @@ describe('Standalone authoritative execution controls', () => {
           const view = vi.fn(async () => {});
           const sink = new RpcStub({
             view,
-            state: async () => {},
+            failed: async () => {},
             reset: async () => {},
           });
           yield* Effect.addFinalizer(() =>
@@ -2362,9 +2365,15 @@ describe('Standalone authoritative execution controls', () => {
               sink[Symbol.dispose]();
             }),
           );
-          yield* Effect.promise(() => api.subscribe({ pendingCommands }, sink));
+          yield* Effect.promise(() =>
+            api.subscribe(
+              { sessionId: command.sessionId, pendingCommands },
+              sink,
+            ),
+          );
           expect(view).toHaveBeenCalledWith(
             expect.objectContaining({
+              _tag: 'Snapshot',
               metadata: expect.objectContaining({
                 nodeId: recovered.boundNodeId,
               }),
@@ -2434,12 +2443,12 @@ describe('Standalone authoritative execution controls', () => {
         );
         yield* Effect.promise(() =>
           api.subscribe(
-            {},
+            { sessionId: 'sesn_repair' },
             new RpcStub({
               view: async () => {
                 if (repair.mock.calls.length > 0) restoredView.resolve();
               },
-              state: async () => {},
+              failed: async () => {},
               reset: repair,
             }),
           ),
@@ -2725,7 +2734,7 @@ describe('Standalone authoritative execution controls', () => {
           yield* Effect.promise(() => subscriber.receive([])).pipe(
             Effect.flatMap(readRpcEnvelope),
           ),
-        ).toEqual([]);
+        ).toBeUndefined();
         expect(accept).not.toHaveBeenCalled();
         expect(drain).not.toHaveBeenCalled();
 
@@ -2757,18 +2766,40 @@ describe('Standalone authoritative execution controls', () => {
             completedAt: '2026-10-27T00:00:00.000Z',
           },
         });
-        const retained = yield* Effect.promise(() =>
-          subscriber.receive([original]),
-        ).pipe(Effect.flatMap(readRpcEnvelope));
-        expect(retained).toEqual([
-          {
-            sessionId: original.sessionId,
-            sessionIndex: original.sessionIndex,
-            nodeId: attachment.boundNodeId,
-            nodeIndex: 1,
-            pushIndex: 1,
-          },
-        ]);
+        expect(
+          yield* Effect.promise(() => subscriber.receive([original])).pipe(
+            Effect.flatMap(readRpcEnvelope),
+          ),
+        ).toBeUndefined();
+        const view = vi.fn(async () => {});
+        const sink = new RpcStub({
+          view,
+          failed: async () => {},
+          reset: async () => {},
+        });
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => sink[Symbol.dispose]()),
+        );
+        yield* Effect.promise(() =>
+          api.subscribe(
+            { sessionId: 'sesn_recovery', pendingCommands: [original] },
+            sink,
+          ),
+        );
+        expect(view).toHaveBeenCalledWith(
+          expect.objectContaining({
+            _tag: 'Snapshot',
+            commandCoverage: [
+              expect.objectContaining({
+                sessionId: original.sessionId,
+                sessionIndex: original.sessionIndex,
+                nodeId: attachment.boundNodeId,
+                nodeIndex: 1,
+                pushIndex: 1,
+              }),
+            ],
+          }),
+        );
         yield* runtime.drainProgram();
         const before = yield* Effect.promise(() =>
           db.select().from(aggregateNodeCommands),
@@ -2828,7 +2859,7 @@ describe('Standalone authoritative execution controls', () => {
           yield* Effect.promise(() => subscriber.receive([])).pipe(
             Effect.flatMap(readRpcEnvelope),
           ),
-        ).toEqual([]);
+        ).toBeUndefined();
         expect(accept).not.toHaveBeenCalled();
         expect(drain).not.toHaveBeenCalled();
         const stale = yield* Effect.promise(() =>

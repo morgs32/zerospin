@@ -32,7 +32,7 @@ identity, Standalone execution and Native lifetimes.
 | Boundary                     | Durable or local fact                                                                                                                            | What remains                                                                                |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
 | Local staging                | The Aggregate or Service session committed its own command, `stagingOutcome: { result, completedAt }` and optimistic model changes synchronously | Node retention, canonical admission and execution                                           |
-| Node retention               | AggregateNode or ServiceNode retained the original input and returned `sessionId`, `sessionIndex`, `nodeId`, `nodeIndex` and `pushIndex`         | AggregateChain or ServiceChain admission and canonical execution                            |
+| Node retention               | The Session installed a matching `nodeId`, `nodeIndex` and `pushIndex` for the original `sessionId` and `sessionIndex`         | AggregateChain or ServiceChain admission and canonical execution                            |
 | Canonical admission          | AggregateChain or ServiceChain retained the admitted command at its assigned `aggregateIndex` or `serviceIndex`                                  | AggregateVersionRepo or ServiceVersionRepo execution                                        |
 | Execution commit             | AggregateVersionRepo or ServiceVersionRepo committed model changes and complete pending publication                                              | Publication to the VersionChain and return of the original `outcome` to the admitting Chain |
 | Original `outcome` retention | AggregateChain or ServiceChain retained the original `outcome: { result: Success \| Failure, finalizedAt }`                                      | Each continuation or destination command has its own later `outcome`                        |
@@ -49,11 +49,15 @@ identity, Standalone execution and Native lifetimes.
    returns after that attempt. Failed journaling or a later loss of readiness
    cannot undo the commit.
 2. **Hand the original to the Node.** `makeSessionCommandHandoff` selects local
-   submissions without Node coordinates. The attachment's subscriber calls
-   `AggregateNode.accept` or `ServiceNode.accept`. The Node compares complete
-   input on a retry of the same `sessionId` and `sessionIndex`. A fresh original
-   gets a `nodeIndex` and `pushIndex`. Learning these positions stops handoff.
-   The tab keeps its optimistic changes until a covering view arrives.
+   originals that still lack Node coordinates and have yet to be submitted
+   on this attachment. The subscriber calls `AggregateNode.accept` or
+   `ServiceNode.accept`. A fresh original gets a `nodeIndex` and `pushIndex`.
+   A retry of the same `sessionId` and `sessionIndex` must match the complete
+   input. The transport can report an error. A successful return lets the
+   Session submit the next original while the first prediction is still visible.
+   Only `installAggregateNodeView` or `installServiceNodeView` records the
+   allocation in the Session, together with the covering view. Installation
+   can finish before the transport returns.
 3. **Submit in producer order.** `AggregateNodeSynchronization` or
    `ServiceNodeSynchronization` waits for replay and sends one original at a
    time. A timeout leaves admission uncertain. The Node retries the same
@@ -90,9 +94,10 @@ identity, Standalone execution and Native lifetimes.
 
 Closing the page immediately after staging can still lose work. A later session
 can deliver a saved journal entry through normal Node retention using the
-original payload, claims, result, time and submission coordinates. A null
-allocation may mean the reply was lost. The journal retires the entry after
-validated retention, independently of execution. Recovery needs the same
+original payload, claims, result, time and submission coordinates. Missing
+coordinates can mean that a tab closed before installation. During subscribed
+delivery the replica clears a matching journal entry only after it installs
+the allocation, independently of execution. Recovery needs the same
 authenticated identity and the same producer. Protected Aggregate commands
 require [current access](/handbook/actors-and-authorization#handle-revocation-and-outages)
 at admission and original execution.

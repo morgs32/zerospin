@@ -10,13 +10,11 @@ export async function receiveCommandRows(props: {
 }) {
   const { rows, attachment, check, drain } = props;
   check();
-  if (rows.length === 0) return [];
-  const records = [];
+  if (rows.length === 0) return;
   for (const command of rows) {
     check();
-    records.push(await attachment.node.accept(command, attachment.boundNodeId));
+    await attachment.node.accept(command, attachment.boundNodeId, check);
   }
   check();
   void drain().catch(() => undefined);
-  return records;
 }

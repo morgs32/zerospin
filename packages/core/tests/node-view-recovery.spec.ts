@@ -1,5 +1,4 @@
 import { readFileSync } from 'node:fs';
-import { setImmediate } from 'node:timers/promises';
 
 import { describe, expect, it } from '@effect/vitest';
 import SQLiteESMFactory from '@livestore/wa-sqlite/dist/wa-sqlite.mjs';
@@ -41,7 +40,6 @@ import type {
 } from '@zerospin/core/drizzle/types';
 import { defineModel } from '@zerospin/core/models/defineModel';
 import { makeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
-import type { INodeRetention } from '@zerospin/core/Node/NodeCommandCoverage';
 import { rebuildConnectedReadTablesTx } from '@zerospin/core/Node/rebuildConnectedReadTables';
 import { defineService } from '@zerospin/core/service/defineService';
 import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
@@ -3025,8 +3023,9 @@ describe('Session composition', () => {
               }),
           );
         const onProtocolFailure = vi.fn();
-        const view = vi.fn(async () => {});
+        const view = vi.fn(() => {});
         const replica: IAggregateReplica = {
+          beginAttachment: () => {},
           pendingCommands: () => [],
           view,
           reset: async () => {},
@@ -3037,6 +3036,7 @@ describe('Session composition', () => {
         };
         try {
           const connection = makeStandaloneAggregateConnection({
+            sessionId: 'sesn_test',
             signal: new AbortController().signal,
             sharedWorkerUrl: 'https://zerospin.test/session.js',
             key: 'scope-owned',
@@ -3105,6 +3105,7 @@ describe('Session composition', () => {
       },
     });
     const standalone = makeStandaloneAggregateConnection({
+      sessionId: 'sesn_test',
       ...common,
       key: 'local',
       attachment: {},
@@ -3118,8 +3119,13 @@ describe('Session composition', () => {
     observeAbort.mockRestore();
   });
 
+  /*
+   * 1. Submit the second command before installing the first allocation.
+   * 2. Replace the attachment while the second and then third calls are in flight.
+   * 3. Retry the fourth command offline and release its waiter on installation.
+   */
   it.effect(
-    'keeps early staging pending until attachment readiness and fences retired replies',
+    'submits past uncovered commands and waits for installed allocations across attachment changes',
     () =>
       Effect.gen(function* () {
         const command = Schema.decodeUnknownSync(AggregateNodeCommandSchema)({
@@ -3152,32 +3158,22 @@ describe('Session composition', () => {
         let pending = [command];
         let available = false;
         let current = true;
-        const retained: INodeRetention[] = [];
+        const sent: number[] = [];
         const reportFailure = vi.fn();
-        const firstOffered = Promise.withResolvers<void>();
         const secondOffered = Promise.withResolvers<void>();
-        const firstReply = Promise.withResolvers<readonly INodeRetention[]>();
-        const secondReply = Promise.withResolvers<readonly INodeRetention[]>();
+        const secondReturn = Promise.withResolvers<void>();
+        const replacementRetried = Promise.withResolvers<void>();
         const subscriber = makeOutboxSubscriber({
           schema: AggregateNodeCommandSchema,
           check: () => {},
           receive: async commands => {
-            if (commands[0]?.sessionIndex === 1) {
-              firstOffered.resolve();
-              return firstReply.promise;
-            }
-            if (commands[0]?.sessionIndex === 2) {
+            const index = commands[0]!.sessionIndex;
+            sent.push(index);
+            if (index === 2) {
               secondOffered.resolve();
-              return secondReply.promise;
+              await secondReturn.promise;
             }
-            return [
-              {
-                ...firstRetention,
-                sessionIndex: 4,
-                nodeIndex: 2,
-                pushIndex: 2,
-              },
-            ];
+            if (index === 4) replacementRetried.resolve();
           },
         });
         const handoff = yield* makeSessionCommandHandoff({
@@ -3190,56 +3186,41 @@ describe('Session composition', () => {
                   isCurrent: () => current,
                 }
               : null,
-          retainCoordinates: records =>
-            Effect.sync(() => {
-              retained.push(...records);
-              pending = pending.filter(
-                row =>
-                  !records.some(
-                    record => record.sessionIndex === row.sessionIndex,
-                  ),
-              );
-            }),
           reportFailure,
           isActive: () => true,
           context: Context.empty(),
           originating: () => {},
           changed: () => {},
         });
+
+        // 1 — Transport can advance while the first allocation is still unknown.
         handoff.observe();
         yield* Effect.yieldNow;
         expect(pending).toHaveLength(1);
-        expect(retained).toHaveLength(0);
+        expect(sent).toEqual([]);
         available = true;
-        handoff.wake();
-        yield* Effect.promise(() => firstOffered.promise);
-        const firstRetention = {
-          sessionId: command.sessionId,
-          sessionIndex: 1,
-          nodeId: 'node_composition',
-          nodeIndex: 1,
-          pushIndex: 1,
-        };
-        firstReply.resolve([firstRetention]);
-        yield* Effect.promise(() => handoff.waitForRetention(1));
-        expect(retained).toEqual([firstRetention]);
-
-        pending = [{ ...command, sessionIndex: 2 }];
+        pending.push({ ...command, sessionIndex: 2 });
         handoff.observe();
+        const installed = vi.fn();
+        const firstWaiting = handoff.waitForRetention(1).then(installed);
         yield* Effect.promise(() => secondOffered.promise);
+        expect(sent).toEqual([1, 2]);
+        expect(installed).not.toHaveBeenCalled();
+        expect(handoff.pendingCount()).toBe(2);
+        pending.shift();
+        handoff.installed(1);
+        yield* Effect.promise(() => firstWaiting);
+        expect(installed).toHaveBeenCalledOnce();
+
+        // 2 — Each reset rejects its own waiter even if the transport has yet to settle.
         const waiting = handoff.waitForRetention(2).catch(error => error);
         current = false;
         handoff.reset();
-        secondReply.resolve([
-          { ...firstRetention, sessionIndex: 2, nodeIndex: 0, pushIndex: 2 },
-        ]);
+        secondReturn.resolve();
         expect(yield* Effect.promise(() => waiting)).toMatchObject({
           code: 'outbox-source-replaced',
         });
-        // Let the obsolete acknowledgement content settle before replacing transport.
-        yield* Effect.promise(() => setImmediate());
-        expect(retained).toEqual([firstRetention]);
-        expect(pending).toHaveLength(1);
+        expect(handoff.pendingCount()).toBe(1);
 
         const thirdOffered = Promise.withResolvers<void>();
         const thirdReply =
@@ -3266,31 +3247,35 @@ describe('Session composition', () => {
         expect(yield* Effect.promise(() => retiredWaiting)).toMatchObject({
           code: 'outbox-source-replaced',
         });
+
+        // 3 — The fourth command must reach the subscriber before the third call rejects.
         vi.stubGlobal('navigator', { onLine: false });
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
             vi.unstubAllGlobals();
           }),
         );
-        receive.mockRejectedValueOnce(
-          Object.assign(new Error('Offline'), { retryable: true }),
-        );
+        const replacementOffered = Promise.withResolvers<void>();
+        receive.mockImplementationOnce(async () => {
+          replacementOffered.resolve();
+          throw Object.assign(new Error('Offline'), { retryable: true });
+        });
         pending = [{ ...command, sessionIndex: 4 }];
         const replacementWaiting = handoff
           .waitForRetention(4)
           .catch(error => error);
         handoff.observe();
-        thirdReply.reject(new Error('Retired transport rejected'));
-        yield* Effect.promise(() => setImmediate());
+        yield* Effect.promise(() => replacementOffered.promise);
         expect(receive).toHaveBeenCalledTimes(2);
+        thirdReply.reject(new Error('Retired transport rejected'));
         yield* TestClock.adjust('250 millis');
-        expect(yield* Effect.promise(() => replacementWaiting)).toBeUndefined();
+        yield* Effect.promise(() => replacementRetried.promise);
         expect(receive).toHaveBeenCalledTimes(3);
+        expect(handoff.pendingCount()).toBe(1);
+        pending = [];
+        handoff.installed(4);
+        expect(yield* Effect.promise(() => replacementWaiting)).toBeUndefined();
         yield* handoff.dispose;
-        expect(retained).toEqual([
-          firstRetention,
-          { ...firstRetention, sessionIndex: 4, nodeIndex: 2, pushIndex: 2 },
-        ]);
         expect(pending).toHaveLength(0);
         expect(reportFailure).not.toHaveBeenCalled();
       }),

@@ -1,7 +1,4 @@
-import type {
-  AggregateNode,
-  IAggregateNodeSnapshot,
-} from '@zerospin/core/AggregateNode/AggregateNode';
+import type { IAggregateNodeSnapshot } from '@zerospin/core/AggregateNode/AggregateNode';
 import { assertSessionClaims } from '@zerospin/core/identity/assertSessionClaims';
 import type { IAggregateAuthenticationRequest } from '@zerospin/core/identity/types';
 import { encodeNodeFailure } from '@zerospin/core/Node/encodeNodeFailure';
@@ -42,7 +39,10 @@ import type {
 import { makeAggregateSharedWorkerName } from '../sharedWorkerNames.ts';
 import { sharedWorkerVersion } from '../sharedWorkerVersion.ts';
 
-import type { IAggregateBrowserSessionApi } from './AggregateBrowserSessionApi.ts';
+import type {
+  IAggregateBrowserSessionApi,
+  IAggregateBrowserSink,
+} from './AggregateBrowserSessionApi.ts';
 import {
   makeAggregateSharedWorkerRoutingKey,
   type IAggregateNodeRequest,
@@ -101,6 +101,7 @@ export function makeConnectedAggregateConnection(props: {
   pushNow: Effect.Effect<{ status: 'empty' | 'pushed' }, IAnyError>;
 } {
   const {
+    sessionId,
     signal,
     retryConnection,
     diagnostics,
@@ -133,9 +134,7 @@ export function makeConnectedAggregateConnection(props: {
   let api: RpcStub<AggregateSharedWorkerApi> | null = null;
   let node: RpcStub<IAggregateBrowserSessionApi> | null = null;
   let releasePort = () => {};
-  let callback: RpcStub<
-    Required<Parameters<AggregateNode['subscribe']>[1]>
-  > | null = null;
+  let callback: RpcStub<IAggregateBrowserSink> | null = null;
   let telemetryCallback: RpcStub<
     (batch: ITelemetryBatch) => Promise<void>
   > | null = null;
@@ -285,7 +284,6 @@ export function makeConnectedAggregateConnection(props: {
       let retired = false;
       let replacementAnnounced = false;
       let awaitingReplacementReady = false;
-      let deliveryEpoch = 0;
       let minimumDeliveryGeneration = 0;
       const lost = (event?: unknown) => {
         if (disposed || generation !== current || broken || retired) return;
@@ -500,53 +498,46 @@ export function makeConnectedAggregateConnection(props: {
 
       // 4 — A reset can race identity validation. Check the delivery epoch again
       // before the replica installs the Node's resources.
-      const receive = new RpcStub({
-        reset: async (options?: {
-          preservePending?: boolean;
-          generation?: number;
-        }) => {
-          if (disposed || signedOut || generation !== current || broken) return;
+      const active = () =>
+        !disposed &&
+        !signedOut &&
+        generation === current &&
+        !broken &&
+        !retired &&
+        !signal.aborted;
+      const receive = new RpcStub<IAggregateBrowserSink>({
+        reset: async options => {
+          if (!active() || options.generation <= minimumDeliveryGeneration) {
+            return;
+          }
           attachmentAvailable = false;
           replacementAnnounced = true;
-          minimumDeliveryGeneration =
-            options?.generation ?? minimumDeliveryGeneration + 1;
+          minimumDeliveryGeneration = options.generation;
           nodeGeneration += 1;
           awaitingReplacementReady = true;
-          deliveryEpoch += 1;
           await replica.reset(options);
         },
-        view: async (
-          snapshot: IAggregateNodeSnapshot,
-          deliveryGeneration = 0,
-        ) => {
-          if (disposed || signedOut || generation !== current || broken) return;
-          if (deliveryGeneration < minimumDeliveryGeneration) return;
-          const receivedEpoch = deliveryEpoch;
+        view: async delivery => {
+          const currentDelivery = () =>
+            active() && delivery.generation >= minimumDeliveryGeneration;
+          if (!currentDelivery()) return;
+          let gap = false;
           try {
             const definition = await makeAggregateNodeDefinition(
               request,
-              snapshot.identity.claims,
+              delivery.identity.claims,
               aggregateId,
             );
-            if (!isEqual(snapshot.identity, definition.identity)) {
+            if (!isEqual(delivery.identity, definition.identity)) {
               throw makeZerospinError('node-authentication-identity-mismatch');
             }
-            assertSessionClaims(boundClaims, snapshot.identity.claims);
-            if (snapshot.identity.claims.userId !== userId) {
+            assertSessionClaims(boundClaims, delivery.identity.claims);
+            if (delivery.identity.claims.userId !== userId) {
               throw makeZerospinError('node-authentication-identity-mismatch');
             }
             const key = await sessionKey(definition.identity);
             await publish(() => {
-              if (
-                disposed ||
-                signedOut ||
-                generation !== current ||
-                broken ||
-                receivedEpoch !== deliveryEpoch ||
-                deliveryGeneration < minimumDeliveryGeneration
-              ) {
-                return;
-              }
+              if (!currentDelivery()) return;
               if (selectedKey !== undefined && selectedKey !== key) {
                 throw makeZerospinError(
                   'node-authentication-identity-mismatch',
@@ -580,22 +571,24 @@ export function makeConnectedAggregateConnection(props: {
               if (
                 !replacementAnnounced &&
                 nodeEpoch !== undefined &&
-                nodeEpoch !== snapshot.metadata.nodeId
+                nodeEpoch !== delivery.metadata.nodeId
               ) {
                 const error = makeZerospinError('node-epoch-changed');
                 startup.fail({ reason: 'exception', error });
                 onProtocolFailure(error);
                 throw error;
               }
-              nodeEpoch = snapshot.metadata.nodeId;
-              replica.view(snapshot);
+              nodeEpoch = delivery.metadata.nodeId;
+              if (replica.view(delivery) === 'gap') {
+                gap = true;
+                return;
+              }
               replacementAnnounced = false;
-              lastState = snapshot.state;
-              replica.state(snapshot.state);
+              lastState = delivery.state;
               if (
                 awaitingReplacementReady &&
-                snapshot.state.synchronization === 'online' &&
-                !snapshot.state.blockedWork
+                delivery.state.synchronization === 'online' &&
+                !delivery.state.blockedWork
               ) {
                 awaitingReplacementReady = false;
                 attachmentAvailable = true;
@@ -603,77 +596,38 @@ export function makeConnectedAggregateConnection(props: {
               }
               ready.resolve();
             });
+            return gap ? 'gap' : undefined;
           } catch (error) {
-            if (receivedEpoch !== deliveryEpoch) return;
-            if (
-              !disposed &&
-              !signedOut &&
-              generation === current &&
-              !broken &&
-              !retired &&
-              !signal.aborted
-            ) {
-              startup.fail({ reason: 'exception', error });
-            }
+            if (!currentDelivery()) return;
+            startup.fail({ reason: 'exception', error });
             onProtocolFailure(error);
             ready.reject(error);
             lost();
             throw error;
           }
         },
-        state: async (
-          received: Parameters<
-            Parameters<AggregateNode['subscribe']>[1]['state']
-          >[0],
-          deliveryGeneration = 0,
-        ) => {
-          if (disposed || generation !== current) return;
-          if (received.authentication === 'signed-out') {
-            signedOut = true;
-            attachmentAvailable = false;
-            lastState = received;
-            replica.state(received);
-            return;
-          }
-          await publish(() => {
-            if (
-              disposed ||
-              signedOut ||
-              generation !== current ||
-              broken ||
-              deliveryGeneration < minimumDeliveryGeneration
-            ) {
-              return;
-            }
-            if (
-              !replacementAnnounced &&
-              nodeEpoch !== undefined &&
-              received.nodeId !== nodeEpoch
-            ) {
-              return;
-            }
-            if (replacementAnnounced && received.failure === null) return;
-            lastState = received;
-            replica.state(received);
-            if (
-              awaitingReplacementReady &&
-              !replacementAnnounced &&
-              received.synchronization === 'online' &&
-              !received.blockedWork
-            ) {
-              awaitingReplacementReady = false;
-              attachmentAvailable = true;
-              replica.attachmentReady();
-            }
-          });
+        state: async received => {
+          if (!active() || received.authentication !== 'signed-out') return;
+          signedOut = true;
+          attachmentAvailable = false;
+          lastState = received;
+          replica.state(received);
+        },
+        failed: async () => {
+          if (!active()) return;
+          const error = makeZerospinError('node-subscription-failed');
+          onProtocolFailure(error);
+          ready.reject(error);
+          lost();
         },
       });
+      replica.beginAttachment();
       callback = receive;
       await awaitConnectionStep(
         attached
           .subscribe(
             {
-              sessionId: props.sessionId,
+              sessionId,
               pendingCommands: replica.pendingCommands(),
             },
             receive,
