@@ -1,10 +1,9 @@
-import { makeZerospinError } from '@zerospin/error';
-import { and, eq, gt, isNull, or } from 'drizzle-orm';
+import { makeZerospinError, mapParseError } from '@zerospin/error';
+import { eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import type { ITx } from '../drizzle/types.ts';
-import { InverseOperationSchema } from '../models/InverseOperationSchema.ts';
 import { replayServiceCommandTx } from '../sessionExecution/replayServiceCommandTx.ts';
 import type { IServiceSessionReplayRequirements } from '../sessionExecution/requirements.ts';
 
@@ -14,6 +13,7 @@ import type { IServiceSessionDefinition } from './types.ts';
 /** Replay only this replica's originals not covered by its installed Node view. */
 type IProps<D extends IServiceSessionDefinition = IServiceSessionDefinition> = {
   tx: ITx;
+  rows: readonly (typeof serviceSessionRepoDbConfig.schema.commands.$inferSelect)[];
   definition: D;
   encodedClaims: Readonly<Record<string, unknown>>;
 };
@@ -29,30 +29,17 @@ export function replayLocalServiceCommandsTx(
   return Effect.fn('replayLocalServiceCommandsTx')(function* (
     props: IProps,
   ): Effect.fn.Return<void, unknown, unknown> {
-    const { tx, definition, encodedClaims } = props;
-    const { commands, serviceSessionMetadata: metadataTable } =
-      serviceSessionRepoDbConfig.schema;
-    const metadata = tx.select().from(metadataTable).get();
-    if (metadata === undefined) {
-      return yield* makeZerospinError('session-metadata-missing');
-    }
-    const rows = tx
-      .select()
-      .from(commands)
-      .where(
-        and(
-          isNull(commands.serviceIndex),
-          or(
-            isNull(commands.nodeIndex),
-            gt(commands.nodeIndex, metadata.afterNodeIndex),
-          ),
-        ),
-      )
-      .orderBy(commands.sessionIndex)
-      .all();
+    const { tx, definition, encodedClaims, rows } = props;
+    const { commands } = serviceSessionRepoDbConfig.schema;
     for (const row of rows) {
-      const command =
-        yield* serviceSessionRepoDbConfig.tables.commands.decodeRow(row);
+      const command = yield* serviceSessionRepoDbConfig.tables.commands
+        .decodeRow(row)
+        .pipe(
+          mapParseError({
+            code: 'node-command-preparation-failed',
+            prefix: 'Invalid retained Service command',
+          }),
+        );
       const contract = definition.contracts[command.commandName];
       if (
         contract === undefined ||
@@ -79,12 +66,15 @@ export function replayLocalServiceCommandsTx(
       });
       tx.update(commands)
         .set({
-          inverseOperations:
-            inverses === null
-              ? null
-              : yield* Schema.encodeEffect(
-                  Schema.fromJsonString(Schema.Array(InverseOperationSchema)),
-                )(inverses),
+          inverseOperations: yield* Schema.encodeEffect(
+            serviceSessionRepoDbConfig.tables.commands.codec.fields
+              .inverseOperations,
+          )(inverses).pipe(
+            mapParseError({
+              code: 'invalid-inverse-operation',
+              prefix: 'Invalid replay inverses',
+            }),
+          ),
         })
         .where(eq(commands.sessionIndex, command.sessionIndex))
         .run();

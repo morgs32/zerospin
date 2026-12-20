@@ -46,6 +46,7 @@ import { makePredicateDependencies } from '@zerospin/core/models/reads/predicate
 import { defineService } from '@zerospin/core/service/defineService';
 import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
 import type { IServiceNodeCommand } from '@zerospin/core/ServiceNode/types';
+import { installServiceNodeView } from '@zerospin/core/serviceSession/installServiceNodeView';
 import { makeServiceSessionDefinition } from '@zerospin/core/serviceSession/make/makeServiceSessionDefinition';
 import { serviceSessionRepoDbConfig } from '@zerospin/core/serviceSession/serviceSessionRepoTables';
 import { stageServiceSessionCommandTx } from '@zerospin/core/serviceSession/stageServiceSessionCommandTx';
@@ -951,8 +952,13 @@ describe('Staging rollback, retained delete/move inverses and allocation exhaust
               expect(folder).toEqual({ id: 'fld_old', label: 'Old folder' });
             }),
             program: Effect.fn('serviceMoveThenDelete.program')(function* ({
+              db,
               operations,
             }) {
+              const destination = yield* db.findFirst(folderV1, {
+                where: { id: 'fld_new' },
+              });
+              if (!destination) return;
               yield* operations.move({
                 resourceId: originalEntry.id,
                 property: 'folderId',
@@ -982,17 +988,61 @@ describe('Staging rollback, retained delete/move inverses and allocation exhaust
         const db = yield* openReplica(serviceSessionRepoDbConfig.tables);
         const { commands, serviceSessionMetadata } =
           serviceSessionRepoDbConfig.schema;
-        db.insert(serviceSessionMetadata)
-          .values({
-            lastSessionIndex: 0,
-            afterNodeIndex: 0,
-            serviceIndex: 0,
-            dispositionChainHash: genesisHash,
-          })
-          .run();
-        const beforeMetadata = db.select().from(serviceSessionMetadata).all();
         const beforeFolders = db.select().from(folderV1.drizzleSchema).all();
         const beforeEntries = db.select().from(entryV1.drizzleSchema).all();
+        const replica = { db, definition, sessionId: 'sesn_entries' } as const;
+        const initial = {
+          _tag: 'Snapshot',
+          generation: 0,
+          identity: {
+            apiUrl: 'https://staging.example',
+            publishableKey: 'pub_staging',
+            systemName: 'staging',
+            serviceName: 'staging',
+            serviceVersion: 1,
+            actorName: 'member',
+            actorVersion: 1,
+            sessionName: 'entries',
+            claims: {},
+            definitionHash: 'staging',
+          },
+          state: {
+            localAvailability: 'available',
+            authentication: 'remembered',
+            synchronization: 'offline',
+            blockedWork: false,
+            admissionRejection: null,
+            failure: null,
+          },
+          metadata: {
+            nodeId: 'node_staging',
+            sessionKey: 'staging',
+            admittedThroughPushIndex: 0,
+            pushPaused: false,
+            serviceIndex: 0,
+            dispositionChainHash: genesisHash,
+          },
+          nodeIndex: 0,
+          pushIndex: 0,
+          outcomeIndex: 0,
+          commandCoverage: [],
+          resources: [
+            ...beforeFolders.map(row => ({
+              ...row,
+              modelName: 'folder',
+              version: 1,
+            })),
+            ...beforeEntries.map(row => ({
+              ...row,
+              modelName: 'entry',
+              version: 1,
+            })),
+          ],
+        } as const;
+        const installed = yield* installServiceNodeView({
+          ...replica,
+          delivery: initial,
+        });
         let callbackAfterCommit = false;
         const onCommandStaged = vi.fn<(command: IServiceNodeCommand) => void>(
           () => {
@@ -1087,25 +1137,72 @@ describe('Staging rollback, retained delete/move inverses and allocation exhaust
           },
         });
         expect(retained.stagingOutcome.completedAt).not.toEqual(updatedAt);
-        yield* makeTx('restoreServiceStoredInverses')(function* (tx) {
-          for (const inverse of [...inverses].reverse()) {
-            yield* applyInverseOperationTx({
-              tx,
-              model: entryV1,
-              operation: inverse,
-            });
-          }
-        })(db);
+        // Removing the destination leaves moveThenDelete pending as a successful no-op.
+        const folders = beforeFolders.filter(row => row.id !== 'fld_new');
+        const deletion = {
+          ...initial,
+          _tag: 'Delta',
+          afterNodeIndex: 0,
+          nodeIndex: 1,
+          metadata: {
+            ...initial.metadata,
+            serviceIndex: 1,
+            dispositionChainHash: '1'.repeat(64),
+          },
+          delta: {
+            upserted: [],
+            deleted: [{ modelName: 'folder', id: 'fld_new' }],
+          },
+        } as const;
+        const replayed = yield* installServiceNodeView({
+          ...replica,
+          installed,
+          delivery: deletion,
+        });
+        if (replayed === 'gap') throw new Error('Expected contiguous deletion');
         expect(db.select().from(entryV1.drizzleSchema).all()).toEqual(
           beforeEntries,
         );
-        expect(db.select().from(folderV1.drizzleSchema).all()).toEqual(
-          beforeFolders,
-        );
-        expect(db.select().from(commands).all()).toEqual(retainedRows);
-        expect(db.select().from(serviceSessionMetadata).all()).toEqual(
-          beforeMetadata.map(row => ({ ...row, lastSessionIndex: 1 })),
-        );
+        expect(db.select().from(folderV1.drizzleSchema).all()).toEqual(folders);
+        expect(db.select().from(commands).get()).toEqual({
+          ...retainedRows[0],
+          inverseOperations: '[]',
+        });
+        yield* installServiceNodeView({
+          ...replica,
+          installed: replayed,
+          delivery: {
+            ...deletion,
+            afterNodeIndex: 1,
+            nodeIndex: 2,
+            pushIndex: 1,
+            delta: { upserted: [], deleted: [] },
+            commandCoverage: [
+              {
+                sessionId: 'sesn_entries',
+                sessionIndex: 1,
+                commandName: 'moveThenDelete',
+                nodeId: 'node_staging',
+                nodeIndex: 2,
+                pushIndex: 1,
+                resolution: null,
+              },
+            ],
+          },
+        });
+        expect(db.select().from(commands).get()).toEqual({
+          ...retainedRows[0],
+          nodeId: 'node_staging',
+          nodeIndex: 2,
+          pushIndex: 1,
+          inverseOperations: null,
+        });
+        expect(db.select().from(serviceSessionMetadata).get()).toEqual({
+          lastSessionIndex: 1,
+          afterNodeIndex: 2,
+          serviceIndex: 1,
+          dispositionChainHash: '1'.repeat(64),
+        });
         expect(db.values(sql`PRAGMA foreign_key_check`)).toEqual([]);
 
         // Service allocates before evaluation and must refuse the same exhausted
@@ -1141,9 +1238,7 @@ describe('Staging rollback, retained delete/move inverses and allocation exhaust
         expect(db.select().from(serviceSessionMetadata).all()).toEqual(
           exhaustedMetadata,
         );
-        expect(db.select().from(folderV1.drizzleSchema).all()).toEqual(
-          beforeFolders,
-        );
+        expect(db.select().from(folderV1.drizzleSchema).all()).toEqual(folders);
         expect(db.select().from(entryV1.drizzleSchema).all()).toEqual(
           beforeEntries,
         );

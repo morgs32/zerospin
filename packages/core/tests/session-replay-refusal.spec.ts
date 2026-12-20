@@ -16,7 +16,6 @@ import { installAggregateNodeView } from '@zerospin/core/aggregateSession/instal
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
 import { makeInitializedAggregateSession } from '@zerospin/core/aggregateSession/makeInitializedAggregateSession';
 import { stageAggregateSessionCommandTx } from '@zerospin/core/aggregateSession/stageCommand/stageAggregateSessionCommandTx/stageAggregateSessionCommandTx';
-import * as operationApplication from '@zerospin/core/contracts/applyOperationTx';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
 import { encodeCommand } from '@zerospin/core/contracts/encodeCommand';
@@ -52,7 +51,6 @@ import { durableSQLiteCodecs } from 'drizzle-orm/durable-sqlite/codecs';
 import { drizzle } from 'drizzle-orm/sqlite-proxy';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
-import { vi } from 'vitest';
 
 import { openTestDb } from '../../../tests/support/openTestDb.ts';
 
@@ -282,10 +280,10 @@ describe('Expected replay refusal preserves pending originals', () => {
         const origin = yield* openReplica(aggregateSessionRepoDbConfig.tables);
         const sessionId = 'sesn_pair' as const;
         const initial = yield* Effect.promise(() => node.snapshot());
-        yield* installAggregateNodeView({
+        const installed = yield* installAggregateNodeView({
           db: origin,
           definition,
-          snapshot: initial,
+          delivery: { ...initial, _tag: 'Snapshot', generation: 0 },
           sessionId,
         });
         const initialized = yield* makeInitializedAggregateSession({
@@ -369,43 +367,31 @@ describe('Expected replay refusal preserves pending originals', () => {
           ]),
         );
         const pendingCommands = [commandA, commandB];
-        // Observe the actual first SQL write; the missing second row raises the real expected refusal.
-        const applied = operationApplication.applyOperationTx;
-        const writtenViews: string[] = [];
-        const probe = vi
-          .spyOn(operationApplication, 'applyOperationTx')
-          .mockImplementation(input =>
-            Effect.gen(function* () {
-              const result = yield* applied(input);
-              if (input.operation.resourceId === 'cnt_first') {
-                const resources = writtenViews.length === 0 ? scratch : origin;
-                expect(
-                  resources.select().from(counterV1.drizzleSchema).get(),
-                ).toMatchObject({ id: 'cnt_first', amount: 1 });
-                writtenViews.push(
-                  writtenViews.length === 0 ? 'Node' : 'Session',
-                );
-              }
-              return result;
-            }),
-          );
-        const refused = yield* Effect.gen(function* () {
-          const snapshot = yield* Effect.promise(() =>
-            node.snapshot({ pendingCommands }),
-          );
-          expect(snapshot.resources).toEqual([first]);
-          expect(
-            scratch.select().from(counterV1.drizzleSchema).all(),
-          ).toMatchObject([{ id: 'cnt_first', amount: 0 }]);
-          yield* installAggregateNodeView({
-            db: origin,
-            definition,
-            snapshot,
-            sessionId,
-          });
-          return snapshot;
-        }).pipe(Effect.ensuring(Effect.sync(() => probe.mockRestore())));
-        expect(writtenViews).toEqual(['Node', 'Session']);
+        const refused = yield* Effect.promise(() =>
+          node.snapshot({ pendingCommands }),
+        );
+        expect(refused.resources).toEqual([first]);
+        expect(
+          scratch.select().from(counterV1.drizzleSchema).all(),
+        ).toMatchObject([{ id: 'cnt_first', amount: 0 }]);
+        // A is covered. B writes the first row before its second operation refuses.
+        const pending = yield* installAggregateNodeView({
+          db: origin,
+          definition,
+          sessionId,
+          installed,
+          delivery: {
+            ...refused,
+            _tag: 'Delta',
+            generation: 0,
+            afterNodeIndex: 0,
+            delta: {
+              upserted: [],
+              deleted: [{ modelName: 'counter', id: 'cnt_second' }],
+            },
+          },
+        });
+        if (pending === 'gap') throw new Error('Expected the first delta');
         expect(refused).toMatchObject({
           nodeIndex: 2,
           pushIndex: 1,
@@ -492,7 +478,15 @@ describe('Expected replay refusal preserves pending originals', () => {
         yield* installAggregateNodeView({
           db: origin,
           definition,
-          snapshot: resumed,
+          installed: pending,
+          delivery: {
+            ...resumed,
+            _tag: 'Delta',
+            generation: 0,
+            afterNodeIndex: 2,
+            delta: { upserted: resumed.resources, deleted: [] },
+            commandCoverage: [],
+          },
           sessionId,
         });
         expect(
@@ -648,11 +642,11 @@ describe('Expected replay refusal preserves pending originals', () => {
         );
         const origin = yield* openReplica(serviceSessionRepoDbConfig.tables);
         const initial = yield* Effect.promise(() => node.snapshot());
-        yield* installServiceNodeView({
+        const installed = yield* installServiceNodeView({
           sessionId: 'sesn_origin',
           db: origin,
           definition,
-          snapshot: initial,
+          delivery: { ...initial, _tag: 'Snapshot', generation: 0 },
         });
 
         const stagedA = yield* stageServiceSessionCommandTx({
@@ -713,43 +707,31 @@ describe('Expected replay refusal preserves pending originals', () => {
           ]),
         );
         const pendingCommands = [commandA, commandB];
-        // Observe the actual first SQL write; the missing second row raises the real expected refusal.
-        const applied = operationApplication.applyOperationTx;
-        const writtenViews: string[] = [];
-        const probe = vi
-          .spyOn(operationApplication, 'applyOperationTx')
-          .mockImplementation(input =>
-            Effect.gen(function* () {
-              const result = yield* applied(input);
-              if (input.operation.resourceId === 'cnt_first') {
-                const resources = writtenViews.length === 0 ? scratch : origin;
-                expect(
-                  resources.select().from(counterV1.drizzleSchema).get(),
-                ).toMatchObject({ id: 'cnt_first', amount: 1 });
-                writtenViews.push(
-                  writtenViews.length === 0 ? 'Node' : 'Session',
-                );
-              }
-              return result;
-            }),
-          );
-        const refused = yield* Effect.gen(function* () {
-          const snapshot = yield* Effect.promise(() =>
-            node.snapshot({ pendingCommands }),
-          );
-          expect(snapshot.resources).toEqual([first]);
-          expect(
-            scratch.select().from(counterV1.drizzleSchema).all(),
-          ).toMatchObject([{ id: 'cnt_first', amount: 0 }]);
-          yield* installServiceNodeView({
-            sessionId: 'sesn_origin',
-            db: origin,
-            definition,
-            snapshot,
-          });
-          return snapshot;
-        }).pipe(Effect.ensuring(Effect.sync(() => probe.mockRestore())));
-        expect(writtenViews).toEqual(['Node', 'Session']);
+        const refused = yield* Effect.promise(() =>
+          node.snapshot({ pendingCommands }),
+        );
+        expect(refused.resources).toEqual([first]);
+        expect(
+          scratch.select().from(counterV1.drizzleSchema).all(),
+        ).toMatchObject([{ id: 'cnt_first', amount: 0 }]);
+        // A is covered. B writes the first row before its second operation refuses.
+        const pending = yield* installServiceNodeView({
+          db: origin,
+          definition,
+          sessionId: 'sesn_origin',
+          installed,
+          delivery: {
+            ...refused,
+            _tag: 'Delta',
+            generation: 0,
+            afterNodeIndex: 0,
+            delta: {
+              upserted: [],
+              deleted: [{ modelName: 'counter', id: 'cnt_second' }],
+            },
+          },
+        });
+        if (pending === 'gap') throw new Error('Expected the first delta');
         expect(refused).toMatchObject({
           nodeIndex: 2,
           pushIndex: 1,
@@ -833,11 +815,19 @@ describe('Expected replay refusal preserves pending originals', () => {
           metadata: { serviceIndex: 2, admittedThroughPushIndex: 0 },
           state: { localAvailability: 'available', blockedWork: false },
         });
-        yield* installServiceNodeView({
+        const reactivated = yield* installServiceNodeView({
           sessionId: 'sesn_origin',
           db: origin,
           definition,
-          snapshot: resumed,
+          installed: pending,
+          delivery: {
+            ...resumed,
+            _tag: 'Delta',
+            generation: 0,
+            afterNodeIndex: 2,
+            delta: { upserted: resumed.resources, deleted: [] },
+            commandCoverage: [],
+          },
         });
         expect(
           origin.select().from(counterV1.drizzleSchema).all(),
@@ -887,6 +877,66 @@ describe('Expected replay refusal preserves pending originals', () => {
           serviceIndex: 2,
           dispositionChainHash: '2'.repeat(64),
         });
+        if (reactivated === 'gap') throw new Error('Expected Service replay');
+        const visible = origin.select().from(counterV1.drizzleSchema).all();
+        yield* installServiceNodeView({
+          sessionId: 'sesn_origin',
+          db: origin,
+          definition,
+          installed: reactivated,
+          delivery: {
+            ...resumed,
+            _tag: 'Delta',
+            generation: 0,
+            afterNodeIndex: 3,
+            nodeIndex: 4,
+            pushIndex: 2,
+            delta: {
+              upserted: [
+                {
+                  ...first,
+                  amount: 12,
+                  updatedAt: decodedB.stagingOutcome.completedAt,
+                },
+                {
+                  ...second,
+                  amount: 9,
+                  updatedAt: decodedB.stagingOutcome.completedAt,
+                },
+              ],
+              deleted: [],
+            },
+            commandCoverage: [
+              {
+                sessionId: 'sesn_origin',
+                sessionIndex: 2,
+                commandName: 'incrementPair',
+                nodeId: retainedA.nodeId,
+                nodeIndex: 4,
+                pushIndex: 2,
+                resolution: null,
+              },
+            ],
+          },
+        });
+        expect(origin.select().from(counterV1.drizzleSchema).all()).toEqual(
+          visible,
+        );
+        expect(
+          origin
+            .select()
+            .from(serviceSessionRepoDbConfig.schema.commands)
+            .all(),
+        ).toEqual([
+          refusedRows[0],
+          {
+            ...originalRows[1],
+            inverseOperations: null,
+            nodeId: retainedA.nodeId,
+            nodeIndex: 4,
+            pushIndex: 2,
+          },
+        ]);
       }),
   );
 });
