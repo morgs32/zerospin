@@ -468,6 +468,34 @@ describe('Service browser admitted claims, notifications and replica lifetime', 
             code: 'session-staged-coordinate-conflict',
           }),
         );
+        // A final for recovered push 2 would close the first gap after push 1.
+        expect(() =>
+          receiver.view({
+            ...delivery,
+            nodeIndex: 6,
+            outcomeIndex: 1,
+            metadata: {
+              ...initial.metadata,
+              admittedThroughPushIndex: 2,
+              serviceIndex: 2,
+              dispositionChainHash: '2'.repeat(64),
+            },
+            commandCoverage: [
+              ...[allocation, earlier].map(entry => ({
+                ...entry,
+                resolution: {
+                  id: `cmd_${entry.pushIndex}` as const,
+                  commandName: 'increment',
+                  serviceIndex: entry.pushIndex,
+                  failure: null,
+                },
+              })),
+              second,
+            ],
+          }),
+        ).toThrow(
+          expect.objectContaining({ code: 'session-snapshot-receipt-invalid' }),
+        );
         expect(() =>
           receiver.view({
             ...delivery,
@@ -575,6 +603,25 @@ describe('Service browser admitted claims, notifications and replica lifetime', 
         );
         const beforeClaims = owned.readStorage();
         const beforeState = owned.readDomainState();
+        // Simulate a mistagged RPC delivery before the first installation.
+        const { resources, ...header } = initial;
+        const mistagged: IServiceNodeDelivery = {
+          ...header,
+          _tag: 'Delta',
+          afterNodeIndex: 0,
+          delta: { upserted: resources, deleted: [] },
+        };
+        Object.assign(mistagged, { _tag: 'Unknown' });
+        expect(() => owned.receiver.view(mistagged)).toThrow(
+          expect.objectContaining({ code: 'session-node-record-invalid' }),
+        );
+        const missingCheckpoint = { ...initial };
+        Object.assign(missingCheckpoint, {
+          metadata: { ...initial.metadata, serviceIndex: undefined },
+        });
+        expect(() => owned.receiver.view(missingCheckpoint)).toThrow(
+          expect.objectContaining({ code: 'session-node-record-invalid' }),
+        );
         const mismatch = yield* Effect.try({
           try: () =>
             owned.receiver.view({
