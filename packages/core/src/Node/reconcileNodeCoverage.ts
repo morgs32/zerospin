@@ -148,10 +148,12 @@ export const reconcileNodeCoverage = Effect.fn('reconcileNodeCoverage')(
         return yield* makeZerospinError('session-staged-coordinate-conflict');
       }
       coordinates.push({ nodeIndex, pushIndex });
+      // A later resolution may sit beyond a gap. The first push after the
+      // contiguous prefix is the gap itself and must still be unresolved.
+      const resolved = resolvedAt !== null || Boolean(entry?.resolution);
       if (
-        pushIndex <= delivery.outcomeIndex &&
-        resolvedAt === null &&
-        !entry?.resolution
+        (pushIndex <= delivery.outcomeIndex && !resolved) ||
+        (pushIndex === delivery.outcomeIndex + 1 && resolved)
       ) {
         return yield* makeZerospinError('session-snapshot-receipt-invalid');
       }

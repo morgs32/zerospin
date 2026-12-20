@@ -7,35 +7,45 @@ import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregat
 import { AggregateNode } from '@zerospin/core/AggregateNode/AggregateNode';
 import { makeAggregateNodeOptimisticView } from '@zerospin/core/AggregateNode/makeAggregateNodeOptimisticView';
 import type { IAggregateNodeCommand } from '@zerospin/core/AggregateNode/types';
+import { aggregateSessionRepoDbConfig } from '@zerospin/core/aggregateSession/aggregateSessionRepoDbConfig';
+import { installAggregateNodeView } from '@zerospin/core/aggregateSession/installAggregateNodeView';
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
 import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
 import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
+import { StagingOutcomeSchema } from '@zerospin/core/contracts/StagingOutcomeSchema';
 import { makeInMemorySQLite3 } from '@zerospin/core/drizzle/make/makeInMemorySQLite3/makeInMemorySQLite3';
-import type { ISqliteClient } from '@zerospin/core/drizzle/types';
+import type {
+  ISqliteClient,
+  ISqliteDrizzleDb,
+} from '@zerospin/core/drizzle/types';
 import { defineModel } from '@zerospin/core/models/defineModel';
 import { makeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
 import type {
   IAggregateNodeDelivery,
   IServiceNodeDelivery,
 } from '@zerospin/core/Node/types';
+import type { IInstalledNodeView } from '@zerospin/core/Node/validateNodeDelivery';
 import { defineService } from '@zerospin/core/service/defineService';
 import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
 import { makeServiceNodeOptimisticView } from '@zerospin/core/ServiceNode/makeServiceNodeOptimisticView';
 import { ServiceNode } from '@zerospin/core/ServiceNode/ServiceNode';
 import type { IServiceNodeCommand } from '@zerospin/core/ServiceNode/types';
+import { installServiceNodeView } from '@zerospin/core/serviceSession/installServiceNodeView';
 import { makeServiceSessionDefinition } from '@zerospin/core/serviceSession/make/makeServiceSessionDefinition';
 import { makeServiceSessionLock } from '@zerospin/core/serviceSession/make/makeServiceSessionLock';
+import { serviceSessionRepoDbConfig } from '@zerospin/core/serviceSession/serviceSessionRepoTables';
 import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
 import type { ISystem } from '@zerospin/core/system/types';
 import { primitives } from '@zerospin/shapes';
+import { eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { openTestDb } from '../../../tests/support/openTestDb.ts';
 
-import { nodeDb } from './nodeDb.ts';
+import { nodeDb, openReplica } from './nodeDb.ts';
 
 const assignedA: `cmd_${string}` =
   'cmd_account_019e0010-1234-7800-8000-000000000001';
@@ -86,6 +96,46 @@ function observeResources(client: ISqliteClient, statements: string[]) {
     return prepare(db, query, options);
   };
   return client;
+}
+
+function readSharedCounter(db: ISqliteDrizzleDb) {
+  return db
+    .select()
+    .from(counterV1.drizzleSchema)
+    .where(eq(counterV1.drizzleSchema.id, 'cnt_shared'))
+    .get();
+}
+
+/** Keep the attachment's installation state through its first live delta. */
+async function observeInstallation<
+  DELIVERY extends IAggregateNodeDelivery | IServiceNodeDelivery,
+>(
+  subscribe: (
+    view: (delivery: DELIVERY) => Promise<void>,
+  ) => Promise<{ detach(): void }>,
+  install: (input: {
+    delivery: DELIVERY;
+    installed?: IInstalledNodeView<DELIVERY>;
+  }) => IInstalledNodeView<DELIVERY> | 'gap',
+) {
+  let installed: IInstalledNodeView<DELIVERY> | undefined;
+  const next = Promise.withResolvers<DELIVERY>();
+  const subscription = await subscribe(async delivery => {
+    try {
+      const result = install(
+        installed ? { delivery, installed } : { delivery },
+      );
+      if (result === 'gap') {
+        throw new Error('Unexpected gap after subscription snapshot');
+      }
+      installed = result;
+      if (delivery._tag === 'Delta') next.resolve(delivery);
+    } catch (error) {
+      if (delivery._tag === 'Delta') next.reject(error);
+      throw error;
+    }
+  });
+  return { delta: next.promise.finally(() => subscription.detach()) };
 }
 
 describe('SQLite Node publication', () => {
@@ -219,6 +269,35 @@ describe('SQLite Node publication', () => {
           },
         };
 
+        const origin = yield* openReplica(
+          models,
+          aggregateSessionRepoDbConfig.tables,
+        );
+        const bystander = yield* openReplica(
+          models,
+          aggregateSessionRepoDbConfig.tables,
+        );
+        const { commands } = aggregateSessionRepoDbConfig.schema;
+        origin
+          .insert(commands)
+          .values(
+            yield* aggregateSessionRepoDbConfig.tables.commands.encodeRow({
+              sessionIndex: commandB.sessionIndex,
+              commandName: commandB.commandName,
+              payload: commandB.payload,
+              stagingOutcome: yield* Schema.decodeUnknownEffect(
+                StagingOutcomeSchema,
+              )(commandB.stagingOutcome),
+              nodeId: null,
+              nodeIndex: null,
+              pushIndex: null,
+              inverseOperations: null,
+              aggregateIndex: null,
+              failure: null,
+            }),
+          )
+          .run();
+
         yield* Effect.promise(async () => {
           // 1 — Reject a malformed payload before the first snapshot can run replay.
           await expect(
@@ -230,7 +309,6 @@ describe('SQLite Node publication', () => {
           const allocation = Promise.withResolvers<IAggregateNodeDelivery>();
           const retry = Promise.withResolvers<IAggregateNodeDelivery>();
           const resolved = Promise.withResolvers<IAggregateNodeDelivery>();
-          const late = Promise.withResolvers<IAggregateNodeDelivery>();
           await node.subscribe({
             sessionId: commandA.sessionId,
             requests: () => [commandA, commandB],
@@ -248,7 +326,6 @@ describe('SQLite Node publication', () => {
                   retry.resolve(delivery);
                 }
                 if (delivery.nodeIndex === 4) resolved.resolve(delivery);
-                if (delivery.afterNodeIndex === 5) late.resolve(delivery);
               }
             },
           });
@@ -361,22 +438,73 @@ describe('SQLite Node publication', () => {
           } as const;
           // 3 — The admission ID can match a selected final at the same Node position.
           await node.receiveCommand(finalB);
-          await node.admitted({
-            pushIndex: 2,
-            admission: { _tag: 'Admitted', id: finalB.id },
-          });
-          expect(await late.promise).toMatchObject({
-            _tag: 'Delta',
-            afterNodeIndex: 5,
-            nodeIndex: 5,
-            outcomeIndex: 2,
-            commandCoverage: [{ pushIndex: 2, resolution: { id: finalB.id } }],
-            delta: { upserted: [{ amount: 20 }], deleted: [] },
-          });
           expect(statements.some(query => /insert/i.test(query))).toBe(true);
           expect(
             statements.filter(query => !/where|insert/i.test(query)),
           ).toEqual([]);
+          const replicas = [
+            {
+              db: origin,
+              sessionId: commandB.sessionId,
+              requests: () => [commandB],
+            },
+            { db: bystander, sessionId: 'sesn_bystander', requests: () => [] },
+          ] as const;
+          const installs = [];
+          for (const { db, sessionId, requests } of replicas) {
+            const { delta } = await observeInstallation<IAggregateNodeDelivery>(
+              view => node.subscribe({ sessionId, requests, view }),
+              input =>
+                Effect.runSync(
+                  installAggregateNodeView({
+                    db,
+                    definition,
+                    sessionId,
+                    ...input,
+                  }),
+                ),
+            );
+            installs.push({ db, delta });
+            expect(readSharedCounter(db)).toMatchObject({ amount: 21 });
+          }
+          statements.length = 0;
+          await node.admitted({
+            pushIndex: 2,
+            admission: { _tag: 'Admitted', id: finalB.id },
+          });
+          await Promise.all(
+            installs.map(async ({ db, delta }) => {
+              const change = await delta;
+              expect(change).toMatchObject({
+                _tag: 'Delta',
+                afterNodeIndex: 5,
+                nodeIndex: 5,
+                pushIndex: 2,
+                outcomeIndex: 2,
+                metadata: {
+                  aggregateIndex: 3,
+                  dispositionChainHash: '3'.repeat(64),
+                  admittedThroughPushIndex: 2,
+                },
+                delta: { upserted: [{ amount: 20 }], deleted: [] },
+                commandCoverage:
+                  db === origin
+                    ? [{ pushIndex: 2, resolution: { id: finalB.id } }]
+                    : [],
+              });
+              expect(readSharedCounter(db)).toMatchObject({ amount: 20 });
+            }),
+          );
+          expect(
+            statements.filter(query => !/where|insert/i.test(query)),
+          ).toEqual([]);
+          expect(origin.select().from(commands).get()).toMatchObject({
+            sessionIndex: commandB.sessionIndex,
+            pushIndex: 2,
+            aggregateIndex: 3,
+            inverseOperations: null,
+          });
+          expect(bystander.select().from(commands).all()).toEqual([]);
           const commandC = { ...commandB, sessionIndex: 3 };
           await node.accept(commandC);
           const current = await node.snapshot({
@@ -415,6 +543,7 @@ describe('SQLite Node publication', () => {
    * 1. Stage two predictions and recover the second allocation on retry.
    * 2. Resolve a private final and then a historical final.
    * 3. Interrupt replay and compare the recovered projection with durable state.
+   * 4. Match an already selected final while an earlier push remains unresolved.
    */
   it.effect(
     'Service replays once per batch, ignores historical writes and recovers a failed projection',
@@ -542,6 +671,44 @@ describe('SQLite Node publication', () => {
             completedAt: '2026-10-26T01:00:01.000Z',
           },
         };
+
+        const commandD = {
+          ...commandB,
+          sessionId: 'sesn_fourth' as const,
+          sessionIndex: 1,
+          stagingOutcome: {
+            result: 42,
+            completedAt: '2026-10-26T01:00:04.000Z',
+          },
+        };
+        const origin = yield* openReplica(
+          models,
+          serviceSessionRepoDbConfig.tables,
+        );
+        const bystander = yield* openReplica(
+          models,
+          serviceSessionRepoDbConfig.tables,
+        );
+        const { commands } = serviceSessionRepoDbConfig.schema;
+        origin
+          .insert(commands)
+          .values(
+            yield* serviceSessionRepoDbConfig.tables.commands.encodeRow({
+              sessionIndex: commandD.sessionIndex,
+              commandName: commandD.commandName,
+              payload: commandD.payload,
+              stagingOutcome: yield* Schema.decodeUnknownEffect(
+                StagingOutcomeSchema,
+              )(commandD.stagingOutcome),
+              nodeId: null,
+              nodeIndex: null,
+              pushIndex: null,
+              inverseOperations: null,
+              serviceIndex: null,
+              failure: null,
+            }),
+          )
+          .run();
 
         yield* Effect.promise(async () => {
           // 1 — Both subscribers share the same prediction and replay work.
@@ -731,6 +898,86 @@ describe('SQLite Node publication', () => {
           );
           expect(node.status().blockedWork).toBe(false);
           expect(evaluations).toBe(6);
+
+          // 4 — C still blocks outcomeIndex. The second delivery of D only binds its push.
+          await node.accept(commandD);
+          await node.admitted({
+            pushIndex: 3,
+            admission: { _tag: 'AlreadyAdmitted' },
+          });
+          await node.admitted({
+            pushIndex: 4,
+            admission: { _tag: 'AlreadyAdmitted' },
+          });
+          const finalD = {
+            id: 'cmd_fourth',
+            commandName: 'increment',
+            serviceIndex: 6,
+            dispositionChainHash: '6'.repeat(64),
+            failure: null,
+            delta: { upserted: [], deleted: [] },
+          } as const;
+          await node.receiveCommand(finalD);
+          const replicas = [
+            {
+              db: origin,
+              sessionId: commandD.sessionId,
+              requests: () => [commandD],
+            },
+            { db: bystander, sessionId: 'sesn_bystander', requests: () => [] },
+          ] as const;
+          const installs = [];
+          for (const { db, sessionId, requests } of replicas) {
+            const { delta } = await observeInstallation<IServiceNodeDelivery>(
+              view => node.subscribe({ sessionId, requests, view }),
+              input =>
+                Effect.runSync(
+                  installServiceNodeView({
+                    db,
+                    definition,
+                    sessionId,
+                    ...input,
+                  }),
+                ),
+            );
+            installs.push({ db, delta });
+            expect(readSharedCounter(db)).toMatchObject({ amount: 42 });
+          }
+          statements.length = 0;
+          await node.receiveCommand({ ...finalD, pushIndex: 4 });
+          await Promise.all(
+            installs.map(async ({ db, delta }) => {
+              const change = await delta;
+              expect(change).toMatchObject({
+                _tag: 'Delta',
+                afterNodeIndex: 9,
+                nodeIndex: 9,
+                pushIndex: 4,
+                outcomeIndex: 2,
+                metadata: {
+                  serviceIndex: 6,
+                  dispositionChainHash: '6'.repeat(64),
+                  admittedThroughPushIndex: 4,
+                },
+                delta: { upserted: [{ amount: 41 }], deleted: [] },
+                commandCoverage:
+                  db === origin
+                    ? [{ pushIndex: 4, resolution: { id: finalD.id } }]
+                    : [],
+              });
+              expect(readSharedCounter(db)).toMatchObject({ amount: 41 });
+            }),
+          );
+          expect(
+            statements.filter(query => !/where|insert/i.test(query)),
+          ).toEqual([]);
+          expect(origin.select().from(commands).get()).toMatchObject({
+            sessionIndex: commandD.sessionIndex,
+            pushIndex: 4,
+            serviceIndex: 6,
+            inverseOperations: null,
+          });
+          expect(bystander.select().from(commands).all()).toEqual([]);
         });
       }),
   );

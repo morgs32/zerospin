@@ -34,14 +34,10 @@ import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/make
 import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
 import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
 import { compileSqliteTableDefinition } from '@zerospin/core/drizzle/definition/compileSqliteTableDefinition';
-import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { makeInMemorySQLite3 } from '@zerospin/core/drizzle/make/makeInMemorySQLite3/makeInMemorySQLite3';
-import { makeSqliteDrizzle } from '@zerospin/core/drizzle/make/makeSqliteDrizzle';
-import { provisionDb } from '@zerospin/core/drizzle/provisionDb/provisionDb';
 import type {
   ISqliteClient,
   ISqliteDrizzleDb,
-  ISqliteStatementParameter,
 } from '@zerospin/core/drizzle/types';
 import { defineModel } from '@zerospin/core/models/defineModel';
 import { makeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
@@ -65,10 +61,8 @@ import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition
 import type { ISystem } from '@zerospin/core/system/types';
 import { makeZerospinError } from '@zerospin/error';
 import { makeLiveQuery } from '@zerospin/live-query/makeLiveQuery';
-import { CuidFactory, primitives, type IAnyTables } from '@zerospin/shapes';
+import { CuidFactory, primitives } from '@zerospin/shapes';
 import { eq, sql } from 'drizzle-orm';
-import { durableSQLiteCodecs } from 'drizzle-orm/durable-sqlite/codecs';
-import { drizzle } from 'drizzle-orm/sqlite-proxy';
 import * as Cause from 'effect/Cause';
 import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
@@ -81,6 +75,8 @@ import { vi } from 'vitest';
 import { catalogSessionDefinition } from '../../../examples/shopping/src/zerospin/catalogSessionDefinition.ts';
 import { gameSessionDefinition } from '../../../examples/tic-tac-toe/src/gameSessionDefinition.ts';
 import { openTestDb } from '../../../tests/support/openTestDb.ts';
+
+import { nodeDb, openReplica } from './nodeDb.ts';
 
 const assignedB: `cmd_${string}` =
   'cmd_account_019e0010-1234-7800-8000-000000000002';
@@ -127,102 +123,6 @@ const baselineResource = {
   updatedAt: new Date('2026-10-26T00:00:00.000Z'),
   amount: 0,
 };
-
-/** Adapt the existing synchronous SQLite client to the Node's async Drizzle owner. */
-function nodeDb(client: ISqliteClient) {
-  function execute(
-    query: string,
-    parameters: ISqliteStatementParameter[],
-    rowMode?: 'array',
-  ): Promise<unknown[][]>;
-  function execute(
-    query: string,
-    parameters: ISqliteStatementParameter[],
-    rowMode: 'object',
-  ): Promise<Record<string, unknown>[]>;
-  function execute(
-    query: string,
-    parameters: ISqliteStatementParameter[],
-    rowMode?: 'array' | 'object',
-  ): Promise<(unknown[] | Record<string, unknown>)[]>;
-  async function execute(
-    query: string,
-    parameters: ISqliteStatementParameter[],
-    rowMode?: 'array' | 'object',
-  ) {
-    const rows: (unknown[] | Record<string, unknown>)[] = [];
-    for (const statement of client.sqlite3.statements(client.db, query, {
-      unscoped: true,
-    })) {
-      try {
-        client.sqlite3.bind_collection(statement, parameters);
-        while (client.sqlite3.step(statement) === 100) {
-          const row = client.sqlite3.row(statement);
-          rows.push(
-            rowMode === 'object'
-              ? Object.fromEntries(
-                  client.sqlite3
-                    .column_names(statement)
-                    .map((name, index) => [name, row[index]]),
-                )
-              : row,
-          );
-        }
-      } finally {
-        client.sqlite3.finalize(statement);
-      }
-    }
-    return rows;
-  }
-
-  function get(
-    query: string,
-    parameters: ISqliteStatementParameter[],
-    rowMode?: 'array',
-  ): Promise<unknown[] | undefined>;
-  function get(
-    query: string,
-    parameters: ISqliteStatementParameter[],
-    rowMode: 'object',
-  ): Promise<Record<string, unknown> | undefined>;
-  function get(
-    query: string,
-    parameters: ISqliteStatementParameter[],
-    rowMode?: 'array' | 'object',
-  ): Promise<unknown[] | Record<string, unknown> | undefined>;
-  async function get(
-    query: string,
-    parameters: ISqliteStatementParameter[],
-    rowMode?: 'array' | 'object',
-  ): Promise<unknown[] | Record<string, unknown> | undefined> {
-    return (await execute(query, parameters, rowMode))[0];
-  }
-
-  return drizzle(
-    {
-      all: execute,
-      get,
-      run: async (query, parameters) => {
-        await execute(query, parameters);
-      },
-    },
-    { codecs: durableSQLiteCodecs },
-  );
-}
-
-/** Own replica provisioning; the scenario owns all staged commands and observations. */
-function openReplica<TABLES extends IAnyTables>(
-  tables: TABLES,
-  logger: false | { logQuery(query: string): void } = false,
-) {
-  return Effect.gen(function* () {
-    const opened = yield* openTestDb(models);
-    const config = makeResourceDbConfig({ models, otherTables: tables });
-    const db = makeSqliteDrizzle(opened.db.$client, { ...config, logger });
-    yield* provisionDb({ db, definition: config.definition });
-    return db;
-  });
-}
 
 function trackCounterReads(db: ISqliteDrizzleDb) {
   return Effect.gen(function* () {
@@ -342,17 +242,33 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const { definition } = aggregateCounter();
-      const db = yield* openReplica(aggregateSessionRepoDbConfig.tables);
+      const db = yield* openReplica(
+        models,
+        aggregateSessionRepoDbConfig.tables,
+      );
       const replica = { db, definition, sessionId: 'sesn_origin' } as const;
+      const current = {
+        ...counterSnapshot,
+        nodeIndex: 5,
+        pushIndex: 2,
+        outcomeIndex: 1,
+        metadata: {
+          ...counterSnapshot.metadata,
+          admittedThroughPushIndex: 1,
+          aggregateIndex: 3,
+          dispositionChainHash: finalHash,
+        },
+      };
       const installed = yield* installAggregateNodeView({
         ...replica,
-        delivery: counterSnapshot,
+        delivery: current,
       });
       const delivery = {
-        ...counterSnapshot,
+        ...current,
         _tag: 'Delta',
-        afterNodeIndex: 0,
-        nodeIndex: 2,
+        afterNodeIndex: 5,
+        metadata: { ...current.metadata, admittedThroughPushIndex: 2 },
+        outcomeIndex: 2,
         delta: { upserted: [{ ...baselineResource, amount: 1 }], deleted: [] },
       } as const;
       const reads = yield* trackCounterReads(db);
@@ -360,16 +276,26 @@ it.effect(
         yield* installAggregateNodeView({
           ...replica,
           installed,
-          delivery: { ...delivery, afterNodeIndex: 1 },
+          delivery: { ...delivery, afterNodeIndex: 4 },
         }),
       ).toBe('gap');
       for (const conflict of [
         {
           ...delivery,
-          metadata: { ...delivery.metadata, dispositionChainHash: finalHash },
+          metadata: { ...delivery.metadata, dispositionChainHash: genesisHash },
         },
         { ...delivery, generation: 1 },
-        { ...delivery, nodeIndex: 0 },
+        // Push 2 is the only unresolved original. Resolving it must advance outcomeIndex.
+        { ...delivery, outcomeIndex: 1 },
+        {
+          ...delivery,
+          metadata: {
+            ...delivery.metadata,
+            aggregateIndex: 4,
+            dispositionChainHash: '4'.repeat(64),
+          },
+          delta: { upserted: [], deleted: [] },
+        },
         {
           ...delivery,
           identity: {
@@ -391,13 +317,37 @@ it.effect(
           .from(aggregateSessionRepoDbConfig.schema.sessionMetadata)
           .get(),
       ).toMatchObject({
-        afterNodeIndex: 0,
-        aggregateIndex: 0,
-        dispositionChainHash: genesisHash,
+        afterNodeIndex: 5,
+        aggregateIndex: 3,
+        dispositionChainHash: finalHash,
       });
       expect(db.select().from(counterV1.drizzleSchema).get()).toMatchObject({
         amount: 0,
       });
+      // All three retained finals now resolve the prefix, despite two later admissions.
+      const bound = {
+        ...current,
+        nodeIndex: 8,
+        pushIndex: 5,
+        outcomeIndex: 3,
+        metadata: { ...current.metadata, admittedThroughPushIndex: 5 },
+      };
+      const prefix = yield* installAggregateNodeView({
+        ...replica,
+        installed,
+        delivery: bound,
+      });
+      const reused = yield* installAggregateNodeView({
+        ...replica,
+        installed: prefix,
+        delivery: {
+          ...bound,
+          _tag: 'Delta',
+          afterNodeIndex: bound.nodeIndex,
+          delta: delivery.delta,
+        },
+      }).pipe(Effect.exit);
+      expect(Exit.isFailure(reused)).toBe(true);
       expect(reads).toEqual({ 0: [], 1: [], 2: [] });
     }),
 );
@@ -414,9 +364,13 @@ it.effect(
       // 1 — Both edits are visible before either delivery arrives.
       const { definition, increment } = aggregateCounter();
       const queries: string[] = [];
-      const db = yield* openReplica(aggregateSessionRepoDbConfig.tables, {
-        logQuery: query => queries.push(query),
-      });
+      const db = yield* openReplica(
+        models,
+        aggregateSessionRepoDbConfig.tables,
+        {
+          logQuery: query => queries.push(query),
+        },
+      );
       const { commands, sessionMetadata } = aggregateSessionRepoDbConfig.schema;
       const sessionId = 'sesn_origin' as const;
       const replica = { db, definition, sessionId };
@@ -598,6 +552,7 @@ it.effect(
         metadata: {
           ...counterSnapshot.metadata,
           aggregateIndex: 2,
+          admittedThroughPushIndex: 2,
           dispositionChainHash: finalHash,
         },
         delta: { upserted: [], deleted: [] },
@@ -611,18 +566,24 @@ it.effect(
           },
         })),
       };
-      const refused = yield* installAggregateNodeView({
-        ...replica,
-        installed: coveredB,
-        delivery: {
+      for (const conflict of [
+        // A final for the very first missing push would close the gap.
+        { ...final, outcomeIndex: 1 },
+        {
           ...final,
           commandCoverage: final.commandCoverage.map(entry => ({
             ...entry,
             pushIndex: 1,
           })),
         },
-      }).pipe(Effect.exit);
-      expect(Exit.isFailure(refused)).toBe(true);
+      ]) {
+        const refused = yield* installAggregateNodeView({
+          ...replica,
+          installed: coveredB,
+          delivery: conflict,
+        }).pipe(Effect.exit);
+        expect(Exit.isFailure(refused)).toBe(true);
+      }
       expect(db.select().from(sessionMetadata).get()).toMatchObject({
         afterNodeIndex: 2,
         aggregateIndex: 0,
@@ -796,8 +757,12 @@ describe('Node view recovery after a lost retention reply', () => {
             resources: [baselineResource],
           }),
         );
-        const origin = yield* openReplica(aggregateSessionRepoDbConfig.tables);
+        const origin = yield* openReplica(
+          models,
+          aggregateSessionRepoDbConfig.tables,
+        );
         const observer = yield* openReplica(
+          models,
           aggregateSessionRepoDbConfig.tables,
         );
         const sessionId = 'sesn_origin' as const;
@@ -2060,8 +2025,14 @@ describe('Node view recovery after a lost retention reply', () => {
             resources: [baselineResource],
           }),
         );
-        const origin = yield* openReplica(serviceSessionRepoDbConfig.tables);
-        const observer = yield* openReplica(serviceSessionRepoDbConfig.tables);
+        const origin = yield* openReplica(
+          models,
+          serviceSessionRepoDbConfig.tables,
+        );
+        const observer = yield* openReplica(
+          models,
+          serviceSessionRepoDbConfig.tables,
+        );
 
         const initial = yield* Effect.promise(() => node.snapshot());
         yield* installServiceNodeView({

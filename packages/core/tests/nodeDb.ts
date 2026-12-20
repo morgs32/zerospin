@@ -1,9 +1,17 @@
+import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
+import { makeSqliteDrizzle } from '@zerospin/core/drizzle/make/makeSqliteDrizzle';
+import { provisionDb } from '@zerospin/core/drizzle/provisionDb/provisionDb';
 import type {
   ISqliteClient,
   ISqliteStatementParameter,
 } from '@zerospin/core/drizzle/types';
+import type { IAnyModels } from '@zerospin/core/models/types';
+import type { IAnyTables } from '@zerospin/shapes';
 import { durableSQLiteCodecs } from 'drizzle-orm/durable-sqlite/codecs';
 import { drizzle } from 'drizzle-orm/sqlite-proxy';
+import * as Effect from 'effect/Effect';
+
+import { openTestDb } from '../../../tests/support/openTestDb.ts';
 
 /** Adapt the existing synchronous SQLite client to the Node's async Drizzle owner. */
 export function nodeDb(client: ISqliteClient) {
@@ -85,4 +93,22 @@ export function nodeDb(client: ISqliteClient) {
     },
     { codecs: durableSQLiteCodecs },
   );
+}
+
+/** Own replica provisioning; the scenario owns all staged commands and observations. */
+export function openReplica<
+  MODELS extends IAnyModels,
+  TABLES extends IAnyTables,
+>(
+  models: MODELS,
+  tables: TABLES,
+  logger: false | { logQuery(query: string): void } = false,
+) {
+  return Effect.gen(function* () {
+    const opened = yield* openTestDb(models);
+    const config = makeResourceDbConfig({ models, otherTables: tables });
+    const db = makeSqliteDrizzle(opened.db.$client, { ...config, logger });
+    yield* provisionDb({ db, definition: config.definition });
+    return db;
+  });
 }

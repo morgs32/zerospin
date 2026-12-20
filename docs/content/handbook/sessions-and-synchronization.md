@@ -77,8 +77,13 @@ identity, Standalone execution and Native lifetimes.
 
    Each subscriber starts with a snapshot. Later deliveries carry net changes to
    touched rows, progress and evidence for that subscriber's requests. An exact
-   retry can supply allocation evidence without advancing `nodeIndex`. A slow tab
-   can receive combined changes or a fresh snapshot while other tabs keep moving.
+   retry can supply allocation evidence without advancing `nodeIndex`. When
+   `AggregateNode` or `ServiceNode` matches an admitted command ID to a final
+   it already retained, it removes the prediction at that same `nodeIndex`.
+   Other Sessions receive the shared row changes without the private resolution.
+   An earlier unresolved push can keep `outcomeIndex` unchanged.
+   A slow tab can receive combined changes or a fresh snapshot while other tabs
+   keep moving.
 
 Closing the page immediately after staging can still lose work. A later session
 can deliver a saved journal entry through normal Node retention using the

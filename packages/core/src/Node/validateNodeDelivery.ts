@@ -82,10 +82,7 @@ export const validateNodeDelivery = Effect.fn('validateNodeDelivery')(
           replaceCheckpoint ||
           !Number.isSafeInteger(delivery.afterNodeIndex) ||
           delivery.afterNodeIndex < 0 ||
-          delivery.afterNodeIndex > nodeIndex ||
-          (delivery.afterNodeIndex === nodeIndex &&
-            (delivery.delta.upserted.length > 0 ||
-              delivery.delta.deleted.length > 0))))
+          delivery.afterNodeIndex > nodeIndex))
     ) {
       return yield* makeZerospinError('session-snapshot-checkpoint-conflict');
     }
@@ -128,6 +125,28 @@ export const validateNodeDelivery = Effect.fn('validateNodeDelivery')(
       return yield* makeZerospinError('session-snapshot-checkpoint-conflict');
     }
     if (delivery._tag === 'Delta' && installed) {
+      // A late ID can retire a prediction without an append. Even a bystander
+      // with no private evidence can check that a final and a push could match.
+      if (
+        nodeIndex === delivery.afterNodeIndex &&
+        (delivery.delta.upserted.length > 0 ||
+          delivery.delta.deleted.length > 0)
+      ) {
+        // If outcomeIndex stayed put, the next push remains unresolved. Only
+        // a later admitted push can have matched an additional retained final.
+        const earlierGap = outcomeIndex === installed.outcomeIndex;
+        const minimumFinals = earlierGap ? outcomeIndex + 1 : outcomeIndex;
+        const minimumAdmissions = earlierGap ? outcomeIndex + 2 : outcomeIndex;
+        if (
+          nodeIndex - pushIndex < minimumFinals ||
+          checkpoint < minimumFinals ||
+          admittedThroughPushIndex < minimumAdmissions
+        ) {
+          return yield* makeZerospinError(
+            'session-snapshot-checkpoint-conflict',
+          );
+        }
+      }
       // A retry can repeat an earlier allocation. A new append must advance both positions.
       for (const entry of delivery.commandCoverage) {
         if (entry.nodeId === null) continue;
