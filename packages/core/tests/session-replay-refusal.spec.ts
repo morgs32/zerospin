@@ -393,20 +393,25 @@ describe('Expected replay refusal preserves pending originals', () => {
             deleted: [{ modelName: 'counter', id: 'cnt_second' }],
           },
         } as const;
-        const conflict = yield* installAggregateNodeView({
-          ...replica,
-          delivery: { ...delivery, nodeIndex: 1 },
-        }).pipe(Effect.exit);
-        expect(Exit.findErrorOption(conflict)).toMatchObject({
-          _tag: 'Some',
-          value: { code: 'session-snapshot-checkpoint-conflict' },
-        });
-        expect(
-          origin
-            .select()
-            .from(aggregateSessionRepoDbConfig.schema.commands)
-            .all(),
-        ).toEqual(originalRows);
+        for (const invalid of [
+          { ...delivery, nodeIndex: 1 },
+          { ...refused, _tag: 'Snapshot', generation: 0, nodeIndex: 1 },
+        ] as const) {
+          const conflict = yield* installAggregateNodeView({
+            ...replica,
+            delivery: invalid,
+          }).pipe(Effect.exit);
+          expect(Exit.findErrorOption(conflict)).toMatchObject({
+            _tag: 'Some',
+            value: { code: 'session-snapshot-checkpoint-conflict' },
+          });
+          expect(
+            origin
+              .select()
+              .from(aggregateSessionRepoDbConfig.schema.commands)
+              .all(),
+          ).toEqual(originalRows);
+        }
 
         // The real delivery covers A. B writes the first row before its second operation refuses.
         const pending = yield* installAggregateNodeView({
@@ -759,20 +764,25 @@ describe('Expected replay refusal preserves pending originals', () => {
             deleted: [{ modelName: 'counter', id: 'cnt_second' }],
           },
         } as const;
-        const conflict = yield* installServiceNodeView({
-          ...replica,
-          delivery: { ...delivery, nodeIndex: 1 },
-        }).pipe(Effect.exit);
-        expect(Exit.findErrorOption(conflict)).toMatchObject({
-          _tag: 'Some',
-          value: { code: 'session-snapshot-checkpoint-conflict' },
-        });
-        expect(
-          origin
-            .select()
-            .from(serviceSessionRepoDbConfig.schema.commands)
-            .all(),
-        ).toEqual(originalRows);
+        for (const invalid of [
+          { ...delivery, nodeIndex: 1 },
+          { ...refused, _tag: 'Snapshot', generation: 0, nodeIndex: 1 },
+        ] as const) {
+          const conflict = yield* installServiceNodeView({
+            ...replica,
+            delivery: invalid,
+          }).pipe(Effect.exit);
+          expect(Exit.findErrorOption(conflict)).toMatchObject({
+            _tag: 'Some',
+            value: { code: 'session-snapshot-checkpoint-conflict' },
+          });
+          expect(
+            origin
+              .select()
+              .from(serviceSessionRepoDbConfig.schema.commands)
+              .all(),
+          ).toEqual(originalRows);
+        }
 
         // The real delivery covers A. B writes the first row before its second operation refuses.
         const pending = yield* installServiceNodeView({ ...replica, delivery });
