@@ -50,6 +50,7 @@ import { CuidFactory, primitives, type IAnyTables } from '@zerospin/shapes';
 import { durableSQLiteCodecs } from 'drizzle-orm/durable-sqlite/codecs';
 import { drizzle } from 'drizzle-orm/sqlite-proxy';
 import * as Effect from 'effect/Effect';
+import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
 
 import { openTestDb } from '../../../tests/support/openTestDb.ts';
@@ -175,7 +176,7 @@ function openReplica<TABLES extends IAnyTables>(tables: TABLES) {
 describe('Expected replay refusal preserves pending originals', () => {
   /*
    * 1. Stage two commands and retain A in the Node.
-   * 2. Cover A and refuse B after its first write.
+   * 2. Reject a missing final position, then cover A and refuse B after its first write.
    * 3. Restore the missing resource and replay the original inputs.
    */
   it.effect(
@@ -380,22 +381,37 @@ describe('Expected replay refusal preserves pending originals', () => {
         expect(
           scratch.select().from(counterV1.drizzleSchema).all(),
         ).toMatchObject([{ id: 'cnt_first', amount: 0 }]);
-        // 2 — A is covered. B writes the first row before its second operation refuses.
-        const pending = yield* installAggregateNodeView({
-          db: origin,
-          definition,
-          sessionId,
-          installed,
-          delivery: {
-            ...refused,
-            _tag: 'Delta',
-            generation: 0,
-            afterNodeIndex: 0,
-            delta: {
-              upserted: [],
-              deleted: [{ modelName: 'counter', id: 'cnt_second' }],
-            },
+        // 2 — A occupies position 1. The selected deletion needs a second position.
+        const replica = { db: origin, definition, sessionId, installed };
+        const delivery = {
+          ...refused,
+          _tag: 'Delta',
+          generation: 0,
+          afterNodeIndex: 0,
+          delta: {
+            upserted: [],
+            deleted: [{ modelName: 'counter', id: 'cnt_second' }],
           },
+        } as const;
+        const conflict = yield* installAggregateNodeView({
+          ...replica,
+          delivery: { ...delivery, nodeIndex: 1 },
+        }).pipe(Effect.exit);
+        expect(Exit.findErrorOption(conflict)).toMatchObject({
+          _tag: 'Some',
+          value: { code: 'session-snapshot-checkpoint-conflict' },
+        });
+        expect(
+          origin
+            .select()
+            .from(aggregateSessionRepoDbConfig.schema.commands)
+            .all(),
+        ).toEqual(originalRows);
+
+        // The real delivery covers A. B writes the first row before its second operation refuses.
+        const pending = yield* installAggregateNodeView({
+          ...replica,
+          delivery,
         });
         if (pending === 'gap') throw new Error('Expected the first delta');
         expect(refused).toMatchObject({
@@ -548,7 +564,7 @@ describe('Expected replay refusal preserves pending originals', () => {
 
   /*
    * 1. Stage two commands and retain A in the Node.
-   * 2. Cover A and refuse B after its first write.
+   * 2. Reject a missing final position, then cover A and refuse B after its first write.
    * 3. Restore the missing resource and replay the original inputs.
    */
   it.effect(
@@ -726,23 +742,40 @@ describe('Expected replay refusal preserves pending originals', () => {
         expect(
           scratch.select().from(counterV1.drizzleSchema).all(),
         ).toMatchObject([{ id: 'cnt_first', amount: 0 }]);
-        // 2 — A is covered. B writes the first row before its second operation refuses.
-        const pending = yield* installServiceNodeView({
+        // 2 — A occupies position 1. The selected deletion needs a second position.
+        const replica = {
           db: origin,
           definition,
-          sessionId: 'sesn_origin',
+          sessionId: 'sesn_origin' as const,
           installed,
-          delivery: {
-            ...refused,
-            _tag: 'Delta',
-            generation: 0,
-            afterNodeIndex: 0,
-            delta: {
-              upserted: [],
-              deleted: [{ modelName: 'counter', id: 'cnt_second' }],
-            },
+        };
+        const delivery = {
+          ...refused,
+          _tag: 'Delta',
+          generation: 0,
+          afterNodeIndex: 0,
+          delta: {
+            upserted: [],
+            deleted: [{ modelName: 'counter', id: 'cnt_second' }],
           },
+        } as const;
+        const conflict = yield* installServiceNodeView({
+          ...replica,
+          delivery: { ...delivery, nodeIndex: 1 },
+        }).pipe(Effect.exit);
+        expect(Exit.findErrorOption(conflict)).toMatchObject({
+          _tag: 'Some',
+          value: { code: 'session-snapshot-checkpoint-conflict' },
         });
+        expect(
+          origin
+            .select()
+            .from(serviceSessionRepoDbConfig.schema.commands)
+            .all(),
+        ).toEqual(originalRows);
+
+        // The real delivery covers A. B writes the first row before its second operation refuses.
+        const pending = yield* installServiceNodeView({ ...replica, delivery });
         if (pending === 'gap') throw new Error('Expected the first delta');
         expect(refused).toMatchObject({
           nodeIndex: 2,
