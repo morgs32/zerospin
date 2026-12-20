@@ -630,7 +630,7 @@ export class ServiceNode {
       Schema.toType(ServiceNodeCommandSchema),
     )(input, { onExcessProperty: 'error' }).pipe(
       mapParseError({
-        code: 'node-command-input-conflict',
+        code: 'node-command-invalid',
         prefix: 'Invalid ServiceNode original',
       }),
       Effect.runSync,

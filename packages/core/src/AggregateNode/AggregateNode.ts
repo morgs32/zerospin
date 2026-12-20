@@ -733,7 +733,7 @@ export class AggregateNode {
       Schema.toType(AggregateNodeCommandSchema),
     )(input, { onExcessProperty: 'error' }).pipe(
       mapParseError({
-        code: 'node-command-input-conflict',
+        code: 'node-command-invalid',
         prefix: 'Invalid AggregateNode original',
       }),
       Effect.runSync,

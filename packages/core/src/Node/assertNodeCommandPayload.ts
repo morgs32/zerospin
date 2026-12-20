@@ -20,7 +20,7 @@ export function assertNodeCommandPayload(
     throw makeZerospinError('node-command-contract-mismatch');
   }
   if (!Number.isFinite(Date.parse(command.stagingOutcome.completedAt))) {
-    throw makeZerospinError('node-command-input-missing');
+    throw makeZerospinError('node-command-invalid');
   }
   // Schema.Struct({}) also accepts non-null primitives and undeclared fields.
   const payload =
@@ -31,7 +31,7 @@ export function assertNodeCommandPayload(
     onExcessProperty: 'error',
   }).pipe(
     mapParseError({
-      code: 'decode-command-payload-failed',
+      code: 'node-command-invalid',
       prefix: 'Invalid Node command payload',
     }),
     Effect.runSync,

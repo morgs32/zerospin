@@ -223,10 +223,10 @@ describe('SQLite Node publication', () => {
           // 1 — Reject a malformed payload before the first snapshot can run replay.
           await expect(
             node.accept({ ...commandA, payload: '{' }),
-          ).rejects.toMatchObject({ code: 'decode-command-payload-failed' });
+          ).rejects.toMatchObject({ code: 'node-command-invalid' });
           await expect(
             node.accept({ ...commandA, payload: '{}' }),
-          ).rejects.toMatchObject({ code: 'decode-command-payload-failed' });
+          ).rejects.toMatchObject({ code: 'node-command-invalid' });
           const allocation = Promise.withResolvers<IAggregateNodeDelivery>();
           const retry = Promise.withResolvers<IAggregateNodeDelivery>();
           const resolved = Promise.withResolvers<IAggregateNodeDelivery>();
@@ -273,7 +273,7 @@ describe('SQLite Node publication', () => {
           ).rejects.toMatchObject({ code: 'node-command-input-conflict' });
           await expect(
             node.accept({ ...commandB, sessionIndex: 0 }),
-          ).rejects.toMatchObject({ code: 'node-command-input-conflict' });
+          ).rejects.toMatchObject({ code: 'node-command-invalid' });
           await expect(
             node.accept(commandB, 'node_replaced'),
           ).rejects.toMatchObject({ code: 'outbox-source-replaced' });
@@ -547,7 +547,7 @@ describe('SQLite Node publication', () => {
           // 1 — Both subscribers share the same prediction and replay work.
           await expect(
             node.accept({ ...commandA, payload: '{"extra":1}' }),
-          ).rejects.toMatchObject({ code: 'decode-command-payload-failed' });
+          ).rejects.toMatchObject({ code: 'node-command-invalid' });
           const resolved = Promise.withResolvers<IServiceNodeDelivery>();
           const late = Promise.withResolvers<IServiceNodeDelivery>();
           const retry = Promise.withResolvers<IServiceNodeDelivery>();
