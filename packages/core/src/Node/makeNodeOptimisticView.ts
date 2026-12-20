@@ -7,9 +7,13 @@ import { makeResourceDbConfig } from '../drizzle/make/makeDbConfig/makeDbConfig.
 import { makeInMemorySQLite3 } from '../drizzle/make/makeInMemorySQLite3/makeInMemorySQLite3.ts';
 import { makeSqliteDrizzle } from '../drizzle/make/makeSqliteDrizzle.ts';
 import { makeTx } from '../drizzle/make/makeTx.ts';
-import { provisionDb } from '../drizzle/provisionDb/provisionDb.ts';
+import { provisionDbTables } from '../drizzle/provisionDb/provisionDbTables.ts';
 import { rowChanges } from '../drizzle/rowChanges.ts';
-import type { ISqliteClient, ITx } from '../drizzle/types.ts';
+import type {
+  IDatabaseDefinition,
+  ISqliteClient,
+  ITx,
+} from '../drizzle/types.ts';
 import { applyInverseOperationTx } from '../models/applyInverseOperationTx.ts';
 import type { IInverseOperation } from '../models/InverseOperationSchema.ts';
 import { makeSelectedResourceDelta } from '../models/reads/makeSelectedResourceDelta.ts';
@@ -46,6 +50,40 @@ type IPrediction<COMMAND> = {
   inverses: readonly IInverseOperation[] | null;
 };
 
+// Deleting a parent checks the referring rows both in SQLite and during replay.
+// Supply missing lookup indexes only on this private, in-memory connection.
+const provisionNodeProjection = makeTx('provisionNodeProjection')(function* (
+  tx: ITx,
+  definition: IDatabaseDefinition,
+) {
+  yield* provisionDbTables(tx, { definition });
+  if (!definition.references.length) return;
+  const names = new Set(
+    definition.provisioning.flatMap(table => [
+      table.name.toLowerCase(),
+      ...table.indexes.map(index => index.name.toLowerCase()),
+    ]),
+  );
+  let ordinal = 0;
+  for (const { source, sourceColumn, descriptor } of definition.references) {
+    if (
+      descriptor.unique ||
+      source.indexes.some(
+        index => index.columns[0] === sourceColumn && !index.where,
+      )
+    ) {
+      continue;
+    }
+    let name;
+    do {
+      name = `node_reference_${++ordinal}`;
+    } while (names.has(name));
+    tx.run(
+      sql`CREATE INDEX ${sql.identifier(name)} ON ${sql.identifier(source.physicalName)} (${sql.identifier(sourceColumn)})`,
+    );
+  }
+});
+
 /** The projection lives in one synchronous SQLite connection for the lifetime of its Node. */
 export async function makeNodeOptimisticView<
   COMMAND extends { pushIndex: number },
@@ -63,7 +101,7 @@ export async function makeNodeOptimisticView<
   try {
     const config = makeResourceDbConfig({ models });
     const db = makeSqliteDrizzle(client, config);
-    runSync(provisionDb({ db, definition: config.definition }));
+    runSync(provisionNodeProjection(db, config.definition));
     let predictions: IPrediction<COMMAND>[] = [];
     const replayAll = Effect.fn('replayNodeOriginals')(function* (props: {
       tx: ITx;

@@ -41,7 +41,7 @@ import { serviceSessionRepoDbConfig } from '@zerospin/core/serviceSession/servic
 import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
 import type { ISystem } from '@zerospin/core/system/types';
 import { primitives } from '@zerospin/shapes';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
@@ -1000,7 +1000,7 @@ describe('Node replay with deferred references', () => {
           inverse: 'selections',
         }),
       },
-      indexes: [{ name: 'by_counter', columns: ['counterId'] }],
+      indexes: [],
     },
   );
   const selection = {
@@ -1109,11 +1109,11 @@ describe('Node replay with deferred references', () => {
         });
         const statements: string[] = [];
         const context = yield* Effect.context<never>();
+        const client = yield* Effect.promise(openMemory);
         const view = yield* Effect.promise(() =>
           makeAggregateNodeOptimisticView({
             sessionDefinition: definition,
-            openMemory: async () =>
-              observeResources(await openMemory(), statements),
+            openMemory: async () => observeResources(client, statements),
             runSync: Effect.runSyncWith(context),
           }),
         );
@@ -1129,6 +1129,16 @@ describe('Node replay with deferred references', () => {
           },
           statements,
         );
+        // Checking references to a deleted parent must avoid scanning its children
+        // even when the application declares no index on the reference.
+        const plan = yield* Effect.promise(() =>
+          nodeDb(client).values<[number, number, number, string]>(
+            sql`EXPLAIN QUERY PLAN SELECT id FROM selection WHERE counterId = ${destination.id} LIMIT 1`,
+          ),
+        );
+        expect(plan.map(row => row[3])).toEqual([
+          expect.stringMatching(/SEARCH selection USING .*INDEX/iu),
+        ]);
       }),
   );
   it.effect('Service reactivates a move after its missing parent returns', () =>
