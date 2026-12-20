@@ -379,6 +379,9 @@ export const makeServiceReplicaReceiver = Effect.fn(
   };
   return {
     ...receiver,
+    // Replacement discards the previous producer's rows only when its first
+    // view commits. Do not request coverage for them from the new producer.
+    readSubscriptionRows: () => (discardPending ? [] : replica.readPending()),
     getEncodedClaims,
     getOnCommandStaged: () =>
       installed === undefined ? undefined : recovery?.bind(installed.nodeId),

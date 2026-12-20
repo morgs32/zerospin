@@ -58,10 +58,7 @@ import {
   subscribeToAggregateRetirement,
 } from './clearAggregateJournals.ts';
 import { makeAggregateNodeDefinition } from './makeAggregateNodeDefinition.ts';
-import {
-  makeAggregateTabJournal,
-  type IAggregateTabJournal,
-} from './recoverAggregateTabJournal.ts';
+import { makeAggregateTabJournal } from './recoverAggregateTabJournal.ts';
 
 export function makeConnectedAggregateConnection(props: {
   sessionId: string;
@@ -129,7 +126,6 @@ export function makeConnectedAggregateConnection(props: {
   let recoveryCallback: RpcStub<
     (error: IZerospinErrorJson) => Promise<void>
   > | null = null;
-  let journalBootstrap: RpcStub<IAggregateTabJournal> | null = null;
   let attachmentAvailable = false;
   let api: RpcStub<AggregateSharedWorkerApi> | null = null;
   let node: RpcStub<IAggregateBrowserSessionApi> | null = null;
@@ -167,8 +163,6 @@ export function makeConnectedAggregateConnection(props: {
     attempt(() => callback?.[Symbol.dispose]());
     attempt(() => recoveryCallback?.[Symbol.dispose]());
     recoveryCallback = null;
-    attempt(() => journalBootstrap?.[Symbol.dispose]());
-    journalBootstrap = null;
     callback = null;
     const closeNode = node;
     node = null;
@@ -402,13 +396,6 @@ export function makeConnectedAggregateConnection(props: {
       );
       if (disposed || generation !== current || broken) return;
       const openedGeneration = storageGeneration;
-      const publish = (deliver: () => void) =>
-        aggregateSessionDiscovery.publish(
-          aggregateStorageLock(routingKey, userId),
-          revision,
-          openedGeneration,
-          deliver,
-        );
       const attachment = {
         storageGeneration,
         userId,
@@ -454,11 +441,12 @@ export function makeConnectedAggregateConnection(props: {
         }
         replica.recoveryWarning({ error });
       });
-      journalBootstrap = makeAggregateTabJournal({
+      const journal = makeAggregateTabJournal({
         storageGeneration,
         request,
         aggregateId,
-        boundClaims,
+        userId,
+        boundClaims: verifiedClaims,
         isCurrent: () =>
           !disposed &&
           !signedOut &&
@@ -474,11 +462,11 @@ export function makeConnectedAggregateConnection(props: {
             admission,
             telemetryCallback ?? undefined,
             recoveryCallback,
-            journalBootstrap,
+            journal.reader,
           )
           .catch(restoreRpcError),
         signal,
-      );
+      ).finally(() => journal.reader[Symbol.dispose]());
       diagnostics?.recordPhase(
         phase,
         performance.now() - phaseStartedAt,
@@ -505,6 +493,17 @@ export function makeConnectedAggregateConnection(props: {
         !broken &&
         !retired &&
         !signal.aborted;
+      const recovered = journal.snapshot(selectedKey, nodeEpoch);
+      selectedKey = recovered.sessionKey;
+      nodeEpoch = recovered.nodeId;
+      const publish = (deliver: () => void) =>
+        aggregateSessionDiscovery.publish(
+          aggregateStorageLock(routingKey, userId),
+          revision,
+          openedGeneration,
+          recovered.sessionKey,
+          deliver,
+        );
       const receive = new RpcStub<IAggregateBrowserSink>({
         reset: async options => {
           if (!active() || options.generation <= minimumDeliveryGeneration) {
@@ -538,12 +537,11 @@ export function makeConnectedAggregateConnection(props: {
             const key = await sessionKey(definition.identity);
             await publish(() => {
               if (!currentDelivery()) return;
-              if (selectedKey !== undefined && selectedKey !== key) {
+              if (selectedKey !== key) {
                 throw makeZerospinError(
                   'node-authentication-identity-mismatch',
                 );
               }
-              selectedKey = key;
               verifiedClaims = definition.identity.claims;
               if (lifetime === null) {
                 lifetime = new AbortController();
@@ -628,7 +626,7 @@ export function makeConnectedAggregateConnection(props: {
           .subscribe(
             {
               sessionId,
-              pendingCommands: replica.pendingCommands(),
+              pendingCommands: replica.pendingCommands(recovered),
             },
             receive,
           )

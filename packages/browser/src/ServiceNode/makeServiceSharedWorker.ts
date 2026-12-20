@@ -24,7 +24,7 @@ import { openWaSqliteNodeStorage } from '../Node/openWaSqliteNodeStorage.ts';
 import { sharedWorkerVersion } from '../sharedWorkerVersion.ts';
 
 import { makeServiceWorkerRuntime } from './makeServiceWorkerRuntime.ts';
-import type { IServiceNodeUpgradeJournal } from './recoverServiceTabJournal.ts';
+import type { IServiceTabJournal } from './recoverServiceTabJournal.ts';
 import { resolveServiceNode } from './resolveServiceNode.ts';
 import { makeServiceSharedWorkerRoutingKey } from './serviceNodeRequest.ts';
 import { serviceSessionDiscovery } from './serviceSessionDiscovery.ts';
@@ -182,7 +182,7 @@ export function makeServiceSharedWorker(props: {
       getAdmission: () => Promise<ICredentialsAdmission>,
       signal: AbortSignal,
       recoveryNotice?: (error: IZerospinErrorJson) => Promise<void>,
-      journalBootstrap?: IServiceNodeUpgradeJournal,
+      journalBootstrap?: IServiceTabJournal,
     ) {
       // 1 — Check the Service lock before asking this tab for credentials.
       assertServiceNodeRequest(execution.sessionDefinition, input.request);

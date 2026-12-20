@@ -331,6 +331,7 @@ describe('Aggregate browser replica claims, notifications and lifetimes', () => 
           .from(replica.dbConfig.schema.commands)
           .all();
         yield* Effect.promise(() => receiver.reset({ preservePending: true }));
+        expect(receiver.readSubscriptionRows()).toEqual(originals);
         expect(session.store.getState().initialized).toBeNull();
         yield* Effect.sync(() => receiver.view(initial));
         yield* Effect.sync(() => receiver.attachmentReady());
@@ -347,6 +348,9 @@ describe('Aggregate browser replica claims, notifications and lifetimes', () => 
           failure: { code: 'node-recovery-work-unconfirmed' },
         });
         expect(fixture.reports).toMatchObject([{ origin: 'recovery' }]);
+        yield* Effect.promise(() => receiver.reset({ preservePending: false }));
+        expect(receiver.readSubscriptionRows()).toEqual([]);
+        expect(replica.readPending()).toEqual(originals);
       }),
   );
 

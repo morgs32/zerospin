@@ -457,6 +457,9 @@ export const makeAggregateReplicaReceiver = Effect.fn(
   };
   return {
     ...receiver,
+    // Replacement discards the previous producer's rows only when its first
+    // view commits. Do not request coverage for them from the new producer.
+    readSubscriptionRows: () => (discardPending ? [] : replica.readPending()),
     getIdentity: () => {
       if (boundIdentity === undefined) {
         throw makeZerospinError('aggregate-session-not-ready');

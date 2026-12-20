@@ -95,6 +95,147 @@ test('only installed Aggregate and Service deltas assign positions and clear jou
   }
 }, 90_000);
 
+/*
+ * 1. Close the only client before retention or while its first Delta is held.
+ * 2. Wait for the namespace lease and inspect durable originals between workers.
+ * 3. Hold the new worker's first snapshot, then install it without another edit.
+ */
+test('a new SharedWorker reconciles journal-only and retained originals at startup', async () => {
+  const html = new URL('./dist/index.html', import.meta.url);
+  const url = new URL(`/@fs${html.pathname}`, ticTacToeOrigin);
+  await using _server = await serveBrowserFixture(
+    url,
+    'Aggregate host fixture',
+  );
+  const page = async () => {
+    const view = new Bun.WebView({
+      backend: {
+        type: 'chrome',
+        url: false,
+        argv: ['--allow-insecure-localhost'],
+      },
+      console,
+    });
+    await view.navigate(url.href);
+    await view.evaluate(
+      'import("./aggregate-host.driver.js").then(driver=>{globalThis.driver=driver})',
+    );
+    return view;
+  };
+  for (const open of ['openAggregateEdits', 'openServiceEdits']) {
+    for (const restart of ['held', 'journal', 'replace', 'resident']) {
+      const barrier = restart === 'held' ? 'held' : 'journal';
+      // 1 — Keep the Chromium profile alive, with only one SharedWorker client.
+      await using next = await page();
+      let prepared, workerId;
+      {
+        await using first = await page();
+        await first.evaluate(
+          `driver.${open}("${barrier}").then(edits=>{globalThis.edits=edits})`,
+        );
+        prepared = await first.evaluate('edits.prepared');
+        workerId = await first.evaluate(
+          'edits.snapshot.then(view=>view.workerId)',
+        );
+        expect(
+          await first.evaluate(
+            'edits.stage({session: edits.session, contractName:"increment", payload:{}}).success.stagingOutcome.result',
+          ),
+        ).toBe(1);
+        await first.evaluate(`edits.wait("${barrier}")`);
+        expect(await first.evaluate('edits.read().journal')).toEqual([1]);
+      }
+
+      // 2 — Only the matching producer and Session can account for the entry.
+      const input = JSON.stringify(prepared);
+      const positions = `driver.retainedPositions(${JSON.stringify(prepared.namespace)})`;
+      expect(await next.evaluate(positions)).toEqual(
+        barrier === 'held' ? [[1, 1]] : [],
+      );
+
+      if (barrier === 'held') {
+        // Reject the checkpoint after partitioning the allocation. A later
+        // attachment must still be able to recover exactly the same original.
+        await using rejected = await page();
+        await rejected.evaluate(
+          `driver.${open}("invalid",${input}).then(edits=>{globalThis.edits=edits;return edits.snapshot})`,
+        );
+        expect(
+          await rejected.evaluate(
+            'edits.install().then(()=>null,()=>edits.session.store.getState().failure?.code)',
+          ),
+        ).toBe('session-snapshot-checkpoint-conflict');
+        expect(await rejected.evaluate('edits.journal.read().length')).toBe(1);
+        await rejected.evaluate('edits.close()');
+        expect(await next.evaluate(positions)).toEqual([[1, 1]]);
+      } else if (restart === 'journal') {
+        // Reopen the journal-only original from previously verified discovery.
+        await next.evaluate(
+          'void Object.defineProperty(navigator,"onLine",{value:false,configurable:true})',
+        );
+      }
+      // 3 — The transport return cannot retire even an already retained original.
+      const snapshot = await next.evaluate(
+        `driver.${open}("${restart}",${input}).then(edits=>{globalThis.edits=edits;return edits.snapshot})`,
+      );
+      expect(snapshot.workerId).not.toBe(workerId);
+      expect(await next.evaluate('edits.journal.read().length')).toBe(1);
+      if (restart === 'replace') {
+        expect(snapshot.nodeId).not.toBe(prepared.nodeId);
+        expect(snapshot.positions).toEqual([]);
+        await next.evaluate('edits.install()');
+        expect(await next.evaluate('edits.read()')).toMatchObject({
+          amount: 0,
+          handoffs: [],
+          journal: [1],
+        });
+        await next.evaluate('edits.close()');
+        expect(await next.evaluate(positions)).toEqual([]);
+        continue;
+      }
+      expect(snapshot.nodeId).toBe(prepared.nodeId);
+      expect(snapshot.positions).toEqual([[1, 1]]);
+      if (restart === 'resident') await next.evaluate('edits.pushed()');
+      await next.evaluate('edits.install()');
+      expect(await next.evaluate('edits.read()')).toEqual({
+        status: 'ready',
+        amount: 1,
+        uncertainHandoffs: 0,
+        positions: [],
+        journal: [],
+        handoffs: [1],
+      });
+      if (restart === 'journal') {
+        expect(
+          await next.evaluate(
+            'edits.session.store.getState().nodeState.synchronization',
+          ),
+        ).toBe('offline');
+        await next.evaluate('Reflect.deleteProperty(navigator,"onLine")');
+        await next.evaluate('edits.close()');
+        // A new online Session sees the shared counter without private coverage.
+        const online = await next.evaluate(
+          `driver.${open}("${restart}",${input}).then(edits=>{globalThis.edits=edits;return edits.snapshot})`,
+        );
+        expect(online.positions).toEqual([]);
+        await next.evaluate('edits.install()');
+        expect(
+          await next.evaluate(
+            'edits.session.store.getState().nodeState.synchronization',
+          ),
+        ).toBe('online');
+        expect(await next.evaluate('edits.read()')).toMatchObject({
+          amount: 1,
+          handoffs: [],
+          journal: [],
+        });
+      }
+      await next.evaluate('edits.close()');
+      expect(await next.evaluate(positions)).toEqual([[1, 1]]);
+    }
+  }
+}, 90_000);
+
 test('retains a staged increment while the authoritative counter stays at zero', async () => {
   const html = new URL('./dist/index.html', import.meta.url);
   const url = new URL(`/@fs${html.pathname}`, ticTacToeOrigin);
@@ -284,6 +425,7 @@ test('checks current Actor access and fences retired Nodes in both tabs', async 
   });
   // 5 — Delay either the reply or its cleanup until the new identity is usable.
   expect(await view.evaluate('driver.delayedView()')).toEqual({
+    failure: 'session-access-revoked',
     initialized: false,
     retained: false,
   });

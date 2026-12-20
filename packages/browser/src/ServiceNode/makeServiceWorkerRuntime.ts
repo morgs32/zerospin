@@ -27,6 +27,7 @@ import {
   type INodeExecution,
 } from '../Node/nodeExecution.ts';
 import {
+  nodeAttachmentFailure,
   nodeRpcErrorFor,
   snapshotFailureCodes,
 } from '../Node/nodeRpcErrorFor.ts';
@@ -43,7 +44,7 @@ import { makeServiceNodeBaseline } from './makeServiceNodeBaseline.ts';
 import { makeServiceNodeDefinition } from './makeServiceNodeDefinition.ts';
 import {
   recoverServiceTabJournal,
-  type IServiceNodeUpgradeJournal,
+  type IServiceTabJournal,
 } from './recoverServiceTabJournal.ts';
 import { ServiceBrowserSessionApi } from './ServiceBrowserSessionApi.ts';
 import { serviceNodeNetwork } from './serviceNodeNetwork.ts';
@@ -152,7 +153,7 @@ export function makeServiceWorkerRuntime(props: {
       },
       getAdmission: () => Promise<ICredentialsAdmission>,
       signal: AbortSignal,
-      journalBootstrap?: IServiceNodeUpgradeJournal,
+      journalBootstrap?: IServiceTabJournal,
     ) {
       if (closing || signal.aborted) {
         throw makeZerospinError('node-tab-detached');
@@ -1008,20 +1009,6 @@ export function makeServiceWorkerRuntime(props: {
           verified = undefined;
         }
         await check();
-        if (journalBootstrap !== undefined) {
-          await recoverServiceTabJournal({
-            node: current.node,
-            identity: definition.identity,
-            journal: journalBootstrap,
-            signal,
-            assertCurrent: () => {
-              assertCurrent();
-              if (owner !== current || recovery !== undefined) {
-                throw makeZerospinError('node-tab-detached');
-              }
-            },
-          });
-        }
         assertCurrent();
         if (online) await current.synchronization.enable();
         assertCurrent();
@@ -1060,7 +1047,7 @@ export function makeServiceWorkerRuntime(props: {
             );
           }
         });
-        const publish = async () => {
+        const publish = async (releaseStartup: () => void) => {
           if (recovery !== undefined) {
             await awaitConnectionStep(recovery, signal);
           }
@@ -1078,6 +1065,31 @@ export function makeServiceWorkerRuntime(props: {
             await awaitConnectionStep(recovery, signal);
           }
           assertCurrent();
+          // Synchronization may replace the producer. Once startup settles, a
+          // slow tab reading its journal must not hold up other attachments.
+          releaseStartup();
+          if (journalBootstrap !== undefined) {
+            const { metadata } = await awaitConnectionStep(
+              current.node.synchronizationProgress(),
+              signal,
+            );
+            await recoverServiceTabJournal({
+              node: current.node,
+              synchronization: current.synchronization,
+              nodeId: metadata.nodeId,
+              claims: definition.identity.claims,
+              journal: journalBootstrap,
+              checkSelection: check,
+              signal,
+              assertCurrent: () => {
+                assertCurrent();
+                if (attachment.isDetached() || recovery !== undefined) {
+                  throw makeZerospinError('node-tab-detached');
+                }
+              },
+            });
+            await check();
+          }
           const api = new ServiceBrowserSessionApi(
             current.node,
             current.synchronization,
@@ -1104,7 +1116,7 @@ export function makeServiceWorkerRuntime(props: {
       getAdmission: () => Promise<ICredentialsAdmission>,
       recoveryNotice?: (error: IZerospinErrorJson) => Promise<void>,
       signal?: AbortSignal,
-      journalBootstrap?: IServiceNodeUpgradeJournal,
+      journalBootstrap?: IServiceTabJournal,
     ) => {
       const joiningAttempt = recovery !== undefined || attaching > 0;
       if (input.newSessionAttempt && !joiningAttempt) recoveryAttempted = false;
@@ -1152,16 +1164,14 @@ export function makeServiceWorkerRuntime(props: {
                 .catch(() => undefined);
               return opening;
             },
-            catch: cause => {
-              if (isZerospinError(cause) && !('scope' in cause)) return cause;
-              return attachmentFailure(cause);
-            },
+            catch: nodeAttachmentFailure,
           });
           return yield* prepared.synchronize.pipe(
             Effect.flatMap(() =>
               Effect.tryPromise({
-                try: () => (publishingAttachment = prepared.publish()),
-                catch: attachmentFailure,
+                try: () =>
+                  (publishingAttachment = prepared.publish(completed.resolve)),
+                catch: nodeAttachmentFailure,
               }),
             ),
           );

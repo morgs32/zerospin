@@ -35,6 +35,7 @@ import {
   type INodeExecution,
 } from '../Node/nodeExecution.ts';
 import {
+  nodeAttachmentFailure,
   nodeRpcErrorFor,
   snapshotFailureCodes,
 } from '../Node/nodeRpcErrorFor.ts';
@@ -1229,20 +1230,6 @@ export function makeAggregateWorkerRuntime(props: {
           verified = undefined;
         }
         await check();
-        if (journalBootstrap !== undefined) {
-          await recoverAggregateTabJournal({
-            node: current.node,
-            identity: definition.identity,
-            journal: journalBootstrap,
-            signal,
-            assertCurrent: () => {
-              assertCurrent();
-              if (owner !== current || recovery !== undefined) {
-                throw makeZerospinError('node-tab-detached');
-              }
-            },
-          });
-        }
         assertCurrent();
         if (online) await current.synchronization.enable();
         assertCurrent();
@@ -1281,7 +1268,7 @@ export function makeAggregateWorkerRuntime(props: {
             );
           }
         });
-        const publish = async () => {
+        const publish = async (releaseStartup: () => void) => {
           if (recovery !== undefined) {
             await awaitConnectionStep(recovery, signal);
           }
@@ -1301,6 +1288,31 @@ export function makeAggregateWorkerRuntime(props: {
             await awaitConnectionStep(recovery, signal);
           }
           assertCurrent();
+          // Synchronization may replace the producer. Once startup settles, a
+          // slow tab reading its journal must not hold up other attachments.
+          releaseStartup();
+          if (journalBootstrap !== undefined) {
+            const { metadata } = await awaitConnectionStep(
+              current.node.synchronizationProgress(),
+              signal,
+            );
+            await recoverAggregateTabJournal({
+              node: current.node,
+              synchronization: current.synchronization,
+              nodeId: metadata.nodeId,
+              claims: definition.identity.claims,
+              journal: journalBootstrap,
+              checkSelection: check,
+              signal,
+              assertCurrent: () => {
+                assertCurrent();
+                if (attachment.isDetached() || recovery !== undefined) {
+                  throw makeZerospinError('node-tab-detached');
+                }
+              },
+            });
+            await check();
+          }
           const api = new AggregateBrowserSessionApi(
             current.node,
             current.synchronization,
@@ -1528,10 +1540,7 @@ export function makeAggregateWorkerRuntime(props: {
                   .catch(() => undefined);
                 return opening;
               },
-              catch: cause => {
-                if (isZerospinError(cause) && !('scope' in cause)) return cause;
-                return attachmentFailure(cause);
-              },
+              catch: nodeAttachmentFailure,
             });
             return yield* (
               sharedStartup === undefined
@@ -1542,8 +1551,11 @@ export function makeAggregateWorkerRuntime(props: {
             ).pipe(
               Effect.flatMap(() =>
                 Effect.tryPromise({
-                  try: () => (publishingAttachment = prepared.publish()),
-                  catch: attachmentFailure,
+                  try: () =>
+                    (publishingAttachment = prepared.publish(
+                      completed.resolve,
+                    )),
+                  catch: nodeAttachmentFailure,
                 }),
               ),
             );

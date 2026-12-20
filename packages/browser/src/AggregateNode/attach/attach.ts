@@ -59,7 +59,6 @@ export const attach: (props: IAttachProps) => IAttachResult = Effect.fn(
   } catch {
     /* Notification loss cannot fail attachment. */
   }
-  const journal = journalBootstrap?.dup();
   let retained = false;
   return yield* Effect.gen(function* () {
     let observer: Parameters<IAggregateSharedWorkerHost['attach']>[3];
@@ -103,7 +102,7 @@ export const attach: (props: IAttachProps) => IAttachResult = Effect.fn(
           notice === undefined
             ? undefined
             : error => Promise.resolve(notice(error)),
-          journal,
+          journalBootstrap,
         ),
       catch: error => {
         if (isZerospinError(error) && !('scope' in error)) return error;
@@ -124,7 +123,6 @@ export const attach: (props: IAttachProps) => IAttachResult = Effect.fn(
       try {
         provider[Symbol.dispose]();
         notice?.[Symbol.dispose]();
-        journal?.[Symbol.dispose]();
       } finally {
         connections.delete(close);
       }
@@ -140,7 +138,6 @@ export const attach: (props: IAttachProps) => IAttachResult = Effect.fn(
           try {
             provider[Symbol.dispose]();
             notice?.[Symbol.dispose]();
-            journal?.[Symbol.dispose]();
           } finally {
             releaseTelemetry?.();
           }

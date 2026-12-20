@@ -44,16 +44,22 @@ execute System commands directly on the device.
    history. The first authenticated snapshot commits the resources,
    position and `dispositionChainHash` together. Position zero with a hash is a
    valid baseline. A missing position and hash mean initialization is incomplete.
-4. **Reconcile pending work.** The worker asks the tab for journal entries
-   matching this identity and producer. The tab pages a captured list so that
-   deleting acknowledged entries cannot cause a later page to skip a command.
-   The Node retains each original before acknowledging it. Online synchronization
-   resumes the [selected command stream](/handbook/selected-views) from the
-   Node's public checkpoint and private completion prefix.
-5. **Publish the first view.** After synchronization, online attachment records an
-   offline resume reference under the same login revision. The replica subscribes
-   with its own pending originals. It validates the delivered identity and installs
-   a coherent view before enabling command handoff. See
+4. **Reconcile pending work.** Online synchronization resumes the
+   [selected command stream](/handbook/selected-views) from the Node's public
+   checkpoint and private completion prefix. It can replace the producer.
+   After synchronization, online attachment records an offline resume reference
+   under the same login revision. The SharedWorker asks the tab for a fixed list
+   of originals matching the verified claims, binding and current producer.
+   `AggregateNode.accept` or `ServiceNode.accept` retains each new original and
+   reuses the positions of an exact retry. `receiveCommandRows` calls
+   `synchronization.push()` under the same pause rules as live handoff.
+5. **Publish the first view.** The replica subscribes
+   with its own pending commands and the captured originals from earlier Sessions.
+   Even if a retry appended nothing, the first snapshot covers those originals.
+   The replica checks recovered allocations separately from its own command rows.
+   Only after installation commits does the tab remove matching journal entries.
+   If installation fails or the last SharedWorker exits first, the next attachment
+   can retry without another edit. See
    [staging and synchronization](/handbook/sessions-and-synchronization#know-what-success-means).
 
 ### How the host shares a Node
