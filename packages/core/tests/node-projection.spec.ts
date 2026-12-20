@@ -22,6 +22,8 @@ import type {
 } from '@zerospin/core/drizzle/types';
 import { defineModel } from '@zerospin/core/models/defineModel';
 import { makeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
+import { modelRef } from '@zerospin/core/models/modelRef';
+import type { INodeOptimisticView } from '@zerospin/core/Node/makeNodeOptimisticView';
 import type {
   IAggregateNodeDelivery,
   IServiceNodeDelivery,
@@ -49,14 +51,12 @@ import { nodeDb, openReplica } from './nodeDb.ts';
 
 const assignedA: `cmd_${string}` =
   'cmd_account_019e0010-1234-7800-8000-000000000001';
-const counterV1 = makeModelVersion(
-  defineModel({ name: 'counter', abbreviation: 'cnt' }),
-  {
-    version: 1,
-    attributes: { amount: primitives.integer() },
-    indexes: [],
-  },
-);
+const counter = defineModel({ name: 'counter', abbreviation: 'cnt' });
+const counterV1 = makeModelVersion(counter, {
+  version: 1,
+  attributes: { amount: primitives.integer() },
+  indexes: [],
+});
 const models = { counter: counterV1 };
 const wasmBinary = readFileSync(
   new URL(import.meta.resolve('@livestore/wa-sqlite/dist/wa-sqlite.wasm')),
@@ -90,7 +90,11 @@ const privateFailure = {
 function observeResources(client: ISqliteClient, statements: string[]) {
   const prepare = client.sqlite3.statements;
   client.sqlite3.statements = (db, query, options) => {
-    if (/\b(?:from|into|update) ["`]?counter\b/i.test(query)) {
+    if (
+      /\b(?:from|into|update) ["`]?(?:counter|selection)\b|foreign_key_check/i.test(
+        query,
+      )
+    ) {
       statements.push(query);
     }
     return prepare(db, query, options);
@@ -980,5 +984,190 @@ describe('SQLite Node publication', () => {
           expect(bystander.select().from(commands).all()).toEqual([]);
         });
       }),
+  );
+});
+
+describe('Node replay with deferred references', () => {
+  const selectionV1 = makeModelVersion(
+    defineModel({ name: 'selection', abbreviation: 'sel' }),
+    {
+      version: 1,
+      attributes: {
+        counterId: modelRef({
+          model: counter,
+          nullable: false,
+          relation: 'counter',
+          inverse: 'selections',
+        }),
+      },
+      indexes: [{ name: 'by_counter', columns: ['counterId'] }],
+    },
+  );
+  const selection = {
+    modelName: 'selection',
+    version: 1,
+    id: 'sel_current',
+    counterId: 'cnt_shared',
+    createdAt: baselineResource.createdAt,
+    updatedAt: baselineResource.updatedAt,
+  };
+  const destination = { ...baselineResource, id: 'cnt_destination' };
+  const move = {
+    resourceId: 'sel_current',
+    property: 'counterId',
+    prevId: 'cnt_shared',
+    nextId: 'cnt_destination',
+  } as const;
+  const bindings = {
+    systemName: 'publication',
+    actorName: 'member',
+    actorVersion: 1,
+    sessionName: 'counter',
+    models: { counter: counterV1, selection: selectionV1 },
+  } as const;
+  const original = {
+    id: null,
+    nodeId: 'node_one',
+    nodeIndex: 1,
+    pushIndex: 1,
+    sessionId: 'sesn_one',
+    sessionIndex: 1,
+    kind: 'actor',
+    actorName: 'member',
+    actorVersion: 1,
+    sessionName: 'counter',
+    commandName: 'selectCounter',
+    contractVersion: 1,
+    payload: '{}',
+    stagingOutcome: { result: null, completedAt: '2026-10-26T01:00:00.000Z' },
+  } as const;
+  const selected = {
+    ...selection,
+    counterId: destination.id,
+    updatedAt: new Date(original.stagingOutcome.completedAt),
+  };
+
+  /*
+   * 1. Predict a move to an existing counter.
+   * 2. Remove that counter while the move is outstanding.
+   * 3. Restore it without submitting another original or rebuilding the projection.
+   */
+  function expectMoveReactivation<COMMAND>(
+    view: INodeOptimisticView<COMMAND>,
+    command: NoInfer<COMMAND>,
+    statements: string[],
+  ) {
+    // 1 — Observe only the incremental work after the initial projection.
+    view.rebuild([...seeded, destination, selection], []);
+    statements.length = 0;
+    expect(view.append(command)).toEqual({ upserted: [selected], deleted: [] });
+
+    // 2 — Only the move should roll back. The parent's deletion must still commit.
+    const deleted = [{ modelName: 'counter', id: destination.id }];
+    expect(view.reconcile([{ upserted: [], deleted }], new Set())).toEqual({
+      upserted: [selection],
+      deleted,
+    });
+
+    // 3 — The original moves the selection again at its original staging time.
+    const resumed = view.reconcile(
+      [{ upserted: [destination], deleted: [] }],
+      new Set(),
+    );
+    expect(resumed.deleted).toEqual([]);
+    expect(new Set(resumed.upserted)).toEqual(new Set([destination, selected]));
+    expect(
+      statements.some(query => /select.*counter.*where/i.test(query)),
+    ).toBe(true);
+    expect(statements.filter(query => !/where|insert/i.test(query))).toEqual(
+      [],
+    );
+  }
+
+  it.effect(
+    'Aggregate reactivates a move after its missing parent returns',
+    () =>
+      Effect.gen(function* () {
+        const selectCounter = makeAggregateContractRelease(
+          defineAggregateContract('selectCounter'),
+          {
+            version: 1,
+            payload: {},
+            operations: { move: selectionV1.operations.move },
+            program: Effect.fn('selectCounter')(function* (props) {
+              const { operations } = props;
+              yield* operations.move(move);
+            }),
+          },
+        );
+        const definition = makeAggregateSessionDefinition<ISystem>()({
+          ...bindings,
+          aggregateName: 'publication',
+          aggregateVersion: 1,
+          claimsSchema: Schema.Struct({ aggregateId: Schema.String }),
+          contracts: { selectCounter },
+        });
+        const statements: string[] = [];
+        const context = yield* Effect.context<never>();
+        const view = yield* Effect.promise(() =>
+          makeAggregateNodeOptimisticView({
+            sessionDefinition: definition,
+            openMemory: async () =>
+              observeResources(await openMemory(), statements),
+            runSync: Effect.runSyncWith(context),
+          }),
+        );
+        yield* Effect.addFinalizer(() => Effect.sync(() => view.close()));
+        expectMoveReactivation(
+          view,
+          {
+            ...original,
+            aggregateName: 'publication',
+            aggregateVersion: 1,
+            aggregateId: 'one',
+            claims: { aggregateId: 'one' },
+          },
+          statements,
+        );
+      }),
+  );
+  it.effect('Service reactivates a move after its missing parent returns', () =>
+    Effect.gen(function* () {
+      const selectCounter = makeServiceContractRelease(
+        defineServiceContract('selectCounter'),
+        {
+          version: 1,
+          payload: {},
+          operations: { move: selectionV1.operations.move },
+          program: Effect.fn('selectCounter')(function* (props) {
+            const { operations } = props;
+            yield* operations.move(move);
+          }),
+        },
+      );
+      const definition = makeServiceSessionDefinition({
+        ...bindings,
+        serviceName: 'publication',
+        serviceVersion: 1,
+        claimsSchema: Schema.Struct({}),
+        contracts: { selectCounter },
+      });
+      const statements: string[] = [];
+      const context = yield* Effect.context<never>();
+      const view = yield* Effect.promise(() =>
+        makeServiceNodeOptimisticView({
+          sessionDefinition: definition,
+          openMemory: async () =>
+            observeResources(await openMemory(), statements),
+          runSync: Effect.runSyncWith(context),
+        }),
+      );
+      yield* Effect.addFinalizer(() => Effect.sync(() => view.close()));
+      expectMoveReactivation(
+        view,
+        { ...original, serviceName: 'publication', claims: {} },
+        statements,
+      );
+    }),
   );
 });

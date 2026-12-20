@@ -72,8 +72,11 @@ identity, Standalone execution and Native lifetimes.
    optimistic projection. After retaining an original, the Node applies its
    prediction once. To reconcile a batch of finals, it undoes predictions in
    reverse order, applies new confirmed changes and replays unresolved originals
-   once in Node order. If this transaction fails, the Node rebuilds the projection
-   from committed resources and originals. Retained finals and progress stay intact.
+   once in Node order. If a move now refers to a missing parent, replay rolls
+   back that prediction at its savepoint. The deletion stays visible and the
+   original can replay when the parent returns. If the projection transaction
+   itself fails, the Node rebuilds from committed resources and originals.
+   Retained finals and progress stay intact.
 
    Each subscriber starts with a snapshot. Later deliveries carry net changes to
    touched rows, progress and evidence for that subscriber's requests. An exact

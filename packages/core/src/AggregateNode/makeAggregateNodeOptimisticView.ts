@@ -26,6 +26,7 @@ export function makeAggregateNodeOptimisticView(props: {
         definition: sessionDefinition,
         command,
         claims: command.claims,
+        checkDeferredReferences: true,
         aggregateId: command.aggregateId,
         stagedAt: new Date(command.stagingOutcome.completedAt),
       }),
