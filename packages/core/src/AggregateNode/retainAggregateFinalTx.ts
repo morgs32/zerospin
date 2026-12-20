@@ -42,16 +42,18 @@ export async function retainAggregateFinalTx(props: {
   applyDelta?: boolean;
   standalone?: boolean;
 }) {
-  const nodeTables = props.nodeTables ?? aggregateNodeTables;
-  const aggregateNodeMetadata = nodeTables.metadata;
-  const aggregateNodeCommands = nodeTables.commands;
   const {
+    nodeTables = aggregateNodeTables,
+    definition,
+    standalone,
     db,
     models,
     tables,
     applyDelta = true,
     command: inputCommand,
   } = props;
+  const aggregateNodeMetadata = nodeTables.metadata;
+  const aggregateNodeCommands = nodeTables.commands;
   const { pushIndex, ...command } = Schema.decodeUnknownSync(
     Schema.toType(AggregateExposedCommandSchema),
     { onExcessProperty: 'error' },
@@ -90,7 +92,7 @@ export async function retainAggregateFinalTx(props: {
   ) {
     throw makeZerospinError('node-outcome-conflict');
   }
-  const binding = row?.id === null && !props.standalone;
+  const binding = row?.id === null && !standalone;
   if (binding) {
     await bindNodeCommandIdTx({
       db,
@@ -105,8 +107,8 @@ export async function retainAggregateFinalTx(props: {
     readAggregateNodeCommand(
       binding ? { ...row, id: command.id } : row,
       metadata.nodeId,
-      props.definition,
-      props.standalone,
+      definition,
+      standalone,
     );
   if (original && original.id !== command.id) {
     throw makeZerospinError('node-outcome-conflict');

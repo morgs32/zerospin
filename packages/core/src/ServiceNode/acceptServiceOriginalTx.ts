@@ -1,12 +1,10 @@
-import {
-  makeNodeCommandInputConflictError,
-  makeZerospinError,
-} from '@zerospin/error';
+import { makeZerospinError } from '@zerospin/error';
 import { and, eq, isNotNull } from 'drizzle-orm';
 import type { SqliteRemoteDatabase } from 'drizzle-orm/sqlite-proxy';
-import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
+import type { IContractRelease } from '../contracts/types.ts';
+import { assertNodeCommandPayload } from '../Node/assertNodeCommandPayload.ts';
 import { assertSameNodeCommand } from '../Node/assertSameNodeCommand.ts';
 import { sessionKey } from '../Node/sessionKey.ts';
 
@@ -14,17 +12,11 @@ import { hasServiceNodeCheckpoint } from './hasServiceNodeCheckpoint.ts';
 import { readServiceNodeIndexes } from './readServiceNodeIndexes.ts';
 import { readServiceNodeMetadata } from './readServiceNodeMetadata.ts';
 import { readServiceNodeCommand } from './readServiceNodeRecord.ts';
-import { ServiceNodeCommandSchema } from './ServiceNodeCommandSchema.ts';
 import {
   serviceNodeTables,
   type IServiceNodeTables,
 } from './serviceNodeTables.ts';
 import type { IServiceNodeCommand, IServiceNodeDefinition } from './types.ts';
-
-const decodeOriginal = Schema.decodeUnknownOption(
-  Schema.toType(ServiceNodeCommandSchema),
-  { onExcessProperty: 'error' },
-);
 
 /*
  * Retain a session submission in ServiceNode before any execution reply.
@@ -37,16 +29,14 @@ export async function acceptServiceOriginalTx(props: {
   nodeTables?: IServiceNodeTables;
   definition: IServiceNodeDefinition;
   command: IServiceNodeCommand;
+  release: IContractRelease | undefined;
   blockedWork(): boolean;
   expectedNodeId?: string;
 }) {
   const nodeTables = props.nodeTables ?? serviceNodeTables;
   const serviceNodeCommands = nodeTables.commands;
-  const { db, definition, blockedWork, expectedNodeId, command } = props;
-
-  if (decodeOriginal(command)._tag === 'None') {
-    throw makeNodeCommandInputConflictError();
-  }
+  const { db, definition, blockedWork, expectedNodeId, command, release } =
+    props;
 
   // 1 — A tab can lose its reply after commit. Recover the same allocation
   // even when the Node has since stopped accepting new work.
@@ -105,6 +95,8 @@ export async function acceptServiceOriginalTx(props: {
   ) {
     throw makeZerospinError('node-command-contract-mismatch');
   }
+
+  assertNodeCommandPayload(release, command);
 
   // 3 — Finals also consume nodeIndex. Only originals advance pushIndex.
   const indexes = await readServiceNodeIndexes(db, nodeTables);

@@ -41,16 +41,17 @@ export async function retainServiceFinalTx(props: {
   command: IServiceExposedCommand;
   applyDelta?: boolean;
 }) {
-  const nodeTables = props.nodeTables ?? serviceNodeTables;
-  const serviceNodeMetadata = nodeTables.metadata;
-  const serviceNodeCommands = nodeTables.commands;
   const {
+    nodeTables = serviceNodeTables,
+    definition,
     db,
     models,
     tables,
     applyDelta = true,
     command: inputCommand,
   } = props;
+  const serviceNodeMetadata = nodeTables.metadata;
+  const serviceNodeCommands = nodeTables.commands;
   const { pushIndex, ...command } = Schema.decodeUnknownSync(
     Schema.toType(ServiceExposedCommandSchema),
     { onExcessProperty: 'error' },
@@ -104,7 +105,7 @@ export async function retainServiceFinalTx(props: {
     readServiceNodeCommand(
       binding ? { ...row, id: command.id } : row,
       metadata.nodeId,
-      props.definition,
+      definition,
     );
   if (original && original.id !== command.id) {
     throw makeZerospinError('node-outcome-conflict');

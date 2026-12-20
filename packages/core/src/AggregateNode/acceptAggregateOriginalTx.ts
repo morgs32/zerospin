@@ -1,16 +1,13 @@
-import {
-  makeNodeCommandInputConflictError,
-  makeZerospinError,
-} from '@zerospin/error';
+import { makeZerospinError } from '@zerospin/error';
 import { and, eq, isNotNull } from 'drizzle-orm';
 import type { SqliteRemoteDatabase } from 'drizzle-orm/sqlite-proxy';
-import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
+import type { IContractRelease } from '../contracts/types.ts';
+import { assertNodeCommandPayload } from '../Node/assertNodeCommandPayload.ts';
 import { assertSameNodeCommand } from '../Node/assertSameNodeCommand.ts';
 import { sessionKey } from '../Node/sessionKey.ts';
 
-import { AggregateNodeCommandSchema } from './AggregateNodeCommandSchema.ts';
 import {
   aggregateNodeTables,
   type IAggregateNodeTables,
@@ -24,11 +21,6 @@ import type {
   IAggregateNodeDefinition,
 } from './types.ts';
 
-const decodeOriginal = Schema.decodeUnknownOption(
-  Schema.toType(AggregateNodeCommandSchema),
-  { onExcessProperty: 'error' },
-);
-
 /*
  * Retain a session submission in AggregateNode before any execution reply.
  * 1. Recover an exact retry on the same producer.
@@ -40,6 +32,7 @@ export async function acceptAggregateOriginalTx(props: {
   nodeTables?: IAggregateNodeTables;
   definition: IAggregateNodeDefinition;
   command: IAggregateNodeCommand;
+  release: IContractRelease | undefined;
   blockedWork(): boolean;
   expectedNodeId?: string;
   standalone?: {
@@ -49,12 +42,15 @@ export async function acceptAggregateOriginalTx(props: {
 }) {
   const nodeTables = props.nodeTables ?? aggregateNodeTables;
   const aggregateNodeCommands = nodeTables.commands;
-  const { db, definition, blockedWork, expectedNodeId, standalone, command } =
-    props;
-
-  if (decodeOriginal(command)._tag === 'None') {
-    throw makeNodeCommandInputConflictError();
-  }
+  const {
+    db,
+    definition,
+    blockedWork,
+    expectedNodeId,
+    standalone,
+    command,
+    release,
+  } = props;
 
   // 1 — A tab can lose its reply after commit. Recover the same allocation
   // even when the Node has since stopped accepting new work.
@@ -105,6 +101,8 @@ export async function acceptAggregateOriginalTx(props: {
   }
   await standalone?.validate(command);
   assertAggregateOriginalBinding(command, definition, standalone !== undefined);
+
+  assertNodeCommandPayload(release, command);
 
   // 3 — Finals also consume nodeIndex. Only originals advance pushIndex.
   const indexes = await readAggregateNodeIndexes(db, nodeTables);

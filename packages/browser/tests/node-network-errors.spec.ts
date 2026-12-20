@@ -427,7 +427,7 @@ describe('Node network errors', () => {
         connectionState: (value: string) => {
           synchronization = value;
         },
-        synchronizationProgress: vi.fn(async () => snapshot),
+        synchronizationProgress: async () => snapshot,
         nextPush: async () =>
           snapshot.metadata.admittedThroughPushIndex < 2
             ? command

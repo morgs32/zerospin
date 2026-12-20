@@ -89,6 +89,11 @@ function observeResources(client: ISqliteClient, statements: string[]) {
 }
 
 describe('SQLite Node publication', () => {
+  /*
+   * 1. Accept during snapshot delivery, then retry without a new allocation.
+   * 2. Reconcile a private final and a shared change in one transaction.
+   * 3. Join a selected final on a later admission and check a fresh projection.
+   */
   it.effect(
     'Aggregate publishes one prediction per allocation and joins a late admission to its final',
     () =>
@@ -98,7 +103,7 @@ describe('SQLite Node publication', () => {
           defineAggregateContract('increment'),
           {
             version: 1,
-            payload: {},
+            payload: { step: primitives.integer() },
             result: Schema.Number,
             models: {
               counter: {
@@ -107,10 +112,8 @@ describe('SQLite Node publication', () => {
               },
             },
             operations: { update: counterV1.operations.update },
-            program: Effect.fn('AggregateIncrement.program')(function* ({
-              db,
-              operations,
-            }) {
+            program: Effect.fn('AggregateIncrement.program')(function* (props) {
+              const { db, operations, payload } = props;
               evaluations++;
               const row = yield* db.findFirst(counterV1, {
                 where: { id: { eq: 'cnt_shared' } },
@@ -120,9 +123,9 @@ describe('SQLite Node publication', () => {
               }
               yield* operations.update({
                 resourceId: row.id,
-                attributes: { amount: row.amount + 1 },
+                attributes: { amount: row.amount + payload.step },
               });
-              return row.amount + 1;
+              return row.amount + payload.step;
             }),
           },
         );
@@ -193,7 +196,7 @@ describe('SQLite Node publication', () => {
           sessionIndex: 1,
           commandName: 'increment',
           contractVersion: 1,
-          payload: '{}',
+          payload: '{"step":1}',
           kind: 'actor' as const,
           aggregateName: definition.aggregateName,
           aggregateVersion: definition.aggregateVersion,
@@ -217,24 +220,35 @@ describe('SQLite Node publication', () => {
         };
 
         yield* Effect.promise(async () => {
+          // 1 — Reject a malformed payload before the first snapshot can run replay.
+          await expect(
+            node.accept({ ...commandA, payload: '{' }),
+          ).rejects.toMatchObject({ code: 'decode-command-payload-failed' });
+          await expect(
+            node.accept({ ...commandA, payload: '{}' }),
+          ).rejects.toMatchObject({ code: 'decode-command-payload-failed' });
           const allocation = Promise.withResolvers<IAggregateNodeDelivery>();
           const retry = Promise.withResolvers<IAggregateNodeDelivery>();
-          let first = true;
+          const resolved = Promise.withResolvers<IAggregateNodeDelivery>();
+          const late = Promise.withResolvers<IAggregateNodeDelivery>();
           await node.subscribe({
             sessionId: commandA.sessionId,
-            requests: () => [commandA],
+            requests: () => [commandA, commandB],
             async view(delivery) {
               if (delivery._tag === 'Snapshot' && delivery.nodeIndex === 0) {
                 expect(delivery.commandCoverage).toMatchObject([
                   { nodeId: null },
+                  { nodeId: null },
                 ]);
                 expect((await node.snapshot()).nodeIndex).toBe(0);
                 await node.accept(commandA);
-              } else if (first) {
-                first = false;
-                allocation.resolve(delivery);
-              } else {
-                retry.resolve(delivery);
+              } else if (delivery._tag === 'Delta') {
+                if (delivery.afterNodeIndex === 0) allocation.resolve(delivery);
+                if (delivery.afterNodeIndex === 1 && delivery.nodeIndex === 1) {
+                  retry.resolve(delivery);
+                }
+                if (delivery.nodeIndex === 4) resolved.resolve(delivery);
+                if (delivery.afterNodeIndex === 5) late.resolve(delivery);
               }
             },
           });
@@ -266,15 +280,8 @@ describe('SQLite Node publication', () => {
           await expect(
             node.accept({ ...commandB, claims: { aggregateId: 'another' } }),
           ).rejects.toMatchObject({ code: 'node-command-identity-mismatch' });
-          const resolved = Promise.withResolvers<IAggregateNodeDelivery>();
+          // 2 — The other subscriber sees the same row change without the resolution.
           const other = Promise.withResolvers<IAggregateNodeDelivery>();
-          await node.subscribe({
-            sessionId: commandA.sessionId,
-            requests: () => [commandA, commandB],
-            async view(delivery) {
-              if (delivery.nodeIndex === 4) resolved.resolve(delivery);
-            },
-          });
           await node.subscribe({
             sessionId: 'sesn_other',
             requests: () => [],
@@ -352,28 +359,63 @@ describe('SQLite Node publication', () => {
             failure: null,
             delta: { upserted: [], deleted: [] },
           } as const;
-          // A selected final can precede the association between the admitted command and this producer.
+          // 3 — The admission ID can match a selected final at the same Node position.
           await node.receiveCommand(finalB);
           await node.admitted({
             pushIndex: 2,
             admission: { _tag: 'Admitted', id: finalB.id },
           });
+          expect(await late.promise).toMatchObject({
+            _tag: 'Delta',
+            afterNodeIndex: 5,
+            nodeIndex: 5,
+            outcomeIndex: 2,
+            commandCoverage: [{ pushIndex: 2, resolution: { id: finalB.id } }],
+            delta: { upserted: [{ amount: 20 }], deleted: [] },
+          });
           expect(statements.some(query => /insert/i.test(query))).toBe(true);
           expect(
             statements.filter(query => !/where|insert/i.test(query)),
           ).toEqual([]);
-          const current = await node.snapshot({ pendingCommands: [commandB] });
-          expect(current).toMatchObject({
-            nodeIndex: 5,
-            outcomeIndex: 2,
-            commandCoverage: [{ resolution: { id: finalB.id } }],
+          const commandC = { ...commandB, sessionIndex: 3 };
+          await node.accept(commandC);
+          const current = await node.snapshot({
+            pendingCommands: [commandB, commandC],
           });
-          expect(
-            current.resources.find(row => row.id === 'cnt_shared')?.amount,
-          ).toBe(20);
+          await node.close();
+          const reopened = new AggregateNode(
+            node.db,
+            node.definition,
+            await makeAggregateNodeOptimisticView({
+              sessionDefinition: definition,
+              openMemory,
+              runSync: Effect.runSyncWith(context),
+            }),
+            definition,
+          );
+          try {
+            await reopened.initialize(false);
+            const fresh = await reopened.snapshot({
+              pendingCommands: [commandB, commandC],
+            });
+            expect(new Set(fresh.resources)).toEqual(
+              new Set(current.resources),
+            );
+            expect({ ...fresh, resources: [] }).toEqual({
+              ...current,
+              resources: [],
+            });
+          } finally {
+            await reopened.close();
+          }
         });
       }),
   );
+  /*
+   * 1. Stage two predictions and recover the second allocation on retry.
+   * 2. Resolve a private final and then a historical final.
+   * 3. Interrupt replay and compare the recovered projection with durable state.
+   */
   it.effect(
     'Service replays once per batch, ignores historical writes and recovers a failed projection',
     () =>
@@ -393,10 +435,8 @@ describe('SQLite Node publication', () => {
               },
             },
             operations: { update: counterV1.operations.update },
-            program: Effect.fn('ServiceIncrement.program')(function* ({
-              db,
-              operations,
-            }) {
+            program: Effect.fn('ServiceIncrement.program')(function* (props) {
+              const { db, operations } = props;
               evaluations++;
               if (failReplay) {
                 failReplay = false;
@@ -504,8 +544,13 @@ describe('SQLite Node publication', () => {
         };
 
         yield* Effect.promise(async () => {
+          // 1 — Both subscribers share the same prediction and replay work.
+          await expect(
+            node.accept({ ...commandA, payload: '{"extra":1}' }),
+          ).rejects.toMatchObject({ code: 'decode-command-payload-failed' });
           const resolved = Promise.withResolvers<IServiceNodeDelivery>();
           const late = Promise.withResolvers<IServiceNodeDelivery>();
+          const retry = Promise.withResolvers<IServiceNodeDelivery>();
           const recovered = Promise.withResolvers<IServiceNodeDelivery>();
           const other = Promise.withResolvers<IServiceNodeDelivery>();
           await node.subscribe({
@@ -524,6 +569,13 @@ describe('SQLite Node publication', () => {
                 await node.accept(commandA);
               }
               if (delivery.nodeIndex === 4) resolved.resolve(delivery);
+              if (
+                delivery._tag === 'Delta' &&
+                delivery.afterNodeIndex === 2 &&
+                delivery.nodeIndex === 2
+              ) {
+                retry.resolve(delivery);
+              }
               if (delivery.nodeIndex === 5) late.resolve(delivery);
               if (delivery.nodeIndex === 7) recovered.resolve(delivery);
             },
@@ -531,7 +583,12 @@ describe('SQLite Node publication', () => {
           statements.length = 0;
           const retainedB = await node.accept(commandB);
           expect(await node.accept(commandB)).toEqual(retainedB);
+          expect(await retry.promise).toMatchObject({
+            delta: { upserted: [], deleted: [] },
+            commandCoverage: [{ ...retainedB, resolution: null }],
+          });
           expect(evaluations).toBe(2);
+          // 2 — Neither the empty final nor the historical final may restore an old row.
           await node.receiveCommand(
             {
               pushIndex: 1,
@@ -617,21 +674,26 @@ describe('SQLite Node publication', () => {
             statements.filter(query => !/where|insert/i.test(query)),
           ).toEqual([]);
           const commandC = { ...commandB, sessionIndex: 3 };
+          // 3 — A projection fault must leave the durable history available to replay.
           const allocationC = await node.accept(commandC);
+          let storageRepairs = 0;
+          node.setConnectedRecoveryHandler(() => {
+            storageRepairs++;
+            return true;
+          });
           failReplay = true;
-          await expect(
-            node.receiveCommand({
-              id: 'cmd_interrupted',
-              commandName: 'foreignChange',
-              serviceIndex: 5,
-              dispositionChainHash: '5'.repeat(64),
-              failure: null,
-              delta: {
-                upserted: [{ ...baselineResource, amount: 40 }],
-                deleted: [],
-              },
-            }),
-          ).rejects.toMatchObject({ code: 'node-optimistic-view-failed' });
+          await node.receiveCommand({
+            id: 'cmd_interrupted',
+            commandName: 'foreignChange',
+            serviceIndex: 5,
+            dispositionChainHash: '5'.repeat(64),
+            failure: null,
+            delta: {
+              upserted: [{ ...baselineResource, amount: 40 }],
+              deleted: [],
+            },
+          });
+          expect(storageRepairs).toBe(0);
           const durable = await node.snapshot({
             authoritative: true,
             pendingCommands: [commandB, commandC],
@@ -654,10 +716,21 @@ describe('SQLite Node publication', () => {
           if (replacement._tag !== 'Snapshot') {
             throw new Error('Expected projection recovery');
           }
-          expect(
-            replacement.resources.find(row => row.id === 'cnt_shared')?.amount,
-          ).toBe(41);
+          expect(new Set(replacement.resources)).toEqual(
+            new Set(
+              durable.resources.map(row =>
+                row.id === 'cnt_shared'
+                  ? {
+                      ...row,
+                      amount: 41,
+                      updatedAt: new Date(commandC.stagingOutcome.completedAt),
+                    }
+                  : row,
+              ),
+            ),
+          );
           expect(node.status().blockedWork).toBe(false);
+          expect(evaluations).toBe(6);
         });
       }),
   );

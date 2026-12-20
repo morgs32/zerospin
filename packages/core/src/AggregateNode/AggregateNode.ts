@@ -1,5 +1,6 @@
 import {
   makeZerospinError,
+  mapParseError,
   type IZerospinErrorJson,
   type PublicFailureSchema,
 } from '@zerospin/error';
@@ -56,7 +57,10 @@ import { coreAbbreviations } from '../utils/coreAbbreviations.ts';
 import { NanoIdFactory } from '../utils/NanoIdFactory.ts';
 
 import { acceptAggregateOriginalTx } from './acceptAggregateOriginalTx.ts';
-import type { AggregateNodeCommandCoverageSchema } from './AggregateNodeCommandSchema.ts';
+import {
+  AggregateNodeCommandSchema,
+  type AggregateNodeCommandCoverageSchema,
+} from './AggregateNodeCommandSchema.ts';
 import { aggregateNodeDatabase } from './aggregateNodeDatabase.ts';
 import {
   aggregateNodeTables,
@@ -163,7 +167,7 @@ export class AggregateNode {
       identity: this.definition.identity,
       state: () => this.status(),
       subscriptions: this.subscriptions,
-      deferRecovery: cause => this.deferConnectedRecovery(cause),
+      recover: () => this.gate.transaction(() => this.readSnapshot()),
     });
   }
 
@@ -513,7 +517,7 @@ export class AggregateNode {
         commandCoverage,
       };
     } catch (error) {
-      this.deferConnectedRecovery(error);
+      if (error !== this.publisher.failure) this.deferConnectedRecovery(error);
       throw error;
     }
   }
@@ -657,15 +661,9 @@ export class AggregateNode {
       };
     },
   ) {
-    const { metadata, nodeIndex } = progress;
+    const { metadata } = progress;
     const view = this.optimisticView;
-    if (
-      !('predict' in view) &&
-      this.publisher.progress?.nodeIndex === nodeIndex &&
-      this.publisher.progress.metadata.nodeId === metadata.nodeId &&
-      this.publisher.progress.metadata.dispositionChainHash ===
-        metadata.dispositionChainHash
-    ) {
+    if (!('predict' in view) && this.publisher.covers(progress)) {
       return this.publisher.capture(progress, () => view.snapshot());
     }
     const unresolved = await this.db
@@ -726,11 +724,20 @@ export class AggregateNode {
   }
 
   async accept(
-    command: IAggregateNodeCommand,
+    input: IAggregateNodeCommand,
     expectedNodeId?: string,
     assertCurrent: () => void = () => {},
   ): Promise<INodeRetention> {
     if (this.resetInProgress) throw makeZerospinError('node-staging-blocked');
+    const command = Schema.decodeUnknownEffect(
+      Schema.toType(AggregateNodeCommandSchema),
+    )(input, { onExcessProperty: 'error' }).pipe(
+      mapParseError({
+        code: 'node-command-input-conflict',
+        prefix: 'Invalid AggregateNode original',
+      }),
+      Effect.runSync,
+    );
     const generation = this.mutationGeneration;
     return this.gate.run(async () => {
       const { original, appended } = await this.gate.transaction(async () => {
@@ -743,6 +750,7 @@ export class AggregateNode {
           db: this.db,
           definition: this.definition,
           command,
+          release: this.sessionDefinition.contracts[command.commandName],
           blockedWork: () => this.status().blockedWork,
           ...(expectedNodeId === undefined ? {} : { expectedNodeId }),
           ...(this.standalone === undefined
@@ -761,7 +769,7 @@ export class AggregateNode {
               this.publisher.progress.metadata,
               this.publisher.progress.nodeIndex,
             );
-        this.publisher.retained(view, { original, resolution }, appended);
+        await this.publisher.retained(view, { original, resolution }, appended);
       }
       return { sessionId, sessionIndex, nodeId, nodeIndex, pushIndex };
     });
@@ -816,12 +824,7 @@ export class AggregateNode {
         }
         await this.db.update(this.nodeTables.metadata).set({ pushPaused });
       });
-      if (this.publisher.progress) {
-        this.publisher.publish({
-          ...this.publisher.progress,
-          metadata: { ...this.publisher.progress.metadata, pushPaused },
-        });
-      }
+      this.publisher.setPushPaused(pushPaused);
     });
   }
 
@@ -944,22 +947,8 @@ export class AggregateNode {
         return { metadata, matched, outcomeIndex };
       });
       const view = this.optimisticView;
-      if (!admission || !this.publisher.progress || 'predict' in view) return;
-      const { metadata, matched, outcomeIndex } = admission;
-      const progress = {
-        ...this.publisher.progress,
-        metadata,
-        outcomeIndex: outcomeIndex ?? this.publisher.progress.outcomeIndex,
-      };
-      // An admission ID can join an earlier selected final without appending another Node position.
-      if (matched) {
-        this.publisher.reconcile(view, {
-          progress,
-          deltas: [],
-          evidence: [matched],
-        });
-      } else {
-        this.publisher.publish(progress);
+      if (admission && !('predict' in view)) {
+        await this.publisher.admitted(view, admission);
       }
     });
   }
@@ -1019,7 +1008,7 @@ export class AggregateNode {
         });
       const view = this.optimisticView;
       if (!batch || 'predict' in view) return;
-      this.publisher.reconcile(view, batch);
+      await this.publisher.reconcile(view, batch);
     });
   }
 

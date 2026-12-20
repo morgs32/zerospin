@@ -45,7 +45,11 @@ function makeHold() {
   };
 }
 
-/** Exercise the common public lifecycle on each real family Node. */
+/*
+ * 1. Detach a subscriber while a pause update is in flight.
+ * 2. Reset its replacement during delivery and resume with a new generation.
+ * 3. Close while the next callback is still running.
+ */
 function verifyDisposalFences(
   node: AggregateNode | ServiceNode,
   readStorage: () => Promise<unknown>,
@@ -63,6 +67,7 @@ function verifyDisposalFences(
       }),
     );
     yield* Effect.promise(async () => {
+      // 1 — The pending pause update must release the SQL gate.
       const oldViews: (IAggregateNodeDelivery | IServiceNodeDelivery)[] = [];
       const { detach } = await node.subscribe({
         sessionId: 'sesn_previous',
@@ -82,7 +87,6 @@ function verifyDisposalFences(
       expect(oldViews).toHaveLength(1);
       await node.setPushPaused(true);
       await pauseHold.entered.promise;
-      // A pending pause update neither owns the SQL gate nor delays replacement.
       await node.setPushPaused(false);
       detach();
       const replacementViews: (
@@ -101,9 +105,9 @@ function verifyDisposalFences(
           resetCount += 1;
         },
         view: async (
-          snapshot: IAggregateNodeDelivery | IServiceNodeDelivery,
+          delivery: IAggregateNodeDelivery | IServiceNodeDelivery,
         ) => {
-          replacementViews.push(snapshot);
+          replacementViews.push(delivery);
           const hold = nextViewHold;
           nextViewHold = undefined;
           if (hold !== undefined) {
@@ -112,7 +116,7 @@ function verifyDisposalFences(
             hold.completed = true;
             hold.finished.resolve();
           } else if (resetCount > 0) {
-            resetDelivered.resolve(snapshot);
+            resetDelivered.resolve(delivery);
           }
         },
       });
@@ -122,7 +126,7 @@ function verifyDisposalFences(
       pauseHold.release.resolve();
       await pauseHold.finished.promise;
 
-      // Reset retires the old delivery epoch without waiting for its callback to finish.
+      // 2 — Reset retires the old delivery epoch without waiting for its callback to finish.
       nextViewHold = resetViewHold;
       await node.setPushPaused(true);
       await resetViewHold.entered.promise;
@@ -144,7 +148,7 @@ function verifyDisposalFences(
       resetViewHold.release.resolve();
       await resetViewHold.finished.promise;
 
-      // Close joins local tasks but does not wait for an already-invoked remote view.
+      // 3 — Close joins local tasks but does not wait for an already-invoked remote view.
       nextViewHold = closeViewHold;
       await node.setPushPaused(true);
       await closeViewHold.entered.promise;

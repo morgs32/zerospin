@@ -1,5 +1,6 @@
 import { eq, sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
+import { mapValues } from 'es-toolkit';
 
 import type { IActorDelta } from '../aggregateSession/types.ts';
 import { makeResourceDbConfig } from '../drizzle/make/makeDbConfig/makeDbConfig.ts';
@@ -64,10 +65,11 @@ export async function makeNodeOptimisticView<
     const db = makeSqliteDrizzle(client, config);
     runSync(provisionDb({ db, definition: config.definition }));
     let predictions: IPrediction<COMMAND>[] = [];
-    const replayAll = Effect.fn('replayNodeOriginals')(function* (
-      tx: ITx,
-      commands: readonly COMMAND[],
-    ) {
+    const replayAll = Effect.fn('replayNodeOriginals')(function* (props: {
+      tx: ITx;
+      commands: readonly COMMAND[];
+    }) {
+      const { tx, commands } = props;
       const replayed: IPrediction<COMMAND>[] = [];
       for (const command of commands) {
         replayed.push({ command, inverses: yield* replay(tx, command) });
@@ -85,7 +87,7 @@ export async function makeNodeOptimisticView<
         delta: { upserted: resources, deleted: [] },
         replace: true,
       });
-      return yield* replayAll(tx, commands);
+      return yield* replayAll({ tx, commands });
     });
     const append = makeTx('appendNodePrediction')(function* (
       tx: ITx,
@@ -93,7 +95,7 @@ export async function makeNodeOptimisticView<
     ) {
       tx.run(sql`PRAGMA defer_foreign_keys = ON`);
       const inverses = yield* replay(tx, command);
-      const delta = yield* netChanges(tx, models);
+      const delta = yield* netChanges({ tx, models });
       return { prediction: { command, inverses }, delta };
     });
     // Capture visible rows before undo. Replay can also touch rows that none of the old predictions reached.
@@ -131,8 +133,8 @@ export async function makeNodeOptimisticView<
       const remaining = predictions
         .filter(({ command }) => !resolved.has(command.pushIndex))
         .map(({ command }) => command);
-      const replayed = yield* replayAll(tx, remaining);
-      const delta = yield* netChanges(tx, models, prior);
+      const replayed = yield* replayAll({ tx, commands: remaining });
+      const delta = yield* netChanges({ tx, models, prior });
       return { replayed, delta };
     });
     let closed = false;
@@ -142,11 +144,11 @@ export async function makeNodeOptimisticView<
       },
       snapshot() {
         const resources: IEncodedResourceShape[] = [];
-        for (const model of Object.values(models)) {
+        mapValues(models, model => {
           for (const row of db.select().from(model.drizzleSchema).all()) {
             resources.push(makeResourceFromEncodedRow(row, model));
           }
-        }
+        });
         return resources;
       },
       append(command) {
@@ -173,7 +175,8 @@ export async function makeNodeOptimisticView<
   }
 }
 
-function readRow(tx: ITx, models: IAnyModels, { modelName, id }: IRef) {
+function readRow(tx: ITx, models: IAnyModels, ref: IRef) {
+  const { modelName, id } = ref;
   const model = models[modelName]!;
   const table = model.drizzleSchema;
   const row = tx.select().from(table).where(eq(table.id, id)).get();
@@ -182,11 +185,13 @@ function readRow(tx: ITx, models: IAnyModels, { modelName, id }: IRef) {
 
 const rowKey = (ref: IRef) => JSON.stringify([ref.modelName, ref.id]);
 
-const netChanges = Effect.fn('nodePredictionChanges')(function* (
-  tx: ITx,
-  models: IAnyModels,
-  prior: IPreviousRows = new Map(),
-) {
+const netChanges = Effect.fn('nodePredictionChanges')(function* (props: {
+  tx: ITx;
+  models: IAnyModels;
+  prior?: IPreviousRows;
+}) {
+  const { tx, models } = props;
+  const prior: IPreviousRows = props.prior ?? new Map();
   // Savepoints merge only successful operation writes. The first write supplies
   // the preimage for rows touched exclusively by newly evaluated predictions.
   for (const [modelName, changes] of rowChanges(tx)!) {

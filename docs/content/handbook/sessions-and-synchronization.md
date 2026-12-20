@@ -68,12 +68,17 @@ identity, Standalone execution and Native lifetimes.
    progress in one transaction. A historical final can resolve a missing push
    without reapplying old changes. An empty delta can still resolve a command.
    A null `failure` by itself proves neither resolution nor canonical success.
-5. **Refresh attached sessions.** The Node rebuilds one optimistic graph from
-   confirmed resources and uncovered originals in Node order. Each subscriber
-   gets a complete view with evidence for its own requests. A slow tab can skip
-   intermediate views without losing unresolved interests. Other tabs see the
-   shared prediction through resources without importing another session's
-   command rows.
+5. **Refresh attached sessions.** `AggregateNode` and `ServiceNode` each keep one
+   optimistic projection. After retaining an original, the Node applies its
+   prediction once. To reconcile a batch of finals, it undoes predictions in
+   reverse order, applies new confirmed changes and replays unresolved originals
+   once in Node order. If this transaction fails, the Node rebuilds the projection
+   from committed resources and originals. Retained finals and progress stay intact.
+
+   Each subscriber starts with a snapshot. Later deliveries carry net changes to
+   touched rows, progress and evidence for that subscriber's requests. An exact
+   retry can supply allocation evidence without advancing `nodeIndex`. A slow tab
+   can receive combined changes or a fresh snapshot while other tabs keep moving.
 
 Closing the page immediately after staging can still lose work. A later session
 can deliver a saved journal entry through normal Node retention using the
