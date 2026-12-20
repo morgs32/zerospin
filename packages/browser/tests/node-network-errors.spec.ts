@@ -2,10 +2,7 @@ import { describe, expect, expectTypeOf, it } from '@effect/vitest';
 import { aggregateNodeNetwork } from '@zerospin/browser/AggregateNode/aggregateNodeNetwork';
 import { AggregateNodeSynchronization } from '@zerospin/browser/AggregateNode/AggregateNodeSynchronization';
 import { makeAggregateNodeDefinition } from '@zerospin/browser/AggregateNode/makeAggregateNodeDefinition';
-import {
-  makeAggregateTabJournal,
-  readAggregateTabJournal,
-} from '@zerospin/browser/AggregateNode/recoverAggregateTabJournal';
+import { makeAggregateTabJournal } from '@zerospin/browser/AggregateNode/recoverAggregateTabJournal';
 import { acquireWorkerPort } from '@zerospin/browser/Node/acquireWorkerPort';
 import { isNodeAdmissionBackpressure } from '@zerospin/browser/Node/isNodeAdmissionBackpressure';
 import { isNodeAdmissionRejected } from '@zerospin/browser/Node/isNodeAdmissionRejected';
@@ -30,6 +27,7 @@ import { waitForDevelopmentSystem } from '@zerospin/browser/Node/waitForDevelopm
 import { makeOutboxSubscriber } from '@zerospin/browser/outbox/makeOutboxSubscriber';
 import { makeConnectedServiceConnection } from '@zerospin/browser/ServiceNode/makeConnectedServiceConnection';
 import { makeServiceNodeDefinition } from '@zerospin/browser/ServiceNode/makeServiceNodeDefinition';
+import type { IServiceTabJournal } from '@zerospin/browser/ServiceNode/recoverServiceTabJournal';
 import { serviceNodeNetwork } from '@zerospin/browser/ServiceNode/serviceNodeNetwork';
 import { ServiceNodeSynchronization } from '@zerospin/browser/ServiceNode/ServiceNodeSynchronization';
 import type { IServiceReplica } from '@zerospin/browser/sessionReplica/replicaConnection';
@@ -753,7 +751,7 @@ describe('Node network errors', () => {
           yield* recovery.drain;
           expect(sent).toEqual([1, 2]);
           expect(journal.read()).toHaveLength(2);
-          expect(recovery.pendingCommands()).toHaveLength(2);
+          expect(recovery.prepareSubscriptionCommands()).toHaveLength(2);
 
           // 2 — Node positions are shared across all originating Sessions.
           const allocation = {
@@ -800,7 +798,7 @@ describe('Node network errors', () => {
           expect(journal.read().map(command => command.sessionIndex)).toEqual([
             2,
           ]);
-          expect(recovery.pendingCommands()).toMatchObject([
+          expect(recovery.prepareSubscriptionCommands()).toMatchObject([
             { nodeIndex: 1 },
             { nodeIndex: null },
           ]);
@@ -814,14 +812,14 @@ describe('Node network errors', () => {
           yield* recovery.drain;
           yield* recovery.drain;
           expect(sent).toEqual([1, 2, 3]);
-          expect(recovery.pendingCommands()[1]).toEqual(second);
+          expect(recovery.prepareSubscriptionCommands()[1]).toEqual(second);
           expect(journal.read()).toHaveLength(2);
         } finally {
           vi.unstubAllGlobals();
         }
       }),
   );
-  it('delivers current journal originals and fences a replaced producer', async () => {
+  it('pins journal pages to the verified user and fences a replaced producer', async () => {
     const request = {
       apiUrl: 'https://history.example',
       publishableKey: 'pk_history',
@@ -836,7 +834,7 @@ describe('Node network errors', () => {
         contracts: {},
       },
     };
-    const claims = { aggregateId: 'mailbox' };
+    const claims = { aggregateId: 'mailbox', userId: 'reader' };
     const binding = await makeAggregateNodeDefinition(
       request,
       claims,
@@ -877,46 +875,41 @@ describe('Node network errors', () => {
       removeItem: (name: string) => entries.delete(name),
     });
     const journal = makeAggregateTabJournal({
+      userId: claims.userId,
       storageGeneration: 0,
       request,
       aggregateId: claims.aggregateId,
-      boundClaims: claims,
+      boundClaims: undefined,
       isCurrent: () => true,
     });
     try {
-      const visit = vi.fn(async () => {});
-      await readAggregateTabJournal(
-        journal,
-        binding.identity,
-        'node_original',
-        new AbortController().signal,
-        visit,
-      );
-      expect(visit).toHaveBeenCalledWith([JSON.parse(saved)]);
+      const read = { claims, nodeId: 'node_original', offset: 0 };
+      await expect(
+        journal.reader.read({
+          ...read,
+          claims: { ...claims, userId: 'other' },
+        }),
+      ).rejects.toMatchObject({
+        code: 'node-authentication-identity-mismatch',
+      });
+      expect(await journal.reader.read(read)).toEqual({
+        commands: [JSON.parse(saved)],
+        done: true,
+      });
+      entries.set(key, '{');
+      expect(journal.snapshot().commands).toEqual([JSON.parse(saved)]);
       expect(
-        await journal.read({ claims, nodeId: 'node_successor', offset: 0 }),
+        await journal.reader.read({ ...read, nodeId: 'node_successor' }),
       ).toEqual({ commands: [], done: true });
-      await expect(
-        journal.read({ claims, nodeId: 'node_original', offset: 0 }),
-      ).rejects.toThrow();
-      await expect(
-        journal.acknowledge([
-          {
-            nodeId: 'node_original',
-            nodeIndex: 1,
-            pushIndex: 1,
-            sessionId: 'sesn_writer',
-            sessionIndex: 2,
-          },
-        ]),
-      ).rejects.toThrow();
-      expect(entries.get(key)).toBe(saved);
+      await expect(journal.reader.read(read)).rejects.toThrow();
+      expect(journal.snapshot().nodeId).toBe('node_successor');
+      expect(entries.get(malformedKey)).toBe('{');
     } finally {
-      journal[Symbol.dispose]();
+      journal.reader[Symbol.dispose]();
       vi.unstubAllGlobals();
     }
   });
-  it('snapshots staged journals before acknowledgements and tolerates failed key deletion', () => {
+  it('snapshots staged originals and tolerates failed key deletion', () => {
     const entries = new Map<string, string>();
     const storage = {
       get length() {
@@ -1865,7 +1858,17 @@ describe('SharedWorker connection diagnostics', () => {
                     };
                   }
 
-                  attach() {
+                  async attach(
+                    _attachment: unknown,
+                    _admission: unknown,
+                    _recovery: unknown,
+                    journal: RpcStub<IServiceTabJournal>,
+                  ) {
+                    await journal.read({
+                      claims: snapshot.identity.claims,
+                      nodeId: snapshot.metadata.nodeId,
+                      offset: 0,
+                    });
                     return new RpcStub(new NodeApi());
                   }
                 }

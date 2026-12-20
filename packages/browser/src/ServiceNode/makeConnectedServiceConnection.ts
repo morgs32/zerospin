@@ -35,10 +35,7 @@ import { makeServiceSharedWorkerName } from '../sharedWorkerNames.ts';
 import { sharedWorkerVersion } from '../sharedWorkerVersion.ts';
 
 import { makeServiceNodeDefinition } from './makeServiceNodeDefinition.ts';
-import {
-  makeServiceNodeUpgradeJournal,
-  type IServiceNodeUpgradeJournal,
-} from './recoverServiceTabJournal.ts';
+import { makeServiceTabJournal } from './recoverServiceTabJournal.ts';
 import type {
   IServiceBrowserSessionApi,
   IServiceBrowserSink,
@@ -104,7 +101,6 @@ export function makeConnectedServiceConnection(props: {
   let recoveryCallback: RpcStub<
     (error: IZerospinErrorJson) => Promise<void>
   > | null = null;
-  let journalBootstrap: RpcStub<IServiceNodeUpgradeJournal> | null = null;
   let attachmentAvailable = false;
   let api: RpcStub<ServiceSharedWorkerApi> | null = null;
   let node: RpcStub<IServiceBrowserSessionApi> | null = null;
@@ -136,8 +132,6 @@ export function makeConnectedServiceConnection(props: {
     attempt(() => callback?.[Symbol.dispose]());
     attempt(() => recoveryCallback?.[Symbol.dispose]());
     recoveryCallback = null;
-    attempt(() => journalBootstrap?.[Symbol.dispose]());
-    journalBootstrap = null;
     callback = null;
     const closeNode = node;
     node = null;
@@ -333,9 +327,10 @@ export function makeConnectedServiceConnection(props: {
         }
         replica.recoveryWarning({ error });
       });
-      journalBootstrap = makeServiceNodeUpgradeJournal({
+      const journal = makeServiceTabJournal({
         request,
-        boundClaims,
+        userId,
+        boundClaims: verifiedClaims,
         isCurrent: () =>
           !disposed &&
           !signedOut &&
@@ -360,11 +355,11 @@ export function makeConnectedServiceConnection(props: {
             },
             admission,
             recoveryCallback,
-            journalBootstrap,
+            journal.reader,
           )
           .catch(restoreRpcError),
         signal,
-      );
+      ).finally(() => journal.reader[Symbol.dispose]());
       startup.complete('node.attachment');
       startup.step('replica.delivery');
       if (disposed || signedOut || generation !== current || broken) {
@@ -383,6 +378,9 @@ export function makeConnectedServiceConnection(props: {
         !broken &&
         !retired &&
         !signal.aborted;
+      const recovered = journal.snapshot(selectedKey, nodeEpoch);
+      selectedKey = recovered.sessionKey;
+      nodeEpoch = recovered.nodeId;
       const receive = new RpcStub<IServiceBrowserSink>({
         reset: async options => {
           if (!active() || options.generation <= minimumDeliveryGeneration) {
@@ -415,12 +413,11 @@ export function makeConnectedServiceConnection(props: {
             const key = await sessionKey(definition.identity);
             await withConnectedUserRevision(revision, () => {
               if (!currentDelivery()) return;
-              if (selectedKey !== undefined && selectedKey !== key) {
+              if (selectedKey !== key) {
                 throw makeZerospinError(
                   'node-authentication-identity-mismatch',
                 );
               }
-              selectedKey = key;
               verifiedClaims = definition.identity.claims;
               if (lifetime === null) {
                 lifetime = new AbortController();
@@ -505,7 +502,7 @@ export function makeConnectedServiceConnection(props: {
           .subscribe(
             {
               sessionId,
-              pendingCommands: replica.pendingCommands(),
+              pendingCommands: replica.pendingCommands(recovered),
             },
             receive,
           )

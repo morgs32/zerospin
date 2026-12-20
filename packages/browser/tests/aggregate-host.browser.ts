@@ -109,11 +109,15 @@ export function installHandoffBarriers<STREAM extends INodeStream>(node: {
     signal?: AbortSignal,
   ): ReturnType<AggregateNode['subscribe']>;
 }) {
-  const id = new URL(globalThis.location.href).searchParams.get('handoff');
+  const scenario = new URL(globalThis.location.href).searchParams;
+  const id = scenario.get('handoff');
   if (!id) return;
   const channel = new BroadcastChannel(id);
+  const restart = scenario.get('restart');
+  const workerId = crypto.randomUUID();
+  let subscribed = false;
   const gates = new Map(
-    ['first', 'second', 'return', 'third'].map(
+    ['first', 'second', 'return', 'third', 'install'].map(
       key => [key, Promise.withResolvers<void>()] as const,
     ),
   );
@@ -121,6 +125,10 @@ export function installHandoffBarriers<STREAM extends INodeStream>(node: {
   const { accept, subscribe } = node;
   node.accept = async function (command, ...args) {
     channel.postMessage(command.sessionIndex);
+    if (restart === 'journal' && subscribed) {
+      channel.postMessage('journal');
+      await gates.get('first')?.promise;
+    }
     if (command.sessionIndex === 3) await gates.get('third')?.promise;
     const allocation = await accept.call(this, command, ...args);
     if (command.sessionIndex === 2) {
@@ -130,11 +138,32 @@ export function installHandoffBarriers<STREAM extends INodeStream>(node: {
     return allocation;
   };
   node.subscribe = function (subscriber, signal) {
+    subscribed = true;
     return subscribe.call(
       this,
       {
         ...subscriber,
         async view(delivery) {
+          if (restart && delivery._tag === 'Snapshot') {
+            channel.postMessage({
+              workerId,
+              nodeId: delivery.metadata.nodeId,
+              positions: delivery.commandCoverage.map(entry => [
+                entry.nodeIndex,
+                entry.pushIndex,
+              ]),
+            });
+            if (delivery.nodeIndex > 0) await gates.get('install')?.promise;
+            if (restart === 'invalid') {
+              return subscriber.view({
+                ...delivery,
+                metadata: {
+                  ...delivery.metadata,
+                  dispositionChainHash: 'invalid',
+                },
+              });
+            }
+          }
           if (delivery._tag !== 'Delta' || !delivery.commandCoverage.length) {
             return subscriber.view(delivery);
           }
@@ -772,6 +801,9 @@ export function installHostRecoveryTransport(props: {
         if (label.startsWith('plan283-production-access-interrupted-')) return;
         const mode = label.split('-')[2];
         const reject =
+          (new URL(globalThis.location.href).searchParams.get('restart') ===
+            'replace' &&
+            count <= 2) ||
           (label.startsWith('plan283-production-access-recovery-') &&
             count === 2) ||
           (label.startsWith('plan283-production-live-access-') &&

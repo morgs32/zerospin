@@ -422,7 +422,7 @@ describe('Service browser admitted claims, notifications and replica lifetime', 
         yield* recovery.drain;
         const pending = journal.read();
         expect(pending).toEqual([recovered, live]);
-        expect(recovery.pendingCommands()).toEqual([recovered]);
+        expect(recovery.prepareSubscriptionCommands()).toEqual([recovered]);
         const earlier = {
           ...allocation,
           sessionId: recovered.sessionId,
@@ -481,7 +481,7 @@ describe('Service browser admitted claims, notifications and replica lifetime', 
         );
         expect(readStorage()).toEqual(before);
         expect(journal.read()).toEqual(pending);
-        expect(recovery.pendingCommands()).toEqual([recovered]);
+        expect(recovery.prepareSubscriptionCommands()).toEqual([recovered]);
         expect(outbox.installed).toEqual([1]);
 
         // 4 — Only the current Session's allocation releases a local waiter.
@@ -494,7 +494,7 @@ describe('Service browser admitted claims, notifications and replica lifetime', 
           ],
         });
         expect(journal.read()).toEqual([]);
-        expect(recovery.pendingCommands()).toEqual([
+        expect(recovery.prepareSubscriptionCommands()).toEqual([
           { ...recovered, nodeId: 'node_replica', nodeIndex: 3, pushIndex: 2 },
         ]);
         expect(outbox.installed).toEqual([1, 2]);
@@ -533,6 +533,7 @@ describe('Service browser admitted claims, notifications and replica lifetime', 
         yield* Effect.promise(() =>
           owned.receiver.reset({ preservePending: true }),
         );
+        expect(owned.receiver.readSubscriptionRows()).toEqual(originals);
         expect(owned.session.store.getState().initialized).toBeNull();
         yield* Effect.sync(() => owned.receiver.view(initial));
         yield* Effect.sync(() => owned.receiver.attachmentReady());
@@ -549,6 +550,11 @@ describe('Service browser admitted claims, notifications and replica lifetime', 
           failure: { code: 'node-recovery-work-unconfirmed' },
         });
         expect(owned.reports).toMatchObject([{ origin: 'recovery' }]);
+        yield* Effect.promise(() =>
+          owned.receiver.reset({ preservePending: false }),
+        );
+        expect(owned.receiver.readSubscriptionRows()).toEqual([]);
+        expect(replica.readPending()).toEqual(originals);
       }),
   );
 

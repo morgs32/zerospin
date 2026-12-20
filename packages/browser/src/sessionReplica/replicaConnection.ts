@@ -8,6 +8,7 @@ import type { IServiceNodeSnapshot } from '@zerospin/core/ServiceNode/ServiceNod
 import type { IServiceNodeCommand } from '@zerospin/core/ServiceNode/types';
 
 import type { IStagedCommandAttachment } from '../outbox/makeSessionCommandHandoff.ts';
+import type { ITabJournalSnapshot } from '../stagedCommandJournal/tabJournal.ts';
 
 export type IAggregateReplicaConnection = {
   journalIdentityKey?(): string | undefined;
@@ -22,7 +23,9 @@ export type IServiceReplicaConnection = {
   ): IStagedCommandAttachment<IServiceNodeCommand> | null;
 };
 export type IAggregateReplica = {
-  pendingCommands(): readonly IAggregateNodeCommand[];
+  pendingCommands(
+    journal?: ITabJournalSnapshot<IAggregateNodeCommand>,
+  ): readonly IAggregateNodeCommand[];
   beginAttachment(): void;
   view(delivery: IAggregateNodeDelivery): void | 'gap';
   reset(options?: { preservePending?: boolean }): Promise<void>;
@@ -32,7 +35,9 @@ export type IAggregateReplica = {
   connectionFailed(failure: { error: unknown }): void;
 };
 export type IServiceReplica = {
-  pendingCommands(): readonly IServiceNodeCommand[];
+  pendingCommands(
+    journal?: ITabJournalSnapshot<IServiceNodeCommand>,
+  ): readonly IServiceNodeCommand[];
   beginAttachment(): void;
   view(delivery: IServiceNodeDelivery): void | 'gap';
   reset(options?: { preservePending?: boolean }): Promise<void>;

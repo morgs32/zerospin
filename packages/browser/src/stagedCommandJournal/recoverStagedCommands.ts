@@ -19,6 +19,7 @@ import {
   type IRecoveryCheckpoint,
 } from './makeRecoveredCommandCoverage.ts';
 import { makeStagedCommandJournal } from './makeStagedCommandJournal.ts';
+import type { ITabJournalSnapshot } from './tabJournal.ts';
 
 type IOriginalCommand = {
   sessionId: string;
@@ -70,6 +71,7 @@ export function recoverStagedCommands<
   } = props;
   const makeScope = (key: string, nodeId: string) => ({
     nodeId,
+    identityKey: key,
     journal: makeStagedCommandJournal({
       prefix,
       identityKey: key,
@@ -89,7 +91,11 @@ export function recoverStagedCommands<
   const bind = (nodeId: string) => {
     const key = identityKey();
     if (key === undefined) return undefined;
-    if (scope === undefined || scope.nodeId !== nodeId) {
+    if (
+      scope === undefined ||
+      scope.nodeId !== nodeId ||
+      scope.identityKey !== key
+    ) {
       scope = makeScope(key, nodeId);
     }
     // Capture the original Node incarnation rather than a later mutable binding.
@@ -307,8 +313,34 @@ export function recoverStagedCommands<
       scope.scanned = false;
       return true;
     },
-    pendingCommands: (): readonly COMMAND[] =>
-      scope === undefined ? [] : [...scope.interests.values()],
+    prepareSubscriptionCommands(
+      journal?: ITabJournalSnapshot<COMMAND>,
+    ): readonly COMMAND[] {
+      // Register the bootstrap originals before subscribing. An exact retry may
+      // never produce a later delta, so the first snapshot must cover it.
+      if (journal) {
+        const { nodeId, commands } = journal;
+        const key = identityKey();
+        if (key === undefined) throw makeZerospinError('node-tab-detached');
+        if (scope && (scope.nodeId !== nodeId || scope.identityKey !== key)) {
+          throw makeZerospinError('node-epoch-changed');
+        }
+        scope ??= makeScope(key, nodeId);
+        for (const command of commands) {
+          if (command.sessionId === sessionId) continue;
+          if (!scope.coverage.register(command)) {
+            throw makeZerospinError('node-command-input-conflict');
+          }
+          const position = sessionSubmissionKey(command);
+          scope.pending.set(position, command);
+          if (!scope.interests.has(position)) {
+            scope.interests.set(position, command);
+          }
+          originating(command);
+        }
+      }
+      return scope === undefined ? [] : [...scope.interests.values()];
+    },
     reset: (options?: { preservePending?: boolean }) => {
       if (options?.preservePending === true) {
         scope?.submitted.clear();

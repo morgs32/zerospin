@@ -232,9 +232,11 @@ export const openServiceSessionReplica = Effect.fn('openServiceSessionReplica')(
     });
     return {
       ...receiver,
-      pendingCommands: () => [
-        ...readPending().map(row => execution.runSync(prepareCommand(row))),
-        ...(recovery?.pendingCommands() ?? []),
+      pendingCommands: journal => [
+        ...receiver
+          .readSubscriptionRows()
+          .map(row => execution.runSync(prepareCommand(row))),
+        ...(recovery?.prepareSubscriptionCommands(journal) ?? []),
       ],
       connectionFailed: failure => {
         if (current()) sharedWorkerConnectionFailed(failure);

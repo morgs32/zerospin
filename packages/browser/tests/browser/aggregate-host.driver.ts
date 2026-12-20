@@ -12,14 +12,17 @@ import {
   readConnectedUser,
   selectConnectedUser,
 } from '@zerospin/browser/connectedUser';
+import { closeNodeStorageOwner } from '@zerospin/browser/Node/closeNodeStorageOwner';
 import {
   discoveryTransaction,
   readDiscoveryValue,
 } from '@zerospin/browser/Node/makeDiscoveryTransaction';
+import { makeNodeNamespaceLease } from '@zerospin/browser/Node/makeNodeNamespaceLease';
 import {
   aggregateApplicationLock,
   makeAggregateNodeNamespace,
 } from '@zerospin/browser/Node/nodeStorageNamespaces';
+import { openWaSqliteNodeStorage } from '@zerospin/browser/Node/openWaSqliteNodeStorage';
 import { makeStagedCommandJournal } from '@zerospin/browser/stagedCommandJournal/makeStagedCommandJournal';
 import { AggregateNodeCommandSchema } from '@zerospin/core/AggregateNode/AggregateNodeCommandSchema';
 import { stageAggregateSessionCommand } from '@zerospin/core/aggregateSession/stageCommand/stageAggregateSessionCommand';
@@ -39,6 +42,7 @@ import {
   prepare,
   prepareAggregateRecovery,
   setHostTicketsHeld,
+  sqliteWasmUrl,
   type IAggregateHostPrepared,
 } from '../aggregate-host.browser';
 import * as bundledWorker from '../aggregate-host.worker?sharedworker&url';
@@ -49,20 +53,28 @@ import {
   verifyAggregatePublicRecovery,
   waitForReplica,
 } from '../aggregate-public.browser';
-import { prepareServiceHost } from '../service-host.browser';
+import {
+  connectServiceHost,
+  prepareServiceHost,
+  type IServiceHostPrepared,
+} from '../service-host.browser';
 import * as serviceWorker from '../service-host.worker?sharedworker&url';
 import { makePublicService } from '../service-public.browser';
 
-export async function openAggregateEdits() {
-  const id = crypto.randomUUID();
-  const prepared = await prepare(
-    id,
-    `https://plan283-production-${id}.invalid`,
-  );
-  const session = makePublicAggregate(
-    prepared,
-    `${bundledWorker.default}?handoff=${id}`,
-  );
+export async function openAggregateEdits(
+  restart?: string,
+  previous?: IAggregateHostPrepared,
+) {
+  const id = previous?.claims.userId ?? crypto.randomUUID();
+  const prepared =
+    previous ?? (await prepare(id, `https://plan283-production-${id}.invalid`));
+  const url = `${bundledWorker.default}?handoff=${id}${restart ? `&restart=${restart}` : ''}`;
+  const peer =
+    restart === 'resident'
+      ? await connect(prepared, url, { ...prepared.attachment, offline: false })
+      : undefined;
+  await peer?.api.setPushPaused({ pushPaused: false });
+  const session = makePublicAggregate(prepared, url);
   const journal = makeStagedCommandJournal({
     prefix: 'aggregate',
     identityKey: aggregateJournalKey(prepared.key, 0),
@@ -71,21 +83,38 @@ export async function openAggregateEdits() {
   });
   return {
     session,
+    prepared,
     stage: stageAggregateSessionCommand,
-    ...(await observeEdits(id, session, journal)),
+    ...(await observeEdits(
+      id,
+      session,
+      journal,
+      !!previous,
+      peer,
+      prepared.request.apiUrl,
+    )),
   };
 }
 
-export async function openServiceEdits() {
-  const id = crypto.randomUUID();
-  const prepared = await prepareServiceHost(
-    id,
-    `https://plan283-production-${id}.invalid`,
-  );
-  const session = makePublicService(
-    prepared,
-    `${serviceWorker.default}?handoff=${id}`,
-  );
+export async function openServiceEdits(
+  restart?: string,
+  previous?: IServiceHostPrepared,
+) {
+  const id = previous?.claims.userId ?? crypto.randomUUID();
+  const prepared =
+    previous ??
+    (await prepareServiceHost(id, `https://plan283-production-${id}.invalid`));
+  const url = `${serviceWorker.default}?handoff=${id}${restart ? `&restart=${restart}` : ''}`;
+  const peer =
+    restart === 'resident'
+      ? await connectServiceHost(prepared, url, {
+          request: prepared.request,
+          userId: prepared.claims.userId,
+          revision: prepared.revision,
+          offline: false,
+        })
+      : undefined;
+  const session = makePublicService(prepared, url);
   const journal = makeStagedCommandJournal({
     prefix: 'service',
     identityKey: prepared.sessionKey,
@@ -94,26 +123,65 @@ export async function openServiceEdits() {
   });
   return {
     session,
+    prepared,
     stage: stageServiceSessionCommand,
-    ...(await observeEdits(id, session, journal)),
+    ...(await observeEdits(
+      id,
+      session,
+      journal,
+      !!previous,
+      peer,
+      prepared.request.apiUrl,
+    )),
   };
+}
+
+export async function retainedPositions(namespace: string) {
+  const lease = makeNodeNamespaceLease(namespace);
+  await lease.ready;
+  let storage: Awaited<ReturnType<typeof openWaSqliteNodeStorage>> | undefined;
+  try {
+    storage = await openWaSqliteNodeStorage({
+      namespace,
+      sqliteWasmUrl,
+      create: false,
+    });
+    return await storage.db.values(
+      sql`SELECT nodeIndex, pushIndex FROM commands ORDER BY nodeIndex`,
+    );
+  } finally {
+    await closeNodeStorageOwner({
+      ...(storage === undefined ? {} : { storage }),
+      namespace: lease,
+    });
+  }
 }
 
 async function observeEdits(
   id: string,
   session: ReturnType<typeof makePublicAggregate | typeof makePublicService>,
   journal: { read(): readonly { sessionIndex: number }[] },
+  reopening: boolean,
+  peer: { close(): Promise<void> } | undefined,
+  apiUrl: string,
 ) {
-  await session.initialize();
+  const observer = peer && observeHostRecovery(apiUrl);
+  const snapshot = Promise.withResolvers<{
+    workerId: string;
+    nodeId: string;
+    positions: number[][];
+  }>();
   const channel = new BroadcastChannel(id);
   const handoffs: number[] = [];
   const events = new Map(
-    ['held', 'retained', 'first', 'second', 'return', 'third'].map(
+    ['held', 'retained', 'first', 'second', 'return', 'third', 'journal'].map(
       key => [key, Promise.withResolvers<void>()] as const,
     ),
   );
   channel.onmessage = ({ data }) => {
-    if (typeof data === 'number') {
+    if (data?.workerId) {
+      snapshot.resolve(data);
+    } else if (typeof data === 'number') {
       handoffs.push(data);
       if (data === 3) events.get('return')?.resolve();
     } else {
@@ -136,8 +204,23 @@ async function observeEdits(
       clearTimeout(timeout);
     }
   };
+  const ready = session.initialize();
+  if (!reopening) await ready;
+  else void ready.catch(snapshot.reject);
   return {
     wait,
+    snapshot: snapshot.promise,
+    pushed: () =>
+      observer?.waitFor(() =>
+        observer.events.some(
+          event => event.type === 'push' && event.pushIndex === 1,
+        ),
+      ),
+    journal,
+    async install() {
+      channel.postMessage('install');
+      await ready;
+    },
     release(step: string) {
       channel.postMessage(step);
       return wait(step);
@@ -158,7 +241,9 @@ async function observeEdits(
         handoffs,
       };
     },
-    close() {
+    async close() {
+      observer?.close();
+      await peer?.close();
       for (const key of events.keys()) channel.postMessage(key);
       channel.close();
       return session.dispose();
@@ -615,9 +700,19 @@ export async function damagedDiscovery() {
   };
 }
 
-// Pause the first view at its final asynchronous check, before the tab has a selected key.
+// Pause the first view at its final asynchronous check, before the tab can install it.
 export async function delayedView() {
-  const prepared = await openTab();
+  const id = crypto.randomUUID();
+  const prepared = await prepare(
+    id,
+    `https://plan283-production-access-tabs-${id}.invalid`,
+  );
+  // Keep a peer attached without a subscription. Only the opening Session
+  // can enter the publication barrier when another tab refreshes its proof.
+  const peer = await connect(prepared, bundledWorker.default, {
+    ...prepared.attachment,
+    offline: false,
+  });
   const old = makePublicAggregate(prepared, bundledWorker.default);
   const entered = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
@@ -641,14 +736,18 @@ export async function delayedView() {
     const opening = old.initialize().catch(() => undefined);
     await entered.promise;
     await setAccess(prepared, 'session-access-revoked');
-    const disposing = tab.dispose();
+    const disposing = peer.close();
     const revoked = await denial.promise;
     if (!revoked) {
       throw new Error('Peer denial did not retire the unpublished view');
     }
     release.resolve();
     await Promise.all([opening, disposing]);
-    return { initialized, retained: await retained(prepared) };
+    return {
+      initialized,
+      retained: await retained(prepared),
+      failure: old.store.getState().failure?.code,
+    };
   } finally {
     release.resolve();
     aggregateSessionDiscovery.publish = publish;
@@ -656,7 +755,7 @@ export async function delayedView() {
     clearTimeout(timeout);
     unsubscribe();
     await old.dispose();
-    await tab.dispose();
+    await peer.close();
   }
 }
 

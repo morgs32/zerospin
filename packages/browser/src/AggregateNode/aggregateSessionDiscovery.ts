@@ -101,9 +101,21 @@ async function assertStorage(
   tx: IDBTransaction,
   scope: string,
   generation: number,
+  publishingKey?: string,
 ) {
   const current = await readStorage(tx, scope);
   if (current.generation !== generation || current.pending) {
+    // The unlink commit can beat the retirement broadcast to a tab installing
+    // a view. Only the matching durable marker proves denial for this binding.
+    if (publishingKey !== undefined) {
+      const retired = await readDiscoveryValue(
+        tx.objectStore('user'),
+        retiredJournalKey(publishingKey),
+      );
+      if (typeof retired === 'number' && generation <= retired) {
+        throw makeZerospinError('session-access-revoked');
+      }
+    }
     throw makeZerospinError('node-authentication-cancelled');
   }
   return current;
@@ -288,11 +300,12 @@ export const aggregateSessionDiscovery = {
     scope: string,
     revision: number,
     generation: number,
+    key: string,
     deliver: () => void,
   ) {
     return discoveryTransaction(['user'], 'readonly', async tx => {
       assertSelectedRevision(await readUserSelection(tx), revision);
-      await assertStorage(tx, scope, generation);
+      await assertStorage(tx, scope, generation, key);
       deliver();
     });
   },
