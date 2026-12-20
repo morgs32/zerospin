@@ -260,6 +260,11 @@ describe('Node network errors', () => {
       }
     },
   );
+  /*
+   * 1. Resume the ready socket and start push 2.
+   * 2. Deliver a batch before admission and release only the matching push.
+   * 3. Check recovery or terminal state while push 3 is outstanding.
+   */
   it.each([
     {
       family: 'aggregate',
@@ -287,8 +292,9 @@ describe('Node network errors', () => {
       outcome: 'checkpoint-conflict',
     },
   ] as const)(
-    'resumes the $family socket, waits for admission before pushing and handles $outcome',
-    async ({ family, Synchronization, outcome }) => {
+    'resumes the $family socket, delivers one batch per message, waits for admission and handles $outcome',
+    async props => {
+      const { family, Synchronization, outcome } = props;
       const indexField =
         family === 'aggregate' ? 'aggregateIndex' : 'serviceIndex';
       const sent: unknown[] = [];
@@ -415,6 +421,9 @@ describe('Node network errors', () => {
       };
       const admitted = vi.fn();
       const admissionRejected = vi.fn();
+      const receiveCommand = vi.fn(async () => {
+        snapshot.metadata.admittedThroughPushIndex = 2;
+      });
       const node = {
         authenticated: async () => {},
         admissionRejected,
@@ -432,9 +441,7 @@ describe('Node network errors', () => {
           snapshot.metadata.admittedThroughPushIndex < 2
             ? command
             : { ...command, pushIndex: 3 },
-        receiveCommand: async () => {
-          snapshot.metadata.admittedThroughPushIndex = 2;
-        },
+        receiveCommand,
         admitted,
       } as unknown as ConstructorParameters<
         typeof AggregateNodeSynchronization
@@ -469,6 +476,7 @@ describe('Node network errors', () => {
         async () => revoked,
       );
       try {
+        // 1 — Repeated readiness must leave one resume and one pending push.
         const ticket = vi.fn(async () => 'ticket');
         const opening = openActorSocket(
           request.apiUrl,
@@ -499,27 +507,36 @@ describe('Node network errors', () => {
             },
           ]),
         );
+        // 2 — A private final and another producer's change share one reconciliation.
+        const commands = [
+          {
+            id: 'cmd_account_019e0010-1234-7800-8000-000000000001',
+            pushIndex: command.pushIndex,
+            commandName: command.commandName,
+            [indexField]: 1,
+            dispositionChainHash: hash,
+            delta: { upserted: [], deleted: [] },
+            failure: null,
+          },
+          {
+            id: 'cmd_account_019e0010-1234-7800-8000-000000000002',
+            commandName: 'edit',
+            [indexField]: 2,
+            dispositionChainHash: '1'.repeat(64),
+            delta: { upserted: [], deleted: [] },
+            failure: null,
+          },
+        ];
         first.dispatchEvent(
           new MessageEvent('message', {
-            data: JSON.stringify({
-              type: 'commands',
-              commands: [
-                {
-                  id: 'cmd_account_019e0010-1234-7800-8000-000000000001',
-                  pushIndex: command.pushIndex,
-                  commandName: command.commandName,
-                  [indexField]: 1,
-                  dispositionChainHash: hash,
-                  delta: { upserted: [], deleted: [] },
-                  failure: null,
-                },
-              ],
-            }),
+            data: JSON.stringify({ type: 'commands', commands }),
           }),
         );
         await vi.waitFor(() =>
           expect(snapshot.metadata.admittedThroughPushIndex).toBe(2),
         );
+        expect(receiveCommand).toHaveBeenCalledExactlyOnceWith(...commands);
+        expect(admitted).not.toHaveBeenCalled();
         expect(sent).toHaveLength(1);
         first.dispatchEvent(
           new MessageEvent('message', {
@@ -564,6 +581,7 @@ describe('Node network errors', () => {
         await vi.waitFor(() => expect(admitted).toHaveBeenCalledTimes(2));
         expect(sent).toHaveLength(2);
         expect(synchronization).toBe('online');
+        // 3 — Push 3 remains in flight when access or the checkpoint changes.
         if (
           outcome === 'access-unavailable' ||
           outcome === 'revoked-at-upgrade'
