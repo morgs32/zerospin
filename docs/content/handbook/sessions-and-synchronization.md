@@ -139,6 +139,15 @@ coverage for every requested original. A missing allocation means only that
 the Node had no matching original at that prefix. An exact retry can supply
 the original allocation in a delta without advancing `nodeIndex`.
 
+Another tab can deliver B from the shared journal while the writing tab
+waits for A's transport return. After `AggregateNode.accept` or
+`ServiceNode.accept` commits B, `makeNodeSubscriptions.trackOriginal` matches
+the writing Session's `sessionId`. Before projection,
+`makeBrowserNodeSubscriber.trackOwnCommand` adds B to that subscription's
+interests. Even if its pending delivery has already overflowed, the next
+snapshot includes B's allocation. Installing B's resolution removes the
+interest. A reset with `preservePending: false` clears all interests.
+
 Each delta starts at the subscriber's installed `afterNodeIndex` and runs
 through its inclusive `nodeIndex`. The Node sends one delivery at a time per
 subscriber outside the gate. While one tab is busy, `coalesceNodeDeltas`

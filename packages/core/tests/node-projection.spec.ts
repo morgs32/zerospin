@@ -722,8 +722,11 @@ describe('SQLite Node publication', () => {
           const retry = Promise.withResolvers<IServiceNodeDelivery>();
           const recovered = Promise.withResolvers<IServiceNodeDelivery>();
           const other = Promise.withResolvers<IServiceNodeDelivery>();
+          const tracked: IServiceNodeCommand[] = [];
+          const unrelated: IServiceNodeCommand[] = [];
           await node.subscribe({
             sessionId: 'sesn_other',
+            trackOwnCommand: command => unrelated.push(command),
             requests: () => [],
             async view(delivery) {
               if (delivery.nodeIndex === 4) other.resolve(delivery);
@@ -731,6 +734,7 @@ describe('SQLite Node publication', () => {
           });
           await node.subscribe({
             sessionId: commandA.sessionId,
+            trackOwnCommand: command => tracked.push(command),
             requests: () => [commandA, commandB],
             async view(delivery) {
               if (delivery._tag === 'Snapshot' && delivery.nodeIndex === 0) {
@@ -752,6 +756,8 @@ describe('SQLite Node publication', () => {
           statements.length = 0;
           const retainedB = await node.accept(commandB);
           expect(await node.accept(commandB)).toEqual(retainedB);
+          expect(tracked).toEqual([commandA, commandB]);
+          expect(unrelated).toEqual([]);
           expect(await retry.promise).toMatchObject({
             delta: { upserted: [], deleted: [] },
             commandCoverage: [{ ...retainedB, resolution: null }],

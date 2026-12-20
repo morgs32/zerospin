@@ -104,8 +104,8 @@ async function openHostPage(url) {
 }
 
 /*
- * 1. Hold one tab's first delivery while its peer advances beyond the queue limit.
- * 2. Release that delivery and wait for a new snapshot on the slow tab.
+ * 1. Hold the writer's first delivery and transport while its peer overflows the queue.
+ * 2. Have the peer recover a new edit after overflow, then release the delivery.
  * 3. Inject a separate gap, then verify both tabs install the next ordinary edit.
  */
 test('only the frozen tab recaptures on overflow and a later gap', async () => {
@@ -120,6 +120,12 @@ test('only the frozen tab recaptures on overflow and a later gap', async () => {
   const prepared = await slow.evaluate(
     'driver.openIsolationTab().then(tab=>{globalThis.tab=tab;return tab.prepared})',
   );
+  expect(
+    await slow.evaluate(
+      'tab.stage({session:tab.session,contractName:"createCounter",payload:{}})._tag',
+    ),
+  ).toBe('Success');
+  await slow.evaluate('tab.held');
   await fast.evaluate(
     `driver.openIsolationTab(${JSON.stringify(prepared)}).then(tab=>{globalThis.tab=tab})`,
   );
@@ -127,7 +133,6 @@ test('only the frozen tab recaptures on overflow and a later gap', async () => {
   // 1 — Each subsequent delivery fits individually,
   // but the queued edit and two disjoint pages touch 1 + 128 + 128 rows.
   for (const [index, contractName, payload] of [
-    [1, 'createCounter', {}],
     [2, 'increment', {}],
     [3, 'createCounters', { offset: 128 }],
     [4, 'createCounters', { offset: 256 }],
@@ -140,16 +145,27 @@ test('only the frozen tab recaptures on overflow and a later gap', async () => {
     await fast.evaluate(`tab.wait(${index})`);
   }
   expect(await fast.evaluate('tab.read()')).toEqual([257, 2]);
-  expect(await slow.evaluate('tab.read()')).toEqual([0, null]);
-  expect(await slow.evaluate('tab.report()')).toEqual(['held']);
+  expect(await slow.evaluate('tab.read()')).toEqual([1, 1]);
+  expect(await slow.evaluate('tab.report()')).toEqual([
+    'held',
+    'fast snapshot 1',
+  ]);
 
-  // 2 — Only the slow tab needs to capture a new view.
-  await slow.evaluate('(tab.channel.postMessage("release"),tab.wait(4))');
-  expect(await slow.evaluate('tab.read()')).toEqual([257, 2]);
+  // 2 — The writer still cannot submit its second command. Its peer reads
+  // the journal while the writer has no live delta tail.
+  expect(
+    await slow.evaluate(
+      'tab.stage({session:tab.session,contractName:"increment",payload:{}}).success.stagingOutcome.result',
+    ),
+  ).toBe(2);
+  await fast.evaluate('tab.wait(5)');
+  expect(await fast.evaluate('tab.read()')).toEqual([257, 3]);
+  await slow.evaluate('(tab.channel.postMessage("release"),tab.wait(5))');
+  expect(await slow.evaluate('tab.read()')).toEqual([257, 3]);
 
   // 3 — An incorrect base on a single-row delta must independently recapture,
   // then resume ordinary delivery on both tabs.
-  for (const index of [5, 6]) {
+  for (const index of [6, 7]) {
     expect(
       await fast.evaluate(
         'tab.stage({session:tab.session,contractName:"increment",payload:{}})._tag',
@@ -162,12 +178,98 @@ test('only the frozen tab recaptures on overflow and a later gap', async () => {
   }
   expect(await slow.evaluate('tab.report()')).toEqual([
     'held',
-    'slow snapshot 4',
-    'gap',
+    'fast snapshot 1',
     'slow snapshot 5',
+    'gap',
+    'slow snapshot 6',
   ]);
+  await slow.evaluate('tab.channel.postMessage("return")');
   for (const view of [fast, slow]) await view.evaluate('tab.session.dispose()');
 }, 90_000);
+
+for (const domain of ['Aggregate', 'Service']) {
+  /*
+   * 1. Hold the first transport after retention and stage a second edit.
+   * 2. Recover that edit in a peer and install its allocation in the writer.
+   * 3. Force a gap on the writer and check both positions after recapture.
+   */
+  test(`${domain} keeps the writer's allocations through a gap after peer recovery`, async () => {
+    const open = `open${domain}Edits`;
+    const html = new URL('./dist/index.html', import.meta.url);
+    const url = new URL(`/@fs${html.pathname}`, ticTacToeOrigin);
+    await using _server = await serveBrowserFixture(
+      url,
+      'Aggregate host fixture',
+    );
+    await using writer = await openHostPage(url);
+    await using peer = await openHostPage(url);
+    const prepared = await writer.evaluate(
+      `driver.${open}("cross-tab").then(edits=>{globalThis.edits=edits;return edits.prepared})`,
+    );
+
+    // 1 — Install the first allocation, keeping its transport return on hold.
+    for (const index of [1, 2]) {
+      expect(
+        await writer.evaluate(
+          'edits.stage({session:edits.session,contractName:"increment",payload:{}}).success.stagingOutcome.result',
+        ),
+      ).toBe(index);
+      if (index === 1) {
+        await writer.evaluate('edits.wait("writerFirstInstalled")');
+      }
+    }
+    expect(await writer.evaluate('edits.read()')).toMatchObject({
+      positions: [
+        [1, 1],
+        [null, null],
+      ],
+      journal: [2],
+      handoffs: [1],
+    });
+
+    // 2 — Only the peer can submit the second original from shared storage.
+    await peer.evaluate(
+      `driver.${open}("cross-tab",${JSON.stringify(prepared)}).then(edits=>{globalThis.edits=edits;return edits.install()})`,
+    );
+    await writer.evaluate('edits.wait("peerOriginalInstalled")');
+    expect(await writer.evaluate('edits.read()')).toMatchObject({
+      amount: 2,
+      positions: [
+        [1, 1],
+        [2, 2],
+      ],
+      journal: [],
+      handoffs: [1, 2],
+    });
+    expect(await peer.evaluate('edits.read()')).toMatchObject({
+      amount: 2,
+      positions: [],
+    });
+
+    // 3 — The peer's own edit forces a gap only on the writer's subscription.
+    expect(
+      await peer.evaluate(
+        'edits.stage({session:edits.session,contractName:"increment",payload:{}}).success.stagingOutcome.result',
+      ),
+    ).toBe(3);
+    await writer.evaluate('edits.wait("writerSnapshotReturned")');
+    expect(
+      await writer.evaluate(
+        'edits.session.store.getState().failure?.code ?? null',
+      ),
+    ).toBeNull();
+    expect(await writer.evaluate('edits.read()')).toMatchObject({
+      status: 'ready',
+      amount: 3,
+      positions: [
+        [1, 1],
+        [2, 2],
+      ],
+      uncertainHandoffs: 0,
+    });
+    for (const view of [writer, peer]) await view.evaluate('edits.close()');
+  }, 45_000);
+}
 
 /*
  * 1. Close the only client before retention or while its first Delta is held.

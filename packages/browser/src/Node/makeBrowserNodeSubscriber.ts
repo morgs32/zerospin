@@ -16,6 +16,9 @@ export function makeBrowserNodeSubscriber<STREAM extends INodeStream>(
   let minimumGeneration = 0;
   return {
     sessionId,
+    trackOwnCommand(command) {
+      if (isCurrent()) interests.add([command]);
+    },
     requests: interests.read,
     async reset(options) {
       if (!isCurrent() || options.generation <= minimumGeneration) return;

@@ -729,6 +729,7 @@ export class AggregateNode {
             : { standalone: this.standalone }),
         });
       });
+      if (appended) this.subscriptions.trackOriginal(command);
       const { sessionId, sessionIndex, nodeId, nodeIndex, pushIndex } =
         original;
       if (this.publisher.progress) {
