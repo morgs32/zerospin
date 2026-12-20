@@ -2,11 +2,17 @@ import { act, Component, StrictMode, useState, type ReactNode } from 'react';
 // @vitest-environment jsdom
 
 import { it } from '@effect/vitest';
+import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
+import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
 import { aggregateSessionRepoDbConfig } from '@zerospin/core/aggregateSession/aggregateSessionRepoDbConfig';
+import { installAggregateNodeView } from '@zerospin/core/aggregateSession/installAggregateNodeView';
 import { makeAggregateSession } from '@zerospin/core/aggregateSession/make/makeAggregateSession';
 import { makeInitializedAggregateSession } from '@zerospin/core/aggregateSession/makeInitializedAggregateSession';
+import { stageAggregateSessionCommandTx } from '@zerospin/core/aggregateSession/stageCommand/stageAggregateSessionCommandTx/stageAggregateSessionCommandTx';
 import type { IAggregateSessionDefinition } from '@zerospin/core/aggregateSession/types';
 import { applyOperationTx } from '@zerospin/core/contracts/applyOperationTx';
+import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
+import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
 import type { IAnyOperation } from '@zerospin/core/contracts/types';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { makeSqliteDrizzle } from '@zerospin/core/drizzle/make/makeSqliteDrizzle';
@@ -576,6 +582,217 @@ it.effect(
       yield* commit(remove);
       expect(read).toHaveBeenCalledTimes(2);
       expect(container.textContent).toBe('missing');
+    }),
+);
+
+/*
+ * 1. Watch a room with a pending close command.
+ * 2. Deliver another room and replay close without rerunning the query.
+ * 3. Resolve close with a failure and observe the room reopen once.
+ */
+it.effect(
+  'renders only a matching net change after Session undo, Node delivery and replay',
+  () =>
+    Effect.gen(function* () {
+      // 1 — The optimistic edit is already visible when the query mounts.
+      const room = makeModelVersion(
+        defineModel({ name: 'room', abbreviation: 'rm' }),
+        {
+          version: 1,
+          attributes: { state: primitives.text() },
+          indexes: [],
+        },
+      );
+      const models = { room };
+      const close = makeAggregateContractRelease(
+        defineAggregateContract('close'),
+        {
+          version: 1,
+          payload: {},
+          operations: { update: room.operations.update },
+          program: Effect.fn('close.program')(function* (props) {
+            const { operations } = props;
+            yield* operations.update({
+              resourceId: 'rm_one',
+              attributes: { state: 'closed' },
+            });
+          }),
+        },
+      );
+      const release = makeAggregateRelease(
+        defineAggregate({ name: 'account' }),
+        {
+          version: 1,
+          models,
+          system: { close },
+          actors: {},
+        },
+      );
+      const definition = makeAggregateSessionDefinition<ISystem>()({
+        ...accountDefinition,
+        models: release.models,
+        contracts: release.contracts,
+      });
+      const opened = yield* openTestDb(models);
+      const config = makeResourceDbConfig({
+        models,
+        otherTables: aggregateSessionRepoDbConfig.tables,
+      });
+      const db = makeSqliteDrizzle(opened.db.$client, config);
+      yield* provisionDb({ db, definition: config.definition });
+      const replica = { db, definition, sessionId: 'sesn_room' } as const;
+      const resource = {
+        modelName: 'room',
+        version: 1,
+        id: 'rm_one',
+        state: 'open',
+        createdAt: new Date(0),
+        updatedAt: new Date(0),
+      };
+      const initial = {
+        _tag: 'Snapshot',
+        generation: 0,
+        nodeIndex: 0,
+        pushIndex: 0,
+        outcomeIndex: 0,
+        identity: {
+          apiUrl: 'https://rooms.example',
+          publishableKey: 'pub_room',
+          systemName: 'react-lifetime',
+          aggregateName: 'account',
+          aggregateVersion: 1,
+          aggregateId: 'one',
+          actorName: 'user',
+          actorVersion: 1,
+          sessionName: 'account',
+          claims: { aggregateId: 'one' },
+          definitionHash: 'room',
+        },
+        metadata: {
+          nodeId: 'node_room',
+          sessionKey: 'room',
+          aggregateId: 'one',
+          pushPaused: false,
+          admittedThroughPushIndex: 0,
+          aggregateIndex: 0,
+          dispositionChainHash: '0'.repeat(64),
+        },
+        state: {
+          localAvailability: 'available',
+          authentication: 'remembered',
+          synchronization: 'offline',
+          blockedWork: false,
+          admissionRejection: null,
+          failure: null,
+        },
+        resources: [resource],
+        commandCoverage: [],
+      } as const;
+      const installed = yield* installAggregateNodeView({
+        ...replica,
+        delivery: initial,
+      });
+      const initialized = yield* makeInitializedAggregateSession({
+        db,
+        sessionDefinition: definition,
+        admitted: { ...initial.identity, sessionId: replica.sessionId },
+      });
+      yield* stageAggregateSessionCommandTx(db, {
+        initialized,
+        contractName: 'close',
+        contract: close,
+        payload: {},
+      }).pipe(
+        Effect.provideService(CuidFactory, () => Effect.succeed('close')),
+      );
+      const session = {
+        models,
+        store: createStore(() => ({
+          status: 'ready' as const,
+          failure: null,
+          initialized,
+        })),
+      };
+      const read = vi.fn();
+      function Room() {
+        const { data } = useLiveQuery({
+          session,
+          query: reader => {
+            read();
+            return reader.findFirstOrThrow(room, { where: { id: 'rm_one' } });
+          },
+        });
+        return <p>{data.state}</p>;
+      }
+      yield* Effect.promise(() => act(async () => root.render(<Room />)));
+      expect(container.textContent).toBe('closed');
+      read.mockClear();
+      // 2 — Only rm_two changes after replay.
+      const delivery = {
+        ...initial,
+        _tag: 'Delta',
+        afterNodeIndex: 0,
+        nodeIndex: 1,
+        metadata: {
+          ...initial.metadata,
+          aggregateIndex: 1,
+          dispositionChainHash: '1'.repeat(64),
+        },
+        delta: { upserted: [{ ...resource, id: 'rm_two' }], deleted: [] },
+      } as const;
+      yield* Effect.promise(() =>
+        act(async () => {
+          const next = Effect.runSync(
+            installAggregateNodeView({ ...replica, installed, delivery }),
+          );
+          if (next === 'gap') throw new Error('Expected a contiguous delta');
+          expect(read).not.toHaveBeenCalled();
+          // 3 — The rejection removes the prediction on rm_one.
+          Effect.runSync(
+            installAggregateNodeView({
+              ...replica,
+              installed: next,
+              delivery: {
+                ...delivery,
+                afterNodeIndex: 1,
+                nodeIndex: 3,
+                pushIndex: 1,
+                outcomeIndex: 1,
+                metadata: {
+                  ...delivery.metadata,
+                  aggregateIndex: 2,
+                  dispositionChainHash: '2'.repeat(64),
+                },
+                delta: { upserted: [], deleted: [] },
+                commandCoverage: [
+                  {
+                    sessionId: replica.sessionId,
+                    sessionIndex: 1,
+                    commandName: 'close',
+                    nodeId: 'node_room',
+                    nodeIndex: 2,
+                    pushIndex: 1,
+                    resolution: {
+                      id: 'cmd_close',
+                      commandName: 'close',
+                      aggregateIndex: 2,
+                      failure: {
+                        _tag: 'ZerospinError',
+                        code: 'close-rejected',
+                        message: 'Room stays open',
+                        status: null,
+                        extra: null,
+                      },
+                    },
+                  },
+                ],
+              },
+            }),
+          );
+        }),
+      );
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(container.textContent).toBe('open');
     }),
 );
 

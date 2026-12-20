@@ -107,6 +107,16 @@ const wasmBinary = readFileSync(
 );
 const openMemory = () =>
   makeInMemorySQLite3(() => SQLiteESMFactory({ wasmBinary }));
+function failProjectedIncrement(client: ISqliteClient) {
+  client.sqlite3.exec(
+    client.db,
+    `
+    CREATE TEMP TRIGGER fail_projected_increment AFTER UPDATE OF amount ON counter
+    WHEN NEW.amount = 2 BEGIN SELECT RAISE(ABORT, 'Projection failed replaying B'); END;
+  `,
+  );
+}
+
 const genesisHash = '0'.repeat(64);
 const finalHash = '1'.repeat(64);
 const baselineResource = {
@@ -201,11 +211,14 @@ function nodeDb(client: ISqliteClient) {
 }
 
 /** Own replica provisioning; the scenario owns all staged commands and observations. */
-function openReplica<TABLES extends IAnyTables>(tables: TABLES) {
+function openReplica<TABLES extends IAnyTables>(
+  tables: TABLES,
+  logger: false | { logQuery(query: string): void } = false,
+) {
   return Effect.gen(function* () {
     const opened = yield* openTestDb(models);
     const config = makeResourceDbConfig({ models, otherTables: tables });
-    const db = makeSqliteDrizzle(opened.db.$client, config);
+    const db = makeSqliteDrizzle(opened.db.$client, { ...config, logger });
     yield* provisionDb({ db, definition: config.definition });
     return db;
   });
@@ -235,6 +248,421 @@ function trackCounterReads(db: ISqliteDrizzleDb) {
     return executions;
   });
 }
+
+function aggregateCounter() {
+  const increment = makeAggregateContractRelease(
+    defineAggregateContract('increment'),
+    {
+      version: 1,
+      payload: {},
+      result: Schema.Number,
+      models: {
+        counter: {
+          model: models.counter,
+          fields: ['createdAt', 'updatedAt', 'amount'],
+        },
+      },
+      operations: { update: counterV1.operations.update },
+      program: Effect.fn('aggregateIncrement.program')(function* (props) {
+        const { db, operations } = props;
+        const row = yield* db.findFirst(counterV1, {
+          where: { id: { eq: 'cnt_shared' } },
+        });
+        if (row === undefined) throw new Error('Missing seeded counter');
+        yield* operations.update({
+          resourceId: row.id,
+          attributes: { amount: row.amount + 1 },
+        });
+        return row.amount + 1;
+      }),
+    },
+  );
+  const release = makeAggregateRelease(defineAggregate({ name: 'recovery' }), {
+    version: 1,
+    models,
+    system: { increment },
+    actors: {},
+  });
+  const definition = makeAggregateSessionDefinition<ISystem>()({
+    systemName: 'recovery',
+    aggregateName: release.name,
+    aggregateVersion: release.version,
+    actorName: 'member',
+    actorVersion: 1,
+    sessionName: 'counter',
+    claimsSchema: Schema.Struct({ aggregateId: Schema.String }),
+    models: release.models,
+    contracts: release.contracts,
+  });
+  return { definition, increment };
+}
+
+const counterSnapshot = {
+  _tag: 'Snapshot',
+  generation: 0,
+  identity: {
+    apiUrl: 'https://recovery.example',
+    publishableKey: 'pub_recovery',
+    systemName: 'recovery',
+    aggregateName: 'recovery',
+    aggregateVersion: 1,
+    aggregateId: 'recovery',
+    actorName: 'member',
+    actorVersion: 1,
+    sessionName: 'counter',
+    claims: { aggregateId: 'recovery' },
+    definitionHash: 'recovery',
+  },
+  state: {
+    localAvailability: 'available',
+    authentication: 'remembered',
+    synchronization: 'offline',
+    blockedWork: false,
+    admissionRejection: null,
+    failure: null,
+  },
+  metadata: {
+    nodeId: 'node_shared',
+    sessionKey: 'recovery',
+    aggregateId: 'recovery',
+    aggregateIndex: 0,
+    admittedThroughPushIndex: 0,
+    pushPaused: false,
+    dispositionChainHash: genesisHash,
+  },
+  nodeIndex: 0,
+  pushIndex: 0,
+  outcomeIndex: 0,
+  resources: [baselineResource],
+  commandCoverage: [],
+} as const;
+
+it.effect(
+  'requests recapture for a gap and rejects a conflicting checkpoint without publication',
+  () =>
+    Effect.gen(function* () {
+      const { definition } = aggregateCounter();
+      const db = yield* openReplica(aggregateSessionRepoDbConfig.tables);
+      const replica = { db, definition, sessionId: 'sesn_origin' } as const;
+      const installed = yield* installAggregateNodeView({
+        ...replica,
+        delivery: counterSnapshot,
+      });
+      const delivery = {
+        ...counterSnapshot,
+        _tag: 'Delta',
+        afterNodeIndex: 0,
+        nodeIndex: 2,
+        delta: { upserted: [{ ...baselineResource, amount: 1 }], deleted: [] },
+      } as const;
+      const reads = yield* trackCounterReads(db);
+      expect(
+        yield* installAggregateNodeView({
+          ...replica,
+          installed,
+          delivery: { ...delivery, afterNodeIndex: 1 },
+        }),
+      ).toBe('gap');
+      for (const conflict of [
+        {
+          ...delivery,
+          metadata: { ...delivery.metadata, dispositionChainHash: finalHash },
+        },
+        { ...delivery, generation: 1 },
+        { ...delivery, nodeIndex: 0 },
+        {
+          ...delivery,
+          identity: {
+            ...delivery.identity,
+            claims: { ...delivery.identity.claims, admin: true },
+          },
+        },
+      ]) {
+        const refused = yield* installAggregateNodeView({
+          ...replica,
+          installed,
+          delivery: conflict,
+        }).pipe(Effect.exit);
+        expect(Exit.isFailure(refused)).toBe(true);
+      }
+      expect(
+        db
+          .select()
+          .from(aggregateSessionRepoDbConfig.schema.sessionMetadata)
+          .get(),
+      ).toMatchObject({
+        afterNodeIndex: 0,
+        aggregateIndex: 0,
+        dispositionChainHash: genesisHash,
+      });
+      expect(db.select().from(counterV1.drizzleSchema).get()).toMatchObject({
+        amount: 0,
+      });
+      expect(reads).toEqual({ 0: [], 1: [], 2: [] });
+    }),
+);
+
+/*
+ * 1. Stage B while the Node delivery covering A is in flight.
+ * 2. Reject a bad resource, then install A and replay B once.
+ * 3. Transfer B and settle both commands with no net resource change.
+ */
+it.effect(
+  'transfers each Aggregate prediction once and installs a coalesced final without visible changes',
+  () =>
+    Effect.gen(function* () {
+      // 1 — Both edits are visible before either delivery arrives.
+      const { definition, increment } = aggregateCounter();
+      const queries: string[] = [];
+      const db = yield* openReplica(aggregateSessionRepoDbConfig.tables, {
+        logQuery: query => queries.push(query),
+      });
+      const { commands, sessionMetadata } = aggregateSessionRepoDbConfig.schema;
+      const sessionId = 'sesn_origin' as const;
+      const replica = { db, definition, sessionId };
+      const installed = yield* installAggregateNodeView({
+        ...replica,
+        delivery: counterSnapshot,
+      });
+      const initialized = yield* makeInitializedAggregateSession({
+        sessionDefinition: definition,
+        db,
+        admitted: { ...counterSnapshot.identity, sessionId },
+      });
+      const stagedA = yield* stageAggregateSessionCommandTx(db, {
+        initialized,
+        contractName: 'increment',
+        contract: increment,
+        payload: {},
+      });
+      const allocation = {
+        sessionId,
+        sessionIndex: 1,
+        commandName: 'increment',
+        nodeId: 'node_shared',
+        nodeIndex: 1,
+        pushIndex: 1,
+        resolution: null,
+      } as const;
+      const first = {
+        ...counterSnapshot,
+        _tag: 'Delta',
+        afterNodeIndex: 0,
+        nodeIndex: 1,
+        pushIndex: 1,
+        delta: {
+          upserted: [
+            {
+              ...baselineResource,
+              amount: 1,
+              updatedAt: stagedA.stagingOutcome.completedAt,
+            },
+          ],
+          deleted: [],
+        },
+        commandCoverage: [allocation],
+      } as const;
+      const stagedB = yield* stageAggregateSessionCommandTx(db, {
+        initialized,
+        contractName: 'increment',
+        contract: increment,
+        payload: {},
+      });
+      const [a, b] = db
+        .select()
+        .from(commands)
+        .orderBy(commands.sessionIndex)
+        .all();
+      const reads = yield* trackCounterReads(db);
+      const unchanged = yield* installAggregateNodeView({
+        ...replica,
+        installed,
+        delivery: {
+          ...counterSnapshot,
+          _tag: 'Delta',
+          afterNodeIndex: 0,
+          delta: { upserted: [], deleted: [] },
+        },
+      });
+      if (unchanged === 'gap') throw new Error('Expected unchanged prefix');
+      expect(db.select().from(counterV1.drizzleSchema).get()).toMatchObject({
+        amount: 2,
+      });
+      // 2 — A failed row installation must also roll back undo.
+      const refusedRow = yield* installAggregateNodeView({
+        ...replica,
+        installed: unchanged,
+        delivery: {
+          ...first,
+          delta: {
+            upserted: [{ ...baselineResource, version: 2 }],
+            deleted: [],
+          },
+        },
+      }).pipe(Effect.exit);
+      expect(Exit.isFailure(refusedRow)).toBe(true);
+      const reversed = yield* installAggregateNodeView({
+        ...replica,
+        installed: unchanged,
+        delivery: {
+          ...first,
+          nodeIndex: 4,
+          pushIndex: 2,
+          metadata: {
+            ...first.metadata,
+            aggregateIndex: 2,
+            dispositionChainHash: finalHash,
+          },
+          commandCoverage: [
+            { ...allocation, nodeIndex: 2, pushIndex: 2 },
+            { ...allocation, sessionIndex: 2, nodeIndex: 3, pushIndex: 1 },
+          ],
+        },
+      }).pipe(Effect.exit);
+      expect(Exit.isFailure(reversed)).toBe(true);
+      expect(
+        db.select().from(commands).orderBy(commands.sessionIndex).all(),
+      ).toEqual([a, b]);
+      expect(db.select().from(counterV1.drizzleSchema).get()).toMatchObject({
+        amount: 2,
+      });
+      queries.length = 0;
+      const coveredA = yield* installAggregateNodeView({
+        ...replica,
+        installed: unchanged,
+        delivery: first,
+      });
+      const counterReads = queries.filter(query =>
+        /^select .* from ["`]?counter/i.test(query),
+      );
+      expect(counterReads.length).toBeGreaterThan(0);
+      expect(counterReads.every(query => / where /i.test(query))).toBe(true);
+      if (coveredA === 'gap') throw new Error('Expected contiguous A');
+      const allocatedA = {
+        ...a,
+        nodeId: 'node_shared',
+        nodeIndex: 1,
+        pushIndex: 1,
+        inverseOperations: null,
+      };
+      expect(
+        db.select().from(commands).orderBy(commands.sessionIndex).all(),
+      ).toEqual([allocatedA, b]);
+      expect(db.select().from(counterV1.drizzleSchema).get()).toMatchObject({
+        amount: 2,
+      });
+      // 3 — The Node now covers both edits and can resolve them together.
+      const second = {
+        ...first,
+        afterNodeIndex: 1,
+        nodeIndex: 2,
+        pushIndex: 2,
+        delta: {
+          upserted: [
+            {
+              ...baselineResource,
+              amount: 2,
+              updatedAt: stagedB.stagingOutcome.completedAt,
+            },
+          ],
+          deleted: [],
+        },
+        commandCoverage: [
+          { ...allocation, sessionIndex: 2, nodeIndex: 2, pushIndex: 2 },
+        ],
+      };
+      const impossible = yield* installAggregateNodeView({
+        ...replica,
+        installed: coveredA,
+        delivery: {
+          ...second,
+          nodeIndex: 3,
+          pushIndex: 3,
+          commandCoverage: [
+            { ...allocation, sessionIndex: 2, nodeIndex: 3, pushIndex: 2 },
+          ],
+        },
+      }).pipe(Effect.exit);
+      expect(Exit.isFailure(impossible)).toBe(true);
+      const coveredB = yield* installAggregateNodeView({
+        ...replica,
+        installed: coveredA,
+        delivery: second,
+      });
+      if (coveredB === 'gap') throw new Error('Expected contiguous B');
+      const final = {
+        ...second,
+        afterNodeIndex: 2,
+        nodeIndex: 4,
+        outcomeIndex: 2,
+        metadata: {
+          ...counterSnapshot.metadata,
+          aggregateIndex: 2,
+          dispositionChainHash: finalHash,
+        },
+        delta: { upserted: [], deleted: [] },
+        commandCoverage: [allocation, ...second.commandCoverage].map(entry => ({
+          ...entry,
+          resolution: {
+            id: entry.sessionIndex === 1 ? assignedA : assignedB,
+            commandName: 'increment',
+            aggregateIndex: entry.sessionIndex,
+            failure: null,
+          },
+        })),
+      };
+      const refused = yield* installAggregateNodeView({
+        ...replica,
+        installed: coveredB,
+        delivery: {
+          ...final,
+          commandCoverage: final.commandCoverage.map(entry => ({
+            ...entry,
+            pushIndex: 1,
+          })),
+        },
+      }).pipe(Effect.exit);
+      expect(Exit.isFailure(refused)).toBe(true);
+      expect(db.select().from(sessionMetadata).get()).toMatchObject({
+        afterNodeIndex: 2,
+        aggregateIndex: 0,
+      });
+      const allocatedB = {
+        ...b,
+        nodeId: 'node_shared',
+        nodeIndex: 2,
+        pushIndex: 2,
+        inverseOperations: null,
+      };
+      expect(
+        db.select().from(commands).orderBy(commands.sessionIndex).all(),
+      ).toEqual([allocatedA, allocatedB]);
+      yield* installAggregateNodeView({
+        ...replica,
+        installed: coveredB,
+        delivery: final,
+      });
+      expect(
+        db.select().from(commands).orderBy(commands.sessionIndex).all(),
+      ).toEqual([
+        { ...allocatedA, aggregateIndex: 1 },
+        { ...allocatedB, aggregateIndex: 2 },
+      ]);
+      expect(db.select().from(sessionMetadata).get()).toEqual({
+        sessionId,
+        lastSessionIndex: 2,
+        afterNodeIndex: 4,
+        aggregateIndex: 2,
+        dispositionChainHash: finalHash,
+      });
+      expect(db.select().from(counterV1.drizzleSchema).get()).toMatchObject({
+        amount: 2,
+      });
+      expect(reads).toEqual({ 0: [], 1: [], 2: [] });
+    }).pipe(
+      Effect.provideService(CuidFactory, () => Effect.succeed('increment')),
+    ),
+);
 
 describe('Node view recovery after a lost retention reply', () => {
   it.effect(
@@ -326,56 +754,14 @@ describe('Node view recovery after a lost retention reply', () => {
     'aggregate preserves recovery through refusals, replay rollback and projection failure',
     () =>
       Effect.gen(function* () {
-        const increment = makeAggregateContractRelease(
-          defineAggregateContract('increment'),
-          {
-            version: 1,
-            payload: {},
-            result: Schema.Number,
-            models: {
-              counter: {
-                model: models.counter,
-                fields: ['createdAt', 'updatedAt', 'amount'],
-              },
-            },
-            operations: { update: counterV1.operations.update },
-            program: Effect.fn('aggregateIncrement.program')(function* ({
-              db,
-              operations,
-            }) {
-              const row = yield* db.findFirst(counterV1, {
-                where: { id: { eq: 'cnt_shared' } },
-              });
-              if (row === undefined) throw new Error('Missing seeded counter');
-              yield* operations.update({
-                resourceId: row.id,
-                attributes: { amount: row.amount + 1 },
-              });
-              return row.amount + 1;
-            }),
-          },
-        );
-        const release = makeAggregateRelease(
-          defineAggregate({ name: 'recovery' }),
-          { version: 1, models, system: { increment }, actors: {} },
-        );
-        const definition = makeAggregateSessionDefinition<ISystem>()({
-          systemName: 'recovery',
-          aggregateName: release.name,
-          aggregateVersion: release.version,
-          actorName: 'member',
-          actorVersion: 1,
-          sessionName: 'counter',
-          claimsSchema: Schema.Struct({ aggregateId: Schema.String }),
-          models: release.models,
-          contracts: release.contracts,
-        });
+        const { definition, increment } = aggregateCounter();
         const storage = yield* openTestDb({});
         const context = yield* Effect.context<never>();
+        const projection = yield* Effect.promise(openMemory);
         const view = yield* Effect.promise(() =>
           makeAggregateNodeOptimisticView({
             sessionDefinition: definition,
-            openMemory,
+            openMemory: () => Promise.resolve(projection),
             runSync: Effect.runSyncWith(context),
           }),
         );
@@ -1024,16 +1410,31 @@ describe('Node view recovery after a lost retention reply', () => {
           amount: 1,
           updatedAt: new Date(baselineResource.updatedAt.getTime() + 1000),
         };
-        yield* Effect.promise(() =>
-          node.receiveCommand({
-            id: 'cmd_foreign',
-            commandName: 'increment',
-            aggregateIndex: 2,
-            dispositionChainHash: '2'.repeat(64),
-            failure: null,
-            delta: { upserted: [foreignResource], deleted: [] },
-          }),
-        );
+        failProjectedIncrement(projection);
+        const failedProjection = yield* Effect.tryPromise({
+          try: async () => {
+            await node.receiveCommand({
+              id: 'cmd_foreign',
+              commandName: 'increment',
+              aggregateIndex: 2,
+              dispositionChainHash: '2'.repeat(64),
+              failure: null,
+              delta: { upserted: [foreignResource], deleted: [] },
+            });
+            return node.snapshot({ pendingCommands: [commandB] });
+          },
+          catch: error => error,
+        }).pipe(Effect.exit);
+        if (Exit.isSuccess(failedProjection)) {
+          throw new Error('Expected derived projection failure');
+        }
+        expect(Cause.squash(failedProjection.cause)).toMatchObject({
+          code: 'node-optimistic-view-failed',
+        });
+        expect(node.status()).toMatchObject({
+          localAvailability: 'failed',
+          blockedWork: true,
+        });
         const committedHistory = yield* Effect.promise(() =>
           node.db.select().from(aggregateNodeCommands),
         );
@@ -1076,63 +1477,6 @@ describe('Node view recovery after a lost retention reply', () => {
             admittedThroughPushIndex: 1,
           },
         ]);
-        const projectionFailure = new Error(
-          'aggregate projection failed after final commit',
-        );
-        const project = view.project.bind(view);
-        let projectedAfterCommit = false;
-        const projectionFault = vi
-          .spyOn(view, 'project')
-          .mockImplementation((resources, commands) => {
-            const projected = project(resources, commands);
-            expect(projected).toMatchObject([{ id: 'cnt_shared', amount: 2 }]);
-            projectedAfterCommit = true;
-            throw projectionFailure;
-          });
-        const failedProjection = yield* Effect.tryPromise({
-          try: () =>
-            node.snapshot({
-              pendingCommands: [
-                {
-                  ...commandB,
-                  id: null,
-                  nodeId: retainedB.nodeId,
-                  nodeIndex: retainedB.nodeIndex,
-                  pushIndex: retainedB.pushIndex,
-                },
-              ],
-            }),
-          catch: error => error,
-        }).pipe(
-          Effect.exit,
-          Effect.ensuring(Effect.sync(() => projectionFault.mockRestore())),
-        );
-        if (Exit.isSuccess(failedProjection)) {
-          throw new Error('Expected derived projection failure');
-        }
-        expect(Cause.squash(failedProjection.cause)).toMatchObject({
-          code: 'node-optimistic-view-failed',
-        });
-        expect(projectedAfterCommit).toBe(true);
-        expect(node.status()).toMatchObject({
-          localAvailability: 'failed',
-          blockedWork: true,
-        });
-        expect(
-          yield* Effect.promise(() =>
-            node.db.select().from(aggregateNodeCommands),
-          ),
-        ).toEqual(committedHistory);
-        expect(
-          yield* Effect.promise(() =>
-            node.db.select().from(counterV1.drizzleSchema),
-          ),
-        ).toEqual(committedResources);
-        expect(
-          yield* Effect.promise(() =>
-            node.db.select().from(aggregateNodeMetadata),
-          ),
-        ).toEqual(committedMetadata);
         yield* Effect.promise(() => node.close());
         const rebuiltView = yield* Effect.promise(() =>
           makeAggregateNodeOptimisticView({
@@ -1677,10 +2021,11 @@ describe('Node view recovery after a lost retention reply', () => {
         });
         const storage = yield* openTestDb({});
         const context = yield* Effect.context<never>();
+        const projection = yield* Effect.promise(openMemory);
         const view = yield* Effect.promise(() =>
           makeServiceNodeOptimisticView({
             sessionDefinition: definition,
-            openMemory,
+            openMemory: () => Promise.resolve(projection),
             runSync: Effect.runSyncWith(context),
           }),
         );
@@ -1723,13 +2068,13 @@ describe('Node view recovery after a lost retention reply', () => {
           sessionId: 'sesn_origin',
           db: origin,
           definition,
-          snapshot: initial,
+          delivery: { ...initial, _tag: 'Snapshot', generation: 0 },
         });
         yield* installServiceNodeView({
           sessionId: 'sesn_observer',
           db: observer,
           definition,
-          snapshot: initial,
+          delivery: { ...initial, _tag: 'Snapshot', generation: 0 },
         });
         const stagedA = yield* stageServiceSessionCommandTx({
           sessionId: 'sesn_origin',
@@ -1894,7 +2239,7 @@ describe('Node view recovery after a lost retention reply', () => {
           sessionId: 'sesn_observer',
           db: observer,
           definition,
-          snapshot: observed,
+          delivery: { ...observed, _tag: 'Snapshot', generation: 0 },
         });
         expect(
           observer.select().from(counterV1.drizzleSchema).get(),
@@ -1986,7 +2331,11 @@ describe('Node view recovery after a lost retention reply', () => {
             sessionId: 'sesn_origin',
             db: origin,
             definition,
-            snapshot: invalidView.snapshot,
+            delivery: {
+              ...invalidView.snapshot,
+              _tag: 'Snapshot',
+              generation: 0,
+            },
           }).pipe(Effect.exit);
           if (Exit.isSuccess(refused)) {
             throw new Error('Expected invalid captured view to refuse');
@@ -2054,7 +2403,7 @@ describe('Node view recovery after a lost retention reply', () => {
           sessionId: 'sesn_origin',
           db: origin,
           definition,
-          snapshot: captured,
+          delivery: { ...captured, _tag: 'Snapshot', generation: 0 },
         }).pipe(
           Effect.exit,
           Effect.ensuring(Effect.sync(() => applicationFault.mockRestore())),
@@ -2084,7 +2433,7 @@ describe('Node view recovery after a lost retention reply', () => {
           sessionId: 'sesn_origin',
           db: origin,
           definition,
-          snapshot: captured,
+          delivery: { ...captured, _tag: 'Snapshot', generation: 0 },
         });
         expect(
           origin.select().from(counterV1.drizzleSchema).get(),
@@ -2130,7 +2479,7 @@ describe('Node view recovery after a lost retention reply', () => {
           sessionId: 'sesn_origin',
           db: origin,
           definition,
-          snapshot: observed,
+          delivery: { ...observed, _tag: 'Snapshot', generation: 0 },
         }).pipe(Effect.exit);
         if (Exit.isSuccess(incompleteView)) {
           throw new Error(
@@ -2197,7 +2546,7 @@ describe('Node view recovery after a lost retention reply', () => {
           sessionId: 'sesn_origin',
           db: origin,
           definition,
-          snapshot: final,
+          delivery: { ...final, _tag: 'Snapshot', generation: 0 },
         });
         expect(reads).toEqual({ 0: [], 1: ['cnt_shared'], 2: [undefined] });
         const settled = origin
@@ -2237,16 +2586,31 @@ describe('Node view recovery after a lost retention reply', () => {
           amount: 1,
           updatedAt: new Date(baselineResource.updatedAt.getTime() + 1000),
         };
-        yield* Effect.promise(() =>
-          node.receiveCommand({
-            id: 'cmd_foreign',
-            commandName: 'increment',
-            serviceIndex: 2,
-            dispositionChainHash: '2'.repeat(64),
-            failure: null,
-            delta: { upserted: [foreignResource], deleted: [] },
-          }),
-        );
+        failProjectedIncrement(projection);
+        const failedProjection = yield* Effect.tryPromise({
+          try: async () => {
+            await node.receiveCommand({
+              id: 'cmd_foreign',
+              commandName: 'increment',
+              serviceIndex: 2,
+              dispositionChainHash: '2'.repeat(64),
+              failure: null,
+              delta: { upserted: [foreignResource], deleted: [] },
+            });
+            return node.snapshot({ pendingCommands: [commandB] });
+          },
+          catch: error => error,
+        }).pipe(Effect.exit);
+        if (Exit.isSuccess(failedProjection)) {
+          throw new Error('Expected derived projection failure');
+        }
+        expect(Cause.squash(failedProjection.cause)).toMatchObject({
+          code: 'node-optimistic-view-failed',
+        });
+        expect(node.status()).toMatchObject({
+          localAvailability: 'failed',
+          blockedWork: true,
+        });
         const committedHistory = yield* Effect.promise(() =>
           node.db.select().from(serviceNodeCommands),
         );
@@ -2284,63 +2648,6 @@ describe('Node view recovery after a lost retention reply', () => {
             admittedThroughPushIndex: 1,
           },
         ]);
-        const projectionFailure = new Error(
-          'service projection failed after final commit',
-        );
-        const project = view.project.bind(view);
-        let projectedAfterCommit = false;
-        const projectionFault = vi
-          .spyOn(view, 'project')
-          .mockImplementation((resources, commands) => {
-            const projected = project(resources, commands);
-            expect(projected).toMatchObject([{ id: 'cnt_shared', amount: 2 }]);
-            projectedAfterCommit = true;
-            throw projectionFailure;
-          });
-        const failedProjection = yield* Effect.tryPromise({
-          try: () =>
-            node.snapshot({
-              pendingCommands: [
-                {
-                  ...commandB,
-                  id: null,
-                  nodeId: retainedB.nodeId,
-                  nodeIndex: retainedB.nodeIndex,
-                  pushIndex: retainedB.pushIndex,
-                },
-              ],
-            }),
-          catch: error => error,
-        }).pipe(
-          Effect.exit,
-          Effect.ensuring(Effect.sync(() => projectionFault.mockRestore())),
-        );
-        if (Exit.isSuccess(failedProjection)) {
-          throw new Error('Expected derived projection failure');
-        }
-        expect(Cause.squash(failedProjection.cause)).toMatchObject({
-          code: 'node-optimistic-view-failed',
-        });
-        expect(projectedAfterCommit).toBe(true);
-        expect(node.status()).toMatchObject({
-          localAvailability: 'failed',
-          blockedWork: true,
-        });
-        expect(
-          yield* Effect.promise(() =>
-            node.db.select().from(serviceNodeCommands),
-          ),
-        ).toEqual(committedHistory);
-        expect(
-          yield* Effect.promise(() =>
-            node.db.select().from(counterV1.drizzleSchema),
-          ),
-        ).toEqual(committedResources);
-        expect(
-          yield* Effect.promise(() =>
-            node.db.select().from(serviceNodeMetadata),
-          ),
-        ).toEqual(committedMetadata);
         yield* Effect.promise(() => node.close());
         const rebuiltView = yield* Effect.promise(() =>
           makeServiceNodeOptimisticView({
@@ -2454,7 +2761,7 @@ describe('Node view recovery after a lost retention reply', () => {
           db: origin,
           definition,
           sessionId: 'sesn_origin',
-          snapshot: repairedView,
+          delivery: { ...repairedView, _tag: 'Snapshot', generation: 0 },
         }).pipe(Effect.exit);
         if (Exit.isSuccess(unannouncedRewind)) {
           throw new Error(
@@ -2468,7 +2775,7 @@ describe('Node view recovery after a lost retention reply', () => {
           db: origin,
           definition,
           sessionId: 'sesn_origin',
-          snapshot: repairedView,
+          delivery: { ...repairedView, _tag: 'Snapshot', generation: 0 },
           replaceCheckpoint: true,
         });
         expect(repairedReplica.lastSessionIndex).toBe(2);
@@ -2491,7 +2798,7 @@ describe('Node view recovery after a lost retention reply', () => {
           db: origin,
           definition,
           sessionId: 'sesn_origin',
-          snapshot: progressed,
+          delivery: { ...progressed, _tag: 'Snapshot', generation: 0 },
           discardPending: true,
         });
         const { command: afterDiscard } = yield* stageServiceSessionCommandTx({

@@ -559,7 +559,11 @@ describe('Final resolution before the retention reply reaches a replica', () => 
           sessionId: 'sesn_origin',
           db: origin,
           definition,
-          snapshot: yield* Effect.promise(() => node.snapshot()),
+          delivery: {
+            ...(yield* Effect.promise(() => node.snapshot())),
+            _tag: 'Snapshot',
+            generation: 0,
+          },
         });
         const stagedA = yield* stageServiceSessionCommandTx({
           sessionId: 'sesn_origin',
@@ -650,7 +654,7 @@ describe('Final resolution before the retention reply reaches a replica', () => 
           sessionId: 'sesn_origin',
           db: origin,
           definition,
-          snapshot: captured,
+          delivery: { ...captured, _tag: 'Snapshot', generation: 0 },
         });
         const settled = origin.select().from(commands).all();
         expect(settled).toHaveLength(2);

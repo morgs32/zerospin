@@ -35,6 +35,7 @@ type IProps<
   aggregateId: string;
   claims: Readonly<Record<string, unknown>> | undefined;
   stagedAt: Date;
+  checkDeferredReferences?: boolean;
 };
 
 export function replayAggregateCommandTx<D extends IAggregateSessionDefinition>(
@@ -57,6 +58,7 @@ export function replayAggregateCommandTx(
       aggregateId,
       stagedAt,
       claims: inputClaims,
+      checkDeferredReferences,
     } = props;
     if (command.aggregateId !== aggregateId) {
       return yield* makeZerospinError('aggregate-command-scope-mismatch');
@@ -82,6 +84,9 @@ export function replayAggregateCommandTx(
     const payload = yield* decodeAndAdaptPayload(contract, { command });
     return yield* replayOptimisticCommandTx({
       tx,
+      checkReferencesIn: checkDeferredReferences
+        ? getAggregateSessionModels(definition)
+        : undefined,
       contract,
       appliedAt: stagedAt,
       evaluate: tx =>

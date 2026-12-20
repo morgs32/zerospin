@@ -1,21 +1,22 @@
-import { makeZerospinError } from '@zerospin/error';
-import { and, eq, gt, isNull, or } from 'drizzle-orm';
+import { makeZerospinError, mapParseError } from '@zerospin/error';
+import { eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import type { ITx } from '../drizzle/types.ts';
-import { InverseOperationSchema } from '../models/InverseOperationSchema.ts';
 import { replayAggregateCommandTx } from '../sessionExecution/replayAggregateCommandTx.ts';
 import type { IAggregateSessionReplayRequirements } from '../sessionExecution/requirements.ts';
 
 import { aggregateSessionRepoDbConfig } from './aggregateSessionRepoDbConfig.ts';
-import type { IAggregateSessionDefinition } from './types.ts';
+import type { IAggregateSessionDefinition, ISessionId } from './types.ts';
 
 /** Replay only this replica's originals not covered by its installed Node view. */
 type IProps<
   D extends IAggregateSessionDefinition = IAggregateSessionDefinition,
 > = {
   tx: ITx;
+  rows: readonly (typeof aggregateSessionRepoDbConfig.tables.commands.codec.Type)[];
+  sessionId: ISessionId;
   definition: D;
   aggregateId: string;
   claims: Readonly<Record<string, unknown>>;
@@ -32,30 +33,9 @@ export function replayLocalAggregateCommandsTx(
   return Effect.fn('replayLocalAggregateCommandsTx')(function* (
     props: IProps,
   ): Effect.fn.Return<void, unknown, unknown> {
-    const { tx, definition, aggregateId, claims } = props;
-    const { commands, sessionMetadata: metadataTable } =
-      aggregateSessionRepoDbConfig.schema;
-    const metadata = tx.select().from(metadataTable).get();
-    if (metadata === undefined) {
-      return yield* makeZerospinError('session-metadata-missing');
-    }
-    const rows = tx
-      .select()
-      .from(commands)
-      .where(
-        and(
-          isNull(commands.aggregateIndex),
-          or(
-            isNull(commands.nodeIndex),
-            gt(commands.nodeIndex, metadata.afterNodeIndex),
-          ),
-        ),
-      )
-      .orderBy(commands.sessionIndex)
-      .all();
-    for (const row of rows) {
-      const command =
-        yield* aggregateSessionRepoDbConfig.tables.commands.decodeRow(row);
+    const { tx, definition, aggregateId, claims, rows, sessionId } = props;
+    const { commands } = aggregateSessionRepoDbConfig.schema;
+    for (const command of rows) {
       const contract = definition.contracts[command.commandName];
       if (
         contract === undefined ||
@@ -79,19 +59,23 @@ export function replayLocalAggregateCommandsTx(
           actorName: definition.actorName,
           actorVersion: definition.actorVersion,
           claims,
-          sessionId: metadata.sessionId,
+          sessionId,
           sessionName: definition.sessionName,
         },
         stagedAt: command.stagingOutcome.completedAt,
+        checkDeferredReferences: true,
       });
       tx.update(commands)
         .set({
-          inverseOperations:
-            inverses === null
-              ? null
-              : yield* Schema.encodeEffect(
-                  Schema.fromJsonString(Schema.Array(InverseOperationSchema)),
-                )(inverses),
+          inverseOperations: yield* Schema.encodeEffect(
+            aggregateSessionRepoDbConfig.tables.commands.codec.fields
+              .inverseOperations,
+          )(inverses).pipe(
+            mapParseError({
+              code: 'invalid-inverse-operation',
+              prefix: 'Invalid replay inverses',
+            }),
+          ),
         })
         .where(eq(commands.sessionIndex, command.sessionIndex))
         .run();

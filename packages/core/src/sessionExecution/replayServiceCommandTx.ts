@@ -33,6 +33,7 @@ type IProps<D extends IServiceSessionDefinition = IServiceSessionDefinition> = {
   >;
   claims: Readonly<Record<string, unknown>>;
   stagedAt: Date;
+  checkDeferredReferences?: boolean;
 };
 
 export function replayServiceCommandTx<D extends IServiceSessionDefinition>(
@@ -48,7 +49,14 @@ export function replayServiceCommandTx(
   return Effect.fn('replayServiceCommandTx')(function* (
     props: IProps,
   ): Effect.fn.Return<IInverseOperation[] | null, unknown, unknown> {
-    const { tx, definition, command, stagedAt, claims: inputClaims } = props;
+    const {
+      tx,
+      definition,
+      command,
+      stagedAt,
+      claims: inputClaims,
+      checkDeferredReferences,
+    } = props;
     const contract = definition.contracts[command.commandName];
     if (
       contract === undefined ||
@@ -64,6 +72,9 @@ export function replayServiceCommandTx(
     const payload = yield* decodeAndAdaptPayload(contract, { command });
     return yield* replayOptimisticCommandTx({
       tx,
+      checkReferencesIn: checkDeferredReferences
+        ? definition.models
+        : undefined,
       contract,
       appliedAt: stagedAt,
       evaluate: tx =>
