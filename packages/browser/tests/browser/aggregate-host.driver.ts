@@ -73,11 +73,16 @@ export async function openIsolationTab(previous?: IAggregateHostPrepared) {
     `${bundledWorker.default}?isolation=${id}`,
   );
   const channel = new BroadcastChannel(id);
+  const held = Promise.withResolvers<void>();
+  channel.onmessage = event => {
+    if (event.data === 'held') held.resolve();
+  };
   await session.initialize();
   return {
     prepared,
     session,
     channel,
+    held: held.promise,
     stage: stageAggregateSessionCommand,
     wait: (index: number) =>
       waitForReplica(
@@ -225,9 +230,18 @@ async function observeEdits(
   const channel = new BroadcastChannel(id);
   const handoffs: number[] = [];
   const events = new Map(
-    ['held', 'retained', 'first', 'second', 'return', 'third', 'journal'].map(
-      key => [key, Promise.withResolvers<void>()] as const,
-    ),
+    [
+      'held',
+      'retained',
+      'first',
+      'second',
+      'return',
+      'third',
+      'journal',
+      'writerFirstInstalled',
+      'peerOriginalInstalled',
+      'writerSnapshotReturned',
+    ].map(key => [key, Promise.withResolvers<void>()] as const),
   );
   channel.onmessage = ({ data }) => {
     if (data?.workerId) {

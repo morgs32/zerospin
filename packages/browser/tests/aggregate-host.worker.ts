@@ -17,12 +17,22 @@ const isolation = scenario.get('isolation');
 if (isolation) {
   const channel = new BroadcastChannel(isolation);
   const release = Promise.withResolvers<void>();
+  const transport = Promise.withResolvers<void>();
   const events: string[] = [];
   channel.onmessage = ({ data }) => {
     if (data === 'release') release.resolve();
+    if (data === 'return') transport.resolve();
     if (data === 'report') channel.postMessage(events);
   };
-  const { subscribe } = AggregateNode.prototype;
+  const { accept, subscribe } = AggregateNode.prototype;
+  let holdingReturn = false;
+  AggregateNode.prototype.accept = async function (command, ...args) {
+    const firstSubmission = !holdingReturn;
+    holdingReturn = true;
+    const allocation = await accept.call(this, command, ...args);
+    if (firstSubmission) await transport.promise;
+    return allocation;
+  };
   let first = true;
   AggregateNode.prototype.subscribe = function (subscriber, signal) {
     const slow = first;
@@ -41,8 +51,9 @@ if (isolation) {
           } else if (slow && delivery.delta.upserted.length) {
             if (delivery.nodeIndex === 1) {
               events.push('held');
+              channel.postMessage('held');
               await release.promise;
-            } else if (delivery.nodeIndex === 5) {
+            } else if (delivery.nodeIndex === 6) {
               const result = await subscriber.view({
                 ...delivery,
                 afterNodeIndex: 3,

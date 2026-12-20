@@ -153,7 +153,7 @@ export function installHandoffBarriers<STREAM extends INodeStream>(node: {
   const channel = new BroadcastChannel(id);
   const restart = scenario.get('restart');
   const workerId = crypto.randomUUID();
-  let subscribed = false;
+  let writer: string | undefined;
   const gates = new Map(
     ['first', 'second', 'return', 'third', 'install'].map(
       key => [key, Promise.withResolvers<void>()] as const,
@@ -163,7 +163,14 @@ export function installHandoffBarriers<STREAM extends INodeStream>(node: {
   const { accept, subscribe } = node;
   node.accept = async function (command, ...args) {
     channel.postMessage(command.sessionIndex);
-    if (restart === 'journal' && subscribed) {
+    if (restart === 'cross-tab') {
+      const allocation = await accept.call(this, command, ...args);
+      if (command.sessionId === writer && command.sessionIndex === 1) {
+        await gates.get('return')?.promise;
+      }
+      return allocation;
+    }
+    if (restart === 'journal' && writer !== undefined) {
       channel.postMessage('journal');
       await gates.get('first')?.promise;
     }
@@ -176,12 +183,37 @@ export function installHandoffBarriers<STREAM extends INodeStream>(node: {
     return allocation;
   };
   node.subscribe = function (subscriber, signal) {
-    subscribed = true;
+    writer ??= subscriber.sessionId;
     return subscribe.call(
       this,
       {
         ...subscriber,
         async view(delivery) {
+          if (restart === 'cross-tab') {
+            if (subscriber.sessionId !== writer) {
+              return subscriber.view(delivery);
+            }
+            if (delivery._tag === 'Snapshot') {
+              if (delivery.nodeIndex === 0) return subscriber.view(delivery);
+              try {
+                return await subscriber.view(delivery);
+              } finally {
+                channel.postMessage('writerSnapshotReturned');
+              }
+            }
+            if (delivery.nodeIndex === 3 && delivery.delta.upserted.length) {
+              return subscriber.view({ ...delivery, afterNodeIndex: 0 });
+            }
+            const result = await subscriber.view(delivery);
+            if (delivery.commandCoverage.length) {
+              channel.postMessage(
+                delivery.nodeIndex === 1
+                  ? 'writerFirstInstalled'
+                  : 'peerOriginalInstalled',
+              );
+            }
+            return result;
+          }
           if (restart && delivery._tag === 'Snapshot') {
             channel.postMessage({
               workerId,

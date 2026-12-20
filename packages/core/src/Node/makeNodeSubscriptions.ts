@@ -160,6 +160,19 @@ export function makeNodeSubscriptions<STREAM extends INodeStream>(source: {
   }
 
   return {
+    // Register after the original commits, before projection or queue limits
+    // can turn a delta into a snapshot. A destructive reset retires that input.
+    trackOriginal(command: STREAM['command']) {
+      if (preparingReset !== undefined && !preservingReset) return;
+      for (const lease of leases) {
+        if (lease.subscriber.sessionId !== command.sessionId) continue;
+        try {
+          lease.subscriber.trackOwnCommand?.(command);
+        } catch (cause) {
+          retire(lease, { _tag: 'Failed', cause });
+        }
+      }
+    },
     // After a failed projection the durable tail has no matching delta. Keep the generation
     // and any delivery in flight, then replace each backlog at the next capture.
     resnapshot() {

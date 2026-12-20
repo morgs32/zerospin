@@ -652,6 +652,7 @@ export class ServiceNode {
           ...(expectedNodeId === undefined ? {} : { expectedNodeId }),
         });
       });
+      if (appended) this.subscriptions.trackOriginal(command);
       const { sessionId, sessionIndex, nodeId, nodeIndex, pushIndex } =
         original;
       const view = this.optimisticView;

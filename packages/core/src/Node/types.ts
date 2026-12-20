@@ -77,6 +77,9 @@ export type INodeSubscriptionEnd =
 
 export type INodeSubscriber<STREAM extends INodeStream> = {
   sessionId: ISessionId;
+  // Local hosts with a separate submission channel must track their Session's
+  // originals even when a peer delivers them. Never forward this input to a sink.
+  trackOwnCommand?(command: STREAM['command']): void;
   // Read local outstanding originals, including validated journal interests, through installation of their finals.
   requests(): readonly STREAM['command'][];
   // Resolve after atomic installation. Return 'gap' only when a fresh snapshot is needed.
