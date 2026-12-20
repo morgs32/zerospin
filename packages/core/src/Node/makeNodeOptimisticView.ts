@@ -1,4 +1,4 @@
-import type { IAnyError } from '@zerospin/error';
+import { mapParseError, type IAnyError } from '@zerospin/error';
 import { eq, sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import { mapValues } from 'es-toolkit';
@@ -165,8 +165,9 @@ export async function makeNodeOptimisticView<
       // Standalone execution reads committed rows. Rollback restores the predictions
       // without rerunning contracts or exposing the temporary undo to subscribers.
       rehearseCommitted(program) {
-        return rehearseResult(db, tx =>
-          Effect.gen(function* () {
+        return rehearseResult(
+          db,
+          Effect.fn('rehearseCommitted')(function* (tx: ITx) {
             yield* undoPredictions({ tx });
             return yield* program(tx);
           }),
@@ -235,7 +236,12 @@ const netChanges = Effect.fn('nodePredictionChanges')(function* (props: {
       const key = rowKey({ modelName, id });
       if (prior.has(key)) continue;
       const row = change.before
-        ? yield* model.table.encodeRow(change.before)
+        ? yield* model.table.encodeRow(change.before).pipe(
+            mapParseError({
+              code: 'node-resource-invalid',
+              prefix: 'Invalid resource before Node prediction',
+            }),
+          )
         : undefined;
       prior.set(key, {
         ref: { modelName, id },

@@ -3,7 +3,6 @@ import { eq, inArray, isNotNull, isNull, or } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import type { IAggregateNodeSnapshot } from '../AggregateNode/AggregateNode.ts';
 import { hasAggregateNodeCheckpoint } from '../AggregateNode/hasAggregateNodeCheckpoint.ts';
 import { makeTx } from '../drizzle/make/makeTx.ts';
 import type { ITx } from '../drizzle/types.ts';
@@ -38,10 +37,9 @@ type IProps<
   sessionId: ISessionId;
   discardPending?: boolean;
   replaceCheckpoint?: boolean;
-} & (
-  | { snapshot: IAggregateNodeSnapshot }
-  | { delivery: IAggregateNodeDelivery; installed?: IInstalled }
-);
+  delivery: IAggregateNodeDelivery;
+  installed?: IInstalled | undefined;
+};
 
 export function installAggregateNodeView<D extends IAggregateSessionDefinition>(
   props: IProps<D> & {
@@ -53,15 +51,12 @@ export function installAggregateNodeView<D extends IAggregateSessionDefinition>(
   IAggregateSessionReplayRequirements<D>
 >;
 export function installAggregateNodeView<D extends IAggregateSessionDefinition>(
-  props: IProps<D> & { delivery: IAggregateNodeDelivery },
+  props: IProps<D>,
 ): Effect.Effect<
   (IMetadata & IInstalled) | 'gap',
   unknown,
   IAggregateSessionReplayRequirements<D>
 >;
-export function installAggregateNodeView<D extends IAggregateSessionDefinition>(
-  props: IProps<D> & { snapshot: IAggregateNodeSnapshot },
-): Effect.Effect<IMetadata, unknown, IAggregateSessionReplayRequirements<D>>;
 
 /*
  * Pass each successful installation back as installed for this attachment.
@@ -73,21 +68,19 @@ export function installAggregateNodeView<D extends IAggregateSessionDefinition>(
  */
 export function installAggregateNodeView(
   props: IProps,
-): Effect.Effect<IMetadata | 'gap', unknown, unknown> {
+): Effect.Effect<(IMetadata & IInstalled) | 'gap', unknown, unknown> {
   return Effect.fn('installAggregateNodeView')(function* (
     props: IProps,
-  ): Effect.fn.Return<IMetadata | 'gap', unknown, unknown> {
+  ): Effect.fn.Return<(IMetadata & IInstalled) | 'gap', unknown, unknown> {
     const {
       db,
       definition,
+      delivery,
+      installed,
       discardPending = false,
       replaceCheckpoint = false,
       sessionId,
     } = props;
-    const delivery =
-      'delivery' in props
-        ? props.delivery
-        : { ...props.snapshot, _tag: 'Snapshot' as const, generation: 0 };
     return yield* makeTx('installAggregateNodeView')(function* (tx: ITx) {
       const { commands, sessionMetadata: metadataTable } =
         aggregateSessionRepoDbConfig.schema;
@@ -119,7 +112,7 @@ export function installAggregateNodeView(
       const progress = yield* validateNodeDelivery({
         delivery,
         sessionId,
-        installed: 'delivery' in props ? props.installed : undefined,
+        installed,
         checkpoint: checkpoint.aggregateIndex,
         before: before && { ...before, position: before.aggregateIndex },
         discardPending,
@@ -227,7 +220,7 @@ export function installAggregateNodeView(
         models: definition.models,
         before: previous,
       });
-      return 'delivery' in props ? { ...metadata, ...progress } : metadata;
+      return { ...metadata, ...progress };
     })(db);
   })(props);
 }

@@ -228,7 +228,7 @@ function observeSubscription<
 >(
   install: (input: {
     delivery: DELIVERY;
-    installed?: IInstalledNodeView<DELIVERY>;
+    installed: IInstalledNodeView<DELIVERY> | undefined;
   }) => IInstalledNodeView<DELIVERY> | 'gap',
 ) {
   let installed: IInstalledNodeView<DELIVERY> | undefined;
@@ -238,9 +238,7 @@ function observeSubscription<
     requests: () => [],
     async view(delivery: DELIVERY) {
       try {
-        const result = install(
-          installed ? { delivery, installed } : { delivery },
-        );
+        const result = install({ delivery, installed });
         if (result === 'gap') throw new Error('Unexpected subscription gap');
         if (installed) next.resolve(delivery);
         installed = result;

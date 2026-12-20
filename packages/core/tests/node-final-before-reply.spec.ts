@@ -276,7 +276,11 @@ describe('Final resolution before the retention reply reaches a replica', () => 
           db: origin,
           definition,
           sessionId,
-          snapshot: yield* Effect.promise(() => node.snapshot()),
+          delivery: {
+            ...(yield* Effect.promise(() => node.snapshot())),
+            _tag: 'Snapshot',
+            generation: 0,
+          },
         });
         const initialized = yield* makeInitializedAggregateSession({
           sessionDefinition: definition,
@@ -382,7 +386,7 @@ describe('Final resolution before the retention reply reaches a replica', () => 
           db: origin,
           definition,
           sessionId,
-          snapshot: captured,
+          delivery: { ...captured, _tag: 'Snapshot', generation: 0 },
         });
         const settled = origin.select().from(commands).all();
         expect(settled).toHaveLength(2);

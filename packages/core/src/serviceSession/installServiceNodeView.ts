@@ -36,7 +36,7 @@ type IProps<D extends IServiceSessionDefinition = IServiceSessionDefinition> = {
   discardPending?: boolean;
   replaceCheckpoint?: boolean;
   delivery: IServiceNodeDelivery;
-  installed?: IInstalled;
+  installed?: IInstalled | undefined;
 };
 
 export function installServiceNodeView<D extends IServiceSessionDefinition>(

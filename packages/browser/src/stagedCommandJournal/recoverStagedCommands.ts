@@ -262,17 +262,18 @@ export function recoverStagedCommands<
                 ]),
               }),
             release: releaseSubscriber,
-            acknowledge: page =>
-              Effect.gen(function* () {
-                const submission = attached;
-                if (!submission?.isCurrent()) {
-                  return yield* makeZerospinError('outbox-source-inactive');
-                }
-                const key = sessionSubmissionKey(page[0]!.row);
-                if (selected.pending.has(key)) {
-                  selected.submitted.set(key, () => submission.isCurrent());
-                }
-              }),
+            acknowledge: Effect.fn('recordRecoveredSubmission')(function* (
+              page: readonly { row: COMMAND; index: number }[],
+            ) {
+              const submission = attached;
+              if (!submission?.isCurrent()) {
+                return yield* makeZerospinError('outbox-source-inactive');
+              }
+              const key = sessionSubmissionKey(page[0]!.row);
+              if (selected.pending.has(key)) {
+                selected.submitted.set(key, () => submission.isCurrent());
+              }
+            }),
             recordFailure: page =>
               Effect.sync(() => {
                 for (const entry of page) {

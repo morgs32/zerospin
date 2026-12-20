@@ -188,10 +188,10 @@ export const makeSessionCommandHandoff = <
         const attachmentReplaced = replaced;
         const exit = yield* Effect.exit(
           Effect.raceFirst(
-            Effect.gen(function* () {
+            Effect.fn('drainSessionCommandHandoff')(function* () {
               if (recover) yield* recover;
               yield* delivery.drain();
-            }),
+            })(),
             Deferred.await(attachmentReplaced),
           ),
         );

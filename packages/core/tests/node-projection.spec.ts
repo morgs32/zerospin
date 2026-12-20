@@ -119,16 +119,14 @@ async function observeInstallation<
   ) => Promise<{ detach(): void }>,
   install: (input: {
     delivery: DELIVERY;
-    installed?: IInstalledNodeView<DELIVERY>;
+    installed: IInstalledNodeView<DELIVERY> | undefined;
   }) => IInstalledNodeView<DELIVERY> | 'gap',
 ) {
   let installed: IInstalledNodeView<DELIVERY> | undefined;
   const next = Promise.withResolvers<DELIVERY>();
   const subscription = await subscribe(async delivery => {
     try {
-      const result = install(
-        installed ? { delivery, installed } : { delivery },
-      );
+      const result = install({ delivery, installed });
       if (result === 'gap') {
         throw new Error('Unexpected gap after subscription snapshot');
       }

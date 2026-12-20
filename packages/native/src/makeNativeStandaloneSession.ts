@@ -175,7 +175,7 @@ export async function makeNativeStandaloneSession(props: {
               db: replica.db,
               definition: sessionDefinition,
               sessionId: replica.sessionId,
-              snapshot: captured,
+              delivery: { ...captured, _tag: 'Snapshot', generation: 0 },
             });
             return { captured, installed };
           },

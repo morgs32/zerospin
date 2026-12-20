@@ -768,13 +768,13 @@ describe('Node view recovery after a lost retention reply', () => {
         yield* installAggregateNodeView({
           db: origin,
           definition,
-          snapshot: initial,
+          delivery: { ...initial, _tag: 'Snapshot', generation: 0 },
           sessionId,
         });
         yield* installAggregateNodeView({
           db: observer,
           definition,
-          snapshot: initial,
+          delivery: { ...initial, _tag: 'Snapshot', generation: 0 },
           sessionId: 'sesn_observer',
         });
         const initialized = yield* makeInitializedAggregateSession({
@@ -998,7 +998,7 @@ describe('Node view recovery after a lost retention reply', () => {
         yield* installAggregateNodeView({
           db: observer,
           definition,
-          snapshot: observed,
+          delivery: { ...observed, _tag: 'Snapshot', generation: 0 },
           sessionId: 'sesn_observer',
         });
         expect(
@@ -1096,7 +1096,11 @@ describe('Node view recovery after a lost retention reply', () => {
           const refused = yield* installAggregateNodeView({
             db: origin,
             definition,
-            snapshot: invalidView.snapshot,
+            delivery: {
+              ...invalidView.snapshot,
+              _tag: 'Snapshot',
+              generation: 0,
+            },
             sessionId,
           }).pipe(Effect.exit);
           if (Exit.isSuccess(refused)) {
@@ -1162,7 +1166,7 @@ describe('Node view recovery after a lost retention reply', () => {
         const rolledBack = yield* installAggregateNodeView({
           db: origin,
           definition,
-          snapshot: captured,
+          delivery: { ...captured, _tag: 'Snapshot', generation: 0 },
           sessionId,
         }).pipe(
           Effect.exit,
@@ -1192,7 +1196,7 @@ describe('Node view recovery after a lost retention reply', () => {
         yield* installAggregateNodeView({
           db: origin,
           definition,
-          snapshot: captured,
+          delivery: { ...captured, _tag: 'Snapshot', generation: 0 },
           sessionId,
         });
         expect(
@@ -1238,7 +1242,7 @@ describe('Node view recovery after a lost retention reply', () => {
         const incompleteView = yield* installAggregateNodeView({
           db: origin,
           definition,
-          snapshot: observed,
+          delivery: { ...observed, _tag: 'Snapshot', generation: 0 },
           sessionId,
         }).pipe(Effect.exit);
         if (Exit.isSuccess(incompleteView)) {
@@ -1267,7 +1271,7 @@ describe('Node view recovery after a lost retention reply', () => {
         const wrongLocalSession = yield* installAggregateNodeView({
           db: origin,
           definition,
-          snapshot: captured,
+          delivery: { ...captured, _tag: 'Snapshot', generation: 0 },
           sessionId: 'sesn_another',
         }).pipe(Effect.exit);
         if (Exit.isSuccess(wrongLocalSession)) {
@@ -1332,7 +1336,7 @@ describe('Node view recovery after a lost retention reply', () => {
         yield* installAggregateNodeView({
           db: origin,
           definition,
-          snapshot: final,
+          delivery: { ...final, _tag: 'Snapshot', generation: 0 },
           sessionId,
         });
         expect(reads).toEqual({ 0: [], 1: ['cnt_shared'], 2: [undefined] });
@@ -1611,7 +1615,7 @@ describe('Node view recovery after a lost retention reply', () => {
           db: origin,
           definition,
           sessionId,
-          snapshot: repairedView,
+          delivery: { ...repairedView, _tag: 'Snapshot', generation: 0 },
         }).pipe(Effect.exit);
         if (Exit.isSuccess(unannouncedRewind)) {
           throw new Error(
@@ -1625,7 +1629,7 @@ describe('Node view recovery after a lost retention reply', () => {
           db: origin,
           definition,
           sessionId,
-          snapshot: repairedView,
+          delivery: { ...repairedView, _tag: 'Snapshot', generation: 0 },
           replaceCheckpoint: true,
         });
         expect(repairedReplica.lastSessionIndex).toBe(2);
@@ -1648,7 +1652,7 @@ describe('Node view recovery after a lost retention reply', () => {
           db: origin,
           definition,
           sessionId,
-          snapshot: progressed,
+          delivery: { ...progressed, _tag: 'Snapshot', generation: 0 },
           discardPending: true,
         });
         const afterDiscard = yield* stageAggregateSessionCommandTx(origin, {
