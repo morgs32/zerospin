@@ -1,0 +1,664 @@
+import { readFileSync } from 'node:fs';
+
+import { describe, expect, it } from '@effect/vitest';
+import SQLiteESMFactory from '@livestore/wa-sqlite/dist/wa-sqlite.mjs';
+import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
+import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
+import { AggregateNode } from '@zerospin/core/AggregateNode/AggregateNode';
+import { makeAggregateNodeOptimisticView } from '@zerospin/core/AggregateNode/makeAggregateNodeOptimisticView';
+import type { IAggregateNodeCommand } from '@zerospin/core/AggregateNode/types';
+import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
+import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
+import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
+import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
+import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
+import { makeInMemorySQLite3 } from '@zerospin/core/drizzle/make/makeInMemorySQLite3/makeInMemorySQLite3';
+import type { ISqliteClient } from '@zerospin/core/drizzle/types';
+import { defineModel } from '@zerospin/core/models/defineModel';
+import { makeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
+import type {
+  IAggregateNodeDelivery,
+  IServiceNodeDelivery,
+} from '@zerospin/core/Node/types';
+import { defineService } from '@zerospin/core/service/defineService';
+import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
+import { makeServiceNodeOptimisticView } from '@zerospin/core/ServiceNode/makeServiceNodeOptimisticView';
+import { ServiceNode } from '@zerospin/core/ServiceNode/ServiceNode';
+import type { IServiceNodeCommand } from '@zerospin/core/ServiceNode/types';
+import { makeServiceSessionDefinition } from '@zerospin/core/serviceSession/make/makeServiceSessionDefinition';
+import { makeServiceSessionLock } from '@zerospin/core/serviceSession/make/makeServiceSessionLock';
+import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
+import type { ISystem } from '@zerospin/core/system/types';
+import { primitives } from '@zerospin/shapes';
+import * as Effect from 'effect/Effect';
+import * as Schema from 'effect/Schema';
+
+import { openTestDb } from '../../../tests/support/openTestDb.ts';
+
+import { nodeDb } from './nodeDb.ts';
+
+const assignedA: `cmd_${string}` =
+  'cmd_account_019e0010-1234-7800-8000-000000000001';
+const counterV1 = makeModelVersion(
+  defineModel({ name: 'counter', abbreviation: 'cnt' }),
+  {
+    version: 1,
+    attributes: { amount: primitives.integer() },
+    indexes: [],
+  },
+);
+const models = { counter: counterV1 };
+const wasmBinary = readFileSync(
+  new URL(import.meta.resolve('@livestore/wa-sqlite/dist/wa-sqlite.wasm')),
+);
+const openMemory = () =>
+  makeInMemorySQLite3(() => SQLiteESMFactory({ wasmBinary }));
+const baselineResource = {
+  modelName: 'counter',
+  version: 1,
+  id: 'cnt_shared',
+  amount: 0,
+  createdAt: new Date('2026-10-26T00:00:00.000Z'),
+  updatedAt: new Date('2026-10-26T00:00:00.000Z'),
+};
+const seeded = [
+  baselineResource,
+  ...Array.from({ length: 64 }, (_, i) => ({
+    ...baselineResource,
+    id: 'cnt_other' + i,
+  })),
+];
+const privateFailure = {
+  _tag: 'ZerospinError' as const,
+  code: 'publication-rejected',
+  scope: 'contract' as const,
+  message: 'Private A failure',
+  status: null,
+  extra: { command: 'A' },
+};
+
+function observeResources(client: ISqliteClient, statements: string[]) {
+  const prepare = client.sqlite3.statements;
+  client.sqlite3.statements = (db, query, options) => {
+    if (/\b(?:from|into|update) ["`]?counter\b/i.test(query)) {
+      statements.push(query);
+    }
+    return prepare(db, query, options);
+  };
+  return client;
+}
+
+describe('SQLite Node publication', () => {
+  it.effect(
+    'Aggregate publishes one prediction per allocation and joins a late admission to its final',
+    () =>
+      Effect.gen(function* () {
+        let evaluations = 0;
+        const increment = makeAggregateContractRelease(
+          defineAggregateContract('increment'),
+          {
+            version: 1,
+            payload: {},
+            result: Schema.Number,
+            models: {
+              counter: {
+                model: models.counter,
+                fields: ['amount'],
+              },
+            },
+            operations: { update: counterV1.operations.update },
+            program: Effect.fn('AggregateIncrement.program')(function* ({
+              db,
+              operations,
+            }) {
+              evaluations++;
+              const row = yield* db.findFirst(counterV1, {
+                where: { id: { eq: 'cnt_shared' } },
+              });
+              if (row === undefined) {
+                throw new Error('Missing seeded counter');
+              }
+              yield* operations.update({
+                resourceId: row.id,
+                attributes: { amount: row.amount + 1 },
+              });
+              return row.amount + 1;
+            }),
+          },
+        );
+        const release = makeAggregateRelease(
+          defineAggregate({ name: 'publication' }),
+          { version: 1, models, system: { increment }, actors: {} },
+        );
+        const definition = makeAggregateSessionDefinition<ISystem>()({
+          systemName: 'publication',
+          aggregateName: release.name,
+          aggregateVersion: release.version,
+          actorName: 'member',
+          actorVersion: 1,
+          sessionName: 'counter',
+          claimsSchema: Schema.Struct({ aggregateId: Schema.String }),
+          models: release.models,
+          contracts: release.contracts,
+        });
+        const storage = yield* openTestDb({});
+        const statements: string[] = [];
+        observeResources(storage.db.$client, statements);
+        const context = yield* Effect.context<never>();
+        const view = yield* Effect.promise(() =>
+          makeAggregateNodeOptimisticView({
+            sessionDefinition: definition,
+            openMemory: async () =>
+              observeResources(await openMemory(), statements),
+            runSync: Effect.runSyncWith(context),
+          }),
+        );
+        const node = new AggregateNode(
+          nodeDb(storage.db.$client),
+          {
+            identity: {
+              apiUrl: 'https://publication.example',
+              publishableKey: 'pub_publication',
+              systemName: definition.systemName,
+              aggregateName: definition.aggregateName,
+              aggregateVersion: definition.aggregateVersion,
+              aggregateId: 'publication',
+              actorName: definition.actorName,
+              actorVersion: definition.actorVersion,
+              sessionName: definition.sessionName,
+              claims: { aggregateId: 'publication' },
+              definitionHash: 'publication',
+            },
+            lock: makeAggregateSessionLock(definition),
+          },
+          view,
+          definition,
+        );
+        yield* Effect.addFinalizer(() => Effect.promise(() => node.close()));
+        yield* Effect.promise(() => node.initialize());
+        yield* Effect.promise(() =>
+          node.initializeBaseline({
+            aggregateIndex: 0,
+            dispositionChainHash: '0'.repeat(64),
+            resolvedThrough: 0,
+            resources: seeded,
+          }),
+        );
+        const commandA = {
+          id: null,
+          nodeId: null,
+          nodeIndex: null,
+          pushIndex: null,
+          sessionId: 'sesn_publication' as const,
+          sessionIndex: 1,
+          commandName: 'increment',
+          contractVersion: 1,
+          payload: '{}',
+          kind: 'actor' as const,
+          aggregateName: definition.aggregateName,
+          aggregateVersion: definition.aggregateVersion,
+          aggregateId: 'publication',
+          actorName: definition.actorName,
+          actorVersion: definition.actorVersion,
+          sessionName: definition.sessionName,
+          claims: { aggregateId: 'publication' },
+          stagingOutcome: {
+            result: 1,
+            completedAt: '2026-10-26T01:00:00.000Z',
+          },
+        } satisfies IAggregateNodeCommand;
+        const commandB = {
+          ...commandA,
+          sessionIndex: 2,
+          stagingOutcome: {
+            result: 2,
+            completedAt: '2026-10-26T01:00:01.000Z',
+          },
+        };
+
+        yield* Effect.promise(async () => {
+          const allocation = Promise.withResolvers<IAggregateNodeDelivery>();
+          const retry = Promise.withResolvers<IAggregateNodeDelivery>();
+          let first = true;
+          await node.subscribe({
+            sessionId: commandA.sessionId,
+            requests: () => [commandA],
+            async view(delivery) {
+              if (delivery._tag === 'Snapshot' && delivery.nodeIndex === 0) {
+                expect(delivery.commandCoverage).toMatchObject([
+                  { nodeId: null },
+                ]);
+                expect((await node.snapshot()).nodeIndex).toBe(0);
+                await node.accept(commandA);
+              } else if (first) {
+                first = false;
+                allocation.resolve(delivery);
+              } else {
+                retry.resolve(delivery);
+              }
+            },
+          });
+          expect(await allocation.promise).toMatchObject({
+            _tag: 'Delta',
+            afterNodeIndex: 0,
+            nodeIndex: 1,
+            delta: { upserted: [{ id: 'cnt_shared', amount: 1 }], deleted: [] },
+            commandCoverage: [{ nodeIndex: 1, pushIndex: 1, resolution: null }],
+          });
+          await node.accept(commandA);
+          expect(await retry.promise).toMatchObject({
+            _tag: 'Delta',
+            afterNodeIndex: 1,
+            nodeIndex: 1,
+            delta: { upserted: [], deleted: [] },
+            commandCoverage: [{ nodeIndex: 1, pushIndex: 1, resolution: null }],
+          });
+          expect(evaluations).toBe(1);
+          await expect(
+            node.accept({ ...commandA, payload: '{"changed":true}' }),
+          ).rejects.toMatchObject({ code: 'node-command-input-conflict' });
+          await expect(
+            node.accept({ ...commandB, sessionIndex: 0 }),
+          ).rejects.toMatchObject({ code: 'node-command-input-conflict' });
+          await expect(
+            node.accept(commandB, 'node_replaced'),
+          ).rejects.toMatchObject({ code: 'outbox-source-replaced' });
+          await expect(
+            node.accept({ ...commandB, claims: { aggregateId: 'another' } }),
+          ).rejects.toMatchObject({ code: 'node-command-identity-mismatch' });
+          const resolved = Promise.withResolvers<IAggregateNodeDelivery>();
+          const other = Promise.withResolvers<IAggregateNodeDelivery>();
+          await node.subscribe({
+            sessionId: commandA.sessionId,
+            requests: () => [commandA, commandB],
+            async view(delivery) {
+              if (delivery.nodeIndex === 4) resolved.resolve(delivery);
+            },
+          });
+          await node.subscribe({
+            sessionId: 'sesn_other',
+            requests: () => [],
+            async view(delivery) {
+              if (delivery.nodeIndex === 4) other.resolve(delivery);
+            },
+          });
+          statements.length = 0;
+          const retainedB = await node.accept(commandB);
+          expect(evaluations).toBe(2);
+          await node.receiveCommand(
+            {
+              pushIndex: 1,
+              id: assignedA,
+              commandName: 'increment',
+              aggregateIndex: 1,
+              dispositionChainHash: '1'.repeat(64),
+              failure: privateFailure,
+              delta: { upserted: [], deleted: [] },
+            },
+            {
+              id: 'cmd_foreign',
+              commandName: 'foreignChange',
+              aggregateIndex: 2,
+              dispositionChainHash: '2'.repeat(64),
+              failure: null,
+              delta: {
+                upserted: [{ ...baselineResource, amount: 20 }],
+                deleted: [],
+              },
+            },
+          );
+          expect(evaluations).toBe(3);
+          expect(await resolved.promise).toMatchObject({
+            _tag: 'Delta',
+            nodeIndex: 4,
+            pushIndex: 2,
+            outcomeIndex: 1,
+            metadata: {
+              aggregateIndex: 2,
+              admittedThroughPushIndex: 1,
+              dispositionChainHash: '2'.repeat(64),
+            },
+            delta: { upserted: [{ amount: 21 }], deleted: [] },
+            commandCoverage: [
+              {
+                nodeIndex: 1,
+                pushIndex: 1,
+                resolution: { id: assignedA, failure: privateFailure },
+              },
+            ],
+          });
+          expect(await other.promise).toMatchObject({
+            _tag: 'Delta',
+            commandCoverage: [],
+            delta: { upserted: [{ amount: 21 }], deleted: [] },
+          });
+          await node.admitted({
+            pushIndex: 1,
+            admission: { _tag: 'Admitted', id: assignedA },
+          });
+          expect(await node.accept(commandB)).toEqual(retainedB);
+          expect(evaluations).toBe(3);
+          await expect(
+            node.admitted({
+              pushIndex: 2,
+              admission: { _tag: 'Admitted', id: assignedA },
+            }),
+          ).rejects.toMatchObject({ code: 'node-admission-conflict' });
+          const finalB = {
+            id: 'cmd_other',
+            commandName: 'increment',
+            aggregateIndex: 3,
+            dispositionChainHash: '3'.repeat(64),
+            failure: null,
+            delta: { upserted: [], deleted: [] },
+          } as const;
+          // A selected final can precede the association between the admitted command and this producer.
+          await node.receiveCommand(finalB);
+          await node.admitted({
+            pushIndex: 2,
+            admission: { _tag: 'Admitted', id: finalB.id },
+          });
+          expect(statements.some(query => /insert/i.test(query))).toBe(true);
+          expect(
+            statements.filter(query => !/where|insert/i.test(query)),
+          ).toEqual([]);
+          const current = await node.snapshot({ pendingCommands: [commandB] });
+          expect(current).toMatchObject({
+            nodeIndex: 5,
+            outcomeIndex: 2,
+            commandCoverage: [{ resolution: { id: finalB.id } }],
+          });
+          expect(
+            current.resources.find(row => row.id === 'cnt_shared')?.amount,
+          ).toBe(20);
+        });
+      }),
+  );
+  it.effect(
+    'Service replays once per batch, ignores historical writes and recovers a failed projection',
+    () =>
+      Effect.gen(function* () {
+        let evaluations = 0;
+        let failReplay = false;
+        const increment = makeServiceContractRelease(
+          defineServiceContract('increment'),
+          {
+            version: 1,
+            payload: {},
+            result: Schema.Number,
+            models: {
+              counter: {
+                model: models.counter,
+                fields: ['amount'],
+              },
+            },
+            operations: { update: counterV1.operations.update },
+            program: Effect.fn('ServiceIncrement.program')(function* ({
+              db,
+              operations,
+            }) {
+              evaluations++;
+              if (failReplay) {
+                failReplay = false;
+                throw new Error('Projection interrupted');
+              }
+              const row = yield* db.findFirst(counterV1, {
+                where: { id: { eq: 'cnt_shared' } },
+              });
+              if (row === undefined) {
+                throw new Error('Missing seeded counter');
+              }
+              yield* operations.update({
+                resourceId: row.id,
+                attributes: { amount: row.amount + 1 },
+              });
+              return row.amount + 1;
+            }),
+          },
+        );
+        const release = makeServiceRelease(
+          defineService({ name: 'publication' }),
+          { version: 1, models, system: { increment } },
+        );
+        const definition = makeServiceSessionDefinition({
+          systemName: 'publication',
+          serviceName: release.name,
+          serviceVersion: release.version,
+          actorName: 'member',
+          actorVersion: 1,
+          sessionName: 'counter',
+          claimsSchema: Schema.Struct({}),
+          models: release.models,
+          contracts: release.contracts,
+        });
+        const storage = yield* openTestDb({});
+        const statements: string[] = [];
+        observeResources(storage.db.$client, statements);
+        const context = yield* Effect.context<never>();
+        const view = yield* Effect.promise(() =>
+          makeServiceNodeOptimisticView({
+            sessionDefinition: definition,
+            openMemory: async () =>
+              observeResources(await openMemory(), statements),
+            runSync: Effect.runSyncWith(context),
+          }),
+        );
+        const node = new ServiceNode(
+          nodeDb(storage.db.$client),
+          {
+            identity: {
+              apiUrl: 'https://publication.example',
+              publishableKey: 'pub_publication',
+              systemName: definition.systemName,
+              serviceName: definition.serviceName,
+              serviceVersion: definition.serviceVersion,
+              actorName: definition.actorName,
+              actorVersion: definition.actorVersion,
+              sessionName: definition.sessionName,
+              claims: {},
+              definitionHash: 'publication',
+            },
+            lock: makeServiceSessionLock(definition),
+          },
+          view,
+          definition,
+        );
+        yield* Effect.addFinalizer(() => Effect.promise(() => node.close()));
+        yield* Effect.promise(() => node.initialize());
+        yield* Effect.promise(() =>
+          node.initializeBaseline({
+            serviceIndex: 3,
+            dispositionChainHash: '0'.repeat(64),
+            resolvedThrough: 0,
+            resources: seeded,
+          }),
+        );
+        const commandA = {
+          id: null,
+          nodeId: null,
+          nodeIndex: null,
+          pushIndex: null,
+          sessionId: 'sesn_publication' as const,
+          sessionIndex: 1,
+          commandName: 'increment',
+          contractVersion: 1,
+          payload: '{}',
+          kind: 'actor' as const,
+          serviceName: definition.serviceName,
+          actorName: definition.actorName,
+          actorVersion: definition.actorVersion,
+          sessionName: definition.sessionName,
+          claims: {},
+          stagingOutcome: {
+            result: 1,
+            completedAt: '2026-10-26T01:00:00.000Z',
+          },
+        } satisfies IServiceNodeCommand;
+        const commandB = {
+          ...commandA,
+          sessionIndex: 2,
+          stagingOutcome: {
+            result: 2,
+            completedAt: '2026-10-26T01:00:01.000Z',
+          },
+        };
+
+        yield* Effect.promise(async () => {
+          const resolved = Promise.withResolvers<IServiceNodeDelivery>();
+          const late = Promise.withResolvers<IServiceNodeDelivery>();
+          const recovered = Promise.withResolvers<IServiceNodeDelivery>();
+          const other = Promise.withResolvers<IServiceNodeDelivery>();
+          await node.subscribe({
+            sessionId: 'sesn_other',
+            requests: () => [],
+            async view(delivery) {
+              if (delivery.nodeIndex === 4) other.resolve(delivery);
+            },
+          });
+          await node.subscribe({
+            sessionId: commandA.sessionId,
+            requests: () => [commandA, commandB],
+            async view(delivery) {
+              if (delivery._tag === 'Snapshot' && delivery.nodeIndex === 0) {
+                expect((await node.snapshot()).nodeIndex).toBe(0);
+                await node.accept(commandA);
+              }
+              if (delivery.nodeIndex === 4) resolved.resolve(delivery);
+              if (delivery.nodeIndex === 5) late.resolve(delivery);
+              if (delivery.nodeIndex === 7) recovered.resolve(delivery);
+            },
+          });
+          statements.length = 0;
+          const retainedB = await node.accept(commandB);
+          expect(await node.accept(commandB)).toEqual(retainedB);
+          expect(evaluations).toBe(2);
+          await node.receiveCommand(
+            {
+              pushIndex: 1,
+              id: assignedA,
+              commandName: 'increment',
+              serviceIndex: 1,
+              dispositionChainHash: '1'.repeat(64),
+              failure: privateFailure,
+              delta: { upserted: [], deleted: [] },
+            },
+            {
+              id: 'cmd_foreign',
+              commandName: 'foreignChange',
+              serviceIndex: 4,
+              dispositionChainHash: '2'.repeat(64),
+              failure: null,
+              delta: {
+                upserted: [{ ...baselineResource, amount: 20 }],
+                deleted: [],
+              },
+            },
+          );
+          expect(evaluations).toBe(3);
+          expect(await resolved.promise).toMatchObject({
+            _tag: 'Delta',
+            nodeIndex: 4,
+            pushIndex: 2,
+            outcomeIndex: 1,
+            metadata: {
+              serviceIndex: 4,
+              admittedThroughPushIndex: 1,
+              dispositionChainHash: '2'.repeat(64),
+            },
+            delta: { upserted: [{ amount: 21 }], deleted: [] },
+            commandCoverage: [
+              {
+                nodeIndex: 1,
+                pushIndex: 1,
+                resolution: { id: assignedA, failure: privateFailure },
+              },
+            ],
+          });
+          expect(await other.promise).toMatchObject({
+            _tag: 'Delta',
+            commandCoverage: [],
+            delta: { upserted: [{ amount: 21 }], deleted: [] },
+          });
+          await node.admitted({
+            pushIndex: 2,
+            admission: { _tag: 'Admitted', id: 'cmd_late' },
+          });
+          await node.receiveCommand({
+            id: 'cmd_late',
+            commandName: 'increment',
+            serviceIndex: 2,
+            dispositionChainHash: '1'.repeat(64),
+            failure: null,
+            delta: {
+              upserted: [{ ...baselineResource, amount: 999 }],
+              deleted: [],
+            },
+          });
+          expect(await late.promise).toMatchObject({
+            _tag: 'Delta',
+            nodeIndex: 5,
+            outcomeIndex: 2,
+            metadata: {
+              serviceIndex: 4,
+              admittedThroughPushIndex: 2,
+              dispositionChainHash: '2'.repeat(64),
+            },
+            delta: { upserted: [{ amount: 20 }], deleted: [] },
+            commandCoverage: [
+              {
+                nodeIndex: 2,
+                pushIndex: 2,
+                resolution: { serviceIndex: 2, id: 'cmd_late' },
+              },
+            ],
+          });
+          expect(statements.some(query => /insert/i.test(query))).toBe(true);
+          expect(
+            statements.filter(query => !/where|insert/i.test(query)),
+          ).toEqual([]);
+          const commandC = { ...commandB, sessionIndex: 3 };
+          const allocationC = await node.accept(commandC);
+          failReplay = true;
+          await expect(
+            node.receiveCommand({
+              id: 'cmd_interrupted',
+              commandName: 'foreignChange',
+              serviceIndex: 5,
+              dispositionChainHash: '5'.repeat(64),
+              failure: null,
+              delta: {
+                upserted: [{ ...baselineResource, amount: 40 }],
+                deleted: [],
+              },
+            }),
+          ).rejects.toMatchObject({ code: 'node-optimistic-view-failed' });
+          const durable = await node.snapshot({
+            authoritative: true,
+            pendingCommands: [commandB, commandC],
+          });
+          expect(durable).toMatchObject({
+            nodeIndex: 7,
+            pushIndex: 3,
+            outcomeIndex: 2,
+            metadata: { serviceIndex: 5, dispositionChainHash: '5'.repeat(64) },
+            commandCoverage: [
+              { resolution: { id: 'cmd_late' } },
+              { ...allocationC, resolution: null },
+            ],
+          });
+          expect(
+            durable.resources.find(row => row.id === 'cnt_shared')?.amount,
+          ).toBe(40);
+          const replacement = await recovered.promise;
+          expect(replacement._tag).toBe('Snapshot');
+          if (replacement._tag !== 'Snapshot') {
+            throw new Error('Expected projection recovery');
+          }
+          expect(
+            replacement.resources.find(row => row.id === 'cnt_shared')?.amount,
+          ).toBe(41);
+          expect(node.status().blockedWork).toBe(false);
+        });
+      }),
+  );
+});

@@ -1,6 +1,5 @@
 import {
   makeZerospinError,
-  prettyUnknownFailure,
   type IZerospinErrorJson,
   type PublicFailureSchema,
 } from '@zerospin/error';
@@ -23,9 +22,11 @@ import { makeNodeCommandId } from '../contracts/commandIds.ts';
 import { compileSqliteTableDefinition } from '../drizzle/definition/compileSqliteTableDefinition.ts';
 import type { IEncodedResourceShape } from '../models/types.ts';
 import { assertSameNodeCommand } from '../Node/assertSameNodeCommand.ts';
+import { bindNodeCommandIdTx } from '../Node/bindNodeCommandIdTx.ts';
 import { encodeNodeFailure } from '../Node/encodeNodeFailure.ts';
 import { hasNodeCommandFinal } from '../Node/hasNodeCommandFinal.ts';
 import type { INodeOptimisticView } from '../Node/makeNodeOptimisticView.ts';
+import { makeNodePublisher } from '../Node/makeNodePublisher.ts';
 import { makeNodeResourceTables } from '../Node/makeNodeResourceTables.ts';
 import { makeNodeSqlGate, nodeWriteRefusal } from '../Node/makeNodeSqlGate.ts';
 import { makeNodeSubscriptions } from '../Node/makeNodeSubscriptions.ts';
@@ -45,6 +46,11 @@ import {
 } from '../Node/resourceEnvelope.ts';
 import { sessionKey } from '../Node/sessionKey.ts';
 import { sessionSubmissionKey } from '../Node/sessionSubmissionKey.ts';
+import type {
+  IAggregateNodeStream,
+  INodeStatus,
+  INodeSubscriber,
+} from '../Node/types.ts';
 import type { IStandaloneModelView } from '../StandaloneNode/makeStandaloneModelView.ts';
 import { coreAbbreviations } from '../utils/coreAbbreviations.ts';
 import { NanoIdFactory } from '../utils/NanoIdFactory.ts';
@@ -78,7 +84,7 @@ export type IAggregateNodeCommandRow =
   typeof aggregateNodeCommands.$inferSelect;
 export type IAggregateNodeSnapshot = Readonly<{
   identity: IAggregateNodeDefinition['identity'];
-  state: ReturnType<AggregateNode['status']>;
+  state: INodeStatus;
   metadata: typeof aggregateNodeMetadata.$inferSelect;
   nodeIndex: number;
   pushIndex: number;
@@ -86,7 +92,7 @@ export type IAggregateNodeSnapshot = Readonly<{
   resources: readonly IEncodedResourceShape[];
   commandCoverage: readonly (typeof AggregateNodeCommandCoverageSchema.Type)[];
 }>;
-export type IAggregateNodeState = ReturnType<AggregateNode['status']> &
+export type IAggregateNodeState = INodeStatus &
   Readonly<{
     nodeId: string;
     nodeIndex: number;
@@ -95,18 +101,11 @@ export type IAggregateNodeState = ReturnType<AggregateNode['status']> &
     outcomeIndex: number;
     pushPaused: boolean;
   }>;
-export type IAggregateNodeSink = Readonly<{
-  view(snapshot: IAggregateNodeSnapshot, generation?: number): Promise<void>;
-  reset?(options?: {
-    preservePending?: boolean;
-    generation?: number;
-  }): Promise<void>;
-  state(state: IAggregateNodeState, generation?: number): Promise<void>;
-}>;
 /** Owns immutable aggregate command records, resources, and delivery progress. */
 export class AggregateNode {
   private readonly gate;
   private readonly subscriptions;
+  private readonly publisher;
   private closing: Promise<void> | undefined;
   private readonly tables;
   private readonly readTableDefinitions;
@@ -115,12 +114,8 @@ export class AggregateNode {
   private connectedRecoveryHandler: ((failure: unknown) => boolean) | undefined;
   private resetInProgress = false;
   private mutationGeneration = 0;
-  private projectionFailure: unknown = null;
   private modelCheckpoint:
     | { nodeId: string; dispositionChainHash: string }
-    | undefined;
-  private projected:
-    | { key: string; resources: readonly IEncodedResourceShape[] }
     | undefined;
   private checkpointConflict: unknown = null;
   private authenticationRejected = false;
@@ -157,37 +152,18 @@ export class AggregateNode {
     );
     this.gate = makeNodeSqlGate(db, cause => {
       this.persistenceFailure = cause;
-      if (!this.deferConnectedRecovery(cause)) this.subscriptions.publish();
+      if (!this.deferConnectedRecovery(cause)) this.publisher.publish();
     });
-    this.subscriptions = makeNodeSubscriptions<
-      IAggregateNodeSnapshot,
-      IAggregateNodeState
-    >({
-      readState: () =>
-        this.gate.run(async () => {
-          const metadata = await readAggregateNodeMetadata(
-            this.db,
-            this.nodeTables,
-          );
-          const indexes = await readAggregateNodeIndexes(
-            this.db,
-            this.nodeTables,
-          );
-          const outcomeIndex = await readAggregateNodeOutcomeIndex(
-            this.db,
-            this.nodeTables,
-            this.standalone && metadata.nodeId,
-          );
-          return {
-            ...this.status(),
-            nodeId: metadata.nodeId,
-            nodeIndex: indexes.nodeIndex,
-            pushIndex: indexes.pushIndex,
-            admittedThroughPushIndex: metadata.admittedThroughPushIndex,
-            outcomeIndex,
-            pushPaused: metadata.pushPaused,
-          };
-        }),
+    this.subscriptions = makeNodeSubscriptions<IAggregateNodeStream>({
+      gate: this.gate,
+      capture: requests =>
+        this.gate.transaction(() => this.readSnapshot(requests)),
+    });
+    this.publisher = makeNodePublisher<IAggregateNodeStream>({
+      identity: this.definition.identity,
+      state: () => this.status(),
+      subscriptions: this.subscriptions,
+      deferRecovery: cause => this.deferConnectedRecovery(cause),
     });
   }
 
@@ -266,8 +242,7 @@ export class AggregateNode {
 
   private clearConnectedRecoveryState() {
     this.persistenceFailure = null;
-    this.projectionFailure = null;
-    this.projected = undefined;
+    this.publisher.reset();
     this.checkpointConflict = null;
     this.synchronization = 'offline';
     this.connectionFailure = null;
@@ -520,17 +495,19 @@ export class AggregateNode {
         metadata,
         indexes.nodeIndex,
       );
-      // Synchronization reads checkpoints before missing finals can be replayed safely.
       const viewResources =
         authoritative || !hasAggregateNodeCheckpoint(metadata)
           ? await this.readAuthoritativeResources()
-          : await this.readOptimisticResources(metadata, indexes.nodeIndex);
+          : await this.readOptimisticResources({
+              metadata,
+              ...indexes,
+              outcomeIndex,
+            });
       return {
         identity: this.definition.identity,
         state: this.status(),
         metadata,
-        nodeIndex: indexes.nodeIndex,
-        pushIndex: indexes.pushIndex,
+        ...indexes,
         outcomeIndex,
         resources: viewResources,
         commandCoverage,
@@ -570,35 +547,19 @@ export class AggregateNode {
     const commandCoverage: IAggregateNodeSnapshot['commandCoverage'][number][] =
       [];
     for (const command of pendingCommands) {
-      const rows = await this.db
+      const [original] = await this.db
         .select()
         .from(this.nodeTables.commands)
         .where(
           and(
+            isNotNull(this.nodeTables.commands.pushIndex),
             eq(this.nodeTables.commands.sessionId, command.sessionId),
             eq(this.nodeTables.commands.sessionIndex, command.sessionIndex),
           ),
-        );
-      const original = rows.find(row => row.pushIndex !== null);
-      const originalId =
-        this.standalone && original?.pushIndex != null
-          ? makeNodeCommandId(metadata.nodeId, original.pushIndex)
-          : original?.id;
-      const [final] =
-        originalId == null
-          ? []
-          : await this.db
-              .select()
-              .from(this.nodeTables.commands)
-              .where(
-                and(
-                  eq(this.nodeTables.commands.id, originalId),
-                  isNotNull(this.nodeTables.commands.aggregateIndex),
-                ),
-              )
-              .limit(1);
+        )
+        .limit(1);
       if (original === undefined) {
-        if (final !== undefined || command.nodeId !== null) {
+        if (command.nodeId !== null) {
           throw makeZerospinError(
             'session-snapshot-acknowledged-command-missing',
           );
@@ -625,18 +586,6 @@ export class AggregateNode {
       if (nodeIndex > capturedNodeIndex) {
         throw makeZerospinError('session-staged-coordinate-conflict');
       }
-      const exposed =
-        final === undefined
-          ? null
-          : readAggregateFinalCommand(final, metadata.nodeId);
-      if (
-        exposed !== null &&
-        (exposed.nodeIndex > capturedNodeIndex ||
-          metadata.aggregateIndex === null ||
-          exposed.aggregateIndex > metadata.aggregateIndex)
-      ) {
-        throw makeZerospinError('session-snapshot-receipt-invalid');
-      }
       commandCoverage.push({
         sessionId: command.sessionId,
         sessionIndex: command.sessionIndex,
@@ -644,18 +593,43 @@ export class AggregateNode {
         commandName: command.commandName,
         nodeId,
         nodeIndex,
-        resolution:
-          exposed === null
-            ? null
-            : {
-                id: exposed.id,
-                commandName: exposed.commandName,
-                aggregateIndex: exposed.aggregateIndex,
-                failure: exposed.failure,
-              },
+        resolution: await this.readResolution(
+          retained,
+          metadata,
+          capturedNodeIndex,
+        ),
       });
     }
     return commandCoverage;
+  }
+
+  private async readResolution(
+    original: Extract<IAggregateNodeCommand, { nodeId: string }>,
+    metadata: IAggregateNodeSnapshot['metadata'],
+    capturedNodeIndex?: number,
+  ) {
+    if (original.id === null) return null;
+    const journal = this.nodeTables.commands;
+    const [row] = await this.db
+      .select()
+      .from(journal)
+      .where(
+        and(eq(journal.id, original.id), isNotNull(journal.aggregateIndex)),
+      )
+      .limit(1);
+    if (!row) return null;
+    const exposed = readAggregateFinalCommand(row, metadata.nodeId);
+    if (
+      exposed.commandName !== original.commandName ||
+      (capturedNodeIndex !== undefined &&
+        exposed.nodeIndex > capturedNodeIndex) ||
+      metadata.aggregateIndex === null ||
+      exposed.aggregateIndex > metadata.aggregateIndex
+    ) {
+      throw makeZerospinError('session-snapshot-receipt-invalid');
+    }
+    const { id, commandName, aggregateIndex, failure } = exposed;
+    return { id, commandName, aggregateIndex, failure };
   }
 
   /** Called under the SQL gate, including on reopen, reset and recovery after a committed write. */
@@ -674,34 +648,26 @@ export class AggregateNode {
   }
 
   private async readOptimisticResources(
-    metadata: IAggregateNodeSnapshot['metadata'] & {
-      dispositionChainHash: string;
+    progress: Pick<
+      IAggregateNodeSnapshot,
+      'nodeIndex' | 'pushIndex' | 'outcomeIndex'
+    > & {
+      metadata: IAggregateNodeSnapshot['metadata'] & {
+        dispositionChainHash: string;
+      };
     },
-    nodeIndex: number,
-  ): Promise<readonly IEncodedResourceShape[]> {
+  ) {
+    const { metadata, nodeIndex } = progress;
     const view = this.optimisticView;
-    let project: (
-      commands: readonly ReturnType<typeof readAggregateNodeCommand>[],
-    ) => readonly IEncodedResourceShape[];
-    if ('predict' in view) {
-      await this.restoreStandaloneModels(
-        view,
-        metadata.nodeId,
-        metadata.dispositionChainHash,
-      );
-      project = commands => view.predict(commands);
-    } else {
-      const resources = await this.readAuthoritativeResources();
-      project = commands => view.project(resources, commands);
+    if (
+      !('predict' in view) &&
+      this.publisher.progress?.nodeIndex === nodeIndex &&
+      this.publisher.progress.metadata.nodeId === metadata.nodeId &&
+      this.publisher.progress.metadata.dispositionChainHash ===
+        metadata.dispositionChainHash
+    ) {
+      return this.publisher.capture(progress, () => view.snapshot());
     }
-
-    const key = [
-      metadata.nodeId,
-      nodeIndex,
-      metadata.aggregateIndex,
-      metadata.dispositionChainHash,
-    ].join(':');
-    if (this.projected?.key === key) return this.projected.resources;
     const unresolved = await this.db
       .select()
       .from(this.nodeTables.commands)
@@ -737,36 +703,26 @@ export class AggregateNode {
         this.standalone !== undefined,
       ),
     );
-    try {
-      this.projected = { key, resources: project(commands) };
-      this.projectionFailure = null;
-    } catch (error) {
-      this.projected = undefined;
-      this.projectionFailure = error;
-      const failure = makeZerospinError({
-        code: 'node-optimistic-view-failed',
-        cause: prettyUnknownFailure(error),
-      });
-      this.deferConnectedRecovery(failure);
-      throw failure;
+    if ('predict' in view) {
+      await this.restoreStandaloneModels(
+        view,
+        metadata.nodeId,
+        metadata.dispositionChainHash,
+      );
+      return this.publisher.capture(progress, () => view.predict(commands));
     }
-    return this.projected.resources;
+    const resources = await this.readAuthoritativeResources();
+    return this.publisher.capture(progress, () => {
+      view.rebuild(resources, commands);
+      return view.snapshot();
+    });
   }
 
-  /** Snapshot capture and registration share one boundary; delivery runs outside SQLite. */
   subscribe(
-    input: {
-      pendingCommands?: readonly IAggregateNodeCommand[];
-    },
-    sink: IAggregateNodeSink,
-    requests: () => readonly IAggregateNodeCommand[] = () =>
-      input.pendingCommands ?? [],
-  ): Promise<() => void> {
-    return this.subscriptions.subscribe(sink, () =>
-      this.gate.run(() =>
-        this.gate.transaction(() => this.readSnapshot(requests())),
-      ),
-    );
+    subscriber: INodeSubscriber<IAggregateNodeStream>,
+    attaching?: AbortSignal,
+  ) {
+    return this.subscriptions.subscribe(subscriber, attaching);
   }
 
   async accept(
@@ -776,13 +732,13 @@ export class AggregateNode {
   ): Promise<INodeRetention> {
     if (this.resetInProgress) throw makeZerospinError('node-staging-blocked');
     const generation = this.mutationGeneration;
-    const retention = await this.gate.run(() =>
-      this.gate.transaction(async () => {
+    return this.gate.run(async () => {
+      const { original, appended } = await this.gate.transaction(async () => {
         assertCurrent();
         if (this.resetInProgress || generation !== this.mutationGeneration) {
           throw makeZerospinError('outbox-source-replaced');
         }
-        const retained = await acceptAggregateOriginalTx({
+        return acceptAggregateOriginalTx({
           nodeTables: this.nodeTables,
           db: this.db,
           definition: this.definition,
@@ -793,11 +749,22 @@ export class AggregateNode {
             ? {}
             : { standalone: this.standalone }),
         });
-        return retained;
-      }),
-    );
-    this.subscriptions.publish();
-    return retention;
+      });
+      const { sessionId, sessionIndex, nodeId, nodeIndex, pushIndex } =
+        original;
+      const view = this.optimisticView;
+      if (this.publisher.progress && !('predict' in view)) {
+        const resolution = appended
+          ? null
+          : await this.readResolution(
+              original,
+              this.publisher.progress.metadata,
+              this.publisher.progress.nodeIndex,
+            );
+        this.publisher.retained(view, { original, resolution }, appended);
+      }
+      return { sessionId, sessionIndex, nodeId, nodeIndex, pushIndex };
+    });
   }
 
   history(input: {
@@ -832,8 +799,8 @@ export class AggregateNode {
   ): Promise<void> {
     if (this.resetInProgress) throw makeZerospinError('node-staging-blocked');
     const generation = this.mutationGeneration;
-    await this.gate.run(() =>
-      this.gate.transaction(async () => {
+    await this.gate.run(async () => {
+      await this.gate.transaction(async () => {
         if (this.resetInProgress || generation !== this.mutationGeneration) {
           throw makeZerospinError('outbox-source-replaced');
         }
@@ -848,9 +815,14 @@ export class AggregateNode {
           throw makeZerospinError('standalone-capability-stale');
         }
         await this.db.update(this.nodeTables.metadata).set({ pushPaused });
-      }),
-    );
-    this.subscriptions.publish();
+      });
+      if (this.publisher.progress) {
+        this.publisher.publish({
+          ...this.publisher.progress,
+          metadata: { ...this.publisher.progress.metadata, pushPaused },
+        });
+      }
+    });
   }
 
   nextPush(
@@ -886,6 +858,23 @@ export class AggregateNode {
     });
   }
 
+  /** Socket resume and duplicate admission checks require only the two durable progress markers. */
+  synchronizationProgress() {
+    return this.gate.run(async () => {
+      const metadata = await readAggregateNodeMetadata(
+        this.db,
+        this.nodeTables,
+      );
+      const outcomeIndex = await readAggregateNodeOutcomeIndex(
+        this.db,
+        this.nodeTables,
+        this.standalone && metadata.nodeId,
+        this.publisher.progress?.outcomeIndex,
+      );
+      return { metadata, outcomeIndex };
+    });
+  }
+
   async admitted(
     input: {
       admission: INodePushAdmission;
@@ -897,9 +886,9 @@ export class AggregateNode {
     if (!Number.isSafeInteger(input.pushIndex) || input.pushIndex < 1) {
       throw makeZerospinError({ code: 'node-admission-result-invalid' });
     }
-    const advanced = await this.gate.run(() =>
-      this.gate.transaction(async () => {
-        if (!isCurrent()) return false;
+    await this.gate.run(async () => {
+      const admission = await this.gate.transaction(async () => {
+        if (!isCurrent()) return;
         const metadata = await readAggregateNodeMetadata(
           this.db,
           this.nodeTables,
@@ -908,7 +897,7 @@ export class AggregateNode {
           .select()
           .from(this.nodeTables.commands)
           .where(eq(this.nodeTables.commands.pushIndex, input.pushIndex));
-        if (!isCurrent()) return false;
+        if (!isCurrent()) return;
         if (
           row === undefined ||
           input.pushIndex > metadata.admittedThroughPushIndex + 1 ||
@@ -918,47 +907,120 @@ export class AggregateNode {
         ) {
           throw makeZerospinError({ code: 'node-admission-conflict' });
         }
+        let matched;
         if (input.admission._tag === 'Admitted' && row.id === null) {
-          await this.db
-            .update(this.nodeTables.commands)
-            .set({ id: input.admission.id })
-            .where(eq(this.nodeTables.commands.nodeIndex, row.nodeIndex));
+          const id = input.admission.id;
+          await bindNodeCommandIdTx({
+            db: this.db,
+            commands: this.nodeTables.commands,
+            nodeIndex: row.nodeIndex,
+            id,
+            conflict: 'node-admission-conflict',
+          });
+          const original = readAggregateNodeCommand(
+            { ...row, id },
+            metadata.nodeId,
+            this.definition,
+          );
+          const resolution = await this.readResolution(original, metadata);
+          if (resolution) matched = { original, resolution };
         }
-        if (input.pushIndex <= metadata.admittedThroughPushIndex) return false;
-        await this.db
-          .update(this.nodeTables.metadata)
-          .set({ admittedThroughPushIndex: input.pushIndex });
-        return true;
-      }),
-    );
-    if (advanced) this.subscriptions.publish();
+        if (input.pushIndex > metadata.admittedThroughPushIndex) {
+          metadata.admittedThroughPushIndex = input.pushIndex;
+          await this.db
+            .update(this.nodeTables.metadata)
+            .set({ admittedThroughPushIndex: input.pushIndex });
+        } else if (!matched) {
+          return;
+        }
+        const outcomeIndex = matched
+          ? await readAggregateNodeOutcomeIndex(
+              this.db,
+              this.nodeTables,
+              this.standalone && metadata.nodeId,
+              this.publisher.progress?.outcomeIndex,
+            )
+          : this.publisher.progress?.outcomeIndex;
+        return { metadata, matched, outcomeIndex };
+      });
+      const view = this.optimisticView;
+      if (!admission || !this.publisher.progress || 'predict' in view) return;
+      const { metadata, matched, outcomeIndex } = admission;
+      const progress = {
+        ...this.publisher.progress,
+        metadata,
+        outcomeIndex: outcomeIndex ?? this.publisher.progress.outcomeIndex,
+      };
+      // An admission ID can join an earlier selected final without appending another Node position.
+      if (matched) {
+        this.publisher.reconcile(view, {
+          progress,
+          deltas: [],
+          evidence: [matched],
+        });
+      } else {
+        this.publisher.publish(progress);
+      }
+    });
   }
 
-  /** Retention, resource changes, local settlement, and all cursors commit together. */
-  async receiveCommand(command: IAggregateExposedCommand): Promise<void> {
-    this.gate.assertOpen();
-    if (this.checkpointConflict !== null) {
-      throw makeZerospinError({ code: 'node-synchronization-blocked' });
-    }
-    try {
-      const appended = await this.gate.run(() =>
-        this.gate.transaction(async () => {
-          return retainAggregateFinalTx({
-            nodeTables: this.nodeTables,
-            db: this.db,
-            models: this.sessionDefinition.models,
-            tables: this.tables,
-            command,
-          });
-        }),
-      );
-      if (appended) this.subscriptions.publish();
-    } catch (error) {
-      if (this.gate.closed) throw error;
-      this.checkpointConflict = error;
-      this.connectionState('blocked', error);
-      throw error;
-    }
+  /** One transaction orders every selected final in the batch. Reconcile only after durable commit. */
+  async receiveCommand(...commands: IAggregateExposedCommand[]): Promise<void> {
+    await this.gate.run(async () => {
+      if (this.checkpointConflict !== null) {
+        throw makeZerospinError('node-synchronization-blocked');
+      }
+      const batch = await this.gate
+        .transaction(async () => {
+          const deltas = [];
+          const evidence = [];
+          let changed = false;
+          for (const command of commands) {
+            const retained = await retainAggregateFinalTx({
+              nodeTables: this.nodeTables,
+              db: this.db,
+              definition: this.definition,
+              models: this.sessionDefinition.models,
+              tables: this.tables,
+              command,
+            });
+            if (!retained) continue;
+            changed = true;
+            if (retained.delta) deltas.push(retained.delta);
+            if (retained.evidence) evidence.push(retained.evidence);
+          }
+          if (!changed || !this.publisher.progress) return;
+          const metadata = await readAggregateNodeMetadata(
+            this.db,
+            this.nodeTables,
+          );
+          const indexes = await readAggregateNodeIndexes(
+            this.db,
+            this.nodeTables,
+          );
+          const outcomeIndex = await readAggregateNodeOutcomeIndex(
+            this.db,
+            this.nodeTables,
+            this.standalone && metadata.nodeId,
+            this.publisher.progress.outcomeIndex,
+          );
+          return {
+            deltas,
+            evidence,
+            progress: { metadata, ...indexes, outcomeIndex },
+          };
+        })
+        .catch(error => {
+          if (!this.gate.closed) {
+            this.checkpointConflict = error;
+            this.connectionState('blocked', error);
+          }
+          throw error;
+        });
+      const view = this.optimisticView;
+      if (!batch || 'predict' in view) return;
+      this.publisher.reconcile(view, batch);
+    });
   }
 
   /*
@@ -1051,6 +1113,7 @@ export class AggregateNode {
             models: this.sessionDefinition.models,
             tables: this.tables,
             command: { ...command, pushIndex: original.pushIndex },
+            definition: this.definition,
             applyDelta: false,
             standalone: this.standalone !== undefined,
           });
@@ -1087,7 +1150,7 @@ export class AggregateNode {
         return true;
       } finally {
         // Snapshot readers queue behind this gate and also verify the memory checkpoint.
-        this.subscriptions.publish();
+        this.publisher.publish();
       }
     });
   }
@@ -1116,7 +1179,6 @@ export class AggregateNode {
           if (signal?.aborted) throw makeZerospinError('node-tab-detached');
           await this.snapshot();
           if (signal?.aborted) throw makeZerospinError('node-tab-detached');
-          this.subscriptions.publish();
         }
       } finally {
         this.resetInProgress = false;
@@ -1439,8 +1501,7 @@ export class AggregateNode {
         assertCurrent();
       });
       this.persistenceFailure = null;
-      this.projectionFailure = null;
-      this.projected = undefined;
+      this.publisher.reset();
       this.checkpointConflict = null;
       if (connected) {
         this.synchronization = 'offline';
@@ -1448,7 +1509,7 @@ export class AggregateNode {
         this.admissionRejection = null;
       }
       if (!connected) {
-        this.subscriptions.publish();
+        this.publisher.publish();
       }
     });
   }
@@ -1520,13 +1581,14 @@ export class AggregateNode {
         : failure === undefined
           ? null
           : encodeNodeFailure('node-synchronization-failed', failure);
-    this.subscriptions.publish();
+    // A status change during capture must queue behind registration of the new lease.
+    void this.gate.run(async () => this.publisher.publish());
   }
 
-  status() {
+  status(): INodeStatus {
     return {
       localAvailability:
-        this.persistenceFailure === null && this.projectionFailure === null
+        this.persistenceFailure === null && this.publisher.failure === null
           ? 'available'
           : 'failed',
       authentication: this.suspended
@@ -1539,15 +1601,15 @@ export class AggregateNode {
         this.authenticationRejected ||
         this.suspended ||
         this.persistenceFailure !== null ||
-        this.projectionFailure !== null ||
+        this.publisher.failure !== null ||
         this.synchronization === 'blocked',
       admissionRejection: this.admissionRejection,
       failure:
-        this.persistenceFailure === null && this.projectionFailure === null
+        this.persistenceFailure === null && this.publisher.failure === null
           ? this.connectionFailure
           : encodeNodeFailure(
               'node-persistence-failed',
-              this.persistenceFailure ?? this.projectionFailure,
+              this.persistenceFailure ?? this.publisher.failure,
             ),
     };
   }
@@ -1573,22 +1635,22 @@ export class AggregateNode {
       this.authenticationRejected = false;
       this.authenticationState = 'verified';
       this.suspended = false;
+      this.publisher.publish();
     });
-    this.subscriptions.publish();
   }
 
   async rejectAuthentication(): Promise<void> {
     await this.gate.run(async () => {
       this.authenticationRejected = true;
+      this.publisher.publish();
     });
-    this.subscriptions.publish();
   }
 
   async clearAuthentication(): Promise<void> {
     await this.gate.run(async () => {
       this.suspended = true;
       this.admissionRejection = null;
+      this.publisher.publish();
     });
-    this.subscriptions.publish();
   }
 }

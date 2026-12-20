@@ -113,7 +113,7 @@ export class ServiceNodeSynchronization {
       | 'rejectAuthentication'
       | 'connectionState'
       | 'status'
-      | 'snapshot'
+      | 'synchronizationProgress'
       | 'nextPush'
       | 'admitted'
       | 'admissionRejected'
@@ -331,7 +331,7 @@ export class ServiceNodeSynchronization {
       });
       if (!attempt.active()) return;
       const before = yield* Effect.tryPromise({
-        try: () => this.node.snapshot({ authoritative: true }),
+        try: () => this.node.synchronizationProgress(),
         catch: connectionFailure,
       });
       this.connectingNodeId = before.metadata.nodeId;
@@ -393,7 +393,7 @@ export class ServiceNodeSynchronization {
    */
   private async openSocket(
     attempt: ReturnType<typeof makeSocketAttempt>,
-    before: Awaited<ReturnType<ServiceNode['snapshot']>>,
+    before: Awaited<ReturnType<ServiceNode['synchronizationProgress']>>,
     socketOrTicket: WebSocket | string,
   ) {
     // 1 — Reject an uninitialized baseline before opening the command stream.
@@ -617,26 +617,14 @@ export class ServiceNodeSynchronization {
               } else if (message.type === 'serviceCommandAdmission') {
                 const receipt = message;
                 const pending = this.pending;
-                const prefix = (
-                  await attempt.wait(
-                    this.node.snapshot({ authoritative: true }),
-                  )
-                ).metadata.admittedThroughPushIndex;
-                if (
-                  generation !== this.generation ||
-                  this.socket !== socket ||
-                  this.stopped
-                ) {
-                  return;
-                }
-                if (
-                  receipt.pushIndex > prefix &&
-                  (pending === null ||
-                    receipt.pushIndex !== pending.command.pushIndex)
-                ) {
-                  throw makeZerospinError({
-                    code: 'node-admission-reply-mismatch',
-                  });
+                if (pending?.command.pushIndex !== receipt.pushIndex) {
+                  const { metadata } = await attempt.wait(
+                    this.node.synchronizationProgress(),
+                  );
+                  if (!attempt.active() || this.socket !== socket) return;
+                  if (receipt.pushIndex > metadata.admittedThroughPushIndex) {
+                    throw makeZerospinError('node-admission-reply-mismatch');
+                  }
                 }
                 await attempt.wait(
                   this.node.admitted(
@@ -663,16 +651,16 @@ export class ServiceNodeSynchronization {
                 }
               } else if (message.type === 'replay-complete') {
                 // 4 — Both cursors and the hash must agree before push() resumes.
-                const snapshot = await attempt.wait(
-                  this.node.snapshot({ authoritative: true }),
+                const progress = await attempt.wait(
+                  this.node.synchronizationProgress(),
                 );
                 if (!attempt.active()) return;
                 if (
-                  !hasServiceNodeCheckpoint(snapshot.metadata) ||
-                  snapshot.metadata.serviceIndex !== message.serviceIndex ||
-                  snapshot.metadata.dispositionChainHash !==
+                  !hasServiceNodeCheckpoint(progress.metadata) ||
+                  progress.metadata.serviceIndex !== message.serviceIndex ||
+                  progress.metadata.dispositionChainHash !==
                     message.dispositionChainHash ||
-                  snapshot.outcomeIndex !== message.outcomeIndex
+                  progress.outcomeIndex !== message.outcomeIndex
                 ) {
                   throw makeZerospinError({ code: 'node-replay-incomplete' });
                 }

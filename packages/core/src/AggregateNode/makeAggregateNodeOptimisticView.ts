@@ -14,7 +14,9 @@ export function makeAggregateNodeOptimisticView(props: {
   runSync<A, E>(program: Effect.Effect<A, E, unknown>): A;
 }) {
   const { sessionDefinition, runSync, openMemory } = props;
-  return makeNodeOptimisticView<IAggregateNodeCommand>({
+  return makeNodeOptimisticView<
+    Extract<IAggregateNodeCommand, { nodeId: string }>
+  >({
     models: sessionDefinition.models,
     runSync,
     openMemory,

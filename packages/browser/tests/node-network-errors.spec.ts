@@ -427,7 +427,7 @@ describe('Node network errors', () => {
         connectionState: (value: string) => {
           synchronization = value;
         },
-        snapshot: async () => snapshot,
+        synchronizationProgress: vi.fn(async () => snapshot),
         nextPush: async () =>
           snapshot.metadata.admittedThroughPushIndex < 2
             ? command
@@ -551,6 +551,18 @@ describe('Node network errors', () => {
             command: { pushIndex: 3 },
           }),
         );
+        // A duplicate reply for the preceding push must not release push 3.
+        first.dispatchEvent(
+          new MessageEvent('message', {
+            data: JSON.stringify({
+              type: `${family}CommandAdmission`,
+              pushIndex: 2,
+              admission: { _tag: 'AlreadyAdmitted' },
+            }),
+          }),
+        );
+        await vi.waitFor(() => expect(admitted).toHaveBeenCalledTimes(2));
+        expect(sent).toHaveLength(2);
         expect(synchronization).toBe('online');
         if (
           outcome === 'access-unavailable' ||

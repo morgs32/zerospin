@@ -160,6 +160,14 @@ export function makeNodeSubscriptions<STREAM extends INodeStream>(source: {
   }
 
   return {
+    // After a failed projection the durable tail has no matching delta. Keep the generation
+    // and any delivery in flight, then replace each backlog at the next capture.
+    resnapshot() {
+      for (const lease of leases) {
+        discardPendingDelivery(lease);
+        schedule(lease);
+      }
+    },
     // A claimed local failure withdraws delivery synchronously; reset later performs tab acknowledgements.
     suspend() {
       if (closed || resetPause !== undefined) return;

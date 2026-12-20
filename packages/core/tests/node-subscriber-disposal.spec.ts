@@ -2,10 +2,7 @@ import { readFileSync } from 'node:fs';
 
 import { describe, expect, it } from '@effect/vitest';
 import SQLiteESMFactory from '@livestore/wa-sqlite/dist/wa-sqlite.mjs';
-import {
-  AggregateNode,
-  type IAggregateNodeSnapshot,
-} from '@zerospin/core/AggregateNode/AggregateNode';
+import { AggregateNode } from '@zerospin/core/AggregateNode/AggregateNode';
 import {
   aggregateNodeCommands,
   aggregateNodeMetadata,
@@ -14,14 +11,11 @@ import { makeAggregateNodeOptimisticView } from '@zerospin/core/AggregateNode/ma
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
 import { makeInMemorySQLite3 } from '@zerospin/core/drizzle/make/makeInMemorySQLite3/makeInMemorySQLite3';
 import type {
-  ISqliteClient,
-  ISqliteStatementParameter,
-} from '@zerospin/core/drizzle/types';
+  IAggregateNodeDelivery,
+  IServiceNodeDelivery,
+} from '@zerospin/core/Node/types';
 import { makeServiceNodeOptimisticView } from '@zerospin/core/ServiceNode/makeServiceNodeOptimisticView';
-import {
-  ServiceNode,
-  type IServiceNodeSnapshot,
-} from '@zerospin/core/ServiceNode/ServiceNode';
+import { ServiceNode } from '@zerospin/core/ServiceNode/ServiceNode';
 import {
   serviceNodeCommands,
   serviceNodeMetadata,
@@ -30,100 +24,18 @@ import { makeServiceSessionDefinition } from '@zerospin/core/serviceSession/make
 import { makeServiceSessionLock } from '@zerospin/core/serviceSession/make/makeServiceSessionLock';
 import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
 import type { ISystem } from '@zerospin/core/system/types';
-import { durableSQLiteCodecs } from 'drizzle-orm/durable-sqlite/codecs';
-import { drizzle } from 'drizzle-orm/sqlite-proxy';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { openTestDb } from '../../../tests/support/openTestDb.ts';
+
+import { nodeDb } from './nodeDb.ts';
 
 const wasmBinary = readFileSync(
   new URL(import.meta.resolve('@livestore/wa-sqlite/dist/wa-sqlite.wasm')),
 );
 const openMemory = () =>
   makeInMemorySQLite3(() => SQLiteESMFactory({ wasmBinary }));
-/** Adapt the existing synchronous SQLite client to the Node's async Drizzle owner. */
-function nodeDb(client: ISqliteClient) {
-  function execute(
-    query: string,
-    parameters: ISqliteStatementParameter[],
-    rowMode?: 'array',
-  ): Promise<unknown[][]>;
-  function execute(
-    query: string,
-    parameters: ISqliteStatementParameter[],
-    rowMode: 'object',
-  ): Promise<Record<string, unknown>[]>;
-  function execute(
-    query: string,
-    parameters: ISqliteStatementParameter[],
-    rowMode?: 'array' | 'object',
-  ): Promise<(unknown[] | Record<string, unknown>)[]>;
-  async function execute(
-    query: string,
-    parameters: ISqliteStatementParameter[],
-    rowMode?: 'array' | 'object',
-  ) {
-    const rows: (unknown[] | Record<string, unknown>)[] = [];
-    for (const statement of client.sqlite3.statements(client.db, query, {
-      unscoped: true,
-    })) {
-      try {
-        client.sqlite3.bind_collection(statement, parameters);
-        while (client.sqlite3.step(statement) === 100) {
-          const row = client.sqlite3.row(statement);
-          rows.push(
-            rowMode === 'object'
-              ? Object.fromEntries(
-                  client.sqlite3
-                    .column_names(statement)
-                    .map((name, index) => [name, row[index]]),
-                )
-              : row,
-          );
-        }
-      } finally {
-        client.sqlite3.finalize(statement);
-      }
-    }
-    return rows;
-  }
-
-  function get(
-    query: string,
-    parameters: ISqliteStatementParameter[],
-    rowMode?: 'array',
-  ): Promise<unknown[] | undefined>;
-  function get(
-    query: string,
-    parameters: ISqliteStatementParameter[],
-    rowMode: 'object',
-  ): Promise<Record<string, unknown> | undefined>;
-  function get(
-    query: string,
-    parameters: ISqliteStatementParameter[],
-    rowMode?: 'array' | 'object',
-  ): Promise<unknown[] | Record<string, unknown> | undefined>;
-  async function get(
-    query: string,
-    parameters: ISqliteStatementParameter[],
-    rowMode?: 'array' | 'object',
-  ): Promise<unknown[] | Record<string, unknown> | undefined> {
-    return (await execute(query, parameters, rowMode))[0];
-  }
-
-  return drizzle(
-    {
-      all: execute,
-      get,
-      run: async (query, parameters) => {
-        await execute(query, parameters);
-      },
-    },
-    { codecs: durableSQLiteCodecs },
-  );
-}
-
 function makeHold() {
   return {
     entered: Promise.withResolvers<void>(),
@@ -139,84 +51,76 @@ function verifyDisposalFences(
   readStorage: () => Promise<unknown>,
 ) {
   return Effect.gen(function* () {
-    const stateHold = makeHold();
+    const pauseHold = makeHold();
     const resetViewHold = makeHold();
     const closeViewHold = makeHold();
     yield* Effect.addFinalizer(() =>
       Effect.promise(async () => {
-        for (const hold of [stateHold, resetViewHold, closeViewHold]) {
+        for (const hold of [pauseHold, resetViewHold, closeViewHold]) {
           hold.release.resolve();
         }
         await node.close();
       }),
     );
     yield* Effect.promise(async () => {
-      const oldViews: (IAggregateNodeSnapshot | IServiceNodeSnapshot)[] = [];
-      let blockOldState = false;
-      const detach = await node.subscribe(
-        {},
-        {
-          state: async () => {
-            if (blockOldState) {
-              blockOldState = false;
-              stateHold.entered.resolve();
-              await stateHold.release.promise;
-              stateHold.completed = true;
-              stateHold.finished.resolve();
-            }
-          },
-          view: async (
-            snapshot: IAggregateNodeSnapshot | IServiceNodeSnapshot,
-          ) => {
-            oldViews.push(snapshot);
-          },
+      const oldViews: (IAggregateNodeDelivery | IServiceNodeDelivery)[] = [];
+      const { detach } = await node.subscribe({
+        sessionId: 'sesn_previous',
+        requests: () => [],
+        view: async (
+          delivery: IAggregateNodeDelivery | IServiceNodeDelivery,
+        ) => {
+          oldViews.push(delivery);
+          if (delivery._tag === 'Delta') {
+            pauseHold.entered.resolve();
+            await pauseHold.release.promise;
+            pauseHold.completed = true;
+            pauseHold.finished.resolve();
+          }
         },
-      );
+      });
       expect(oldViews).toHaveLength(1);
-      blockOldState = true;
       await node.setPushPaused(true);
-      await stateHold.entered.promise;
-      // A pending remote state callback neither owns the SQL gate nor delays replacement.
+      await pauseHold.entered.promise;
+      // A pending pause update neither owns the SQL gate nor delays replacement.
       await node.setPushPaused(false);
       detach();
       const replacementViews: (
-        | IAggregateNodeSnapshot
-        | IServiceNodeSnapshot
+        | IAggregateNodeDelivery
+        | IServiceNodeDelivery
       )[] = [];
       const resetDelivered = Promise.withResolvers<
-        IAggregateNodeSnapshot | IServiceNodeSnapshot
+        IAggregateNodeDelivery | IServiceNodeDelivery
       >();
       let nextViewHold: ReturnType<typeof makeHold> | undefined;
       let resetCount = 0;
-      await node.subscribe(
-        {},
-        {
-          state: async () => {},
-          reset: async () => {
-            resetCount += 1;
-          },
-          view: async (
-            snapshot: IAggregateNodeSnapshot | IServiceNodeSnapshot,
-          ) => {
-            replacementViews.push(snapshot);
-            const hold = nextViewHold;
-            nextViewHold = undefined;
-            if (hold !== undefined) {
-              hold.entered.resolve();
-              await hold.release.promise;
-              hold.completed = true;
-              hold.finished.resolve();
-            } else if (resetCount > 0) {
-              resetDelivered.resolve(snapshot);
-            }
-          },
+      await node.subscribe({
+        sessionId: 'sesn_replacement',
+        requests: () => [],
+        reset: async () => {
+          resetCount += 1;
         },
-      );
-      expect(stateHold.completed).toBe(false);
+        view: async (
+          snapshot: IAggregateNodeDelivery | IServiceNodeDelivery,
+        ) => {
+          replacementViews.push(snapshot);
+          const hold = nextViewHold;
+          nextViewHold = undefined;
+          if (hold !== undefined) {
+            hold.entered.resolve();
+            await hold.release.promise;
+            hold.completed = true;
+            hold.finished.resolve();
+          } else if (resetCount > 0) {
+            resetDelivered.resolve(snapshot);
+          }
+        },
+      });
+      expect(pauseHold.completed).toBe(false);
       expect(replacementViews).toHaveLength(1);
       expect(replacementViews[0]!.metadata.pushPaused).toBe(false);
-      stateHold.release.resolve();
-      await stateHold.finished.promise;
+      pauseHold.release.resolve();
+      await pauseHold.finished.promise;
 
       // Reset retires the old delivery epoch without waiting for its callback to finish.
       nextViewHold = resetViewHold;
@@ -230,7 +134,11 @@ function verifyDisposalFences(
       });
       await finishReset(true);
       const resumed = await resetDelivered.promise;
-      expect(resumed.metadata.pushPaused).toBe(true);
+      expect(resumed).toMatchObject({
+        _tag: 'Snapshot',
+        generation: 1,
+        metadata: { pushPaused: true },
+      });
       expect(resetViewHold.completed).toBe(false);
       expect(replacementViews).toHaveLength(3);
       resetViewHold.release.resolve();
@@ -249,7 +157,7 @@ function verifyDisposalFences(
       });
       closeViewHold.release.resolve();
       await closeViewHold.finished.promise;
-      expect(oldViews).toHaveLength(1);
+      expect(oldViews).toHaveLength(2);
       expect(replacementViews).toHaveLength(4);
     });
   });
@@ -257,7 +165,7 @@ function verifyDisposalFences(
 
 describe('Real Node subscriber disposal and reset fences', () => {
   it.effect(
-    'Aggregate retires slow state/view deliveries across detach, reset and close',
+    'Aggregate retires slow deliveries across detach, reset and close',
     () =>
       Effect.gen(function* () {
         const definition = makeAggregateSessionDefinition<ISystem>()({
@@ -320,7 +228,7 @@ describe('Real Node subscriber disposal and reset fences', () => {
   );
 
   it.effect(
-    'Service retires slow state/view deliveries across detach, reset and close',
+    'Service retires slow deliveries across detach, reset and close',
     () =>
       Effect.gen(function* () {
         const definition = makeServiceSessionDefinition({

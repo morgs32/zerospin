@@ -2,13 +2,15 @@ import {
   makeNodeCommandInputConflictError,
   makeZerospinError,
 } from '@zerospin/error';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, isNotNull } from 'drizzle-orm';
 import type { SqliteRemoteDatabase } from 'drizzle-orm/sqlite-proxy';
+import * as Schema from 'effect/Schema';
+import { isEqual } from 'es-toolkit';
 
 import { assertSameNodeCommand } from '../Node/assertSameNodeCommand.ts';
-import type { INodeRetention } from '../Node/NodeCommandCoverage.ts';
 import { sessionKey } from '../Node/sessionKey.ts';
 
+import { AggregateNodeCommandSchema } from './AggregateNodeCommandSchema.ts';
 import {
   aggregateNodeTables,
   type IAggregateNodeTables,
@@ -21,6 +23,11 @@ import type {
   IAggregateNodeCommand,
   IAggregateNodeDefinition,
 } from './types.ts';
+
+const decodeOriginal = Schema.decodeUnknownOption(
+  Schema.toType(AggregateNodeCommandSchema),
+  { onExcessProperty: 'error' },
+);
 
 /*
  * Retain a session submission in AggregateNode before any execution reply.
@@ -35,12 +42,19 @@ export async function acceptAggregateOriginalTx(props: {
   command: IAggregateNodeCommand;
   blockedWork(): boolean;
   expectedNodeId?: string;
-  standalone?: { validate(command: IAggregateNodeCommand): Promise<void> };
-}): Promise<INodeRetention> {
+  standalone?: {
+    storageKey: string;
+    validate(command: IAggregateNodeCommand): Promise<void>;
+  };
+}) {
   const nodeTables = props.nodeTables ?? aggregateNodeTables;
   const aggregateNodeCommands = nodeTables.commands;
   const { db, definition, blockedWork, expectedNodeId, standalone, command } =
     props;
+
+  if (decodeOriginal(command)._tag === 'None') {
+    throw makeNodeCommandInputConflictError();
+  }
 
   // 1 — A tab can lose its reply after commit. Recover the same allocation
   // even when the Node has since stopped accepting new work.
@@ -52,19 +66,25 @@ export async function acceptAggregateOriginalTx(props: {
         : 'standalone-capability-stale',
     );
   }
-  const retained = await db
+  if (
+    metadata.aggregateId !== definition.identity.aggregateId ||
+    metadata.sessionKey !==
+      (standalone?.storageKey ?? (await sessionKey(definition.identity)))
+  ) {
+    throw makeZerospinError('node-storage-identity-mismatch');
+  }
+  const [original] = await db
     .select()
     .from(aggregateNodeCommands)
     .where(
       and(
+        isNotNull(aggregateNodeCommands.pushIndex),
         eq(aggregateNodeCommands.sessionId, command.sessionId),
         eq(aggregateNodeCommands.sessionIndex, command.sessionIndex),
       ),
     )
-    .orderBy(aggregateNodeCommands.nodeIndex);
-  if (retained.length > 0) {
-    const original = retained.find(row => row.pushIndex !== null);
-    if (original === undefined) throw makeNodeCommandInputConflictError();
+    .limit(1);
+  if (original) {
     const retainedCommand = readAggregateNodeCommand(
       original,
       metadata.nodeId,
@@ -72,13 +92,7 @@ export async function acceptAggregateOriginalTx(props: {
       standalone !== undefined,
     );
     assertSameNodeCommand(retainedCommand, command);
-    return {
-      sessionId: command.sessionId,
-      sessionIndex: command.sessionIndex,
-      pushIndex: original.pushIndex!,
-      nodeId: metadata.nodeId,
-      nodeIndex: original.nodeIndex,
-    };
+    return { original: retainedCommand, appended: false };
   }
 
   // 2 — Standalone validates each original's claims against its Aggregate.
@@ -90,11 +104,7 @@ export async function acceptAggregateOriginalTx(props: {
     throw makeZerospinError({ code: 'node-staging-blocked' });
   }
   await standalone?.validate(command);
-  await assertAggregateOriginalBinding(
-    command,
-    definition,
-    standalone !== undefined,
-  );
+  assertAggregateOriginalBinding(command, definition, standalone !== undefined);
 
   // 3 — Finals also consume nodeIndex. Only originals advance pushIndex.
   const indexes = await readAggregateNodeIndexes(db, nodeTables);
@@ -110,27 +120,32 @@ export async function acceptAggregateOriginalTx(props: {
   ) {
     throw makeZerospinError({ code: 'node-index-invalid' });
   }
-  await db.insert(aggregateNodeCommands).values({
-    sessionId: command.sessionId,
-    sessionIndex: command.sessionIndex,
-    commandName: command.commandName,
-    payload: command.payload,
-    claims: command.claims,
-    stagingOutcome: command.stagingOutcome,
-    nodeIndex,
-    pushIndex,
-  });
+  const [inserted] = await db
+    .insert(aggregateNodeCommands)
+    .values({
+      sessionId: command.sessionId,
+      sessionIndex: command.sessionIndex,
+      commandName: command.commandName,
+      payload: command.payload,
+      claims: command.claims,
+      stagingOutcome: command.stagingOutcome,
+      nodeIndex,
+      pushIndex,
+    })
+    .returning();
   return {
-    sessionId: command.sessionId,
-    sessionIndex: command.sessionIndex,
-    nodeId: metadata.nodeId,
-    nodeIndex,
-    pushIndex,
+    original: readAggregateNodeCommand(
+      inserted!,
+      metadata.nodeId,
+      definition,
+      standalone !== undefined,
+    ),
+    appended: true,
   };
 }
 
 /** Verify the authored Aggregate, actor, claims, and contract version before retaining an original. */
-export async function assertAggregateOriginalBinding(
+function assertAggregateOriginalBinding(
   command: IAggregateNodeCommand,
   definition: IAggregateNodeDefinition,
   standalone = false,
@@ -143,9 +158,7 @@ export async function assertAggregateOriginalBinding(
     command.actorName !== identity.actorName ||
     command.actorVersion !== identity.actorVersion ||
     command.sessionName !== identity.sessionName ||
-    (!standalone &&
-      (await sessionKey({ ...identity, claims: command.claims })) !==
-        (await sessionKey(identity)))
+    (!standalone && !isEqual(command.claims, identity.claims))
   ) {
     throw makeZerospinError({ code: 'node-command-identity-mismatch' });
   }

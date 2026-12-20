@@ -1,8 +1,21 @@
 import type { IAggregateNodeSnapshot } from '../AggregateNode/AggregateNode.ts';
 import type { IAggregateNodeCommand } from '../AggregateNode/types.ts';
+import type { INodeState } from '../aggregateSession/NodeState.ts';
 import type { IActorDelta, ISessionId } from '../aggregateSession/types.ts';
 import type { IServiceNodeSnapshot } from '../ServiceNode/ServiceNode.ts';
 import type { IServiceNodeCommand } from '../ServiceNode/types.ts';
+
+export type INodeStatus = Required<
+  Pick<
+    INodeState,
+    | 'localAvailability'
+    | 'authentication'
+    | 'synchronization'
+    | 'blockedWork'
+    | 'admissionRejection'
+    | 'failure'
+  >
+>;
 
 export type IAggregateNodeStream = {
   snapshot: IAggregateNodeSnapshot;

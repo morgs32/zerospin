@@ -12,14 +12,15 @@ export async function readAggregateNodeIndexes(
   nodeTables: IAggregateNodeTables = aggregateNodeTables,
 ) {
   const aggregateNodeCommands = nodeTables.commands;
-  const [indexes] = await db
-    .select({
-      nodeIndex: max(aggregateNodeCommands.nodeIndex),
-      pushIndex: max(aggregateNodeCommands.pushIndex),
-    })
+  // SQLite can use each maximum's own index when the queries are independent.
+  const [tail] = await db
+    .select({ nodeIndex: max(aggregateNodeCommands.nodeIndex) })
+    .from(aggregateNodeCommands);
+  const [producer] = await db
+    .select({ pushIndex: max(aggregateNodeCommands.pushIndex) })
     .from(aggregateNodeCommands);
   return {
-    nodeIndex: indexes?.nodeIndex ?? 0,
-    pushIndex: indexes?.pushIndex ?? 0,
+    nodeIndex: tail?.nodeIndex ?? 0,
+    pushIndex: producer?.pushIndex ?? 0,
   };
 }

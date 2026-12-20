@@ -2,22 +2,29 @@ import {
   makeNodeCommandInputConflictError,
   makeZerospinError,
 } from '@zerospin/error';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, isNotNull } from 'drizzle-orm';
 import type { SqliteRemoteDatabase } from 'drizzle-orm/sqlite-proxy';
+import * as Schema from 'effect/Schema';
+import { isEqual } from 'es-toolkit';
 
 import { assertSameNodeCommand } from '../Node/assertSameNodeCommand.ts';
-import type { INodeRetention } from '../Node/NodeCommandCoverage.ts';
 import { sessionKey } from '../Node/sessionKey.ts';
 
 import { hasServiceNodeCheckpoint } from './hasServiceNodeCheckpoint.ts';
 import { readServiceNodeIndexes } from './readServiceNodeIndexes.ts';
 import { readServiceNodeMetadata } from './readServiceNodeMetadata.ts';
 import { readServiceNodeCommand } from './readServiceNodeRecord.ts';
+import { ServiceNodeCommandSchema } from './ServiceNodeCommandSchema.ts';
 import {
   serviceNodeTables,
   type IServiceNodeTables,
 } from './serviceNodeTables.ts';
 import type { IServiceNodeCommand, IServiceNodeDefinition } from './types.ts';
+
+const decodeOriginal = Schema.decodeUnknownOption(
+  Schema.toType(ServiceNodeCommandSchema),
+  { onExcessProperty: 'error' },
+);
 
 /*
  * Retain a session submission in ServiceNode before any execution reply.
@@ -32,10 +39,14 @@ export async function acceptServiceOriginalTx(props: {
   command: IServiceNodeCommand;
   blockedWork(): boolean;
   expectedNodeId?: string;
-}): Promise<INodeRetention> {
+}) {
   const nodeTables = props.nodeTables ?? serviceNodeTables;
   const serviceNodeCommands = nodeTables.commands;
   const { db, definition, blockedWork, expectedNodeId, command } = props;
+
+  if (decodeOriginal(command)._tag === 'None') {
+    throw makeNodeCommandInputConflictError();
+  }
 
   // 1 — A tab can lose its reply after commit. Recover the same allocation
   // even when the Node has since stopped accepting new work.
@@ -43,32 +54,28 @@ export async function acceptServiceOriginalTx(props: {
   if (expectedNodeId !== undefined && metadata.nodeId !== expectedNodeId) {
     throw makeZerospinError('outbox-source-replaced');
   }
-  const retained = await db
+  if (metadata.sessionKey !== (await sessionKey(definition.identity))) {
+    throw makeZerospinError('node-storage-identity-mismatch');
+  }
+  const [original] = await db
     .select()
     .from(serviceNodeCommands)
     .where(
       and(
+        isNotNull(serviceNodeCommands.pushIndex),
         eq(serviceNodeCommands.sessionId, command.sessionId),
         eq(serviceNodeCommands.sessionIndex, command.sessionIndex),
       ),
     )
-    .orderBy(serviceNodeCommands.nodeIndex);
-  if (retained.length > 0) {
-    const original = retained.find(row => row.pushIndex !== null);
-    if (original === undefined) throw makeNodeCommandInputConflictError();
+    .limit(1);
+  if (original) {
     const retainedCommand = readServiceNodeCommand(
       original,
       metadata.nodeId,
       definition,
     );
     assertSameNodeCommand(retainedCommand, command);
-    return {
-      sessionId: command.sessionId,
-      sessionIndex: command.sessionIndex,
-      pushIndex: original.pushIndex!,
-      nodeId: metadata.nodeId,
-      nodeIndex: original.nodeIndex,
-    };
+    return { original: retainedCommand, appended: false };
   }
 
   // 2 — The Service binding supplies the claims and contract version on retry.
@@ -85,8 +92,7 @@ export async function acceptServiceOriginalTx(props: {
     command.actorName !== identity.actorName ||
     command.actorVersion !== identity.actorVersion ||
     command.sessionName !== identity.sessionName ||
-    (await sessionKey({ ...identity, claims: command.claims })) !==
-      (await sessionKey(identity))
+    !isEqual(command.claims, identity.claims)
   ) {
     throw makeZerospinError({ code: 'node-command-identity-mismatch' });
   }
@@ -114,20 +120,20 @@ export async function acceptServiceOriginalTx(props: {
   ) {
     throw makeZerospinError({ code: 'node-index-invalid' });
   }
-  await db.insert(serviceNodeCommands).values({
-    sessionId: command.sessionId,
-    sessionIndex: command.sessionIndex,
-    commandName: command.commandName,
-    payload: command.payload,
-    stagingOutcome: command.stagingOutcome,
-    nodeIndex,
-    pushIndex,
-  });
+  const [inserted] = await db
+    .insert(serviceNodeCommands)
+    .values({
+      sessionId: command.sessionId,
+      sessionIndex: command.sessionIndex,
+      commandName: command.commandName,
+      payload: command.payload,
+      stagingOutcome: command.stagingOutcome,
+      nodeIndex,
+      pushIndex,
+    })
+    .returning();
   return {
-    sessionId: command.sessionId,
-    sessionIndex: command.sessionIndex,
-    nodeId: metadata.nodeId,
-    nodeIndex,
-    pushIndex,
+    original: readServiceNodeCommand(inserted!, metadata.nodeId, definition),
+    appended: true,
   };
 }

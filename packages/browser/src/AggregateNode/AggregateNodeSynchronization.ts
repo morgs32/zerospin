@@ -125,7 +125,7 @@ export class AggregateNodeSynchronization {
       | 'rejectAuthentication'
       | 'connectionState'
       | 'status'
-      | 'snapshot'
+      | 'synchronizationProgress'
       | 'nextPush'
       | 'admitted'
       | 'admissionRejected'
@@ -403,7 +403,7 @@ export class AggregateNodeSynchronization {
       });
       if (!attempt.active()) return;
       const before = yield* Effect.tryPromise({
-        try: () => this.node.snapshot({ authoritative: true }),
+        try: () => this.node.synchronizationProgress(),
         catch: connectionFailure,
       });
       this.connectingNodeId = before.metadata.nodeId;
@@ -491,7 +491,7 @@ export class AggregateNodeSynchronization {
   private async openSocket(
     attempt: ReturnType<typeof makeSocketAttempt>,
     onAccessRevoked: (() => void) | undefined,
-    before: Awaited<ReturnType<AggregateNode['snapshot']>>,
+    before: Awaited<ReturnType<AggregateNode['synchronizationProgress']>>,
     socketOrTicket: WebSocket | string,
     recordStartup?: (
       phase: string,
@@ -726,26 +726,14 @@ export class AggregateNodeSynchronization {
               } else if (message.type === 'aggregateCommandAdmission') {
                 const receipt = message;
                 const pending = this.pending;
-                const prefix = (
-                  await attempt.wait(
-                    this.node.snapshot({ authoritative: true }),
-                  )
-                ).metadata.admittedThroughPushIndex;
-                if (
-                  generation !== this.generation ||
-                  this.socket !== socket ||
-                  this.stopped
-                ) {
-                  return;
-                }
-                if (
-                  receipt.pushIndex > prefix &&
-                  (pending === null ||
-                    receipt.pushIndex !== pending.command.pushIndex)
-                ) {
-                  throw makeZerospinError({
-                    code: 'node-admission-reply-mismatch',
-                  });
+                if (pending?.command.pushIndex !== receipt.pushIndex) {
+                  const { metadata } = await attempt.wait(
+                    this.node.synchronizationProgress(),
+                  );
+                  if (!attempt.active() || this.socket !== socket) return;
+                  if (receipt.pushIndex > metadata.admittedThroughPushIndex) {
+                    throw makeZerospinError('node-admission-reply-mismatch');
+                  }
                 }
                 await attempt.wait(
                   this.node.admitted(
@@ -772,16 +760,16 @@ export class AggregateNodeSynchronization {
                 }
               } else if (message.type === 'replay-complete') {
                 // 4 — Both cursors and the hash must agree before push() resumes.
-                const snapshot = await attempt.wait(
-                  this.node.snapshot({ authoritative: true }),
+                const progress = await attempt.wait(
+                  this.node.synchronizationProgress(),
                 );
                 if (!attempt.active()) return;
                 if (
-                  !hasAggregateNodeCheckpoint(snapshot.metadata) ||
-                  snapshot.metadata.aggregateIndex !== message.aggregateIndex ||
-                  snapshot.metadata.dispositionChainHash !==
+                  !hasAggregateNodeCheckpoint(progress.metadata) ||
+                  progress.metadata.aggregateIndex !== message.aggregateIndex ||
+                  progress.metadata.dispositionChainHash !==
                     message.dispositionChainHash ||
-                  snapshot.outcomeIndex !== message.outcomeIndex
+                  progress.outcomeIndex !== message.outcomeIndex
                 ) {
                   throw makeZerospinError({ code: 'node-replay-incomplete' });
                 }

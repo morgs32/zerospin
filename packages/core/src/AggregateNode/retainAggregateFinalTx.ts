@@ -1,5 +1,5 @@
 import { makeZerospinError } from '@zerospin/error';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, sql } from 'drizzle-orm';
 import type { SQLiteTable } from 'drizzle-orm/sqlite-core';
 import type { SqliteRemoteDatabase } from 'drizzle-orm/sqlite-proxy';
 import * as Schema from 'effect/Schema';
@@ -11,6 +11,7 @@ import { BrowserCommandSchema } from '../contracts/BrowserCommandSchema.ts';
 import { ActorDeltaSchema } from '../models/ActorDeltaSchema.ts';
 import type { IAnyModels } from '../models/types.ts';
 import { applyNodeResourceDeltaTx } from '../Node/applyNodeResourceDeltaTx.ts';
+import { bindNodeCommandIdTx } from '../Node/bindNodeCommandIdTx.ts';
 
 import {
   aggregateNodeTables,
@@ -19,7 +20,11 @@ import {
 import { hasAggregateNodeCheckpoint } from './hasAggregateNodeCheckpoint.ts';
 import { readAggregateNodeIndexes } from './readAggregateNodeIndexes.ts';
 import { readAggregateNodeMetadata } from './readAggregateNodeMetadata.ts';
-import { readAggregateFinalCommand } from './readAggregateNodeRecord.ts';
+import {
+  readAggregateFinalCommand,
+  readAggregateNodeCommand,
+} from './readAggregateNodeRecord.ts';
+import type { IAggregateNodeDefinition } from './types.ts';
 
 /*
  * AggregateNode commits selected history and producer progress together.
@@ -30,6 +35,7 @@ import { readAggregateFinalCommand } from './readAggregateNodeRecord.ts';
 export async function retainAggregateFinalTx(props: {
   db: SqliteRemoteDatabase;
   nodeTables?: IAggregateNodeTables;
+  definition: IAggregateNodeDefinition;
   models: IAnyModels;
   tables: Record<string, SQLiteTable>;
   command: IAggregateExposedCommand;
@@ -64,25 +70,56 @@ export async function retainAggregateFinalTx(props: {
 
   // 1 — A connected final may be the first evidence of the Chain-assigned ID.
   // Bind it in this transaction so replay can retire the right prediction.
-  if (pushIndex !== undefined) {
-    const [original] = await db
-      .select()
-      .from(aggregateNodeCommands)
-      .where(eq(aggregateNodeCommands.pushIndex, pushIndex));
-    if (
-      original === undefined ||
-      original.commandName !== command.commandName ||
-      (original.id !== null && original.id !== command.id)
-    ) {
-      throw makeZerospinError('node-outcome-conflict');
-    }
-    if (original.id === null && !props.standalone) {
-      await db
-        .update(aggregateNodeCommands)
-        .set({ id: command.id })
-        .where(eq(aggregateNodeCommands.nodeIndex, original.nodeIndex));
-    }
+  const [row] = await db
+    .select()
+    .from(aggregateNodeCommands)
+    .where(
+      pushIndex === undefined
+        ? and(
+            isNotNull(aggregateNodeCommands.pushIndex),
+            eq(aggregateNodeCommands.id, command.id),
+          )
+        : eq(aggregateNodeCommands.pushIndex, pushIndex),
+    )
+    .limit(1);
+  if (
+    (pushIndex !== undefined && !row) ||
+    (row &&
+      (row.commandName !== command.commandName ||
+        (row.id !== null && row.id !== command.id)))
+  ) {
+    throw makeZerospinError('node-outcome-conflict');
   }
+  const binding = row?.id === null && !props.standalone;
+  if (binding) {
+    await bindNodeCommandIdTx({
+      db,
+      commands: aggregateNodeCommands,
+      nodeIndex: row.nodeIndex,
+      id: command.id,
+      conflict: 'node-outcome-conflict',
+    });
+  }
+  const original =
+    row &&
+    readAggregateNodeCommand(
+      binding ? { ...row, id: command.id } : row,
+      metadata.nodeId,
+      props.definition,
+      props.standalone,
+    );
+  if (original && original.id !== command.id) {
+    throw makeZerospinError('node-outcome-conflict');
+  }
+  const evidence = original && {
+    original,
+    resolution: {
+      id: command.id,
+      commandName: command.commandName,
+      aggregateIndex: command.aggregateIndex,
+      failure: command.failure,
+    },
+  };
 
   // 2 — A duplicate must agree on the complete exposed command, including failure.
   const [retainedFinal] = await db
@@ -100,7 +137,15 @@ export async function retainAggregateFinalTx(props: {
     if (!isEqual(retained, command)) {
       throw makeZerospinError({ code: 'node-outcome-conflict' });
     }
-    return false;
+    if (!binding) return;
+    // The selected final arrived before the producer association. Only the private gap is new.
+    await db.update(aggregateNodeMetadata).set({
+      admittedThroughPushIndex: Math.max(
+        metadata.admittedThroughPushIndex,
+        original!.pushIndex,
+      ),
+    });
+    return { evidence, delta: undefined };
   }
   if (
     command.aggregateIndex > metadata.aggregateIndex + 1 ||
@@ -146,7 +191,7 @@ export async function retainAggregateFinalTx(props: {
   await db.update(aggregateNodeMetadata).set({
     admittedThroughPushIndex: Math.max(
       metadata.admittedThroughPushIndex,
-      pushIndex ?? 0,
+      original?.pushIndex ?? 0,
     ),
     ...(command.aggregateIndex > metadata.aggregateIndex
       ? {
@@ -155,5 +200,11 @@ export async function retainAggregateFinalTx(props: {
         }
       : {}),
   });
-  return true;
+  return {
+    evidence,
+    delta:
+      command.aggregateIndex > metadata.aggregateIndex
+        ? command.delta
+        : undefined,
+  };
 }
