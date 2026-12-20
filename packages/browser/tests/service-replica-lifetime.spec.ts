@@ -1,7 +1,13 @@
 import { describe, expect, it } from '@effect/vitest';
 import { makeSessionLifecycle } from '@zerospin/browser/makeSessionLifecycle';
 import { makeSessionFailureObserver } from '@zerospin/browser/Node/makeSessionFailureObserver';
+import { makeOutboxSubscriber } from '@zerospin/browser/outbox/makeOutboxSubscriber';
 import { makeServiceReplicaReceiver } from '@zerospin/browser/sessionReplica/makeServiceReplicaReceiver';
+import { makeStagedCommandJournal } from '@zerospin/browser/stagedCommandJournal/makeStagedCommandJournal';
+import {
+  recoverStagedCommands,
+  type IStagedCommandRecovery,
+} from '@zerospin/browser/stagedCommandJournal/recoverStagedCommands';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
 import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
@@ -10,9 +16,10 @@ import { provisionDb } from '@zerospin/core/drizzle/provisionDb/provisionDb';
 import { defineModel } from '@zerospin/core/models/defineModel';
 import { makeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
 import { sessionSubmissionKey } from '@zerospin/core/Node/sessionSubmissionKey';
+import type { IServiceNodeDelivery } from '@zerospin/core/Node/types';
 import { defineService } from '@zerospin/core/service/defineService';
 import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
-import type { IServiceNodeSnapshot } from '@zerospin/core/ServiceNode/ServiceNode';
+import { ServiceNodeCommandSchema } from '@zerospin/core/ServiceNode/ServiceNodeCommandSchema';
 import { makeServiceSession } from '@zerospin/core/serviceSession/make/makeServiceSession';
 import { makeServiceSessionDefinition } from '@zerospin/core/serviceSession/make/makeServiceSessionDefinition';
 import { makeServiceSessionLockKey } from '@zerospin/core/serviceSession/make/makeServiceSessionLockKey';
@@ -28,6 +35,7 @@ import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Layer from 'effect/Layer';
 import * as Schema from 'effect/Schema';
+import { vi } from 'vitest';
 
 import { openTestDb } from '../../../tests/support/openTestDb.ts';
 
@@ -96,7 +104,9 @@ const first = {
   createdAt: new Date('2026-10-26T00:00:00.000Z'),
   updatedAt: new Date('2026-10-26T00:00:00.000Z'),
 };
-const initial: IServiceNodeSnapshot = {
+const initial: Extract<IServiceNodeDelivery, { _tag: 'Snapshot' }> = {
+  _tag: 'Snapshot',
+  generation: 0,
   identity: {
     apiUrl: 'https://replica.example',
     publishableKey: 'pub_replica',
@@ -164,6 +174,9 @@ function openReplica() {
 }
 
 type IReplica = Effect.Success<ReturnType<typeof openReplica>>;
+type IResolution = NonNullable<
+  IServiceNodeDelivery['commandCoverage'][number]['resolution']
+>;
 
 /** Use the real session store/reporter and native lifetime execution; only handoff transport is observed. */
 function openReceiver(
@@ -172,6 +185,10 @@ function openReceiver(
   onAuthenticatedClaims: (
     admittedClaims: Readonly<Record<string, unknown>>,
   ) => void,
+  recovery?: IStagedCommandRecovery<
+    typeof ServiceNodeCommandSchema.Type,
+    IResolution
+  >,
 ) {
   return Effect.gen(function* () {
     let lifecycle: ReturnType<typeof makeSessionLifecycle<unknown, never>>;
@@ -201,7 +218,8 @@ function openReceiver(
     const originatingCommands = new Map<string, string>();
     const reports: ISessionFailureReport[] = [];
     const committedAtReport: unknown[] = [];
-    const outbox = { refresh: 0, wake: 0, reset: 0 };
+    const installed: number[] = [];
+    const outbox = { installed, wake: 0, reset: 0 };
     const observer = makeSessionFailureObserver({
       isCurrent: current,
       originatingCommands,
@@ -230,8 +248,8 @@ function openReceiver(
       execution: lifecycle,
       stagedCommandOutbox: {
         pendingCount: () => 0,
-        refresh: () => {
-          outbox.refresh += 1;
+        installed: index => {
+          installed.push(index);
         },
         wake: () => {
           outbox.wake += 1;
@@ -241,6 +259,7 @@ function openReceiver(
         },
       },
       originatingCommands,
+      recovery,
       observer,
       current,
       boundClaims: claims,
@@ -281,6 +300,207 @@ function openReceiver(
 }
 
 describe('Service browser admitted claims, notifications and replica lifetime', () => {
+  /*
+   * 1. Stage two edits and install only the first allocation.
+   * 2. Recover an older Session's original while the second edit is pending.
+   * 3. Reject a gap and an invalid resource without retiring either original.
+   * 4. Retry both allocations with a valid resource and retire both journal entries.
+   */
+  it.effect(
+    'keeps live and recovered originals through a gap and a failed Service installation',
+    () =>
+      Effect.gen(function* () {
+        const entries = new Map<string, string>();
+        vi.stubGlobal('localStorage', {
+          get length() {
+            return entries.size;
+          },
+          key: (index: number) => [...entries.keys()][index] ?? null,
+          getItem: (key: string) => entries.get(key) ?? null,
+          setItem: (key: string, value: string) => entries.set(key, value),
+          removeItem: (key: string) => entries.delete(key),
+        });
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            vi.unstubAllGlobals();
+          }),
+        );
+        const sessionId = 'sesn_replica' as const;
+        const decode = Schema.decodeUnknownSync(ServiceNodeCommandSchema);
+        const journal = makeStagedCommandJournal({
+          prefix: 'service',
+          identityKey: initial.metadata.sessionKey,
+          nodeId: initial.metadata.nodeId,
+          decode,
+        });
+        const subscriber = makeOutboxSubscriber({
+          schema: ServiceNodeCommandSchema,
+          check: () => {},
+          receive: async () => {},
+        });
+        const recovery = recoverStagedCommands({
+          prefix: 'service',
+          sessionId,
+          identityKey: () => initial.metadata.sessionKey,
+          decode,
+          resolutionIndex: (resolution: IResolution) => resolution.serviceIndex,
+          attachment: () => ({
+            subscriber: async () => subscriber,
+            isCurrent: () => true,
+          }),
+          isActive: () => true,
+          originating: () => {},
+        });
+        const replica = yield* openReplica();
+        const { receiver, lifecycle, readStorage, outbox } =
+          yield* openReceiver(
+            replica,
+            () => true,
+            () => {},
+            recovery,
+          );
+
+        // 1 — The second increment remains visible through optimistic replay.
+        receiver.view(initial);
+        for (let index = 1; index <= 2; index++) {
+          lifecycle.runSync(
+            stageServiceSessionCommandTx({
+              sessionId,
+              db: replica.db,
+              definition,
+              contract: increment,
+              payload: {},
+              claims,
+              onCommandStaged: receiver.getOnCommandStaged(),
+            }),
+          );
+        }
+        const allocation = {
+          sessionId,
+          sessionIndex: 1,
+          commandName: 'increment',
+          nodeId: 'node_replica',
+          nodeIndex: 1,
+          pushIndex: 1,
+          resolution: null,
+        };
+        receiver.view({
+          ...initial,
+          nodeIndex: 2,
+          pushIndex: 1,
+          resources: [{ ...first, amount: 1 }],
+          commandCoverage: [
+            allocation,
+            {
+              ...allocation,
+              sessionIndex: 2,
+              nodeId: null,
+              nodeIndex: null,
+              pushIndex: null,
+            },
+          ],
+        });
+        const before = readStorage();
+        expect(before).toMatchObject({
+          resources: [{ amount: 2 }],
+          commands: [
+            { nodeIndex: 1, pushIndex: 1 },
+            { nodeIndex: null, pushIndex: null },
+          ],
+        });
+        expect(outbox.installed).toEqual([1]);
+
+        // 2 — The journal and subscription still need the complete older original.
+        const [live] = journal.read();
+        expect(live).toMatchObject({ sessionId, sessionIndex: 2 });
+        const recovered = {
+          ...live!,
+          sessionId: 'sesn_earlier' as const,
+          sessionIndex: 1,
+        };
+        journal.write(recovered);
+        yield* recovery.drain;
+        const pending = journal.read();
+        expect(pending).toEqual([recovered, live]);
+        expect(recovery.pendingCommands()).toEqual([recovered]);
+        const earlier = {
+          ...allocation,
+          sessionId: recovered.sessionId,
+          nodeIndex: 3,
+          pushIndex: 2,
+        };
+        const second = {
+          ...allocation,
+          sessionIndex: 2,
+          nodeIndex: 4,
+          pushIndex: 3,
+        };
+        const delivery: IServiceNodeDelivery = {
+          _tag: 'Delta',
+          generation: 0,
+          identity: initial.identity,
+          state: initial.state,
+          metadata: initial.metadata,
+          afterNodeIndex: 2,
+          nodeIndex: 4,
+          pushIndex: 3,
+          outcomeIndex: 0,
+          commandCoverage: [earlier, second],
+          delta: { upserted: [{ ...first, amount: 3 }], deleted: [] },
+        };
+
+        // 3 — Even valid allocations must wait for the resource transaction to commit.
+        expect(receiver.view({ ...delivery, afterNodeIndex: 0 })).toBe('gap');
+        expect(() =>
+          receiver.view({
+            ...delivery,
+            commandCoverage: [{ ...second, commandName: 'conflict' }],
+          }),
+        ).toThrow();
+        // Node row 2 was installed with only one push. It cannot also carry push 2.
+        expect(() =>
+          receiver.view({
+            ...delivery,
+            commandCoverage: [{ ...earlier, nodeIndex: 2 }, second],
+          }),
+        ).toThrow(
+          expect.objectContaining({
+            code: 'session-staged-coordinate-conflict',
+          }),
+        );
+        expect(() =>
+          receiver.view({
+            ...delivery,
+            delta: {
+              upserted: [{ ...first, modelName: 'missing' }],
+              deleted: [],
+            },
+          }),
+        ).toThrow(
+          expect.objectContaining({ code: 'node-resource-model-invalid' }),
+        );
+        expect(readStorage()).toEqual(before);
+        expect(journal.read()).toEqual(pending);
+        expect(recovery.pendingCommands()).toEqual([recovered]);
+        expect(outbox.installed).toEqual([1]);
+
+        // 4 — Only the current Session's allocation releases a local waiter.
+        receiver.view(delivery);
+        expect(readStorage()).toMatchObject({
+          resources: [{ amount: 3 }],
+          commands: [
+            { nodeIndex: 1, pushIndex: 1 },
+            { nodeIndex: 4, pushIndex: 3 },
+          ],
+        });
+        expect(journal.read()).toEqual([]);
+        expect(recovery.pendingCommands()).toEqual([
+          { ...recovered, nodeId: 'node_replica', nodeIndex: 3, pushIndex: 2 },
+        ]);
+        expect(outbox.installed).toEqual([1, 2]);
+      }),
+  );
+
   it.effect(
     'preserves pending work through same-producer repair and keeps recovery notices nonterminal',
     () =>
@@ -368,7 +588,7 @@ describe('Service browser admitted claims, notifications and replica lifetime', 
         });
         expect(owned.readStorage()).toEqual(beforeClaims);
         expect(owned.readDomainState()).toEqual(beforeState);
-        expect(owned.outbox).toEqual({ refresh: 0, wake: 0, reset: 0 });
+        expect(owned.outbox).toEqual({ installed: [], wake: 0, reset: 0 });
         expect(authenticated).toEqual([]);
         expect(owned.reports).toEqual([]);
 
@@ -433,7 +653,7 @@ describe('Service browser admitted claims, notifications and replica lifetime', 
         expect(
           owned.session.store.getState().nodeState?.admissionRejection,
         ).toBeNull();
-        const final: IServiceNodeSnapshot = {
+        const final: Extract<IServiceNodeDelivery, { _tag: 'Snapshot' }> = {
           ...initial,
           metadata: {
             ...initial.metadata,
@@ -496,16 +716,6 @@ describe('Service browser admitted claims, notifications and replica lifetime', 
         expect(owned.originatingCommands.size).toBe(0);
         yield* Effect.sync(() => owned.receiver.view(final));
         expect(owned.reports).toHaveLength(1);
-        yield* owned.receiver.retainCoordinates([
-          {
-            sessionId: staged.command.sessionId,
-            sessionIndex: staged.command.sessionIndex,
-            nodeId: 'node_replica',
-            nodeIndex: 1,
-            pushIndex: 1,
-          },
-        ]);
-        yield* Effect.sync(() => owned.receiver.view(final));
         expect(owned.originatingCommands.size).toBe(0);
         expect(owned.reports).toHaveLength(1);
         const pending = yield* stageServiceSessionCommandTx({
@@ -551,15 +761,6 @@ describe('Service browser admitted claims, notifications and replica lifetime', 
           blockedWork: true,
         });
         yield* Effect.promise(() => owned.receiver.reset());
-        yield* owned.receiver.retainCoordinates([
-          {
-            sessionId: pending.command.sessionId,
-            sessionIndex: pending.command.sessionIndex,
-            nodeId: 'node_replica',
-            nodeIndex: 3,
-            pushIndex: 2,
-          },
-        ]);
         yield* Effect.sync(() => owned.receiver.attachmentReady());
         expect(replacement.readStorage()).toEqual(replacementStorage);
         expect(replacement.readDomainState()).toEqual(replacementState);
@@ -591,7 +792,7 @@ describe('Service browser admitted claims, notifications and replica lifetime', 
         expect(observed).toEqual([claims]);
         expect(owned.readStorage()).toEqual(before);
         expect(owned.readDomainState()).toEqual(state);
-        expect(owned.outbox).toEqual({ refresh: 0, wake: 0, reset: 0 });
+        expect(owned.outbox).toEqual({ installed: [], wake: 0, reset: 0 });
         expect(owned.reports).toEqual([]);
       }),
   );

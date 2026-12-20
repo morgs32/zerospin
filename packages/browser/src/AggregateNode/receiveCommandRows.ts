@@ -11,12 +11,10 @@ export async function receiveCommandRows(props: {
   synchronization: Pick<AggregateNodeSynchronization, 'push'>;
 }) {
   const { rows, expectedNodeId, node, check, synchronization } = props;
-  const records = [];
   for (const command of rows) {
     check();
-    records.push(await node.accept(command, expectedNodeId, check));
+    await node.accept(command, expectedNodeId, check);
   }
   check();
   void synchronization.push().catch(() => undefined);
-  return records;
 }

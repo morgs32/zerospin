@@ -1,4 +1,3 @@
-import type { INodeRetention } from '@zerospin/core/Node/NodeCommandCoverage';
 import { mapParseError } from '@zerospin/error';
 import { makeFn, makeRpcEnvelope } from '@zerospin/logger';
 import { RpcTarget } from 'capnweb';
@@ -13,7 +12,7 @@ import {
 export const makeOutboxSubscriber = <ROW>(props: {
   schema: Schema.ConstraintDecoder<ROW>;
   check(): void;
-  receive(rows: readonly ROW[]): Promise<readonly INodeRetention[]>;
+  receive(rows: readonly ROW[]): Promise<void>;
 }) => {
   const { schema, check, receive } = props;
   const pageSchema = Schema.Array(schema);
@@ -46,9 +45,8 @@ export const makeOutboxSubscriber = <ROW>(props: {
             return yield* Effect.tryPromise({
               try: async () => {
                 check();
-                const receipt = await receive(rows);
+                await receive(rows);
                 check();
-                return receipt;
               },
               catch: failure,
             });

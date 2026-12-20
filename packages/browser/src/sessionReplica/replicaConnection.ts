@@ -1,5 +1,9 @@
 import type { IAggregateNodeSnapshot } from '@zerospin/core/AggregateNode/AggregateNode';
 import type { IAggregateNodeCommand } from '@zerospin/core/AggregateNode/types';
+import type {
+  IAggregateNodeDelivery,
+  IServiceNodeDelivery,
+} from '@zerospin/core/Node/types';
 import type { IServiceNodeSnapshot } from '@zerospin/core/ServiceNode/ServiceNode';
 import type { IServiceNodeCommand } from '@zerospin/core/ServiceNode/types';
 
@@ -19,7 +23,8 @@ export type IServiceReplicaConnection = {
 };
 export type IAggregateReplica = {
   pendingCommands(): readonly IAggregateNodeCommand[];
-  view(snapshot: IAggregateNodeSnapshot): void;
+  beginAttachment(): void;
+  view(delivery: IAggregateNodeDelivery): void | 'gap';
   reset(options?: { preservePending?: boolean }): Promise<void>;
   recoveryWarning(failure: { error: unknown }): void;
   state(state: IAggregateNodeSnapshot['state']): void;
@@ -28,7 +33,8 @@ export type IAggregateReplica = {
 };
 export type IServiceReplica = {
   pendingCommands(): readonly IServiceNodeCommand[];
-  view(snapshot: IServiceNodeSnapshot): void;
+  beginAttachment(): void;
+  view(delivery: IServiceNodeDelivery): void | 'gap';
   reset(options?: { preservePending?: boolean }): Promise<void>;
   recoveryWarning(failure: { error: unknown }): void;
   state(state: IServiceNodeSnapshot['state']): void;

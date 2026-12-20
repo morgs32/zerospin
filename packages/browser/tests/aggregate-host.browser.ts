@@ -30,6 +30,7 @@ import type { IAggregateAuthenticationRequest } from '@zerospin/core/identity/ty
 import { defineModel } from '@zerospin/core/models/defineModel';
 import { makeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
 import { sessionKey } from '@zerospin/core/Node/sessionKey';
+import type { INodeStream, INodeSubscriber } from '@zerospin/core/Node/types';
 import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
 import type { ISystem } from '@zerospin/core/system/types';
 import { isZerospinError } from '@zerospin/error';
@@ -95,6 +96,60 @@ export const definition = makeAggregateSessionDefinition<ISystem>()({
 });
 export const sqliteWasmUrl = new URL('../dist/sqlite.wasm', import.meta.url)
   .href;
+
+/** Only the dedicated worker for this run delays calls, outside the Node's SQL gate. */
+export function installHandoffBarriers<STREAM extends INodeStream>(node: {
+  accept(
+    command: STREAM['command'],
+    nodeId?: string,
+    check?: () => void,
+  ): ReturnType<AggregateNode['accept']>;
+  subscribe(
+    subscriber: INodeSubscriber<STREAM>,
+    signal?: AbortSignal,
+  ): ReturnType<AggregateNode['subscribe']>;
+}) {
+  const id = new URL(globalThis.location.href).searchParams.get('handoff');
+  if (!id) return;
+  const channel = new BroadcastChannel(id);
+  const gates = new Map(
+    ['first', 'second', 'return', 'third'].map(
+      key => [key, Promise.withResolvers<void>()] as const,
+    ),
+  );
+  channel.onmessage = event => gates.get(event.data)?.resolve();
+  const { accept, subscribe } = node;
+  node.accept = async function (command, ...args) {
+    channel.postMessage(command.sessionIndex);
+    if (command.sessionIndex === 3) await gates.get('third')?.promise;
+    const allocation = await accept.call(this, command, ...args);
+    if (command.sessionIndex === 2) {
+      channel.postMessage('retained');
+      await gates.get('return')?.promise;
+    }
+    return allocation;
+  };
+  node.subscribe = function (subscriber, signal) {
+    return subscribe.call(
+      this,
+      {
+        ...subscriber,
+        async view(delivery) {
+          if (delivery._tag !== 'Delta' || !delivery.commandCoverage.length) {
+            return subscriber.view(delivery);
+          }
+          const step = ['first', 'second', 'third'][delivery.nodeIndex - 1];
+          if (step === 'first') channel.postMessage('held');
+          if (step) await gates.get(step)?.promise;
+          const installed = await subscriber.view(delivery);
+          if (installed !== 'gap') channel.postMessage(step);
+          return installed;
+        },
+      },
+      signal,
+    );
+  };
+}
 
 export const standaloneDefinition = makeAggregateSessionDefinition<ISystem>()({
   systemName: 'standalone',
@@ -838,7 +893,7 @@ export function observeHostRecovery(apiUrl: string) {
   return {
     events,
     allEvents,
-    waitFor(predicate: () => boolean) {
+    waitFor(predicate: () => boolean, timeoutMs = 10_000) {
       if (predicate()) return Promise.resolve();
       return new Promise<void>((resolve, reject) => {
         const timeout = setTimeout(() => {
@@ -849,7 +904,7 @@ export function observeHostRecovery(apiUrl: string) {
                 JSON.stringify(events),
             ),
           );
-        }, 10000);
+        }, timeoutMs);
         const notify = () => {
           if (!predicate()) return;
           clearTimeout(timeout);
@@ -1447,10 +1502,13 @@ export async function verifyLiveHostClean(props: {
     ),
   );
   await cleanLiveHost(prepared, props.wasm);
-  await observed.waitFor(() =>
-    observed.events.some(
-      event => event.type === 'resume' && event.nodeId !== oldNodeId,
-    ),
+  // Socket close, one unreachable backend and two startup responses each schedule a 3 s retry.
+  await observed.waitFor(
+    () =>
+      observed.events.some(
+        event => event.type === 'resume' && event.nodeId !== oldNodeId,
+      ),
+    20_000,
   );
   await new Promise<void>((resolve, reject) => {
     const check = () => {

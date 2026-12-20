@@ -1,18 +1,20 @@
-import type {
-  AggregateNode,
-  IAggregateNodeSink,
-} from '@zerospin/core/AggregateNode/AggregateNode';
+import type { AggregateNode } from '@zerospin/core/AggregateNode/AggregateNode';
 import { AggregateNodeCommandSchema } from '@zerospin/core/AggregateNode/AggregateNodeCommandSchema';
 import type { IAggregateNodeCommand } from '@zerospin/core/AggregateNode/types';
 import { makeNodeSnapshotRequestSchema } from '@zerospin/core/Node/NodeSnapshotRequestSchema';
-import { makeZerospinError } from '@zerospin/error';
+import type { IAggregateNodeStream } from '@zerospin/core/Node/types';
+import { makeZerospinError, mapParseError } from '@zerospin/error';
+import { makeAbbreviationIdSchema } from '@zerospin/shapes';
 import { RpcTarget, type RpcStub } from 'capnweb';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { BrowserRpc } from '../Node/BrowserRpc.ts';
 import { BrowserSessionPushPausedSchema } from '../Node/BrowserSessionPushPausedSchema.ts';
-import { makeBrowserSessionSubscription } from '../Node/makeBrowserSessionSubscription.ts';
+import {
+  makeBrowserSessionSubscription,
+  type IBrowserNodeSink,
+} from '../Node/makeBrowserSessionSubscription.ts';
 import { makeNodeCommandInterests } from '../Node/makeNodeCommandInterests.ts';
 import { nodeRpcErrorFor } from '../Node/nodeRpcErrorFor.ts';
 import { makeOutboxSubscriber } from '../outbox/makeOutboxSubscriber.ts';
@@ -31,9 +33,10 @@ export type IStandaloneSessionAttachment = {
   claims: ReturnType<typeof encodeStandaloneClaims>['encoded'];
 };
 
-const SubscriptionSchema = makeNodeSnapshotRequestSchema(
-  AggregateNodeCommandSchema,
-);
+const SubscriptionSchema = Schema.Struct({
+  ...makeNodeSnapshotRequestSchema(AggregateNodeCommandSchema).fields,
+  sessionId: makeAbbreviationIdSchema('sesn'),
+});
 const controlFailure = nodeRpcErrorFor([
   'node-tab-detached',
   'standalone-capability-stale',
@@ -67,14 +70,12 @@ export class StandaloneBrowserSessionApi extends RpcTarget {
     check: () => this.check(),
     receive: async rows => {
       this.#interests.add(rows);
-      const receipts = await receiveCommandRows({
+      await receiveCommandRows({
         rows,
         attachment: this.attachment,
         check: () => this.check(),
         drain: () => BrowserRpc.run(this.drain()),
       });
-      this.#interests.retained(receipts);
-      return receipts;
     },
   });
 
@@ -89,17 +90,16 @@ export class StandaloneBrowserSessionApi extends RpcTarget {
     return this.#stagedCommandSubscriber;
   }
 
-  async subscribe(input: unknown, sink: RpcStub<Required<IAggregateNodeSink>>) {
+  async subscribe(input: unknown, sink: RpcStub<IStandaloneBrowserSink>) {
+    this.check();
     return BrowserRpc.run(
-      Effect.try({
-        try: () => {
-          this.check();
-          return Schema.decodeUnknownSync(SubscriptionSchema)(input, {
-            onExcessProperty: 'error',
-          });
-        },
-        catch: nodeRpcErrorFor(['node-tab-detached']),
+      Schema.decodeUnknownEffect(SubscriptionSchema)(input, {
+        onExcessProperty: 'error',
       }).pipe(
+        mapParseError({
+          code: 'node-snapshot-pending-ids-invalid',
+          prefix: 'Invalid StandaloneBrowserSessionApi.subscribe request',
+        }),
         Effect.flatMap(request =>
           subscribe({
             request,
@@ -203,3 +203,5 @@ export type IStandaloneBrowserSessionApi = Pick<
 >;
 
 export type IStandaloneViewRequest = typeof SubscriptionSchema.Type;
+
+export type IStandaloneBrowserSink = IBrowserNodeSink<IAggregateNodeStream>;

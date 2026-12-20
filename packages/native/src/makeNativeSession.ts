@@ -1,13 +1,9 @@
 import { receiveCommandRows } from '@zerospin/browser/AggregateNode/receiveCommandRows';
 import { makeSessionLifecycle } from '@zerospin/browser/makeSessionLifecycle';
-import { makeNodeCommandInterests } from '@zerospin/browser/Node/makeNodeCommandInterests';
 import { makeSessionFailureObserver } from '@zerospin/browser/Node/makeSessionFailureObserver';
 import { makeOutboxSubscriber } from '@zerospin/browser/outbox/makeOutboxSubscriber';
 import { makeSessionCommandHandoff } from '@zerospin/browser/outbox/makeSessionCommandHandoff';
-import {
-  makeAggregateReplicaReceiver,
-  type IAggregateReplicaReceiver,
-} from '@zerospin/browser/sessionReplica/makeAggregateReplicaReceiver';
+import { makeAggregateReplicaReceiver } from '@zerospin/browser/sessionReplica/makeAggregateReplicaReceiver';
 import { AggregateNodeCommandSchema } from '@zerospin/core/AggregateNode/AggregateNodeCommandSchema';
 import type { IAggregateNodeCommand } from '@zerospin/core/AggregateNode/types';
 import { decodeRetainedAggregateSessionCommand } from '@zerospin/core/aggregateSession/decodeRetainedAggregateSessionCommand';
@@ -37,7 +33,7 @@ import { connectedNativeReplicaVersion } from './preflightConnectedNativeStorage
  * 1. Bind the configuration and cancellation lifetime.
  * 2. Acquire Node and replica files for one identity.
  * 3. Reconstruct handoff and failure observation from retained submissions.
- * 4. Install a current view and subscribe before exposing controls.
+ * 4. Subscribe and install the first view before exposing controls.
  * 5. Start synchronization or unwind a failed initialization.
  */
 export async function makeNativeSession(props: {
@@ -127,9 +123,6 @@ export async function makeNativeSession(props: {
         });
         const { node, authentication, synchronization } = owner;
         const active = () => !disposed && !suspended && !signal.aborted;
-        const checkActive = () => {
-          if (!active()) throw makeZerospinError('node-tab-detached');
-        };
 
         // 3 — Ask the Node for coverage of every unresolved original. Only missing
         // retention coordinates require another outbox delivery.
@@ -143,8 +136,9 @@ export async function makeNativeSession(props: {
               resolveSessionFailure(sessionDefinition, commandName, failure),
             ),
         });
-        let receiver: IAggregateReplicaReceiver<IAnyAggregateSessionDefinition>;
-        const interests = makeNodeCommandInterests<IAggregateNodeCommand>();
+        let subscription:
+          | Awaited<ReturnType<typeof node.subscribe>>
+          | undefined;
         const prepareCommand = (
           row: typeof replica.dbConfig.schema.commands.$inferSelect,
         ) =>
@@ -166,9 +160,11 @@ export async function makeNativeSession(props: {
           readPending: () => replica.readPending(true),
           prepare: prepareCommand,
           attachment: () => {
+            const attached = subscription;
             const state = session.store.getState();
             const expectedNodeId = state.nodeState?.nodeId;
             if (
+              attached === undefined ||
               !active() ||
               node.status().blockedWork ||
               state.initialized === null ||
@@ -176,30 +172,30 @@ export async function makeNativeSession(props: {
             ) {
               return null;
             }
+            const isCurrent = () =>
+              active() &&
+              subscription === attached &&
+              session.store.getState().nodeState?.nodeId === expectedNodeId;
+            const check = () => {
+              if (!isCurrent()) throw makeZerospinError('node-tab-detached');
+            };
             return {
-              isCurrent: () =>
-                active() &&
-                session.store.getState().nodeState?.nodeId === expectedNodeId,
+              isCurrent,
               subscriber: async () =>
                 makeOutboxSubscriber({
                   schema: Schema.toType(AggregateNodeCommandSchema),
-                  check: checkActive,
-                  receive: async rows => {
-                    interests.add(rows);
-                    const receipts = await receiveCommandRows({
+                  check,
+                  receive: rows =>
+                    receiveCommandRows({
                       rows,
                       expectedNodeId,
                       node,
-                      check: checkActive,
+                      check,
                       synchronization,
-                    });
-                    interests.retained(receipts);
-                    return receipts;
-                  },
+                    }),
                 }),
             };
           },
-          retainCoordinates: receipt => receiver.retainCoordinates(receipt),
           isActive: () => {
             const state = session.store.getState();
             return (
@@ -214,7 +210,7 @@ export async function makeNativeSession(props: {
           originating: () => {},
           changed: () => {},
         });
-        receiver = yield* makeAggregateReplicaReceiver({
+        const receiver = yield* makeAggregateReplicaReceiver({
           session,
           sessionId: replica.sessionId,
           replica,
@@ -266,16 +262,8 @@ export async function makeNativeSession(props: {
           }),
         );
 
-        // 4 — A previous process may have exited between Node commit and reply.
-        // Reconcile that submission before handoff resumes.
-        const initializeProjection = async () => {
-          await receiver.view(
-            await node.snapshot({
-              pendingCommands: recoveryRequests(),
-            }),
-          );
-          handoff.observe();
-        };
+        // 4 — The initial snapshot reconciles any Node commit that preceded
+        // shutdown. The same subscription owns all later allocations and finals.
         for (const row of replica.readPending()) {
           originatingCommands.set(
             sessionSubmissionKey({
@@ -285,28 +273,44 @@ export async function makeNativeSession(props: {
             row.commandName,
           );
         }
-        interests.add(recoveryRequests());
-        yield* Effect.promise(initializeProjection);
-        yield* Effect.acquireRelease(
-          Effect.promise(() =>
-            node.subscribe(
-              {},
-              {
-                view: async snapshot => {
-                  await receiver.view(snapshot);
-                  interests.acknowledge(snapshot.commandCoverage);
-                },
-                reset: async () => {
-                  interests.clear();
-                  await receiver.reset();
-                },
-                state: async state => receiver.state(state),
+        let generation = 0;
+        const detach = () => {
+          generation += 1;
+          subscription?.detach();
+          subscription = undefined;
+        };
+        const subscribe = async () => {
+          detach();
+          const attaching = generation;
+          const current = () => active() && generation === attaching;
+          receiver.beginAttachment();
+          const attached = await node.subscribe(
+            {
+              sessionId: replica.sessionId,
+              requests: recoveryRequests,
+              view: async delivery => {
+                if (current()) return receiver.view(delivery);
               },
-              interests.read,
-            ),
-          ),
-          unsubscribe => Effect.sync(unsubscribe),
-        );
+              reset: async options => {
+                if (current()) await receiver.reset(options);
+              },
+            },
+            signal,
+          );
+          if (!current()) {
+            attached.detach();
+            return;
+          }
+          subscription = attached;
+          void attached.closed.then(end => {
+            if (current() && end._tag === 'Failed') {
+              session.reportFailure({ origin: 'session', error: end.cause });
+            }
+          });
+          handoff.observe();
+        };
+        yield* Effect.addFinalizer(() => Effect.sync(detach));
+        yield* Effect.promise(subscribe);
         yield* Effect.acquireRelease(
           Effect.sync(() =>
             session.store.subscribe((state, previous) => {
@@ -389,12 +393,13 @@ export async function makeNativeSession(props: {
             await authentication.resume(owner.definition.identity);
             await synchronization.enable();
             suspended = false;
-            await initializeProjection();
+            await subscribe();
             await synchronization.resume();
           },
           async suspend() {
             assertNotFailed();
             suspended = true;
+            detach();
             handoff.reset();
             await synchronization.stop();
           },
@@ -412,6 +417,7 @@ export async function makeNativeSession(props: {
           async clearAuthentication() {
             assertNotFailed();
             suspended = true;
+            detach();
             try {
               session.store.setState({
                 status: 'initializing',
@@ -429,7 +435,6 @@ export async function makeNativeSession(props: {
 
         // 5 — Local readiness can survive an unavailable connection. The Node
         // reports synchronization state through its subscription.
-        handoff.observe();
         yield* Effect.promise(() =>
           synchronization.resume().catch(() => undefined),
         );

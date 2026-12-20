@@ -27,6 +27,7 @@ import { nodeNetworkProgram } from '@zerospin/browser/Node/runNodeNetwork';
 import { selectDevelopmentStorage } from '@zerospin/browser/Node/selectDevelopmentStorage';
 import { shouldResetConnectedNode } from '@zerospin/browser/Node/shouldResetConnectedNode';
 import { waitForDevelopmentSystem } from '@zerospin/browser/Node/waitForDevelopmentSystem';
+import { makeOutboxSubscriber } from '@zerospin/browser/outbox/makeOutboxSubscriber';
 import { makeConnectedServiceConnection } from '@zerospin/browser/ServiceNode/makeConnectedServiceConnection';
 import { makeServiceNodeDefinition } from '@zerospin/browser/ServiceNode/makeServiceNodeDefinition';
 import { serviceNodeNetwork } from '@zerospin/browser/ServiceNode/serviceNodeNetwork';
@@ -657,84 +658,169 @@ describe('Node network errors', () => {
       }
     },
   );
-  it('rescans an older session when another tab publishes its journal later', async () => {
-    const entries = new Map<string, string>();
-    const storage = {
-      get length() {
-        return entries.size;
-      },
-      key: (index: number) => [...entries.keys()][index] ?? null,
-      getItem: (key: string) => entries.get(key) ?? null,
-      setItem: (key: string, value: string) => {
-        entries.set(key, value);
-      },
-      removeItem: (key: string) => {
-        entries.delete(key);
-      },
-    };
-    vi.stubGlobal('localStorage', storage);
-    try {
-      const originating = vi.fn();
-      const decode = (input: unknown) =>
-        Schema.decodeUnknownSync(AggregateNodeCommandSchema)(input);
-      const recovery = recoverStagedCommands({
-        prefix: 'aggregate',
-        sessionId: 'sesn_reader',
-        identityKey: () => 'owner',
-        decode,
-        resolutionIndex: (resolution: {
-          id: string;
-          commandName: string;
-          aggregateIndex: number;
-        }) => resolution.aggregateIndex,
-        attachment: () => null,
-        isActive: () => true,
-        originating,
-      });
-      recovery.bind('node_one');
-      await Effect.runPromise(recovery.drain);
-      expect(originating).not.toHaveBeenCalled();
-      const journal = makeStagedCommandJournal({
-        prefix: 'aggregate',
-        identityKey: 'owner',
-        nodeId: 'node_one',
-        decode,
-      });
-      journal.write({
-        id: null,
-        nodeId: null,
-        nodeIndex: null,
-        pushIndex: null,
-        sessionId: 'sesn_writer',
-        sessionIndex: 1,
-        kind: 'actor',
-        commandName: 'queue',
-        payload: '{}',
-        contractVersion: 1,
-        aggregateId: 'mailbox',
-        aggregateName: 'mailbox',
-        aggregateVersion: 1,
-        actorName: 'web',
-        actorVersion: 1,
-        claims: {},
-        sessionName: 'web',
-        stagingOutcome: {
-          result: null,
-          completedAt: '2026-11-16T00:00:00.000Z',
-        },
-      });
-      expect(recovery.journalChanged('unrelated')).toBe(false);
-      expect(recovery.journalChanged(`${journal.key}changed`)).toBe(true);
-      await Effect.runPromise(recovery.drain);
-      expect(originating).toHaveBeenCalledOnce();
-      expect(originating.mock.calls[0]?.[0]).toMatchObject({
-        sessionId: 'sesn_writer',
-        sessionIndex: 1,
-      });
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  });
+  /*
+   * 1. Deliver two originals while neither has installed evidence.
+   * 2. Reject competing allocations before either journal entry changes.
+   * 3. Rescan conflicting input without blocking an independent Session.
+   */
+  it.effect(
+    'submits each recovered original once and keeps its journal until installation',
+    () =>
+      Effect.gen(function* () {
+        // 1 — Both submissions finish before the Session installs either allocation.
+        const entries = new Map<string, string>();
+        const storage = {
+          get length() {
+            return entries.size;
+          },
+          key: (index: number) => [...entries.keys()][index] ?? null,
+          getItem: (key: string) => entries.get(key) ?? null,
+          setItem: (key: string, value: string) => {
+            entries.set(key, value);
+          },
+          removeItem: (key: string) => {
+            entries.delete(key);
+          },
+        };
+        vi.stubGlobal('localStorage', storage);
+        try {
+          const originating = vi.fn();
+          const decode = (input: unknown) =>
+            Schema.decodeUnknownSync(AggregateNodeCommandSchema)(input);
+          const sent: number[] = [];
+          const subscriber = makeOutboxSubscriber({
+            schema: AggregateNodeCommandSchema,
+            check: () => {},
+            receive: async rows => {
+              sent.push(rows[0]!.sessionIndex);
+              if (sent.length > 3) throw new Error('Repeated handoff');
+            },
+          });
+          const recovery = recoverStagedCommands({
+            prefix: 'aggregate',
+            sessionId: 'sesn_reader',
+            identityKey: () => 'owner',
+            decode,
+            resolutionIndex: (resolution: {
+              id: string;
+              commandName: string;
+              aggregateIndex: number;
+            }) => resolution.aggregateIndex,
+            attachment: () => ({
+              subscriber: async () => subscriber,
+              isCurrent: () => true,
+            }),
+            isActive: () => true,
+            originating,
+          });
+          recovery.bind('node_one');
+          yield* recovery.drain;
+          expect(originating).not.toHaveBeenCalled();
+          const journal = makeStagedCommandJournal({
+            prefix: 'aggregate',
+            identityKey: 'owner',
+            nodeId: 'node_one',
+            decode,
+          });
+          journal.write({
+            id: null,
+            nodeId: null,
+            nodeIndex: null,
+            pushIndex: null,
+            sessionId: 'sesn_writer',
+            sessionIndex: 1,
+            kind: 'actor',
+            commandName: 'queue',
+            payload: '{}',
+            contractVersion: 1,
+            aggregateId: 'mailbox',
+            aggregateName: 'mailbox',
+            aggregateVersion: 1,
+            actorName: 'web',
+            actorVersion: 1,
+            claims: {},
+            sessionName: 'web',
+            stagingOutcome: {
+              result: null,
+              completedAt: '2026-11-16T00:00:00.000Z',
+            },
+          });
+          const original = journal.read()[0]!;
+          journal.write({ ...original, sessionIndex: 2 });
+          expect(recovery.journalChanged('unrelated')).toBe(false);
+          expect(recovery.journalChanged(`${journal.key}changed`)).toBe(true);
+          yield* recovery.drain;
+          yield* recovery.drain;
+          expect(sent).toEqual([1, 2]);
+          expect(journal.read()).toHaveLength(2);
+          expect(recovery.pendingCommands()).toHaveLength(2);
+
+          // 2 — Node positions are shared across all originating Sessions.
+          const allocation = {
+            sessionId: 'sesn_writer' as const,
+            sessionIndex: 1,
+            commandName: 'queue',
+            nodeId: 'node_one',
+            nodeIndex: 1,
+            pushIndex: 1,
+            resolution: null,
+          };
+          const checkpoint = {
+            nodeIndex: 2,
+            pushIndex: 2,
+            checkpointIndex: 0,
+            outcomeIndex: 0,
+            installed: undefined,
+          };
+          for (const competing of [
+            { ...allocation, sessionIndex: 2 },
+            { ...allocation, sessionId: 'sesn_reader' as const },
+          ]) {
+            const exit = yield* Effect.exit(
+              recovery.partition({
+                coverage: [allocation, competing],
+                checkpoint,
+              }),
+            );
+            expect(Exit.isFailure(exit)).toBe(true);
+            if (Exit.isFailure(exit)) {
+              expect(Cause.hasDies(exit.cause)).toBe(false);
+              expect(Cause.squash(exit.cause)).toMatchObject({
+                code: 'session-staged-coordinate-conflict',
+              });
+            }
+          }
+          expect(journal.read()).toHaveLength(2);
+          const partition = yield* recovery.partition({
+            coverage: [allocation],
+            checkpoint,
+          });
+          expect(journal.read()).toHaveLength(2);
+          partition.commit();
+          expect(journal.read().map(command => command.sessionIndex)).toEqual([
+            2,
+          ]);
+          expect(recovery.pendingCommands()).toMatchObject([
+            { nodeIndex: 1 },
+            { nodeIndex: null },
+          ]);
+
+          // 3 — A conflicting replacement cannot consume the original or suppress its sibling.
+          const second = journal.read()[0]!;
+          journal.remove(second);
+          journal.write({ ...second, payload: '{"changed":true}' });
+          journal.write({ ...original, sessionId: 'sesn_z', sessionIndex: 3 });
+          recovery.journalChanged(journal.key);
+          yield* recovery.drain;
+          yield* recovery.drain;
+          expect(sent).toEqual([1, 2, 3]);
+          expect(recovery.pendingCommands()[1]).toEqual(second);
+          expect(journal.read()).toHaveLength(2);
+        } finally {
+          vi.unstubAllGlobals();
+        }
+      }),
+  );
   it('delivers current journal originals and fences a replaced producer', async () => {
     const request = {
       apiUrl: 'https://history.example',
@@ -893,6 +979,14 @@ describe('Node network errors', () => {
       expect(journal.read().map(command => command.sessionIndex)).toEqual([
         2, 3,
       ]);
+      const changed = snapshot[2]!;
+      const key = journal.key + 'session:3';
+      entries.set(key, JSON.stringify({ ...changed, payload: 'conflict' }));
+      journal.remove(changed);
+      expect(journal.read().map(command => command.payload)).toEqual([
+        'original-2',
+        'conflict',
+      ]);
       expect(entries.get('other-identity')).toBe('unrelated');
     } finally {
       vi.unstubAllGlobals();
@@ -1012,6 +1106,7 @@ describe('Node network errors', () => {
           }),
         );
         const connection = makeStandaloneAggregateConnection({
+          sessionId: 'sesn_test',
           key: 'draft-notice',
           attachment: {},
           sharedWorkerUrl: '/entry.js',
@@ -1020,8 +1115,9 @@ describe('Node network errors', () => {
         });
         const result = yield* connection
           .start({
+            beginAttachment: () => {},
             pendingCommands: () => [],
-            view: async () => {},
+            view: () => {},
             reset: async () => {},
             recoveryWarning: received,
             state: () => {},
@@ -1745,10 +1841,19 @@ describe('SharedWorker connection diagnostics', () => {
                   async subscribe(
                     _input: unknown,
                     sink: RpcStub<{
-                      view(snapshot: IServiceNodeSnapshot): Promise<void>;
+                      view(
+                        delivery: IServiceNodeSnapshot & {
+                          _tag: 'Snapshot';
+                          generation: number;
+                        },
+                      ): Promise<void | 'gap'>;
                     }>,
                   ) {
-                    await sink.view(snapshot);
+                    await sink.view({
+                      ...snapshot,
+                      _tag: 'Snapshot',
+                      generation: 0,
+                    });
                   }
                 }
                 class OwnerApi extends RpcTarget {
@@ -1802,6 +1907,7 @@ describe('SharedWorker connection diagnostics', () => {
                 onProtocolFailure: protocolFailed,
               });
               const replica: IServiceReplica = {
+                beginAttachment: () => {},
                 pendingCommands: () => [],
                 view: () => {
                   if (reason === 'view-rejected') throw original;

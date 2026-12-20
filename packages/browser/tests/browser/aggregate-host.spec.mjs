@@ -7,6 +7,94 @@ import {
   ticTacToeOrigin,
 } from './serveBrowserFixture.mjs';
 
+/*
+ * 1. Hold A's delivery, stage B, and withhold B's transport return.
+ * 2. Install A and B around that return in every possible order. C reaching
+ *    the Node proves that the Session has processed B's transport return.
+ * 3. Let C through and check that the same Session still converges.
+ */
+test('only installed Aggregate and Service deltas assign positions and clear journals', async () => {
+  const html = new URL('./dist/index.html', import.meta.url);
+  const url = new URL(`/@fs${html.pathname}`, ticTacToeOrigin);
+  await using _server = await serveBrowserFixture(
+    url,
+    'Aggregate host fixture',
+  );
+  await using view = new Bun.WebView({
+    backend: {
+      type: 'chrome',
+      url: false,
+      argv: ['--allow-insecure-localhost'],
+    },
+    console,
+  });
+  using _deadline = setTimeout(() => view.close(), 75_000);
+  await view.navigate(url.href);
+  await view.evaluate(
+    'import("./aggregate-host.driver.js").then(driver=>{globalThis.driver=driver})',
+  );
+  for (const open of ['openAggregateEdits', 'openServiceEdits']) {
+    for (const order of [
+      ['return', 'first', 'second'],
+      ['first', 'return', 'second'],
+      ['first', 'second', 'return'],
+    ]) {
+      await view.evaluate(
+        `driver.${open}().then(edits=>{globalThis.edits=edits})`,
+      );
+      try {
+        // 1 — Neither delivery is allowed to install while B is submitted.
+        for (const expected of [1, 2]) {
+          expect(
+            await view.evaluate(
+              'edits.stage({session: edits.session, contractName:"increment", payload:{}}).success.stagingOutcome.result',
+            ),
+          ).toBe(expected);
+          await view.evaluate(
+            `edits.wait("${expected === 1 ? 'held' : 'retained'}")`,
+          );
+        }
+        let through = 0;
+        let staged = 2;
+        const check = async () => {
+          const indices = Array.from({ length: staged }, (_, i) => i + 1);
+          expect(await view.evaluate('edits.read()')).toEqual({
+            status: 'ready',
+            amount: staged,
+            uncertainHandoffs: staged - through,
+            positions: indices.map(i => (i <= through ? [i, i] : [null, null])),
+            journal: indices.slice(through),
+            handoffs: indices,
+          });
+        };
+        await check();
+
+        // 2 — The next submission must never assign B's positions.
+        for (const step of order) {
+          if (step === 'return') {
+            expect(
+              await view.evaluate(
+                'edits.stage({session: edits.session, contractName:"increment", payload:{}}).success.stagingOutcome.result',
+              ),
+            ).toBe(3);
+            staged = 3;
+          } else {
+            through++;
+          }
+          await view.evaluate(`edits.release("${step}")`);
+          await check();
+        }
+        // 3 — C was held before retention so B always installs separately.
+        await view.evaluate('edits.release("third")');
+        through = 3;
+        await check();
+      } finally {
+        await view.evaluate('edits.close()');
+      }
+    }
+  }
+}, 90_000);
+
 test('retains a staged increment while the authoritative counter stays at zero', async () => {
   const html = new URL('./dist/index.html', import.meta.url);
   const url = new URL(`/@fs${html.pathname}`, ticTacToeOrigin);

@@ -1,11 +1,12 @@
 import { makeNodeSnapshotRequestSchema } from '@zerospin/core/Node/NodeSnapshotRequestSchema';
+import type { IServiceNodeStream } from '@zerospin/core/Node/types';
 import type {
   IServiceNodeState,
   ServiceNode,
 } from '@zerospin/core/ServiceNode/ServiceNode';
 import { ServiceNodeCommandSchema } from '@zerospin/core/ServiceNode/ServiceNodeCommandSchema';
 import type { IServiceNodeCommand } from '@zerospin/core/ServiceNode/types';
-import { makeZerospinError } from '@zerospin/error';
+import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { makeAbbreviationIdSchema } from '@zerospin/shapes';
 import { RpcTarget, type RpcStub } from 'capnweb';
 import * as Effect from 'effect/Effect';
@@ -13,7 +14,10 @@ import * as Schema from 'effect/Schema';
 
 import { BrowserRpc } from '../Node/BrowserRpc.ts';
 import { BrowserSessionPushPausedSchema } from '../Node/BrowserSessionPushPausedSchema.ts';
-import { makeBrowserSessionSubscription } from '../Node/makeBrowserSessionSubscription.ts';
+import {
+  makeBrowserSessionSubscription,
+  type IBrowserNodeSink,
+} from '../Node/makeBrowserSessionSubscription.ts';
 import type { makeNodeAttachment } from '../Node/makeNodeAttachment.ts';
 import { makeNodeCommandInterests } from '../Node/makeNodeCommandInterests.ts';
 import { nodeRpcErrorFor } from '../Node/nodeRpcErrorFor.ts';
@@ -27,11 +31,9 @@ import type { ServiceNodeSynchronization } from './ServiceNodeSynchronization.ts
 import { setPushPaused } from './setPushPaused/setPushPaused.ts';
 import { snapshot } from './snapshot/snapshot.ts';
 import { subscribe } from './subscribe/subscribe.ts';
-const SubscriptionSchema = makeNodeSnapshotRequestSchema(
-  ServiceNodeCommandSchema,
-);
-const ConnectedSubscriptionSchema = Schema.Struct({
-  ...SubscriptionSchema.fields,
+
+const SubscriptionSchema = Schema.Struct({
+  ...makeNodeSnapshotRequestSchema(ServiceNodeCommandSchema).fields,
   sessionId: makeAbbreviationIdSchema('sesn'),
 });
 
@@ -98,37 +100,30 @@ export class ServiceBrowserSessionApi extends RpcTarget {
       check,
       receive: async rows => {
         await this.#attachment.checkSelection();
+        check();
         this.#interests.add(rows);
-        const receipts = await receiveCommandRows({
+        await receiveCommandRows({
           rows,
           expectedNodeId,
           node: this.#node,
           check,
           synchronization: this.#synchronization,
         });
-        this.#interests.retained(receipts);
-        return receipts;
       },
     });
   }
 
-  async subscribe(
-    input: unknown,
-    sink: RpcStub<Required<Parameters<ServiceNode['subscribe']>[1]>>,
-  ) {
+  async subscribe(input: unknown, sink: RpcStub<IServiceBrowserSink>) {
     await this.#attachment.checkSelection();
+    this.#check();
     return BrowserRpc.run(
-      Effect.try({
-        try: () => {
-          this.#check();
-          const { sessionId, ...request } = Schema.decodeUnknownSync(
-            ConnectedSubscriptionSchema,
-          )(input, { onExcessProperty: 'error' });
-          this.#subscription.bindSession(sessionId);
-          return request;
-        },
-        catch: nodeRpcErrorFor(['node-signed-out', 'node-tab-detached']),
+      Schema.decodeUnknownEffect(SubscriptionSchema)(input, {
+        onExcessProperty: 'error',
       }).pipe(
+        mapParseError({
+          code: 'node-snapshot-pending-ids-invalid',
+          prefix: 'Invalid ServiceBrowserSessionApi.subscribe request',
+        }),
         Effect.flatMap(request =>
           subscribe({
             request,
@@ -251,3 +246,7 @@ export type IServiceBrowserSessionApi = Pick<
 >;
 
 export type IServiceViewRequest = typeof SubscriptionSchema.Type;
+
+export type IServiceBrowserSink = IBrowserNodeSink<IServiceNodeStream> & {
+  state(state: IServiceNodeState): Promise<void>;
+};

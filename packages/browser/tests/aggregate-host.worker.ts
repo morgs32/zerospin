@@ -1,9 +1,12 @@
 import { AggregateBrowserSessionApi } from '@zerospin/browser/AggregateNode/AggregateBrowserSessionApi';
 import { makeSharedWorker } from '@zerospin/browser/makeSharedWorker';
+import { AggregateNode } from '@zerospin/core/AggregateNode/AggregateNode';
+import type { IAggregateNodeStream } from '@zerospin/core/Node/types';
 
 import {
   definition,
   installAggregateRecoveryBackend,
+  installHandoffBarriers,
   sqliteWasmUrl,
   standaloneDefinition,
 } from './aggregate-host.browser.ts';
@@ -42,6 +45,7 @@ if (
 ) {
   makeSharedWorker({ sessionDefinition: standaloneDefinition, sqliteWasmUrl });
 } else {
+  installHandoffBarriers<IAggregateNodeStream>(AggregateNode.prototype);
   installAggregateRecoveryBackend(scenario.has('finalize'));
   makeSharedWorker({
     sessionDefinition: definition,

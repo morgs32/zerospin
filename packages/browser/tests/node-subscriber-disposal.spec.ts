@@ -12,7 +12,6 @@ import type { makeWorkerConnections } from '@zerospin/browser/Node/makeWorkerCon
 import { subscribe as subscribeService } from '@zerospin/browser/ServiceNode/subscribe/subscribe';
 import type {
   AggregateNode,
-  IAggregateNodeSnapshot,
   IAggregateNodeState,
 } from '@zerospin/core/AggregateNode/AggregateNode';
 import type { IAggregateNodeCommand } from '@zerospin/core/AggregateNode/types';
@@ -20,6 +19,7 @@ import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/m
 import type { IAggregateAuthenticationRequest } from '@zerospin/core/identity/types';
 import { makeNodeSubscriptions } from '@zerospin/core/Node/makeNodeSubscriptions';
 import type {
+  IAggregateNodeDelivery,
   IServiceNodeDelivery,
   IServiceNodeStream,
 } from '@zerospin/core/Node/types';
@@ -32,7 +32,7 @@ import type { IServiceNodeCommand } from '@zerospin/core/ServiceNode/types';
 import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
 import type { ISystem } from '@zerospin/core/system/types';
 import { makeZerospinError, type IAnyError } from '@zerospin/error';
-import { RpcStub, RpcTarget } from 'capnweb';
+import { RpcStub } from 'capnweb';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { vi } from 'vitest';
@@ -49,31 +49,43 @@ function makeSink<VIEW, STATE>() {
       }
     | undefined;
   let resets = 0;
-  const sink = new RpcStub(
-    new (class extends RpcTarget {
-      async view(snapshot: VIEW) {
-        const barrier = held;
-        held = undefined;
-        if (barrier !== undefined) {
-          barrier.entered.resolve();
-          await barrier.release.promise;
-        }
-        delivered.push(snapshot);
+  const failed = Promise.withResolvers<void>();
+  const sink = new RpcStub<{
+    view(delivery: VIEW): Promise<void | 'gap'>;
+    state(state: STATE): Promise<void>;
+    failed(): Promise<void>;
+    reset(options: {
+      preservePending: boolean;
+      generation: number;
+    }): Promise<void>;
+  }>({
+    async view(snapshot: VIEW): Promise<void | 'gap'> {
+      const barrier = held;
+      held = undefined;
+      if (barrier !== undefined) {
+        barrier.entered.resolve();
+        await barrier.release.promise;
       }
+      delivered.push(snapshot);
+    },
 
-      async state(state: STATE) {
-        states.push(state);
-      }
+    async state(state: STATE) {
+      states.push(state);
+    },
 
-      async reset() {
-        resets += 1;
-      }
-    })(),
-  );
+    async failed() {
+      failed.resolve();
+    },
+
+    async reset() {
+      resets += 1;
+    },
+  });
   return {
     sink,
     delivered,
     states,
+    failed: failed.promise,
     resetCount: () => resets,
     holdNext() {
       const barrier = {
@@ -153,10 +165,10 @@ describe('Node delivery through the browser subscription', () => {
             'sesn_owned' as const,
             () => recipient.sink.dup(),
             async (sessionId, retained) => {
-              const { detach } = await subscriptions.subscribe({
+              return subscriptions.subscribe({
                 sessionId,
                 requests: () => [],
-                reset: async () => retained.reset(),
+                reset: async options => retained.reset(options),
                 view: async delivery => {
                   deliveries.push(delivery);
                   await retained.view(delivery);
@@ -168,7 +180,6 @@ describe('Node delivery through the browser subscription', () => {
                   return;
                 },
               });
-              return detach;
             },
           );
         const advance = () => {
@@ -223,6 +234,25 @@ describe('Node delivery through the browser subscription', () => {
             { _tag: 'Delta', generation: 0, afterNodeIndex: 5, nodeIndex: 6 },
           ]);
           expect(replacement.delivered).toEqual(deliveries.slice(4));
+
+          // A terminal capture failure after readiness must reach the current sink.
+          snapshot = {
+            ...snapshot,
+            commandCoverage: [
+              {
+                sessionId: 'sesn_unrequested',
+                sessionIndex: 1,
+                commandName: 'record',
+                nodeId: null,
+                nodeIndex: null,
+                pushIndex: null,
+                resolution: null,
+              },
+            ],
+          };
+          subscriptions.resnapshot();
+          await replacement.failed;
+          expect(replacement.delivered).toHaveLength(2);
         } finally {
           subscription.dispose();
           old.close();
@@ -234,8 +264,12 @@ describe('Node delivery through the browser subscription', () => {
   );
 });
 
-// These are wrapper-boundary tests: the real subscription and interest owners
-// receive controlled Node deliveries; SQL, browser transport and host behavior are outside this proof.
+/*
+ * Exercise each browser subscription with controlled Node deliveries.
+ * 1. Replace a sink while a delivery is in flight.
+ * 2. Reset that replacement, then deliver both old and current generations.
+ * 3. Forward sign-out only to the active sink and release it on disposal.
+ */
 describe('Browser subscription delivery fences', () => {
   it.effect(
     'Aggregate keeps replacement and reset interests after an old final callback completes',
@@ -270,9 +304,12 @@ describe('Browser subscription delivery fences', () => {
           },
         };
         const request = {
+          sessionId: 'sesn_owned' as const,
           pendingCommands: [command],
         };
-        const snapshot: IAggregateNodeSnapshot = {
+        const snapshot: IAggregateNodeDelivery = {
+          _tag: 'Snapshot',
+          generation: 0,
           identity: {
             apiUrl: 'https://subscription.example',
             publishableKey: 'pub_subscription',
@@ -317,24 +354,27 @@ describe('Browser subscription delivery fences', () => {
             },
           ],
         };
-        const callbacks: Parameters<AggregateNode['subscribe']>[1][] = [];
+        const callbacks: Parameters<AggregateNode['subscribe']>[0][] = [];
         const signOutNotifications: ((
           state: IAggregateNodeState,
         ) => Promise<void>)[] = [];
         let current = true;
         const unsubscribed: number[] = [];
         const node: Pick<AggregateNode, 'subscribe'> = {
-          subscribe: async (_input, sink) => {
+          subscribe: async sink => {
             const index = callbacks.length;
             callbacks.push(sink);
-            return () => {
-              unsubscribed.push(index);
+            return {
+              detach: () => {
+                unsubscribed.push(index);
+              },
+              closed: new Promise<never>(() => {}),
             };
           },
         };
-        const old = makeSink<IAggregateNodeSnapshot, IAggregateNodeState>();
+        const old = makeSink<IAggregateNodeDelivery, IAggregateNodeState>();
         const replacement = makeSink<
-          IAggregateNodeSnapshot,
+          IAggregateNodeDelivery,
           IAggregateNodeState
         >();
         yield* Effect.addFinalizer(() =>
@@ -357,7 +397,15 @@ describe('Browser subscription delivery fences', () => {
             registerSignOutNotification: notify =>
               signOutNotifications.push(notify),
           });
+        // 1 — A retired sink cannot consume the replacement’s interests.
         yield* subscribe(old.sink);
+        expect(() =>
+          interests.add([
+            { ...command, sessionIndex: 2 },
+            { ...command, payload: 'conflicting' },
+          ]),
+        ).toThrow();
+        expect(interests.read()).toEqual([command]);
         const oldBarrier = old.holdNext();
         const oldDelivery = callbacks[0]!.view(snapshot);
         yield* Effect.promise(() => oldBarrier.entered.promise);
@@ -367,20 +415,28 @@ describe('Browser subscription delivery fences', () => {
         yield* Effect.promise(() => oldDelivery);
         expect(interests.read()).toEqual(request.pendingCommands);
 
+        // 2 — Deliveries can span a reset or start after it.
         const resetBarrier = replacement.holdNext();
         const resetDelivery = callbacks[1]!.view(snapshot);
         yield* Effect.promise(() => resetBarrier.entered.promise);
-        yield* Effect.promise(() => callbacks[1]!.reset!());
+        yield* Effect.promise(() =>
+          callbacks[1]!.reset!({ generation: 1, preservePending: false }),
+        );
         expect(replacement.resetCount()).toBe(1);
         expect(interests.read()).toEqual([]);
         interests.add(request.pendingCommands);
         resetBarrier.release.resolve();
         yield* Effect.promise(() => resetDelivery);
         expect(interests.read()).toEqual(request.pendingCommands);
+        // A late invocation can also start after reset, before the replacement snapshot.
         yield* Effect.promise(() => callbacks[1]!.view(snapshot));
+        expect(interests.read()).toEqual(request.pendingCommands);
+        const fresh = { ...snapshot, generation: 1 };
+        yield* Effect.promise(() => callbacks[1]!.view(fresh));
         expect(interests.read()).toEqual([]);
-        expect(replacement.delivered).toEqual([snapshot, snapshot]);
+        expect(replacement.delivered).toEqual([snapshot, fresh]);
 
+        // 3 — Sign-out survives loss of the binding until disposal.
         current = false;
         const signedOut = {
           ...state,
@@ -440,9 +496,12 @@ describe('Browser subscription delivery fences', () => {
           },
         };
         const request = {
+          sessionId: 'sesn_owned' as const,
           pendingCommands: [command],
         };
-        const snapshot: IServiceNodeSnapshot = {
+        const snapshot: IServiceNodeDelivery = {
+          _tag: 'Snapshot',
+          generation: 0,
           ...serviceSnapshot,
           commandCoverage: [
             {
@@ -461,23 +520,26 @@ describe('Browser subscription delivery fences', () => {
             },
           ],
         };
-        const callbacks: Parameters<ServiceNode['subscribe']>[1][] = [];
+        const callbacks: Parameters<ServiceNode['subscribe']>[0][] = [];
         const signOutNotifications: ((
           state: IServiceNodeState,
         ) => Promise<void>)[] = [];
         let current = true;
         const unsubscribed: number[] = [];
         const node: Pick<ServiceNode, 'subscribe'> = {
-          subscribe: async (_input, sink) => {
+          subscribe: async sink => {
             const index = callbacks.length;
             callbacks.push(sink);
-            return () => {
-              unsubscribed.push(index);
+            return {
+              detach: () => {
+                unsubscribed.push(index);
+              },
+              closed: new Promise<never>(() => {}),
             };
           },
         };
-        const old = makeSink<IServiceNodeSnapshot, IServiceNodeState>();
-        const replacement = makeSink<IServiceNodeSnapshot, IServiceNodeState>();
+        const old = makeSink<IServiceNodeDelivery, IServiceNodeState>();
+        const replacement = makeSink<IServiceNodeDelivery, IServiceNodeState>();
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
             old.close();
@@ -498,6 +560,7 @@ describe('Browser subscription delivery fences', () => {
             registerSignOutNotification: notify =>
               signOutNotifications.push(notify),
           });
+        // 1 — A retired sink cannot consume the replacement’s interests.
         yield* subscribe(old.sink);
         const oldBarrier = old.holdNext();
         const oldDelivery = callbacks[0]!.view(snapshot);
@@ -508,20 +571,28 @@ describe('Browser subscription delivery fences', () => {
         yield* Effect.promise(() => oldDelivery);
         expect(interests.read()).toEqual(request.pendingCommands);
 
+        // 2 — Deliveries can span a reset or start after it.
         const resetBarrier = replacement.holdNext();
         const resetDelivery = callbacks[1]!.view(snapshot);
         yield* Effect.promise(() => resetBarrier.entered.promise);
-        yield* Effect.promise(() => callbacks[1]!.reset!());
+        yield* Effect.promise(() =>
+          callbacks[1]!.reset!({ generation: 1, preservePending: false }),
+        );
         expect(replacement.resetCount()).toBe(1);
         expect(interests.read()).toEqual([]);
         interests.add(request.pendingCommands);
         resetBarrier.release.resolve();
         yield* Effect.promise(() => resetDelivery);
         expect(interests.read()).toEqual(request.pendingCommands);
+        // A late invocation can also start after reset, before the replacement snapshot.
         yield* Effect.promise(() => callbacks[1]!.view(snapshot));
+        expect(interests.read()).toEqual(request.pendingCommands);
+        const fresh = { ...snapshot, generation: 1 };
+        yield* Effect.promise(() => callbacks[1]!.view(fresh));
         expect(interests.read()).toEqual([]);
-        expect(replacement.delivered).toEqual([snapshot, snapshot]);
+        expect(replacement.delivered).toEqual([snapshot, fresh]);
 
+        // 3 — Sign-out survives loss of the binding until disposal.
         current = false;
         const signedOut = {
           ...state,
@@ -582,9 +653,14 @@ describe('Browser subscription delivery fences', () => {
           outcomeIndex: 0,
           pushPaused: false,
         };
-        const callbacks: Parameters<ServiceNode['subscribe']>[1][] = [];
-        const origin = makeSink<IServiceNodeSnapshot, IServiceNodeState>();
-        const observer = makeSink<IServiceNodeSnapshot, IServiceNodeState>();
+        const subscriptions = makeNodeSubscriptions<IServiceNodeStream>({
+          gate: { run: work => work(), drain: async () => {} },
+          capture: async () => snapshot,
+        });
+        const notifications: ((state: IServiceNodeState) => Promise<void>)[] =
+          [];
+        const origin = makeSink<IServiceNodeDelivery, IServiceNodeState>();
+        const observer = makeSink<IServiceNodeDelivery, IServiceNodeState>();
         for (const [sessionId, recipient] of [
           ['sesn_origin', origin],
           ['sesn_observer', observer],
@@ -598,26 +674,20 @@ describe('Browser subscription delivery fences', () => {
             }),
           );
           yield* subscribeService({
-            request: {},
+            request: { sessionId },
             interests: makeNodeCommandInterests<IServiceNodeCommand>(),
             sink: recipient.sink,
-            node: {
-              subscribe: async (_input, sink) => {
-                callbacks.push(sink);
-                await sink.view(snapshot);
-                return () => {};
-              },
-            },
+            node: subscriptions,
             subscription,
             check: () => {},
             isCurrent: () => true,
             isDetached: () => false,
             onReset: () => {},
-            registerSignOutNotification: () => {},
+            registerSignOutNotification: notify => notifications.push(notify),
           });
         }
         yield* Effect.promise(() =>
-          Promise.all(callbacks.map(sink => sink.state!(currentState))),
+          Promise.all(notifications.map(notify => notify(currentState))),
         );
         expect(origin.delivered[0]?.state).toEqual(blocked);
         expect(origin.states).toEqual([currentState]);

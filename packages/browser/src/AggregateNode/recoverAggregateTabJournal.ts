@@ -4,6 +4,7 @@ import type { IAggregateNodeIdentity } from '@zerospin/core/AggregateNode/types'
 import { assertSessionClaims } from '@zerospin/core/identity/assertSessionClaims';
 import { NodeRetentionSchema } from '@zerospin/core/Node/NodeCommandCoverage';
 import { sessionKey } from '@zerospin/core/Node/sessionKey';
+import { sessionSubmissionKey } from '@zerospin/core/Node/sessionSubmissionKey';
 import { isZerospinError, makeZerospinError } from '@zerospin/error';
 import { RpcStub } from 'capnweb';
 import * as Schema from 'effect/Schema';
@@ -54,7 +55,7 @@ export function makeAggregateTabJournal(props: {
           typeof makeStagedCommandJournal<IAggregateJournalOriginal>
         >;
         commands: readonly IAggregateJournalOriginal[];
-        issued: Set<string>;
+        issued: Map<string, IAggregateJournalOriginal>;
       }
     | undefined;
   const check = () => {
@@ -105,7 +106,7 @@ export function makeAggregateTabJournal(props: {
             nodeId: read.nodeId,
             journal,
             commands: journal.read(),
-            issued: new Set(),
+            issued: new Map(),
           };
         }
         if (read.offset > selected.commands.length) {
@@ -116,7 +117,7 @@ export function makeAggregateTabJournal(props: {
           read.offset + pageSize,
         );
         for (const command of commands) {
-          selected.issued.add(`${command.sessionId}:${command.sessionIndex}`);
+          selected.issued.set(sessionSubmissionKey(command), command);
         }
         return {
           commands,
@@ -144,14 +145,11 @@ export function makeAggregateTabJournal(props: {
           throw makeZerospinError('node-storage-upgrade-journal-invalid');
         }
         for (const retained of retentions) {
-          const key = `${retained.sessionId}:${retained.sessionIndex}`;
-          if (
-            retained.nodeId !== selected.nodeId ||
-            !selected.issued.has(key)
-          ) {
+          const original = selected.issued.get(sessionSubmissionKey(retained));
+          if (retained.nodeId !== selected.nodeId || original === undefined) {
             throw makeZerospinError('node-storage-upgrade-journal-invalid');
           }
-          selected.journal.remove(retained);
+          selected.journal.remove(original);
         }
       } catch (error) {
         throw publicRpcError(

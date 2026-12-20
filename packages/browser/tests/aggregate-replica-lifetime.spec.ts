@@ -4,7 +4,6 @@ import { makeAggregatePendingReader } from '@zerospin/browser/sessionReplica/mak
 import { makeAggregateReplicaReceiver } from '@zerospin/browser/sessionReplica/makeAggregateReplicaReceiver';
 import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
 import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
-import type { IAggregateNodeSnapshot } from '@zerospin/core/AggregateNode/AggregateNode';
 import { SessionSubmissionSchema } from '@zerospin/core/aggregateSession/AggregateActorCommandSchema/AggregateActorCommandSchema';
 import { aggregateSessionRepoDbConfig } from '@zerospin/core/aggregateSession/aggregateSessionRepoDbConfig';
 import { makeAggregateSession } from '@zerospin/core/aggregateSession/make/makeAggregateSession';
@@ -20,6 +19,7 @@ import { provisionDb } from '@zerospin/core/drizzle/provisionDb/provisionDb';
 import { defineModel } from '@zerospin/core/models/defineModel';
 import { makeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
 import { sessionSubmissionKey } from '@zerospin/core/Node/sessionSubmissionKey';
+import type { IAggregateNodeDelivery } from '@zerospin/core/Node/types';
 import { MonotonicFactory } from '@zerospin/core/services/MonotonicFactory';
 import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
 import type { ISessionFailureReport } from '@zerospin/core/sessionFailure/types';
@@ -119,8 +119,12 @@ const privateFailure = {
 };
 const sessionId = 'sesn_replica' as const;
 
-function initialView(amount = 0): IAggregateNodeSnapshot {
+function initialView(
+  amount = 0,
+): Extract<IAggregateNodeDelivery, { _tag: 'Snapshot' }> {
   return {
+    _tag: 'Snapshot',
+    generation: 0,
     identity: {
       apiUrl: 'https://replica.example',
       publishableKey: 'pub_replica',
@@ -212,8 +216,8 @@ function openFixture() {
     const outboxEvents: string[] = [];
     const stagedCommandOutbox = {
       pendingCount: () => replica.readPending(true).length,
-      refresh: () => {
-        outboxEvents.push('refresh');
+      installed: () => {
+        outboxEvents.push('installed');
       },
       wake: () => {
         outboxEvents.push('wake');
@@ -438,47 +442,39 @@ describe('Aggregate browser replica claims, notifications and lifetimes', () => 
         );
         const key = sessionSubmissionKey(submission);
         fixture.originatingCommands.set(key, 'increment');
-        yield* receiver.retainCoordinates([
-          {
-            sessionId: submission.sessionId,
-            sessionIndex: submission.sessionIndex,
-            nodeId: 'node_owned',
-            nodeIndex: 1,
-            pushIndex: 1,
-          },
-        ]);
         const original = replica.db
           .select()
           .from(replica.dbConfig.schema.commands)
           .get()!;
-        const finalized: IAggregateNodeSnapshot = {
-          ...initial,
-          nodeIndex: 2,
-          pushIndex: 1,
-          outcomeIndex: 1,
-          metadata: {
-            ...initial.metadata,
-            aggregateIndex: 1,
-            dispositionChainHash: '1'.repeat(64),
-            admittedThroughPushIndex: 1,
-          },
-          commandCoverage: [
-            {
-              sessionId: submission.sessionId,
-              sessionIndex: submission.sessionIndex,
-              commandName: 'increment',
-              nodeId: 'node_owned',
-              nodeIndex: 1,
-              pushIndex: 1,
-              resolution: {
-                id: 'cmd_counter_assigned',
-                commandName: 'increment',
-                aggregateIndex: 1,
-                failure: privateFailure,
-              },
+        const finalized: Extract<IAggregateNodeDelivery, { _tag: 'Snapshot' }> =
+          {
+            ...initial,
+            nodeIndex: 2,
+            pushIndex: 1,
+            outcomeIndex: 1,
+            metadata: {
+              ...initial.metadata,
+              aggregateIndex: 1,
+              dispositionChainHash: '1'.repeat(64),
+              admittedThroughPushIndex: 1,
             },
-          ],
-        };
+            commandCoverage: [
+              {
+                sessionId: submission.sessionId,
+                sessionIndex: submission.sessionIndex,
+                commandName: 'increment',
+                nodeId: 'node_owned',
+                nodeIndex: 1,
+                pushIndex: 1,
+                resolution: {
+                  id: 'cmd_counter_assigned',
+                  commandName: 'increment',
+                  aggregateIndex: 1,
+                  failure: privateFailure,
+                },
+              },
+            ],
+          };
         fixture.setReportProbe(report => {
           // A separate transaction starts only after installation has committed.
           replica.db.run(sql`BEGIN IMMEDIATE`);
@@ -489,6 +485,9 @@ describe('Aggregate browser replica claims, notifications and lifetimes', () => 
           ).toEqual([
             {
               ...original,
+              nodeId: 'node_owned',
+              nodeIndex: 1,
+              pushIndex: 1,
               aggregateIndex: 1,
               inverseOperations: null,
               failure: JSON.stringify(privateFailure),
@@ -520,17 +519,6 @@ describe('Aggregate browser replica claims, notifications and lifetimes', () => 
         const settled = readStorage();
         yield* Effect.sync(() => receiver.view(finalized));
         expect(readStorage()).toEqual(settled);
-        expect(fixture.reports).toHaveLength(1);
-        yield* receiver.retainCoordinates([
-          {
-            sessionId: submission.sessionId,
-            sessionIndex: submission.sessionIndex,
-            nodeId: 'node_owned',
-            nodeIndex: 1,
-            pushIndex: 1,
-          },
-        ]);
-        yield* Effect.sync(() => receiver.view(finalized));
         expect(fixture.originatingCommands.size).toBe(0);
         expect(fixture.reports).toHaveLength(1);
 
@@ -686,8 +674,8 @@ describe('Aggregate browser replica claims, notifications and lifetimes', () => 
           execution,
           stagedCommandOutbox: {
             pendingCount: () => replica.readPending(true).length,
-            refresh: () => {
-              replacementEvents.push('refresh');
+            installed: () => {
+              replacementEvents.push('installed');
             },
             wake: () => {
               replacementEvents.push('wake');
@@ -701,7 +689,10 @@ describe('Aggregate browser replica claims, notifications and lifetimes', () => 
           current: () => !replacementController.signal.aborted,
           boundClaims: admittedClaims,
         });
-        const replacementView: IAggregateNodeSnapshot = {
+        const replacementView: Extract<
+          IAggregateNodeDelivery,
+          { _tag: 'Snapshot' }
+        > = {
           ...initialView(7),
           identity: { ...initial.identity, definitionHash: 'replacement' },
           metadata: { ...initial.metadata, nodeId: 'node_replacement' },
@@ -728,15 +719,6 @@ describe('Aggregate browser replica claims, notifications and lifetimes', () => 
           }),
         );
         receiver.state({ ...initial.state, blockedWork: true });
-        yield* receiver.retainCoordinates([
-          {
-            sessionId: submission.sessionId,
-            sessionIndex: submission.sessionIndex,
-            nodeId: 'node_owned',
-            nodeIndex: 1,
-            pushIndex: 1,
-          },
-        ]);
         yield* Effect.sync(() => receiver.attachmentReady());
         expect(readStorage()).toEqual(replacedStorage);
         expect(session.store.getState()).toBe(replacedStore);

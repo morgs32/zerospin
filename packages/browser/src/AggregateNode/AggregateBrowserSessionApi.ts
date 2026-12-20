@@ -5,7 +5,8 @@ import type {
 import { AggregateNodeCommandSchema } from '@zerospin/core/AggregateNode/AggregateNodeCommandSchema';
 import type { IAggregateNodeCommand } from '@zerospin/core/AggregateNode/types';
 import { makeNodeSnapshotRequestSchema } from '@zerospin/core/Node/NodeSnapshotRequestSchema';
-import { makeZerospinError } from '@zerospin/error';
+import type { IAggregateNodeStream } from '@zerospin/core/Node/types';
+import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { makeAbbreviationIdSchema } from '@zerospin/shapes';
 import { RpcTarget, type RpcStub } from 'capnweb';
 import * as Effect from 'effect/Effect';
@@ -13,7 +14,10 @@ import * as Schema from 'effect/Schema';
 
 import { BrowserRpc } from '../Node/BrowserRpc.ts';
 import { BrowserSessionPushPausedSchema } from '../Node/BrowserSessionPushPausedSchema.ts';
-import { makeBrowserSessionSubscription } from '../Node/makeBrowserSessionSubscription.ts';
+import {
+  makeBrowserSessionSubscription,
+  type IBrowserNodeSink,
+} from '../Node/makeBrowserSessionSubscription.ts';
 import type { makeNodeAttachment } from '../Node/makeNodeAttachment.ts';
 import { makeNodeCommandInterests } from '../Node/makeNodeCommandInterests.ts';
 import { nodeRpcErrorFor } from '../Node/nodeRpcErrorFor.ts';
@@ -27,11 +31,9 @@ import { resume } from './resume/resume.ts';
 import { setPushPaused } from './setPushPaused/setPushPaused.ts';
 import { snapshot } from './snapshot/snapshot.ts';
 import { subscribe } from './subscribe/subscribe.ts';
-const SubscriptionSchema = makeNodeSnapshotRequestSchema(
-  AggregateNodeCommandSchema,
-);
-const ConnectedSubscriptionSchema = Schema.Struct({
-  ...SubscriptionSchema.fields,
+
+const SubscriptionSchema = Schema.Struct({
+  ...makeNodeSnapshotRequestSchema(AggregateNodeCommandSchema).fields,
   sessionId: makeAbbreviationIdSchema('sesn'),
 });
 
@@ -101,37 +103,30 @@ export class AggregateBrowserSessionApi extends RpcTarget {
       check,
       receive: async rows => {
         await this.#attachment.checkSelection();
+        check();
         this.#interests.add(rows);
-        const receipts = await receiveCommandRows({
+        await receiveCommandRows({
           rows,
           expectedNodeId,
           node: this.#node,
           check,
           synchronization: this.#synchronization,
         });
-        this.#interests.retained(receipts);
-        return receipts;
       },
     });
   }
 
-  async subscribe(
-    input: unknown,
-    sink: RpcStub<Required<Parameters<AggregateNode['subscribe']>[1]>>,
-  ) {
+  async subscribe(input: unknown, sink: RpcStub<IAggregateBrowserSink>) {
     await this.#attachment.checkSelection();
+    this.#check();
     return BrowserRpc.run(
-      Effect.try({
-        try: () => {
-          this.#check();
-          const { sessionId, ...request } = Schema.decodeUnknownSync(
-            ConnectedSubscriptionSchema,
-          )(input, { onExcessProperty: 'error' });
-          this.#subscription.bindSession(sessionId);
-          return request;
-        },
-        catch: nodeRpcErrorFor(['node-signed-out', 'node-tab-detached']),
+      Schema.decodeUnknownEffect(SubscriptionSchema)(input, {
+        onExcessProperty: 'error',
       }).pipe(
+        mapParseError({
+          code: 'node-snapshot-pending-ids-invalid',
+          prefix: 'Invalid AggregateBrowserSessionApi.subscribe request',
+        }),
         Effect.flatMap(request =>
           subscribe({
             request,
@@ -268,3 +263,7 @@ export type IAggregateBrowserSessionApi = Pick<
 >;
 
 export type IAggregateViewRequest = typeof SubscriptionSchema.Type;
+
+export type IAggregateBrowserSink = IBrowserNodeSink<IAggregateNodeStream> & {
+  state(state: IAggregateNodeState): Promise<void>;
+};

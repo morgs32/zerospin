@@ -158,6 +158,7 @@ export function makeStandaloneAggregateSession<
           abbreviation: coreAbbreviations.session,
         });
         const connection = makeStandaloneAggregateConnection({
+          sessionId,
           key,
           attachment,
           signal,

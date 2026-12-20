@@ -1,3 +1,4 @@
+import type { IServiceNodeStream } from '@zerospin/core/Node/types';
 import type {
   IServiceNodeState,
   ServiceNode,
@@ -7,19 +8,24 @@ import { makeFn } from '@zerospin/logger';
 import type { RpcStub } from 'capnweb';
 import * as Effect from 'effect/Effect';
 
+import { makeBrowserNodeSubscriber } from '../../Node/makeBrowserNodeSubscriber.ts';
 import type { makeBrowserSessionSubscription } from '../../Node/makeBrowserSessionSubscription.ts';
 import type { makeNodeCommandInterests } from '../../Node/makeNodeCommandInterests.ts';
 import {
   nodeRpcErrorFor,
   snapshotFailureCodes,
 } from '../../Node/nodeRpcErrorFor.ts';
-import type { IServiceViewRequest } from '../ServiceBrowserSessionApi.ts';
+import type {
+  IServiceBrowserSink,
+  IServiceViewRequest,
+} from '../ServiceBrowserSessionApi.ts';
+
 /** Replace the retained sink and gate Node deliveries by the live attachment. */
 export const subscribe = makeFn('ServiceBrowserSessionApi.subscribe')(
   function* (props: {
     request: IServiceViewRequest;
     interests: ReturnType<typeof makeNodeCommandInterests<IServiceNodeCommand>>;
-    sink: RpcStub<Required<Parameters<ServiceNode['subscribe']>[1]>>;
+    sink: RpcStub<IServiceBrowserSink>;
     node: Pick<ServiceNode, 'subscribe'>;
     subscription: ReturnType<typeof makeBrowserSessionSubscription>;
     check(): void;
@@ -45,65 +51,27 @@ export const subscribe = makeFn('ServiceBrowserSessionApi.subscribe')(
     yield* Effect.tryPromise({
       try: async () => {
         check();
+        subscription.bindSession(request.sessionId);
         interests.add(request.pendingCommands ?? []);
-        let deliveryEpoch = 0;
         await subscription.subscribe(
           request,
           () => sink.dup(),
-          (subscriptionRequest, retained, isActive) => {
+          ({ sessionId }, retained, isActive, signal) => {
             registerSignOutNotification(async state => {
               if (isActive() && !isDetached()) {
-                await retained.state(
-                  subscription.stateForSession(state),
-                  deliveryEpoch,
-                );
+                await retained.state(subscription.stateForSession(state));
               }
             });
             return node.subscribe(
-              subscriptionRequest,
-              {
-                reset: async options => {
-                  if (isActive() && isCurrent() && !isDetached()) {
-                    deliveryEpoch += 1;
-                    onReset();
-                    if (options?.preservePending !== true) interests.clear();
-                    await retained.reset(options);
-                  }
-                },
-                view: async (snapshot, generation) => {
-                  const epoch = deliveryEpoch;
-                  if (isActive() && isCurrent() && !isDetached()) {
-                    await retained.view(
-                      {
-                        ...snapshot,
-                        state: subscription.stateForSession(snapshot.state),
-                      },
-                      generation,
-                    );
-                    if (
-                      epoch === deliveryEpoch &&
-                      isActive() &&
-                      isCurrent() &&
-                      !isDetached()
-                    ) {
-                      interests.acknowledge(snapshot.commandCoverage);
-                    }
-                  }
-                },
-                state: async (state, generation) => {
-                  if (
-                    isActive() &&
-                    !isDetached() &&
-                    (isCurrent() || state.authentication === 'signed-out')
-                  ) {
-                    await retained.state(
-                      subscription.stateForSession(state),
-                      generation,
-                    );
-                  }
-                },
-              },
-              interests.read,
+              makeBrowserNodeSubscriber<IServiceNodeStream>({
+                sessionId,
+                interests,
+                isCurrent: () => isActive() && isCurrent() && !isDetached(),
+                onReset,
+                reset: options => retained.reset(options),
+                view: delivery => retained.view(delivery),
+              }),
+              signal,
             );
           },
         );
@@ -111,6 +79,7 @@ export const subscribe = makeFn('ServiceBrowserSessionApi.subscribe')(
       catch: nodeRpcErrorFor([
         'node-signed-out',
         'node-tab-detached',
+        'node-subscription-session-mismatch',
         ...snapshotFailureCodes,
       ]),
     });

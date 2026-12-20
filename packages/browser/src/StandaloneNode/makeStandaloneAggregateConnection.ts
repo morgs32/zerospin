@@ -1,4 +1,3 @@
-import type { IAggregateNodeSink } from '@zerospin/core/AggregateNode/AggregateNode';
 import type { IAggregateNodeCommand } from '@zerospin/core/AggregateNode/types';
 import { encodeNodeFailure } from '@zerospin/core/Node/encodeNodeFailure';
 import {
@@ -24,12 +23,16 @@ import type {
 import { makeStandaloneSharedWorkerName } from '../sharedWorkerNames.ts';
 import { sharedWorkerVersion } from '../sharedWorkerVersion.ts';
 
-import type { IStandaloneBrowserSessionApi } from './StandaloneBrowserSessionApi.ts';
+import type {
+  IStandaloneBrowserSessionApi,
+  IStandaloneBrowserSink,
+} from './StandaloneBrowserSessionApi.ts';
 import type { IStandaloneSharedWorkerApi } from './StandaloneSharedWorkerApi.ts';
 
 /** Construct a cold local connection; scoped startup owns all transport resources. */
 export function makeStandaloneAggregateConnection(props: {
   key: string;
+  sessionId: string;
   attachment: unknown;
   signal: AbortSignal;
   sharedWorkerUrl: string;
@@ -42,7 +45,14 @@ export function makeStandaloneAggregateConnection(props: {
   setPushPaused(input: { pushPaused: boolean }): Effect.Effect<void, IAnyError>;
   pushNow: Effect.Effect<{ status: 'empty' | 'pushed' }, IAnyError>;
 } {
-  const { key, attachment, signal, sharedWorkerUrl, onProtocolFailure } = props;
+  const {
+    key,
+    sessionId,
+    attachment,
+    signal,
+    sharedWorkerUrl,
+    onProtocolFailure,
+  } = props;
   let replica: IAggregateReplica;
   let disposed = false;
   let verified = false;
@@ -51,7 +61,7 @@ export function makeStandaloneAggregateConnection(props: {
   let disposal: Promise<void> | null = null;
   let api: RpcStub<IStandaloneSharedWorkerApi> | null = null;
   let node: RpcStub<IStandaloneBrowserSessionApi> | null = null;
-  let callback: RpcStub<Required<IAggregateNodeSink>> | null = null;
+  let callback: RpcStub<IStandaloneBrowserSink> | null = null;
   let recoveryCallback: RpcStub<
     (error: IZerospinErrorJson) => Promise<void>
   > | null = null;
@@ -200,20 +210,20 @@ export function makeStandaloneAggregateConnection(props: {
         });
       });
     };
-    const receive = new RpcStub<Required<IAggregateNodeSink>>({
+    const receive = new RpcStub<IStandaloneBrowserSink>({
       reset: resetAttachment,
-      view: async snapshot => {
+      view: async delivery => {
         if (!isCurrent()) return;
-        if (nodeId !== undefined && nodeId !== snapshot.metadata.nodeId) {
+        if (nodeId !== undefined && nodeId !== delivery.metadata.nodeId) {
           const error = makeZerospinError('node-epoch-changed');
           startup.fail({ reason: 'exception', error });
           onProtocolFailure(error);
           ready.reject(error);
           throw error;
         }
-        nodeId = snapshot.metadata.nodeId;
+        nodeId = delivery.metadata.nodeId;
         try {
-          replica.view(snapshot);
+          return replica.view(delivery);
         } catch (error) {
           if (isCurrent()) {
             startup.fail({ reason: 'exception', error });
@@ -223,12 +233,14 @@ export function makeStandaloneAggregateConnection(props: {
           throw error;
         }
       },
-      state: async received => {
-        if (isCurrent() && received.nodeId === nodeId) {
-          replica.state(received);
-        }
+      failed: async () => {
+        if (!isCurrent()) return;
+        const error = makeZerospinError('node-subscription-failed');
+        onProtocolFailure(error);
+        lost(error);
       },
     });
+    replica.beginAttachment();
     node = attached;
     callback = receive;
     nodeId = undefined;
@@ -241,7 +253,13 @@ export function makeStandaloneAggregateConnection(props: {
       await awaitConnectionStep(
         Promise.race([
           attached
-            .subscribe({ pendingCommands: pendingCommands() }, receive)
+            .subscribe(
+              {
+                sessionId,
+                pendingCommands: pendingCommands(),
+              },
+              receive,
+            )
             .catch(restoreRpcError),
           retired.promise,
         ]),

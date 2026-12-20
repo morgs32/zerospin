@@ -43,11 +43,11 @@ const openMemory = () =>
 const configuration = {
   apiUrl: 'https://game.test',
   publishableKey: 'pub_game',
-  aggregateId: 'game_one',
+  aggregateId: 'gam_one',
   claims: {
-    aggregateId: 'game_one',
+    aggregateId: 'gam_one',
     userId: 'user_one',
-    instanceId: 'game_one',
+    instanceId: 'gam_one',
   },
   credentials: {},
 };
@@ -111,7 +111,7 @@ it('refuses old Native Node and Session originals before a writable open or hand
   const replica = files.get(`session_${key}`)!;
   const command = {
     commandName: 'createGame',
-    payload: JSON.stringify({ id: 'game_one' }),
+    payload: JSON.stringify({ id: 'gam_one' }),
     stagingOutcome: { result: null, completedAt: '2026-12-05T00:00:00.000Z' },
     sessionIndex: 1,
   };
@@ -249,7 +249,7 @@ it.each(['registered', 'not-local'] as const)(
               claims: inputs.claims,
               commandName: 'createGame',
               contractVersion: 1,
-              payload: JSON.stringify({ id: 'game_one' }),
+              payload: JSON.stringify({ id: 'gam_one' }),
               stagingOutcome: {
                 result: null,
                 completedAt: '2026-12-05T00:00:00.000Z',
