@@ -159,6 +159,12 @@ An older final can fill a private gap without applying its rows again or
 rewinding the checkpoint. The Node then reconciles outstanding predictions
 once for the whole batch.
 
+Within a delta, the order of `upserted` rows does not determine who owns
+a unique value. For example, folder A can take folder B's label even if A
+appears first. The Node and Session release changing unique keys before
+writing the replacement rows. If two folders still claim the same unique
+label, the transaction rolls back.
+
 The Node's local subscription has its own order. Its initial snapshot
 includes visible predictions. Subsequent `IActorDelta` values contain
 complete `upserted` rows and `deleted` references for the net change.
