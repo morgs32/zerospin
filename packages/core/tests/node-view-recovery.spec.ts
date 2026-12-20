@@ -236,7 +236,7 @@ const counterSnapshot = {
 } as const;
 
 /*
- * 1. Install a historical final without moving the Aggregate checkpoint.
+ * 1. Start a new generation and install a historical final without moving its checkpoint.
  * 2. Request a snapshot for a gap and reject conflicts at the installed position.
  * 3. Reject a second use of a final already matched to a push.
  */
@@ -250,9 +250,15 @@ it.effect(
         aggregateSessionRepoDbConfig.tables,
       );
       const replica = { db, definition, sessionId: 'sesn_origin' } as const;
+      // 1 — A new generation can start with a checkpoint ahead of its retained finals.
+      const previous = yield* installAggregateNodeView({
+        ...replica,
+        delivery: counterSnapshot,
+      });
       const current = {
         ...counterSnapshot,
-        nodeIndex: 5,
+        generation: 1,
+        nodeIndex: 4,
         pushIndex: 2,
         outcomeIndex: 1,
         metadata: {
@@ -262,10 +268,11 @@ it.effect(
           dispositionChainHash: finalHash,
         },
       };
-      // 1 — The snapshot already covers the final appended at position 5.
+      // The checkpoint already covers the final appended at position 4.
       const recovered = yield* installAggregateNodeView({
         ...replica,
-        delivery: { ...current, nodeIndex: 4 },
+        installed: previous,
+        delivery: { ...current, nodeIndex: 3 },
       });
       const installed = yield* installAggregateNodeView({
         ...replica,
@@ -273,7 +280,7 @@ it.effect(
         delivery: {
           ...current,
           _tag: 'Delta',
-          afterNodeIndex: 4,
+          afterNodeIndex: recovered.afterNodeIndex,
           delta: { upserted: [], deleted: [] },
         },
       });
@@ -282,7 +289,7 @@ it.effect(
       const delivery = {
         ...current,
         _tag: 'Delta',
-        afterNodeIndex: 5,
+        afterNodeIndex: installed.afterNodeIndex,
         metadata: { ...current.metadata, admittedThroughPushIndex: 2 },
         outcomeIndex: 2,
         delta: { upserted: [{ ...baselineResource, amount: 1 }], deleted: [] },
@@ -292,24 +299,27 @@ it.effect(
         yield* installAggregateNodeView({
           ...replica,
           installed,
-          delivery: { ...delivery, afterNodeIndex: 4 },
+          delivery: { ...delivery, afterNodeIndex: recovered.afterNodeIndex },
         }),
       ).toBe('gap');
+      const advanced = {
+        ...delivery.metadata,
+        aggregateIndex: 4,
+        dispositionChainHash: '4'.repeat(64),
+      };
       for (const conflict of [
         {
           ...delivery,
           metadata: { ...delivery.metadata, dispositionChainHash: genesisHash },
         },
-        { ...delivery, generation: 1 },
+        { ...delivery, generation: 2 },
         // Push 2 is the only unresolved original. Resolving it must advance outcomeIndex.
         { ...delivery, outcomeIndex: 1 },
+        // Neither delivery has an append after position 4 for another final.
+        { ...current, metadata: advanced },
         {
           ...delivery,
-          metadata: {
-            ...delivery.metadata,
-            aggregateIndex: 4,
-            dispositionChainHash: '4'.repeat(64),
-          },
+          metadata: advanced,
           delta: { upserted: [], deleted: [] },
         },
         {
@@ -333,20 +343,20 @@ it.effect(
           .from(aggregateSessionRepoDbConfig.schema.sessionMetadata)
           .get(),
       ).toMatchObject({
-        afterNodeIndex: 5,
+        afterNodeIndex: 4,
         aggregateIndex: 3,
         dispositionChainHash: finalHash,
       });
       expect(db.select().from(counterV1.drizzleSchema).get()).toMatchObject({
         amount: 0,
       });
-      // 3 — All three retained finals now resolve the prefix, despite two later admissions.
+      // 3 — Both finals now resolve pushes 1 and 2. Only originals 3 and 4 were appended.
       const bound = {
         ...current,
-        nodeIndex: 8,
-        pushIndex: 5,
-        outcomeIndex: 3,
-        metadata: { ...current.metadata, admittedThroughPushIndex: 5 },
+        nodeIndex: 6,
+        pushIndex: 4,
+        outcomeIndex: 2,
+        metadata: { ...current.metadata, admittedThroughPushIndex: 4 },
       };
       const prefix = yield* installAggregateNodeView({
         ...replica,
@@ -363,7 +373,10 @@ it.effect(
           delta: delivery.delta,
         },
       }).pipe(Effect.exit);
-      expect(Exit.isFailure(reused)).toBe(true);
+      expect(Exit.findErrorOption(reused)).toMatchObject({
+        _tag: 'Some',
+        value: { code: 'session-snapshot-checkpoint-conflict' },
+      });
       expect(reads).toEqual({ 0: [], 1: [], 2: [] });
     }),
 );
@@ -1211,7 +1224,7 @@ describe('Node view recovery after a lost retention reply', () => {
         expect(origin.select().from(counterV1.drizzleSchema).all()).toEqual(
           resourcesBeforeRollback,
         );
-        yield* installAggregateNodeView({
+        const beforeFinal = yield* installAggregateNodeView({
           db: origin,
           definition,
           delivery: { ...captured, _tag: 'Snapshot', generation: 0 },
@@ -1354,6 +1367,7 @@ describe('Node view recovery after a lost retention reply', () => {
         yield* installAggregateNodeView({
           db: origin,
           definition,
+          installed: beforeFinal,
           delivery: { ...final, _tag: 'Snapshot', generation: 0 },
           sessionId,
         });
@@ -2420,7 +2434,7 @@ describe('Node view recovery after a lost retention reply', () => {
         expect(origin.select().from(counterV1.drizzleSchema).all()).toEqual(
           resourcesBeforeRollback,
         );
-        yield* installServiceNodeView({
+        const beforeFinal = yield* installServiceNodeView({
           sessionId: 'sesn_origin',
           db: origin,
           definition,
@@ -2537,6 +2551,7 @@ describe('Node view recovery after a lost retention reply', () => {
           sessionId: 'sesn_origin',
           db: origin,
           definition,
+          installed: beforeFinal,
           delivery: { ...final, _tag: 'Snapshot', generation: 0 },
         });
         expect(reads).toEqual({ 0: [], 1: ['cnt_shared'], 2: [undefined] });

@@ -109,27 +109,24 @@ export const validateNodeDelivery = Effect.fn('validateNodeDelivery')(
     ) {
       return yield* makeZerospinError('session-snapshot-checkpoint-conflict');
     }
-    if (
-      installed &&
-      !discardPending &&
-      !replaceCheckpoint &&
-      (nodeIndex < installed.afterNodeIndex ||
-        pushIndex < installed.pushIndex ||
-        outcomeIndex < installed.outcomeIndex ||
-        admittedThroughPushIndex < installed.admittedThroughPushIndex ||
-        pushIndex - installed.pushIndex > nodeIndex - installed.afterNodeIndex)
-    ) {
-      return yield* makeZerospinError('session-snapshot-checkpoint-conflict');
-    }
-    if (delivery._tag === 'Delta' && installed && before) {
+    if (installed && !discardPending && !replaceCheckpoint) {
       // Each append is an original or a final. Historical finals consume a
       // position without advancing the authoritative checkpoint.
       const originalCount = pushIndex - installed.pushIndex;
-      const finalCount = nodeIndex - delivery.afterNodeIndex - originalCount;
-      if (checkpoint - before.position > finalCount) {
+      const finalCount = nodeIndex - installed.afterNodeIndex - originalCount;
+      if (
+        originalCount < 0 ||
+        finalCount < 0 ||
+        outcomeIndex < installed.outcomeIndex ||
+        admittedThroughPushIndex < installed.admittedThroughPushIndex ||
+        (before !== undefined &&
+          generation === installed.generation &&
+          checkpoint - before.position > finalCount)
+      ) {
         return yield* makeZerospinError('session-snapshot-checkpoint-conflict');
       }
-
+    }
+    if (delivery._tag === 'Delta' && installed) {
       // A late ID can retire a prediction without an append. Even a bystander
       // with no private evidence can check that a final and a push could match.
       if (
