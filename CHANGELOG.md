@@ -1,3 +1,9 @@
+## 1.0.0-alpha.27
+
+Subscribed Aggregate and Service Sessions now apply ordered changes from the Node after an initial snapshot. Live queries see the net change after pending edits replay. Calling `snapshot()` still reads the full replica.
+
+Before upgrading Connected Native, finish pending work on the previous runtime. If a replica lacks required model reference indexes, `preflightConnectedNativeStorage` reports `native-session-storage-reset-required` and leaves the files intact. Use a fresh storage directory in that case.
+
 ## 1.0.0-alpha.26
 
 Change each Aggregate Actor’s `sessionAccess.check` to succeed with `void` when access is allowed. Yield `new SessionAccessDenied()` from `@zerospin/sdk` for an explicit denial and let other failures propagate.
