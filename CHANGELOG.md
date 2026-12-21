@@ -1,3 +1,7 @@
+## 1.0.0-alpha.28
+
+Aggregate and Service Agent Nodes now decode pending commands when multiple wakes are due in one alarm. Each wake can see commands staged by earlier wakes before selected history arrives.
+
 ## 1.0.0-alpha.27
 
 Subscribed Aggregate and Service Sessions now apply ordered changes from the Node after an initial snapshot. Live queries see the net change after pending edits replay. Calling `snapshot()` still reads the full replica.
