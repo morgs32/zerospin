@@ -401,9 +401,8 @@ export function makeAgentNodeRuntime<
         // prediction and frozen delivery share one push index in this transaction.
         yield* materialization.consumeWake(tx, scheduled, {
           aggregateId,
-          pending: yield* Effect.forEach(
-            pending,
-            tables.pendingAgentCommands.decodeRow,
+          pending: yield* Effect.forEach(pending, row =>
+            tables.pendingAgentCommands.decodeRow(row),
           ),
           enqueue: Effect.fn(function* (tx, stage) {
             const pushIndex = yield* storage.enqueue(tx, source, {

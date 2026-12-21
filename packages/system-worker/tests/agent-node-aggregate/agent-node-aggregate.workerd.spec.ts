@@ -588,6 +588,49 @@ it('initializes existing rows, replaces keyed deadlines, and stages under its ow
   );
 }, 20000);
 
+// 1. Align the deadlines. 2. Hold selected history during one alarm. 3. Settle both expiries.
+it('stages both expiries in one alarm while selected history is pending', async () => {
+  // 1. Give both reservations the same deadline.
+  await change('arv_1', now + 1000);
+  await change('arv_2', now + 1000);
+  await initialize();
+
+  // 2. The second wake must run with the first prediction still pending.
+  using publication = await pauseAgentPublication();
+  vi.mocked(Date.now).mockReturnValue(now + 1000);
+  await runInDurableObject(node(), instance => instance.onAlarm());
+  expect(await state()).toMatchObject({
+    wakes: [],
+    pending: [],
+    predictions: [{ pushIndex: 1 }, { pushIndex: 2 }],
+    producer: 2,
+  });
+
+  // 3. Each expiry executes once and selected history retires both predictions.
+  await waitForOwnerPublication(4);
+  publication.release();
+  await deliverAgentChanges();
+  expect(await alarm()).toBe(true);
+  expect(await state()).toMatchObject({ predictions: [], producer: 2 });
+  const owner = await Effect.runPromise(
+    getAggregateVersionChain({ key: ownerKey }),
+  );
+  expect(
+    (await owner.getEvaluatedCommandPage({ afterIndex: 2 })).result,
+  ).toMatchObject({
+    _tag: 'Success',
+    success: {
+      rows: ['arv_1', 'arv_2'].map((reservationId, index) => ({
+        commandName: 'expireAggregateReservation',
+        payload: JSON.stringify({ reservationId }),
+        pushIndex: index + 1,
+        outcome: { result: { _tag: 'Success' } },
+      })),
+      lastIndex: 4,
+    },
+  });
+}, 20000);
+
 it('preserves an Aggregate wake and frozen command across eviction', async () => {
   await change('arv_1', now + 1000);
   await change('arv_2', now + 2000);
