@@ -1579,6 +1579,11 @@ it('attests an unmarked catalog with no owners or affected registrations', async
   });
 });
 
+/*
+ * 1. Accept a catalog without starting its owners.
+ * 2. Install the former layout and check the constructor's refusal.
+ * 3. Verify refusal through the API before and after eviction.
+ */
 it('rejects the former continuation layout before changing the catalog or ledger', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
   const systemId = getInstanceSystemId();
@@ -1588,8 +1593,13 @@ it('rejects the former continuation layout before changing the catalog or ledger
     args: [],
     traceContext: null,
   };
+  // 1 — Only the test should wake the incompatible Repo after eviction.
+  await runInDurableObject(repo, (_, { storage }) => {
+    vi.spyOn(storage, 'setAlarm').mockResolvedValueOnce(undefined);
+  });
   expect((await api.acceptSystemSpec(request)).result._tag).toBe('Success');
 
+  // 2 — A failed preflight must leave the catalog and ledger intact.
   await runInDurableObject(repo, (_repo, state) => {
     const { storage } = state;
     const catalog = storage.sql
@@ -1613,6 +1623,7 @@ it('rejects the former continuation layout before changing the catalog or ledger
     expect(storage.kv.get(ORDINARY_CONTINUATION_STORAGE_KEY)).toBeUndefined();
   });
 
+  // 3 — Both the running Repo and a cold start must reject the layout.
   expect((await api.acceptSystemSpec(request)).result).toMatchObject({
     _tag: 'Failure',
     failure: { code: 'recorded-command-storage-reset-required' },
