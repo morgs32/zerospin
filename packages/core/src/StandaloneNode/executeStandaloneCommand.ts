@@ -182,6 +182,7 @@ export const executeStandaloneCommand = makeFn(
       !Cause.isFailReason(reason) ||
       !isZerospinError(reason.error) ||
       (!('scope' in reason.error) &&
+        reason.error.code !== 'operation-row-not-found' &&
         reason.error.code !== 'operation-referential-integrity-failed' &&
         reason.error.code !== 'operation-unique-conflict')
     ) {

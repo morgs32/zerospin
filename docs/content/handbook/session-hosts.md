@@ -184,8 +184,10 @@ original keeps its own invocation claims.
    its own claims against committed rows. `makeCommittedContractReads` keeps
    a synchronous copy because the durable SQLite connection is asynchronous.
 4. The Node commits resource changes, resolution and checkpoint together.
-   A declared refusal or a model conflict (`operation-referential-integrity-failed`
-   or `operation-unique-conflict`) rolls back every write in the command.
+   A declared refusal or a model conflict rolls back every write in the command.
+   The Node recognizes `operation-row-not-found`,
+   `operation-referential-integrity-failed` and `operation-unique-conflict`
+   as model conflicts.
    The Node commits the failure with an empty delta and advances to the next
    original. A storage failure aborts the transaction and leaves the original
    pending. If updating the read copy fails after commit, the Node rebuilds it
@@ -194,9 +196,9 @@ original keeps its own invocation claims.
    resolutions, then replays its own unresolved originals in order, including
    those already retained. Readers see only the result of that transaction.
    If another tab deleted a folder, replay hides a predicted file in that
-   folder while its original awaits execution. Only the live Session that
-   staged the file reports the final refusal, once, even if another tab
-   retries delivery from the journal.
+   folder or a second deletion while the original awaits execution. Only the
+   live Session that staged the edit reports the final refusal, once, even
+   if another tab retries delivery from the journal.
 
 An explicit `reset()` first withdraws readiness from live replicas. They
 acknowledge before reacquiring their attachments because `makeStandaloneWorkerRuntime`

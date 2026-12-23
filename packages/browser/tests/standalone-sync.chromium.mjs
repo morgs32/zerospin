@@ -359,106 +359,142 @@ function assertRefusal(pending, refused, code) {
   assert.deepEqual(refused.folders, pending.folders);
 }
 
+const deletionRaces = [
+  {
+    contractName: 'createFile',
+    payload: { id: 'fil_second', amount: 42 },
+    folders: [{ id: 'fld_docs' }],
+    files: [{ id: 'fil_second' }],
+    amount: 43,
+    code: 'operation-referential-integrity-failed',
+  },
+  {
+    contractName: 'deleteFolder',
+    payload: {},
+    folders: [],
+    files: [],
+    amount: 8,
+    code: 'operation-row-not-found',
+  },
+];
+
 /*
- * 1. Queue A's deletion before B's file creation and independent increment.
+ * 1. Queue A's deletion before B's conflicting edit and independent increment.
  * 2. Execute A and keep only B's increment visible.
  * 3. Interrupt the refusal commit and retry the same original manually.
  * 4. Redeliver the refusal and execute the surviving increment.
  */
-test('manual retry after a folder deletion refuses only the file and preserves the next prediction', async () => {
-  await using first = await open();
-  await using second = await open();
-  // 1 — Retain all three originals before the first manual execution.
-  const pause = await evaluate(first, () =>
-    globalThis.counter.setPushPaused({ pushPaused: true }),
-  );
-  assert.equal(pause._tag, 'Success');
-  const deletion = await evaluate(first, () =>
-    globalThis.fixture.stageAggregateSessionCommand({
-      session: globalThis.counter.session,
-      contractName: 'deleteFolder',
-      payload: {},
-    }),
-  );
-  assert.equal(deletion._tag, 'Success');
-  await visible(second, 7, 0, 1);
-  const original = await evaluate(second, () => {
-    const { session, initialJournal } = globalThis.counter;
-    const creation = globalThis.fixture.stageAggregateSessionCommand({
-      session,
-      contractName: 'createFile',
-      payload: { id: 'fil_second', amount: 42 },
-    });
-    if (creation._tag === 'Failure') throw creation.failure;
-    return initialJournal
-      .read()
-      .find(row => row.sessionId === session.sessionId);
-  });
-  assert.ok(original);
-  const next = await evaluate(second, () =>
-    globalThis.fixture.stageAggregateSessionCommand({
-      session: globalThis.counter.session,
-      contractName: 'increment',
-      payload: {},
-    }),
-  );
-  assert.equal(next.success?.stagingOutcome.result, 43);
-  const prediction = await visible(second, 43, 0, 3);
-  assert.deepEqual(prediction.files, [{ id: 'fil_second' }]);
+test.each(deletionRaces)(
+  'manual retry after a folder deletion refuses $contractName once and preserves the next increment',
+  async race => {
+    const { contractName, payload, folders, files, amount, code } = race;
+    await using first = await open();
+    await using second = await open();
+    // 1 — Retain all three originals before the first manual execution.
+    const pause = await evaluate(first, () =>
+      globalThis.counter.setPushPaused({ pushPaused: true }),
+    );
+    assert.equal(pause._tag, 'Success');
+    const deletion = await evaluate(first, () =>
+      globalThis.fixture.stageAggregateSessionCommand({
+        session: globalThis.counter.session,
+        contractName: 'deleteFolder',
+        payload: {},
+      }),
+    );
+    assert.equal(deletion._tag, 'Success');
+    const before = await visible(second, 7, 0, 1);
+    assert.deepEqual(before.folders, [{ id: 'fld_docs' }]);
+    const original = await evaluate(
+      second,
+      ({ contractName, payload }) => {
+        const { session, initialJournal } = globalThis.counter;
+        const staged = globalThis.fixture.stageAggregateSessionCommand({
+          session,
+          contractName,
+          payload,
+        });
+        if (staged._tag === 'Failure') throw staged.failure;
+        return initialJournal
+          .read()
+          .find(row => row.sessionId === session.sessionId);
+      },
+      { contractName, payload },
+    );
+    assert.ok(original);
+    const next = await evaluate(second, () =>
+      globalThis.fixture.stageAggregateSessionCommand({
+        session: globalThis.counter.session,
+        contractName: 'increment',
+        payload: {},
+      }),
+    );
+    assert.equal(next.success?.stagingOutcome.result, amount);
+    const prediction = await visible(second, amount, 0, 3);
+    assert.deepEqual(prediction.files, files);
+    assert.deepEqual(prediction.folders, folders);
 
-  // 2 — B replays the increment against 7 after rolling back both file writes.
-  const deleted = await evaluate(first, () => globalThis.counter.pushNow());
-  assert.equal(deleted.success?.status, 'pushed');
-  await visible(first, 7, 1, 3);
-  const afterFirst = await visible(second, 8, 1, 3);
-  assert.deepEqual(afterFirst.folders, []);
-  assert.deepEqual(afterFirst.files, []);
-  assert.deepEqual(afterFirst.failures, []);
-  assert.equal(afterFirst.node.outcomeIndex, 1);
-  const pending = await inspect(second, 'fail');
-  assert.equal(pending.amount, 7);
-  assert.deepEqual(pending.files, []);
-  assert.deepEqual(pending.folders, []);
-  assert.equal(pending.commands[1].pushIndex, 2);
-  assert.equal(pending.commands[1].sessionId, original.sessionId);
-  assert.equal(pending.commands[1].sessionIndex, original.sessionIndex);
-  assert.equal(pending.commands.length, 4);
-  assert.equal(pending.metadata.aggregateIndex, 1);
+    // 2 — Only the increment can replay after A deletes the folder.
+    const deleted = await evaluate(first, () => globalThis.counter.pushNow());
+    assert.equal(deleted.success?.status, 'pushed');
+    await visible(first, 7, 1, 3);
+    const afterDeletion = await visible(second, 8, 1, 3);
+    assert.deepEqual(afterDeletion.folders, []);
+    assert.deepEqual(afterDeletion.files, []);
+    assert.deepEqual(afterDeletion.failures, []);
+    assert.equal(afterDeletion.node.outcomeIndex, 1);
+    const pending = await inspect(second, 'fail');
+    assert.equal(pending.amount, 7);
+    assert.deepEqual(pending.files, []);
+    assert.deepEqual(pending.folders, []);
+    assert.equal(pending.commands[1].pushIndex, 2);
+    assert.equal(pending.commands[1].sessionId, original.sessionId);
+    assert.equal(pending.commands[1].sessionIndex, original.sessionIndex);
+    assert.equal(pending.commands[1].commandName, contractName);
+    assert.equal(pending.commands.length, 4);
+    assert.equal(pending.metadata.aggregateIndex, 1);
 
-  // 3 — The failed checkpoint write must roll back the refusal itself.
-  const failed = await evaluate(first, () => globalThis.counter.pushNow());
-  assert.equal(failed.failure?.code, 'node-persistence-failed');
-  const retry = await inspect(first, 'recover');
-  assert.deepEqual(retry.commands, pending.commands);
-  assert.deepEqual(retry.metadata, pending.metadata);
-  assert.equal(retry.amount, 7);
-  assert.deepEqual(retry.files, []);
-  assert.deepEqual((await visible(second, 8, 1)).failures, []);
-  const retried = await evaluate(first, () => globalThis.counter.pushNow());
-  assert.equal(retried.success?.status, 'pushed');
-  const code = 'operation-referential-integrity-failed';
-  assert.deepEqual((await visible(first, 7, 2)).failures, []);
-  assert.deepEqual((await visible(second, 8, 2)).failures, [code]);
-  const refused = await inspect(second);
-  assertRefusal(pending, refused, code);
-  assert.equal(refused.metadata.pushPaused, true);
+    // 3 — The failed checkpoint write must roll back the refusal itself.
+    const failed = await evaluate(first, () => globalThis.counter.pushNow());
+    assert.equal(failed.failure?.code, 'node-persistence-failed');
+    const retry = await inspect(first, 'recover');
+    assert.deepEqual(retry.commands, pending.commands);
+    assert.deepEqual(retry.metadata, pending.metadata);
+    assert.equal(retry.amount, 7);
+    assert.deepEqual(retry.files, []);
+    assert.deepEqual((await visible(second, 8, 1)).failures, []);
+    const retried = await evaluate(first, () => globalThis.counter.pushNow());
+    assert.equal(retried.success?.status, 'pushed');
+    assert.deepEqual((await visible(first, 7, 2)).failures, []);
+    const afterRefusal = await visible(second, 8, 2);
+    assert.equal(afterRefusal.node.outcomeIndex, 2);
+    assert.deepEqual(afterRefusal.failures, [code]);
+    const refused = await inspect(second);
+    assertRefusal(pending, refused, code);
+    assert.equal(refused.commands.at(-1).commandName, contractName);
+    assert.equal(refused.metadata.pushPaused, true);
 
-  // 4 — A repeated refusal cannot displace B's valid command.
-  await evaluate(second, retryJournalEntry, original);
-  const incremented = await evaluate(first, () => globalThis.counter.pushNow());
-  assert.equal(incremented.success?.status, 'pushed');
-  for (const page of [first, second]) {
-    const state = await visible(page, 8, 3, 3);
-    assert.deepEqual(state.failures, page === second ? [code] : []);
-    assert.deepEqual(state.files, []);
-    assert.deepEqual(state.folders, []);
-  }
-  const committed = await inspect(second);
-  assert.equal(committed.amount, 8);
-  assert.equal(committed.metadata.aggregateIndex, 3);
-  assert.equal(committed.commands.length, 6);
-  assert.equal(committed.commands.at(-1).failure, null);
-}, 25_000);
+    // 4 — A repeated refusal cannot displace B's valid command.
+    await evaluate(second, retryJournalEntry, original);
+    const incremented = await evaluate(first, () =>
+      globalThis.counter.pushNow(),
+    );
+    assert.equal(incremented.success?.status, 'pushed');
+    for (const page of [first, second]) {
+      const state = await visible(page, 8, 3, 3);
+      assert.deepEqual(state.failures, page === second ? [code] : []);
+      assert.deepEqual(state.files, []);
+      assert.deepEqual(state.folders, []);
+    }
+    const committed = await inspect(second);
+    assert.equal(committed.amount, 8);
+    assert.equal(committed.metadata.aggregateIndex, 3);
+    assert.equal(committed.commands.length, 6);
+    assert.equal(committed.commands.at(-1).commandName, 'increment');
+    assert.equal(committed.commands.at(-1).failure, null);
+  },
+  25_000,
+);
 
 /*
  * 1. Predict distinct file IDs at the same path.
