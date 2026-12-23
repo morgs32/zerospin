@@ -14,7 +14,10 @@ import {
   checkDistinctAuthoredNames,
   makeAuthoredNameRegistry,
 } from '../declaration/AuthoredNameSchema.ts';
-import { ActorSpecSchema } from '../declaration/ReleaseSpecSchemas.ts';
+import {
+  ActorSpecSchema,
+  checkExtensionSources,
+} from '../declaration/ReleaseSpecSchemas.ts';
 import { VersionSchema } from '../declaration/VersionSchema.ts';
 import { ModelSpecSchema } from '../models/ModelSpecSchema.ts';
 import { ServiceSpecSchema } from '../service/ServiceSpecSchema.ts';
@@ -445,10 +448,9 @@ function validateOwner(
       }
     };
     if ('extensions' in release && release.extensions !== undefined) {
+      const valid = checkExtensionSources(release, owner.contractVersions);
+      if (valid !== true) reject(valid);
       mapValues(release.extensions, (extension, commandName) => {
-        if (release.contracts[commandName] !== extension.sourceVersion) {
-          reject('Extension source must match its owner release contract');
-        }
         validateContractModels(
           {
             commandName,

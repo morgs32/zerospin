@@ -8,6 +8,8 @@ import { DownAdapterRefused } from '../../contracts/DownAdapterRefused.ts';
 import {
   evaluatePreparedContract,
   isAggregateContract,
+  isClaimsFreeOrdinaryContract,
+  isNonExternalContract,
   isOrdinaryContract,
   isServiceContract,
 } from '../../contracts/make/constructContractRelease.ts';
@@ -60,9 +62,6 @@ export const resolveHarnessPrincipal = Effect.fn(
       code: 'system-harness-command-forbidden',
       message: `No ${command.kind} grant for ${command.commandName}@${command.contractVersion}`,
     });
-  if (contract.agentResource !== undefined && command.kind !== 'agent') {
-    return yield* forbidden();
-  }
   if (command.kind === 'actor') {
     const actor = store.release.actors[command.actorName];
     if (
@@ -112,8 +111,7 @@ export const resolveHarnessPrincipal = Effect.fn(
   } else if (command.kind === 'system') {
     if (
       (store.release.system[command.commandName] !== contract && !framework) ||
-      !isOrdinaryContract(contract) ||
-      contract.claims !== undefined
+      !isClaimsFreeOrdinaryContract(contract)
     ) {
       return yield* forbidden();
     }
@@ -139,7 +137,7 @@ const evaluateAggregate = Effect.fn('evaluateHarnessAggregateCommand')(
     if (!isAggregateContract(contract)) {
       return yield* makeZerospinError('contract-family-mismatch');
     }
-    if (!isOrdinaryContract(contract)) {
+    if (!isNonExternalContract(contract)) {
       return yield* makeZerospinError('external-contract-kind-mismatch');
     }
     const invocation = yield* prepareAggregateInvocation({
@@ -186,7 +184,7 @@ const evaluateService = Effect.fn('evaluateHarnessServiceCommand')(
     if (!isServiceContract(contract)) {
       return yield* makeZerospinError('contract-family-mismatch');
     }
-    if (!isOrdinaryContract(contract)) {
+    if (!isNonExternalContract(contract)) {
       return yield* makeZerospinError('external-contract-kind-mismatch');
     }
     const invocation = yield* prepareServiceInvocation({

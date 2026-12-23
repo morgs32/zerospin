@@ -141,18 +141,23 @@ export function isServiceContract(
 export function isContract(value: unknown): value is IContractRelease {
   return isAggregateContract(value) || isServiceContract(value);
 }
-export function isOrdinaryContract<C extends IContractRelease>(
-  value: C,
-): value is C & { readonly external?: undefined } {
+// Owner execution and replay run both ordinary and Agent-only programs.
+export function isNonExternalContract<CONTRACT extends IContractRelease>(
+  value: CONTRACT,
+): value is CONTRACT & { readonly external?: undefined } {
   return value.external === undefined;
+}
+export function isOrdinaryContract<CONTRACT extends IContractRelease>(
+  value: CONTRACT,
+): value is CONTRACT & {
+  readonly external?: never;
+  readonly agentResource?: never;
+} {
+  return isNonExternalContract(value) && value.agentResource === undefined;
 }
 /** System calls and continuations need a separate grant in addition to this check. */
 export function isClaimsFreeOrdinaryContract(value: IContractRelease) {
-  return (
-    isOrdinaryContract(value) &&
-    value.agentResource === undefined &&
-    value.claims === undefined
-  );
+  return isOrdinaryContract(value) && value.claims === undefined;
 }
 export function isExternalContract<C extends IContractRelease>(
   value: C,

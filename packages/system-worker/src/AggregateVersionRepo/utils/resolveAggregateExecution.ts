@@ -5,7 +5,7 @@ import { decodeAndAdaptPayload } from '@zerospin/core/contracts/decodeAndAdaptPa
 import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
 import {
   isAggregateContract,
-  isOrdinaryContract,
+  isNonExternalContract,
 } from '@zerospin/core/contracts/make/constructContractRelease';
 import { prepareAggregateInvocation } from '@zerospin/core/contracts/prepare/prepareAggregateInvocation';
 import { prepareContractClaims } from '@zerospin/core/contracts/prepare/prepareContractClaims';
@@ -126,7 +126,7 @@ export const resolveAggregateExecution = makeFn(
   const validateSourceCommand = Effect.gen(function* () {
     if (
       !isAggregateContract(sourceContract) ||
-      !isOrdinaryContract(sourceContract)
+      !isNonExternalContract(sourceContract)
     ) {
       return yield* makeZerospinError('external-contract-kind-mismatch');
     }

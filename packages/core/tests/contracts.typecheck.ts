@@ -27,7 +27,9 @@ import { upgradeAggregateAgentContractRelease } from '@zerospin/core/contracts/m
 import { upgradeAggregateContractRelease } from '@zerospin/core/contracts/make/upgradeAggregateContractRelease';
 import { upgradeServiceAgentContractRelease } from '@zerospin/core/contracts/make/upgradeServiceAgentContractRelease';
 import { upgradeServiceContractRelease } from '@zerospin/core/contracts/make/upgradeServiceContractRelease';
+import { makeAggregateContractExtension } from '@zerospin/core/contracts/makeAggregateContractExtension';
 import { makeCommandOperation } from '@zerospin/core/contracts/makeCommandOperation';
+import { makeServiceContractExtension } from '@zerospin/core/contracts/makeServiceContractExtension';
 import { type RowNotFound } from '@zerospin/core/contracts/RowNotFound';
 import type {
   IAggregateCommand,
@@ -1042,6 +1044,11 @@ export function agentContractExamples() {
   );
   // @ts-expect-error Aggregate payloads only admit reservation IDs.
   wrongId satisfies IInferCommandPayload<typeof expire.payload>;
+  const extension = { models: {}, operations: {}, program: () => Effect.void };
+  // @ts-expect-error Agent-only Aggregate contracts cannot be extended.
+  makeAggregateContractExtension(expire, extension);
+  // @ts-expect-error Agent-only Service contracts cannot be extended.
+  makeServiceContractExtension(release, extension);
   const inventory = { version: 1, actors: {}, contracts: { expire } };
   const bookings = defineAggregate({ name: 'bookings' });
   // @ts-expect-error The Aggregate must supply the Agent contract's dependency.

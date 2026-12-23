@@ -3,7 +3,7 @@ import { adaptPayload } from '@zerospin/core/contracts/decodeAndAdaptPayload/ada
 import { decodeAndAdaptPayload } from '@zerospin/core/contracts/decodeAndAdaptPayload/decodeAndAdaptPayload';
 import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
 import { encodePayload } from '@zerospin/core/contracts/encodePayload';
-import { isOrdinaryContract } from '@zerospin/core/contracts/make/constructContractRelease';
+import { isNonExternalContract } from '@zerospin/core/contracts/make/constructContractRelease';
 import { prepareContractClaims } from '@zerospin/core/contracts/prepare/prepareContractClaims';
 import { resolveContractVersion } from '@zerospin/core/contracts/resolveContractVersion';
 import { withCommandEvaluationClock } from '@zerospin/core/contracts/withCommandEvaluationClock';
@@ -56,7 +56,7 @@ export function prepareServiceReplaySource(
       command.serviceName !== release.name ||
       command.serviceVersion !== release.version ||
       contract === undefined ||
-      !isOrdinaryContract(contract) ||
+      !isNonExternalContract(contract) ||
       (command.kind !== 'actor' && contract.claims !== undefined) ||
       contract.version !== command.contractVersion
     ) {

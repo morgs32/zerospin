@@ -1,4 +1,5 @@
 import * as Schema from 'effect/Schema';
+import { mapValues } from 'es-toolkit';
 
 import { AggregateSpecSchema } from '../aggregate/AggregateSpecSchema.ts';
 import { CommandOperationSpecSchema } from '../contracts/ContractOperationsSchema.ts';
@@ -89,6 +90,31 @@ const releaseFacts = {
   ),
 };
 
+/** Both portable inventories must bind extensions to an exact ordinary source. */
+export function checkExtensionSources(
+  release: typeof AggregateSpecSchema.Type | typeof ServiceSpecSchema.Type,
+  contracts: Readonly<
+    Record<string, Readonly<Record<number, typeof ContractSpecSchema.Type>>>
+  >,
+) {
+  if (release.extensions === undefined) return true;
+  let failure: string | undefined;
+  mapValues(release.extensions, ({ sourceVersion }, commandName) => {
+    const source = contracts[commandName]?.[sourceVersion];
+    if (
+      release.contracts[commandName] !== sourceVersion ||
+      source?.commandName !== commandName ||
+      source.version !== sourceVersion ||
+      source.external !== undefined ||
+      source.agentResource !== undefined
+    ) {
+      failure ??=
+        'Extension source must match an exact ordinary contract in its owner release';
+    }
+  });
+  return failure ?? true;
+}
+
 /** Only the declarations selected by one executable owner release. */
 export const ReleaseSpecSchema = Schema.Union([
   Schema.Struct({
@@ -105,4 +131,11 @@ export const ReleaseSpecSchema = Schema.Union([
     ...releaseFacts,
     actors: Schema.Record(Schema.String, ActorSpecSchema),
   }),
-]);
+]).check(
+  Schema.makeFilter(spec =>
+    checkExtensionSources(
+      'aggregate' in spec ? spec.aggregate : spec.service,
+      spec.contracts,
+    ),
+  ),
+);

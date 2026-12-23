@@ -123,7 +123,9 @@ Shopping uses both branches when its User Aggregate sends `commitPromotion`
 to the Promotion Service before payment. See the [checkout example](/guides/server-and-external-work#send-an-ordinary-command-to-another-release).
 
 Use `makeAggregateContractExtension` or `makeServiceContractExtension` to add a
-server-only program with its own projections and operations. Register it under
+server-only program to an ordinary contract. The extension declares its own
+projections and operations. Agent-only contracts declare their operations
+directly and cannot be extended. Register the extension under
 `extensions` on the source release. Shared model operations apply before the
 extension reads, and both batches and recorded outgoing work commit together.
 A failure rolls them back. On first replay in another release, its extension

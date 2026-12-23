@@ -13,6 +13,8 @@ import { upgradeAggregateAgentContractRelease } from '@zerospin/core/contracts/m
 import { upgradeAggregateContractRelease } from '@zerospin/core/contracts/make/upgradeAggregateContractRelease';
 import { upgradeServiceAgentContractRelease } from '@zerospin/core/contracts/make/upgradeServiceAgentContractRelease';
 import { upgradeServiceContractRelease } from '@zerospin/core/contracts/make/upgradeServiceContractRelease';
+import { makeAggregateContractExtension } from '@zerospin/core/contracts/makeAggregateContractExtension';
+import { makeServiceContractExtension } from '@zerospin/core/contracts/makeServiceContractExtension';
 import { prepareServiceInvocation } from '@zerospin/core/contracts/prepare/prepareServiceInvocation';
 import { encodeContractResult } from '@zerospin/core/contracts/resultCodec';
 import { makeReleaseSpec } from '@zerospin/core/declaration/makeReleaseSpec';
@@ -256,6 +258,31 @@ describe('Agent-only contracts', () => {
   );
   it.each([
     {
+      family: 'Aggregate',
+      extend: makeAggregateContractExtension,
+      source: agentAggregate,
+    },
+    {
+      family: 'Service',
+      extend: makeServiceContractExtension,
+      source: agentService,
+    },
+  ])(
+    'rejects an Agent-only $family extension source',
+    ({ family, extend, source }) => {
+      expect(() =>
+        Reflect.apply(extend, undefined, [
+          source,
+          { models: {}, operations: {}, program: () => Effect.void },
+        ]),
+      ).toThrow(
+        `A contract extension requires an exact ordinary ${family} contract`,
+      );
+    },
+  );
+
+  it.each([
+    {
       name: 'ordinary Service to Agent',
       upgrade: upgradeServiceAgentContractRelease,
       previous: ordinaryService,
@@ -392,6 +419,62 @@ describe('Admitted Agent command replay', () => {
   );
 });
 
+describe('Portable extension sources', () => {
+  const release = makeServiceContractRelease(releaseService, {
+    version: 1,
+    payload: {},
+    claims: Schema.Struct({ userId: Schema.String }),
+  });
+  const owner = makeServiceRelease(defineService({ name: 'promotion' }), {
+    version: 1,
+    models: {},
+    contracts: { release },
+    extensions: {
+      release: makeServiceContractExtension(release, {
+        models: {},
+        operations: {},
+        program: () => Effect.void,
+      }),
+    },
+  });
+  const spec = makeReleaseSpec(owner);
+  const source = spec.contracts.release![1]!;
+  const continuation = { commandName: 'release', version: 1 };
+  const external = {
+    responseJsonSchema: {},
+    onSuccess: continuation,
+    onFailure: continuation,
+  };
+
+  it('accepts an ordinary source with claims', () => {
+    expect(Schema.is(ReleaseSpecSchema)(spec)).toBe(true);
+  });
+
+  it.each([
+    { name: 'missing source', versions: {} },
+    {
+      name: 'wrong name',
+      versions: { 1: { ...source, commandName: 'other' } },
+    },
+    { name: 'wrong version', versions: { 1: { ...source, version: 2 } } },
+    { name: 'external source', versions: { 1: { ...source, external } } },
+  ])('rejects a $name in ReleaseSpec', ({ versions }) => {
+    const invalid = { ...spec, contracts: { release: versions } };
+    expect(() => Schema.decodeUnknownSync(ReleaseSpecSchema)(invalid)).toThrow(
+      /Extension source.*ordinary/,
+    );
+  });
+
+  it('rejects a source version the owner did not select', () => {
+    const invalid = structuredClone(spec);
+    if (!('service' in invalid)) throw new Error('Expected a Service release');
+    Reflect.set(invalid.service.contracts, 'release', 2);
+    expect(() => Schema.decodeUnknownSync(ReleaseSpecSchema)(invalid)).toThrow(
+      /Extension source.*ordinary/,
+    );
+  });
+});
+
 describe('Agent-only owner declarations', () => {
   const promotion = defineService({ name: 'promotion' });
   const previous = makeServiceAgentContractRelease(releaseService, initial);
@@ -428,6 +511,30 @@ describe('Agent-only owner declarations', () => {
   ])('preserves both resource declarations in $name', ({ versions }) => {
     const expected = { agentResource: resource, claimsJsonSchema: null };
     expect(versions).toMatchObject({ 1: expected, 2: expected });
+  });
+
+  const extensions = {
+    release: { sourceVersion: 2, models: {}, operations: [] },
+  };
+  it('rejects an Agent-only extension source in SystemSpec', () => {
+    const invalid = structuredClone(spec);
+    Reflect.set(
+      invalid.services.promotion!.releases[1]!,
+      'extensions',
+      extensions,
+    );
+    expect(() => Schema.decodeUnknownSync(SystemSpecSchema)(invalid)).toThrow(
+      /Extension source.*ordinary/,
+    );
+  });
+
+  it('rejects an Agent-only extension source in ReleaseSpec', () => {
+    const invalid = structuredClone(local);
+    if (!('service' in invalid)) throw new Error('Expected a Service release');
+    Reflect.set(invalid.service, 'extensions', extensions);
+    expect(() => Schema.decodeUnknownSync(ReleaseSpecSchema)(invalid)).toThrow(
+      /Extension source.*ordinary/,
+    );
   });
 
   it('refuses a renamed resource in SystemSpec', () => {

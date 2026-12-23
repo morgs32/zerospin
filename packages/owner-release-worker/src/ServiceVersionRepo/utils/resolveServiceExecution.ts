@@ -2,7 +2,7 @@ import type { ServiceChainedCommandSchema } from '@zerospin/core/contracts/Comma
 import { decodeAndAdaptPayload } from '@zerospin/core/contracts/decodeAndAdaptPayload/decodeAndAdaptPayload';
 import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
 import {
-  isOrdinaryContract,
+  isNonExternalContract,
   isServiceContract,
 } from '@zerospin/core/contracts/make/constructContractRelease';
 import { prepareContractClaims } from '@zerospin/core/contracts/prepare/prepareContractClaims';
@@ -117,7 +117,7 @@ export const resolveServiceExecution = makeFn(
   const validateSourceCommand = Effect.gen(function* () {
     if (
       !isServiceContract(sourceContract) ||
-      !isOrdinaryContract(sourceContract)
+      !isNonExternalContract(sourceContract)
     ) {
       return yield* makeZerospinError('external-contract-kind-mismatch');
     }
