@@ -316,12 +316,13 @@ and the [HTML worker startup algorithm](https://html.spec.whatwg.org/multipage/w
 
 Each concrete constructor creates an independent cold facade:
 
-| Constructor                                           | Inputs beside pure `definition`                                                           |
-| ----------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `makeConnectedAggregateSession`                       | `sharedWorkerUrl`, `layer`, `aggregateId`, `connectedUser`, optional `diagnostics`        |
-| `makeConnectedServiceSession`                         | `sharedWorkerUrl`, `layer`, `connectedUser`, optional `diagnostics`                       |
-| `makeStandaloneAggregateSession`                      | `sharedWorkerUrl`, `claims`, `backupPath`, optional `resources` and a layer when required |
-| `makeMockAggregateSession` / `makeMockServiceSession` | `claims`, optional `resources` and a layer when required; no transport                    |
+| Constructor                      | Inputs beside pure `definition`                                                           |
+| -------------------------------- | ----------------------------------------------------------------------------------------- |
+| `makeConnectedAggregateSession`  | `sharedWorkerUrl`, `layer`, `aggregateId`, `connectedUser`, optional `diagnostics`        |
+| `makeConnectedServiceSession`    | `sharedWorkerUrl`, `layer`, `connectedUser`, optional `diagnostics`                       |
+| `makeStandaloneAggregateSession` | `sharedWorkerUrl`, `claims`, `backupPath`, optional `resources` and a layer when required |
+| `makeMockAggregateSession`       | `claims`, optional `resources` and `standalone`, and a layer when required                |
+| `makeMockServiceSession`         | `claims`, optional `resources` and a layer when required                                  |
 
 Fixed selection, identity, backup path, and seed inputs belong to that instance. A credentials callback should read the latest credentials without changing those fixed inputs.
 
@@ -400,7 +401,13 @@ The facade has no public `accept`, `pushNow`, `awaitEvaluatedCommand`, or mutabl
 
 ## Mock session instance
 
-[`makeMockAggregateSession({ definition, claims, resources?, layer? })`](https://github.com/morgs32/zerospin/blob/main/packages/browser/src/makeMockAggregateSession.ts) and `makeMockServiceSession` own real in-memory sessions from their corresponding pure definitions. Claims and seeded resources are decoded values; each supplied resource must include the model's framework fields. Initialize and dispose it with the same explicit ownership as other manually constructed sessions. It needs no worker factory, API configuration or credentials.
+[`makeMockAggregateSession({ definition, claims, resources?, standalone?, layer? })`](https://github.com/morgs32/zerospin/blob/main/packages/browser/src/makeMockAggregateSession.ts) and `makeMockServiceSession` own real in-memory sessions from their corresponding pure definitions. Claims and seeded resources are decoded values; each supplied resource must include the model's framework fields. Initialize and dispose it with the same explicit ownership as other manually constructed sessions. It needs no worker factory, API configuration or credentials.
+
+Mocks use connected Actor views by default. To exercise complete local references,
+pass `standalone: true` to `makeMockAggregateSession` or `useMockAggregateSession`.
+The real `makeStandaloneAggregateSession` checks that its definition includes both
+ends of every `modelRef` before opening storage. The System name alone does
+not determine which reference rules apply.
 
 The `layer` property is optional only when replay requires no services beyond the built-in session runtime. If a declared program needs application services, the factory requires a layer providing them and preserves its services in `runSync`/`runPromise`. In React, use `useMockAggregateSession(definition, options)` or [`useMockServiceSession`](/reference/react#mock-sessions). Publish the handle through `SessionProvider` and keep the same `SessionReady` and `useSession(definition)` readers used by connected acquisition.
 

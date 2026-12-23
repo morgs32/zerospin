@@ -82,7 +82,6 @@ export const applyEvaluatedCommandsTx = makeTx(
     models:
       view.kind === 'agent' ? view.exposedModels : aggregateRelease.models,
     exposedModels: view.exposedModels,
-    requireReferenceClosure: view.requireReferenceClosure,
     selections: view.selections,
     identity: selectionBindings,
   };

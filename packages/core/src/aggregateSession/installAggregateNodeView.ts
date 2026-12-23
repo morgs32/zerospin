@@ -34,9 +34,9 @@ type IProps<
 > = {
   db: IAggregateSessionDrizzleDb;
   definition: D;
+  standalone?: boolean | undefined;
   sessionId: ISessionId;
   discardPending?: boolean;
-  replayRetained?: boolean;
   replaceCheckpoint?: boolean;
   delivery: IAggregateNodeDelivery;
   installed?: IInstalled | undefined;
@@ -79,7 +79,7 @@ export function installAggregateNodeView(
       delivery,
       installed,
       discardPending = false,
-      replayRetained = false,
+      standalone = false,
       replaceCheckpoint = false,
       sessionId,
     } = props;
@@ -211,7 +211,7 @@ export function installAggregateNodeView(
       // 4 — Connected views include retained predictions. Standalone views contain
       // only committed rows, so retention alone never retires a local prediction.
       let predictions = uncovered;
-      if (replayRetained) {
+      if (standalone) {
         const resolved = new Set(
           allocations
             .filter(entry => entry.resolution !== null)
@@ -222,6 +222,7 @@ export function installAggregateNodeView(
         );
       }
       yield* replayLocalAggregateCommandsTx({
+        standalone,
         tx,
         definition,
         rows: predictions,

@@ -605,7 +605,8 @@ type IProjectionOptions<
   K extends keyof M & string,
   R extends TablesRelationalConfig = IResourceDbConfig<
     M,
-    Record<never, never>
+    Record<never, never>,
+    true
   >['relations'],
 > = Pick<
   SQLiteDBQueryConfigRoot<'many', R, R[K]>,
@@ -670,7 +671,7 @@ export type IQueryDbVersion<M extends IAnyModels = IAnyModels> = Readonly<{
     IFindRead<M, 'many'>;
   findFirst: IFindRead<M, 'first'>;
   models: M;
-  config: IResourceDbConfig<M, Record<never, never>>;
+  config: IResourceDbConfig<M, Record<never, never>, true>;
 }>;
 
 export const QueryDbSchema = Schema.declare(
@@ -687,7 +688,8 @@ export function makeQueryDbVersion<const M extends IAnyModels>(props: {
 }): IQueryDbVersion<M> {
   const { models: declaredModels } = props;
   const models = Object.freeze({ ...declaredModels });
-  const config = makeResourceDbConfig({ models });
+  // An Actor can query a child without including the parent in its query graph.
+  const config = makeResourceDbConfig({ models, projected: true });
   const encoders = new Map<Column, Column['mapToDriverValue']>();
   const captureEncoders = (table: unknown) => {
     if (is(table, Table)) {

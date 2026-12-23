@@ -961,7 +961,7 @@ describe('Service projection recovery', () => {
   );
 });
 
-describe('Node replay with deferred references', () => {
+describe('Connected Node replay with partial Actor views', () => {
   const selectionV1 = makeModelVersion(
     defineModel({ name: 'selection', abbreviation: 'sel' }),
     {
@@ -1011,6 +1011,8 @@ describe('Node replay with deferred references', () => {
   } as const;
   const aggregateDefinition = makeAggregateSessionDefinition<ISystem>()({
     ...aggregateSession,
+    // An authored System name does not determine the Node's execution mode.
+    systemName: 'standalone',
     models: moveModels,
     contracts: {
       selectCounter: makeAggregateContractRelease(
@@ -1055,7 +1057,7 @@ describe('Node replay with deferred references', () => {
   ] as const;
 
   it.effect.each([...moves])(
-    '$name reactivates a move after its missing parent returns',
+    '$name keeps a predicted move when its destination leaves the selection',
     ({ binding, create }) =>
       Effect.gen(function* () {
         const statements: string[] = [];
@@ -1088,45 +1090,28 @@ describe('Node replay with deferred references', () => {
           counterId: destination.id,
           updatedAt: new Date(command.stagingOutcome.completedAt),
         };
-        // 1 — Observe only the incremental work after the initial projection.
-        view.rebuild([...seeded, destination, selection], []);
+        // The current counter is outside the snapshot even though both models are selected.
+        view.rebuild([destination, selection], []);
         statements.length = 0;
         expect(view.append(command)).toEqual({
           upserted: [selected],
           deleted: [],
         });
 
-        // 2 — Only the move should roll back. The parent's deletion must still commit.
         const deleted = [{ modelName: 'counter', id: destination.id }];
         expect(view.reconcile([{ upserted: [], deleted }], new Set())).toEqual({
-          upserted: [selection],
+          upserted: [],
           deleted,
         });
-
-        // 3 — The original moves the selection again at its original staging time.
-        const resumed = view.reconcile(
-          [{ upserted: [destination], deleted: [] }],
-          new Set(),
-        );
-        expect(resumed.deleted).toEqual([]);
-        expect(new Set(resumed.upserted)).toEqual(
-          new Set([destination, selected]),
-        );
-        expect(
-          statements.some(query => /select.*counter.*where/i.test(query)),
-        ).toBe(true);
         expect(unbounded(statements)).toEqual([]);
+        expect(view.snapshot()).toEqual([selected]);
 
-        // Checking references to a deleted parent must avoid scanning its children
-        // even when the application declares no index on the reference.
-        const plan = yield* Effect.promise(() =>
-          nodeDb(client).values<[number, number, number, string]>(
-            sql`EXPLAIN QUERY PLAN SELECT id FROM selection WHERE counterId = ${destination.id} LIMIT 1`,
-          ),
-        );
-        expect(plan.map(row => row[3])).toEqual([
-          expect.stringMatching(/SEARCH selection USING .*INDEX/iu),
-        ]);
+        // A cold reopen replays the original even if neither counter is visible.
+        view.rebuild([selection], [command]);
+        expect(view.snapshot()).toEqual([selected]);
+        expect(
+          view.reconcile([{ upserted: [destination], deleted: [] }], new Set()),
+        ).toEqual({ upserted: [destination], deleted: [] });
       }),
   );
 });

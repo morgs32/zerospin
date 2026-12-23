@@ -52,6 +52,10 @@ keys. A non-null `cartId` must
 identify an existing Cart. Remove or move its items before deleting that Cart.
 A refused standalone stage leaves the tab's rows and pending originals unchanged.
 
+A connected Session can expose `cartId` even when the Cart is outside the
+[Actor's selected view](/handbook/selected-views#references-in-a-partial-view).
+The owner checks the stored reference during command execution.
+
 Use `modelId({ model })` when an ID can stand alone. The same Cart Item stores
 `productId` using the Product ID prefix. The marketplace owns Product, so the
 Cart can store that ID without a local Product model or row. Use

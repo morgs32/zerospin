@@ -180,12 +180,16 @@ for (const domain of ['Aggregate', 'Service']) {
   /*
    * 1. Hold the first transport after retention and stage a second edit.
    * 2. Recover that edit in a peer and install its allocation in the writer.
-   * 3. Force a gap on the writer and check both positions after recapture.
+   * 3. Stage in the peer and force a gap on the writer.
+   * 4. Reopen offline after both Sessions close and verify each retained edit once.
    */
-  test(`${domain} keeps the writer's allocations through a gap after peer recovery`, async () => {
+  test(`${domain} shares offline edits through peer recovery, a gap and reopen`, async () => {
     const open = `open${domain}Edits`;
     await using writer = await openHostPage();
     await using peer = await openHostPage();
+    const offline =
+      'void Object.defineProperty(navigator,"onLine",{value:false,configurable:true})';
+    for (const view of [writer, peer]) await view.evaluate(offline);
     const prepared = await writer.evaluate(
       `driver.${open}("cross-tab").then(edits=>{globalThis.edits=edits;return edits.prepared})`,
     );
@@ -232,9 +236,13 @@ for (const domain of ['Aggregate', 'Service']) {
     // 3 — The peer's own edit forces a gap only on the writer's subscription.
     expect(
       await peer.evaluate(
-        'edits.stage({session:edits.session,contractName:"increment",payload:{}}).success.stagingOutcome.result',
+        `[
+          edits.stage({session:edits.session,contractName:"increment",payload:{}}).success.stagingOutcome.result,
+          edits.read().amount,
+          edits.session.store.getState().nodeState.synchronization
+        ]`,
       ),
-    ).toBe(3);
+    ).toEqual([3, 3, 'offline']);
     await writer.evaluate('edits.wait("writerSnapshotReturned")');
     expect(
       await writer.evaluate(
@@ -251,6 +259,34 @@ for (const domain of ['Aggregate', 'Service']) {
       uncertainHandoffs: 0,
     });
     for (const view of [writer, peer]) await view.evaluate('edits.close()');
+
+    // 4 — Check the producer under its lease before attaching a fresh Session.
+    await using reopened = await openHostPage();
+    await reopened.evaluate(offline);
+    expect(
+      await reopened.evaluate(
+        `driver.retainedPositions(${JSON.stringify(prepared.namespace)})`,
+      ),
+    ).toEqual([
+      [1, 1],
+      [2, 2],
+      [3, 3],
+    ]);
+    await reopened.evaluate(
+      `driver.${open}("cross-tab",${JSON.stringify(prepared)}).then(edits=>{globalThis.edits=edits;return edits.install()})`,
+    );
+    expect(await reopened.evaluate('edits.read()')).toMatchObject({
+      amount: 3,
+      positions: [],
+      journal: [],
+      handoffs: [],
+    });
+    expect(
+      await reopened.evaluate(
+        'edits.session.store.getState().nodeState.synchronization',
+      ),
+    ).toBe('offline');
+    await reopened.evaluate('edits.close()');
   }, 45_000);
 }
 

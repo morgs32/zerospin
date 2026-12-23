@@ -63,7 +63,7 @@ export async function makeNodeOptimisticView<
   const { models, runSync, replay, openMemory } = props;
   const client = await (openMemory ?? makeInMemorySQLite3)();
   try {
-    const config = makeResourceDbConfig({ models });
+    const config = makeResourceDbConfig({ models, projected: true });
     const db = makeSqliteDrizzle(client, config);
     runSync(
       provisionDb({

@@ -18,6 +18,7 @@ type IProps<
   rows: readonly (typeof aggregateSessionRepoDbConfig.tables.commands.codec.Type)[];
   sessionId: ISessionId;
   definition: D;
+  standalone?: boolean | undefined;
   aggregateId: string;
   claims: Readonly<Record<string, unknown>>;
 };
@@ -44,6 +45,7 @@ export function replayLocalAggregateCommandsTx(
         return yield* makeZerospinError('pending-command-contract-missing');
       }
       const inverses = yield* replayAggregateCommandTx({
+        standalone: props.standalone,
         tx,
         definition,
         aggregateId,

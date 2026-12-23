@@ -54,12 +54,13 @@ export const selectAggregateLockMembers = Effect.fn(
     try: () =>
       assertValidModels({
         models,
+        projected: true,
         context: `Aggregate session ${lock.sessionName}`,
       }),
     catch: () =>
       unsupported(
         'models',
-        'The selected session model graph must contain every referenced public model',
+        'The selected Aggregate session models have incompatible definitions',
       ),
   });
   const contracts = yield* Effect.all(

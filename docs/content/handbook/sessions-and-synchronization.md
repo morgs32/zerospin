@@ -82,9 +82,10 @@ to the admitting Chain can happen in either order. Only the original execution's
    optimistic projection. After retaining an original, the Node applies its
    prediction once. To reconcile a batch of finals, it undoes predictions in
    reverse order, applies new confirmed changes and replays unresolved originals
-   once in Node order. If a move now refers to a missing parent, replay rolls
-   back that prediction at its savepoint. The deletion stays visible and the
-   original can replay when the parent returns. If the projection transaction
+   once in Node order. A predicted move can keep its destination ID when
+   the destination leaves the selection. If the command requires that row
+   through `db.findFirstOrThrow`, replay rolls back the prediction at its
+   savepoint and keeps the original pending. If the projection transaction
    itself fails, the Node rebuilds from committed resources and originals.
    Retained finals and progress stay intact.
 
@@ -132,6 +133,10 @@ journal intact. Installing A replays B over the shared draft. When B's own
 allocation arrives, the shared prediction takes over. The subject stays
 visible once throughout. ServiceNode follows the same rule.
 
+While offline, a connected Node shares retained predictions with live tabs.
+A tab reopening before owner execution sees those edits in its initial
+snapshot. The Node rebuilds them from the retained originals if it restarts.
+
 `AggregateNode.subscribe` and `ServiceNode.subscribe` capture a snapshot and
 register its live tail under the same SQL gate. The snapshot includes the
 visible projection, binding, delivery generation, progress and explicit
@@ -165,10 +170,10 @@ transaction per delivery.
    with outstanding coverage. Conflicting input, coordinates or hashes fail
    installation.
 2. For a delta, undo local predictions in reverse order and apply the
-   complete upserts and deletions. Node predictions and subscribed Session
-   replicas index model references so undoing a draft creation can check
-   its attachments without scanning unrelated rows. A snapshot replaces
-   the projection.
+   complete upserts and deletions. A snapshot replaces the projection.
+   Connected staging, installation and replay permit
+   [references outside the selection](/handbook/selected-views#references-in-a-partial-view)
+   even when both models are exposed.
 3. Merge allocations and final resolutions, advance the checkpoint and replay
    local originals in `sessionIndex` order. Connected Sessions replay only
    originals the Node has yet to cover. Standalone tabs replay every unresolved

@@ -52,6 +52,7 @@ export const makeAggregateReplicaReceiver = Effect.fn(
   'makeAggregateReplicaReceiver',
 )(function* <D extends IAggregateSessionDefinition>(props: {
   session: IAggregateSession<D>;
+  standalone?: boolean;
   sessionId: ISessionId;
   replica: Effect.Success<ReturnType<typeof openAggregateReplica<D>>>;
   execution: ISessionExecution<
@@ -80,7 +81,6 @@ export const makeAggregateReplicaReceiver = Effect.fn(
     | 'recoveryWarning'
   >;
   current(): boolean;
-  replayRetained?: boolean;
   boundClaims?: Readonly<Record<string, unknown>> | undefined;
   onAuthenticatedClaims?:
     | ((claims: Readonly<Record<string, unknown>>) => void)
@@ -92,7 +92,7 @@ export const makeAggregateReplicaReceiver = Effect.fn(
     execution,
     stagedCommandOutbox,
     current,
-    replayRetained = false,
+    standalone = false,
     boundClaims,
     replica,
     observer,
@@ -261,7 +261,7 @@ export const makeAggregateReplicaReceiver = Effect.fn(
           }
 
           const result = yield* installAggregateNodeView({
-            replayRetained,
+            standalone,
             db,
             definition,
             sessionId,

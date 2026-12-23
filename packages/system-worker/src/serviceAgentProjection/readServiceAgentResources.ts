@@ -14,6 +14,5 @@ export function readServiceAgentResources(props: {
     models: agent.db.models,
     exposedModels: agent.db.models,
     selections: agent.selections,
-    requireReferenceClosure: false,
   });
 }

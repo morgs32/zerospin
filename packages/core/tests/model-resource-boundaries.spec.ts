@@ -1,5 +1,10 @@
 import { describe, expect, it } from '@effect/vitest';
+import { RoutePattern } from '@remix-run/route-pattern';
+import type { ISessionModelRow } from '@zerospin/browser/ISessionModelRow';
 import { makeMockAggregateSession } from '@zerospin/browser/makeMockAggregateSession';
+import { makeMockServiceSession } from '@zerospin/browser/makeMockServiceSession';
+import { makeStandaloneAggregateSession } from '@zerospin/browser/makeStandaloneAggregateSession';
+import { makeStandaloneWorkerRuntime } from '@zerospin/browser/StandaloneNode/makeStandaloneWorkerRuntime';
 import { makeAgentCommandRef } from '@zerospin/core/agent/makeAgentCommandRef';
 import { makeServiceAgentRelease } from '@zerospin/core/agent/makeServiceAgentRelease';
 import { makeAgentViewMaterialization } from '@zerospin/core/agent/materializeAgentView';
@@ -59,6 +64,7 @@ import { defineService } from '@zerospin/core/service/defineService';
 import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
 import { makeServiceActorRelease } from '@zerospin/core/serviceActor/make/makeServiceActorRelease';
 import { updateServiceActorRelease } from '@zerospin/core/serviceActor/updateServiceActorRelease';
+import { makeServiceSessionDefinition } from '@zerospin/core/serviceSession/make/makeServiceSessionDefinition';
 import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import type { ISystem } from '@zerospin/core/system/types';
@@ -71,6 +77,7 @@ import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
 import { TestClock } from 'effect/testing';
+import { assert, type Equals } from 'tsafe';
 
 import { allowOnlyLocalSqliteWasm } from '../../../tests/support/allowOnlyLocalSqliteWasm.ts';
 import { openTestDb } from '../../../tests/support/openTestDb.ts';
@@ -117,6 +124,8 @@ const graphDb = makeQueryDbVersion({ models });
 const folderDb = makeQueryDbVersion({ models: folderModels });
 const files = defineService({ name: 'files' });
 const emptyContract = { version: 1, payload: {} } as const;
+const createdAt = new Date('2020-01-02T03:04:05.000Z');
+const updatedAt = new Date('2020-02-03T04:05:06.000Z');
 
 describe('Persisted model references', () => {
   const user = defineAggregate({ name: 'user' });
@@ -174,12 +183,36 @@ describe('Persisted model references', () => {
         }),
     },
     {
-      family: 'Standalone',
+      family: 'Standalone worker',
       declare: () =>
-        makeAggregateSessionDefinition<ISystem>()({
-          ...standalone,
-          // @ts-expect-error Standalone must declare Cart.
-          models: incomplete,
+        makeStandaloneWorkerRuntime({
+          sessionKey: 'cart',
+          ownership: Promise.resolve(),
+          execution: {
+            sessionDefinition: makeAggregateSessionDefinition<ISystem>()({
+              ...standalone,
+              models: incomplete,
+            }),
+          },
+          openStorage: async () => {
+            throw new Error(
+              'A malformed worker must fail before opening storage',
+            );
+          },
+        }),
+    },
+    {
+      family: 'Standalone tab',
+      declare: () =>
+        makeStandaloneAggregateSession({
+          // @ts-expect-error A standalone Session definition must include Cart.
+          definition: makeAggregateSessionDefinition<ISystem>()({
+            ...standalone,
+            models: incomplete,
+          }),
+          sharedWorkerUrl: '/worker.js',
+          claims: { aggregateId: 'one' },
+          backupPath: RoutePattern.parse('/cart'),
         }),
     },
   ])('requires the referenced Cart in $family', ({ declare }) => {
@@ -238,7 +271,7 @@ describe('Persisted model references', () => {
   const expectedCarts = [{ id: 'crt_one' }];
   const expectedItems = [
     { id: 'cit_one', cartId: 'crt_one', productId: 'prd_external' },
-  ];
+  ] as const;
   const refused = { code: 'operation-referential-integrity-failed' };
 
   const failures = [
@@ -314,6 +347,104 @@ describe('Persisted model references', () => {
       }),
   );
 
+  it('stages a connected Aggregate edit without a selected Cart row', async () => {
+    allowOnlyLocalSqliteWasm();
+    const session = makeMockAggregateSession({
+      definition: makeAggregateSessionDefinition<ISystem>()({
+        ...standalone,
+        systemName: 'shop',
+        models: shoppingModels,
+        contracts: { editCart },
+      }),
+      claims: { aggregateId: 'one' },
+    });
+    try {
+      await session.initialize();
+      expect(
+        stageAggregateSessionCommand({
+          session,
+          contractName: 'editCart',
+          payload: { action: 'dangling' },
+        }),
+      ).toMatchObject({ _tag: 'Success' });
+      const db = session.store.getState().initialized!.db;
+      const items = db.query.cartItem.findMany({ with: { cart: true } }).sync();
+      type IItem = ISessionModelRow<
+        typeof session.sessionDefinition,
+        'cartItem',
+        { with: { cart: true } }
+      >;
+      assert<Equals<Extract<IItem['cart'], null>, null>>();
+      assert<Equals<Extract<(typeof items)[number]['cart'], null>, null>>();
+      expect(items).toMatchObject([
+        { id: 'cit_two', cartId: 'crt_missing', cart: null },
+      ]);
+      expect(db.select().from(cartV1.drizzleSchema).all()).toMatchObject([
+        { id: 'crt_rollback' },
+      ]);
+    } finally {
+      await session.dispose();
+    }
+  });
+
+  const guest = {
+    systemName: 'standalone',
+    actorName: 'guest',
+    actorVersion: 1,
+    sessionName: 'cart',
+    models: incomplete,
+  } as const;
+  const resources = {
+    cartItem: [
+      {
+        ...expectedItems[0],
+        modelName: 'cartItem',
+        version: 1,
+        createdAt,
+        updatedAt,
+      },
+    ],
+  };
+  it.each([
+    {
+      family: 'Aggregate',
+      create: () =>
+        makeMockAggregateSession({
+          definition: makeAggregateSessionDefinition<ISystem>()({
+            ...standalone,
+            ...guest,
+          }),
+          claims: { aggregateId: 'one' },
+          resources,
+        }),
+    },
+    {
+      family: 'Service',
+      create: () =>
+        makeMockServiceSession({
+          definition: makeServiceSessionDefinition({ ...guest, ...service }),
+          claims: { userId: 'one' },
+          resources,
+        }),
+    },
+  ])('$family opens with Cart Items but no Cart model', async ({ create }) => {
+    allowOnlyLocalSqliteWasm();
+    const session = create();
+    try {
+      await session.initialize();
+      const db = session.store.getState().initialized!.db;
+      const items = db.query.cartItem.findMany().sync();
+      expect(items).toMatchObject(expectedItems);
+      expect(items[0]).not.toHaveProperty('cart');
+      type IQuery = NonNullable<
+        Parameters<typeof db.query.cartItem.findMany>[0]
+      >;
+      assert<Equals<Extract<keyof IQuery, 'with'>, never>>();
+    } finally {
+      await session.dispose();
+    }
+  });
+
   it.each(failures)(
     'standalone refuses $reason without edits or originals',
     async ({ action }) => {
@@ -326,6 +457,7 @@ describe('Persisted model references', () => {
       // Mock and live tabs both use openAggregateReplica and the synchronous staging API.
       const session = makeMockAggregateSession({
         definition,
+        standalone: true,
         claims: { aggregateId: 'one' },
       });
       try {
@@ -519,8 +651,6 @@ describe('Service release declarations', () => {
   });
 });
 
-const createdAt = new Date('2020-01-02T03:04:05.000Z');
-const updatedAt = new Date('2020-02-03T04:05:06.000Z');
 const folderRow = {
   id: 'fld_one' as const,
   createdAt,
@@ -1222,56 +1352,65 @@ describe('Agent wakes and selected rows', () => {
     }),
   );
 
-  it.effect('enforces model-scoped IDs in Actor references', () =>
-    Effect.gen(function* () {
-      const child = makeModelVersion(
-        defineModel({ name: 'child', abbreviation: 'fld' }),
-        { version: 1, attributes: { folderId }, indexes: [] },
-      );
-      const models = { ...folderModels, child };
-      const { db } = yield* openTestDb(models);
-      db.insert(folderV1.drizzleSchema)
-        .values(yield* folderV1.table.encodeRow(folderRow))
-        .run();
-      db.insert(child.drizzleSchema)
-        .values(
-          yield* child.table.encodeRow({
-            id: folderRow.id,
-            folderId: folderRow.id,
-            createdAt,
-            updatedAt,
-          }),
-        )
-        .run();
-      const graph = makeQueryDbVersion({ models });
-      const selection = {
-        db,
-        models,
-        exposedModels: models,
-        requireReferenceClosure: true,
-      };
-      const rows = graph.findMany(child);
-      const all = captureSelections(graph, {
-        folder: graph.findMany(folderV1),
-        child: rows,
-      });
-      const resources = yield* readSelectedResources({
-        ...selection,
-        selections: all,
-      });
-      expect(resources.map(({ modelName, id }) => [modelName, id])).toEqual([
-        ['folder', folderRow.id],
-        ['child', folderRow.id],
-      ]);
-      const selections = captureSelections(graph, {
-        folder: graph.findMany(folderV1, { where: { label: 'excluded' } }),
-        child: rows,
-      });
-      const error = yield* Effect.flip(
-        readSelectedResources({ ...selection, selections }),
-      );
-      expect(error.code).toBe('projection-projected-resource-invalid');
-    }),
+  it.effect(
+    'keeps a visible child ID when its folder is filtered out or unexposed',
+    () =>
+      Effect.gen(function* () {
+        const child = makeModelVersion(
+          defineModel({ name: 'child', abbreviation: 'fld' }),
+          { version: 1, attributes: { folderId }, indexes: [] },
+        );
+        const models = { ...folderModels, child };
+        const { db } = yield* openTestDb(models);
+        db.insert(folderV1.drizzleSchema)
+          .values(yield* folderV1.table.encodeRow(folderRow))
+          .run();
+        db.insert(child.drizzleSchema)
+          .values(
+            yield* child.table.encodeRow({
+              id: folderRow.id,
+              folderId: folderRow.id,
+              createdAt,
+              updatedAt,
+            }),
+          )
+          .run();
+        const graph = makeQueryDbVersion({ models });
+        const selection = {
+          db,
+          models,
+          exposedModels: models,
+        };
+        const rows = graph.findMany(child);
+        const all = captureSelections(graph, {
+          folder: graph.findMany(folderV1),
+          child: rows,
+        });
+        const resources = yield* readSelectedResources({
+          ...selection,
+          selections: all,
+        });
+        expect(resources.map(({ modelName, id }) => [modelName, id])).toEqual([
+          ['folder', folderRow.id],
+          ['child', folderRow.id],
+        ]);
+        const selections = captureSelections(graph, {
+          folder: graph.findMany(folderV1, { where: { label: 'excluded' } }),
+          child: rows,
+        });
+        const filtered = yield* readSelectedResources({
+          ...selection,
+          selections,
+        });
+        expect(filtered).toEqual([resources[1]]);
+        expect(filtered[0]?.folderId).toBe(folderRow.id);
+        const childOnly = yield* readSelectedResources({
+          ...selection,
+          exposedModels: { child },
+          selections: captureSelections(graph, { child: rows }),
+        });
+        expect(childOnly).toEqual(filtered);
+      }),
   );
 });
 
@@ -1805,6 +1944,44 @@ describe('Contract read projections', () => {
         yield* reader(folderRow.id).findMany(entry, { with: { folder: true } }),
       ).toEqual([{ ...visible, folder: parent }]);
       expect(yield* reader('fld_hidden').findMany(entry)).toEqual([]);
+
+      const filtered = makeActorContractReadDb({
+        db,
+        identity: { userId: folderRow.id },
+        actor: {
+          ...actor,
+          capturedSelections: captureSelections(graphDb, {
+            folder: graphDb.findMany(folderV1, {
+              where: { label: 'excluded' },
+            }),
+            entry: graphDb.findMany(entryV1),
+          }),
+        },
+      });
+      const rows = yield* scopeContractReadDb(filtered, projected).findMany(
+        entry,
+        {
+          with: { folder: true },
+        },
+      );
+      assert<Equals<Extract<(typeof rows)[number]['folder'], null>, null>>();
+      expect(rows).toEqual([{ ...visible, folder: null }]);
+
+      const entries = makeQueryDbVersion({ models: { entry: entryV1 } });
+      const childOnly = makeActorContractReadDb({
+        db,
+        identity: { userId: folderRow.id },
+        actor: {
+          db: entries,
+          exposedModels: { entry: limited },
+          capturedSelections: captureSelections(entries, {
+            entry: entries.findMany(entryV1),
+          }),
+        },
+      });
+      expect(
+        yield* scopeContractReadDb(childOnly, { entry }).findMany(entry),
+      ).toEqual([visible]);
     }),
   );
   it.effect('restricts scoped and authored model reads', () =>

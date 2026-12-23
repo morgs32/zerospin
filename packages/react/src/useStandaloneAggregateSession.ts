@@ -4,7 +4,10 @@ import {
   makeStandaloneAggregateSession,
   type IStandaloneAggregateSessionInputs,
 } from '@zerospin/browser/makeStandaloneAggregateSession';
-import type { IAggregateSessionDefinition } from '@zerospin/core/aggregateSession/types';
+import type {
+  IAggregateSessionDefinition,
+  IStandaloneAggregateSessionDefinition,
+} from '@zerospin/core/aggregateSession/types';
 import type { IAnyError } from '@zerospin/error';
 import type { Layer } from 'effect';
 
@@ -19,7 +22,7 @@ export function useStandaloneAggregateSession<
   L extends Layer.Layer<never, IAnyError, never> = Layer.Layer<never>,
   const P extends string = string,
 >(
-  definition: D,
+  definition: IStandaloneAggregateSessionDefinition<D>,
   options: ISessionOptions<IStandaloneAggregateSessionInputs<D, L, P>>,
   observers?: ISessionObservers,
 ) {

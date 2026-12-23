@@ -208,7 +208,8 @@ Swift holds one directory lease over distinct Node and replica SQLite files.
 open, `preflightConnectedNativeStorage` checks both existing files. The
 fixed Connected replica must match its declared tables and indexes, including
 the lookups for selected model references. A file missing a required index
-fails with `native-session-storage-reset-required` even if its version matches.
+or enforcing foreign keys on projected model references fails with
+`native-session-storage-reset-required` even if its version matches.
 Opening the Session leaves that file intact. A changed layout requires empty
 affected storage. Any reset requires separate authorization.
 

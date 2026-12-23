@@ -7,6 +7,7 @@ import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregat
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
 import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
 import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
+import { RowNotFound } from '@zerospin/core/contracts/RowNotFound';
 import { installServiceNodeView } from '@zerospin/core/serviceSession/installServiceNodeView';
 import { serviceSessionRepoDbConfig } from '@zerospin/core/serviceSession/serviceSessionRepoTables';
 import { stageServiceSessionCommandTx } from '@zerospin/core/serviceSession/stageServiceSessionCommandTx';
@@ -86,7 +87,7 @@ describe('Expected replay refusal preserves pending originals', () => {
         yield* stageAggregateSessionCommandTx(replica.db, input);
         yield* stageAggregateSessionCommandTx(replica.db, input);
         const originals = readReplica().commands;
-        const local = { ...replica, replayRetained: true };
+        const local = { ...replica, standalone: true };
 
         // 1 — Both partial predictions must roll back, including the first write of each.
         const pending = yield* installAggregateNodeView({
@@ -155,6 +156,75 @@ describe('Expected replay refusal preserves pending originals', () => {
           inverseOperation: '{"attributes":{"amount":10}}',
         });
         expect(replay[1]?.inverseOperations).toMatchObject(resumedInverses);
+      }).pipe(withIds),
+  );
+
+  it.effect(
+    'an authored required read can still refuse a prediction when a row leaves visibility',
+    () =>
+      Effect.gen(function* () {
+        const { replica, installed, initial, readReplica } =
+          yield* openServiceOrigin;
+        const requireSecond = makeServiceContractRelease(
+          defineServiceContract('requireSecond'),
+          {
+            version: 1,
+            payload: {},
+            models: { counter: { model: counterV1, fields: [] } },
+            failures: { rowNotFound: RowNotFound },
+            operations: { update: counterV1.operations.update },
+            program: Effect.fn(function* ({ db, operations }) {
+              yield* db.findFirstOrThrow(counterV1, {
+                where: { id: second.id },
+              });
+              yield* operations.update({
+                resourceId: first.id,
+                attributes: { amount: 1 },
+              });
+            }),
+          },
+        );
+        const definition = {
+          ...replica.definition,
+          contracts: { requireSecond },
+        };
+        const input = {
+          ...replica,
+          definition,
+          contract: requireSecond,
+          claims: initial.identity.claims,
+          payload: {},
+        };
+        yield* stageServiceSessionCommandTx(input);
+        const before = readReplica();
+        expect(before.resources[0]).toMatchObject({ amount: 1 });
+        yield* installServiceNodeView({
+          ...replica,
+          definition,
+          installed,
+          delivery: {
+            ...initial,
+            ...delta,
+            afterNodeIndex: 0,
+            nodeIndex: 1,
+            metadata: {
+              ...initial.metadata,
+              serviceIndex: 1,
+              dispositionChainHash: removeSecond.dispositionChainHash,
+            },
+            delta: deletion,
+          },
+        });
+        const after = readReplica();
+        expect(after.resources).toMatchObject(rolledBack);
+        expect(after.commands).toEqual([
+          { ...before.commands[0], inverseOperations: null },
+        ]);
+        const refused = yield* Effect.exit(stageServiceSessionCommandTx(input));
+        expect(Exit.findErrorOption(refused)).toMatchObject({
+          value: { scope: 'contract', code: 'row-not-found' },
+        });
+        expect(readReplica()).toEqual(after);
       }).pipe(withIds),
   );
 

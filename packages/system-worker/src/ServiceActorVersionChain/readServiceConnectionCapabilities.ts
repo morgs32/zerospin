@@ -90,6 +90,7 @@ export function readServiceConnectionCapabilities(props: {
     );
     assertValidModels({
       models,
+      projected: true,
       context: `Service session ${state.sessionName}`,
     });
     const contractVersions = mapValues(

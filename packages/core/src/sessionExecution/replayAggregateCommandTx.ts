@@ -27,6 +27,7 @@ type IProps<
 > = {
   tx: ITx;
   definition: D;
+  standalone?: boolean | undefined;
   command: IAggregateSessionSubmissionInput<{
     commandName: string;
     contractVersion: number;
@@ -83,7 +84,7 @@ export function replayAggregateCommandTx(
     const models = getAggregateSessionModels(definition);
     return yield* replayOptimisticCommandTx({
       tx,
-      models,
+      standaloneModels: props.standalone ? models : undefined,
       contract,
       appliedAt: stagedAt,
       evaluate: tx =>

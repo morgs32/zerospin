@@ -1140,9 +1140,9 @@ describe('Service Session staging', () => {
       }),
   );
 
-  // 1. Move to the destination. 2. Delete it. 3. Restore it and replay under deferred references.
+  // 1. Move an entry. 2. Hide its destination. 3. Restore it and replay the authored deletion.
   it.effect(
-    'keeps a Service move pending across a missing destination and a deferred parent deletion',
+    'keeps a Service move visible when the destination leaves the selection',
     () =>
       Effect.gen(function* () {
         // 1 — The command uses the original destination even when it later disappears.
@@ -1191,21 +1191,19 @@ describe('Service Session staging', () => {
         expect(readGraph(db).entries).toMatchObject([
           { folderId: newFolder.id },
         ]);
-        // 2 — The delivered deletion commits even though replay is refused.
-        const refused = yield* installServiceNodeView({
+        // 2 — The visible ID survives even when the destination leaves the selection.
+        const filtered = yield* installServiceNodeView({
           ...replica,
           installed,
           delivery: deletion,
         });
-        if (refused === 'gap') throw new Error('Expected deletion');
-        expect(db.select().from(commands).all()).toEqual([
-          { ...original, inverseOperations: null },
-        ]);
+        if (filtered === 'gap') throw new Error('Expected deletion');
+        expect(db.select().from(commands).all()).toEqual([original]);
         expect(readGraph(db)).toMatchObject({
-          entries: [{ folderId: oldFolder.id }],
+          entries: [{ folderId: newFolder.id }],
           folders: [{ id: oldFolder.id }],
         });
-        // 3 — Undo moves the entry back before restoring its old folder.
+        // 3 — Seeing the consolidated destination now triggers the authored deletion.
         const restored = {
           ...deletion,
           afterNodeIndex: 1,
@@ -1222,7 +1220,7 @@ describe('Service Session staging', () => {
         };
         const active = yield* installServiceNodeView({
           ...replica,
-          installed: refused,
+          installed: filtered,
           delivery: restored,
         });
         if (active === 'gap') throw new Error('Expected reactivation');

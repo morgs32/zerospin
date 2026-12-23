@@ -106,7 +106,6 @@ export const getSnapshot = Effect.fn('AggregateProjection.getSnapshot')(
           db,
           models: aggregateRelease.models,
           exposedModels: view.exposedModels,
-          requireReferenceClosure: view.requireReferenceClosure,
           selections: view.selections,
           identity: view.selectionBindings,
         }),
@@ -208,7 +207,6 @@ export const getAgentSnapshot = Effect.fn(
         models: agent.db.models,
         exposedModels: agent.db.models,
         selections: agent.selections,
-        requireReferenceClosure: false,
       }),
   );
 

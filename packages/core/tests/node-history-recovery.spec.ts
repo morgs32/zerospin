@@ -490,6 +490,11 @@ const refusedOpens = [
     code: 'node-storage-identity-mismatch',
   },
   {
+    name: 'unrecognized upload prerequisite on an original',
+    sql: sql`ALTER TABLE commands ADD COLUMN requiredUpload TEXT NOT NULL DEFAULT 'upload_one'`,
+    code: 'node-storage-upgrade-schema-mismatch',
+  },
+  {
     name: 'unexpected index',
     sql: sql`CREATE INDEX unexpected_connected_storage ON commands (sessionIndex)`,
     code: 'node-storage-upgrade-schema-mismatch',

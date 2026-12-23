@@ -43,7 +43,6 @@ export const resolveAggregateProjectionView = Effect.fn(
     return {
       kind: 'agent' as const,
       exposedModels: agent.db.models,
-      requireReferenceClosure: false,
       selections: agent.selections,
       selectionBindings: {},
     };
@@ -55,7 +54,6 @@ export const resolveAggregateProjectionView = Effect.fn(
   return {
     kind: 'actor' as const,
     exposedModels: actor.exposedModels,
-    requireReferenceClosure: true,
     selections: actor.capturedSelections,
     selectionBindings: { userId: key.userId, aggregateId: key.aggregateId },
   };

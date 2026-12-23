@@ -63,7 +63,6 @@ export const makeHarnessAgents = Effect.fn('makeHarnessAgents')(function* (
       models: agent.db.models,
       exposedModels: agent.db.models,
       selections: agent.selections,
-      requireReferenceClosure: false,
     });
   const record = Effect.fn(function* (
     agent: IAgentRelease,

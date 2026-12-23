@@ -33,7 +33,7 @@ export type IMockAggregateSessionInputs<
   D extends IAggregateSessionDefinition,
   L extends Layer.Layer<never, IAnyError, never> = Layer.Layer<never>,
 > = IMockBrowserSessionInputs<NoInfer<D>> &
-  IMockBrowserSessionLayer<NoInfer<D>, L>;
+  IMockBrowserSessionLayer<NoInfer<D>, L> & { standalone?: boolean };
 
 /** Construct a cold seeded mock aggregate with its existing local execution semantics. */
 export function makeMockAggregateSession<
@@ -49,6 +49,7 @@ export function makeMockAggregateSession<
 } {
   const {
     definition: sessionDefinition,
+    standalone = false,
     layer,
     claims: initialClaims,
     resources: initialResources,
@@ -85,6 +86,7 @@ export function makeMockAggregateSession<
           abbreviation: coreAbbreviations.session,
         });
         const replica = yield* openAggregateReplica({
+          standalone,
           session,
           sessionId,
           signal,

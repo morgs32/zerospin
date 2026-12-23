@@ -43,6 +43,7 @@ export const openAggregateSessionReplica = Effect.fn(
   'openAggregateSessionReplica',
 )(function* <D extends IAggregateSessionDefinition>(props: {
   session: IAggregateSession<D>;
+  standalone?: boolean;
   sessionId: ISessionId;
   execution: ISessionExecution<
     ISessionRuntimeServices | IAggregateSessionReplayRequirements<D>
@@ -50,7 +51,6 @@ export const openAggregateSessionReplica = Effect.fn(
   connection: IAggregateReplicaConnection;
   reportFailure: ISessionFailureReporter;
   signal: AbortSignal;
-  replayRetained?: boolean;
   boundClaims?: Readonly<Record<string, unknown>> | undefined;
   onAuthenticatedClaims?(claims: Readonly<Record<string, unknown>>): void;
   diagnostics?: { startupId: string } | undefined;
@@ -62,13 +62,18 @@ export const openAggregateSessionReplica = Effect.fn(
     connection,
     reportFailure,
     signal,
-    replayRetained = false,
+    standalone = false,
     boundClaims,
     onAuthenticatedClaims,
     diagnostics,
   } = props;
   const replicaStartedAt = performance.now();
-  const openReplica = openAggregateReplica({ session, sessionId, signal });
+  const openReplica = openAggregateReplica({
+    session,
+    sessionId,
+    signal,
+    standalone,
+  });
   const replica = yield* diagnostics === undefined
     ? openReplica
     : openReplica.pipe(
@@ -197,6 +202,7 @@ export const openAggregateSessionReplica = Effect.fn(
     },
   });
   receiver = yield* makeAggregateReplicaReceiver({
+    standalone,
     session,
     sessionId,
     replica,
@@ -211,7 +217,6 @@ export const openAggregateSessionReplica = Effect.fn(
       recoveryWarning,
     },
     current,
-    replayRetained,
     boundClaims,
     onAuthenticatedClaims,
   });

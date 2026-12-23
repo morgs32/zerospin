@@ -112,7 +112,7 @@ export function makeAggregateSessionDefinition<SYSTEM extends ISystem>() {
     props: P &
       ICheckedSession<SYSTEM, NoInfer<P>> & {
         http?: never;
-        models: IAssertValidModels<NoInfer<P['models']>>;
+        models: IAssertValidModels<NoInfer<P['models']>, true>;
         contracts: {
           [K in keyof P['contracts'] &
             string]: K extends P['contracts'][K]['commandName']
@@ -156,7 +156,11 @@ export function makeAggregateSessionDefinition<SYSTEM extends ISystem>() {
     for (const contract of Object.values(contracts ?? {})) {
       Schema.decodeUnknownSync(Schema.declare(isAggregateContract))(contract);
     }
-    assertValidModels({ models, context: 'makeAggregateSessionDefinition' });
+    assertValidModels({
+      models,
+      context: 'makeAggregateSessionDefinition',
+      projected: true,
+    });
     if (
       aggregateName === undefined ||
       aggregateVersion === undefined ||

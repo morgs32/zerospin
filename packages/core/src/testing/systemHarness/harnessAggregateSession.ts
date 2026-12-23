@@ -88,7 +88,7 @@ function validateSessionCapabilities<D extends IAggregateSessionDefinition>(
           throw makeZerospinError('system-harness-command-forbidden');
         }
       });
-      assertValidModels({ models, context: sessionName });
+      assertValidModels({ models, context: sessionName, projected: true });
       validateActorContracts({
         actorName,
         contracts,

@@ -9,6 +9,7 @@ import {
   hashDispositionChain,
 } from '@zerospin/core/contracts/dispositionChainHash';
 import type { ISqliteClient } from '@zerospin/core/drizzle/types';
+import { assertValidModels } from '@zerospin/core/models/assertValidModels';
 import type { IEncodedResourceShape } from '@zerospin/core/models/types';
 import { hashNodeValue } from '@zerospin/core/Node/sessionKey';
 import { drainStandaloneCommands } from '@zerospin/core/StandaloneNode/drainStandaloneCommands';
@@ -71,6 +72,10 @@ export function makeStandaloneWorkerRuntime(props: {
     openStorage,
     openMemory,
   } = props;
+  assertValidModels({
+    models: execution.sessionDefinition.models,
+    context: 'makeStandaloneWorkerRuntime',
+  });
   let discardAttempted = false;
   const isUnreadable = (failure: unknown) =>
     isZerospinError(failure) &&

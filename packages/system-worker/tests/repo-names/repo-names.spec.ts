@@ -18,6 +18,7 @@ import { makeServiceAgentRelease } from '@zerospin/core/agent/makeServiceAgentRe
 import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
 import { makeAggregateActorRelease } from '@zerospin/core/aggregateActor/make/makeAggregateActorRelease/makeAggregateActorRelease';
 import { updateAggregateActorRelease } from '@zerospin/core/aggregateActor/updateAggregateActorRelease';
+import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
 import { EncodedAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { ContractSpecSchema } from '@zerospin/core/contracts/ContractSpecSchema';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
@@ -70,6 +71,7 @@ import { sendExternalReceiptV1 } from '../../../core/tests/fixtures/receipts/sen
 import { aggregateActorVersionRepoNameUtils as aggregateActors } from '../../src/AggregateActorVersionRepo/aggregateActorVersionRepoName.ts';
 import { aggregateAgentNodeRepoMigratableDORepoConfig } from '../../src/AggregateAgentNodeRepo/aggregateAgentNodeRepoMigratableDORepoConfig.ts';
 import { aggregateVersionRepoNameUtils as versions } from '../../src/AggregateVersionRepo/aggregateVersionRepoName.ts';
+import { validateAggregateSessionLock } from '../../src/AggregateVersionRepo/authorizeAggregateSession/validateAggregateSessionLock.ts';
 import { serviceActorVersionRepoNameUtils as serviceActors } from '../../src/ServiceActorVersionRepo/serviceActorVersionRepoName.ts';
 import { serviceAgentNodeRepoMigratableDORepoConfig } from '../../src/ServiceAgentNodeRepo/serviceAgentNodeRepoMigratableDORepoConfig.ts';
 import type { getServiceVersionRepo } from '../../src/ServiceVersionRepo/getServiceVersionRepo.ts';
@@ -870,6 +872,45 @@ describe('Inverse cardinality', () => {
   });
   const models = { projectionParent: parentV1, projectionChild: childV2 };
   const projectionParent = { model: parentV1, fields: [] } as const;
+  it.effect('authorizes an Aggregate Session exposing the child alone', () =>
+    Effect.gen(function* () {
+      const exposedModels = { projectionChild: childV2 };
+      const db = makeQueryDbVersion({ models: exposedModels });
+      const viewer = makeAggregateActorRelease(
+        { name: 'viewer' },
+        {
+          version: 1,
+          db,
+          exposedModels,
+          authentication: accountV1.actors.viewer.authentication,
+          contracts: {},
+          selections: { projectionChild: db.findMany(childV2) },
+        },
+      );
+      const aggregateRelease = makeAggregateRelease(accountV1.definition, {
+        version: 1,
+        models,
+        actors: { viewer },
+      });
+      const aggregateSessionLock = makeAggregateSessionLock({
+        aggregateName: aggregateRelease.name,
+        aggregateVersion: aggregateRelease.version,
+        actorName: viewer.name,
+        actorVersion: viewer.version,
+        claimsSchema: viewer.claimsSchema,
+        sessionName: 'children',
+        contracts: {},
+        models: exposedModels,
+        modelNames: ['projectionChild'],
+      });
+      const { sessionSpec } = yield* validateAggregateSessionLock({
+        aggregateRelease,
+        sessionName: 'children',
+        aggregateSessionLock,
+      });
+      expect(sessionSpec.modelNames).toEqual(['projectionChild']);
+    }),
+  );
   it('rejects changed native cardinality', () => {
     const readMany = makeServiceContractRelease(
       defineServiceContract('readMany'),

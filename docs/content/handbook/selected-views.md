@@ -30,6 +30,18 @@ the user. Only selected resources and exposed fields cross the session
 boundary. AgentWorker hosts separate Agent projection Repos and VersionChains
 that deliver to [backend Agent Nodes](/handbook/checkpointed-agent-initialization).
 
+## References in a partial view
+
+A visible Entry can expose `folderId` while the Actor omits Folder entirely.
+If the Actor exposes both models, its selections can still hide that folder.
+A nested read of `folder` then returns `null` even when `folderId` is required.
+The ID grants no access to the folder or its fields.
+
+When a folder leaves the selection, the delta removes it from the view.
+The Entry keeps its ID and `folderId`. Only the owner can determine whether
+the folder was deleted. An authored check such as `db.findFirstOrThrow`
+can require the row to be visible before a command proceeds.
+
 ## Enroll at the first checkpoint
 
 On first activation, `makeActorEnrollment` imports pages from the same

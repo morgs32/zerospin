@@ -19,7 +19,7 @@ import { evaluateSynchronousSavepoint } from './evaluateSynchronousSavepoint.ts'
 export const replayOptimisticCommandTx = Effect.fn('replayOptimisticCommandTx')(
   function* <R>(props: {
     tx: ITx;
-    models: IAnyModels;
+    standaloneModels?: IAnyModels | undefined;
     contract: IContractRelease;
     appliedAt: Date;
     evaluate(tx: ITx): Effect.Effect<
@@ -31,7 +31,7 @@ export const replayOptimisticCommandTx = Effect.fn('replayOptimisticCommandTx')(
       R
     >;
   }) {
-    const { tx, models, contract, appliedAt, evaluate } = props;
+    const { tx, standaloneModels, contract, appliedAt, evaluate } = props;
     const replayed = yield* evaluateSynchronousSavepoint({
       tx,
       program: ({ tx }) =>
@@ -56,7 +56,10 @@ export const replayOptimisticCommandTx = Effect.fn('replayOptimisticCommandTx')(
             operationsSchema: contract.operationsSchema,
             appliedAt,
           });
-          if (hasMissingReplayReference(tx, models)) {
+          if (
+            standaloneModels &&
+            hasMissingReplayReference(tx, standaloneModels)
+          ) {
             return yield* makeZerospinError(
               'operation-referential-integrity-failed',
             );
@@ -91,7 +94,7 @@ export const replayOptimisticCommandTx = Effect.fn('replayOptimisticCommandTx')(
 );
 
 /*
- * Deferred SQLite constraints are checked only at outer commit. Check the final
+ * Standalone has a complete model graph. Its deferred SQLite constraints are checked only at outer commit. Check the final
  * writes inside this command's savepoint so a refused prediction cannot roll
  * back the delivered view. A delete and move in the same command may reorder.
  */
