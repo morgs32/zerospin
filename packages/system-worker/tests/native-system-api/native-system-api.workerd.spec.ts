@@ -50,7 +50,7 @@ import { genesisDispositionChainHash } from '../../src/aggregateDispositionChain
 import { AggregateSessionChain } from '../../src/aggregateSessionChain/AggregateSessionChain.ts';
 import type { IAggregateSessionConnectionState } from '../../src/aggregateSessionChain/connectionState.ts';
 import { aggregateVersionRepoNameUtils } from '../../src/AggregateVersionRepo/aggregateVersionRepoName.ts';
-import { getAggregateVersionRepo } from '../../src/AggregateVersionRepo/getAggregateVersionRepo.ts';
+import * as aggregateRepos from '../../src/AggregateVersionRepo/getAggregateVersionRepo.ts';
 import { GatewayApi } from '../../src/GatewayApi/GatewayApi.ts';
 import { GatewayRequest } from '../../src/GatewayApi/GatewayRequest.ts';
 import { getNativeSystemApi } from '../../src/getNativeSystemApi/getNativeSystemApi.ts';
@@ -67,6 +67,7 @@ import { ServiceActorVersionRepo } from '../../src/ServiceActorVersionRepo/Servi
 import { ServiceApi } from '../../src/ServiceApi/ServiceApi.ts';
 import { appendServiceCommand } from '../../src/ServiceChain/appendServiceCommand.ts';
 import { ServiceChain } from '../../src/ServiceChain/ServiceChain.ts';
+import * as serviceRepos from '../../src/ServiceVersionRepo/getServiceVersionRepo.ts';
 import { SystemApi } from '../../src/SystemApi/SystemApi.ts';
 import type { SystemRepo } from '../../src/SystemRepo/SystemRepo.ts';
 import * as workerConfiguration from '../../src/workerConfiguration/workerConfiguration.ts';
@@ -284,7 +285,7 @@ describeSystem?.('Organization access to Mailbox', () => {
     );
   const mailboxRepo = () =>
     Effect.runPromise(
-      getAggregateVersionRepo({
+      aggregateRepos.getAggregateVersionRepo({
         key: { systemId: getInstanceSystemId(), ...mailboxKey },
       }),
     );
@@ -490,7 +491,9 @@ describeSystem?.('Organization access to Mailbox', () => {
       await session.createWebSocketTicket(ticketRequest),
     );
     const provider = await Effect.runPromise(
-      getAggregateVersionRepo({ key: { systemId, ...organizationKey } }),
+      aggregateRepos.getAggregateVersionRepo({
+        key: { systemId, ...organizationKey },
+      }),
     );
     using reader: Disposable & IReleaseApiMethods =
       await provider.getReleaseApi(['canAccessMailbox']);
@@ -956,6 +959,8 @@ describeSystem?.('Native typed SystemApi', () => {
   it('rejects a publishable key for Aggregate and Service HTTP methods', async () => {
     await initializeApi();
     routeHttp();
+    using aggregateLookup = vi.spyOn(aggregateRepos, 'getAggregateVersionRepo');
+    using serviceLookup = vi.spyOn(serviceRepos, 'getServiceVersionRepo');
     const client = createServerClient({ url, secretKey: 'pk_dev' });
     await expect(
       client.getAggregateApi(accountRelease, 'alice').countReservations('all'),
@@ -963,6 +968,8 @@ describeSystem?.('Native typed SystemApi', () => {
     await expect(
       client.getServiceApi(service).countReservations('all'),
     ).rejects.toThrow('A secret API key is required');
+    expect(aggregateLookup).not.toHaveBeenCalled();
+    expect(serviceLookup).not.toHaveBeenCalled();
   });
   it.effect('reads committed rows from the addressed Aggregate ID', () =>
     Effect.gen(function* () {
