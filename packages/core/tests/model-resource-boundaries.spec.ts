@@ -76,7 +76,7 @@ import { SystemSpecBodySchema } from '@zerospin/core/system/SystemSpecSchema';
 import type { ISystem } from '@zerospin/core/system/types';
 import { makeSystemHarness } from '@zerospin/core/testing/systemHarness/makeSystemHarness';
 import { CuidFactory, primitives } from '@zerospin/shapes';
-import { serviceAgentNodeRepoDbConfig } from '@zerospin/system-worker/ServiceAgentNodeRepo/serviceAgentNodeRepoDbConfig';
+import { serviceAgentRepoDbConfig } from '@zerospin/system-worker/ServiceAgentRepo/serviceAgentRepoDbConfig';
 import { getColumns, noopEncoder, sql } from 'drizzle-orm';
 import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
@@ -1165,9 +1165,9 @@ describe('Scheduled Agent commands', () => {
         const { db } = yield* openTestDb({});
         yield* provisionDb({
           db,
-          definition: serviceAgentNodeRepoDbConfig.definition,
+          definition: serviceAgentRepoDbConfig.definition,
         });
-        const { commandDeliveryOutbox } = serviceAgentNodeRepoDbConfig.schema;
+        const { commandDeliveryOutbox } = serviceAgentRepoDbConfig.schema;
         const view = makeAgentViewMaterialization(expirationAgent);
         const first = {
           commandName: 'release',
@@ -1191,7 +1191,7 @@ describe('Scheduled Agent commands', () => {
         yield* makeTx('consumeReservation')(function* (tx) {
           const command = view.consumeScheduledCommand(tx, first)!;
           const delivery =
-            yield* serviceAgentNodeRepoDbConfig.tables.commandDeliveryOutbox.encodeRow(
+            yield* serviceAgentRepoDbConfig.tables.commandDeliveryOutbox.encodeRow(
               {
                 ...command,
                 payload: JSON.stringify(command.payload),

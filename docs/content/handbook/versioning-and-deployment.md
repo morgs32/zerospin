@@ -207,7 +207,7 @@ Changing an ID selects another System and leaves the old System's data in place.
 
 Author each initial Aggregate and Service release with the intended models,
 contracts, Actors, Agents and external implementations. Bind sessions, System
-API callers, Agent Nodes and command destinations to the new System and its
+API callers, AgentRepos and command destinations to the new System and its
 exact release versions. Seed the fresh System and use commands for subsequent
 model changes. Starting at version 1 is appropriate for a new history. Retained
 history requires the original declarations and their evolution paths.

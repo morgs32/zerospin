@@ -16,12 +16,12 @@ import * as Semaphore from 'effect/Semaphore';
 import { isEqual } from 'es-toolkit';
 
 import {
+  AggregateAgentProjectionKeySchema,
   enrollAgentFromImportedCheckpoint,
   retireAgentSubscription,
   type AgentSubscription,
   type ImportedAgentEnrollment,
 } from '../agentSubscriptions/agentSubscriptions.js';
-import { AggregateAgentProjectionKeySchema } from '../AggregateAgentVersionRepo/aggregateAgentVersionRepoName.js';
 import { genesisDispositionChainHash } from '../aggregateDispositionChainHash/aggregateDispositionChainHash.js';
 import {
   makeFanoutQueue,

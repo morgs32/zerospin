@@ -24,7 +24,7 @@ import {
   type systemRepoDbConfig,
 } from '../systemRepoDbConfig.js';
 
-import { initializeAgentNodes } from './initializeAgentNodes.js';
+import { initializeAgentRepos } from './initializeAgentRepos.js';
 import { retireAgentProducers } from './retireAgents.js';
 
 const readInitializationSpec = Effect.fn('SystemRepo.readInitializationSpec')(
@@ -215,7 +215,7 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
     // a failed installation on a later Aggregate.
     const catalog = { db, system, systemId, kv, recoveryRegistry };
     yield* retireAgentProducers(catalog);
-    const { failures, covered } = yield* initializeAgentNodes({
+    const { failures, covered } = yield* initializeAgentRepos({
       ...catalog,
       retryFailed,
     });

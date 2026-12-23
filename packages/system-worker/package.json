@@ -458,29 +458,29 @@
       "import": "./src/serviceDispositionChainHash/serviceDispositionChainHash.ts",
       "default": "./src/serviceDispositionChainHash/serviceDispositionChainHash.ts"
     },
-    "./agentNodeRepo/agentInstallation": {
-      "types": "./dist/agentNodeRepo/agentInstallation.d.ts",
-      "workerd": "./src/agentNodeRepo/agentInstallation.ts",
-      "import": "./src/agentNodeRepo/agentInstallation.ts",
-      "default": "./src/agentNodeRepo/agentInstallation.ts"
+    "./agentRepo/agentInstallation": {
+      "types": "./dist/agentRepo/agentInstallation.d.ts",
+      "workerd": "./src/agentRepo/agentInstallation.ts",
+      "import": "./src/agentRepo/agentInstallation.ts",
+      "default": "./src/agentRepo/agentInstallation.ts"
     },
-    "./agentNodeRepo/agentMaterializedTables": {
-      "types": "./dist/agentNodeRepo/agentMaterializedTables.d.ts",
-      "workerd": "./src/agentNodeRepo/agentMaterializedTables.ts",
-      "import": "./src/agentNodeRepo/agentMaterializedTables.ts",
-      "default": "./src/agentNodeRepo/agentMaterializedTables.ts"
+    "./agentRepo/agentMaterializedTables": {
+      "types": "./dist/agentRepo/agentMaterializedTables.d.ts",
+      "workerd": "./src/agentRepo/agentMaterializedTables.ts",
+      "import": "./src/agentRepo/agentMaterializedTables.ts",
+      "default": "./src/agentRepo/agentMaterializedTables.ts"
     },
-    "./agentNodeRepo/agentNodeRepoDbConfig": {
-      "types": "./dist/agentNodeRepo/agentNodeRepoDbConfig.d.ts",
-      "workerd": "./src/agentNodeRepo/agentNodeRepoDbConfig.ts",
-      "import": "./src/agentNodeRepo/agentNodeRepoDbConfig.ts",
-      "default": "./src/agentNodeRepo/agentNodeRepoDbConfig.ts"
+    "./agentRepo/agentRepoDbConfig": {
+      "types": "./dist/agentRepo/agentRepoDbConfig.d.ts",
+      "workerd": "./src/agentRepo/agentRepoDbConfig.ts",
+      "import": "./src/agentRepo/agentRepoDbConfig.ts",
+      "default": "./src/agentRepo/agentRepoDbConfig.ts"
     },
-    "./agentNodeRepo/agentNodeRuntimeTypes": {
-      "types": "./dist/agentNodeRepo/agentNodeRuntimeTypes.d.ts",
-      "workerd": "./src/agentNodeRepo/agentNodeRuntimeTypes.ts",
-      "import": "./src/agentNodeRepo/agentNodeRuntimeTypes.ts",
-      "default": "./src/agentNodeRepo/agentNodeRuntimeTypes.ts"
+    "./agentRepo/agentRuntimeTypes": {
+      "types": "./dist/agentRepo/agentRuntimeTypes.d.ts",
+      "workerd": "./src/agentRepo/agentRuntimeTypes.ts",
+      "import": "./src/agentRepo/agentRuntimeTypes.ts",
+      "default": "./src/agentRepo/agentRuntimeTypes.ts"
     },
     "./makeDORepo/bindRepoNamespace": {
       "types": "./dist/makeDORepo/bindRepoNamespace.d.ts",
@@ -512,59 +512,35 @@
       "import": "./src/makeWakeRegistry/makeWakeRegistry.ts",
       "default": "./src/makeWakeRegistry/makeWakeRegistry.ts"
     },
-    "./AggregateAgentNodeRepo/aggregateAgentNodeRepoDbConfig": {
-      "types": "./dist/AggregateAgentNodeRepo/aggregateAgentNodeRepoDbConfig.d.ts",
-      "workerd": "./src/AggregateAgentNodeRepo/aggregateAgentNodeRepoDbConfig.ts",
-      "import": "./src/AggregateAgentNodeRepo/aggregateAgentNodeRepoDbConfig.ts",
-      "default": "./src/AggregateAgentNodeRepo/aggregateAgentNodeRepoDbConfig.ts"
+    "./AggregateAgentRepo/aggregateAgentRepoDbConfig": {
+      "types": "./dist/AggregateAgentRepo/aggregateAgentRepoDbConfig.d.ts",
+      "workerd": "./src/AggregateAgentRepo/aggregateAgentRepoDbConfig.ts",
+      "import": "./src/AggregateAgentRepo/aggregateAgentRepoDbConfig.ts",
+      "default": "./src/AggregateAgentRepo/aggregateAgentRepoDbConfig.ts"
     },
-    "./AggregateAgentNodeRepo/aggregateAgentNodeRepoMigratableDORepoConfig": {
-      "types": "./dist/AggregateAgentNodeRepo/aggregateAgentNodeRepoMigratableDORepoConfig.d.ts",
-      "workerd": "./src/AggregateAgentNodeRepo/aggregateAgentNodeRepoMigratableDORepoConfig.ts",
-      "import": "./src/AggregateAgentNodeRepo/aggregateAgentNodeRepoMigratableDORepoConfig.ts",
-      "default": "./src/AggregateAgentNodeRepo/aggregateAgentNodeRepoMigratableDORepoConfig.ts"
+    "./AggregateAgentRepo/aggregateAgentRepoMigratableDORepoConfig": {
+      "types": "./dist/AggregateAgentRepo/aggregateAgentRepoMigratableDORepoConfig.d.ts",
+      "workerd": "./src/AggregateAgentRepo/aggregateAgentRepoMigratableDORepoConfig.ts",
+      "import": "./src/AggregateAgentRepo/aggregateAgentRepoMigratableDORepoConfig.ts",
+      "default": "./src/AggregateAgentRepo/aggregateAgentRepoMigratableDORepoConfig.ts"
     },
-    "./ServiceAgentNodeRepo/serviceAgentNodeRepoDbConfig": {
-      "types": "./dist/ServiceAgentNodeRepo/serviceAgentNodeRepoDbConfig.d.ts",
-      "workerd": "./src/ServiceAgentNodeRepo/serviceAgentNodeRepoDbConfig.ts",
-      "import": "./src/ServiceAgentNodeRepo/serviceAgentNodeRepoDbConfig.ts",
-      "default": "./src/ServiceAgentNodeRepo/serviceAgentNodeRepoDbConfig.ts"
+    "./ServiceAgentRepo/serviceAgentRepoDbConfig": {
+      "types": "./dist/ServiceAgentRepo/serviceAgentRepoDbConfig.d.ts",
+      "workerd": "./src/ServiceAgentRepo/serviceAgentRepoDbConfig.ts",
+      "import": "./src/ServiceAgentRepo/serviceAgentRepoDbConfig.ts",
+      "default": "./src/ServiceAgentRepo/serviceAgentRepoDbConfig.ts"
     },
-    "./ServiceAgentNodeRepo/serviceAgentNodeRepoMigratableDORepoConfig": {
-      "types": "./dist/ServiceAgentNodeRepo/serviceAgentNodeRepoMigratableDORepoConfig.d.ts",
-      "workerd": "./src/ServiceAgentNodeRepo/serviceAgentNodeRepoMigratableDORepoConfig.ts",
-      "import": "./src/ServiceAgentNodeRepo/serviceAgentNodeRepoMigratableDORepoConfig.ts",
-      "default": "./src/ServiceAgentNodeRepo/serviceAgentNodeRepoMigratableDORepoConfig.ts"
-    },
-    "./AggregateAgentVersionChain/aggregateAgentVersionChainName": {
-      "types": "./dist/AggregateAgentVersionChain/aggregateAgentVersionChainName.d.ts",
-      "workerd": "./src/AggregateAgentVersionChain/aggregateAgentVersionChainName.ts",
-      "import": "./src/AggregateAgentVersionChain/aggregateAgentVersionChainName.ts",
-      "default": "./src/AggregateAgentVersionChain/aggregateAgentVersionChainName.ts"
-    },
-    "./AggregateAgentVersionRepo/aggregateAgentVersionRepoName": {
-      "types": "./dist/AggregateAgentVersionRepo/aggregateAgentVersionRepoName.d.ts",
-      "workerd": "./src/AggregateAgentVersionRepo/aggregateAgentVersionRepoName.ts",
-      "import": "./src/AggregateAgentVersionRepo/aggregateAgentVersionRepoName.ts",
-      "default": "./src/AggregateAgentVersionRepo/aggregateAgentVersionRepoName.ts"
+    "./ServiceAgentRepo/serviceAgentRepoMigratableDORepoConfig": {
+      "types": "./dist/ServiceAgentRepo/serviceAgentRepoMigratableDORepoConfig.d.ts",
+      "workerd": "./src/ServiceAgentRepo/serviceAgentRepoMigratableDORepoConfig.ts",
+      "import": "./src/ServiceAgentRepo/serviceAgentRepoMigratableDORepoConfig.ts",
+      "default": "./src/ServiceAgentRepo/serviceAgentRepoMigratableDORepoConfig.ts"
     },
     "./ServiceChain/serviceChainName": {
       "types": "./dist/ServiceChain/serviceChainName.d.ts",
       "workerd": "./src/ServiceChain/serviceChainName.ts",
       "import": "./src/ServiceChain/serviceChainName.ts",
       "default": "./src/ServiceChain/serviceChainName.ts"
-    },
-    "./ServiceAgentVersionChain/serviceAgentVersionChainName": {
-      "types": "./dist/ServiceAgentVersionChain/serviceAgentVersionChainName.d.ts",
-      "workerd": "./src/ServiceAgentVersionChain/serviceAgentVersionChainName.ts",
-      "import": "./src/ServiceAgentVersionChain/serviceAgentVersionChainName.ts",
-      "default": "./src/ServiceAgentVersionChain/serviceAgentVersionChainName.ts"
-    },
-    "./ServiceAgentVersionRepo/serviceAgentVersionRepoName": {
-      "types": "./dist/ServiceAgentVersionRepo/serviceAgentVersionRepoName.d.ts",
-      "workerd": "./src/ServiceAgentVersionRepo/serviceAgentVersionRepoName.ts",
-      "import": "./src/ServiceAgentVersionRepo/serviceAgentVersionRepoName.ts",
-      "default": "./src/ServiceAgentVersionRepo/serviceAgentVersionRepoName.ts"
     },
     "./AggregateVersionRepo/types": {
       "types": "./dist/AggregateVersionRepo/types.d.ts",
@@ -613,18 +589,6 @@
       "workerd": "./src/makeMigratableDORepo/types.ts",
       "import": "./src/makeMigratableDORepo/types.ts",
       "default": "./src/makeMigratableDORepo/types.ts"
-    },
-    "./repoServices/AggregateAgentVersionRepos": {
-      "types": "./dist/repoServices/AggregateAgentVersionRepos.d.ts",
-      "workerd": "./src/repoServices/AggregateAgentVersionRepos.ts",
-      "import": "./src/repoServices/AggregateAgentVersionRepos.ts",
-      "default": "./src/repoServices/AggregateAgentVersionRepos.ts"
-    },
-    "./repoServices/ServiceAgentVersionRepos": {
-      "types": "./dist/repoServices/ServiceAgentVersionRepos.d.ts",
-      "workerd": "./src/repoServices/ServiceAgentVersionRepos.ts",
-      "import": "./src/repoServices/ServiceAgentVersionRepos.ts",
-      "default": "./src/repoServices/ServiceAgentVersionRepos.ts"
     },
     "./makeFanoutSubscriber/fanoutSubscriberOptions": {
       "types": "./dist/makeFanoutSubscriber/fanoutSubscriberOptions.d.ts",
@@ -699,6 +663,30 @@
       "workerd": "./src/externalOperations/invocationRunner.ts",
       "import": "./src/externalOperations/invocationRunner.ts",
       "default": "./src/externalOperations/invocationRunner.ts"
+    },
+    "./ServiceVersionRepo/getServiceVersionRepo": {
+      "types": "./dist/ServiceVersionRepo/getServiceVersionRepo.d.ts",
+      "workerd": "./src/ServiceVersionRepo/getServiceVersionRepo.ts",
+      "import": "./src/ServiceVersionRepo/getServiceVersionRepo.ts",
+      "default": "./src/ServiceVersionRepo/getServiceVersionRepo.ts"
+    },
+    "./projection/AgentProjectionReceiver": {
+      "types": "./dist/projection/AgentProjectionReceiver.d.ts",
+      "workerd": "./src/projection/AgentProjectionReceiver.ts",
+      "import": "./src/projection/AgentProjectionReceiver.ts",
+      "default": "./src/projection/AgentProjectionReceiver.ts"
+    },
+    "./resourceBranch/ImportedActorEnrollment": {
+      "types": "./dist/resourceBranch/ImportedActorEnrollment.d.ts",
+      "workerd": "./src/resourceBranch/ImportedActorEnrollment.ts",
+      "import": "./src/resourceBranch/ImportedActorEnrollment.ts",
+      "default": "./src/resourceBranch/ImportedActorEnrollment.ts"
+    },
+    "./makeMigratableDORepo/initializeMigratableSchema": {
+      "types": "./dist/makeMigratableDORepo/initializeMigratableSchema.d.ts",
+      "workerd": "./src/makeMigratableDORepo/initializeMigratableSchema.ts",
+      "import": "./src/makeMigratableDORepo/initializeMigratableSchema.ts",
+      "default": "./src/makeMigratableDORepo/initializeMigratableSchema.ts"
     }
   },
   "scripts": {

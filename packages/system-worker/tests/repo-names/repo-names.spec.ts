@@ -68,11 +68,11 @@ import { receiptsServiceReleaseV1 as receipts } from '../../../core/tests/fixtur
 import { receiptV1 } from '../../../core/tests/fixtures/receipts/receiptV1.ts';
 import { sendExternalReceiptV1 } from '../../../core/tests/fixtures/receipts/sendExternalReceiptV1.ts';
 import { aggregateActorVersionRepoNameUtils as aggregateActors } from '../../src/AggregateActorVersionRepo/aggregateActorVersionRepoName.ts';
-import { aggregateAgentNodeRepoMigratableDORepoConfig } from '../../src/AggregateAgentNodeRepo/aggregateAgentNodeRepoMigratableDORepoConfig.ts';
+import { aggregateAgentRepoMigratableDORepoConfig } from '../../src/AggregateAgentRepo/aggregateAgentRepoMigratableDORepoConfig.ts';
 import { aggregateVersionRepoNameUtils as versions } from '../../src/AggregateVersionRepo/aggregateVersionRepoName.ts';
 import { validateAggregateSessionLock } from '../../src/AggregateVersionRepo/authorizeAggregateSession/validateAggregateSessionLock.ts';
 import { serviceActorVersionRepoNameUtils as serviceActors } from '../../src/ServiceActorVersionRepo/serviceActorVersionRepoName.ts';
-import { serviceAgentNodeRepoMigratableDORepoConfig } from '../../src/ServiceAgentNodeRepo/serviceAgentNodeRepoMigratableDORepoConfig.ts';
+import { serviceAgentRepoMigratableDORepoConfig } from '../../src/ServiceAgentRepo/serviceAgentRepoMigratableDORepoConfig.ts';
 import type { getServiceVersionRepo } from '../../src/ServiceVersionRepo/getServiceVersionRepo.ts';
 import { serviceExpiryV1 } from '../declarations/agents/serviceExpiryV1.ts';
 import { accountV1 } from '../declarations/aggregates/accountV1.ts';
@@ -155,14 +155,10 @@ describe('Worker bindings', () => {
     SERVICE_ACTOR_VERSION_CHAIN: 'ServiceActorVersionChain',
   });
   const aggregateAgents = namespaces({
-    AGGREGATE_AGENT_VERSION_REPO: 'AggregateAgentVersionRepo',
-    AGGREGATE_AGENT_VERSION_CHAIN: 'AggregateAgentVersionChain',
-    AGGREGATE_AGENT_NODE_REPO: 'AggregateAgentNodeRepo',
+    AGGREGATE_AGENT_REPO: 'AggregateAgentRepo',
   });
   const serviceAgents = namespaces({
-    SERVICE_AGENT_VERSION_REPO: 'ServiceAgentVersionRepo',
-    SERVICE_AGENT_VERSION_CHAIN: 'ServiceAgentVersionChain',
-    SERVICE_AGENT_NODE_REPO: 'ServiceAgentNodeRepo',
+    SERVICE_AGENT_REPO: 'ServiceAgentRepo',
   });
   const all = [
     ...roots,
@@ -412,18 +408,18 @@ describe('Repo names and integer revisions', () => {
       });
     }),
   );
-  it.effect('keeps AggregateAgentNodeRepo independent of release', () =>
+  it.effect('keeps AggregateAgentRepo independent of release', () =>
     Effect.gen(function* () {
-      const { nameUtils } = aggregateAgentNodeRepoMigratableDORepoConfig;
+      const { nameUtils } = aggregateAgentRepoMigratableDORepoConfig;
       const key = { ...aggregate, agentName: 'expiry' };
       const name = yield* nameUtils.makeName(key);
       expect(name).toBe('aanr_sys_one/game/game_one/expiry');
       expect(yield* nameUtils.parseName(name)).toEqual(key);
     }),
   );
-  it.effect('keeps ServiceAgentNodeRepo independent of release', () =>
+  it.effect('keeps ServiceAgentRepo independent of release', () =>
     Effect.gen(function* () {
-      const { nameUtils } = serviceAgentNodeRepoMigratableDORepoConfig;
+      const { nameUtils } = serviceAgentRepoMigratableDORepoConfig;
       const key = { ...service, agentName: 'expiry' };
       const name = yield* nameUtils.makeName(key);
       expect(name).toBe('sanr_sys_one/promotion/expiry');

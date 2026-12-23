@@ -116,7 +116,7 @@ import { pendingAggregateBranches } from './enrollAggregateRelease.js';
 import { enrollAggregateReleases } from './enrollAggregateReleases/enrollAggregateReleases.js';
 import { executeCommandsThrough } from './executeCommandsThrough/executeCommandsThrough.js';
 import { executeDirectSystemCommand } from './executeDirectSystemCommand/executeDirectSystemCommand.js';
-import { initializeAgentNodes } from './initializeAgentNodes.js';
+import { initializeAgentRepos } from './initializeAgentRepos.js';
 import { inspectAggregateReleaseWork } from './inspectAggregateReleaseWork.js';
 import { readAdmittedAggregateCommand } from './readAdmittedAggregateCommand.js';
 import { readAggregateBranchPage } from './readAggregateBranchPage/readAggregateBranchPage.js';
@@ -188,8 +188,8 @@ export class AggregateChain
       () => !!pendingAggregateBranches(this.db).get(),
     );
     this.recoveryRegistry.register(
-      'initializeAgentNodes',
-      this.#initializeAgentNodes,
+      'initializeAgentRepos',
+      this.#initializeAgentRepos,
       () => !this.#scheduledAgentsInitialized,
     );
   }
@@ -251,8 +251,8 @@ export class AggregateChain
 
   #scheduledAgentsInitialized = false;
 
-  readonly #initializeAgentNodes = Effect.gen({ self: this }, function* () {
-    yield* initializeAgentNodes(this.key);
+  readonly #initializeAgentRepos = Effect.gen({ self: this }, function* () {
+    yield* initializeAgentRepos(this.key);
     this.#scheduledAgentsInitialized = true;
   });
 
@@ -947,7 +947,7 @@ export class AggregateChain
       }).pipe(
         mapParseError({
           code: 'agent-node-producer-version-invalid',
-          prefix: 'Invalid Agent Node producer version',
+          prefix: 'Invalid Agent producer version',
         }),
         Effect.flatMap(({ agentName, agentVersion }) =>
           transitionAgentNodeProducerTx(
@@ -968,7 +968,7 @@ export class AggregateChain
       }).pipe(
         mapParseError({
           code: 'agent-node-producer-version-invalid',
-          prefix: 'Invalid Agent Node producer version',
+          prefix: 'Invalid Agent producer version',
         }),
         Effect.flatMap(({ agentName, agentVersion }) =>
           transitionAgentNodeProducerTx(

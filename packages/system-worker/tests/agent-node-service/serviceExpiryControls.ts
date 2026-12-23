@@ -1,6 +1,9 @@
-export const serviceExpiryScheduleState = { disabled: false, fail: false };
+export const serviceExpiryScheduleState: {
+  disabled: boolean;
+  failAt: number | null;
+} = { disabled: false, failAt: null };
 
 export const resetServiceExpiryScheduleState = () => {
   serviceExpiryScheduleState.disabled = false;
-  serviceExpiryScheduleState.fail = false;
+  serviceExpiryScheduleState.failAt = null;
 };

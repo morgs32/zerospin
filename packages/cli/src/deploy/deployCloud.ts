@@ -98,8 +98,7 @@ export const deployCloud = Effect.fn('deployCloud')(function* (cwd: string) {
           });
         }
 
-        // 3 — Use the active Agent selection and its exact owner even if the
-        // System also contains older owner releases.
+        // 3 — The Agent selection pins its owner without importing that release.
         for (const agent of agents) {
           const aggregate = 'aggregateName' in agent;
           const workerName = [
@@ -115,7 +114,6 @@ export const deployCloud = Effect.fn('deployCloud')(function* (cwd: string) {
             directory: cwd,
             agent: selection,
             agentReleases,
-            ownerReleases,
             workerName,
             entrypoint: path.join(directory, workerName + '.js'),
           });

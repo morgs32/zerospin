@@ -30,6 +30,11 @@ const occurrence = {
   dueAt: deadlines.dueAt,
 };
 
+type IProjectedResource = Pick<
+  IEncodedResourceShape,
+  'modelName' | 'version' | 'id'
+> &
+  Record<string, unknown>;
 type IModelOutput = Omit<IEncodedOperation, 'commandId'>;
 type IAgentEvaluation = IAgentCheckpoint &
   Readonly<{
@@ -106,7 +111,7 @@ export function makeAgentViewMaterialization(agent: IAgentRelease) {
     }
   }
 
-  function insertResource(tx: ITx, resource: IEncodedResourceShape) {
+  function insertResource(tx: ITx, resource: IProjectedResource) {
     const projection = projections.get(resource.modelName);
     if (!projection) return;
     if (projection.model.version !== resource.version) {
@@ -123,7 +128,7 @@ export function makeAgentViewMaterialization(agent: IAgentRelease) {
    */
   function install(
     tx: ITx,
-    resources: readonly IEncodedResourceShape[],
+    resources: Iterable<IProjectedResource>,
     checkpoint: IAgentCheckpoint | null,
   ) {
     for (const table of definitions) {

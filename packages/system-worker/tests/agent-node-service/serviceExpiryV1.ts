@@ -16,7 +16,7 @@ export const serviceExpiryV1 = makeServiceAgentRelease({
       model: agentReservationV1,
       fields: ['expiresAt'],
       dueAt: ({ row }) => {
-        if (serviceExpiryScheduleState.fail) {
+        if (serviceExpiryScheduleState.failAt === row.expiresAt) {
           throw new Error('Agent initialization failed');
         }
         return serviceExpiryScheduleState.disabled || row.expiresAt <= 0

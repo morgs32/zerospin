@@ -45,6 +45,7 @@ import { planAgentWorkers } from '../dist/deploy/utils/planAgentWorkers.js';
 import { prepareAgentWorker } from '../dist/deploy/utils/prepareAgentWorker.js';
 import { prepareBootstrapUpload } from '../dist/deploy/utils/prepareBootstrapUpload.js';
 import { prepareOwnerReleaseBindings } from '../dist/deploy/utils/prepareOwnerReleaseBindings.js';
+import { prepareSystemWorkerCandidate } from '../dist/deploy/utils/prepareSystemWorkerCandidate.js';
 import { promoteSystemWorkerUpdate } from '../dist/deploy/utils/promoteSystemWorkerUpdate.js';
 import type { IWorkerVersionBinding } from '../dist/deploy/utils/readWorkerVersionBindings.js';
 import {
@@ -58,7 +59,9 @@ import {
 import { verifyServingSystem } from '../dist/deploy/utils/verifyServingSystem.js';
 import {
   aggregateAgentBindings,
+  developmentAgentBindings,
   makeWranglerConfig,
+  serviceAgentBindings,
 } from '../dist/makeWranglerConfig.js';
 
 const systemApi = vi.hoisted(() => ({
@@ -278,6 +281,20 @@ function wranglerJson(value: unknown) {
 
 const shoppingSpec = makeSystemSpec({ system: shopping.system });
 
+it('places one AgentRepo in each hosted Worker and both classes in development', () => {
+  const aggregate = {
+    name: 'AGGREGATE_AGENT_REPO',
+    class_name: 'AggregateAgentRepo',
+  };
+  const service = {
+    name: 'SERVICE_AGENT_REPO',
+    class_name: 'ServiceAgentRepo',
+  };
+  expect(aggregateAgentBindings).toEqual([aggregate]);
+  expect(serviceAgentBindings).toEqual([service]);
+  expect(developmentAgentBindings).toEqual([aggregate, service]);
+});
+
 it('plans only the reservations Worker for Shopping', () => {
   expect(shoppingSpec.aggregates.user?.agentVersions).toEqual({});
   expect(planAgentWorkers('abc123', null, shoppingSpec)).toEqual([
@@ -383,13 +400,121 @@ it('keeps the removed Agent Worker reachable for retirement', () => {
   });
 });
 
+layer(noProcesses)('unchanged Agent placement', it => {
+  it.effect.each([
+    { scenario: 'retains the matching namespace and owner', code: null },
+    {
+      scenario: 'rejects a moved local namespace',
+      namespaceId: 'other',
+      code: 'zerospin-agent-worker-namespace-changed',
+    },
+    {
+      scenario: 'rejects a different serving owner',
+      service: 'other',
+      code: 'zerospin-owner-release-binding-changed',
+    },
+  ])('$scenario', row =>
+    Effect.gen(function* () {
+      project.systemSpec = removed;
+      const workspace = yield* openWranglerDeploymentWorkspace(project);
+      const script = 'test--recovery-test--service--promotion--reservations';
+      const repo = namespace(serviceAgentBindings[0]!);
+      const stable = {
+        ...repo,
+        name: getAgentNamespaceBindingName(
+          repo.name,
+          'promotion',
+          'reservations',
+        ),
+        script_name: script,
+      };
+      const pinned = {
+        serviceName: 'promotion',
+        serviceVersion:
+          removed.serviceAgents.promotion!.reservations!.serviceVersion,
+      };
+      const roots = systemNamespaces();
+      wrangler.mockImplementation((worker, args) => {
+        if (worker.configPath === workspace.configPath) {
+          return version('candidate', [layout, stable, ...roots]);
+        }
+        expect(path.basename(worker.configPath)).toBe(script + '.json');
+        if (args[0] === 'deployments') {
+          return wranglerJson(servingVersion('active'));
+        }
+        return version('active', [
+          { ...repo, namespace_id: row.namespaceId ?? repo.namespace_id },
+          ...roots.map(root => ({ ...root, script_name: workerName })),
+          {
+            type: 'service',
+            name: getOwnerReleaseBindingName(pinned),
+            service:
+              row.service ?? getOwnerReleaseWorkerName(workerName, pinned),
+          },
+        ]);
+      });
+      request.mockResolvedValueOnce(attestation([]));
+      const prepare = prepareSystemWorkerCandidate(workspace, {
+        versionId: 'candidate',
+        systemId: 'sys_recovery_test',
+        bootstrap: false,
+        acceptedOwnerReleases: [],
+        deployment: promoted,
+        url: 'https://binding.example',
+        incumbentSystemSpec: removed,
+      });
+      if (row.code) {
+        const failure = yield* Effect.exit(prepare);
+        expect(Exit.findErrorOption(failure)).toMatchObject({
+          value: { code: row.code },
+        });
+      } else {
+        const result = yield* prepare;
+        expect(result.agents).toEqual([]);
+        expect(result.namespaces).toContainEqual({
+          name: stable.name,
+          class_name: stable.class_name,
+          script_name: script,
+          namespaceId: repo.namespace_id,
+        });
+      }
+      expect(commands()).toEqual([
+        ['versions', 'view', 'candidate', '--json'],
+        status,
+        ['versions', 'view', 'active', '--json'],
+      ]);
+      expect(publish).not.toHaveBeenCalled();
+    }),
+  );
+});
+
 layer(noProcesses)('saved Agent activation', it => {
   // 1. Lose the activation reply. 2. Reopen against the same serving namespaces.
-  it.effect('recovers a lost activation reply', () =>
+  it.effect.each([
+    { scenario: 'recovers a lost activation reply', wrongOwner: false },
+    {
+      scenario: 'rejects a moved prior owner on upgrade',
+      wrongOwner: false,
+      wrongPrior: true,
+    },
+    {
+      scenario: 'rejects a staged Agent bound to the wrong owner',
+      wrongOwner: true,
+    },
+  ])('$scenario', ({ wrongOwner, wrongPrior }) =>
     Effect.gen(function* () {
       project.systemSpec = next;
       const roots = systemNamespaces();
       const local = aggregateAgentBindings.map(namespace);
+      const pinned = { aggregateName: 'inbox', aggregateVersion: 1 };
+      const owner = {
+        type: 'service',
+        name: getOwnerReleaseBindingName(pinned),
+        service:
+          wrongOwner || wrongPrior
+            ? 'other'
+            : getOwnerReleaseWorkerName(workerName, pinned),
+      };
       const stable = [
         ...roots,
         ...local.map(binding => ({
@@ -417,13 +542,32 @@ layer(noProcesses)('saved Agent activation', it => {
         );
         if (args[0] === 'deployments') return wranglerJson(current);
         if (args[1] === 'view') {
-          return version(args[2]!, [...local, ...remote]);
+          return version(args[2]!, [...local, ...remote, owner]);
         }
         current = { ...promoted, annotations: { 'workers/message': message } };
         return Effect.fail(
           makeZerospinError('zerospin-wrangler-process-failed'),
         );
       });
+      if (wrongPrior) {
+        const failure = yield* Effect.exit(
+          prepareAgentWorker(
+            workspace,
+            stable,
+            { agent, scriptName, added: false },
+            pinned,
+          ),
+        );
+        expect(Exit.findErrorOption(failure)).toMatchObject({
+          value: { code: 'zerospin-owner-release-binding-changed' },
+        });
+        expect(commands()).toEqual([
+          status,
+          ['versions', 'view', 'incumbent', '--json'],
+        ]);
+        expect(publish).not.toHaveBeenCalled();
+        return;
+      }
       // 2. Reopening must not write traffic again.
       for (let attempt = 0; attempt < 2; attempt++) {
         const worker = yield* prepareAgentWorker(workspace, stable, {
@@ -431,11 +575,16 @@ layer(noProcesses)('saved Agent activation', it => {
           scriptName,
           added: false,
         });
-        const stagedAgent = yield* worker.stage(
-          yield* worker.provision,
-          [],
-          saved,
-        );
+        const stage = worker.stage(yield* worker.provision, [], saved);
+        if (wrongOwner) {
+          const failure = yield* Effect.exit(stage);
+          expect(Exit.findErrorOption(failure)).toMatchObject({
+            value: { code: 'zerospin-owner-release-binding-changed' },
+          });
+          expect(commands().some(args => args[1] === 'deploy')).toBe(false);
+          return;
+        }
+        const stagedAgent = yield* stage;
         expect(stagedAgent.namespaces.map(n => n.namespaceId)).toEqual(
           local.map(b => b.namespace_id),
         );
@@ -587,12 +736,77 @@ layer(noProcesses)('promoteSystemWorkerUpdate', it => {
 layer(noProcesses)('interrupted promotion', it => {
   const { preparation: _preparation, ...withoutPreparation } = promoteIntent;
   const pending = 'zerospin-system-traffic-write-pending';
-  const oldLayout = 'ordered-recorded-commands-v1';
+  const oldLayout = 'current-aggregate-access-v1';
   const view = ['versions', 'view', 'candidate', '--json'];
   const previous = { ...preparation, specHash: olderSpec.hash };
   const changed = { ...promoteIntent, preparation: previous };
   const other = { ...candidate, version_id: 'other' };
   const split = { ...candidate, percentage: 1 };
+  const namespace = {
+    name: getAgentNamespaceBindingName(
+      'AGGREGATE_AGENT_REPO',
+      'inbox',
+      'reminders',
+    ),
+    class_name: 'AggregateAgentRepo',
+    script_name: scriptName,
+    namespaceId: 'reviewed',
+  };
+  it.effect.each([
+    {
+      fault: 'renamed Agent class',
+      binding: { class_name: 'AggregateAgentNodeRepo' },
+      code: 'zerospin-agent-worker-namespace-unverified',
+    },
+    {
+      fault: 'replaced Agent namespace',
+      binding: { namespace_id: 'different' },
+      code: 'zerospin-agent-worker-namespace-changed',
+    },
+    {
+      fault: 'changed owner binding',
+      binding: {},
+      owner: { service: 'other' },
+      code: 'zerospin-owner-release-binding-changed',
+    },
+  ])(
+    'refuses a $fault before replaying the traffic write',
+    ({ binding, owner, code }) =>
+      Effect.gen(function* () {
+        const traffic = yield* trafficRecord;
+        const saved = {
+          ...promoteIntent,
+          preparation: { ...preparation, namespaces: [namespace] },
+        };
+        yield* traffic.write(saved);
+        preflightDeployment.mockReturnValue(
+          Effect.succeed({ ...preflight, versionId: 'incumbent' }),
+        );
+        wrangler.mockImplementation((_, args) =>
+          args[0] === 'deployments'
+            ? wranglerJson(staged)
+            : version('candidate', [
+                layout,
+                { ...ownerBinding, ...owner },
+                {
+                  type: 'durable_object_namespace',
+                  name: namespace.name,
+                  class_name: namespace.class_name,
+                  script_name: namespace.script_name,
+                  namespace_id: namespace.namespaceId,
+                  ...binding,
+                },
+              ]),
+        );
+        const failure = yield* Effect.exit(deployWranglerFn());
+        expect(Exit.findErrorOption(failure)).toMatchObject({
+          value: { code },
+        });
+        expect(commands()).toEqual([status, status, view]);
+        expect(yield* traffic.read).toEqual(saved);
+        expect(acceptSystemSpec).not.toHaveBeenCalled();
+      }),
+  );
   it.effect.each([
     { field: 'missing preparation', intent: withoutPreparation, code: pending },
     { field: 'changed declaration', intent: changed, code: pending },
@@ -841,6 +1055,38 @@ layer(noProcesses)('serving System preflight', it => {
     systemApi.getRepoRegistrations.mockReturnValue(Effect.succeed([]));
   });
 
+  it.effect(
+    'refuses to strand an unselected Agent namespace even with a matching layout marker',
+    () =>
+      Effect.gen(function* () {
+        const retired = namespace({
+          name: getAgentNamespaceBindingName(
+            'SERVICE_AGENT_VERSION_CHAIN',
+            'promotion',
+            'reservations',
+          ),
+          class_name: 'ServiceAgentVersionChain',
+        });
+        wrangler.mockImplementation((_, args) =>
+          args[0] === 'deployments'
+            ? wranglerJson(promoted)
+            : version('candidate', [layout, ...systemNamespaces(), retired]),
+        );
+        const failure = yield* Effect.exit(deployWranglerFn());
+        expect(Exit.findErrorOption(failure)).toMatchObject({
+          value: { code: 'zerospin-agent-worker-namespace-unverified' },
+        });
+        expect(commands()).toEqual([
+          status,
+          status,
+          ['versions', 'view', 'candidate', '--json'],
+        ]);
+        expect(request).not.toHaveBeenCalled();
+        expect(publish).not.toHaveBeenCalled();
+        expect(acceptSystemSpec).not.toHaveBeenCalled();
+      }),
+  );
+
   it.effect.each([
     ['pending', { acceptedOwnerReleases: [], incumbentSystemSpec: null }],
     ['accepted', { acceptedOwnerReleases: [pin], incumbentSystemSpec: spec }],
@@ -860,7 +1106,7 @@ layer(noProcesses)('serving System preflight', it => {
 
   const invalidPins = { acceptedOwnerReleases: [{}] };
   const actors = { supportsUserBoundActorStorage: undefined };
-  const obsolete = { storageLayout: 'ordered-recorded-commands-v1' };
+  const obsolete = { storageLayout: 'current-aggregate-access-v1' };
   const retired = { ...paging, acceptedOwnerReleases: [pin] };
   it.effect.each<
     [string, object, string, { serving?: typeof spec; catalog?: string }?]

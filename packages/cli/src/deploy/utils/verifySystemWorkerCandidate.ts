@@ -1,7 +1,6 @@
 import { hashSystemSpec } from '@zerospin/core/system/hashSystemSpec';
 import {
   getOwnerReleaseBindingName,
-  getOwnerReleaseWorkerName,
   SYSTEM_WORKER_STORAGE_LAYOUT,
   systemWorkerStorageLayoutMismatch,
   type IOwnerReleaseIdentity,
@@ -18,8 +17,9 @@ import {
   listOwnerReleasePins,
   openCandidateSystemApi,
 } from './openCandidateSystemApi.js';
-import { requireNamespace } from './prepareAgentWorker.js';
 import { readWorkerVersionBindings } from './readWorkerVersionBindings.js';
+import { requireNamespace } from './requireNamespace.js';
+import { requireOwnerReleaseBinding } from './requireOwnerReleaseBinding.js';
 import type { INamespaceAttestation } from './systemTrafficRecord.js';
 
 export const verifySystemWorkerCandidate = Effect.fn(
@@ -35,21 +35,11 @@ export const verifySystemWorkerCandidate = Effect.fn(
     candidate.versionId,
   );
   for (const { release } of ownerPins) {
-    const binding = candidateBindings.find(
-      entry => entry.name === getOwnerReleaseBindingName(release),
-    );
-    const service = getOwnerReleaseWorkerName(candidate.workerName, release);
-    if (
-      binding?.type !== 'service' ||
-      binding.service !== service ||
-      (binding.environment ?? 'production') !== 'production' ||
-      (binding.entrypoint ?? 'default') !== 'default'
-    ) {
-      return yield* makeZerospinError({
-        code: 'zerospin-owner-release-binding-changed',
-        message: `The promoted SystemWorker does not bind the expected owner Worker ${service}.`,
-      });
-    }
+    yield* requireOwnerReleaseBinding({
+      bindings: candidateBindings,
+      systemWorkerName: candidate.workerName,
+      release,
+    });
   }
   yield* Effect.forEach(
     namespaces,

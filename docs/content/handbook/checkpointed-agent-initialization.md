@@ -1,6 +1,6 @@
 ---
 title: Checkpointed Agent initialization
-description: Follow an Agent from its first committed snapshot through scheduling, command delivery and replacement.
+description: Follow an Agent from its first owner import through scheduling, command delivery and replacement.
 order: 11
 ---
 
@@ -15,37 +15,51 @@ from committed owner rows. Only the owner executes the contract.
 
 Suppose Shopping adds a rewards Agent to its user Aggregate. Deployment covers every registered user, including users who have never had a rewards Agent. A user registered later gets the selected Agent automatically. Redeploying an unchanged Agent preserves its checkpoint and pending occurrences.
 
+Each named installation has one stable address. An `AggregateAgentRepo`
+uses `(systemId, aggregateName, aggregateId, agentName)`. A `ServiceAgentRepo`
+uses `(systemId, serviceName, agentName)`. Each stores the selected
+`agentVersion` and its pinned `aggregateVersion` or `serviceVersion`.
+
 When Shopping replaces `rewards@1` with `rewards@2`, each user's Agent
 switches independently.
 
 1. `SystemRepo` records the required installations with the selected catalog.
-   `initializeAgentNodes` asks each Node to initialize the new version.
-2. `AgentNodeRepo.finishInstallation` waits for the projection to finish
-   enrollment and calls `getNodeSnapshot`. The Node commits projected rows,
-   the verified checkpoint and derived deadlines together.
-3. The Node calls `nodeFanout.subscribe` on its Agent VersionChain at that
-   checkpoint. It rechecks selection before calling
-   `AggregateChain.activateAgentVersion`. A Service uses
-   `ServiceChain.activateAgentVersion`.
-4. The Chain switches the producer. Until this commit, a valid version 1
-   push already in flight can use its retained grant even when the new
-   deployment omits version 1. After the switch even a version 1 retry
-   fails. The Node records `ready` after the reply.
+   `initializeAgentRepos` calls `initialize` at each stable address.
+2. The AgentRepo calls `readPage(cursor)` on the pinned `AggregateVersionRepo`
+   or `ServiceVersionRepo`. It stores each cursor with the projected fields
+   read so far. Later pages can replace or delete previously read rows.
+3. On the final page the Repo derives every initial deadline. It commits
+   projected rows, deadlines and the inclusive checkpoint together, then
+   calls `enrollAgentFromImportedCheckpoint` on the owner VersionChain.
+4. The Repo rechecks the installation and calls
+   `AggregateChain.activateAgentVersion` or `ServiceChain.activateAgentVersion`.
+   Until the Chain commits that switch, a valid version 1 push already in
+   flight can use its retained grant. After the switch even a version 1
+   retry fails. The Repo enables scheduling when it records the activation
+   acknowledgement.
 
-Deployment waits for every affected AggregateChain to acknowledge activation, even when the snapshot is empty. A Service Agent follows the same rule with one ServiceChain. If `dueAt` throws during initialization, fix the cause and explicitly retry development startup or deployment. Ordinary alarms leave that failure paused.
+Deployment waits for every affected Chain to acknowledge activation, even
+for an empty import. If `dueAt` throws during import, the entire schedule
+rolls back. The Repo records the failure and the covering deployment fails.
+Correct the cause and explicitly retry initialization to import fresh rows.
+Ordinary alarms leave that failure paused.
 
 ## Where live delivery starts
 
-Suppose the evaluated command at Aggregate index 121 marks a purchase paid while a user’s rewards projection is importing resources. The final page carries an inclusive checkpoint with the index (`caughtUpThrough`) and its `dispositionChainHash`. The projection installs the imported resources and checkpoint together. AgentWorker then initializes the Agent VersionChain and enrolls delivery on the owner VersionChain from that position. The [projection](/handbook/selected-views) computes later changes from evaluated commands.
+Suppose the evaluated command at Aggregate index 121 marks a purchase paid while a user’s rewards projection is importing resources. The final page carries an inclusive checkpoint with the index (`caughtUpThrough`) and its `dispositionChainHash`. The owner VersionChain uses that checkpoint as the starting position for the AgentRepo subscription.
 
 | Final page covers | What the rewards projection receives                                                                                                 |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | Through 120       | Evaluated command 121 arrives through the subscription, even if the owner published it before enrollment finished.                   |
 | Through 121       | The paid purchase is part of the initial view. Delivery begins at 122. The import produces no separate “became paid” change for 121. |
 
-The Agent Node then installs projected resources from the ready projection. Its own snapshot checkpoint determines which projected changes it receives next. If that snapshot already includes the paid purchase, the Node starts with it in view. Otherwise the Agent VersionChain pushes the change, even if it was published during installation.
-
-An interrupted subscription or activation keeps deployment pending. The Node retries from its committed checkpoint, including for an empty snapshot. Delivery that reaches the Node before activation completes remains unacknowledged for retry. Once ready, the Node keeps its subscription across restarts.
+After eviction the AgentRepo resumes the first unfinished step. An interrupted
+import resumes from its stored cursor. An uncertain enrollment reply allows
+the same enrollment to repeat without rewinding delivery. An uncertain
+activation reply allows the Chain to confirm the same version without
+resetting producer progress. Delivery that arrives before activation
+remains unacknowledged for retry. Once ready, the Repo keeps its subscription
+across restarts.
 
 ## Keep deadlines in sync
 
@@ -60,13 +74,13 @@ when only `expiresAt` changes, the reservation schedule can still read
 the earlier `status` and `purchaseId`. If changes to another model affect
 eligibility, an owner command must update the scheduled row.
 
-The Agent VersionChain sends a page of projected changes to
-`AgentNodeRepo.receive`. Each new position must immediately follow the
+The owner VersionChain sends evaluated commands directly to the AgentRepo.
+Each new position must immediately follow the
 local head. A duplicate at the head must match its `dispositionChainHash`.
 If an acknowledgement is lost, the Chain can resend the committed prefix.
 
-For each evaluated command, `AgentNodeRepo` receives the final row changes
-and commits them with the deadlines and checkpoint (`aggregateIndex` or
+For each evaluated command, the AgentRepo applies all relevant operations
+and commits the projected fields with the deadlines and checkpoint (`aggregateIndex` or
 `serviceIndex` and `dispositionChainHash`) in one transaction. A command
 with no relevant changes advances only the checkpoint. A failed commit
 leaves all three at the preceding position.
@@ -121,7 +135,7 @@ the right deadline and the contract can prevent a repeated action.
 
 On removal, `SystemRepo` asks each affected Chain to retire the last selected
 version. This also blocks a delayed activation of that version, even if the
-old Node has yet to wake and stop. After replacement or retirement,
+old AgentRepo has yet to wake and stop. After replacement or retirement,
 `SystemRepo` retries cleanup of the former owner VersionChain subscription
 until it acknowledges. The owner VersionChain records retirement when it
 deletes the subscriber, preventing a late import from recreating it. This

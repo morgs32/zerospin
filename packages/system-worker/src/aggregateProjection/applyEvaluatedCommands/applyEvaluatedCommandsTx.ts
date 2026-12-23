@@ -12,10 +12,7 @@ import {
   genesisDispositionChainHash,
 } from '../../aggregateDispositionChainHash/aggregateDispositionChainHash.js';
 import type { IEvaluatedAggregateCommand } from '../../AggregateVersionChain/evaluatedAggregateCommand.js';
-import {
-  aggregateAgentProjectionDbConfig,
-  aggregateProjectionDbConfig,
-} from '../aggregateProjectionDbConfig.js';
+import { aggregateProjectionDbConfig } from '../aggregateProjectionDbConfig.js';
 import {
   resolveAggregateProjectionView,
   type IAggregateProjectionKey,
@@ -24,7 +21,7 @@ import {
 import { prepareEvaluatedCommandForReplay } from './prepareEvaluatedCommandForReplay.js';
 
 /*
- * An Aggregate Actor or Agent projection applies the owner’s recorded model
+ * An Aggregate Actor projection applies the owner’s recorded model
  * operations. Each page commits selected publications, resources and the
  * checkpoint together.
  *
@@ -118,47 +115,26 @@ export const applyEvaluatedCommandsTx = makeTx(
       dispositionChainHash: nextDispositionChainHash,
     };
     const publication = { ...checkpoint, id, commandName, delta };
-    if ('actorName' in key) {
-      const commandResolution =
-        evaluatedCommand.kind === 'actor' &&
-        evaluatedCommand.aggregateVersion === key.aggregateVersion &&
-        evaluatedCommand.actorName === key.actorName &&
-        evaluatedCommand.actorVersion === key.actorVersion &&
-        evaluatedCommand.claims.userId === key.userId &&
-        evaluatedCommand.claims.aggregateId === key.aggregateId
-          ? {
-              nodeId: evaluatedCommand.nodeId,
-              pushIndex: evaluatedCommand.pushIndex,
-              sessionName: evaluatedCommand.sessionName,
-              claims: evaluatedCommand.claims,
-              failure:
-                outcome.result._tag === 'Failure'
-                  ? outcome.result.failure
-                  : null,
-            }
-          : null;
-      const row = yield* tables.exposedCommandOutbox
-        .encodeRow({ ...publication, commandResolution })
-        .pipe(Effect.orDie);
-      tx.insert(schema.exposedCommandOutbox).values(row).run();
-    } else {
-      const row =
-        yield* aggregateAgentProjectionDbConfig.tables.exposedCommandOutbox
-          .encodeRow({
-            ...publication,
-            pushIndex:
-              evaluatedCommand.kind === 'agent' &&
-              evaluatedCommand.agentName === key.agentName &&
-              evaluatedCommand.agentVersion === key.agentVersion &&
-              evaluatedCommand.aggregateVersion === key.aggregateVersion
-                ? evaluatedCommand.pushIndex
-                : null,
-          })
-          .pipe(Effect.orDie);
-      tx.insert(aggregateAgentProjectionDbConfig.schema.exposedCommandOutbox)
-        .values(row)
-        .run();
-    }
+    const commandResolution =
+      evaluatedCommand.kind === 'actor' &&
+      evaluatedCommand.aggregateVersion === key.aggregateVersion &&
+      evaluatedCommand.actorName === key.actorName &&
+      evaluatedCommand.actorVersion === key.actorVersion &&
+      evaluatedCommand.claims.userId === key.userId &&
+      evaluatedCommand.claims.aggregateId === key.aggregateId
+        ? {
+            nodeId: evaluatedCommand.nodeId,
+            pushIndex: evaluatedCommand.pushIndex,
+            sessionName: evaluatedCommand.sessionName,
+            claims: evaluatedCommand.claims,
+            failure:
+              outcome.result._tag === 'Failure' ? outcome.result.failure : null,
+          }
+        : null;
+    const row = yield* tables.exposedCommandOutbox
+      .encodeRow({ ...publication, commandResolution })
+      .pipe(Effect.orDie);
+    tx.insert(schema.exposedCommandOutbox).values(row).run();
 
     // Advancing without the frozen publication would skip this delta on retry.
     tx.insert(schema.materializationHead)

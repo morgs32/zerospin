@@ -8,28 +8,24 @@ import * as Schema from 'effect/Schema';
 import { aggregateActorVersionArchiveNameUtils } from '../../AggregateActorVersionArchive/aggregateActorVersionArchiveName.js';
 import { aggregateActorVersionChainNameUtils } from '../../AggregateActorVersionChain/aggregateActorVersionChainName.js';
 import { aggregateActorVersionRepoNameUtils } from '../../AggregateActorVersionRepo/aggregateActorVersionRepoName.js';
-import { aggregateAgentNodeRepoMigratableDORepoConfig } from '../../AggregateAgentNodeRepo/aggregateAgentNodeRepoMigratableDORepoConfig.js';
-import { aggregateAgentVersionChainNameUtils } from '../../AggregateAgentVersionChain/aggregateAgentVersionChainName.js';
-import { aggregateAgentVersionRepoNameUtils } from '../../AggregateAgentVersionRepo/aggregateAgentVersionRepoName.js';
+import { aggregateAgentRepoMigratableDORepoConfig } from '../../AggregateAgentRepo/aggregateAgentRepoMigratableDORepoConfig.js';
 import { aggregateVersionArchiveNameUtils } from '../../AggregateVersionArchive/aggregateVersionArchiveName.js';
 import { aggregateVersionChainNameUtils } from '../../AggregateVersionChain/aggregateVersionChainName.js';
 import { aggregateVersionRepoNameUtils } from '../../AggregateVersionRepo/aggregateVersionRepoName.js';
 import { serviceActorVersionArchiveNameUtils } from '../../ServiceActorVersionArchive/serviceActorVersionArchiveName.js';
 import { serviceActorVersionChainNameUtils } from '../../ServiceActorVersionChain/serviceActorVersionChainName.js';
 import { serviceActorVersionRepoNameUtils } from '../../ServiceActorVersionRepo/serviceActorVersionRepoName.js';
-import { serviceAgentNodeRepoMigratableDORepoConfig } from '../../ServiceAgentNodeRepo/serviceAgentNodeRepoMigratableDORepoConfig.js';
-import { serviceAgentVersionChainNameUtils } from '../../ServiceAgentVersionChain/serviceAgentVersionChainName.js';
-import { serviceAgentVersionRepoNameUtils } from '../../ServiceAgentVersionRepo/serviceAgentVersionRepoName.js';
+import { serviceAgentRepoMigratableDORepoConfig } from '../../ServiceAgentRepo/serviceAgentRepoMigratableDORepoConfig.js';
 import { serviceVersionArchiveNameUtils } from '../../ServiceVersionArchive/serviceVersionArchiveName.js';
 import { serviceVersionChainNameUtils } from '../../ServiceVersionChain/serviceVersionChainName.js';
 import { serviceVersionRepoNameUtils } from '../../ServiceVersionRepo/serviceVersionRepoName.js';
 import { isAgentWakePaused } from '../hostedAgentWakeGate.js';
 import {
-  hasHostedPin,
   findHostedOwnerSpec,
+  hasHostedPin,
   HostedReleaseRequestSchema,
-  readHostedPins,
   isRemovedHostedAgent,
+  readHostedPins,
 } from '../hostedCatalog.js';
 import { registerRepo } from '../registerRepo/registerRepo.js';
 import { readCurrentSystemSpecHash } from '../requireAcceptedSystemSpec.js';
@@ -42,19 +38,14 @@ const repoNames = {
   AggregateActorVersionRepo: aggregateActorVersionRepoNameUtils,
   AggregateActorVersionChain: aggregateActorVersionChainNameUtils,
   AggregateActorVersionArchive: aggregateActorVersionArchiveNameUtils,
-  AggregateAgentNodeRepo:
-    aggregateAgentNodeRepoMigratableDORepoConfig.nameUtils,
-  AggregateAgentVersionRepo: aggregateAgentVersionRepoNameUtils,
-  AggregateAgentVersionChain: aggregateAgentVersionChainNameUtils,
+  AggregateAgentRepo: aggregateAgentRepoMigratableDORepoConfig.nameUtils,
   ServiceVersionRepo: serviceVersionRepoNameUtils,
   ServiceVersionChain: serviceVersionChainNameUtils,
   ServiceVersionArchive: serviceVersionArchiveNameUtils,
   ServiceActorVersionRepo: serviceActorVersionRepoNameUtils,
   ServiceActorVersionChain: serviceActorVersionChainNameUtils,
   ServiceActorVersionArchive: serviceActorVersionArchiveNameUtils,
-  ServiceAgentNodeRepo: serviceAgentNodeRepoMigratableDORepoConfig.nameUtils,
-  ServiceAgentVersionRepo: serviceAgentVersionRepoNameUtils,
-  ServiceAgentVersionChain: serviceAgentVersionChainNameUtils,
+  ServiceAgentRepo: serviceAgentRepoMigratableDORepoConfig.nameUtils,
 };
 
 export const registerHostedRepo = Effect.fn('SystemRepo.registerHostedRepo')(
@@ -82,9 +73,6 @@ export const registerHostedRepo = Effect.fn('SystemRepo.registerHostedRepo')(
       );
     const { release } = scope;
     const { repoType, repoName } = registration;
-    const node =
-      repoType === 'AggregateAgentNodeRepo' ||
-      repoType === 'ServiceAgentNodeRepo';
     const isAgent = 'agentName' in release;
     const aggregate = 'aggregateName' in release;
     if (
@@ -98,15 +86,13 @@ export const registerHostedRepo = Effect.fn('SystemRepo.registerHostedRepo')(
       yield* utils.parseName(repoName);
     const ownerMatches = aggregate
       ? key.aggregateName === release.aggregateName &&
-        (node || key.aggregateVersion === release.aggregateVersion)
+        (isAgent || key.aggregateVersion === release.aggregateVersion)
       : key.serviceName === release.serviceName &&
-        (node || key.serviceVersion === release.serviceVersion);
+        (isAgent || key.serviceVersion === release.serviceVersion);
     if (
       key.systemId !== systemId ||
       !ownerMatches ||
-      (isAgent &&
-        (key.agentName !== release.agentName ||
-          (!node && key.agentVersion !== release.agentVersion)))
+      (isAgent && key.agentName !== release.agentName)
     ) {
       return yield* makeZerospinError('system-spec-not-accepted');
     }
@@ -118,14 +104,16 @@ export const registerHostedRepo = Effect.fn('SystemRepo.registerHostedRepo')(
     const pins = readHostedPins(kv, hash);
     if (!hasHostedPin(scope, versionId, pins)) {
       const retained = yield* findHostedOwnerSpec(db, kv, scope, versionId);
-      if (retained)
+      if (retained) {
         return yield* registerRepo({
           db,
           systemSpecHash: retained.hash,
           registration,
         });
-      if (node && isAgent && isRemovedHostedAgent(kv, scope, versionId, pins))
+      }
+      if (isAgent && isRemovedHostedAgent(kv, scope, versionId, pins)) {
         return release.agentVersion;
+      }
       return yield* makeZerospinError(
         isAgent ? 'agent-node-deployment-pending' : 'system-spec-not-accepted',
       );

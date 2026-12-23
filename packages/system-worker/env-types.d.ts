@@ -17,10 +17,6 @@ declare namespace Cloudflare {
         import('./src/projection/AgentEnrollmentWorker.js').IHostedAgentOwnerRpc
       >;
     };
-    ZEROSPIN_AGENT_WORKER: Pick<
-      import('./src/projection/AgentEnrollmentWorker.js').AgentEnrollmentWorker,
-      'advanceAggregateAgentEnrollment' | 'advanceServiceAgentEnrollment'
-    >;
     INSTANCE_ROUTER: Pick<
       import('./src/InstanceRouter.js').InstanceRouter,
       | 'openAggregateAgentProjection'
@@ -49,12 +45,6 @@ declare namespace Cloudflare {
         versionId: string,
       ): ReturnType<
         import('./src/InstanceWorker.js').default['registerHostedRepo']
-      >;
-      checkServiceAgentHistoryAlarm(
-        repoName: string,
-        versionId: string,
-      ): ReturnType<
-        import('./src/InstanceWorker.js').default['checkServiceAgentHistoryAlarm']
       >;
       getAcceptedSystemSpec(
         versionId: string,

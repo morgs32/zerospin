@@ -148,19 +148,12 @@ async function prepareDevelopmentWorkers(
       ...configureDevelopmentAgentPlacement(stable),
       workers_dev: true,
       preview_urls: false,
-      services: [
-        ...bindings,
-        { binding: 'ZEROSPIN_AGENT_WORKER', service: agent.name },
-      ],
+      services: bindings,
       vars: systemVars,
     },
     agent: {
       ...agent,
-      services: [
-        ...agent.services,
-        ...bindings,
-        { binding: 'ZEROSPIN_AGENT_WORKER', service: agent.name },
-      ],
+      services: [...agent.services, ...bindings],
     },
     owners: ownerConfigs,
   };
@@ -234,7 +227,7 @@ export const openDevelopmentWorkspace = Effect.fn('openDevelopmentWorkspace')(
             ...Object.keys(worker.vars),
             ...worker.durable_objects.bindings.map(binding => binding.name),
           ]),
-          'ZEROSPIN_AGENT_WORKER',
+          'ZEROSPIN_AGENT_OWNER',
           'ZEROSPIN_DEV_HISTORY',
           'ZEROSPIN_VERSION_METADATA',
         ]);

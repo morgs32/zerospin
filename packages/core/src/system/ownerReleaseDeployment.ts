@@ -5,8 +5,8 @@ import { ReleaseSpecSchema } from '../declaration/ReleaseSpecSchemas.ts';
 import { VersionSchema } from '../declaration/VersionSchema.ts';
 import { sha256 } from '../utils/sha256.ts';
 
-/** AggregateChain binds each Node to its authenticated session without a stored grant. */
-export const SYSTEM_WORKER_STORAGE_LAYOUT = 'current-aggregate-access-v1';
+/** Each named Agent owns a single Repo and consumes its pinned owner's evaluated stream. */
+export const SYSTEM_WORKER_STORAGE_LAYOUT = 'committed-agent-repos-v1';
 export function systemWorkerStorageLayoutMismatch(
   source: string,
   observed: unknown,

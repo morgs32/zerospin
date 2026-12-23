@@ -105,7 +105,7 @@ pnpm nx run shopping:dev
 release Workers, and `AgentWorker` from the checkout and runs them in one
 local Workerd session. `SystemWorker` owns the gateway, catalog, and root
 Chains. The release Workers host their own Repos and Actor projections.
-`AgentWorker` owns Agent Nodes and their projections. `zerospin deploy`
+`AgentWorker` owns one AgentRepo per named installation. `zerospin deploy`
 publishes versions and promotes traffic in Cloudflare.
 
 State defaults to `.wrangler/zerospin/dev-worker/<encoded-System-name>`. An empty
@@ -161,7 +161,7 @@ verifies the existing Worker and starts from its serving deployment.
 The CLI checks the candidate declarations and namespace bindings against
 retained state before publishing. It uploads missing owner releases and
 prepares each added, replaced or removed Agent independently. Compatible redeploys reuse the root Chain, SystemRepo,
-and Agent Node namespaces. The CLI stages the SystemWorker candidate at 0% while the incumbent continues serving.
+and AgentRepo namespaces. The CLI stages the SystemWorker candidate at 0% while the incumbent continues serving.
 
 The CLI verifies the staged deployment and promotes the SystemWorker to 100%.
 It verifies the promoted version and owner bindings, then calls
@@ -211,6 +211,13 @@ changes fixed storage or its compatibility is unknown.
    authorization. Check browser Node compatibility separately.
    [Browser storage upgrades](/reference/browser#connected-browser-storage-upgrades)
 
+For each registered Agent selected by the serving or proposed SystemSpec,
+`SystemRepo.preflightDeployment` calls `preflightStorage` on its
+`AggregateAgentRepo` or `ServiceAgentRepo`. This includes a removed Agent
+returning under the same name. The check reads the fixed schema, installed
+view tables and migration ledger without starting the Agent. The CLI also
+checks the serving AgentWorker's local namespace and pinned owner bindings.
+
 Even when every AggregateChain namespace is empty, SystemRepo can still
 hold an incompatible accepted declaration. Inspect the catalog separately
 before deciding whether any owner storage needs to change.
@@ -220,7 +227,7 @@ result. Verify replay and durable publication before moving clients to a new rel
 
 ## Send a Cloud build to a receipt endpoint
 
-The Cloud API base defaults to `https://api.zerospin.dev`. Override it with `ZEROSPIN_API_URL` for a local API. Set `ZEROSPIN_SECRET_KEY` to your issued Instance secret, then run `zerospin cloud deploy` from the directory containing `zerospin.config.ts`. The CLI sends the encoded SystemSpec and the compiled JavaScript for every declared owner release and selected Agent. The self-hosted and Cloud commands use the same Vite+ compiler. Each Agent module contains its selected version and the owner release it declares.
+The Cloud API base defaults to `https://api.zerospin.dev`. Override it with `ZEROSPIN_API_URL` for a local API. Set `ZEROSPIN_SECRET_KEY` to your issued Instance secret, then run `zerospin cloud deploy` from the directory containing `zerospin.config.ts`. The CLI sends the encoded SystemSpec and the compiled JavaScript for every declared owner release and selected Agent. The self-hosted and Cloud commands use the same Vite+ compiler. Each Agent module imports its selected Agent release. The declared schedules can include contract code, which runs only on the owner.
 
 The command confirms installation after the endpoint verifies the Instance Worker and returns the matching digest. A digest mismatch reports the SHA-256 digest computed by the CLI.
 

@@ -4,6 +4,7 @@ import {
   copyFile,
   mkdtempDisposable,
   readdir,
+  readFile,
   realpath,
   writeFile,
 } from 'node:fs/promises';
@@ -26,7 +27,9 @@ import type {
   ILoadedAgentRelease,
   ILoadedOwnerRelease,
 } from '../dist/deploy/loadReleaseSources.js';
+import { compileAgentWorker } from '../dist/deploy/utils/writeAgentWorkerEntrypoint.js';
 import type { prepareOwnerReleaseWranglerConfig } from '../dist/deploy/utils/writeOwnerReleaseEntrypoint.js';
+import { makeDevelopmentAgentEntrypoint } from '../dist/dev/makeDevelopmentAgentEntrypoint.js';
 
 const resolveDir = fileURLToPath(
   new URL('./fixtures/same-release/', import.meta.url),
@@ -176,6 +179,43 @@ async function packageOwners() {
     }[];
   } = JSON.parse(stdout);
   const catalog = { className: 'Catalog', useSQLite: true };
+  const devMain = join(directory, 'development.mjs');
+  await writeFile(
+    devMain,
+    makeDevelopmentAgentEntrypoint(
+      require.resolve('@zerospin/agent-worker/AgentWorker'),
+      configPath,
+    ),
+  );
+  const aggregateRepo = { className: 'AggregateAgentRepo', useSQLite: true };
+  const serviceRepo = { className: 'ServiceAgentRepo', useSQLite: true };
+  const agents = [];
+  for (const { release } of loaded.agentReleases) {
+    const entrypoint = join(directory, release.agentName + '.mjs');
+    const script = await compileAgentWorker({
+      directory,
+      entrypoint,
+      workerName: release.agentName,
+      agentReleases: loaded.agentReleases,
+      agent: release,
+    });
+    agents.push({
+      name: release.agentName,
+      script,
+      durableObjects:
+        'aggregateName' in release
+          ? { AGGREGATE_AGENT_REPO: aggregateRepo }
+          : { SERVICE_AGENT_REPO: serviceRepo },
+      bindings: {
+        ZEROSPIN_SYSTEM_NAME: 'comparison',
+        ZEROSPIN_SYSTEM_SPEC_HASH: loaded.systemSpec.hash,
+        ZEROSPIN_VERSION_METADATA: { id: 'agent-build' },
+        ZEROSPIN_BUILD_SHA256: createHash('sha256')
+          .update(script)
+          .digest('hex'),
+      },
+    });
+  }
   const owners = [];
   for (const { worker } of loaded.workers) {
     const script = await bundle(worker.main);
@@ -199,13 +239,24 @@ async function packageOwners() {
         serviceBindings: {
           CHECKOUT: owners[0]!.name,
           RESERVATIONS: owners[1]!.name,
+          REMINDERS: 'reminders',
+          EXPIRY: 'expiry',
         },
       },
       ...owners,
+      ...agents,
+      {
+        name: 'development',
+        script: await bundle(devMain),
+        durableObjects: {
+          AGGREGATE_AGENT_REPO: aggregateRepo,
+          SERVICE_AGENT_REPO: serviceRepo,
+        },
+      },
     ]),
   );
   try {
-    const { SYSTEM_REPO, CHECKOUT, RESERVATIONS } =
+    const { SYSTEM_REPO, CHECKOUT, RESERVATIONS, REMINDERS, EXPIRY } =
       await flare.getBindings('probe');
     const systemId =
       'sys_' + (await SYSTEM_REPO.idFromName('system')).toString();
@@ -218,6 +269,13 @@ async function packageOwners() {
       flare,
       CHECKOUT,
       RESERVATIONS,
+      REMINDERS,
+      EXPIRY,
+      agentEntrypoints: await Promise.all(
+        agents.map(({ name }) =>
+          readFile(join(directory, name + '.mjs'), 'utf8'),
+        ),
+      ),
       deployment,
       ...loaded,
       owners,
@@ -252,6 +310,22 @@ describe('packaged owners', () => {
         source: { exportName: 'expiryV3' },
       },
     ]);
+  });
+
+  it('loads only the selected Agent and binds its pinned identity in workerd', async () => {
+    const { REMINDERS, EXPIRY, agentEntrypoints, agentReleases } = packaged;
+    for (const [index, worker] of [REMINDERS, EXPIRY].entries()) {
+      const { release, source } = agentReleases[index]!;
+      const family = 'aggregateName' in release ? 'Aggregate' : 'Service';
+      const module = agentEntrypoints[index]!;
+      expect(module).toContain(`make${family}AgentWorker({ agentRelease })`);
+      expect(module).toContain(`export { ${family}AgentRepo };`);
+      expect(module).toContain(JSON.stringify(source.exportName));
+      expect(module).not.toMatch(/checkout\.mjs|reservations\.mjs/);
+      expect((await worker.getHostedReleaseIdentity()).release).toEqual(
+        release,
+      );
+    }
   });
 
   it('keeps declarations and the System hash out of Worker artifacts', () => {

@@ -68,7 +68,7 @@ export function planAgentWorkers(
   incumbent: ISystemSpec | null,
   candidate: ISystemSpec,
 ) {
-  // Keep the old Node namespace reachable for the deployment that stops the installation.
+  // Retain the AgentRepo namespace while the removed installation retires.
   const named = new Map(
     [
       ...(incumbent ? selectedAgents(incumbent) : []),

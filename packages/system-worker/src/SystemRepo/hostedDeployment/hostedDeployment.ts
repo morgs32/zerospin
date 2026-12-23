@@ -190,6 +190,12 @@ const initial: IServing = {
   specHash: '',
   pins: [],
 };
+export function readPendingHostedSpec(kv: IKv, attemptId: string) {
+  const pending = kv.get<IPending>(pendingKey);
+  return pending?.intent.attemptId === attemptId
+    ? pending.intent.spec
+    : undefined;
+}
 export function readHostedServing(kv: IKv) {
   return kv.get<IServing>(servingKey) ?? initial;
 }

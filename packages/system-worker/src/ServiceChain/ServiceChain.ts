@@ -826,7 +826,7 @@ export class ServiceChain
       }).pipe(
         mapParseError({
           code: 'agent-node-producer-version-invalid',
-          prefix: 'Invalid Agent Node producer version',
+          prefix: 'Invalid Agent producer version',
         }),
         Effect.flatMap(({ agentName, agentVersion }) =>
           transitionAgentNodeProducerTx(
@@ -847,7 +847,7 @@ export class ServiceChain
       }).pipe(
         mapParseError({
           code: 'agent-node-producer-version-invalid',
-          prefix: 'Invalid Agent Node producer version',
+          prefix: 'Invalid Agent producer version',
         }),
         Effect.flatMap(({ agentName, agentVersion }) =>
           transitionAgentNodeProducerTx(

@@ -79,9 +79,9 @@ flowchart TD
 - `@zerospin/owner-release-worker` exports `AggregateReleaseWorker` and
   `ServiceReleaseWorker`. Each executes one named release and hosts its
   VersionRepo, evaluated history, and Actor projections and sockets.
-- `@zerospin/agent-worker/AgentWorker` hosts the Agent Node Repos, versioned Agent
-  projections and sockets. Agent projections read evaluated history on the
-  bound owner release, and Agent Nodes submit through the matching root Chain.
+- Each selected Agent Worker hosts one AgentRepo per named instance.
+  It imports committed resources from its pinned VersionRepo, subscribes to
+  the owner VersionChain and submits scheduled commands to the root Chain.
 - `@zerospin/system-worker` supplies shared server APIs, Repo lookup contracts and runtime
   utilities as well as the Durable Objects owned by the stable System Worker.
 
