@@ -75,9 +75,10 @@ same creation.
 
 ### What survives a reload
 
-A browser journal write is best effort and follows the replica commit. Closing
-the document before either journal persistence or Node retention can lose an
-edit. A supported runtime can recover connected originals from either store
+The browser attempts a best-effort journal write after the replica commit
+and before staging returns. Closing the document before either journal
+persistence or Node retention can lose an edit. A supported runtime can
+recover connected originals from either store
 under the same authenticated binding and producer. Recovery requires no
 HTTP service worker, Vite plugin or shutdown hook. An unavailable connection
 preserves work for retry. [Definitive Actor denial](/handbook/actors-and-authorization#handle-revocation-and-outages)
@@ -89,6 +90,10 @@ Only an installed subscription snapshot or delta records the matching
 cleanup. Submission can return before or after installation. A gap or
 subscriber overflow causes a fresh snapshot with outstanding command coverage.
 An earlier snapshot that lacks an allocation cannot clear the original.
+A Standalone tab keeps its prediction after installing the allocation.
+A replay refusal hides the prediction and leaves the original pending for
+execution. A new tab reads committed rows and does not inherit another
+tab’s predictions.
 See [staging through execution](/handbook/sessions-and-synchronization#know-what-success-means).
 
 ### Read connected progress

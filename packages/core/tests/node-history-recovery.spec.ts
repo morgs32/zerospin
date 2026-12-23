@@ -1470,7 +1470,7 @@ const note = makeModelVersion(
   },
 );
 const draftStorage = Effect.gen(function* () {
-  const fault = { projection: false };
+  const fault = { execution: false };
   const contract = makeAggregateContractRelease(
     defineAggregateContract('record'),
     {
@@ -1478,7 +1478,7 @@ const draftStorage = Effect.gen(function* () {
       payload: {},
       result: Schema.Null,
       program: () =>
-        fault.projection
+        fault.execution
           ? Effect.die(makeZerospinError('node-command-input-missing'))
           : Effect.succeed(null),
     },
@@ -1695,9 +1695,7 @@ describe('Standalone authoritative execution controls', () => {
           reset: true,
         });
         expect(second.boundNodeId).not.toBe(first.boundNodeId);
-        expect(
-          (await second.node.synchronizationProgress()).metadata.pushPaused,
-        ).toBe(true);
+        expect((await second.node.readMetadata()).pushPaused).toBe(true);
       });
     }),
   );
@@ -1710,15 +1708,16 @@ describe('Standalone authoritative execution controls', () => {
     'retains paused originals and executes one manual command without unpausing',
     () =>
       Effect.gen(function* () {
-        const storage = yield* openTestDb({});
-        const db = nodeDb(storage.db.$client);
-        const node = yield* openAggregate(db);
+        const { open } = yield* draftStorage;
+        const runtime = yield* open;
+        const { node } = yield* Effect.promise(() =>
+          runtime.attach(draftRequest),
+        );
+        yield* Effect.promise(() => node.setPushPaused(true));
+        yield* runtime.drainProgram();
         yield* Effect.promise(async () => {
-          await node.initialize(true);
-          await node.initializeBaseline({ ...baseline, aggregateIndex: 0 });
-          await node.setPushPaused(true);
-          await node.accept({ ...aggregateInput, sessionIndex: 1 });
-          await node.accept({ ...aggregateInput, ...secondInput });
+          await node.accept({ ...draftInput, sessionIndex: 1 });
+          await node.accept({ ...draftInput, sessionIndex: 2 });
         });
         const execution = {
           node,
@@ -1942,7 +1941,7 @@ describe('Standalone authoritative execution controls', () => {
   );
 
   it.effect.each([false, true])(
-    'retains a pending original after an authored projection failure (discardUnrestorable=%s)',
+    'reopens paused originals without evaluating authored code (discardUnrestorable=%s)',
     discardUnrestorable =>
       Effect.gen(function* () {
         const { db, open, fault } = yield* draftStorage;
@@ -1957,13 +1956,20 @@ describe('Standalone authoritative execution controls', () => {
           await attachment.node.accept({ ...draftInput, sessionIndex: 1 });
           await first.stop();
           await first.closeStorage();
-          fault.projection = true;
+          fault.execution = true;
           const before = await readStorage(db);
           const notice = vi.fn(async () => {});
           restored.subscribeRecoveryNotices(notice);
-          await expect(
-            restored.attach({ ...draftRequest, discardUnrestorable }),
-          ).rejects.toMatchObject({ code: 'node-optimistic-view-failed' });
+          const reopened = await restored.attach({
+            ...draftRequest,
+            discardUnrestorable,
+          });
+          expect(reopened.boundNodeId).toBe(attachment.boundNodeId);
+          expect(await reopened.node.snapshot()).toMatchObject({
+            pushIndex: 1,
+            outcomeIndex: 0,
+            resources: [baselineResource],
+          });
           expect(notice).not.toHaveBeenCalled();
           expect(await readStorage(db)).toEqual(before);
         });
@@ -2388,7 +2394,7 @@ describe('Standalone authoritative execution controls', () => {
         expect(accept).not.toHaveBeenCalled();
         expect(drain).not.toHaveBeenCalled();
 
-        // 1 — The original reaches AggregateNode before the recovery subscription.
+        // 1 — The original reaches StandaloneAggregateNode before the recovery subscription.
         yield* Effect.promise(() => attachment.node.setPushPaused(true));
         const original = {
           ...createGame,
@@ -2487,9 +2493,7 @@ describe('Standalone authoritative execution controls', () => {
               },
             ],
           });
-          const refused = await attachment.node.snapshot({
-            authoritative: true,
-          });
+          const refused = await attachment.node.snapshot();
           expect(refused.resources).toEqual(executed.resources);
 
           // 3 — The old delivery completes only after the replacement owns the partition.
@@ -2505,10 +2509,7 @@ describe('Standalone authoritative execution controls', () => {
           await expect(api.pushNow()).rejects.toMatchObject({
             code: 'standalone-capability-stale',
           });
-          expect(
-            (await replacement.node.synchronizationProgress()).metadata
-              .pushPaused,
-          ).toBe(true);
+          expect((await replacement.node.readMetadata()).pushPaused).toBe(true);
         });
         accept.mockClear();
         drain.mockClear();

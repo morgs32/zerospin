@@ -10,9 +10,7 @@ import {
   aggregateNodeCommands,
   aggregateNodeMetadata,
 } from '@zerospin/core/AggregateNode/aggregateNodeTables';
-import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { makeInMemorySQLite3 } from '@zerospin/core/drizzle/make/makeInMemorySQLite3/makeInMemorySQLite3';
-import { makeSqliteDrizzle } from '@zerospin/core/drizzle/make/makeSqliteDrizzle';
 import { eq, sql } from 'drizzle-orm';
 
 import {
@@ -40,42 +38,18 @@ makeWorkerConnections(() => {
   const lease = makeNodeNamespaceLease(namespace);
   const generation = crypto.randomUUID();
   const channel = new BroadcastChannel(`standalone-sync-probe:${runId}`);
-  let modelOpens = 0;
-  let graphScans = 0;
   let failRefresh = false;
   let refreshFaults = 0;
-  let readModel: (() => number | undefined) | undefined;
   let storage: Awaited<ReturnType<typeof openWaSqliteNodeStorage>> | undefined;
   const runtime = makeStandaloneWorkerRuntime({
     sessionKey: worker.sessionKey,
     ownership: lease.ready,
     execution: { sessionDefinition: definition },
     openMemory: async () => {
-      modelOpens++;
       const client = await makeInMemorySQLite3();
-      const modelDb = makeSqliteDrizzle(
-        client,
-        makeResourceDbConfig({ models: definition.models }),
-      );
-      readModel = () =>
-        modelDb
-          .select()
-          .from(counterTable)
-          .where(eq(counterTable.id, 'cnt_host'))
-          .get()?.amount;
-      const statements = client.sqlite3.statements;
-      client.sqlite3.statements = (db, query, options) => {
-        if (
-          (/\bfrom ["`]?counter\b/i.test(query) && !/\bwhere\b/i.test(query)) ||
-          /foreign_key_check/i.test(query)
-        ) {
-          graphScans++;
-        }
-        return statements(db, query, options);
-      };
       const step = client.sqlite3.step.bind(client.sqlite3);
       client.sqlite3.step = statement => {
-        // Fail the projection commit after the durable final has advanced.
+        // Fail the committed read refresh after the durable final has advanced.
         if (
           failRefresh &&
           /^(commit|end)\b/i.test(client.sqlite3.sql(statement).trimStart())
@@ -127,9 +101,6 @@ makeWorkerConnections(() => {
       channel.postMessage({
         id: data.id,
         generation,
-        modelOpens,
-        graphScans,
-        modelAmount: readModel?.(),
         refreshFaults,
         reads: contractReads,
         metadata,

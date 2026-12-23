@@ -3,6 +3,7 @@ import { makeMockAggregateSession } from '@zerospin/browser/makeMockAggregateSes
 import { makeMockServiceSession } from '@zerospin/browser/makeMockServiceSession';
 import { makeSessionLifecycle } from '@zerospin/browser/makeSessionLifecycle';
 import { makeSessionLifetime } from '@zerospin/browser/sessionLifecycle/SessionLifetime';
+import { makeCommittedContractReads } from '@zerospin/browser/StandaloneNode/makeCommittedContractReads';
 import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
 import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
 import { aggregateSessionRepoDbConfig } from '@zerospin/core/aggregateSession/aggregateSessionRepoDbConfig';
@@ -33,7 +34,6 @@ import {
 import type { ISqliteDrizzleDb } from '@zerospin/core/drizzle/types';
 import { withSavepoint } from '@zerospin/core/drizzle/withSavepoint';
 import { defineModel } from '@zerospin/core/models/defineModel';
-import { encodeRowAsResource } from '@zerospin/core/models/encodeRowAsResource';
 import { makeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
 import { modelRef } from '@zerospin/core/models/modelRef';
 import { makePredicateDependencies } from '@zerospin/core/models/reads/predicateDependencies';
@@ -46,7 +46,6 @@ import { stageServiceSessionCommandTx } from '@zerospin/core/serviceSession/stag
 import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
 import { makeSessionFailureReporter } from '@zerospin/core/sessionFailure/makeSessionFailureReporter';
 import type { ISessionLifecycleState } from '@zerospin/core/sessionFailure/types';
-import { makeStandaloneModelView } from '@zerospin/core/StandaloneNode/makeStandaloneModelView';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
@@ -381,44 +380,23 @@ const entriesSession = {
   models,
 } as const;
 
-describe('StandaloneNode committed models and pending replay', () => {
-  const removeFolder = makeAggregateContractRelease(
-    defineAggregateContract('removeFolder'),
-    {
-      version: 1,
-      payload: { destination: primitives.text() },
-      operations: {
-        remove: folderV1.operations.delete,
-        move: entryV1.operations.move,
-      },
-      program: Effect.fn('removeFolder')(function* ({ payload, operations }) {
-        yield* operations.remove({ resourceId: 'fld_old' });
-        if (payload.destination === 'new') {
-          yield* operations.move(move);
-        }
-      }),
-    },
-  );
+describe('Standalone committed contract reads', () => {
   const definition = makeAggregateSessionDefinition<ISystem>()({
     ...entriesSession,
-    contracts: { removeFolder },
+    contracts: {},
   });
-  const openView = Effect.acquireRelease(
+  const openReads = Effect.acquireRelease(
     Effect.promise(() =>
-      makeStandaloneModelView({
-        sessionDefinition: definition,
-        openMemory,
-        runSync: Effect.runSyncWith(Context.empty()),
-      }),
+      makeCommittedContractReads({ sessionDefinition: definition, openMemory }),
     ),
-    view => Effect.sync(() => view.close()),
+    reads => Effect.sync(() => reads.close()),
   );
 
   it.effect('rejects suspension during authoritative evaluation', () =>
     Effect.gen(function* () {
-      const view = yield* openView;
+      const reads = yield* openReads;
       const exit = yield* Effect.exit(
-        view.withContractReads(() => Effect.promise(() => Promise.resolve(1))),
+        reads.withContractReads(() => Effect.promise(() => Promise.resolve(1))),
       );
       expect(Exit.findErrorOption(exit)).toMatchObject({
         value: { code: 'program-must-be-synchronous' },
@@ -430,70 +408,16 @@ describe('StandaloneNode committed models and pending replay', () => {
     'preserves row selection across an update and a reload from the same rows',
     () =>
       Effect.gen(function* () {
-        const view = yield* openView;
-        view.rebuild([oldFolder, newFolder], []);
+        const reads = yield* openReads;
+        reads.replace([oldFolder, newFolder]);
         const first = () =>
-          view.withContractReads(db => db.findFirst(folderV1));
+          reads.withContractReads(db => db.findFirst(folderV1));
         const renamed = { ...oldFolder, label: 'Renamed' };
-        view.reconcile([{ upserted: [renamed], deleted: [] }], new Set());
+        reads.apply({ upserted: [renamed], deleted: [] });
         const warm = yield* first();
-        view.rebuild([renamed, newFolder], []);
+        reads.replace([renamed, newFolder]);
         expect(warm).toBeDefined();
         expect(warm?.id).toBe((yield* first())?.id);
-      }),
-  );
-
-  it.effect(
-    'refuses only the original with a missing reference and predicts the following move',
-    () =>
-      Effect.gen(function* () {
-        const view = yield* openView;
-        const entry = yield* encodeRowAsResource(entryV1, originalEntry);
-        const baseline = [oldFolder, newFolder, entry];
-        view.rebuild(baseline, []);
-        const command = {
-          ...member,
-          ...aggregate,
-          sessionId,
-          claims: admitted.claims,
-          id: null,
-          nodeId: 'node_entries',
-          nodeIndex: 1,
-          pushIndex: 1,
-          sessionIndex: 1,
-          kind: 'actor',
-          commandName: 'removeFolder',
-          contractVersion: 1,
-          payload: '{"destination":"new"}',
-          stagingOutcome: {
-            result: null,
-            completedAt: updatedAt.toISOString(),
-          },
-        } as const;
-        const refused = { ...command, payload: '{"destination":"missing"}' };
-        expect(view.append(refused)).toEqual({ upserted: [], deleted: [] });
-        expect(view.snapshot()).toEqual(baseline);
-        view.append({
-          ...command,
-          sessionIndex: 2,
-          pushIndex: 2,
-          nodeIndex: 2,
-        });
-        const prediction = view.snapshot();
-        expect(prediction).toMatchObject([
-          { id: newFolder.id },
-          { id: entry.id, folderId: newFolder.id },
-        ]);
-        const committed = yield* view.withContractReads(db =>
-          db.findFirst(entryV1),
-        );
-        expect(committed?.folderId).toBe(oldFolder.id);
-        expect(view.snapshot()).toEqual(prediction);
-        expect(view.reconcile([], new Set([1]))).toEqual({
-          upserted: [],
-          deleted: [],
-        });
-        expect(view.snapshot()).toEqual(prediction);
       }),
   );
 });

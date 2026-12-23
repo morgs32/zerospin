@@ -114,8 +114,7 @@ export async function makeNativeStandaloneSession(props: {
           sessionDefinition,
           aggregateId,
         });
-        const { node, nodeId, definition, claims, db, withContractReads } =
-          owner;
+        const { node, nodeId, definition, claims } = owner;
         const replica = yield* openPersistentAggregateReplica({
           sessionDefinition,
           storageVersion: 11,
@@ -150,15 +149,10 @@ export async function makeNativeStandaloneSession(props: {
             // 2 — Capture committed rows only. A prediction cannot settle submit().
             yield* drainStandaloneCommands({
               node,
-              sessionDefinition,
-              db,
-              withContractReads,
-              aggregateId,
               expectedNodeId: nodeId,
             });
             const captured = yield* Effect.promise(() =>
               node.snapshot({
-                authoritative: true,
                 pendingCommands: pending,
               }),
             );

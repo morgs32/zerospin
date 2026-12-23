@@ -80,6 +80,7 @@ export const makeAggregateReplicaReceiver = Effect.fn(
     | 'recoveryWarning'
   >;
   current(): boolean;
+  replayRetained?: boolean;
   boundClaims?: Readonly<Record<string, unknown>> | undefined;
   onAuthenticatedClaims?:
     | ((claims: Readonly<Record<string, unknown>>) => void)
@@ -91,6 +92,7 @@ export const makeAggregateReplicaReceiver = Effect.fn(
     execution,
     stagedCommandOutbox,
     current,
+    replayRetained = false,
     boundClaims,
     replica,
     observer,
@@ -259,6 +261,7 @@ export const makeAggregateReplicaReceiver = Effect.fn(
           }
 
           const result = yield* installAggregateNodeView({
+            replayRetained,
             db,
             definition,
             sessionId,

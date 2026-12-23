@@ -7,13 +7,13 @@ import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
 
-import type {
-  AggregateNode,
-  IAggregateNodeSnapshot,
-} from '../AggregateNode/AggregateNode.ts';
+import type { IAggregateNodeSnapshot } from '../AggregateNode/AggregateNode.ts';
 import { hasAggregateNodeCheckpoint } from '../AggregateNode/hasAggregateNodeCheckpoint.ts';
 import type { IAggregateNodeCommand } from '../AggregateNode/types.ts';
-import type { IAggregateSessionDefinition } from '../aggregateSession/types.ts';
+import type {
+  IAggregateExposedCommand,
+  IAggregateSessionDefinition,
+} from '../aggregateSession/types.ts';
 import { applyOperationTx } from '../contracts/applyOperationTx.ts';
 import { decodeAndAdaptPayload } from '../contracts/decodeAndAdaptPayload/decodeAndAdaptPayload.ts';
 import {
@@ -45,7 +45,7 @@ function isNonBusinessCause<E>(cause: Cause.Cause<E>): boolean {
 }
 
 /*
- * Evaluate the original inside AggregateNode.executeNext's transaction.
+ * Evaluate the original inside StandaloneAggregateNode.executeNext's transaction.
  * 1. Resolve the command against the bound Standalone definition.
  * 2. Apply the program under a savepoint and read back affected rows.
  * 3. Undo writes on refusal and classify the error.
@@ -227,5 +227,5 @@ export const executeStandaloneCommand = makeFn(
       ? exit.value.delta
       : { upserted: [], deleted: [] },
     failure,
-  } satisfies Parameters<AggregateNode['receiveCommand']>[0];
+  } satisfies IAggregateExposedCommand;
 });

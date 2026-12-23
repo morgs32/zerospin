@@ -10,15 +10,15 @@ Two tabs can both read the last seat as available. Each tab needs a fast local
 answer, but only one owner can decide which booking succeeds. A connected
 session stages in the tab and sends its command through a persistent Node to
 the addressed Aggregate or Service. A Standalone session gives the shared
-AggregateNode authority to execute. An installed iPhone System can instead
-execute System commands directly on the device.
+`StandaloneAggregateNode` authority to execute. An installed iPhone System
+can execute System commands directly on the device.
 
 | Host                    | Where the caller reads                     | Where execution commits                                  |
 | ----------------------- | ------------------------------------------ | -------------------------------------------------------- |
 | Connected browser       | A transient tab replica                    | AggregateVersionRepo or ServiceVersionRepo               |
-| Standalone browser      | A transient tab replica                    | AggregateNode in the SharedWorker                        |
+| Standalone browser      | A transient tab replica                    | StandaloneAggregateNode in the SharedWorker              |
 | Connected Native        | A persistent Aggregate replica             | AggregateVersionRepo                                     |
-| Standalone Native       | A committed snapshot after local execution | AggregateNode in the app                                 |
+| Standalone Native       | A committed snapshot after local execution | StandaloneAggregateNode in the app                       |
 | Installed iPhone System | The local Aggregate's committed resources  | The installed System's local Aggregate resource database |
 
 ## Open a connected browser session
@@ -171,28 +171,29 @@ the same Aggregate ID. Changing the lock opens a separate partition. Changing
 an incidental claim outside the path leaves the partition intact. Each retained
 original keeps its own invocation claims.
 
-1. The tab stages locally. AggregateNode retains the original under its bound
-   `nodeId`. A paused Node still publishes predictions through the ordered
-   subscription. Installing an allocation lets the tab clear the matching
-   journal entry while execution stays paused.
-2. `drainStandaloneCommands` asks `AggregateNode.executeNext` for the oldest
-   unresolved push. The Node checks the producer and pause state under its
-   SQL gate. Manual execution can advance one command while remaining paused.
-3. For `executeStandaloneCommand`, the in-memory projection temporarily undoes
-   pending predictions so the contract reads committed rows with the original
-   claims. Rolling back that read transaction restores the predictions. A
-   declared refusal rolls back business writes to a savepoint and produces an
-   empty delta. Success or refusal commits the final and checkpoint with the
-   resource changes. A failed transaction leaves the original pending.
-4. After commit, `AggregateNode` applies the final delta to the committed rows
-   and replays the remaining originals once in order. Subscribers install the
-   net changes and their own command evidence, even when no rows changed.
-   If projection refresh fails, `AggregateNode` rebuilds from the durable
-   checkpoint and outstanding originals before resuming delivery.
+1. `stageAggregateSessionCommand` applies the prediction in the calling tab
+   and attempts a localStorage journal write before returning. If the write
+   fails and the tab closes before retention, the edit can be lost.
+2. The tab sends the original asynchronously. In the SharedWorker,
+   `receiveCommandRows` calls `StandaloneAggregateNode.accept`, which assigns
+   one `pushIndex` per original, even on retry. The tab clears the journal
+   entry when it installs the allocation. Only that tab shows the prediction.
+3. `drainStandaloneCommands` calls `StandaloneAggregateNode.executeNext` under
+   the Node’s SQL gate. Manual execution advances one command and keeps pause
+   set. `executeStandaloneCommand` evaluates the oldest pending original with
+   its own claims against committed rows. `makeCommittedContractReads` keeps
+   a synchronous copy because the durable SQLite connection is asynchronous.
+4. The Node commits resource changes, resolution and checkpoint together.
+   A declared refusal rolls back business writes and produces an empty delta.
+   A failed commit leaves the original pending. If updating the read copy fails
+   after commit, the Node rebuilds it before the next execution.
+5. Each tab undoes its predictions, installs the committed delta and matching
+   resolutions, then replays its own unresolved originals in order, including
+   those already retained. Readers see only the result of that transaction.
 
 An explicit `reset()` first withdraws readiness from live replicas. They
 acknowledge before reacquiring their attachments because `makeStandaloneWorkerRuntime`
-serializes calls to `attach` during reset. `AggregateNode.replaceBaseline` reseeds
+serializes calls to `attach` during reset. `StandaloneAggregateNode.reset` reseeds
 the partition, preserves pause and rotates `nodeId`. Each replica compares the
 new attachment's `nodeId` with its installed producer before requesting coverage.
 If reset rolled back, the same producer still owns the pending commands.

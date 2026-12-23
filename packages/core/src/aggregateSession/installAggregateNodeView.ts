@@ -36,6 +36,7 @@ type IProps<
   definition: D;
   sessionId: ISessionId;
   discardPending?: boolean;
+  replayRetained?: boolean;
   replaceCheckpoint?: boolean;
   delivery: IAggregateNodeDelivery;
   installed?: IInstalled | undefined;
@@ -64,7 +65,7 @@ export function installAggregateNodeView<D extends IAggregateSessionDefinition>(
  * 1. Check the Aggregate binding, generation and checkpoint.
  * 2. Match evidence to the original Session commands.
  * 3. Install the AggregateNode view and its progress in the same transaction.
- * 4. Replay uncovered originals and publish only net changes.
+ * 4. Replay local predictions and publish only net changes.
  */
 export function installAggregateNodeView(
   props: IProps,
@@ -78,6 +79,7 @@ export function installAggregateNodeView(
       delivery,
       installed,
       discardPending = false,
+      replayRetained = false,
       replaceCheckpoint = false,
       sessionId,
     } = props;
@@ -159,7 +161,7 @@ export function installAggregateNodeView(
         position: command => command.aggregateIndex,
       });
 
-      // 3 — A covered prediction now belongs to the Node, even when the delta is empty.
+      // 3 — Undo the prior predictions before applying rows and their matching resolutions.
       const previous = yield* applyNodeViewResourcesTx({
         tx,
         models: definition.models,
@@ -206,11 +208,23 @@ export function installAggregateNodeView(
       tx.delete(metadataTable).run();
       tx.insert(metadataTable).values(metadata).run();
 
-      // 4 — Observers see only the committed view after local replay.
+      // 4 — Connected views include retained predictions. Standalone views contain
+      // only committed rows, so retention alone never retires a local prediction.
+      let predictions = uncovered;
+      if (replayRetained) {
+        const resolved = new Set(
+          allocations
+            .filter(entry => entry.resolution !== null)
+            .map(entry => entry.sessionIndex),
+        );
+        predictions = rows.filter(
+          row => row.aggregateIndex === null && !resolved.has(row.sessionIndex),
+        );
+      }
       yield* replayLocalAggregateCommandsTx({
         tx,
         definition,
-        rows: uncovered,
+        rows: predictions,
         sessionId,
         aggregateId: delivery.identity.aggregateId,
         claims: delivery.identity.claims,

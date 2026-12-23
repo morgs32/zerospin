@@ -1,4 +1,4 @@
-import { mapParseError, type IAnyError } from '@zerospin/error';
+import { mapParseError } from '@zerospin/error';
 import { eq, sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import { mapValues } from 'es-toolkit';
@@ -7,7 +7,7 @@ import type { IActorDelta } from '../aggregateSession/types.ts';
 import { makeResourceDbConfig } from '../drizzle/make/makeDbConfig/makeDbConfig.ts';
 import { makeInMemorySQLite3 } from '../drizzle/make/makeInMemorySQLite3/makeInMemorySQLite3.ts';
 import { makeSqliteDrizzle } from '../drizzle/make/makeSqliteDrizzle.ts';
-import { makeTx, rehearseResult } from '../drizzle/make/makeTx.ts';
+import { makeTx } from '../drizzle/make/makeTx.ts';
 import { provisionDb } from '../drizzle/provisionDb/provisionDb.ts';
 import { rowChanges } from '../drizzle/rowChanges.ts';
 import type { ISqliteClient, ITx } from '../drizzle/types.ts';
@@ -59,13 +59,7 @@ export async function makeNodeOptimisticView<
     tx: ITx,
     command: COMMAND,
   ): Effect.Effect<readonly IInverseOperation[] | null, unknown, unknown>;
-}): Promise<
-  INodeOptimisticView<COMMAND> & {
-    rehearseCommitted<A, E, R>(
-      program: (tx: ITx) => Effect.Effect<A, E, R>,
-    ): Effect.Effect<A, E | IAnyError, R>;
-  }
-> {
+}): Promise<INodeOptimisticView<COMMAND>> {
   const { models, runSync, replay, openMemory } = props;
   const client = await (openMemory ?? makeInMemorySQLite3)();
   try {
@@ -113,14 +107,14 @@ export async function makeNodeOptimisticView<
     });
     const undoPredictions = Effect.fn('undoNodePredictions')(function* (props: {
       tx: ITx;
-      capture?: (ref: IRef) => void;
+      capture: (ref: IRef) => void;
     }) {
       const { tx, capture } = props;
       tx.run(sql`PRAGMA defer_foreign_keys = ON`);
       for (const { inverses } of predictions.toReversed()) {
         if (!inverses) continue;
         for (const operation of inverses.toReversed()) {
-          capture?.({
+          capture({
             modelName: operation.modelName,
             id: operation.resourceId,
           });
@@ -162,17 +156,6 @@ export async function makeNodeOptimisticView<
     });
     let closed = false;
     return {
-      // Standalone execution reads committed rows. Rollback restores the predictions
-      // without rerunning contracts or exposing the temporary undo to subscribers.
-      rehearseCommitted(program) {
-        return rehearseResult(
-          db,
-          Effect.fn('rehearseCommitted')(function* (tx: ITx) {
-            yield* undoPredictions({ tx });
-            return yield* program(tx);
-          }),
-        );
-      },
       rebuild(resources, commands) {
         predictions = runSync(rebuild(db, resources, commands));
       },

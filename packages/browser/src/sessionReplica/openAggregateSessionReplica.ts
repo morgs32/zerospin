@@ -50,6 +50,7 @@ export const openAggregateSessionReplica = Effect.fn(
   connection: IAggregateReplicaConnection;
   reportFailure: ISessionFailureReporter;
   signal: AbortSignal;
+  replayRetained?: boolean;
   boundClaims?: Readonly<Record<string, unknown>> | undefined;
   onAuthenticatedClaims?(claims: Readonly<Record<string, unknown>>): void;
   diagnostics?: { startupId: string } | undefined;
@@ -61,6 +62,7 @@ export const openAggregateSessionReplica = Effect.fn(
     connection,
     reportFailure,
     signal,
+    replayRetained = false,
     boundClaims,
     onAuthenticatedClaims,
     diagnostics,
@@ -209,6 +211,7 @@ export const openAggregateSessionReplica = Effect.fn(
       recoveryWarning,
     },
     current,
+    replayRetained,
     boundClaims,
     onAuthenticatedClaims,
   });

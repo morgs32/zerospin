@@ -10,7 +10,7 @@ import type { IAggregateSessionReplayRequirements } from '../sessionExecution/re
 import { aggregateSessionRepoDbConfig } from './aggregateSessionRepoDbConfig.ts';
 import type { IAggregateSessionDefinition, ISessionId } from './types.ts';
 
-/** Replay only this replica's originals not covered by its installed Node view. */
+/** Replay the replica's local predictions in Session order. */
 type IProps<
   D extends IAggregateSessionDefinition = IAggregateSessionDefinition,
 > = {

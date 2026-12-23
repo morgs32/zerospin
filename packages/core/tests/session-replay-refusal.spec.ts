@@ -72,6 +72,92 @@ const replayed = [
 ];
 
 describe('Expected replay refusal preserves pending originals', () => {
+  /*
+   * 1. Retain two local commands behind a peer's deletion and restoration.
+   * 2. Restore the counter without repeating the allocation evidence.
+   */
+  it.effect(
+    'a Standalone tab keeps refused originals and replays both on the next committed delta',
+    () =>
+      Effect.gen(function* () {
+        const { replica, incrementPair, initial, installed, readReplica } =
+          yield* openAggregateOrigin;
+        const input = { ...incrementPair, payload: {} };
+        yield* stageAggregateSessionCommandTx(replica.db, input);
+        yield* stageAggregateSessionCommandTx(replica.db, input);
+        const originals = readReplica().commands;
+        const local = { ...replica, replayRetained: true };
+
+        // 1 — Both partial predictions must roll back, including the first write of each.
+        const pending = yield* installAggregateNodeView({
+          ...local,
+          installed,
+          delivery: {
+            ...initial,
+            resources: [first],
+            metadata: {
+              ...initial.metadata,
+              aggregateIndex: 1,
+              admittedThroughPushIndex: 1,
+              dispositionChainHash: removeSecond.dispositionChainHash,
+            },
+            nodeIndex: 5,
+            pushIndex: 4,
+            outcomeIndex: 1,
+            commandCoverage: originals.map(({ sessionIndex, commandName }) => ({
+              sessionId,
+              sessionIndex,
+              commandName,
+              nodeId: initial.metadata.nodeId,
+              nodeIndex: sessionIndex + 2,
+              pushIndex: sessionIndex + 2,
+              resolution: null,
+            })),
+          },
+        });
+        expect(readReplica().resources).toMatchObject(rolledBack);
+        expect(readReplica().commands).toEqual(
+          originals.map(row => ({
+            ...row,
+            inverseOperations: null,
+            nodeId: initial.metadata.nodeId,
+            nodeIndex: row.sessionIndex + 2,
+            pushIndex: row.sessionIndex + 2,
+          })),
+        );
+
+        // 2 — Both retained originals now replay in Session order, exactly once.
+        yield* installAggregateNodeView({
+          ...local,
+          installed: pending,
+          delivery: {
+            ...initial,
+            ...delta,
+            afterNodeIndex: 5,
+            nodeIndex: 6,
+            pushIndex: 4,
+            outcomeIndex: 2,
+            metadata: {
+              ...initial.metadata,
+              aggregateIndex: 2,
+              admittedThroughPushIndex: 2,
+              dispositionChainHash: restoreSecond.dispositionChainHash,
+            },
+            delta: restoreSecond.delta,
+          },
+        });
+        expect(readReplica().resources).toMatchObject(replayed);
+        const replay = yield* Effect.forEach(readReplica().commands, row =>
+          aggregateSessionRepoDbConfig.tables.commands.decodeRow(row),
+        );
+        expect(replay[0]?.inverseOperations?.[0]).toMatchObject({
+          resourceId: first.id,
+          inverseOperation: '{"attributes":{"amount":10}}',
+        });
+        expect(replay[1]?.inverseOperations).toMatchObject(resumedInverses);
+      }).pipe(withIds),
+  );
+
   // 1. Stage two edits. 2. Remove a counter. 3. Restore it before B reaches the Node.
   it.effect(
     'Aggregate rolls back both partial predictions and replays each once on restoration',

@@ -170,7 +170,9 @@ transaction per delivery.
    its attachments without scanning unrelated rows. A snapshot replaces
    the projection.
 3. Merge allocations and final resolutions, advance the checkpoint and replay
-   only this Session's uncovered originals once in `sessionIndex` order.
+   local originals in `sessionIndex` order. Connected Sessions replay only
+   originals the Node has yet to cover. Standalone tabs replay every unresolved
+   original of their own, including those the Node has already retained.
    Refresh their inverses while preserving the input and `stagingOutcome`.
    A replay refusal leaves the command pending with `null` inverses until
    replay can succeed. A successful replay with no writes has `[]`.
@@ -204,8 +206,13 @@ Pass the stable user ID and credential callback to the connected-user provider. 
 `dispose()` releases the facade. To clear the saved user and revoke every offline resume reference for the origin, call `clearConnectedUser()`.
 
 A standalone session has local claims, a backup path and optional seed
-resources. It executes in its own AggregateNode. Aggregate and Service Agents
-run on backend Nodes. [Inspect an Agent in Studio](/guides/studio#inspect-an-agent)
+resources. Its [StandaloneAggregateNode](/handbook/session-hosts#execute-in-a-standalone-worker)
+executes commands in shared order. For example, if two tabs each increment a
+paused counter from 7, each shows 8. After the first command commits, its tab
+still shows 8 and the other tab replays its increment to show 9. Both show 9
+after the second commit.
+
+Aggregate and Service Agents run on backend Nodes. [Inspect an Agent in Studio](/guides/studio#inspect-an-agent)
 
 During [connected recovery](/handbook/failures-and-recovery#connected-session-recovery),
 the session withdraws readiness until it can install a usable view. A potential

@@ -187,6 +187,7 @@ export function makeStandaloneAggregateSession<
           },
         });
         const replica = yield* openAggregateSessionReplica({
+          replayRetained: true,
           session,
           sessionId,
           execution,
