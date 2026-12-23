@@ -1,512 +1,381 @@
 import { describe, expect, it } from '@effect/vitest';
 import * as sdk from '@zerospin/sdk';
 import { makeSystemHarness } from '@zerospin/sdk/testing';
-import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
-import * as Layer from 'effect/Layer';
 import * as TestClock from 'effect/testing/TestClock';
+import { vi } from 'vitest';
 
 import { cartV1 } from '../src/zerospin/aggregates/user/models/cart/CartV1.ts';
-import { cartItemV1 } from '../src/zerospin/aggregates/user/models/cartItem/CartItemV1.ts';
-import { purchaseV1 } from '../src/zerospin/aggregates/user/models/purchase/PurchaseV1.ts';
 import { userAggregateReleaseV1 } from '../src/zerospin/aggregates/user/userAggregateReleaseV1.ts';
-import { marketplaceServiceReleaseV1 } from '../src/zerospin/services/marketplace/marketplaceServiceReleaseV1.ts';
-import { promotionReservationV1 } from '../src/zerospin/services/promotion/models/promotionReservation/PromotionReservationV1.ts';
-import { promotionServiceReleaseV1 } from '../src/zerospin/services/promotion/promotionServiceReleaseV1.ts';
-import { ShoppingProviders } from '../src/zerospin/ShoppingProviders.ts';
-import { ShoppingProvidersLive } from '../src/zerospin/ShoppingProvidersLive.ts';
+import type { ShoppingProviders } from '../src/zerospin/ShoppingProviders.ts';
 import { system } from '../src/zerospin/system.ts';
 
+import {
+  addToCart,
+  applyPromotion,
+  cartItem,
+  checkout,
+  createProduct,
+  openCheckout,
+  payLayer,
+  positions,
+  product,
+  releasePromotion,
+  removePromotion,
+  reservations,
+  selection,
+  user,
+  userDb,
+} from './shopping.ts';
+
+const catalogPosition = { id: 'cmd_create', pushIndex: 1 } as const;
+const shirt = { ...product, description: 'A cotton T-shirt' };
+const cart = {
+  ...user,
+  query: userDb.findFirst(cartV1, {
+    where: { id: { eq: 'crt_one' } },
+    with: { items: true, checkoutPurchase: true },
+  }),
+};
+const purchase = { ...selection, purchaseId: 'pur_one' } as const;
+const allocation = {
+  id: 'prv_one',
+  purchaseId: 'pur_one',
+  cartId: 'crt_one',
+  aggregateId: 'user_one',
+} as const;
+const paid = {
+  key: 'shopping:user_one:pur_one:payment',
+  state: 'paid',
+  total: 1001,
+  reference: 'payment:one',
+  evidence: 'Payment confirmed',
+} as const;
+
+const charge = { purchaseId: 'pur_one', key: paid.key, total: 1001 };
+const retryKey = 'shopping:user_one:pur_two:payment';
+const wrongKey = 'shopping:user_other:pur_one:payment';
+const checkoutHarness = Effect.gen(function* () {
+  const pay = vi.fn<typeof ShoppingProviders.Service.pay>();
+  const { push, flush, systemApi } = yield* makeSystemHarness({
+    system,
+    layer: () => payLayer(pay),
+  });
+  const read = Effect.all({
+    cart: systemApi.executeAggregateQuery(cart),
+    reservations: systemApi.executeServiceQuery(reservations),
+  });
+  return { push, flush, read, pay };
+});
+
 describe('Promotion checkout', () => {
-  it.effect(
-    'releases a declined reservation without affecting a later checkout',
-    () =>
+  it.effect.each([
+    { grant: applyPromotion, payload: selection },
+    { grant: checkout, payload: { ...selection, purchaseId: 'pur_two' } },
+  ])(
+    '$grant.commandName cannot reuse a declined reservation but a fresh checkout succeeds',
+    ({ grant, payload }) =>
       Effect.gen(function* () {
-        const paymentKeys: string[] = [];
-        const harness = yield* makeSystemHarness({
-          system,
-          layer: () =>
-            Layer.effect(
-              ShoppingProviders,
-              Effect.map(ShoppingProviders, providers => ({
-                ...providers,
-                pay: ({ key, total }: Parameters<typeof providers.pay>[0]) => {
-                  paymentKeys.push(key);
-                  expect(total).toBe(1001);
-                  return Effect.succeed({
-                    key,
-                    total,
-                    state:
-                      key === 'shopping:user_one:pur_one:payment'
-                        ? ('declined' as const)
-                        : ('paid' as const),
-                    reference: `payment:${key}`,
-                    evidence: 'Example payment decision',
-                  });
-                },
-              })),
-            ).pipe(Layer.provide(ShoppingProvidersLive)),
-        });
-        const userDb = sdk.makeQueryDbVersion({
-          models: userAggregateReleaseV1.models,
-        });
-        const promotionDb = sdk.makeQueryDbVersion({
-          models: promotionServiceReleaseV1.models,
-        });
+        const { push, flush, read, pay } = yield* checkoutHarness;
+        pay.mockReturnValueOnce(
+          Effect.succeed({ ...paid, state: 'declined' } as const),
+        );
+        pay.mockReturnValue(
+          Effect.succeed({ ...paid, key: retryKey, reference: 'payment:two' }),
+        );
+        yield* push({ ...createProduct, ...catalogPosition, payload: shirt });
+        yield* push({ ...addToCart, ...positions[1], payload: cartItem });
+        yield* push({ ...applyPromotion, ...positions[2], payload: selection });
+        yield* flush();
+        yield* push({ ...checkout, ...positions[3], payload: purchase });
+        yield* flush();
 
-        yield* harness.push({
-          id: 'cmd_shopping_promotion_checkout_spec_1',
-          contractVersion:
-            marketplaceServiceReleaseV1.contracts.createProduct.version,
-          serviceName: marketplaceServiceReleaseV1.name,
-          serviceVersion: marketplaceServiceReleaseV1.version,
-          kind: 'actor',
-          actorName: 'catalog',
-          actorVersion: 1,
-          claims: { userId: 'user_one' },
-          nodeId: 'node_shopping_promotion_checkout_spec_1',
-          sessionName: 'catalogSession',
-          pushIndex: 1,
-
-          commandName: 'createProduct',
-          payload: {
-            id: 'prd_one',
-            name: 'T-shirt',
-            description: 'A cotton T-shirt',
-            price: 2001,
-          },
-        } as const);
-        yield* harness.push({
-          id: 'cmd_shopping_promotion_checkout_spec_2',
-          contractVersion: userAggregateReleaseV1.contracts.addToCart.version,
-          aggregateName: userAggregateReleaseV1.name,
-          aggregateVersion: userAggregateReleaseV1.version,
-          kind: 'actor',
-          actorName: 'user',
-          actorVersion: 1,
-          claims: { aggregateId: 'user_one', userId: 'user_one' },
-          nodeId: 'node_shopping_promotion_checkout_spec_2',
-          sessionName: 'shopperSession',
-          pushIndex: 1,
-
-          aggregateId: 'user_one',
-          commandName: 'addToCart',
-          payload: {
-            newCartId: 'crt_one',
-            newCartItemId: 'cit_one',
-            product: { id: 'prd_one', name: 'T-shirt', price: 2001 },
-            quantity: 1,
-          },
-        } as const);
-        yield* harness.push({
-          id: 'cmd_shopping_promotion_checkout_spec_3',
-          contractVersion:
-            userAggregateReleaseV1.contracts.applyPromotion.version,
-          aggregateName: userAggregateReleaseV1.name,
-          aggregateVersion: userAggregateReleaseV1.version,
-          kind: 'actor',
-          actorName: 'user',
-          actorVersion: 1,
-          claims: { aggregateId: 'user_one', userId: 'user_one' },
-          nodeId: 'node_shopping_promotion_checkout_spec_3',
-          sessionName: 'shopperSession',
-          pushIndex: 1,
-
-          aggregateId: 'user_one',
-          commandName: 'applyPromotion',
-          payload: { cartId: 'crt_one', reservationId: 'prv_one' },
-        } as const);
-        yield* harness.flush();
-        yield* harness.push({
-          id: 'cmd_shopping_promotion_checkout_spec_4',
-          contractVersion: userAggregateReleaseV1.contracts.checkout.version,
-          aggregateName: userAggregateReleaseV1.name,
-          aggregateVersion: userAggregateReleaseV1.version,
-          kind: 'actor',
-          actorName: 'user',
-          actorVersion: 1,
-          claims: { aggregateId: 'user_one', userId: 'user_one' },
-          nodeId: 'node_shopping_promotion_checkout_spec_4',
-          sessionName: 'shopperSession',
-          pushIndex: 1,
-
-          aggregateId: 'user_one',
-          commandName: 'checkout',
-          payload: {
-            cartId: 'crt_one',
-            purchaseId: 'pur_one',
-            reservationId: 'prv_one',
-          },
-        } as const);
-        yield* harness.flush();
-
-        const declined = yield* harness.systemApi.executeAggregateQuery({
-          aggregateName: userAggregateReleaseV1.name,
-          aggregateVersion: userAggregateReleaseV1.version,
-          aggregateId: 'user_one',
-          query: userDb.findFirst(purchaseV1, {
-            where: { id: { eq: 'pur_one' } },
-          }),
-        });
-        const retainedItems = yield* harness.systemApi.executeAggregateQuery({
-          aggregateName: userAggregateReleaseV1.name,
-          aggregateVersion: userAggregateReleaseV1.version,
-          aggregateId: 'user_one',
-          query: userDb.findMany(cartItemV1),
-        });
-        const released = yield* harness.systemApi.executeServiceQuery({
-          serviceName: promotionServiceReleaseV1.name,
-          serviceVersion: promotionServiceReleaseV1.version,
-          query: promotionDb.findFirst(promotionReservationV1, {
-            where: { id: { eq: 'prv_one' } },
-          }),
-        });
+        const declined = yield* read;
         expect(declined).toMatchObject({
-          paymentState: 'declined',
-          subtotal: 2001,
-          discount: 1000,
-          total: 1001,
+          cart: {
+            checkoutPurchase: {
+              id: 'pur_one',
+              paymentState: 'declined',
+              subtotal: 2001,
+              discount: 1000,
+              total: 1001,
+            },
+            items: [{ id: 'cit_one', quantity: 1 }],
+          },
+          reservations: [
+            { id: 'prv_one', status: 'released', purchaseId: 'pur_one' },
+          ],
         });
-        expect(retainedItems).toMatchObject([{ id: 'cit_one', quantity: 1 }]);
-        expect(released).toMatchObject({
-          status: 'released',
-          purchaseId: 'pur_one',
+        const refused = yield* push({
+          ...grant,
+          ...positions[4],
+          payload,
+        }).pipe(Effect.exit);
+        expect(Exit.findErrorOption(refused)).toMatchObject({
+          value: { code: 'promotion-reservation-claimed' },
+        });
+        yield* flush();
+        expect(yield* read).toEqual(declined);
+        expect(pay).toHaveBeenCalledExactlyOnceWith(charge);
+
+        const fresh = { ...selection, reservationId: 'prv_two' };
+        yield* push({ ...applyPromotion, ...positions[5], payload: fresh });
+        yield* flush();
+        yield* push({
+          ...checkout,
+          ...positions[6],
+          payload: { ...fresh, purchaseId: 'pur_two' },
+        });
+        yield* flush();
+        yield* push({
+          ...releasePromotion,
+          id: 'cmd_late_release',
+          payload: allocation,
         });
 
-        yield* harness.push({
-          id: 'cmd_shopping_promotion_checkout_spec_5',
-          contractVersion:
-            userAggregateReleaseV1.contracts.applyPromotion.version,
-          aggregateName: userAggregateReleaseV1.name,
-          aggregateVersion: userAggregateReleaseV1.version,
-          kind: 'actor',
-          actorName: 'user',
-          actorVersion: 1,
-          claims: { aggregateId: 'user_one', userId: 'user_one' },
-          nodeId: 'node_shopping_promotion_checkout_spec_5',
-          sessionName: 'shopperSession',
-          pushIndex: 1,
-
-          aggregateId: 'user_one',
-          commandName: 'applyPromotion',
-          payload: { cartId: 'crt_one', reservationId: 'prv_two' },
-        } as const);
-        yield* harness.flush();
-        yield* harness.push({
-          id: 'cmd_shopping_promotion_checkout_spec_6',
-          contractVersion: userAggregateReleaseV1.contracts.checkout.version,
-          aggregateName: userAggregateReleaseV1.name,
-          aggregateVersion: userAggregateReleaseV1.version,
-          kind: 'actor',
-          actorName: 'user',
-          actorVersion: 1,
-          claims: { aggregateId: 'user_one', userId: 'user_one' },
-          nodeId: 'node_shopping_promotion_checkout_spec_6',
-          sessionName: 'shopperSession',
-          pushIndex: 1,
-
-          aggregateId: 'user_one',
-          commandName: 'checkout',
-          payload: {
-            cartId: 'crt_one',
-            purchaseId: 'pur_two',
+        const settled = yield* read;
+        expect(settled.cart).toMatchObject({
+          checkoutPurchase: {
+            id: 'pur_two',
+            paymentState: 'paid',
             reservationId: 'prv_two',
+            total: 1001,
           },
-        } as const);
-        yield* harness.flush();
-        yield* harness.push({
-          id: 'cmd_shopping_promotion_checkout_spec_7',
-          contractVersion:
-            promotionServiceReleaseV1.contracts.releasePromotion.version,
-          serviceName: promotionServiceReleaseV1.name,
-          serviceVersion: promotionServiceReleaseV1.version,
-          kind: 'system',
-
-          commandName: 'releasePromotion',
-          payload: {
-            id: 'prv_one',
-            aggregateId: 'user_one',
-            cartId: 'crt_one',
-            purchaseId: 'pur_one',
-          },
-        } as const);
-
-        const paid = yield* harness.systemApi.executeAggregateQuery({
-          aggregateName: userAggregateReleaseV1.name,
-          aggregateVersion: userAggregateReleaseV1.version,
-          aggregateId: 'user_one',
-          query: userDb.findFirst(purchaseV1, {
-            where: { id: { eq: 'pur_two' } },
-          }),
+          promotion: null,
+          items: [],
         });
-        const redeemed = yield* harness.systemApi.executeServiceQuery({
-          serviceName: promotionServiceReleaseV1.name,
-          serviceVersion: promotionServiceReleaseV1.version,
-          query: promotionDb.findFirst(promotionReservationV1, {
-            where: { id: { eq: 'prv_two' } },
-          }),
-        });
-        const cart = yield* harness.systemApi.executeAggregateQuery({
-          aggregateName: userAggregateReleaseV1.name,
-          aggregateVersion: userAggregateReleaseV1.version,
-          aggregateId: 'user_one',
-          query: userDb.findFirst(cartV1, { where: { id: { eq: 'crt_one' } } }),
-        });
-        expect(paid).toMatchObject({
-          paymentState: 'paid',
-          reservationId: 'prv_two',
-          total: 1001,
-        });
-        expect(redeemed).toMatchObject({
+        expect(
+          settled.reservations.find(row => row.id === 'prv_two'),
+        ).toMatchObject({
           status: 'redeemed',
           purchaseId: 'pur_two',
         });
-        expect(cart?.promotion).toBeNull();
-        expect(paymentKeys).toEqual([
-          'shopping:user_one:pur_one:payment',
-          'shopping:user_one:pur_two:payment',
-        ]);
-      }).pipe(Effect.provide(sdk.NanoIdFactory)),
+        expect(pay).toHaveBeenCalledTimes(2);
+        expect(pay).toHaveBeenLastCalledWith({
+          purchaseId: 'pur_two',
+          key: retryKey,
+          total: 1001,
+        });
+      }),
   );
 
-  it.effect(
-    'keeps the committed allocation and cart locked while payment is uncertain',
-    () =>
+  it.effect.each([
+    {
+      name: 'unavailable',
+      result: Effect.fail(
+        sdk.makeZerospinError('payment-provider-unavailable'),
+      ),
+      paymentState: 'needs_reconciliation',
+    },
+    {
+      name: 'wrong key',
+      result: Effect.succeed({ ...paid, key: wrongKey }),
+      paymentState: 'pending',
+    },
+    {
+      name: 'wrong total',
+      result: Effect.succeed({ ...paid, total: 1000 }),
+      paymentState: 'pending',
+    },
+  ])(
+    'holds the cart and commitment past expiry when payment evidence is $name',
+    ({ result, paymentState }) =>
       Effect.gen(function* () {
-        const harness = yield* makeSystemHarness({
-          system,
-          layer: () =>
-            Layer.effect(
-              ShoppingProviders,
-              Effect.map(ShoppingProviders, providers => ({
-                ...providers,
-                pay: () =>
-                  Effect.fail(
-                    sdk.makeZerospinError({
-                      code: 'payment-provider-unavailable',
-                      message: 'Payment outcome unavailable.',
-                    }),
-                  ),
-              })),
-            ).pipe(Layer.provide(ShoppingProvidersLive)),
-        });
-        const userDb = sdk.makeQueryDbVersion({
-          models: userAggregateReleaseV1.models,
-        });
-        const promotionDb = sdk.makeQueryDbVersion({
-          models: promotionServiceReleaseV1.models,
-        });
-
-        yield* harness.push({
-          id: 'cmd_shopping_promotion_checkout_spec_8',
-          contractVersion:
-            marketplaceServiceReleaseV1.contracts.createProduct.version,
-          serviceName: marketplaceServiceReleaseV1.name,
-          serviceVersion: marketplaceServiceReleaseV1.version,
-          kind: 'actor',
-          actorName: 'catalog',
-          actorVersion: 1,
-          claims: { userId: 'user_one' },
-          nodeId: 'node_shopping_promotion_checkout_spec_8',
-          sessionName: 'catalogSession',
-          pushIndex: 1,
-
-          commandName: 'createProduct',
-          payload: {
-            id: 'prd_one',
-            name: 'T-shirt',
-            description: 'A cotton T-shirt',
-            price: 2000,
-          },
-        } as const);
-        yield* harness.push({
-          id: 'cmd_shopping_promotion_checkout_spec_9',
-          contractVersion: userAggregateReleaseV1.contracts.addToCart.version,
-          aggregateName: userAggregateReleaseV1.name,
-          aggregateVersion: userAggregateReleaseV1.version,
-          kind: 'actor',
-          actorName: 'user',
-          actorVersion: 1,
-          claims: { aggregateId: 'user_one', userId: 'user_one' },
-          nodeId: 'node_shopping_promotion_checkout_spec_9',
-          sessionName: 'shopperSession',
-          pushIndex: 1,
-
-          aggregateId: 'user_one',
-          commandName: 'addToCart',
-          payload: {
-            newCartId: 'crt_one',
-            newCartItemId: 'cit_one',
-            product: { id: 'prd_one', name: 'T-shirt', price: 2000 },
-            quantity: 1,
-          },
-        } as const);
-        yield* harness.push({
-          id: 'cmd_shopping_promotion_checkout_spec_10',
-          contractVersion:
-            userAggregateReleaseV1.contracts.applyPromotion.version,
-          aggregateName: userAggregateReleaseV1.name,
-          aggregateVersion: userAggregateReleaseV1.version,
-          kind: 'actor',
-          actorName: 'user',
-          actorVersion: 1,
-          claims: { aggregateId: 'user_one', userId: 'user_one' },
-          nodeId: 'node_shopping_promotion_checkout_spec_10',
-          sessionName: 'shopperSession',
-          pushIndex: 1,
-
-          aggregateId: 'user_one',
-          commandName: 'applyPromotion',
-          payload: { cartId: 'crt_one', reservationId: 'prv_one' },
-        } as const);
-        yield* harness.flush();
-        yield* harness.push({
-          id: 'cmd_shopping_promotion_checkout_spec_11',
-          contractVersion: userAggregateReleaseV1.contracts.checkout.version,
-          aggregateName: userAggregateReleaseV1.name,
-          aggregateVersion: userAggregateReleaseV1.version,
-          kind: 'actor',
-          actorName: 'user',
-          actorVersion: 1,
-          claims: { aggregateId: 'user_one', userId: 'user_one' },
-          nodeId: 'node_shopping_promotion_checkout_spec_11',
-          sessionName: 'shopperSession',
-          pushIndex: 1,
-
-          aggregateId: 'user_one',
-          commandName: 'checkout',
-          payload: {
-            cartId: 'crt_one',
-            purchaseId: 'pur_one',
-            reservationId: 'prv_one',
-          },
-        } as const);
-        yield* harness.flush();
+        const { push, flush, read, pay } = yield* checkoutHarness;
+        pay.mockReturnValue(result);
+        yield* push({ ...createProduct, ...catalogPosition, payload: shirt });
+        yield* push({ ...addToCart, ...positions[1], payload: cartItem });
+        yield* push({ ...applyPromotion, ...positions[2], payload: selection });
+        yield* flush();
+        yield* push({ ...checkout, ...positions[3], payload: purchase });
+        yield* flush();
         yield* TestClock.adjust('10 minutes');
-        yield* harness.flush();
+        yield* flush();
 
-        const removal = {
-          id: 'cmd_shopping_promotion_checkout_spec_12',
-          contractVersion:
-            userAggregateReleaseV1.contracts.removePromotion.version,
-          aggregateName: userAggregateReleaseV1.name,
-          aggregateVersion: userAggregateReleaseV1.version,
-          kind: 'actor',
-          actorName: 'user',
-          actorVersion: 1,
-          claims: { aggregateId: 'user_one', userId: 'user_one' },
-          nodeId: 'node_shopping_promotion_checkout_spec_12',
-          sessionName: 'shopperSession',
-          pushIndex: 1,
-
-          aggregateId: 'user_one',
-          commandName: 'removePromotion',
-          payload: { cartId: 'crt_one' },
-        } as const;
-        const removalExit = yield* Effect.exit(harness.push(removal));
-        if (!Exit.isFailure(removalExit)) {
-          expect.fail(
-            'Expected uncertain payment to prevent promotion removal',
-          );
-        }
-        expect(Cause.squash(removalExit.cause)).toMatchObject({
-          code: 'promotion-payment-unsettled',
-        });
-
-        const wrongRelease = {
-          id: 'cmd_shopping_promotion_checkout_spec_13',
-          contractVersion:
-            promotionServiceReleaseV1.contracts.releasePromotion.version,
-          serviceName: promotionServiceReleaseV1.name,
-          serviceVersion: promotionServiceReleaseV1.version,
-          kind: 'system',
-
-          commandName: 'releasePromotion',
-          payload: {
-            id: 'prv_one',
-            aggregateId: 'user_one',
-            cartId: 'crt_one',
-            purchaseId: 'pur_other',
+        const locked = yield* read;
+        expect(locked).toMatchObject({
+          cart: {
+            checkoutPurchase: {
+              id: 'pur_one',
+              paymentState,
+              paymentReference: null,
+            },
+            promotion: { action: 'apply', reservationId: 'prv_one' },
+            items: [{ id: 'cit_one', quantity: 1 }],
           },
-        } as const;
-        const releaseExit = yield* Effect.exit(harness.push(wrongRelease));
-        if (!Exit.isFailure(releaseExit)) {
-          expect.fail(
-            'Expected another Purchase to be unable to release the allocation',
-          );
-        }
-        expect(Cause.squash(releaseExit.cause)).toMatchObject({
-          code: 'promotion-conflict',
+          reservations: [
+            { id: 'prv_one', status: 'committed', purchaseId: 'pur_one' },
+          ],
         });
-
-        const purchase = yield* harness.systemApi.executeAggregateQuery({
-          aggregateName: userAggregateReleaseV1.name,
-          aggregateVersion: userAggregateReleaseV1.version,
-          aggregateId: 'user_one',
-          query: userDb.findFirst(purchaseV1, {
-            where: { id: { eq: 'pur_one' } },
-          }),
+        const removal = yield* push({
+          ...removePromotion,
+          ...positions[4],
+          payload: { cartId: 'crt_one' },
+        }).pipe(Effect.exit);
+        expect(Exit.findErrorOption(removal)).toMatchObject({
+          value: { code: 'promotion-payment-unsettled' },
         });
-        const items = yield* harness.systemApi.executeAggregateQuery({
-          aggregateName: userAggregateReleaseV1.name,
-          aggregateVersion: userAggregateReleaseV1.version,
-          aggregateId: 'user_one',
-          query: userDb.findMany(cartItemV1),
-        });
-        const reservation = yield* harness.systemApi.executeServiceQuery({
-          serviceName: promotionServiceReleaseV1.name,
-          serviceVersion: promotionServiceReleaseV1.version,
-          query: promotionDb.findFirst(promotionReservationV1, {
-            where: { id: { eq: 'prv_one' } },
-          }),
-        });
-        expect(purchase).toMatchObject({
-          paymentState: 'needs_reconciliation',
-          paymentReference: null,
-        });
-        expect(items).toMatchObject([{ id: 'cit_one', quantity: 1 }]);
-        expect(reservation).toMatchObject({
-          status: 'committed',
-          purchaseId: 'pur_one',
-        });
-      }).pipe(Effect.provide(sdk.NanoIdFactory)),
+        yield* flush();
+        expect(yield* read).toEqual(locked);
+        expect(pay).toHaveBeenCalledExactlyOnceWith(charge);
+      }),
   );
 
-  it.effect(
-    'refuses a commitment decision for another Purchase or reservation',
-    () =>
+  const {
+    applyPurchaseQuote,
+    applyPromotionCommitment,
+    applyPaymentObservation,
+  } = userAggregateReleaseV1.contracts;
+  it.effect.each([
+    { field: 'purchaseId', change: { purchaseId: 'pur_other' } },
+    { field: 'reservationId', change: { reservationId: 'prv_other' } },
+    { field: 'status', change: { status: 'redeemed' } },
+  ] as const)(
+    'refuses a commitment decision with different $field',
+    ({ change }) =>
       Effect.gen(function* () {
-        const { applyPurchaseQuote } = userAggregateReleaseV1.contracts;
-        const payload = {
-          id: 'prv_one',
-          purchaseId: 'pur_one',
-          cartId: 'crt_one',
-          aggregateId: 'user_one',
-        } as const;
-        const operation =
+        const { onSuccess } =
           yield* applyPurchaseQuote.operations.commitPromotion.make({
-            payload,
+            payload: allocation,
           });
-        const { onSuccess } = operation;
-        if (onSuccess === undefined)
-          expect.fail('Expected a commitment continuation');
-        for (const decision of [
-          { purchaseId: 'pur_other', reservationId: 'prv_one' },
-          { purchaseId: 'pur_one', reservationId: 'prv_other' },
-        ]) {
-          const continuation = yield* onSuccess.payload({
-            payload,
-            success: { ...decision, status: 'committed', expiresAt: 600000 },
-          });
-          expect(continuation).toEqual({
-            purchaseId: 'pur_one',
+        if (!onSuccess) expect.fail('Expected a commitment continuation');
+        const continuation = yield* onSuccess.payload({
+          payload: allocation,
+          success: {
             reservationId: 'prv_one',
-            cartId: 'crt_one',
-            aggregateId: 'user_one',
-            committed: false,
-          });
+            purchaseId: 'pur_one',
+            status: 'committed',
+            expiresAt: 600000,
+            ...change,
+          },
+        });
+        expect(continuation).toEqual({
+          ...purchase,
+          aggregateId: 'user_one',
+          committed: false,
+        });
+      }),
+  );
+
+  const origin = { ...user, kind: 'system', contractVersion: 1 } as const;
+  const committed = { ...purchase, aggregateId: 'user_one', committed: true };
+  const release = [
+    {
+      operationName: 'update',
+      resourceId: 'pur_one',
+      body: { attributes: { paymentState: 'refused' } },
+    },
+    {
+      operationName: 'command',
+      contract: { commandName: 'releasePromotion' },
+      payload: allocation,
+    },
+  ];
+  it.effect.each([
+    { name: 'foreign aggregate', payload: { aggregateId: 'user_other' } },
+    { name: 'foreign cart', payload: { cartId: 'crt_other' } },
+    { name: 'foreign purchase', payload: { purchaseId: 'pur_other' } },
+    { name: 'foreign reservation', payload: { reservationId: 'prv_other' } },
+    {
+      name: 'superseded checkout',
+      cart: { checkoutPurchaseId: null },
+      ops: release,
+    },
+    {
+      name: 'new selection',
+      cart: { reservationId: 'prv_other' },
+      ops: release,
+    },
+    { name: 'removal', cart: { action: 'remove' }, ops: release },
+  ] as const)('skips payment after $name', row =>
+    Effect.gen(function* () {
+      const { cart, payload, ops } = { cart: {}, payload: {}, ops: [], ...row };
+      const { readDb } = yield* openCheckout({ subtotal: 2001, ...cart });
+      const { operations } = yield* applyPromotionCommitment.evaluate({
+        command: {
+          ...origin,
+          id: 'cmd_commit',
+          commandName: 'applyPromotionCommitment',
+          payload: { ...committed, ...payload },
+        },
+        db: readDb,
+        claims: null,
+      });
+      expect(operations).toMatchObject(ops);
+    }),
+  );
+
+  const observation = {
+    ...paid,
+    ...charge,
+    providerKey: paid.key,
+    providerTotal: 1001,
+  };
+  it.effect.each([
+    { name: 'superseded checkout', change: { checkoutPurchaseId: null } },
+    { name: 'settled purchase', change: { paymentState: 'paid' } },
+    { name: 'request key', evidence: { key: wrongKey, providerKey: wrongKey } },
+    { name: 'request total', evidence: { total: 1000, providerTotal: 1000 } },
+    { name: 'provider key', evidence: { providerKey: wrongKey } },
+    { name: 'provider total', evidence: { providerTotal: 1000 } },
+    { name: 'missing cart line', hasCartLine: false },
+    { name: 'line ID', line: { id: 'pit_other' } },
+    { name: 'Product', line: { productId: 'prd_other' } },
+    { name: 'quantity', line: { quantity: 2 } },
+  ] as const)(
+    'refuses stale payment evidence for $name without settling or redeeming',
+    row =>
+      Effect.gen(function* () {
+        const setup = {
+          change: {},
+          evidence: {},
+          line: {},
+          hasCartLine: true,
+          ...row,
+        };
+        const { db, config, readDb } = yield* openCheckout({
+          subtotal: 2001,
+          total: 1001,
+          paymentState: 'pending',
+          ...setup.change,
+        });
+        const item = {
+          productId: product.id,
+          name: product.name,
+          price: product.price,
+          quantity: 1,
+          createdAt: new Date(0),
+          updatedAt: new Date(0),
+        } as const;
+        if (setup.hasCartLine) {
+          db.insert(config.schema.cartItem)
+            .values({ ...item, id: 'cit_one', cartId: 'crt_one' })
+            .run();
         }
+        db.insert(config.schema.purchaseItem)
+          .values({
+            ...item,
+            id: 'pit_one_one',
+            purchaseId: 'pur_one',
+            ...setup.line,
+          })
+          .run();
+        const failure = yield* Effect.exit(
+          applyPaymentObservation.evaluate({
+            command: {
+              ...origin,
+              id: 'cmd_payment',
+              commandName: 'applyPaymentObservation',
+              payload: { ...observation, ...setup.evidence },
+            },
+            db: readDb,
+            claims: null,
+          }),
+        );
+        expect(Exit.findErrorOption(failure)).toMatchObject({
+          value: { code: 'stale-provider-observation' },
+        });
       }),
   );
 });
