@@ -834,122 +834,164 @@ testWithSeparateAgentWorker(
   20000,
 );
 
-it('halts the installation at a rejected push and preserves all work until replacement', async () => {
-  for (const reservationId of ['arv_1', 'arv_2', 'arv_3']) {
-    const expiresAt =
-      reservationId === 'arv_3' ? now + 3000 : reservation.expiresAt;
-    await source().executeDirectSystemCommand({
-      command: {
-        ...change,
-        payload: JSON.stringify({ ...reservation, reservationId, expiresAt }),
-      },
+// 1. Halt a frozen delivery. 2. Check isolation. 3. Recover removal. 4. Install V2.
+it.each(['replacement', 'removal and reinstallation'] as const)(
+  'preserves halted Service work until %s',
+  async transition => {
+    // 1 — Leave two frozen commands and one future deadline.
+
+    for (const reservationId of ['arv_1', 'arv_2', 'arv_3']) {
+      const expiresAt =
+        reservationId === 'arv_3' ? now + 3000 : reservation.expiresAt;
+      await source().executeDirectSystemCommand({
+        command: {
+          ...change,
+          payload: JSON.stringify({ ...reservation, reservationId, expiresAt }),
+        },
+      });
+    }
+    await expect.poll(ownerTip).toBe(3);
+    const repo = agentRepo();
+    expect((await repo.initialize()).result).toEqual(ready);
+    await env.BUCKET.put(admissionFault, 'before');
+    vi.mocked(Date.now).mockReturnValue(now + 2000);
+    await expect(runDurableObjectAlarm(repo)).rejects.toThrow(
+      'admission unavailable',
+    );
+    // Submit a frozen command whose contract version is outside the installed grant.
+    await runInDurableObject(repo, ({ db }) =>
+      db.run(
+        sql`UPDATE commandDeliveryOutbox SET contractVersion = 99 WHERE pushIndex = 1`,
+      ),
+    );
+    const frozen = await state();
+    expect(frozen.pending).toMatchObject([{ pushIndex: 1 }, { pushIndex: 2 }]);
+    expect(frozen.occurrences).toMatchObject([{ resourceId: 'arv_3' }]);
+    await clearRootInputs('admission');
+    await env.BUCKET.delete(admissionFault);
+    const log = vi.spyOn(console, 'error');
+    expect(await runDurableObjectAlarm(repo)).toBe(true);
+    const diagnostic = {
+      ...agentKey(),
+      commandName: expiry.commandName,
+      resourceId: 'arv_1',
+      pushIndex: 1,
+      code: invalidGrant,
+      message: expect.any(String),
+    };
+    expect(log).toHaveBeenCalledWith(
+      '[zerospin] Agent admission stopped',
+      diagnostic,
+    );
+    const halted = await state();
+    expect(JSON.parse(halted.initialization!.admissionFailure!)).toEqual(
+      diagnostic,
+    );
+    expect(halted.initialization).toMatchObject({
+      retirementPending: true,
+      inputFailure: null,
     });
-  }
-  await expect.poll(ownerTip).toBe(3);
-  const repo = agentRepo();
-  expect((await repo.initialize()).result).toEqual(ready);
-  await env.BUCKET.put(admissionFault, 'before');
-  vi.mocked(Date.now).mockReturnValue(now + 2000);
-  await expect(runDurableObjectAlarm(repo)).rejects.toThrow(
-    'admission unavailable',
-  );
-  // Submit a frozen command whose contract version is outside the installed grant.
-  await runInDurableObject(repo, ({ db }) =>
-    db.run(
-      sql`UPDATE commandDeliveryOutbox SET contractVersion = 99 WHERE pushIndex = 1`,
-    ),
-  );
-  const frozen = await state();
-  expect(frozen.pending).toMatchObject([{ pushIndex: 1 }, { pushIndex: 2 }]);
-  expect(frozen.occurrences).toMatchObject([{ resourceId: 'arv_3' }]);
-  await clearRootInputs('admission');
-  await env.BUCKET.delete(admissionFault);
-  const log = vi.spyOn(console, 'error');
-  expect(await runDurableObjectAlarm(repo)).toBe(true);
-  const diagnostic = {
-    ...agentKey(),
-    commandName: expiry.commandName,
-    resourceId: 'arv_1',
-    pushIndex: 1,
-    code: invalidGrant,
-    message: expect.any(String),
-  };
-  expect(log).toHaveBeenCalledWith(
-    '[zerospin] Agent admission stopped',
-    diagnostic,
-  );
-  const halted = await state();
-  expect(JSON.parse(halted.initialization!.admissionFailure!)).toEqual(
-    diagnostic,
-  );
-  expect(halted.initialization).toMatchObject({
-    retirementPending: true,
-    inputFailure: null,
-  });
-  expect(await commandAt(4)).toBeNull();
-  await evictDurableObject(repo);
-  vi.mocked(Date.now).mockReturnValue(now + 4000);
-  expect(
-    (
-      await repo.initialize({
-        expectedBinding: { serviceVersion: 1, agentVersion: 1 },
-        importAttempt: 1,
-      })
-    ).result,
-  ).toEqual(ready);
-  expect(await runDurableObjectAlarm(repo)).toBe(true);
-  await expect.poll(acknowledgedIndex).toBeUndefined();
-  await expect.poll(state).toEqual({
-    ...halted,
-    initialization: { ...halted.initialization, retirementPending: false },
-  });
-  {
-    using receiver = await repo.agentFanoutSubscriber(ownerKey, 1);
+    expect(await commandAt(4)).toBeNull();
+    await evictDurableObject(repo);
+    vi.mocked(Date.now).mockReturnValue(now + 4000);
     expect(
-      (await receiver.receive({ rows: [], lastIndex: 3 })).result,
-    ).toMatchObject({
-      _tag: 'Failure',
-      failure: { code: 'agent-input-stopped' },
+      (
+        await repo.initialize({
+          expectedBinding: { serviceVersion: 1, agentVersion: 1 },
+          importAttempt: 1,
+        })
+      ).result,
+    ).toEqual(ready);
+    expect(await runDurableObjectAlarm(repo)).toBe(true);
+    await expect.poll(acknowledgedIndex).toBeUndefined();
+    await expect.poll(state).toEqual({
+      ...halted,
+      initialization: { ...halted.initialization, retirementPending: false },
     });
-  }
-  await repo.onAlarm();
-  expect(await readRootInputs<IAdmission>('admission')).toMatchObject([
-    { pushIndex: 1 },
-  ]);
-  expect(await state()).toMatchObject({
-    producer: 2,
-    pending: frozen.pending,
-    occurrences: frozen.occurrences,
-    modelRows: frozen.modelRows,
-  });
-  const sibling = 'additional-expiry';
-  Reflect.set(agents, sibling, { ...agent, agentName: sibling });
-  expect(
-    (await fixture().acceptFixtureSystemSpec(makeSystemSpec({ system })))
-      .result,
-  ).toMatchObject(success);
-  expect((await systemRepo().initialize()).result).toMatchObject(initialized);
-  await agentRepo(sibling).onAlarm();
-  await expect.poll(ownerTip).toBe(6);
-  expect(await commandAt(4)).toMatchObject({
-    agentName: sibling,
-    pushIndex: 1,
-  });
-  expect((await state()).pending).toEqual(frozen.pending);
-  Reflect.set(agents, expiry.agentName, serviceExpiryV2);
-  expect(
-    (await fixture().acceptFixtureSystemSpec(makeSystemSpec({ system })))
-      .result,
-  ).toMatchObject(success);
-  await evictDurableObject(repo);
-  expect((await systemRepo().initialize()).result).toMatchObject(initialized);
-  await repo.onAlarm();
-  expect(await commandAt(7)).toMatchObject({ agentVersion: 2, pushIndex: 1 });
-  expect(await state()).toMatchObject({
-    initialization: { admissionFailure: null },
-    pending: [],
-  });
-}, 20000);
+    {
+      using receiver = await repo.agentFanoutSubscriber(ownerKey, 1);
+      expect(
+        (await receiver.receive({ rows: [], lastIndex: 3 })).result,
+      ).toMatchObject({
+        _tag: 'Failure',
+        failure: { code: 'agent-input-stopped' },
+      });
+    }
+    await repo.onAlarm();
+    expect(await readRootInputs<IAdmission>('admission')).toMatchObject([
+      { pushIndex: 1 },
+    ]);
+    expect(await state()).toMatchObject({
+      producer: 2,
+      pending: frozen.pending,
+      occurrences: frozen.occurrences,
+      modelRows: frozen.modelRows,
+    });
+    // 2 — A sibling can activate without changing the halted outbox.
+    const sibling = 'additional-expiry';
+    Reflect.set(agents, sibling, { ...agent, agentName: sibling });
+    expect(
+      (await fixture().acceptFixtureSystemSpec(makeSystemSpec({ system })))
+        .result,
+    ).toMatchObject(success);
+    expect((await systemRepo().initialize()).result).toMatchObject(initialized);
+    await agentRepo(sibling).onAlarm();
+    await expect.poll(ownerTip).toBe(6);
+    expect(await commandAt(4)).toMatchObject({
+      agentName: sibling,
+      pushIndex: 1,
+    });
+    expect((await state()).pending).toEqual(frozen.pending);
+
+    // 3 — Interrupt cleanup before commit. Only SystemRepo drives recovery.
+    if (transition === 'removal and reinstallation') {
+      await env.BUCKET.put('agent-test/manual-catalog-alarms', '');
+      Reflect.deleteProperty(agents, expiry.agentName);
+      expect(
+        (await fixture().acceptFixtureSystemSpec(makeSystemSpec({ system })))
+          .result,
+      ).toMatchObject(success);
+      vi.spyOn(ServiceAgentRepo.prototype, 'initialize').mockRejectedValueOnce(
+        new Error('cleanup unavailable'),
+      );
+      await expect(Promise.resolve(systemRepo().initialize())).rejects.toThrow(
+        'cleanup unavailable',
+      );
+      expect((await state()).pending).toEqual(frozen.pending);
+      await evictDurableObject(fixture());
+      await fixture().onAlarm();
+      await expect.poll(state).toMatchObject({
+        initialization: {
+          status: 'stopped',
+          admissionFailure: null,
+          inputFailure: null,
+          materializedTables: '[]',
+        },
+        producer: 0,
+        head: undefined,
+        modelRows: [],
+        pending: [],
+        occurrences: [],
+      });
+    }
+
+    // 4 — The successor starts its own producer sequence.
+    Reflect.set(agents, expiry.agentName, serviceExpiryV2);
+    expect(
+      (await fixture().acceptFixtureSystemSpec(makeSystemSpec({ system })))
+        .result,
+    ).toMatchObject(success);
+    await evictDurableObject(repo);
+    expect((await systemRepo().initialize()).result).toMatchObject(initialized);
+    await repo.onAlarm();
+    expect(await commandAt(7)).toMatchObject({ agentVersion: 2, pushIndex: 1 });
+    expect(await state()).toMatchObject({
+      initialization: { admissionFailure: null },
+      pending: [],
+    });
+  },
+  20000,
+);
 
 it('rearms an identical deadline behind a frozen delivery in producer order', async () => {
   await source().executeDirectSystemCommand({
@@ -1198,12 +1240,26 @@ const outcome = {
 const decodeEvaluated = Schema.decodeUnknownSync(
   Schema.toType(EvaluatedServiceCommandSchema),
 );
+// 1. Lose V1 retirement. 2. Freeze V2 delivery. 3. Retry stale calls. 4. Replay V1 output.
 it('keeps the replacement delivery frozen when the predecessor’s evaluation arrives twice', async () => {
   await source().executeDirectSystemCommand({
     command: { ...change, payload: createPayload },
   });
   await expect.poll(ownerTip).toBe(1);
   expect((await agentRepo().initialize()).result).toEqual(ready);
+  // 1 — Reinstall while the catalog still owes V1 a retirement acknowledgement.
+  await env.BUCKET.put('agent-test/manual-catalog-alarms', '');
+  await env.BUCKET.put(rootControl + 'lose-retirement-reply', '');
+  Reflect.deleteProperty(agents, expiry.agentName);
+  expect(
+    (await fixture().acceptFixtureSystemSpec(makeSystemSpec({ system })))
+      .result,
+  ).toMatchObject(success);
+  await expect(Promise.resolve(systemRepo().initialize())).rejects.toThrow(
+    'lost retirement acknowledgement',
+  );
+
+  // 2 — The successor reuses the address and starts a fresh producer.
   Reflect.set(agents, 'service-expiry', serviceExpiryV2);
   const accepted = await fixture().acceptFixtureSystemSpec(
     makeSystemSpec({ system }),
@@ -1224,6 +1280,63 @@ it('keeps the replacement delivery frozen when the predecessor’s evaluation ar
   if (frozen.head === undefined) {
     expect.fail('Missing replacement materialization head');
   }
+  // 3 — Delayed calls cannot affect the new installation.
+  const stale = { agentName: expiry.agentName, agentVersion: 1 };
+  const pendingDeployment = {
+    _tag: 'Failure',
+    failure: { code: 'agent-node-deployment-pending' },
+  };
+  expect(
+    (
+      await agentRepo().initialize({
+        expectedBinding: { serviceVersion: 1, agentVersion: 1 },
+        importAttempt: 1,
+      })
+    ).result,
+  ).toMatchObject(pendingDeployment);
+  expect(
+    (
+      await agentRepo().initialize({
+        expectedBinding: null,
+        removedAgentVersion: 1,
+      })
+    ).result,
+  ).toMatchObject(pendingDeployment);
+  expect((await source().activateAgentVersion(stale)).result).toMatchObject(
+    staleProducer,
+  );
+  const history = await ownerHistory();
+  await fixture().onAlarm();
+  await expect
+    .poll(
+      async () =>
+        (
+          await systemRepo().getRepoTableRows({
+            tableName: 'pendingServiceAgentRetirements',
+          })
+        ).result,
+    )
+    .toMatchObject({ success: { rows: [] } });
+  expect((await history.retireAgentSubscription(stale)).result).toMatchObject(
+    success,
+  );
+  expect(
+    (
+      await history.enrollAgentFromImportedCheckpoint({
+        ...stale,
+        checkpoint: {
+          caughtUpThrough: 0,
+          dispositionChainHash: genesisDispositionChainHash(),
+        },
+      })
+    ).result,
+  ).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'fanout-subscriber-unavailable' },
+  });
+  expect(await acknowledgedIndex()).toBe(1);
+  expect(await state()).toEqual(frozen);
+
   const serviceIndex = frozen.head.serviceIndex + 1;
   const id = 'cmd_agent-reservations_01925cc0-0000-7000-8000-000000000001';
   const dispositionChainHash = advanceDispositionChainHash({
@@ -1232,7 +1345,7 @@ it('keeps the replacement delivery frozen when the predecessor’s evaluation ar
     commandId: id,
     outcome,
   });
-  // V1 and V2 both used pushIndex 1. Only the V2 admission reply can clear this delivery.
+  // 4 — V1 and V2 both used pushIndex 1. Only the V2 admission reply can clear this delivery.
   const command = decodeEvaluated({
     ...expiry,
     id,
@@ -2119,14 +2232,6 @@ it.each(['replace', 'reinstall'] as const)(
           .result,
       ).toMatchObject(success);
       expect((await catalog.initialize()).result).toMatchObject(success);
-      expect(
-        (
-          await agentRepo().initialize({
-            expectedBinding: null,
-            removedAgentVersion: 1,
-          })
-        ).result,
-      ).toMatchObject(success);
       expect((await state()).initialization).toMatchObject({
         status: 'stopped',
       });
@@ -2309,12 +2414,13 @@ it('resumes the frozen delivery after redeploy without rearming its consumed wak
   });
 }, 20000);
 
+// 1. Interrupt delivery. 2. Change selection. 3. Recover retirement. 4. Check V2 isolation.
 it.each([
   {
     transition: 'replace',
     fault: 'before',
     tip: 2,
-    binding: { serviceVersion: 1, agentVersion: 2 },
+    binding: { serviceVersion: 2, agentVersion: 2 },
     secondCommandKind: 'system',
   },
   {
@@ -2328,11 +2434,13 @@ it.each([
   '$transition abandons the old installation and fences delayed admissions',
   async ({ fault, tip, binding, secondCommandKind }) => {
     const removed = binding === null;
+    await env.BUCKET.put('agent-test/manual-catalog-alarms', '');
     await source().executeDirectSystemCommand({
       command: { ...change, payload: createPayload },
     });
     await expect.poll(ownerTip).toBe(1);
     expect((await agentRepo().initialize()).result).toEqual(ready);
+    // 1 — Retain the original push.
     await env.BUCKET.put(admissionFault, fault);
     vi.mocked(Date.now).mockReturnValue(now + 1000);
     await expect(Promise.resolve(agentRepo().onAlarm())).rejects.toThrow(
@@ -2355,8 +2463,13 @@ it.each([
     });
     await expect.poll(ownerTip).toBe(tip);
     await clearRootInputs('admission');
-    if (removed) Reflect.deleteProperty(agents, 'service-expiry');
-    else Reflect.set(agents, 'service-expiry', serviceExpiryV2);
+    // 2 — Switch the owner binding or remove the Agent.
+    // 3 — Check local cleanup or failed replacement before another import.
+    if (removed) {
+      Reflect.deleteProperty(agents, 'service-expiry');
+    } else {
+      Reflect.set(agents, 'service-expiry', { ...serviceExpiryV2, ...binding });
+    }
 
     expect(
       (await agentRepo().initialize({ expectedBinding: binding })).result,
@@ -2386,14 +2499,6 @@ it.each([
       expect(
         (await source().admitFromServiceAgentNode(old)).result,
       ).toMatchObject(staleProducer);
-      expect(
-        (
-          await agentRepo().initialize({
-            expectedBinding: null,
-            removedAgentVersion: 1,
-          })
-        ).result._tag,
-      ).toBe('Success');
       await clearRootInputs('admission');
       expect(await state()).toMatchObject({
         pending: [],
@@ -2417,12 +2522,54 @@ it.each([
       const { initialization: failed, pending } = await state();
       expect(failed?.status).toBe('initializationFailed');
       expect(pending).toEqual([]);
+      // Retire the V1 owner's cursor even while the V2 import is paused.
+      await env.BUCKET.put('agent-test/lose-retirement', '');
+      await fixture().onAlarm();
+      await expect
+        .poll(async () => (await env.BUCKET.get('agent-test/retired'))?.json())
+        .toEqual({ ...ownerKey, agentName: expiry.agentName, agentVersion: 1 });
+      await evictDurableObject(fixture());
+      await env.BUCKET.delete('agent-test/lose-retirement');
+      await fixture().onAlarm();
+      await expect
+        .poll(
+          async () =>
+            (
+              await systemRepo().getRepoTableRows({
+                tableName: 'pendingServiceAgentRetirements',
+              })
+            ).result,
+        )
+        .toMatchObject({ success: { rows: [] } });
+      const staleEnrollment = await (
+        await ownerHistory()
+      ).enrollAgentFromImportedCheckpoint({
+        agentName: expiry.agentName,
+        agentVersion: 1,
+        checkpoint: {
+          caughtUpThrough: 0,
+          dispositionChainHash: genesisDispositionChainHash(),
+        },
+      });
+      expect(staleEnrollment.result).toMatchObject({
+        _tag: 'Failure',
+        failure: { code: 'fanout-subscriber-unavailable' },
+      });
+      expect((await state()).initialization).toEqual(failed);
       expect(await readRootInputs<IAdmission>('admission')).toEqual([]);
+      expect(
+        (await source().admitFromServiceAgentNode(old)).result,
+      ).toMatchObject({
+        success: { agentVersion: 1, acknowledgedPushIndex: 1 },
+      });
+      expect(await readRootInputs<IAdmission>('admission')).toEqual([old]);
+      await clearRootInputs('admission');
       schedule.failAt = null;
       await evictDurableObject(agentRepo());
       await agentRepo().onAlarm();
       expect((await state()).initialization).toEqual(failed);
     }
+    // 4 — Reinstall and fence late V1 admissions.
     await evictDurableObject(agentRepo());
     expect((await systemRepo().initialize()).result).toEqual(initialized);
     expect((await state()).initialization).toMatchObject({
@@ -2474,10 +2621,12 @@ it.each([
   20000,
 );
 
+// 1. Pause enrollment. 2. Exercise the retained grant. 3. Interrupt the Chain reply. 4. Retry.
 it.each(['activate', 'remove'] as const)(
   'preserves the exact accepted grant until the Chain can %s the replacement',
   async action => {
     const catalog = systemRepo();
+    await env.BUCKET.put('agent-test/manual-catalog-alarms', '');
 
     const old: IAdmission = {
       source: {
@@ -2496,6 +2645,7 @@ it.each(['activate', 'remove'] as const)(
     ).toMatchObject(success);
     await evictDurableObject(agentRepo());
     // The requesting test and the paused Durable Object have separate I/O contexts.
+    // 1 — Stop V2 before activation.
     const hold = 'agent-test/enrollment';
     const paused = 'agent-test/offered';
     await env.BUCKET.put(hold, 'hold');
@@ -2511,6 +2661,7 @@ it.each(['activate', 'remove'] as const)(
     try {
       await expect.poll(() => env.BUCKET.head(paused)).not.toBeNull();
       expect(completed).toBe(false);
+      // 2 — Check V1 while enrollment is paused.
       // V1's retained grant permits expiry only, even though the owner also exposes changes.
       const denied = await source().admitFromServiceAgentNode({
         ...old,
@@ -2531,21 +2682,49 @@ it.each(['activate', 'remove'] as const)(
     await env.BUCKET.delete(hold);
     const originalId = (await commandAt(1))?.id;
     expect(originalId).toMatch(commandId);
+    // 3 — Exercise both ways to close V1 admission.
     if (action === 'remove') {
       Reflect.deleteProperty(agents, 'service-expiry');
       expect(
         (await fixture().acceptFixtureSystemSpec(makeSystemSpec({ system })))
           .result,
       ).toMatchObject(success);
-      expect((await catalog.initialize()).result).toMatchObject(initialized);
-      const activation = await source().activateAgentVersion({
-        agentName: expiry.agentName,
-        agentVersion: 2,
+      const retirement = { agentName: expiry.agentName, agentVersion: 2 };
+      const gate = 'agent-test/hold-retirement';
+      await env.BUCKET.put(gate, '');
+      await env.BUCKET.put(rootControl + 'lose-retirement-reply', '');
+      completed = false;
+      const removing = Promise.resolve(catalog.initialize()).finally(() => {
+        completed = true;
       });
+      try {
+        await expect
+          .poll(async () =>
+            (await env.BUCKET.get('agent-test/retiring'))?.json(),
+          )
+          .toEqual(retirement);
+        expect(completed).toBe(false);
+      } finally {
+        await env.BUCKET.delete(gate);
+      }
+      await expect(removing).rejects.toThrow('lost retirement acknowledgement');
+      const activation = await source().activateAgentVersion(retirement);
       expect(activation.result).toMatchObject(staleProducer);
       expect(
         (await source().admitFromServiceAgentNode(old)).result,
       ).toMatchObject(staleProducer);
+      // 4 — Recover the removed installation.
+      await evictDurableObject(fixture());
+      expect((await catalog.initialize()).result).toMatchObject(initialized);
+      expect(await state()).toMatchObject({
+        initialization: { status: 'stopped', agentVersion: 2 },
+        modelRows: [],
+        occurrences: [],
+        producer: 0,
+        pending: [],
+      });
+      expect((await commandAt(1))?.id).toBe(originalId);
+      expect(await commandAt(2)).toBeNull();
       return;
     }
     const fault = rootControl + 'lose-activation-reply';
@@ -2584,6 +2763,7 @@ it.each(['activate', 'remove'] as const)(
           .result,
       ).toMatchObject(staleProducer);
     }
+    // 4 — Recover the activated installation.
     await env.BUCKET.delete(fault);
     await evictDurableObject(agentRepo());
     await env.BUCKET.put('agent-test/import', 'forbid');

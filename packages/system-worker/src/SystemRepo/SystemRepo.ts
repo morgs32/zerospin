@@ -396,7 +396,11 @@ export class SystemRepo extends SystemRepoBase {
     super(ctx, workerEnv);
     this.recoveryRegistry.register(
       'retireAgentSubscriptions',
-      retireAgentSubscriptions(this.db, this.key.systemId),
+      retireAgentSubscriptions({
+        db: this.db,
+        systemId: this.key.systemId,
+        kv: this.ctx.storage.kv,
+      }),
       () => hasPendingAgentSubscriptionCleanup(this.db),
     );
     this.recoveryRegistry.register(

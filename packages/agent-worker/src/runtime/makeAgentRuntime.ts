@@ -710,7 +710,17 @@ export function makeAgentRuntime<
         return readState()?.error ?? null;
       }).pipe(
         advanceGate.withPermits(1),
-        Effect.ensuring(wakeRegistry.reconcile().pipe(Effect.orDie)),
+        // A stopped installation leaves no deadline to protect. Recompute
+        // under the scheduling permit so a successor keeps its own wake.
+        Effect.onExit(exit =>
+          wakeRegistry
+            .reconcile({
+              preserveEarlier:
+                Exit.isFailure(exit) ||
+                request.removedAgentVersion === undefined,
+            })
+            .pipe(Effect.orDie),
+        ),
       ),
     receive,
   };

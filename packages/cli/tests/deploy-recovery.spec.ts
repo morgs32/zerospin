@@ -41,7 +41,10 @@ import type {
 import { loadDeploymentProject } from '../dist/deploy/utils/loadDeploymentProject.js';
 import { openRemoteWorkerBinding } from '../dist/deploy/utils/openRemoteWorkerBinding.js';
 import { openWranglerDeploymentWorkspace } from '../dist/deploy/utils/openWranglerDeploymentWorkspace.js';
-import { planAgentWorkers } from '../dist/deploy/utils/planAgentWorkers.js';
+import {
+  planAgentWorkers,
+  readBoundAgents,
+} from '../dist/deploy/utils/planAgentWorkers.js';
 import { prepareAgentWorker } from '../dist/deploy/utils/prepareAgentWorker.js';
 import { prepareBootstrapUpload } from '../dist/deploy/utils/prepareBootstrapUpload.js';
 import { prepareOwnerReleaseBindings } from '../dist/deploy/utils/prepareOwnerReleaseBindings.js';
@@ -401,8 +404,59 @@ it('keeps the removed Agent Worker reachable for retirement', () => {
 });
 
 layer(noProcesses)('unchanged Agent placement', it => {
+  it.effect(
+    'recovers only the canonical Aggregate Agent binding for this System',
+    () =>
+      Effect.gen(function* () {
+        const local = namespace(aggregateAgentBindings[0]!);
+        const binding = {
+          ...local,
+          name: getAgentNamespaceBindingName(
+            local.name,
+            agent.aggregateName,
+            agent.agentName,
+          ),
+          script_name: scriptName,
+        };
+        const system = { instanceId: 'test', systemName: 'recovery-test' };
+        expect(
+          yield* readBoundAgents({ ...system, bindings: [binding] }),
+        ).toEqual([agent]);
+        for (const invalid of [
+          {
+            ...binding,
+            script_name: 'other--recovery-test--aggregate--inbox--reminders',
+          },
+          {
+            ...binding,
+            name: getAgentNamespaceBindingName(local.name, 'inbox', 'other'),
+          },
+        ]) {
+          const failure = yield* Effect.exit(
+            readBoundAgents({ ...system, bindings: [invalid] }),
+          );
+          expect(Exit.findErrorOption(failure)).toMatchObject({
+            value: { code: 'zerospin-agent-worker-namespace-unverified' },
+          });
+        }
+      }),
+  );
+
   it.effect.each([
     { scenario: 'retains the matching namespace and owner', code: null },
+    {
+      scenario:
+        'keeps an omitted Agent reachable from a fresh workspace after interrupted removal',
+      code: null,
+      omitted: true,
+    },
+    {
+      scenario:
+        'rejects a moved namespace even when both selections omit the Agent',
+      omitted: true,
+      namespaceId: 'other',
+      code: 'zerospin-agent-worker-namespace-changed',
+    },
     {
       scenario: 'rejects a moved local namespace',
       namespaceId: 'other',
@@ -415,7 +469,8 @@ layer(noProcesses)('unchanged Agent placement', it => {
     },
   ])('$scenario', row =>
     Effect.gen(function* () {
-      project.systemSpec = removed;
+      const declaration = row.omitted ? spec : removed;
+      project.systemSpec = declaration;
       const workspace = yield* openWranglerDeploymentWorkspace(project);
       const script = 'test--recovery-test--service--promotion--reservations';
       const repo = namespace(serviceAgentBindings[0]!);
@@ -461,7 +516,7 @@ layer(noProcesses)('unchanged Agent placement', it => {
         acceptedOwnerReleases: [],
         deployment: promoted,
         url: 'https://binding.example',
-        incumbentSystemSpec: removed,
+        incumbentSystemSpec: declaration,
       });
       if (row.code) {
         const failure = yield* Effect.exit(prepare);
@@ -471,6 +526,14 @@ layer(noProcesses)('unchanged Agent placement', it => {
       } else {
         const result = yield* prepare;
         expect(result.agents).toEqual([]);
+        const config = yield* Effect.promise(() =>
+          fs.readFile(workspace.configPath, 'utf8'),
+        );
+        expect(JSON.parse(config).durable_objects.bindings).toContainEqual({
+          name: stable.name,
+          class_name: stable.class_name,
+          script_name: script,
+        });
         expect(result.namespaces).toContainEqual({
           name: stable.name,
           class_name: stable.class_name,
@@ -752,6 +815,88 @@ layer(noProcesses)('interrupted promotion', it => {
     script_name: scriptName,
     namespaceId: 'reviewed',
   };
+  // 1. Resume promotion. 2. Pause retirement. 3. Lose its reply. 4. Retry in place.
+  it.effect(
+    'retains the removed namespace until retirement is acknowledged on retry',
+    () =>
+      Effect.gen(function* () {
+        // 1 — The promoted Worker still binds the removed AgentRepo.
+        const traffic = yield* trafficRecord;
+        const saved = {
+          ...promoteIntent,
+          preparation: { ...preparation, namespaces: [namespace] },
+        };
+        yield* traffic.write(saved);
+        wrangler.mockImplementation((_, args) =>
+          args[0] === 'deployments'
+            ? wranglerJson(promoted)
+            : version('candidate', [
+                layout,
+                ownerBinding,
+                {
+                  type: 'durable_object_namespace',
+                  name: namespace.name,
+                  class_name: namespace.class_name,
+                  script_name: namespace.script_name,
+                  namespace_id: namespace.namespaceId,
+                },
+              ]),
+        );
+        for (let attempt = 0; attempt < 2; attempt++) {
+          request
+            .mockResolvedValueOnce(attestation([pin]))
+            .mockResolvedValueOnce(attestation(pin));
+        }
+        acceptSystemSpec.mockReturnValue(Effect.void);
+        systemApi.getExecutingWorkerVersion.mockReturnValue(
+          Effect.succeed('candidate'),
+        );
+        const retiring = yield* Deferred.make<void>();
+        const committed = yield* Deferred.make<void>();
+        initialize
+          .mockReturnValueOnce(
+            Deferred.succeed(retiring, undefined).pipe(
+              Effect.andThen(Deferred.await(committed)),
+              Effect.andThen(
+                Effect.fail(
+                  makeZerospinError({
+                    code: 'agent-initialization-failed',
+                    message: 'Lost retirement reply',
+                  }),
+                ),
+              ),
+            ),
+          )
+          .mockReturnValueOnce(Effect.void);
+        // 2 — Keep the promotion pending until initialization finishes.
+        const deployment = yield* Effect.forkChild(deployWranglerFn());
+        yield* Deferred.await(retiring);
+        expect(deployment.pollUnsafe()).toBeUndefined();
+        expect(yield* traffic.read).toEqual(saved);
+        // 3 — A lost reply leaves the original namespace in the recovery record.
+        yield* Deferred.succeed(committed, undefined);
+        const failure = yield* Fiber.await(deployment);
+        expect(Exit.findErrorOption(failure)).toMatchObject({
+          value: {
+            code: 'zerospin-deployment-readiness-failed',
+            cause: expect.stringContaining('Lost retirement reply'),
+          },
+        });
+        expect(yield* traffic.read).toEqual(saved);
+        // 4 — Recover using that same promotion.
+        expect(yield* deployWranglerFn()).toMatchObject({
+          data: { versionId: 'candidate' },
+        });
+        expect(initialize.mock.calls).toEqual([
+          [{ expectedVersionId: 'candidate' }],
+          [{ expectedVersionId: 'candidate' }],
+        ]);
+        expect(yield* traffic.read).toBeUndefined();
+        expect(publish).not.toHaveBeenCalled();
+        expect(commands().some(args => args.includes('deploy'))).toBe(false);
+      }),
+  );
+
   it.effect.each([
     {
       fault: 'renamed Agent class',

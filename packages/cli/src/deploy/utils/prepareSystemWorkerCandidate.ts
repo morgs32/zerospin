@@ -13,7 +13,11 @@ import {
   listOwnerReleasePins,
   readOwnerReleaseBinding,
 } from './openCandidateSystemApi.js';
-import { planAgentWorkers, selectedAgentRelease } from './planAgentWorkers.js';
+import {
+  planAgentWorkers,
+  readBoundAgents,
+  selectedAgentRelease,
+} from './planAgentWorkers.js';
 import {
   prepareAgentWorker,
   retainAgentPlacement,
@@ -56,6 +60,11 @@ export const prepareSystemWorkerCandidate = Effect.fn(
     workspace.project.instanceId,
     incumbentSystemSpec,
     systemSpec,
+    yield* readBoundAgents({
+      instanceId: workspace.project.instanceId,
+      systemName: systemSpec.systemName,
+      bindings: servingBindings,
+    }),
   );
   const retainedAgents = yield* Effect.forEach(
     plans.filter(plan => !plan.changed),

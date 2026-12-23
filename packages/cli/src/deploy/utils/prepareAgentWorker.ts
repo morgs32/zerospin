@@ -184,9 +184,8 @@ export const retainAgentPlacement = Effect.fn('retainAgentPlacement')(
     plan: IAgentPlacementPlan,
     priorOwner: IOwnerRelease | undefined,
   ) {
-    if (!priorOwner) {
-      return yield* makeZerospinError('deploy-invalid-config');
-    }
+    // An already omitted Agent still needs both ends of its namespace
+    // verified. Only a selected Agent has a current owner binding to verify.
     const { original } = yield* inspectAgentWorker(
       workspace,
       servingBindings,

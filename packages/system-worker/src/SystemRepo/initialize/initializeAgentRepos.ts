@@ -8,7 +8,6 @@ import * as Schedule from 'effect/Schedule';
 
 import type { IExpectedAgentInstallation } from '../../agentRepo/agentRuntimeTypes.js';
 import { getAggregateAgentRepo } from '../../AggregateAgentRepo/getAggregateAgentRepo.js';
-import type { IRecoveryRegistry } from '../../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { getServiceAgentRepo } from '../../ServiceAgentRepo/getServiceAgentRepo.js';
 import {
   installationPrefix,
@@ -17,8 +16,6 @@ import {
 } from '../registerSystemSpec/recordAgentInstallations.js';
 import { requireCurrentSystemSpec } from '../requireAcceptedSystemSpec.js';
 import type { systemRepoDbConfig } from '../systemRepoDbConfig.js';
-
-import { acknowledgeAgentRetirements } from './retireAgents.js';
 
 /** Resolve a fresh Repo stub on retry. Cloudflare can assign the new SystemRepo before the Repo. */
 const initializeAgentRepo = Effect.fn('SystemRepo.initializeAgentRepo')(
@@ -72,7 +69,7 @@ const initializeAgentRepo = Effect.fn('SystemRepo.initializeAgentRepo')(
  *
  * 1. Capture the installations for this SystemSpec.
  * 2. Initialize each Repo at its stable address.
- * 3. Release predecessor subscriptions after activation.
+ * 3. Clear each acknowledged installation.
  * 4. Report failures and any work added during the calls.
  */
 export const initializeAgentRepos = Effect.fn(
@@ -81,10 +78,9 @@ export const initializeAgentRepos = Effect.fn(
   systemId: string;
   db: IDb<typeof systemRepoDbConfig>;
   kv: DurableObjectStorage['kv'];
-  recoveryRegistry: Pick<IRecoveryRegistry, 'commitWithRecovery'>;
   system: ISystemSpec;
 }) {
-  const { db, systemId, system, kv, recoveryRegistry } = props;
+  const { db, systemId, system, kv } = props;
 
   // 1 — An old deployment must leave the new selection intact.
   const checkCurrentSelection = requireCurrentSystemSpec(db, system.hash);
@@ -128,21 +124,9 @@ export const initializeAgentRepos = Effect.fn(
         });
         if (error !== null) return `${JSON.stringify(installation)}: ${error}`;
 
-        // 3 — Recheck after the RPC. Clearing the work and allowing cleanup must agree.
-        yield* checkCurrentSelection.pipe(
-          Effect.map(() =>
-            db.transaction(tx => {
-              acknowledgeAgentRetirements(
-                tx,
-                installation,
-                agentVersion - 1,
-                kv,
-              );
-              kv.delete(key);
-            }),
-          ),
-          recoveryRegistry.commitWithRecovery,
-        );
+        // 3 — A delayed activation reply cannot clear a newer selection.
+        yield* checkCurrentSelection;
+        kv.delete(key);
         return null;
       }).pipe(Effect.exit),
     { concurrency: 8 },

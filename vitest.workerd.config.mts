@@ -1299,6 +1299,12 @@ function agentFixtureCatalog(
         return accepted;
       }
 
+      async alarm() {
+        // Tests that drive SystemRepo.onAlarm explicitly own the dispatch order.
+        if (await fixtureEnv.BUCKET.head('agent-test/manual-catalog-alarms')) return;
+        return super.alarm();
+      }
+
       ${
         observeServiceAgentRegistration
           ? `
@@ -1318,12 +1324,6 @@ function agentFixtureCatalog(
             await fixtureEnv.BUCKET.put(control + '/' + aggregateId, JSON.stringify(selected));
           }
           return selected;
-        }
-
-        async alarm() {
-          // Tests that drive SystemRepo.onAlarm explicitly own the dispatch order.
-          if (await fixtureEnv.BUCKET.head('agent-test/manual-catalog-alarms')) return;
-          return super.alarm();
         }
       `
       }
@@ -1352,11 +1352,34 @@ function agentAdmissionReply(prefix: string) {
   `;
 }
 
+function agentRetirementFaults(prefix: string) {
+  return `
+      async retireAgentVersion(input) {
+        const hold = 'agent-test/hold-retirement';
+        if (await env.BUCKET.head(hold)) {
+          await env.BUCKET.put('agent-test/retiring', JSON.stringify(input));
+          while (await env.BUCKET.head(hold)) {
+            await new Promise(resolve => setTimeout(resolve, 20));
+          }
+        }
+        const result = await super.retireAgentVersion(input);
+        await env.BUCKET.put('${prefix}/retirement/' + crypto.randomUUID(), JSON.stringify(input));
+        const fault = '${prefix}/lose-retirement-reply';
+        if (result.result._tag === 'Success' && await env.BUCKET.head(fault)) {
+          await env.BUCKET.delete(fault);
+          throw new Error('lost retirement acknowledgement');
+        }
+        return result;
+      }
+  `;
+}
+
 function serviceAgentRootFaults() {
   return `
     import { env } from 'cloudflare:workers';
     import { ServiceChain as OwnerChain } from ${JSON.stringify(resolve(systemWorker))};
     export class ServiceChain extends OwnerChain {
+      ${agentRetirementFaults('service-agent-test')}
       async activateAgentVersion(input) {
         if (await env.BUCKET.head('agent-test/forbid-activation')) throw new Error('Repeated activation');
         const result = await super.activateAgentVersion(input);
@@ -1430,16 +1453,7 @@ function aggregateAgentRootFaults() {
           throw new Error('activation acknowledgement interrupted');
         return result;
       }
-      async retireAgentVersion(input) {
-        const result = await super.retireAgentVersion(input);
-        await env.BUCKET.put('aggregate-agent-test/retirement/' + crypto.randomUUID(), JSON.stringify(input));
-        const fault = 'aggregate-agent-test/lose-retirement-reply';
-        if (result.result._tag === 'Success' && await env.BUCKET.head(fault)) {
-          await env.BUCKET.delete(fault);
-          throw new Error('lost retirement acknowledgement');
-        }
-        return result;
-      }
+      ${agentRetirementFaults('aggregate-agent-test')}
     }
   `;
 }

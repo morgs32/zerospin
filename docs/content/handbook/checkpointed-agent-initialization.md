@@ -206,10 +206,34 @@ previous Agent consumed. Keep any lasting obligation and its
 completion state in the owner’s models so a fresh projection can calculate
 the right deadline and the contract can prevent a repeated action.
 
-On removal, `SystemRepo` asks each affected Chain to retire the last selected
-version. This also blocks a delayed activation of that version, even if the
-old AgentRepo has yet to wake and stop. After replacement or retirement,
-`SystemRepo` retries cleanup of the former owner VersionChain subscription
-until it acknowledges. The owner VersionChain records retirement when it
-deletes the subscriber, preventing a late import from recreating it. This
-cleanup can continue after deployment.
+## Remove an Agent
+
+For each removed installation, `SystemRepo` waits for
+`AggregateChain.retireAgentVersion` or `ServiceChain.retireAgentVersion`.
+The Chain blocks fresh pushes and delayed activation through that version.
+A lost reply repeats the same retirement without disturbing admitted commands
+or a newer producer.
+
+After the Chain replies, `SystemRepo` calls
+`AgentRepo.initialize({ expectedBinding: null, removedAgentVersion })` at
+the stable address. Even an idle, halted Agent discards its import, projection,
+checkpoint, deadlines, failures, producer position and frozen deliveries.
+It keeps the stopped version to reject stale requests. If a newer selection
+has superseded the removal, that installation replaces the previous data
+when its import starts. A delayed cleanup cannot clear the successor.
+
+The CLI keeps the stable AgentRepo namespace bound to the System Worker
+across later deployments. It verifies the serving Worker name and namespace
+even if both catalogs omit the Agent. This lets a fresh workspace reach the
+same storage for interrupted cleanup or reinstallation preflight. Keeping
+the binding grants no permission to push commands.
+
+On both replacement and removal the catalog transaction records the former
+owner release, Agent name and Agent version for each affected instance.
+`SystemRepo` retries `retireAgentSubscription` on that exact
+`AggregateVersionChain` or `ServiceVersionChain` after eviction or a lost reply.
+This work can finish after deployment. On replacement it can also finish
+while the new import is failing. Retiring the subscription leaves the old
+producer grant intact until the Chain activates the successor. The owner
+VersionChain records retirement and deletes the cursor together so that
+a delayed enrollment cannot recreate it.

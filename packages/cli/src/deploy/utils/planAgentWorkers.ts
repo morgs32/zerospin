@@ -1,8 +1,12 @@
+import { getAgentNamespaceBindingName } from '@zerospin/core/system/ownerReleaseDeployment';
 import type { ISystemSpec } from '@zerospin/core/system/types';
 import { makeZerospinError } from '@zerospin/error';
+import * as Effect from 'effect/Effect';
 import { isEqual, mapValues } from 'es-toolkit';
 
 import type { ILoadedAgentRelease } from '../loadReleaseSources.js';
+
+import type { IWorkerVersionBinding } from './readWorkerVersionBindings.js';
 
 export type IDeploymentAgent =
   | { aggregateName: string; agentName: string }
@@ -63,14 +67,69 @@ export function selectedAgents(spec: ISystemSpec): IDeploymentAgent[] {
   return agents;
 }
 
+/*
+ * The serving bindings can outlive both selections and the local promotion
+ * record. Recover only canonical Agent Worker names for this System, and
+ * check the corresponding namespace name before inspecting the Worker.
+ */
+export const readBoundAgents = Effect.fn('readBoundAgents')(function* (props: {
+  instanceId: string;
+  systemName: string;
+  bindings: readonly IWorkerVersionBinding[];
+}) {
+  const { instanceId, systemName, bindings } = props;
+  const agents: IDeploymentAgent[] = [];
+  for (const binding of bindings) {
+    const { type, name, script_name: scriptName, class_name: repo } = binding;
+    if (
+      type !== 'durable_object_namespace' ||
+      (repo !== 'AggregateAgentRepo' && repo !== 'ServiceAgentRepo')
+    ) {
+      continue;
+    }
+    const [, , , ownerName, agentName] = scriptName?.split('--') ?? [];
+    const namespace =
+      repo === 'AggregateAgentRepo'
+        ? 'AGGREGATE_AGENT_REPO'
+        : 'SERVICE_AGENT_REPO';
+    if (
+      !ownerName ||
+      !agentName ||
+      name !== getAgentNamespaceBindingName(namespace, ownerName, agentName)
+    ) {
+      return yield* makeZerospinError(
+        'zerospin-agent-worker-namespace-unverified',
+      );
+    }
+    const agent =
+      repo === 'AggregateAgentRepo'
+        ? { aggregateName: ownerName, agentName }
+        : { serviceName: ownerName, agentName };
+    const expected = yield* Effect.try({
+      try: () => agentWorkerName(instanceId, systemName, agent),
+      catch: () =>
+        makeZerospinError('zerospin-agent-worker-namespace-unverified'),
+    });
+    if (expected !== scriptName) {
+      return yield* makeZerospinError(
+        'zerospin-agent-worker-namespace-unverified',
+      );
+    }
+    agents.push(agent);
+  }
+  return agents;
+});
+
 export function planAgentWorkers(
   instanceId: string,
   incumbent: ISystemSpec | null,
   candidate: ISystemSpec,
+  bound: readonly IDeploymentAgent[] = [],
 ) {
-  // Retain the AgentRepo namespace while the removed installation retires.
+  // Keep stable addresses available for removal recovery and reinstallation preflight.
   const named = new Map(
     [
+      ...bound,
       ...(incumbent ? selectedAgents(incumbent) : []),
       ...selectedAgents(candidate),
     ].map(
@@ -87,7 +146,7 @@ export function planAgentWorkers(
     return {
       agent,
       scriptName,
-      added: before === undefined,
+      added: before === undefined && after !== undefined,
       changed: after !== undefined && !isEqual(before, after),
     };
   });
