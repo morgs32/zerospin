@@ -110,6 +110,14 @@ it.each([
   },
 );
 
+it('rejects malformed named reads before opening a provider', async () => {
+  await expect(router(address, '', {})).rejects.toMatchObject({
+    code: 'release-api-address-invalid',
+  });
+  expect(getByName).not.toHaveBeenCalled();
+  expect(registerReleaseUse).not.toHaveBeenCalled();
+});
+
 it('refuses a Service caller before opening a provider', async () => {
   const service = InstanceRouter.prototype.readNamedAggregateApi.bind({
     ctx: { props: { serviceName: 'mailbox', serviceVersion: 1 } },

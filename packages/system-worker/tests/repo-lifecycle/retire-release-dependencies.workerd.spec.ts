@@ -238,6 +238,7 @@ it('keeps pending hosted dependencies executable and rejects a retired dependenc
         action: 'begin',
         ...baseline,
         expectedServingOrder: 0,
+        expectedCatalogOrder: 0,
         spec: original,
         modules: installed,
       }),
@@ -263,6 +264,7 @@ it('keeps pending hosted dependencies executable and rejects a retired dependenc
         ...attempt,
         action: 'begin',
         expectedServingOrder: 1,
+        expectedCatalogOrder: 1,
         ...candidate,
       }),
     ).toEqual({ status: 'ready' });
@@ -531,6 +533,7 @@ it.each([
         await execute({
           action: 'begin',
           expectedServingOrder: 0,
+          expectedCatalogOrder: 0,
           ...pending,
           spec: empty,
           modules: [],
@@ -540,6 +543,7 @@ it.each([
         execute({
           action: 'begin',
           expectedServingOrder: 0,
+          expectedCatalogOrder: 0,
           ...pending,
           ...candidate,
         }),

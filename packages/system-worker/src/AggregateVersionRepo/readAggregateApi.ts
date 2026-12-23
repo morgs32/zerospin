@@ -8,6 +8,7 @@ import { NamedAggregateApiAddress } from '@zerospin/core/systemApi/IReleaseApiGa
 import {
   ensureZerospinError,
   makeZerospinError,
+  mapParseError,
   prettyUnknownFailure,
 } from '@zerospin/error';
 import { env } from 'cloudflare:workers';
@@ -19,6 +20,12 @@ import { getInstanceSystemId } from '../workerConfiguration/getInstanceSystemId.
 
 import { getAggregateVersionRepo } from './getAggregateVersionRepo.js';
 
+const NamedAggregateApiRead = Schema.Struct({
+  release: OwnerReleaseSchema,
+  address: NamedAggregateApiAddress,
+  method: Schema.NonEmptyString,
+});
+
 /** An alias belongs to one callback on the bound release, including when colocated. */
 export async function readGrantedNamedAggregateApi(
   source: IOwnerRelease,
@@ -26,10 +33,17 @@ export async function readGrantedNamedAggregateApi(
   method: string,
   input: unknown,
 ) {
-  const release = Schema.decodeUnknownSync(OwnerReleaseSchema)(source, {
-    onExcessProperty: 'error',
-  });
-  Schema.decodeUnknownSync(Schema.NonEmptyString)(method);
+  const { release, address: selection } = Effect.runSync(
+    Schema.decodeUnknownEffect(NamedAggregateApiRead)(
+      { release: source, address, method },
+      { onExcessProperty: 'error' },
+    ).pipe(
+      mapParseError({
+        code: 'release-api-address-invalid',
+        prefix: 'Invalid named Aggregate API read',
+      }),
+    ),
+  );
   const {
     caller,
     actorName,
@@ -38,9 +52,7 @@ export async function readGrantedNamedAggregateApi(
     aggregateId,
     aggregateName,
     aggregateVersion,
-  } = Schema.decodeUnknownSync(NamedAggregateApiAddress)(address, {
-    onExcessProperty: 'error',
-  });
+  } = selection;
   if (
     !('aggregateName' in release) ||
     release.aggregateName !== caller.aggregateName ||

@@ -530,7 +530,14 @@ export class AggregateVersionRepo
   /** Named access reads catch up through a finalized prefix inside the pin. */
   readReleaseApi(method: string, input: unknown, freshness?: 'finalized') {
     if (freshness !== undefined) {
-      Schema.decodeUnknownSync(Schema.Literal('finalized'))(freshness);
+      Effect.runSync(
+        Schema.decodeUnknownEffect(Schema.Literal('finalized'))(freshness).pipe(
+          mapParseError({
+            code: 'aggregate-api-read-mode-invalid',
+            prefix: 'Invalid Aggregate API read mode',
+          }),
+        ),
+      );
     }
     return readReleaseApi(
       {

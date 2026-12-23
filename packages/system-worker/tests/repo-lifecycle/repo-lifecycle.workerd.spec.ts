@@ -471,6 +471,7 @@ it('orders overlapping preparations by successful activation or reuse and replay
       spec,
       modules: [],
       expectedServingOrder: 0,
+      expectedCatalogOrder: 0,
     };
     // 1. Both attempts prepare against the same serving order.
     expect(await call({ ...candidate, ...first })).toEqual({ status: 'ready' });
@@ -490,11 +491,21 @@ it('orders overlapping preparations by successful activation or reuse and replay
       status: 'retryPreparation',
     });
     expect(
-      await call({ ...candidate, ...delayed, expectedServingOrder: 1 }),
+      await call({
+        ...candidate,
+        ...delayed,
+        expectedServingOrder: 1,
+        expectedCatalogOrder: 1,
+      }),
     ).toEqual({ status: 'ready' });
     // 3. Reuse supersedes the delayed commit, preserving the prior failure.
     expect(
-      await call({ ...candidate, ...reuse, expectedServingOrder: 1 }),
+      await call({
+        ...candidate,
+        ...reuse,
+        expectedServingOrder: 1,
+        expectedCatalogOrder: 1,
+      }),
     ).toEqual({ status: 'ready' });
     expect(await call({ action: 'commit', ...reuse, pins: [] })).toMatchObject({
       outcome: 'reused',
@@ -577,6 +588,7 @@ it('waits for owner materialization before confirming a hosted release without A
         action: 'begin',
         ...first,
         expectedServingOrder: 0,
+        expectedCatalogOrder: 0,
         spec: initial,
         modules: modules.slice(1),
       });
@@ -635,7 +647,13 @@ it('waits for owner materialization before confirming a hosted release without A
       Reflect.set(routing, 'AGGREGATE_VERSION_REPO', {
         getByName: () => ({ awaitStartup: startAggregate }),
       });
-      const begin = { action: 'begin', expectedServingOrder: 1, spec, modules };
+      const begin = {
+        action: 'begin',
+        expectedServingOrder: 1,
+        expectedCatalogOrder: 1,
+        spec,
+        modules,
+      };
       await execute({ ...begin, ...attempt });
       await execute({ ...begin, ...refused });
       const rejectedCommit = { action: 'commit', ...refused, pins };
@@ -643,6 +661,10 @@ it('waits for owner materialization before confirming a hosted release without A
         'lost enrollment reply',
       );
       expect(startService).not.toHaveBeenCalled();
+      // A lost reply can resume the active attempt against its original inspection.
+      expect(await execute({ ...begin, ...refused })).toEqual({
+        status: 'ready',
+      });
       await expect(execute(rejectedCommit)).rejects.toThrow(
         'interrupted owner startup',
       );
@@ -666,7 +688,22 @@ it('waits for owner materialization before confirming a hosted release without A
       });
       expect(await execute(rejectedCommit)).toEqual(failure);
       expect(await execute({ action: 'receipt', ...refused })).toEqual(failure);
+      // Both a delayed commit and a stale begin must re-inspect the newly installed pins.
+      expect(await execute({ action: 'commit', ...attempt, pins })).toEqual({
+        status: 'retryPreparation',
+      });
       expect(await execute({ ...begin, ...attempt })).toEqual({
+        status: 'retryPreparation',
+      });
+      expect(await execute({ action: 'inspect', spec, modules })).toMatchObject(
+        {
+          status: 'inspected',
+          snapshot: { servingOrder: 1, catalogOrder: 2, pins },
+        },
+      );
+      expect(
+        await execute({ ...begin, ...attempt, expectedCatalogOrder: 2 }),
+      ).toEqual({
         status: 'ready',
       });
       expect(state.storage.kv.get(PENDING_OWNER_INITIALIZATION)).toEqual({
@@ -706,6 +743,7 @@ it('waits for owner materialization before confirming a hosted release without A
             attemptId: crypto.randomUUID(),
             acceptanceOrder: 4,
             expectedServingOrder: 1,
+            expectedCatalogOrder: 1,
             spec,
             modules,
           }),
@@ -739,6 +777,7 @@ it('waits for owner materialization before confirming a hosted release without A
           spec: initial,
           modules: modules.slice(1),
           expectedServingOrder: 2,
+          expectedCatalogOrder: 3,
         }),
       ).toEqual({ status: 'ready' });
       const emptyCommit = {
@@ -833,6 +872,7 @@ it('keeps the successful reuse order and resumes activation interrupted after ca
         spec,
         modules,
         expectedServingOrder: 0,
+        expectedCatalogOrder: 0,
       }),
     ).toEqual({ status: 'ready' });
     await expect(execute({ action: 'commit', ...first, pins })).rejects.toThrow(
@@ -870,10 +910,20 @@ it('keeps the successful reuse order and resumes activation interrupted after ca
     });
     // 3. Reuse orders the decision without changing the serving deployment.
     const beginLater = { action: 'begin', ...later, spec, modules };
-    expect(await execute({ ...beginLater, expectedServingOrder: 0 })).toEqual({
+    expect(
+      await execute({
+        ...beginLater,
+        expectedServingOrder: 0,
+        expectedCatalogOrder: 1,
+      }),
+    ).toEqual({
       status: 'retryPreparation',
     });
-    await execute({ ...beginLater, expectedServingOrder: 1 });
+    await execute({
+      ...beginLater,
+      expectedServingOrder: 1,
+      expectedCatalogOrder: 1,
+    });
     const reuse = await execute({ action: 'commit', ...later, pins });
     expect(reuse).toMatchObject({
       outcome: 'reused',
@@ -885,6 +935,7 @@ it('keeps the successful reuse order and resumes activation interrupted after ca
       action: 'begin',
       ...stale,
       expectedServingOrder: 3,
+      expectedCatalogOrder: 1,
       spec,
       modules,
     });
@@ -960,7 +1011,7 @@ it('keeps the successful reuse order and resumes activation interrupted after ca
       .toArray();
     const inspected = {
       status: 'inspected',
-      snapshot: { servingOrder: 3, pins },
+      snapshot: { servingOrder: 3, catalogOrder: 1, pins },
     };
     expect(await inspect(spec, modules)).toMatchObject(inspected);
     expect(await inspect(candidate, newBuilds)).toMatchObject(inspected);
@@ -1100,6 +1151,7 @@ it('keeps the successful reuse order and resumes activation interrupted after ca
         ...changed,
         spec,
         expectedServingOrder: 3,
+        expectedCatalogOrder: 1,
         modules: [modules[0], { release: agent, buildSha256: 'c'.repeat(64) }],
       }),
     ).toMatchObject({
@@ -1125,6 +1177,7 @@ it('keeps the successful reuse order and resumes activation interrupted after ca
       action: 'begin',
       ...change,
       expectedServingOrder: 3,
+      expectedCatalogOrder: 1,
       spec: { ...addition, hash: hashSystemSpec(addition) },
       modules: nextModules,
     });
@@ -1142,6 +1195,7 @@ it('keeps the successful reuse order and resumes activation interrupted after ca
       action: 'begin',
       ...repaired,
       expectedServingOrder: 3,
+      expectedCatalogOrder: 2,
       spec: { ...addition, hash: hashSystemSpec(addition) },
       modules: nextModules,
     });
@@ -2062,7 +2116,12 @@ it('inspects a cold hosted Instance without provisioning storage until begin', a
         withEnv(routing, () => hosted.hostedDeployment(credential, command));
       expect(await execute({ action: 'inspect', spec, modules: [] })).toEqual({
         status: 'inspected',
-        snapshot: { servingOrder: 0, pins: [], retainedOwners: [] },
+        snapshot: {
+          servingOrder: 0,
+          catalogOrder: 0,
+          pins: [],
+          retainedOwners: [],
+        },
       });
       const tables = () =>
         storage.sql
@@ -2081,6 +2140,7 @@ it('inspects a cold hosted Instance without provisioning storage until begin', a
           attemptId: crypto.randomUUID(),
           acceptanceOrder: 1,
           expectedServingOrder: 0,
+          expectedCatalogOrder: 0,
         }),
       ).toEqual({ status: 'ready' });
       expect(tables()).toHaveLength(3);

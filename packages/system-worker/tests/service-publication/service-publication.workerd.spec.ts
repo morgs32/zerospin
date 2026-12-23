@@ -606,6 +606,7 @@ it('activates after the new branch imports its fixed startup prefix while later 
       action: 'begin',
       ...first,
       expectedServingOrder: 0,
+      expectedCatalogOrder: 0,
       spec: older,
       modules: modules.slice(0, 1),
     });
@@ -637,6 +638,7 @@ it('activates after the new branch imports its fixed startup prefix while later 
       action: 'begin',
       ...next,
       expectedServingOrder: 1,
+      expectedCatalogOrder: 1,
       spec,
       modules,
     });

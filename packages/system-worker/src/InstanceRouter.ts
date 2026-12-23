@@ -7,6 +7,7 @@ import {
   AggregateApiAddress,
   type NamedAggregateApiAddress,
 } from '@zerospin/core/systemApi/IReleaseApiGatewayRpc';
+import { mapParseError } from '@zerospin/error';
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
@@ -30,19 +31,29 @@ async function declaration(release: IOwnerRelease) {
   return getDeclaredOwnerRelease(spec, release);
 }
 
+const AggregateApiRead = Schema.Struct({
+  release: OwnerReleaseSchema,
+  address: AggregateApiAddress,
+  method: Schema.NonEmptyString,
+});
+
 export async function readGrantedAggregateApi(
   release: IOwnerRelease,
   props: typeof AggregateApiAddress.Type,
   method: string,
   input: unknown,
 ) {
-  const address = Schema.decodeUnknownSync(AggregateApiAddress)(props, {
-    onExcessProperty: 'error',
-  });
-  const source = Schema.decodeUnknownSync(OwnerReleaseSchema)(release, {
-    onExcessProperty: 'error',
-  });
-  Schema.decodeUnknownSync(Schema.NonEmptyString)(method);
+  const { release: source, address } = Effect.runSync(
+    Schema.decodeUnknownEffect(AggregateApiRead)(
+      { release, address: props, method },
+      { onExcessProperty: 'error' },
+    ).pipe(
+      mapParseError({
+        code: 'release-api-address-invalid',
+        prefix: 'Invalid Aggregate API read',
+      }),
+    ),
+  );
   const { declared } = await declaration(source);
   const methods = declared.aggregateApiGrants
     ?.filter(
@@ -63,6 +74,13 @@ export async function readGrantedAggregateApi(
   return { result };
 }
 
+const ExternalServiceApiRead = Schema.Struct({
+  release: OwnerReleaseSchema,
+  contractName: Schema.NonEmptyString,
+  alias: Schema.NonEmptyString,
+  method: Schema.NonEmptyString,
+});
+
 export async function readGrantedServiceApi(
   release: IOwnerRelease,
   contractName: string,
@@ -70,16 +88,17 @@ export async function readGrantedServiceApi(
   method: string,
   input: unknown,
 ) {
-  const source = Schema.decodeUnknownSync(OwnerReleaseSchema)(release, {
-    onExcessProperty: 'error',
-  });
-  Schema.decodeUnknownSync(
-    Schema.Tuple([
-      Schema.NonEmptyString,
-      Schema.NonEmptyString,
-      Schema.NonEmptyString,
-    ]),
-  )([contractName, alias, method]);
+  const { release: source } = Effect.runSync(
+    Schema.decodeUnknownEffect(ExternalServiceApiRead)(
+      { release, contractName, alias, method },
+      { onExcessProperty: 'error' },
+    ).pipe(
+      mapParseError({
+        code: 'release-api-address-invalid',
+        prefix: 'Invalid external Service API read',
+      }),
+    ),
+  );
   const { owner, declared } = await declaration(source);
   const contractVersion = declared.external[contractName];
   const dependency =

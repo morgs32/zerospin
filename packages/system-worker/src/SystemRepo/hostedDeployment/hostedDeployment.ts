@@ -52,6 +52,7 @@ const begin = Schema.Struct({
   ...candidate,
   ...attempt,
   expectedServingOrder: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  expectedCatalogOrder: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
 });
 const inspect = Schema.Struct({
   action: Schema.Literal('inspect'),
@@ -241,6 +242,7 @@ export async function hostedDeployment(props: {
   const serving = readHostedServing(kv);
   const snapshot = () => ({
     servingOrder: serving.servingOrder,
+    catalogOrder: serving.catalogOrder,
     pins: readHostedPins(kv, serving.specHash),
     retainedOwners: readRetainedHostedOwners(kv),
   });
@@ -309,6 +311,12 @@ export async function hostedDeployment(props: {
   if (serving.activatingAttemptId && !resuming) {
     return { status: 'pending' } as const;
   }
+  // Failed readiness can leave new pins without advancing the serving order.
+  // Only an active retry has already registered its own inspected catalog.
+  const stale = (preparation: IBegin) =>
+    !resuming &&
+    (preparation.expectedServingOrder !== serving.servingOrder ||
+      preparation.expectedCatalogOrder !== serving.catalogOrder);
   if (command.action === 'begin') {
     if (
       pending &&
@@ -317,7 +325,7 @@ export async function hostedDeployment(props: {
     ) {
       throw new Error('hosted-deployment-conflict');
     }
-    if (command.expectedServingOrder !== serving.servingOrder) {
+    if (stale(command)) {
       return { status: 'retryPreparation' } as const;
     }
     if (!resuming) {
@@ -332,7 +340,7 @@ export async function hostedDeployment(props: {
   if (!pending || !matchesPinnedBuilds(pending.modules, pins)) {
     throw new Error('hosted-deployment-conflict');
   }
-  if (pending.expectedServingOrder !== serving.servingOrder) {
+  if (stale(pending)) {
     return { status: 'retryPreparation' } as const;
   }
   const { spec } = pending;

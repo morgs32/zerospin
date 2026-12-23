@@ -2,6 +2,7 @@ import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractRe
 import type { IReleaseApi } from '@zerospin/core/declaration/releaseApi';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import type { IAnyModels } from '@zerospin/core/models/types';
+import { mapParseError } from '@zerospin/error';
 import type { makePinnedReads } from '@zerospin/system-worker/SystemRepo/releaseUse/makePinnedReads';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
@@ -24,7 +25,14 @@ export async function readReleaseApi(
     throw new Error('Undeclared release read');
   }
   const method = release.api[name]!;
-  const args = Schema.decodeUnknownSync(method.input)(input);
+  const args = Effect.runSync(
+    Schema.decodeUnknownEffect(method.input)(input).pipe(
+      mapParseError({
+        code: 'release-api-input-invalid',
+        prefix: 'Invalid release API input',
+      }),
+    ),
+  );
   const { result } = await pinnedReads.run(name, async () => {
     if (catchup) await Effect.runPromise(catchup);
     return storage.transactionSync(() => {
