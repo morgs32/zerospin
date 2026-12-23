@@ -9,7 +9,7 @@ import type { GatewayApi } from '@zerospin/system-worker/GatewayApi/GatewayApi';
 import { onTestFinished, vi } from 'vitest';
 
 import { gameSessionDefinition } from '../../../examples/tic-tac-toe/src/gameSessionDefinition.ts';
-import { openMemory } from '../../core/tests/nodeDb.ts';
+import { openMemory } from '../../../tests/support/openTestDb.ts';
 import { decodeAggregateNativeSessionInputs } from '../src/decodeAggregateNativeSessionInputs.ts';
 import { makeNativeNodeDb } from '../src/makeNativeNodeDb.ts';
 import { makeNativeSession } from '../src/makeNativeSession.ts';

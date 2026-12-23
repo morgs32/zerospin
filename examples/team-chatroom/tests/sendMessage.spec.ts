@@ -1,12 +1,11 @@
-import { readFile } from 'node:fs/promises';
-
 import { it } from '@effect/vitest';
 import { makeMockAggregateSession } from '@zerospin/browser';
 import { aggregateSessionRepoDbConfig } from '@zerospin/core/aggregateSession/aggregateSessionRepoDbConfig';
 import { stageAggregateSessionCommand } from '@zerospin/core/aggregateSession/stageCommand/stageAggregateSessionCommand';
 import type { IInferResource } from '@zerospin/core/models/types';
-import { describe, expect, onTestFinished, vi } from 'vitest';
+import { describe, expect, onTestFinished } from 'vitest';
 
+import { allowOnlyLocalSqliteWasm } from '../../../tests/support/allowOnlyLocalSqliteWasm.ts';
 // oxlint-disable-next-line eslint/no-restricted-imports -- Stage against the example's authored browser session.
 import { teamSession } from '../src/zerospin/sessions.ts';
 
@@ -31,23 +30,7 @@ async function openTeam(
   userId: string,
   history: readonly IInferResource<typeof teamSession.models.message>[] = [],
 ) {
-  const fetch = vi
-    .spyOn(globalThis, 'fetch')
-    .mockImplementation(async input => {
-      const url = new URL(
-        input instanceof Request ? input.url : input.toString(),
-      );
-      if (
-        url.protocol !== 'file:' ||
-        !url.pathname.endsWith('/wa-sqlite.wasm')
-      ) {
-        throw new Error('Unexpected network access while disconnected');
-      }
-      return new Response(await readFile(url), {
-        headers: { 'Content-Type': 'application/wasm' },
-      });
-    });
-  onTestFinished(() => fetch.mockRestore());
+  allowOnlyLocalSqliteWasm();
   const session = makeMockAggregateSession({
     definition: teamSession,
     claims: { aggregateId: 'red', userId },

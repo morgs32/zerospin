@@ -69,7 +69,7 @@ import { vi } from 'vitest';
 
 import { gameSessionDefinition } from '../../../examples/tic-tac-toe/src/gameSessionDefinition.ts';
 import { game } from '../../../examples/tic-tac-toe/src/gameV1.ts';
-import { openTestDb } from '../../../tests/support/openTestDb.ts';
+import { openMemory, openTestDb } from '../../../tests/support/openTestDb.ts';
 
 import {
   assignedA,
@@ -79,7 +79,7 @@ import {
   models,
 } from './fixtures/recovery/counter.ts';
 import type { IRecoveryNode } from './fixtures/recovery/types.ts';
-import { nodeDb, openMemory } from './nodeDb.ts';
+import { nodeDb } from './nodeDb.ts';
 
 const privateFailure = {
   _tag: 'ZerospinError' as const,

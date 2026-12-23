@@ -106,6 +106,7 @@ export function payLayer(pay: typeof ShoppingProviders.Service.pay) {
 }
 
 export function openCheckout({
+  purchaseCartId = selection.cartId,
   subtotal = null,
   total = null,
   paymentState = 'preparing',
@@ -113,6 +114,7 @@ export function openCheckout({
   action = 'apply',
   reservationId = 'prv_one',
 }: {
+  purchaseCartId?: `crt_${string}`;
   subtotal?: number | null;
   total?: number | null;
   paymentState?: 'preparing' | 'pending' | 'paid';
@@ -128,7 +130,8 @@ export function openCheckout({
       .values({
         ...timestamps,
         id: 'pur_one',
-        ...selection,
+        reservationId: selection.reservationId,
+        cartId: purchaseCartId,
         subtotal,
         total,
         paymentState,

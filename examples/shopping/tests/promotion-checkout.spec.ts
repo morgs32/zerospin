@@ -273,25 +273,32 @@ describe('Promotion checkout', () => {
     },
   ];
   it.effect.each([
+    { name: 'settled purchase', change: { paymentState: 'paid' } },
+    { name: 'missing subtotal', change: { subtotal: null } },
     { name: 'foreign aggregate', payload: { aggregateId: 'user_other' } },
     { name: 'foreign cart', payload: { cartId: 'crt_other' } },
     { name: 'foreign purchase', payload: { purchaseId: 'pur_other' } },
     { name: 'foreign reservation', payload: { reservationId: 'prv_other' } },
     {
       name: 'superseded checkout',
-      cart: { checkoutPurchaseId: null },
+      change: { checkoutPurchaseId: null },
       ops: release,
     },
     {
       name: 'new selection',
-      cart: { reservationId: 'prv_other' },
+      change: { reservationId: 'prv_other' },
       ops: release,
     },
-    { name: 'removal', cart: { action: 'remove' }, ops: release },
+    { name: 'removal', change: { action: 'remove' }, ops: release },
   ] as const)('skips payment after $name', row =>
     Effect.gen(function* () {
-      const { cart, payload, ops } = { cart: {}, payload: {}, ops: [], ...row };
-      const { readDb } = yield* openCheckout({ subtotal: 2001, ...cart });
+      const { change, payload, ops } = {
+        change: {},
+        payload: {},
+        ops: [],
+        ...row,
+      };
+      const { readDb } = yield* openCheckout({ subtotal: 2001, ...change });
       const { operations } = yield* applyPromotionCommitment.evaluate({
         command: {
           ...origin,
@@ -313,6 +320,7 @@ describe('Promotion checkout', () => {
     providerTotal: 1001,
   };
   it.effect.each([
+    { name: 'purchase cart', change: { purchaseCartId: 'crt_other' } },
     { name: 'superseded checkout', change: { checkoutPurchaseId: null } },
     { name: 'settled purchase', change: { paymentState: 'paid' } },
     { name: 'request key', evidence: { key: wrongKey, providerKey: wrongKey } },

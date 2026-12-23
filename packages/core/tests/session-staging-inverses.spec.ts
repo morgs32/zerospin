@@ -25,7 +25,6 @@ import { makeCommandOperation } from '@zerospin/core/contracts/makeCommandOperat
 import { operationCodecs } from '@zerospin/core/contracts/operationCodecs';
 import { prepareAggregateInvocation } from '@zerospin/core/contracts/prepare/prepareAggregateInvocation';
 import { prepareServiceInvocation } from '@zerospin/core/contracts/prepare/prepareServiceInvocation';
-import { makeInMemorySQLite3 } from '@zerospin/core/drizzle/make/makeInMemorySQLite3/makeInMemorySQLite3';
 import { makeTx, rehearse } from '@zerospin/core/drizzle/make/makeTx';
 import {
   subscribeToRowChanges,
@@ -70,28 +69,10 @@ import { createStore } from 'zustand/vanilla';
 
 import { catalogSessionDefinition } from '../../../examples/shopping/src/zerospin/catalogSessionDefinition.ts';
 import { gameSessionDefinition } from '../../../examples/tic-tac-toe/src/gameSessionDefinition.ts';
-import { openTestDb } from '../../../tests/support/openTestDb.ts';
+import { allowOnlyLocalSqliteWasm } from '../../../tests/support/allowOnlyLocalSqliteWasm.ts';
+import { openMemory, openTestDb } from '../../../tests/support/openTestDb.ts';
 
 import { openReplica } from './nodeDb.ts';
-
-vi.mock(
-  '@zerospin/core/drizzle/make/makeInMemorySQLite3/makeInMemorySQLite3',
-  async importOriginal => {
-    const original = await importOriginal<{
-      makeInMemorySQLite3: typeof makeInMemorySQLite3;
-    }>();
-    const { readFileSync } = await import('node:fs');
-    const { default: SQLiteESMFactory } =
-      await import('@livestore/wa-sqlite/dist/wa-sqlite.mjs');
-    const wasmBinary = readFileSync(
-      new URL(import.meta.resolve('@livestore/wa-sqlite/dist/wa-sqlite.wasm')),
-    );
-    return {
-      makeInMemorySQLite3: () =>
-        original.makeInMemorySQLite3(() => SQLiteESMFactory({ wasmBinary })),
-    };
-  },
-);
 
 const folder = defineModel({ name: 'folder', abbreviation: 'fld' });
 const folderV1 = makeModelVersion(folder, {
@@ -318,7 +299,7 @@ describe('StandaloneNode committed models and pending replay', () => {
     Effect.promise(() =>
       makeStandaloneModelView({
         sessionDefinition: definition,
-        openMemory: makeInMemorySQLite3,
+        openMemory,
         runSync: Effect.runSyncWith(Context.empty()),
       }),
     ),
@@ -1612,6 +1593,7 @@ describe('Session lifetime ownership', () => {
   ])(
     'reinitializes a Mock $name replica after complete disposal',
     async ({ open }) => {
+      allowOnlyLocalSqliteWasm();
       const session = open();
       try {
         await session.initialize();
@@ -1690,6 +1672,7 @@ describe('Aggregate contract-only command session', () => {
   });
 
   it('runs a contract with its custom Effect service', async () => {
+    allowOnlyLocalSqliteWasm();
     const { actual, session } = greetingSession();
     try {
       await actual.initialize();

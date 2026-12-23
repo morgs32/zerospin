@@ -43,10 +43,10 @@ import { sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import { openTestDb } from '../../../tests/support/openTestDb.ts';
+import { openMemory, openTestDb } from '../../../tests/support/openTestDb.ts';
 
 import { observeInstallation } from './fixtures/recovery/installation.ts';
-import { nodeDb, openMemory, openReplica } from './nodeDb.ts';
+import { nodeDb, openReplica } from './nodeDb.ts';
 
 const draft = defineModel({ name: 'draft', abbreviation: 'dft' });
 const models = {

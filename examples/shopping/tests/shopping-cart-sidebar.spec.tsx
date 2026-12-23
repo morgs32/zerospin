@@ -3,7 +3,6 @@
 import { useEffect } from 'react';
 
 import { webcrypto } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
 
 import {
   SessionProvider,
@@ -14,6 +13,8 @@ import {
 } from '@zerospin/react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
+
+import { allowOnlyLocalSqliteWasm } from '../../../tests/support/allowOnlyLocalSqliteWasm.ts';
 
 import { ShoppingCartSidebar } from '@/components/ShoppingCartSidebar';
 import { SidebarProvider } from '@/components/ui/sidebar';
@@ -27,19 +28,7 @@ vi.mock('@/zerospin/applicationLayer', async () => ({
 it('renders both staged additions before the User Aggregate executes either command', async () => {
   vi.stubGlobal('crypto', webcrypto);
   vi.stubGlobal('matchMedia', () => new EventTarget());
-  vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
-    const url = new URL(
-      input instanceof Request ? input.url : input.toString(),
-    );
-    if (url.protocol !== 'file:' || !url.pathname.endsWith('/wa-sqlite.wasm')) {
-      throw new Error(
-        'Unexpected network access from the disconnected shopper',
-      );
-    }
-    return new Response(await readFile(url), {
-      headers: { 'Content-Type': 'application/wasm' },
-    });
-  });
+  allowOnlyLocalSqliteWasm();
 
   const ready =
     Promise.withResolvers<
@@ -106,7 +95,6 @@ it('renders both staged additions before the User Aggregate executes either comm
     }
   } finally {
     root.unmount();
-    vi.restoreAllMocks();
     vi.unstubAllGlobals();
   }
 });

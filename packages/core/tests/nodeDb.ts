@@ -1,8 +1,4 @@
-import { readFileSync } from 'node:fs';
-
-import SQLiteESMFactory from '@livestore/wa-sqlite/dist/wa-sqlite.mjs';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
-import { makeInMemorySQLite3 } from '@zerospin/core/drizzle/make/makeInMemorySQLite3/makeInMemorySQLite3';
 import { makeSqliteDrizzle } from '@zerospin/core/drizzle/make/makeSqliteDrizzle';
 import { provisionDb } from '@zerospin/core/drizzle/provisionDb/provisionDb';
 import type {
@@ -17,12 +13,6 @@ import { drizzle } from 'drizzle-orm/sqlite-proxy';
 import * as Effect from 'effect/Effect';
 
 import { openTestDb } from '../../../tests/support/openTestDb.ts';
-
-const wasmBinary = readFileSync(
-  new URL(import.meta.resolve('@livestore/wa-sqlite/dist/wa-sqlite.wasm')),
-);
-export const openMemory = () =>
-  makeInMemorySQLite3(() => SQLiteESMFactory({ wasmBinary }));
 
 /** Adapt the existing synchronous SQLite client to the Node's async Drizzle owner. */
 export function nodeDb(

@@ -43,7 +43,7 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import type * as Scope from 'effect/Scope';
 
-import { openTestDb } from '../../../tests/support/openTestDb.ts';
+import { openMemory, openTestDb } from '../../../tests/support/openTestDb.ts';
 
 import {
   assignedA,
@@ -54,7 +54,7 @@ import {
 } from './fixtures/recovery/counter.ts';
 import { observeInstallation } from './fixtures/recovery/installation.ts';
 import type { IRecoveryNode } from './fixtures/recovery/types.ts';
-import { nodeDb, openMemory, openReplica } from './nodeDb.ts';
+import { nodeDb, openReplica } from './nodeDb.ts';
 
 const seeded = [
   baselineResource,

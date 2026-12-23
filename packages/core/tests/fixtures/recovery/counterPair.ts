@@ -38,8 +38,11 @@ import { CuidFactory } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import { openTestDb } from '../../../../../tests/support/openTestDb.ts';
-import { nodeDb, openMemory, openReplica } from '../../nodeDb.ts';
+import {
+  openMemory,
+  openTestDb,
+} from '../../../../../tests/support/openTestDb.ts';
+import { nodeDb, openReplica } from '../../nodeDb.ts';
 
 import { baselineResource, counterV1, models } from './counter.ts';
 
