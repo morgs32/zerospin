@@ -3,7 +3,11 @@ import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 
 import { reservationsV1 } from '../declarations/services/reservationsV1.ts';
 
+import { registerReservationWorkV3 } from './performReservationWorkV3.ts';
 import { reservationsV2 } from './reservationsV2.ts';
+
+// V1 resolves later payloads even though the second release drops this command.
+registerReservationWorkV3();
 
 export const system = makeSystem({
   name: 'service-publication',

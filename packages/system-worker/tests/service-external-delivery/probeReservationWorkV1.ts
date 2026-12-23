@@ -11,7 +11,6 @@ import { reservationV1 } from '../declarations/models/reservationV1.ts';
 
 import {
   ExternalProbe,
-  externalProbeFailurePayloadBuilds,
   externalProbePayloadBuilds,
   requestExternalProbe,
 } from './externalProbeControls.ts';
@@ -49,7 +48,7 @@ export const probeReservationWorkV1 = makeServiceExternalContractRelease(
     onSuccess: {
       contract: completeReservationProbe,
       payload: ({ payload, response }) => {
-        externalProbePayloadBuilds.push(payload.reservationId);
+        externalProbePayloadBuilds.push('success/' + payload.reservationId);
         if (payload.reservationId === 'rsv_mapper_failure') {
           throw new Error('Cannot map reservation probe result');
         }
@@ -65,7 +64,7 @@ export const probeReservationWorkV1 = makeServiceExternalContractRelease(
     onFailure: {
       contract: completeReservationProbe,
       payload: ({ payload, failure }) => {
-        externalProbeFailurePayloadBuilds.push(payload.reservationId);
+        externalProbePayloadBuilds.push('failure/' + payload.reservationId);
         return {
           reservationId: payload.reservationId,
           observation: failure.code,
