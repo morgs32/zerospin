@@ -32,9 +32,14 @@ import {
   type IOwnerReleaseLayerProps,
   type IRequiredOwnerServices,
 } from '../../execution/ownerReleaseLayer.ts';
+import { assertValidModels } from '../../models/assertValidModels.ts';
 import { Model } from '../../models/defineModel.ts';
 import { isModel } from '../../models/make/makeModelVersion.ts';
-import type { IAnyModels, IModel } from '../../models/types.ts';
+import type {
+  IAnyModels,
+  IAssertValidModels,
+  IModel,
+} from '../../models/types.ts';
 import { ServiceActorReleaseSchema } from '../../serviceActor/make/makeServiceActorRelease.ts';
 import type { IAnyServiceActorRelease } from '../../serviceActor/types.ts';
 import {
@@ -115,7 +120,7 @@ export function makeServiceRelease<
     aggregateApiGrants?: readonly IAggregateApiGrant[];
     api?: IReleaseApiDefinition<MODELS, API>;
     contracts?: CONTRACTS;
-    models: MODELS;
+    models: MODELS & IAssertValidModels<NoInfer<MODELS>>;
     system?: SYSTEM;
     external?: EXTERNAL;
     extensions?: EXTENSIONS & {
@@ -186,6 +191,8 @@ export function makeServiceRelease(
     actors = {},
     contracts: declaredContracts = {},
   } = decodedProps;
+  const { name } = definition;
+  assertValidModels({ models, context: `Service ${name}@${version}` });
   const contracts = assembleOwnerContracts({
     actors,
     declaredContracts,
@@ -193,7 +200,6 @@ export function makeServiceRelease(
     external,
   });
   validateContractExtensions(extensions, contracts, models);
-  const { name } = definition;
   const systemGrants: IServiceContracts = Object.assign(
     Object.create(null),
     system,

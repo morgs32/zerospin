@@ -38,7 +38,24 @@ SQL columns and cannot appear in row filters, ordering or indexes. Resource
 codecs validate that complete identity before installation and reconstruct it
 for export. Create operations provide attributes and a resource ID.
 
-Primitive descriptors determine runtime validation and storage encoding, not just TypeScript autocomplete. Declare nullability and defaults using the actual primitive's options. Use `modelId({ model })` for a stable model ID value, or `primitives.id({ abbreviation })` for other prefixed IDs; when a model relation is required, follow the model-backed form in [Shopping's cart item](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/aggregates/user/models/cartItem/CartItemV1.ts).
+Primitive descriptors determine runtime validation and storage encoding.
+Declare nullability and defaults using each primitive's options.
+
+## Choose a local reference or a typed ID
+
+Use `modelRef({ model, relation, inverse })` for a local relationship. Each
+Aggregate release, Service release and standalone definition must declare a
+version of both models. For example, [Shopping's Cart Item](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/aggregates/user/models/cartItem/CartItemV1.ts)
+references its Cart through `cartId`. The owner database, standalone tab replica
+and durable standalone database enforce this relationship with SQLite foreign
+keys. A non-null `cartId` must
+identify an existing Cart. Remove or move its items before deleting that Cart.
+A refused standalone stage leaves the tab's rows and pending originals unchanged.
+
+Use `modelId({ model })` when an ID can stand alone. The same Cart Item stores
+`productId` using the Product ID prefix. The marketplace owns Product, so the
+Cart can store that ID without a local Product model or row. Use
+`primitives.id({ abbreviation })` for other prefixed IDs.
 
 ## Generate and retain IDs
 

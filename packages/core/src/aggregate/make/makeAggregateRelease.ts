@@ -37,6 +37,7 @@ import {
   type IOwnerReleaseLayerProps,
   type IRequiredOwnerServices,
 } from '../../execution/ownerReleaseLayer.ts';
+import { assertValidModels } from '../../models/assertValidModels.ts';
 import { Model } from '../../models/defineModel.ts';
 import { isModel } from '../../models/make/makeModelVersion.ts';
 import type {
@@ -219,6 +220,7 @@ export function makeAggregateRelease(
     extensions = {},
   } = decodedRelease;
   const models = { ...decodedRelease.models };
+  assertValidModels({ models, context: `Aggregate ${name}@${version}` });
   const contracts = assembleOwnerContracts({
     actors,
     declaredContracts,

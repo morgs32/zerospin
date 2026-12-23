@@ -1140,10 +1140,6 @@ export const defaultErrorMessages = new Map<string, string>([
     'The standalone storage path or namespace belongs to a different declared identity.',
   ],
   [
-    'standalone-storage-reset-required',
-    'The standalone storage is incompatible with this operation and requires an authorized standalone reset.',
-  ],
-  [
     'standalone-worker-unavailable',
     'The standalone shared worker could not establish or retain its connection.',
   ],

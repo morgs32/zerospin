@@ -40,7 +40,6 @@ import { BrowserRpc } from '../Node/BrowserRpc.ts';
 import { closeNodeStorageOwner } from '../Node/closeNodeStorageOwner.ts';
 import type { INodeExecution } from '../Node/nodeExecution.ts';
 import type { openWaSqliteNodeStorage } from '../Node/openWaSqliteNodeStorage.ts';
-import { resetNodeStorage } from '../Node/resetNodeStorage.ts';
 
 import type { IStandaloneSessionAttachment } from './StandaloneBrowserSessionApi.ts';
 import {
@@ -258,7 +257,7 @@ export function makeStandaloneWorkerRuntime(props: {
 
       // 2 — The same worker layer supplies authoritative execution and prediction.
       // The tab's runtime cannot outlive its document.
-      const replacedStorage = owner === undefined && request.reset === true;
+      const coldReset = owner === undefined && request.reset === true;
       if (owner === undefined) {
         const appLayer =
           execution.layer === undefined
@@ -323,52 +322,45 @@ export function makeStandaloneWorkerRuntime(props: {
               },
             },
           );
-          const replacement = request.reset ? await baseline() : undefined;
+          const replacement = coldReset ? await baseline() : undefined;
           assertCurrent();
           let fresh: boolean | undefined;
-          const initializeNode = async () => {
-            fresh = await node.initialize(true, replacement);
-            await node.assertStandaloneRetainedCommands();
-            if (
-              (fresh && !request.reset) ||
-              !hasAggregateNodeCheckpoint(
-                (await node.synchronizationProgress()).metadata,
-              )
-            ) {
-              await node.initializeBaseline(await baseline());
+          try {
+            fresh = await node.initialize();
+            if (replacement) {
+              // A cold reset uses the same constrained transaction as a live reset.
+              assertCurrent();
+              await node.reset(replacement);
+            } else {
+              await node.assertStandaloneRetainedCommands();
+              if (
+                fresh ||
+                !hasAggregateNodeCheckpoint(
+                  (await node.synchronizationProgress()).metadata,
+                )
+              ) {
+                await node.initializeBaseline(await baseline());
+              }
             }
             await node.snapshot();
             assertCurrent();
-          };
-          try {
-            await initializeNode();
           } catch (error) {
             if (
-              isZerospinError(error) &&
-              error.code === 'node-storage-reset-required'
+              fresh === true ||
+              request.reset === true ||
+              !mayDiscard(error, request.discardUnrestorable === true)
             ) {
-              assertCurrent();
-              await resetNodeStorage({ db: storage.db, assertCurrent });
-              await initializeNode();
-              recovered = true;
-            } else {
-              if (
-                fresh === true ||
-                request.reset === true ||
-                !mayDiscard(error, request.discardUnrestorable === true)
-              ) {
-                throw error;
-              }
-              await node.assertStandaloneRecoveryIdentity();
-              // Validate caller seeds before replacing any retained standalone rows.
-              const clean = await baseline();
-              assertCurrent();
-              discardAttempted = true;
-              await node.reset(clean);
-              await node.snapshot();
-              assertCurrent();
-              recovered = true;
+              throw error;
             }
+            await node.assertStandaloneRecoveryIdentity();
+            // Validate caller seeds before replacing any retained standalone rows.
+            const clean = await baseline();
+            assertCurrent();
+            discardAttempted = true;
+            await node.reset(clean);
+            await node.snapshot();
+            assertCurrent();
+            recovered = true;
           }
           const ownedSessionDefinition = sessionDefinition;
           class StandaloneOwner {
@@ -472,7 +464,7 @@ export function makeStandaloneWorkerRuntime(props: {
 
       // 4 — An existing owner needs peer acknowledgements before rotating nodeId.
       let boundNodeId = snapshot.metadata.nodeId;
-      if (request.reset && !replacedStorage) {
+      if (request.reset && !coldReset) {
         const release = await owner.node.prepareReset(lifetime.signal);
         try {
           await owner.node.reset(await baseline());

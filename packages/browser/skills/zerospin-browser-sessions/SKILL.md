@@ -120,8 +120,8 @@ apply its model-data invariant throughout this task.
 
    Successful automatic standalone replacement reports `standalone-state-reset`
    through the existing nonterminal `origin: 'recovery'` store path and managed
-   `onFailure`. This includes cold/warm opt-in recovery and existing incompatible
-   storage replacement, only after the replacement snapshot validates. Keep the
+   `onFailure` after the replacement snapshot validates. Incompatible fixed
+   storage blocks initialization and remains intact. Keep the
    observer mounted before initialization. Concurrent repair without replacement,
    failed replacement, and explicit manual reset emit no reset-success notice;
    later healthy attachments do not replay an old notice. Add no public `onReset`.

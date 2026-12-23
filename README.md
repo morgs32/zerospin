@@ -495,6 +495,10 @@ the journal and the database while investigating. Check the
 and [Node upgrade policy](docs/content/reference/browser.md#connected-browser-storage-upgrades)
 before considering a reset.
 
+[Standalone storage](docs/content/reference/browser.md#worker-entry-and-storage)
+has a fixed schema. A version conflict or a missing model foreign key blocks
+attachment and preserves local commands and rows.
+
 For a deployment that changes Durable Object storage, follow the
 [read-only preflight](docs/content/guides/develop-and-deploy.md#inspect-storage-before-a-framework-rollout).
 Local development cleanup has no effect on a deployed Worker's class

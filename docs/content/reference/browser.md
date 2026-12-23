@@ -417,16 +417,21 @@ Readiness and failure still flow through the ordinary managed handle and
 
 This opt-in does not reset healthy state, generic exceptions, worker/WASM or
 storage access failures, foreign identity, invalid input seeds, or a failed
-attempt's replacement. A page reload opens the same partition with a new owner. Existing incompatible SQLite-version recovery remains
-framework-owned. Explicit standalone `reset()` remains a deliberate operation
-on a nonfailed facade.
+attempt's replacement. A page reload opens the same partition with a new owner.
+Explicit standalone `reset()` replaces rows on a compatible partition.
+
+On open, the standalone owner checks the fixed SQLite version and physical
+schema, including [model references](/handbook/models-and-ids#choose-a-local-reference-or-a-typed-id).
+A version conflict reports `node-storage-reset-required`. A missing foreign
+key reports `node-storage-upgrade-schema-mismatch`. Both leave the stored rows
+and original commands intact, even with `discardUnrestorable: true`. Incompatible
+partitions require empty storage or a separately approved upgrade.
 
 After an automatic replacement succeeds and its new snapshot validates, affected
 live connections receive the nonterminal `standalone-state-reset` notice through
 the session store with `origin: 'recovery'`. React's existing `onFailure` observer
 receives the same notice, including when cold initialization resets storage before
-the page has a Node subscription. This covers opt-in retained-state recovery and existing
-incompatible-storage replacement. Its message is: “Your saved local document could
+the page has a Node subscription. The notice reads “Your saved local document could
 not be restored and was reset to its initial state.”
 
 The notice does not make readiness fail or block successful recovery. A concurrent

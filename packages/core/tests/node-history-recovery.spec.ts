@@ -25,6 +25,10 @@ import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregat
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
 import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
 import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
+import { compileSqliteTableDefinition } from '@zerospin/core/drizzle/definition/compileSqliteTableDefinition';
+import { defineModel } from '@zerospin/core/models/defineModel';
+import { makeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
+import { modelRef } from '@zerospin/core/models/modelRef';
 import { makeMigratableNodeDatabase } from '@zerospin/core/Node/makeMigratableNodeDatabase';
 import { makeNodeSqlGate } from '@zerospin/core/Node/makeNodeSqlGate';
 import { nodeMigrationLedger } from '@zerospin/core/Node/nodeMigrationLedger';
@@ -1448,6 +1452,23 @@ function standaloneStorage(
   });
 }
 const gameStorage = standaloneStorage(gameSessionDefinition, gameRequest.path);
+const note = makeModelVersion(
+  defineModel({ name: 'note', abbreviation: 'nte' }),
+  {
+    version: 1,
+    attributes: {
+      counterId: modelRef({
+        model: {
+          name: counterV1.modelName,
+          abbreviation: counterV1.abbreviation,
+        },
+        relation: 'counter',
+        inverse: 'notes',
+      }),
+    },
+    indexes: [],
+  },
+);
 const draftStorage = Effect.gen(function* () {
   const fault = { projection: false };
   const contract = makeAggregateContractRelease(
@@ -1464,7 +1485,7 @@ const draftStorage = Effect.gen(function* () {
   );
   const release = makeAggregateRelease(defineAggregate({ name: 'draft' }), {
     version: 1,
-    models,
+    models: { note, counter: counterV1 },
     actors: {},
     system: { record: contract },
   });
@@ -1476,7 +1497,7 @@ const draftStorage = Effect.gen(function* () {
     actorVersion: 1,
     sessionName: 'draft',
     claimsSchema: Schema.Struct({ aggregateId: Schema.String }),
-    models,
+    models: release.models,
     contracts: release.contracts,
   });
   const storage = yield* standaloneStorage(definition, draftRequest.path);
@@ -1520,6 +1541,143 @@ function openBrowserSession(
     return { api, sink, view, reset, drain };
   });
 }
+
+describe('Standalone execution tables', () => {
+  const child = {
+    id: 'nte_one' as const,
+    createdAt: baselineResource.createdAt,
+    updatedAt: baselineResource.updatedAt,
+    counterId: 'cnt_shared' as const,
+  };
+  const childSeed = Schema.encodeSync(note.resourceJsonCodec)({
+    ...child,
+    modelName: 'note',
+    version: 1,
+  });
+
+  it.effect.each([
+    { conflict: 'storage version', code: 'node-storage-reset-required' },
+    {
+      conflict: 'missing foreign key',
+      code: 'node-storage-upgrade-schema-mismatch',
+    },
+  ])('reports $conflict without replacing the document', ({ conflict, code }) =>
+    Effect.gen(function* () {
+      const { db, open } = yield* draftStorage;
+      const first = yield* open;
+      const next = yield* open;
+      const notice = vi.fn(async () => {});
+      next.subscribeRecoveryNotices(notice);
+      yield* Effect.promise(async () => {
+        const { node } = await first.attach(draftRequest);
+        await node.accept({ ...draftInput, sessionIndex: 1 });
+        await first.stop();
+        await first.closeStorage();
+        if (conflict === 'storage version') {
+          await db.run(sql`PRAGMA user_version = 0`);
+        } else {
+          const unbound = compileSqliteTableDefinition(note.drizzleSchema, {
+            foreignKeys: false,
+          });
+          await db.run(sql`DROP TABLE note`);
+          await db.run(sql.raw(unbound.createTable));
+        }
+        const before = await readUpgradeState(db);
+        await expect(
+          next.attach({ ...draftRequest, discardUnrestorable: true }),
+        ).rejects.toMatchObject({ code });
+        expect(await readUpgradeState(db)).toEqual(before);
+        expect(notice).not.toHaveBeenCalled();
+      });
+    }),
+  );
+
+  it.effect('refuses an orphan retained in an otherwise valid schema', () =>
+    Effect.gen(function* () {
+      const { db, open } = yield* draftStorage;
+      const first = yield* open;
+      const next = yield* open;
+      yield* Effect.promise(async () => {
+        await first.attach({
+          ...draftRequest,
+          resources: [childSeed, ...draftRequest.resources],
+        });
+        await first.stop();
+        await first.closeStorage();
+        // Simulate corruption in the closed file, independent of tab replay.
+        await db.run(sql`PRAGMA foreign_keys = OFF`);
+        await db.run(sql`DELETE FROM counter`);
+        const before = await db.values(sql`SELECT * FROM note`);
+        await expect(next.attach(draftRequest)).rejects.toMatchObject({
+          code: 'node-resource-invalid',
+        });
+        expect(await db.values(sql`SELECT * FROM note`)).toEqual(before);
+        expect(await db.values(sql`SELECT * FROM counter`)).toEqual([]);
+      });
+    }),
+  );
+
+  it.effect('rolls back a cold reset with a dangling seed', () =>
+    Effect.gen(function* () {
+      const { db, open } = yield* draftStorage;
+      const first = yield* open;
+      const next = yield* open;
+      yield* Effect.promise(async () => {
+        const { node } = await first.attach(draftRequest);
+        await node.accept({ ...draftInput, sessionIndex: 1 });
+        await first.stop();
+        await first.closeStorage();
+        const before = await readUpgradeState(db);
+        await expect(
+          next.attach({ ...draftRequest, resources: [childSeed], reset: true }),
+        ).rejects.toMatchObject({ code: 'node-persistence-failed' });
+        expect(await readUpgradeState(db)).toEqual(before);
+        expect(await db.select().from(note.drizzleSchema)).toEqual([]);
+      });
+    }),
+  );
+
+  it.effect(
+    'enforces the durable foreign key across reopen without a tab',
+    () =>
+      Effect.gen(function* () {
+        const { db, open } = yield* draftStorage;
+        const first = yield* open;
+        const next = yield* open;
+        const row = yield* note.table.encodeRow(child);
+        const conflict = {
+          cause: { code: 19, message: 'FOREIGN KEY constraint failed' },
+        };
+        yield* Effect.promise(async () => {
+          await first.attach({
+            ...draftRequest,
+            resources: [childSeed, ...draftRequest.resources],
+          });
+          expect(
+            await db.all(sql`PRAGMA foreign_key_list("note")`),
+          ).toMatchObject([{ table: 'counter', from: 'counterId', to: 'id' }]);
+          await expect(
+            db.delete(counterV1.drizzleSchema).run(),
+          ).rejects.toMatchObject(conflict);
+          await first.stop();
+          await first.closeStorage();
+
+          // Foreign key enforcement is connection-local. Simulate SQLite's
+          // default on a fresh handle to the same file.
+          await db.run(sql`PRAGMA foreign_keys = OFF`);
+          await next.attach(draftRequest);
+          const dangling = { ...row, id: 'nte_two', counterId: 'cnt_missing' };
+          await expect(
+            db.insert(note.drizzleSchema).values(dangling).run(),
+          ).rejects.toMatchObject(conflict);
+          expect(await db.select().from(note.drizzleSchema)).toEqual([row]);
+          expect(await db.values(sql`SELECT id FROM counter`)).toEqual([
+            ['cnt_shared'],
+          ]);
+        });
+      }),
+  );
+});
 
 describe('Standalone authoritative execution controls', () => {
   it.effect('keeps pause on a cold reset of the same storage binding', () =>
@@ -2197,29 +2355,6 @@ describe('Standalone authoritative execution controls', () => {
       }),
   );
 
-  it.effect(
-    'reports an incompatible storage replacement only after validation',
-    () =>
-      Effect.gen(function* () {
-        const { db, open } = yield* gameStorage;
-        const first = yield* open;
-        const restored = yield* open;
-        yield* Effect.promise(async () => {
-          const original = await first.attach(gameRequest);
-          await first.stop();
-          await first.closeStorage();
-          await db.run(sql`PRAGMA user_version = 0`);
-          const notice = vi.fn(async () => {});
-          restored.subscribeRecoveryNotices(notice);
-          const attached = await restored.attach(gameRequest);
-          expect(attached.boundNodeId).not.toBe(original.boundNodeId);
-          expect((await attached.node.snapshot()).metadata.aggregateIndex).toBe(
-            0,
-          );
-          expect(notice).toHaveBeenCalledExactlyOnceWith(resetWarning);
-        });
-      }),
-  );
   /*
    * 1. Recover an original with claims different from the current attachment.
    * 2. Execute it, then hold delivery of a second command's refusal.

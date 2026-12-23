@@ -21,6 +21,7 @@ import type {
 } from '../aggregateSession/types.ts';
 import { makeNodeCommandId } from '../contracts/commandIds.ts';
 import { compileSqliteTableDefinition } from '../drizzle/definition/compileSqliteTableDefinition.ts';
+import { makeResourceDbConfig } from '../drizzle/make/makeDbConfig/makeDbConfig.ts';
 import type { IEncodedResourceShape } from '../models/types.ts';
 import { assertSameNodeCommand } from '../Node/assertSameNodeCommand.ts';
 import { bindNodeCommandIdTx } from '../Node/bindNodeCommandIdTx.ts';
@@ -52,6 +53,7 @@ import type {
   INodeStatus,
   INodeSubscriber,
 } from '../Node/types.ts';
+import { validateNodeStorageSchema } from '../Node/validateNodeStorageSchema.ts';
 import { coreAbbreviations } from '../utils/coreAbbreviations.ts';
 import { NanoIdFactory } from '../utils/NanoIdFactory.ts';
 
@@ -147,9 +149,15 @@ export class AggregateNode {
     },
   ) {
     this.tables = makeNodeResourceTables(sessionDefinition.models);
-    this.readTableDefinitions = Object.values(this.tables).map(table =>
-      compileSqliteTableDefinition(table),
-    );
+    // Only standalone executes against these tables. Bind its complete model graph
+    // so SQLite can enforce references even when no tab is attached.
+    this.readTableDefinitions =
+      standalone === undefined
+        ? Object.values(this.tables).map(table =>
+            compileSqliteTableDefinition(table),
+          )
+        : makeResourceDbConfig({ models: sessionDefinition.models }).definition
+            .provisioning;
     this.gate = makeNodeSqlGate(db, cause => {
       this.persistenceFailure = cause;
       if (!this.deferConnectedRecovery(cause)) this.publisher.publish();
@@ -249,87 +257,85 @@ export class AggregateNode {
     this.admissionRejection = null;
   }
 
-  async initialize(
-    create = true,
-    replacement?: IAggregateNodeBaseline,
-  ): Promise<boolean> {
+  async initialize(create = true): Promise<boolean> {
     return this.gate.run(async () => {
-      const replaceStorage = replacement !== undefined;
-      if (replaceStorage && this.standalone === undefined) {
-        throw makeZerospinError('standalone-storage-reset-required');
-      }
-      const storedTables = await this.db.values<[string]>(
-        sql`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`,
-      );
       const retainedSessionKey =
         this.standalone?.storageKey ??
         (await sessionKey(this.definition.identity));
-      if (replaceStorage) await this.db.run(sql`PRAGMA foreign_keys = OFF`);
-      try {
-        return await this.gate.transaction(async () => {
+      const tables = [
+        compileSqliteTableDefinition(publishedAggregateNodeTables.metadata),
+        compileSqliteTableDefinition(publishedAggregateNodeTables.commands),
+        ...this.readTableDefinitions,
+      ];
+      // SQLite applies this setting per connection and ignores it in a transaction.
+      if (this.standalone !== undefined) {
+        await this.db.run(sql`PRAGMA foreign_keys = ON`);
+      }
+      return this.gate.transaction(async () => {
+        const [stored] = await this.db.values(
+          sql`SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view', 'trigger') AND name NOT LIKE 'sqlite_%' LIMIT 1`,
+        );
+        if (stored) {
           const [version] = await this.db.values<[number]>(
             sql`PRAGMA user_version`,
           );
-          const resources = this.readTableDefinitions;
-          let pushPaused = false;
-          if (storedTables.length > 0) {
-            if (version?.[0] !== 22) {
-              throw makeZerospinError('node-storage-reset-required');
-            }
-            const metadata = await readAggregateNodeMetadata(
-              this.db,
-              this.nodeTables,
+          if (version?.[0] !== 22) {
+            throw makeZerospinError('node-storage-reset-required');
+          }
+          // A matching version and session lock do not prove the physical
+          // tables enforce the references. Check before any recovery writes.
+          if (this.standalone !== undefined) {
+            await validateNodeStorageSchema(this.db, tables);
+          }
+          const metadata = await readAggregateNodeMetadata(
+            this.db,
+            this.nodeTables,
+          );
+          if (
+            metadata.aggregateId !== this.definition.identity.aggregateId ||
+            metadata.sessionKey !== retainedSessionKey
+          ) {
+            throw makeZerospinError(
+              this.standalone === undefined
+                ? 'node-storage-identity-mismatch'
+                : 'standalone-storage-identity-mismatch',
             );
-            if (
-              metadata.aggregateId !== this.definition.identity.aggregateId ||
-              metadata.sessionKey !== retainedSessionKey
-            ) {
-              throw makeZerospinError(
-                this.standalone === undefined
-                  ? 'node-storage-identity-mismatch'
-                  : 'standalone-storage-identity-mismatch',
-              );
-            }
-            if (!replaceStorage) {
-              if (!create && !hasAggregateNodeCheckpoint(metadata)) {
-                throw makeZerospinError('node-storage-incomplete');
-              }
-              return false;
-            }
-            pushPaused = metadata.pushPaused;
           }
-          if (!create) {
-            throw makeZerospinError('node-storage-missing');
-          }
-          if (replaceStorage) {
-            for (const [name] of storedTables) {
-              await this.db.run(
-                sql.raw(`DROP TABLE "${name.replaceAll('"', '""')}"`),
-              );
+          // Enabling foreign keys protects future writes. Audit existing rows
+          // before an authoritative snapshot can expose an orphan.
+          if (
+            this.standalone !== undefined &&
+            tables.some(table => table.foreignKeys.length > 0)
+          ) {
+            const [violation] = await this.db.values(
+              sql`PRAGMA foreign_key_check`,
+            );
+            if (violation) {
+              throw makeZerospinError({
+                code: 'node-resource-invalid',
+                message:
+                  'A stored standalone row references a missing resource.',
+              });
             }
           }
-          const currentTables = [
-            publishedAggregateNodeTables.metadata,
-            publishedAggregateNodeTables.commands,
-          ].map(table => compileSqliteTableDefinition(table));
-          for (const physicalDefinition of [...currentTables, ...resources]) {
-            for (const statement of [
-              physicalDefinition.createTable,
-              ...physicalDefinition.indexes.map(index => index.sql),
-            ]) {
-              await this.db.run(sql.raw(statement));
-            }
+          if (!create && !hasAggregateNodeCheckpoint(metadata)) {
+            throw makeZerospinError('node-storage-incomplete');
           }
-          await this.insertProducer(retainedSessionKey, pushPaused);
-          await this.db.run(sql`PRAGMA user_version = 22`);
-          if (replacement !== undefined) {
-            await this.initializeBaselineTx(replacement);
+          return false;
+        }
+        if (!create) {
+          throw makeZerospinError('node-storage-missing');
+        }
+        for (const table of tables) {
+          await this.db.run(sql.raw(table.createTable));
+          for (const index of table.indexes) {
+            await this.db.run(sql.raw(index.sql));
           }
-          return true;
-        });
-      } finally {
-        if (replaceStorage) await this.db.run(sql`PRAGMA foreign_keys = ON`);
-      }
+        }
+        await this.insertProducer(retainedSessionKey);
+        await this.db.run(sql`PRAGMA user_version = 22`);
+        return true;
+      });
     });
   }
 
@@ -341,7 +347,7 @@ export class AggregateNode {
     );
   }
 
-  private async insertProducer(retainedSessionKey: string, pushPaused = false) {
+  private async insertProducer(retainedSessionKey: string) {
     await this.db.insert(this.nodeTables.metadata).values({
       nodeId: await AggregateNode.makeNodeId(),
       aggregateId: this.definition.identity.aggregateId,
@@ -349,7 +355,7 @@ export class AggregateNode {
       admittedThroughPushIndex: 0,
       aggregateIndex: null,
       dispositionChainHash: null,
-      pushPaused,
+      pushPaused: false,
     });
   }
 

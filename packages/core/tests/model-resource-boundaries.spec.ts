@@ -1,11 +1,18 @@
 import { describe, expect, it } from '@effect/vitest';
+import { makeMockAggregateSession } from '@zerospin/browser/makeMockAggregateSession';
 import { makeAgentCommandRef } from '@zerospin/core/agent/makeAgentCommandRef';
 import { makeServiceAgentRelease } from '@zerospin/core/agent/makeServiceAgentRelease';
 import { makeAgentViewMaterialization } from '@zerospin/core/agent/materializeAgentView';
 import { pendingAgentWakesDbConfig } from '@zerospin/core/agent/pendingAgentWakesDbConfig';
 import type { IAgentStagedCommand } from '@zerospin/core/agent/runAgentWake';
+import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
+import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
+import { aggregateSessionRepoDbConfig } from '@zerospin/core/aggregateSession/aggregateSessionRepoDbConfig';
+import { stageAggregateSessionCommand } from '@zerospin/core/aggregateSession/stageCommand/stageAggregateSessionCommand';
+import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
 import { makeActorContractReadDb } from '@zerospin/core/contracts/make/makeActorContractReadDb';
+import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
 import { scopeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
 import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
 import { upgradeServiceContractRelease } from '@zerospin/core/contracts/make/upgradeServiceContractRelease';
@@ -20,6 +27,7 @@ import {
   makeProjectedReadModels,
 } from '@zerospin/core/contracts/readProjection';
 import { RowNotFound } from '@zerospin/core/contracts/RowNotFound';
+import type { IContractProgramInput } from '@zerospin/core/contracts/types';
 import { makeContractSpec } from '@zerospin/core/declaration/makeContractSpec';
 import { makeReleaseSpec } from '@zerospin/core/declaration/makeReleaseSpec';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
@@ -39,6 +47,7 @@ import {
   makeQueryDbVersion,
   prepareReadQuery,
 } from '@zerospin/core/models/make/makeQueryDbVersion';
+import { modelId } from '@zerospin/core/models/modelId';
 import { modelRef } from '@zerospin/core/models/modelRef';
 import { compileReadQuery } from '@zerospin/core/models/reads/compileReadQuery';
 import { executeQuerySelection } from '@zerospin/core/models/reads/executeQuerySelection';
@@ -50,7 +59,9 @@ import { defineService } from '@zerospin/core/service/defineService';
 import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
 import { makeServiceActorRelease } from '@zerospin/core/serviceActor/make/makeServiceActorRelease';
 import { updateServiceActorRelease } from '@zerospin/core/serviceActor/updateServiceActorRelease';
+import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
+import type { ISystem } from '@zerospin/core/system/types';
 import { makeSystemHarness } from '@zerospin/core/testing/systemHarness/makeSystemHarness';
 import { CuidFactory, primitives } from '@zerospin/shapes';
 import { getColumns, noopEncoder, sql } from 'drizzle-orm';
@@ -61,6 +72,7 @@ import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
 import { TestClock } from 'effect/testing';
 
+import { allowOnlyLocalSqliteWasm } from '../../../tests/support/allowOnlyLocalSqliteWasm.ts';
 import { openTestDb } from '../../../tests/support/openTestDb.ts';
 
 const folder = defineModel({ name: 'folder', abbreviation: 'fld' });
@@ -105,6 +117,250 @@ const graphDb = makeQueryDbVersion({ models });
 const folderDb = makeQueryDbVersion({ models: folderModels });
 const files = defineService({ name: 'files' });
 const emptyContract = { version: 1, payload: {} } as const;
+
+describe('Persisted model references', () => {
+  const user = defineAggregate({ name: 'user' });
+  const store = defineService({ name: 'store' });
+  // Shopping owns Cart locally and stores a Product ID from Marketplace.
+  const cart = defineModel({ name: 'cart', abbreviation: 'crt' });
+  const product = defineModel({ name: 'product', abbreviation: 'prd' });
+  const cartV1 = makeModelVersion(cart, {
+    version: 1,
+    attributes: {},
+    indexes: [],
+  });
+  const cartItemV1 = makeModelVersion(
+    defineModel({ name: 'cartItem', abbreviation: 'cit' }),
+    {
+      version: 1,
+      attributes: {
+        cartId: modelRef({ model: cart, relation: 'cart', inverse: 'items' }),
+        productId: modelId({ model: product }),
+      },
+      indexes: [],
+    },
+  );
+  const shoppingModels = { cart: cartV1, cartItem: cartItemV1 };
+  const standalone = {
+    systemName: 'standalone',
+    aggregateName: 'user',
+    aggregateVersion: 1,
+    actorName: 'guest',
+    actorVersion: 1,
+    sessionName: 'cart',
+    claimsSchema: Schema.Struct({ aggregateId: Schema.String }),
+    contracts: {},
+  } as const;
+
+  const incomplete = { cartItem: cartItemV1 };
+  it.each([
+    {
+      family: 'Aggregate',
+      declare: () =>
+        makeAggregateRelease(user, {
+          version: 1,
+          actors: {},
+          // @ts-expect-error An Aggregate must declare Cart.
+          models: incomplete,
+        }),
+    },
+    {
+      family: 'Service',
+      declare: () =>
+        makeServiceRelease(store, {
+          version: 1,
+          // @ts-expect-error A Service must declare Cart.
+          models: incomplete,
+        }),
+    },
+    {
+      family: 'Standalone',
+      declare: () =>
+        makeAggregateSessionDefinition<ISystem>()({
+          ...standalone,
+          // @ts-expect-error Standalone must declare Cart.
+          models: incomplete,
+        }),
+    },
+  ])('requires the referenced Cart in $family', ({ declare }) => {
+    expect(declare).toThrow(
+      'Reference "cartItem.cartId" must reference a registered table with one primary key',
+    );
+  });
+
+  const cartOperations = {
+    createCart: cartV1.operations.create,
+    addItem: cartItemV1.operations.create,
+    removeCart: cartV1.operations.delete,
+  };
+  const edit = {
+    version: 1,
+    payload: {
+      action: primitives.enum({ values: ['create', 'dangling', 'remove'] }),
+    },
+    operations: cartOperations,
+    program: Effect.fn('editCart')(function* (
+      props: IContractProgramInput<
+        { payload: { action: string } },
+        typeof cartOperations
+      >,
+    ) {
+      const { payload, operations } = props;
+      if (payload.action === 'remove') {
+        yield* operations.removeCart({ resourceId: 'crt_one' });
+        return;
+      }
+      const create = payload.action === 'create';
+      yield* operations.createCart({
+        resourceId: create ? 'crt_one' : 'crt_rollback',
+        attributes: {},
+      });
+      yield* operations.addItem({
+        resourceId: create ? 'cit_one' : 'cit_two',
+        attributes: {
+          cartId: create ? 'crt_one' : 'crt_missing',
+          productId: 'prd_external',
+        },
+      });
+    }),
+  } as const;
+  const editCart = makeAggregateContractRelease(
+    defineAggregateContract('editCart'),
+    edit,
+  );
+  const shop = makeQueryDbVersion({ models: shoppingModels });
+  const aggregate = {
+    aggregateName: 'user',
+    aggregateVersion: 1,
+    aggregateId: 'one',
+  };
+  const service = { serviceName: 'store', serviceVersion: 1 };
+  const expectedCarts = [{ id: 'crt_one' }];
+  const expectedItems = [
+    { id: 'cit_one', cartId: 'crt_one', productId: 'prd_external' },
+  ];
+  const refused = { code: 'operation-referential-integrity-failed' };
+
+  const failures = [
+    { action: 'dangling', reason: 'a missing Cart' },
+    { action: 'remove', reason: 'deletion of a referenced Cart' },
+  ] as const;
+  it.effect.each([
+    ...failures.map(failure => ({
+      ...failure,
+      family: 'Aggregate',
+      address: aggregate,
+    })),
+    ...failures.map(failure => ({
+      ...failure,
+      family: 'Service',
+      address: service,
+    })),
+  ])(
+    '$family accepts an external Product ID and refuses $reason',
+    ({ address, action }) =>
+      Effect.gen(function* () {
+        const release = { version: 1, models: shoppingModels } as const;
+        const userV1 = makeAggregateRelease(user, {
+          ...release,
+          actors: {},
+          system: { editCart },
+        });
+        const storeV1 = makeServiceRelease(store, {
+          ...release,
+          system: {
+            editCart: makeServiceContractRelease(
+              defineServiceContract('editCart'),
+              edit,
+            ),
+          },
+        });
+        const system = makeSystem({
+          name: 'shop',
+          aggregates: { user: { releases: { 1: userV1 } } },
+          services: { store: { releases: { 1: storeV1 } } },
+        });
+        const harness = yield* makeSystemHarness({ system });
+        const command = {
+          ...address,
+          kind: 'system',
+          commandName: 'editCart',
+          contractVersion: 1,
+        } as const;
+        yield* harness.push({
+          ...command,
+          id: 'cmd_create',
+          payload: { action: 'create' },
+        });
+        const exit = yield* Effect.exit(
+          harness.push({ ...command, id: 'cmd_invalid', payload: { action } }),
+        );
+        expect(Exit.findErrorOption(exit)).toMatchObject({ value: refused });
+        const carts = shop.findMany(cartV1);
+        const items = shop.findMany(cartItemV1);
+        const { executeAggregateQuery, executeServiceQuery } =
+          harness.systemApi;
+        const rows =
+          'aggregateName' in address
+            ? [
+                yield* executeAggregateQuery({ ...address, query: carts }),
+                yield* executeAggregateQuery({ ...address, query: items }),
+              ]
+            : [
+                yield* executeServiceQuery({ ...address, query: carts }),
+                yield* executeServiceQuery({ ...address, query: items }),
+              ];
+        expect(rows).toMatchObject([expectedCarts, expectedItems]);
+      }),
+  );
+
+  it.each(failures)(
+    'standalone refuses $reason without edits or originals',
+    async ({ action }) => {
+      allowOnlyLocalSqliteWasm();
+      const definition = makeAggregateSessionDefinition<ISystem>()({
+        ...standalone,
+        models: shoppingModels,
+        contracts: { editCart },
+      });
+      // Mock and live tabs both use openAggregateReplica and the synchronous staging API.
+      const session = makeMockAggregateSession({
+        definition,
+        claims: { aggregateId: 'one' },
+      });
+      try {
+        await session.initialize();
+        const input = { session, contractName: 'editCart' } as const;
+        expect(
+          stageAggregateSessionCommand({
+            ...input,
+            payload: { action: 'create' },
+          }),
+        ).toMatchObject({ _tag: 'Success' });
+        const db = session.store.getState().initialized!.db;
+        const { commands, sessionMetadata } =
+          aggregateSessionRepoDbConfig.schema;
+        const originals = db.select().from(commands).all();
+        expect(originals).toHaveLength(1);
+        expect(
+          stageAggregateSessionCommand({ ...input, payload: { action } }),
+        ).toMatchObject({ _tag: 'Failure', failure: refused });
+        expect(db.select().from(commands).all()).toEqual(originals);
+        expect(db.select().from(sessionMetadata).get()?.lastSessionIndex).toBe(
+          1,
+        );
+        expect(db.select().from(cartV1.drizzleSchema).all()).toMatchObject(
+          expectedCarts,
+        );
+        expect(db.select().from(cartItemV1.drizzleSchema).all()).toMatchObject(
+          expectedItems,
+        );
+      } finally {
+        await session.dispose();
+      }
+    },
+  );
+});
 
 describe('Service release declarations', () => {
   const contract = defineServiceContract('changeFolder');
