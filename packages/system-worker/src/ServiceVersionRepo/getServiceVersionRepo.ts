@@ -1,6 +1,8 @@
-import { env } from 'cloudflare:workers';
-
-import { bindReleaseRepoNamespace } from '../ownerOperations/bindReleaseRepoNamespace.js';
+import {
+  bindReleaseRepoNamespace,
+  serviceWorker,
+} from '../ownerOperations/bindReleaseRepoNamespace.js';
+import type { IServiceVersionRepo } from '../ServiceVersionRepo/types.js';
 
 import { serviceVersionRepoNameUtils } from './serviceVersionRepoName.js';
 
@@ -8,6 +10,50 @@ import { serviceVersionRepoNameUtils } from './serviceVersionRepoName.js';
 export const getServiceVersionRepo = bindReleaseRepoNamespace(
   serviceVersionRepoNameUtils,
   'SERVICE_VERSION_REPO',
-  (worker, key) => worker.getServiceVersionRepo(key),
-  key => env.ZEROSPIN_HOSTED_SERVICE_DISPATCH?.getServiceVersionRepo(key),
+  (worker, key) =>
+    ({
+      awaitStartup: (...args) => worker.awaitServiceStartup(key, ...args),
+      executeServiceQuery: (...args) =>
+        worker.executeServiceQuery(key, ...args),
+      authorizeServiceSession: (...args) =>
+        worker.authorizeServiceSession(key, ...args),
+      awaitEvaluatedCommand: (...args) =>
+        worker.awaitServiceEvaluatedCommand(key, ...args),
+      readPage: (...args) => worker.readServicePage(key, ...args),
+      inspectInvocation: (...args) =>
+        worker.inspectServiceInvocation(key, ...args),
+      inspectPendingInvocations: (...args) =>
+        worker.inspectPendingServiceInvocations(key, ...args),
+      enqueueInvocation: (...args) =>
+        worker.enqueueServiceInvocation(key, ...args),
+      inspectPinnedReads: (...args) =>
+        worker.inspectServicePinnedReads(key, ...args),
+      replayCommands: (...args) => worker.replayServiceCommands(key, ...args),
+      catchupCommands: (...args) => worker.catchupServiceCommands(key, ...args),
+      getReleaseApiMethods: (...args) =>
+        worker.getServiceApiMethods(key, ...args),
+      readReleaseApi: (...args) => worker.readServiceApi(key, ...args),
+      readActorResource: (...args) =>
+        worker.readServiceActorResource(key, ...args),
+      getRepoTableRows: (...args) =>
+        worker.getServiceVersionRepoTableRows(key, ...args),
+    }) satisfies Pick<
+      IServiceVersionRepo,
+      | 'awaitStartup'
+      | 'executeServiceQuery'
+      | 'authorizeServiceSession'
+      | 'awaitEvaluatedCommand'
+      | 'readPage'
+      | 'inspectInvocation'
+      | 'inspectPendingInvocations'
+      | 'enqueueInvocation'
+      | 'inspectPinnedReads'
+      | 'replayCommands'
+      | 'catchupCommands'
+      | 'getReleaseApiMethods'
+      | 'readReleaseApi'
+      | 'readActorResource'
+      | 'getRepoTableRows'
+    >,
+  serviceWorker,
 );

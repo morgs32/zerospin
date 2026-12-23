@@ -153,14 +153,13 @@ beforeEach(async () => {
         getServiceVersionArchive({ key: { ...key, firstServiceIndex: 1 } }),
       ),
     ]);
-    for (const store of [history, archive]) {
-      expect(
-        (await store.getEvaluatedCommand({ serviceIndex: 1 })).result,
-      ).toEqual({
-        _tag: 'Success',
-        success: null,
-      });
-    }
+    expect(
+      (await history.getEvaluatedCommand({ serviceIndex: 1 })).result,
+    ).toEqual({
+      _tag: 'Success',
+      success: null,
+    });
+    expect(await getRepoRows(archive, 'commands')).toEqual([]);
   }
   const source = env.SERVICE_CHAIN.getByName(
     `sc_${getInstanceSystemId()}/reservations`,
@@ -1268,19 +1267,29 @@ it('redelivers the original mapper failure from published history after reservat
       const archive = await Effect.runPromise(
         getServiceVersionArchive({ key: { ...fixture, firstServiceIndex: 1 } }),
       );
+      const decodeJson = Schema.decodeUnknownSync(
+        Schema.fromJsonString(Schema.Json),
+      );
       await expect
         .poll(
-          async () =>
-            (await archive.getEvaluatedCommand({ serviceIndex })).result,
+          async () => {
+            const rows = await getRepoRows(archive, 'commands');
+            const row = rows.find(item => item.serviceIndex === serviceIndex);
+            return (
+              row && {
+                ...row,
+                payloadFailure: decodeJson(row.payloadFailure),
+                outcome: decodeJson(row.outcome),
+              }
+            );
+          },
           { timeout: 5_000 },
         )
         .toMatchObject({
-          success: {
-            ...command,
-            serviceIndex,
-            payloadFailure: failure,
-            outcome: { result: { _tag: 'Failure', failure } },
-          },
+          ...command,
+          serviceIndex,
+          payloadFailure: failure,
+          outcome: { result: { _tag: 'Failure', failure } },
         });
       const catalog = env.SYSTEM_REPO.getByName('system');
       await expect

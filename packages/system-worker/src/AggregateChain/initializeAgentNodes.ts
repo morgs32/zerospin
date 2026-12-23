@@ -2,8 +2,8 @@ import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 
-import { getAggregateAgentNodeRepo } from '../AggregateAgentNodeRepo/getAggregateAgentNodeRepo.js';
 import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
+import { initializeAgentNode } from '../projection/hostedAgentOperations.js';
 
 /** Child initialization runs from recovery after the AggregateChain constructor gate opens. */
 export const initializeAgentNodes = Effect.fn(
@@ -19,11 +19,10 @@ export const initializeAgentNodes = Effect.fn(
     systemRepo.getSelectedAggregateAgentInstallations(key.aggregateName),
   );
   for (const { agentName, ...binding } of selections) {
-    const node = yield* getAggregateAgentNodeRepo({
-      key: { ...key, agentName },
-    });
-    const failure = yield* Effect.promise(() =>
-      node.initialize(false, binding),
+    const failure = yield* initializeAgentNode(
+      { ...key, agentName },
+      false,
+      binding,
     ).pipe(Effect.flatMap(readRpcEnvelope));
     if (failure !== null) {
       yield* Effect.promise(() =>

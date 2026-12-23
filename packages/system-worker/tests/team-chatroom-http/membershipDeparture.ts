@@ -50,15 +50,20 @@ it('finishes a committed message copy after the sender leaves the Team', async (
   expect(registered.result._tag).toBe('Success');
 
   const release = Promise.withResolvers<void>();
-  const issue = InstanceRouter.prototype.getAggregateApi;
+  const issue = InstanceRouter.prototype.readAggregateApi;
   const ownership = vi
-    .spyOn(InstanceRouter.prototype, 'getAggregateApi')
-    .mockImplementation(async function (this: InstanceRouter, address) {
-      if (address.aggregateName === 'user' && address.aggregateId === userId) {
-        await release.promise;
-      }
-      return issue.call(this, address);
-    });
+    .spyOn(InstanceRouter.prototype, 'readAggregateApi')
+    .mockImplementation(
+      async function (this: InstanceRouter, address, method, input) {
+        if (
+          address.aggregateName === 'user' &&
+          address.aggregateId === userId
+        ) {
+          await release.promise;
+        }
+        return issue.call(this, address, method, input);
+      },
+    );
   const messageId = 'msg_departure';
   const sent = Effect.runPromise(
     api.executeSystemAggregateCommand(teamV1, {

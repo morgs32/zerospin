@@ -1,6 +1,6 @@
 ---
 title: Aggregate Command Admission
-updated: 2026-12-18
+updated: 2026-12-19
 sources:
   - path: packages/system-worker/src/aggregateSessionChain/disposeConnection.ts
     sha: c3c3acd316d0ac02bf885e567ba4009d879b0691
@@ -15,8 +15,8 @@ sources:
     sha: 2f51314497565f3c1c5f91fab23baf6fc6cdac55
     lines: 1-43
   - path: packages/system-worker/src/AggregateChain/AggregateChain.ts
-    sha: 1d669105f0b8375e7e66b08c43771bebfed403e8
-    lines: 1-495
+    sha: 0d3c2316d3666e63d8bce6a7ee12ae0afc212711
+    lines: 1-899
   - path: packages/system-worker/src/AggregateChain/admitFromAggregateNode/admitFromAggregateNode.ts
     sha: f8187dc94a3b51353214d6839835fca4dbb6c28f
     lines: 1-28
@@ -93,7 +93,7 @@ sources:
     sha: 41daebc668747cde74e44dcb77fbb892fdafa3ff
     lines: 1-64
   - path: packages/system-worker/src/AggregateChain/admitExternalContinuation.ts
-    sha: e3ade435ac6bc32e0d3d98898da60a90d9a614f2
+    sha: 67011d03ae2c712a2d8da2ae501e98b34f828d7f
     lines: 1-176
   - path: packages/system-worker/src/AggregateVersionChain/evaluatedAggregateCommand.ts
     sha: 89662fbdfe4f2b4fc84d9a15cdf4baf5881cc43c
@@ -163,7 +163,7 @@ sequenceDiagram
   Caller->>AggregateChain: chain.admitFromAggregateNode(...)
   AggregateChain->>AggregateChain: admitFromAggregateNodeTx(...)
   AggregateChain-->>Caller: ordered Admitted or AlreadyAdmitted replies
-  AggregateChain->>AggregateVersionRepo: finalizeCommandSubscriber.receive(...)
+  AggregateChain->>AggregateVersionRepo: repo.deliverCommands(...)
   AggregateVersionRepo->>AggregateVersionRepo: materializeCommandTx(...)
   AggregateVersionRepo-->>AggregateChain: complete IEvaluatedAggregateCommand
   AggregateChain->>AggregateChain: recordOriginalCommandOutcomeTx(...)
@@ -183,8 +183,8 @@ sequenceDiagram
 3. Return one reply per submitted position after the batch commits. The next position and a retry of the latest position return `{ _tag: 'Admitted', id }`. An older covered position returns `{ _tag: 'AlreadyAdmitted' }`. Execution proceeds independently.
    - [`appendAggregateCommand.ts:40-58`](../../../packages/system-worker/src/AggregateChain/appendAggregateCommand.ts#L40-L58) — inserts the admitted command with null outcome and updates only admittedThroughIndex in the same transaction.
 4. Send the oldest admitted command with null outcome to its retained release.
-   - [`AggregateChain.ts:156-173`](../../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L158-L175) — constructs the original subscriber from the retained command's aggregate release.
-   - [`AggregateChain.ts:299-305`](../../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L301-L307) — holds original-delivery recovery around synchronous admission.
+   - [`AggregateChain.ts:397-411`](../../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L397-L411) — selects the admitted command’s `aggregateVersion` and calls `repo.deliverCommands(commands)`.
+   - [`AggregateChain.ts:891-899`](../../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L891-L899) — holds original-delivery recovery around synchronous admission.
 5. Evaluate and commit resources/refusal, checkpoint and the complete VersionChain publication.
    - [`materializeCommandTx.ts:1-44`](../../../packages/system-worker/src/AggregateVersionRepo/materializeCommandTx.ts#L1-L44) — executes one command transactionally and retains its complete model/external output.
 6. Return that same complete committed evaluated command through the original RPC.

@@ -1,6 +1,6 @@
 ---
 title: Queries, transactions and fixed persistence
-updated: 2026-10-26
+updated: 2026-12-19
 sources:
   - path: packages/core/src/drizzle/make/makeDbConfig/makeDbConfig.ts
     sha: 42ac9e044a23e85ee828c2ab3fef5f6a8d9a69e1
@@ -74,6 +74,15 @@ sources:
   - path: packages/core/src/models/make/makeQueryDbVersion.ts
     sha: 4e39ced36bbbe8e364c15f4a81f7680ba8483857
     lines: 207-326
+  - path: packages/system-worker/src/GatewayApi/ReleaseApi/ReleaseApi.ts
+    sha: a5fde1c65d1fb76fa613b46286f50e9d4faa57bb
+    lines: 13-22
+  - path: packages/owner-release-worker/src/readReleaseApi.ts
+    sha: 4cde16440d6dbc8911ddf053bd67b05e5127c62e
+    lines: 17-39
+  - path: packages/system-worker/src/InstanceRouter.ts
+    sha: b582c80e4da638e0b8690ef8a79247cb11209d33
+    lines: 29-97
 ---
 
 # Queries, transactions and fixed persistence
@@ -192,6 +201,12 @@ The pinned upstream Drizzle release and its `durable-sqlite/codecs` define the e
 
 ## Release-authored Aggregate and Service APIs
 
-An app server configures its server client with the Instance URL and secret, selects the exact release using `getAggregateApi(release, aggregateId)` or `getServiceApi(release)`, and calls a declared method directly. The gateway resolves the addressed AggregateVersionRepo or ServiceVersionRepo. The Repo decodes the method input and passes an `IContractReadDb` built by `makeContractReadDb` into the synchronous transaction. Scoped `findFirst` and `findMany` reads see a consistent view. The writable Drizzle handle stays private to the Repo. Team Chatroom checks current membership and ready attachment status in that transaction before the app opens the R2 object.
+An app server selects an exact release with `getAggregateApi(release, aggregateId)` or `getServiceApi(release)`. Only the SDK gateway creates a `ReleaseApi` RpcTarget. It asks the addressed AggregateVersionRepo or ServiceVersionRepo for method names once. Each method call issues `repo.readReleaseApi(method, input)` and returns the declared result.
 
-For cross-owner backend reads, `makeSystem` validates each calling release’s `aggregateApiGrants` against the destination Aggregate release and its declared methods. The CLI binds the caller’s release identity to its private `INSTANCE_ROUTER` entrypoint. On `getAggregateApi`, InstanceRouter reads the caller’s accepted declaration, checks the destination name and version, and opens the addressed AggregateVersionRepo. The Repo issues a capability exposing only the permitted methods. Team Chatroom grants `team@1` access to `user@1.ownsOriginal` for the ownership check during attachment copying.
+- [`ReleaseApi.ts:13-22`](../../packages/system-worker/src/GatewayApi/ReleaseApi/ReleaseApi.ts#L13-L22) — builds the gateway capability from the declared names and forwards each call separately.
+- [`readReleaseApi.ts:17-39`](../../packages/owner-release-worker/src/readReleaseApi.ts#L17-L39) — checks the method, decodes its input and runs the pinned read in a synchronous transaction with a read-only `IContractReadDb`.
+
+For backend reads, the private `INSTANCE_ROUTER` binding supplies the calling release. Each call checks its accepted declaration before reading the destination. Team Chatroom uses `team@1`’s grant for `user@1.ownsOriginal` when copying an attachment.
+
+- [`InstanceRouter.ts:29-60`](../../packages/system-worker/src/InstanceRouter.ts#L29-L60) — checks the Aggregate name, version and requested method against `aggregateApiGrants` for `readAggregateApi`.
+- [`InstanceRouter.ts:62-97`](../../packages/system-worker/src/InstanceRouter.ts#L62-L97) — resolves the external contract version and `serviceApis` alias for `readExternalServiceApi` and checks the method against that dependency.

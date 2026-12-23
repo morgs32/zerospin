@@ -9,14 +9,92 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { AgentSubscription } from './agentSubscriptions/agentSubscriptions.js';
+import type { IEvaluatedAggregateCommand } from './AggregateVersionChain/evaluatedAggregateCommand.js';
 import { getAggregateVersionRepo } from './AggregateVersionRepo/getAggregateVersionRepo.js';
+import type { IFanoutDelivery } from './makeFanoutQueue/makeFanoutQueue.js';
 import { getEmittingSystemSpec } from './ownerOperations/getEmittingSystemSpec.js';
 import {
   getAggregateAgentVersionRepo,
   getServiceAgentVersionRepo,
 } from './ownerOperations/releaseRepoNamespaces.js';
+import type { IEvaluatedServiceCommand } from './ServiceVersionChain/evaluatedServiceCommand.js';
 import { getServiceVersionRepo } from './ServiceVersionRepo/getServiceVersionRepo.js';
 import { getInstanceSystemId } from './workerConfiguration/getInstanceSystemId.js';
+
+async function declaration(release: IOwnerRelease) {
+  const spec = await Effect.runPromise(getEmittingSystemSpec(release));
+  return getDeclaredOwnerRelease(spec, release);
+}
+
+export async function readGrantedAggregateApi(
+  release: IOwnerRelease,
+  props: typeof AggregateApiAddress.Type,
+  method: string,
+  input: unknown,
+) {
+  const address = Schema.decodeUnknownSync(AggregateApiAddress)(props, {
+    onExcessProperty: 'error',
+  });
+  const source = Schema.decodeUnknownSync(OwnerReleaseSchema)(release, {
+    onExcessProperty: 'error',
+  });
+  Schema.decodeUnknownSync(Schema.NonEmptyString)(method);
+  const { declared } = await declaration(source);
+  const methods = declared.aggregateApiGrants
+    ?.filter(
+      grant =>
+        grant.aggregateName === address.aggregateName &&
+        grant.aggregateVersion === address.aggregateVersion,
+    )
+    .flatMap(grant => grant.methods);
+  if (!methods?.includes(method)) {
+    throw new Error('Aggregate API read not granted to this owner release');
+  }
+  const repo = await Effect.runPromise(
+    getAggregateVersionRepo({
+      key: { systemId: getInstanceSystemId(), ...address },
+    }),
+  );
+  const { result } = await repo.readReleaseApi(method, input);
+  return { result };
+}
+
+export async function readGrantedServiceApi(
+  release: IOwnerRelease,
+  contractName: string,
+  alias: string,
+  method: string,
+  input: unknown,
+) {
+  const source = Schema.decodeUnknownSync(OwnerReleaseSchema)(release, {
+    onExcessProperty: 'error',
+  });
+  Schema.decodeUnknownSync(
+    Schema.Tuple([
+      Schema.NonEmptyString,
+      Schema.NonEmptyString,
+      Schema.NonEmptyString,
+    ]),
+  )([contractName, alias, method]);
+  const { owner, declared } = await declaration(source);
+  const contractVersion = declared.external[contractName];
+  const dependency =
+    contractVersion === undefined
+      ? undefined
+      : owner?.contractVersions[contractName]?.[contractVersion]?.external
+          ?.serviceApis?.[alias];
+  if (!dependency?.methods.includes(method)) {
+    throw new Error('Service API read not granted to this external contract');
+  }
+  const { serviceName, serviceVersion } = dependency;
+  const repo = await Effect.runPromise(
+    getServiceVersionRepo({
+      key: { systemId: getInstanceSystemId(), serviceName, serviceVersion },
+    }),
+  );
+  const { result } = await repo.readReleaseApi(method, input);
+  return { result };
+}
 
 const AggregateProjection = Schema.Struct({
   ...AgentSubscription.fields,
@@ -28,59 +106,33 @@ export class InstanceRouter extends WorkerEntrypoint<
   Cloudflare.Env,
   IOwnerRelease
 > {
-  async #getDeclaration() {
-    const release = Schema.decodeUnknownSync(OwnerReleaseSchema)(
+  readAggregateApi(
+    props: typeof AggregateApiAddress.Type,
+    method: string,
+    input: unknown,
+  ) {
+    return readGrantedAggregateApi(this.ctx.props, props, method, input);
+  }
+
+  readExternalServiceApi(
+    contractName: string,
+    alias: string,
+    method: string,
+    input: unknown,
+  ) {
+    return readGrantedServiceApi(
       this.ctx.props,
+      contractName,
+      alias,
+      method,
+      input,
     );
-    const spec = await Effect.runPromise(getEmittingSystemSpec(release));
-    return getDeclaredOwnerRelease(spec, release);
   }
 
-  /** Grant one exact Aggregate release’s declared reads to a backend in this Instance. */
-  async getAggregateApi(props: typeof AggregateApiAddress.Type) {
-    const address = Schema.decodeUnknownSync(AggregateApiAddress)(props, {
-      onExcessProperty: 'error',
-    });
-    const { declared } = await this.#getDeclaration();
-    const methods = declared.aggregateApiGrants
-      ?.filter(
-        grant =>
-          grant.aggregateName === address.aggregateName &&
-          grant.aggregateVersion === address.aggregateVersion,
-      )
-      .flatMap(grant => grant.methods);
-    if (!methods?.length) {
-      throw new Error('Aggregate API read not granted to this owner release');
-    }
-    const repo = await Effect.runPromise(
-      getAggregateVersionRepo({
-        key: { systemId: getInstanceSystemId(), ...address },
-      }),
-    );
-    return await repo.getReleaseApi(methods);
-  }
-
-  async getExternalServiceApi(contractName: string, alias: string) {
-    const { owner, declared } = await this.#getDeclaration();
-    const contractVersion = declared.external[contractName];
-    const dependency =
-      contractVersion === undefined
-        ? undefined
-        : owner?.contractVersions[contractName]?.[contractVersion]?.external
-            ?.serviceApis?.[alias];
-    if (!dependency) {
-      throw new Error('Service API read not granted to this external contract');
-    }
-    const { serviceName, serviceVersion, methods } = dependency;
-    const repo = await Effect.runPromise(
-      getServiceVersionRepo({
-        key: { systemId: getInstanceSystemId(), serviceName, serviceVersion },
-      }),
-    );
-    return await repo.getReleaseApi(methods);
-  }
-
-  async openAggregateAgentProjection(props: typeof AggregateProjection.Type) {
+  async deliverAggregateAgentProjection(
+    props: typeof AggregateProjection.Type,
+    page: IFanoutDelivery<IEvaluatedAggregateCommand>,
+  ) {
     const release = Schema.decodeUnknownSync(OwnerReleaseSchema)(
       this.ctx.props,
     );
@@ -96,10 +148,14 @@ export class InstanceRouter extends WorkerEntrypoint<
         key: { ...source, agentName, agentVersion },
       }),
     );
-    return await repo.agentVersionChainFanoutSubscriber(source);
+    using reply = await repo.receiveAgentProjection(source, page);
+    return { result: reply.result, telemetry: reply.telemetry };
   }
 
-  async openServiceAgentProjection(props: typeof AgentSubscription.Type) {
+  async deliverServiceAgentProjection(
+    props: typeof AgentSubscription.Type,
+    page: IFanoutDelivery<IEvaluatedServiceCommand>,
+  ) {
     const release = Schema.decodeUnknownSync(OwnerReleaseSchema)(
       this.ctx.props,
     );
@@ -115,6 +171,7 @@ export class InstanceRouter extends WorkerEntrypoint<
         key: { ...source, ...agent },
       }),
     );
-    return await repo.agentVersionRepoFanoutSubscriber(source);
+    using reply = await repo.receiveAgentProjection(source, page);
+    return { result: reply.result, telemetry: reply.telemetry };
   }
 }

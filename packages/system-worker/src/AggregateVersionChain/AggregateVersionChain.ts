@@ -25,15 +25,15 @@ import { AggregateAgentProjectionKeySchema } from '../AggregateAgentVersionRepo/
 import { genesisDispositionChainHash } from '../aggregateDispositionChainHash/aggregateDispositionChainHash.js';
 import {
   makeFanoutQueue,
+  type IFanoutDelivery,
   type IFanoutQueue,
 } from '../makeFanoutQueue/makeFanoutQueue.js';
 import { makeMigratableDORepo } from '../makeMigratableDORepo/makeMigratableDORepo.js';
 import { makeMigratableDORepoConfig } from '../makeMigratableDORepo/makeMigratableDORepoConfig.js';
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import {
-  getAggregateActorVersionRepo,
-  getAggregateVersionArchive,
-  getAggregateVersionChain,
+  getLocalAggregateActorVersionRepo,
+  getLocalAggregateVersionArchive,
 } from '../ownerOperations/releaseRepoNamespaces.js';
 import { enrollActorFromImportedCheckpoint } from '../resourceBranch/enrollActorFromImportedCheckpoint/enrollActorFromImportedCheckpoint.js';
 import type { ImportedActorEnrollment } from '../resourceBranch/ImportedActorEnrollment.js';
@@ -54,6 +54,7 @@ import {
   type IEvaluatedAggregateCommand,
 } from './evaluatedAggregateCommand.js';
 import { initializeBranchHistory } from './initializeBranchHistory/initializeBranchHistory.js';
+import { readBranchHistoryPage } from './readBranchHistoryPage.js';
 import { validateEvaluatedCommandPublication } from './validateEvaluatedCommandPublication.js';
 import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
 
@@ -163,7 +164,7 @@ export class AggregateVersionChain extends makeMigratableDORepo(
     }),
     readPage: page => this.#readPage(page),
     openReceiver: (key, source) =>
-      getAggregateActorVersionRepo({ key }).pipe(
+      getLocalAggregateActorVersionRepo({ key }).pipe(
         Effect.flatMap(repo =>
           Effect.promise(() => repo.actorVersionChainFanoutSubscriber(source)),
         ),
@@ -237,13 +238,13 @@ export class AggregateVersionChain extends makeMigratableDORepo(
     subscriberKeySchema: AggregateAgentProjectionKeySchema,
     readPage: page => this.#readPage(page),
     openReceiver: ({ aggregateId, agentName, agentVersion }) =>
-      Effect.promise(() =>
-        this.env.INSTANCE_ROUTER.openAggregateAgentProjection({
-          aggregateId,
-          agentName,
-          agentVersion,
-        }),
-      ),
+      Effect.succeed({
+        receive: (page: IFanoutDelivery<IEvaluatedAggregateCommand>) =>
+          this.env.INSTANCE_ROUTER.deliverAggregateAgentProjection(
+            { aggregateId, agentName, agentVersion },
+            page,
+          ),
+      }),
   });
 
   retireAgentSubscription(agent: typeof AgentSubscription.Type) {
@@ -314,7 +315,7 @@ export class AggregateVersionChain extends makeMigratableDORepo(
   }
 
   #archiveRepo(firstAggregateIndex: number) {
-    return getAggregateVersionArchive({
+    return getLocalAggregateVersionArchive({
       key: { ...this.key, firstAggregateIndex },
     });
   }
@@ -324,25 +325,6 @@ export class AggregateVersionChain extends makeMigratableDORepo(
       afterIndex: aggregateIndex - 1,
       maxIndex: aggregateIndex,
     }).pipe(Effect.map(page => page.rows[0]?.row ?? null));
-  }
-
-  #readPredecessorPage(
-    predecessorVersion: number,
-    afterIndex: number,
-    maxIndex: number,
-  ): Effect.Effect<
-    readonly IEvaluatedAggregateCommand[],
-    IAggregateHistoryError
-  > {
-    return Effect.gen({ self: this }, function* () {
-      const predecessor = yield* getAggregateVersionChain({
-        key: { ...this.key, aggregateVersion: predecessorVersion },
-      });
-      const page = yield* Effect.promise(() =>
-        predecessor.getEvaluatedCommandPage({ afterIndex, maxIndex }),
-      ).pipe(Effect.flatMap(readRpcEnvelope));
-      return page.rows;
-    });
   }
 
   #readPage(page: { afterIndex: number; maxIndex?: number }): Effect.Effect<
@@ -361,11 +343,12 @@ export class AggregateVersionChain extends makeMigratableDORepo(
       let rows: readonly IEvaluatedAggregateCommand[];
       if (branch !== undefined && page.afterIndex < branch.caughtUpThrough) {
         maxIndex = Math.min(maxIndex, branch.caughtUpThrough);
-        rows = yield* this.#readPredecessorPage(
+        rows = (yield* readBranchHistoryPage(
+          this.key,
           branch.predecessorVersion,
           page.afterIndex,
           maxIndex,
-        );
+        )).rows;
       } else {
         const range = this.#archiveRange(page.afterIndex + 1);
         const archive = yield* this.#archiveRepo(range.firstAggregateIndex);

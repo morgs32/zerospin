@@ -45,7 +45,9 @@ declare global {
       REPLAY_PARALLEL_RELEASE: Fetcher &
         Pick<
           IOwnerReleaseWorkerBinding,
-          'getServiceVersionChain' | 'getServiceVersionRepo'
+          | 'getServiceEvaluatedCommand'
+          | 'catchupServiceCommands'
+          | 'getServiceVersionRepoTableRows'
         >;
     }
   }
@@ -118,10 +120,7 @@ it('restores remote retained output without evaluation and evaluates a parallel 
     serviceName: 'reservations',
     serviceVersion: 2,
   };
-  const [parallel, parallelHistory] = await Promise.all([
-    env.REPLAY_PARALLEL_RELEASE.getServiceVersionRepo(parallelKey),
-    env.REPLAY_PARALLEL_RELEASE.getServiceVersionChain(parallelKey),
-  ]);
+  const worker = env.REPLAY_PARALLEL_RELEASE;
   const evaluations = reservationWorkEvaluations;
   const parallelExtensionEvaluation = await readParallelEvaluations();
   const parallelEvaluations = parallelExtensionEvaluation.evaluations;
@@ -211,17 +210,17 @@ it('restores remote retained output without evaluation and evaluates a parallel 
     success: { lastIndex: 1, rows: [{ serviceIndex: 1, id: admitted.id }] },
   });
 
-  using replay = await parallel.replayCommandsFanoutSubscriber({
-    systemId: getInstanceSystemId(),
-    serviceName: 'reservations',
-  });
-  expect((await replay.catchup()).result._tag).toBe('Success');
+  expect((await worker.catchupServiceCommands(parallelKey)).result._tag).toBe(
+    'Success',
+  );
   await expect
-    .poll(() => parallelHistory.getEvaluatedCommand({ serviceIndex: 1 }))
+    .poll(() =>
+      worker.getServiceEvaluatedCommand(parallelKey, { serviceIndex: 1 }),
+    )
     .toMatchObject({
       result: { _tag: 'Success', success: { id: evaluated.id } },
     });
-  const parallelResult = await parallelHistory.getEvaluatedCommand({
+  const parallelResult = await worker.getServiceEvaluatedCommand(parallelKey, {
     serviceIndex: 1,
   });
   expect(parallelResult.result._tag).toBe('Success');
@@ -242,9 +241,14 @@ it('restores remote retained output without evaluation and evaluates a parallel 
       operation => operation.operationIndex,
     ),
   ).toEqual([0, 2, 4]);
-  expect((await readMaterialization(parallel)).resources).toMatchObject([
-    { expiresAt: 60_020 },
-  ]);
+  expect(
+    (
+      await readMaterialization({
+        getRepoTableRows: input =>
+          worker.getServiceVersionRepoTableRows(parallelKey, input),
+      })
+    ).resources,
+  ).toMatchObject([{ expiresAt: 60_020 }]);
   const parallelExtensionResult = await readParallelEvaluations();
   expect(parallelExtensionResult.evaluations).toBe(parallelEvaluations + 1);
   expect(
@@ -267,7 +271,9 @@ it('restores remote retained output without evaluation and evaluates a parallel 
   await evictDurableObject(repo);
   expect((await repo.awaitStartup()).result._tag).toBe('Success');
   expect(await readMaterialization(repo)).toEqual(committed);
-  expect((await replay.catchup()).result._tag).toBe('Success');
+  expect((await worker.catchupServiceCommands(parallelKey)).result._tag).toBe(
+    'Success',
+  );
   expect(reservationWorkEvaluations).toBe(evaluations + 1);
   expect((await readParallelEvaluations()).evaluations).toBe(
     parallelEvaluations + 1,
@@ -288,7 +294,8 @@ it('restores remote retained output without evaluation and evaluates a parallel 
     success: { id: pending.id, outcome: null },
   });
   expect(
-    (await parallelHistory.getEvaluatedCommand({ serviceIndex: 1 })).result,
+    (await worker.getServiceEvaluatedCommand(parallelKey, { serviceIndex: 1 }))
+      .result,
   ).toEqual(parallelResult.result);
 }, 20_000);
 

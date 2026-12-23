@@ -30,14 +30,7 @@ export const readPublishedOwnerIndex = Effect.fn(
   const issuer = env.ZEROSPIN_AGENT_OWNER;
   const position = { afterIndex: 0, maxIndex: 0 } as const;
   const envelope = issuer
-    ? yield* Effect.promise(async () => {
-        using host = await issuer.openOwner();
-        using chain =
-          'aggregateName' in key
-            ? await host.getAggregateVersionChain(key)
-            : await host.getServiceVersionChain(key);
-        return await chain.getEvaluatedCommandPage(position);
-      })
+    ? yield* Effect.promise(() => issuer.readAgentPosition(key))
     : yield* acquireOwner.pipe(
         Effect.flatMap(owner =>
           Effect.promise(() => owner.getEvaluatedCommandPage(position)),

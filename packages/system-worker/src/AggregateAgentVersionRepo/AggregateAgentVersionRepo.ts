@@ -22,9 +22,9 @@ import {
   agentWorkerConfig,
   requireAgentWorkerConfig,
 } from '../makeDORepo/makeDORepo.js';
+import type { IFanoutDelivery } from '../makeFanoutQueue/makeFanoutQueue.js';
 import { makeMigratableDORepo } from '../makeMigratableDORepo/makeMigratableDORepo.js';
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
-import { AgentProjectionReceiver } from '../projection/AgentProjectionReceiver.js';
 import { makeAgentEnrollment } from '../projection/makeAgentEnrollment.js';
 import { receiveProjectionPage } from '../projection/receiveProjectionPage.js';
 import { RepoServicesLive } from '../repoServices/RepoServicesLive.js';
@@ -120,9 +120,10 @@ export class AggregateAgentVersionRepo extends makeMigratableDORepo(
     );
   }
 
-  agentVersionChainFanoutSubscriber(
+  receiveAgentProjection(
     sourceKey: Parameters<typeof AggregateVersionChain.getRepo>[0]['key'],
-  ): AgentProjectionReceiver<IEvaluatedAggregateCommand> {
+    page: IFanoutDelivery<IEvaluatedAggregateCommand>,
+  ): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
     if (
       sourceKey.systemId !== this.key.systemId ||
       sourceKey.aggregateId !== this.key.aggregateId ||
@@ -131,26 +132,24 @@ export class AggregateAgentVersionRepo extends makeMigratableDORepo(
     ) {
       throw makeZerospinError('fanout-source-key-mismatch');
     }
-    return new AgentProjectionReceiver(page => {
-      const { rows } = decodePage(page, { onExcessProperty: 'error' });
-      return this.#config.managedRuntime.runPromise(
-        this.#enrollment.requireReady().pipe(
-          Effect.andThen(
-            receiveProjectionPage({
-              apply: applyEvaluatedCommands({
-                rows,
-                db: this.db,
-                key: this.key,
-              }),
-              outbox: this.#exposedCommandOutbox,
-              currentIndex: () => this.#materializedIndex(),
+    const { rows } = decodePage(page, { onExcessProperty: 'error' });
+    return this.#config.managedRuntime.runPromise(
+      this.#enrollment.requireReady().pipe(
+        Effect.andThen(
+          receiveProjectionPage({
+            apply: applyEvaluatedCommands({
+              rows,
+              db: this.db,
+              key: this.key,
             }),
-          ),
-          Effect.provide(RepoServicesLive),
-          effect => makeWorkerRpcEnvelope(effect),
+            outbox: this.#exposedCommandOutbox,
+            currentIndex: () => this.#materializedIndex(),
+          }),
         ),
-      );
-    });
+        Effect.provide(RepoServicesLive),
+        effect => makeWorkerRpcEnvelope(effect),
+      ),
+    );
   }
 
   finishEnrollment() {

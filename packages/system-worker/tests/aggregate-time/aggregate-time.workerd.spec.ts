@@ -17,6 +17,7 @@ import {
   advanceDispositionChainHash,
   genesisDispositionChainHash,
 } from '../../src/aggregateDispositionChainHash/aggregateDispositionChainHash.ts';
+import { aggregateVersionChainNameUtils } from '../../src/AggregateVersionChain/aggregateVersionChainName.ts';
 import { decodeAggregateEvaluatedCommandRow } from '../../src/AggregateVersionChain/evaluatedAggregateCommand.ts';
 import { aggregateVersionRepoDbConfig } from '../../src/AggregateVersionRepo/aggregateVersionRepoDbConfig.ts';
 import { getAggregateVersionRepo } from '../../src/AggregateVersionRepo/getAggregateVersionRepo.ts';
@@ -52,6 +53,7 @@ declare global {
         selectAggregateTimeSpec(spec: ISystemSpec): Promise<void>;
       };
       AGGREGATE_TIME_CHAIN: DurableObjectNamespace<IAggregateTimeFixtureChain>;
+      AGGREGATE_TIME_V1_HISTORY: Env['AGGREGATE_VERSION_CHAIN'];
     }
   }
 }
@@ -208,6 +210,23 @@ it('initializes simultaneous branches at independent checkpoints and rebuilds at
   const rebuild = await aggregateRepo('acc_branch', 3);
   expect((await rebuild.awaitStartup()).result._tag).toBe('Success');
   expect((await source.executeCommandsThrough(2)).result._tag).toBe('Success');
+  // The extra admission cannot extend either the acknowledged branch or the frozen rebuild.
+  for (const aggregateVersion of [2, 3]) {
+    const page = { aggregateVersion, afterIndex: 0, maxIndex: 1 };
+    expect(
+      (await source.readPredecessorHistoryPage(page)).result,
+    ).toMatchObject({
+      _tag: 'Success',
+      success: { lastIndex: 1, rows: [{ aggregateIndex: 1 }] },
+    });
+    expect(
+      (await source.readPredecessorHistoryPage({ ...page, maxIndex: 2 }))
+        .result,
+    ).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'aggregate-branch-history-page-out-of-range' },
+    });
+  }
   const history = await aggregateHistory('acc_branch', 2);
   // A command addressed to the original release must reach the warm Chain's new subscriber.
   await expect
@@ -915,8 +934,16 @@ it.each(['original', 'replay'] as const)(
 it('publishes an inherited Aggregate checkpoint once and serves it to both fanouts after eviction', async () => {
   await acceptAccountReleases(1, 2);
   const aggregateId = 'acc_inherit';
-  const predecessor = await aggregateHistory(aggregateId, 1);
-  const child = await aggregateHistory(aggregateId, 2);
+  const predecessor = env.AGGREGATE_TIME_V1_HISTORY.getByName(
+    Effect.runSync(
+      aggregateVersionChainNameUtils.makeName(aggregateKey(aggregateId, 1)),
+    ),
+  );
+  const child = env.AGGREGATE_VERSION_CHAIN.getByName(
+    Effect.runSync(
+      aggregateVersionChainNameUtils.makeName(aggregateKey(aggregateId, 2)),
+    ),
+  );
   const id = 'cmd_inherit';
   const outcome = {
     result: { _tag: 'Success' as const, success: 1 },

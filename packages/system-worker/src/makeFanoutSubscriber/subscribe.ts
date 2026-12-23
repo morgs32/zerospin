@@ -50,7 +50,7 @@ export const subscribeFanout = <
             currentIndex: cursor,
           }),
         ).pipe(Effect.flatMap(readRpcEnvelope)),
-      queue => Effect.sync(() => queue[Symbol.dispose]()),
+      queue => Effect.sync(() => queue[Symbol.dispose]?.()),
     );
   });
 };

@@ -27,7 +27,9 @@ export interface IReleaseApiGatewayRpc extends RpcTarget {
 
 /** Private InstanceRouter binding presented to an authored owner release. */
 export interface IInstanceAggregateApiBinding {
-  getAggregateApi(
+  readAggregateApi(
     address: typeof AggregateApiAddress.Type,
-  ): Promise<Disposable & IReleaseApiMethods>;
+    method: string,
+    input: unknown,
+  ): ReturnType<IReleaseApiMethods[string]>;
 }

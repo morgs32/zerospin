@@ -14,10 +14,10 @@ import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { getServiceVersionChain } from '../../src/ownerOperations/releaseRepoNamespaces.ts';
 import { ServiceChain } from '../../src/ServiceChain/ServiceChain.ts';
 import { ServiceVersionArchive } from '../../src/ServiceVersionArchive/ServiceVersionArchive.ts';
 import { ServiceVersionChain } from '../../src/ServiceVersionChain/ServiceVersionChain.ts';
+import { serviceVersionChainNameUtils } from '../../src/ServiceVersionChain/serviceVersionChainName.ts';
 import { getServiceVersionRepo } from '../../src/ServiceVersionRepo/getServiceVersionRepo.ts';
 import {
   configureServingSystemSpec,
@@ -31,6 +31,14 @@ import {
   resetReservationEvaluations,
 } from './createReservationV1.ts';
 import config, { pinnedOlderConfig, system } from './system.ts';
+
+declare global {
+  namespace Cloudflare {
+    interface Env {
+      CUTOVER_SERVICE_VERSION_CHAIN: Env['SERVICE_VERSION_CHAIN'];
+    }
+  }
+}
 
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -401,10 +409,14 @@ it('restores the branch predecessor through enrollment and evaluates the next co
         outcome: { result: { _tag: 'Success', success: 'evaluated-by-v2' } },
       },
     });
-    const history = await Effect.runPromise(
-      getServiceVersionChain({
-        key: { systemId, serviceName, serviceVersion: 2 },
-      }),
+    const history = env.CUTOVER_SERVICE_VERSION_CHAIN.getByName(
+      Effect.runSync(
+        serviceVersionChainNameUtils.makeName({
+          systemId,
+          serviceName,
+          serviceVersion: 2,
+        }),
+      ),
     );
     await expect
       .poll(async () => (await history.getInputCheckpoint()).result)

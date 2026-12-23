@@ -26,7 +26,6 @@ import { readAuthoredWorkerConfig } from '../workerConfiguration/workerConfigura
 
 import { checkAdmissionGrant } from './admissionGrant.js';
 import { getEmittingSystemSpec } from './getEmittingSystemSpec.js';
-import { acquireHostedOwner } from './hostedInstanceRouting.js';
 import { validateSubmittedPayload } from './validateSubmittedPayload.js';
 import './ownerReleaseWorkerBindings.js';
 
@@ -142,7 +141,7 @@ export const validateReleaseAdmission = Effect.fn('validateReleaseAdmission')(
             agentVersion: command.agentVersion,
           })
         : yield* getEmittingSystemSpec(release);
-    const hosted = yield* acquireHostedOwner(release);
+    const hosted = env.ZEROSPIN_HOSTED_INSTANCE_ROUTING;
     const worker = hosted ?? env[getOwnerReleaseBindingName(release)];
     const serviceWorker = env.ZEROSPIN_HOSTED_SERVICE_DISPATCH ?? worker;
     // Check the grant against the accepted SystemSpec before calling the owner Worker.
@@ -203,5 +202,4 @@ export const validateReleaseAdmission = Effect.fn('validateReleaseAdmission')(
     yield* readRpcEnvelope(result);
     return registered;
   },
-  Effect.scoped,
 );

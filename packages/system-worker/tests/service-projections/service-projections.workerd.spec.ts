@@ -18,14 +18,16 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { AggregateSessionApi } from '../../src/AggregateSessionApi/AggregateSessionApi.ts';
 import { getNativeSystemApi } from '../../src/getNativeSystemApi/getNativeSystemApi.ts';
-import { getServiceVersionChain } from '../../src/ownerOperations/releaseRepoNamespaces.ts';
 import { ServiceActorVersionChain } from '../../src/ServiceActorVersionChain/ServiceActorVersionChain.ts';
 import { serviceActorVersionChainNameUtils } from '../../src/ServiceActorVersionChain/serviceActorVersionChainName.ts';
 import type { ServiceActorVersionRepo } from '../../src/ServiceActorVersionRepo/ServiceActorVersionRepo.ts';
 import { serviceActorVersionRepoNameUtils } from '../../src/ServiceActorVersionRepo/serviceActorVersionRepoName.ts';
 import { ServiceAgentVersionChain } from '../../src/ServiceAgentVersionChain/ServiceAgentVersionChain.ts';
+import { serviceAgentVersionChainNameUtils } from '../../src/ServiceAgentVersionChain/serviceAgentVersionChainName.ts';
 import type { ServiceAgentVersionRepo } from '../../src/ServiceAgentVersionRepo/ServiceAgentVersionRepo.ts';
+import { serviceAgentVersionRepoNameUtils } from '../../src/ServiceAgentVersionRepo/serviceAgentVersionRepoName.ts';
 import { ServiceApi } from '../../src/ServiceApi/ServiceApi.ts';
+import { serviceVersionChainNameUtils } from '../../src/ServiceVersionChain/serviceVersionChainName.ts';
 import { serviceVersionRepoNameUtils } from '../../src/ServiceVersionRepo/serviceVersionRepoName.ts';
 import * as workerConfiguration from '../../src/workerConfiguration/workerConfiguration.ts';
 import {
@@ -70,14 +72,20 @@ it.each(['actor', 'agent'] as const)(
       actorVersion: 1,
       userId: 'one',
     };
+    const agentKey = {
+      ...owner,
+      agentName: 'projection-reader',
+      agentVersion: 1,
+    };
+    const agentRepoName = Effect.runSync(
+      serviceAgentVersionRepoNameUtils.makeName(agentKey),
+    );
     const projection =
       recipient === 'actor'
         ? env.SERVICE_ACTOR_VERSION_REPO.getByName(
             Effect.runSync(serviceActorVersionRepoNameUtils.makeName(actorKey)),
           )
-        : env.SERVICE_AGENT_VERSION_REPO.getByName(
-            `sagr_${getInstanceSystemId()}/reservations/1/projection-reader/1`,
-          );
+        : env.SERVICE_AGENT_VERSION_REPO.getByName(agentRepoName);
     const selectedHistory =
       recipient === 'actor'
         ? env.SERVICE_ACTOR_VERSION_CHAIN.getByName(
@@ -86,11 +94,15 @@ it.each(['actor', 'agent'] as const)(
             ),
           )
         : env.SERVICE_AGENT_VERSION_CHAIN.getByName(
-            `sagc_${getInstanceSystemId()}/reservations/1/projection-reader/1`,
+            Effect.runSync(
+              serviceAgentVersionChainNameUtils.makeName(agentKey),
+            ),
           );
-    const history = await Effect.runPromise(
-      getServiceVersionChain({ key: owner }),
-    );
+    const history = (
+      recipient === 'agent'
+        ? env.AGENT_TEST_SERVICE_HISTORY
+        : env.SERVICE_VERSION_CHAIN
+    ).getByName(Effect.runSync(serviceVersionChainNameUtils.makeName(owner)));
     await projection.awaitStartup();
     await runDurableObjectAlarm(projection);
     // Every delivery must fail at the outbox insert until we inspect the rollback.
@@ -250,17 +262,18 @@ it.each(['actor', 'agent'] as const)(
       ),
     ).toEqual([]);
 
-    using subscriber =
-      recipient === 'actor'
-        ? await env.SERVICE_ACTOR_VERSION_REPO.getByName(
-            Effect.runSync(serviceActorVersionRepoNameUtils.makeName(actorKey)),
-          ).actorVersionRepoFanoutSubscriber(owner)
-        : await env.SERVICE_AGENT_VERSION_REPO.getByName(
-            `sagr_${getInstanceSystemId()}/reservations/1/projection-reader/1`,
-          ).agentVersionRepoFanoutSubscriber(owner);
-    expect(
-      (await subscriber.receive({ rows: [command], lastIndex: 1 })).result._tag,
-    ).toBe('Success');
+    const page = { rows: [command], lastIndex: 1 };
+    if (recipient === 'actor') {
+      using subscriber = await env.SERVICE_ACTOR_VERSION_REPO.getByName(
+        Effect.runSync(serviceActorVersionRepoNameUtils.makeName(actorKey)),
+      ).actorVersionRepoFanoutSubscriber(owner);
+      expect((await subscriber.receive(page)).result._tag).toBe('Success');
+    } else {
+      const repo = env.SERVICE_AGENT_VERSION_REPO.getByName(agentRepoName);
+      expect((await repo.receiveAgentProjection(owner, page)).result._tag).toBe(
+        'Success',
+      );
+    }
     expect(await readProjection()).toEqual(pending);
 
     expect(newCommandIds).not.toHaveBeenCalled();

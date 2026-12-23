@@ -61,7 +61,12 @@ export function replayCommandsFanoutSubscriber<E, R>(props: {
       getRepo: acquisition =>
         sourceRepos.getRepo(acquisition).pipe(
           Effect.map(repo => ({
-            replayCommandsFanout: repo.replayCommandsFanout,
+            replayCommandsFanout: Promise.resolve({
+              getPage: (page: Parameters<typeof repo.readReplayPage>[0]) =>
+                repo.readReplayPage(page),
+              subscribe: (key: Parameters<typeof repo.subscribeReplay>[0]) =>
+                repo.subscribeReplay(key),
+            }),
           })),
         ),
       ...(issuer === undefined

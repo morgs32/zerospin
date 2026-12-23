@@ -10,13 +10,7 @@ export class AggregateVersionArchives extends Context.Service<
     getRepo(props: {
       key: Parameters<typeof aggregateVersionArchiveNameUtils.makeName>[0];
     }): Effect.Effect<
-      Pick<
-        AggregateVersionArchive,
-        | 'getEvaluatedCommand'
-        | 'appendEvaluatedCommands'
-        | 'getPage'
-        | 'getRepoTableRows'
-      >,
+      Pick<AggregateVersionArchive, 'getRepoTableRows'>,
       Effect.Error<ReturnType<typeof aggregateVersionArchiveNameUtils.makeName>>
     >;
   }

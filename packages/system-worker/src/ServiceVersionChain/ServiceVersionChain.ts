@@ -33,8 +33,8 @@ import { makeMigratableDORepo } from '../makeMigratableDORepo/makeMigratableDORe
 import { makeMigratableDORepoConfig } from '../makeMigratableDORepo/makeMigratableDORepoConfig.js';
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import {
-  getServiceActorVersionRepo,
-  getServiceVersionArchive,
+  getLocalServiceActorVersionRepo,
+  getLocalServiceVersionArchive,
 } from '../ownerOperations/releaseRepoNamespaces.js';
 import { enrollActorFromImportedCheckpoint } from '../resourceBranch/enrollActorFromImportedCheckpoint/enrollActorFromImportedCheckpoint.js';
 import type { ImportedActorEnrollment } from '../resourceBranch/ImportedActorEnrollment.js';
@@ -218,7 +218,7 @@ export class ServiceVersionChain extends makeMigratableDORepo(
     }),
     readPage: page => this.#readPage(page),
     openReceiver: (key, source) =>
-      getServiceActorVersionRepo({ key }).pipe(
+      getLocalServiceActorVersionRepo({ key }).pipe(
         Effect.flatMap(repo =>
           Effect.promise(() => repo.actorVersionRepoFanoutSubscriber(source)),
         ),
@@ -291,12 +291,13 @@ export class ServiceVersionChain extends makeMigratableDORepo(
     subscriberKeySchema: ServiceAgentProjectionKeySchema,
     readPage: page => this.#readPage(page),
     openReceiver: ({ agentName, agentVersion }) =>
-      Effect.promise(() =>
-        this.env.INSTANCE_ROUTER.openServiceAgentProjection({
-          agentName,
-          agentVersion,
-        }),
-      ),
+      Effect.succeed({
+        receive: (page: IFanoutDelivery<IEvaluatedServiceCommand>) =>
+          this.env.INSTANCE_ROUTER.deliverServiceAgentProjection(
+            { agentName, agentVersion },
+            page,
+          ),
+      }),
   });
 
   retireAgentSubscription(agent: typeof AgentSubscription.Type) {
@@ -471,7 +472,7 @@ export class ServiceVersionChain extends makeMigratableDORepo(
         const chunk = rows
           .slice(offset)
           .filter(command => command.serviceIndex <= range.lastServiceIndex);
-        const archive = yield* getServiceVersionArchive({
+        const archive = yield* getLocalServiceVersionArchive({
           key: { ...this.key, firstServiceIndex: range.firstServiceIndex },
         });
         const reply = yield* Effect.promise(() =>
@@ -673,7 +674,7 @@ export class ServiceVersionChain extends makeMigratableDORepo(
       const archivedThrough = this.#archivedThrough();
       if (page.afterIndex < archivedThrough) {
         const range = this.#archiveRange(page.afterIndex + 1);
-        const archive = yield* getServiceVersionArchive({
+        const archive = yield* getLocalServiceVersionArchive({
           key: { ...this.key, firstServiceIndex: range.firstServiceIndex },
         });
         const archived = yield* Effect.promise(() =>

@@ -40,8 +40,6 @@ import { preflightRepoStorage } from '../makeMigratableDORepo/initializeMigratab
 import { makeMigratableDORepo } from '../makeMigratableDORepo/makeMigratableDORepo.js';
 import { makeMigratableDORepoConfig } from '../makeMigratableDORepo/makeMigratableDORepoConfig.js';
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
-import { getAggregateActorVersionChain } from '../ownerOperations/releaseRepoNamespaces.js';
-import { AggregateActorVersionChains } from '../repoServices/AggregateActorVersionChains.js';
 
 import './registerRepo/systemRepoNamespaces.js';
 import {
@@ -480,11 +478,7 @@ export class SystemRepo extends SystemRepoBase {
           db: this.db,
           systemId: this.key.systemId,
           env: this.env,
-        }).pipe(
-          Effect.provideService(AggregateActorVersionChains, {
-            getRepo: getAggregateActorVersionChain,
-          }),
-        ),
+        }),
       ),
       { signal: request.signal },
     ).catch(makeFetchFailureResponse);

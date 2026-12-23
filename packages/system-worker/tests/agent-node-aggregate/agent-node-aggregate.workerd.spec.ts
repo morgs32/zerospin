@@ -17,6 +17,7 @@ import {
   advanceDispositionChainHash,
   genesisDispositionChainHash,
 } from '../../src/aggregateDispositionChainHash/aggregateDispositionChainHash.ts';
+import { aggregateVersionChainNameUtils } from '../../src/AggregateVersionChain/aggregateVersionChainName.ts';
 import { EvaluatedAggregateCommandSchema } from '../../src/AggregateVersionChain/evaluatedAggregateCommand.ts';
 import { getAggregateVersionRepo } from '../../src/AggregateVersionRepo/getAggregateVersionRepo.ts';
 import { getAggregateVersionChain } from '../../src/ownerOperations/releaseRepoNamespaces.ts';
@@ -32,6 +33,7 @@ declare global {
   namespace Cloudflare {
     interface Env {
       BUCKET: R2Bucket;
+      AGENT_TEST_AGGREGATE_HISTORY: Env['AGGREGATE_VERSION_CHAIN'];
       AGENT_TEST_SYSTEM_REPO: DurableObjectNamespace<
         Rpc.DurableObjectBranded & {
           getRecoveryAlarm(): Promise<number | null>;
@@ -55,6 +57,10 @@ const ownerKey = {
   aggregateId: 'acc_agent',
   aggregateVersion: 1,
 };
+const ownerHistory = () =>
+  env.AGENT_TEST_AGGREGATE_HISTORY.getByName(
+    Effect.runSync(aggregateVersionChainNameUtils.makeName(ownerKey)),
+  );
 const now = Date.UTC(2030, 0, 1);
 const node = () =>
   env.AGGREGATE_AGENT_NODE_REPO.getByName(
@@ -127,9 +133,7 @@ function projection(
 
 async function finishScheduledInitialization() {
   const repo = projection();
-  const owner = await Effect.runPromise(
-    getAggregateVersionChain({ key: ownerKey }),
-  );
+  const owner = ownerHistory();
   await repo.onAlarm();
   await owner.onAlarm();
   await repo.onAlarm();
@@ -383,9 +387,7 @@ it('installs the imported owner checkpoint and delivers only its evaluated suffi
   initialize.mockRestore();
   await evictDurableObject(repo);
   await repo.onAlarm();
-  const owner = await Effect.runPromise(
-    getAggregateVersionChain({ key: ownerKey }),
-  );
+  const owner = ownerHistory();
   const history = env.AGGREGATE_AGENT_VERSION_CHAIN.getByName(
     Effect.runSync(
       aggregateAgentVersionChainNameUtils.makeName({
@@ -712,15 +714,14 @@ it('preserves the replacement prediction when its predecessor’s evaluated comm
       operations: [],
     });
     const repo = projection();
-    const replay = await repo.agentVersionChainFanoutSubscriber(ownerKey);
-    try {
-      expect(
-        (await replay.receive({ rows: [command], lastIndex: aggregateIndex }))
-          .result._tag,
-      ).toBe('Success');
-    } finally {
-      replay[Symbol.dispose]();
-    }
+    expect(
+      (
+        await repo.receiveAgentProjection(ownerKey, {
+          rows: [command],
+          lastIndex: aggregateIndex,
+        })
+      ).result._tag,
+    ).toBe('Success');
     await repo.onAlarm();
     const key = { ...ownerKey, agentName: 'aggregate-expiry', agentVersion: 2 };
     const history = env.AGGREGATE_AGENT_VERSION_CHAIN.getByName(
@@ -772,12 +773,6 @@ it('bounds pending Agent publications and resumes the offered page after Chain r
   );
   expect((await repo.awaitStartup()).result._tag).toBe('Success');
   await repo.onAlarm();
-  const subscriber = await repo.agentVersionChainFanoutSubscriber({
-    systemId: key.systemId,
-    aggregateName: key.aggregateName,
-    aggregateId: key.aggregateId,
-    aggregateVersion: key.aggregateVersion,
-  });
   let previousDispositionChainHash = genesisDispositionChainHash();
   const rows = Array.from({ length: 65 }, (_, offset) => {
     const aggregateIndex = offset + 1;
@@ -827,17 +822,15 @@ it('bounds pending Agent publications and resumes the offered page after Chain r
         sourceKey: { ...input.sourceKey, aggregateVersion: 2 },
       });
     });
-  let subscribed = true;
   try {
     expect(
-      (await subscriber.receive({ rows, lastIndex: 65 })).result,
+      (await repo.receiveAgentProjection(ownerKey, { rows, lastIndex: 65 }))
+        .result,
     ).toMatchObject({
       _tag: 'Failure',
       failure: { code: 'projection-publication-batch-too-large' },
     });
-    const sourceHistory = await Effect.runPromise(
-      getAggregateVersionChain({ key: ownerKey }),
-    );
+    const sourceHistory = ownerHistory();
     const firstPage = { rows: rows.slice(0, 64), lastIndex: 64 };
     expect(
       (
@@ -847,11 +840,17 @@ it('bounds pending Agent publications and resumes the offered page after Chain r
       ).result._tag,
     ).toBe('Success');
     expect(
-      (await subscriber.receive({ rows: rows.slice(0, 64), lastIndex: 65 }))
-        .result._tag,
+      (
+        await repo.receiveAgentProjection(ownerKey, {
+          rows: rows.slice(0, 64),
+          lastIndex: 65,
+        })
+      ).result._tag,
     ).toBe('Success');
     const finalPage = { rows: rows.slice(64), lastIndex: 65 };
-    expect((await subscriber.receive(finalPage)).result).toMatchObject({
+    expect(
+      (await repo.receiveAgentProjection(ownerKey, finalPage)).result,
+    ).toMatchObject({
       _tag: 'Failure',
       failure: { code: 'projection-publication-backlog-full' },
     });
@@ -862,9 +861,9 @@ it('bounds pending Agent publications and resumes the offered page after Chain r
         pending: db.select().from(schema.exposedCommandOutbox).all().length,
       })),
     ).toEqual({ head: 64, pending: 64 });
-    expect((await subscriber.receive(firstPage)).result._tag).toBe('Success');
-    subscriber[Symbol.dispose]();
-    subscribed = false;
+    expect(
+      (await repo.receiveAgentProjection(ownerKey, firstPage)).result._tag,
+    ).toBe('Success');
     await sourceHistory.onAlarm();
     expect(
       (
@@ -922,7 +921,6 @@ it('bounds pending Agent publications and resumes the offered page after Chain r
     );
   } finally {
     publication.mockRestore();
-    if (subscribed) subscriber[Symbol.dispose]();
   }
 }, 20000);
 
@@ -1294,7 +1292,7 @@ it('waits for each covered Aggregate activation and recovers a committed snapsho
     expect(await pending()).toEqual([]);
     await expectAddedCursor(4);
     await change('arv_added', now + 2000, 'update');
-    await history.onAlarm();
+    await ownerHistory().onAlarm();
     await expectAddedCursor(5);
     expect((await addedSnapshot()).result).toMatchObject({
       _tag: 'Success',

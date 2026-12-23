@@ -32,15 +32,15 @@ export default class extends WorkerEntrypoint {
       });
       return Response.json(result);
     }
-    using repo = await this.env.RESERVATIONS.getServiceVersionRepo({
-      systemId: getInstanceSystemId(),
-      serviceName: 'reservations',
-      serviceVersion: 1,
-    });
-    return Response.json(
-      (await repo.getRepoTableRows({ tableName: this.env.RESERVATION_TABLE }))
-        .result,
+    using reply = await this.env.RESERVATIONS.getServiceVersionRepoTableRows(
+      {
+        systemId: getInstanceSystemId(),
+        serviceName: 'reservations',
+        serviceVersion: 1,
+      },
+      { tableName: this.env.RESERVATION_TABLE },
     );
+    return Response.json(reply.result);
   }
 }
 

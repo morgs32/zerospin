@@ -10,7 +10,7 @@ import type { AggregateVersionChain } from '../../AggregateVersionChain/Aggregat
 import type { IEvaluatedAggregateCommand } from '../../AggregateVersionChain/evaluatedAggregateCommand.js';
 import type { IFanoutDelivery } from '../../makeFanoutQueue/makeFanoutQueue.js';
 import { makeFanoutSubscriber } from '../../makeFanoutSubscriber/makeFanoutSubscriber.js';
-import { AggregateVersionChains } from '../../repoServices/AggregateVersionChains.js';
+import { getLocalAggregateVersionChain } from '../../ownerOperations/releaseRepoNamespaces.js';
 import type { IWorkerRpcEncoder } from '../../runWorkerInvocation/runWorkerInvocation.js';
 import { aggregateProjectionDbConfig } from '../aggregateProjectionDbConfig.js';
 import type { IAggregateProjectionKey } from '../resolveAggregateProjectionView.js';
@@ -52,7 +52,6 @@ export function evaluatedCommandsFanoutSubscriber<E, R>(props: {
           'Aggregate source does not match the bound aggregate projection',
       });
     }
-    const sourceRepos = yield* AggregateVersionChains;
     const common = {
       RpcTarget: RpcTargetClass,
       managedRuntime,
@@ -77,7 +76,7 @@ export function evaluatedCommandsFanoutSubscriber<E, R>(props: {
       name: 'actorVersionChainFanout',
       key,
       getRepo: acquisition =>
-        sourceRepos.getRepo(acquisition).pipe(
+        getLocalAggregateVersionChain(acquisition).pipe(
           Effect.map(repo => ({
             actorVersionChainFanout: repo.actorVersionChainFanout,
           })),

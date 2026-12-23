@@ -5,15 +5,18 @@ import type { IRpcEnvelope } from '@zerospin/logger';
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
-import type * as Scope from 'effect/Scope';
 
+import type { IExpectedAgentInstallation } from '../agentNodeRepo/agentNodeRuntimeTypes.js';
 import { aggregateAgentNodeRepoMigratableDORepoConfig } from '../AggregateAgentNodeRepo/aggregateAgentNodeRepoMigratableDORepoConfig.js';
+import { getAggregateAgentNodeRepo } from '../AggregateAgentNodeRepo/getAggregateAgentNodeRepo.js';
 import { aggregateAgentVersionChainNameUtils } from '../AggregateAgentVersionChain/aggregateAgentVersionChainName.js';
 import {
   AggregateAgentProjectionKeySchema,
   aggregateAgentVersionRepoNameUtils,
 } from '../AggregateAgentVersionRepo/aggregateAgentVersionRepoName.js';
+import type { IEvaluatedAggregateCommand } from '../AggregateVersionChain/evaluatedAggregateCommand.js';
 import { getAggregateVersionRepo } from '../AggregateVersionRepo/getAggregateVersionRepo.js';
+import type { IFanoutDelivery } from '../makeFanoutQueue/makeFanoutQueue.js';
 import {
   getAggregateAgentVersionChain,
   getAggregateAgentVersionRepo,
@@ -28,62 +31,43 @@ import type {
   IResourceBranchPage,
 } from '../resourceBranch/resourceBranch.js';
 import { makeWorkerRpcEnvelope } from '../runWorkerInvocation/runWorkerInvocation.js';
+import { getServiceAgentNodeRepo } from '../ServiceAgentNodeRepo/getServiceAgentNodeRepo.js';
 import { serviceAgentNodeRepoMigratableDORepoConfig } from '../ServiceAgentNodeRepo/serviceAgentNodeRepoMigratableDORepoConfig.js';
 import { serviceAgentVersionChainNameUtils } from '../ServiceAgentVersionChain/serviceAgentVersionChainName.js';
 import {
   ServiceAgentProjectionKeySchema,
   serviceAgentVersionRepoNameUtils,
 } from '../ServiceAgentVersionRepo/serviceAgentVersionRepoName.js';
+import type { IEvaluatedServiceCommand } from '../ServiceVersionChain/evaluatedServiceCommand.js';
 import { getServiceVersionRepo } from '../ServiceVersionRepo/getServiceVersionRepo.js';
 import {
   getHostedReleaseIdentity,
   getInstanceSystemId,
 } from '../workerConfiguration/getInstanceSystemId.js';
 
+import type {
+  IAgentNodeAddress,
+  IHostedAgentOperations,
+} from './hostedAgentOperations.js';
+
 type IAgent = { agentName: string; agentVersion: number };
 type IHostedAgentRelease = IOwnerRelease & IAgent;
-type IPageSource = {
-  readPage(
-    cursor: IResourceBranchCursor | null,
-  ): Promise<IRpcEnvelope<IResourceBranchPage, IZerospinErrorJson>>;
-};
-type IEnrollmentChain = {
-  getEvaluatedCommandPage(input: {
-    afterIndex: 0;
-    maxIndex: 0;
-  }): Promise<IRpcEnvelope<{ lastIndex: number }, IZerospinErrorJson>>;
-  enrollAgentFromImportedCheckpoint(
-    input: IAgent & { checkpoint: IResourceBranchCheckpoint },
-  ): Promise<IRpcEnvelope<void, IZerospinErrorJson>>;
-};
 type IAggregateKey = typeof AggregateAgentProjectionKeySchema.Type;
 type IServiceKey = typeof ServiceAgentProjectionKeySchema.Type;
+type IProjection = IAggregateKey | IServiceKey;
 
-export interface IHostedAgentOwnerRpc extends Disposable {
-  getAggregateVersionRepo(
-    key: IAggregateKey,
-  ): Promise<IPageSource & Disposable>;
-  getAggregateVersionChain(
-    key: IAggregateKey,
-  ): Promise<IEnrollmentChain & Disposable>;
-  getServiceVersionRepo(key: IServiceKey): Promise<IPageSource & Disposable>;
-  getServiceVersionChain(
-    key: IServiceKey,
-  ): Promise<IEnrollmentChain & Disposable>;
-}
-
-/** Each hosted Repo or Chain is a separate RPC handle owned by this enrollment. */
-function acquireEnrollmentHandle<T extends Disposable>(
-  issuer: NonNullable<Cloudflare.Env['ZEROSPIN_AGENT_OWNER']>,
-  open: (owner: IHostedAgentOwnerRpc) => Promise<T>,
-) {
-  return Effect.acquireRelease(
-    Effect.promise(async () => {
-      using owner = await issuer.openOwner();
-      return await open(owner);
-    }),
-    handle => Effect.sync(() => handle[Symbol.dispose]()),
-  );
+export interface IHostedAgentOwnerRpc {
+  readAgentPage(
+    key: IProjection,
+    cursor: IResourceBranchCursor | null,
+  ): Promise<IRpcEnvelope<IResourceBranchPage, IZerospinErrorJson>>;
+  readAgentPosition(
+    key: IProjection,
+  ): Promise<IRpcEnvelope<{ lastIndex: number }, IZerospinErrorJson>>;
+  enrollAgent(
+    key: IProjection,
+    checkpoint: IResourceBranchCheckpoint,
+  ): Promise<IRpcEnvelope<void, IZerospinErrorJson>>;
 }
 
 const hostedAgentNamespaces = {
@@ -99,50 +83,57 @@ const hostedAgentNamespaces = {
 type IEnrollmentReply = Promise<IRpcEnvelope<boolean, IZerospinErrorJson>>;
 
 /** Drive one page and finalize its inclusive checkpoint from outside each participating Durable Object. */
-const advanceEnrollment = Effect.fn('AgentWorker.advanceEnrollment')(
-  function* (props: {
-    agent: { agentName: string; agentVersion: number };
-    projection: ReturnType<
-      typeof getAggregateAgentVersionRepo | typeof getServiceAgentVersionRepo
-    >;
-    owner: Effect.Effect<IPageSource, IAnyError, Scope.Scope>;
-    history: ReturnType<
-      typeof getAggregateAgentVersionChain | typeof getServiceAgentVersionChain
-    >;
-    source: Effect.Effect<IEnrollmentChain, IAnyError, Scope.Scope>;
-  }) {
-    const projection = yield* props.projection;
-    const progress = yield* Effect.promise(() =>
-      projection.readImportProgress(),
-    );
-    if (progress.acknowledged) return true;
-    let checkpoint = progress.checkpoint;
-    if (checkpoint === null) {
-      const owner = yield* props.owner;
-      const page = yield* Effect.promise(() =>
-        owner.readPage(progress.cursor),
-      ).pipe(Effect.flatMap(readRpcEnvelope));
-      checkpoint = yield* Effect.promise(() =>
-        projection.importOwnerPage(progress.cursor, page),
-      ).pipe(Effect.flatMap(readRpcEnvelope));
-      if (checkpoint === null) return false;
-    }
-    const history = yield* props.history;
-    yield* Effect.promise(() => history.initializeCheckpoint(checkpoint)).pipe(
+const advanceEnrollment = Effect.fn('AgentWorker.advanceEnrollment')(function* (
+  key: IProjection,
+  issuer: IHostedAgentOwnerRpc | undefined,
+) {
+  const aggregate = 'aggregateName' in key;
+  const projection = yield* aggregate
+    ? getAggregateAgentVersionRepo({ key })
+    : getServiceAgentVersionRepo({ key });
+  const progress = yield* Effect.promise(() => projection.readImportProgress());
+  if (progress.acknowledged) return true;
+  let checkpoint = progress.checkpoint;
+  if (checkpoint === null) {
+    const page = yield* (
+      issuer
+        ? Effect.promise(() => issuer.readAgentPage(key, progress.cursor))
+        : Effect.gen(function* () {
+            const owner = yield* aggregate
+              ? getAggregateVersionRepo({ key })
+              : getServiceVersionRepo({ key });
+            return yield* Effect.promise(() => owner.readPage(progress.cursor));
+          })
+    ).pipe(Effect.flatMap(readRpcEnvelope));
+    checkpoint = yield* Effect.promise(() =>
+      projection.importOwnerPage(progress.cursor, page),
+    ).pipe(Effect.flatMap(readRpcEnvelope));
+    if (checkpoint === null) return false;
+  }
+  const history = yield* aggregate
+    ? getAggregateAgentVersionChain({ key })
+    : getServiceAgentVersionChain({ key });
+  yield* Effect.promise(() => history.initializeCheckpoint(checkpoint)).pipe(
+    Effect.flatMap(readRpcEnvelope),
+  );
+  if (issuer) {
+    yield* Effect.promise(() => issuer.enrollAgent(key, checkpoint)).pipe(
       Effect.flatMap(readRpcEnvelope),
     );
-    const source = yield* props.source;
+  } else {
+    const source = yield* aggregate
+      ? getAggregateVersionChain({ key })
+      : getServiceVersionChain({ key });
     yield* Effect.promise(() =>
       source.enrollAgentFromImportedCheckpoint({
-        agentName: props.agent.agentName,
-        agentVersion: props.agent.agentVersion,
+        agentName: key.agentName,
+        agentVersion: key.agentVersion,
         checkpoint,
       }),
     ).pipe(Effect.flatMap(readRpcEnvelope));
-    return true;
-  },
-  Effect.scoped,
-);
+  }
+  return true;
+});
 
 export class AgentEnrollmentWorker extends WorkerEntrypoint<Cloudflare.Env> {
   protected get hostedRelease(): IHostedAgentRelease {
@@ -171,9 +162,24 @@ export class AgentEnrollmentWorker extends WorkerEntrypoint<Cloudflare.Env> {
     }
   }
 
-  async openHostedAgentRepo(
+  async initializeAgentNode(
+    key: IAgentNodeAddress,
+    retryFailed: boolean,
+    binding: IExpectedAgentInstallation,
+  ) {
+    this.#requireAddress(key, true);
+    const node =
+      'serviceName' in key
+        ? await Effect.runPromise(getServiceAgentNodeRepo({ key }))
+        : await Effect.runPromise(getAggregateAgentNodeRepo({ key }));
+    using reply = await node.initialize(retryFailed, binding);
+    return { result: reply.result, telemetry: reply.telemetry };
+  }
+
+  async getAgentRepoTableRows(
     namespace: keyof typeof hostedAgentNamespaces,
     name: string,
+    input: { tableName: string },
   ) {
     if (!Object.hasOwn(hostedAgentNamespaces, namespace)) {
       throw new Error('Unknown Agent Repo namespace');
@@ -184,12 +190,19 @@ export class AgentEnrollmentWorker extends WorkerEntrypoint<Cloudflare.Env> {
     > = hostedAgentNamespaces[namespace].parseName(name);
     const key = await Effect.runPromise(address);
     this.#requireAddress(key, namespace.endsWith('_NODE_REPO'));
-    return this.env[namespace].getByName(name);
+    using reply: Awaited<
+      ReturnType<IHostedAgentOperations['getAgentRepoTableRows']>
+    > &
+      Disposable = await this.env[namespace]
+      .getByName(name)
+      .getRepoTableRows(input);
+    return { result: reply.result, telemetry: reply.telemetry };
   }
 
-  async openAggregateAgentProjection(
+  async deliverAggregateAgentProjection(
     source: Omit<IAggregateKey, keyof IAgent>,
     agent: IAgent,
+    page: IFanoutDelivery<IEvaluatedAggregateCommand>,
   ) {
     const key = Schema.decodeUnknownSync(AggregateAgentProjectionKeySchema)(
       { ...source, ...agent },
@@ -197,12 +210,14 @@ export class AgentEnrollmentWorker extends WorkerEntrypoint<Cloudflare.Env> {
     );
     this.#requireAddress(key);
     const repo = await Effect.runPromise(getAggregateAgentVersionRepo({ key }));
-    return await repo.agentVersionChainFanoutSubscriber(source);
+    using reply = await repo.receiveAgentProjection(source, page);
+    return { result: reply.result, telemetry: reply.telemetry };
   }
 
-  async openServiceAgentProjection(
+  async deliverServiceAgentProjection(
     source: Omit<IServiceKey, keyof IAgent>,
     agent: IAgent,
+    page: IFanoutDelivery<IEvaluatedServiceCommand>,
   ) {
     const key = Schema.decodeUnknownSync(ServiceAgentProjectionKeySchema)(
       { ...source, ...agent },
@@ -210,62 +225,27 @@ export class AgentEnrollmentWorker extends WorkerEntrypoint<Cloudflare.Env> {
     );
     this.#requireAddress(key);
     const repo = await Effect.runPromise(getServiceAgentVersionRepo({ key }));
-    return await repo.agentVersionRepoFanoutSubscriber(source);
+    using reply = await repo.receiveAgentProjection(source, page);
+    return { result: reply.result, telemetry: reply.telemetry };
   }
 
   override fetch(): Response {
     return new Response(null, { status: 404 });
   }
 
-  advanceAggregateAgentEnrollment(
-    key: typeof AggregateAgentProjectionKeySchema.Type,
-  ): IEnrollmentReply {
-    const issuer = this.env.ZEROSPIN_AGENT_OWNER;
-    if (issuer) this.#requireAddress(key);
-    return Effect.runPromise(
-      makeWorkerRpcEnvelope(
-        advanceEnrollment({
-          agent: key,
-          projection: getAggregateAgentVersionRepo({ key }),
-          owner: issuer
-            ? acquireEnrollmentHandle(issuer, owner =>
-                owner.getAggregateVersionRepo(key),
-              )
-            : getAggregateVersionRepo({ key }),
-          history: getAggregateAgentVersionChain({ key }),
-          source: issuer
-            ? acquireEnrollmentHandle(issuer, owner =>
-                owner.getAggregateVersionChain(key),
-              )
-            : getAggregateVersionChain({ key }),
-        }),
-      ),
-    );
+  advanceAggregateAgentEnrollment(key: IAggregateKey): IEnrollmentReply {
+    return this.#advanceEnrollment(key);
   }
 
-  advanceServiceAgentEnrollment(
-    key: typeof ServiceAgentProjectionKeySchema.Type,
-  ): IEnrollmentReply {
+  advanceServiceAgentEnrollment(key: IServiceKey): IEnrollmentReply {
+    return this.#advanceEnrollment(key);
+  }
+
+  #advanceEnrollment(key: IProjection) {
     const issuer = this.env.ZEROSPIN_AGENT_OWNER;
     if (issuer) this.#requireAddress(key);
     return Effect.runPromise(
-      makeWorkerRpcEnvelope(
-        advanceEnrollment({
-          agent: key,
-          projection: getServiceAgentVersionRepo({ key }),
-          owner: issuer
-            ? acquireEnrollmentHandle(issuer, owner =>
-                owner.getServiceVersionRepo(key),
-              )
-            : getServiceVersionRepo({ key }),
-          history: getServiceAgentVersionChain({ key }),
-          source: issuer
-            ? acquireEnrollmentHandle(issuer, owner =>
-                owner.getServiceVersionChain(key),
-              )
-            : getServiceVersionChain({ key }),
-        }),
-      ),
+      makeWorkerRpcEnvelope(advanceEnrollment(key, issuer)),
     );
   }
 }

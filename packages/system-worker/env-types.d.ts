@@ -12,20 +12,16 @@
 declare namespace Cloudflare {
   interface Env extends IDORepoNamespaces {
     ZEROSPIN_HOSTED_DEPLOYMENT_KEY?: string;
-    ZEROSPIN_AGENT_OWNER?: {
-      openOwner(): Promise<
-        import('./src/projection/AgentEnrollmentWorker.js').IHostedAgentOwnerRpc
-      >;
-    };
+    ZEROSPIN_AGENT_OWNER?: import('./src/projection/AgentEnrollmentWorker.js').IHostedAgentOwnerRpc;
     ZEROSPIN_AGENT_WORKER: Pick<
       import('./src/projection/AgentEnrollmentWorker.js').AgentEnrollmentWorker,
       'advanceAggregateAgentEnrollment' | 'advanceServiceAgentEnrollment'
     >;
     INSTANCE_ROUTER: Pick<
       import('./src/InstanceRouter.js').InstanceRouter,
-      | 'openAggregateAgentProjection'
-      | 'openServiceAgentProjection'
-      | 'getExternalServiceApi'
+      | 'deliverAggregateAgentProjection'
+      | 'deliverServiceAgentProjection'
+      | 'readExternalServiceApi'
     > &
       import('@zerospin/core/systemApi/IReleaseApiGatewayRpc').IInstanceAggregateApiBinding;
     ZEROSPIN_SERVICE_AGENT_NOTIFY?: {

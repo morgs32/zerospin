@@ -1,6 +1,6 @@
 ---
 title: Aggregate Command Execution
-updated: 2026-12-04
+updated: 2026-12-19
 sources:
   - path: packages/system-worker/src/AggregateVersionRepo/readAggregateMaterializationHead.ts
     sha: 88098a7318aeb053b66d3e8a3a170011fd1069c6
@@ -75,7 +75,7 @@ sources:
     sha: 1d88a6f82c5b13ea85492cd7b951f84b4f61c060
     lines: 1-349
   - path: packages/system-worker/src/AggregateChain/AggregateChain.ts
-    sha: 1d669105f0b8375e7e66b08c43771bebfed403e8
+    sha: 0d3c2316d3666e63d8bce6a7ee12ae0afc212711
     lines: 1-1007
   - path: packages/owner-release-worker/src/AggregateVersionRepo/AggregateVersionRepo.ts
     sha: ac122cda355a2583006bddfac4a28b85e0b70e4e
@@ -87,7 +87,7 @@ sources:
     sha: 08815a0e33e8b7f8c77c5589433cd5286daa064d
     lines: 1-18
   - path: packages/system-worker/src/AggregateChain/admitExternalContinuation.ts
-    sha: e3ade435ac6bc32e0d3d98898da60a90d9a614f2
+    sha: 67011d03ae2c712a2d8da2ae501e98b34f828d7f
     lines: 1-194
   - path: packages/system-worker/src/AggregateVersionRepo/utils/readAggregateCommandTx.ts
     sha: c8b5abf229386244597bad820a86bdad74f45566
@@ -123,8 +123,14 @@ sources:
     sha: 06ec51b7e51828f690de26526c96c261921e5fe2
     lines: 1-51
   - path: packages/system-worker/src/externalOperations/invocationRunner.ts
-    sha: 1a2d3839b0a6657835e5c99f9073efc2c0049daf
+    sha: 0bcaf51ecb420a522c8b54e9547dceed4bda512f
     lines: 1-312
+  - path: packages/system-worker/src/AggregateVersionRepo/getAggregateVersionRepo.ts
+    sha: e52edbc4768ef58bd3740f166f1a58bb0213c20a
+    lines: 37-38
+  - path: packages/owner-release-worker/src/AggregateReleaseWorker.ts
+    sha: 265cfc7ef0af8f58721f01b2f1747104a4bdb96e
+    lines: 305-312
 ---
 
 AggregateVersionRepo evaluates synchronous command guards/programs and applies model
@@ -134,8 +140,8 @@ returns this same full admitted `IEvaluatedAggregateCommand` to AggregateChain, 
 
 ## Trigger
 
-1. AggregateChain selects the oldest admitted command with null commands.outcome.
-   - [`AggregateChain.ts:365-375`](../../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L365-L375) — selects the retained aggregateVersion and acquires its finalizeCommandSubscriber capability.
+1. AggregateChain selects the oldest admitted command with a null `commands.outcome`.
+   - [`AggregateChain.ts:360-378`](../../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L360-L378) — reads one admitted command and its `aggregateIndex` for the finalization outbox.
 
 ```mermaid
 sequenceDiagram
@@ -144,7 +150,7 @@ sequenceDiagram
   participant AggregateVersionRepo
   participant AggregateVersionChain
   participant external
-  AggregateChain->>AggregateVersionRepo: finalizeCommandSubscriber.receive(...)
+  AggregateChain->>AggregateVersionRepo: repo.deliverCommands(...)
   AggregateVersionRepo->>AggregateVersionRepo: finalizeCommand(...)
   alt Committed duplicate after pending publication deletion
     AggregateVersionRepo->>AggregateVersionChain: history.getEvaluatedCommand(...)
@@ -166,8 +172,10 @@ sequenceDiagram
 
 ## Annotated workflow steps
 
-1. Deliver one admitted original through the bound receiving capability.
-   - [`AggregateChain.ts:365-375`](../../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L365-L375) — routes the selected pending original by its immutable release.
+1. Deliver the admitted command to its exact Aggregate release. The Repo keeps its finalization subscriber local.
+   - [`AggregateChain.ts:397-411`](../../../packages/system-worker/src/AggregateChain/AggregateChain.ts#L397-L411) — calls `repo.deliverCommands(commands)` using the retained `aggregateVersion`.
+   - [`getAggregateVersionRepo.ts:37-38`](../../../packages/system-worker/src/AggregateVersionRepo/getAggregateVersionRepo.ts#L37-L38) — calls `worker.deliverAggregateCommands(key, commands)` for a remote release.
+   - [`AggregateReleaseWorker.ts:305-312`](../../../packages/owner-release-worker/src/AggregateReleaseWorker.ts#L305-L312) — resolves the local AggregateVersionRepo and returns the result and telemetry.
 2. Check committed progress before declaration lookup; fresh execution catches up predecessors and rechecks under its permit.
    - [`finalizeCommand.ts:1-109`](../../../packages/owner-release-worker/src/AggregateVersionRepo/finalizeCommand/finalizeCommand.ts#L1-L109) — validates owner/input, reads the checkpoint and keeps recovery RPCs outside the execution permit.
 3. A duplicate whose local publication is deleted requests its exact VersionChain history evaluated command.
@@ -185,15 +193,15 @@ sequenceDiagram
 9. AggregateChain delivers the next contiguous assignment to the pinned release.
    - [`deliver`](../../../packages/system-worker/src/externalOperations/makeInvocationDispatch.ts#L91-L106) — reads and sends the first unacknowledged enqueue index for that release.
 10. AggregateVersionRepo acknowledges durable enqueue and starts that ID independently of other invocations.
-    - [`enqueueInvocation`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L284-L300) — checks the release cursor, commits the invocation and starts it in the background.
+    - [`enqueueInvocation`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L292-L306) — checks the release cursor, commits the invocation and starts it in the background.
 11. Claim the ID and invoke the authored request with the frozen payload and declared Service API methods.
-    - [`requestInvocation`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L96-L116) — selects the exact external declaration and provides its release Layer and pinned read capability.
+    - [`requestInvocation`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L102-L123) — passes the external contract name to `readExternalServiceApi` for per-method reads.
 12. Record the external outcome. Recovery uses this observation if execution stops before mapping.
-    - [`run`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L175-L192) — persists the response or request failure and marks the row observed.
+    - [`run`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L185-L200) — persists the response or request failure and marks the row observed.
 13. Select the registered branch and store the complete ordinary System command and any payload failure.
-    - [`run`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L194-L223) — maps the saved observation, binds the parent position and persists the exact submission.
+    - [`run`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L201-L229) — maps the saved observation, binds the parent position and persists the exact submission.
 14. AggregateVersionRepo calls `admitExternalContinuation` with the stored submission.
-    - [`run`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L226-L256) — sends the saved command and retains a verified content conflict for this ID.
+    - [`run`](../../../packages/system-worker/src/externalOperations/invocationRunner.ts#L234-L265) — sends the saved command and retains a verified content conflict for this ID.
 15. AggregateVersionRepo deletes the stored submission after validating the returned `aggregateIndex` exceeds `parentAggregateIndex`. An invalid acknowledgement leaves the submission available for redelivery.
     - [`AggregateChain.admitExternalContinuation`](../../../packages/system-worker/src/AggregateChain/admitExternalContinuation.ts#L135-L194) — returns the admitted index, recovers an exact duplicate from local or published history and rejects different content.
 

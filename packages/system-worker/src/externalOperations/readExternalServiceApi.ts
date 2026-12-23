@@ -1,5 +1,4 @@
 import type { IServiceApiRead } from '@zerospin/core/contracts/serviceApiDependencies';
-import type { IReleaseApiMethods } from '@zerospin/core/systemApi/IReleaseApiRpc';
 import { ensureZerospinError } from '@zerospin/error';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
@@ -13,8 +12,13 @@ export function readExternalServiceApi(contractName: string): IServiceApiRead {
       try: async () => {
         const serviceName = service.name;
         const serviceVersion = service.version;
-        using api: Disposable & IReleaseApiMethods = env.INSTANCE_ROUTER
-          ? await env.INSTANCE_ROUTER.getExternalServiceApi(contractName, alias)
+        const { result } = env.INSTANCE_ROUTER
+          ? await env.INSTANCE_ROUTER.readExternalServiceApi(
+              contractName,
+              alias,
+              method,
+              input,
+            )
           : await (
               await Effect.runPromise(
                 getServiceVersionRepo({
@@ -25,8 +29,7 @@ export function readExternalServiceApi(contractName: string): IServiceApiRead {
                   },
                 }),
               )
-            ).getReleaseApi([method]);
-        const { result } = await api[method]!(input);
+            ).readReleaseApi(method, input);
         if (result._tag === 'Failure') throw result.failure;
         return result.success;
       },

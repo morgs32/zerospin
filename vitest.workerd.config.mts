@@ -980,8 +980,8 @@ async function makeFixturePlacement(
       ...(project === 'service-publication'
         ? bindNamespaces(
             {
-              CUTOVER_SERVICE_VERSION_REPO:
-                workerOptions.durableObjects.SERVICE_VERSION_REPO,
+              CUTOVER_SERVICE_VERSION_CHAIN:
+                workerOptions.durableObjects.SERVICE_VERSION_CHAIN,
             },
             getOwnerReleaseWorkerName(
               'test-system',
@@ -1020,6 +1020,33 @@ async function makeFixturePlacement(
           durableObjects: {
             ...agentNamespaces,
             ...bindNamespaces(rootNamespaces, systemName),
+            // Fault injection and manual alarm ticks are test-only operations.
+            ...(project === 'agent-node-service' ||
+            project === 'service-projections-agent'
+              ? bindNamespaces(
+                  {
+                    AGENT_TEST_SERVICE_HISTORY:
+                      workerOptions.durableObjects.SERVICE_VERSION_CHAIN,
+                  },
+                  getOwnerReleaseWorkerName(
+                    'test-system',
+                    project === 'service-projections-agent'
+                      ? projectionService.release
+                      : splitAgentReleases[0]!.release,
+                  ),
+                )
+              : project === 'agent-node-aggregate'
+                ? bindNamespaces(
+                    {
+                      AGENT_TEST_AGGREGATE_HISTORY:
+                        workerOptions.durableObjects.AGGREGATE_VERSION_CHAIN,
+                    },
+                    getOwnerReleaseWorkerName(
+                      'test-system',
+                      aggregateAgentReleases[0]!.release,
+                    ),
+                  )
+                : {}),
             ...(instrumentedAgent
               ? bindNamespaces(
                   {
@@ -1294,6 +1321,16 @@ async function makeFixturePlacement(
           AGGREGATE_TIME_CHAIN: workerOptions.durableObjects.AGGREGATE_CHAIN,
         },
         systemName,
+      ),
+      bindNamespaces(
+        {
+          AGGREGATE_TIME_V1_HISTORY:
+            workerOptions.durableObjects.AGGREGATE_VERSION_CHAIN,
+        },
+        getOwnerReleaseWorkerName(
+          'test-system',
+          aggregateTimeRelease(1).release,
+        ),
       ),
     );
   }

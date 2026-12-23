@@ -8,7 +8,7 @@ import type * as ManagedRuntime from 'effect/ManagedRuntime';
 
 import type { IFanoutDelivery } from '../makeFanoutQueue/makeFanoutQueue.js';
 import { makeFanoutSubscriber } from '../makeFanoutSubscriber/makeFanoutSubscriber.js';
-import { ServiceVersionChains } from '../repoServices/ServiceVersionChains.js';
+import { getLocalServiceVersionChain } from '../ownerOperations/releaseRepoNamespaces.js';
 import type { IWorkerRpcEncoder } from '../runWorkerInvocation/runWorkerInvocation.js';
 import type { IServiceProjectionKey } from '../ServiceActorVersionChain/serviceActorVersionChainName.js';
 import type { IEvaluatedServiceCommand } from '../ServiceVersionChain/evaluatedServiceCommand.js';
@@ -51,7 +51,6 @@ export function evaluatedCommandsFanoutSubscriber<E, R>(props: {
         message: 'Service source does not match the bound service projection',
       });
     }
-    const sourceRepos = yield* ServiceVersionChains;
     const common = {
       RpcTarget: RpcTargetClass,
       managedRuntime,
@@ -75,7 +74,7 @@ export function evaluatedCommandsFanoutSubscriber<E, R>(props: {
       name: 'actorVersionRepoFanout',
       key,
       getRepo: acquisition =>
-        sourceRepos.getRepo(acquisition).pipe(
+        getLocalServiceVersionChain(acquisition).pipe(
           Effect.map(repo => ({
             actorVersionRepoFanout: repo.actorVersionRepoFanout,
           })),

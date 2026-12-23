@@ -17,14 +17,17 @@ export const copyAttachmentV1 = makeAggregateExternalContractRelease(
       const { env } = yield* Effect.promise(() => import('cloudflare:workers'));
       return yield* attachments
         .copyToTeam(payload, payload, async () => {
-          using user = await env.INSTANCE_ROUTER.getAggregateApi({
-            aggregateName: userV1.name,
-            aggregateVersion: userV1.version,
-            aggregateId: payload.userId,
-          });
-          const { result } = await user.ownsOriginal!({
-            assetId: payload.assetId,
-          });
+          const { result } = await env.INSTANCE_ROUTER.readAggregateApi(
+            {
+              aggregateName: userV1.name,
+              aggregateVersion: userV1.version,
+              aggregateId: payload.userId,
+            },
+            'ownsOriginal',
+            {
+              assetId: payload.assetId,
+            },
+          );
           if (result._tag === 'Failure') {
             throw new Error('Could not read User original ownership');
           }

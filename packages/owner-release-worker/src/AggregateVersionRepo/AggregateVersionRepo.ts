@@ -50,7 +50,10 @@ import {
   type IOutboxSubscriberCapability,
 } from '@zerospin/system-worker/makeOutboxSubscriber/makeOutboxSubscriber';
 import { makeRecoveryRegistry } from '@zerospin/system-worker/makeRecoveryRegistry/makeRecoveryRegistry';
-import { getAggregateVersionChain } from '@zerospin/system-worker/ownerOperations/releaseRepoNamespaces';
+import {
+  getAggregateVersionChain,
+  getLocalAggregateVersionChain,
+} from '@zerospin/system-worker/ownerOperations/releaseRepoNamespaces';
 import { AggregateChains } from '@zerospin/system-worker/repoServices/AggregateChains';
 import { AggregateVersionChains } from '@zerospin/system-worker/repoServices/AggregateVersionChains';
 import { AggregateVersionRepos } from '@zerospin/system-worker/repoServices/AggregateVersionRepos';
@@ -72,7 +75,7 @@ import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Semaphore from 'effect/Semaphore';
 
-import { makeReleaseApi } from '../makeReleaseApi.js';
+import { readReleaseApi } from '../readReleaseApi.js';
 
 import { authorizeAggregateSession } from './authorizeAggregateSession/authorizeAggregateSession.js';
 import { awaitEvaluatedCommand } from './awaitEvaluatedCommand/awaitEvaluatedCommand.js';
@@ -264,7 +267,7 @@ export class AggregateVersionRepo
         ): Promise<IRpcEnvelope<void, IZerospinErrorJson>> =>
           authoredReleaseRepoRuntime.managedRuntime.runPromise(
             Effect.gen({ self: this }, function* () {
-              const chain = yield* getAggregateVersionChain({
+              const chain = yield* getLocalAggregateVersionChain({
                 key: this.key,
               });
               return yield* Effect.promise(() =>
@@ -501,16 +504,37 @@ export class AggregateVersionRepo
     return release;
   }
 
-  /** Issue this materialization’s declared read capability. */
-  getReleaseApi(methods?: readonly string[]) {
-    const release = this.#getRelease();
-    return makeReleaseApi({
-      pinnedReads: this.#pinnedReads,
-      release,
-      db: this.db,
-      storage: this.ctx.storage,
-      methods,
-    });
+  deliverCommands(
+    commands: Parameters<IOriginalCommandSubscriber['receive']>[0],
+  ) {
+    return this.finalizeCommandSubscriber.receive(commands);
+  }
+
+  replayCommands(
+    delivery: Parameters<IAggregateVersionRepo['replayCommands']>[0],
+  ) {
+    return this.replayCommandsFanoutSubscriber(this.key).receive(delivery);
+  }
+
+  catchupCommands(index?: number) {
+    return this.replayCommandsFanoutSubscriber(this.key).catchup(index);
+  }
+
+  async getReleaseApiMethods() {
+    return Object.keys(this.#getRelease().api);
+  }
+
+  readReleaseApi(method: string, input: unknown) {
+    return readReleaseApi(
+      {
+        pinnedReads: this.#pinnedReads,
+        release: this.#getRelease(),
+        db: this.db,
+        storage: this.ctx.storage,
+      },
+      method,
+      input,
+    );
   }
 
   /** Read the declared models from this version's current committed materialization. */

@@ -1,9 +1,6 @@
 import { SystemServiceCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
-import {
-  getOwnerReleaseBindingName,
-  PREPARE_SERVICE_REPLAY_PATH,
-} from '@zerospin/core/system/ownerReleaseDeployment';
+import { PREPARE_SERVICE_REPLAY_PATH } from '@zerospin/core/system/ownerReleaseDeployment';
 import {
   ensureZerospinError,
   makeZerospinError,
@@ -14,10 +11,7 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { getSystemSpec } from '../getSystemSpec/getSystemSpec.js';
-import {
-  isOwnerReleaseFetcher,
-  acquireHostedOwner,
-} from '../ownerOperations/hostedInstanceRouting.js';
+import { ownerReleaseFetch } from '../ownerOperations/ownerReleaseFetch.js';
 import { readServiceCommand } from '../ServiceChain/readServiceCommand.js';
 import { serviceChainName } from '../ServiceChain/serviceChainName.js';
 
@@ -97,12 +91,9 @@ export const prepareServiceReplayInput = Effect.fn(
       : owner?.contractVersions[command.commandName]?.[
           receivingContractVersion
         ];
-  const routed = yield* acquireHostedOwner(command);
-  const hosted: unknown =
-    routed ?? Reflect.get(env, 'ZEROSPIN_HOSTED_SERVICE_DISPATCH');
-  const binding: unknown =
-    hosted ?? Reflect.get(env, getOwnerReleaseBindingName(command));
-  if (!isOwnerReleaseFetcher(binding)) {
+  const headers = new Headers();
+  const binding = ownerReleaseFetch(env, command, headers);
+  if (!binding) {
     return yield* makeZerospinError(
       'service-replay-adapter-source-unavailable',
     );
@@ -133,17 +124,8 @@ export const prepareServiceReplayInput = Effect.fn(
           {
             method: 'POST',
             body: serialize(sourceRequest),
-            signal: routed ? null : signal,
-            ...(hosted
-              ? {
-                  headers: {
-                    'X-Zerospin-Service-Name': command.serviceName,
-                    'X-Zerospin-Service-Version': String(
-                      command.serviceVersion,
-                    ),
-                  },
-                }
-              : {}),
+            signal,
+            headers,
           },
         ),
       );
@@ -173,4 +155,4 @@ export const prepareServiceReplayInput = Effect.fn(
       prefix: 'Invalid Service replay adapter output',
     }),
   );
-}, Effect.scoped);
+});

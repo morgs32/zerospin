@@ -7,9 +7,11 @@ import * as Exit from 'effect/Exit';
 import * as Schedule from 'effect/Schedule';
 
 import type { IExpectedAgentInstallation } from '../../agentNodeRepo/agentNodeRuntimeTypes.js';
-import { getAggregateAgentNodeRepo } from '../../AggregateAgentNodeRepo/getAggregateAgentNodeRepo.js';
 import type { IRecoveryRegistry } from '../../makeRecoveryRegistry/makeRecoveryRegistry.js';
-import { getServiceAgentNodeRepo } from '../../ServiceAgentNodeRepo/getServiceAgentNodeRepo.js';
+import {
+  initializeAgentNode,
+  type IAgentNodeAddress,
+} from '../../projection/hostedAgentOperations.js';
 import {
   installationPrefix,
   type IAgentInstallation,
@@ -20,50 +22,41 @@ import type { systemRepoDbConfig } from '../systemRepoDbConfig.js';
 import { acknowledgeAgentRetirements } from './retireAgents.js';
 
 /** Resolve a fresh Node stub on retry. Cloudflare can assign the new SystemRepo before the Node. */
-const initializeNode = Effect.fn('SystemRepo.initializeNode')(function* <
-  E,
->(props: {
-  getRepo: Effect.Effect<
-    Pick<
-      Effect.Success<ReturnType<typeof getAggregateAgentNodeRepo>>,
-      'initialize'
-    >,
-    E
-  >;
-  binding: IExpectedAgentInstallation;
-  retryFailed: boolean;
-  checkCurrentSelection: ReturnType<typeof requireCurrentSystemSpec>;
-}) {
-  const { getRepo, binding, retryFailed, checkCurrentSelection } = props;
-  const attempt = Effect.gen(function* () {
-    const node = yield* getRepo;
-    yield* checkCurrentSelection;
-    return yield* Effect.promise(() =>
-      node.initialize(retryFailed, binding),
-    ).pipe(
-      Effect.catchDefect(error =>
-        error instanceof Error &&
-        error.message === 'agent-node-deployment-pending'
-          ? Effect.fail(makeZerospinError('agent-node-deployment-pending'))
-          : Effect.die(error),
-      ),
-      Effect.flatMap(readRpcEnvelope),
+const initializeNode = Effect.fn('SystemRepo.initializeNode')(
+  function* (props: {
+    key: IAgentNodeAddress;
+    binding: IExpectedAgentInstallation;
+    retryFailed: boolean;
+    checkCurrentSelection: ReturnType<typeof requireCurrentSystemSpec>;
+  }) {
+    const { key, binding, retryFailed, checkCurrentSelection } = props;
+    const attempt = Effect.gen(function* () {
+      yield* checkCurrentSelection;
+      return yield* initializeAgentNode(key, retryFailed, binding).pipe(
+        Effect.catchDefect(error =>
+          error instanceof Error &&
+          error.message === 'agent-node-deployment-pending'
+            ? Effect.fail(makeZerospinError('agent-node-deployment-pending'))
+            : Effect.die(error),
+        ),
+        Effect.flatMap(readRpcEnvelope),
+      );
+    });
+    // Allow the default five-minute assignment window. Retry only this specific
+    // mismatch, including its constructor rejection before an RPC can respond.
+    return yield* attempt.pipe(
+      Effect.retry({
+        schedule: Schedule.spaced('1 second'),
+        times: 310,
+        while: error =>
+          typeof error === 'object' &&
+          error !== null &&
+          'code' in error &&
+          error.code === 'agent-node-deployment-pending',
+      }),
     );
-  });
-  // Allow the default five-minute assignment window. Retry only this specific
-  // mismatch, including its constructor rejection before an RPC can respond.
-  return yield* attempt.pipe(
-    Effect.retry({
-      schedule: Schedule.spaced('1 second'),
-      times: 310,
-      while: error =>
-        typeof error === 'object' &&
-        error !== null &&
-        'code' in error &&
-        error.code === 'agent-node-deployment-pending',
-    }),
-  );
-});
+  },
+);
 
 /** Finish the installations frozen by catalog selection and release each predecessor subscription for cleanup. */
 export const initializeAgentNodes = Effect.fn(
@@ -98,24 +91,15 @@ export const initializeAgentNodes = Effect.fn(
         const binding = service
           ? { serviceVersion: installation.serviceVersion, agentVersion }
           : { aggregateVersion: installation.aggregateVersion, agentVersion };
-        const node = service
-          ? getServiceAgentNodeRepo({
-              key: {
-                systemId,
-                serviceName: installation.serviceName,
-                agentName,
-              },
-            })
-          : getAggregateAgentNodeRepo({
-              key: {
+        const error = yield* initializeNode({
+          key: service
+            ? { systemId, serviceName: installation.serviceName, agentName }
+            : {
                 systemId,
                 aggregateName: installation.aggregateName,
                 aggregateId: installation.aggregateId,
                 agentName,
               },
-            });
-        const error = yield* initializeNode({
-          getRepo: node,
           binding,
           retryFailed,
           checkCurrentSelection,

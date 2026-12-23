@@ -2,20 +2,38 @@ import type { IZerospinErrorJson } from '@zerospin/error';
 import type { IRpcEnvelope } from '@zerospin/logger';
 import type { Effect } from 'effect';
 
+import type { AggregateActorVersionArchive } from '../AggregateActorVersionArchive/AggregateActorVersionArchive.js';
 import type { aggregateActorVersionArchiveNameUtils } from '../AggregateActorVersionArchive/aggregateActorVersionArchiveName.js';
+import type { AggregateActorVersionChain } from '../AggregateActorVersionChain/AggregateActorVersionChain.js';
 import type { aggregateActorVersionChainNameUtils } from '../AggregateActorVersionChain/aggregateActorVersionChainName.js';
+import type { AggregateActorVersionRepo } from '../AggregateActorVersionRepo/AggregateActorVersionRepo.js';
 import type { aggregateActorVersionRepoNameUtils } from '../AggregateActorVersionRepo/aggregateActorVersionRepoName.js';
 import type { authenticateAggregate } from '../AggregateApi/authenticate/authenticateAggregate/authenticateAggregate.js';
+import type { AggregateVersionArchive } from '../AggregateVersionArchive/AggregateVersionArchive.js';
 import type { aggregateVersionArchiveNameUtils } from '../AggregateVersionArchive/aggregateVersionArchiveName.js';
+import type { AggregateVersionChain } from '../AggregateVersionChain/AggregateVersionChain.js';
 import type { aggregateVersionChainNameUtils } from '../AggregateVersionChain/aggregateVersionChainName.js';
 import type { aggregateVersionRepoNameUtils } from '../AggregateVersionRepo/aggregateVersionRepoName.js';
+import type {
+  IAggregateOriginalCommandSubscriber,
+  IAggregateVersionRepo,
+} from '../AggregateVersionRepo/types.js';
+import type { ServiceActorVersionArchive } from '../ServiceActorVersionArchive/ServiceActorVersionArchive.js';
 import type { serviceActorVersionArchiveNameUtils } from '../ServiceActorVersionArchive/serviceActorVersionArchiveName.js';
+import type { ServiceActorVersionChain } from '../ServiceActorVersionChain/ServiceActorVersionChain.js';
 import type { serviceActorVersionChainNameUtils } from '../ServiceActorVersionChain/serviceActorVersionChainName.js';
+import type { ServiceActorVersionRepo } from '../ServiceActorVersionRepo/ServiceActorVersionRepo.js';
 import type { serviceActorVersionRepoNameUtils } from '../ServiceActorVersionRepo/serviceActorVersionRepoName.js';
 import type { admitService } from '../ServiceApi/admit/admitService/admitService.js';
+import type { ServiceVersionArchive } from '../ServiceVersionArchive/ServiceVersionArchive.js';
 import type { serviceVersionArchiveNameUtils } from '../ServiceVersionArchive/serviceVersionArchiveName.js';
+import type { ServiceVersionChain } from '../ServiceVersionChain/ServiceVersionChain.js';
 import type { serviceVersionChainNameUtils } from '../ServiceVersionChain/serviceVersionChainName.js';
 import type { serviceVersionRepoNameUtils } from '../ServiceVersionRepo/serviceVersionRepoName.js';
+import type {
+  IServiceOriginalCommandSubscriber,
+  IServiceVersionRepo,
+} from '../ServiceVersionRepo/types.js';
 
 import type {
   IAggregateActorSessionAdmission,
@@ -26,7 +44,237 @@ import type {
   ServiceAdmissionInputSchema,
 } from './validateReleaseAdmission.js';
 
-export interface IOwnerReleaseWorkerBinding {
+type IAddressed<NAME, METHOD> = NAME extends (key: infer K) => unknown
+  ? METHOD extends (...args: infer A) => infer R
+    ? (key: K, ...args: A) => R
+    : never
+  : never;
+
+export interface IAggregateOperations {
+  awaitAggregateStartup: IAddressed<
+    typeof aggregateVersionRepoNameUtils.makeName,
+    IAggregateVersionRepo['awaitStartup']
+  >;
+  executeAggregateQuery: IAddressed<
+    typeof aggregateVersionRepoNameUtils.makeName,
+    IAggregateVersionRepo['executeAggregateQuery']
+  >;
+  authorizeAggregateSession: IAddressed<
+    typeof aggregateVersionRepoNameUtils.makeName,
+    IAggregateVersionRepo['authorizeAggregateSession']
+  >;
+  awaitAggregateEvaluatedCommand: IAddressed<
+    typeof aggregateVersionRepoNameUtils.makeName,
+    IAggregateVersionRepo['awaitEvaluatedCommand']
+  >;
+  readAggregatePage: IAddressed<
+    typeof aggregateVersionRepoNameUtils.makeName,
+    IAggregateVersionRepo['readPage']
+  >;
+  inspectAggregateInvocation: IAddressed<
+    typeof aggregateVersionRepoNameUtils.makeName,
+    IAggregateVersionRepo['inspectInvocation']
+  >;
+  inspectPendingAggregateInvocations: IAddressed<
+    typeof aggregateVersionRepoNameUtils.makeName,
+    IAggregateVersionRepo['inspectPendingInvocations']
+  >;
+  enqueueAggregateInvocation: IAddressed<
+    typeof aggregateVersionRepoNameUtils.makeName,
+    IAggregateVersionRepo['enqueueInvocation']
+  >;
+  inspectAggregatePinnedReads: IAddressed<
+    typeof aggregateVersionRepoNameUtils.makeName,
+    IAggregateVersionRepo['inspectPinnedReads']
+  >;
+  replayAggregateCommands: IAddressed<
+    typeof aggregateVersionRepoNameUtils.makeName,
+    IAggregateVersionRepo['replayCommands']
+  >;
+  catchupAggregateCommands: IAddressed<
+    typeof aggregateVersionRepoNameUtils.makeName,
+    IAggregateVersionRepo['catchupCommands']
+  >;
+  getAggregateApiMethods: IAddressed<
+    typeof aggregateVersionRepoNameUtils.makeName,
+    IAggregateVersionRepo['getReleaseApiMethods']
+  >;
+  readAggregateApi: IAddressed<
+    typeof aggregateVersionRepoNameUtils.makeName,
+    IAggregateVersionRepo['readReleaseApi']
+  >;
+  deliverAggregateCommands: IAddressed<
+    typeof aggregateVersionRepoNameUtils.makeName,
+    IAggregateOriginalCommandSubscriber['receive']
+  >;
+  getAggregateEvaluatedCommand: IAddressed<
+    typeof aggregateVersionChainNameUtils.makeName,
+    AggregateVersionChain['getEvaluatedCommand']
+  >;
+  getAggregateEvaluatedCommandPage: IAddressed<
+    typeof aggregateVersionChainNameUtils.makeName,
+    AggregateVersionChain['getEvaluatedCommandPage']
+  >;
+  retireAggregateAgentSubscription: IAddressed<
+    typeof aggregateVersionChainNameUtils.makeName,
+    AggregateVersionChain['retireAgentSubscription']
+  >;
+  enrollAggregateAgent: IAddressed<
+    typeof aggregateVersionChainNameUtils.makeName,
+    AggregateVersionChain['enrollAgentFromImportedCheckpoint']
+  >;
+  getAggregateActorSnapshot: IAddressed<
+    typeof aggregateActorVersionRepoNameUtils.makeName,
+    AggregateActorVersionRepo['getSnapshot']
+  >;
+  inspectAggregateActorPinnedReads: IAddressed<
+    typeof aggregateActorVersionRepoNameUtils.makeName,
+    AggregateActorVersionRepo['inspectPinnedReads']
+  >;
+  getAggregateBrowserCommands: IAddressed<
+    typeof aggregateActorVersionChainNameUtils.makeName,
+    AggregateActorVersionChain['getBrowserCommands']
+  >;
+  getAggregateVersionRepoTableRows: IAddressed<
+    typeof aggregateVersionRepoNameUtils.makeName,
+    IAggregateVersionRepo['getRepoTableRows']
+  >;
+  getAggregateVersionChainTableRows: IAddressed<
+    typeof aggregateVersionChainNameUtils.makeName,
+    AggregateVersionChain['getRepoTableRows']
+  >;
+  getAggregateVersionArchiveTableRows: IAddressed<
+    typeof aggregateVersionArchiveNameUtils.makeName,
+    AggregateVersionArchive['getRepoTableRows']
+  >;
+  getAggregateActorVersionRepoTableRows: IAddressed<
+    typeof aggregateActorVersionRepoNameUtils.makeName,
+    AggregateActorVersionRepo['getRepoTableRows']
+  >;
+  getAggregateActorVersionChainTableRows: IAddressed<
+    typeof aggregateActorVersionChainNameUtils.makeName,
+    AggregateActorVersionChain['getRepoTableRows']
+  >;
+  getAggregateActorVersionArchiveTableRows: IAddressed<
+    typeof aggregateActorVersionArchiveNameUtils.makeName,
+    AggregateActorVersionArchive['getRepoTableRows']
+  >;
+}
+
+export interface IServiceOperations {
+  awaitServiceStartup: IAddressed<
+    typeof serviceVersionRepoNameUtils.makeName,
+    IServiceVersionRepo['awaitStartup']
+  >;
+  executeServiceQuery: IAddressed<
+    typeof serviceVersionRepoNameUtils.makeName,
+    IServiceVersionRepo['executeServiceQuery']
+  >;
+  authorizeServiceSession: IAddressed<
+    typeof serviceVersionRepoNameUtils.makeName,
+    IServiceVersionRepo['authorizeServiceSession']
+  >;
+  awaitServiceEvaluatedCommand: IAddressed<
+    typeof serviceVersionRepoNameUtils.makeName,
+    IServiceVersionRepo['awaitEvaluatedCommand']
+  >;
+  readServicePage: IAddressed<
+    typeof serviceVersionRepoNameUtils.makeName,
+    IServiceVersionRepo['readPage']
+  >;
+  inspectServiceInvocation: IAddressed<
+    typeof serviceVersionRepoNameUtils.makeName,
+    IServiceVersionRepo['inspectInvocation']
+  >;
+  inspectPendingServiceInvocations: IAddressed<
+    typeof serviceVersionRepoNameUtils.makeName,
+    IServiceVersionRepo['inspectPendingInvocations']
+  >;
+  enqueueServiceInvocation: IAddressed<
+    typeof serviceVersionRepoNameUtils.makeName,
+    IServiceVersionRepo['enqueueInvocation']
+  >;
+  inspectServicePinnedReads: IAddressed<
+    typeof serviceVersionRepoNameUtils.makeName,
+    IServiceVersionRepo['inspectPinnedReads']
+  >;
+  replayServiceCommands: IAddressed<
+    typeof serviceVersionRepoNameUtils.makeName,
+    IServiceVersionRepo['replayCommands']
+  >;
+  catchupServiceCommands: IAddressed<
+    typeof serviceVersionRepoNameUtils.makeName,
+    IServiceVersionRepo['catchupCommands']
+  >;
+  getServiceApiMethods: IAddressed<
+    typeof serviceVersionRepoNameUtils.makeName,
+    IServiceVersionRepo['getReleaseApiMethods']
+  >;
+  readServiceApi: IAddressed<
+    typeof serviceVersionRepoNameUtils.makeName,
+    IServiceVersionRepo['readReleaseApi']
+  >;
+  readServiceActorResource: IAddressed<
+    typeof serviceVersionRepoNameUtils.makeName,
+    IServiceVersionRepo['readActorResource']
+  >;
+  getServiceEvaluatedCommand: IAddressed<
+    typeof serviceVersionChainNameUtils.makeName,
+    ServiceVersionChain['getEvaluatedCommand']
+  >;
+  getServiceEvaluatedCommandPage: IAddressed<
+    typeof serviceVersionChainNameUtils.makeName,
+    ServiceVersionChain['getEvaluatedCommandPage']
+  >;
+  retireServiceAgentSubscription: IAddressed<
+    typeof serviceVersionChainNameUtils.makeName,
+    ServiceVersionChain['retireAgentSubscription']
+  >;
+  enrollServiceAgent: IAddressed<
+    typeof serviceVersionChainNameUtils.makeName,
+    ServiceVersionChain['enrollAgentFromImportedCheckpoint']
+  >;
+  getServiceActorSnapshot: IAddressed<
+    typeof serviceActorVersionRepoNameUtils.makeName,
+    ServiceActorVersionRepo['getSnapshot']
+  >;
+  inspectServiceActorPinnedReads: IAddressed<
+    typeof serviceActorVersionRepoNameUtils.makeName,
+    ServiceActorVersionRepo['inspectPinnedReads']
+  >;
+  getServiceBrowserCommands: IAddressed<
+    typeof serviceActorVersionChainNameUtils.makeName,
+    ServiceActorVersionChain['getBrowserCommands']
+  >;
+  getServiceVersionRepoTableRows: IAddressed<
+    typeof serviceVersionRepoNameUtils.makeName,
+    IServiceVersionRepo['getRepoTableRows']
+  >;
+  getServiceVersionChainTableRows: IAddressed<
+    typeof serviceVersionChainNameUtils.makeName,
+    ServiceVersionChain['getRepoTableRows']
+  >;
+  getServiceVersionArchiveTableRows: IAddressed<
+    typeof serviceVersionArchiveNameUtils.makeName,
+    ServiceVersionArchive['getRepoTableRows']
+  >;
+  getServiceActorVersionRepoTableRows: IAddressed<
+    typeof serviceActorVersionRepoNameUtils.makeName,
+    ServiceActorVersionRepo['getRepoTableRows']
+  >;
+  getServiceActorVersionChainTableRows: IAddressed<
+    typeof serviceActorVersionChainNameUtils.makeName,
+    ServiceActorVersionChain['getRepoTableRows']
+  >;
+  getServiceActorVersionArchiveTableRows: IAddressed<
+    typeof serviceActorVersionArchiveNameUtils.makeName,
+    ServiceActorVersionArchive['getRepoTableRows']
+  >;
+}
+
+export interface IOwnerReleaseWorkerBinding
+  extends IAggregateOperations, IServiceOperations {
+  fetch(request: Request): Promise<Response>;
   authenticateAggregateActor(
     systemId: string,
     props: Parameters<typeof authenticateAggregate>[0],
@@ -61,106 +309,24 @@ export interface IOwnerReleaseWorkerBinding {
     systemId: string,
     command: typeof ServiceAdmissionInputSchema.Type,
   ): Promise<IRpcEnvelope<void, IZerospinErrorJson>>;
-  getAggregateVersionRepo(
-    key: Parameters<typeof aggregateVersionRepoNameUtils.makeName>[0],
-  ): Promise<
-    ReturnType<
-      Cloudflare.IDORepoNamespaces['AGGREGATE_VERSION_REPO']['getByName']
-    >
-  >;
-  getServiceVersionRepo(
-    key: Parameters<typeof serviceVersionRepoNameUtils.makeName>[0],
-  ): Promise<
-    ReturnType<
-      Cloudflare.IDORepoNamespaces['SERVICE_VERSION_REPO']['getByName']
-    >
-  >;
-
-  getAggregateVersionChain(
-    key: Parameters<typeof aggregateVersionChainNameUtils.makeName>[0],
-  ): Promise<
-    ReturnType<
-      Cloudflare.IDORepoNamespaces['AGGREGATE_VERSION_CHAIN']['getByName']
-    >
-  >;
-  getAggregateVersionArchive(
-    key: Parameters<typeof aggregateVersionArchiveNameUtils.makeName>[0],
-  ): Promise<
-    ReturnType<
-      Cloudflare.IDORepoNamespaces['AGGREGATE_VERSION_ARCHIVE']['getByName']
-    >
-  >;
-  getAggregateActorVersionRepo(
-    key: Parameters<typeof aggregateActorVersionRepoNameUtils.makeName>[0],
-  ): Promise<
-    ReturnType<
-      Cloudflare.IDORepoNamespaces['AGGREGATE_ACTOR_VERSION_REPO']['getByName']
-    >
-  >;
-  getAggregateActorVersionChain(
-    key: Parameters<typeof aggregateActorVersionChainNameUtils.makeName>[0],
-  ): Promise<
-    ReturnType<
-      Cloudflare.IDORepoNamespaces['AGGREGATE_ACTOR_VERSION_CHAIN']['getByName']
-    >
-  >;
-  getAggregateActorVersionArchive(
-    key: Parameters<typeof aggregateActorVersionArchiveNameUtils.makeName>[0],
-  ): Promise<
-    ReturnType<
-      Cloudflare.IDORepoNamespaces['AGGREGATE_ACTOR_VERSION_ARCHIVE']['getByName']
-    >
-  >;
-  getServiceVersionChain(
-    key: Parameters<typeof serviceVersionChainNameUtils.makeName>[0],
-  ): Promise<
-    ReturnType<
-      Cloudflare.IDORepoNamespaces['SERVICE_VERSION_CHAIN']['getByName']
-    >
-  >;
-  getServiceVersionArchive(
-    key: Parameters<typeof serviceVersionArchiveNameUtils.makeName>[0],
-  ): Promise<
-    ReturnType<
-      Cloudflare.IDORepoNamespaces['SERVICE_VERSION_ARCHIVE']['getByName']
-    >
-  >;
-  getServiceActorVersionRepo(
-    key: Parameters<typeof serviceActorVersionRepoNameUtils.makeName>[0],
-  ): Promise<
-    ReturnType<
-      Cloudflare.IDORepoNamespaces['SERVICE_ACTOR_VERSION_REPO']['getByName']
-    >
-  >;
-  getServiceActorVersionChain(
-    key: Parameters<typeof serviceActorVersionChainNameUtils.makeName>[0],
-  ): Promise<
-    ReturnType<
-      Cloudflare.IDORepoNamespaces['SERVICE_ACTOR_VERSION_CHAIN']['getByName']
-    >
-  >;
-  getServiceActorVersionArchive(
-    key: Parameters<typeof serviceActorVersionArchiveNameUtils.makeName>[0],
-  ): Promise<
-    ReturnType<
-      Cloudflare.IDORepoNamespaces['SERVICE_ACTOR_VERSION_ARCHIVE']['getByName']
-    >
-  >;
 }
 
-interface IOwnerReleaseWorkerBindings {
-  ZEROSPIN_HOSTED_SERVICE_DISPATCH?: Pick<
-    IOwnerReleaseWorkerBinding,
-    | 'getServiceVersionRepo'
-    | 'getServiceVersionChain'
-    | 'getServiceVersionArchive'
-    | 'validateServiceAdmission'
+// Only the original-command outbox receives this extra operation.
+export interface IOriginalDeliveryWorker {
+  deliverServiceCommands: IAddressed<
+    typeof serviceVersionRepoNameUtils.makeName,
+    IServiceOriginalCommandSubscriber['receive']
   >;
-  [name: `ZEROSPIN_RELEASE_${string}`]: IOwnerReleaseWorkerBinding | undefined;
 }
 
 declare global {
   namespace Cloudflare {
-    interface Env extends IOwnerReleaseWorkerBindings {}
+    interface Env {
+      ZEROSPIN_HOSTED_SERVICE_DISPATCH?: IServiceOperations &
+        Pick<IOwnerReleaseWorkerBinding, 'validateServiceAdmission' | 'fetch'>;
+      [name: `ZEROSPIN_RELEASE_${string}`]:
+        | IOwnerReleaseWorkerBinding
+        | undefined;
+    }
   }
 }

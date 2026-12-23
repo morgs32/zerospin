@@ -2,6 +2,10 @@ import { SYSTEM_WORKER_STORAGE_LAYOUT } from '@zerospin/core/system/ownerRelease
 import type { IRepoRegistration } from '@zerospin/core/system/types';
 import { env } from 'cloudflare:workers';
 
+import {
+  readGrantedAggregateApi,
+  readGrantedServiceApi,
+} from './InstanceRouter.js';
 import type { IHostedReleaseScope } from './SystemRepo/hostedCatalog.js';
 import type { IReleaseUseRegistration } from './SystemRepo/releaseUse/releaseUse.js';
 import SystemWorker, { configureServingSystemSpec } from './SystemWorker.js';
@@ -16,6 +20,14 @@ export {
 
 // oxlint-disable-next-line import/no-default-export -- Cloudflare Worker entrypoint.
 export default class InstanceWorker extends SystemWorker {
+  readGrantedAggregateApi(...args: Parameters<typeof readGrantedAggregateApi>) {
+    return readGrantedAggregateApi(...args);
+  }
+
+  readGrantedServiceApi(...args: Parameters<typeof readGrantedServiceApi>) {
+    return readGrantedServiceApi(...args);
+  }
+
   getInstanceSystemId() {
     return getInstanceSystemId();
   }

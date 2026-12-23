@@ -1,7 +1,6 @@
 import type { IExternalOperationPosition } from '@zerospin/core/contracts/CommandSchema';
-import type { IReleaseApiMethods } from '@zerospin/core/systemApi/IReleaseApiRpc';
 import { ServiceVersionRepo } from '@zerospin/owner-release-worker/ServiceVersionRepo/ServiceVersionRepo';
-import { env, RpcTarget, WorkerEntrypoint } from 'cloudflare:workers';
+import { env, WorkerEntrypoint } from 'cloudflare:workers';
 import { sql } from 'drizzle-orm';
 import * as Schema from 'effect/Schema';
 
@@ -24,39 +23,29 @@ const isLookup42 = Schema.is(
 
 /** Delay one Users RPC reply after the release method and its pinned read have finished. */
 export class HeldUsernameReplyRepo extends ServiceVersionRepo {
-  override getReleaseApi(methods?: readonly string[]) {
-    const api = super.getReleaseApi(methods);
-    const findUsername = api.findUsername;
-    if (!findUsername) return api;
-    return new (class extends RpcTarget {
-      readonly [method: string]: IReleaseApiMethods[string];
-
-      async findUsername(input: unknown) {
-        const reply = await findUsername.call(api, input);
-        if (reply.result._tag === 'Failure' || !isLookup42(input)) return reply;
-        const username = Schema.decodeUnknownSync(Schema.String)(
-          reply.result.success,
-        );
-        const key = 'held-findUsername/usr_42/' + crypto.randomUUID();
-        await env.PINNED_PROVIDER.put(key, '', {
-          customMetadata: { username },
-        });
-        try {
-          const deadline = Date.now() + 70_000;
-          while (
-            !(await env.PINNED_PROVIDER.head('release/findUsername/usr_42'))
-          ) {
-            if (Date.now() >= deadline) {
-              throw new Error('Timed out holding findUsername for usr_42');
-            }
-            await scheduler.wait(100);
-          }
-          return reply;
-        } finally {
-          await env.PINNED_PROVIDER.delete(key);
+  override async readReleaseApi(method: string, input: unknown) {
+    const reply = await super.readReleaseApi(method, input);
+    if (method !== 'findUsername') return reply;
+    if (reply.result._tag === 'Failure' || !isLookup42(input)) return reply;
+    const username = Schema.decodeUnknownSync(Schema.String)(
+      reply.result.success,
+    );
+    const key = 'held-findUsername/usr_42/' + crypto.randomUUID();
+    await env.PINNED_PROVIDER.put(key, '', {
+      customMetadata: { username },
+    });
+    try {
+      const deadline = Date.now() + 70_000;
+      while (!(await env.PINNED_PROVIDER.head('release/findUsername/usr_42'))) {
+        if (Date.now() >= deadline) {
+          throw new Error('Timed out holding findUsername for usr_42');
         }
+        await scheduler.wait(100);
       }
-    })();
+      return reply;
+    } finally {
+      await env.PINNED_PROVIDER.delete(key);
+    }
   }
 }
 

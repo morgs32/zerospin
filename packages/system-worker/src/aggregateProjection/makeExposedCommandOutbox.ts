@@ -20,7 +20,7 @@ import {
   type IWorkerOutboxQueue,
 } from '../makeOutboxQueue/makeOutboxQueue.js';
 import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
-import { AggregateActorVersionChains } from '../repoServices/AggregateActorVersionChains.js';
+import { getLocalAggregateActorVersionChain } from '../ownerOperations/releaseRepoNamespaces.js';
 import { AggregateAgentVersionChains } from '../repoServices/AggregateAgentVersionChains.js';
 import { AggregateProjectionReposLive } from '../repoServices/AggregateProjectionReposLive.js';
 import type { IWorkerInvocationRunner } from '../runWorkerInvocation/runWorkerInvocation.js';
@@ -95,7 +95,7 @@ export function makeExposedCommandOutbox<R>(props: {
       Effect.gen(function* () {
         const chain =
           'actorName' in key
-            ? yield* (yield* AggregateActorVersionChains).getRepo({ key })
+            ? yield* getLocalAggregateActorVersionChain({ key })
             : yield* (yield* AggregateAgentVersionChains).getRepo({ key });
         return {
           receive: (commands: readonly IExposedCommand[]) =>

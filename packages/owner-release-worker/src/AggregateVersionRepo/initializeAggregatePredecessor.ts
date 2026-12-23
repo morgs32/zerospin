@@ -5,8 +5,8 @@ import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError } from '@zerospin/error';
 import { aggregateVersionRepoDbConfig } from '@zerospin/system-worker/AggregateVersionRepo/aggregateVersionRepoDbConfig';
 import { readAggregateMaterializationHead } from '@zerospin/system-worker/AggregateVersionRepo/readAggregateMaterializationHead';
+import { getLocalAggregateVersionChain } from '@zerospin/system-worker/ownerOperations/releaseRepoNamespaces';
 import { AggregateChains } from '@zerospin/system-worker/repoServices/AggregateChains';
-import { AggregateVersionChains } from '@zerospin/system-worker/repoServices/AggregateVersionChains';
 import {
   importBranchPage,
   readBranchImport,
@@ -73,12 +73,10 @@ export const initializeAggregatePredecessor = Effect.fn(
         aggregateVersion: key.aggregateVersion,
       }),
     ).pipe(Effect.flatMap(readRpcEnvelope));
-    const history = yield* (yield* AggregateVersionChains).getRepo({
-      key: { ...key, aggregateVersion: point.aggregateVersion },
-    });
     while (afterIndex < point.aggregateIndex) {
       const { rows } = yield* Effect.promise(() =>
-        history.getEvaluatedCommandPage({
+        source.readPredecessorHistoryPage({
+          aggregateVersion: key.aggregateVersion,
           afterIndex,
           maxIndex: point.aggregateIndex,
         }),
@@ -144,7 +142,7 @@ const importAggregateBranch = Effect.fn(
   }
 
   const checkpoint = progress.checkpoint;
-  const history = yield* (yield* AggregateVersionChains).getRepo({ key });
+  const history = yield* getLocalAggregateVersionChain({ key });
   yield* Effect.promise(() => history.initializeBranchHistory(checkpoint)).pipe(
     Effect.flatMap(readRpcEnvelope),
   );

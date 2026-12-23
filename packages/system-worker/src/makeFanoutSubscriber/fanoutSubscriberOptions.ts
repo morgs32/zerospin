@@ -40,7 +40,7 @@ export type IFanoutSubscriberOptions<
   getRepo: (props: { key: SOURCE_KEY }) => Effect.Effect<
     {
       readonly [K in NAME]: PromiseLike<
-        Disposable & {
+        Partial<Disposable> & {
           getPage(props: {
             afterIndex: number;
             maxIndex?: number;
@@ -55,7 +55,7 @@ export type IFanoutSubscriberOptions<
     R
   >;
   openReplayPage?: () => PromiseLike<
-    Disposable & {
+    Partial<Disposable> & {
       getPage(props: {
         afterIndex: number;
         maxIndex?: number;

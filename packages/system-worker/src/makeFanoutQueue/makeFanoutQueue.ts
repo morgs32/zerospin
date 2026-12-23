@@ -166,7 +166,8 @@ type IFanoutDeliveryProps<
   ): Effect.Effect<IFanoutReceiver<ROW>, unknown, R>;
 };
 
-type IFanoutReceiver<ROW, RECEIVE_ERROR = unknown> = Disposable & {
+type IFanoutReceiver<ROW, RECEIVE_ERROR = unknown> = {
+  [Symbol.dispose]?(): void;
   receive(
     delivery: IFanoutDelivery<NoInfer<ROW>>,
   ): PromiseLike<IRpcEnvelope<void, RECEIVE_ERROR>>;
@@ -244,7 +245,7 @@ function makeFanoutDelivery<
         Effect.promise(() => receiver.receive(delivery)).pipe(
           Effect.flatMap(readRpcEnvelope),
         ),
-      receiver => Effect.sync(() => receiver[Symbol.dispose]()),
+      receiver => Effect.sync(() => receiver[Symbol.dispose]?.()),
     );
     yield* storage.acknowledge(subscriber.identity, deliveredThrough);
   });

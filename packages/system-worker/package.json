@@ -188,6 +188,12 @@
       "import": "./src/ServiceVersionRepo/serviceVersionRepoName.ts",
       "default": "./src/ServiceVersionRepo/serviceVersionRepoName.ts"
     },
+    "./ownerOperations/ownerReleaseWorkerBindings": {
+      "types": "./dist/ownerOperations/ownerReleaseWorkerBindings.d.ts",
+      "workerd": "./src/ownerOperations/ownerReleaseWorkerBindings.ts",
+      "import": "./src/ownerOperations/ownerReleaseWorkerBindings.ts",
+      "default": "./src/ownerOperations/ownerReleaseWorkerBindings.ts"
+    },
     "./ownerOperations/ownerOperationSchema": {
       "types": "./dist/ownerOperations/ownerOperationSchema.d.ts",
       "workerd": "./src/ownerOperations/ownerOperationSchema.ts",

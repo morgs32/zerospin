@@ -10,14 +10,7 @@ export class AggregateActorVersionArchives extends Context.Service<
     getRepo(props: {
       key: Parameters<typeof aggregateActorVersionArchiveNameUtils.makeName>[0];
     }): Effect.Effect<
-      Pick<
-        AggregateActorVersionArchive,
-        | 'getExposedCommand'
-        | 'appendExposedCommands'
-        | 'getPage'
-        | 'getResolutionSummary'
-        | 'getRepoTableRows'
-      >,
+      Pick<AggregateActorVersionArchive, 'getRepoTableRows'>,
       Effect.Error<
         ReturnType<typeof aggregateActorVersionArchiveNameUtils.makeName>
       >

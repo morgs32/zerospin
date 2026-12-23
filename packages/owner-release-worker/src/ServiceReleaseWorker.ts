@@ -1,6 +1,10 @@
 import { provideReleaseLayer } from '@zerospin/core/execution/provideReleaseLayer';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import { PREPARE_SERVICE_REPLAY_PATH } from '@zerospin/core/system/ownerReleaseDeployment';
+import type {
+  IOriginalDeliveryWorker,
+  IServiceOperations,
+} from '@zerospin/system-worker/ownerOperations/ownerReleaseWorkerBindings';
 import {
   validateNativeServiceActorSession,
   type IServiceActorSessionAdmission,
@@ -20,6 +24,7 @@ import {
 } from '@zerospin/system-worker/serviceReplayAdapter/prepareServiceReplaySource';
 import { ServiceVersionArchive } from '@zerospin/system-worker/ServiceVersionArchive/ServiceVersionArchive';
 import { ServiceVersionChain } from '@zerospin/system-worker/ServiceVersionChain/ServiceVersionChain';
+import { serviceVersionRepoNameUtils } from '@zerospin/system-worker/ServiceVersionRepo/serviceVersionRepoName';
 import {
   getHostedReleaseIdentity,
   resolveReleaseSystemId,
@@ -39,6 +44,7 @@ import {
   readOwnerReleaseDeclaration,
   readOwnerReleaseIdentity,
 } from './OwnerReleaseWorker.js';
+import { ownerReply } from './ownerReply.js';
 import { ServiceVersionRepo } from './ServiceVersionRepo/ServiceVersionRepo.js';
 
 export type { IOwnerReleaseWorkerConfig } from './ownerReleaseRuntime.js';
@@ -55,16 +61,18 @@ export function makeServiceReleaseWorker(
 ): {
   ServiceReleaseWorker: new (
     ...args: ConstructorParameters<typeof WorkerEntrypoint<Cloudflare.Env>>
-  ) => WorkerEntrypoint & {
-    getHostedReleaseIdentity(): ReturnType<typeof getHostedReleaseIdentity>;
-    fetch(request: Request): Promise<Response>;
-    getOwnerReleaseDeclaration(): Promise<
-      ReturnType<typeof readOwnerReleaseDeclaration>
-    >;
-    getOwnerReleaseIdentity(): Promise<
-      NonNullable<ReturnType<typeof readOwnerReleaseIdentity>>
-    >;
-  };
+  ) => WorkerEntrypoint &
+    IServiceOperations &
+    IOriginalDeliveryWorker & {
+      getHostedReleaseIdentity(): ReturnType<typeof getHostedReleaseIdentity>;
+      fetch(request: Request): Promise<Response>;
+      getOwnerReleaseDeclaration(): Promise<
+        ReturnType<typeof readOwnerReleaseDeclaration>
+      >;
+      getOwnerReleaseIdentity(): Promise<
+        NonNullable<ReturnType<typeof readOwnerReleaseIdentity>>
+      >;
+    };
   ServiceVersionRepo: typeof ServiceVersionRepo;
   ServiceVersionChain: typeof ServiceVersionChain;
   ServiceVersionArchive: typeof ServiceVersionArchive;
@@ -84,6 +92,12 @@ export function makeServiceReleaseWorker(
     availableBuilds,
   );
   class ServiceReleaseWorker extends WorkerEntrypoint {
+    declare protected readonly env: Cloudflare.Env & {
+      SERVICE_VERSION_REPO: DurableObjectNamespace<
+        Rpc.DurableObjectBranded & Pick<ServiceVersionRepo, 'deliverCommands'>
+      >;
+    };
+
     getHostedReleaseIdentity() {
       return getHostedReleaseIdentity(expectedRelease);
     }
@@ -198,7 +212,254 @@ export function makeServiceReleaseWorker(
       );
     }
 
-    async getServiceVersionRepo(
+    async awaitServiceStartup(
+      ...[key, ...args]: Parameters<IServiceOperations['awaitServiceStartup']>
+    ): ReturnType<IServiceOperations['awaitServiceStartup']> {
+      const repo = await this.#getServiceVersionRepo(key);
+      return ownerReply(repo.awaitStartup(...args));
+    }
+
+    async executeServiceQuery(
+      ...[key, ...args]: Parameters<IServiceOperations['executeServiceQuery']>
+    ): ReturnType<IServiceOperations['executeServiceQuery']> {
+      const repo = await this.#getServiceVersionRepo(key);
+      return ownerReply(repo.executeServiceQuery(...args));
+    }
+
+    async authorizeServiceSession(
+      ...[key, ...args]: Parameters<
+        IServiceOperations['authorizeServiceSession']
+      >
+    ): ReturnType<IServiceOperations['authorizeServiceSession']> {
+      const repo = await this.#getServiceVersionRepo(key);
+      return ownerReply(repo.authorizeServiceSession(...args));
+    }
+
+    async awaitServiceEvaluatedCommand(
+      ...[key, ...args]: Parameters<
+        IServiceOperations['awaitServiceEvaluatedCommand']
+      >
+    ): ReturnType<IServiceOperations['awaitServiceEvaluatedCommand']> {
+      const repo = await this.#getServiceVersionRepo(key);
+      return ownerReply(repo.awaitEvaluatedCommand(...args));
+    }
+
+    async readServicePage(
+      ...[key, ...args]: Parameters<IServiceOperations['readServicePage']>
+    ): ReturnType<IServiceOperations['readServicePage']> {
+      const repo = await this.#getServiceVersionRepo(key);
+      return ownerReply(repo.readPage(...args));
+    }
+
+    async inspectServiceInvocation(
+      ...[key, ...args]: Parameters<
+        IServiceOperations['inspectServiceInvocation']
+      >
+    ): ReturnType<IServiceOperations['inspectServiceInvocation']> {
+      const repo = await this.#getServiceVersionRepo(key);
+      return ownerReply(repo.inspectInvocation(...args));
+    }
+
+    async inspectPendingServiceInvocations(
+      ...[key, ...args]: Parameters<
+        IServiceOperations['inspectPendingServiceInvocations']
+      >
+    ): ReturnType<IServiceOperations['inspectPendingServiceInvocations']> {
+      const repo = await this.#getServiceVersionRepo(key);
+      return ownerReply(repo.inspectPendingInvocations(...args));
+    }
+
+    async enqueueServiceInvocation(
+      ...[key, ...args]: Parameters<
+        IServiceOperations['enqueueServiceInvocation']
+      >
+    ): ReturnType<IServiceOperations['enqueueServiceInvocation']> {
+      const repo = await this.#getServiceVersionRepo(key);
+      return ownerReply(repo.enqueueInvocation(...args));
+    }
+
+    async inspectServicePinnedReads(
+      ...[key, ...args]: Parameters<
+        IServiceOperations['inspectServicePinnedReads']
+      >
+    ): ReturnType<IServiceOperations['inspectServicePinnedReads']> {
+      const repo = await this.#getServiceVersionRepo(key);
+      return ownerReply(repo.inspectPinnedReads(...args));
+    }
+
+    async replayServiceCommands(
+      ...[key, ...args]: Parameters<IServiceOperations['replayServiceCommands']>
+    ): ReturnType<IServiceOperations['replayServiceCommands']> {
+      const repo = await this.#getServiceVersionRepo(key);
+      return ownerReply(repo.replayCommands(...args));
+    }
+
+    async catchupServiceCommands(
+      ...[key, ...args]: Parameters<
+        IServiceOperations['catchupServiceCommands']
+      >
+    ): ReturnType<IServiceOperations['catchupServiceCommands']> {
+      const repo = await this.#getServiceVersionRepo(key);
+      return ownerReply(repo.catchupCommands(...args));
+    }
+
+    async getServiceApiMethods(
+      ...[key, ...args]: Parameters<IServiceOperations['getServiceApiMethods']>
+    ): ReturnType<IServiceOperations['getServiceApiMethods']> {
+      const repo = await this.#getServiceVersionRepo(key);
+      using names = await repo.getReleaseApiMethods(...args);
+      return [...names];
+    }
+
+    async readServiceApi(
+      ...[key, ...args]: Parameters<IServiceOperations['readServiceApi']>
+    ): ReturnType<IServiceOperations['readServiceApi']> {
+      const repo = await this.#getServiceVersionRepo(key);
+      using reply: Awaited<ReturnType<IServiceOperations['readServiceApi']>> &
+        Disposable = await repo.readReleaseApi(...args);
+      return { result: reply.result };
+    }
+
+    async deliverServiceCommands(
+      ...[key, ...args]: Parameters<
+        IOriginalDeliveryWorker['deliverServiceCommands']
+      >
+    ): ReturnType<IOriginalDeliveryWorker['deliverServiceCommands']> {
+      await this.#requireRelease(key);
+      const name = Effect.runSync(serviceVersionRepoNameUtils.makeName(key));
+      const namespace: DurableObjectNamespace<
+        Rpc.DurableObjectBranded & Pick<ServiceVersionRepo, 'deliverCommands'>
+      > = this.env.SERVICE_VERSION_REPO;
+      return ownerReply(namespace.getByName(name).deliverCommands(...args));
+    }
+
+    async readServiceActorResource(
+      ...[key, ...args]: Parameters<
+        IServiceOperations['readServiceActorResource']
+      >
+    ): ReturnType<IServiceOperations['readServiceActorResource']> {
+      const repo = await this.#getServiceVersionRepo(key);
+      return ownerReply(repo.readActorResource(...args));
+    }
+
+    async getServiceEvaluatedCommand(
+      ...[key, ...args]: Parameters<
+        IServiceOperations['getServiceEvaluatedCommand']
+      >
+    ): ReturnType<IServiceOperations['getServiceEvaluatedCommand']> {
+      const repo = await this.#getServiceVersionChain(key);
+      return ownerReply(repo.getEvaluatedCommand(...args));
+    }
+
+    async getServiceEvaluatedCommandPage(
+      ...[key, ...args]: Parameters<
+        IServiceOperations['getServiceEvaluatedCommandPage']
+      >
+    ): ReturnType<IServiceOperations['getServiceEvaluatedCommandPage']> {
+      const repo = await this.#getServiceVersionChain(key);
+      return ownerReply(repo.getEvaluatedCommandPage(...args));
+    }
+
+    async retireServiceAgentSubscription(
+      ...[key, ...args]: Parameters<
+        IServiceOperations['retireServiceAgentSubscription']
+      >
+    ): ReturnType<IServiceOperations['retireServiceAgentSubscription']> {
+      const repo = await this.#getServiceVersionChain(key);
+      return ownerReply(repo.retireAgentSubscription(...args));
+    }
+
+    async enrollServiceAgent(
+      ...[key, ...args]: Parameters<IServiceOperations['enrollServiceAgent']>
+    ): ReturnType<IServiceOperations['enrollServiceAgent']> {
+      const repo = await this.#getServiceVersionChain(key);
+      return ownerReply(repo.enrollAgentFromImportedCheckpoint(...args));
+    }
+
+    async getServiceActorSnapshot(
+      ...[key, ...args]: Parameters<
+        IServiceOperations['getServiceActorSnapshot']
+      >
+    ): ReturnType<IServiceOperations['getServiceActorSnapshot']> {
+      const repo = await this.#getServiceActorVersionRepo(key);
+      return ownerReply(repo.getSnapshot(...args));
+    }
+
+    async inspectServiceActorPinnedReads(
+      ...[key, ...args]: Parameters<
+        IServiceOperations['inspectServiceActorPinnedReads']
+      >
+    ): ReturnType<IServiceOperations['inspectServiceActorPinnedReads']> {
+      const repo = await this.#getServiceActorVersionRepo(key);
+      return ownerReply(repo.inspectPinnedReads(...args));
+    }
+
+    async getServiceBrowserCommands(
+      ...[key, ...args]: Parameters<
+        IServiceOperations['getServiceBrowserCommands']
+      >
+    ): ReturnType<IServiceOperations['getServiceBrowserCommands']> {
+      const repo = await this.#getServiceActorVersionChain(key);
+      return ownerReply(repo.getBrowserCommands(...args));
+    }
+
+    async getServiceVersionRepoTableRows(
+      ...[key, ...args]: Parameters<
+        IServiceOperations['getServiceVersionRepoTableRows']
+      >
+    ): ReturnType<IServiceOperations['getServiceVersionRepoTableRows']> {
+      const repo = await this.#getServiceVersionRepo(key);
+      return ownerReply(repo.getRepoTableRows(...args));
+    }
+
+    async getServiceVersionChainTableRows(
+      ...[key, ...args]: Parameters<
+        IServiceOperations['getServiceVersionChainTableRows']
+      >
+    ): ReturnType<IServiceOperations['getServiceVersionChainTableRows']> {
+      const repo = await this.#getServiceVersionChain(key);
+      return ownerReply(repo.getRepoTableRows(...args));
+    }
+
+    async getServiceVersionArchiveTableRows(
+      ...[key, ...args]: Parameters<
+        IServiceOperations['getServiceVersionArchiveTableRows']
+      >
+    ): ReturnType<IServiceOperations['getServiceVersionArchiveTableRows']> {
+      const repo = await this.#getServiceVersionArchive(key);
+      return ownerReply(repo.getRepoTableRows(...args));
+    }
+
+    async getServiceActorVersionRepoTableRows(
+      ...[key, ...args]: Parameters<
+        IServiceOperations['getServiceActorVersionRepoTableRows']
+      >
+    ): ReturnType<IServiceOperations['getServiceActorVersionRepoTableRows']> {
+      const repo = await this.#getServiceActorVersionRepo(key);
+      return ownerReply(repo.getRepoTableRows(...args));
+    }
+
+    async getServiceActorVersionChainTableRows(
+      ...[key, ...args]: Parameters<
+        IServiceOperations['getServiceActorVersionChainTableRows']
+      >
+    ): ReturnType<IServiceOperations['getServiceActorVersionChainTableRows']> {
+      const repo = await this.#getServiceActorVersionChain(key);
+      return ownerReply(repo.getRepoTableRows(...args));
+    }
+
+    async getServiceActorVersionArchiveTableRows(
+      ...[key, ...args]: Parameters<
+        IServiceOperations['getServiceActorVersionArchiveTableRows']
+      >
+    ): ReturnType<
+      IServiceOperations['getServiceActorVersionArchiveTableRows']
+    > {
+      const repo = await this.#getServiceActorVersionArchive(key);
+      return ownerReply(repo.getRepoTableRows(...args));
+    }
+
+    async #getServiceVersionRepo(
       key: Parameters<typeof ServiceVersionRepo.getRepo>[0]['key'],
     ): Promise<
       ReturnType<
@@ -209,35 +470,35 @@ export function makeServiceReleaseWorker(
       return Effect.runSync(ServiceVersionRepo.getRepo({ key }));
     }
 
-    async getServiceVersionChain(
+    async #getServiceVersionChain(
       key: Parameters<typeof ServiceVersionChain.getRepo>[0]['key'],
     ) {
       await this.#requireRelease(key);
       return Effect.runSync(ServiceVersionChain.getRepo({ key }));
     }
 
-    async getServiceVersionArchive(
+    async #getServiceVersionArchive(
       key: Parameters<typeof ServiceVersionArchive.getRepo>[0]['key'],
     ) {
       await this.#requireRelease(key);
       return Effect.runSync(ServiceVersionArchive.getRepo({ key }));
     }
 
-    async getServiceActorVersionRepo(
+    async #getServiceActorVersionRepo(
       key: Parameters<typeof ServiceActorVersionRepo.getRepo>[0]['key'],
     ) {
       await this.#requireRelease(key);
       return Effect.runSync(ServiceActorVersionRepo.getRepo({ key }));
     }
 
-    async getServiceActorVersionChain(
+    async #getServiceActorVersionChain(
       key: Parameters<typeof ServiceActorVersionChain.getRepo>[0]['key'],
     ) {
       await this.#requireRelease(key);
       return Effect.runSync(ServiceActorVersionChain.getRepo({ key }));
     }
 
-    async getServiceActorVersionArchive(
+    async #getServiceActorVersionArchive(
       key: Parameters<typeof ServiceActorVersionArchive.getRepo>[0]['key'],
     ) {
       await this.#requireRelease(key);

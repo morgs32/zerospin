@@ -676,12 +676,13 @@ it('keeps the successful reuse order and resumes activation interrupted after ca
     };
     Reflect.set(routing, 'SERVICE_CHAIN', ownerNamespace);
     Reflect.set(routing, 'SERVICE_VERSION_REPO', ownerNamespace);
-    const openHostedAgentRepo = vi.fn(async () => ({ initialize }));
+    const address = {
+      systemId: getInstanceSystemId(),
+      serviceName: owner.serviceName,
+      agentName: agent.agentName,
+    };
     Reflect.set(routing, 'ZEROSPIN_HOSTED_INSTANCE_ROUTING', {
-      openAgent: async () => ({
-        openHostedAgentRepo,
-        [Symbol.dispose]: vi.fn(),
-      }),
+      initializeAgentNode: initialize,
     });
     const execute = (command: unknown) =>
       withEnv(routing, () => hosted.hostedDeployment(credential, command));
@@ -697,11 +698,7 @@ it('keeps the successful reuse order and resumes activation interrupted after ca
     await expect(execute({ action: 'commit', ...first, pins })).rejects.toThrow(
       'lost activation reply',
     );
-    expect(openHostedAgentRepo).toHaveBeenCalledWith(
-      'SERVICE_AGENT_NODE_REPO',
-      `sanr_${getInstanceSystemId()}/agent-reservations/service-expiry`,
-    );
-    expect(initialize).toHaveBeenCalledWith(true, {
+    expect(initialize).toHaveBeenCalledWith(address, true, {
       serviceVersion: 1,
       agentVersion: 1,
     });
@@ -713,7 +710,7 @@ it('keeps the successful reuse order and resumes activation interrupted after ca
     });
     const retry = execute({ action: 'commit', ...first, pins });
     await installing.promise;
-    expect(initialize).toHaveBeenLastCalledWith(false, {
+    expect(initialize).toHaveBeenLastCalledWith(address, false, {
       serviceVersion: 1,
       agentVersion: 1,
     });

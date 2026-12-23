@@ -1,6 +1,6 @@
 import { RUN_OWNER_OPERATION_PATH } from '@zerospin/core/system/ownerReleaseDeployment';
 import { makeServiceReleaseWorker } from '@zerospin/owner-release-worker/ServiceReleaseWorker';
-import { env, RpcTarget } from 'cloudflare:workers';
+import { env } from 'cloudflare:workers';
 import { inventory, reservations } from 'original-artifact';
 import { retained } from 'retained-builds';
 
@@ -47,21 +47,16 @@ export class ServiceVersionRepo extends NativeRepo {
     }
   }
 
-  get executeCommandSubscriber() {
-    const actual = super.executeCommandSubscriber;
-    return new (class extends RpcTarget {
-      async receive(commands) {
-        const result = await actual.receive(commands);
-        if (
-          result.result._tag === 'Success' &&
-          release === reservations &&
-          commands[0].serviceIndex === 4
-        ) {
-          const ready = await env.FAULTS.fetch('https://faults.invalid/ack');
-          if (!ready.ok) throw new Error('Lost acknowledgement after commit');
-        }
-        return result;
-      }
-    })();
+  async deliverCommands(commands) {
+    const result = await super.deliverCommands(commands);
+    if (
+      result.result._tag === 'Success' &&
+      release === reservations &&
+      commands[0].serviceIndex === 4
+    ) {
+      const ready = await env.FAULTS.fetch('https://faults.invalid/ack');
+      if (!ready.ok) throw new Error('Lost acknowledgement after commit');
+    }
+    return result;
   }
 }

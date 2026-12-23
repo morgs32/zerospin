@@ -25,8 +25,8 @@ import { getAggregateVersionRepo } from '../AggregateVersionRepo/getAggregateVer
 import { makeMigratableDORepo } from '../makeMigratableDORepo/makeMigratableDORepo.js';
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import {
-  getAggregateActorVersionChain,
-  getAggregateVersionChain,
+  getLocalAggregateActorVersionChain,
+  getLocalAggregateVersionChain,
 } from '../ownerOperations/releaseRepoNamespaces.js';
 import {
   makeActorEnrollment,
@@ -106,8 +106,8 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
     }),
     actor: this.key,
     ownerRepo: getAggregateVersionRepo({ key: this.key }),
-    actorChain: getAggregateActorVersionChain({ key: this.key }),
-    versionChain: getAggregateVersionChain({ key: this.key }),
+    actorChain: getLocalAggregateActorVersionChain({ key: this.key }),
+    versionChain: getLocalAggregateVersionChain({ key: this.key }),
   });
 
   getInitializationStatus(): Promise<

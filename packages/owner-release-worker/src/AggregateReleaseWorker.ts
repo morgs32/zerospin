@@ -11,6 +11,7 @@ import {
 } from '@zerospin/system-worker/aggregateReplayAdapter/prepareAggregateReplaySource';
 import { AggregateVersionArchive } from '@zerospin/system-worker/AggregateVersionArchive/AggregateVersionArchive';
 import { AggregateVersionChain } from '@zerospin/system-worker/AggregateVersionChain/AggregateVersionChain';
+import type { IAggregateOperations } from '@zerospin/system-worker/ownerOperations/ownerReleaseWorkerBindings';
 import {
   validateNativeAggregateActorSession,
   type IAggregateActorSessionAdmission,
@@ -40,6 +41,7 @@ import {
   readOwnerReleaseDeclaration,
   readOwnerReleaseIdentity,
 } from './OwnerReleaseWorker.js';
+import { ownerReply } from './ownerReply.js';
 
 export type { IOwnerReleaseWorkerConfig } from './ownerReleaseRuntime.js';
 
@@ -54,16 +56,17 @@ export function makeAggregateReleaseWorker(
 ): {
   AggregateReleaseWorker: new (
     ...args: ConstructorParameters<typeof WorkerEntrypoint<Cloudflare.Env>>
-  ) => WorkerEntrypoint & {
-    getHostedReleaseIdentity(): ReturnType<typeof getHostedReleaseIdentity>;
-    fetch(request: Request): Promise<Response>;
-    getOwnerReleaseDeclaration(): ReturnType<
-      typeof readOwnerReleaseDeclaration
-    >;
-    getOwnerReleaseIdentity(): NonNullable<
-      ReturnType<typeof readOwnerReleaseIdentity>
-    >;
-  };
+  ) => WorkerEntrypoint &
+    IAggregateOperations & {
+      getHostedReleaseIdentity(): ReturnType<typeof getHostedReleaseIdentity>;
+      fetch(request: Request): Promise<Response>;
+      getOwnerReleaseDeclaration(): ReturnType<
+        typeof readOwnerReleaseDeclaration
+      >;
+      getOwnerReleaseIdentity(): NonNullable<
+        ReturnType<typeof readOwnerReleaseIdentity>
+      >;
+    };
   AggregateVersionRepo: typeof AggregateVersionRepo;
   AggregateVersionChain: typeof AggregateVersionChain;
   AggregateVersionArchive: typeof AggregateVersionArchive;
@@ -181,42 +184,292 @@ export function makeAggregateReleaseWorker(
       );
     }
 
-    getAggregateVersionRepo(
+    async awaitAggregateStartup(
+      ...[key, ...args]: Parameters<
+        IAggregateOperations['awaitAggregateStartup']
+      >
+    ): ReturnType<IAggregateOperations['awaitAggregateStartup']> {
+      const repo = this.#getAggregateVersionRepo(key);
+      return ownerReply(repo.awaitStartup(...args));
+    }
+
+    async executeAggregateQuery(
+      ...[key, ...args]: Parameters<
+        IAggregateOperations['executeAggregateQuery']
+      >
+    ): ReturnType<IAggregateOperations['executeAggregateQuery']> {
+      const repo = this.#getAggregateVersionRepo(key);
+      return ownerReply(repo.executeAggregateQuery(...args));
+    }
+
+    async authorizeAggregateSession(
+      ...[key, ...args]: Parameters<
+        IAggregateOperations['authorizeAggregateSession']
+      >
+    ): ReturnType<IAggregateOperations['authorizeAggregateSession']> {
+      const repo = this.#getAggregateVersionRepo(key);
+      return ownerReply(repo.authorizeAggregateSession(...args));
+    }
+
+    async awaitAggregateEvaluatedCommand(
+      ...[key, ...args]: Parameters<
+        IAggregateOperations['awaitAggregateEvaluatedCommand']
+      >
+    ): ReturnType<IAggregateOperations['awaitAggregateEvaluatedCommand']> {
+      const repo = this.#getAggregateVersionRepo(key);
+      return ownerReply(repo.awaitEvaluatedCommand(...args));
+    }
+
+    async readAggregatePage(
+      ...[key, ...args]: Parameters<IAggregateOperations['readAggregatePage']>
+    ): ReturnType<IAggregateOperations['readAggregatePage']> {
+      const repo = this.#getAggregateVersionRepo(key);
+      return ownerReply(repo.readPage(...args));
+    }
+
+    async inspectAggregateInvocation(
+      ...[key, ...args]: Parameters<
+        IAggregateOperations['inspectAggregateInvocation']
+      >
+    ): ReturnType<IAggregateOperations['inspectAggregateInvocation']> {
+      const repo = this.#getAggregateVersionRepo(key);
+      return ownerReply(repo.inspectInvocation(...args));
+    }
+
+    async inspectPendingAggregateInvocations(
+      ...[key, ...args]: Parameters<
+        IAggregateOperations['inspectPendingAggregateInvocations']
+      >
+    ): ReturnType<IAggregateOperations['inspectPendingAggregateInvocations']> {
+      const repo = this.#getAggregateVersionRepo(key);
+      return ownerReply(repo.inspectPendingInvocations(...args));
+    }
+
+    async enqueueAggregateInvocation(
+      ...[key, ...args]: Parameters<
+        IAggregateOperations['enqueueAggregateInvocation']
+      >
+    ): ReturnType<IAggregateOperations['enqueueAggregateInvocation']> {
+      const repo = this.#getAggregateVersionRepo(key);
+      return ownerReply(repo.enqueueInvocation(...args));
+    }
+
+    async inspectAggregatePinnedReads(
+      ...[key, ...args]: Parameters<
+        IAggregateOperations['inspectAggregatePinnedReads']
+      >
+    ): ReturnType<IAggregateOperations['inspectAggregatePinnedReads']> {
+      const repo = this.#getAggregateVersionRepo(key);
+      return ownerReply(repo.inspectPinnedReads(...args));
+    }
+
+    async replayAggregateCommands(
+      ...[key, ...args]: Parameters<
+        IAggregateOperations['replayAggregateCommands']
+      >
+    ): ReturnType<IAggregateOperations['replayAggregateCommands']> {
+      const repo = this.#getAggregateVersionRepo(key);
+      return ownerReply(repo.replayCommands(...args));
+    }
+
+    async catchupAggregateCommands(
+      ...[key, ...args]: Parameters<
+        IAggregateOperations['catchupAggregateCommands']
+      >
+    ): ReturnType<IAggregateOperations['catchupAggregateCommands']> {
+      const repo = this.#getAggregateVersionRepo(key);
+      return ownerReply(repo.catchupCommands(...args));
+    }
+
+    async getAggregateApiMethods(
+      ...[key, ...args]: Parameters<
+        IAggregateOperations['getAggregateApiMethods']
+      >
+    ): ReturnType<IAggregateOperations['getAggregateApiMethods']> {
+      const repo = this.#getAggregateVersionRepo(key);
+      using names = await repo.getReleaseApiMethods(...args);
+      return [...names];
+    }
+
+    async readAggregateApi(
+      ...[key, ...args]: Parameters<IAggregateOperations['readAggregateApi']>
+    ): ReturnType<IAggregateOperations['readAggregateApi']> {
+      const repo = this.#getAggregateVersionRepo(key);
+      using reply: Awaited<
+        ReturnType<IAggregateOperations['readAggregateApi']>
+      > &
+        Disposable = await repo.readReleaseApi(...args);
+      return { result: reply.result };
+    }
+
+    async deliverAggregateCommands(
+      ...[key, ...args]: Parameters<
+        IAggregateOperations['deliverAggregateCommands']
+      >
+    ): ReturnType<IAggregateOperations['deliverAggregateCommands']> {
+      const repo = this.#getAggregateVersionRepo(key);
+      return ownerReply(repo.deliverCommands(...args));
+    }
+
+    async getAggregateEvaluatedCommand(
+      ...[key, ...args]: Parameters<
+        IAggregateOperations['getAggregateEvaluatedCommand']
+      >
+    ): ReturnType<IAggregateOperations['getAggregateEvaluatedCommand']> {
+      const repo = this.#getAggregateVersionChain(key);
+      return ownerReply(repo.getEvaluatedCommand(...args));
+    }
+
+    async getAggregateEvaluatedCommandPage(
+      ...[key, ...args]: Parameters<
+        IAggregateOperations['getAggregateEvaluatedCommandPage']
+      >
+    ): ReturnType<IAggregateOperations['getAggregateEvaluatedCommandPage']> {
+      const repo = this.#getAggregateVersionChain(key);
+      return ownerReply(repo.getEvaluatedCommandPage(...args));
+    }
+
+    async retireAggregateAgentSubscription(
+      ...[key, ...args]: Parameters<
+        IAggregateOperations['retireAggregateAgentSubscription']
+      >
+    ): ReturnType<IAggregateOperations['retireAggregateAgentSubscription']> {
+      const repo = this.#getAggregateVersionChain(key);
+      return ownerReply(repo.retireAgentSubscription(...args));
+    }
+
+    async enrollAggregateAgent(
+      ...[key, ...args]: Parameters<
+        IAggregateOperations['enrollAggregateAgent']
+      >
+    ): ReturnType<IAggregateOperations['enrollAggregateAgent']> {
+      const repo = this.#getAggregateVersionChain(key);
+      return ownerReply(repo.enrollAgentFromImportedCheckpoint(...args));
+    }
+
+    async getAggregateActorSnapshot(
+      ...[key, ...args]: Parameters<
+        IAggregateOperations['getAggregateActorSnapshot']
+      >
+    ): ReturnType<IAggregateOperations['getAggregateActorSnapshot']> {
+      const repo = this.#getAggregateActorVersionRepo(key);
+      return ownerReply(repo.getSnapshot(...args));
+    }
+
+    async inspectAggregateActorPinnedReads(
+      ...[key, ...args]: Parameters<
+        IAggregateOperations['inspectAggregateActorPinnedReads']
+      >
+    ): ReturnType<IAggregateOperations['inspectAggregateActorPinnedReads']> {
+      const repo = this.#getAggregateActorVersionRepo(key);
+      return ownerReply(repo.inspectPinnedReads(...args));
+    }
+
+    async getAggregateBrowserCommands(
+      ...[key, ...args]: Parameters<
+        IAggregateOperations['getAggregateBrowserCommands']
+      >
+    ): ReturnType<IAggregateOperations['getAggregateBrowserCommands']> {
+      const repo = this.#getAggregateActorVersionChain(key);
+      return ownerReply(repo.getBrowserCommands(...args));
+    }
+
+    async getAggregateVersionRepoTableRows(
+      ...[key, ...args]: Parameters<
+        IAggregateOperations['getAggregateVersionRepoTableRows']
+      >
+    ): ReturnType<IAggregateOperations['getAggregateVersionRepoTableRows']> {
+      const repo = this.#getAggregateVersionRepo(key);
+      return ownerReply(repo.getRepoTableRows(...args));
+    }
+
+    async getAggregateVersionChainTableRows(
+      ...[key, ...args]: Parameters<
+        IAggregateOperations['getAggregateVersionChainTableRows']
+      >
+    ): ReturnType<IAggregateOperations['getAggregateVersionChainTableRows']> {
+      const repo = this.#getAggregateVersionChain(key);
+      return ownerReply(repo.getRepoTableRows(...args));
+    }
+
+    async getAggregateVersionArchiveTableRows(
+      ...[key, ...args]: Parameters<
+        IAggregateOperations['getAggregateVersionArchiveTableRows']
+      >
+    ): ReturnType<IAggregateOperations['getAggregateVersionArchiveTableRows']> {
+      const repo = this.#getAggregateVersionArchive(key);
+      return ownerReply(repo.getRepoTableRows(...args));
+    }
+
+    async getAggregateActorVersionRepoTableRows(
+      ...[key, ...args]: Parameters<
+        IAggregateOperations['getAggregateActorVersionRepoTableRows']
+      >
+    ): ReturnType<
+      IAggregateOperations['getAggregateActorVersionRepoTableRows']
+    > {
+      const repo = this.#getAggregateActorVersionRepo(key);
+      return ownerReply(repo.getRepoTableRows(...args));
+    }
+
+    async getAggregateActorVersionChainTableRows(
+      ...[key, ...args]: Parameters<
+        IAggregateOperations['getAggregateActorVersionChainTableRows']
+      >
+    ): ReturnType<
+      IAggregateOperations['getAggregateActorVersionChainTableRows']
+    > {
+      const repo = this.#getAggregateActorVersionChain(key);
+      return ownerReply(repo.getRepoTableRows(...args));
+    }
+
+    async getAggregateActorVersionArchiveTableRows(
+      ...[key, ...args]: Parameters<
+        IAggregateOperations['getAggregateActorVersionArchiveTableRows']
+      >
+    ): ReturnType<
+      IAggregateOperations['getAggregateActorVersionArchiveTableRows']
+    > {
+      const repo = this.#getAggregateActorVersionArchive(key);
+      return ownerReply(repo.getRepoTableRows(...args));
+    }
+
+    #getAggregateVersionRepo(
       key: Parameters<typeof AggregateVersionRepo.getRepo>[0]['key'],
     ) {
       this.#requireRelease(key);
       return Effect.runSync(AggregateVersionRepo.getRepo({ key }));
     }
 
-    getAggregateVersionChain(
+    #getAggregateVersionChain(
       key: Parameters<typeof AggregateVersionChain.getRepo>[0]['key'],
     ) {
       this.#requireRelease(key);
       return Effect.runSync(AggregateVersionChain.getRepo({ key }));
     }
 
-    getAggregateVersionArchive(
+    #getAggregateVersionArchive(
       key: Parameters<typeof AggregateVersionArchive.getRepo>[0]['key'],
     ) {
       this.#requireRelease(key);
       return Effect.runSync(AggregateVersionArchive.getRepo({ key }));
     }
 
-    getAggregateActorVersionRepo(
+    #getAggregateActorVersionRepo(
       key: Parameters<typeof AggregateActorVersionRepo.getRepo>[0]['key'],
     ) {
       this.#requireRelease(key);
       return Effect.runSync(AggregateActorVersionRepo.getRepo({ key }));
     }
 
-    getAggregateActorVersionChain(
+    #getAggregateActorVersionChain(
       key: Parameters<typeof AggregateActorVersionChain.getRepo>[0]['key'],
     ) {
       this.#requireRelease(key);
       return Effect.runSync(AggregateActorVersionChain.getRepo({ key }));
     }
 
-    getAggregateActorVersionArchive(
+    #getAggregateActorVersionArchive(
       key: Parameters<typeof AggregateActorVersionArchive.getRepo>[0]['key'],
     ) {
       this.#requireRelease(key);

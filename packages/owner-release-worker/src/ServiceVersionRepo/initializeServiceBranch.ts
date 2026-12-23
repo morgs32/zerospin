@@ -2,7 +2,7 @@ import type { IDb } from '@zerospin/core/drizzle/types';
 import { System } from '@zerospin/core/system/System';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { bindRepoNamespace } from '@zerospin/system-worker/makeDORepo/bindRepoNamespace';
-import { getServiceVersionChain } from '@zerospin/system-worker/ownerOperations/releaseRepoNamespaces';
+import { getLocalServiceVersionChain } from '@zerospin/system-worker/ownerOperations/releaseRepoNamespaces';
 import {
   importBranchPage,
   readBranchImport,
@@ -80,7 +80,7 @@ export const initializeServiceBranch = Effect.fn(
     progress = readBranchImport(db);
   }
   const checkpoint = progress.checkpoint;
-  const history = yield* getServiceVersionChain({ key });
+  const history = yield* getLocalServiceVersionChain({ key });
   yield* Effect.promise(() =>
     history.initializeBranchHistory({
       caughtUpThrough: checkpoint.caughtUpThrough,

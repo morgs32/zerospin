@@ -5,6 +5,7 @@ import * as Schema from 'effect/Schema';
 import { getAggregateVersionRepo } from '../../AggregateVersionRepo/getAggregateVersionRepo.js';
 import { rpcMethod } from '../../makeRpcApi/makeRpcApi.js';
 import { authenticateInstanceSecret } from '../authenticateInstanceSecret.js';
+import { releaseApi } from '../ReleaseApi/ReleaseApi.js';
 
 export const getAggregateApi = rpcMethod({
   name: 'GatewayApi.getAggregateApi',
@@ -22,7 +23,7 @@ export const getAggregateApi = rpcMethod({
     const repo = yield* getAggregateVersionRepo({
       key: { systemId, ...address },
     });
-    return yield* Effect.promise(() => repo.getReleaseApi());
+    return yield* Effect.promise(() => releaseApi(repo));
   },
   {
     onSuccess: api => api,

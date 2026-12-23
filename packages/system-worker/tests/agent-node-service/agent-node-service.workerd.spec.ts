@@ -30,6 +30,7 @@ import {
   genesisDispositionChainHash,
 } from '../../src/serviceDispositionChainHash/serviceDispositionChainHash.ts';
 import { EvaluatedServiceCommandSchema } from '../../src/ServiceVersionChain/evaluatedServiceCommand.ts';
+import { serviceVersionChainNameUtils } from '../../src/ServiceVersionChain/serviceVersionChainName.ts';
 import { getServiceVersionRepo } from '../../src/ServiceVersionRepo/getServiceVersionRepo.ts';
 import type { SystemRepo } from '../../src/SystemRepo/SystemRepo.ts';
 import type { changeServiceReservationV1 } from '../declarations/contracts/service/changeServiceReservationV1.ts';
@@ -42,6 +43,14 @@ import { serviceExpiryV1 as agent } from './serviceExpiryV1.ts';
 import { serviceExpiryV2 } from './serviceExpiryV2.ts';
 import { system } from './system.ts';
 
+declare global {
+  namespace Cloudflare {
+    interface Env {
+      AGENT_TEST_SERVICE_HISTORY: Env['SERVICE_VERSION_CHAIN'];
+    }
+  }
+}
+
 type IAdmission = Parameters<ServiceChain['admitFromServiceAgentNode']>[0];
 type IRegistration = Parameters<SystemRepo['registerRepo']>[0];
 
@@ -52,6 +61,10 @@ const ownerKey = {
   serviceName: 'agent-reservations',
   serviceVersion: 1,
 };
+const ownerHistory = () =>
+  env.AGENT_TEST_SERVICE_HISTORY.getByName(
+    Effect.runSync(serviceVersionChainNameUtils.makeName(ownerKey)),
+  );
 const now = Date.UTC(2030, 0, 1);
 const node = () =>
   env.SERVICE_AGENT_NODE_REPO.getByName(
@@ -96,34 +109,82 @@ afterEach(async () => {
   );
   await reset();
 });
-it('opens only the bound hosted Agent namespace and projection', async () => {
-  const agent = { agentName: 'service-expiry', agentVersion: 1 };
-  class ReservationsWorker extends AgentEnrollmentWorker {
-    protected override get hostedRelease() {
-      return {
-        ...agent,
-        serviceName: ownerKey.serviceName,
-        serviceVersion: ownerKey.serviceVersion,
-      };
-    }
+
+class ReservationsWorker extends AgentEnrollmentWorker {
+  protected override get hostedRelease() {
+    return {
+      agentName: 'service-expiry',
+      agentVersion: 1,
+      serviceName: ownerKey.serviceName,
+      serviceVersion: ownerKey.serviceVersion,
+    };
   }
+}
+
+it('enrolls the bound Agent from its saved checkpoint after losing the reply', async () => {
+  const agent = { agentName: 'service-expiry', agentVersion: 1 };
+  const key = { ...ownerKey, ...agent };
+  const owner = await Effect.runPromise(
+    getServiceVersionRepo({ key: ownerKey }),
+  );
+  const history = await Effect.runPromise(
+    getServiceVersionChain({ key: ownerKey }),
+  );
+  const readAgentPage = vi.fn(async () => owner.readPage(null));
+  const worker = new ReservationsWorker(createExecutionContext(), {
+    ...env,
+    ZEROSPIN_AGENT_OWNER: {
+      readAgentPage,
+      readAgentPosition: async () =>
+        history.getEvaluatedCommandPage({ afterIndex: 0, maxIndex: 0 }),
+      enrollAgent: vi
+        .fn(async (_, checkpoint) =>
+          history.enrollAgentFromImportedCheckpoint({ ...agent, checkpoint }),
+        )
+        .mockRejectedValueOnce(new Error('lost enrollment reply')),
+    },
+  });
+  await expect(worker.advanceServiceAgentEnrollment(key)).rejects.toThrow(
+    'lost enrollment reply',
+  );
+  expect((await worker.advanceServiceAgentEnrollment(key)).result).toEqual({
+    _tag: 'Success',
+    success: true,
+  });
+  expect(readAgentPage).toHaveBeenCalledExactlyOnceWith(key, null);
+});
+
+it('returns data only for the bound hosted Agent namespace and projection', async () => {
+  const agent = { agentName: 'service-expiry', agentVersion: 1 };
   const worker = new ReservationsWorker(createExecutionContext(), env);
   const name = Effect.runSync(
     serviceAgentVersionRepoNameUtils.makeName({ ...ownerKey, ...agent }),
   );
-  const repo = await worker.openHostedAgentRepo(
+  const table = { tableName: 'materializationHead' };
+  const rows = await worker.getAgentRepoTableRows(
     'SERVICE_AGENT_VERSION_REPO',
     name,
+    table,
   );
-  expect((await repo.awaitStartup()).result._tag).toBe('Success');
-  await worker.openServiceAgentProjection(ownerKey, agent);
+  expect(rows.result._tag).toBe('Success');
+  const page = { rows: [], lastIndex: 0 };
+  await finishScheduledInitialization();
+  expect(
+    (await worker.deliverServiceAgentProjection(ownerKey, agent, page)).result
+      ._tag,
+  ).toBe('Success');
   await expect(
-    worker.openServiceAgentProjection(ownerKey, { ...agent, agentVersion: 2 }),
+    worker.deliverServiceAgentProjection(
+      ownerKey,
+      { ...agent, agentVersion: 2 },
+      page,
+    ),
   ).rejects.toThrow('Hosted Agent address mismatch');
   await expect(
-    worker.openHostedAgentRepo(
+    worker.getAgentRepoTableRows(
       'SERVICE_AGENT_VERSION_REPO',
       name.replace('service-expiry', 'other'),
+      table,
     ),
   ).rejects.toThrow('Hosted Agent address mismatch');
 });
@@ -171,9 +232,7 @@ function projection() {
 
 async function finishScheduledInitialization() {
   const repo = projection();
-  const owner = await Effect.runPromise(
-    getServiceVersionChain({ key: ownerKey }),
-  );
+  const owner = ownerHistory();
   await repo.onAlarm();
   await owner.onAlarm();
   await repo.onAlarm();
@@ -334,6 +393,8 @@ it('orders recorded, Node, Agent, direct and external admissions across both Ser
     .result;
   if (fromNode._tag === 'Failure') throw new Error(fromNode.failure.message);
 
+  // Admission can precede delivery of the selected history. Advance the clock after the Node sees it.
+  await expect.poll(async () => (await state()).head?.serviceIndex).toBe(2);
   vi.mocked(Date.now).mockReturnValue(now + 1_000);
   expect(await alarm()).toBe(true);
   await expect
@@ -671,15 +732,14 @@ it('preserves the replacement prediction when its predecessor’s evaluated comm
       operations: [],
     });
     const repo = projection();
-    const replay = await repo.agentVersionRepoFanoutSubscriber(ownerKey);
-    try {
-      expect(
-        (await replay.receive({ rows: [command], lastIndex: serviceIndex }))
-          .result._tag,
-      ).toBe('Success');
-    } finally {
-      replay[Symbol.dispose]();
-    }
+    expect(
+      (
+        await repo.receiveAgentProjection(ownerKey, {
+          rows: [command],
+          lastIndex: serviceIndex,
+        })
+      ).result._tag,
+    ).toBe('Success');
     await repo.onAlarm();
     const key = { ...ownerKey, agentName: 'service-expiry', agentVersion: 2 };
     const history = env.SERVICE_AGENT_VERSION_CHAIN.getByName(
@@ -725,11 +785,6 @@ it('bounds pending Agent publications and resumes the offered page after Chain r
   );
   expect((await repo.awaitStartup()).result._tag).toBe('Success');
   await repo.onAlarm();
-  const subscriber = await repo.agentVersionRepoFanoutSubscriber({
-    systemId: key.systemId,
-    serviceName: key.serviceName,
-    serviceVersion: key.serviceVersion,
-  });
   let previousDispositionChainHash = genesisDispositionChainHash();
   const rows = Array.from({ length: 65 }, (_, offset) => {
     const serviceIndex = offset + 1;
@@ -778,17 +833,15 @@ it('bounds pending Agent publications and resumes the offered page after Chain r
         sourceKey: { ...input.sourceKey, serviceVersion: 2 },
       });
     });
-  let subscribed = true;
   try {
     expect(
-      (await subscriber.receive({ rows, lastIndex: 65 })).result,
+      (await repo.receiveAgentProjection(ownerKey, { rows, lastIndex: 65 }))
+        .result,
     ).toMatchObject({
       _tag: 'Failure',
       failure: { code: 'service-projection-publication-batch-too-large' },
     });
-    const sourceHistory = await Effect.runPromise(
-      getServiceVersionChain({ key: ownerKey }),
-    );
+    const sourceHistory = ownerHistory();
     const firstPage = { rows: rows.slice(0, 64), lastIndex: 64 };
     expect(
       (
@@ -798,11 +851,17 @@ it('bounds pending Agent publications and resumes the offered page after Chain r
       ).result._tag,
     ).toBe('Success');
     expect(
-      (await subscriber.receive({ rows: rows.slice(0, 64), lastIndex: 65 }))
-        .result._tag,
+      (
+        await repo.receiveAgentProjection(ownerKey, {
+          rows: rows.slice(0, 64),
+          lastIndex: 65,
+        })
+      ).result._tag,
     ).toBe('Success');
     const finalPage = { rows: rows.slice(64), lastIndex: 65 };
-    expect((await subscriber.receive(finalPage)).result).toMatchObject({
+    expect(
+      (await repo.receiveAgentProjection(ownerKey, finalPage)).result,
+    ).toMatchObject({
       _tag: 'Failure',
       failure: { code: 'service-projection-publication-backlog-full' },
     });
@@ -812,9 +871,9 @@ it('bounds pending Agent publications and resumes the offered page after Chain r
         pending: db.select().from(schema.exposedCommandOutbox).all().length,
       })),
     ).toEqual({ head: 64, pending: 64 });
-    expect((await subscriber.receive(firstPage)).result._tag).toBe('Success');
-    subscriber[Symbol.dispose]();
-    subscribed = false;
+    expect(
+      (await repo.receiveAgentProjection(ownerKey, firstPage)).result._tag,
+    ).toBe('Success');
     await sourceHistory.onAlarm();
     expect(
       (
@@ -872,7 +931,6 @@ it('bounds pending Agent publications and resumes the offered page after Chain r
     );
   } finally {
     publication.mockRestore();
-    if (subscribed) subscriber[Symbol.dispose]();
   }
 }, 20000);
 

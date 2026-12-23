@@ -28,16 +28,11 @@ export class AggregateChains extends Context.Service<
         | 'prepareAggregatePredecessor'
         | 'catchupAggregatePredecessor'
         | 'readAggregateBranchPage'
+        | 'readPredecessorHistoryPage'
         | 'acknowledgeAggregateBranch'
-      > & {
-        readonly replayCommandsFanout: PromiseLike<
-          Disposable &
-            Pick<
-              AggregateChain['replayCommandsFanout'],
-              'getPage' | 'subscribe'
-            >
-        >;
-      },
+        | 'readReplayPage'
+        | 'subscribeReplay'
+      >,
       Effect.Error<ReturnType<typeof aggregateChainNameUtils.makeName>>
     >;
   }

@@ -1,4 +1,8 @@
-import { bindReleaseRepoNamespace } from '../ownerOperations/bindReleaseRepoNamespace.js';
+import type { IAggregateVersionRepo } from '../AggregateVersionRepo/types.js';
+import {
+  bindReleaseRepoNamespace,
+  ownerWorker,
+} from '../ownerOperations/bindReleaseRepoNamespace.js';
 
 import { aggregateVersionRepoNameUtils } from './aggregateVersionRepoName.js';
 
@@ -6,5 +10,51 @@ import { aggregateVersionRepoNameUtils } from './aggregateVersionRepoName.js';
 export const getAggregateVersionRepo = bindReleaseRepoNamespace(
   aggregateVersionRepoNameUtils,
   'AGGREGATE_VERSION_REPO',
-  (worker, key) => worker.getAggregateVersionRepo(key),
+  (worker, key) =>
+    ({
+      awaitStartup: (...args) => worker.awaitAggregateStartup(key, ...args),
+      executeAggregateQuery: (...args) =>
+        worker.executeAggregateQuery(key, ...args),
+      authorizeAggregateSession: (...args) =>
+        worker.authorizeAggregateSession(key, ...args),
+      awaitEvaluatedCommand: (...args) =>
+        worker.awaitAggregateEvaluatedCommand(key, ...args),
+      readPage: (...args) => worker.readAggregatePage(key, ...args),
+      inspectInvocation: (...args) =>
+        worker.inspectAggregateInvocation(key, ...args),
+      inspectPendingInvocations: (...args) =>
+        worker.inspectPendingAggregateInvocations(key, ...args),
+      enqueueInvocation: (...args) =>
+        worker.enqueueAggregateInvocation(key, ...args),
+      inspectPinnedReads: (...args) =>
+        worker.inspectAggregatePinnedReads(key, ...args),
+      replayCommands: (...args) => worker.replayAggregateCommands(key, ...args),
+      catchupCommands: (...args) =>
+        worker.catchupAggregateCommands(key, ...args),
+      getReleaseApiMethods: (...args) =>
+        worker.getAggregateApiMethods(key, ...args),
+      readReleaseApi: (...args) => worker.readAggregateApi(key, ...args),
+      deliverCommands: (...args) =>
+        worker.deliverAggregateCommands(key, ...args),
+      getRepoTableRows: (...args) =>
+        worker.getAggregateVersionRepoTableRows(key, ...args),
+    }) satisfies Pick<
+      IAggregateVersionRepo,
+      | 'awaitStartup'
+      | 'executeAggregateQuery'
+      | 'authorizeAggregateSession'
+      | 'awaitEvaluatedCommand'
+      | 'readPage'
+      | 'inspectInvocation'
+      | 'inspectPendingInvocations'
+      | 'enqueueInvocation'
+      | 'inspectPinnedReads'
+      | 'replayCommands'
+      | 'catchupCommands'
+      | 'getReleaseApiMethods'
+      | 'readReleaseApi'
+      | 'deliverCommands'
+      | 'getRepoTableRows'
+    >,
+  ownerWorker,
 );
