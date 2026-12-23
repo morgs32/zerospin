@@ -50,8 +50,10 @@ from the workspace root. The [reservations Agent](src/zerospin/agents/reservatio
 schedules expiry from committed holds. The [Promotion contract](src/zerospin/services/promotion/ExpireReservationV1.ts)
 reads the reservation again at execution. The tests advance the clock beyond
 ten minutes and check that a late command releases an eligible hold once.
-They also commit a purchase or release the hold while the expiry command
-is queued and check that the command leaves the newer state intact.
+To simulate delayed delivery, they commit a purchase or release the hold,
+advance past the deadline, then push the original `{ resourceId, dueAt }`
+through the System harness. The Promotion contract refuses the command
+and leaves the newer state intact.
 
 ## Promotion during checkout
 

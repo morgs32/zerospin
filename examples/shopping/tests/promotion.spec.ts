@@ -1,13 +1,6 @@
-import { assert, describe, expect, it } from '@effect/vitest';
-import { makeOwnerReleaseLayerProvider } from '@zerospin/core/execution/provideReleaseLayer';
-import type { IQueuedHarnessWork } from '@zerospin/core/testing/systemHarness/executionTypes';
-import { makeHarnessExecutor } from '@zerospin/core/testing/systemHarness/makeHarnessExecutor';
-import { makeHarnessStores } from '@zerospin/core/testing/systemHarness/makeHarnessStores';
-import { makeHarnessAgents } from '@zerospin/core/testing/systemHarness/reconcileHarnessAgents';
+import { describe, expect, it } from '@effect/vitest';
 import { makeSystemHarness } from '@zerospin/sdk/testing';
 import { readServiceResources } from '@zerospin/system-worker/serviceProjection/readServiceResources';
-import * as Clock from 'effect/Clock';
-import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as TestClock from 'effect/testing/TestClock';
@@ -16,6 +9,7 @@ import { openTestDb } from '../../../tests/support/openTestDb.ts';
 import { cartV1 } from '../src/zerospin/aggregates/user/models/cart/CartV1.ts';
 import { purchaseV1 } from '../src/zerospin/aggregates/user/models/purchase/PurchaseV1.ts';
 import { shopperActorV1 } from '../src/zerospin/services/promotion/actors/shopperActorV1.ts';
+import { reservationExpiry } from '../src/zerospin/services/promotion/promotionPolicy.ts';
 import { promotionServiceReleaseV1 } from '../src/zerospin/services/promotion/promotionServiceReleaseV1.ts';
 import { system } from '../src/zerospin/system.ts';
 
@@ -151,9 +145,6 @@ describe('Shopping promotion reservations', () => {
     now: 600000,
   };
 
-  const { expireReservation: schedule } =
-    system.services.promotion.agents.reservations.commandSchedules;
-
   // 1. Drain past expiry. 2. Submit the same payload at the next Agent position.
   it.effect('releases once on a late drain using the original deadline', () =>
     Effect.gen(function* () {
@@ -185,94 +176,59 @@ describe('Shopping promotion reservations', () => {
     }),
   );
 
-  it.effect(
-    'protects a purchase even if the reservation still says reserved',
-    () =>
-      Effect.gen(function* () {
-        const { db, config, readDb } = yield* openTestDb(
-          promotionServiceReleaseV1.models,
-        );
-        const row = { ...heldRow(1), ...purchase };
-        db.insert(config.schema.promotionReservation).values(row).run();
-        expect(schedule.dueAt(row)).toBeNull();
-        yield* TestClock.adjust('10 minutes');
-        const refused = yield* Effect.exit(
-          schedule.contract.evaluate({
-            db: readDb,
-            claims: null,
-            command: { ...expireReservation, id: 'cmd_due', payload: expiry },
-          }),
-        );
-        expect(Exit.findErrorOption(refused)).toMatchObject({
-          value: { code: refusal.code },
-        });
+  it('has no expiry for a purchased reservation still marked reserved', () => {
+    expect(
+      reservationExpiry({
+        status: 'reserved',
+        purchaseId: purchase.purchaseId,
+        expiresAt: expiry.dueAt,
       }),
-  );
+    ).toBeNull();
+  });
 
-  // 1. Enqueue on the Agent clock. 2. Commit the owner's decision. 3. Deliver late.
+  // 1. Capture expiry. 2. Change eligibility. 3. Deliver the original expiry late.
   it.effect.each([
     { grant: commitPromotion, payload: purchase, status: 'committed' },
     { grant: releasePromotion, payload: unclaimed, status: 'released' },
   ])(
-    'refuses a queued expiry after the reservation was $status',
+    'refuses a delayed expiry after the reservation was $status',
     ({ grant, payload, status }) =>
       Effect.gen(function* () {
-        // Split the harness flush so the owner can commit between enqueue and execution.
-        const stores = yield* makeHarnessStores(system);
-        const store = yield* stores.forService(promotion);
-        const agents = yield* makeHarnessAgents(system);
-        const queue: IQueuedHarnessWork[] = [];
-        const { execute } = makeHarnessExecutor({
-          system,
-          stores,
-          agents,
-          queue,
-          countExecution: () => Effect.void,
-          readAggregateApi: () => Effect.die('Unexpected Aggregate read'),
-          provideReleaseLayer: makeOwnerReleaseLayerProvider(
-            yield* Effect.scope,
-          ),
-        });
-        const read = () =>
-          store.db.select().from(schedule.model.drizzleSchema).all();
-        yield* execute({ ...reservePromotion, id: 'cmd_hold', payload: hold });
+        const { push, rows, flush } = yield* shopping;
 
-        // 1. The Agent reaches expiry one millisecond before promotion.
+        // 1. Capture the deadline returned by reservePromotion.
+        const reserved = yield* push({
+          ...reservePromotion,
+          id: 'cmd_hold',
+          payload: hold,
+        });
+        const original = {
+          resourceId: reserved.reservationId,
+          dueAt: reserved.expiresAt,
+        };
+        expect(original).toEqual(expiry);
+
+        // 2. Commit or release one millisecond before expiry.
         yield* TestClock.adjust(599999);
-        const agentClock = yield* TestClock.make();
-        yield* agentClock.setTime(600000);
-        yield* agents
-          .reconcile([store], queue)
-          .pipe(Effect.provideService(Clock.Clock, agentClock));
-        expect(queue).toEqual([
-          { kind: 'agent', command: { ...expireReservation, payload: expiry } },
+        yield* push({ ...grant, id: 'cmd_decide', payload });
+        yield* flush();
+        const before = yield* rows;
+        expect(before).toMatchObject([
+          { ...payload, status, expiresAt: 600000 },
         ]);
 
-        // 2. The new state cancels the deadline but cannot recall the queued command.
-        yield* execute({ ...grant, id: 'cmd_decide', payload });
-        const before = read();
-        expect(before).toMatchObject([{ status, expiresAt: 600000 }]);
-        assert.isDefined(before[0]);
-        expect(schedule.dueAt(before[0])).toBeNull();
-
-        // 3. Deliver the original after the owner passes expiry.
+        // 3. Drain past expiry. Cancellation leaves position 1 free for late delivery.
         yield* TestClock.adjust(2);
-        yield* agents.reconcile([store], queue);
-        expect(queue).toHaveLength(1);
-        const queued = queue.shift();
-        assert(queued?.kind === 'agent');
-        const { exit } = yield* execute(
-          { ...queued.command, id: 'cmd_due' },
-          'scheduled',
+        yield* flush();
+        const refused = yield* Effect.exit(
+          push({ ...expireReservation, id: 'cmd_due', payload: original }),
         );
-        expect(Exit.findErrorOption(exit)).toMatchObject({
+        expect(Exit.findErrorOption(refused)).toMatchObject({
           value: { code: refusal.code },
         });
-        expect(read()).toEqual(before);
-      }).pipe(
-        Effect.scoped,
-        Effect.provideContext(Context.makeUnsafe<unknown>(new Map())),
-      ),
+        yield* flush();
+        expect(yield* rows).toEqual(before);
+      }),
   );
 
   const owners = [

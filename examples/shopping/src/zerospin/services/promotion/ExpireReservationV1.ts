@@ -4,6 +4,7 @@ import * as Effect from 'effect/Effect';
 
 import { promotionReservation } from './models/promotionReservation/promotionReservation';
 import { promotionReservationV1 } from './models/promotionReservation/PromotionReservationV1';
+import { reservationExpiry } from './promotionPolicy';
 
 export const expireReservationV1 = sdk.makeServiceAgentContractRelease(
   sdk.defineServiceContract('expireReservation'),
@@ -34,9 +35,7 @@ export const expireReservationV1 = sdk.makeServiceAgentContractRelease(
       const now = yield* Clock.currentTimeMillis;
       if (
         !reservation ||
-        reservation.status !== 'reserved' ||
-        reservation.purchaseId !== null ||
-        reservation.expiresAt !== payload.dueAt ||
+        reservationExpiry(reservation) !== payload.dueAt ||
         payload.dueAt > now
       ) {
         return yield* failures.notReleasable.make({

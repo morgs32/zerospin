@@ -2,6 +2,7 @@ import { makeServiceAgentRelease } from '@zerospin/sdk';
 
 import { expireReservationV1 } from '../services/promotion/ExpireReservationV1';
 import { promotionReservationV1 } from '../services/promotion/models/promotionReservation/PromotionReservationV1';
+import { reservationExpiry } from '../services/promotion/promotionPolicy';
 
 export const reservationsAgentV1 = makeServiceAgentRelease({
   serviceName: 'promotion',
@@ -13,10 +14,7 @@ export const reservationsAgentV1 = makeServiceAgentRelease({
       contract: expireReservationV1,
       model: promotionReservationV1,
       fields: ['status', 'purchaseId', 'expiresAt'],
-      dueAt: ({ row }) =>
-        row.status === 'reserved' && row.purchaseId === null
-          ? row.expiresAt
-          : null,
+      dueAt: ({ row }) => reservationExpiry(row),
     },
   },
 });
